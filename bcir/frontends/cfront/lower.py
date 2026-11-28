@@ -1143,6 +1143,10 @@ ROW_PTR_ELEM = (
 # `CC_ROW_PTR_PLACE`); a block object keeps its own reason, below. The oracle had read `T (*g)[N]` at file scope as an
 # array of rows, an emit no compiler takes
 ROW_PTR_PLACE = "a pointer to an array is supported only as a parameter or a member"
+# ... and the value of a cast to one, `(T (*)[N])p` (CSUB-2f), used as a base: `((T (*)[N])p)[k]` designates a row, which
+# a cast base's flat subscript would read as an element -- refused, as the twin refuses it (`CC_ROW_CAST_INDEX`). The
+# value itself is stored, passed, compared and cast again
+ROW_CAST_INDEX = "a subscript of a cast to a pointer to an array is not supported"
 AGG_TYPE_NAME = "a struct or union defined outside a declaration of objects is not supported"
 # `T *volatile p`, `volatile ptr_t p`: a pointer object that is itself volatile, every access of which C performs as
 # written (C11 6.7.3p7) -- which neither rail's accesses do, so it is refused rather than dropped (CF-QUALS; the
@@ -2009,6 +2013,11 @@ class _FuncLowerer:
                 tref.base, ret, params, self.abi, variadic=tref.func_variadic, fquals=fquals
             )
             return _fp_shaped(fct, tref, self.abi)
+        if tref.row_ptr:
+            # `T (*)[N]`, a cast's type name (CSUB-2f), and `T (*r)[N]`, a parameter's: the pointer to a row a member
+            # `T (*m)[N]` is (`_resolve_member_type`), shaped by the row -- what a parameter's array of rows decays to
+            elem = self._resolve_type(replace(tref, array=(), row_ptr=False))
+            return replace(pointer(elem, self.abi), shape=tuple(tref.array))
         if tref.typeof_var:  # `typeof(var)` -> the in-scope variable's type
             if tref.typeof_var not in self.env:
                 raise CLowerError(f"typeof of unknown variable {tref.typeof_var!r}")
@@ -3048,6 +3057,10 @@ class _FuncLowerer:
             return rid, self.rtypes.get(rid, scalar("uint32_t")), 0
         # `((char *)b)[len]`, `((T *)p)->m`: a cast to a pointer type, its value the base, as a call's (CSUB-5c)
         if isinstance(node, cast.Cast) and self._type_of(node).kind == "pointer":
+            if (
+                len(self._type_of(node).shape) > 1
+            ):  # `((T (*)[N])p)[k]`: a row, not an element (CSUB-2f)
+                raise CLowerError(ROW_CAST_INDEX)
             rid = self._rvalue(node)
             return rid, self.rtypes.get(rid, self._type_of(node)), 0
         raise CLowerError(f"unsupported base expression {type(node).__name__}")
@@ -3166,13 +3179,12 @@ class _FuncLowerer:
         `int32_t t = la + 1` -- uncompilable C (CF-DECAY). A multi-dimensional array would decay to a row
         pointer the value model has no spelling for, and the emit declares it flat, so C would step by one
         element where the source steps by a row: refused, as the twin refuses it."""
-        if t is not None and t.kind == "pointer" and len(t.shape) > 1:
-            # a decayed `T m[][N]` / `T (*m)[N]` parameter: a row pointer, declared flat
+        if _multidim(t):
+            # a multi-dimensional array, a decayed `T m[][N]` / `T (*m)[N]` parameter, a member's or a cast's row
+            # pointer: declared flat (`_multidim`)
             raise CLowerError("arithmetic on a multi-dimensional array is not yet supported")
         if t is None or t.kind != "array":
             return t
-        if (t.of is not None and t.of.kind == "array") or len(t.shape) > 1:
-            raise CLowerError("arithmetic on a multi-dimensional array is not yet supported")
         # the element's qualifiers ride on the pointee (`t.of`), as a pointer to volatile storage's do
         return pointer(t.of, self.abi) if t.of is not None else t
 
@@ -3849,7 +3861,10 @@ class _FuncLowerer:
             # select goes unsigned) and a FLOAT arm is truncated to int (`(c?x:y)` of doubles becomes an
             # int, dropping the value / mis-converting a nan). (pointer arms keep the 4-byte unit.)
             ta, tb = self.rtypes.get(a), self.rtypes.get(b)
-            if a in self.vla_strides or b in self.vla_strides:
+            # an arm that is a multi-dimensional array or a pointer to a row -- a VLA's, a local's, a member's, a
+            # parameter's, a cast's -- is refused as the operand it is, as the twin's `select_temp` refuses it; the
+            # arithmetic reason `_arith_decay` gives had split the rails (CSUB-2f)
+            if a in self.vla_strides or b in self.vla_strides or _multidim(ta) or _multidim(tb):
                 raise CLowerError("a multi-dimensional array operand of `?:` is not yet supported")
             pa, pb = self._arith_decay(ta), self._arith_decay(tb)
             if (
@@ -4024,6 +4039,13 @@ class _FuncLowerer:
             raise CLowerError(
                 "an array element that is itself an array, used as a value, is not yet supported"
             )
+        row = _row_of_scalars(lv.ct)
+        if (
+            row is not None
+        ):  # `s.m` of a `T m[A][N]`: the pointer to its first row (CSUB-2f), a `T (*)[N]`
+            elem, n = row
+            t = self._temp(replace(pointer(elem, self.abi), shape=(0, n)), "decay")
+            return self._emit("c.addrof", Opcode.ADD, (lv.rid,), (t,), imm=(lv.byte_off,))
         if elem.kind == "array" or len(lv.ct.shape) > 1:
             raise CLowerError(
                 "a multi-dimensional member array used as a value is not yet supported"
@@ -6587,6 +6609,37 @@ def _array_dims(ct: CType) -> "tuple[CType, tuple]":
         dims += (ct.count,)
         ct = ct.of
     return ct, dims
+
+
+def _multidim(t: "CType | None") -> bool:
+    """A value of a multi-dimensional array, or a pointer to a row, as an operand converts it (CF-DECAY): a row pointer
+    the value model declares flat, which `+`, `-` and `?:` would step by an element where C steps a row (the twin's
+    `rid_multidim`)."""
+    if t is None:
+        return False
+    if t.kind == "pointer":
+        return len(t.shape) > 1
+    return t.kind == "array" and ((t.of is not None and t.of.kind == "array") or len(t.shape) > 1)
+
+
+def _row_of_scalars(ct: CType) -> "tuple[CType, int] | None":
+    """The row of a two-dimensional array of scalars (`T m[A][N]`), its element and N, which it decays to a pointer to
+    as a value (CSUB-2f) -- the rows a member `T (*m)[N]` points at (`ROW_PTR_ELEM`): of a plain scalar, not volatile,
+    `_Atomic` or a `_BitInt`, at most 65535 of them; None for any other type (the twin's `row_of_scalars`)."""
+    if ct.kind != "array":
+        return None
+    elem, dims = _array_dims(ct)
+    if (
+        len(dims) != 2
+        or not 0 < (dims[1] or 0) <= 65535
+        or elem.kind != "scalar"
+        or elem.name == "void"
+        or elem.volatile
+        or elem.atomic
+        or elem.bit_width
+    ):
+        return None
+    return elem, dims[1]
 
 
 def _resolve_member_type(tref: cast.TypeRef, aggregates: dict, abi=None) -> CType:

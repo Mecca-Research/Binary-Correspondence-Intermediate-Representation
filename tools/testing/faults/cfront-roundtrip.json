@@ -306,8 +306,8 @@
   {
    "expects": "test_casts_to_function_pointer_and_atomic_types_run_as_the_original",
    "label": "T51 the twin's cast reads no function-pointer type name",
-   "new": "  if(p_type(c,ty,si)) return 1;\n  return 0;",
-   "old": "  if(p_type(c,ty,si)) return 1;\n  if(!fp_decl_at(c,1)) return 0;",
+   "new": "  return 0;\n  bcir_ctype fp; int stars",
+   "old": "  if(!fp_decl_at(c,1)) return 0;\n  bcir_ctype fp; int stars",
    "path": "runtime/c/bcir_cfront.c"
   },
   {

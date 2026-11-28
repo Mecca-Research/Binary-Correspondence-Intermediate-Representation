@@ -49,9 +49,9 @@
     },
     "bcir_cpp.c": {
       "verdict": "blocked",
-      "blocker": "parse error: a multi-dimensional member array used as a value is not yet supported",
-      "construct": "a multi-dimensional member array used as a value (a macro's `char params[16][64]`, decaying to the `char (*)[N]` its table holds); past it, the `#if` evaluator's recursive descent (`ce_comma` to `ce_prim`) and the recursion per `#include`, which R18 refuses by design: the unit needs explicit stacks, as `bcir_per.c` did",
-      "rung": "CSUB-2"
+      "blocker": "verify error: R18: recursive call cycle",
+      "construct": "three recursive walks, which R18 refuses by design, each already bounded: the `#if` evaluator's descent (`ce_comma` to `ce_prim`, 63 deep), the macro expander's rescans (`ppx_prescan`, `ppx_replace`, `ppx_rescan`, `ppx_subst`, 63 deep) and `cpp_process`'s recursion per `#include` (64 deep): the unit needs explicit stacks, as `bcir_per.c` did; the multi-dimensional member array, the cast to a row pointer and `struct tm` before them are CSUB-2f's",
+      "rung": "outside"
     },
     "bcir_decode.c": {
       "verdict": "clean"

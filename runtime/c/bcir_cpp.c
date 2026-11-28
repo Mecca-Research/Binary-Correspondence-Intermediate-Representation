@@ -1320,11 +1320,23 @@ static void h_timespec(const CppState *st, hbuf *b) {
   hput(b, "struct timespec { time_t tv_sec; long tv_nsec; };");
   hput(b, "#endif");
 }
+/* `struct tm` as the target's C library lays it out, and the three calls that make one or read one (the oracle's `_tm`,
+ * CSUB-2f): ISO C's nine `int`s in the order every library lays them out -- the UCRT's whole structure -- and the zone's
+ * offset and name glibc and musl add after them, `__tm_gmtoff` and `__tm_zone` as musl names them and glibc does in
+ * strict ISO C, which these headers are (glibc's `tm_gmtoff` is a `_DEFAULT_SOURCE` spelling). */
+static void h_tm(const CppState *st, hbuf *b) {
+  hput(b, "struct tm { int tm_sec; int tm_min; int tm_hour; int tm_mday; int tm_mon; int tm_year; int tm_wday; "
+          "int tm_yday; int tm_isdst;%s };", st->msvc ? "" : " long __tm_gmtoff; const char *__tm_zone;");
+  hput(b, "struct tm *gmtime(const time_t *);");
+  hput(b, "struct tm *localtime(const time_t *);");
+  hput(b, "time_t mktime(struct tm *);");
+}
 static void h_time(const CppState *st, hbuf *b) {
   h_timespec(st, b);
   hput(b, "#define TIME_UTC 1");
   hput(b, "int timespec_get(struct timespec *, int);");
   hput(b, "time_t time(time_t *);");
+  h_tm(st, b);
   if (!st->msvc) {                                    /* POSIX's clocks; the UCRT has none */
     hput(b, "#define CLOCK_REALTIME 0");
     hput(b, "#define CLOCK_MONOTONIC 1");

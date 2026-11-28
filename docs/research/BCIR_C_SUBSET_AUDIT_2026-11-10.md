@@ -527,6 +527,47 @@ The count stays 32 of 58. `bcir_bpe.c` moves on to `memcmp` (CSUB-5).
 The count stays **46 of 68**: `bcir_tensor.c`, the one unit whose first refusal was CSUB-2's, moves on to a call of
 18 arguments (CSUB-6). Every first refusal the rung names in §3 and §3.1 is now a later rung's.
 
+**CSUB-2f: a two-dimensional member array used as a value, and a cast to a row pointer (2026-11-28).** `bcir_cpp.c`
+copies a macro's parameter names into its table with `memcpy(blk, m.params, pl)` of a `char params[16][64]`, then
+stores the block as `(char (*)[64])(void *)blk`. Both rails refused both forms.
+- **The value.** A two-dimensional member array of scalars is a pointer to its first row, a `T (*)[N]`: the type of a
+  member `T (*m)[N]` (CSUB-2d). It has the same flat spelling and the same `c.addrof` as a one-dimensional member's
+  decay, and it carries its row. It is cast, compared, copied from, passed to a row-pointer parameter (a `const` one
+  too) and stored in a row-pointer member, through a pointer, a struct value, a nested struct, a union and a
+  typedef'd row, of floating, `_Bool` and complex rows.
+- **The cast.** `(T (*)[N])p` is a cast to that type: stored, passed, compared with a null pointer and taken at file
+  scope.
+- **One row rule.** The rows a pointer to an array may point at are one predicate on each rail, for a member and a
+  cast alike (`_row_ptr_rows_ok`, `row_ptr_row_ok`). The twin had refused a `va_list` row where the oracle took it, and
+  neither had refused a `void` row, which Clang does.
+- **Refused alike:**
+  - arithmetic on either;
+  - the row the cast points at, and a subscript of it (`ROW_CAST_INDEX`), which the cast base's flat subscript would
+    have read as an element: the oracle's emit of `((T (*)[N])p)[k]` compiled nowhere, and the twin had lowered it;
+  - a compound literal of the type;
+  - a member array of three dimensions, or of rows of no scalar;
+  - `?:` of one, on both rails for the operand's reason now: a multi-dimensional arm of `?:` had been refused by the
+    oracle for the arithmetic's reason, beside the twin's for the operand's (`_multidim`, the twin's
+    `rid_multidim`).
+- **`struct tm`.** The hosted profile's part of the slice (CSUB-5): `<time.h>` carries `struct tm`, `gmtime`,
+  `localtime` and `mktime` on both rails. ISO C's nine `int`s are the UCRT's whole structure; glibc's and musl's
+  `__tm_gmtoff` and `__tm_zone` follow them on every other target, as glibc spells them in strict ISO C. The layout
+  is held as `struct stat`'s is (CSUB-5f): Clang's layout of the rails' text is asserted on each target in a unit
+  both rails compile; Clang's layout of glibc's own `<time.h>` is held on the host's target and through the biarch
+  headers on i386; and a day's broken-down time runs as the host compiler's build on both rails.
+- **Witnesses.**
+  - `test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails`: 12 units lowered to
+    one digest, each rail's emit run as Clang's build of the source and compiled as C11 strictly, and 24 refused
+    alike.
+  - `test_the_broken_down_time_lays_out_as_the_c_library_on_every_target` holds the layout.
+  - The linkable table carries `struct tm` beside its three calls.
+- **Standing faults.** `cfront-csub2f.json`, 27, each swept RED. CSUB-2d's six faults on the row rule (CS2D7-9,
+  CS2D23-25) are re-anchored to the shared predicates, as are CSUB-5c's HC7 and CF-RTFP's T51, and each is swept RED.
+
+With them, `bcir_cpp.c` reaches R18 on both rails, which refuses its three recursive walks: the one refusal left in
+the unit. Past R18 it is one digest on both rails already (a build without the cycle check gave the oracle's
+`895b50ad859cb384`). The count stays **65 of 68**.
+
 ### 4.3 CSUB-5, slice by slice
 
 **CSUB-5a: the `<string.h>` reads (2026-11-20).**
@@ -624,8 +665,8 @@ The count is **61 of 68**: the quarantine's two units compile clean, each to one
 stop at, as the ratchet records it:
 - `bcir_make.c`: POSIX's file status and directory headers, then a member through a pointer element and a pointer
   member's step -- each landed below (CSUB-5e to CSUB-5g), and the unit compiles clean;
-- a multi-dimensional member array used as a value (`bcir_cpp.c`), and past it the `#if` evaluator's recursive
-  descent and the recursion per `#include`, which R18 refuses by design: the unit needs explicit stacks, as
+- `bcir_cpp.c`: a multi-dimensional member array used as a value, a cast to a row pointer and `struct tm` -- landed
+  as CSUB-2f (§4.2) -- and past them the three walks R18 refuses by design: the unit needs explicit stacks, as
   `bcir_per.c` did.
 
 **CSUB-5e, first slice: a pointer element of a `T **` member, stored (2026-11-28).** `bcir_make.c` grows its string
@@ -856,8 +897,8 @@ every rung until its walk takes an explicit stack, as `bcir_per.c`'s length read
 - **Still outside**, each for the same reason, each a larger walk:
   - `bcir_emit.c`, the ASN.1 emitter's descent over the schema tree (`der_write_full` and `der_write_content`,
     `per_node`, `jer_node`);
-  - `bcir_cpp.c`, the `#if` evaluator's recursive descent (`ce_comma` down to `ce_prim`) and the recursion per
-    `#include`, past a multi-dimensional member array used as a value;
+  - `bcir_cpp.c`, the `#if` evaluator's recursive descent (`ce_comma` down to `ce_prim`), the macro expander's and
+    the recursion per `#include`, its front-end forms landed (CSUB-2f, §4.2);
   - `bcir_cfront.c`, the verified compiler's own rail: past the front end's input bound, it is a recursive-descent
     parser throughout.
 - **Their size, measured (2026-11-28)** by the recursive call cycles of each unit's call graph, the strongly connected
@@ -869,8 +910,8 @@ every rung until its walk takes an explicit stack, as `bcir_per.c`'s length read
   | `bcir_cpp.c` | 3 | 419 of 2,374 | the `#if` evaluator (`ce_comma` down to `ce_prim`, 49 lines), the macro expander's prescan and rescan (`ppx_*`, 225), and `cpp_process` once per `#include` (145) |
   | `bcir_cfront.c` | 4 | 12,002 of 13,938 | one cycle of 142 functions, 11,921 lines: the parser itself; and three small ones |
 
-  `bcir_cpp.c` is the nearest of the three. Its first refusal is a front-end form (CSUB-2's multi-dimensional member
-  array used as a value), and its three walks are each bounded already: an `#if` expression by its nesting bound
+  `bcir_cpp.c` is the nearest of the three. Its front-end forms landed with CSUB-2f (§4.2), so R18 is the one refusal
+  left, and its three walks are each bounded already: an `#if` expression by its nesting bound
   (`#if expression nested too deeply`), the expander by the nesting and budget bounds CSUB-1e shares across both rails,
   and `#include` at 64 levels. Each walk moves onto
   an explicit stack as O1's did, held differentially against the recursive version. `bcir_emit.c` is that work eleven

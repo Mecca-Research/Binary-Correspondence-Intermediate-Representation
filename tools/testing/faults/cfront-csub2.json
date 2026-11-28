@@ -721,22 +721,22 @@
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D7 oracle: a row of structs taken",
    "path": "bcir/frontends/cfront/cparse.py",
-   "old": "            or base.funcptr\n            or base.aggregate\n",
-   "new": "            or base.funcptr\n"
+   "old": "        or base.funcptr\n        or base.aggregate\n",
+   "new": "        or base.funcptr\n"
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D8 oracle: a row of no size, or past the bound, taken",
    "path": "bcir/frontends/cfront/cparse.py",
-   "old": "            or not 0 < tref.array[1] <= 65535\n",
-   "new": "            or tref.array[1] < 0\n"
+   "old": "        or not 0 < dims[0] <= 65535\n",
+   "new": "        or dims[0] < 0\n"
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D9 oracle: a row of `_BitInt` taken",
    "path": "bcir/frontends/cfront/cparse.py",
-   "old": "            or base.bit_width\n            or \"volatile\" in base.quals",
-   "new": "            or \"volatile\" in base.quals"
+   "old": "        or base.bit_width\n        or base.base in",
+   "new": "        or base.base in"
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
@@ -833,22 +833,22 @@
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D23 twin: a row of no scalar taken",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "        if(nd!=1 || d<=0 || d>65535 || ty.kind!=0 ||",
-   "new": "        if(nd!=1 || d<=0 || d>65535 ||"
+   "old": "  return nd==1 && d>0 && d<=65535 && ty->kind==0 && !btd",
+   "new": "  return nd==1 && d>0 && d<=65535 && !btd"
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D24 twin: a row past the bound taken, its length truncated",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "        if(nd!=1 || d<=0 || d>65535 ||",
-   "new": "        if(nd!=1 || d<=0 ||"
+   "old": "  return nd==1 && d>0 && d<=65535 && ty->kind==0",
+   "new": "  return nd==1 && d>0 && ty->kind==0"
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D25 twin: a row of volatile scalars taken",
    "path": "runtime/c/bcir_cfront.c",
-   "old": " btd || ty.is_volatile || ty.is_atomic ||",
-   "new": " btd || ty.is_atomic ||"
+   "old": " && !btd && !ty->is_volatile && !ty->is_atomic",
+   "new": " && !btd && !ty->is_atomic"
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",

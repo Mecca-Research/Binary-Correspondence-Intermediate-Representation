@@ -55,8 +55,8 @@
    "expects": "test_a_for_inits_comma_a_cast_base_and_the_string_writes_lower_alike_and_run_as_clangs_build",
    "label": "HC7 the twin's cast to no pointer a base",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(!cr || cr->kind!=BCIR_RK_POINTER || cr->is_funcptr){ fail(c,\"unsupported base expression Cast\"); return 0; } }",
-   "new": "    if(!cr){ fail(c,\"unsupported base expression Cast\"); return 0; } }"
+   "old": "    if(!cr || cr->kind!=BCIR_RK_POINTER || cr->is_funcptr){ fail(c,\"unsupported base expression Cast\"); return 0; }\n",
+   "new": "    if(!cr){ fail(c,\"unsupported base expression Cast\"); return 0; }\n"
   },
   {
    "expects": "test_a_for_inits_comma_a_cast_base_and_the_string_writes_lower_alike_and_run_as_clangs_build",

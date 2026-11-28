@@ -89,6 +89,27 @@ def _name_rooted(node) -> bool:
     return isinstance(node, cast.Name)
 
 
+def _row_ptr_rows_ok(base: cast.TypeRef, dims: tuple) -> bool:
+    """Whether `base [dims]` is a row a pointer to an array may point at -- a member's `T (*m)[N]` (CSUB-2d) and a cast's
+    `(T (*)[N])` (CSUB-2f) alike: one dimension of 1 to 65535 plain scalars -- not a pointer, a typedef'd array, a
+    function pointer, a struct or union, a `typeof`, a `_BitInt`, a `va_list`, `void`, a volatile or `_Atomic` one
+    (`ROW_PTR_ELEM`; the twin's `row_ptr_row_ok`)."""
+    return not (
+        len(dims) != 1
+        or not 0 < dims[0] <= 65535
+        or base.ptr
+        or base.array
+        or base.funcptr
+        or base.aggregate
+        or base.typeof_var
+        or base.typeof_expr is not None
+        or base.bit_width
+        or base.base in ("va_list", "void")
+        or "volatile" in base.quals
+        or "_Atomic" in base.quals
+    )
+
+
 class CParseError(Exception):
     """A parse error. `pos` is the source byte offset of the offending token (for the caret); `fixit`
     is an optional suggested edit (e.g. inserting a missing `;`)."""
@@ -1573,6 +1594,41 @@ class _Parser:
             and tok(4, "PUNCT", "[")
         )
 
+    def _row_ptr_type_name_at(self) -> bool:
+        """`( * ) [` at the cursor: the abstract declarator of a pointer-to-array type name, `T (*)[N]` (C11 6.7.7), which
+        an abstract function-pointer one, `T (*)(P)`, shares its first three tokens with (the twin's
+        `row_ptr_name_at`)."""
+        return (
+            self.at("PUNCT", "(")
+            and self.peek(1).kind == "OP"
+            and self.peek(1).text == "*"
+            and self.peek(2).kind == "PUNCT"
+            and self.peek(2).text == ")"
+            and self.peek(3).kind == "PUNCT"
+            and self.peek(3).text == "["
+        )
+
+    def _row_ptr_type_name(self, base: cast.TypeRef) -> cast.TypeRef:
+        """A cast's type name `T (*)[N]` (CSUB-2f), `bcir_cpp.c`'s `(char (*)[BCIR_CPP_NAME])blk`: a pointer to a row of
+        N scalars, the type a member `T (*m)[N]` has, of the same rows (`ROW_PTR_ELEM`) -- the cursor on its `(`, the
+        `)` closing the cast after it. A compound literal of the type, `(T (*)[N]){...}`, is no cast and is refused
+        (`ROW_PTR_PLACE`), as the twin refuses both."""
+        pos = self.peek().pos
+        self.nxt()  # (
+        self.nxt()  # *
+        self.nxt()  # )
+        dims = []
+        while self.at("PUNCT", "["):
+            self.nxt()
+            dims.append(0 if self.at("PUNCT", "]") else self._const_dim())
+            self.eat("PUNCT", "]")
+        if not _row_ptr_rows_ok(base, tuple(dims)):
+            raise CParseError(ROW_PTR_ELEM, pos=pos)
+        self.eat("PUNCT", ")")
+        if self.at("PUNCT", "{"):
+            raise CParseError(ROW_PTR_PLACE, pos=self.peek().pos)
+        return dataclasses.replace(base, array=(0, dims[0]), row_ptr=True)
+
     def _row_ptr_member(self, base: cast.TypeRef):
         """A member `T (*name)[N]` (CSUB-2d), `bcir_cir.h`'s `char (*calls)[BCIR_CIR_NAME]`: a pointer to a row of N
         scalars, laid out as a pointer, whose `p->m[k][j]` steps by the row. A row of more than one dimension, of no
@@ -1583,19 +1639,7 @@ class _Parser:
         if not self.at("PUNCT", "("):  # `T *(*m)[N]`: a row of pointers
             raise CParseError(ROW_PTR_ELEM, pos=pos)
         tref, name = self._declarator(base)
-        if (
-            len(tref.array) != 2
-            or not 0 < tref.array[1] <= 65535
-            or base.ptr
-            or base.array
-            or base.funcptr
-            or base.aggregate
-            or base.typeof_var
-            or base.typeof_expr is not None
-            or base.bit_width
-            or "volatile" in base.quals
-            or "_Atomic" in base.quals
-        ):
+        if not _row_ptr_rows_ok(base, tref.array[1:]):
             raise CParseError(ROW_PTR_ELEM, pos=pos)
         return tref, name
 
@@ -2352,6 +2396,9 @@ class _Parser:
             ptr, pq = (
                 self._stars()
             )  # `(uint32_t *)p` — a pointer cast; `(char *const *)p` (CF-QUALS)
+            # `(T (*)[N])p`: a cast to a pointer to a row (CSUB-2f)
+            if not ptr and self._row_ptr_type_name_at():
+                return cast.Cast(self._row_ptr_type_name(tref), self._unary())
             dims = []
             while self.at("PUNCT", "["):  # `(int[N]){...}` / `(int[]){...}` — an array type-name
                 self.nxt()

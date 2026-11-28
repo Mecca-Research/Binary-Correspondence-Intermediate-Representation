@@ -29,6 +29,7 @@ from bcir.frontends.cfront.lower import (
     ATTR_VENDOR,
     GENERIC_NONE,
     ROW_ADDR,
+    ROW_CAST_INDEX,
     ROW_PTR_ELEM,
     ROW_PTR_PLACE,
     ROW_VALUE,
@@ -8032,15 +8033,15 @@ def test_a_decayed_member_array_digests_apart_from_its_element():
         assert len(digests) == 2 and digests[0] != digests[1], (tmpl, digests)
 
 
-# CF-DECAY: arithmetic on a multi-dimensional array, and a multi-dimensional member array used as a value, would
-# decay to a `T (*)[N]` the value model has no spelling for (its emit declares the array flat, so C would step an
-# element where the source steps a row). Both rails refuse each one; both had read the row's flat element silently.
-# A row of scalars used as a value -- `l2[1]`, `m[1]`, `gb[1]`, which this table refused until CSUB-2d -- is the
-# pointer to its first element on both rails now (`_CSUB2W_LOWERED`).
+# CF-DECAY: arithmetic on a multi-dimensional array would step a `T (*)[N]` its emit declares flat, so C would step an
+# element where the source steps a row. Both rails refuse each one; both had read the row's flat element silently. A
+# row of scalars used as a value -- `l2[1]`, `m[1]`, `gb[1]`, which this table refused until CSUB-2d -- is the pointer
+# to its first element on both rails now (`_CSUB2W_LOWERED`), and a two-dimensional member array used as a value,
+# `(uint8_t *)p->m`, which it refused until CSUB-2f, the pointer to its first row (`_CSUB2F_LOWERED`).
 _DECAY_REFUSED = (
     "uintptr_t f(void) { uint16_t l2[4][6] = {0}; return (uintptr_t)(l2 + 1) - (uintptr_t)l2; }",
     "uintptr_t f(uint8_t m[3][5]) { return (uintptr_t)(m + 1) - (uintptr_t)m; }",
-    "struct s { uint8_t m[2][3]; };\nuint8_t *f(struct s *p) { return (uint8_t *)p->m; }",
+    "struct s { uint8_t m[2][3]; };\nuintptr_t f(struct s *p) { return (uintptr_t)(p->m + 1) - (uintptr_t)p->m; }",
 )
 
 
@@ -11207,6 +11208,12 @@ _CSUB2R_REFUSED = (
         ROW_PTR_ELEM,
     ),
     ("struct g { _BitInt(12) (*m)[2]; };\nuint32_t f(struct g *p) { return 0; }", ROW_PTR_ELEM),
+    # ... and of `void`, which Clang refuses, and of `va_list`, which the oracle had taken (one predicate since CSUB-2f)
+    ("struct g { void (*m)[2]; };\nuint32_t f(struct g *p) { return 0; }", ROW_PTR_ELEM),
+    (
+        "#include <stdarg.h>\nstruct g { va_list (*m)[2]; };\nuint32_t f(struct g *p) { return 0; }",
+        ROW_PTR_ELEM,
+    ),
     # one declared where neither rail declares it: at file scope, or in a typedef
     ("static uint32_t (*gp)[4];\nuint32_t f(uint32_t k) { return gp[k][1]; }", ROW_PTR_PLACE),
     ("extern uint32_t (*gx)[4];\nuint32_t f(void) { return gx[1][2]; }", ROW_PTR_PLACE),
@@ -13214,6 +13221,15 @@ _LINKABLE_HEADERS = {
         " + (uint32_t)(lstat(p, &st) == 0) + (uint32_t)(fstat(0, &st) == 0); }\n",
         "struct stat {",
         ("#include <sys/stat.h>", "#include <dirent.h>", "#include <math.h>"),
+    ),
+    # ... and the broken-down time, a structure the artifact carries as the rails lay it out, beside the three calls
+    # that make one and read one (CSUB-2f)
+    "broken-down time": (
+        "#include <stdint.h>\n#include <time.h>\nuint32_t f(uint32_t x) { time_t t = (time_t)x; struct tm *g = gmtime(&t);"
+        " struct tm *l = localtime(&t); uint32_t n = g ? (uint32_t)g->tm_yday : 0u; if (l) n += (uint32_t)l->tm_mon;"
+        " struct tm c = *g; return n + (uint32_t)(mktime(&c) != (time_t)-1); }\n",
+        "struct tm {",
+        ("#include <time.h>", "#include <math.h>"),
     ),
     # ... and `strerror`, `<string.h>`'s, and `realpath`, a declaration of the artifact's own (CSUB-5g)
     "path and error": (
@@ -16640,9 +16656,12 @@ def _posix_file_exprs() -> dict:
     return exprs
 
 
-def _clang_posix_layout(clang: str, abi, head: str, *flags: str) -> dict:
-    """The layout Clang gives `struct stat` and `struct dirent` for `abi`'s target, as declared by `head`."""
-    exprs = _posix_file_exprs()
+def _clang_posix_layout(
+    clang: str, abi, head: str, *flags: str, exprs: "dict | None" = None
+) -> dict:
+    """The layout Clang gives `struct stat` and `struct dirent` for `abi`'s target, as declared by `head` -- or the
+    integer constant expressions `exprs` name, folded so."""
+    exprs = _posix_file_exprs() if exprs is None else exprs
     src = head + "".join(f"int {k} = {e};\n" for k, e in exprs.items())
     r = subprocess.run(
         [
@@ -16953,6 +16972,280 @@ def test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails():
             run.stdout,
             summary,
         )
+
+
+#: CSUB-2f: a two-dimensional member array of scalars used as a value -- `bcir_cpp.c`'s `memcpy(blk, m.params, pl)` of a
+#: `char params[16][BCIR_CPP_NAME]` -- is the pointer to its first row, and `(T (*)[N])p`, its `(char (*)[BCIR_CPP_NAME])`,
+#: a cast to the pointer to a row a member `T (*m)[N]` is (CSUB-2d)
+_CSUB2F_HEAD = (
+    "#include <stdint.h>\n#include <string.h>\n"
+    "struct s { uint32_t n; uint8_t m[2][3]; uint16_t w[3][2]; struct { uint8_t m[2][2]; } in; };\n"
+    "struct fn { uint8_t (*rows)[3]; };\nunion u { uint8_t m[2][3]; uint32_t raw[2]; };\n"
+    "static uint32_t rs(uint8_t (*r)[3], uint32_t k) { return (uint32_t)r[k][0] + r[k][2]; }\n"
+    "static uint32_t crs(const uint8_t (*r)[3], uint32_t k) { return r[k][1]; }\n"
+)
+#: ... the array's value cast, compared, copied from, passed to a row-pointer parameter (a `const` one too) and stored in
+#: a row-pointer member; through a pointer, a struct value, a nested struct, a union and a typedef'd row; of floating,
+#: `_Bool` and complex rows; sized; and the cast's value stored, passed, compared with a null pointer and taken at file
+#: scope -- the macro table's own idiom last
+_CSUB2F_LOWERED = tuple(
+    _CSUB2F_HEAD + body
+    for body in (
+        "uint32_t f(struct s *p, uint32_t k) { p->m[1][2] = (uint8_t)k; uint8_t *b = (uint8_t *)p->m;"
+        " return b[5] + (uint32_t)(b == &p->m[0][0]); }\n",
+        "uint32_t f(struct s *p, struct s *q) { return (uint32_t)(p->m == q->m) + (uint32_t)(p->w != 0)"
+        " + (uint32_t)!p->m; }\n",
+        "uint32_t f(uint32_t k) { struct s m; memset(m.m, 0, sizeof m.m); m.m[1][0] = (uint8_t)k; uint8_t out[6];"
+        " memcpy(out, m.m, sizeof out); return out[3] + rs(m.m, 1); }\n",
+        "uint32_t f(struct s *p, uint32_t k) { p->m[1][1] = (uint8_t)k; struct s v = *p; v.in.m[1][1] = (uint8_t)k;"
+        " void *q = v.in.m; return crs((const uint8_t (*)[3])p->m, 1) + crs(p->m, 1) + rs(v.m, 1)"
+        " + (uint32_t)((uint8_t *)q)[3]; }\n",
+        "uint32_t f(struct s *p, uint32_t k) { struct fn x; x.rows = p->m; x.rows[1][1] = (uint8_t)k;"
+        " x.rows = (uint8_t (*)[3])(void *)p->m; return p->m[1][1] + (uint32_t)(x.rows == p->m); }\n",
+        "uint32_t f(union u *x, uint32_t k) { x->raw[0] = k; x->raw[1] = k * 3u; return rs(x->m, 1); }\n",
+        "typedef uint8_t row_t[3];\nstruct t { row_t m[2]; };\n"
+        "uint32_t f(struct t *p, uint32_t k) { p->m[1][2] = (uint8_t)k; return rs(p->m, 1); }\n",
+        "struct fl { float f[2][2]; _Bool b[2][4]; double _Complex z[1][2]; };\n"
+        "static float g(float (*r)[2]) { return r[1][0]; }\n"
+        "uint32_t f(struct fl *p, uint32_t k) { p->f[1][0] = (float)k; void *b = p->b; void *z = p->z;"
+        " return (uint32_t)g(p->f) + (uint32_t)(b != 0) + (uint32_t)(z != 0); }\n",
+        "uint32_t f(struct s *p) { return (uint32_t)sizeof((uint8_t (*)[3])p->m) + (uint32_t)sizeof p->m"
+        " + (uint32_t)sizeof *p->m; }\n",
+        "uint32_t f(struct fn *p, uint32_t k) { static uint8_t blk[4][3]; p->rows = (uint8_t (*)[3])(void *)blk;"
+        " p->rows[k & 3u][2] = 7; blk[1][0] = (uint8_t)k; return blk[k & 3u][2] + rs((uint8_t (*)[3])blk, 1)"
+        " + (uint32_t)((uint8_t (*)[3])0 == 0); }\n",
+        "static uint8_t buf[2][3];\nstatic void *g = (uint8_t (*)[3])buf;\n"
+        "uint32_t f(uint32_t k) { return (uint32_t)(g != 0) + k; }\n",
+        "typedef struct { char name[8]; int np; char params[4][8]; } MacroDef;\n"
+        "typedef struct { char name[8]; int np; char (*params)[8]; } Macro;\n"
+        "static int pidx(const Macro *m, uint32_t n) { for (int q = 0; q < m->np; q++)"
+        " if (strlen(m->params[q]) == n) return q; return -1; }\n"
+        "uint32_t f(uint32_t k) { static char blk[64]; MacroDef m; Macro t; memset(&m, 0, sizeof m); m.np = 2;"
+        " m.params[0][0] = (char)(k ? 120 : 0); size_t pl = (size_t)m.np * 8u; memcpy(blk, m.params, pl);"
+        " t.np = m.np; t.params = (char (*)[8])(void *)blk; return (uint32_t)pidx(&t, 1) + 2u; }\n",
+    )
+)
+_ROW_ARITH = "arithmetic on a multi-dimensional array is not yet supported"
+_ROW_SELECT = "a multi-dimensional array operand of `?:` is not yet supported"
+_MEMBER_ROWS = "a multi-dimensional member array used as a value is not yet supported"
+#: ... and the forms refused alike: arithmetic on either, the row the cast's value points at and its subscripts, a
+#: compound literal of the type, a cast to a pointer to a row of no scalar or of two dimensions, a member array of three
+#: dimensions or of rows of no scalar, and `?:` of one -- which the oracle had refused for the arithmetic's reason
+_CSUB2F_REFUSED = tuple(
+    (_CSUB2F_HEAD + body, why)
+    for body, why in (
+        ("uint32_t f(struct s *p) { return rs(p->m + 1, 0); }\n", _ROW_ARITH),
+        ("uint32_t f(struct s *p) { return rs((uint8_t (*)[3])p->m + 1, 0); }\n", _ROW_ARITH),
+        ("uint32_t f(struct s *p) { uint8_t *r = *(uint8_t (*)[3])p->m; return r[0]; }\n", ROW_VALUE),
+        ("uint32_t f(struct s *p) { uint8_t *r = *p->m; return r[0]; }\n", ROW_VALUE),
+        ("uint32_t f(struct s *p) { return ((uint8_t (*)[3])p->m)[1][2]; }\n", ROW_CAST_INDEX),
+        ("uint32_t f(struct s *p) { uint8_t *r = ((uint8_t (*)[3])p->m)[1]; return r[0]; }\n", ROW_CAST_INDEX),
+        ("uint32_t f(struct s *p) { ((uint8_t (*)[3])p->m)[1][2] = 5; return 0; }\n", ROW_CAST_INDEX),
+        ("uint32_t f(void) { return rs((uint8_t (*)[3]){0}, 0); }\n", ROW_PTR_PLACE),
+        ("uint32_t f(struct s *p) { return (void *)p == (uint8_t (*)[2][3])p; }\n", ROW_PTR_ELEM),
+        ("uint32_t f(struct s *p) { return (void *)p == (volatile uint8_t (*)[3])p; }\n", ROW_PTR_ELEM),
+        ("uint32_t f(struct s *p) { return (void *)p == (_Atomic uint32_t (*)[3])p; }\n", ROW_PTR_ELEM),
+        ("uint32_t f(struct s *p) { return (void *)p == (struct fn (*)[3])p; }\n", ROW_PTR_ELEM),
+        ("uint32_t f(struct s *p) { return (void *)p == (void (*)[3])p; }\n", ROW_PTR_ELEM),
+        ("uint32_t f(struct s *p) { return (void *)p == (uint8_t (*)[70000])p; }\n", ROW_PTR_ELEM),
+        ("uint32_t f(struct s *p) { return (void *)p == (_BitInt(12) (*)[3])p; }\n", ROW_PTR_ELEM),
+        ("typedef uint8_t row_t[3];\nuint32_t f(struct s *p) { return (void *)p == (row_t (*)[3])p; }\n",
+         ROW_PTR_ELEM),
+        ("struct d3 { uint8_t m[2][2][2]; };\nuint32_t f(struct d3 *p) { void *v = p->m; return v != 0; }\n",
+         _MEMBER_ROWS),
+        ("struct q { struct fn m[2][2]; };\nuint32_t f(struct q *p) { void *v = p->m; return v != 0; }\n",
+         _MEMBER_ROWS),
+        ("struct q { uint8_t *m[2][2]; };\nuint32_t f(struct q *p) { void *v = p->m; return v != 0; }\n",
+         _MEMBER_ROWS),
+        ("struct q { volatile uint8_t m[2][2]; };\n"
+         "uint32_t f(struct q *p) { volatile void *v = p->m; return v != 0; }\n", _MEMBER_ROWS),
+        ("struct q { _Atomic uint32_t m[2][2]; };\nuint32_t f(struct q *p) { void *v = p->m; return v != 0; }\n",
+         _MEMBER_ROWS),
+        ("uint32_t f(struct s *p, struct s *q, uint32_t k) { return rs(k ? p->m : q->m, 0); }\n", _ROW_SELECT),
+        ("uint32_t f(struct fn *p, struct fn *q, uint32_t k) { return rs(k ? p->rows : q->rows, 0); }\n",
+         _ROW_SELECT),
+        ("uint32_t f(uint32_t k) { static uint8_t a[2][3], b[2][3]; return rs(k ? a : b, 0); }\n", _ROW_SELECT),
+    )
+)  # fmt: skip
+
+
+def test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails():
+    """CSUB-2f. A two-dimensional member array of scalars used as a value is the pointer to its first row, a `T (*)[N]`
+    -- the type of a member `T (*m)[N]`, a pointer whose `[k][j]` steps by the row -- where both rails had refused it,
+    and a cast to that type, `(T (*)[N])p`, is one too, where both had refused the type name. Each form lowers alike,
+    runs as the host compiler's build on both rails and compiles as C11 strictly. Arithmetic on either, the row the cast
+    points at and a subscript of it, a compound literal of the type, a row of no scalar or of two dimensions and `?:` of
+    one are refused alike -- `?:` for the operand's reason on both rails now, where the oracle had given the
+    arithmetic's. With them, and with `struct tm` and `gmtime` in `<time.h>`, `bcir_cpp.c` reaches R18 on both rails,
+    which refuses its three recursive walks: the one refusal left in the unit."""
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    host = _glibc_host_target() is not None
+    with tempfile.TemporaryDirectory() as d:
+        for n, src in enumerate(_CSUB2F_LOWERED):
+            summary, r, entry = _oracle(src)
+            assert " ok=1 " in summary, (src[-300:], summary)
+            if exe is None:
+                continue
+            path = os.path.join(d, f"s{n}.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (src[-300:], twin_summary, summary)
+            if not host:
+                continue
+            oracle_emit = "\n".join(r.emitted.values())
+            for rail, emit in (("oracle", oracle_emit), ("twin", twin_emit)):
+                assert _equiv(r.source, emit, entry) == "MATCH", (rail, src[-300:], emit[-500:])
+            _emits_compile_strictly(d, r.source, {"oracle": oracle_emit, "twin": twin_emit})
+        for n, (src, why) in enumerate(_CSUB2F_REFUSED):
+            assert _oracle_refusal(src) == why, (src[-200:], _oracle_refusal(src))
+            if exe is None:
+                continue
+            path = os.path.join(d, f"r{n}.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            run = subprocess.run([exe, path], capture_output=True, text=True)
+            assert run.returncode > 0 and why in run.stdout + run.stderr, (
+                src[-200:],
+                run.stdout[:300],
+            )
+    text = open(os.path.join(_C, "bcir_cpp.c"), encoding="utf-8").read()
+    r = compile_unit(text, check_clang=False, search_paths=[_C], filename="bcir_cpp.c")
+    assert not r.r18_ok and any("recursive call cycle" in g.message for g in r.diagnostics), (
+        r.diagnostics
+    )
+    if _CC:
+        cc = _build_bcir_cc(_session_build_dir())
+        run = subprocess.run(
+            [cc, "-I", _C, os.path.join(_C, "bcir_cpp.c")], capture_output=True, text=True
+        )
+        assert run.returncode == 1 and "verify error: R18: recursive call cycle" in run.stderr, (
+            run.stdout,
+            run.stderr,
+        )
+
+
+#: `struct tm`'s size and alignment, and each member's offset (CSUB-2f): the nine ISO C `int`s, and the zone's offset
+#: and name every library but the UCRT adds, spelled as glibc spells them in strict ISO C
+_TM_MEMBERS = (
+    "tm_sec", "tm_min", "tm_hour", "tm_mday", "tm_mon", "tm_year", "tm_wday", "tm_yday", "tm_isdst",
+)  # fmt: skip
+
+
+def _tm_exprs(windows: bool) -> dict:
+    exprs = {"s_tm": "sizeof(struct tm)", "a_tm": "_Alignof(struct tm)"}
+    for m in _TM_MEMBERS + (() if windows else ("__tm_gmtoff", "__tm_zone")):
+        exprs[f"o_{m}"] = f"offsetof(struct tm, {m})"
+    return exprs
+
+
+#: A day's broken-down time, as `bcir_cpp.c` reads one for `__DATE__` and `__TIME__`: each rail's emit reads the
+#: members of the structure the C library fills at the rails' offsets
+_CSUB2F_TIME = (
+    "#include <stdint.h>\n#include <time.h>\nuint32_t f(uint32_t x) { time_t t = (time_t)(x % 20000u) * 86413;\n"
+    "  struct tm *m = gmtime(&t); if (!m) return 0u;\n"
+    "  return (uint32_t)m->tm_year * 100000u + (uint32_t)m->tm_yday * 100u + (uint32_t)m->tm_wday * 10u\n"
+    "    + (uint32_t)m->tm_mon + (uint32_t)m->tm_mday + (uint32_t)m->tm_hour + (uint32_t)m->tm_min\n"
+    "    + (uint32_t)m->tm_sec + (uint32_t)m->tm_isdst; }\n"
+)
+
+
+def test_the_broken_down_time_lays_out_as_the_c_library_on_every_target():
+    """CSUB-2f. `<time.h>`'s `struct tm` on both rails, beside `gmtime`, `localtime` and `mktime`: ISO C's nine `int`s in
+    the order every C library lays them out -- the UCRT's whole structure -- and glibc's and musl's `__tm_gmtoff` and
+    `__tm_zone` after them on every other target, as glibc spells them in strict ISO C (one text on both rails, held with the other library
+    headers: `_LIBC_HEADERS`). The emit reads a member at its offset, so the layout is held three ways: Clang's layout
+    of the rails' text is asserted in a unit both rails compile for each target; on a glibc host, Clang's layout of the
+    C library's own `<time.h>` is the rails' for the host's target, and on an x86-64 one for i386 too; and a day's
+    broken-down time, read as `bcir_cpp.c` reads one, lowers alike and runs as the host compiler's build on both
+    rails."""
+    from bcir.frontends.cfront import stdheaders
+    from bcir.frontends.cfront.abi import TARGETS
+
+    clang = shutil.which("clang")
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    layouts = {}
+    for name, abi in TARGETS.items():
+        windows = name.endswith("windows")
+        text = stdheaders.header_text("time.h", abi)
+        assert ("__tm_gmtoff" in text) == (not windows), (name, text)
+        if clang is None:
+            continue
+        exprs = _tm_exprs(windows)
+        layouts[name] = values = _clang_posix_layout(
+            clang,
+            abi,
+            "#include <stddef.h>\n" + stdheaders.clang_source(text),
+            "-ffreestanding",
+            exprs=exprs,
+        )
+        # nine ints, the rest after them at the alignment of a `long` and of a pointer
+        assert values["o_tm_isdst"] == 32 and values["s_tm"] == (
+            36 if windows else 36 + (-36 % abi.long_size) + abi.long_size + abi.pointer_size
+        ), (name, values)
+        check = (
+            "#include <stdint.h>\n#include <stddef.h>\n#include <time.h>\n"
+            + "".join(f'_Static_assert({e} == {values[k]}, "{k}");\n' for k, e in exprs.items())
+            + "uint32_t f(uint32_t x) { return x + (uint32_t)sizeof(struct tm); }\n"
+        )
+        oracle = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "bcir.frontends.cfront",
+                "--target",
+                name,
+                "-fsyntax-only",
+                "/dev/stdin",
+            ],
+            input=check,
+            capture_output=True,
+            text=True,
+        )
+        assert oracle.returncode == 0, (name, oracle.stdout + oracle.stderr)
+        if exe is not None:
+            assert _twin_line(exe, check, "--target", name)[0] == 0, (
+                name,
+                _twin_line(exe, check, "--target", name),
+            )
+    host = _glibc_host_target()
+    if clang is not None and host is not None:
+        real = "#include <stddef.h>\n#include <time.h>\n"
+        assert (
+            _clang_posix_layout(clang, TARGETS[host], real, exprs=_tm_exprs(False)) == layouts[host]
+        ), host
+        biarch = "/usr/include/x86_64-linux-gnu"
+        if host == "x86_64-linux" and os.path.exists(
+            os.path.join(biarch, "bits", "types", "struct_tm.h")
+        ):
+            with tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, "gnu"))
+                open(os.path.join(d, "gnu", "stubs-32.h"), "w").close()
+                i386 = _clang_posix_layout(
+                    clang,
+                    TARGETS["i386-linux"],
+                    real,
+                    "-isystem",
+                    d,
+                    "-isystem",
+                    biarch,
+                    exprs=_tm_exprs(False),
+                )
+            assert i386 == layouts["i386-linux"], i386
+    summary, r, entry = _oracle(_CSUB2F_TIME)
+    assert " ok=1 " in summary, summary
+    if exe is None or host is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "tm.c")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(_CSUB2F_TIME)
+        twin_summary, twin_emit = _c_run(exe, path)
+        assert twin_summary == summary, (twin_summary, summary)
+        oracle_emit = "\n".join(r.emitted.values())
+        for rail, emit in (("oracle", oracle_emit), ("twin", twin_emit)):
+            assert _equiv(r.source, emit, entry) == "MATCH", (rail, emit[-500:])
+        _emits_compile_strictly(d, r.source, {"oracle": oracle_emit, "twin": twin_emit})
 
 
 def test_atomic_flag_lowers_alike_and_runs_as_clangs_build_on_both_rails():

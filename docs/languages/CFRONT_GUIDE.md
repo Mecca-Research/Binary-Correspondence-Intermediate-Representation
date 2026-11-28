@@ -649,6 +649,9 @@ _mm_sfence();                      //                   store (release) fence ->
 - A pointer-to-array member `T (*m)[N]` -- `bcir_cir.h`'s `char (*calls)[BCIR_CIR_NAME]` -- a pointer to a row of N
   scalars: `p->m[k][j]` read, stored, stepped and addressed, `sizeof *p->m` the row, and the pointer tested, copied,
   taken from a two-dimensional array and passed to a row-pointer parameter (CSUB-2d).
+- A two-dimensional member array of scalars used as a value -- `memcpy(blk, m.params, pl)` of a `char params[16][64]`
+  -- the pointer to its first row, the `T (*)[N]` such a member is: cast, compared, copied from, passed and stored;
+  and a cast to that type, `(char (*)[64])(void *)blk`, whose value is stored, passed and compared (CSUB-2f).
 - A struct or union a prototyped callee returns -- `c = admit(buf, n)`, `mk(x).b`, `sum(mk(x))` -- the aggregate
   value, as a defined callee's is; and `->` or `[]` after a pointer one returns, `mkp(x)->a` (CSUB-2). A prototype
   whose return is qualified at its top level, `const uint32_t g(void);`, keeps the qualifier in the emit's
@@ -838,7 +841,10 @@ These are reported as diagnostics, or — with `--fallback` — as a fallback-to
 - The row `*` designates -- `*p->m` of a pointer-to-array member, `*rows` of a row-pointer parameter, `*t` of a
   two-dimensional array -- `typeof` of a row, and a row of rows, structs or pointers (`partial indexing of a
   multi-dimensional array (a row used as a value) is not yet supported`); a row's address, `&t[1]` (`the address of a
-  row of a multi-dimensional array is not supported`); and arithmetic on a pointer to an array. A pointer to an array of no scalar, of a qualified or
+  row of a multi-dimensional array is not supported`); and arithmetic on a pointer to an array, or `?:` of one (``a
+  multi-dimensional array operand of `?:` is not yet supported``). A subscript of a cast to one, `((T (*)[N])p)[k]`
+  (`a subscript of a cast to a pointer to an array is not supported`), a member array of three dimensions or of rows
+  of no scalar used as a value. A pointer to an array of no scalar (`void` and `va_list` among them), of a qualified or
   `_BitInt` scalar, of two dimensions, or longer than 65535 (`a pointer to an array is supported only as a pointer to
   one row of at most 65535 scalars`); and one at file scope, in a typedef (`a pointer to an array is supported only as
   a parameter or a member`) or as a block object (CSUB-2d).

@@ -572,12 +572,31 @@ def _timespec(abi: TargetABI) -> list[str]:
     ]
 
 
+#: ISO C's broken-down time (C11 7.27.1p4): its nine `int`s, in the order every C library lays them out (CSUB-2f)
+_TM_FIELDS = "int tm_sec; int tm_min; int tm_hour; int tm_mday; int tm_mon; int tm_year; int tm_wday; int tm_yday; int tm_isdst;"
+
+
+def _tm(abi: TargetABI) -> list[str]:
+    """`struct tm` as the target's C library lays it out, and the three calls that make one or read one: the UCRT's is
+    the nine `int`s alone, glibc's and musl's add the zone's offset and its name after them -- `__tm_gmtoff` and
+    `__tm_zone`, as musl names them and glibc does in strict ISO C, which these headers are (glibc's `tm_gmtoff` is a
+    `_DEFAULT_SOURCE` spelling; the twin's `h_tm`)."""
+    zone = "" if _windows(abi) else " long __tm_gmtoff; const char *__tm_zone;"
+    return [
+        f"struct tm {{ {_TM_FIELDS}{zone} }};",
+        "struct tm *gmtime(const time_t *);",
+        "struct tm *localtime(const time_t *);",
+        "time_t mktime(struct tm *);",
+    ]
+
+
 def _time(abi: TargetABI) -> list[str]:
     out = [
         *_timespec(abi),
         "#define TIME_UTC 1",
         "int timespec_get(struct timespec *, int);",
         "time_t time(time_t *);",
+        *_tm(abi),
     ]
     if not _windows(abi):  # POSIX's clocks; the UCRT has none
         out += [

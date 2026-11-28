@@ -313,6 +313,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — CSUB-2f: a two-dimensional member array used as a value, a cast to a row pointer, and `struct tm`.**
+  - A two-dimensional member array of scalars is the pointer to its first row, the `T (*)[N]` a member `T (*m)[N]`
+    is (CSUB-2d), and `(T (*)[N])p` is a cast to that type, on both rails. Both rails had refused each. They are the
+    forms `bcir_cpp.c` copies and stores its macro parameters with.
+  - Refused alike: arithmetic on either; the row the cast points at, and a subscript of it, which the oracle had
+    emitted uncompilably and the twin had read as an element; a compound literal of the type; a member array of three
+    dimensions or of rows of no scalar.
+  - `?:` of a multi-dimensional arm is refused for the operand's reason on both rails; the oracle had given the
+    arithmetic's.
+  - The rows a pointer to an array may point at are one predicate per rail, for a member and a cast alike. The twin
+    had refused a `va_list` row the oracle took, and neither had refused a `void` row, which Clang does.
+  - `<time.h>` carries `struct tm`, `gmtime`, `localtime` and `mktime`, laid out per target and held as
+    `struct stat` is: the UCRT's nine `int`s, and glibc's `__tm_gmtoff` and `__tm_zone` after them elsewhere.
+  - `bcir_cpp.c` now reaches R18 on both rails, which refuses its three recursive walks: the one refusal left. A build
+    without the cycle check gives one digest on both rails. The ratchet stays at 65 of 68, its record naming the
+    walks.
+  - **Standing faults.** `cfront-csub2f.json`, 27, each swept RED. CS2D7-9, CS2D23-25, HC7 and T51 were re-anchored
+    to the code they mutate and swept.
+
 - **2026-11-28 — REVIEW-829a: Codex's four findings on the ready PR, each verified against the tree and fixed with a
   witness that fails without the fix.**
   - **The exposition read a NULL name.** `bcir_prom_write` ordered each series name against the one before it

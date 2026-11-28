@@ -1090,6 +1090,9 @@ static int td_ptr_qual(CC *c, bcir_ctype *ty, int cst, int vol){
  * -- would decay to a pointer the value model does not spell (the oracle's `ROW_*`). */
 #define CC_ROW_PTR_ELEM "a pointer to an array is supported only as a pointer to one row of at most 65535 scalars"
 #define CC_ROW_PTR_PLACE "a pointer to an array is supported only as a parameter or a member"
+/* ... and the value of a cast to one, `(T (*)[N])p` (CSUB-2f), used as a base: `((T (*)[N])p)[k]` designates a row, which
+ * the cast base's flat subscript would read as an element (the oracle's `ROW_CAST_INDEX`) */
+#define CC_ROW_CAST_INDEX "a subscript of a cast to a pointer to an array is not supported"
 #define CC_ROW_VALUE "partial indexing of a multi-dimensional array (a row used as a value) is not yet supported"
 /* `typeof` of an expression where no function's scope types it: a member's type, a global's, a typedef's, a function's
  * return type. The oracle resolves those without the function's names (`_resolve_member_type`, its `_typedef`), and the
@@ -1400,6 +1403,14 @@ static int fp_decl_at(CC *c, int abstract){
   if(!tok_is(tat(c,k),")") || !tok_is(tat(c,k+1),"(")) return 0;
   return k;
 }
+/* Whether `ty [d]` (`nd` dimensions; `btd` a typedef'd array's) is a row a pointer to an array may point at -- a
+ * member's `T (*m)[N]` (CSUB-2d) and a cast's `(T (*)[N])` (CSUB-2f) alike: one dimension of 1 to 65535 plain scalars,
+ * not a pointer, a typedef'd array, a struct, a function pointer, a volatile, `_Atomic` or `_BitInt` one, a `va_list` or
+ * `void` (CC_ROW_PTR_ELEM; the oracle's `_row_ptr_rows_ok`). */
+static int row_ptr_row_ok(const bcir_ctype *ty, int btd, int nd, long long d){
+  return nd==1 && d>0 && d<=65535 && ty->kind==0 && !btd && !ty->is_volatile && !ty->is_atomic && ty->bit_width<=0
+         && !ty->is_valist && !(ty->size==0 && !ty->is_float);
+}
 static int row_ptr_at(CC *c, int k){
   const tok *n=tat(c,k+2);
   return tok_is(tat(c,k),"(") && tok_is(tat(c,k+1),"*") && n->k==T_ID && !tok_is(n,"const") && !tok_is(n,"volatile")
@@ -1594,8 +1605,7 @@ static int p_struct_body_in(CC *c) {
         c->i+=2; nm=adv(c); c->i++;       /* `( *`, the name, `)` */
         int nd=0; long long d=0;
         while(is(c,"[")){ c->i++; d=is(c,"]") ? 0 : ce_dim(c,0); if(c->failed) return -1; eat(c,"]"); nd++; }
-        if(nd!=1 || d<=0 || d>65535 || ty.kind!=0 || btd || ty.is_volatile || ty.is_atomic || ty.bit_width>0 || ty.is_valist){
-          fail(c,CC_ROW_PTR_ELEM); return -1; }
+        if(!row_ptr_row_ok(&ty,btd,nd,d)){ fail(c,CC_ROW_PTR_ELEM); return -1; }
         ty.kind=2; ty.ptr_depth=1; row_n=(int)d;
       } else
       if(is(c,"(") && tat(c,c->i+1)->k==T_PUN && tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='*'
@@ -3190,6 +3200,8 @@ static uint32_t emit_cast(CC *c, uint32_t v, const bcir_ctype *tyin, int si){
              : ty.is_float ? tempf(c, ty.size)                  /* a float cast -> a float temp */
              : ty.bit_width>0 ? tempbi(c, ty.bit_width, ty.signd?1:0)   /* a C23 `_BitInt(N)` cast */
                           : tempi(c, ty.size?ty.size:4, ty.signd?1:0);   /* an integer cast */
+  if(ty.kind==2 && ty.nadims==2 && ty.adims[1]>0 && c->fn->n_res)
+    c->fn->res[c->fn->n_res-1].row_n=(uint16_t)ty.adims[1];   /* `(T (*)[N])p`: a pointer to a row (CSUB-2f) */
   if(ty.is_bool && !ty.is_float && ty.kind!=2 && c->fn->n_res)
     c->fn->res[c->fn->n_res-1].is_bool=1;    /* a bool cast -> a _Bool temp (normalizes to 0/1) */
   if(ty.is_plain_char && !ty.is_float && !ty.is_complex && ty.kind==0 && ty.bit_width==0 && c->fn->n_res)
@@ -4376,8 +4388,19 @@ static field member_descend(CC *c, field f) {
  * ADDRESS, the `c.addrof` `&s.m` emits, typed `T *` -- never a load of that element, which the member read had
  * emitted (an uncompilable `return s.a;`, and a silent element value under a cast to an integer). A
  * multi-dimensional member array would decay to a row pointer the value model cannot spell (CF-DECAY). */
+/* The row of a two-dimensional member array of scalars, `T m[A][N]`: its N, which the array decays to a pointer to the
+ * row of as a value (CSUB-2f) -- the rows a member `T (*m)[N]` points at (CC_ROW_PTR_ELEM): of a plain scalar, not a
+ * pointer, a struct, a function pointer, a volatile, `_Atomic` or `_BitInt` one, at most 65535 of them; 0 for any other
+ * member (the oracle's `_row_of_scalars`). */
+static int row_of_scalars(const field *mf){
+  if(mf->nadims!=2 || mf->adims[1]<=0 || mf->adims[1]>65535) return 0;
+  if(mf->is_ptr || mf->elem_ptr || mf->elem_sidx>=0 || mf->sidx>=0 || mf->fp_sig || mf->is_volatile || mf->is_atomic
+     || mf->bit_width>0) return 0;
+  return mf->adims[1];
+}
 static uint32_t member_array_value(CC *c, const venv *base, const field *mf){
-  if(mf->nadims>1){ fail(c,"a multi-dimensional member array used as a value is not yet supported"); return 0; }
+  int row=row_of_scalars(mf);
+  if(mf->nadims>1 && !row){ fail(c,"a multi-dimensional member array used as a value is not yet supported"); return 0; }
   uint32_t t;
   if(mf->elem_ptr){                                 /* an array of pointers: a pointer to its first pointer */
     t=add_res(c,BCIR_DOM_RAM, mf->ptee_size?mf->ptee_size:4, 1,0,BCIR_RK_POINTER,"");
@@ -4392,6 +4415,7 @@ static uint32_t member_array_value(CC *c, const venv *base, const field *mf){
       tr->is_float=(uint8_t)(mf->is_float?1:0); tr->is_complex=(uint8_t)(mf->is_complex?1:0);
       tr->is_bool=(uint8_t)(mf->is_bool?1:0); tr->is_plain_char=(uint8_t)(mf->is_plain_char?1:0);
       tr->is_atomic=(uint8_t)(mf->is_atomic?1:0);
+      tr->row_n=(uint16_t)row;                      /* `s.m` of a `T m[A][N]`: a `T (*)[N]`, its first row's (CSUB-2f) */
       if(mf->elem_sidx>=0) fits(c,tr->agg,sizeof tr->agg,"%s %s",c->s[mf->elem_sidx].is_union?"union":"struct",c->s[mf->elem_sidx].tag); }
   }
   bcir_claim *cl=new_claim(c,"c.addrof",BCIR_OP_ADD);
@@ -4499,7 +4523,8 @@ static int paren_deref_base(CC *c, uint32_t *ptr, field *pf){
     if(c->i!=close){ fail(c,")"); return 0; }
     c->i++;
     const bcir_resource *cr=res_of(c->fn,p);
-    if(!cr || cr->kind!=BCIR_RK_POINTER || cr->is_funcptr){ fail(c,"unsupported base expression Cast"); return 0; } }
+    if(!cr || cr->kind!=BCIR_RK_POINTER || cr->is_funcptr){ fail(c,"unsupported base expression Cast"); return 0; }
+    if(cr->row_n){ fail(c,CC_ROW_CAST_INDEX); return 0; } }   /* `((T (*)[N])p)[k]`: a row, no element (CSUB-2f) */
   const bcir_resource *r=res_of(c->fn,p); if(!r){ fail(c,CC_DEREF_NOT); return 0; }
   memset(pf,0,sizeof *pf); pf->sidx=-1; pf->elem_sidx=-1;
   pf->is_ptr=1; pf->size=cc_abi(c)->pointer_size; pf->access_bytes=pf->size;
@@ -6586,8 +6611,23 @@ static int byte_off_access(CC *c,venv *base,field *f){
  * as the oracle refuses it (`TYPE_NAME_NAMED`). An array of them, `(R (*[N])(P))`, comes back with its dimensions in
  * `nadims`/`adims`, outermost first, which each caller takes as the type name's own (`fp_name_dims`). 1 after a
  * failure. */
+/* `( * ) [` at token `k`: the abstract declarator of a pointer-to-array type name, `T (*)[N]` (C11 6.7.7), which an
+ * abstract function-pointer one, `T (*)(P)`, shares its first three tokens with (the oracle's `_row_ptr_type_name_at`). */
+static int row_ptr_name_at(CC *c, int k){
+  return tok_is(tat(c,k),"(") && tok_is(tat(c,k+1),"*") && tok_is(tat(c,k+2),")") && tok_is(tat(c,k+3),"[");
+}
 static int p_cast_type(CC *c, bcir_ctype *ty, int *si){
   if(p_type(c,ty,si)) return 1;
+  if(row_ptr_name_at(c,c->i)){                     /* `(T (*)[N])p`: a pointer to a row, as a member `T (*m)[N]` is
+                                                    * (CSUB-2f), of the same rows (CC_ROW_PTR_ELEM); a compound literal
+                                                    * of it is no cast (CC_ROW_PTR_PLACE) */
+    int btdd[3], btd=td_dims_of(c,btdd); (void)btdd;
+    c->i+=3; int nd=0; long long d=0;
+    while(is(c,"[")){ c->i++; d=is(c,"]") ? 0 : ce_dim(c,0); if(c->failed) return 1; eat(c,"]"); nd++; }
+    if(!row_ptr_row_ok(ty,btd,nd,d)){ fail(c,CC_ROW_PTR_ELEM); return 1; }
+    if(is(c,")") && tok_is(tat(c,c->i+1),"{")){ fail(c,CC_ROW_PTR_PLACE); return 1; }
+    ty->kind=2; ty->ptr_depth=1; ty->nadims=2; ty->adims[0]=0; ty->adims[1]=(int)d; ty->adims[2]=0;
+    return 0; }
   if(!fp_decl_at(c,1)) return 0;
   bcir_ctype fp; int stars, dims[3], nd; tok nm;
   if(fp_inline_decl(c,ty,*si,&fp,&stars,dims,&nd,&nm)) return 1;
