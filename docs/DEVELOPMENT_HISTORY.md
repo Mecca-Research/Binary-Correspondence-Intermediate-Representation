@@ -313,6 +313,29 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — CF-TAGREALLOC: the twin's pointers into its struct table, held across a parse that grows it.**
+  - The twin keeps every struct and union in one growing table (`c->s`). At five places it held a pointer into that
+    table across a parse that can declare a new tag, and declaring one grows the table (`struct T *` declares T,
+    C11 6.7.2.3p8), so the pointer outlived the block it pointed into:
+    - a struct's definition, over its members' types, dimensions, widths and alignments;
+    - `offsetof`'s member, over a subscript;
+    - an array of structs' element, over its member array's subscripts;
+    - a member function pointer, over its call's arguments, through a loaded pointer and through an object.
+
+    Each now names the entry by its index, or copies it before the parse. O2c's `bcir_cpp.c`, whose state's member
+    list declares two tags, found the first under ASan. An audit of every pointer the twin takes into a table it
+    grows, against every call that can grow that table, found the other four, and none in its other tables.
+  - **Witnesses.** `cfront_sec_tagrealloc.c` doubles the table at each place, so the table grows there whatever its
+    growth policy. On the old twin ASan reports a use-after-free at each; `tools/c/sanitize_cfront.sh` compiles it
+    clean, leak check on. The memory-discipline harness gains a moving allocator (`--cfront-moving`): every growth
+    moves its block and poisons the bytes it leaves, so a held pointer reads poison on any host with no sanitizer,
+    and each unit must compile as it does under the default allocator. The old twin crashes there on the fixture.
+    `check_memory_discipline.sh` runs the whole `cfront_*.c` corpus through it, plain and under ASan, and
+    `test_the_twin_holds_no_pointer_into_a_table_across_its_growth` holds the fixture's summary and digest to the
+    oracle's and the corpus to agreement.
+  - **Standing faults.** `cfront-tagrealloc.json`, 5, one a place, each swept RED. CL6 (`cfront-calls.json`) and
+    T5 (`cfront-gaps.json`) are re-anchored to the code they mutate and swept.
+
 - **2026-11-28 — CSUB-2f: a two-dimensional member array used as a value, a cast to a row pointer, and `struct tm`.**
   - A two-dimensional member array of scalars is the pointer to its first row, the `T (*)[N]` a member `T (*m)[N]`
     is (CSUB-2d), and `(T (*)[N])p` is a cast to that type, on both rails. Both rails had refused each. They are the

@@ -1650,6 +1650,9 @@ static int p_struct_body_in(CC *c) {
        * (1/2/4/8 bytes) so it packs into the `_BitInt(N)` storage unit LSB-first exactly like a standard-int
        * bitfield of that size (byte-identical to Clang); a PLAIN `_BitInt(N)` member likewise uses that slot.
        * Either way the member's exact width rides in f->bit_width so the load/store + emit spell `_BitInt(N)`. */
+      S=&c->s[my];   /* re-fetch: the declarator's type, dimensions, width and alignment above can each name a new
+                      * tag (`struct T *m`, `void (*m)(struct T *)`, `m[sizeof(struct T *)]`), and declaring
+                      * one grows c->s -- the sdef this definition fills is named by its index, never held */
       if(S->nf>=MAXFLD){ fail(c,"too many struct members"); return -1; }   /* f[] embedded; guarded */
       int arr=arr_count>0 || nadims>0;                 /* an array member, a zero-length (`T m[0]`) or flexible
                                                         * (`T m[]`) one too: dimensions, whatever their product */
@@ -4206,11 +4209,14 @@ static int aos_member_array_x(CC *c, venv *v, uint32_t lin, field *af, uint32_t 
   if(m.elem_sidx>=0 || m.elem_ptr || nd>3){ fail(c,"a subscript of an array-of-structs member array is not supported"); return -1; }
   if(sub_group_count(c,j+2)!=nd-(pad!=0)){ fail(c,"partial indexing of a struct member array is not yet supported"); return -1; }
   if(m.size<=0 || ES->size%m.size){ fail(c,"an array-of-structs member array whose element does not divide the struct"); return -1; }
+  const int esz=ES->size;                              /* the element's size, read before the subscripts: they can
+                                                       * name a new tag (`sizeof(struct T *)`), whose declaration
+                                                       * grows c->s, and ES and S point into it */
   c->i=j+2;                                            /* `.s.m` */
   uint32_t lm=member_arr_index_x(c,&m,pad);
   if(c->failed) return -1;
   uint32_t k=temp(c,4); bcir_claim *kc=new_claim(c,"c.const",BCIR_OP_LOAD);
-  if(kc){kc->n_wr=1;kc->wr[0]=k;kc->n_imm=1;kc->imm[0]=ES->size/m.size;}
+  if(kc){kc->n_wr=1;kc->wr[0]=k;kc->n_imm=1;kc->imm[0]=esz/m.size;}
   uint32_t m1=temp(c,4); bcir_claim *mc=new_claim(c,"c.bin.mul",BCIR_OP_MUL);
   if(mc){mc->n_rd=2;mc->rd[0]=lin;mc->rd[1]=k;mc->n_wr=1;mc->wr[0]=m1;}
   uint32_t a1=temp(c,4); bcir_claim *ac=new_claim(c,"c.bin.add",BCIR_OP_ADD);
@@ -4612,11 +4618,13 @@ static uint32_t postfix_ptr_chain(CC *c, uint32_t ptr, int psidx, field pfld) {
       b.type.is_volatile=(uint8_t)(pfld.ptee_volatile?1:0);   /* a pointer to a volatile struct */
       if(is(c,"(")){     /* funcptr-member call through the loaded pointer: `d->ops->fn(args)` (#fnptrchain) */
         c->i++; uint32_t args[BCIR_CALL_MAX_ARGS]; int na;
+        field ff=S->f[fi];                               /* the funcptr field carries its captured return type --
+                                                          * copied before the arguments, which can name a new tag
+                                                          * (`(struct T *)p`) and so grow c->s, where S points */
         if(!p_call_args(c,args,&na)) return 0;
-        field ff=S->f[fi];                               /* the funcptr field carries its captured return type */
         null_pointer_sig(c,ff.fp_sig,args,na);           /* a null pointer argument: its parameter's pointer */
         uint32_t t = field_call_temp(c,&ff);             /* typed by the member's function type (CF-FPRET) */
-        char op[BCIR_CIR_OP]; fits(c,op,sizeof op,"c.call.imember:%s",S->f[fi].name);
+        char op[BCIR_CIR_OP]; fits(c,op,sizeof op,"c.call.imember:%s",ff.name);
         bcir_claim *cl=new_claim(c,op,BCIR_OP_GEM_DISPATCH);
         if(cl){cl->n_rd=(uint8_t)(na+1);cl->rd[0]=ptr;for(int k=0;k<na;k++)cl->rd[k+1]=args[k];
           cl->n_wr=(uint8_t)(ff.fp_ret_void?0:1);cl->wr[0]=t;cl->n_imm=1;cl->imm[0]=1;}   /* imm0=1: `ptr->fn(args)` */
@@ -5763,11 +5771,13 @@ static uint32_t postfix_lvalue(CC *c, venv *v){
     if(fi<0){fail(c,"unknown field");return 0;}
     if(is(c,"(")){     /* o->fnptr(args): fused indirect call via a funcptr struct member */
       c->i++; uint32_t args[BCIR_CALL_MAX_ARGS]; int na;
+      field ff=S->f[fi];                          /* the funcptr field carries its captured return type -- copied
+                                                   * before the arguments, which can name a new tag
+                                                   * (`(struct T *)p`) and so grow c->s, where S points */
       if(!p_call_args(c,args,&na)) return 0;
-      field ff=S->f[fi];                          /* the funcptr field carries its captured return type */
       null_pointer_sig(c,ff.fp_sig,args,na);      /* a null pointer argument: its parameter's pointer */
       uint32_t t = field_call_temp(c,&ff);        /* typed by the member's function type (CF-FPRET) */
-      char op[BCIR_CIR_OP]; fits(c,op,sizeof op,"c.call.imember:%s",S->f[fi].name);
+      char op[BCIR_CIR_OP]; fits(c,op,sizeof op,"c.call.imember:%s",ff.name);
       bcir_claim *cl=new_claim(c,op,BCIR_OP_GEM_DISPATCH);
       if(cl){cl->n_rd=(uint8_t)(na+1);cl->rd[0]=v->rid;for(int k=0;k<na;k++)cl->rd[k+1]=args[k];
         cl->n_wr=(uint8_t)(ff.fp_ret_void?0:1);cl->wr[0]=t;cl->n_imm=1;cl->imm[0]=arrow;}
@@ -6316,22 +6326,25 @@ static BCIR_NOINLINE int offsetof_value(CC *c,long long *off){
     if(!c->failed) fail(c,CC_OFFSETOF_NOT_AGG); return 0; }
   if(c->s[si].incomplete){ fail(c,CC_OFFSETOF_INCOMPLETE); return 0; }
   c->i++;
-  int cur=si, dim=0, need=1; long long o=0; const field *f=NULL;
+  int cur=si, dim=0, need=1, fs=-1, fi=-1; long long o=0; const field *f=NULL;
   for(;;){
     if(need){
       if(!isk(c,T_ID) || cur<0){ fail(c,CC_OFFSETOF_DESIGNATOR); return 0; }
-      tok fn=adv(c); const sdef *S=&c->s[cur]; int fi=-1;
+      tok fn=adv(c); const sdef *S=&c->s[cur]; fi=-1;
       for(int k=0;k<S->nf;k++) if((int)strlen(S->f[k].name)==fn.n && !strncmp(S->f[k].name,fn.s,(size_t)fn.n)){ fi=k; break; }
       if(fi<0){ fail(c,CC_OFFSETOF_DESIGNATOR); return 0; }
-      f=&S->f[fi];
+      fs=cur; f=&S->f[fi];
       if(f->bit_w>0){ fail(c,CC_OFFSETOF_BITFIELD); return 0; }
       o+=f->byte_off; dim=0; need=0;
       cur = farr(f) ? -1 : f->sidx;        /* a value struct member: what a `.` steps into */
     }
     if(is(c,".")){ c->i++; need=1; continue; }
     if(is(c,"[")){
-      long long k; c->i++;
+      long long k; c->i++; int held=f!=NULL;
       if(!ce_int(c,&k) || !eat(c,"]")) return 0;
+      f = held ? &c->s[fs].f[fi] : NULL;   /* re-fetch: the subscript can name a new tag (`sizeof(struct T *)`),
+                                            * whose declaration grows c->s -- the member is named by its
+                                            * struct's index and its own */
       if(!f || !farr(f) || dim>=(f->nadims>0?f->nadims:1) || k<0){ fail(c,CC_OFFSETOF_DESIGNATOR); return 0; }
       long long stride=f->size;
       for(int d=dim+1; d<f->nadims; d++) stride*=f->adims[d];

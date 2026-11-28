@@ -174,8 +174,8 @@
     {
       "expects": "test_brace_elision_runs_as_the_original_on_both_rails",
       "label": "T5 a[i].m[j] folds with the wrong stride",
-      "new": "kc->imm[0]=ES->size/m.size+1;}",
-      "old": "kc->imm[0]=ES->size/m.size;}",
+      "new": "kc->imm[0]=esz/m.size+1;}",
+      "old": "kc->imm[0]=esz/m.size;}",
       "path": "runtime/c/bcir_cfront.c"
     },
     {

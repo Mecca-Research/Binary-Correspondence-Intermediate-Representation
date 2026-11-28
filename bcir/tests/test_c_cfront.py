@@ -12083,27 +12083,26 @@ def test_the_twin_formats_no_name_into_a_field_that_could_cut_it():
     assert b.returncode == 0, b.stderr[-3000:]
 
 
-def test_the_emit_grows_whole_under_a_failing_allocator():
-    """CF-BUF: the twin's allocation-failure sweep (`runtime/c/test_memory_discipline.c`, run here for the C
-    frontend alone) fails every allocation a compile makes, in turn, under an injected allocator -- now over a unit
-    whose verified C outgrows the emit's first block several times and whose function-pointer parameters grow the
-    typedef prelude, and (CF-LINKTWIN) over the linkable artifact of that unit and of one taking every rendering the
-    linkable emit makes. Each failure is the whole compile's (`oom`): no unit, no emitted C (never a partial text),
-    every block released; the fault-free run emits the whole unit."""
-    if not _CC:
-        return
-    srcs = (
-        "test_memory_discipline.c",
-        "bcir_runtime_channel.c",
-        "bcir_cfront.c",
-        "bcir_cpp.c",
-        "bcir_verify.c",
-        "bcir_runtime.c",
-        "bcir_q8_model.c",
-        "bcir_decode.c",
-        "bcir_ai_kernels.c",
-        "bcir_llama.c",
-    )
+_MEMORY_DISCIPLINE_SRCS = (
+    "test_memory_discipline.c",
+    "bcir_runtime_channel.c",
+    "bcir_cfront.c",
+    "bcir_cpp.c",
+    "bcir_verify.c",
+    "bcir_runtime.c",
+    "bcir_q8_model.c",
+    "bcir_decode.c",
+    "bcir_ai_kernels.c",
+    "bcir_llama.c",
+)
+
+
+def _memory_discipline_exe() -> str:
+    """The memory-discipline harness (`runtime/c/test_memory_discipline.c` over the C front end and the units its
+    sweeps reach), built once a session for the tests that run it."""
+    cached = _BUILD_CACHE.get("memory_discipline")
+    if cached:
+        return cached
     exe = os.path.join(_session_build_dir(), "memory_discipline")
     b = subprocess.run(
         [
@@ -12113,7 +12112,7 @@ def test_the_emit_grows_whole_under_a_failing_allocator():
             "-ffp-contract=off",
             "-I",
             _C,
-            *(os.path.join(_C, s) for s in srcs),
+            *(os.path.join(_C, s) for s in _MEMORY_DISCIPLINE_SRCS),
             "-o",
             exe,
             "-lm",
@@ -12121,13 +12120,67 @@ def test_the_emit_grows_whole_under_a_failing_allocator():
         capture_output=True,
         text=True,
     )
-    assert b.returncode == 0, b.stderr[-3000:]
+    if b.returncode != 0:
+        raise BuildFailed(
+            "memory-discipline build", b.stderr
+        )  # the tests' setup, not their subject
+    _BUILD_CACHE["memory_discipline"] = exe
+    return exe
+
+
+def test_the_emit_grows_whole_under_a_failing_allocator():
+    """CF-BUF: the twin's allocation-failure sweep (`runtime/c/test_memory_discipline.c`, run here for the C
+    frontend alone) fails every allocation a compile makes, in turn, under an injected allocator -- now over a unit
+    whose verified C outgrows the emit's first block several times and whose function-pointer parameters grow the
+    typedef prelude, and (CF-LINKTWIN) over the linkable artifact of that unit and of one taking every rendering the
+    linkable emit makes. Each failure is the whole compile's (`oom`): no unit, no emitted C (never a partial text),
+    every block released; the fault-free run emits the whole unit."""
+    if not _CC:
+        return
+    exe = _memory_discipline_exe()
     run = subprocess.run([exe, "--cfront"], capture_output=True, text=True, timeout=600)
     assert run.returncode == 0 and "memory-discipline: cfront ok" in run.stdout, (
         run.returncode,
         run.stdout[-2000:],
         run.stderr[-2000:],
     )
+
+
+# CF-TAGREALLOC: the twin named an entry of its struct table -- an sdef, or a member of one -- by a pointer it held
+# across a parse that can declare a new tag (`struct T *` declares T, C11 6.7.2.3p8), and declaring one grows the
+# table, so the pointer outlived the block it pointed into: a heap use-after-free at five places -- a struct's
+# definition over its members' types, `offsetof` over a subscript, an array of structs' element over its member
+# array's subscripts, and a member function pointer over its call's arguments, through a loaded pointer and through
+# an object. Each now names the entry by its index, or copies it before the parse. `cfront_sec_tagrealloc.c` doubles
+# the table at each place.
+def test_the_twin_holds_no_pointer_into_a_table_across_its_growth():
+    """CF-TAGREALLOC: under the memory-discipline harness's moving allocator -- every growth moves its block and
+    poisons the bytes it leaves, so a held pointer reads poison on every host, with no sanitizer -- the fixture
+    compiles as it does under the default allocator, to the oracle's summary and digest, its tables having moved;
+    and so does every unit of the `cfront_*.c` corpus, a refused one refused alike."""
+    import glob
+
+    from bcir.frontends.cfront import compile_unit
+
+    if not _CC:
+        return
+    exe = _memory_discipline_exe()
+    fx = os.path.join(_C, "cfront_sec_tagrealloc.c")
+    run = subprocess.run([exe, "--cfront-moving", fx], capture_output=True, text=True, timeout=600)
+    assert run.returncode == 0, (run.returncode, run.stdout[-2000:], run.stderr[-2000:])
+    m = re.fullmatch(r".*: moves=(\d+) (funcs=.*)", run.stdout.splitlines()[0])
+    assert m, run.stdout[:500]
+    assert int(m.group(1)) >= 7, m.group(
+        1
+    )  # the struct table alone grows from 8 slots to 1024: seven moves
+    with open(fx, encoding="utf-8") as f:
+        assert m.group(2) == _summary_line(compile_unit(f.read(), check_clang=False))
+    corpus = sorted(glob.glob(os.path.join(_C, "cfront_*.c")))
+    run = subprocess.run(
+        [exe, "--cfront-moving", *corpus], capture_output=True, text=True, timeout=600
+    )
+    assert run.returncode == 0, (run.returncode, run.stdout[-2000:], run.stderr[-2000:])
+    assert f"cfront moving ok units={len(corpus)} " in run.stdout, run.stdout[-500:]
 
 
 # CF-LIMITS: the bound CF-BUF set where the lexers read a name, held where the text enters before them -- the

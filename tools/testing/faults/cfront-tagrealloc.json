@@ -1,0 +1,46 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_the_twin_holds_no_pointer_into_a_table_across_its_growth"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_twin_holds_no_pointer_into_a_table_across_its_growth",
+      "label": "TR1 a struct's definition holds its sdef across its members' types",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      S=&c->s[my];   /* re-fetch: the declarator's type, dimensions, width and alignment above can each name a new\n                      * tag (`struct T *m`, `void (*m)(struct T *)`, `m[sizeof(struct T *)]`), and declaring\n                      * one grows c->s -- the sdef this definition fills is named by its index, never held */\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_twin_holds_no_pointer_into_a_table_across_its_growth",
+      "label": "TR2 offsetof holds its member across a subscript",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      f = held ? &c->s[fs].f[fi] : NULL;   /* re-fetch",
+      "new": "      (void)held; (void)fs;   /* re-fetch"
+    },
+    {
+      "expects": "test_the_twin_holds_no_pointer_into_a_table_across_its_growth",
+      "label": "TR3 an array of structs' element holds its struct across the member array's subscripts",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "kc->imm[0]=esz/m.size;}",
+      "new": "kc->imm[0]=ES->size/m.size;}"
+    },
+    {
+      "expects": "test_the_twin_holds_no_pointer_into_a_table_across_its_growth",
+      "label": "TR4 a member function pointer through a loaded pointer is read after its call's arguments",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "        field ff=S->f[fi];                               /* the funcptr field carries its captured return type --\n                                                          * copied before the arguments, which can name a new tag\n                                                          * (`(struct T *)p`) and so grow c->s, where S points */\n        if(!p_call_args(c,args,&na)) return 0;\n",
+      "new": "        if(!p_call_args(c,args,&na)) return 0;\n        field ff=S->f[fi];                               /* the funcptr field carries its captured return type */\n"
+    },
+    {
+      "expects": "test_the_twin_holds_no_pointer_into_a_table_across_its_growth",
+      "label": "TR5 a member function pointer of an object is read after its call's arguments",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      field ff=S->f[fi];                          /* the funcptr field carries its captured return type -- copied\n                                                   * before the arguments, which can name a new tag\n                                                   * (`(struct T *)p`) and so grow c->s, where S points */\n      if(!p_call_args(c,args,&na)) return 0;\n",
+      "new": "      if(!p_call_args(c,args,&na)) return 0;\n      field ff=S->f[fi];                          /* the funcptr field carries its captured return type */\n"
+    }
+  ]
+}

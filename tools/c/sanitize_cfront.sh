@@ -152,17 +152,17 @@ PY
     echo "  FAIL: ${label} leak pass tripped LeakSanitizer (an error-path leak)"; fail=1
   fi
 
-  # ----- dedicated adversarial fixtures: pin env-realloc UAF, signature accumulation, parser/lexer
+  # ----- dedicated adversarial fixtures: pin the env- and struct-table-realloc UAFs, signature accumulation, parser/lexer
   # bounds, and overlong preprocessor macro parameters. These are SANITIZER-only fixtures (not in the dual-rail
   # parity FIXTURES list); each must compile through the twin with NO ASan/UBSan/leak diagnostic. They are
   # also swept by the cfront_*.c fixture loop above, but a named stage makes the regression intent explicit
   # (a FAIL here names the exact bug class) and runs them with detect_leaks=1 too. -----------------------
-  # cfront_sec_envrealloc/sigoverflow must compile clean (rc 0); deep-nest / lexer-tail / cppmacro
+  # cfront_sec_envrealloc/tagrealloc/sigoverflow must compile clean (rc 0); deep-nest / lexer-tail / cppmacro
   # deliberately return a clean error (rc 1: a bounded capacity diagnostic) --
   # the CORRECT crash-free behavior. For both, only a raw crash (rc>=128) or a sanitizer/leak diagnostic
   # is a FAIL; a clean rc-1 parse error for the deep-nest/lexer-tail pins is expected, NOT a regression.
   local sec adv_fail=0
-  for sec in cfront_sec_envrealloc.c cfront_sec_sigoverflow.c cfront_sec_deepnest.c cfront_sec_lextail.c cfront_sec_cppmacro.c; do
+  for sec in cfront_sec_envrealloc.c cfront_sec_tagrealloc.c cfront_sec_sigoverflow.c cfront_sec_deepnest.c cfront_sec_lextail.c cfront_sec_cppmacro.c; do
     if [ ! -f "${C}/${sec}" ]; then
       echo "  FAIL: ${label} adversarial fixture ${sec} is MISSING (a memory-safety regression pin was removed)"; adv_fail=1; fail=1; continue
     fi
@@ -173,13 +173,13 @@ PY
     fi
     # the two that must compile clean do (CF-BUF): sigoverflow's 60-parameter signature once marked its whole
     # emit impossible (`EMIT-ERR`, rc 1), which passed this stage because only a crash failed it
-    case "${sec}" in cfront_sec_envrealloc.c|cfront_sec_sigoverflow.c)
+    case "${sec}" in cfront_sec_envrealloc.c|cfront_sec_tagrealloc.c|cfront_sec_sigoverflow.c)
       if [ "${rc}" -ne 0 ]; then
         echo "  FAIL: ${label} adversarial fixture ${sec} did not compile clean (rc=${rc}): $(head -c 200 "${outf}")"; adv_fail=1; fail=1
       fi ;;
     esac
   done
-  [ "${adv_fail}" -eq 0 ] && echo "  PASS ${label} adversarial fixtures (env realloc, signature overflow, deep nesting, lexer tail, preprocessor macro overflow; ASan+leak clean)"
+  [ "${adv_fail}" -eq 0 ] && echo "  PASS ${label} adversarial fixtures (env realloc, struct-table realloc, signature overflow, deep nesting, lexer tail, preprocessor macro overflow; ASan+leak clean)"
 }
 
 # ----- the three engine stages, each a self-contained function ---------------------------------------

@@ -50,8 +50,8 @@
     {
       "expects": "test_void_callbacks_run_as_the_original_on_both_rails",
       "label": "CL6 the twin's member call on a named base keeps a result",
-      "new": "      field ff=S->f[fi]; ff.fp_ret_void=0;\n      null_pointer_sig",
-      "old": "      field ff=S->f[fi];                          /* the funcptr field carries its captured return type */\n      null_pointer_sig",
+      "new": "      if(!p_call_args(c,args,&na)) return 0;\n      ff.fp_ret_void=0;\n      null_pointer_sig",
+      "old": "      if(!p_call_args(c,args,&na)) return 0;\n      null_pointer_sig",
       "path": "runtime/c/bcir_cfront.c"
     },
     {
