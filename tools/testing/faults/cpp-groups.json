@@ -32,8 +32,8 @@
       "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
       "label": "PG4 the twin takes a second #else",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "if(cs[ncs-1].seen_else){if(err&&errcap)",
-      "new": "if(0&&cs[ncs-1].seen_else){if(err&&errcap)"
+      "old": "if(F->cs[F->ncs-1].seen_else){if(err&&errcap)",
+      "new": "if(0&&F->cs[F->ncs-1].seen_else){if(err&&errcap)"
     },
     {
       "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
@@ -53,15 +53,15 @@
       "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
       "label": "PG7 the twin names no file for an unterminated #if",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "snprintf(err,errcap,\"unterminated #if in %s\",curfile)",
+      "old": "snprintf(err,errcap,\"unterminated #if in %s\",F->file)",
       "new": "snprintf(err,errcap,\"unterminated #if%s\",\"\")"
     },
     {
       "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
       "label": "PG8 the twin refuses a group past the bound before its own operand",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,\"%s\",state->limit_error);return 1;}\n        if(ncs>=64){",
-      "new": "        if(ncs>=64){"
+      "old": "        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,\"%s\",state->limit_error);goto fail;}\n        if(F->ncs>=64){",
+      "new": "        if(F->ncs>=64){"
     }
   ]
 }

@@ -32,7 +32,7 @@
    "expects": "test_an_open_quote_ends_at_its_line_and_splicing_precedes_comments_on_both_rails",
    "label": "SQ4 twin: a header stripped before it is spliced",
    "path": "runtime/c/bcir_cpp.c",
-   "old": "            if(splice_lines(state,(char *)hd,&hflags)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,\"oom\");return 1;}\n",
+   "old": "            if(splice_lines(state,(char *)hd,&hflags)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,\"oom\");goto fail;}\n",
    "new": ""
   },
   {

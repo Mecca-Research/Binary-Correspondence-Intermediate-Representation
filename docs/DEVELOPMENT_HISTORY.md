@@ -313,6 +313,26 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — O2b: `bcir_cpp.c`'s recursion per `#include` on an explicit stack of open files.**
+  - `cpp_process` reads the source and each header it includes on a stack of open files (`cpp_file`), where it had
+    called itself once per `#include`. An `#include` opens its header on top, and the header's end resumes its
+    includer at the line after the directive. Each file keeps its own conditional stack, presumed line and
+    `__FILE__`, and its own name for an unterminated `#if`. The stack holds the source and 64 headers, the bound
+    the recursion had, and every file still open is released on a refusal.
+  - **Evidence.** Held against the recursive version over 3,000 generated include trees, byte for byte, and clean
+    under ASan and UBSan. `test_generated_include_trees_preprocess_alike_on_both_rails` stands in the suite: 300
+    seeded trees and nine fixed ones, each read to the same tokens on both rails or refused for one reason. The
+    fixed ones are the bound's edges (63 and 64 headers read, 65 refused), seventy headers in turn, `#line` in a
+    header, a group the header may not close and the last presumed line number.
+  - The rename into the frame had reached one string literal, the refusal of a presumed line past `INT_MAX`. Review
+    of the draft found it, since no case reached that refusal; one does now.
+  - O2b's differential also found the oracle reading a line past the last presumed line number, 2,147,483,647, where
+    the twin holds `__LINE__` in an `int` and refuses it. Both refuse it now, as `presumed line number is out of
+    range`, where the line is read.
+  - `bcir_cpp.c` has one cycle left, the macro expander; its ratchet record names it.
+  - **Standing faults.** `cpp-include.json`, 8, each swept RED. Ten rows the stack of open files moved, re-anchored
+    to it and swept: IX13, PS4, PS10, SL9 to SL11, SQ4, PG4, PG7 and PG8.
+
 - **2026-11-28 — CF-PPGROUP: a conditional group's structure, alike on both rails.**
   - A group is an if-group, its elif-groups, at most one else-group and `#endif` (C11 6.10.1p1). The oracle had
     taken a second `#else`, and an `#elif`, `#elifdef` or `#elifndef` after `#else`, keeping the first arm, in a group

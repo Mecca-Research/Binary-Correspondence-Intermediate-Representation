@@ -22247,6 +22247,161 @@ def test_a_conditional_group_is_structured_alike_on_both_rails():
                 assert ref.returncode == 0 and text in ref.stdout, (unit[:60], ref.stderr[:200])
 
 
+# O2b: `cpp_process` reads the source and each header it includes on an explicit stack of open files (`cpp_file`),
+# where it had called itself once per `#include`: an `#include` opens its header on top, and the header's end resumes
+# its includer at the line after the directive, each file with its own conditional stack, presumed line and
+# `__FILE__`, the stack bounded as the recursion was (64 headers deep). Held so on both rails, standing, by seeded
+# include trees -- headers including headers and themselves, guarded and not, with conditionals, macros, `#line`,
+# `__LINE__`, `__FILE__`, missing headers and `#error` -- and the bounds' edges. O2b's differential also found the
+# oracle reading a line past the last presumed line number the twin holds; both refuse it now.
+def _ppinc_body(rng, name: str) -> str:
+    lines, opened = [], 0
+    for _ in range(rng.randint(1, 12)):
+        r = rng.random()
+        if r < 0.15:
+            lines.append(f'#include "h{rng.randrange(6)}.h"')
+        elif r < 0.2:
+            lines.append(
+                rng.choice(
+                    [
+                        "#include <stdint.h>",
+                        "#include <stddef.h>",
+                        '#include "missing.h"',
+                        "#include <nosuch.h>",
+                        "#include <limits.h>",
+                    ]
+                )
+            )
+        elif r < 0.3:
+            lines.append(f"#define M{rng.randrange(5)} {rng.randrange(100)}")
+        elif r < 0.37:
+            lines.append(f"#ifdef M{rng.randrange(5)}")
+            opened += 1
+        elif r < 0.42:
+            lines.append(f"#if M{rng.randrange(5)} > {rng.randrange(60)}")
+            opened += 1
+        elif r < 0.5 and opened:
+            lines.append(rng.choice(["#else", "#endif", "#endif", "#elif 1"]))
+            opened -= lines[-1] == "#endif"
+        elif r < 0.55:
+            lines.append(f'#line {rng.randint(1, 900)} "f{rng.randrange(3)}.c"')
+        elif r < 0.58:
+            lines.append(
+                rng.choice(["#error stop here", "#undef M1", "#pragma once", "#line 0", "#bogus"])
+            )
+        elif r < 0.7:
+            lines.append(
+                f"int {name}_{rng.randrange(99)} = __LINE__; const char *{name}_f = __FILE__;"
+            )
+        else:
+            lines.append(
+                f"int {name}v{rng.randrange(99)} = M{rng.randrange(5)} + {rng.randrange(9)};"
+            )
+    while opened and rng.random() < 0.8:
+        lines.append("#endif")
+        opened -= 1
+    return "\n".join(lines) + ("\n" if rng.random() < 0.9 else "")
+
+
+def _ppinc_tree(rng) -> dict:
+    """One include tree: `main.c` and headers `h0.h`..`h5.h`, guarded or not."""
+    guard = rng.random() < 0.6
+    files = {}
+    for h in range(6):
+        text = _ppinc_body(rng, f"h{h}")
+        files[f"h{h}.h"] = f"#ifndef H{h}\n#define H{h}\n{text}#endif\n" if guard else text
+    files["main.c"] = _ppinc_body(rng, "m")
+    return files
+
+
+def _ppinc_chain(n: int) -> dict:
+    """`main.c` including `c1.h`, which includes `c2.h`, and so on to `cn.h`: n headers deep."""
+    files = {"main.c": '#include "c1.h"\nint top = __LINE__;\n'}
+    for k in range(1, n + 1):
+        files[f"c{k}.h"] = (
+            f'#include "c{k + 1}.h"\nint c{k} = __LINE__;\n' if k < n else "int deepest;\n"
+        )
+    return files
+
+
+_PPINC_FIXED = (
+    # (the tree, the reason both rails refuse it for, or None where both read it)
+    (_ppinc_chain(63), None),
+    (_ppinc_chain(64), None),
+    (_ppinc_chain(65), "#include nesting too deep"),
+    # seventy headers in turn, each one deep: the depth is restored at each one's end
+    ({"main.c": '#include "g.h"\n' * 70 + "int after = __LINE__;\n", "g.h": "int g;\n"}, None),
+    # a header's `#line` names the header's own lines, and its end gives its includer back its own
+    (
+        {
+            "main.c": 'int a = __LINE__; const char *f = __FILE__;\n#include "h.h"\nint b = __LINE__; const char *g = __FILE__;\n',
+            "h.h": '#line 40 "elsewhere.c"\nint h = __LINE__; const char *e = __FILE__;\n',
+        },
+        None,
+    ),
+    # an unterminated `#if` names the file it opened in, not the one `#line` names
+    (
+        {"main.c": '#include "h.h"\nint z;\n', "h.h": '#if 1\n#line 7 "elsewhere.c"\nint h;\n'},
+        "unterminated #if in h.h",
+    ),
+    # a group open in the includer is not the header's to close
+    ({"main.c": '#if 1\n#include "h.h"\n', "h.h": "#endif\n"}, "#endif without #if"),
+    # the last presumed line number is read, and the line after it refused
+    ({"main.c": "#line 2147483646\nint a;\nint b = __LINE__;\n"}, None),
+    ({"main.c": "#line 2147483647\nint a;\nint b;\n"}, "presumed line number is out of range"),
+)
+
+
+def test_generated_include_trees_preprocess_alike_on_both_rails():
+    """O2b: 300 seeded include trees and `_PPINC_FIXED`, each preprocessed by both rails to the same tokens or refused
+    by both for one reason (the oracle's `preprocess` with the tree's directory searched, the twin's `--emit-cpp`);
+    the fixed ones as the table says, and the trees reaching both verdicts."""
+    import random
+
+    if not _CC:
+        return
+    from bcir.frontends.cfront.cpp import CPPError, preprocess
+
+    exe = _build_frontend(_session_build_dir())
+    rng = random.Random(20261128)
+    trees = [(t, "?") for t in (_ppinc_tree(rng) for _ in range(300))] + list(_PPINC_FIXED)
+    read = refused = 0
+    with tempfile.TemporaryDirectory() as root:
+        for k, (files, expect) in enumerate(trees):
+            d = os.path.join(root, f"t{k}")
+            os.makedirs(d)
+            for name, text in files.items():
+                with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            try:
+                oracle = ("ok", _pp_token_normalize(preprocess(files["main.c"], search_paths=[d])))
+            except CPPError as e:
+                oracle = ("err", str(e))
+            run = subprocess.run(
+                [exe, "--emit-cpp", os.path.join(d, "main.c")], capture_output=True, text=True
+            )
+            first = (run.stdout.splitlines() or [""])[0]
+            if run.returncode == 0:
+                twin = ("ok", _pp_token_normalize(run.stdout))
+            else:
+                twin = ("err", first[len("CPP-ERR ") :] if first.startswith("CPP-ERR ") else first)
+            assert oracle == twin, (
+                k,
+                sorted(files)[:3],
+                oracle[1] if oracle[0] == "err" else "read",
+                twin[1] if twin[0] == "err" else "read",
+            )
+            if expect != "?":
+                assert oracle == ("err", expect) if expect else oracle[0] == "ok", (
+                    k,
+                    expect,
+                    oracle,
+                )
+            read += oracle[0] == "ok"
+            refused += oracle[0] == "err"
+    assert read >= 100 and refused >= 100, (read, refused)
+
+
 # CF-PPARITH: an encoding prefix and the character constant it begins are one preprocessing token (C11 6.4.4.4), so
 # `L` there is no macro name; a prefix a macro expands to stays apart from a constant after it; a C23 digit separator
 # stays inside its number. The preprocessed text of each rail (the oracle's `preprocess`, the twin's `--emit-cpp`).

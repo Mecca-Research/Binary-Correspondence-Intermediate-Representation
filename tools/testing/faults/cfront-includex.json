@@ -95,7 +95,7 @@
    "expects": "test_a_computed_include_and_embed_read_by_one_predicate_on_both_rails",
    "label": "IX13 twin: #embed's parameters ignored",
    "path": "runtime/c/bcir_cpp.c",
-   "old": "          if(*after){if(err&&errcap)snprintf(err,errcap,\"%s\",PP_EMBED_PARAMETERS);return 1;}\n",
+   "old": "          if(*after){if(err&&errcap)snprintf(err,errcap,\"%s\",PP_EMBED_PARAMETERS);goto fail;}\n",
    "new": ""
   },
   {

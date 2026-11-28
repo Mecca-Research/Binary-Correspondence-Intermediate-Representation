@@ -189,6 +189,10 @@ EXPANSION_TOO_DEEP = "macro expansion nesting too deep"
 #: `cpp_process` holds them (CF-PPGROUP); a group past it is refused, once its own directive is read
 MAX_COND_NESTING = 64
 COND_TOO_DEEP = "conditional nesting too deep"
+#: The last presumed line number a line may have (C11 6.10.4p3 bounds `#line`'s operand by it), held as the twin
+#: holds `__LINE__`, in an `int`: a line past it is refused where it is read (O2b)
+MAX_PRESUMED_LINE = 2147483647
+PRESUMED_RANGE = "presumed line number is out of range"
 
 
 @dataclass
@@ -436,6 +440,8 @@ class Preprocessor:
                 raw = lines[i]
                 self._cur_spliced = i in flagged
                 i += 1
+                if self._presumed > MAX_PRESUMED_LINE:
+                    raise CPPError(PRESUMED_RANGE)
                 self._cur_line = self._presumed
                 self._presumed += 1
                 line = raw.lstrip(_DIRECTIVE_SPACE)

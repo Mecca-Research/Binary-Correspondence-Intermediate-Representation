@@ -2047,32 +2047,73 @@ static int expand_source_line(CppState *state, char *line, const char **pp, cons
     *pp = q; *extra += taken;
   }
 }
+/* One file being read (a frame of `cpp_process`'s include stack): its text and the cursor in it, which of its lines
+ * were spliced (`spliced`, per line) and the index of the line read (`pl`), the presumed line number, the name
+ * `__FILE__` gives -- its own (`name`, an `#include`'s), the caller's (the source's), or `#line`'s (`filebuf`) --
+ * the file's own name of those two (`file`, the one an unterminated `#if` names),
+ * its conditional stack (`cs`, active flag + taken flag; parent == all enclosing frames active), and the text and
+ * flags it owns, released at its end (a header's; NULL for one borrowed). */
+#define CPP_MAX_INCLUDE 64
+typedef struct {
+  const char *p; const unsigned char *spliced; size_t pl; long long presumed;
+  const char *curf, *file; char name[1024]; char filebuf[1024];
+  struct { int active, taken, parent, seen_else; } cs[64]; int ncs;
+  unsigned char *text, *flags;
+} cpp_file;
+/* Open `src` in the frame `F`, named `name` (copied) or `curfile` (borrowed), owning `text` and `flags`. */
+static void cpp_open(cpp_file *F, const char *src, const unsigned char *spliced, const char *name, const char *curfile,
+                     unsigned char *text, unsigned char *flags) {
+  F->p=src; F->spliced=spliced; F->pl=0; F->presumed=1; F->ncs=0; F->text=text; F->flags=flags;
+  if(name){ snprintf(F->name,sizeof F->name,"%s",name); F->curf=F->name; }
+  else F->curf=curfile;
+  F->file=F->curf;                                /* the file's own name, which #line never repoints */
+}
+static void cpp_close(CppState *state, cpp_file *F) {
+  bcir_host_deallocate(&state->allocator,F->flags);
+  bcir_host_deallocate(&state->allocator,F->text);
+  F->flags=NULL; F->text=NULL;
+}
 static int cpp_process(CppState *state, const char *src, const unsigned char *spliced, const char *curfile,
                        const char *const *dirs, int ndirs,
                        char *out, size_t outcap, size_t *w, char *err, size_t errcap) {
-  /* a conditional stack: active flag + taken flag (parent == all enclosing frames active) */
-  struct { int active, taken, parent, seen_else; } cs[64]; int ncs=0;
-  const char *p=src; char line[8192]; long long presumed=1; size_t pl=0;   /* pl: the line's index in src */
-  char filebuf[1024]; const char *curf=curfile;    /* #line may repoint the current file at filebuf */
-  while(*p){
-    if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
+  /* the files being read, the source and each header it includes open around the one being read (`cpp_file`): an
+   * `#include` opens its header on top, and the header's end resumes its includer at the line after the directive --
+   * the recursion per `#include` this was (§4.7 of the C subset audit), on an explicit stack bounded as it was
+   * bounded, 64 deep */
+  cpp_file *fs=(cpp_file *)bcir_host_allocate(&state->allocator,(size_t)(CPP_MAX_INCLUDE+1)*sizeof *fs);
+  int nf=0;
+  char line[8192];
+  if(!fs){if(err&&errcap)snprintf(err,errcap,"oom");return 1;}
+  cpp_open(&fs[nf++],src,spliced,NULL,curfile,NULL,NULL);
+  for(;;){
+    cpp_file *F=&fs[nf-1];
+    if(!*F->p){                                   /* a file's end: checked as each was, then its includer resumes */
+      if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
+      if(F->ncs){if(err&&errcap)snprintf(err,errcap,"unterminated #if in %s",F->file);goto fail;}   /* the file it
+                                                       * opened in, as the oracle names it (CF-PPGROUP) */
+      cpp_close(state,F); nf--;
+      if(!nf) break;
+      state->include_depth--;
+      continue;
+    }
+    if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
     int line_too_long=0;
-    read_logical(&p,line,(int)sizeof line,&line_too_long);
-    state->line_spliced = spliced && ((spliced[pl>>3]>>(pl&7u))&1u); pl++;
-    if(line_too_long){if(err&&errcap)snprintf(err,errcap,"preprocessor line too long");return 1;}
-    if(presumed<1||presumed>INT_MAX){if(err&&errcap)snprintf(err,errcap,"presumed line number is out of range");return 1;}
-    state->current_file=curf; state->current_line=(int)presumed; presumed++;
+    read_logical(&F->p,line,(int)sizeof line,&line_too_long);
+    state->line_spliced = F->spliced && ((F->spliced[F->pl>>3]>>(F->pl&7u))&1u); F->pl++;
+    if(line_too_long){if(err&&errcap)snprintf(err,errcap,"preprocessor line too long");goto fail;}
+    if(F->presumed<1||F->presumed>INT_MAX){if(err&&errcap)snprintf(err,errcap,"presumed line number is out of range");goto fail;}
+    state->current_file=F->curf; state->current_line=(int)F->presumed; F->presumed++;
     int q=0; while(pp_space(line[q]))q++;
     if(line[q]=='#'){
       q++; while(pp_space(line[q]))q++; int ds=q; while(idc((unsigned char)line[q]))q++;
       char dir[32]; int dl=q-ds;
-      if(dl>31){if(err&&errcap)snprintf(err,errcap,"preprocessor directive name too long");return 1;}
+      if(dl>31){if(err&&errcap)snprintf(err,errcap,"preprocessor directive name too long");goto fail;}
       memcpy(dir,line+ds,(size_t)dl);dir[dl]=0;
       const char *rest=line+q; while(pp_space(*rest))rest++;
-      int parent=1; for(int k=0;k<ncs;k++) if(!cs[k].active){parent=0;break;}
+      int parent=1; for(int k=0;k<F->ncs;k++) if(!F->cs[k].active){parent=0;break;}
       /* a name running on past ASCII -- `#caf\xc3\xa9`, `#\xc2\xa0define` -- in a group read: not a directive name
        * cut at its ASCII start, nor a null directive (CF-PPLIMITS; the oracle's `_directive`) */
-      if((unsigned char)line[q]>=0x80&&parent){if(err&&errcap)snprintf(err,errcap,"%s",nonascii_outside);return 1;}
+      if((unsigned char)line[q]>=0x80&&parent){if(err&&errcap)snprintf(err,errcap,"%s",nonascii_outside);goto fail;}
       if(!strcmp(dir,"ifdef")||!strcmp(dir,"ifndef")||!strcmp(dir,"if")){
         int tk=0;
         if(!strcmp(dir,"ifdef")||!strcmp(dir,"ifndef")){   /* a skipped group's operand is never read (C11 6.10.1p6) */
@@ -2081,25 +2122,25 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
             tk=!strcmp(dir,"ifdef")?is_defined(state,n):!is_defined(state,n);
         } else if(parent)tk=eval_if(state,rest,dirs,ndirs)!=0;
         /* the directive's own operand refused before the nesting it would open, as the oracle reads them (CF-PPGROUP) */
-        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
-        if(ncs>=64){if(err&&errcap)snprintf(err,errcap,"conditional nesting too deep");return 1;}
-        cs[ncs].active=parent&&tk;cs[ncs].taken=tk;cs[ncs].parent=parent;cs[ncs].seen_else=0;ncs++;
+        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
+        if(F->ncs>=64){if(err&&errcap)snprintf(err,errcap,"conditional nesting too deep");goto fail;}
+        F->cs[F->ncs].active=parent&&tk;F->cs[F->ncs].taken=tk;F->cs[F->ncs].parent=parent;F->cs[F->ncs].seen_else=0;F->ncs++;
       } else if(!strcmp(dir,"endif")){
-        if(!ncs){if(err&&errcap)snprintf(err,errcap,"#endif without #if");return 1;}ncs--;
+        if(!F->ncs){if(err&&errcap)snprintf(err,errcap,"#endif without #if");goto fail;}F->ncs--;
       }
       else if(!strcmp(dir,"else")||!strcmp(dir,"elif")||!strcmp(dir,"elifdef")||!strcmp(dir,"elifndef")){
-        if(!ncs){if(err&&errcap)snprintf(err,errcap,"#%s without #if",dir);return 1;}
-        if(cs[ncs-1].seen_else){if(err&&errcap)snprintf(err,errcap,"#%s after #else",dir);return 1;}
-        if(!strcmp(dir,"else"))cs[ncs-1].seen_else=1;
-        { int par=cs[ncs-1].parent; int take;
-        if(!strcmp(dir,"else")) take=!cs[ncs-1].taken;
+        if(!F->ncs){if(err&&errcap)snprintf(err,errcap,"#%s without #if",dir);goto fail;}
+        if(F->cs[F->ncs-1].seen_else){if(err&&errcap)snprintf(err,errcap,"#%s after #else",dir);goto fail;}
+        if(!strcmp(dir,"else"))F->cs[F->ncs-1].seen_else=1;
+        { int par=F->cs[F->ncs-1].parent; int take;
+        if(!strcmp(dir,"else")) take=!F->cs[F->ncs-1].taken;
         else if(!strcmp(dir,"elifdef")||!strcmp(dir,"elifndef")){   /* read only where no group was taken */
           char n[BCIR_CPP_NAME];int j=0;
-          take=!cs[ncs-1].taken&&par&&macro_name(state,rest,&j,n,"conditional directive requires an identifier")&&
+          take=!F->cs[F->ncs-1].taken&&par&&macro_name(state,rest,&j,n,"conditional directive requires an identifier")&&
                (!strcmp(dir,"elifdef")?is_defined(state,n):!is_defined(state,n));
         }
-        else take=!cs[ncs-1].taken&&par&&(eval_if(state,rest,dirs,ndirs)!=0);
-        cs[ncs-1].active=par&&take; cs[ncs-1].taken=cs[ncs-1].taken||take; }
+        else take=!F->cs[F->ncs-1].taken&&par&&(eval_if(state,rest,dirs,ndirs)!=0);
+        F->cs[F->ncs-1].active=par&&take; F->cs[F->ncs-1].taken=F->cs[F->ncs-1].taken||take; }
       }
       else if(parent){                              /* parent == every enclosing frame is active */
         if(!strcmp(dir,"define")) define_macro(state,rest);
@@ -2108,50 +2149,47 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
         else if(!strcmp(dir,"include")){
           int sys=0;char nm[1024];const char *after=NULL;   /* (tokens after the name ignored, as Clang's) */
           const char *why=header_operand(state,rest,0,nm,&sys,&after);
-          if(why){if(err&&errcap)snprintf(err,errcap,"%s",why);return 1;}
+          if(why){if(err&&errcap)snprintf(err,errcap,"%s",why);goto fail;}
           unsigned char *hd=NULL;size_t hn=0;int rr=read_file_dirs(state,dirs,ndirs,nm,&hd,&hn);
           if(rr<0){
-            if(rr==-2){if(err&&errcap)snprintf(err,errcap,"cannot read #include %s",nm);return 1;}
-            if(!sys){if(err&&errcap)snprintf(err,errcap,"#include %s not found",nm);return 1;}
+            if(rr==-2){if(err&&errcap)snprintf(err,errcap,"cannot read #include %s",nm);goto fail;}
+            if(!sys){if(err&&errcap)snprintf(err,errcap,"#include %s not found",nm);goto fail;}
             if(builtin_header(state,nm)){           /* a standard header the preprocessor supplies (CSUB-1) */
-              if(state->include_depth>=64){if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");return 1;}
+              if(state->include_depth>=64){if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");goto fail;}
               state->include_depth++;
-              int rc=cpp_process(state,state->builtin_text,NULL,nm,dirs,ndirs,out,outcap,w,err,errcap);
-              state->include_depth--;
-              if(rc)return rc;
+              cpp_open(&fs[nf++],state->builtin_text,NULL,nm,NULL,NULL,NULL);   /* read now, its includer after it */
+              continue;
             }
-            else if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
+            else if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
           } else {
-            if(memchr(hd,0,hn)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include %s contains NUL",nm);return 1;}
-            if(state->include_depth>=64){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");return 1;}
+            if(memchr(hd,0,hn)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include %s contains NUL",nm);goto fail;}
+            if(state->include_depth>=64){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");goto fail;}
             unsigned char *hflags=NULL;                     /* phases 1 and 2 for the header, then 3 (in place) */
-            if(splice_lines(state,(char *)hd,&hflags)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"oom");return 1;}
+            if(splice_lines(state,(char *)hd,&hflags)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"oom");goto fail;}
             strip_comments((char *)hd,(char *)hd,hn+1u);
             state->include_depth++;
-            int rc=cpp_process(state,(char *)hd,hflags,nm,dirs,ndirs,out,outcap,w,err,errcap);
-            state->include_depth--;
-            bcir_host_deallocate(&state->allocator,hflags);
-            bcir_host_deallocate(&state->allocator,hd);if(rc)return rc;
+            cpp_open(&fs[nf++],(char *)hd,hflags,nm,NULL,hd,hflags);   /* the frame holds the text and its flags */
+            continue;
           }
         }
         else if(!strcmp(dir,"embed")){
           int sys=0;char nm[1024];const char *after=NULL;
           const char *why=header_operand(state,rest,1,nm,&sys,&after);
-          if(why){if(err&&errcap)snprintf(err,errcap,"%s",why);return 1;}
+          if(why){if(err&&errcap)snprintf(err,errcap,"%s",why);goto fail;}
           while(pp_space(*after)) after++;
-          if(*after){if(err&&errcap)snprintf(err,errcap,"%s",PP_EMBED_PARAMETERS);return 1;}
+          if(*after){if(err&&errcap)snprintf(err,errcap,"%s",PP_EMBED_PARAMETERS);goto fail;}
           unsigned char *blob=NULL;size_t bn=0;int rr=read_file_dirs(state,dirs,ndirs,nm,&blob,&bn);
-          if(rr<0){if(err&&errcap)snprintf(err,errcap,rr==-2?"cannot read #embed %s":"#embed %s not found",nm);return 1;}
+          if(rr<0){if(err&&errcap)snprintf(err,errcap,rr==-2?"cannot read #embed %s":"#embed %s not found",nm);goto fail;}
           char num[16];for(size_t b=0;b<bn&&!state->limit_error;b++){
             snprintf(num,sizeof num,"%s%u",b?", ":"",(unsigned)blob[b]);app(state,out,outcap,w,num);
           }
           bcir_host_deallocate(&state->allocator,blob);
         }
-        else if(!strcmp(dir,"line")){          /* #line N ["file"]: presumed line of the NEXT line
+        else if(!strcmp(dir,"line")){          /* #line N ["file"]: F->presumed line of the NEXT line
                                                   is N (decimal); optional new __FILE__. Operands are
                                                   macro-expanded first. */
           const char *ex=expand_text(state,rest,0); int j=0; char *t=state->line_token;
-          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");return 1;}
+          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");goto fail;}
           { int digits=ntok(state,ex,&j,t,sizeof state->line_token)=='n';   /* a decimal digit sequence (C11 6.10.4p3):
                                                                              * `12abc` and `0x10` are none; both rails
                                                                              * refuse where each once read 12 or nothing */
@@ -2159,44 +2197,46 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
             if(!digits){                                     /* a character past ASCII in the operand is its own
                                                               * refusal (NONASCII), read before the digits are */
               if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"#line number is not a decimal digit sequence");
-              return 1; }
+              goto fail; }
             errno=0; long long line_no=strtoll(t,NULL,10);
             if(errno||line_no<1||line_no>INT_MAX){
               if(err&&errcap)snprintf(err,errcap,"#line number is out of range");
-              return 1;
+              goto fail;
             }
-            presumed=line_no;
-            if(ntok(state,ex,&j,t,sizeof state->line_token)=='s'){  /* strip the quotes + resolve \ escapes into filebuf */
+            F->presumed=line_no;
+            if(ntok(state,ex,&j,t,sizeof state->line_token)=='s'){  /* strip the quotes + resolve \ escapes into F->filebuf */
               size_t fw=0; for(int z=1; t[z] && t[z]!='"'; z++){
                 if(t[z]=='\\'&&t[z+1])z++;
-                if(fw>=sizeof filebuf-1){if(err&&errcap)snprintf(err,errcap,"#line file name too long");return 1;}
-                filebuf[fw++]=t[z]; }
-              filebuf[fw]=0; curf=filebuf; } } }
+                if(fw>=sizeof F->filebuf-1){if(err&&errcap)snprintf(err,errcap,"#line file name too long");goto fail;}
+                F->filebuf[fw++]=t[z]; }
+              F->filebuf[fw]=0; F->curf=F->filebuf; } } }
         else if(!strcmp(dir,"error")){           /* `#error text`: the compile's failure, the text macro-expanded
                                                   * (C11 6.10.5), as the oracle's; once ignored here (CF-PPSPLITS) */
           const char *ex=expand_text(state,rest,0);
-          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");return 1;}
+          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");goto fail;}
           size_t el=strlen(ex);
           while(el && pp_space((unsigned char)ex[el-1])) el--;
-          if(err&&errcap)snprintf(err,errcap,"#error %.*s",(int)el,ex); return 1; }
+          if(err&&errcap)snprintf(err,errcap,"#error %.*s",(int)el,ex); goto fail; }
         else if(!strcmp(dir,"warning")||!strcmp(dir,"pragma")||!dir[0]){ /* accepted, no effect on lowering */ }
-        else { if(err&&errcap)snprintf(err,errcap,"unknown directive #%s",dir); return 1; }   /* C11 6.10p9: a
+        else { if(err&&errcap)snprintf(err,errcap,"unknown directive #%s",dir); goto fail; }   /* C11 6.10p9: a
                                                   * non-directive's execution is undefined; the oracle refuses it */
       }
       continue;
     }
-    int active=1; for(int k=0;k<ncs;k++) if(!cs[k].active){active=0;break;}
+    int active=1; for(int k=0;k<F->ncs;k++) if(!F->cs[k].active){active=0;break;}
     if(active){ const char *ex=NULL; int extra=0;
-      if(expand_source_line(state,line,&p,&ex,&extra,err,errcap)) return 1;
+      if(expand_source_line(state,line,&F->p,&ex,&extra,err,errcap)) goto fail;
       app(state,out,outcap,w,ex); app(state,out,outcap,w,"\n");
-      for(int k=0;k<extra;k++){ presumed++; app(state,out,outcap,w,"\n"); }   /* each line it took keeps its place */
-      pl+=(size_t)extra;
+      for(int k=0;k<extra;k++){ F->presumed++; app(state,out,outcap,w,"\n"); }   /* each line it took keeps its place */
+      F->pl+=(size_t)extra;
     }
   }
-  if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
-  if(ncs){if(err&&errcap)snprintf(err,errcap,"unterminated #if in %s",curfile);return 1;}   /* the file it opened in, as
-                                                       * the oracle names it (CF-PPGROUP) */
+  bcir_host_deallocate(&state->allocator,fs);
   return 0;
+fail:                                             /* each open file released, as each level of the recursion had been */
+  while(nf>0){ cpp_close(state,&fs[nf-1]); if(nf>1) state->include_depth--; nf--; }
+  bcir_host_deallocate(&state->allocator,fs);
+  return 1;
 }
 
 /* __DATE__ ("Mmm dd yyyy", space-padded day) + __TIME__ ("hh:mm:ss"). Frozen from SOURCE_DATE_EPOCH

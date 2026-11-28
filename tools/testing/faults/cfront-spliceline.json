@@ -67,22 +67,22 @@
    "expects": "test_line_after_a_spliced_line_is_clangs_on_both_rails",
    "label": "SL9 twin: the current line never marked",
    "path": "runtime/c/bcir_cpp.c",
-   "old": "    state->line_spliced = spliced && ((spliced[pl>>3]>>(pl&7u))&1u); pl++;",
-   "new": "    state->line_spliced = 0; pl++;"
+   "old": "    state->line_spliced = F->spliced && ((F->spliced[F->pl>>3]>>(F->pl&7u))&1u); F->pl++;",
+   "new": "    state->line_spliced = 0; F->pl++;"
   },
   {
    "expects": "test_line_after_a_spliced_line_is_clangs_on_both_rails",
    "label": "SL10 twin: the lines an invocation took not counted",
    "path": "runtime/c/bcir_cpp.c",
-   "old": "      pl+=(size_t)extra;\n",
+   "old": "      F->pl+=(size_t)extra;\n",
    "new": ""
   },
   {
    "expects": "test_line_after_a_spliced_line_is_clangs_on_both_rails",
    "label": "SL11 twin: a header's marks not passed on",
    "path": "runtime/c/bcir_cpp.c",
-   "old": "            int rc=cpp_process(state,(char *)hd,hflags,nm,dirs,ndirs,out,outcap,w,err,errcap);",
-   "new": "            int rc=cpp_process(state,(char *)hd,NULL,nm,dirs,ndirs,out,outcap,w,err,errcap);"
+   "old": "            cpp_open(&fs[nf++],(char *)hd,hflags,nm,NULL,hd,hflags);",
+   "new": "            cpp_open(&fs[nf++],(char *)hd,NULL,nm,NULL,hd,hflags);"
   },
   {
    "expects": "test_line_after_a_spliced_line_is_clangs_on_both_rails",

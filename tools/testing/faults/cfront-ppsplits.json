@@ -38,7 +38,7 @@
       "expects": "test_an_error_directive_and_an_unknown_one_are_refused_alike_on_both_rails",
       "label": "PS4 the twin ignores an unknown directive, as it did",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "        else { if(err&&errcap)snprintf(err,errcap,\"unknown directive #%s\",dir); return 1; }   /* C11 6.10p9: a\n",
+      "old": "        else { if(err&&errcap)snprintf(err,errcap,\"unknown directive #%s\",dir); goto fail; }   /* C11 6.10p9: a\n",
       "new": "        else { (void)dir; }   /* C11 6.10p9: a\n"
     },
     {
@@ -80,7 +80,7 @@
       "expects": "test_a_line_directive_takes_a_decimal_digit_sequence_in_range_on_both_rails",
       "label": "PS10 the twin ignores a `#line` whose operand is no number, as it did",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "            if(!digits){                                     /* a character past ASCII in the operand is its own\n                                                              * refusal (NONASCII), read before the digits are */\n              if(err&&errcap)snprintf(err,errcap,\"%s\",state->limit_error?state->limit_error:\"#line number is not a decimal digit sequence\");\n              return 1; }\n",
+      "old": "            if(!digits){                                     /* a character past ASCII in the operand is its own\n                                                              * refusal (NONASCII), read before the digits are */\n              if(err&&errcap)snprintf(err,errcap,\"%s\",state->limit_error?state->limit_error:\"#line number is not a decimal digit sequence\");\n              goto fail; }\n",
       "new": "            if(!digits){ continue; }\n"
     },
     {

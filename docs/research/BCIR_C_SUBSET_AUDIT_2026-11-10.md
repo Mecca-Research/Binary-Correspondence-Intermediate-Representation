@@ -925,6 +925,15 @@ every rung until its walk takes an explicit stack, as `bcir_per.c`'s length read
   of `(` or `?:` holds at most fifteen frames and the nesting bound caps the levels, so the stack (`CE_FRAMES`, 1,024)
   holds every expression the bound admits; one past it is refused as too deep. Two cycles are left in the unit.
 
+  **O2b (2026-11-28): the recursion per `#include`.** `cpp_process` reads the source and each header it includes on
+  a stack of open files (`cpp_file`, 65 of them: the source and 64 headers, the bound the recursion had): an
+  `#include` opens its header on top, and the header's end resumes its includer at the line after the directive, each
+  file with its own conditional stack, presumed line and `__FILE__`. Held against the recursive version over 3,000
+  generated include trees, byte for byte, clean under ASan and UBSan, and against the oracle by 300 seeded ones and
+  the bounds' edges standing in the suite. The rename into the frame had reached one string literal (`presumed line
+  number is out of range`); the draft's review caught it, not the corpus, so a fixed case now reaches that refusal.
+  One cycle is left: the macro expander.
+
 ### 4.8 CSUB-6, slice by slice
 
 **CSUB-6a: a call of 24 arguments, and a call through a member of a member (2026-11-28).**
