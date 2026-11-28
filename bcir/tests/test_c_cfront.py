@@ -12175,10 +12175,15 @@ def test_the_twin_holds_no_pointer_into_a_table_across_its_growth():
     )  # the struct table alone grows from 8 slots to 1024: seven moves
     with open(fx, encoding="utf-8") as f:
         assert m.group(2) == _summary_line(compile_unit(f.read(), check_clang=False))
-    corpus = sorted(glob.glob(os.path.join(_C, "cfront_*.c")))
-    run = subprocess.run(
-        [exe, "--cfront-moving", *corpus], capture_output=True, text=True, timeout=600
-    )
+    corpus = sorted(os.path.basename(p) for p in glob.glob(os.path.join(_C, "cfront_*.c")))
+    with tempfile.TemporaryDirectory() as tmp:
+        # named in a file, as the gate names them: the corpus as arguments outgrows a Windows command line
+        listing = os.path.join(tmp, "units.txt")
+        with open(listing, "w", encoding="utf-8") as f:
+            f.write("".join(name + "\n" for name in corpus))
+        run = subprocess.run(
+            [exe, "--cfront-moving-in", _C, listing], capture_output=True, text=True, timeout=600
+        )
     assert run.returncode == 0, (run.returncode, run.stdout[-2000:], run.stderr[-2000:])
     assert f"cfront moving ok units={len(corpus)} " in run.stdout, run.stdout[-500:]
 

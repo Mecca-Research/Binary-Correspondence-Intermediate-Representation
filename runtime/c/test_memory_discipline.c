@@ -727,8 +727,37 @@ static int cfront_moving_test(int n,char **paths){
   return 0;
 }
 
+/* --cfront-moving-in <dir> <list>: the units the file <list> names one to a line, each a file in <dir>, as
+ * --cfront-moving takes them. The corpus spelled out on a command line outgrew the 32,767 characters Windows gives
+ * one (CreateProcess), and a list written by the shell names each unit as the shell spells paths, which a native
+ * Windows program cannot open; a directory passed as an argument is converted for it, and bare names need no
+ * converting. A list it cannot read whole is refused, never run in part. */
+static int cfront_moving_in(const char *dir,const char *list){
+  enum { MAX_UNITS=2048 };
+  static char names[MAX_UNITS][512];
+  static char *paths[MAX_UNITS];
+  char line[256];
+  int n=0;
+  FILE *fp=fopen(list,"r");
+  CHECK(fp!=NULL);
+  while(fgets(line,sizeof line,fp)){
+    size_t len=strlen(line);
+    CHECK(len>0&&(line[len-1]=='\n'||feof(fp)));     /* a name longer than the line refused, not cut */
+    while(len&&(line[len-1]=='\n'||line[len-1]=='\r')) line[--len]=0;
+    if(!len) continue;
+    CHECK(n<MAX_UNITS);
+    CHECK(snprintf(names[n],sizeof names[n],"%s/%s",dir,line)<(int)sizeof names[n]);
+    paths[n]=names[n];
+    n++;
+  }
+  CHECK(!ferror(fp));
+  CHECK(!fclose(fp));
+  return cfront_moving_test(n,paths);
+}
+
 int main(int argc,char **argv){
   if(argc>=3&&!strcmp(argv[1],"--cfront-moving")) return cfront_moving_test(argc-2,argv+2);
+  if(argc==4&&!strcmp(argv[1],"--cfront-moving-in")) return cfront_moving_in(argv[2],argv[3]);
   CHECK(argc==2&&argv[1]&&argv[1][0]);
   CHECK(!checked_growth_test());
   CHECK(!cfront_fault_test());

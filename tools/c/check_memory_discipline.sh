@@ -89,8 +89,10 @@ ai_sources=(
 "${tmp}/memory-discipline" "${wide_model}"
 # CF-TAGREALLOC: every cfront_*.c unit compiled under the default allocator and under one that moves a block on every
 # growth and poisons the bytes it leaves, which must agree -- a pointer the front end holds into one of its tables
-# across that table's growth reads poison there, with no sanitizer
-"${tmp}/memory-discipline" --cfront-moving "${C}"/cfront_*.c
+# across that table's growth reads poison there, with no sanitizer. The units are named in a file, by name, beside
+# their directory: the corpus as arguments outgrows a Windows command line.
+(cd "${C}" && printf '%s\n' cfront_*.c) > "${tmp}/cfront-units.txt"
+"${tmp}/memory-discipline" --cfront-moving-in "${C}" "${tmp}/cfront-units.txt"
 "${CC_BIN}" "${strict[@]}" -O2 -ffp-contract=off \
   "${ai_sources[@]}" -o "${tmp}/ai-kernels" "${link_args[@]}"
 "${tmp}/ai-kernels"
@@ -110,7 +112,7 @@ if [ "${MEMORY_DISCIPLINE_SANITIZE:-0}" = 1 ]; then
         "${tmp}/memory-discipline-sanitize" "${wide_model}"
       ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
       UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-        "${tmp}/memory-discipline-sanitize" --cfront-moving "${C}"/cfront_*.c
+        "${tmp}/memory-discipline-sanitize" --cfront-moving-in "${C}" "${tmp}/cfront-units.txt"
       "${CC_BIN}" -std=c11 -O1 -g -fno-omit-frame-pointer -ffp-contract=off \
         -fsanitize=address,undefined "${compat_warnings[@]}" -I "${C}" \
         "${ai_sources[@]}" -o "${tmp}/ai-kernels-sanitize" "${link_args[@]}"
