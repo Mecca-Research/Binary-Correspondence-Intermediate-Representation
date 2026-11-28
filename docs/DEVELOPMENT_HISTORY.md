@@ -313,6 +313,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — CF-PPGROUP: a conditional group's structure, alike on both rails.**
+  - A group is an if-group, its elif-groups, at most one else-group and `#endif` (C11 6.10.1p1). The oracle had
+    taken a second `#else`, and an `#elif`, `#elifdef` or `#elifndef` after `#else`, keeping the first arm, in a group
+    taken and in one skipped. The twin and Clang refuse each. Both rails now refuse it, `#else after #else` or
+    `#elif after #else`.
+  - The twin holds a file's groups 64 deep (C11 5.2.4.1 asks 63), and the oracle had nested them without bound. It
+    holds the same bound in the same words now, a group's own operand read first on both.
+  - The twin had called a stray directive `unexpected #else` where the oracle and Clang say `#else without #if`,
+    and named no file for an unterminated `#if`. It says both as the oracle does.
+  - O2b's differential found the first: 3,000 generated include trees through both rails, where one parted on it.
+    With these, all 3,000 agree, text and refusals word for word, 1,300 of them refused.
+  - **Evidence.** `test_a_conditional_group_is_structured_alike_on_both_rails`: 17 units refused alike on both rails
+    and by Clang, but for the rails' own nesting bound, and 4 read alike.
+  - **Standing faults.** `cpp-groups.json`, 8, each swept RED.
+
 - **2026-11-28 — O2a: `bcir_cpp.c`'s `#if` evaluator on an explicit stack.**
   - The evaluator walks the grammar's five rules -- an expression (`,`), a conditional, a binary chain by precedence,
     a run of prefix operators and a primary -- on a stack of their calls (`ce_eval`), where each had called the next

@@ -185,6 +185,10 @@ _MAX_PRESCAN_DEPTH = 63
 _MAX_WORK = 1 << 22
 EXPANSION_TOO_LARGE = "macro expansion is too large"
 EXPANSION_TOO_DEEP = "macro expansion nesting too deep"
+#: A file's conditional groups nest at most this deep (C11 5.2.4.1: 63 levels at least), as the twin's
+#: `cpp_process` holds them (CF-PPGROUP); a group past it is refused, once its own directive is read
+MAX_COND_NESTING = 64
+COND_TOO_DEEP = "conditional nesting too deep"
 
 
 @dataclass
@@ -415,7 +419,7 @@ class Preprocessor:
         return lines, flagged
 
     def _run(self, lines: list[str], flagged: frozenset, out: list[str], name: str) -> None:
-        # conditional stack: each entry is [currently_active, any_branch_taken, parent_active]
+        # conditional stack: each entry is [currently_active, any_branch_taken, parent_active, else_read]
         cond: list[list[bool]] = []
 
         def active() -> bool:
@@ -531,7 +535,10 @@ class Preprocessor:
                 taken = parent and not self._defined(_macro_name(rest, _NEEDS_NAME)[0])
             else:
                 taken = parent and self._eval(rest) != 0
-            cond.append([parent and taken, taken, parent])
+            if len(cond) >= MAX_COND_NESTING:
+                raise CPPError(COND_TOO_DEEP)
+            # a group: whether it is read, whether one of its parts was, its parent's state, its #else seen
+            cond.append([parent and taken, taken, parent, False])
         elif op == "endif":
             if not cond:
                 raise CPPError("#endif without #if")
@@ -540,8 +547,12 @@ class Preprocessor:
             if not cond:
                 raise CPPError(f"#{op} without #if")
             top = cond[-1]
+            # a group's #else is its last part (C11 6.10.1p1's if-section), in a group read or skipped
+            if top[3]:
+                raise CPPError(f"#{op} after #else")
             par = top[2]
             if op == "else":
+                top[3] = True
                 take = not top[1]
             elif op == "elifdef":
                 take = (not top[1]) and par and self._defined(_macro_name(rest, _NEEDS_NAME)[0])

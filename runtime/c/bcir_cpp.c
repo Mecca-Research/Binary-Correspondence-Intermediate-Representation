@@ -2080,13 +2080,15 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
           if(parent&&macro_name(state,rest,&j,n,"conditional directive requires an identifier"))
             tk=!strcmp(dir,"ifdef")?is_defined(state,n):!is_defined(state,n);
         } else if(parent)tk=eval_if(state,rest,dirs,ndirs)!=0;
+        /* the directive's own operand refused before the nesting it would open, as the oracle reads them (CF-PPGROUP) */
+        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
         if(ncs>=64){if(err&&errcap)snprintf(err,errcap,"conditional nesting too deep");return 1;}
         cs[ncs].active=parent&&tk;cs[ncs].taken=tk;cs[ncs].parent=parent;cs[ncs].seen_else=0;ncs++;
       } else if(!strcmp(dir,"endif")){
-        if(!ncs){if(err&&errcap)snprintf(err,errcap,"unexpected #endif");return 1;}ncs--;
+        if(!ncs){if(err&&errcap)snprintf(err,errcap,"#endif without #if");return 1;}ncs--;
       }
       else if(!strcmp(dir,"else")||!strcmp(dir,"elif")||!strcmp(dir,"elifdef")||!strcmp(dir,"elifndef")){
-        if(!ncs){if(err&&errcap)snprintf(err,errcap,"unexpected #%s",dir);return 1;}
+        if(!ncs){if(err&&errcap)snprintf(err,errcap,"#%s without #if",dir);return 1;}
         if(cs[ncs-1].seen_else){if(err&&errcap)snprintf(err,errcap,"#%s after #else",dir);return 1;}
         if(!strcmp(dir,"else"))cs[ncs-1].seen_else=1;
         { int par=cs[ncs-1].parent; int take;
@@ -2192,7 +2194,8 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
     }
   }
   if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
-  if(ncs){if(err&&errcap)snprintf(err,errcap,"unterminated #if");return 1;}
+  if(ncs){if(err&&errcap)snprintf(err,errcap,"unterminated #if in %s",curfile);return 1;}   /* the file it opened in, as
+                                                       * the oracle names it (CF-PPGROUP) */
   return 0;
 }
 

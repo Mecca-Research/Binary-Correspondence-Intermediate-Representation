@@ -22158,6 +22158,90 @@ def test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails():
         assert seen.get(verdict, 0) >= 3, (verdict, sorted(seen.items()))
 
 
+# CF-PPGROUP: a conditional group's structure -- an if-group, its elif-groups, at most one else-group, then `#endif`
+# (C11 6.10.1p1) -- read alike on both rails and as Clang reads it, in a group taken and in one skipped. The oracle had
+# taken a second `#else`, and an `#elif`, `#elifdef` or `#elifndef` after `#else`, keeping the first arm, where the
+# twin and Clang refuse them; it nested a file's groups without bound, where the twin holds 64 (C11 5.2.4.1 asks 63);
+# and the twin had said `unexpected #else` where the oracle and Clang say `#else without #if`, named no file for an
+# unterminated `#if`, and refused a 65th group before the error in its own operand.
+_PPGROUP_REFUSED = (
+    # (the unit, the reason both rails give, whether Clang refuses it too -- the nesting bound is the rails' own)
+    ("#ifdef X\nint a;\n#else\nint b;\n#else\nint c;\n#endif\n", "#else after #else", True),
+    ("#ifndef X\nint a;\n#else\nint b;\n#else\nint c;\n#endif\n", "#else after #else", True),
+    ("#if 0\nint a;\n#else\nint b;\n#elif 1\nint c;\n#endif\n", "#elif after #else", True),
+    ("#if 1\nint a;\n#else\nint b;\n#elif 1\nint c;\n#endif\n", "#elif after #else", True),
+    ("#if 0\n#else\n#elifdef X\n#endif\n", "#elifdef after #else", True),
+    ("#if 0\n#else\n#elifndef X\n#endif\n", "#elifndef after #else", True),
+    ("#if 0\n#ifdef X\n#else\n#else\n#endif\n#endif\nint z;\n", "#else after #else", True),
+    ("#if 0\n#if 1\n#else\n#elif 1\n#endif\n#endif\nint z;\n", "#elif after #else", True),
+    ("#else\nint a;\n", "#else without #if", True),
+    ("#elif 1\nint a;\n", "#elif without #if", True),
+    ("#elifdef X\nint a;\n", "#elifdef without #if", True),
+    ("#endif\nint a;\n", "#endif without #if", True),
+    ("#if 1\nint a;\n", "unterminated #if in <source>", True),
+    ("#ifdef X\nint a;\n#else\n", "unterminated #if in <source>", True),
+    ("#if 1\n" * 65 + "int a;\n" + "#endif\n" * 65, "conditional nesting too deep", False),
+    (
+        "#if 0\n" + "#if 1\n" * 64 + "#endif\n" * 64 + "#endif\nint b;\n",
+        "conditional nesting too deep",
+        False,
+    ),
+    (
+        "#if 1\n" * 64 + "#if 1 / 0\n#endif\n" + "#endif\n" * 64,
+        "division by zero in #if expression",
+        True,
+    ),
+)
+_PPGROUP_READ = (
+    ("#if 1\n" * 64 + "int a;\n" + "#endif\n" * 64, "int a;"),
+    ("#if 0\n" + "#if 1\n" * 63 + "#endif\n" * 63 + "#endif\nint b;\n", "int b;"),
+    ("#if 0\nint a;\n#elif 0\nint b;\n#elifdef X\nint c;\n#else\nint d;\n#endif\n", "int d;"),
+    ("#ifdef X\n#else\n#if 1\n#else\n#endif\nint e;\n#endif\n", "int e;"),
+)
+
+
+def test_a_conditional_group_is_structured_alike_on_both_rails():
+    """CF-PPGROUP: each `_PPGROUP_REFUSED` unit is refused by both rails in the same words -- and by Clang, but for the
+    rails' own nesting bound -- and each `_PPGROUP_READ` unit is read by both and by Clang, keeping its group's text."""
+    if not _CC:
+        return
+    from bcir.frontends.cfront.cpp import CPPError, preprocess
+
+    exe = _build_frontend(_session_build_dir())
+    clang = shutil.which("clang")
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ppgroup.c")
+        for unit, why, clang_refuses in _PPGROUP_REFUSED:
+            try:
+                preprocess(unit)
+                raise AssertionError(f"oracle read {unit[:60]!r}")
+            except CPPError as e:
+                assert str(e) == why, (unit[:60], str(e))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(unit)
+            run = subprocess.run([exe, "--emit-cpp", path], capture_output=True, text=True)
+            assert run.stdout.strip() == f"CPP-ERR {why}", (unit[:60], run.stdout[:200])
+            if clang:
+                ref = subprocess.run([clang, "-E", "-P", path], capture_output=True, text=True)
+                assert (ref.returncode != 0) == clang_refuses, (
+                    unit[:60],
+                    ref.returncode,
+                    ref.stderr[:200],
+                )
+        for unit, text in _PPGROUP_READ:
+            assert text in preprocess(unit).split("\n"), unit[:60]
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(unit)
+            run = subprocess.run([exe, "--emit-cpp", path], capture_output=True, text=True)
+            assert run.returncode == 0 and text in run.stdout.split("\n"), (
+                unit[:60],
+                run.stdout[:200],
+            )
+            if clang:
+                ref = subprocess.run([clang, "-E", "-P", path], capture_output=True, text=True)
+                assert ref.returncode == 0 and text in ref.stdout, (unit[:60], ref.stderr[:200])
+
+
 # CF-PPARITH: an encoding prefix and the character constant it begins are one preprocessing token (C11 6.4.4.4), so
 # `L` there is no macro name; a prefix a macro expands to stays apart from a constant after it; a C23 digit separator
 # stays inside its number. The preprocessed text of each rail (the oracle's `preprocess`, the twin's `--emit-cpp`).
