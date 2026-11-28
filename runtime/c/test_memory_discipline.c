@@ -689,7 +689,8 @@ static int cfront_moving_test(int n,char **paths){
   size_t total_moves=0,compiled=0;
   CHECK(n>0);
   for(int k=0;k<n;k++){
-    char base[1024],err[256],want[256],got[256];
+    /* a verdict is a summary line or `PARSE-ERR ` and the whole diagnostic (bcir_cfront_result.diag, 256 bytes) */
+    char base[1024],err[256],want[sizeof "PARSE-ERR "+256],got[sizeof "PARSE-ERR "+256];
     char *raw=NULL,*src=NULL;
     const char *slash=strrchr(paths[k],'/');
     size_t blen=slash?(size_t)(slash-paths[k]):1u;
