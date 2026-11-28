@@ -313,6 +313,28 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — O2c: `bcir_cpp.c`'s macro expander on an explicit stack; the preprocessor under the verified
+  compiler.**
+  - The expander's three steps are a level's rescan, a macro's replacement for one invocation and its replacement list
+    substituted. They run on an explicit stack of their calls (`ppx_run`), where an argument's prescan had rescanned
+    it one level deeper and `__VA_OPT__`'s content had been substituted within its list. Each step reads its tokens
+    and charges its work in the order it did, so the expansion and the first limit it meets are the same.
+  - The frames, and the replacements beside them, are addressed by index and never held across a push.
+  - **Evidence.**
+    - Held against the recursive version over 3,000 generated units, byte for byte.
+    - Built with every table grown from one entry, so each push moves its table, and run under ASan and UBSan: clean,
+      and the same.
+    - `test_generated_macro_units_expand_alike_on_both_rails` stands in the suite: 400 seeded units and ten fixed
+      ones, expanded alike on both rails or refused for one reason. The fixed ones are a prescan at the nesting bound
+      and past it, a chain of 70 macros, `__VA_OPT__` 40 deep, a painted name, the work budget's edge for a parameter
+      used twice, and two spacings stringized.
+    - Three of its faults survived the first sweep. A parameter prescanned each time it is used changes only the work
+      charged, so the budget's edge now witnesses it. Two spacing faults show only when stringized, so the spacing
+      witnesses now are.
+  - **`bcir_cpp.c` has no cycle left.** It lowers clean on both rails, to one digest, and the ratchet is at 66 of 68.
+  - **Standing faults.** `cpp-expand.json`, 8, each swept RED. Four rows the expander's frames moved, re-anchored to
+    them and swept: PE2, PE4, PE5 and PE9.
+
 - **2026-11-28 — O2b: `bcir_cpp.c`'s recursion per `#include` on an explicit stack of open files.**
   - `cpp_process` reads the source and each header it includes on a stack of open files (`cpp_file`), where it had
     called itself once per `#include`. An `#include` opens its header on top, and the header's end resumes its

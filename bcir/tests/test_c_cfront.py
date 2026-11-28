@@ -17134,8 +17134,9 @@ def test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_
     runs as the host compiler's build on both rails and compiles as C11 strictly. Arithmetic on either, the row the cast
     points at and a subscript of it, a compound literal of the type, a row of no scalar or of two dimensions and `?:` of
     one are refused alike -- `?:` for the operand's reason on both rails now, where the oracle had given the
-    arithmetic's. With them, and with `struct tm` and `gmtime` in `<time.h>`, `bcir_cpp.c` reaches R18 on both rails,
-    which refuses its three recursive walks: the one refusal left in the unit."""
+    arithmetic's. With them, and with `struct tm` and `gmtime` in `<time.h>`, `bcir_cpp.c` reached R18 on both rails,
+    which refused its three recursive walks; on their explicit stacks (O2a-O2c) the unit lowers clean on both rails, to
+    one digest."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     host = _glibc_host_target() is not None
     with tempfile.TemporaryDirectory() as d:
@@ -17169,18 +17170,10 @@ def test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_
             )
     text = open(os.path.join(_C, "bcir_cpp.c"), encoding="utf-8").read()
     r = compile_unit(text, check_clang=False, search_paths=[_C], filename="bcir_cpp.c")
-    assert not r.r18_ok and any("recursive call cycle" in g.message for g in r.diagnostics), (
-        r.diagnostics
-    )
-    if _CC:
-        cc = _build_bcir_cc(_session_build_dir())
-        run = subprocess.run(
-            [cc, "-I", _C, os.path.join(_C, "bcir_cpp.c")], capture_output=True, text=True
-        )
-        assert run.returncode == 1 and "verify error: R18: recursive call cycle" in run.stderr, (
-            run.stdout,
-            run.stderr,
-        )
+    assert r.r18_ok and r.is_clean, r.diagnostics
+    if exe is not None:
+        twin_summary, _emit = _c_run(exe, os.path.join(_C, "bcir_cpp.c"))
+        assert twin_summary == _summary_line(r), (twin_summary, _summary_line(r))
 
 
 #: `struct tm`'s size and alignment, and each member's offset (CSUB-2f): the nine ISO C `int`s, and the zone's offset
@@ -22400,6 +22393,182 @@ def test_generated_include_trees_preprocess_alike_on_both_rails():
             read += oracle[0] == "ok"
             refused += oracle[0] == "err"
     assert read >= 100 and refused >= 100, (read, refused)
+
+
+# O2c: the macro expander's three steps -- a level's rescan, a macro's replacement for one invocation, and its
+# replacement list substituted -- walked on an explicit stack of their calls (`ppx_run`), where each had called the
+# next on the C stack: an argument's prescan rescanned it one level deeper, and `__VA_OPT__`'s content was substituted
+# within its list. Each step runs as it ran, its tokens read and its work charged in the same order, so the
+# expansion, and the first limit it meets, are the same. Held so on both rails, standing, by seeded units that reach
+# what the steps hold across a call -- nested prescans, `#` and `##` beside parameters, `__VA_OPT__` within
+# `__VA_OPT__`, self-reference painted blue, invocations across lines, `#undef` mid-unit -- and the bounds' edges: a
+# prescan 63 deep and 64, a chain of 70 object-like macros, the work budget.
+_PPX_NAMES = ("A", "B", "C", "F", "G", "H", "V", "W", "S", "P", "D0", "D1", "D2", "D3")
+
+
+def _ppx_unit(rng) -> str:
+    def arg():
+        r = rng.random()
+        if r < 0.3:
+            return rng.choice(
+                ["1", "x", "", "a b", "(1, 2)", "A", "B", "__LINE__", "-", '"s"', "'c'"]
+            )
+        if r < 0.6:
+            return rng.choice(_PPX_NAMES) + "(" + arg() + ")"
+        if rng.random() < 0.3:
+            return arg() + " " + rng.choice(["+", "##", "#", ","]) + " " + arg()
+        return rng.choice(_PPX_NAMES)
+
+    def define():
+        n, r = rng.choice(_PPX_NAMES), rng.random()
+        if r < 0.2:
+            return f"#define {n} {rng.choice(_PPX_NAMES)} {rng.choice(['+', '', '1'])} {rng.choice(_PPX_NAMES)}"
+        if r < 0.35:
+            body = rng.choice(["x", "#x", "x ## 1", "1 ## x", "x x", "(x)"])
+            return f"#define {n}(x) {body} {rng.choice(_PPX_NAMES)}(x)"
+        if r < 0.5:
+            return f"#define {n}(a, b) a ## b {rng.choice(['#a', 'b', n + '(a, b)', ''])}"
+        if r < 0.62:
+            body = rng.choice(
+                [
+                    "__VA_ARGS__",
+                    "#__VA_ARGS__",
+                    "f(0 __VA_OPT__(,) __VA_ARGS__)",
+                    "__VA_OPT__(x __VA_OPT__(y))",
+                ]
+            )
+            return f"#define {n}(...) {body}"
+        if r < 0.72:
+            return f"#define {n}(a, ...) a __VA_OPT__(, __VA_ARGS__) {rng.choice(['', 'a ## __VA_ARGS__'])}"
+        if r < 0.8:
+            return f"#define {n}() {rng.choice(_PPX_NAMES)}()"
+        if r < 0.88:
+            return f"#undef {n}"
+        return f"#define {n}(x) {rng.choice(['D0(D0(x))', 'D1(D1(x))', 'x', 'D2(D2(D2(x)))'])}"
+
+    def line():
+        r = rng.random()
+        if r < 0.1:
+            return (
+                rng.choice(_PPX_NAMES) + "(" + arg() + ",\n" + arg() + ")"
+            )  # an invocation across lines
+        if r < 0.15:
+            return rng.choice(_PPX_NAMES) + "(" + arg()  # never closed
+        uses = []
+        for _ in range(rng.randint(1, 4)):
+            if rng.random() < 0.7:
+                uses.append(
+                    rng.choice(_PPX_NAMES)
+                    + "("
+                    + ", ".join(arg() for _ in range(rng.randint(0, 3)))
+                    + ")"
+                )
+            else:
+                uses.append(rng.choice(_PPX_NAMES))
+        return " ".join(uses)
+
+    lines = []
+    if rng.random() < 0.3:  # a doubling tower: D3 is eight prescans of D0 deep
+        lines += ["#define D0(x) (x)"] + [
+            f"#define D{k}(x) D{k - 1}(D{k - 1}(x))" for k in range(1, 4)
+        ]
+    for _ in range(rng.randint(2, 10)):
+        lines.append(define() if rng.random() < 0.45 else line())
+    return "\n".join(lines) + "\n"
+
+
+_PPX_SX = (
+    "#define S(x) #x\n#define XS(x) S(x)\n"  # stringized, so a token's spacing shows in the text
+)
+_PPX_WORK = (
+    "#define Z\n#define A "
+    + " ".join(["Z"] * 64)
+    + "\n#define B "
+    + " ".join(["A"] * 64)
+    + "\n#define D(x) x x\n"
+)
+_PPX_FIXED = (
+    # (the unit, the reason both rails refuse it for, or None where both read it)
+    ("#define Q(x) x\n" + "Q(" * 63 + "1" + ")" * 63 + "\n", None),  # a prescan 63 deep: the bound
+    ("#define Q(x) x\n" + "Q(" * 64 + "1" + ")" * 64 + "\n", "macro expansion nesting too deep"),
+    (
+        "#define N(x) N1(x)\n"
+        + "".join(f"#define N{k}(x) N{k + 1}(x)\n" for k in range(1, 70))
+        + "N(1)\n",
+        None,
+    ),
+    (
+        "#define R(x) x x x x x x x x\n" + "R(" * 12 + "1" + ")" * 12 + "\n",
+        "macro expansion is too large",
+    ),
+    (
+        "#define W(...) " + "__VA_OPT__(" * 40 + "b" + ")" * 40 + "\nW(1) W()\n",
+        None,
+    ),  # `__VA_OPT__` 40 deep
+    ("#define f(x) f(x) x\nf(f(1))\n", None),  # painted blue: its own name is not expanded again
+    # an argument is prescanned once, however often its parameter is used: the work budget's edge
+    (_PPX_WORK + "D(" + " ".join(["B"] * 504) + ")\n", None),
+    (_PPX_WORK + "D(" + " ".join(["B"] * 505) + ")\n", "macro expansion is too large"),
+    # an object-like macro's replacement takes its name's leading space, and an empty argument closing a
+    # `__VA_OPT__` hands its space to the token after the region: `"a 1"` and `"[a b]"`, as Clang spells them
+    (_PPX_SX + "#define O 1\nXS(a O)\n", None),
+    (_PPX_SX + "#define V(x, ...) [__VA_OPT__(a x)b]\nXS(V(,1))\n", None),
+)
+
+
+def _ppx_lines(text: str) -> list:
+    """An expansion's lines, spacing and all, but for the blank ones: a unit of directives alone is one empty line on
+    the oracle and none on the twin, which no compile can tell apart."""
+    return [ln for ln in text.split("\n") if ln.strip()]
+
+
+def test_generated_macro_units_expand_alike_on_both_rails():
+    """O2c: 400 seeded macro units and `_PPX_FIXED`, each expanded by both rails to the same lines -- their spacing
+    too -- or refused by both for one reason (the oracle's `preprocess`, the twin's `--emit-cpp`), reaching both
+    verdicts and each bound it was built for."""
+    import random
+
+    if not _CC:
+        return
+    from bcir.frontends.cfront.cpp import CPPError, preprocess
+
+    exe = _build_frontend(_session_build_dir())
+    rng = random.Random(20261128)
+    units = [(_ppx_unit(rng), "?") for _ in range(400)] + list(_PPX_FIXED)
+    seen: dict = {}
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ppx.c")
+        for k, (src, expect) in enumerate(units):
+            try:
+                oracle = ("ok", _ppx_lines(preprocess(src)))
+            except CPPError as e:
+                oracle = ("err", str(e))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            run = subprocess.run(
+                [exe, "--emit-cpp", path], capture_output=True, text=True, timeout=60
+            )
+            first = (run.stdout.splitlines() or [""])[0]
+            if run.returncode == 0:
+                twin = ("ok", _ppx_lines(run.stdout))
+            else:
+                twin = ("err", first[len("CPP-ERR ") :] if first.startswith("CPP-ERR ") else first)
+            assert oracle == twin, (k, src[:300], oracle[1][:8], twin[1][:8])
+            if expect != "?":
+                assert oracle == ("err", expect) if expect else oracle[0] == "ok", (
+                    k,
+                    expect,
+                    oracle[1][:8],
+                )
+            key = "read" if oracle[0] == "ok" else oracle[1]
+            seen[key] = seen.get(key, 0) + 1
+    assert seen.get("read", 0) >= 150, sorted(seen.items())
+    for why in (
+        "macro expansion nesting too deep",
+        "macro expansion is too large",
+        "unterminated macro argument list",
+    ):
+        assert seen.get(why, 0) >= 1, (why, sorted(seen.items()))
 
 
 # CF-PPARITH: an encoding prefix and the character constant it begins are one preprocessing token (C11 6.4.4.4), so

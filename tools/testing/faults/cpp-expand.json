@@ -1,0 +1,69 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_generated_macro_units_expand_alike_on_both_rails",
+    "bcir.tests.test_c_cfront:test_the_preprocessors_give_one_answer_on_generated_macro_programs",
+    "bcir.tests.test_c_cfront:test_the_preprocessors_share_their_expansion_bounds"
+  ],
+  "faults": [
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX1 a prescan past the nesting bound read",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "if (sb->depth >= PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }",
+      "new": "if (sb->depth > PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }"
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX2 a prescan rescanned at its caller's depth",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "return ppx_call_rescan(st, base, 0, sb->depth + 1) ? -1 : 0;",
+      "new": "return ppx_call_rescan(st, base, 0, sb->depth) ? -1 : 0;"
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX3 a parameter prescanned each time it is wanted",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "    p->prescanned = 1;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX4 `__VA_OPT__` taken with an empty variable argument",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "int taken = vq >= 0 && sb->p[vq].raw1 > sb->p[vq].raw0;",
+      "new": "int taken = vq >= 0;"
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX5 a `__VA_OPT__`'s content hands its spacing to nothing",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "    f->carry = f->carry || f->inner;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX6 a replacement's tokens joined to no hide set",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "    if (!hs_or(st, t.hs, R->hs, &h)) goto done;\n    t.hs = h;\n",
+      "new": "    (void)h;\n"
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX7 a rescan reads past its own level",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "  while (S->n > f->base) {\n    PPTok t;\n    if (!ppx_charge(st, 1u)) return 0;",
+      "new": "  while (S->n > 0) {\n    PPTok t;\n    if (!ppx_charge(st, 1u)) return 0;"
+    },
+    {
+      "expects": "test_generated_macro_units_expand_alike_on_both_rails",
+      "label": "PX8 an object-like macro's replacement keeps no leading space",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "return ppx_call_replace(st, mi, NULL, h, depth, t.ws, base) ? -1 : 0;",
+      "new": "return ppx_call_replace(st, mi, NULL, h, depth, 0, base) ? -1 : 0;"
+    }
+  ]
+}

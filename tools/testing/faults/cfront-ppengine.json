@@ -22,8 +22,8 @@
       "expects": "test_the_preprocessors_give_one_answer_on_generated_macro_programs",
       "label": "PE2 twin: no prescan",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "        if (!ppx_prescan(st, sb, q)) return 0;\n        if (!ppx_put(st, &st->ppx_out, sb->p[q].pre0, sb->p[q].pre1, t.ws, &carry)) return 0;",
-      "new": "        if (!ppx_put(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, t.ws, &carry)) return 0;"
+      "old": "        PPParam *p = &sb->p[q];\n        if (!p->prescanned) {                                 /* the argument rescanned on its own one level deeper */\n          PPToks *S = &st->ppx_stack;\n          size_t base = S->n;\n          if (sb->depth >= PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }\n          if (!toks_room(st, S, p->raw1 - p->raw0)) return 0;\n          for (size_t z = p->raw1; z > p->raw0; z--) S->v[S->n++] = st->ppx_args.v[z - 1u];\n          p->pre0 = st->ppx_out.n;\n          f->q = q; f->ws = t.ws; f->pc = 2;\n          return ppx_call_rescan(st, base, 0, sb->depth + 1) ? -1 : 0;\n        }\n        if (!ppx_put(st, &st->ppx_out, p->pre0, p->pre1, t.ws, &f->carry)) return 0;\n",
+      "new": "        PPParam *p = &sb->p[q];\n        if (!ppx_put(st, &st->ppx_args, p->raw0, p->raw1, t.ws, &f->carry)) return 0;\n"
     },
     {
       "expects": "test_the_preprocessors_give_one_answer_on_generated_macro_programs",
@@ -36,15 +36,15 @@
       "expects": "test_c_twin_preprocessor_differential_against_reference",
       "label": "PE4 twin: an empty replacement hands nothing on",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "    if ((carry || (ws && !n)) && S->n > base)",
-      "new": "    if (carry && S->n > base)"
+      "old": "    if ((R->carry || (f->ws && !n)) && S->n > f->base)",
+      "new": "    if (R->carry && S->n > f->base)"
     },
     {
       "expects": "test_c_twin_preprocessor_differential_against_reference",
       "label": "PE5 twin: a trailing empty run hands nothing on",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "    if ((carry || (ws && !n)) && S->n > base)",
-      "new": "    if ((ws && !n) && S->n > base)"
+      "old": "    if ((R->carry || (f->ws && !n)) && S->n > f->base)",
+      "new": "    if ((f->ws && !n) && S->n > f->base)"
     },
     {
       "expects": "test_the_preprocessors_share_their_expansion_bounds",
@@ -71,8 +71,8 @@
       "expects": "test_c_twin_preprocessor_differential_against_reference",
       "label": "PE9 twin: variadic commas unspaced",
       "path": "runtime/c/bcir_cpp.c",
-      "old": "          comma.ws = a->comma_ws[k - 1];",
-      "new": "          comma.ws = 0;"
+      "old": "comma.ws = a->comma_ws[z - 1];",
+      "new": "comma.ws = 0;"
     },
     {
       "expects": "test_the_preprocessors_give_one_answer_on_generated_macro_programs",

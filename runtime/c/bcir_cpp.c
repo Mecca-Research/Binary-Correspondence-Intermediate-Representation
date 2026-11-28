@@ -84,6 +84,8 @@ typedef struct CppState {
    * the replacement lists being read -- each a stack the nested prescans grow and give back -- the spellings `#`, `##`,
    * `__LINE__` and `__FILE__` make, the expansion as text, the text expanded and the work done; the hide sets */
   PPToks ppx_stack, ppx_out, ppx_args, ppx_sub, ppx_body;
+  struct ppx_frame *ppx_frames; size_t ppx_nframes, ppx_frames_cap;   /* the expander's calls (ppx_run) */
+  struct ppx_rep *ppx_reps; size_t ppx_nreps, ppx_reps_cap;
   char *ppx_pool; size_t ppx_pool_n, ppx_pool_cap;
   char *ppx_text; size_t ppx_text_cap;
   const char *ppx_in;
@@ -615,8 +617,8 @@ typedef struct { size_t start[BCIR_CPP_ARGS], end[BCIR_CPP_ARGS]; uint8_t comma_
 /* A parameter's two replacements: the argument as written, and -- made once, when first wanted -- prescanned. */
 typedef struct { size_t raw0, raw1, pre0, pre1; int prescanned; } PPParam;
 typedef struct { int mi, depth; PPParam p[BCIR_CPP_ARGS + 1]; } PPSubst;
+typedef struct ppx_frame ppx_frame;
 
-static int ppx_rescan(CppState *st, size_t base, int top, int depth);
 
 /* Pop the pending `(` and then through the `)` that closes it (the oracle's `_collect_args`): the arguments appended
  * to st->ppx_args. Running out of the level's tokens (those above `base`) is the next line's for a source line
@@ -725,22 +727,6 @@ static int ppx_stringize(CppState *st, const PPToks *v, size_t r0, size_t r1, PP
   return 1;
 }
 
-/* Parameter q's prescanned argument (made once): the argument rescanned on its own one level deeper, into st->ppx_out. */
-static int ppx_prescan(CppState *st, PPSubst *sb, int q) {
-  PPParam *p = &sb->p[q];
-  PPToks *S = &st->ppx_stack;
-  size_t base = S->n;
-  if (p->prescanned) return 1;
-  if (sb->depth >= PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }
-  if (!toks_room(st, S, p->raw1 - p->raw0)) return 0;
-  for (size_t k = p->raw1; k > p->raw0; k--) S->v[S->n++] = st->ppx_args.v[k - 1u];
-  p->pre0 = st->ppx_out.n;
-  if (!ppx_rescan(st, base, 0, sb->depth + 1)) return 0;
-  p->pre1 = st->ppx_out.n;
-  p->prescanned = 1;
-  return 1;
-}
-
 /* The parameter body token `b` names, or -1. */
 static int ppx_param(const CppState *st, const Macro *m, const PPTok *b) {
   if (!m->isfunc || b->kind != 'i') return -1;
@@ -749,168 +735,82 @@ static int ppx_param(const CppState *st, const Macro *m, const PPTok *b) {
   return -1;
 }
 
-/* The replacement list's tokens body[b0..b1) (st->ppx_body) substituted onto the end of st->ppx_sub (the oracle's
- * `_subst_tokens`): each parameter replaced, `#` stringized, `##` pasted, `__VA_OPT__` taken or dropped. */
-static int ppx_subst(CppState *st, PPSubst *sb, size_t b0, size_t b1, int *carry_out) {
-  const Macro *m = &st->macros[sb->mi];
-  PPToks *O = &st->ppx_sub;
-  size_t region = O->n;                     /* this call's own output: what a `##` here can see */
-  int carry = 0;                            /* white space an empty run handed on: past the end too (*carry_out) */
-  size_t i = b0;
-  while (i < b1 && !ppx_stopped(st)) {
-    PPTok t = st->ppx_body.v[i];
-    const PPTok *nx = i + 1u < b1 ? &st->ppx_body.v[i + 1u] : NULL;
-    int q;
-    if (t.kind == 'i' && ppx_is(st, &t, "__VA_OPT__") && nx && ppx_is(st, nx, "(")) {
-      size_t j = i + 2u, c0 = j;
-      int depth = 1;
-      while (j < b1) {
-        const PPTok *u = &st->ppx_body.v[j];
-        if (ppx_is(st, u, "(")) depth++;
-        else if (ppx_is(st, u, ")") && !--depth) break;
-        j++;
-      }
-      {
-        int vq = m->variadic ? m->np - 1 : -1;
-        int taken = vq >= 0 && sb->p[vq].raw1 > sb->p[vq].raw0;
-        size_t r0 = O->n;
-        int inner = 0;
-        if (taken && !ppx_subst(st, sb, c0, j, &inner)) return 0;
-        if (!ppx_put(st, NULL, r0, taken ? O->n : r0, t.ws, &carry)) return 0;
-        carry = carry || inner;
-      }
-      i = j < b1 ? j + 1u : j;
-      continue;
-    }
-    if (t.kind == 'p' && t.len == 1u && ppx_s(st, &t)[0] == '#' && nx && (q = ppx_param(st, m, nx)) >= 0) {
-      PPTok sp;
-      sp.hs = 0u; sp.ws = 0u;
-      if (!ppx_stringize(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, &sp)) return 0;
-      if (!ppx_charge(st, sp.len) || !ppx_put1(st, sp, t.ws, &carry)) return 0;
-      i += 2u;
-      continue;
-    }
-    if (t.kind == 'p' && ppx_is(st, &t, "##") && nx) {
-      int rq = ppx_param(st, m, nx);
-      PPToks one; PPTok lit = *nx;
-      const PPToks *rv; size_t r0, r1;
-      lit.hs = 0u;
-      if (rq >= 0) { rv = &st->ppx_args; r0 = sb->p[rq].raw0; r1 = sb->p[rq].raw1; }
-      else { one.v = &lit; one.n = one.cap = 1u; rv = &one; r0 = 0u; r1 = 1u; }
-      if (O->n > region && O->v[O->n - 1u].len) {             /* a token on the left */
-        if (r1 > r0) {
-          PPTok left = O->v[O->n - 1u], right = rv->v[r0], glued;
-          uint32_t h;
-          if (!ppx_spell(st, &left, &right, &glued) || !ppx_charge(st, glued.len)) return 0;
-          if (!hs_and(st, left.hs, right.hs, &h)) return 0;
-          glued.hs = h; glued.ws = left.ws;
-          O->v[O->n - 1u] = glued;
-          if (!ppx_put(st, rv, r0 + 1u, r1, r1 > r0 + 1u ? rv->v[r0 + 1u].ws : 0, &carry)) return 0;
-        }                                                     /* x ## placemarker: x */
-      } else {                                                /* a placemarker on the left takes the right's place */
-        int pws = 0;
-        if (O->n > region) pws = O->v[--O->n].ws;
-        if (r1 > r0) { if (!ppx_put(st, rv, r0, r1, pws, &carry)) return 0; }
-        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, pws, &carry)) return 0; }
-      }
-      i += 2u;
-      continue;
-    }
-    if ((q = ppx_param(st, m, &t)) >= 0) {
-      if (nx && ppx_is(st, nx, "##")) {                       /* the left operand of `##`: the argument as written */
-        if (sb->p[q].raw1 > sb->p[q].raw0) { if (!ppx_put(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, t.ws, &carry)) return 0; }
-        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, t.ws, &carry)) return 0; }
-      } else {
-        if (!ppx_prescan(st, sb, q)) return 0;
-        if (!ppx_put(st, &st->ppx_out, sb->p[q].pre0, sb->p[q].pre1, t.ws, &carry)) return 0;
-      }
-      i++;
-      continue;
-    }
-    t.hs = 0u;
-    if (!ppx_put1(st, t, t.ws, &carry)) return 0;
-    i++;
-  }
-  *carry_out = carry;
-  return !ppx_stopped(st);
-}
-
-/* Macro `mi`'s replacement for the invocation `a` (NULL for an object-like macro), each token's hide set joined with
- * `hs`, pushed onto the level's pending stack (the oracle's `_substitute` and `_push`): its first token takes the
- * name's spacing `ws`, and the next pending token above `base` takes the white space an empty run at its end handed
- * on -- or, where it is empty, the name's too. */
-static int ppx_replace(CppState *st, int mi, const PPArgs *a, uint32_t hs, int depth, int ws, size_t base) {
-  const Macro *m = &st->macros[mi];
+/* The expander's three steps -- rescanning a level's pending tokens (the oracle's `_rescan`), a macro's replacement
+ * for one invocation (`_substitute` and `_push`), and its replacement list substituted (`_subst_tokens`) -- walked on
+ * an explicit stack of their calls, where each had called the next on the C stack: a parameter's prescan rescanned
+ * its argument one level deeper, and `__VA_OPT__`'s content was substituted within its list. Each runs as it ran, its
+ * tokens read and its work charged in the same order, so its result, and the first limit it meets, are the same
+ * (§4.7 of the C subset audit). A frame (`ppx_frame`) is one call: which step (`kind`), where it resumes (`pc`), and
+ * what it holds across the call it makes; a replacement's own state -- the invocation's arguments and their
+ * substitutions (`PPSubst`) -- is a `ppx_rep` beside it, as the frame held it on the C stack. PPX_MAX_DEPTH bounds
+ * the levels, so the replacements; `__VA_OPT__` nests no deeper than its list is long. Both stacks grow as the
+ * expander's token stacks grow (`ppx_grow`), and are addressed by index: a frame is never pointed at across a push. */
+enum { PPX_RESCAN, PPX_REPLACE, PPX_SUBST };
+struct ppx_frame {
+  uint8_t kind, pc;
+  int depth, top, ws, q, inner, carry, has_amark, carry_to_rep;
+  size_t base, amark;                       /* a rescan: its level, and the arguments' mark around an invocation */
+  size_t rep;                               /* a replacement's `ppx_rep`, or the one a substitution reads */
+  size_t b0, b1, i, region, r0, j;          /* a substitution: its list, its place, its own output, a `__VA_OPT__` */
+  size_t carry_to;                          /* the frame (or replacement) a substitution hands its carry to */
+};
+struct ppx_rep {
+  int mi, has_args, carry;
+  uint32_t hs;
+  size_t bmark, smark, omark, amark;
+  PPArgs a;
   PPSubst sb;
-  size_t bmark = st->ppx_body.n, smark = st->ppx_sub.n, omark = st->ppx_out.n, amark = st->ppx_args.n, w;
-  int ok = 0, carry = 0;
-  memset(&sb, 0, sizeof sb);
-  sb.mi = mi; sb.depth = depth;
-  for (int q = 0; q < m->np && a; q++) {                      /* each parameter's argument; the variadic one flat */
-    if (m->variadic && q == m->np - 1) {
-      sb.p[q].raw0 = st->ppx_args.n;
-      for (int k = q; k < a->n && k < BCIR_CPP_ARGS; k++) {
-        if (k > q) {
-          PPTok comma; memset(&comma, 0, sizeof comma);
-          if (!ppx_spell_text(st, ",", 1u, &comma)) goto done;
-          comma.ws = a->comma_ws[k - 1];
-          if (!toks_push(st, &st->ppx_args, comma)) goto done;
-        }
-        if (!toks_room(st, &st->ppx_args, a->end[k] - a->start[k])) goto done;
-        for (size_t z = a->start[k]; z < a->end[k]; z++) st->ppx_args.v[st->ppx_args.n++] = st->ppx_args.v[z];
-      }
-      sb.p[q].raw1 = st->ppx_args.n;
-    } else if (q < a->n) {
-      sb.p[q].raw0 = a->start[q]; sb.p[q].raw1 = a->end[q];
-    }
-  }
-  {                                                            /* the replacement list, as tokens */
-    const char *body = m->body;
-    int i = 0;
-    for (;;) {
-      PPTok t; int s, k;
-      while (pp_space(body[i])) i++;
-      s = i;
-      k = ntok(st, body, &i, st->ppx_tok, sizeof st->ppx_tok);
-      if (!k) break;
-      t.src = (uint16_t)(PPX_BODY + (unsigned)mi); t.off = (uint32_t)s; t.len = (uint32_t)(i - s);
-      t.kind = (uint8_t)k; t.ws = (uint8_t)(s > 0 && pp_space(body[s - 1])); t.hs = 0u;
-      if (!toks_push(st, &st->ppx_body, t)) goto done;
-    }
-  }
-  if (!ppx_subst(st, &sb, bmark, st->ppx_body.n, &carry)) goto done;
-  w = smark;                                                   /* the placemarkers go; each token joins `hs` */
-  for (size_t k = smark; k < st->ppx_sub.n; k++) {
-    PPTok t = st->ppx_sub.v[k];
-    uint32_t h;
-    if (!t.len) continue;
-    if (!hs_or(st, t.hs, hs, &h)) goto done;
-    t.hs = h;
-    st->ppx_sub.v[w++] = t;
-  }
-  {
-    PPToks *S = &st->ppx_stack;
-    size_t n = w - smark;
-    if ((carry || (ws && !n)) && S->n > base) S->v[S->n - 1u].ws = 1u;
-    if (n) {
-      st->ppx_sub.v[smark].ws = (uint8_t)ws;
-      if (!toks_room(st, S, n)) goto done;
-      for (size_t k = w; k > smark; k--) S->v[S->n++] = st->ppx_sub.v[k - 1u];
-    }
-  }
-  ok = 1;
-done:
-  st->ppx_body.n = bmark; st->ppx_sub.n = smark; st->ppx_out.n = omark; st->ppx_args.n = amark;
-  return ok;
+};
+static int ppx_call(CppState *st, int kind, size_t *k) {
+  if (!ppx_grow(st, (void **)&st->ppx_frames, &st->ppx_frames_cap, st->ppx_nframes + 1u, sizeof *st->ppx_frames))
+    return 0;
+  *k = st->ppx_nframes++;
+  memset(&st->ppx_frames[*k], 0, sizeof st->ppx_frames[*k]);
+  st->ppx_frames[*k].kind = (uint8_t)kind;
+  return 1;
+}
+/* Call a rescan of the tokens above `base`, `depth` levels down. */
+static int ppx_call_rescan(CppState *st, size_t base, int top, int depth) {
+  size_t k;
+  if (!ppx_call(st, PPX_RESCAN, &k)) return 0;
+  st->ppx_frames[k].base = base; st->ppx_frames[k].top = top; st->ppx_frames[k].depth = depth;
+  return 1;
+}
+/* Call macro `mi`'s replacement for the invocation `a` (NULL for an object-like macro), its tokens' hide sets joined
+ * with `hs`, onto the level above `base`. */
+static int ppx_call_replace(CppState *st, int mi, const PPArgs *a, uint32_t hs, int depth, int ws, size_t base) {
+  size_t k, r;
+  if (!ppx_grow(st, (void **)&st->ppx_reps, &st->ppx_reps_cap, st->ppx_nreps + 1u, sizeof *st->ppx_reps)) return 0;
+  r = st->ppx_nreps++;
+  memset(&st->ppx_reps[r], 0, sizeof st->ppx_reps[r]);
+  st->ppx_reps[r].mi = mi; st->ppx_reps[r].hs = hs; st->ppx_reps[r].has_args = a != NULL;
+  if (a) st->ppx_reps[r].a = *a;
+  if (!ppx_call(st, PPX_REPLACE, &k)) { st->ppx_nreps--; return 0; }
+  st->ppx_frames[k].rep = r; st->ppx_frames[k].depth = depth; st->ppx_frames[k].ws = ws; st->ppx_frames[k].base = base;
+  return 1;
+}
+/* Call the substitution of replacement `rep`'s list body[b0..b1), its carry handed to replacement `to` (`to_rep`) or to
+ * frame `to`'s `inner`. */
+static int ppx_call_subst(CppState *st, size_t rep, size_t b0, size_t b1, size_t to, int to_rep) {
+  size_t k;
+  if (!ppx_call(st, PPX_SUBST, &k)) return 0;
+  ppx_frame *f = &st->ppx_frames[k];
+  f->rep = rep; f->b0 = b0; f->b1 = b1; f->i = b0; f->region = st->ppx_sub.n;
+  f->carry_to = to; f->carry_to_rep = to_rep;
+  return 1;
 }
 
-/* Rescan the level's pending tokens -- those above `base` on st->ppx_stack -- onto st->ppx_out (the oracle's
- * `_rescan`). `top`: they are a source line's, which the next line may continue: the end of them inside an invocation
- * (st->incomplete = 1), or just after a function-like macro's name (2), stops the expansion for cpp_process to join
- * the next line. */
-static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
+/* One step of a rescan (frame `k`): the next pending token read, until the level is empty (1, returned), a limit or
+ * an incomplete line (0, returned), or a replacement to call (-1). `ret` is what the replacement it called returned. */
+static int ppx_rescan_step(CppState *st, size_t k, int ret) {
   PPToks *S = &st->ppx_stack;
-  while (S->n > base) {
+  ppx_frame *f = &st->ppx_frames[k];
+  if (f->pc == 1) {                                         /* the replacement it called returned */
+    f->pc = 0;
+    if (f->has_amark) { st->ppx_args.n = f->amark; f->has_amark = 0; }
+    if (!ret) return 0;
+  }
+  while (S->n > f->base) {
     PPTok t;
     if (!ppx_charge(st, 1u)) return 0;
     t = S->v[--S->n];
@@ -920,26 +820,32 @@ static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
         const Macro *m = &st->macros[mi];
         uint32_t h;
         if (!m->isfunc) {
-          if (!hs_add(st, t.hs, mi, &h) || !ppx_replace(st, mi, NULL, h, depth, t.ws, base)) return 0;
-          continue;
+          size_t base = f->base; int depth = f->depth;
+          if (!hs_add(st, t.hs, mi, &h)) return 0;
+          f->pc = 1; f->has_amark = 0;
+          return ppx_call_replace(st, mi, NULL, h, depth, t.ws, base) ? -1 : 0;
         }
-        if (S->n > base && ppx_is(st, &S->v[S->n - 1u], "(")) {
+        if (S->n > f->base && ppx_is(st, &S->v[S->n - 1u], "(")) {
           PPArgs a;
-          size_t amark = st->ppx_args.n;
+          size_t amark = st->ppx_args.n, base = f->base;
+          int depth = f->depth;
           uint32_t h0;
-          int ok = ppx_collect(st, base, top, &a) && ppx_arity(st, m, &a) && hs_and(st, t.hs, a.close, &h0) &&
-                   hs_add(st, h0, mi, &h) && ppx_replace(st, mi, &a, h, depth, t.ws, base);
+          int ok = ppx_collect(st, f->base, f->top, &a) && ppx_arity(st, m, &a) && hs_and(st, t.hs, a.close, &h0) &&
+                   hs_add(st, h0, mi, &h);
+          if (!ok) { st->ppx_args.n = amark; return 0; }
+          f->pc = 1; f->has_amark = 1; f->amark = amark;
+          if (ppx_call_replace(st, mi, &a, h, depth, t.ws, base)) return -1;
+          st->ppx_frames[k].has_amark = 0;
           st->ppx_args.n = amark;
-          if (!ok) return 0;
-          continue;
+          return 0;
         }
-        if (top && S->n == base) { st->incomplete = 2; return 0; }   /* its `(` may open the next line */
+        if (f->top && S->n == f->base) { st->incomplete = 2; return 0; }   /* its `(` may open the next line */
       } else if (ppx_is(st, &t, "__LINE__") || ppx_is(st, &t, "__FILE__")) {
         goto dynamic;                       /* the dynamic predefined macros: a #define of either wins unless painted */
-      } else if (ppx_is(st, &t, "_Pragma") && S->n > base && ppx_is(st, &S->v[S->n - 1u], "(")) {
+      } else if (ppx_is(st, &t, "_Pragma") && S->n > f->base && ppx_is(st, &S->v[S->n - 1u], "(")) {
         PPArgs a;
         size_t amark = st->ppx_args.n;
-        int ok = ppx_collect(st, base, top, &a);            /* _Pragma("..."): a lowering no-op, like #pragma */
+        int ok = ppx_collect(st, f->base, f->top, &a);      /* _Pragma("..."): a lowering no-op, like #pragma */
         st->ppx_args.n = amark;
         if (!ok) return 0;
         continue;
@@ -954,15 +860,15 @@ static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
         char num[16]; int n = snprintf(num, sizeof num, "%d", st->current_line);
         if (!ppx_spell_text(st, num, (size_t)n, &v)) return 0;
       } else {
-        const char *f = st->current_file ? st->current_file : "";
+        const char *fl = st->current_file ? st->current_file : "";
         size_t n = 2u, at;
-        for (const char *q = f; *q; q++) n += (*q == '\\' || *q == '"') ? 2u : 1u;
+        for (const char *q = fl; *q; q++) n += (*q == '\\' || *q == '"') ? 2u : 1u;
         at = st->ppx_pool_n;
         if (!ppx_grow(st, (void **)&st->ppx_pool, &st->ppx_pool_cap, at + n + 1u, 1u)) return 0;
         {
           char *p = st->ppx_pool + at;
           *p++ = '"';
-          for (const char *q = f; *q; q++) { if (*q == '\\' || *q == '"') *p++ = '\\'; *p++ = *q; }
+          for (const char *q = fl; *q; q++) { if (*q == '\\' || *q == '"') *p++ = '\\'; *p++ = *q; }
           *p++ = '"'; *p = 0;
         }
         st->ppx_pool_n = at + n + 1u;
@@ -975,6 +881,232 @@ static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
     if (!ppx_charge(st, t.len) || !toks_push(st, &st->ppx_out, t)) return 0;
   }
   return 1;
+}
+
+/* One step of a replacement (frame `k`): its arguments laid out and its list read, then the substitution called (-1);
+ * once that returns `ret`, its tokens joined to the hide set and pushed onto the level (1), or a limit met (0). Its
+ * marks are given back either way. */
+static int ppx_replace_step(CppState *st, size_t k, int ret) {
+  ppx_frame *f = &st->ppx_frames[k];
+  size_t r = f->rep;
+  struct ppx_rep *R = &st->ppx_reps[r];
+  const Macro *m = &st->macros[R->mi];
+  int ok = 0;
+  size_t w;
+  if (f->pc == 0) {
+    R->bmark = st->ppx_body.n; R->smark = st->ppx_sub.n; R->omark = st->ppx_out.n; R->amark = st->ppx_args.n;
+    R->sb.mi = R->mi; R->sb.depth = f->depth;
+    for (int q = 0; q < m->np && R->has_args; q++) {         /* each parameter's argument; the variadic one flat */
+      const PPArgs *a = &R->a;
+      if (m->variadic && q == m->np - 1) {
+        R->sb.p[q].raw0 = st->ppx_args.n;
+        for (int z = q; z < a->n && z < BCIR_CPP_ARGS; z++) {
+          if (z > q) {
+            PPTok comma; memset(&comma, 0, sizeof comma);
+            if (!ppx_spell_text(st, ",", 1u, &comma)) goto done;
+            comma.ws = a->comma_ws[z - 1];
+            if (!toks_push(st, &st->ppx_args, comma)) goto done;
+          }
+          if (!toks_room(st, &st->ppx_args, a->end[z] - a->start[z])) goto done;
+          for (size_t y = a->start[z]; y < a->end[z]; y++) st->ppx_args.v[st->ppx_args.n++] = st->ppx_args.v[y];
+        }
+        R->sb.p[q].raw1 = st->ppx_args.n;
+      } else if (q < a->n) {
+        R->sb.p[q].raw0 = a->start[q]; R->sb.p[q].raw1 = a->end[q];
+      }
+    }
+    {                                                          /* the replacement list, as tokens */
+      const char *body = m->body;
+      int i = 0;
+      for (;;) {
+        PPTok t; int s, kk;
+        while (pp_space(body[i])) i++;
+        s = i;
+        kk = ntok(st, body, &i, st->ppx_tok, sizeof st->ppx_tok);
+        if (!kk) break;
+        t.src = (uint16_t)(PPX_BODY + (unsigned)R->mi); t.off = (uint32_t)s; t.len = (uint32_t)(i - s);
+        t.kind = (uint8_t)kk; t.ws = (uint8_t)(s > 0 && pp_space(body[s - 1])); t.hs = 0u;
+        if (!toks_push(st, &st->ppx_body, t)) goto done;
+      }
+    }
+    f->pc = 1;
+    if (ppx_call_subst(st, r, R->bmark, st->ppx_body.n, r, 1)) return -1;
+    goto done;
+  }
+  if (!ret) goto done;                                         /* the substitution's own limit */
+  w = R->smark;                                                /* the placemarkers go; each token joins `hs` */
+  for (size_t z = R->smark; z < st->ppx_sub.n; z++) {
+    PPTok t = st->ppx_sub.v[z];
+    uint32_t h;
+    if (!t.len) continue;
+    if (!hs_or(st, t.hs, R->hs, &h)) goto done;
+    t.hs = h;
+    st->ppx_sub.v[w++] = t;
+  }
+  {
+    PPToks *S = &st->ppx_stack;
+    size_t n = w - R->smark;
+    if ((R->carry || (f->ws && !n)) && S->n > f->base) S->v[S->n - 1u].ws = 1u;
+    if (n) {
+      st->ppx_sub.v[R->smark].ws = (uint8_t)f->ws;
+      if (!toks_room(st, S, n)) goto done;
+      for (size_t z = w; z > R->smark; z--) S->v[S->n++] = st->ppx_sub.v[z - 1u];
+    }
+  }
+  ok = 1;
+done:
+  R = &st->ppx_reps[r];
+  st->ppx_body.n = R->bmark; st->ppx_sub.n = R->smark; st->ppx_out.n = R->omark; st->ppx_args.n = R->amark;
+  st->ppx_nreps = r;
+  return ok;
+}
+
+/* One step of a substitution (frame `k`) onto the end of st->ppx_sub: each parameter replaced, `#` stringized, `##`
+ * pasted, `__VA_OPT__` taken or dropped; a parameter's prescan, the first time it is wanted, and a `__VA_OPT__`'s
+ * content called (-1), `ret` what the call returned; the end (1, its carry handed on) or a limit (0). */
+static int ppx_subst_step(CppState *st, size_t k, int ret) {
+  ppx_frame *f = &st->ppx_frames[k];
+  PPSubst *sb = &st->ppx_reps[f->rep].sb;
+  const Macro *m = &st->macros[sb->mi];
+  PPToks *O = &st->ppx_sub;
+  if (f->pc == 1) {                                          /* a `__VA_OPT__`'s content substituted */
+    f->pc = 0;
+    if (!ret) return 0;
+    if (!ppx_put(st, NULL, f->r0, O->n, f->ws, &f->carry)) return 0;
+    f->carry = f->carry || f->inner;
+    f->i = f->j < f->b1 ? f->j + 1u : f->j;
+  } else if (f->pc == 2) {                                   /* a parameter's argument prescanned */
+    PPParam *p = &sb->p[f->q];
+    f->pc = 0;
+    if (!ret) return 0;
+    p->pre1 = st->ppx_out.n;
+    p->prescanned = 1;
+    if (!ppx_put(st, &st->ppx_out, p->pre0, p->pre1, f->ws, &f->carry)) return 0;
+    f->i++;
+  }
+  while (f->i < f->b1 && !ppx_stopped(st)) {
+    PPTok t = st->ppx_body.v[f->i];
+    const PPTok *nx = f->i + 1u < f->b1 ? &st->ppx_body.v[f->i + 1u] : NULL;
+    int q;
+    if (t.kind == 'i' && ppx_is(st, &t, "__VA_OPT__") && nx && ppx_is(st, nx, "(")) {
+      size_t j = f->i + 2u, c0 = j;
+      int depth = 1;
+      while (j < f->b1) {
+        const PPTok *u = &st->ppx_body.v[j];
+        if (ppx_is(st, u, "(")) depth++;
+        else if (ppx_is(st, u, ")") && !--depth) break;
+        j++;
+      }
+      {
+        int vq = m->variadic ? m->np - 1 : -1;
+        int taken = vq >= 0 && sb->p[vq].raw1 > sb->p[vq].raw0;
+        size_t r0 = O->n;
+        if (taken) {
+          f->r0 = r0; f->j = j; f->ws = t.ws; f->inner = 0; f->pc = 1;
+          return ppx_call_subst(st, f->rep, c0, j, k, 0) ? -1 : 0;
+        }
+        if (!ppx_put(st, NULL, r0, r0, t.ws, &f->carry)) return 0;
+      }
+      f->i = j < f->b1 ? j + 1u : j;
+      continue;
+    }
+    if (t.kind == 'p' && t.len == 1u && ppx_s(st, &t)[0] == '#' && nx && (q = ppx_param(st, m, nx)) >= 0) {
+      PPTok sp;
+      sp.hs = 0u; sp.ws = 0u;
+      if (!ppx_stringize(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, &sp)) return 0;
+      if (!ppx_charge(st, sp.len) || !ppx_put1(st, sp, t.ws, &f->carry)) return 0;
+      f->i += 2u;
+      continue;
+    }
+    if (t.kind == 'p' && ppx_is(st, &t, "##") && nx) {
+      int rq = ppx_param(st, m, nx);
+      PPToks one; PPTok lit = *nx;
+      const PPToks *rv; size_t r0, r1;
+      lit.hs = 0u;
+      if (rq >= 0) { rv = &st->ppx_args; r0 = sb->p[rq].raw0; r1 = sb->p[rq].raw1; }
+      else { one.v = &lit; one.n = one.cap = 1u; rv = &one; r0 = 0u; r1 = 1u; }
+      if (O->n > f->region && O->v[O->n - 1u].len) {         /* a token on the left */
+        if (r1 > r0) {
+          PPTok left = O->v[O->n - 1u], right = rv->v[r0], glued;
+          uint32_t h;
+          if (!ppx_spell(st, &left, &right, &glued) || !ppx_charge(st, glued.len)) return 0;
+          if (!hs_and(st, left.hs, right.hs, &h)) return 0;
+          glued.hs = h; glued.ws = left.ws;
+          O->v[O->n - 1u] = glued;
+          if (!ppx_put(st, rv, r0 + 1u, r1, r1 > r0 + 1u ? rv->v[r0 + 1u].ws : 0, &f->carry)) return 0;
+        }                                                     /* x ## placemarker: x */
+      } else {                                                /* a placemarker on the left takes the right's place */
+        int pws = 0;
+        if (O->n > f->region) pws = O->v[--O->n].ws;
+        if (r1 > r0) { if (!ppx_put(st, rv, r0, r1, pws, &f->carry)) return 0; }
+        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, pws, &f->carry)) return 0; }
+      }
+      f->i += 2u;
+      continue;
+    }
+    if ((q = ppx_param(st, m, &t)) >= 0) {
+      if (nx && ppx_is(st, nx, "##")) {                       /* the left operand of `##`: the argument as written */
+        if (sb->p[q].raw1 > sb->p[q].raw0) { if (!ppx_put(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, t.ws, &f->carry)) return 0; }
+        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, t.ws, &f->carry)) return 0; }
+      } else {
+        PPParam *p = &sb->p[q];
+        if (!p->prescanned) {                                 /* the argument rescanned on its own one level deeper */
+          PPToks *S = &st->ppx_stack;
+          size_t base = S->n;
+          if (sb->depth >= PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }
+          if (!toks_room(st, S, p->raw1 - p->raw0)) return 0;
+          for (size_t z = p->raw1; z > p->raw0; z--) S->v[S->n++] = st->ppx_args.v[z - 1u];
+          p->pre0 = st->ppx_out.n;
+          f->q = q; f->ws = t.ws; f->pc = 2;
+          return ppx_call_rescan(st, base, 0, sb->depth + 1) ? -1 : 0;
+        }
+        if (!ppx_put(st, &st->ppx_out, p->pre0, p->pre1, t.ws, &f->carry)) return 0;
+      }
+      f->i++;
+      continue;
+    }
+    t.hs = 0u;
+    if (!ppx_put1(st, t, t.ws, &f->carry)) return 0;
+    f->i++;
+  }
+  if (f->carry_to_rep) st->ppx_reps[f->carry_to].carry = f->carry;
+  else st->ppx_frames[f->carry_to].inner = f->carry;
+  return !ppx_stopped(st);
+}
+
+/* Rescan the tokens above `base` on st->ppx_stack onto st->ppx_out, as a source line's when `top` (the oracle's
+ * `_rescan`): the end of them inside an invocation (st->incomplete = 1), or just after a function-like macro's name
+ * (2), stops the expansion for cpp_process to join the next line. The stack of calls it runs on is its own. */
+static int ppx_run(CppState *st, size_t base, int top) {
+  int ret = 1;
+  st->ppx_nframes = 0u; st->ppx_nreps = 0u;
+  if (!ppx_call_rescan(st, base, top, 0)) return 0;
+  while (st->ppx_nframes) {
+    size_t k = st->ppx_nframes - 1u;
+    int r;
+    switch (st->ppx_frames[k].kind) {
+    case PPX_RESCAN: r = ppx_rescan_step(st, k, ret); break;
+    case PPX_REPLACE: r = ppx_replace_step(st, k, ret); break;
+    default: r = ppx_subst_step(st, k, ret); break;
+    }
+    if (r < 0) { ret = 1; continue; }                          /* a call made: the frame above runs */
+    ret = r;
+    st->ppx_nframes = k;                                       /* returned: the frame below resumes with `ret` */
+    if (!ret) {                                                /* a limit, or an incomplete line: every call stops */
+      while (st->ppx_nframes) {
+        size_t z = --st->ppx_nframes;
+        ppx_frame *f = &st->ppx_frames[z];
+        if (f->kind == PPX_RESCAN && f->has_amark) st->ppx_args.n = f->amark;
+        if (f->kind == PPX_REPLACE) {
+          struct ppx_rep *R = &st->ppx_reps[f->rep];
+          if (f->pc) { st->ppx_body.n = R->bmark; st->ppx_sub.n = R->smark; st->ppx_out.n = R->omark; st->ppx_args.n = R->amark; }
+          st->ppx_nreps = f->rep;
+        }
+      }
+      return 0;
+    }
+  }
+  return ret;
 }
 
 /* The expansion of the text `line` -- a source line when `top` -- in st->ppx_text, re-lexable to exactly its tokens:
@@ -1004,7 +1136,7 @@ static const char *expand_text(CppState *st, const char *line, int top) {
   if (st->limit_error || !toks_room(st, S, O->n)) return NULL;
   for (size_t k = O->n; k > 0; k--) S->v[S->n++] = O->v[k - 1u];
   O->n = 0u;
-  if (!ppx_rescan(st, 0u, top, 0) || ppx_stopped(st)) return NULL;
+  if (!ppx_run(st, 0u, top) || ppx_stopped(st)) return NULL;
   if (!ppx_grow(st, (void **)&st->ppx_text, &st->ppx_text_cap, 1u, 1u)) return NULL;
   st->ppx_text[0] = 0;
   for (size_t k = 0; k < O->n; k++) {
@@ -2304,6 +2436,7 @@ void bcir_cpp_context_destroy(bcir_cpp_context *context) {
   macros_clear(state);
   {                                                  /* the macro table and macro replacement's buffers */
     void *blocks[] = {state->ppx_stack.v, state->ppx_out.v, state->ppx_args.v, state->ppx_sub.v, state->ppx_body.v,
+                      state->ppx_frames, state->ppx_reps,
                       state->ppx_pool, state->ppx_text, state->hs_v, state->hs_el, state->hs_tab, state->macros,
                       state->macro_index};
     for (size_t k = 0; k < sizeof blocks / sizeof blocks[0]; k++) bcir_host_deallocate(&allocator, blocks[k]);

@@ -934,6 +934,17 @@ every rung until its walk takes an explicit stack, as `bcir_per.c`'s length read
   number is out of range`); the draft's review caught it, not the corpus, so a fixed case now reaches that refusal.
   One cycle is left: the macro expander.
 
+  **O2c (2026-11-28): the macro expander.** Its three steps -- a level's rescan, a macro's replacement for one
+  invocation and its replacement list substituted -- run on an explicit stack of their calls (`ppx_run`), where an
+  argument's prescan had rescanned it one level deeper and `__VA_OPT__`'s content had been substituted within its list.
+  Each step reads its tokens and charges its work in the order it did, so the expansion and the first limit it meets
+  are the same. The frames and the replacements beside them are addressed by index, never held across a push, and the
+  tables grow without bound but by the nesting and work bounds CSUB-1e shares. Held against the recursive version over
+  3,000 generated units, byte for byte; with every table grown from one entry, under ASan and UBSan, clean and the
+  same; and against the oracle by 400 seeded units and ten fixed ones standing in the suite. **`bcir_cpp.c` has no
+  cycle left: it lowers clean on both rails, to one digest, and the count is 66 of 68.** `bcir_emit.c` is the next of
+  this kind, eleven walks; `bcir_cfront.c` stays outside.
+
 ### 4.8 CSUB-6, slice by slice
 
 **CSUB-6a: a call of 24 arguments, and a call through a member of a member (2026-11-28).**
