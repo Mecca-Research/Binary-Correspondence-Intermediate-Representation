@@ -1469,12 +1469,14 @@ static int builtin_header(CppState *st, const char *name) {
 #define PP_TOO_MANY "too many tokens in #if expression"
 #define PP_DEEP "#if expression nested too deeply"
 #define PP_MAX_DEPTH 63                     /* nested `(` and `?:`: C11 5.2.4.1's minimum */
-typedef struct { char t[512][64]; int n, i; CppState *state; } CE;
 /* A `#if` operand (6.10.1p4): its 64 bits, and whether it is a `uintmax_t` (else an `intmax_t`). */
 typedef struct { unsigned long long v; int u; } ppv;
+/* A call of one of the evaluator's rules (`ce_eval`), and the most an expression holds at once */
+typedef struct { uint8_t rule, pc, live; int16_t depth, minp, start, end, op; ppv a, b; } ce_frame;
+#define CE_FRAMES ((PP_MAX_DEPTH + 1) * 16)
+typedef struct { char t[512][64]; int n, i; CppState *state; ce_frame f[CE_FRAMES]; int nf; } CE;
 static void ce_fail(CE *c, const char *message){ cpp_limit(c->state, message); }
 static long long ppv_signed(ppv a){ return a.v>>63 ? -(long long)(~a.v)-1 : (long long)a.v; }
-static ppv ce_comma(CE *c, int live, int depth);
 /* An integer constant of a `#if`, read as the lexer reads one (`int_literal`, bcir_intlit.h; the oracle's `_int_lit`
  * reads `clex.parse_int_literal`): its digits checked against its base, an octal one read as octal -- `strtol` had read
  * `0777` as 777 where the oracle's `#if` and both lexers read 511, and a malformed digit or suffix (`08`, `1lL`)
@@ -1523,32 +1525,6 @@ static int is_char_token(const char *t){
   return t[0]=='\'';
 }
 static int ce_is(CE *c, const char *op){ return c->i<c->n && !strcmp(c->t[c->i],op); }
-static ppv ce_prim(CE *c, int live, int depth){
-  ppv z={0,0}; const char *t;
-  if(c->i>=c->n){ ce_fail(c,PP_MALFORMED); return z; }
-  t=c->t[c->i++];
-  if(!strcmp(t,"(")){
-    if(depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); return z; }
-    ppv v=ce_comma(c,live,depth+1);
-    if(!ce_is(c,")")){ ce_fail(c,PP_MALFORMED); return z; }
-    c->i++; return v; }
-  if(t[0]>='0'&&t[0]<='9') return lit(c, t);
-  if(is_char_token(t)) return chr(c, t);
-  if(is_name(t)){ z.v=!strcmp(t,"true"); return z; }   /* C23 6.10.1p11: `true` is 1, any other identifier 0 */
-  ce_fail(c,PP_MALFORMED); return z;
-}
-/* Prefix operators, read as a run and applied innermost first, so a long run takes no stack. */
-static ppv ce_unary(CE *c, int live, int depth){
-  int start=c->i, end;
-  while(ce_is(c,"+")||ce_is(c,"-")||ce_is(c,"~")||ce_is(c,"!")) c->i++;
-  end=c->i;
-  ppv v=ce_prim(c,live,depth);
-  for(int k=end-1;k>=start;k--){ char op=c->t[k][0];
-    if(op=='!'){ v.v=!v.v; v.u=0; }
-    else if(op=='~') v.v=~v.v;
-    else if(op=='-'){ if(!v.u && v.v==1ull<<63 && live) ce_fail(c,PP_OVERFLOW); v.v=0-v.v; } }
-  return v;
-}
 static int prec(const char *o){
   if(!strcmp(o,"||"))return 1;
   if(!strcmp(o,"&&"))return 2;
@@ -1602,35 +1578,91 @@ static ppv apply(CE *c, const char *o, ppv a, ppv b, int live){
   r.v = o[0]=='+' ? a.v+b.v : o[0]=='-' ? a.v-b.v : a.v*b.v;   /* the wrapped value, read by nothing live */
   return r;
 }
-/* Precedence climbing: one frame per operator level, so a long chain takes no stack. */
-static ppv ce_bin(CE *c, int minp, int live, int depth){
-  ppv lhs=ce_unary(c,live,depth);
-  while(c->i<c->n && !c->state->limit_error){ const char *op=c->t[c->i]; int p=prec(op);
-    if(!p || p<minp) break;
-    c->i++;
-    int rlive=live && !(!strcmp(op,"&&") && !lhs.v) && !(!strcmp(op,"||") && lhs.v);
-    ppv rhs=ce_bin(c,p+1,rlive,depth);
-    lhs=apply(c,op,lhs,rhs,live); }
-  return lhs;
+/* The grammar's five rules -- an expression (`,`), a conditional (`?:`), a binary chain by precedence, a run of prefix
+ * operators and a primary -- walked on an explicit stack of their calls (`ce_frame`), where each had called the next
+ * on the C stack: the oracle's descent step for step, its operands read left to right and its errors in the order it
+ * meets them, so the first one refused is the same, and its value the same. A frame is a rule's call: where it resumes
+ * (`pc`), whether C evaluates it (`live`), its nesting (`depth`), a chain's least precedence (`minp`), the prefix run's
+ * tokens (`start`, `end`), the operator awaiting its right operand (`op`), and the values held across a call (`a`,
+ * `b`); `ret` carries a returned value to the frame below. Each `(` and `?:` level holds at most fifteen frames -- an
+ * expression, a conditional, eleven chains (each call's least precedence above its caller's, of ten levels), a run
+ * and a primary -- and PP_MAX_DEPTH bounds the levels, so CE_FRAMES holds every expression; one past it would be
+ * refused as too deep, never written past. The recursion was R18's to refuse (§4.7 of the C subset audit). */
+enum { CE_COMMA, CE_COND, CE_BIN, CE_UNARY, CE_PRIM };
+static int ce_push(CE *c, int rule, int live, int depth, int minp){
+  if(c->nf >= CE_FRAMES){ ce_fail(c,PP_DEEP); return 0; }
+  ce_frame *f=&c->f[c->nf++];
+  memset(f,0,sizeof *f);
+  f->rule=(uint8_t)rule; f->live=(uint8_t)(live!=0); f->depth=(int16_t)depth; f->minp=(int16_t)minp;
+  return 1;
 }
-static ppv ce_cond(CE *c, int live, int depth){
-  ppv k=ce_bin(c,1,live,depth), z={0,0};
-  if(!ce_is(c,"?")) return k;
-  if(depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); return z; }
-  c->i++;
-  ppv a=ce_comma(c,live && k.v,depth+1);
-  if(!ce_is(c,":")){ ce_fail(c,PP_MALFORMED); return z; }
-  c->i++;
-  ppv b=ce_cond(c,live && !k.v,depth+1);
-  ppv r = k.v ? a : b; r.u=a.u||b.u;
-  return r;
-}
-static ppv ce_comma(CE *c, int live, int depth){
-  ppv v=ce_cond(c,live,depth);
-  while(ce_is(c,",") && !c->state->limit_error){
-    if(live) ce_fail(c,PP_COMMA);
-    c->i++; v=ce_cond(c,live,depth); }
-  return v;
+/* The expression `c->t[c->i..)` begins, evaluated (the descent's `ce_comma(c, 1, 0)`). */
+static ppv ce_eval(CE *c){
+  ppv ret={0,0}, z={0,0};
+  c->nf=0;
+  if(!ce_push(c,CE_COMMA,1,0,0)) return z;
+  while(c->nf>0){
+    ce_frame *f=&c->f[c->nf-1];
+    int call=-1, clive=0, cdepth=f->depth, cminp=0;   /* the rule this frame calls next, or -1: it returns `ret` */
+    switch(f->rule){
+    case CE_COMMA:                                   /* conditional ( `,` conditional )* */
+      if(f->pc==1 && ce_is(c,",") && !c->state->limit_error){
+        if(f->live) ce_fail(c,PP_COMMA);
+        c->i++; call=CE_COND; clive=f->live; break; }
+      if(f->pc==0){ f->pc=1; call=CE_COND; clive=f->live; }
+      break;                                         /* pc 1, no `,`: the last conditional's value */
+    case CE_COND:                                    /* chain ( `?` expression `:` conditional )? */
+      if(f->pc==0){ f->pc=1; call=CE_BIN; cminp=1; clive=f->live; break; }
+      if(f->pc==1){
+        f->a=ret;                                    /* the condition */
+        if(!ce_is(c,"?")) break;
+        if(f->depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }
+        c->i++; f->pc=2; call=CE_COMMA; clive=f->live && f->a.v; cdepth=f->depth+1; break; }
+      if(f->pc==2){
+        f->b=ret;                                    /* the arm taken where it is nonzero */
+        if(!ce_is(c,":")){ ce_fail(c,PP_MALFORMED); ret=z; break; }
+        c->i++; f->pc=3; call=CE_COND; clive=f->live && !f->a.v; cdepth=f->depth+1; break; }
+      { ppv r = f->a.v ? f->b : ret; r.u = f->b.u || ret.u; ret=r; }   /* pc 3: both arms read */
+      break;
+    case CE_BIN:                                     /* run ( op chain-above-op )* -- precedence climbing */
+      if(f->pc==0){ f->pc=1; call=CE_UNARY; clive=f->live; break; }
+      f->a = f->pc==2 ? apply(c,c->t[f->op],f->a,ret,f->live) : ret;
+      if(c->i<c->n && !c->state->limit_error){
+        const char *op=c->t[c->i]; int p=prec(op);
+        if(p && p>=f->minp){
+          f->op=(int16_t)c->i++;
+          clive=f->live && !(!strcmp(op,"&&") && !f->a.v) && !(!strcmp(op,"||") && f->a.v);
+          f->pc=2; call=CE_BIN; cminp=p+1; break; } }
+      ret=f->a; break;
+    case CE_UNARY:                                   /* a run of prefix operators, applied innermost first */
+      if(f->pc==0){
+        f->start=(int16_t)c->i;
+        while(ce_is(c,"+")||ce_is(c,"-")||ce_is(c,"~")||ce_is(c,"!")) c->i++;
+        f->end=(int16_t)c->i; f->pc=1; call=CE_PRIM; clive=f->live; break; }
+      for(int k=f->end-1;k>=f->start;k--){ char op=c->t[k][0];
+        if(op=='!'){ ret.v=!ret.v; ret.u=0; }
+        else if(op=='~') ret.v=~ret.v;
+        else if(op=='-'){ if(!ret.u && ret.v==1ull<<63 && f->live) ce_fail(c,PP_OVERFLOW); ret.v=0-ret.v; } }
+      break;
+    default:                                         /* CE_PRIM: `(` expression `)`, a constant, a name */
+      if(f->pc==1){
+        if(!ce_is(c,")")){ ce_fail(c,PP_MALFORMED); ret=z; break; }
+        c->i++; break; }                             /* the parenthesized expression's value */
+      if(c->i>=c->n){ ce_fail(c,PP_MALFORMED); ret=z; break; }
+      { const char *t=c->t[c->i++];
+        if(!strcmp(t,"(")){
+          if(f->depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }
+          f->pc=1; call=CE_COMMA; clive=f->live; cdepth=f->depth+1; break; }
+        if(t[0]>='0'&&t[0]<='9') ret=lit(c,t);
+        else if(is_char_token(t)) ret=chr(c,t);
+        else if(is_name(t)){ ret=z; ret.v=!strcmp(t,"true"); }   /* C23 6.10.1p11: `true` is 1, any other name 0 */
+        else { ce_fail(c,PP_MALFORMED); ret=z; } }
+      break;
+    }
+    if(call<0) c->nf--;                              /* returned `ret` to the frame below */
+    else if(!ce_push(c,call,clive,cdepth,cminp)) return z;
+  }
+  return ret;
 }
 
 /* Does header `name` resolve against the search dirs (existence only, no read)? Mirrors
@@ -1753,7 +1785,7 @@ static int eval_if(CppState *state, const char *expr, const char *const *dirs, i
     if(c.n>=512){cpp_limit(state, PP_TOO_MANY);break;}
     strncpy(c.t[c.n++],tk,63);c.t[c.n-1][63]=0;}
   if(state->limit_error) return 0;
-  ppv v=ce_comma(&c,1,0);
+  ppv v=ce_eval(&c);
   if(c.i!=c.n) cpp_limit(state,PP_MALFORMED);    /* a token past the expression's end */
   return v.v!=0;
 }

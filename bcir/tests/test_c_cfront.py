@@ -21968,6 +21968,196 @@ def test_if_expressions_refused_for_one_reason_on_both_rails():
             assert _pparith_branch(run.stdout) == "taken", (expr[:40], run.stdout[:200])
 
 
+# O2a: the twin's `#if` evaluator walks the grammar's five rules on an explicit stack of their calls (`ce_eval`), where
+# it had recursed through them (`ce_comma` down to `ce_prim`) -- the oracle's descent step for step, so an expression
+# reads as it did. A seeded corpus judged on both rails holds that, standing: well-formed expressions over every
+# operator, literal and nesting up to the bound and past it, and mutations of them (a token dropped, doubled, inserted
+# or swapped), each taking one branch on both rails or refused by both in the same words.
+_PPIF_LITS = (
+    "0",
+    "1",
+    "2",
+    "3",
+    "7",
+    "42",
+    "255",
+    "0x7fffffffffffffff",
+    "0xffffffffffffffff",
+    "9223372036854775807",
+    "9223372036854775808",
+    "18446744073709551615",
+    "1u",
+    "0u",
+    "2U",
+    "1ll",
+    "1ull",
+    "07",
+    "0777",
+    "08",
+    "1lL",
+    "0x",
+    "'a'",
+    "'\\377'",
+    "'\\0'",
+    "L'a'",
+    "u8'a'",
+    "u'x'",
+    "U'x'",
+    "'ab'",
+    "'abcd'",
+    "''",
+    "x",
+    "true",
+    "false",
+    "y1",
+    "-1",
+    "64",
+    "63",
+    "65",
+    "-64",
+)
+_PPIF_BIN = (
+    "*",
+    "/",
+    "%",
+    "+",
+    "-",
+    "<<",
+    ">>",
+    "<",
+    ">",
+    "<=",
+    ">=",
+    "==",
+    "!=",
+    "&",
+    "^",
+    "|",
+    "&&",
+    "||",
+)
+
+
+def _ppif_corpus(seed: int, count: int) -> list:
+    """`count` `#if` expressions: the nesting bound's edges, the malformed and the unevaluated, then random ones and
+    mutations of them."""
+    import random
+
+    rng = random.Random(seed)
+
+    def expr(d):
+        r = rng.random()
+        if d > 6 or r < 0.25:
+            return rng.choice(_PPIF_LITS)
+        if r < 0.35:
+            return rng.choice("-+~!") + " " + expr(d + 1)
+        if r < 0.45:
+            return "( " + expr(d + 1) + " )"
+        if r < 0.55:
+            return expr(d + 1) + " ? " + expr(d + 1) + " : " + expr(d + 1)
+        if r < 0.6:
+            return expr(d + 1) + " , " + expr(d + 1)
+        return expr(d + 1) + " " + rng.choice(_PPIF_BIN) + " " + expr(d + 1)
+
+    def mutate(s):
+        t = s.split()
+        if not t:
+            return s
+        k, m = rng.randrange(len(t)), rng.random()
+        if m < 0.25:
+            del t[k]
+        elif m < 0.5:
+            t.insert(k, t[k])
+        elif m < 0.75:
+            t.insert(k, rng.choice(_PPIF_BIN + ("-", "~", "!", "(", ")", "?", ":", ",", "1")))
+        else:
+            j = rng.randrange(len(t))
+            t[k], t[j] = t[j], t[k]
+        return " ".join(t)
+
+    out = []
+    for n in (61, 62, 63, 64, 65, 70):  # PP_MAX_DEPTH is 63
+        out += [
+            "(" * n + "1" + ")" * n,
+            "1" + " ? 1" * n + " : 0" * n,
+            "0" + " ? 1 : 0" * n,
+            "(" * n + "1" + ")" * (n - 1),
+            "- " * n * 4 + "1",
+            "1 " + "+ 1 " * (n * 3),
+            "!" * n + "0",
+        ]
+    out += [
+        "",
+        "(",
+        ")",
+        "1 ?",
+        "1 ? 2",
+        "? 1 : 2",
+        "1 :",
+        "1 2",
+        "( 1",
+        "1 )",
+        ",",
+        "1 , 2",
+        "0 && ( 1 / 0 )",
+        "1 || ( 1 / 0 )",
+        "0 ? 1 / 0 : 2",
+        "1 ? 2 : 1 / 0",
+        "0x7fffffffffffffff + 1",
+        "-9223372036854775807 - 2",
+        "1 << 63",
+        "1 << 64",
+        "-1 >> 1",
+        "-1 < 0u",
+        "( -1 ) / -1",
+        "-9223372036854775807 - 1 / -1",
+    ]
+    while len(out) < count:
+        e = expr(0)
+        out.append(e)
+        if rng.random() < 0.6:
+            out.append(mutate(e))
+        if rng.random() < 0.2:
+            out.append(mutate(mutate(e)))
+    return out[:count]
+
+
+def test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails():
+    """O2a: each of 1,200 seeded `#if` expressions -- the nesting bound's edges, the malformed and the unevaluated,
+    random ones and mutations of them -- keeps the same branch on both rails, or is refused by both in the same words;
+    and the corpus reaches both branches and the refusals it was built for."""
+    if not _CC:
+        return
+    from bcir.frontends.cfront.cpp import CPPError, preprocess
+
+    exe = _build_frontend(_session_build_dir())
+    seen: dict = {}
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ppif.c")
+        for expr in _ppif_corpus(20261128, 1200):
+            unit = _pparith_unit(expr)
+            try:
+                want = _pparith_branch(preprocess(unit))
+            except CPPError as e:
+                want = f"CPP-ERR {e}"
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(unit)
+            run = subprocess.run([exe, "--emit-cpp", path], capture_output=True, text=True)
+            got = _pparith_branch(run.stdout) if run.returncode == 0 else run.stdout.strip()
+            assert got == want, (expr[:200], want, got[:200])
+            seen[want] = seen.get(want, 0) + 1
+    for verdict in (
+        "taken",
+        "skipped",
+        f"CPP-ERR {_PPARITH_MALFORMED}",
+        f"CPP-ERR {_PPARITH_DIVZERO}",
+        f"CPP-ERR {_PPARITH_OVERFLOW}",
+        f"CPP-ERR {_PPARITH_SHIFT}",
+        "CPP-ERR #if expression nested too deeply",
+    ):
+        assert seen.get(verdict, 0) >= 3, (verdict, sorted(seen.items()))
+
+
 # CF-PPARITH: an encoding prefix and the character constant it begins are one preprocessing token (C11 6.4.4.4), so
 # `L` there is no macro name; a prefix a macro expands to stays apart from a constant after it; a C23 digit separator
 # stays inside its number. The preprocessed text of each rail (the oracle's `preprocess`, the twin's `--emit-cpp`).

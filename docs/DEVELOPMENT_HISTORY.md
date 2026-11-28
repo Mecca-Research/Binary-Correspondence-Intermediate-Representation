@@ -313,6 +313,24 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — O2a: `bcir_cpp.c`'s `#if` evaluator on an explicit stack.**
+  - The evaluator walks the grammar's five rules -- an expression (`,`), a conditional, a binary chain by precedence,
+    a run of prefix operators and a primary -- on a stack of their calls (`ce_eval`), where each had called the next
+    on the C stack (`ce_comma` down to `ce_prim`). It is the descent step for step: operands read left to right and
+    errors met in the same order, so the first refusal is the same, and so is the value.
+  - A `(` or `?:` level holds at most fifteen frames, and the nesting bound caps the levels, so the stack
+    (`CE_FRAMES`, 1,024) holds every expression the bound admits. One past it is refused as too deep, never written
+    past.
+  - **Evidence.** Held against the recursive evaluator over 55,000 generated expressions, well-formed and mutated, up
+    to and past the nesting bound: every verdict and refusal the same, and the new one clean under ASan and UBSan.
+    `test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails` stands in the suite: 1,200 seeded
+    expressions keep one branch on both rails or are refused alike, reaching both branches and each refusal they
+    were built for.
+  - `bcir_cpp.c` has two cycles left, the macro expander's and the recursion per `#include`; its ratchet record
+    names them.
+  - **Standing faults.** `cpp-ifexpr.json`, 8, each swept RED. `cfront-pparith.json`'s seven faults on the
+    recursive evaluator (PT6-8, PT12-13, PT17, PT20) are re-anchored to the stack and swept.
+
 - **2026-11-28 — CF-TAGREALLOC: the twin's pointers into its struct table, held across a parse that grows it.**
   - The twin keeps every struct and union in one growing table (`c->s`). At five places it held a pointer into that
     table across a parse that can declare a new tag, and declaring one grows the table (`struct T *` declares T,

@@ -917,6 +917,14 @@ every rung until its walk takes an explicit stack, as `bcir_per.c`'s length read
   an explicit stack as O1's did, held differentially against the recursive version. `bcir_emit.c` is that work eleven
   times over, one encoder a slice. `bcir_cfront.c` stays outside: its recursion is the parser.
 
+  **O2a (2026-11-28): the `#if` evaluator.** `ce_eval` walks the grammar's five rules -- an expression, a
+  conditional, a binary chain by precedence, a run of prefix operators and a primary -- on a stack of their calls, the
+  descent step for step: operands read left to right and errors met in the same order, so its values and its first
+  refusals are the recursive version's. Held so over 55,000 generated expressions, well-formed and mutated, across the
+  nesting bound, clean under ASan and UBSan; and against the oracle by 1,200 seeded ones standing in the suite. A level
+  of `(` or `?:` holds at most fifteen frames and the nesting bound caps the levels, so the stack (`CE_FRAMES`, 1,024)
+  holds every expression the bound admits; one past it is refused as too deep. Two cycles are left in the unit.
+
 ### 4.8 CSUB-6, slice by slice
 
 **CSUB-6a: a call of 24 arguments, and a call through a member of a member (2026-11-28).**
