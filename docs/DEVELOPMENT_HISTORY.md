@@ -313,6 +313,35 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, fifth slice: the expected cost from branch probabilities (`kbcir.expectation`) in the hosted
+  C++ library.**
+  - **What it was.** G22's absorbing-chain expectation -- the mean of a program whose branches carry probabilities,
+    loops and several exits included -- ran in Python only.
+  - **What it is.** `runtime/cpp/bcir_expectation.cpp` behind `bcir_expectation.h`, over PORT-5's arena and errors:
+    - `MarkovProgram`'s laws in the oracle's order: each edge's probability in [0, 1] and cost non-negative and the
+      exit absorbing, in (source, target) order; then every reachable state's mass exactly 1;
+    - `NonTerminating`: the reachable states the exit cannot be reached from, named in the oracle's order (states are
+      strings, sorted by code point);
+    - `expected_visits` and `expected_cost`: (I - Q^T) v = e_entry by the oracle's Gauss-Jordan elimination, its
+      pivot the first nonzero row at or below the column, over exact reduced rationals; `loop_trips`, bounded or not.
+  - **Changes of representation, none of meaning.** Rationals are 64 bits where the oracle's are unbounded: a solve, a
+    mean or a trip count whose parts leave them is refused (`BCIR_EX_ERR_RANGE`), never wrapped, and the parity test
+    predicts each such refusal from the oracle's own exact answer. An edge given twice, which the oracle's mapping
+    cannot hold, is refused.
+  - **Evidence.** `test_cpp_expectation.py`: `test_expectation FILE` prints the oracle's mean and every state's visits
+    over the 8 hand-derived programs, 200 generated acyclic ones (the oracle's semiring test's), 120 region trees
+    unrolled into their control-flow graphs (`region_cfg`) and 300 with loops and several exits, and over 900
+    perturbed programs and 300 loops, each refusal the oracle's. `test_expectation.cpp` holds the corpus's means,
+    every refusal, capacity, determinism and every allocation refused in turn. `fuzz_expectation.cpp` holds each answer
+    to the system it solves, exactly, and each refusal to a law it reads itself, under libFuzzer (500,000 runs, no
+    finding), ASan and UBSan. Its fixed stream first drew no answer past 64 bits; it now also spreads a program's
+    probabilities over a large prime, requires that refusal, and counts the answers too wide for its own check.
+  - **Standing faults.** `cpp-expectation.json`, 22, each swept RED. Three first survived: a probability outside [0, 1] taken, above
+    1 and below 0 (EX1, EX2), and a zero-probability edge taken for a way out of a trap (EX9). No case put a
+    malformed probability on a state no one reaches, where only the edges' law sees it, or a trap whose one
+    way out is taken with probability 0. The refusal corpus now draws both, and the table was swept again
+    whole.. The inventory gains its seventh C++ twin.
+
 - **2026-11-29 — PORT-6, fourth slice: SDF and timed-event regions (`kbcir.dataflow`) in the hosted C++ library.**
   - **What it was.** G23 and G24's region models -- the balance equations of a synchronous dataflow region, its
     liveness and FIFO bounds, and a timed region's cycle time -- ran in Python only.

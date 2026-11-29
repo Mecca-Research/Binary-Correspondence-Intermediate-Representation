@@ -1,0 +1,167 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_expectation:_CXX",
+    "bcir.tests.test_cpp_expectation:test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+    "bcir.tests.test_cpp_expectation:test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+    "bcir.tests.test_cpp_expectation:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX1 a probability above 1 is taken",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (e.p.n < 0 || e.p.n > e.p.d) return BCIR_EX_ERR_PROBABILITY;",
+      "new": "    if (e.p.n < 0) return BCIR_EX_ERR_PROBABILITY;"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX2 a negative probability is taken",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (e.p.n < 0 || e.p.n > e.p.d) return BCIR_EX_ERR_PROBABILITY;",
+      "new": "    if (e.p.n > e.p.d) return BCIR_EX_ERR_PROBABILITY;"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX3 a negative cost is taken",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (e.cost < 0) return BCIR_EX_ERR_PROBABILITY;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX4 an edge out of the exit is taken",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (e.src == g.exit) return BCIR_EX_ERR_PROBABILITY;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX5 mass other than 1 is taken",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (!equal(total, Q{1, 1})) return BCIR_EX_ERR_PROBABILITY;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX6 a zero-probability edge reaches a state",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "      if (!zero(g.edges[k].p) && !seen[g.edges[k].dst]) seen[g.edges[k].dst] = 1, stack.push_back(g.edges[k].dst);",
+      "new": "      if (!seen[g.edges[k].dst]) seen[g.edges[k].dst] = 1, stack.push_back(g.edges[k].dst);"
+    },
+    {
+      "expects": "test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+      "label": "EX7 the exit's own mass is checked",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (!reach[s] || s == g.exit) continue;",
+      "new": "    if (!reach[s]) continue;"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX8 a trapped state is never named",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "  if (!trapped.empty()) {",
+      "new": "  if (false) {"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX9 a zero-probability edge is a way out of a trap",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "      if (reach[e.src] && !zero(e.p)) into[e.dst].push_back(e.src);",
+      "new": "      if (reach[e.src]) into[e.dst].push_back(e.src);"
+    },
+    {
+      "expects": "test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+      "label": "EX10 the entry's start is not counted",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    at(i, n) = {s == g.entry ? 1 : 0, 1};",
+      "new": "    at(i, n) = {0, 1};"
+    },
+    {
+      "expects": "test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+      "label": "EX11 the chain is solved untransposed",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "        Q &m = at(index[g.edges[k].dst], i);",
+      "new": "        Q &m = at(i, index[g.edges[k].dst]);"
+    },
+    {
+      "expects": "test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+      "label": "EX12 the elimination leaves the rows above",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    for (size_t r = 0; r < n; r++) {\n      if (r == col || zero(at(r, col))) continue;",
+      "new": "    for (size_t r = col + 1; r < n; r++) {\n      if (r == col || zero(at(r, col))) continue;"
+    },
+    {
+      "expects": "test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+      "label": "EX13 the pivot row is not normalized",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    for (size_t c = 0; c <= n; c++) at(col, c) = q.times(at(col, c), inv);\n",
+      "new": "    (void)inv;\n"
+    },
+    {
+      "expects": "test_the_cpp_expectation_is_the_oracles_on_the_oracle_tests_programs",
+      "label": "EX14 a state's leaving cost is its first edge's",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    for (size_t k = g.first[s]; k < g.first[s + 1]; k++) leave = q.plus(leave, q.times(g.edges[k].p, Q{g.edges[k].cost, 1}));",
+      "new": "    for (size_t k = g.first[s]; k < g.first[s + 1] && k < g.first[s] + 1; k++) leave = q.plus(leave, q.times(g.edges[k].p, Q{g.edges[k].cost, 1}));"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX15 a product past 64 bits wraps",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (__builtin_mul_overflow(a, b, &r)) ok = false;",
+      "new": "    (void)__builtin_mul_overflow(a, b, &r);"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX16 an unbounded loop's trips are 1 - q",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    out = a.inverse(a.minus(Q{1, 1}, qv));\n  }\n  if (!a.ok)",
+      "new": "    out = a.minus(Q{1, 1}, qv);\n  }\n  if (!a.ok)"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX17 a loop that always continues has a mean",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (one) return BCIR_EX_ERR_NONTERMINATING;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX18 a bounded loop that always continues runs once",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "      out = {max_trips, 1};",
+      "new": "      out = {1, 1};"
+    },
+    {
+      "expects": "test_the_cpp_expectation_refuses_what_the_oracle_refuses",
+      "label": "EX19 a bounded loop's power is one short",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "      for (int64_t k = 0; k < max_trips && a.ok; k++) {",
+      "new": "      for (int64_t k = 1; k < max_trips && a.ok; k++) {"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "EX20 an edge given twice is taken",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    if (g.edges[k].src == g.edges[k - 1].src && g.edges[k].dst == g.edges[k - 1].dst) return BCIR_EX_ERR_INVALID;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "EX21 a short visits buffer is written past",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "  if (n > out.cap_visits || (n && !out.visits)) return BCIR_EX_ERR_CAPACITY;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "EX22 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_expectation.cpp",
+      "old": "    return s;\n  } catch (const std::bad_alloc &) {\n    return BCIR_EX_ERR_NOMEM;",
+      "new": "    return s;\n  } catch (const std::bad_alloc &) {\n    return BCIR_EX_ERR_INVALID;"
+    }
+  ]
+}
