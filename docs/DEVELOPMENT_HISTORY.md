@@ -313,6 +313,35 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, third slice: the data-movement bounds (`kbcir.io_bounds`) in the hosted C++ library.**
+  - **What it was.** G25's member of the lower-bound stack -- the red-blue pebble bound, the exact optimum it is
+    held to, and the hierarchical roofline -- ran in Python only.
+  - **What it is.** `runtime/cpp/bcir_io_bounds.cpp` behind `bcir_io_bounds.h`, over the arena and errors PORT-5 laid
+    down (`bcir_solver.hpp`):
+    - `pebble_bound`: the compulsory loads and stores, and the largest capacity excess at any one step with the
+      step it is at. The oracle's sweep over `read_later` is a difference array: a resource is live from each access
+      up to the one before an access that reads it.
+    - `optimal_io`: the oracle's dynamic program over the resident and dirty sets, a resource in three states, so
+      its table is 3^n entries; ten resources at most, as the oracle's.
+    - `roofline_bound`: the largest of the compute's time and each exclusive level's traffic time, as exact
+      reduced rationals compared without rounding.
+    - Every refusal is the oracle's, in its order: the capacity, the sizes, each step's resources then its working
+      set, the live-out set, the optimum's limit; the roofline's peak first and each level's bandwidth after its
+      bound.
+  - **Changes of representation, none of meaning.** Integers are 64 bits where the oracle's are unbounded: sizes
+    summing to 2^61, a rational part past 2^62 or an optimum past 2^63 is refused (`BCIR_IO_ERR_RANGE`), never
+    wrapped. A resource sized twice, which the oracle's dictionary cannot say, is refused.
+  - **Evidence.** `test_cpp_io_bounds.py`: `test_io_bounds FILE` prints the oracle's answer over 72 cases of the
+    native decoder's training step (every program of its plan corpus, at capacities from one short of the largest
+    working set to all of its bytes, and over two and three levels), 1,958 of the oracle tests' instances and denser
+    ones at the tightest capacity, and 1,300 the oracle refuses. `test_io_bounds.cpp` holds the hand-derived instances,
+    every refusal in order, the bound below the optimum on generated orders, determinism and every allocation of each
+    entry point refused in turn. `fuzz_io_bounds.cpp` holds each answer to a reading of its own with sets, maps and
+    rationals under libFuzzer, ASan and UBSan.
+  - **Standing faults.** `cpp-io-bounds.json`, 26, each swept RED. IO4, a step's working set checked before its
+    resources, first survived: no case put an unsized resource into a step over the capacity. The refusal corpus and
+    the contracts now do, and the table was swept again whole. The inventory gains its fifth C++ twin.
+
 - **2026-11-29 — PORT-6, second slice: the plan and certificate diff (`gem.diff`) in the hosted C++ library.**
   - **What it was.** G12's `plan_diff` -- what changed between two plans under one scope, the per-slice analysis
     protocol's question -- ran in Python only.
