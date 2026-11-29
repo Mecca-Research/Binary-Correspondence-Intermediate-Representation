@@ -313,6 +313,31 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, second slice: the plan and certificate diff (`gem.diff`) in the hosted C++ library.**
+  - **What it was.** G12's `plan_diff` -- what changed between two plans under one scope, the per-slice analysis
+    protocol's question -- ran in Python only.
+  - **What it is.** `runtime/cpp/bcir_diff.cpp` behind `bcir_diff.h` is `plan_diff` step for step, over the arena
+    and errors PORT-5 laid down (`bcir_solver.hpp`):
+    - each plan's placements by claim, the last step of a claim placed twice, as the oracle's dictionary keeps it;
+    - one walk in claim order: the claims each plan alone places, each move of stream, start or duration, and
+      between two `ExecutionPlan`s each re-selection (candidate or width) and re-pricing;
+    - each resource's re-layout (bank, offset or size) between two static-memory plans, the last row of one laid
+      out twice;
+    - the makespans, and the two certificates' lower bounds when they are given.
+  - **Two changes of representation, neither of meaning.** The caller sizes the six lists (`bcir_diff_bounds`
+    gives sufficient capacities), and nothing is written until all six fit (`BCIR_DIFF_ERR_CAPACITY`). Integers
+    are 64 bits where the oracle's are unbounded, so a value of 2^62 or more is refused (`BCIR_DIFF_ERR_RANGE`),
+    never wrapped. The regret stays the caller's: it is the makespans' difference.
+  - **Evidence.** `test_cpp_diff.py`: `test_diff FILE` prints the oracle's diff over 136 pairs the planner makes --
+    the serial optimum against the scheduled sweep's, as plans and as schedules, with the static-memory plan
+    planned against each and the certificates of two budgets -- and over 1,500 random pairs of the shapes it does
+    not: a claim placed twice, claims one plan alone places, a plan beside a schedule, a resource laid out twice,
+    strings that differ, values out to 2^62. `test_diff.cpp` holds every refusal, the bounds' sufficiency,
+    determinism and every allocation refused in turn. `fuzz_diff.cpp` holds each diff to a reading of its own
+    under libFuzzer, ASan and UBSan. `tools/cpp/check_solver.sh` builds and runs all three solvers, the diff's
+    facade three symbols.
+  - **Standing faults.** `cpp-diff.json`, 18, each swept RED. The inventory gains its fourth C++ twin.
+
 - **2026-11-29 — CSUB-6d: `_Float16` and `__bf16` stored and converted on both rails; CF-CPLXINT, CF-FILEVLA.**
   - **What it was.** Both rails refused `_Float16` and `__bf16` as unknown types.
   - **What it is.**

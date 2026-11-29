@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # check_solver.sh -- the gate of the hosted C++ solver library (runtime/cpp): each solver behind its C ABI --
-# PORT-5's exact scheduler (bcir_exact.cpp, bcir_exact.h) and PORT-6's finite-domain solver (bcir_csp.cpp,
-# bcir_csp.h) -- over the library's shared memory and errors (bcir_solver.hpp).
+# PORT-5's exact scheduler (bcir_exact.cpp, bcir_exact.h), PORT-6's finite-domain solver (bcir_csp.cpp,
+# bcir_csp.h) and its plan and certificate diff (bcir_diff.cpp, bcir_diff.h) -- over the library's shared memory
+# and errors (bcir_solver.hpp).
 #
 # The library is C++23 behind a C ABI (the native port audit's rules, docs/research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md
 # section 4.4). What is checked HERE:
@@ -19,7 +20,7 @@
 #   5. libFuzzer over each facade, bounded (FUZZ_SOLVER_RUNS, default 20000), where a clang++ with compiler-rt is
 #      present (CLANGXX names one).
 #
-# The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py and test_cpp_csp.py hold each solver's text
+# The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py, test_cpp_csp.py and test_cpp_diff.py hold each solver's text
 # driver to the oracle over its generated corpus, and check every answer with code that shares nothing with it.
 #
 # Self-skips (exit 0) when no C++23 compiler is present, like the other C++ gates; a sanitizer or libFuzzer runtime
@@ -51,8 +52,8 @@ if ! "${CXX}" -std=c++23 "${tmp}/probe.cpp" -o "${tmp}/probe" 2>/dev/null; then
 fi
 
 strict=(-std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror -I "${C}" -I "${CPP}")
-# Each solver: its name (bcir_<name>.cpp, test_<name>.cpp, fuzz_<name>.cpp) and the facade's one symbol.
-solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve")
+# Each solver: its name (bcir_<name>.cpp, test_<name>.cpp, fuzz_<name>.cpp) and its facade's symbols.
+solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds bcir_diff_empty bcir_diff_plans")
 
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
@@ -74,7 +75,7 @@ for entry in "${solvers[@]}"; do
   "${CXX}" "${strict[@]}" -fno-rtti -c "${CPP}/bcir_${name}.cpp" -o "${tmp}/bcir_${name}.o"
   objects+=("${tmp}/bcir_${name}.o")
 done
-library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp)
+library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp)
 
 # 2. the facades: their strong symbols alone, no static initializer
 if command -v nm >/dev/null 2>&1; then

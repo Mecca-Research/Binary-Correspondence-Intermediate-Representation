@@ -28,14 +28,14 @@ below.
 | `bcir.codegen` | 4 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.etl` | 5 | 4 | 0 | 0 | 4 | 0 |
 | `bcir.frontends` | 50 | 13 | 0 | 0 | 13 | 1 |
-| `bcir.gem` | 18 | 5 | 2 | 5 | 11 | 6 |
+| `bcir.gem` | 18 | 5 | 3 | 5 | 12 | 6 |
 | `bcir.hosted` | 29 | 3 | 0 | 0 | 3 | 0 |
 | `bcir.kbcir` | 94 | 10 | 1 | 15 | 25 | 3 |
 | `bcir.lower` | 19 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **316** | **62** | **3** | **21** | **83** | **13** |
+| **all** | **316** | **62** | **4** | **21** | **84** | **13** |
 
 ## Hot paths
 
@@ -130,8 +130,9 @@ through another unit's interface: `bcir_ai_microbench.c`, `bcir_asn1_bench.c`, `
 
 | C++ unit | oracle modules it mirrors | seam tests |
 |---|---|---|
-| `bcir_csp.cpp` | `bcir.kbcir.csp` | fuzz_csp, fuzz_exact, test_csp, test_exact |
-| `bcir_exact.cpp` | `bcir.gem.exact` | fuzz_csp, fuzz_exact, test_csp, test_exact |
+| `bcir_csp.cpp` | `bcir.kbcir.csp` | fuzz_csp, fuzz_diff, fuzz_exact, test_csp, test_diff, test_exact |
+| `bcir_diff.cpp` | `bcir.gem.diff` | fuzz_csp, fuzz_diff, fuzz_exact, test_csp, test_diff, test_exact |
+| `bcir_exact.cpp` | `bcir.gem.exact` | fuzz_csp, fuzz_diff, fuzz_exact, test_csp, test_diff, test_exact |
 | `bcir_handoff.cpp` | `bcir.gem.handoff` | test_handoff_cpp, test_orchestrator |
 
 The C++ units that name no oracle module are native-only: `bcir_jer_index.cpp`, `bcir_jer_simd.cpp`, `bcir_orchestrator.cpp`.
@@ -177,7 +178,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.codegen` (4): `bcir.codegen`, `bcir.codegen.artifact_bundle`, `bcir.codegen.codegen`, `bcir.codegen.targets`
 - `bcir.etl` (1): `bcir.etl`
 - `bcir.frontends` (37): `bcir.frontends`, `bcir.frontends.asn1`, `bcir.frontends.asn1.__main__`, `bcir.frontends.asn1.ast`, `bcir.frontends.asn1.lexer`, `bcir.frontends.asn1.lower`, `bcir.frontends.asn1.parser`, `bcir.frontends.asn1.printer`, `bcir.frontends.cfront`, `bcir.frontends.cfront.__main__`, `bcir.frontends.cfront.abi`, `bcir.frontends.cfront.cast`, `bcir.frontends.cfront.cfuzz`, `bcir.frontends.cfront.cparse`, `bcir.frontends.cfront.cperf`, `bcir.frontends.cfront.ctype_model`, `bcir.frontends.cfront.emit`, `bcir.frontends.cfront.linkflags`, `bcir.frontends.cfront.lower`, `bcir.frontends.cfront.pipeline`, `bcir.frontends.cfront.stdheaders`, `bcir.frontends.devices`, `bcir.frontends.devices.uart_model`, `bcir.frontends.map`, `bcir.frontends.models`, `bcir.frontends.models.assess_tool`, `bcir.frontends.models.assessment`, `bcir.frontends.models.decoder_gem`, `bcir.frontends.models.execution_plan`, `bcir.frontends.models.hf_ingest`, `bcir.frontends.models.inventory`, `bcir.frontends.models.manifest`, `bcir.frontends.models.model_microbench`, `bcir.frontends.models.quantized`, `bcir.frontends.models.safetensors_io`, `bcir.frontends.models.weights_io`, `bcir.frontends.rop`
-- `bcir.gem` (7): `bcir.gem`, `bcir.gem.concurrency`, `bcir.gem.delta_chain`, `bcir.gem.delta_pack`, `bcir.gem.diff`, `bcir.gem.dispatch`, `bcir.gem.execution_plan`
+- `bcir.gem` (6): `bcir.gem`, `bcir.gem.concurrency`, `bcir.gem.delta_chain`, `bcir.gem.delta_pack`, `bcir.gem.dispatch`, `bcir.gem.execution_plan`
 - `bcir.hosted` (26): `bcir.hosted`, `bcir.hosted.cpsat`, `bcir.hosted.models`, `bcir.hosted.models.checkpoint`, `bcir.hosted.models.export`, `bcir.hosted.models.model`, `bcir.hosted.models.native`, `bcir.hosted.models.native_choose`, `bcir.hosted.models.native_layouts`, `bcir.hosted.models.spec`, `bcir.hosted.models.train`, `bcir.hosted.training`, `bcir.hosted.training.adaptive_transformer`, `bcir.hosted.training.architecture_spec`, `bcir.hosted.training.architectures`, `bcir.hosted.training.bpe`, `bcir.hosted.training.byte_latent`, `bcir.hosted.training.contracts`, `bcir.hosted.training.data`, `bcir.hosted.training.hardware_policy`, `bcir.hosted.training.hardware_policy_spec`, `bcir.hosted.training.pipeline`, `bcir.hosted.training.providers`, `bcir.hosted.training.reasoning`, `bcir.hosted.training.sequence_interfaces`, `bcir.hosted.training.stages`
 - `bcir.kbcir` (69): `bcir.kbcir`, `bcir.kbcir.accel`, `bcir.kbcir.adaptive_transformer`, `bcir.kbcir.autodiff`, `bcir.kbcir.autodiff_program`, `bcir.kbcir.bayescal`, `bcir.kbcir.byte_latent`, `bcir.kbcir.calibloop`, `bcir.kbcir.calibrate`, `bcir.kbcir.calling_side`, `bcir.kbcir.cerf_kernels`, `bcir.kbcir.channel_prior`, `bcir.kbcir.classical`, `bcir.kbcir.context_shard`, `bcir.kbcir.dataflow`, `bcir.kbcir.delta`, `bcir.kbcir.differential`, `bcir.kbcir.egraph`, `bcir.kbcir.events`, `bcir.kbcir.expectation`, `bcir.kbcir.fft`, `bcir.kbcir.fft2`, `bcir.kbcir.fuzz`, `bcir.kbcir.gsl_kernels`, `bcir.kbcir.ham`, `bcir.kbcir.ham_tool`, `bcir.kbcir.hardware_rl`, `bcir.kbcir.io_bounds`, `bcir.kbcir.joint`, `bcir.kbcir.linear_layout`, `bcir.kbcir.linsolve`, `bcir.kbcir.losses`, `bcir.kbcir.mapping`, `bcir.kbcir.measured`, `bcir.kbcir.memory`, `bcir.kbcir.moegate`, `bcir.kbcir.movement`, `bcir.kbcir.native_ai`, `bcir.kbcir.numerical_providers`, `bcir.kbcir.objectives`, `bcir.kbcir.ols`, `bcir.kbcir.operad`, `bcir.kbcir.optimization_memory`, `bcir.kbcir.pca`, `bcir.kbcir.polyhedral`, `bcir.kbcir.portfolio`, `bcir.kbcir.precision`, `bcir.kbcir.realize_reference`, `bcir.kbcir.regions`, `bcir.kbcir.regret`, `bcir.kbcir.schedule_artifact`, `bcir.kbcir.scope`, `bcir.kbcir.semiring`, `bcir.kbcir.sequence_interfaces`, `bcir.kbcir.softdp`, `bcir.kbcir.static_memory`, `bcir.kbcir.sycl_reduce`, `bcir.kbcir.sycl_saxpy`, `bcir.kbcir.telemetry_metrics`, `bcir.kbcir.throttle`, `bcir.kbcir.tile_prior`, `bcir.kbcir.training`, `bcir.kbcir.transformer`, `bcir.kbcir.tropical`, `bcir.kbcir.twotruth`, `bcir.kbcir.unsupervised`, `bcir.kbcir.vecmath`, `bcir.kbcir.weights`, `bcir.kbcir.workload`
 - `bcir.lower` (19): `bcir.lower`, `bcir.lower.alias_facts`, `bcir.lower.artifact_bundle`, `bcir.lower.autodiff_kernel`, `bcir.lower.c_kernel`, `bcir.lower.inference`, `bcir.lower.jit`, `bcir.lower.jvm_class`, `bcir.lower.layout_kernel`, `bcir.lower.llvm`, `bcir.lower.memory_model`, `bcir.lower.mlir`, `bcir.lower.optimizers`, `bcir.lower.poison`, `bcir.lower.specialist`, `bcir.lower.stackify`, `bcir.lower.sycl_dispatch`, `bcir.lower.transform`, `bcir.lower.wasm`
