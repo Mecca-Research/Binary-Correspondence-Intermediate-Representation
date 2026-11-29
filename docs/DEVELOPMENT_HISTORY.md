@@ -313,6 +313,17 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — EM2: DER's measure and write passes on explicit stacks.**
+  - Each pass had recursed through three functions: a node's full encoding, its content, and a member's encoding
+    under its tag. Those are now a frame's three roles. A call is a push, a call in tail position takes its caller's
+    place, and a return is delivered to the frame below. So each pass claims its scratch slots, reads the stream and
+    refuses in the recursion's order, and a short scratch still counts every visit.
+  - The write pass's full and member roles are all tail calls, so only a SEQUENCE's or SEQUENCE OF's content holds a
+    frame there.
+  - **Evidence.** The side-by-side harness over the same 6,021 cases, under ASan and UBSan: none differing. Six cycles
+    are left.
+  - **Standing faults.** EM2a-EM2d, each swept RED.
+
 - **2026-11-28 — EM1: `bcir_emit.c`'s plan reader and its two shared walks on explicit stacks.**
   - The plan reader (`plan_read_tree`), the DEFAULT skip (`skip_node`) and a SEQUENCE OF's minimum stream cost
     (`min_stream_octets`) walk the schema tree on explicit stacks, a frame per depth, where each had recursed per node.

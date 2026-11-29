@@ -53,6 +53,34 @@
       "path": "runtime/c/bcir_emit.c",
       "old": "        total += 1;                                       /* the presence octet */",
       "new": "        total += 0;                                       /* the presence octet */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM2a DER's measure adds no identifier to a full length",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "                  : identifier_size(nd->universal) + definite_length_size(ret) + ret;",
+      "new": "                  : identifier_size(nd->universal) * 0 + definite_length_size(ret) + ret;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM2b DER's measure leaves a CHOICE's slot unwritten",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        t->content = ret;                           /* the alternative is the CHOICE's content */",
+      "new": "        t->content = 0;                             /* the alternative is the CHOICE's content */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM2c DER's write keeps a component equal to its DEFAULT, which its measure omitted",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        if (!member_present(c, mm, 1, t->depth + 1, &present)) return 0;\n        if (present) break;",
+      "new": "        if (!member_present(c, mm, 0, t->depth + 1, &present)) return 0;\n        if (present) break;"
+    },
+    {
+      "expects": "test_a_short_scratch_reports_the_visit_count_it_needed",
+      "label": "EM2d DER's measure stops counting visits at a short scratch",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        t->content += ret;\n        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) {",
+      "new": "        t->content += ret;\n        if (c->status != BCIR_EMIT_OK) {"
     }
   ]
 }

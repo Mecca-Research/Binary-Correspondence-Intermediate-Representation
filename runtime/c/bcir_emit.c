@@ -943,205 +943,372 @@ static int bound_elements(emit_ctx *c, uint32_t element_node, uint32_t count) {
 }
 
 /* --- DER: measure, then write ------------------------------------------------------------- */
+/*
+ * Each pass walks the tree on an explicit stack, where it had recursed through three functions (the subset's R18
+ * refuses a call cycle): a node's FULL encoding (identifier, length, content), its CONTENT, and a MEMBER's encoding
+ * under its tag are the three roles a frame plays. A call among them is a push, a call in tail position takes the
+ * caller's place, and a return is delivered to the frame below, which resumes where it called -- so each pass reads
+ * the stream, claims its scratch slots and refuses in the order the recursion did.
+ *
+ * The measure pass holds, per depth, a content frame and the full or member frame of the child it called; the
+ * child's full or member frame one past the depth bound is pushed before its content refuses the depth. Hence
+ * DER_FRAMES. The write pass holds only content frames (its full and member roles are all tail calls), one per depth.
+ */
+#define DER_FRAMES (2u * (BCIR_EMIT_MAX_PLAN_DEPTH + 1u) + 1u)
 
-static size_t der_measure_content(emit_ctx *c, uint32_t node_index, uint32_t depth);
-static size_t der_measure_member(emit_ctx *c, const bcir_emit_member *m, uint32_t depth);
-static int der_write_content(emit_ctx *c, uint32_t node_index, uint32_t depth);
-static int der_write_member(emit_ctx *c, const bcir_emit_member *m, uint32_t depth);
+typedef enum der_role { DER_FULL = 0, DER_CONTENT = 1, DER_MEMBER = 2 } der_role;
 
-static size_t der_measure_full(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  size_t content;
-  /* A CHOICE has no tag of its own (X.680 29.1), so its "full" size IS its content size --
-   * there is no header to add. */
-  if (node->kind == BCIR_EMIT_CHOICE) return der_measure_content(c, node_index, depth);
-  content = der_measure_content(c, node_index, depth);
-  if (c->status != BCIR_EMIT_OK) return 0;
-  return identifier_size(node->universal) + definite_length_size(content) + content;
+typedef struct der_frame {
+  uint8_t role;
+  uint32_t node, depth, i, count;
+  const bcir_emit_member *m;
+  size_t slot, content;
+} der_frame;
+
+typedef enum der_mode { DER_CALL = 0, DER_RESUME = 1, DER_RETURN = 2 } der_mode;
+
+/* The measure pass: every visited node's content length into its scratch slot, in visiting order, and the root's
+ * full length returned. A SCRATCH_SHORT is recorded and the walk goes on, so `needed` counts every visit. */
+static size_t der_measure_full(emit_ctx *c, uint32_t root) {
+  der_frame f[DER_FRAMES];
+  uint32_t n = 0, node = root, depth = 0;
+  const bcir_emit_member *m = NULL;
+  uint8_t role = DER_FULL;
+  der_mode mode = DER_CALL;
+  size_t ret = 0;
+
+  for (;;) {
+    der_frame *t;
+    if (mode == DER_CALL) {
+      const bcir_emit_node *nd;
+      uint8_t byte = 0;
+      uint32_t count = 0;
+      const uint8_t *data = NULL;
+      size_t slot, content = 0;
+
+      if (role == DER_MEMBER) {
+        if (m->tag < 0) {                           /* an untagged member is its node's full encoding */
+          role = DER_FULL;
+          node = m->node;
+          continue;
+        }
+        /* Both tagged forms need the inner CONTENT length, and the inner node's own slot is the one its content
+         * is about to claim -- so no slot is consumed here, and the write pass peeks the same slot. */
+        if (n == DER_FRAMES) { ctx_fail(c, BCIR_EMIT_TOO_DEEP); ret = 0; mode = DER_RETURN; continue; }
+        f[n].role = DER_MEMBER;
+        f[n].m = m;
+        n++;
+        role = DER_CONTENT;
+        node = m->node;
+        continue;
+      }
+      nd = &c->plan->nodes[node];
+      if (role == DER_FULL) {
+        /* A CHOICE has no tag of its own (X.680 29.1), so its "full" size IS its content size -- there is no
+         * header to add. */
+        if (nd->kind != BCIR_EMIT_CHOICE) {
+          if (n == DER_FRAMES) { ctx_fail(c, BCIR_EMIT_TOO_DEEP); ret = 0; mode = DER_RETURN; continue; }
+          f[n].role = DER_FULL;
+          f[n].node = node;
+          n++;
+        }
+        role = DER_CONTENT;
+        continue;
+      }
+      if (depth > c->max_depth) { ctx_fail(c, BCIR_EMIT_TOO_DEEP); ret = 0; mode = DER_RETURN; continue; }
+      /* The slot is claimed even when the scratch is short, so `needed` ends up being the total number of visits
+       * rather than the point where counting stopped. */
+      slot = c->visits++;
+      if (slot >= c->scratch_cap) ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
+      mode = DER_RETURN;
+      ret = 0;
+      switch ((bcir_emit_kind)nd->kind) {
+        case BCIR_EMIT_BOOLEAN:
+          if (!rd_u8(c, &byte)) continue;
+          content = 1;
+          break;
+        case BCIR_EMIT_INTEGER:
+        case BCIR_EMIT_ENUMERATED:
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) continue;
+          content = byte;
+          break;
+        case BCIR_EMIT_NULL:
+          content = 0;
+          break;
+        case BCIR_EMIT_OCTETSTRING:
+        case BCIR_EMIT_STRING:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) continue;
+          content = count;
+          break;
+        case BCIR_EMIT_OID: {
+          size_t size = 0;
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) continue;
+          if (!oid_octets(c, data, count, 1, &size)) continue;
+          content = size;
+          break;
+        }
+        case BCIR_EMIT_SEQUENCE:
+        case BCIR_EMIT_SEQUENCE_OF:
+        case BCIR_EMIT_CHOICE:
+          if (nd->kind == BCIR_EMIT_SEQUENCE_OF) {
+            if (!rd_u32(c, &count)) continue;
+            if (nd->element < 0) { ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED); continue; }
+            if (!bound_elements(c, (uint32_t)nd->element, count)) continue;
+          } else if (nd->kind == BCIR_EMIT_CHOICE) {
+            if (!rd_u32(c, &count)) continue;
+            if (count >= nd->member_count) { ctx_fail(c, BCIR_EMIT_UNSUPPORTED); continue; }
+          }
+          if (n == DER_FRAMES) { ctx_fail(c, BCIR_EMIT_TOO_DEEP); continue; }
+          f[n].role = DER_CONTENT;
+          f[n].node = node;
+          f[n].depth = depth;
+          f[n].i = 0;
+          f[n].count = count;
+          f[n].slot = slot;
+          f[n].content = 0;
+          n++;
+          if (nd->kind == BCIR_EMIT_CHOICE) {       /* the chosen alternative's member encoding */
+            m = &c->plan->members[nd->first_member + count];
+            role = DER_MEMBER;
+            depth++;
+            mode = DER_CALL;
+          } else {
+            mode = DER_RESUME;
+          }
+          continue;
+        default:
+          ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          continue;
+      }
+      if (slot < c->scratch_cap) c->scratch[slot] = (uint32_t)content;
+      ret = content;
+      continue;
+    }
+    if (mode == DER_RETURN) {                       /* `ret` delivered to the frame below */
+      if (n == 0) return ret;
+      t = &f[n - 1];
+      if (t->role == DER_FULL) {
+        const bcir_emit_node *nd = &c->plan->nodes[t->node];
+        n--;
+        ret = c->status != BCIR_EMIT_OK
+                  ? 0
+                  : identifier_size(nd->universal) + definite_length_size(ret) + ret;
+        continue;
+      }
+      if (t->role == DER_MEMBER) {
+        const bcir_emit_member *tm = t->m;
+        const bcir_emit_node *inner = &c->plan->nodes[tm->node];
+        size_t inner_content = ret;
+        n--;
+        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) {
+          ret = 0;
+        } else if (tm->explicit_tag) {
+          /* 8.14.3: the tag WRAPS the base encoding, so the inner header is inside. */
+          size_t inner_total = (inner->kind == BCIR_EMIT_CHOICE)
+                                   ? inner_content
+                                   : identifier_size(inner->universal) +
+                                         definite_length_size(inner_content) + inner_content;
+          ret = identifier_size((uint32_t)tm->tag) + definite_length_size(inner_total) + inner_total;
+        } else {
+          /* 8.14.4: the tag REPLACES the base tag, so the content is carried unchanged. */
+          ret = identifier_size((uint32_t)tm->tag) + definite_length_size(inner_content) + inner_content;
+        }
+        continue;
+      }
+      if (c->plan->nodes[t->node].kind == BCIR_EMIT_CHOICE) {
+        t->content = ret;                           /* the alternative is the CHOICE's content */
+      } else {
+        t->content += ret;
+        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) {
+          n--;
+          ret = 0;
+          continue;
+        }
+        t->i++;
+        mode = DER_RESUME;
+        continue;
+      }
+    } else {                                        /* DER_RESUME: a SEQUENCE's or SEQUENCE OF's next component */
+      const bcir_emit_node *nd;
+      t = &f[n - 1];
+      nd = &c->plan->nodes[t->node];
+      if (nd->kind == BCIR_EMIT_SEQUENCE) {
+        int refused = 0;
+        while (t->i < nd->member_count) {
+          const bcir_emit_member *mm = &c->plan->members[nd->first_member + t->i];
+          int present = 1;
+          if (!member_present(c, mm, 1, t->depth + 1, &present)) {
+            refused = 1;
+            break;
+          }
+          if (present) break;
+          t->i++;
+        }
+        if (refused) {                              /* the content returns 0, its slot unwritten */
+          n--;
+          ret = 0;
+          mode = DER_RETURN;
+          continue;
+        }
+        if (t->i < nd->member_count) {
+          m = &c->plan->members[nd->first_member + t->i];
+          role = DER_MEMBER;
+          depth = t->depth + 1;
+          mode = DER_CALL;
+          continue;
+        }
+      } else if (t->i < t->count) {
+        role = DER_FULL;
+        node = (uint32_t)nd->element;
+        depth = t->depth + 1;
+        mode = DER_CALL;
+        continue;
+      }
+    }
+    /* the content frame is whole: its length into its slot, and returned */
+    if (t->slot < c->scratch_cap) c->scratch[t->slot] = (uint32_t)t->content;
+    ret = t->content;
+    n--;
+    mode = DER_RETURN;
+  }
 }
 
-static size_t der_measure_content(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  size_t slot, content = 0;
-  uint8_t byte = 0;
-  uint32_t count = 0, i;
-  const uint8_t *data = NULL;
+/* The write pass, over the lengths the measure pass left in the scratch. Its full and member roles are tail calls,
+ * so only a SEQUENCE's or SEQUENCE OF's content holds a frame; a 0 from anywhere is the pass's 0. */
+static int der_write_full(emit_ctx *c, uint32_t root) {
+  der_frame f[EMIT_FRAMES];
+  uint32_t n = 0, node = root, depth = 0;
+  const bcir_emit_member *m = NULL;
+  uint8_t role = DER_FULL;
+  int call = 1;
 
-  if (depth > c->max_depth) { ctx_fail(c, BCIR_EMIT_TOO_DEEP); return 0; }
-  /* The slot is claimed even when the scratch is short, so `needed` ends up being the total
-   * number of visits rather than the point where counting stopped. */
-  slot = c->visits++;
-  if (slot >= c->scratch_cap) ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
+  for (;;) {
+    der_frame *t;
+    const bcir_emit_node *nd;
+    if (call) {
+      uint8_t byte = 0;
+      uint32_t count = 0;
+      const uint8_t *data = NULL;
 
-  switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN:
-      if (!rd_u8(c, &byte)) return 0;
-      content = 1;
-      break;
-    case BCIR_EMIT_INTEGER:
-    case BCIR_EMIT_ENUMERATED:
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      content = byte;
-      break;
-    case BCIR_EMIT_NULL:
-      content = 0;
-      break;
-    case BCIR_EMIT_OCTETSTRING:
-    case BCIR_EMIT_STRING:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      content = count;
-      break;
-    case BCIR_EMIT_OID: {
-      size_t size = 0;
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      if (!oid_octets(c, data, count, 1, &size)) return 0;
-      content = size;
-      break;
+      if (role == DER_MEMBER) {
+        const bcir_emit_node *inner = &c->plan->nodes[m->node];
+        size_t inner_content;
+        if (m->tag < 0) {
+          role = DER_FULL;
+          node = m->node;
+          continue;
+        }
+        if (c->visits >= c->scratch_cap) return ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
+        inner_content = c->scratch[c->visits]; /* the inner node's own slot, not yet consumed */
+        if (m->explicit_tag) {
+          size_t inner_total = (inner->kind == BCIR_EMIT_CHOICE)
+                                   ? inner_content
+                                   : identifier_size(inner->universal) +
+                                         definite_length_size(inner_content) + inner_content;
+          put_identifier(c, m->tag_class, 1, (uint32_t)m->tag);
+          put_definite_length(c, inner_total);
+          role = DER_FULL;
+        } else {
+          put_identifier(c, m->tag_class, node_is_constructed(inner), (uint32_t)m->tag);
+          put_definite_length(c, inner_content);
+          role = DER_CONTENT;
+        }
+        node = m->node;
+        continue;
+      }
+      nd = &c->plan->nodes[node];
+      if (role == DER_FULL) {
+        if (nd->kind != BCIR_EMIT_CHOICE) {
+          size_t content;
+          if (c->visits >= c->scratch_cap) return ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
+          content = c->scratch[c->visits]; /* peek the slot the content is about to consume */
+          put_identifier(c, 0, node_is_constructed(nd), nd->universal);
+          put_definite_length(c, content);
+        }
+        role = DER_CONTENT;
+        continue;
+      }
+      if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+      if (c->visits >= c->scratch_cap) return ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
+      c->visits++;
+      switch ((bcir_emit_kind)nd->kind) {
+        case BCIR_EMIT_BOOLEAN:
+          if (!rd_u8(c, &byte)) return 0;
+          /* 11.1: DER's TRUE is 0xFF exactly, not "any non-zero octet". */
+          put(c, byte ? 0xFF : 0x00);
+          break;
+        case BCIR_EMIT_INTEGER:
+        case BCIR_EMIT_ENUMERATED:
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          put_bytes(c, data, byte);
+          break;
+        case BCIR_EMIT_NULL:
+          break;
+        case BCIR_EMIT_OCTETSTRING:
+        case BCIR_EMIT_STRING:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          put_bytes(c, data, count);
+          break;
+        case BCIR_EMIT_OID:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          if (!oid_octets(c, data, count, 0, NULL)) return 0;
+          break;
+        case BCIR_EMIT_SEQUENCE:
+        case BCIR_EMIT_SEQUENCE_OF:
+          if (nd->kind == BCIR_EMIT_SEQUENCE_OF) {
+            if (!rd_u32(c, &count)) return 0;
+            if (nd->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
+          }
+          if (n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+          f[n].node = node;
+          f[n].depth = depth;
+          f[n].i = 0;
+          f[n].count = count;
+          n++;
+          call = 0;
+          continue;
+        case BCIR_EMIT_CHOICE:
+          if (!rd_u32(c, &count)) return 0;
+          if (count >= nd->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          m = &c->plan->members[nd->first_member + count];
+          role = DER_MEMBER;
+          depth++;
+          continue;
+        default:
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      }
+      if (n == 0) return 1;                         /* the node written: the frame below resumes */
+      f[n - 1].i++;
+      call = 0;
     }
-    case BCIR_EMIT_SEQUENCE:
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
+    t = &f[n - 1];
+    nd = &c->plan->nodes[t->node];
+    if (nd->kind == BCIR_EMIT_SEQUENCE) {
+      while (t->i < nd->member_count) {
+        const bcir_emit_member *mm = &c->plan->members[nd->first_member + t->i];
         int present = 1;
-        if (!member_present(c, m, 1, depth + 1, &present)) return 0;
-        if (!present) continue;
-        content += der_measure_member(c, m, depth + 1);
-        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) return 0;
+        if (!member_present(c, mm, 1, t->depth + 1, &present)) return 0;
+        if (present) break;
+        t->i++;
       }
-      break;
-    case BCIR_EMIT_SEQUENCE_OF:
-      if (!rd_u32(c, &count)) return 0;
-      if (node->element < 0) { ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED); return 0; }
-      if (!bound_elements(c, (uint32_t)node->element, count)) return 0;
-      for (i = 0; i < count; i++) {
-        content += der_measure_full(c, (uint32_t)node->element, depth + 1);
-        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) return 0;
+      if (t->i < nd->member_count) {
+        m = &c->plan->members[nd->first_member + t->i];
+        role = DER_MEMBER;
+        depth = t->depth + 1;
+        call = 1;
+        continue;
       }
-      break;
-    case BCIR_EMIT_CHOICE: {
-      const bcir_emit_member *m;
-      if (!rd_u32(c, &count)) return 0;
-      if (count >= node->member_count) { ctx_fail(c, BCIR_EMIT_UNSUPPORTED); return 0; }
-      m = &c->plan->members[node->first_member + count];
-      content = der_measure_member(c, m, depth + 1);
-      break;
+    } else if (t->i < t->count) {
+      role = DER_FULL;
+      node = (uint32_t)nd->element;
+      depth = t->depth + 1;
+      call = 1;
+      continue;
     }
-    default:
-      ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      return 0;
+    n--;                                            /* the frame's components written */
+    if (n == 0) return 1;
+    f[n - 1].i++;
   }
-  if (slot < c->scratch_cap) c->scratch[slot] = (uint32_t)content;
-  return content;
-}
-
-static size_t der_measure_member(emit_ctx *c, const bcir_emit_member *m, uint32_t depth) {
-  const bcir_emit_node *inner = &c->plan->nodes[m->node];
-  size_t inner_content;
-  if (m->tag < 0) return der_measure_full(c, m->node, depth);
-  /* Both tagged forms need the inner CONTENT length, and the inner node's own slot is the
-   * one `der_measure_content` is about to claim -- so no slot is consumed here, and the
-   * write pass peeks the same slot before descending. */
-  inner_content = der_measure_content(c, m->node, depth);
-  if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) return 0;
-  if (m->explicit_tag) {
-    /* 8.14.3: the tag WRAPS the base encoding, so the inner header is inside. */
-    size_t inner_total = (inner->kind == BCIR_EMIT_CHOICE)
-                             ? inner_content
-                             : identifier_size(inner->universal) +
-                                   definite_length_size(inner_content) + inner_content;
-    return identifier_size((uint32_t)m->tag) + definite_length_size(inner_total) + inner_total;
-  }
-  /* 8.14.4: the tag REPLACES the base tag, so the content is carried unchanged. */
-  return identifier_size((uint32_t)m->tag) + definite_length_size(inner_content) +
-         inner_content;
-}
-
-static int der_write_full(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  size_t content;
-  if (node->kind == BCIR_EMIT_CHOICE) return der_write_content(c, node_index, depth);
-  if (c->visits >= c->scratch_cap) return ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
-  content = c->scratch[c->visits]; /* peek the slot der_write_content is about to consume */
-  put_identifier(c, 0, node_is_constructed(node), node->universal);
-  put_definite_length(c, content);
-  return der_write_content(c, node_index, depth);
-}
-
-static int der_write_content(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  uint8_t byte = 0;
-  uint32_t count = 0, i;
-  const uint8_t *data = NULL;
-
-  if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
-  if (c->visits >= c->scratch_cap) return ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
-  c->visits++;
-
-  switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN:
-      if (!rd_u8(c, &byte)) return 0;
-      /* 11.1: DER's TRUE is 0xFF exactly, not "any non-zero octet". */
-      put(c, byte ? 0xFF : 0x00);
-      return 1;
-    case BCIR_EMIT_INTEGER:
-    case BCIR_EMIT_ENUMERATED:
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      put_bytes(c, data, byte);
-      return 1;
-    case BCIR_EMIT_NULL:
-      return 1;
-    case BCIR_EMIT_OCTETSTRING:
-    case BCIR_EMIT_STRING:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      put_bytes(c, data, count);
-      return 1;
-    case BCIR_EMIT_OID:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      return oid_octets(c, data, count, 0, NULL);
-    case BCIR_EMIT_SEQUENCE:
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
-        int present = 1;
-        if (!member_present(c, m, 1, depth + 1, &present)) return 0;
-        if (!present) continue;
-        if (!der_write_member(c, m, depth + 1)) return 0;
-      }
-      return 1;
-    case BCIR_EMIT_SEQUENCE_OF:
-      if (!rd_u32(c, &count)) return 0;
-      if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
-      for (i = 0; i < count; i++)
-        if (!der_write_full(c, (uint32_t)node->element, depth + 1)) return 0;
-      return 1;
-    case BCIR_EMIT_CHOICE: {
-      const bcir_emit_member *m;
-      if (!rd_u32(c, &count)) return 0;
-      if (count >= node->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      m = &c->plan->members[node->first_member + count];
-      return der_write_member(c, m, depth + 1);
-    }
-    default:
-      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-  }
-}
-
-static int der_write_member(emit_ctx *c, const bcir_emit_member *m, uint32_t depth) {
-  const bcir_emit_node *inner = &c->plan->nodes[m->node];
-  size_t inner_content;
-  if (m->tag < 0) return der_write_full(c, m->node, depth);
-  if (c->visits >= c->scratch_cap) return ctx_fail(c, BCIR_EMIT_SCRATCH_SHORT);
-  inner_content = c->scratch[c->visits]; /* the inner node's own slot, not yet consumed */
-  if (m->explicit_tag) {
-    size_t inner_total = (inner->kind == BCIR_EMIT_CHOICE)
-                             ? inner_content
-                             : identifier_size(inner->universal) +
-                                   definite_length_size(inner_content) + inner_content;
-    put_identifier(c, m->tag_class, 1, (uint32_t)m->tag);
-    put_definite_length(c, inner_total);
-    return der_write_full(c, m->node, depth);
-  }
-  put_identifier(c, m->tag_class, node_is_constructed(inner), (uint32_t)m->tag);
-  put_definite_length(c, inner_content);
-  return der_write_content(c, m->node, depth);
 }
 
 /* --- BER: one pass, indefinite lengths ---------------------------------------------------- */
@@ -2445,7 +2612,7 @@ bcir_emit_status bcir_emit(const bcir_emit_plan *plan, bcir_emit_rules rules,
     emit_ctx measure = c;
     measure.out = NULL;
     measure.out_cap = 0;
-    (void)der_measure_full(&measure, plan->root, 0);
+    (void)der_measure_full(&measure, plan->root);
     if (measure.status == BCIR_EMIT_SCRATCH_SHORT) {
       if (diag) {
         diag->status = BCIR_EMIT_SCRATCH_SHORT;
@@ -2462,7 +2629,7 @@ bcir_emit_status bcir_emit(const bcir_emit_plan *plan, bcir_emit_rules rules,
       return BCIR_EMIT_STREAM_LONG;
     }
     c.visits = 0;
-    ok = der_write_full(&c, plan->root, 0);
+    ok = der_write_full(&c, plan->root);
   } else if (rules == BCIR_EMIT_BER) {
     ok = ber_full(&c, plan->root, 0);
   } else if (rules == BCIR_EMIT_JER) {
