@@ -1586,110 +1586,162 @@ static void put_json_string(emit_ctx *c, const uint8_t *data, size_t len) {
   put(c, '"');
 }
 
-static int jer_node(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  static const char upper[] = "0123456789ABCDEF";
-  uint8_t byte = 0;
-  uint32_t count = 0, i;
-  const uint8_t *data = NULL;
-  int first = 1;
+/* A SEQUENCE's, SEQUENCE OF's or CHOICE's value being written: the next component, and whether one was. */
+typedef struct jer_frame {
+  uint32_t node, depth, i, count;
+  int first;
+} jer_frame;
 
-  if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
-  switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN:
-      if (!rd_u8(c, &byte)) return 0;
-      if (byte) { put(c, 't'); put(c, 'r'); put(c, 'u'); put(c, 'e'); }
-      else { put(c, 'f'); put(c, 'a'); put(c, 'l'); put(c, 's'); put(c, 'e'); }
-      return 1;
-    case BCIR_EMIT_INTEGER:
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      return put_int_decimal(c, data, byte);
-    case BCIR_EMIT_ENUMERATED: {
-      /* 22.2: the JSON string denotes "the identifier of the chosen enumeration item".
-       * NOT the number -- X.690 8.4 encodes the number and X.697 deliberately does not,
-       * which is why the plan carries the identifiers at all. Sharing this branch with
-       * INTEGER emitted `4` where the standard requires `"red"`. */
-      int64_t value = 0;
-      uint32_t k;
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      if (byte == 0 || byte > 8) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      value = (data[0] & 0x80u) ? -1 : 0;              /* sign-extend, then shift in */
-      for (i = 0; i < byte; i++) value = (int64_t)(((uint64_t)value << 8) | data[i]);
-      for (k = 0; k < node->enum_count; k++) {
-        const bcir_emit_enum_item *item = &c->plan->enums[node->first_enum + k];
-        if (item->number != value) continue;
-        put(c, '"');
-        put_bytes(c, (const uint8_t *)item->name, item->name_len);
-        put(c, '"');
-        return 1;
+/* One pass of text on an explicit stack, where it had recursed per constructed value (R18): a frame per open
+ * SEQUENCE, SEQUENCE OF or CHOICE, one per depth, whose closing bracket is written when its last component returns. A
+ * 0 from anywhere is the pass's 0. */
+static int jer_node(emit_ctx *c, uint32_t root) {
+  static const char upper[] = "0123456789ABCDEF";
+  jer_frame f[EMIT_FRAMES];
+  uint32_t n = 0, node = root, depth = 0;
+  int call = 1;
+
+  for (;;) {
+    jer_frame *t;
+    const bcir_emit_node *nd;
+    if (call) {
+      const bcir_emit_node *node_p = &c->plan->nodes[node];
+      uint8_t byte = 0;
+      uint32_t count = 0, i;
+      const uint8_t *data = NULL;
+
+      if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+      switch ((bcir_emit_kind)node_p->kind) {
+        case BCIR_EMIT_BOOLEAN:
+          if (!rd_u8(c, &byte)) return 0;
+          if (byte) { put(c, 't'); put(c, 'r'); put(c, 'u'); put(c, 'e'); }
+          else { put(c, 'f'); put(c, 'a'); put(c, 'l'); put(c, 's'); put(c, 'e'); }
+          break;
+        case BCIR_EMIT_INTEGER:
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          if (!put_int_decimal(c, data, byte)) return 0;
+          break;
+        case BCIR_EMIT_ENUMERATED: {
+          /* 22.2: the JSON string denotes "the identifier of the chosen enumeration item".
+           * NOT the number -- X.690 8.4 encodes the number and X.697 deliberately does not,
+           * which is why the plan carries the identifiers at all. Sharing this branch with
+           * INTEGER emitted `4` where the standard requires `"red"`. */
+          int64_t value = 0;
+          uint32_t k;
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          if (byte == 0 || byte > 8) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          value = (data[0] & 0x80u) ? -1 : 0;              /* sign-extend, then shift in */
+          for (i = 0; i < byte; i++) value = (int64_t)(((uint64_t)value << 8) | data[i]);
+          for (k = 0; k < node_p->enum_count; k++)
+            if (c->plan->enums[node_p->first_enum + k].number == value) break;
+          /* 22.1 gives an enumerated value no numeric spelling, so there is nothing to fall
+           * back to: a number outside the enumeration has no JER document at all. */
+          if (k == node_p->enum_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          put(c, '"');
+          put_bytes(c, (const uint8_t *)c->plan->enums[node_p->first_enum + k].name,
+                    c->plan->enums[node_p->first_enum + k].name_len);
+          put(c, '"');
+          break;
+        }
+        case BCIR_EMIT_NULL:
+          put(c, 'n'); put(c, 'u'); put(c, 'l'); put(c, 'l');
+          break;
+        case BCIR_EMIT_OCTETSTRING:
+          /* 21: an OCTET STRING is an upper-case hexadecimal string. */
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          put(c, '"');
+          for (i = 0; i < count; i++) {
+            put(c, (uint8_t)upper[data[i] >> 4]);
+            put(c, (uint8_t)upper[data[i] & 0x0F]);
+          }
+          put(c, '"');
+          break;
+        case BCIR_EMIT_STRING:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          put_json_string(c, data, count);
+          break;
+        case BCIR_EMIT_OID:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          put_json_string(c, data, count);
+          break;
+        case BCIR_EMIT_SEQUENCE:
+        case BCIR_EMIT_SEQUENCE_OF:
+        case BCIR_EMIT_CHOICE:
+          if (node_p->kind == BCIR_EMIT_SEQUENCE_OF) {
+            if (!rd_u32(c, &count)) return 0;
+            if (node_p->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
+            if (!bound_elements(c, (uint32_t)node_p->element, count)) return 0;
+            put(c, '[');
+          } else if (node_p->kind == BCIR_EMIT_CHOICE) {
+            const bcir_emit_member *m;
+            if (!rd_u32(c, &count)) return 0;
+            if (count >= node_p->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            m = &c->plan->members[node_p->first_member + count];
+            put(c, '{');
+            put_json_string(c, (const uint8_t *)m->name, m->name_len);
+            put(c, ':');
+          } else {
+            put(c, '{');
+          }
+          if (n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+          f[n].node = node;
+          f[n].depth = depth;
+          f[n].i = 0;
+          f[n].count = count;
+          f[n].first = 1;
+          n++;
+          if (node_p->kind == BCIR_EMIT_CHOICE) {   /* the alternative's value, then the closing brace */
+            node = c->plan->members[node_p->first_member + count].node;
+            depth++;
+            continue;
+          }
+          call = 0;
+          continue;
+        default:
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       }
-      /* 22.1 gives an enumerated value no numeric spelling, so there is nothing to fall
-       * back to: a number outside the enumeration has no JER document at all. */
-      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      if (n == 0) return 1;                         /* the value written: its frame resumes */
+      f[n - 1].i++;
+      call = 0;
     }
-    case BCIR_EMIT_NULL:
-      put(c, 'n'); put(c, 'u'); put(c, 'l'); put(c, 'l');
-      return 1;
-    case BCIR_EMIT_OCTETSTRING:
-      /* 21: an OCTET STRING is an upper-case hexadecimal string. */
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      put(c, '"');
-      for (i = 0; i < count; i++) {
-        put(c, (uint8_t)upper[data[i] >> 4]);
-        put(c, (uint8_t)upper[data[i] & 0x0F]);
-      }
-      put(c, '"');
-      return 1;
-    case BCIR_EMIT_STRING:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      put_json_string(c, data, count);
-      return 1;
-    case BCIR_EMIT_OID:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      put_json_string(c, data, count);
-      return 1;
-    case BCIR_EMIT_SEQUENCE:
-      put(c, '{');
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
+    t = &f[n - 1];
+    nd = &c->plan->nodes[t->node];
+    if (nd->kind == BCIR_EMIT_SEQUENCE) {
+      while (t->i < nd->member_count) {
+        const bcir_emit_member *m = &c->plan->members[nd->first_member + t->i];
         int present = 1;
-        if (!member_present(c, m, 1, depth + 1, &present)) return 0;
-        if (!present) continue;
-        if (!first) put(c, ',');
-        first = 0;
-        /* 22.2: the member's IDENTIFIER is what a JER document carries -- the whole reason
-         * this emitter cannot be schema-free. */
-        put_json_string(c, (const uint8_t *)m->name, m->name_len);
-        put(c, ':');
-        if (!jer_node(c, m->node, depth + 1)) return 0;
+        if (!member_present(c, m, 1, t->depth + 1, &present)) return 0;
+        if (present) {
+          if (!t->first) put(c, ',');
+          t->first = 0;
+          /* 22.2: the member's IDENTIFIER is what a JER document carries -- the whole reason this emitter
+           * cannot be schema-free. */
+          put_json_string(c, (const uint8_t *)m->name, m->name_len);
+          put(c, ':');
+          node = m->node;
+          depth = t->depth + 1;
+          call = 1;
+          break;
+        }
+        t->i++;
       }
+      if (call) continue;
       put(c, '}');
-      return 1;
-    case BCIR_EMIT_SEQUENCE_OF:
-      if (!rd_u32(c, &count)) return 0;
-      if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
-      if (!bound_elements(c, (uint32_t)node->element, count)) return 0;
-      put(c, '[');
-      for (i = 0; i < count; i++) {
-        if (i) put(c, ',');
-        if (!jer_node(c, (uint32_t)node->element, depth + 1)) return 0;
+    } else if (nd->kind == BCIR_EMIT_SEQUENCE_OF) {
+      if (t->i < t->count) {
+        if (t->i) put(c, ',');
+        node = (uint32_t)nd->element;
+        depth = t->depth + 1;
+        call = 1;
+        continue;
       }
       put(c, ']');
-      return 1;
-    case BCIR_EMIT_CHOICE: {
-      const bcir_emit_member *m;
-      if (!rd_u32(c, &count)) return 0;
-      if (count >= node->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      m = &c->plan->members[node->first_member + count];
-      put(c, '{');
-      put_json_string(c, (const uint8_t *)m->name, m->name_len);
-      put(c, ':');
-      if (!jer_node(c, m->node, depth + 1)) return 0;
-      put(c, '}');
-      return 1;
+    } else {
+      put(c, '}');                                  /* a CHOICE's one alternative written */
     }
-    default:
-      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    n--;
+    if (n == 0) return 1;
+    f[n - 1].i++;
   }
 }
 
@@ -2653,7 +2705,7 @@ bcir_emit_status bcir_emit(const bcir_emit_plan *plan, bcir_emit_rules rules,
   } else if (rules == BCIR_EMIT_BER) {
     ok = ber_full(&c, plan->root);
   } else if (rules == BCIR_EMIT_JER) {
-    ok = jer_node(&c, plan->root, 0);
+    ok = jer_node(&c, plan->root);
   } else if (rules == BCIR_EMIT_COER) {
     ok = oer_node(&c, plan->root, 0);
   } else if (rules == BCIR_EMIT_CPER_ALIGNED || rules == BCIR_EMIT_CPER_UNALIGNED ||

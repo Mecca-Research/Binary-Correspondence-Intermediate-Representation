@@ -95,6 +95,20 @@
       "path": "runtime/c/bcir_emit.c",
       "old": "          f[n].role = BER_CLOSE;\n          n++;\n          role = m->explicit_tag ? DER_FULL : DER_CONTENT;",
       "new": "          role = m->explicit_tag ? DER_FULL : DER_CONTENT;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM4a JER writes no comma between a SEQUENCE OF's components",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        if (t->i) put(c, ',');\n        node = (uint32_t)nd->element;",
+      "new": "        node = (uint32_t)nd->element;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM4b JER closes no CHOICE",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      put(c, '}');                                  /* a CHOICE's one alternative written */",
+      "new": "      ;                                             /* a CHOICE's one alternative written */"
     }
   ]
 }

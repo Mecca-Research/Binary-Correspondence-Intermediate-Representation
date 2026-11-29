@@ -313,6 +313,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — EM4: JER's one pass of text on an explicit stack.**
+  - A frame per open SEQUENCE, SEQUENCE OF or CHOICE, whose closing bracket is written when its last component
+    returns.
+  - **Evidence.** The side-by-side harness, none differing. Four cycles are left.
+  - **Standing faults.** EM4a-EM4b, each swept RED.
+
 - **2026-11-28 — EM3: BER's one pass on an explicit stack.**
   - A constructed encoding left open (X.690 8.1.3.6) pushes the frame that closes it with the end-of-contents pair
     once its content is written. A SEQUENCE's or SEQUENCE OF's content holds the frame that walks its components, and
