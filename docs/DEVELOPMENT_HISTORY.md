@@ -313,6 +313,15 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — EM3: BER's one pass on an explicit stack.**
+  - A constructed encoding left open (X.690 8.1.3.6) pushes the frame that closes it with the end-of-contents pair
+    once its content is written. A SEQUENCE's or SEQUENCE OF's content holds the frame that walks its components, and
+    every other call is a tail call.
+  - A primitive's definite length, read from the stream ahead of its value, is now one function for a node's own
+    encoding and for an implicitly tagged one. It had been spelled out twice.
+  - **Evidence.** The side-by-side harness, none differing. Five cycles are left.
+  - **Standing faults.** EM3a-EM3b, each swept RED.
+
 - **2026-11-28 — EM2: DER's measure and write passes on explicit stacks.**
   - Each pass had recursed through three functions: a node's full encoding, its content, and a member's encoding
     under its tag. Those are now a frame's three roles. A call is a push, a call in tail position takes its caller's

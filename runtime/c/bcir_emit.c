@@ -1319,180 +1319,200 @@ static int der_write_full(emit_ctx *c, uint32_t root) {
  * property of the encodings rather than of this file.
  */
 
-static int ber_content(emit_ctx *c, uint32_t node_index, uint32_t depth);
-static int ber_member(emit_ctx *c, const bcir_emit_member *m, uint32_t depth);
-
-static int ber_full(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  if (node->kind == BCIR_EMIT_CHOICE) return ber_content(c, node_index, depth);
-  if (node_is_constructed(node)) {
-    put_identifier(c, 0, 1, node->universal);
-    put(c, 0x80);
-    if (!ber_content(c, node_index, depth)) return 0;
-    put(c, 0x00);
-    put(c, 0x00);
-    return 1;
-  }
-  /* A primitive has no nested encoding to leave open, so its length is known immediately
-   * and written definite -- which is what the Python reference does and what 8.1.3.2
-   * requires (the indefinite form is available to constructed encodings only). */
-  {
-    size_t before = c->written, content;
-    uint8_t scratch_head[1];
-    (void)scratch_head;
-    (void)before;
-    /* Primitive content sizes are all readable from the stream without descending. */
-    switch ((bcir_emit_kind)node->kind) {
-      case BCIR_EMIT_BOOLEAN: content = 1; break;
-      case BCIR_EMIT_INTEGER:
-      case BCIR_EMIT_ENUMERATED:
-        if (c->stream_len - c->at < 1) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        content = c->stream[c->at];
-        break;
-      case BCIR_EMIT_NULL: content = 0; break;
-      case BCIR_EMIT_OCTETSTRING:
-      case BCIR_EMIT_STRING: {
-        uint32_t n;
-        if (c->stream_len - c->at < 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        n = ((uint32_t)c->stream[c->at] << 24) | ((uint32_t)c->stream[c->at + 1] << 16) |
-            ((uint32_t)c->stream[c->at + 2] << 8) | (uint32_t)c->stream[c->at + 3];
-        content = n;
-        break;
-      }
-      case BCIR_EMIT_OID: {
-        uint32_t n;
-        size_t size = 0;
-        const uint8_t *text;
-        if (c->stream_len - c->at < 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        n = ((uint32_t)c->stream[c->at] << 24) | ((uint32_t)c->stream[c->at + 1] << 16) |
-            ((uint32_t)c->stream[c->at + 2] << 8) | (uint32_t)c->stream[c->at + 3];
-        if ((size_t)n > c->stream_len - c->at - 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        text = c->stream + c->at + 4;
-        if (!oid_octets(c, text, n, 1, &size)) return 0;
-        content = size;
-        break;
-      }
-      default: return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-    }
-    put_identifier(c, 0, 0, node->universal);
-    put_definite_length(c, content);
-    return ber_content(c, node_index, depth);
-  }
-}
-
-static int ber_content(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  uint8_t byte = 0;
-  uint32_t count = 0, i;
-  const uint8_t *data = NULL;
-
-  if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+/* A primitive's content length, read from the stream without descending: every primitive's size is there, ahead of
+ * its value. A node's own primitive encoding and an implicitly tagged one (8.14.4) both write it definite -- what the
+ * Python reference does and what 8.1.3.2 requires, the indefinite form being available to constructed encodings
+ * only -- and differ only in the identifier, so the two read it here alike. */
+static int ber_primitive_length(emit_ctx *c, const bcir_emit_node *node, size_t *content) {
   switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN:
-      if (!rd_u8(c, &byte)) return 0;
-      put(c, byte ? 0xFF : 0x00);
-      return 1;
+    case BCIR_EMIT_BOOLEAN: *content = 1; return 1;
     case BCIR_EMIT_INTEGER:
     case BCIR_EMIT_ENUMERATED:
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      put_bytes(c, data, byte);
+      if (c->stream_len - c->at < 1) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+      *content = c->stream[c->at];
       return 1;
-    case BCIR_EMIT_NULL:
-      return 1;
+    case BCIR_EMIT_NULL: *content = 0; return 1;
     case BCIR_EMIT_OCTETSTRING:
-    case BCIR_EMIT_STRING:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      put_bytes(c, data, count);
+    case BCIR_EMIT_STRING: {
+      uint32_t n;
+      if (c->stream_len - c->at < 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+      n = ((uint32_t)c->stream[c->at] << 24) | ((uint32_t)c->stream[c->at + 1] << 16) |
+          ((uint32_t)c->stream[c->at + 2] << 8) | (uint32_t)c->stream[c->at + 3];
+      *content = n;
       return 1;
-    case BCIR_EMIT_OID:
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      return oid_octets(c, data, count, 0, NULL);
-    case BCIR_EMIT_SEQUENCE:
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
-        int present = 1;
-        if (!member_present(c, m, 0, depth + 1, &present)) return 0;
-        if (!present) continue;
-        if (!ber_member(c, m, depth + 1)) return 0;
-      }
-      return 1;
-    case BCIR_EMIT_SEQUENCE_OF:
-      if (!rd_u32(c, &count)) return 0;
-      if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
-      if (!bound_elements(c, (uint32_t)node->element, count)) return 0;
-      for (i = 0; i < count; i++)
-        if (!ber_full(c, (uint32_t)node->element, depth + 1)) return 0;
-      return 1;
-    case BCIR_EMIT_CHOICE: {
-      const bcir_emit_member *m;
-      if (!rd_u32(c, &count)) return 0;
-      if (count >= node->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      m = &c->plan->members[node->first_member + count];
-      return ber_member(c, m, depth + 1);
     }
-    default:
-      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    case BCIR_EMIT_OID: {
+      uint32_t n;
+      size_t size = 0;
+      if (c->stream_len - c->at < 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+      n = ((uint32_t)c->stream[c->at] << 24) | ((uint32_t)c->stream[c->at + 1] << 16) |
+          ((uint32_t)c->stream[c->at + 2] << 8) | (uint32_t)c->stream[c->at + 3];
+      if ((size_t)n > c->stream_len - c->at - 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+      if (!oid_octets(c, c->stream + c->at + 4, n, 1, &size)) return 0;
+      *content = size;
+      return 1;
+    }
+    default: return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
   }
 }
 
-static int ber_member(emit_ctx *c, const bcir_emit_member *m, uint32_t depth) {
-  const bcir_emit_node *inner = &c->plan->nodes[m->node];
-  if (m->tag < 0) return ber_full(c, m->node, depth);
-  if (m->explicit_tag) {
-    put_identifier(c, m->tag_class, 1, (uint32_t)m->tag);
-    put(c, 0x80);
-    if (!ber_full(c, m->node, depth)) return 0;
-    put(c, 0x00);
-    put(c, 0x00);
-    return 1;
-  }
-  if (node_is_constructed(inner)) {
-    put_identifier(c, m->tag_class, 1, (uint32_t)m->tag);
-    put(c, 0x80);
-    if (!ber_content(c, m->node, depth)) return 0;
-    put(c, 0x00);
-    put(c, 0x00);
-    return 1;
-  }
-  /* An implicitly tagged PRIMITIVE: definite length, and the size is readable from the
-   * stream without descending -- so ber_full's primitive path already does the right thing
-   * once the identifier is replaced. It is spelled out here rather than shared because the
-   * tag CLASS differs and 8.14.4 is the reason. */
-  {
-    size_t content;
-    switch ((bcir_emit_kind)inner->kind) {
-      case BCIR_EMIT_BOOLEAN: content = 1; break;
-      case BCIR_EMIT_INTEGER:
-      case BCIR_EMIT_ENUMERATED:
-        if (c->stream_len - c->at < 1) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        content = c->stream[c->at];
-        break;
-      case BCIR_EMIT_NULL: content = 0; break;
-      case BCIR_EMIT_OCTETSTRING:
-      case BCIR_EMIT_STRING: {
-        uint32_t n;
-        if (c->stream_len - c->at < 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        n = ((uint32_t)c->stream[c->at] << 24) | ((uint32_t)c->stream[c->at + 1] << 16) |
-            ((uint32_t)c->stream[c->at + 2] << 8) | (uint32_t)c->stream[c->at + 3];
-        content = n;
-        break;
+/* One pass on an explicit stack, where three functions had recursed (R18): a node's FULL encoding, its CONTENT and a
+ * MEMBER's encoding under its tag, as in DER. A constructed encoding left open pushes the frame that closes it --
+ * the end-of-contents pair once its content is written -- and a SEQUENCE's or SEQUENCE OF's content holds the frame
+ * that walks its components; every other call is in tail position and takes its caller's place. A 0 from anywhere
+ * is the pass's 0, as each level's `return 0` was. Per depth: a content frame and its child's open encoding. */
+typedef enum ber_frame_kind { BER_COMPONENTS = 0, BER_CLOSE = 1 } ber_frame_kind;
+
+static int ber_full(emit_ctx *c, uint32_t root) {
+  der_frame f[DER_FRAMES];
+  uint32_t n = 0, node = root, depth = 0;
+  const bcir_emit_member *m = NULL;
+  uint8_t role = DER_FULL;
+  int call = 1;
+
+  for (;;) {
+    der_frame *t;
+    const bcir_emit_node *nd;
+    if (call) {
+      uint8_t byte = 0;
+      uint32_t count = 0;
+      const uint8_t *data = NULL;
+      size_t content = 0;
+
+      if (role == DER_MEMBER) {
+        const bcir_emit_node *inner = &c->plan->nodes[m->node];
+        node = m->node;
+        if (m->tag < 0) {
+          role = DER_FULL;
+          continue;
+        }
+        if (m->explicit_tag || node_is_constructed(inner)) {
+          /* 8.14.3's explicit tag wraps the full encoding; an implicitly tagged constructed one is its content */
+          if (n == DER_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+          put_identifier(c, m->tag_class, 1, (uint32_t)m->tag);
+          put(c, 0x80);
+          f[n].role = BER_CLOSE;
+          n++;
+          role = m->explicit_tag ? DER_FULL : DER_CONTENT;
+          continue;
+        }
+        /* An implicitly tagged PRIMITIVE: definite length, its identifier the member's tag (8.14.4). */
+        if (!ber_primitive_length(c, inner, &content)) return 0;
+        put_identifier(c, m->tag_class, 0, (uint32_t)m->tag);
+        put_definite_length(c, content);
+        role = DER_CONTENT;
+        continue;
       }
-      case BCIR_EMIT_OID: {
-        uint32_t n;
-        size_t size = 0;
-        if (c->stream_len - c->at < 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        n = ((uint32_t)c->stream[c->at] << 24) | ((uint32_t)c->stream[c->at + 1] << 16) |
-            ((uint32_t)c->stream[c->at + 2] << 8) | (uint32_t)c->stream[c->at + 3];
-        if ((size_t)n > c->stream_len - c->at - 4) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-        if (!oid_octets(c, c->stream + c->at + 4, n, 1, &size)) return 0;
-        content = size;
-        break;
+      nd = &c->plan->nodes[node];
+      if (role == DER_FULL) {
+        if (nd->kind != BCIR_EMIT_CHOICE) {
+          if (node_is_constructed(nd)) {
+            if (n == DER_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+            put_identifier(c, 0, 1, nd->universal);
+            put(c, 0x80);
+            f[n].role = BER_CLOSE;
+            n++;
+          } else {
+            if (!ber_primitive_length(c, nd, &content)) return 0;
+            put_identifier(c, 0, 0, nd->universal);
+            put_definite_length(c, content);
+          }
+        }
+        role = DER_CONTENT;
+        continue;
       }
-      default: return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+      switch ((bcir_emit_kind)nd->kind) {
+        case BCIR_EMIT_BOOLEAN:
+          if (!rd_u8(c, &byte)) return 0;
+          put(c, byte ? 0xFF : 0x00);
+          break;
+        case BCIR_EMIT_INTEGER:
+        case BCIR_EMIT_ENUMERATED:
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          put_bytes(c, data, byte);
+          break;
+        case BCIR_EMIT_NULL:
+          break;
+        case BCIR_EMIT_OCTETSTRING:
+        case BCIR_EMIT_STRING:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          put_bytes(c, data, count);
+          break;
+        case BCIR_EMIT_OID:
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          if (!oid_octets(c, data, count, 0, NULL)) return 0;
+          break;
+        case BCIR_EMIT_SEQUENCE:
+        case BCIR_EMIT_SEQUENCE_OF:
+          if (nd->kind == BCIR_EMIT_SEQUENCE_OF) {
+            if (!rd_u32(c, &count)) return 0;
+            if (nd->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
+            if (!bound_elements(c, (uint32_t)nd->element, count)) return 0;
+          }
+          if (n == DER_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+          f[n].role = BER_COMPONENTS;
+          f[n].node = node;
+          f[n].depth = depth;
+          f[n].i = 0;
+          f[n].count = count;
+          n++;
+          call = 0;
+          continue;
+        case BCIR_EMIT_CHOICE:
+          if (!rd_u32(c, &count)) return 0;
+          if (count >= nd->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          m = &c->plan->members[nd->first_member + count];
+          role = DER_MEMBER;
+          depth++;
+          continue;
+        default:
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      }
+      call = 0;
+      /* the node written, so 1: delivered below */
+      for (;;) {
+        if (n == 0) return 1;
+        if (f[n - 1].role != BER_CLOSE) break;
+        put(c, 0x00);                               /* 8.1.5: the end-of-contents octets close it */
+        put(c, 0x00);
+        n--;
+      }
+      f[n - 1].i++;
     }
-    put_identifier(c, m->tag_class, 0, (uint32_t)m->tag);
-    put_definite_length(c, content);
-    return ber_content(c, m->node, depth);
+    t = &f[n - 1];
+    nd = &c->plan->nodes[t->node];
+    if (nd->kind == BCIR_EMIT_SEQUENCE) {
+      while (t->i < nd->member_count) {
+        const bcir_emit_member *mm = &c->plan->members[nd->first_member + t->i];
+        int present = 1;
+        if (!member_present(c, mm, 0, t->depth + 1, &present)) return 0;
+        if (present) break;
+        t->i++;
+      }
+      if (t->i < nd->member_count) {
+        m = &c->plan->members[nd->first_member + t->i];
+        role = DER_MEMBER;
+        depth = t->depth + 1;
+        call = 1;
+        continue;
+      }
+    } else if (t->i < t->count) {
+      role = DER_FULL;
+      node = (uint32_t)nd->element;
+      depth = t->depth + 1;
+      call = 1;
+      continue;
+    }
+    n--;                                            /* the components written: 1, delivered below */
+    for (;;) {
+      if (n == 0) return 1;
+      if (f[n - 1].role != BER_CLOSE) break;
+      put(c, 0x00);
+      put(c, 0x00);
+      n--;
+    }
+    f[n - 1].i++;
   }
 }
 
@@ -2631,7 +2651,7 @@ bcir_emit_status bcir_emit(const bcir_emit_plan *plan, bcir_emit_rules rules,
     c.visits = 0;
     ok = der_write_full(&c, plan->root);
   } else if (rules == BCIR_EMIT_BER) {
-    ok = ber_full(&c, plan->root, 0);
+    ok = ber_full(&c, plan->root);
   } else if (rules == BCIR_EMIT_JER) {
     ok = jer_node(&c, plan->root, 0);
   } else if (rules == BCIR_EMIT_COER) {

@@ -81,6 +81,20 @@
       "path": "runtime/c/bcir_emit.c",
       "old": "        t->content += ret;\n        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) {",
       "new": "        t->content += ret;\n        if (c->status != BCIR_EMIT_OK) {"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM3a BER closes no constructed encoding",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        put(c, 0x00);                               /* 8.1.5: the end-of-contents octets close it */\n        put(c, 0x00);\n        n--;",
+      "new": "        n--;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM3b BER leaves a tagged constructed encoding open",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          f[n].role = BER_CLOSE;\n          n++;\n          role = m->explicit_tag ? DER_FULL : DER_CONTENT;",
+      "new": "          role = m->explicit_tag ? DER_FULL : DER_CONTENT;"
     }
   ]
 }
