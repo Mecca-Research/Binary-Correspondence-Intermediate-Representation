@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_static_memory:test_the_bound_is_a_function_of_the_items_alone",
+    "bcir.tests.test_static_memory:test_the_alignment_aware_bound_is_sound_and_tighter_than_the_plain_sum"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_bound_is_a_function_of_the_items_alone",
+      "label": "SB1 the first sweep: a tick read after each take, at the smallest alignment then live",
+      "path": "bcir/kbcir/static_memory.py",
+      "old": "                elif take and slack > top_slack[a]:\n                    top_slack[a] = slack\n        if took:  # only a take can raise the bound\n",
+      "new": "                elif take and slack > top_slack[a]:\n                    top_slack[a] = slack\n            if take:\n                low = min(live_aligns)\n                best = max(best, padded[low] - top_slack[low])\n        if False:\n"
+    },
+    {
+      "expects": "test_the_alignment_aware_bound_is_sound_and_tighter_than_the_plain_sum",
+      "label": "SB2 an item is rounded to an alignment coarser than its own",
+      "path": "bcir/kbcir/static_memory.py",
+      "old": "                if a > item.alignment:\n                    break  # the item sits at a multiple of its own alignment, not of a coarser one\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_bound_is_a_function_of_the_items_alone",
+      "label": "SB3 a tick is read at its smallest live alignment alone",
+      "path": "bcir/kbcir/static_memory.py",
+      "old": "            for a in live_aligns:\n                bound = padded[a] - top_slack[a]",
+      "new": "            for a in [min(live_aligns)]:\n                bound = padded[a] - top_slack[a]"
+    },
+    {
+      "expects": "test_the_bound_is_a_function_of_the_items_alone",
+      "label": "SB4 a tick is read at its largest live alignment alone",
+      "path": "bcir/kbcir/static_memory.py",
+      "old": "            for a in live_aligns:\n                bound = padded[a] - top_slack[a]",
+      "new": "            for a in [max(live_aligns)]:\n                bound = padded[a] - top_slack[a]"
+    },
+    {
+      "expects": "test_the_alignment_aware_bound_is_sound_and_tighter_than_the_plain_sum",
+      "label": "SB5 the slack a release takes away is kept",
+      "path": "bcir/kbcir/static_memory.py",
+      "old": "                    if slack == top_slack[a]:\n                        top_slack[a] = max(counts, default=0)\n                elif take",
+      "new": "                    pass\n                elif take"
+    }
+  ]
+}

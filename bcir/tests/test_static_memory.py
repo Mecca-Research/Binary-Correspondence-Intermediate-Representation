@@ -281,6 +281,91 @@ def test_the_alignment_aware_bound_is_sound_and_tighter_than_the_plain_sum():
     assert tighter >= 250, tighter
 
 
+def _prefix_bound(items) -> int:
+    """The bound as it was first written: a tick read after each take, in the order the items are
+    given, at the smallest alignment then live. Every value it reads is sound (the live items so
+    far), but which values it reads depends on the order: kept here as the reference the bound
+    must dominate."""
+    best = 0
+    events = sorted(
+        [(i.first_tick, 1, k) for k, i in enumerate(items)]
+        + [(i.last_tick, 0, k) for k, i in enumerate(items)]
+    )
+    live: set[int] = set()
+    for _tick, take, k in events:
+        if not take:
+            live.discard(k)
+            continue
+        live.add(k)
+        low = min(items[j].alignment for j in live)
+        padded = [-(-items[j].size // low) * low for j in live]
+        slack = max(p - items[j].size for p, j in zip(padded, live))
+        best = max(best, sum(padded) - slack)
+    return best
+
+
+#: A bank on which the bound read takes in the order given (`_prefix_bound`): 95 in this order,
+#: 97 reversed. Items of four alignments start at tick 4.
+ORDER_BANK = (
+    (1, 19, 16, 5, 7),
+    (2, 21, 2, 6, 7),
+    (3, 0, 2, 4, 5),
+    (4, 36, 4, 4, 5),
+    (5, 36, 16, 4, 5),
+    (6, 28, 2, 0, 1),
+    (7, 13, 4, 4, 7),
+    (8, 24, 1, 6, 8),
+    (9, 10, 16, 4, 8),
+)
+
+
+def test_the_bound_is_a_function_of_the_items_alone():
+    """G26's bound never depends on the order of its items. Where items of several alignments
+    start at one tick, the first sweep read the tick after each take, in the order given, at the
+    smallest alignment then live, so a later take of a smaller alignment could lower what it
+    read: the bank above read 95 in its order and 97 reversed, and each layout stated the bound
+    of its own order. The bound reads each tick once all of it is in, at every live alignment:
+    over 300 banks of four alignments starting at two ticks -- on which the first sweep read
+    different values in different orders on at least 10 -- every permutation states one bound,
+    every layout of the bank states it too, it is never below any order's first sweep (strictly
+    above some order's on at least 20) and never above the brute-force optimum."""
+    from bcir.kbcir.static_memory import _PORTFOLIO_ORDERS, best_fit_layout
+
+    bank = [LayoutItem(*row) for row in ORDER_BANK]
+    assert (_prefix_bound(bank), _prefix_bound(bank[::-1])) == (95, 97)
+    assert layout_lower_bound(bank) == layout_lower_bound(bank[::-1]) == 97
+    stronger = dependent = 0
+    for seed in range(300):
+        r = random.Random(seed)
+        items = []
+        for k in range(r.randint(2, 9)):
+            first = r.randint(0, 1)
+            items.append(
+                LayoutItem(
+                    k, r.randint(0, 40), r.choice((1, 4, 16, 64)), first, first + r.randint(1, 4)
+                )
+            )
+        bound = layout_lower_bound(items)
+        orders = [items, items[::-1]]
+        for _ in range(6):
+            shuffled = list(items)
+            r.shuffle(shuffled)
+            orders.append(shuffled)
+        for order in orders:
+            assert layout_lower_bound(order) == bound, (seed, order)
+            assert _prefix_bound(order) <= bound, (seed, order)
+        first_sweep = {_prefix_bound(order) for order in orders}
+        dependent += len(first_sweep) > 1
+        stronger += bound > min(first_sweep)
+        layouts = [first_fit_layout(items), incumbent_layout(items), exact_layout(items, 2000)]
+        layouts += [best_fit_layout(items, key) for key in _PORTFOLIO_ORDERS]
+        for result in layouts:
+            assert result.lower_bound == bound, (seed, result)
+        if len(items) <= 5:
+            assert bound <= _brute_force(items, first_fit_layout(items).extent + 1), seed
+    assert dependent >= 10 and stronger >= 20, (dependent, stronger)
+
+
 def test_the_one_alignment_sweep_is_the_general_sweep():
     """The fast path's packed sweep (every item sharing one alignment) states the general
     sweep's bound exactly: over 600 generated instances -- ticks that tie, sizes on and off the

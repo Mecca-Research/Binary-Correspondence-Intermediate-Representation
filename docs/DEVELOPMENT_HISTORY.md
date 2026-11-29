@@ -313,6 +313,32 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — G26's layout bound made a function of the items alone (`kbcir.static_memory`).**
+  - **What it was.** `layout_lower_bound`'s general sweep (`_mixed_alignment_bound`, used wherever a bank holds
+    more than one alignment) read a tick after each take, in the order the caller gave the items, at the smallest
+    alignment then live. A later take of a smaller alignment brings a weaker rounding in, so the value read depended on
+    which items came first: one nine-item bank of four alignments starting at one tick stated 95 in its given order and
+    97 reversed, and each layout (first fit, each best fit, the incumbent, the exact search) stated the bound of its
+    own order. Every value was sound -- each reads a set of items live together -- but certificates and bank summaries
+    record the bound and the gap, so two equal banks could certify different gaps. PORT-6's static memory port found
+    it: its fuzzer held each layout's bound to the standalone call's and the two disagreed.
+  - **What it is.** A tick is read once all its releases and takes are in, at every live alignment `A`: the live items
+    aligned to at least `A` all sit at multiples of `A`, so their sizes rounded up to `A`, less their largest slack,
+    bound the extent. Every set the first sweep read is a subset of one of these, so the bound is never weaker than the
+    first sweep under any order, and with one alignment it is the first sweep's value exactly (the one-alignment fast
+    path, `_one_alignment_bound`, is unchanged). An item now counts only toward the alignments it sits on, and a tick of
+    zero-length lives no longer reaches `min()` of an empty set.
+  - **Evidence.** `test_the_bound_is_a_function_of_the_items_alone`: the bank above, 97 in every order; 300 banks of
+    four alignments starting at two ticks, on which the first sweep (written out again as the reference) read different
+    values in different orders on at least 10, where every permutation and every layout states one bound, never below
+    any order's first sweep (strictly above some on at least 20) and never above the brute-force optimum. The pinned
+    numbers did not move: the 512-resource audit fixture's 6,468-byte bound and 6,820-byte layout (one alignment), the
+    value law's overspend counts, and the GEM+ memory group (3 gains, no regression, the same before and after).
+  - **Standing faults.** `static-memory-bound.json`, 5, each swept RED: the first sweep itself, an item rounded to an
+    alignment coarser than its own, a tick read at its smallest or its largest live alignment alone, a slack kept past
+    its release. The first sweep's row first survived as written (it computed the old alignment and never read it), and
+    is now the old sweep exactly.
+
 - **2026-11-29 — PORT-6, fifth slice: the expected cost from branch probabilities (`kbcir.expectation`) in the hosted
   C++ library.**
   - **What it was.** G22's absorbing-chain expectation -- the mean of a program whose branches carry probabilities,
