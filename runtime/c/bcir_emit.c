@@ -1835,180 +1835,232 @@ static int oer_known_multiplier(uint32_t universal) {
   return universal == 18u || universal == 19u || universal == 22u || universal == 26u;
 }
 
-static int oer_node(emit_ctx *c, uint32_t node_index, uint32_t depth) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  uint8_t byte = 0;
-  uint32_t count = 0, i;
-  const uint8_t *data = NULL;
+/* A SEQUENCE's or SEQUENCE OF's components being written, and for a SEQUENCE its preamble's place and the presence
+ * bits patched into it so far. */
+typedef struct oer_frame {
+  uint32_t node, depth, i, count;
+  size_t preamble_at, seen;
+} oer_frame;
 
-  if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
-  switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN:
-      if (!rd_u8(c, &byte)) return 0;
-      /* 11: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF. */
-      put(c, byte ? 0xFF : 0x00);
-      return 1;
-    case BCIR_EMIT_INTEGER: {
-      /* 10.3 / 10.4. A constrained integer is a FIXED-WIDTH word with no length
-       * determinant; only the unbounded cases 10.3 e) / 10.4 e) are length-prefixed. */
-      unsigned width = 0;
-      int is_signed = 1;
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      oer_integer_form(c, node, &width, &is_signed);
-      if (width != 0) return oer_fixed_word(c, data, byte, width, is_signed);
-      if (!is_signed) {
-        /* 10.3 e) is UNSIGNED, and the stream carries the minimal SIGNED form -- which
-         * gives a value at or above 0x80 a leading zero octet the unsigned form drops. */
-        while (byte > 1 && data[0] == 0x00) { data++; byte--; }
-        if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      }
-      put_oer_length(c, byte);
-      put_bytes(c, data, byte);
-      return 1;
-    }
-    case BCIR_EMIT_ENUMERATED:
-      /* 11 gives ENUMERATED its own form and reads NO constraint: the short form below 128,
-       * else a long form whose count octet has its top bit set and whose body is SIGNED.
-       * It is not 10's integer, and sharing a branch with one emitted `01 05` where the
-       * standard says `05` -- a well-formed document of a different value for every
-       * enumerated ever encoded through this plan. */
-      if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
-      if (byte == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
-      if (byte == 1 && data[0] < 0x80u) { put(c, data[0]); return 1; }   /* 11.3 */
-      if (byte > 0x7Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);       /* 11.4 */
-      put(c, (uint8_t)(0x80u | byte));
-      put_bytes(c, data, byte);
-      return 1;
-    case BCIR_EMIT_NULL:
-      return 1; /* 12: no octets at all */
-    case BCIR_EMIT_OCTETSTRING: /* 14 */
-    case BCIR_EMIT_STRING: {    /* 27 */
-      uint64_t fixed = 0;
-      int has_fixed = oer_fixed_size(c, node, &fixed);
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      /* 14.1 and 27.2 drop the length determinant when the size is pinned to one value.
-       * Every repertoire `oer_known_multiplier` admits is single-octet, so the stream's
-       * octet count IS the character count 27.2 is about. */
-      if (has_fixed && (node->kind == BCIR_EMIT_OCTETSTRING ||
-                        oer_known_multiplier(node->universal))) {
-        if ((uint64_t)count != fixed) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-        put_bytes(c, data, count);
-        return 1;
-      }
-      put_oer_length(c, count);
-      put_bytes(c, data, count);
-      return 1;
-    }
-    case BCIR_EMIT_OID: {       /* 14 */
-      size_t size = 0;
-      if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
-      if (!oid_octets(c, data, count, 1, &size)) return 0;
-      put_oer_length(c, size);
-      return oid_octets(c, data, count, 0, NULL);
-    }
-    case BCIR_EMIT_SEQUENCE: {
-      /* 16.2: a preamble of one bit per OPTIONAL/DEFAULT component, MSB first, zero-padded
-       * to an octet boundary -- and 16.2.2 makes that padding zero in CANONICAL-OER.
-       *
-       * The preamble precedes the components on the wire, but the presence octets are
-       * INTERLEAVED with values in the stream, so it cannot simply be written first. The
-       * first version walked the members twice, once to collect the bits and once to emit;
-       * a fuzzer found the hang that implies, because every nested SEQUENCE then re-walks
-       * its whole subtree and the cost is exponential in depth.
-       *
-       * The preamble's SIZE, though, comes from the PLAN -- it is the number of optional
-       * components, which no value can change. So the space is reserved, the body is
-       * emitted in one pass, and the bits are patched into the reserved octets as each
-       * presence flag is read.
-       *
-       * 16.2.2: an extensible type's preamble LEADS with the extension bit. The plan
-       * refuses extension additions, so the bit is always zero and needs no patch -- but it
-       * occupies the first position, so the presence bits start at position one. Without
-       * it every presence bit sat one position early, which a conforming decoder reads as
-       * the extension bit and the bits of the wrong components. */
-      size_t optional_count = 0, preamble_octets, preamble_at;
-      size_t seen = node->extensible ? 1u : 0u;
+/* One pass on an explicit stack, where it had recursed per constructed value (R18): a frame per open SEQUENCE or
+ * SEQUENCE OF, one per depth; a CHOICE's alternative takes the CHOICE's place. A 0 from anywhere is the pass's 0. */
+static int oer_node(emit_ctx *c, uint32_t root) {
+  oer_frame f[EMIT_FRAMES];
+  uint32_t n = 0, node = root, depth = 0;
+  int call = 1;
 
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
-        if (m->optional || m->has_default) optional_count++;
-      }
-      preamble_octets = (optional_count + seen + 7u) / 8u;
-      preamble_at = c->written;
-      for (i = 0; i < preamble_octets; i++) put(c, 0x00);
+  for (;;) {
+    oer_frame *t;
+    const bcir_emit_node *nd;
+    if (call) {
+      const bcir_emit_node *node_p = &c->plan->nodes[node];
+      uint8_t byte = 0;
+      uint32_t count = 0, i;
+      const uint8_t *data = NULL;
 
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
-        int present = 1;
-        /* 31.9: a DEFAULT component equal to its default is ABSENT, and the PREAMBLE bit
-         * must say so too -- writing a 1 and then no field would misalign every component
-         * after it. */
-        if (!member_present(c, m, 1, depth + 1, &present)) return 0;
-        if (m->optional || m->has_default) {
-          byte = (uint8_t)present;
-          if (byte && c->out) {
-            /* Guarded exactly as `put` is: count always, write only where there is room.
-             * A short buffer drops these bits along with everything else past the cap, and
-             * `written` still reports the true total so the caller can retry. */
-            size_t at = preamble_at + (seen >> 3);
-            if (at < c->out_cap) c->out[at] |= (uint8_t)(0x80u >> (seen & 7u));
+      if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+      switch ((bcir_emit_kind)node_p->kind) {
+        case BCIR_EMIT_BOOLEAN:
+          if (!rd_u8(c, &byte)) return 0;
+          /* 11: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF. */
+          put(c, byte ? 0xFF : 0x00);
+          break;
+        case BCIR_EMIT_INTEGER: {
+          /* 10.3 / 10.4. A constrained integer is a FIXED-WIDTH word with no length
+           * determinant; only the unbounded cases 10.3 e) / 10.4 e) are length-prefixed. */
+          unsigned width = 0;
+          int is_signed = 1;
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          oer_integer_form(c, node_p, &width, &is_signed);
+          if (width != 0) {
+            if (!oer_fixed_word(c, data, byte, width, is_signed)) return 0;
+            break;
           }
-          seen++;
-          if (!byte) continue;
+          if (!is_signed) {
+            /* 10.3 e) is UNSIGNED, and the stream carries the minimal SIGNED form -- which
+             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. */
+            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
+            if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          }
+          put_oer_length(c, byte);
+          put_bytes(c, data, byte);
+          break;
         }
-        if (!oer_node(c, m->node, depth + 1)) return 0;
+        case BCIR_EMIT_ENUMERATED:
+          /* 11 gives ENUMERATED its own form and reads NO constraint: the short form below 128,
+           * else a long form whose count octet has its top bit set and whose body is SIGNED.
+           * It is not 10's integer, and sharing a branch with one emitted `01 05` where the
+           * standard says `05` -- a well-formed document of a different value for every
+           * enumerated ever encoded through this plan. */
+          if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          if (byte == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+          if (byte == 1 && data[0] < 0x80u) { put(c, data[0]); break; }      /* 11.3 */
+          if (byte > 0x7Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);       /* 11.4 */
+          put(c, (uint8_t)(0x80u | byte));
+          put_bytes(c, data, byte);
+          break;
+        case BCIR_EMIT_NULL:
+          break; /* 12: no octets at all */
+        case BCIR_EMIT_OCTETSTRING: /* 14 */
+        case BCIR_EMIT_STRING: {    /* 27 */
+          uint64_t fixed = 0;
+          int has_fixed = oer_fixed_size(c, node_p, &fixed);
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          /* 14.1 and 27.2 drop the length determinant when the size is pinned to one value.
+           * Every repertoire `oer_known_multiplier` admits is single-octet, so the stream's
+           * octet count IS the character count 27.2 is about. */
+          if (has_fixed && (node_p->kind == BCIR_EMIT_OCTETSTRING ||
+                            oer_known_multiplier(node_p->universal))) {
+            if ((uint64_t)count != fixed) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            put_bytes(c, data, count);
+            break;
+          }
+          put_oer_length(c, count);
+          put_bytes(c, data, count);
+          break;
+        }
+        case BCIR_EMIT_OID: {       /* 14 */
+          size_t size = 0;
+          if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+          if (!oid_octets(c, data, count, 1, &size)) return 0;
+          put_oer_length(c, size);
+          if (!oid_octets(c, data, count, 0, NULL)) return 0;
+          break;
+        }
+        case BCIR_EMIT_SEQUENCE: {
+          /* 16.2: a preamble of one bit per OPTIONAL/DEFAULT component, MSB first, zero-padded to an octet
+           * boundary -- and 16.2.2 makes that padding zero in CANONICAL-OER.
+           *
+           * The preamble precedes the components on the wire, but the presence octets are INTERLEAVED with values in
+           * the stream, so it cannot simply be written first. The first version walked the members twice, once to
+           * collect the bits and once to emit; a fuzzer found the hang that implies, because every nested SEQUENCE
+           * then re-walks its whole subtree and the cost is exponential in depth.
+           *
+           * The preamble's SIZE, though, comes from the PLAN -- it is the number of optional components, which no
+           * value can change. So the space is reserved, the body is emitted in one pass, and the bits are patched
+           * into the reserved octets as each presence flag is read.
+           *
+           * 16.2.2: an extensible type's preamble LEADS with the extension bit. The plan refuses extension
+           * additions, so the bit is always zero and needs no patch -- but it occupies the first position, so the
+           * presence bits start at position one. Without it every presence bit sat one position early, which a
+           * conforming decoder reads as the extension bit and the bits of the wrong components. */
+          size_t optional_count = 0, preamble_octets, preamble_at;
+          for (i = 0; i < node_p->member_count; i++) {
+            const bcir_emit_member *m = &c->plan->members[node_p->first_member + i];
+            if (m->optional || m->has_default) optional_count++;
+          }
+          preamble_octets = (optional_count + (node_p->extensible ? 1u : 0u) + 7u) / 8u;
+          preamble_at = c->written;
+          for (i = 0; i < preamble_octets; i++) put(c, 0x00);
+          if (n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+          f[n].node = node;
+          f[n].depth = depth;
+          f[n].i = 0;
+          f[n].count = node_p->member_count;
+          f[n].preamble_at = preamble_at;
+          f[n].seen = node_p->extensible ? 1u : 0u;
+          n++;
+          call = 0;
+          continue;
+        }
+        case BCIR_EMIT_SEQUENCE_OF: {
+          /* 19.1: the quantity is itself a length-prefixed unsigned integer, NOT a fixed word. An empty SEQUENCE
+           * OF is `01 00`; four zero octets instead produce a document a conforming decoder reads as a
+           * three-element sequence. */
+          uint8_t quantity[4];
+          int q = 0, k;
+          uint32_t value;
+          if (!rd_u32(c, &count)) return 0;
+          if (node_p->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
+          if (!bound_elements(c, (uint32_t)node_p->element, count)) return 0;
+          value = count;
+          do {
+            quantity[q++] = (uint8_t)(value & 0xFFu);
+            value >>= 8;
+          } while (value != 0);
+          put_oer_length(c, (size_t)q);
+          for (k = q - 1; k >= 0; k--) put(c, quantity[k]);
+          if (n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+          f[n].node = node;
+          f[n].depth = depth;
+          f[n].i = 0;
+          f[n].count = count;
+          n++;
+          call = 0;
+          continue;
+        }
+        case BCIR_EMIT_CHOICE: {
+          /* 20.1: the alternative's TAG identifies it -- a CHOICE is the one place OER puts a tag on the wire
+           * (8.7.1). */
+          const bcir_emit_member *m;
+          uint32_t tag;
+          uint8_t tag_class;
+          if (!rd_u32(c, &count)) return 0;
+          if (count >= node_p->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          m = &c->plan->members[node_p->first_member + count];
+          if (m->tag >= 0) {
+            tag = (uint32_t)m->tag;
+            tag_class = m->tag_class;
+          } else if (c->plan->nodes[m->node].kind == BCIR_EMIT_CHOICE) {
+            /* 20.1 NOTE 3: an untagged CHOICE alternative has no outermost tag of its own. */
+            return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          } else {
+            /* An untagged alternative shows its type's universal tag -- never its index, which made `CHOICE { a
+             * INTEGER, ... }` under EXPLICIT TAGS `80 01 03` where the oracle writes `02 01 03`. */
+            tag = c->plan->nodes[m->node].universal;
+            tag_class = 0x00u;
+          }
+          if (tag >= 0x3Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED); /* 8.7: multi-octet form */
+          put(c, (uint8_t)(tag_class | tag));
+          node = m->node;                           /* the alternative, in the CHOICE's place */
+          depth++;
+          continue;
+        }
+        default:
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       }
-      return 1;
+      if (n == 0) return 1;                         /* the value written: its frame resumes */
+      f[n - 1].i++;
+      call = 0;
     }
-    case BCIR_EMIT_SEQUENCE_OF: {
-      /* 19.1: the quantity is itself a length-prefixed unsigned integer, NOT a fixed word.
-       * An empty SEQUENCE OF is `01 00`; four zero octets instead produce a document a
-       * conforming decoder reads as a three-element sequence. */
-      uint8_t quantity[4];
-      int n = 0, k;
-      uint32_t value;
-      if (!rd_u32(c, &count)) return 0;
-      if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
-      if (!bound_elements(c, (uint32_t)node->element, count)) return 0;
-      value = count;
-      do {
-        quantity[n++] = (uint8_t)(value & 0xFFu);
-        value >>= 8;
-      } while (value != 0);
-      put_oer_length(c, (size_t)n);
-      for (k = n - 1; k >= 0; k--) put(c, quantity[k]);
-      for (i = 0; i < count; i++)
-        if (!oer_node(c, (uint32_t)node->element, depth + 1)) return 0;
-      return 1;
-    }
-    case BCIR_EMIT_CHOICE: {
-      /* 20.1: the alternative's TAG identifies it -- a CHOICE is the one place OER puts a
-       * tag on the wire (8.7.1). */
-      const bcir_emit_member *m;
-      uint32_t tag;
-      uint8_t tag_class;
-      if (!rd_u32(c, &count)) return 0;
-      if (count >= node->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      m = &c->plan->members[node->first_member + count];
-      if (m->tag >= 0) {
-        tag = (uint32_t)m->tag;
-        tag_class = m->tag_class;
-      } else if (c->plan->nodes[m->node].kind == BCIR_EMIT_CHOICE) {
-        /* 20.1 NOTE 3: an untagged CHOICE alternative has no outermost tag of its own. */
-        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      } else {
-        /* An untagged alternative shows its type's universal tag -- never its index, which
-         * made `CHOICE { a INTEGER, ... }` under EXPLICIT TAGS `80 01 03` where the oracle
-         * writes `02 01 03`. */
-        tag = c->plan->nodes[m->node].universal;
-        tag_class = 0x00u;
+    t = &f[n - 1];
+    nd = &c->plan->nodes[t->node];
+    if (nd->kind == BCIR_EMIT_SEQUENCE) {
+      while (t->i < nd->member_count) {
+        const bcir_emit_member *m = &c->plan->members[nd->first_member + t->i];
+        int present = 1;
+        /* 31.9: a DEFAULT component equal to its default is ABSENT, and the PREAMBLE bit must say so too --
+         * writing a 1 and then no field would misalign every component after it. */
+        if (!member_present(c, m, 1, t->depth + 1, &present)) return 0;
+        if (m->optional || m->has_default) {
+          if (present && c->out) {
+            /* Guarded exactly as `put` is: count always, write only where there is room. A short buffer drops
+             * these bits along with everything else past the cap, and `written` still reports the true total so
+             * the caller can retry. */
+            size_t at = t->preamble_at + (t->seen >> 3);
+            if (at < c->out_cap) c->out[at] |= (uint8_t)(0x80u >> (t->seen & 7u));
+          }
+          t->seen++;
+          if (!present) {
+            t->i++;
+            continue;
+          }
+        }
+        node = m->node;
+        depth = t->depth + 1;
+        call = 1;
+        break;
       }
-      if (tag >= 0x3Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED); /* 8.7: multi-octet form */
-      put(c, (uint8_t)(tag_class | tag));
-      return oer_node(c, m->node, depth + 1);
+      if (call) continue;
+    } else if (t->i < t->count) {
+      node = (uint32_t)nd->element;
+      depth = t->depth + 1;
+      call = 1;
+      continue;
     }
-    default:
-      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    n--;                                            /* the components written */
+    if (n == 0) return 1;
+    f[n - 1].i++;
   }
 }
 
@@ -2707,7 +2759,7 @@ bcir_emit_status bcir_emit(const bcir_emit_plan *plan, bcir_emit_rules rules,
   } else if (rules == BCIR_EMIT_JER) {
     ok = jer_node(&c, plan->root);
   } else if (rules == BCIR_EMIT_COER) {
-    ok = oer_node(&c, plan->root, 0);
+    ok = oer_node(&c, plan->root);
   } else if (rules == BCIR_EMIT_CPER_ALIGNED || rules == BCIR_EMIT_CPER_UNALIGNED ||
              rules == BCIR_EMIT_BPER_ALIGNED || rules == BCIR_EMIT_BPER_UNALIGNED) {
     ok = per_node(&c, plan->root, 0);

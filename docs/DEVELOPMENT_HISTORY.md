@@ -313,6 +313,13 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — EM5: CANONICAL-OER's one pass on an explicit stack.**
+  - A SEQUENCE's frame holds its preamble's place and the presence bits patched into it so far (X.696 16.2), and a
+    CHOICE's alternative takes the CHOICE's place once its tag is written (20.1).
+  - **Evidence.** The side-by-side harness, none differing. Three cycles are left.
+  - **Standing faults.** EM5a-EM5b, each swept RED. `its.json`'s OE3, on the extension bit's place in the
+    preamble, re-anchored to the walk's two sites and swept RED.
+
 - **2026-11-28 — EM4: JER's one pass of text on an explicit stack.**
   - A frame per open SEQUENCE, SEQUENCE OF or CHOICE, whose closing bracket is written when its last component
     returns.

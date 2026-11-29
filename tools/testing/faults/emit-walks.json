@@ -109,6 +109,20 @@
       "path": "runtime/c/bcir_emit.c",
       "old": "      put(c, '}');                                  /* a CHOICE's one alternative written */",
       "new": "      ;                                             /* a CHOICE's one alternative written */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM5a OER's preamble bits start at the extension bit",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          f[n].seen = node_p->extensible ? 1u : 0u;",
+      "new": "          f[n].seen = 0u;"
+    },
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM5b OER's walk descends at its parent's depth",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      node = (uint32_t)nd->element;\n      depth = t->depth + 1;\n      call = 1;\n      continue;\n    }\n    n--;                                            /* the components written */\n    if (n == 0) return 1;\n    f[n - 1].i++;\n  }\n}\n\n/* --- X.691 PER",
+      "new": "      node = (uint32_t)nd->element;\n      depth = t->depth;\n      call = 1;\n      continue;\n    }\n    n--;                                            /* the components written */\n    if (n == 0) return 1;\n    f[n - 1].i++;\n  }\n}\n\n/* --- X.691 PER"
     }
   ]
 }
