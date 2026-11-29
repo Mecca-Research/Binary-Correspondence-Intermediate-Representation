@@ -1,0 +1,58 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_emit:test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+    "bcir.tests.test_c_emit:test_the_walks_carry_their_state_alike_through_every_rule",
+    "bcir.tests.test_c_emit:test_a_short_scratch_reports_the_visit_count_it_needed",
+    "bcir.tests.test_c_emit:test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold",
+    "bcir.tests.test_c_emit:test_the_twin_reaches_the_same_octets_for_a_constrained_type",
+    "bcir.tests.test_c_emit:test_the_c_encoder_matches_the_python_reference_octet_for_octet"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM1a the reader reads a plan one level past its bound",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (depth > BCIR_EMIT_MAX_PLAN_DEPTH) return plan_fail(b, BCIR_EMIT_TOO_DEEP);\n      status = plan_read_header(b, &f[depth]);",
+      "new": "      if (depth > BCIR_EMIT_MAX_PLAN_DEPTH + 1u) return plan_fail(b, BCIR_EMIT_TOO_DEEP);\n      status = plan_read_header(b, &f[depth]);"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM1b the reader hands a member's node to the element slot",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    if (t->i < t->members) {\n      b->t.members[b->t.nodes[t->self].first_member + t->i].node = done;\n      t->i++;\n    } else {",
+      "new": "    if (t->i < t->members && t->i > 0) {\n      b->t.members[b->t.nodes[t->self].first_member + t->i].node = done;\n      t->i++;\n    } else if (t->i < t->members) {\n      t->i++;\n    } else {"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM1c the DEFAULT skip reads no presence octet",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        if (m->optional || m->has_default) {\n          uint8_t byte = 0;\n          if (!rd_u8(c, &byte)) return 0;",
+      "new": "        if (0) {\n          uint8_t byte = 0;\n          if (!rd_u8(c, &byte)) return 0;"
+    },
+    {
+      "expects": "test_the_c_encoder_matches_the_python_reference_octet_for_octet",
+      "label": "EM1d the DEFAULT skip walks a SEQUENCE OF's member count, not its element count",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "              if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);\n            }\n            f[n].node = node_index;",
+      "new": "              if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);\n              count = node->member_count;\n            }\n            f[n].node = node_index;"
+    },
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM1e the DEFAULT skip descends at its parent's depth",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        node_index = (uint32_t)node->element;\n      }\n      depth = t->depth + 1;",
+      "new": "        node_index = (uint32_t)node->element;\n      }\n      depth = t->depth;"
+    },
+    {
+      "expects": "test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold",
+      "label": "EM1f a SEQUENCE's minimum cost counts no presence octet",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        total += 1;                                       /* the presence octet */",
+      "new": "        total += 0;                                       /* the presence octet */"
+    }
+  ]
+}

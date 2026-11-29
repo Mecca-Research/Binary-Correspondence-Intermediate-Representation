@@ -250,12 +250,18 @@ static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char 
   return BCIR_EMIT_OK;
 }
 
-static bcir_emit_status plan_read_node(plan_build *b, uint32_t *out_index, uint32_t depth) {
+/* One node of the plan being read: its index, its member count and the members read so far, and whether its
+ * SEQUENCE OF element is still to be read. */
+typedef struct plan_frame {
+  uint32_t self, members, i, element;
+} plan_frame;
+
+/* A node line, the node it opens and its optional `constraint` line; `f` receives the node's index and counts. */
+static bcir_emit_status plan_read_header(plan_build *b, plan_frame *f) {
   size_t start = 0, len = 0, enum_start = 0, enum_len = 0;
-  uint32_t self, members = 0, element = 0, universal = 0, i;
+  uint32_t self, members = 0, element = 0, universal = 0;
   uint8_t kind = 0, extensible = 0;
 
-  if (depth > BCIR_EMIT_MAX_PLAN_DEPTH) return plan_fail(b, BCIR_EMIT_TOO_DEEP);
   len = plan_token(&b->r, &start);
   if (len != 4 || !emit_streq(b->r.text + start, "node", 4))
     return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
@@ -303,13 +309,21 @@ static bcir_emit_status plan_read_node(plan_build *b, uint32_t *out_index, uint3
     if (members > b->t.member_cap - b->member_count) return plan_fail(b, BCIR_EMIT_PLAN_TOO_BIG);
     b->member_count += members;
   }
+  f->self = self;
+  f->members = members;
+  f->i = 0;
+  f->element = element;
+  return BCIR_EMIT_OK;
+}
 
-  for (i = 0; i < members; i++) {
-    uint32_t slot = b->t.nodes[self].first_member + i, value = 0, child = 0;
-    bcir_emit_member *m = &b->t.members[slot];
-    bcir_emit_status status;
-    size_t n;
+/* Member `i`'s line of node `self`; the node it names follows it. */
+static bcir_emit_status plan_read_member(plan_build *b, uint32_t self, uint32_t i) {
+  size_t start = 0, len = 0;
+  uint32_t slot = b->t.nodes[self].first_member + i, value = 0;
+  bcir_emit_member *m = &b->t.members[slot];
+  size_t n;
 
+  {
     len = plan_token(&b->r, &start);
     if (len != 6 || !emit_streq(b->r.text + start, "member", 6))
       return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
@@ -355,21 +369,57 @@ static bcir_emit_status plan_read_node(plan_build *b, uint32_t *out_index, uint3
       m->default_len = (uint8_t)(len / 2);
     }
     plan_next_line(&b->r);
-
-    status = plan_read_node(b, &child, depth + 1);
-    if (status != BCIR_EMIT_OK) return status;
-    b->t.members[slot].node = child;
   }
-
-  if (element) {
-    uint32_t child = 0;
-    bcir_emit_status status = plan_read_node(b, &child, depth + 1);
-    if (status != BCIR_EMIT_OK) return status;
-    b->t.nodes[self].element = (int32_t)child;
-  }
-
-  *out_index = self;
   return BCIR_EMIT_OK;
+}
+
+/* The plan's nodes, depth first: a node, then each member's line and the node it names, then its SEQUENCE OF
+ * element. A recursion per node once; on an explicit stack now, a frame per depth (`f[depth]`), and refused one
+ * past BCIR_EMIT_MAX_PLAN_DEPTH as it was -- the subset's R18 refuses a call cycle, and this unit reads a
+ * descriptor that may come from anywhere (bcir_emit.h). A node's index reaches its parent's member or element
+ * when the node is whole, as the recursion's return did. */
+static bcir_emit_status plan_read_tree(plan_build *b, uint32_t *root) {
+  plan_frame f[BCIR_EMIT_MAX_PLAN_DEPTH + 1];
+  uint32_t depth = 0, done;
+  int open = 1;                                     /* a node line is next, at `depth` */
+  bcir_emit_status status;
+
+  for (;;) {
+    plan_frame *t;
+    if (open) {
+      if (depth > BCIR_EMIT_MAX_PLAN_DEPTH) return plan_fail(b, BCIR_EMIT_TOO_DEEP);
+      status = plan_read_header(b, &f[depth]);
+      if (status != BCIR_EMIT_OK) return status;
+      open = 0;
+    }
+    t = &f[depth];
+    if (t->i < t->members) {                        /* the next member's line, then its node */
+      status = plan_read_member(b, t->self, t->i);
+      if (status != BCIR_EMIT_OK) return status;
+      depth++;
+      open = 1;
+      continue;
+    }
+    if (t->element) {                               /* the element, once */
+      t->element = 0;
+      depth++;
+      open = 1;
+      continue;
+    }
+    done = t->self;                                 /* the node is whole */
+    if (depth == 0) {
+      *root = done;
+      return BCIR_EMIT_OK;
+    }
+    depth--;
+    t = &f[depth];
+    if (t->i < t->members) {
+      b->t.members[b->t.nodes[t->self].first_member + t->i].node = done;
+      t->i++;
+    } else {
+      b->t.nodes[t->self].element = (int32_t)done;
+    }
+  }
 }
 
 bcir_emit_status bcir_emit_parse_plan(const char *text, size_t len,
@@ -406,7 +456,7 @@ bcir_emit_status bcir_emit_parse_plan(const char *text, size_t len,
   /* compiler, module, type, source-sha256: identity, not structure. */
   for (i = 0; i < 4; i++) plan_next_line(&b.r);
 
-  status = plan_read_node(&b, &root, 0);
+  status = plan_read_tree(&b, &root);
   if (status != BCIR_EMIT_OK) return status;
   out->nodes = b.t.nodes;
   out->node_count = b.node_count;
@@ -503,52 +553,102 @@ static int emit_memeq(const uint8_t *a, const uint8_t *b, size_t len) {
  * already outrun the default cannot match it and there is nothing to gain by walking the
  * rest. That also bounds a SEQUENCE OF whose elements consume NO stream octets -- the same
  * unbounded-count shape the fuzzer found once already. */
-static int skip_node(emit_ctx *c, uint32_t node_index, uint32_t depth, size_t limit) {
-  const bcir_emit_node *node = &c->plan->nodes[node_index];
-  uint8_t byte = 0;
-  uint32_t count = 0, i;
-  const uint8_t *data = NULL;
+/* The frames of an explicit walk over the plan's tree: one per constructed node open, so at most one per depth.
+ * bcir_emit clamps max_depth to BCIR_EMIT_MAX_PLAN_DEPTH and every descent is checked against it, so a walk from
+ * depth 0 opens at most BCIR_EMIT_MAX_PLAN_DEPTH + 1 frames; each walk checks that bound before it opens one. */
+#define EMIT_FRAMES (BCIR_EMIT_MAX_PLAN_DEPTH + 1u)
 
-  if (depth > c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
-  if (c->at >= limit) return 1;
-  switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN:
-      return rd_u8(c, &byte);
-    case BCIR_EMIT_INTEGER:
-    case BCIR_EMIT_ENUMERATED:
-      return rd_u8(c, &byte) && rd_take(c, byte, &data);
-    case BCIR_EMIT_NULL:
-      return 1;
-    case BCIR_EMIT_OCTETSTRING:
-    case BCIR_EMIT_STRING:
-    case BCIR_EMIT_OID:
-      return rd_u32(c, &count) && rd_take(c, count, &data);
-    case BCIR_EMIT_SEQUENCE:
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &c->plan->members[node->first_member + i];
-        if (m->optional || m->has_default) {
-          if (!rd_u8(c, &byte)) return 0;
-          if (!byte) continue;
+typedef struct skip_frame {
+  uint32_t node, i, count, depth;
+} skip_frame;
+
+/* A recursion per constructed node once; on an explicit stack now (the subset's R18 refuses a call cycle). A node
+ * that reaches `limit`, or whose subtree does, ends the whole skip with 1, as each level of the recursion did. */
+static int skip_node(emit_ctx *c, uint32_t node_index, uint32_t depth, size_t limit) {
+  skip_frame f[EMIT_FRAMES];
+  uint32_t n = 0;
+  int open = 1;                                     /* `node_index` at `depth` is next; else the top frame resumes */
+
+  for (;;) {
+    skip_frame *t;
+    if (open) {
+      const bcir_emit_node *node = &c->plan->nodes[node_index];
+      uint8_t byte = 0;
+      uint32_t count = 0;
+      const uint8_t *data = NULL;
+
+      if (depth > c->max_depth || n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+      open = 0;
+      if (c->at < limit) {
+        switch ((bcir_emit_kind)node->kind) {
+          case BCIR_EMIT_BOOLEAN:
+            if (!rd_u8(c, &byte)) return 0;
+            break;
+          case BCIR_EMIT_INTEGER:
+          case BCIR_EMIT_ENUMERATED:
+            if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+            break;
+          case BCIR_EMIT_NULL:
+            break;
+          case BCIR_EMIT_OCTETSTRING:
+          case BCIR_EMIT_STRING:
+          case BCIR_EMIT_OID:
+            if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
+            break;
+          case BCIR_EMIT_SEQUENCE:
+          case BCIR_EMIT_SEQUENCE_OF:
+            if (node->kind == BCIR_EMIT_SEQUENCE) {
+              count = node->member_count;
+            } else {
+              if (!rd_u32(c, &count)) return 0;
+              if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
+            }
+            f[n].node = node_index;
+            f[n].i = 0;
+            f[n].count = count;
+            f[n].depth = depth;
+            n++;
+            continue;
+          case BCIR_EMIT_CHOICE:                    /* the alternative, in the CHOICE's place */
+            if (!rd_u32(c, &count)) return 0;
+            if (count >= node->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            node_index = c->plan->members[node->first_member + count].node;
+            depth++;
+            open = 1;
+            continue;
+          default:
+            return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
         }
-        if (!skip_node(c, m->node, depth + 1, limit)) return 0;
-        if (c->at >= limit) return 1;
       }
-      return 1;
-    case BCIR_EMIT_SEQUENCE_OF:
-      if (!rd_u32(c, &count)) return 0;
-      if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
-      for (i = 0; i < count; i++) {
-        if (!skip_node(c, (uint32_t)node->element, depth + 1, limit)) return 0;
-        if (c->at >= limit) return 1;
+      /* skipped, or at the limit already: its parent resumes, or stops with it at the limit */
+      if (n == 0 || c->at >= limit) return 1;
+      f[n - 1].i++;
+      continue;
+    }
+    t = &f[n - 1];
+    if (t->i < t->count) {
+      const bcir_emit_node *node = &c->plan->nodes[t->node];
+      if (node->kind == BCIR_EMIT_SEQUENCE) {
+        const bcir_emit_member *m = &c->plan->members[node->first_member + t->i];
+        if (m->optional || m->has_default) {
+          uint8_t byte = 0;
+          if (!rd_u8(c, &byte)) return 0;
+          if (!byte) {
+            t->i++;
+            continue;
+          }
+        }
+        node_index = m->node;
+      } else {
+        node_index = (uint32_t)node->element;
       }
-      return 1;
-    case BCIR_EMIT_CHOICE:
-      if (!rd_u32(c, &count)) return 0;
-      if (count >= node->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-      return skip_node(c, c->plan->members[node->first_member + count].node, depth + 1,
-                       limit);
-    default:
-      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      depth = t->depth + 1;
+      open = 1;
+      continue;
+    }
+    n--;                                            /* the frame's components are skipped */
+    if (n == 0 || c->at >= limit) return 1;
+    f[n - 1].i++;
   }
 }
 
@@ -773,35 +873,66 @@ static int oid_octets(emit_ctx *c, const uint8_t *text, size_t len, int measure_
  */
 #define BCIR_EMIT_MAX_ZERO_COST_ELEMENTS 65536u
 
-static size_t min_stream_octets(const bcir_emit_plan *plan, uint32_t node_index,
-                                uint32_t depth) {
-  const bcir_emit_node *node = &plan->nodes[node_index];
+typedef struct min_frame {
+  uint32_t node, i, depth;
+} min_frame;
+
+/* A SEQUENCE's minimum is its components' sum, so the walk adds each leaf's minimum to one total as it meets it --
+ * the sum the recursion per SEQUENCE this was had returned, on an explicit stack (R18), a frame per SEQUENCE open. */
+static size_t min_stream_octets(const bcir_emit_plan *plan, uint32_t node_index) {
+  min_frame f[EMIT_FRAMES];
+  uint32_t n = 0, depth = 0;
   size_t total = 0;
-  uint32_t i;
-  if (depth > BCIR_EMIT_MAX_PLAN_DEPTH) return 1;
-  switch ((bcir_emit_kind)node->kind) {
-    case BCIR_EMIT_BOOLEAN: return 1;
-    case BCIR_EMIT_INTEGER:
-    case BCIR_EMIT_ENUMERATED: return 1;  /* the length octet, at least */
-    case BCIR_EMIT_NULL: return 0;        /* nothing at all -- the whole problem */
-    case BCIR_EMIT_OCTETSTRING:
-    case BCIR_EMIT_STRING:
-    case BCIR_EMIT_OID:
-    case BCIR_EMIT_SEQUENCE_OF:
-    case BCIR_EMIT_CHOICE: return 4;
-    case BCIR_EMIT_SEQUENCE:
-      for (i = 0; i < node->member_count; i++) {
-        const bcir_emit_member *m = &plan->members[node->first_member + i];
-        if (m->optional || m->has_default) total += 1; /* the presence octet */
-        else total += min_stream_octets(plan, m->node, depth + 1);
+  int open = 1;
+
+  for (;;) {
+    min_frame *t;
+    if (open) {
+      const bcir_emit_node *node = &plan->nodes[node_index];
+      open = 0;
+      if (depth > BCIR_EMIT_MAX_PLAN_DEPTH) {
+        total += 1;
+      } else {
+        switch ((bcir_emit_kind)node->kind) {
+          case BCIR_EMIT_BOOLEAN: total += 1; break;
+          case BCIR_EMIT_INTEGER:
+          case BCIR_EMIT_ENUMERATED: total += 1; break;  /* the length octet, at least */
+          case BCIR_EMIT_NULL: break;                    /* nothing at all -- the whole problem */
+          case BCIR_EMIT_OCTETSTRING:
+          case BCIR_EMIT_STRING:
+          case BCIR_EMIT_OID:
+          case BCIR_EMIT_SEQUENCE_OF:
+          case BCIR_EMIT_CHOICE: total += 4; break;
+          case BCIR_EMIT_SEQUENCE:                       /* depth <= MAX here, so n < EMIT_FRAMES */
+            f[n].node = node_index;
+            f[n].i = 0;
+            f[n].depth = depth;
+            n++;
+            break;
+          default: total += 1; break;
+        }
       }
-      return total;
-    default: return 1;
+    }
+    if (n == 0) return total;
+    t = &f[n - 1];
+    if (t->i < plan->nodes[t->node].member_count) {
+      const bcir_emit_member *m = &plan->members[plan->nodes[t->node].first_member + t->i];
+      t->i++;
+      if (m->optional || m->has_default) {
+        total += 1;                                       /* the presence octet */
+      } else {
+        node_index = m->node;
+        depth = t->depth + 1;
+        open = 1;
+      }
+      continue;
+    }
+    n--;
   }
 }
 
 static int bound_elements(emit_ctx *c, uint32_t element_node, uint32_t count) {
-  size_t minimum = min_stream_octets(c->plan, element_node, 0);
+  size_t minimum = min_stream_octets(c->plan, element_node);
   if (minimum == 0)
     return count > BCIR_EMIT_MAX_ZERO_COST_ELEMENTS
                ? ctx_fail(c, BCIR_EMIT_UNSUPPORTED)

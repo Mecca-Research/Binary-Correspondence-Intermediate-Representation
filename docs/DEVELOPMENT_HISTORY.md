@@ -313,6 +313,28 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — EM1: `bcir_emit.c`'s plan reader and its two shared walks on explicit stacks.**
+  - The plan reader (`plan_read_tree`), the DEFAULT skip (`skip_node`) and a SEQUENCE OF's minimum stream cost
+    (`min_stream_octets`) walk the schema tree on explicit stacks, a frame per depth, where each had recursed per node.
+    Each reads, refuses and returns in the recursion's order. A node's index reaches its parent's member or element
+    when the node is whole, the skip stops at its limit as every level of it did, and the minimum is the sum the
+    recursion returned.
+  - **Evidence.**
+    - A harness links the recursive emitter beside the new one and compares the parse (status, diagnostic, every
+      table byte) and every rule's octets, diagnostic, written count and scratch. It does so under short buffers,
+      short scratches and every depth cap: 6,021 generated plans and streams, 1.87 million emits, none differing,
+      under ASan and UBSan.
+    - `test_the_walks_reach_the_depth_bound_alike_on_every_rule` stands in the suite: sixty chains, every depth from
+      1 to 32, each encoded as the oracle encodes it under every rule, the same at a depth bound of its own depth, and
+      refused as too deep one short of it. A plan of 33 levels is refused where its 34th node line begins. The driver
+      takes `depthcap <n>` for it.
+    - `test_the_walks_carry_their_state_alike_through_every_rule` stands beside it: 300 seeded schemas with DEFAULTs
+      of every kind, untagged CHOICEs inside CHOICEs and constrained sizes, and SEQUENCE OFs of 16,383 to 81,920
+      elements, through every rule, encoded as the oracle encodes them or refused by both.
+    - Both pass on the recursive emitter too.
+  - Eight cycles are left in the unit.
+  - **Standing faults.** `emit-walks.json`, EM1a-EM1f, each swept RED.
+
 - **2026-11-28 — O2c: `bcir_cpp.c`'s macro expander on an explicit stack; the preprocessor under the verified
   compiler.**
   - The expander's three steps are a level's rescan, a macro's replacement for one invocation and its replacement list
