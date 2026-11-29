@@ -123,6 +123,48 @@
       "path": "runtime/c/bcir_emit.c",
       "old": "      node = (uint32_t)nd->element;\n      depth = t->depth + 1;\n      call = 1;\n      continue;\n    }\n    n--;                                            /* the components written */\n    if (n == 0) return 1;\n    f[n - 1].i++;\n  }\n}\n\n/* --- X.691 PER",
       "new": "      node = (uint32_t)nd->element;\n      depth = t->depth;\n      call = 1;\n      continue;\n    }\n    n--;                                            /* the components written */\n    if (n == 0) return 1;\n    f[n - 1].i++;\n  }\n}\n\n/* --- X.691 PER"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6a PER writes a SEQUENCE OF's next determinant before its segment's elements",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (t->at == t->stop && t->more) {            /* the segment written: the next determinant */",
+      "new": "      if (t->more) {                                /* the segment written: the next determinant */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6b PER writes no determinant after a SEQUENCE OF's last fragment",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    *stop = at + blocks * PER_FRAG_UNIT;\n    *more = 1;\n    return 1;",
+      "new": "    *stop = at + blocks * PER_FRAG_UNIT;\n    *more = at + blocks * PER_FRAG_UNIT != count;\n    return 1;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6c PER patches every presence bit into the first slot",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          patch_bit(c, t->bitmap_at + t->seen, present);",
+      "new": "          patch_bit(c, t->bitmap_at, present);"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6d PER's sort key takes a nested CHOICE's first tag, not its least",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    } else if (!any || key < best) {",
+      "new": "    } else if (!any) {"
+    },
+    {
+      "expects": "test_the_twin_reaches_the_same_octets_for_a_constrained_type",
+      "label": "EM6e PER's indefinite constrained number writes its length one bit wide",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    if (length_upper != 1u && !put_bits(c, (uint64_t)(octets - 1u), bits_for_range((uint64_t)length_upper)))",
+      "new": "    if (length_upper != 1u && !put_bits(c, (uint64_t)(octets - 1u), 1u))"
+    },
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM6f PER's walk descends at its parent's depth",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (t->at < t->stop) {\n        node = (uint32_t)nd->element;\n        depth = t->depth + 1;",
+      "new": "      if (t->at < t->stop) {\n        node = (uint32_t)nd->element;\n        depth = t->depth;"
     }
   ]
 }

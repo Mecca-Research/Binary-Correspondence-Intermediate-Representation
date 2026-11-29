@@ -313,6 +313,28 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-28 — EM6: PER's walks on explicit stacks; the emitter under the verified compiler.**
+  - PER's value walk holds a SEQUENCE's presence bitmap and a SEQUENCE OF's segments in its frames.
+    - `per_next_length` writes each segment's determinant (X.691 11.9): a constrained length, a fragment of 16K
+      blocks, or the final unconstrained length. The walk writes that segment's elements after it, as the payload loop
+      had, and octets and characters go through the same function.
+    - The CHOICE sort key (23.2, 23.3) takes the least key beneath an untagged nested CHOICE on a stack of the nested
+      CHOICEs.
+    - The constrained number's indefinite length (13.2.6 a), a range of at most 8, is written in place rather than by
+      the function calling itself, as `bcir_per.c`'s reader reads it.
+  - **`bcir_emit.c` has no cycle left.** It lowers clean on both rails, to one digest
+    (`test_the_asn1_emitter_lowers_alike_on_both_rails`), and the ratchet is at 67 of 68: `bcir_cfront.c` alone stays
+    outside. The header's contract now says no allocation, no floating point and no recursion. Every walk's frames are
+    bounded by the plan format's depth, never by the schema or the value.
+  - **Evidence.**
+    - The side-by-side harness over all eleven walks: 9,044 generated cases at every depth cap, 2.82 million emits under ASan
+      and UBSan, none differing.
+    - A libFuzzer differential of the two builds: 68,713 inputs in ten minutes, each through every rule, short buffer, short
+      scratch and depth cap (about ten million emits), under ASan and UBSan: no difference and no finding.
+    - Line coverage of the explicit-stack unit over the generated corpus is 98.1%. What it misses is unreachable by
+      construction (kinds the reader refuses, depths past its bound) or a malformed plan's refusal.
+  - **Standing faults.** EM6a-EM6f, each swept RED.
+
 - **2026-11-28 — EM5: CANONICAL-OER's one pass on an explicit stack.**
   - A SEQUENCE's frame holds its preamble's place and the presence bits patched into it so far (X.696 16.2), and a
     CHOICE's alternative takes the CHOICE's place once its tag is written (20.1).

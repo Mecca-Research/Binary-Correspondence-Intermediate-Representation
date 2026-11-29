@@ -12188,6 +12188,23 @@ def test_the_twin_holds_no_pointer_into_a_table_across_its_growth():
     assert f"cfront moving ok units={len(corpus)} " in run.stdout, run.stdout[-500:]
 
 
+# EM1-EM6 (the C subset audit, §4.7): `bcir_emit.c`, the plan-driven ASN.1 encoder, walked its schema trees by eleven
+# recursions R18 refuses -- the plan reader, the DEFAULT skip, a SEQUENCE OF's minimum cost, DER's measure and write
+# passes, BER's, JER's, OER's and PER's node walks and PER's CHOICE sort key and constrained-number length -- and
+# walks them on explicit stacks now, a frame per depth. `test_c_emit` holds the walks to the oracle's octets.
+def test_the_asn1_emitter_lowers_alike_on_both_rails():
+    """`bcir_emit.c` lowers with R1-R18 clean on both rails, to one digest: no call cycle is left in it."""
+    from bcir.frontends.cfront import compile_unit
+
+    text = open(os.path.join(_C, "bcir_emit.c"), encoding="utf-8").read()
+    r = compile_unit(text, check_clang=False, search_paths=[_C], filename="bcir_emit.c")
+    assert r.r18_ok and r.is_clean, r.diagnostics
+    if _CC:
+        exe = _build_frontend(_session_build_dir())
+        twin_summary, _emit = _c_run(exe, os.path.join(_C, "bcir_emit.c"))
+        assert twin_summary == _summary_line(r), (twin_summary, _summary_line(r))
+
+
 # CF-LIMITS: the bound CF-BUF set where the lexers read a name, held where the text enters before them -- the
 # preprocessors and the twin's driver. A macro name or a macro parameter is at most 63 characters on both rails
 # (`IDENT_MAX`, C11 5.2.4.1) and a longer one is refused for one reason wherever a directive reads one; the twin's

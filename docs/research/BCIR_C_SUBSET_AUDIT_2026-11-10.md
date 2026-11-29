@@ -945,6 +945,17 @@ every rung until its walk takes an explicit stack, as `bcir_per.c`'s length read
   cycle left: it lowers clean on both rails, to one digest, and the count is 66 of 68.** `bcir_emit.c` is the next of
   this kind, eleven walks; `bcir_cfront.c` stays outside.
 
+  **EM1-EM6 (2026-11-28): the emitter's eleven walks.** Each walk of the schema tree runs on an explicit stack in the
+  walker's own frame, one frame per depth, bounded by the plan format's depth of 32: the plan reader, the DEFAULT
+  skip, a SEQUENCE OF's minimum cost, DER's measure and write passes, and BER's, JER's, OER's and PER's value walks.
+  So do PER's CHOICE sort key and its indefinite length, which had called themselves. A call is a push, a tail call
+  takes its caller's place, and a return resumes the frame below, so every walk reads, writes, claims scratch and
+  refuses in the recursion's order. Held against the recursive build, linked beside it, over generated plans and
+  streams under every rule, short buffer, short scratch and depth cap, byte for byte (parse tables, octets, diagnostic
+  and scratch alike), and by a libFuzzer differential of the two. Against the oracle, sixty chains to the depth bound
+  and 300 seeded schemas with fragmented SEQUENCE OFs stand in the suite. **`bcir_emit.c` lowers clean on both rails,
+  to one digest, and the count is 67 of 68.** `bcir_cfront.c` is the one unit outside: its recursion is the parser.
+
 ### 4.8 CSUB-6, slice by slice
 
 **CSUB-6a: a call of 24 arguments, and a call through a member of a member (2026-11-28).**

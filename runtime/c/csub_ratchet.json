@@ -78,10 +78,7 @@
       "verdict": "clean"
     },
     "bcir_emit.c": {
-      "verdict": "blocked",
-      "blocker": "verify error: R18: recursive call cycle",
-      "construct": "the emitter's recursive descent over the schema tree (`der_write_full` and `der_write_content`, `per_node`, `jer_node`), which R18 refuses by design: the unit needs an explicit stack, as `bcir_per.c` did",
-      "rung": "outside"
+      "verdict": "clean"
     },
     "bcir_encode.c": {
       "verdict": "clean"
