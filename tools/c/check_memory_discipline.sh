@@ -46,6 +46,30 @@ case "$(uname -s 2>/dev/null || true)" in
   *) link_args=(-lm) ;;
 esac
 
+# The twin's parser recurses once per nesting level, to its depth cap (BCIR_MAXDEPTH, 1,200 levels), and at that depth
+# it takes more stack than the 1 MB Windows reserves for a program by default: cfront_sec_deepnest.c, compiled by the
+# --cfront-moving-in run below, needs about 1.1 MB at -O1 and overflows it, where Linux reserves 8 MB. So the harness
+# is linked to reserve Linux's 8 MB on Windows, in whichever spelling its linker reads: link.exe and lld-link take
+# `-stack:` (the dash form, which MSYS leaves alone where it would rewrite a leading `/` as a path), GNU ld `--stack`.
+# A linker that takes neither leaves the run to overflow, so the gate refuses rather than crash later.
+case "$(uname -s 2>/dev/null || true)" in
+  MINGW*|MSYS*|CYGWIN*)
+    printf 'int main(void) { return 0; }\n' > "${tmp}/stack-probe.c"
+    stack_flag=""
+    for flag in -Wl,-stack:8388608 -Wl,--stack,8388608; do
+      if "${CC_BIN}" "${host_defines[@]}" "${tmp}/stack-probe.c" "${flag}" -o "${tmp}/stack-probe" >/dev/null 2>&1; then
+        stack_flag="${flag}"
+        break
+      fi
+    done
+    if [ -z "${stack_flag}" ]; then
+      echo "memory-discipline: the linker takes no spelling of an 8 MB stack reserve (-stack:, --stack)" >&2
+      exit 1
+    fi
+    link_args+=("${stack_flag}")
+    ;;
+esac
+
 "${PYTHON}" "${ROOT}/tools/c/check_memory_discipline.py"
 
 strict=(-std=c11 -Wall -Wextra -Wpedantic -Werror "${host_defines[@]}" -I "${C}")
