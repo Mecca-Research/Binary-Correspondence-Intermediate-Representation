@@ -194,6 +194,32 @@ COND_TOO_DEEP = "conditional nesting too deep"
 MAX_PRESUMED_LINE = 2147483647
 PRESUMED_RANGE = "presumed line number is out of range"
 
+#: The standard pragmas (C11 6.10.6p2, 7.3.4, 7.6.1, 7.12.2; C23 7.6.2-7.6.3), read before macro replacement: a
+#: `#pragma STDC` or a `_Pragma("STDC ...")` of a name here and one of the switches is written out as the marker
+#: `PRAGMA_STDC_MARKER + NAME + "_" + SWITCH`, which the parser takes at file scope or at the start of a compound
+#: statement (`cparse._claim_pragmas`), and has no effect on lowering: the rails never contract `a * b + c` (two
+#: claims), which ON permits and OFF forbids, and assume the default floating-point environment, which FENV_ACCESS OFF
+#: states. Every other STDC pragma is refused in Clang's words, as the twin's `pragma_stdc` refuses it (CSUB-6b): the
+#: rails model no floating-point environment, so FENV_ACCESS ON and C23's FENV_ROUND and FENV_DEC_ROUND are none of
+#: theirs. A pragma of any other namespace is accepted and has no effect, as before.
+PRAGMA_STDC_MARKER = "__bcir_pragma_stdc_"
+PRAGMA_STDC_NAMES = ("FP_CONTRACT", "FENV_ACCESS", "CX_LIMITED_RANGE")
+PRAGMA_STDC_SWITCHES = ("ON", "OFF", "DEFAULT")
+PRAGMA_STDC_ROUNDING = ("FENV_ROUND", "FENV_DEC_ROUND")
+PRAGMA_STDC_UNKNOWN = "unknown pragma in STDC namespace"
+PRAGMA_STDC_SWITCH = "expected 'ON' or 'OFF' or 'DEFAULT' in pragma"
+PRAGMA_STDC_EXTRA = "expected end of directive in pragma"
+PRAGMA_STDC_NO_FENV = "is not supported: the rails model no floating-point environment"
+PRAGMA_OPERAND = "_Pragma takes a parenthesized string literal"
+PRAGMA_STDC_PLACE = "can only appear at file scope or at the start of a compound statement"
+
+
+def pragma_stdc_place(marker: str) -> str:
+    """The refusal of the standard pragma whose marker is `marker` where it may not appear (C11 7.12.2p2, 7.6.1p2,
+    7.3.4p2), in Clang's words: the parser's (`cparse._claim_pragmas`) and the twin's (`pragma_misplaced`)."""
+    name = marker[len(PRAGMA_STDC_MARKER) :].rsplit("_", 1)[0]
+    return f"'#pragma STDC {name}' {PRAGMA_STDC_PLACE}"
+
 
 @dataclass
 class Macro:
@@ -525,7 +551,13 @@ class Preprocessor:
             self._line(rest)
         elif op in ("error",):
             raise CPPError(f"#error {self._expand_text(rest)}")
-        elif op in ("warning", "pragma", ""):
+        elif op == "pragma":
+            marker = _pragma_stdc(
+                rest
+            )  # a standard pragma's line in the output; any other has no effect
+            if marker:
+                self._out(out, marker)
+        elif op in ("warning", ""):
             pass  # accepted, no effect on lowering
         else:
             raise CPPError(f"unknown directive #{op}")
@@ -780,10 +812,22 @@ class Preprocessor:
             elif _is_id(t) and t in _DYNAMIC:  # __FILE__ / __LINE__ (a #define wins)
                 t = self._dynamic_value(t)
             elif t == "_Pragma" and stack and stack[-1][0] == "(":
-                self._collect_args(
-                    stack, top
-                )  # _Pragma("..."): a lowering no-op (like #pragma) -- consume
-                continue
+                # `_Pragma("...")` is the pragma its destringized operand spells (C11 6.10.9): a standard one leaves its
+                # marker in the text, where the directive leaves it a line; any other, nothing. Its one operand is
+                # replaced first, as an argument is prescanned (Clang and GCC read `_Pragma(S(STDC FP_CONTRACT OFF))`
+                # of `#define S(x) #x`), and must then be a string literal (the twin's `ppx_rescan_step`)
+                args = self._collect_args(stack, top)[0]
+                if len(args) != 1:
+                    raise CPPError(PRAGMA_OPERAND)
+                if depth >= _MAX_PRESCAN_DEPTH:
+                    raise CPPError(EXPANSION_TOO_DEEP)
+                text = _destringize(_pragma_operand(self._rescan(list(args[0]), False, depth + 1)))
+                if text is None:
+                    raise CPPError(PRAGMA_OPERAND)
+                marker = _pragma_stdc(text)
+                if not marker:
+                    continue
+                t, hs = marker, _NO_HIDE
             self._charge(_width(t))
             out.append((t, hs, ws))
         return out
@@ -1214,6 +1258,69 @@ def _pastes(prev: str, t: str) -> bool:
     if b == "'" and a in "LuU8":  # a word that may be an encoding prefix (CF-PPARITH)
         return True
     return a == "." and _digit(b)
+
+
+def _pragma_stdc(text: str) -> str | None:
+    """The marker a pragma whose text after `pragma` is `text` writes out (`PRAGMA_STDC_MARKER`), or None for one not
+    in the STDC namespace, which has no effect; a standard pragma the rails do not take is refused. Its tokens are read
+    as written: no macro replaces a word of one (C11 6.10.6p2). The twin's `pragma_stdc`."""
+    toks = _tokens(text)
+    if not toks or toks[0] != "STDC":
+        return None
+    name = toks[1] if len(toks) > 1 else ""
+    if name in PRAGMA_STDC_ROUNDING:
+        raise CPPError(f"pragma STDC {name} {PRAGMA_STDC_NO_FENV}")
+    if name not in PRAGMA_STDC_NAMES:
+        raise CPPError(PRAGMA_STDC_UNKNOWN)
+    switch = toks[2] if len(toks) > 2 else ""
+    if switch not in PRAGMA_STDC_SWITCHES:
+        raise CPPError(PRAGMA_STDC_SWITCH)
+    if len(toks) > 3:
+        raise CPPError(PRAGMA_STDC_EXTRA)
+    if name == "FENV_ACCESS" and switch == "ON":
+        raise CPPError(f"pragma STDC FENV_ACCESS ON {PRAGMA_STDC_NO_FENV}")
+    return f"{PRAGMA_STDC_MARKER}{name}_{switch}"
+
+
+def _pragma_operand(arg: list) -> str:
+    """The spelling of `_Pragma`'s one argument when it is one token, or an encoding prefix and the string literal
+    written against it (`L"..."`, which each preprocessor reads as two tokens); else "" (no string literal)."""
+    if len(arg) == 1:
+        return arg[0][0]
+    if (
+        len(arg) == 2
+        and arg[0][0] in ("u8", "L", "u", "U")
+        and arg[1][0].startswith('"')
+        and not arg[1][2]
+    ):
+        return arg[0][0] + arg[1][0]
+    return ""
+
+
+def _destringize(lit: str) -> str | None:
+    """`_Pragma`'s operand (C11 6.10.9p1): the string literal `lit` with its encoding prefix and its quotes deleted,
+    each `\\"` a `"` and each `\\\\` a `\\`, then its comments replaced (phase 3, `_strip_comments`); None when `lit` is no
+    string literal, or one its line ends before it closes. The twin's `destringize`."""
+    body = lit
+    for pfx in ("u8", "L", "u", "U"):
+        if body.startswith(pfx + '"'):
+            body = body[len(pfx) :]
+            break
+    if not body.startswith('"'):
+        return None
+    out, i, n = [], 1, len(body)
+    while i < n:
+        ch = body[i]
+        if ch == "\\" and i + 1 < n:
+            nx = body[i + 1]
+            out.append(nx if nx in '"\\' else ch + nx)
+            i += 2
+        elif ch == '"':
+            return _strip_comments("".join(out)) if i == n - 1 else None
+        else:
+            out.append(ch)
+            i += 1
+    return None
 
 
 def _join(toks: list[str]) -> str:

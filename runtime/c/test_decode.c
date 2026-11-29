@@ -11,6 +11,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* M17 stated in the source as well as in the flags: no floating-point contraction in this unit (C11 7.12.2), which the
+ * manifest's -ffp-contract=off also holds every build to. GCC does not implement the pragma and warns on it
+ * (-Wunknown-pragmas), so it reads the flag alone; Clang and the verified compiler's two rails read it here (CSUB-6b). */
+#if defined(__clang__) || !defined(__GNUC__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #include "bcir_decode.h"
 
 static double *rd(int n) {

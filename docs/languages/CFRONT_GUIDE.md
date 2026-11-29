@@ -523,7 +523,7 @@ _mm_sfence();                      //                   store (release) fence ->
 - `_Thread_local` globals and `static _Thread_local` locals: each thread has its own object, and both emits
   keep the storage class.
 - The preprocessor: `#include`/`#embed`, conditionals, object/function-like + variadic macros, the
-  predefined macros, `#line`, `_Pragma`, and the `__has_*` feature-test operators. A `#include`, `#embed`,
+  predefined macros, `#line`, `_Pragma`, the standard pragmas, and the `__has_*` feature-test operators. A `#include`, `#embed`,
   `__has_include` or `__has_embed` operand written as a header name, `"..."` or `<...>`, is read as it stands, no macro
   replaced inside it; any other operand is macro-expanded and must then be one (C11 6.10.2), so `#include HDR` and
   `#include S(h.h)` read the header they compute (CF-INCLUDEX). `__has_embed` gives C23's three answers: 1 for a
@@ -756,6 +756,13 @@ These are reported as diagnostics, or — with `--fallback` — as a fallback-to
   is a new-line (translation phase 1) and a lone `\r` white space, so a CRLF unit lowers to its LF twin's digest, and a
   `\x1c` or `\x1e` in code is `unexpected character` and a NEL or U+2028 `NONASCII` on both (CF-PPSPLITS). A call
   carries at most 24 arguments on both rails (CF-CALLARGS, CSUB-6a).
+- The standard pragmas (CSUB-6b): `#pragma STDC FP_CONTRACT`, `FENV_ACCESS` and `CX_LIMITED_RANGE` with ON, OFF or
+  DEFAULT, by the directive or by `_Pragma`, whose operand is replaced first. Each is taken at file scope and at the
+  start of a compound statement, and refused anywhere else, in Clang's words. It has no effect on lowering: the rails
+  never contract `a * b + c` and assume the default floating-point environment, so FENV_ACCESS ON and C23's
+  FENV_ROUND and FENV_DEC_ROUND are refused, as are an unknown name, a missing or macro-written switch and words past
+  it. A pragma of any other namespace has no effect. `#embed`'s output is a line of its own on both rails
+  (CF-EMBEDLINE).
 - An assignment used as a value of a device object -- a `volatile` object, or any member of a struct that holds
   volatile storage reached through a pointer -- and a prefix step of one that narrows (`++*c` of a
   `volatile uint8_t *`): its value would be a second device access. A bitfield of a device region stepped. Both rails

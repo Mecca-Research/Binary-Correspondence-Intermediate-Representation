@@ -113,8 +113,8 @@
       "expects": "test_the_preprocessors_share_their_expansion_bounds",
       "label": "PE15 oracle: prescan depth off by one",
       "path": "bcir/frontends/cfront/cpp.py",
-      "old": "                if depth >= _MAX_PRESCAN_DEPTH:",
-      "new": "                if depth > _MAX_PRESCAN_DEPTH:"
+      "old": "                if depth >= _MAX_PRESCAN_DEPTH:\n                    raise CPPError(EXPANSION_TOO_DEEP)\n                prescanned[p] = self._rescan(list(amap[p]), False, depth + 1)",
+      "new": "                if depth > _MAX_PRESCAN_DEPTH:\n                    raise CPPError(EXPANSION_TOO_DEEP)\n                prescanned[p] = self._rescan(list(amap[p]), False, depth + 1)"
     },
     {
       "expects": "test_the_preprocessors_give_one_answer_on_generated_macro_programs",

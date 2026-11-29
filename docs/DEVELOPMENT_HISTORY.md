@@ -313,6 +313,53 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — CSUB-6b: `#pragma STDC` on both rails; the decode and train kernels state M17 in their source.**
+  - **The standard pragmas.** Both preprocessors dropped every `#pragma` and `_Pragma(...)`, so `#pragma STDC
+    FENV_ACCESS ON` -- a unit relying on rounding modes and exception flags -- lowered as though it were absent.
+    - Each now reads `#pragma STDC` of FP_CONTRACT, FENV_ACCESS or CX_LIMITED_RANGE, with ON, OFF or DEFAULT, before
+      macro replacement (C11 6.10.6p2). `_Pragma`'s one operand is replaced first, as Clang and GCC read
+      `_Pragma(S(STDC FP_CONTRACT OFF))`, then destringized and its comments replaced (6.10.9).
+    - A taken one is written out as the marker `__bcir_pragma_stdc_NAME_SWITCH`, as `__bcir_builtin` marks a standard
+      header's typedef.
+    - Every other standard pragma is refused in Clang's words: an unknown name; a missing, unknown or macro-written
+      switch; words past the switch; and FENV_ACCESS ON, FENV_ROUND and FENV_DEC_ROUND, whose floating-point
+      environment neither rail models. A `_Pragma` whose operand is no string literal is refused too.
+    - A pragma of any other namespace has no effect, as before.
+  - **Where one may appear.** Both parsers take the marker at file scope and at the start of a compound statement:
+    a function's body, a block, an `if`'s or a loop's, a `switch`'s and a statement expression's (C11 7.12.2p2).
+    - Anywhere else it is refused at the first look at it (the oracle's `peek` and `nxt`, the twin's `pk` and `adv`),
+      in Clang's words: `'#pragma STDC FP_CONTRACT' can only appear at file scope or at the start of a compound
+      statement`.
+    - A marker no look reached is refused once the unit is read. In the oracle's recovering parse that is one a resync
+      skipped. The twin's scan is a backstop: no unit reaches it, as every marker the twin passes is looked at first.
+    - The recovering parse reports a misplaced one and goes on as though it were not written.
+  - **No lowering effect.** The rails never contract `a * b + c` (two claims), which ON permits and OFF forbids, and
+    assume the default environment, which FENV_ACCESS OFF states. A taken pragma lowers to the digest of the unit
+    without it.
+  - **M17 in the source.** `bcir_decode.c`, `bcir_train.c` and `test_decode.c` state `#pragma STDC FP_CONTRACT OFF` at
+    file scope, under `#if defined(__clang__) || !defined(__GNUC__)`: GCC does not implement the pragma and warns on
+    it, so it reads the flag. M17 now holds each source to stating it.
+    - Under Clang 23 and 18 at -O2 with FMA, each compiles to the same object under -ffp-contract=on and =off.
+    - Without the pragma, `on` fuses 56 multiply-adds in the decode kernels and 50 in the train kernels (x86-64,
+      Clang 23).
+  - **CF-EMBEDLINE.** The twin's `#embed` wrote its numbers without ending the line, so the next line's first token
+    ran onto the last of them (`66` then `7` read `667`). The oracle writes the directive's output as a line of its
+    own, and the twin now ends the line too.
+  - **Evidence.**
+    - `test_the_standard_pragmas_are_read_alike_on_both_rails`: 14 taken forms and 5 of no standard name lower alike
+      to the bare unit's digest, and the two preprocessors spell the same tokens. 20 forms are refused alike. Clang
+      takes and refuses each as the rails do, but for FENV_ACCESS ON, which it models.
+    - `test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails`: 8 places taken and
+      10 refused, each as Clang 23 decides. `a * b + c` under OFF runs as Clang's build on both rails' emits.
+    - `test_a_standard_pragma_a_resync_passes_is_refused_once_the_unit_is_read`,
+      `test_the_contraction_free_kernels_state_their_pragma_and_lower_alike_on_both_rails` and
+      `test_an_embed_directive_ends_its_line_on_both_rails`.
+    - M17's `test_each_contraction_free_source_states_the_pragma` and
+      `test_the_pragma_holds_the_contraction_free_sources_under_clang_whatever_the_flag`.
+  - **Standing faults.** `cfront-stdcpragma.json`, SP1-SP28, each swept RED.
+  - **Not claimed.** The emits carry no pragma. Each splits `a * b` from `+ c`, which `on` never fuses. Under `fast`,
+    GCC's default outside ISO mode, a build's own flags decide, as M17 holds the kernels' builds to `off`.
+
 - **2026-11-28 — EM6: PER's walks on explicit stacks; the emitter under the verified compiler.**
   - PER's value walk holds a SEQUENCE's presence bitmap and a SEQUENCE OF's segments in its frames.
     - `per_next_length` writes each segment's determinant (X.691 11.9): a constrained length, a fragment of 16K

@@ -41,7 +41,9 @@ const char *bcir_opcode_name(bcir_opcode op) {
 }
 
 /* --- lexer --------------------------------------------------------------- */
-typedef enum { T_ID, T_INT, T_FLT, T_STR, T_PUN, T_END } tkind;
+typedef enum { T_ID, T_INT, T_FLT, T_STR, T_PUN, T_END,
+               T_PRAGMA                       /* a standard pragma's marker (`pragma_retag`); its `v` is 1 once taken */
+             } tkind;
 typedef struct { tkind k; const char *s; int n; long long v; } tok;
 
 /* The most tokens a unit lexes to, less one (the T_END sentinel's slot): past it the compile is refused as `input too
@@ -743,7 +745,14 @@ static const tok BCIR_TOK_END = { T_END, "", 0, 0 };
  * index yields the T_END sentinel, never an out-of-array read. Every `c->t[c->i+k]` lookahead and every
  * unbounded scan (`j+=2` member chains) routes through this so the parser is OOB-read-safe at the tail. */
 static const tok *tat(CC *c,int idx){ return (idx>=0 && idx<=c->nt) ? &c->t[idx] : &BCIR_TOK_END; }
-static tok *pk(CC *c){return (c->i>=0 && c->i<=c->nt) ? &c->t[c->i] : (tok *)&BCIR_TOK_END;}
+static void pragma_misplaced(CC *c,const tok *t);
+/* The current token. A standard pragma's marker looked at here is where no statement or declaration may begin with one:
+ * refused (`pragma_misplaced`), the parse then at its end (CSUB-6b; the oracle's `peek`). */
+static tok *pk(CC *c){
+  tok *t=(c->i>=0 && c->i<=c->nt) ? &c->t[c->i] : (tok *)&BCIR_TOK_END;
+  if(t->k==T_PRAGMA){ pragma_misplaced(c,t); return (tok *)&BCIR_TOK_END; }
+  return t;
+}
 static int is(CC *c,const char *s){tok *t=pk(c);return (int)strlen(s)==t->n&&!strncmp(t->s,s,t->n);}
 static int tok_is(const tok *t,const char *s){return (int)strlen(s)==t->n&&!strncmp(t->s,s,t->n);}
 /* `( "a" )` -- a parenthesized string literal, or run of adjacent ones, is the literal (C11 6.5.1p5). Where an
@@ -769,9 +778,38 @@ static void str_unparen(CC *c){
 static int isk(CC *c,tkind k){return pk(c)->k==k;}
 static tok adv(CC *c){
   if(c->i<0 || c->i>c->nt) return BCIR_TOK_END;   /* never index past the T_END slot at c->t[nt] */
+  if(c->t[c->i].k==T_PRAGMA){ pragma_misplaced(c,&c->t[c->i]); return BCIR_TOK_END; }   /* as `pk` refuses it */
   return c->t[c->i++];                            /* (clamping i to nt keeps a runaway parser in-bounds) */
 }
 static void fail(CC *c,const char *m){if(!c->failed){snprintf(c->err,sizeof c->err,"%s",m);c->failed=1;}}
+/* The standard pragmas (C11 6.10.6p2; bcir_cpp.c's `pragma_stdc`): the preprocessor writes each as the marker
+ * `__bcir_pragma_stdc_NAME_SWITCH`, which lexes as a word. A token of its own kind from here (`pragma_retag`), it is
+ * taken at file scope and at the start of a compound statement, before its first declaration or statement (C11
+ * 7.12.2p2, 7.6.1p2, 7.3.4p2: `pragma_claim`), and refused anywhere else, at the first look at it (`pk`, `adv`) or, past
+ * one no look reached, once the unit is read (`pragma_unclaimed`), in Clang's words (the oracle's `pragma_stdc_place`).
+ * It has no effect on lowering: the rails never contract. */
+#define CC_PRAGMA_MARKER "__bcir_pragma_stdc_"
+#define CC_PRAGMA_MARKER_LEN 19
+static void pragma_misplaced(CC *c,const tok *t){
+  char msg[160]; int n=t->n-CC_PRAGMA_MARKER_LEN;
+  const char *name=t->s+CC_PRAGMA_MARKER_LEN;
+  while(n>0 && name[n-1]!='_') n--;              /* the name, its `_SWITCH` cut */
+  if(n>0) n--;
+  snprintf(msg,sizeof msg,"'#pragma STDC %.*s' can only appear at file scope or at the start of a compound statement",
+           n,name);
+  fail(c,msg);
+}
+static void pragma_retag(CC *c){
+  for(int j=0;j<c->nt;j++)
+    if(c->t[j].k==T_ID && c->t[j].n>CC_PRAGMA_MARKER_LEN && !memcmp(c->t[j].s,CC_PRAGMA_MARKER,CC_PRAGMA_MARKER_LEN)){
+      c->t[j].k=T_PRAGMA; c->t[j].v=0; }
+}
+static void pragma_claim(CC *c){
+  while(c->i>=0 && c->i<c->nt && c->t[c->i].k==T_PRAGMA){ c->t[c->i].v=1; c->i++; }
+}
+static void pragma_unclaimed(CC *c){
+  for(int j=0;j<c->nt && !c->failed;j++) if(c->t[j].k==T_PRAGMA && !c->t[j].v) pragma_misplaced(c,&c->t[j]);
+}
 static int eat(CC *c,const char *s){if(is(c,s)){c->i++;return 1;}
   if(c->step_stop && c->i==c->step_stop && s[0]==';' && !s[1]) return 1;   /* a for-step piece's end (CF-STEP) */
   fail(c,s);return 0;}
@@ -9414,7 +9452,7 @@ static void scope_wrap(CC *c,size_t at){
 }
 static void p_block(CC *c){            /* `{ stmts }` or a single statement */
   if(ENTER_REC(c)){ LEAVE_REC(c); return; }   /* depth guard: p_block<->p_stmt nesting cycle */
-  if(is(c,"{")){c->i++; int env_mark=c->nenv, ec_mark=c->nec;   /* a block is a scope: its locals, enumerators
+  if(is(c,"{")){c->i++; pragma_claim(c); int env_mark=c->nenv, ec_mark=c->nec;   /* a block is a scope: its locals, enumerators
                                                 * and enumeration tags (CF-CONSTEXPR2) do not leak out */
     size_t at=c->fn?c->fn->n_claims:0; int outer_vla=c->vla_block; c->vla_block=0;   /* its own VLAs, not an inner block's */
     while(!is(c,"}")&&!isk(c,T_END)&&!c->failed)p_stmt(c);
@@ -9680,7 +9718,7 @@ static BCIR_NOINLINE void p_switch(CC *c){
   c->i++; eat(c,"(");
   uint32_t disc=p_expr(c);
   if(!cond_value_ok(c,disc,1)) return;   /* an integer (CF-STRUCTCOND) */
-  eat(c,")"); eat(c,"{");
+  eat(c,")"); eat(c,"{"); pragma_claim(c);   /* a switch's body is a compound statement too */
   marker(c,"c.switch",disc,1);
   int base=c->sw_base, bits=c->sw_bits, sgn=c->sw_sgn, dflt=c->sw_default;
   c->sw_base=c->nswv; c->sw_default=0; switch_promoted(res_of(c->fn,disc),&c->sw_bits,&c->sw_sgn);
@@ -10461,6 +10499,7 @@ static int bare_member_tokens(CC *c, int start, int end){
  * and re-parsed as an expression to capture its value. The cursor is at the opening `(`. */
 static uint32_t p_stmt_expr(CC *c){
   c->i++; c->i++;                        /* consume `(` then `{` */
+  pragma_claim(c);                       /* a statement expression's compound statement */
   int env_mark=c->nenv;                  /* a statement expression is a scope: its locals do not leak */
   int last_save=-1;
   int last_end=-1;
@@ -10698,6 +10737,7 @@ static int p_func(CC *c, bcir_func *fn) {
     return 2;
   }
   if(!eat(c,"{"))return 1;
+  pragma_claim(c);          /* the standard pragmas that open the body */
   int ec_mark=c->nec;       /* the body's enumerators end with it (CF-CONSTEXPR2) */
   scan_mutations(c,c->i);   /* §5.12 extent-stability pre-pass over the body (cursor is just past `{`) */
   for(int k=0;k<c->n_vlaext;k++){          /* §5.12 resolve the deferred VLA-param extent bindings: bind `a` to
@@ -12772,8 +12812,11 @@ static int compile_target_mode(bcir_cfront_context *context, const char *src, co
                                            * a silent truncation + partial mis-compile; the oracle's lexer
                                            * refuses the same count (`clex.MAX_TOKENS`, CF-PPLIMITS) */
     return cfront_failure(context,out,"input too large"); }
+  pragma_retag(c);                         /* a standard pragma's marker, a token of its own (CSUB-6b) */
   str_unparen(c);                          /* `= ("abc")` is `= "abc"` (CF-PARENSTR) */
-  while(!isk(c,T_END)&&!c->failed){       /* no fixed function ceiling -- the unit list grows */
+  for(;;){                                /* no fixed function ceiling -- the unit list grows */
+    pragma_claim(c);                        /* the standard pragmas at file scope, between two items */
+    if(isk(c,T_END)||c->failed) break;
     c->fscope=1;                            /* a file-scope item: its `typeof` of an expression no scope types */
     c->nenv=0;                              /* file scope binds no block-scope name: a function's parameters, left in
                                              * `env` after its body, must not hide an enumerator a later file-scope
@@ -12816,6 +12859,7 @@ static int compile_target_mode(bcir_cfront_context *context, const char *src, co
     fn->reproducible=(uint8_t)lead_repro;   /* the C23 hint consumed just above (A1.3); emit drops it */
     out->unit.n_funcs++;
   }
+  if(!c->failed) pragma_unclaimed(c);     /* a marker a scan passed over, which no place took */
   if(c->failed)return cfront_failure(context,out,c->err);
   /* A call made before any declaration of its callee: C99 dropped the implicit declaration (C11 6.5.1p2), and
    * the call was typed by a default no declaration gives -- a `uint64_t` callee's result read as `uint32_t`. A

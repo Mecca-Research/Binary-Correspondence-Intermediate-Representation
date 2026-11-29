@@ -50,6 +50,9 @@ _CC = __import__("bcir.toolchain", fromlist=["host_c_compiler"]).host_c_compiler
 #: CMake, for the scopes' twin under `cmake -P` (None: that witness returns early); a capability
 #: check_tests.py reads.
 _CMAKE = shutil.which("cmake")
+#: Clang, which reads `#pragma STDC FP_CONTRACT` (GCC does not implement it): the pragma's witness builds with it
+#: (None: it returns early); a capability check_tests.py reads.
+_CLANG = shutil.which("clang")
 
 _TREE = None
 
@@ -1662,6 +1665,96 @@ def test_the_manifests_options_build_the_kernels_without_contraction():
             f"the hostile default ({' '.join(hostile)}) moved no byte without the manifest's options: "
             "the witness cannot tell contraction from its absence under this compiler"
         )
+
+
+def test_each_contraction_free_source_states_the_pragma():
+    """M17's in-source half (CSUB-6b): each contraction-free source states `#pragma STDC FP_CONTRACT OFF` on a line of
+    its own -- the tree's three all do -- and one that states it nowhere is a finding naming it, while the pragma
+    switched on, commented out, run on past its switch or of another name states nothing."""
+    import copy
+
+    tree = _tree()
+    assert tree.contraction_pragma == dict.fromkeys(manifest_tool.CONTRACTION_FREE, True), (
+        tree.contraction_pragma
+    )
+    assert [f for f in manifest_tool.check(_manifest(), tree) if f.startswith("M17:")] == []
+    stated = manifest_tool.CONTRACTION_PRAGMA
+    assert stated.search(
+        "#if defined(__clang__) || !defined(__GNUC__)\n#pragma STDC FP_CONTRACT OFF\n#endif\n"
+    )
+    assert stated.search("  #  pragma  STDC\tFP_CONTRACT OFF \n")
+    for text in (
+        "#pragma STDC FP_CONTRACT ON\n",
+        "// #pragma STDC FP_CONTRACT OFF\n",
+        "#pragma STDC FP_CONTRACT OFF x\n",
+        "#pragma STDC FENV_ACCESS OFF\n",
+        "x; #pragma STDC FP_CONTRACT OFF\n",
+    ):
+        assert not stated.search(text), text
+    for source in manifest_tool.CONTRACTION_FREE:
+        lacking = copy.copy(tree)
+        lacking.contraction_pragma = {**tree.contraction_pragma, source: False}
+        findings = [f for f in manifest_tool.check(_manifest(), lacking) if f.startswith("M17:")]
+        assert findings == [
+            f"M17: runtime/c/{source} does not state #pragma STDC FP_CONTRACT OFF in its own source "
+            "(the flag alone holds it; CSUB-6b)"
+        ], findings
+
+
+def test_the_pragma_holds_the_contraction_free_sources_under_clang_whatever_the_flag():
+    """M17's in-source half, built (CSUB-6b): under Clang, which reads the pragma, each contraction-free source compiles
+    to the same object whether its flag says -ffp-contract=on or =off, at -O2 with the target's fused multiply-add
+    (-mfma on x86-64; aarch64 has it in its base set). The control proves it is the pragma that holds it (L2): the
+    same text with the pragma's line removed compiles to two different objects, Clang fusing where `on` lets it (56
+    multiply-adds in the decode kernels and 50 in the train kernels on x86-64, Clang 23). It returns early without
+    Clang, on Windows, and on a machine with neither instruction set."""
+    if _CLANG is None or platform.system() == "Windows":
+        return
+    fma = {"x86_64": ["-mfma"], "amd64": ["-mfma"], "aarch64": [], "arm64": []}.get(
+        platform.machine().lower()
+    )
+    if fma is None:
+        return
+    c_dir = _ROOT / "runtime" / "c"
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for source in manifest_tool.CONTRACTION_FREE:
+            control = work / source
+            control.write_text(
+                manifest_tool.CONTRACTION_PRAGMA.sub(
+                    "", (c_dir / source).read_text(encoding="utf-8")
+                ),
+                encoding="utf-8",
+            )
+            for unit, held in ((c_dir / source, True), (control, False)):
+                objects = []
+                for mode in ("on", "off"):
+                    obj = work / f"{source}.{held}.{mode}.o"
+                    built = subprocess.run(
+                        [
+                            _CLANG,
+                            "-std=c11",
+                            "-O2",
+                            *fma,
+                            f"-ffp-contract={mode}",
+                            "-I",
+                            str(c_dir),
+                            "-c",
+                            str(unit),
+                            "-o",
+                            str(obj),
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    assert built.returncode == 0, (source, mode, built.stderr)
+                    objects.append(obj.read_bytes())
+                assert (objects[0] == objects[1]) is held, (
+                    source,
+                    "the pragma did not hold it"
+                    if held
+                    else "the control did not fuse: the witness cannot tell",
+                )
 
 
 def test_the_closure_is_dependents_first_and_once():

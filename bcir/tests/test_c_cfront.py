@@ -12205,6 +12205,285 @@ def test_the_asn1_emitter_lowers_alike_on_both_rails():
         assert twin_summary == _summary_line(r), (twin_summary, _summary_line(r))
 
 
+# CSUB-6b: the standard pragmas on both rails (C11 6.10.6p2, 6.10.9, 7.3.4, 7.6.1, 7.12.2). A `#pragma STDC` of
+# FP_CONTRACT, FENV_ACCESS or CX_LIMITED_RANGE with one of ON, OFF and DEFAULT, by the directive or by `_Pragma`, whose
+# one operand is replaced first, as Clang and GCC read it, is written out as the marker
+# `__bcir_pragma_stdc_NAME_SWITCH`; both parsers take it at file scope and at the start of a compound statement, as
+# Clang does, and refuse it anywhere else in Clang's words. It lowers to nothing: the rails never contract (`a * b +
+# c` is two claims) and assume the default floating-point environment. Every other standard pragma is refused.
+_STDC_SWITCH = "expected 'ON' or 'OFF' or 'DEFAULT' in pragma"
+_STDC_OPERAND = "_Pragma takes a parenthesized string literal"
+_STDC_NO_FENV = "is not supported: the rails model no floating-point environment"
+_STDC_PLACE = (
+    "'#pragma STDC {}' can only appear at file scope or at the start of a compound statement"
+)
+#: The standard pragmas both rails take at file scope, each by one spelling.
+_STDC_TAKEN = (
+    "#pragma STDC FP_CONTRACT OFF\n",
+    "#pragma STDC FP_CONTRACT ON\n",
+    "#pragma STDC FP_CONTRACT DEFAULT\n",
+    "#pragma STDC FENV_ACCESS OFF\n",
+    "#pragma STDC FENV_ACCESS DEFAULT\n",
+    "#pragma STDC CX_LIMITED_RANGE ON\n",
+    "#pragma STDC CX_LIMITED_RANGE OFF\n",
+    "#  pragma\tSTDC\tFP_CONTRACT\tOFF\t\n",
+    '_Pragma("STDC FP_CONTRACT OFF")\n',
+    '_Pragma(L"STDC FP_CONTRACT OFF")\n',
+    '_Pragma(u8"STDC /* a comment */ FP_CONTRACT OFF")\n',
+    "#define S(x) #x\n_Pragma(S(STDC FP_CONTRACT OFF))\n",
+    '#define OFF_TEXT "STDC FP_CONTRACT OFF"\n_Pragma(OFF_TEXT)\n',
+    '#define NC _Pragma("STDC FP_CONTRACT OFF")\nNC NC\n',
+)
+#: Pragmas of no standard name, which have no effect on either rail, as before: another namespace, a skipped group's.
+_STDC_OTHER = (
+    "#pragma STDCX anything\n",
+    "#pragma once\n",
+    '_Pragma("message(\\"hi\\")")\n',
+    "#if 0\n#pragma STDC FOO\n#endif\n",
+    '#define G(x) 1\nenum { E = G(_Pragma("STDC FOO")) };\n',
+)
+#: The standard pragmas both rails refuse, and the words they refuse each in.
+_STDC_REFUSED = (
+    ("#pragma STDC FOO ON\n", "unknown pragma in STDC namespace"),
+    ("#pragma STDC\n", "unknown pragma in STDC namespace"),
+    ("#pragma STDC 1 ON\n", "unknown pragma in STDC namespace"),
+    ("#pragma STDC FP_CONTRACT\n", _STDC_SWITCH),
+    ("#pragma STDC FP_CONTRACT on\n", _STDC_SWITCH),
+    ("#pragma STDC FP_CONTRACT (OFF)\n", _STDC_SWITCH),
+    ("#define X OFF\n#pragma STDC FP_CONTRACT X\n", _STDC_SWITCH),
+    ("#pragma STDC FP_CONTRACT OFF extra\n", "expected end of directive in pragma"),
+    ("#pragma STDC FP_CONTRACT OFF;\n", "expected end of directive in pragma"),
+    ("#pragma STDC FENV_ACCESS ON\n", f"pragma STDC FENV_ACCESS ON {_STDC_NO_FENV}"),
+    ("#pragma STDC FENV_ROUND FE_UPWARD\n", f"pragma STDC FENV_ROUND {_STDC_NO_FENV}"),
+    (
+        "#pragma STDC FENV_DEC_ROUND FE_DEC_DOWNWARD\n",
+        f"pragma STDC FENV_DEC_ROUND {_STDC_NO_FENV}",
+    ),
+    ('_Pragma("STDC FP_CONTRACT")\n', _STDC_SWITCH),
+    ('_Pragma("STDC FENV_ACCESS ON")\n', f"pragma STDC FENV_ACCESS ON {_STDC_NO_FENV}"),
+    ("_Pragma(x)\n", _STDC_OPERAND),
+    ("_Pragma()\n", _STDC_OPERAND),
+    ('_Pragma("a" "b")\n', _STDC_OPERAND),
+    ('_Pragma("a", "b")\n', _STDC_OPERAND),
+    ("_Pragma('a')\n", _STDC_OPERAND),
+    ('_Pragma(L "STDC FP_CONTRACT OFF")\n', _STDC_OPERAND),
+)
+_STDC_BODY = "#include <stdint.h>\nuint32_t f(uint32_t x) { return x * 3u + 1u; }\n"
+
+
+def _clang_takes(src: str, *flags: str) -> bool:
+    """Whether the host's Clang compiles `src` as C11 with every warning an error (the repository's builds)."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "u.c")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        run = subprocess.run(
+            [
+                shutil.which("clang"),
+                "-std=gnu11",
+                "-fsyntax-only",
+                "-Wall",
+                "-Werror",
+                *flags,
+                path,
+            ],
+            capture_output=True,
+            text=True,
+        )
+    return run.returncode == 0
+
+
+def test_the_standard_pragmas_are_read_alike_on_both_rails():
+    """CSUB-6b. Both preprocessors dropped every `#pragma` and `_Pragma(...)`, so `#pragma STDC FENV_ACCESS ON` -- a
+    unit relying on rounding modes and exception flags neither rail models -- lowered as though it were absent. Each
+    now reads a standard pragma before macro replacement (C11 6.10.6p2) and `_Pragma`'s operand after it, and writes a
+    taken one out as its marker: every form lowers alike, to the digest of the unit without it, and the two
+    preprocessors spell the same tokens. Each malformed or unmodelled one is refused alike, in Clang's words; Clang
+    refuses each too (every warning an error, as the repository builds), but for FENV_ACCESS ON, which it models."""
+    from bcir.frontends.cfront.clex import tokenize
+    from bcir.frontends.cfront.cpp import preprocess
+
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    plain = _lowers_alike(exe, _STDC_BODY)
+    for pragma in _STDC_TAKEN + _STDC_OTHER:
+        assert _lowers_alike(exe, pragma + _STDC_BODY) == plain, pragma
+    for pragma, why in _STDC_REFUSED:
+        _refused_alike(exe, pragma + _STDC_BODY, why)
+    if exe is not None:
+        with tempfile.TemporaryDirectory() as d:
+            cc = _build_bcir_cc(d)
+            path = os.path.join(d, "u.c")
+            for pragma in _STDC_TAKEN:
+                text = pragma + "int x;\n"
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                run = subprocess.run([cc, "-E", path], capture_output=True, text=True)
+                assert run.returncode == 0, (pragma, run.stderr)
+                ours = [(t.kind, t.text) for t in tokenize(preprocess(text, name=path))]
+                assert [(t.kind, t.text) for t in tokenize(run.stdout)] == ours, (
+                    pragma,
+                    run.stdout,
+                )
+                assert ours[0][1].startswith("__bcir_pragma_stdc_"), ours
+    if shutil.which("clang"):
+        quiet = ("-Wno-pragma-once-outside-header", "-Wno-#pragma-messages", "-Wno-unknown-pragmas")
+        for pragma in _STDC_TAKEN:
+            assert _clang_takes(pragma + _STDC_BODY), pragma
+        for pragma in _STDC_OTHER:
+            assert _clang_takes(pragma + _STDC_BODY, *quiet), pragma
+        for pragma, _why in _STDC_REFUSED:
+            assert _clang_takes(pragma + _STDC_BODY) is pragma.startswith(
+                ("#pragma STDC FENV_ACCESS ON", '_Pragma("STDC FENV_ACCESS ON")')
+            ), pragma
+
+
+#: A unit for each place a standard pragma may appear (file scope, the start of a compound statement), `@P` where it
+#: stands.
+_STDC_PLACES_TAKEN = {
+    "file scope": "@P#include <stdint.h>\n@Puint32_t g;\n@Puint32_t f(uint32_t a){ return a + g; }\n@P",
+    "a body": "#include <stdint.h>\nuint32_t f(uint32_t a){\n@P@P return a; }\n",
+    "an empty body": "void f(void){\n@P}\n",
+    "a block": "#include <stdint.h>\nuint32_t f(uint32_t a){ uint32_t b = a; {\n@P b++; } return b; }\n",
+    "an if": "#include <stdint.h>\nuint32_t f(uint32_t a){ if (a) {\n@P return 1u; } return a; }\n",
+    "a for": "#include <stdint.h>\nuint32_t f(uint32_t a){ for (uint32_t i = 0; i < 4u; i++) {\n@P a += i; } return a; }\n",
+    "a switch": "#include <stdint.h>\nuint32_t f(uint32_t a){ switch (a) {\n@P case 1: return 2u; } return a; }\n",
+    "a statement expression": "#include <stdint.h>\nuint32_t f(uint32_t a){ return ({\n@P a + 1u; }); }\n",
+}
+#: ... and for each place it may not, where both rails refuse it as Clang does.
+_STDC_PLACES_REFUSED = {
+    "after a declaration": "#include <stdint.h>\nuint32_t f(uint32_t a){ uint32_t b = a;\n@P return b; }\n",
+    "after a null statement": "#include <stdint.h>\nuint32_t f(uint32_t a){ ;\n@P return a; }\n",
+    "after a label": "#include <stdint.h>\nuint32_t f(uint32_t a){ L:\n@P return a; }\n",
+    "after a case label": "#include <stdint.h>\nuint32_t f(uint32_t a){ switch (a) { case 1:\n@P return 2u; } return a; }\n",
+    "in a struct": "#include <stdint.h>\nstruct s {\n@P uint32_t x; };\nuint32_t f(uint32_t a){ return a; }\n",
+    "in an initializer": "#include <stdint.h>\nuint32_t t[] = {\n@P 1u, 2u };\nuint32_t f(uint32_t a){ return t[a & 1u]; }\n",
+    "in a parameter list": "#include <stdint.h>\nuint32_t f(\n@Puint32_t a){ return a; }\n",
+    "in a declaration": '#include <stdint.h>\n#define NC _Pragma("STDC FP_CONTRACT OFF")\nuint32_t NC g;\nuint32_t f(uint32_t a){ return a + g; }\n',
+    "in an expression": '#include <stdint.h>\n#define NC _Pragma("STDC FP_CONTRACT OFF")\nuint32_t f(uint32_t a){ return a NC + 1u; }\n',
+    "in a sizeof": '#include <stdint.h>\n#define NC _Pragma("STDC FP_CONTRACT OFF")\nuint32_t f(uint32_t a){ return (uint32_t)sizeof(NC a, a); }\n',
+}
+
+
+def test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails():
+    """CSUB-6b. A standard pragma may appear at file scope or at the start of a compound statement, before its first
+    declaration or statement (C11 7.12.2p2, 7.6.1p2, 7.3.4p2): a function's body, a block, an `if`'s or a loop's, a
+    `switch`'s and a statement expression's. Both parsers take its marker there, where each unit lowers alike to the
+    digest of the unit without it, and refuse it anywhere else, at the first look at it, in Clang's words -- and
+    Clang takes and refuses each unit as the rails do. A unit `#pragma STDC FP_CONTRACT OFF` heads runs `a * b + c` as
+    Clang's build on both rails' emits wherever Clang would fuse it (on aarch64 by default), the pragma held."""
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    pragma = "#pragma STDC FP_CONTRACT OFF\n"
+    for where, unit in _STDC_PLACES_TAKEN.items():
+        src = unit.replace("@P", pragma)
+        assert _lowers_alike(exe, src) == _oracle(unit.replace("@P", ""))[0], where
+        if shutil.which("clang"):
+            assert _clang_takes(src), where
+    for where, unit in _STDC_PLACES_REFUSED.items():
+        src = unit.replace("@P", pragma)
+        _refused_alike(exe, src, _STDC_PLACE.format("FP_CONTRACT"), phase="PARSE")
+        if shutil.which("clang"):
+            assert not _clang_takes(src), where
+    for name in ("FENV_ACCESS OFF", "CX_LIMITED_RANGE DEFAULT"):
+        unit = _STDC_PLACES_REFUSED["after a declaration"].replace("@P", f"#pragma STDC {name}\n")
+        _refused_alike(exe, unit, _STDC_PLACE.format(name.split()[0]), phase="PARSE")
+    src = pragma + "double f(double a, double b, double c) { return a * b + c; }\n"
+    summary, r, entry = _oracle(src)
+    if exe is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "fma.c")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src)
+        twin_summary, twin_emit = _c_run(exe, path)
+    assert twin_summary == summary, (twin_summary, summary)
+    for rail, emit in (("oracle", "\n".join(r.emitted.values())), ("twin", twin_emit)):
+        assert _equiv(src, emit, entry) == "MATCH", (rail, emit)
+
+
+def test_a_standard_pragma_a_resync_passes_is_refused_once_the_unit_is_read():
+    """CSUB-6b. The oracle's recovering parse (the diagnostics entry) skips to a boundary past an error, reading what
+    it passes as ordinary tokens, so a misplaced marker in a skipped stretch is no look's: it is refused once the unit
+    is read (`_unclaimed_pragmas`), and reported once. One a look reaches is reported there and the parse goes on as
+    though it were not written, beside one claimed at the start of the block."""
+    from bcir.frontends.cfront.cparse import parse_with_recovery
+
+    marker = "__bcir_pragma_stdc_FENV_ACCESS_OFF"
+    _unit, diags = parse_with_recovery(f"int f(int x) {{ int y = x + ) {marker}; return y; }}\n")
+    messages = [d.message for d in diags]
+    assert messages[-1] == _STDC_PLACE.format("FENV_ACCESS") and len(messages) == 2, messages
+    _unit, diags = parse_with_recovery(
+        f"int f(int x) {{ {marker} int y = x; {marker} return y; }}\n"
+    )
+    assert [d.message for d in diags] == [_STDC_PLACE.format("FENV_ACCESS")], [
+        d.message for d in diags
+    ]
+
+
+def test_the_contraction_free_kernels_state_their_pragma_and_lower_alike_on_both_rails():
+    """CSUB-6b. The decode and train kernels state M17's contract in their source, `#pragma STDC FP_CONTRACT OFF` at
+    file scope (GCC, which does not implement it, keeps the manifest's flag): the runtime's units that state it are
+    those two, found by their text (M17's own list holds them by name, `test_build_manifest`), and each lowers with
+    R1-R18 clean on both rails, to the digest of its text without the pragma. Neither rail contracts, so this reads
+    the units and builds none of them with a C compiler."""
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    line = "\n#pragma STDC FP_CONTRACT OFF\n"
+    stated = []
+    for name in sorted(os.listdir(_C)):
+        if name.startswith("bcir_") and name.endswith(".c"):
+            with open(os.path.join(_C, name), encoding="utf-8") as fh:
+                if line in fh.read():
+                    stated.append(name)
+    assert len(stated) == 2, stated
+    for name in stated:
+        with open(os.path.join(_C, name), encoding="utf-8") as fh:
+            text = fh.read()
+        r = compile_unit(text, check_clang=False, search_paths=[_C], filename=name)
+        assert r.r18_ok and r.is_clean, (name, r.diagnostics)
+        bare = compile_unit(
+            text.replace(line, "\n"), check_clang=False, search_paths=[_C], filename=name
+        )
+        assert _summary_line(bare) == _summary_line(r), name
+        if exe is not None:
+            twin_summary, _emit = _c_run(exe, os.path.join(_C, name))
+            assert twin_summary == _summary_line(r), (name, twin_summary)
+
+
+def test_an_embed_directive_ends_its_line_on_both_rails():
+    """CF-EMBEDLINE. The twin's `#embed` wrote its numbers without ending the line, so the next line's first token ran
+    onto the last of them: `#embed` of `AB` and then a line `7 };` read `65, 667 };`, an initializer of two elements
+    where the oracle, which writes the directive's output as a line of its own, read three tokens after `66`. The twin
+    now ends the line too: the two preprocessors spell the same tokens wherever the next line starts."""
+    from bcir.frontends.cfront.clex import tokenize
+    from bcir.frontends.cfront.cpp import preprocess
+
+    if not _CC:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        cc = _build_bcir_cc(d)
+        with open(os.path.join(d, "two.bin"), "wb") as fh:
+            fh.write(b"AB")
+        with open(os.path.join(d, "none.bin"), "wb") as fh:
+            fh.write(b"")
+        path = os.path.join(d, "u.c")
+        for text in (
+            'int c[] = {\n#embed "two.bin"\n7 };\n',
+            'int c[] = {\n#embed "two.bin"\n, 7 };\n',
+            'int c[] = { 1,\n#embed "none.bin"\n2 };\n',
+            'unsigned char e[] = {\n#embed "two.bin"\n};\nint n = 3;\n',
+        ):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            run = subprocess.run([cc, "-E", path], capture_output=True, text=True)
+            assert run.returncode == 0, (text, run.stderr)
+            ours = [
+                (t.kind, t.text)
+                for t in tokenize(
+                    preprocess(text, name=path, embeds={"two.bin": b"AB", "none.bin": b""})
+                )
+            ]
+            assert [(t.kind, t.text) for t in tokenize(run.stdout)] == ours, (text, run.stdout)
+
+
 # CF-LIMITS: the bound CF-BUF set where the lexers read a name, held where the text enters before them -- the
 # preprocessors and the twin's driver. A macro name or a macro parameter is at most 63 characters on both rails
 # (`IDENT_MAX`, C11 5.2.4.1) and a longer one is refused for one reason wherever a directive reads one; the twin's

@@ -1,0 +1,215 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "--require",
+    "bcir.tests.test_build_manifest:_CLANG",
+    "bcir.tests.test_c_cfront:test_the_standard_pragmas_are_read_alike_on_both_rails",
+    "bcir.tests.test_c_cfront:test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+    "bcir.tests.test_c_cfront:test_a_standard_pragma_a_resync_passes_is_refused_once_the_unit_is_read",
+    "bcir.tests.test_c_cfront:test_the_contraction_free_kernels_state_their_pragma_and_lower_alike_on_both_rails",
+    "bcir.tests.test_c_cfront:test_an_embed_directive_ends_its_line_on_both_rails",
+    "bcir.tests.test_build_manifest:test_each_contraction_free_source_states_the_pragma",
+    "bcir.tests.test_build_manifest:test_the_pragma_holds_the_contraction_free_sources_under_clang_whatever_the_flag"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP1 the oracle takes a standard pragma of no standard name",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "    if name not in PRAGMA_STDC_NAMES:\n        raise CPPError(PRAGMA_STDC_UNKNOWN)",
+      "new": "    if name not in PRAGMA_STDC_NAMES and not name:\n        raise CPPError(PRAGMA_STDC_UNKNOWN)"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP2 the oracle takes FENV_ACCESS ON, whose environment neither rail models",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "    if name == \"FENV_ACCESS\" and switch == \"ON\":",
+      "new": "    if name == \"FENV_ACCESS\" and switch == \"OFF!\":"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP3 the oracle takes words past a standard pragma's switch",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "    if len(toks) > 3:\n        raise CPPError(PRAGMA_STDC_EXTRA)",
+      "new": "    if len(toks) > 4:\n        raise CPPError(PRAGMA_STDC_EXTRA)"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP4 the oracle reads `_Pragma`'s operand unreplaced",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "                text = _destringize(_pragma_operand(self._rescan(list(args[0]), False, depth + 1)))",
+      "new": "                text = _destringize(_pragma_operand(list(args[0])))"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP5 the oracle's directive writes no marker: a misplaced pragma lowers",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "            if marker:\n                self._out(out, marker)",
+      "new": "            if marker and False:\n                self._out(out, marker)"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP6 the twin takes a standard pragma of no standard name",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "  if (name < 0) { *why = PP_STDC_UNKNOWN; return -1; }",
+      "new": "  if (name < 0 && !n) { *why = PP_STDC_UNKNOWN; return -1; }\n  if (name < 0) name = 0;"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP7 the twin takes FENV_ACCESS ON, whose environment neither rail models",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "  if (name == 1 && sw == 0) {",
+      "new": "  if (name == 1 && sw == 7) {"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP8 the twin takes words past a standard pragma's switch",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "  if (s[i]) { *why = PP_STDC_EXTRA; return -1; }",
+      "new": "  if (0) { *why = PP_STDC_EXTRA; return -1; }"
+    },
+    {
+      "expects": "test_the_standard_pragmas_are_read_alike_on_both_rails",
+      "label": "SP9 the twin refuses a `_Pragma` of one string literal",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "    if (no == 1 && o[0].kind == 's') lit = o[0];",
+      "new": "    if (no == 1 && o[0].kind == 's' && o[0].len == 1u) lit = o[0];"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP10 the twin's directive writes no marker: a misplaced pragma lowers",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "          if(r>0){app(state,out,outcap,w,mk);app(state,out,outcap,w,\"\\n\");} }",
+      "new": "          if(r>1){app(state,out,outcap,w,mk);app(state,out,outcap,w,\"\\n\");} }"
+    },
+    {
+      "expects": "test_an_embed_directive_ends_its_line_on_both_rails",
+      "label": "SP11 the twin's `#embed` ends no line again (CF-EMBEDLINE)",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "          bcir_host_deallocate(&state->allocator,blob);\n          app(state,out,outcap,w,\"\\n\");",
+      "new": "          bcir_host_deallocate(&state->allocator,blob);\n          app(state,out,outcap,w,\"\");"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP12 the oracle takes no pragma at a compound statement's start",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "            self._claim_pragmas()  # a function's body, a block, a statement expression's",
+      "new": "            pass  # a function's body, a block, a statement expression's"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP13 the oracle takes no pragma at a switch's body's start",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "        self._claim_pragmas()  # a switch's body is a compound statement too",
+      "new": "        pass  # a switch's body is a compound statement too"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP14 the oracle takes no pragma before a unit's first item",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "        self.unit = unit\n        self._claim_pragmas()\n",
+      "new": "        self.unit = unit\n"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP15 the oracle refuses no pragma it looks at",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "        if k == 0 and tok.kind == \"PRAGMA\" and not self._syncing:",
+      "new": "        if k == 0 and tok.kind == \"PRAGMA!\" and not self._syncing:"
+    },
+    {
+      "expects": "test_a_standard_pragma_a_resync_passes_is_refused_once_the_unit_is_read",
+      "label": "SP16 the oracle refuses no pragma a resync passed",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "            if tok.kind == \"PRAGMA\" and j not in self._claimed:",
+      "new": "            if tok.kind == \"PRAGMA\" and j in self._claimed:"
+    },
+    {
+      "expects": "test_a_standard_pragma_a_resync_passes_is_refused_once_the_unit_is_read",
+      "label": "SP17 the oracle's recovering parse stops at a pragma it reports",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "        if not self.recover:\n            raise CParseError(pragma_stdc_place(tok.text), pos=tok.pos)",
+      "new": "        if True:\n            raise CParseError(pragma_stdc_place(tok.text), pos=tok.pos)"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP18 the twin takes no pragma at a block's start",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(is(c,\"{\")){c->i++; pragma_claim(c); int env_mark=c->nenv",
+      "new": "  if(is(c,\"{\")){c->i++; int env_mark=c->nenv"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP19 the twin takes no pragma at a function body's start",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  pragma_claim(c);          /* the standard pragmas that open the body */",
+      "new": "                            /* the standard pragmas that open the body */"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP20 the twin takes no pragma at a switch's body's start",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  eat(c,\")\"); eat(c,\"{\"); pragma_claim(c);   /* a switch's body is a compound statement too */",
+      "new": "  eat(c,\")\"); eat(c,\"{\");                    /* a switch's body is a compound statement too */"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP21 the twin takes no pragma at a statement expression's start",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  pragma_claim(c);                       /* a statement expression's compound statement */",
+      "new": "                                         /* a statement expression's compound statement */"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP22 the twin takes no pragma at file scope",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "    pragma_claim(c);                        /* the standard pragmas at file scope, between two items */",
+      "new": "                                            /* the standard pragmas at file scope, between two items */"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP23 the twin refuses no pragma it looks at",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(t->k==T_PRAGMA){ pragma_misplaced(c,t); return (tok *)&BCIR_TOK_END; }",
+      "new": "  if(t->k==T_PRAGMA && 0){ pragma_misplaced(c,t); return (tok *)&BCIR_TOK_END; }"
+    },
+    {
+      "expects": "test_a_standard_pragma_is_taken_where_clang_takes_it_and_refused_elsewhere_on_both_rails",
+      "label": "SP24 the twin reads a marker as a word",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      c->t[j].k=T_PRAGMA; c->t[j].v=0; }",
+      "new": "      c->t[j].v=0; }"
+    },
+    {
+      "expects": "test_each_contraction_free_source_states_the_pragma",
+      "label": "SP25 the decode kernels state no pragma",
+      "path": "runtime/c/bcir_decode.c",
+      "old": "#if defined(__clang__) || !defined(__GNUC__)\n#pragma STDC FP_CONTRACT OFF\n#endif\n",
+      "new": "#if defined(__clang__) || !defined(__GNUC__)\n#endif\n"
+    },
+    {
+      "expects": "test_the_pragma_holds_the_contraction_free_sources_under_clang_whatever_the_flag",
+      "label": "SP26 the train kernels switch contraction on in their source",
+      "path": "runtime/c/bcir_train.c",
+      "old": "#if defined(__clang__) || !defined(__GNUC__)\n#pragma STDC FP_CONTRACT OFF\n#endif\n",
+      "new": "#if defined(__clang__) || !defined(__GNUC__)\n#pragma STDC FP_CONTRACT ON\n#endif\n"
+    },
+    {
+      "expects": "test_the_pragma_holds_the_contraction_free_sources_under_clang_whatever_the_flag",
+      "label": "SP27 the one-chain loops state no pragma",
+      "path": "runtime/c/test_decode.c",
+      "old": "#if defined(__clang__) || !defined(__GNUC__)\n#pragma STDC FP_CONTRACT OFF\n#endif\n",
+      "new": "#if defined(__clang__) || !defined(__GNUC__)\n#endif\n"
+    },
+    {
+      "expects": "test_each_contraction_free_source_states_the_pragma",
+      "label": "SP28 M17 reads no pragma",
+      "path": "tools/build/manifest.py",
+      "old": "    for source, stated in sorted(tree.contraction_pragma.items()):\n        if not stated:",
+      "new": "    for source, stated in sorted(tree.contraction_pragma.items()):\n        if stated is None:"
+    }
+  ]
+}

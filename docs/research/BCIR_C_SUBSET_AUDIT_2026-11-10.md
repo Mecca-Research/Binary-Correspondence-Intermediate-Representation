@@ -144,7 +144,7 @@ itself forbids, and RED before GREEN.
 | **CSUB-3** C23 bits and checked arithmetic (**landed 2026-11-27**: `<stdckdint.h>`, `<stdbit.h>` and the one `bcir_bytes.h`, §4.4) | `<stdbit.h>` (endian queries, bit width, leading and trailing zeros, population count) and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`), each with its exact C23 semantics. The master roadmap lists both as near-term gaps (§4.1). One shared `bcir_bytes.h` built on them replaces the nine copies of the endian helpers, byte-identical. | Varints, bitmaps, length fields and every bounds check of the L3 kind ("bounds live where the resource commits") written as checked arithmetic rather than hand-rolled comparisons. |
 | **CSUB-4** The atomics API (**landed 2026-11-27**, §4.6) | `<stdatomic.h>`'s explicit-order calls: `atomic_load_explicit`, `atomic_store_explicit`, `atomic_fetch_add_explicit` and `atomic_compare_exchange_*_explicit`, with `memory_order`. They map onto the memory model the oracle already states (`lower.memory_model`) and the law rail's atomic orderings. | `bcir_ring.c` and the lock-free single-producer, single-consumer structures the AI system's services run on (`BCIR_AI_SYSTEM_ROADMAP.md` §5.2). |
 | **CSUB-5** A hosted profile (**four slices landed**: the `<string.h>` reads 2026-11-20, the hosted headers 2026-11-27, the tools' next forms and `atomic_flag` 2026-11-28, §4.3; 61 of the 68 units compile clean) | A declared hosted class, not part of the freestanding subset: `<stdio.h>` streams and file I/O under the injected-allocator memory class (`../languages/C_MEMORY_DISCIPLINE.md`). Memory mapping goes through a declared host interface. The `<string.h>` reads -- `memcmp`, `strcmp`, `strncmp`, `memchr`, `strchr`, `strrchr`, `strstr` and `strlen`, freestanding since C23 -- landed first: `bcir_decoder_gem.c`, `bcir_decoder_pack.c`, `bcir_verify.c`, `bcir_spm.c`, `bcir_bpe.c` and `bcir_diag.c` stopped at one. | The loaders `bcir_q8_model.c` and `bcir_llama.c`, and the quarantine's recovery |
-| **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
+| **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) (Landed as CSUB-6b, §4.8: `#pragma STDC` on both rails, the decode and train kernels stating it.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
 
 **Two things should not change:**
 - **R18 stays.** `bcir_per.c` should drop its one-level recursion: the length of an
@@ -983,8 +983,26 @@ on both rails. Under the verified compiler each is its serial scalar build:
   `_WIN32`. Neither rail defines any of them, so the pool reports no rail (`bcir_tensor_pool_rails` returns 0);
 - the threaded and vector builds stay what §0 says: compiled by Clang and GCC, and held by parity.
 
-The rest of the rung is unchanged: bf16 and `_Float16` with declared conversions, `#pragma STDC FP_CONTRACT OFF`, and
-`unreachable()` with an assume form that feeds verifier facts.
+**CSUB-6b: `#pragma STDC` on both rails (2026-11-29).**
+- **Read.** Both preprocessors read `#pragma STDC` of FP_CONTRACT, FENV_ACCESS or CX_LIMITED_RANGE with ON, OFF or
+  DEFAULT before macro replacement (C11 6.10.6p2), and `_Pragma`'s operand after replacing it, as Clang and GCC do.
+  Each writes a taken one out as a marker, `__bcir_pragma_stdc_NAME_SWITCH`. They had dropped every pragma.
+- **Refused alike, in Clang's words.** An unknown name; a missing, unknown or macro-written switch; words past it; a
+  `_Pragma` of no string literal; and FENV_ACCESS ON, FENV_ROUND and FENV_DEC_ROUND, whose floating-point environment
+  neither rail models.
+- **Placed as Clang places it.** Both parsers take the marker at file scope and at the start of a compound statement
+  (7.12.2p2), and refuse it anywhere else at the first look at it. A marker no look reached is refused once the unit
+  is read.
+- **No lowering effect.** The rails never contract and assume the default environment, so a taken pragma lowers to
+  the digest of the unit without it.
+- **M17 in the source.** `bcir_decode.c`, `bcir_train.c` and `test_decode.c` state `#pragma STDC FP_CONTRACT OFF`,
+  under a guard GCC skips, since it does not implement the pragma and warns on it. M17 holds each source to it. Under
+  Clang each compiles to one object whatever `-ffp-contract` says; without the pragma `on` fuses.
+- **Found on the way.** CF-EMBEDLINE: the twin's `#embed` ran the next line's first token onto its last number.
+- **Witnesses.** Five C front end tests and two of M17's; faults `cfront-stdcpragma.json`.
+
+The rest of the rung is unchanged: bf16 and `_Float16` with declared conversions, and `unreachable()` with an assume
+form that feeds verifier facts.
 
 ## 5. Subsystems
 

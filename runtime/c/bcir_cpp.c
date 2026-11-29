@@ -249,6 +249,69 @@ static int ident_at(const char *s, int *i) {
   if (id0((unsigned char)s[*i])) while (idc((unsigned char)s[*i + n])) n++;
   return n;
 }
+/* The standard pragmas (C11 6.10.6p2, 7.3.4, 7.6.1, 7.12.2; C23 7.6.2-7.6.3), read before macro replacement: a `#pragma
+ * STDC` or a `_Pragma("STDC ...")` of a name here and one of the switches is written out as the marker PP_STDC_MARKER
+ * NAME `_` SWITCH, which the parser takes at file scope or at the start of a compound statement (`pragma_claim` in
+ * bcir_cfront.c), and has no effect on lowering: the rails never contract `a * b + c` (two claims), which ON permits and
+ * OFF forbids, and assume the default floating-point environment, which FENV_ACCESS OFF states. Every other STDC pragma
+ * is refused in Clang's words, as the oracle's `_pragma_stdc` refuses it (CSUB-6b): the rails model no floating-point
+ * environment, so FENV_ACCESS ON and C23's FENV_ROUND and FENV_DEC_ROUND are none of theirs. A pragma of any other
+ * namespace is accepted and has no effect, as before. */
+#define PP_STDC_MARKER "__bcir_pragma_stdc_"
+#define PP_STDC_UNKNOWN "unknown pragma in STDC namespace"
+#define PP_STDC_SWITCH "expected 'ON' or 'OFF' or 'DEFAULT' in pragma"
+#define PP_STDC_EXTRA "expected end of directive in pragma"
+#define PP_STDC_NO_FENV " is not supported: the rails model no floating-point environment"
+#define PP_PRAGMA_OPERAND "_Pragma takes a parenthesized string literal"
+#define PP_STDC_MARKER_MAX 64              /* the prefix, the longest name and switch, `_` and the NUL fit */
+static void strip_comments(const char *s, char *o, size_t ocap);
+static int pp_word(const char *s, int n, const char *w) { return (int)strlen(w) == n && !memcmp(s, w, (size_t)n); }
+/* The marker the pragma whose text after `pragma` is `s` writes out, into `marker` (PP_STDC_MARKER_MAX bytes): 1; 0 for
+ * one not in the STDC namespace, which has no effect; -1, `*why` the refusal, for a standard pragma the rails do not
+ * take. Its words are read as written: no macro replaces one (C11 6.10.6p2). The oracle's `_pragma_stdc`. */
+static int pragma_stdc(const char *s, char *marker, const char **why) {
+  static const char *const names[] = {"FP_CONTRACT", "FENV_ACCESS", "CX_LIMITED_RANGE"};
+  static const char *const switches[] = {"ON", "OFF", "DEFAULT"};
+  int i = 0, n = ident_at(s, &i), k, name = -1, sw = -1;
+  const char *nm;
+  if (!pp_word(s + i, n, "STDC")) return 0;
+  i += n; n = ident_at(s, &i); nm = s + i;
+  if (pp_word(nm, n, "FENV_ROUND")) { *why = "pragma STDC FENV_ROUND" PP_STDC_NO_FENV; return -1; }
+  if (pp_word(nm, n, "FENV_DEC_ROUND")) { *why = "pragma STDC FENV_DEC_ROUND" PP_STDC_NO_FENV; return -1; }
+  for (k = 0; k < 3; k++) if (pp_word(nm, n, names[k])) name = k;
+  if (name < 0) { *why = PP_STDC_UNKNOWN; return -1; }
+  i += n; n = ident_at(s, &i);
+  for (k = 0; k < 3; k++) if (pp_word(s + i, n, switches[k])) sw = k;
+  if (sw < 0) { *why = PP_STDC_SWITCH; return -1; }
+  i += n;
+  while (pp_space(s[i])) i++;
+  if (s[i]) { *why = PP_STDC_EXTRA; return -1; }
+  if (name == 1 && sw == 0) { *why = "pragma STDC FENV_ACCESS ON" PP_STDC_NO_FENV; return -1; }
+  snprintf(marker, PP_STDC_MARKER_MAX, "%s%s_%s", PP_STDC_MARKER, names[name], switches[sw]);
+  return 1;
+}
+/* `_Pragma`'s operand (C11 6.10.9p1), the `n` bytes at `lit`: a string literal, its encoding prefix and its quotes
+ * deleted, each `\"` a `"` and each `\\` a `\`, into `out` (n bytes at least) and 1; 0 when it is no string literal,
+ * or one its line ends before it closes. The oracle's `_destringize`, whose comments the caller strips. */
+static int destringize(const char *lit, size_t n, char *out) {
+  size_t i = 0, w = 0;
+  if (n >= 3 && lit[0] == 'u' && lit[1] == '8' && lit[2] == '"') i = 2;
+  else if (n >= 2 && (lit[0] == 'L' || lit[0] == 'u' || lit[0] == 'U') && lit[1] == '"') i = 1;
+  if (i >= n || lit[i] != '"') return 0;
+  for (i++; i < n; ) {
+    char ch = lit[i];
+    if (ch == '\\' && i + 1 < n) {
+      char nx = lit[i + 1];
+      if (nx != '"' && nx != '\\') out[w++] = ch;
+      out[w++] = nx; i += 2;
+    } else if (ch == '"') {
+      if (i != n - 1) return 0;
+      out[w] = 0;
+      return 1;
+    } else { out[w++] = ch; i++; }
+  }
+  return 0;
+}
 /* A macro name a directive reads -- the one #define or -D defines, #undef removes, #ifdef/#ifndef/#elifdef/#elifndef
  * or defined tests: the identifier at s[*i] into `out` (BCIR_CPP_NAME bytes), *i past it. 0, with the refusal
  * recorded, when none starts there (`why`, the directive's own reason), when it is longer than BCIR_CPP_NAME_MAX,
@@ -753,6 +816,7 @@ struct ppx_frame {
   size_t rep;                               /* a replacement's `ppx_rep`, or the one a substitution reads */
   size_t b0, b1, i, region, r0, j;          /* a substitution: its list, its place, its own output, a `__VA_OPT__` */
   size_t carry_to;                          /* the frame (or replacement) a substitution hands its carry to */
+  size_t omark;                             /* a rescan: the output's mark around a `_Pragma`'s operand (pc 2) */
 };
 struct ppx_rep {
   int mi, has_args, carry;
@@ -809,6 +873,34 @@ static int ppx_rescan_step(CppState *st, size_t k, int ret) {
     f->pc = 0;
     if (f->has_amark) { st->ppx_args.n = f->amark; f->has_amark = 0; }
     if (!ret) return 0;
+  } else if (f->pc == 2) {                                  /* a `_Pragma`'s operand replaced: a string literal, the
+                                                             * pragma its destringized text spells (`pragma_stdc`) */
+    const PPTok *o = st->ppx_out.v + f->omark;
+    size_t no = st->ppx_out.n - f->omark, at = st->ppx_pool_n, len = 0;
+    PPTok lit; char mk[PP_STDC_MARKER_MAX]; const char *why = NULL; int r;
+    f->pc = 0;
+    st->ppx_args.n = f->amark; f->has_amark = 0;
+    if (!ret) return 0;
+    memset(&lit, 0, sizeof lit);
+    if (no == 1 && o[0].kind == 's') lit = o[0];       /* one literal, or a prefix the string is written against */
+    else if (no == 2 && o[1].kind == 's' && !o[1].ws &&
+             (ppx_is(st, &o[0], "u8") || ppx_is(st, &o[0], "L") || ppx_is(st, &o[0], "u") || ppx_is(st, &o[0], "U")))
+      lit = o[1];
+    st->ppx_out.n = f->omark;
+    len = lit.len;
+    if (!ppx_grow(st, (void **)&st->ppx_pool, &st->ppx_pool_cap, at + len + 1u, 1u)) return 0;
+    if (!len || !destringize(ppx_s(st, &lit), len, st->ppx_pool + at)) { cpp_limit(st, PP_PRAGMA_OPERAND); return 0; }
+    strip_comments(st->ppx_pool + at, st->ppx_pool + at, len + 1u);
+    r = pragma_stdc(st->ppx_pool + at, mk, &why);
+    st->ppx_pool_n = at;                                    /* the text read, its bytes given back */
+    if (r < 0) { cpp_limit(st, why); return 0; }
+    if (r > 0) {                                            /* its marker, output as the token `_Pragma` was */
+      PPTok m;
+      memset(&m, 0, sizeof m);
+      if (!ppx_spell_text(st, mk, strlen(mk), &m)) return 0;
+      m.hs = 0u; m.ws = (uint8_t)f->ws;
+      if (!ppx_charge(st, m.len) || !toks_push(st, &st->ppx_out, m)) return 0;
+    }
   }
   while (S->n > f->base) {
     PPTok t;
@@ -843,12 +935,23 @@ static int ppx_rescan_step(CppState *st, size_t k, int ret) {
       } else if (ppx_is(st, &t, "__LINE__") || ppx_is(st, &t, "__FILE__")) {
         goto dynamic;                       /* the dynamic predefined macros: a #define of either wins unless painted */
       } else if (ppx_is(st, &t, "_Pragma") && S->n > f->base && ppx_is(st, &S->v[S->n - 1u], "(")) {
+        /* `_Pragma("...")` is the pragma its destringized operand spells (C11 6.10.9): a standard one leaves its marker
+         * in the text, where the directive leaves it a line; any other, nothing. Its one operand is replaced first, one
+         * level deeper, as a parameter's argument is prescanned (`ppx_subst_step`; Clang and GCC read
+         * `_Pragma(S(STDC FP_CONTRACT OFF))` of `#define S(x) #x`), and read when that rescan returns (pc 2) */
         PPArgs a;
-        size_t amark = st->ppx_args.n;
-        int ok = ppx_collect(st, f->base, f->top, &a);      /* _Pragma("..."): a lowering no-op, like #pragma */
-        st->ppx_args.n = amark;
-        if (!ok) return 0;
-        continue;
+        size_t amark = st->ppx_args.n, base;
+        if (!ppx_collect(st, f->base, f->top, &a)) { st->ppx_args.n = amark; return 0; }
+        if (a.n != 1) { st->ppx_args.n = amark; cpp_limit(st, PP_PRAGMA_OPERAND); return 0; }
+        if (f->depth >= PPX_MAX_DEPTH) { st->ppx_args.n = amark; cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }
+        base = S->n;
+        if (!toks_room(st, S, a.end[0] - a.start[0])) { st->ppx_args.n = amark; return 0; }
+        for (size_t z = a.end[0]; z > a.start[0]; z--) S->v[S->n++] = st->ppx_args.v[z - 1u];
+        f->pc = 2; f->has_amark = 1; f->amark = amark; f->omark = st->ppx_out.n; f->ws = t.ws;
+        {
+          int depth = f->depth;
+          return ppx_call_rescan(st, base, 0, depth + 1) ? -1 : 0;
+        }
       }
     }
     goto output;
@@ -2316,6 +2419,8 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
             snprintf(num,sizeof num,"%s%u",b?", ":"",(unsigned)blob[b]);app(state,out,outcap,w,num);
           }
           bcir_host_deallocate(&state->allocator,blob);
+          app(state,out,outcap,w,"\n");      /* its own line, as the oracle's `_out` gives it: the next line's first
+                                               * token had run onto its last number (`66` then `7` read `667`) */
         }
         else if(!strcmp(dir,"line")){          /* #line N ["file"]: F->presumed line of the NEXT line
                                                   is N (decimal); optional new __FILE__. Operands are
@@ -2349,7 +2454,11 @@ static int cpp_process(CppState *state, const char *src, const unsigned char *sp
           size_t el=strlen(ex);
           while(el && pp_space((unsigned char)ex[el-1])) el--;
           if(err&&errcap)snprintf(err,errcap,"#error %.*s",(int)el,ex); goto fail; }
-        else if(!strcmp(dir,"warning")||!strcmp(dir,"pragma")||!dir[0]){ /* accepted, no effect on lowering */ }
+        else if(!strcmp(dir,"pragma")){          /* a standard pragma's line in the output; any other has no effect */
+          char mk[PP_STDC_MARKER_MAX]; const char *why=NULL; int r=pragma_stdc(rest,mk,&why);
+          if(r<0){if(err&&errcap)snprintf(err,errcap,"%s",why);goto fail;}
+          if(r>0){app(state,out,outcap,w,mk);app(state,out,outcap,w,"\n");} }
+        else if(!strcmp(dir,"warning")||!dir[0]){ /* accepted, no effect on lowering */ }
         else { if(err&&errcap)snprintf(err,errcap,"unknown directive #%s",dir); goto fail; }   /* C11 6.10p9: a
                                                   * non-directive's execution is undefined; the oracle refuses it */
       }

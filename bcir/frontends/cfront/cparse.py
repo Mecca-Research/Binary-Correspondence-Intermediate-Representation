@@ -14,6 +14,7 @@ import re
 from . import cast
 from .abi import HOST
 from .clex import KEYWORDS, Tok, char_constant, parse_int_literal, tokenize
+from .cpp import PRAGMA_STDC_MARKER, pragma_stdc_place
 from .ctype_model import int_literal_type
 from .ctype_model import is_scalar_name
 from .diagnostics import FixIt, SourceDiagnostic, Span
@@ -280,8 +281,18 @@ class _Descend:
 
 class _Parser:
     def __init__(self, toks: list[Tok], tags: set, abi=None):
-        self.t = toks
+        # a standard pragma's marker (`cpp.PRAGMA_STDC_MARKER`) is a token of its own kind, `PRAGMA`: taken where a
+        # standard pragma may appear (`_claim_pragmas`), and refused at the first look anywhere else (`peek`, `nxt`)
+        # or, past one no look reached, once the unit is read (`_unclaimed_pragmas`; CSUB-6b, the twin's `pk`)
+        self.t = [
+            Tok("PRAGMA", tk.text, tk.pos)
+            if tk.kind == "IDENT" and tk.text.startswith(PRAGMA_STDC_MARKER)
+            else tk
+            for tk in toks
+        ]
         self.i = 0
+        self._claimed: set[int] = set()  # the markers taken where they may appear, by index
+        self._syncing = False  # recovery skipping to a boundary: a marker it passes is reported once the unit is read
         self.tags = tags  # known struct/union tags (for type detection)
         # the target's data model: an integer constant's type and the integer constant expressions folded here (an
         # enumerator, a case label, an array dimension, a designator) take its `long` and pointer widths, as the
@@ -352,6 +363,13 @@ class _Parser:
     def _sync_toplevel(self) -> None:
         """Skip to the next top-level boundary: past a depth-0 `;` (a global/forward decl) or the
         `}` that closes the body we were parsing, so `parse_unit` can resume at the next declaration."""
+        self._syncing = True
+        try:
+            self._sync_toplevel_to()
+        finally:
+            self._syncing = False
+
+    def _sync_toplevel_to(self) -> None:
         depth = 0
         while not self.at("EOF"):
             t = self.nxt()
@@ -368,6 +386,13 @@ class _Parser:
         """Skip to the next statement boundary inside a block: past a depth-0 `;`, returning True to
         resume the block. Returns False at the block's own closing `}` (left for `_block` to consume)
         or at EOF, so the block loop stops instead of spinning."""
+        self._syncing = True
+        try:
+            return self._sync_stmt_to()
+        finally:
+            self._syncing = False
+
+    def _sync_stmt_to(self) -> bool:
         depth = 0
         while not self.at("EOF"):
             if depth == 0 and self.at("PUNCT", "}"):
@@ -383,12 +408,46 @@ class _Parser:
 
     # --- token helpers ---
     def peek(self, k: int = 0) -> Tok:
-        return self.t[min(self.i + k, len(self.t) - 1)]
+        tok = self.t[min(self.i + k, len(self.t) - 1)]
+        if k == 0 and tok.kind == "PRAGMA" and not self._syncing:
+            tok = self._misplaced_pragma()
+        return tok
 
     def nxt(self) -> Tok:
         tok = self.t[self.i]
+        if tok.kind == "PRAGMA" and not self._syncing:
+            tok = self._misplaced_pragma()
         self.i += 1
         return tok
+
+    def _misplaced_pragma(self) -> Tok:
+        """The standard pragma at the cursor, looked at where no statement or declaration may begin with one: refused.
+        A recovering parse (the diagnostics entry) reports it and goes on as though it were not written -- it leaves
+        the stream, with any after it -- and returns the token after them."""
+        tok = self.t[self.i]
+        if not self.recover:
+            raise CParseError(pragma_stdc_place(tok.text), pos=tok.pos)
+        while self.t[self.i].kind == "PRAGMA":
+            tok = self.t.pop(self.i)
+            self._record(CParseError(pragma_stdc_place(tok.text), pos=tok.pos))
+            self._claimed = {j - 1 if j > self.i else j for j in self._claimed}
+        return self.t[self.i]
+
+    def _claim_pragmas(self) -> None:
+        """Take the standard pragmas here, at file scope or at the start of a compound statement, before its first
+        declaration or statement (C11 7.12.2p2, 7.6.1p2, 7.3.4p2): the only places one may appear."""
+        while self.t[self.i].kind == "PRAGMA":
+            self._claimed.add(self.i)
+            self.i += 1
+
+    def _unclaimed_pragmas(self) -> None:
+        """A marker no look reached and no place took -- skipped over by a scan -- refused once the unit is read."""
+        for j, tok in enumerate(self.t):
+            if tok.kind == "PRAGMA" and j not in self._claimed:
+                e = CParseError(pragma_stdc_place(tok.text), pos=tok.pos)
+                if not self.recover:
+                    raise e
+                self._record(e)
 
     def at(self, kind: str, text: str | None = None) -> bool:
         tk = self.peek()
@@ -612,15 +671,19 @@ class _Parser:
     def parse_unit(self) -> cast.Unit:
         unit = cast.Unit()
         self.unit = unit
+        self._claim_pragmas()
         while not self.at("EOF"):
             if not self.recover:
                 self._toplevel_item(unit)
+                self._claim_pragmas()
                 continue
             try:  # panic-mode recovery: keep going past
                 self._toplevel_item(unit)  # a bad declaration to report the next
             except CParseError as e:
                 self._record(e)
                 self._sync_toplevel()
+            self._claim_pragmas()
+        self._unclaimed_pragmas()
         unit.anon_spelling = {
             tag: sp for tag in unit.aggregates if (sp := self._anon_spell(tag, unit)) is not None
         }
@@ -1821,6 +1884,7 @@ class _Parser:
     def _block(self) -> tuple:
         with self._descend():  # depth guard: _block<->_stmt nesting (`{{{...}}}`) cycle
             self.eat("PUNCT", "{")
+            self._claim_pragmas()  # a function's body, a block, a statement expression's
             stmts = []
             self.scopes.append({})  # a block is a scope: the names it declares end with it,
             tags = dict(self.enum_tags)  # its enumeration tags too (CF-CONSTEXPR2)
@@ -2186,6 +2250,7 @@ class _Parser:
         disc = self._expr()
         self.eat("PUNCT", ")")
         self.eat("PUNCT", "{")
+        self._claim_pragmas()  # a switch's body is a compound statement too
         body: list = []
         while not self.at("PUNCT", "}"):
             if self.at("IDENT", "case"):
