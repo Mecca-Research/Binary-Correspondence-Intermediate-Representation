@@ -763,6 +763,10 @@ These are reported as diagnostics, or — with `--fallback` — as a fallback-to
   FENV_ROUND and FENV_DEC_ROUND are refused, as are an unknown name, a missing or macro-written switch and words past
   it. A pragma of any other namespace has no effect. `#embed`'s output is a line of its own on both rails
   (CF-EMBEDLINE).
+- C23's `unreachable()` (`<stddef.h>`) and Clang's `__builtin_assume(e)` (CSUB-6c): facts, not calls, each a provenance
+  note the digest holds, emitted as `__builtin_unreachable();` and `if (!(e)) __builtin_unreachable();`. An assume's
+  operand must change no state -- no increment, assignment, call or volatile read, and nothing the rails would branch on
+  -- or it is refused, in Clang's words. GCC's `__attribute__((assume(e)))` is not read.
 - An assignment used as a value of a device object -- a `volatile` object, or any member of a struct that holds
   volatile storage reached through a pointer -- and a prefix step of one that narrows (`++*c` of a
   `volatile uint8_t *`): its value would be a second device access. A bitfield of a device region stepped. Both rails

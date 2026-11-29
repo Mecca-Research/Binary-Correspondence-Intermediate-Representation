@@ -1,0 +1,116 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_unreachable_and_an_assume_are_facts_alike_on_both_rails"
+  ],
+  "faults": [
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS1 the oracle takes an assume whose operand changes state",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "        if not _assume_operand(block, self._declared_rids()):\n            raise CLowerError(ASSUME_EFFECTS)",
+      "new": "        if False:\n            raise CLowerError(ASSUME_EFFECTS)"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS2 the oracle's assume reads no condition",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "self._emit(\"c.assume\", Opcode.PROV_NOTE, (cond,), ())",
+      "new": "self._emit(\"c.assume\", Opcode.PROV_NOTE, (), ())"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS3 the oracle's assume is a marker the digest passes over",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "self._emit(\"c.assume\", Opcode.PROV_NOTE, (cond,), ())",
+      "new": "self._emit(\"c.assume\", Opcode.NOP, (cond,), ())"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS4 the oracle emits an assume unnegated",
+      "path": "bcir/frontends/cfront/emit.py",
+      "old": "return f\"if (!({ref(c.rd[0])})) __builtin_unreachable();\"",
+      "new": "return f\"if (({ref(c.rd[0])})) __builtin_unreachable();\""
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS5 the oracle emits `unreachable()` as a null statement",
+      "path": "bcir/frontends/cfront/emit.py",
+      "old": "        return \"__builtin_unreachable();\"",
+      "new": "        return \";\""
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS6 the oracle's <stddef.h> defines no `unreachable()`",
+      "path": "bcir/frontends/cfront/stdheaders.py",
+      "old": "    out.append(\"#define unreachable() __builtin_unreachable()\")",
+      "new": "    out.append(\"#define __bcir_no_unreachable 1\")"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS7 the oracle takes `__builtin_unreachable` with an argument",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "            if node.args:\n                raise CLowerError(UNREACHABLE_ARGS)",
+      "new": "            if len(node.args) > 1:\n                raise CLowerError(UNREACHABLE_ARGS)"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS8 the oracle refuses an assume over a division",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "_ASSUME_OPS = frozenset({\"c.load\", \"c.bf.get\", \"c.bin.div\", \"c.bin.mod\"})",
+      "new": "_ASSUME_OPS = frozenset({\"c.load\", \"c.bf.get\", \"c.bin.mod\"})"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS9 the twin takes an assume whose operand changes state",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(!assume_operand(c,from)){ fail(c,CC_ASSUME_EFFECTS); return 0; }",
+      "new": "  if(0){ fail(c,CC_ASSUME_EFFECTS); return 0; }"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS10 the twin's assume reads no condition",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  { bcir_claim *cl=new_claim(c,\"c.assume\",BCIR_OP_PROV_NOTE); if(!cl) return 0; cl->n_rd=1; cl->rd[0]=cond; }",
+      "new": "  { bcir_claim *cl=new_claim(c,\"c.assume\",BCIR_OP_PROV_NOTE); if(!cl) return 0; cl->n_rd=0; cl->rd[0]=cond; }"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS11 the twin emits an assume unnegated",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      w+=snprintf(o+EO,on-EO,\"if (!(%s)) __builtin_unreachable();\\n\",rname(f,cl->rd[0],a));continue;}",
+      "new": "      w+=snprintf(o+EO,on-EO,\"if ((%s)) __builtin_unreachable();\\n\",rname(f,cl->rd[0],a));continue;}"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS12 the twin emits `unreachable()` as a null statement",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "    if(!strcmp(cl->op,\"c.unreachable\")){IND();w+=snprintf(o+EO,on-EO,\"__builtin_unreachable();\\n\");continue;}",
+      "new": "    if(!strcmp(cl->op,\"c.unreachable\")){IND();w+=snprintf(o+EO,on-EO,\";\\n\");continue;}"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS13 the twin's <stddef.h> defines no `unreachable()`",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "  hput(b, \"#define unreachable() __builtin_unreachable()\");",
+      "new": "  hput(b, \"#define __bcir_no_unreachable 1\");"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS14 the twin calls `__builtin_unreachable` as a function again",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if((tok_is(name,\"__builtin_assume\")||tok_is(name,\"__builtin_unreachable\")) && !unit_defines(c,name))",
+      "new": "  if(tok_is(name,\"__builtin_assume\") && !unit_defines(c,name))"
+    },
+    {
+      "expects": "test_unreachable_and_an_assume_are_facts_alike_on_both_rails",
+      "label": "AS15 the twin refuses an assume over a load",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  static const char *const ops[]={\"c.load\",\"c.bf.get\",\"c.bin.div\",\"c.bin.mod\",0};",
+      "new": "  static const char *const ops[]={\"c.bf.get\",\"c.bin.div\",\"c.bin.mod\",0};"
+    }
+  ]
+}

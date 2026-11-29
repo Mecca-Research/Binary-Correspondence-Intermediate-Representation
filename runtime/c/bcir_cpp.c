@@ -1343,6 +1343,7 @@ static void h_stddef(const CppState *st, hbuf *b) {
   else hput(b, "__bcir_builtin typedef struct { _Alignas(8) long long __bcir_max_align_ll; "
                "long double __bcir_max_align_ld; } max_align_t;");
   hput(b, "#define NULL ((void*)0)"); hput(b, "#define offsetof(t, d) __builtin_offsetof(t, d)");
+  hput(b, "#define unreachable() __builtin_unreachable()");   /* C23 7.21.1, as Clang spells it (CSUB-6c) */
 }
 static void h_stdbool(hbuf *b) {
   hput(b, "#if __STDC_VERSION__ < 202311L");

@@ -1332,6 +1332,10 @@ def _claim_stmt(lf: LoweredFunc, c: Claim, ref) -> str:
         rt = lf.rid_types.get(c.wr[0])
         ty = _cname(rt) if rt is not None else "int"
         return deftmp(c.wr[0], f"va_arg({ref(c.rd[0])}, {ty})", ty)
+    if c.op == "c.unreachable":  # C23's `unreachable()` (CSUB-6c)
+        return "__builtin_unreachable();"
+    if c.op == "c.assume":  # `__builtin_assume(e)`, as every compiler here reads it (CSUB-6c)
+        return f"if (!({ref(c.rd[0])})) __builtin_unreachable();"
     if c.op.startswith("c.call.vabuiltin:"):  # va_start / va_end / va_copy -- verbatim, void
         callee = c.op.split(":", 1)[1]
         return f"{callee}({', '.join(ref(r) for r in c.rd)});"

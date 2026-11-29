@@ -1659,6 +1659,34 @@ def _operand_pure(block: list, declared: set) -> bool:
     return True
 
 
+#: CSUB-6c: C23's `unreachable()` (7.21.1; `<stddef.h>` spells it `__builtin_unreachable()`, as Clang's does) and
+#: Clang's `__builtin_assume(e)` are facts, not calls: `c.unreachable`, and `c.assume` reading its condition's value.
+#: Each is a provenance note (`Opcode.PROV_NOTE`): no step runs it, and the structural digest, which passes over the
+#: control-flow markers, holds it with the value it reads. They are emitted as `__builtin_unreachable();` and
+#: `if (!(e)) __builtin_unreachable();`, which every C compiler the repository builds with reads (GCC has no
+#: `__builtin_assume`). No compiler evaluates an assume's operand (Clang discards its side effects with a warning), so
+#: it must change no state: the claims it lowers to are `_operand_pure`'s or a non-volatile load, a bit-field's read,
+#: a division or a remainder (no trap matters where nothing runs) or a pure builtin's call; any other is refused, in
+#: Clang's words, alike on both rails (the twin's `p_assume`).
+ASSUME_FORMS = ("__builtin_assume", "__builtin_unreachable")
+ASSUME_ARGS = "__builtin_assume takes one argument"
+UNREACHABLE_ARGS = "__builtin_unreachable takes no arguments"
+ASSUME_EFFECTS = "the argument to '__builtin_assume' has side effects"
+_ASSUME_OPS = frozenset({"c.load", "c.bf.get", "c.bin.div", "c.bin.mod"})
+
+
+def _assume_operand(block: list, declared: set) -> bool:
+    """Whether the operand `block` lowered to changes no state -- an assume's, which no compiler evaluates."""
+    for n in block:
+        if _operand_pure([n], declared):
+            continue
+        if not isinstance(n, Claim) or n.volatile or any(w in declared for w in n.wr):
+            return False
+        if n.op not in _ASSUME_OPS and not n.op.startswith("c.call.builtin:"):
+            return False
+    return True
+
+
 def callee_signature(fct) -> str:
     """The declared indirect-callee signature "ret(param, ...)" (§5.14 Phase 2) rendered from a
     funcptr CType -- the type record the R18 well-formedness check and the effect/commutation
@@ -5526,7 +5554,25 @@ class _FuncLowerer:
             raise CLowerError(f"a call of more than {MAX_CALL_ARGS} arguments is not supported")
         return tuple(self._rvalue(a) for a in args)
 
+    def _assume(self, node: cast.CallExpr) -> int:
+        """`__builtin_unreachable()` and `__builtin_assume(e)` (CSUB-6c): the fact each states, a claim of its own."""
+        if node.callee == "__builtin_unreachable":
+            if node.args:
+                raise CLowerError(UNREACHABLE_ARGS)
+            self._emit("c.unreachable", Opcode.PROV_NOTE, (), ())
+            return _VOID_RID
+        if len(node.args) != 1:
+            raise CLowerError(ASSUME_ARGS)
+        block, cond = self._lower_apart(node.args[0])
+        if not _assume_operand(block, self._declared_rids()):
+            raise CLowerError(ASSUME_EFFECTS)
+        self.block_stack[-1].extend(block)
+        self._emit("c.assume", Opcode.PROV_NOTE, (cond,), ())
+        return _VOID_RID
+
     def _call(self, node: cast.CallExpr) -> int:
+        if node.callee in ASSUME_FORMS and node.callee not in self.func_rets:
+            return self._assume(node)  # a fact, not a call (CSUB-6c)
         actuals = self._call_args(node.args)
         # Indirect call through a function-pointer local/param (HAL dispatch): the target is dynamic,
         # so there is no named callee -- it lowers to a `c.call.indirect` claim (reads: the pointer

@@ -10022,6 +10022,8 @@ def _std_probes(abi) -> list:
                 probe = "offsetof(struct __probe, b[1])"
             elif name.startswith("ckd_"):  # <stdckdint.h>'s three operands (CSUB-3)
                 probe = f"{name}(r, a, b)"
+            elif m.group(2) == "()":  # a macro of no parameters, invoked with none (CSUB-6c)
+                probe = f"{name}()"
             else:
                 probe = f"{name}(1)" if m.group(2) else name
             out.append((h, name, probe))
@@ -12482,6 +12484,156 @@ def test_an_embed_directive_ends_its_line_on_both_rails():
                 )
             ]
             assert [(t.kind, t.text) for t in tokenize(run.stdout)] == ours, (text, run.stdout)
+
+
+# CSUB-6c: C23's `unreachable()` and Clang's `__builtin_assume(e)` on both rails. Each is a fact, not a call: a
+# provenance note the digest holds (`c.unreachable`; `c.assume`, reading its condition's value), emitted as
+# `__builtin_unreachable();` and `if (!(e)) __builtin_unreachable();`, which GCC and Clang both read. An assume's
+# operand, which no compiler evaluates, must change no state. Each taken unit's facts hold for every input, so each
+# rail's emit is held to Clang's build of the source with no undefined behaviour in either.
+_ASSUME_HEAD = "#include <stddef.h>\n#include <stdint.h>\n"
+_ASSUME_TAKEN = (
+    "uint32_t f(uint32_t x){ uint32_t m = x & 7u; if (m > 7u) unreachable(); return m * 2u; }",
+    "uint32_t f(uint32_t x){ uint32_t m = x & 7u; __builtin_assume(m < 8u && m != 9u); return m * 2u; }",
+    "uint32_t f(uint32_t x){ uint32_t m = x % 5u; if (m >= 5u) __builtin_unreachable(); return m + 1u; }",
+    "uint32_t f(uint32_t x){ uint32_t t[2] = {x | 1u, 3u}; __builtin_assume(t[0] % 2u == 1u); return t[0] + t[1]; }",
+    "uint32_t f(uint32_t x){ uint32_t y = x | 1u; __builtin_assume(y / y == 1u); return y; }",
+    "uint32_t f(uint32_t x){ uint32_t b = 1u << (x & 15u); __builtin_assume(__builtin_popcount(b) == 1); return b; }",
+    "uint32_t f(uint32_t x){ switch (x & 1u) { case 0: return 4u; case 1: return 6u; } unreachable(); }",
+    "struct s { unsigned a : 3; }; uint32_t f(uint32_t x){ struct s v; v.a = x & 3u; "
+    "__builtin_assume(v.a < 4u); return v.a + 1u; }",
+)
+_ASSUME_EFFECTS = "the argument to '__builtin_assume' has side effects"
+#: The forms both rails refuse, the words they refuse each in, and whether Clang (every warning an error) takes it.
+_ASSUME_REFUSED = (
+    ("int f(int x){ __builtin_assume(x++ > 0); return x; }", _ASSUME_EFFECTS, False),
+    ("int f(int x){ __builtin_assume((x = 1) > 0); return x; }", _ASSUME_EFFECTS, False),
+    (
+        "static int g(int v){ return v; } int f(int x){ __builtin_assume(g(x) > 0); return x; }",
+        _ASSUME_EFFECTS,
+        False,
+    ),
+    ("int f(volatile int *p){ __builtin_assume(*p > 0); return 1; }", _ASSUME_EFFECTS, False),
+    (
+        "int f(int x){ int y = 0; __builtin_assume(x > 0 ? (y = 1) : 0); return y; }",
+        _ASSUME_EFFECTS,
+        False,
+    ),
+    # an operand the rails would branch on -- `&&` over a division, which may trap -- though Clang takes it
+    (
+        "int f(int x, int y){ __builtin_assume(y != 0 && x / y > 1); return x; }",
+        _ASSUME_EFFECTS,
+        True,
+    ),
+    ("int f(int x){ __builtin_assume(); return x; }", "__builtin_assume takes one argument", False),
+    (
+        "int f(int x){ __builtin_assume(x, 1); return x; }",
+        "__builtin_assume takes one argument",
+        False,
+    ),
+    (
+        "int f(int x){ __builtin_unreachable(1); return x; }",
+        "__builtin_unreachable takes no arguments",
+        False,
+    ),
+)
+
+
+def test_unreachable_and_an_assume_are_facts_alike_on_both_rails():
+    """CSUB-6c. Both rails refused `unreachable()` as a call to an undefined function (R18), and `__builtin_assume` the
+    same way. Each is now a fact: C23's `unreachable()` (7.21.1, `<stddef.h>`'s `__builtin_unreachable()` as Clang
+    spells it) a `c.unreachable` note and `__builtin_assume(e)` a `c.assume` note reading e's value, which no step
+    runs and the digest holds. Every taken unit lowers alike, and each rail's emit runs as Clang's build of the source
+    and compiles as C11 strictly, one ending in `unreachable()` with no path the compiler reads as falling off its
+    end. Each unit differs in the digest from the one without its fact, and from one assuming another condition. An
+    operand that would change state, or that the rails would branch on, is refused alike, as is either builtin with the
+    wrong arguments; Clang refuses each as well, but the operand that only branches."""
+    from bcir.model import Opcode
+
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    clang = shutil.which("clang")
+    for body in _ASSUME_TAKEN:
+        src = _ASSUME_HEAD + body + "\n"
+        summary, r, entry = _oracle(src)
+        notes = [
+            c
+            for lf in r.lowered.functions.values()
+            for c in lf.claims
+            if c.op in ("c.assume", "c.unreachable")
+        ]
+        assert notes and all(int(c.opcode) == int(Opcode.PROV_NOTE) for c in notes), (body, notes)
+        assert all(len(c.rd) == (c.op == "c.assume") and not c.wr for c in notes), (body, notes)
+        if exe is None:
+            continue
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "fact.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (body, twin_summary, summary)
+            emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
+            for rail, emit in emits.items():
+                assert _equiv(src, emit, entry) == "MATCH", (rail, body, emit)
+            if (
+                "unreachable()" in body
+            ):  # C23's macro: the strict build reads the source as C23, not C11
+                for rail, emit in emits.items():
+                    strict = os.path.join(d, f"c23_{rail}.c")
+                    with open(strict, "w", encoding="utf-8") as fh:
+                        fh.write(
+                            '#include <string.h>\n#include "bcir_quarantine.h"\n'
+                            + src
+                            + "\n"
+                            + emit
+                            + "\n"
+                        )
+                    run = subprocess.run(
+                        [_CC, "-std=c2x", "-fsyntax-only", "-I", _C, "-Werror=incompatible-pointer-types",
+                         "-Werror=int-conversion", strict],
+                        capture_output=True, text=True,
+                    )  # fmt: skip
+                    assert run.returncode == 0, (rail, body, run.stderr[-400:])
+            else:
+                _emits_compile_strictly(d, src, emits)
+            if clang and "unreachable();" in body.split("}")[-2] + "}":
+                for rail, emit in emits.items():
+                    strict = os.path.join(d, f"ret_{rail}.c")
+                    with open(strict, "w", encoding="utf-8") as fh:
+                        fh.write(
+                            '#include <string.h>\n#include "bcir_quarantine.h"\n#include <stdint.h>\n'
+                            + emit
+                        )
+                    run = subprocess.run(
+                        [
+                            clang,
+                            "-std=c11",
+                            "-fsyntax-only",
+                            "-I",
+                            _C,
+                            "-Werror=return-type",
+                            strict,
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    assert run.returncode == 0, (rail, body, run.stderr[-400:])
+    plain = "uint32_t f(uint32_t x){ uint32_t m = x & 7u; (void)(m < 8u); return m * 2u; }"
+    other = (
+        "uint32_t f(uint32_t x){ uint32_t m = x & 7u; __builtin_assume(m < 9u); return m * 2u; }"
+    )
+    stated = _ASSUME_HEAD + _ASSUME_TAKEN[1].replace(" && m != 9u", "") + "\n"
+    digests = {_oracle(_ASSUME_HEAD + u + "\n")[0].rsplit("digest=", 1)[1] for u in (plain, other)}
+    digests.add(_oracle(stated)[0].rsplit("digest=", 1)[1])
+    assert len(digests) == 3, digests
+    arm = "uint32_t f(uint32_t x){ uint32_t m = x & 7u; if (m > 7u) {} return m * 2u; }"
+    assert (
+        _oracle(_ASSUME_HEAD + arm + "\n")[0] != _oracle(_ASSUME_HEAD + _ASSUME_TAKEN[0] + "\n")[0]
+    )
+    for body, why, clang_takes in _ASSUME_REFUSED:
+        src = _ASSUME_HEAD + body + "\n"
+        _refused_alike(exe, src, why, phase="PARSE")
+        if clang:
+            assert _clang_takes(src) is clang_takes, body
 
 
 # CF-LIMITS: the bound CF-BUF set where the lexers read a name, held where the text enters before them -- the

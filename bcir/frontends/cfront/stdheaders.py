@@ -20,7 +20,7 @@ the resident backend reads the same constants.
 What is left out is left out on purpose, and a unit that names it is refused for that name, never miscompiled:
 `<stdint.h>`'s `int_fastN_t` family, whose width the C library chooses (glibc and Clang's freestanding header disagree
 on x86-64); `FLT_ROUNDS`, the current rounding mode, a runtime query; `<float.h>`'s C23 additions; `<stddef.h>`'s
-`nullptr_t` and `unreachable()`; and `<stdnoreturn.h>`, whose `_Noreturn` neither rail reads yet. Of `<math.h>` only
+`nullptr_t`; and `<stdnoreturn.h>`, whose `_Noreturn` neither rail reads yet. Of `<math.h>` only
 its constants (`NAN`, `INFINITY`, `HUGE_VAL`, `HUGE_VALF`, `HUGE_VALL`) and its classification macros (`isfinite`,
 `isnan`, `isinf`, `signbit`, `isnormal`, as glibc spells them) are here; its functions are the calls the lowering
 already knows, and `fpclassify` and the comparison macros (`isgreater`, ...) are not yet modeled.
@@ -157,6 +157,8 @@ def _stddef(abi: TargetABI) -> list[str]:
             "long double __bcir_max_align_ld; } max_align_t;"
         )
     out += ["#define NULL ((void*)0)", "#define offsetof(t, d) __builtin_offsetof(t, d)"]
+    # C23's `unreachable()` (7.21.1), as Clang spells it (CSUB-6c)
+    out.append("#define unreachable() __builtin_unreachable()")
     return out
 
 

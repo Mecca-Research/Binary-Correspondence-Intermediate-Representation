@@ -313,6 +313,36 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — CSUB-6c: `unreachable()` and `__builtin_assume` as facts on both rails.**
+  - **What it was.** Both rails refused `unreachable()` as a call to an undefined function (R18), since the built-in
+    `<stddef.h>` left C23's macro out, and `__builtin_assume` the same way.
+  - **What it is.**
+    - `<stddef.h>` defines `unreachable()` as `__builtin_unreachable()` on both rails, as Clang's does (C23 7.21.1).
+    - `__builtin_unreachable()` is a `c.unreachable` claim, and Clang's `__builtin_assume(e)` a `c.assume` claim
+      reading e's value. Each is a provenance note (`PROV_NOTE`): no step runs it, and the structural digest, which
+      passes over control-flow markers, holds it with the value it reads.
+    - Both emit as C every compiler here reads: `__builtin_unreachable();` and `if (!(e))
+      __builtin_unreachable();`. GCC has no `__builtin_assume`.
+  - **An assume's operand changes no state.** No compiler evaluates it (Clang discards its side effects with a
+    warning), so each claim it lowers to must be one of:
+    - an operand C may compute eagerly (`_operand_pure`, the twin's `operand_pure`, now split into a per-claim
+      predicate);
+    - a non-volatile load, a bit-field's read, a division or a remainder, since no trap matters where nothing runs;
+    - a pure builtin's call.
+
+    Any other operand is refused alike, in Clang's words: an increment, an assignment, a call, a volatile read, an
+    assignment under `?:`, and an operand the rails would branch on (`&&` over a division), though Clang takes that
+    last one. Either builtin with the wrong arguments is refused too.
+  - **Evidence.** `test_unreachable_and_an_assume_are_facts_alike_on_both_rails`:
+    - 8 units lower alike, each fact holding for every input, so the comparison carries no undefined behaviour.
+    - Each rail's emit runs as Clang's build and compiles as C11 strictly. One ending in `unreachable()` passes
+      `-Werror=return-type`.
+    - Each unit differs in the digest from the one without its fact and from one assuming another condition.
+    - 9 forms are refused alike, and Clang refuses each but the one that only branches.
+  - **Standing faults.** `cfront-assume.json`, AS1-AS15, each swept RED.
+  - **Not claimed.** No law narrows a bound or a cost on an assumed fact yet. The note is the fact a verifier pass
+    reads, and the consumers are GEM+'s. GCC's `__attribute__((assume(e)))` and `[[gnu::assume]]` are not read.
+
 - **2026-11-29 — CSUB-6b: `#pragma STDC` on both rails; the decode and train kernels state M17 in their source.**
   - **The standard pragmas.** Both preprocessors dropped every `#pragma` and `_Pragma(...)`, so `#pragma STDC
     FENV_ACCESS ON` -- a unit relying on rounding modes and exception flags -- lowered as though it were absent.

@@ -2534,6 +2534,7 @@ static int p_call_args(CC *c, uint32_t *args, int *na){
 }
 static uint32_t p_compound_literal(CC *c, const bcir_ctype *ty, int si);   /* `(type){init}` (defined w/ agg_init) */
 static uint32_t p_stmt_expr(CC *c);   /* `({ ... })` -- a GCC statement expression (defined after p_stmt) */
+static uint32_t p_assume(CC *c, const tok *name);   /* `__builtin_assume(e)`, `__builtin_unreachable()` (CSUB-6c) */
 static uint32_t p_array_literal(CC *c, const bcir_ctype *ty, int si, int count, const int *la_dims, int la_nd);    /* `(T[N]){init}` / `(T[A][B]){init}` / `(struct P[]){init}` (defined w/ arr_init) */
 /* A copy of `rid`'s resource, for a caller about to make a temporary: add_res may reallocate res[], so a
  * pointer into it dangles across the call (CF-UAF). 1 when `rid` names a resource, else 0 and *out zeroed. */
@@ -5268,6 +5269,8 @@ static uint32_t p_call(CC *c, const tok *name) {
     return t;
   }
   c->i++; /* '(' */
+  if((tok_is(name,"__builtin_assume")||tok_is(name,"__builtin_unreachable")) && !unit_defines(c,name))
+    return p_assume(c,name);           /* a fact, not a call (CSUB-6c) */
   uint32_t args[BCIR_CALL_MAX_ARGS]; int na;
   if(!p_call_args(c,args,&na)) return 0;
   if(tok_is(name,"va_start")||tok_is(name,"va_end")||tok_is(name,"va_copy")){   /* opaque void variadic builtins */
@@ -7231,22 +7234,62 @@ static uint32_t binop_result(CC *c, const char *suf, uint32_t lhs, uint32_t rhs)
  * when C does. The rails decide on the claims each made, which parity already holds equal, so they cannot classify an
  * operand differently. */
 static int void_value(CC *c, uint32_t v){ const bcir_resource *r=res_of(c->fn,v); return r && r->is_void; }
-static int operand_pure(CC *c, size_t from){
+static int operand_pure_one(CC *c, size_t i){
   static const char *const ops[]={"c.const","c.copy","c.select","c.addrof","c.ptradd","c.ptrsub","c.sizeof.vla",0};
   static const char *const pre[]={"c.fconst:","c.cconst:","c.cast:","c.labeladdr:",0};
   static const char *const bin[]={"add","sub","mul","and","or","xor","shl","shr","lt","gt","le","ge","eq","ne",
                                   "land","lor",0};   /* not `div` / `mod`: a zero divisor traps */
   static const char *const un[]={"neg","bnot","lnot","creal","cimag",0};
-  for(size_t i=from;i<c->fn->n_claims;i++){ const bcir_claim *cl=&c->fn->claims[i]; int ok=0;
-    if(cl->opcode==BCIR_OP_NOP) return 0;                       /* a marker: an operand it already branches on */
-    if(cl->is_volatile) return 0;                               /* a volatile access: reading one is a side effect */
+  const bcir_claim *cl=&c->fn->claims[i]; int ok=0;
+  if(cl->opcode==BCIR_OP_NOP) return 0;                         /* a marker: an operand it already branches on */
+  if(cl->is_volatile) return 0;                                 /* a volatile access: reading one is a side effect */
+  for(int k=0;k<cl->n_wr;k++){ const bcir_resource *r=res_of(c->fn,cl->wr[k]); if(r && r->name[0]) return 0; }
+  for(int k=0;ops[k] && !ok;k++) ok=!strcmp(cl->op,ops[k]);
+  for(int k=0;pre[k] && !ok;k++) ok=!strncmp(cl->op,pre[k],strlen(pre[k]));
+  if(!ok && !strncmp(cl->op,"c.bin.",6)) for(int k=0;bin[k] && !ok;k++) ok=!strcmp(cl->op+6,bin[k]);
+  if(!ok && !strncmp(cl->op,"c.un.",5)) for(int k=0;un[k] && !ok;k++) ok=!strcmp(cl->op+5,un[k]);
+  return ok;
+}
+static int operand_pure(CC *c, size_t from){
+  for(size_t i=from;i<c->fn->n_claims;i++) if(!operand_pure_one(c,i)) return 0;
+  return 1;
+}
+/* CSUB-6c: C23's `unreachable()` (`<stddef.h>`'s `__builtin_unreachable()`) and Clang's `__builtin_assume(e)` are facts,
+ * not calls: `c.unreachable`, and `c.assume` reading its condition's value -- the fact it states, a claim the verifier
+ * holds -- emitted as `__builtin_unreachable();` and `if (!(e)) __builtin_unreachable();`, which every C compiler here
+ * reads. No compiler evaluates an assume's operand, so it must change no state: each claim it made is `operand_pure`'s,
+ * or a non-volatile load, a bit-field's read, a division or a remainder (no trap matters where nothing runs) or a pure
+ * builtin's call, writing no named variable (the oracle's `_assume_operand`). The cursor is just past the `(`. */
+#define CC_ASSUME_ARGS "__builtin_assume takes one argument"
+#define CC_UNREACHABLE_ARGS "__builtin_unreachable takes no arguments"
+#define CC_ASSUME_EFFECTS "the argument to '__builtin_assume' has side effects"
+static int assume_operand(CC *c, size_t from){
+  static const char *const ops[]={"c.load","c.bf.get","c.bin.div","c.bin.mod",0};
+  for(size_t i=from;i<c->fn->n_claims;i++){ const bcir_claim *cl; int ok=0;
+    if(operand_pure_one(c,i)) continue;
+    cl=&c->fn->claims[i];
+    if(cl->opcode==BCIR_OP_NOP || cl->is_volatile) return 0;
     for(int k=0;k<cl->n_wr;k++){ const bcir_resource *r=res_of(c->fn,cl->wr[k]); if(r && r->name[0]) return 0; }
     for(int k=0;ops[k] && !ok;k++) ok=!strcmp(cl->op,ops[k]);
-    for(int k=0;pre[k] && !ok;k++) ok=!strncmp(cl->op,pre[k],strlen(pre[k]));
-    if(!ok && !strncmp(cl->op,"c.bin.",6)) for(int k=0;bin[k] && !ok;k++) ok=!strcmp(cl->op+6,bin[k]);
-    if(!ok && !strncmp(cl->op,"c.un.",5)) for(int k=0;un[k] && !ok;k++) ok=!strcmp(cl->op+5,un[k]);
-    if(!ok) return 0; }
+    if(!ok && strncmp(cl->op,"c.call.builtin:",15)) return 0; }
   return 1;
+}
+static uint32_t p_assume(CC *c, const tok *name){
+  size_t from; uint32_t cond;
+  if(tok_is(name,"__builtin_unreachable")){
+    if(!is(c,")")){ fail(c,CC_UNREACHABLE_ARGS); return 0; }
+    c->i++;
+    if(!new_claim(c,"c.unreachable",BCIR_OP_PROV_NOTE)) return 0;   /* a note no step runs, which the digest holds */
+    return void_temp(c);
+  }
+  if(is(c,")")){ fail(c,CC_ASSUME_ARGS); return 0; }
+  from=c->fn->n_claims; cond=p_expr(c);
+  if(c->failed) return 0;
+  if(!is(c,")")){ fail(c,CC_ASSUME_ARGS); return 0; }
+  c->i++;
+  if(!assume_operand(c,from)){ fail(c,CC_ASSUME_EFFECTS); return 0; }
+  { bcir_claim *cl=new_claim(c,"c.assume",BCIR_OP_PROV_NOTE); if(!cl) return 0; cl->n_rd=1; cl->rd[0]=cond; }
+  return void_temp(c);
 }
 /* Whether the operand starting at token `at` is pure, deciding it the first time by lowering it speculatively (`lower`
  * parses exactly the operand) and rolling that back: memoized by the token, so an operand nested in another is not
@@ -11492,6 +11535,9 @@ static size_t emit_func(const bcir_func *f,char *o,size_t on){
     if(!strcmp(cl->op,"c.ptradd")){IND();w+=snprintf(o+EO,on-EO,"%s += %s;\n",rname(f,cl->wr[0],a),rname(f,cl->rd[1],b));continue;}  /* pointer p += n */
     if(!strcmp(cl->op,"c.ptrsub")){IND();w+=snprintf(o+EO,on-EO,"%s -= %s;\n",rname(f,cl->wr[0],a),rname(f,cl->rd[1],b));continue;}  /* pointer p -= n */
     if(!strcmp(cl->op,"c.break")){IND();w+=snprintf(o+EO,on-EO,"break;\n");continue;}
+    if(!strcmp(cl->op,"c.unreachable")){IND();w+=snprintf(o+EO,on-EO,"__builtin_unreachable();\n");continue;}   /* CSUB-6c */
+    if(!strcmp(cl->op,"c.assume")){IND();   /* `__builtin_assume(e)`, as every compiler here reads it (CSUB-6c) */
+      w+=snprintf(o+EO,on-EO,"if (!(%s)) __builtin_unreachable();\n",rname(f,cl->rd[0],a));continue;}
     if(!strcmp(cl->op,"c.switch")){IND();w+=snprintf(o+EO,on-EO,"switch (%s) {\n",rname(f,cl->rd[0],a));depth++;continue;}
     /* a case label and `default:` end in a null statement: the block item after one is usually a declaration, and
      * until C23 a label labels a statement, which a declaration is not (the oracle's `_walk`, CF-CASELABEL) */

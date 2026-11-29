@@ -144,7 +144,7 @@ itself forbids, and RED before GREEN.
 | **CSUB-3** C23 bits and checked arithmetic (**landed 2026-11-27**: `<stdckdint.h>`, `<stdbit.h>` and the one `bcir_bytes.h`, §4.4) | `<stdbit.h>` (endian queries, bit width, leading and trailing zeros, population count) and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`), each with its exact C23 semantics. The master roadmap lists both as near-term gaps (§4.1). One shared `bcir_bytes.h` built on them replaces the nine copies of the endian helpers, byte-identical. | Varints, bitmaps, length fields and every bounds check of the L3 kind ("bounds live where the resource commits") written as checked arithmetic rather than hand-rolled comparisons. |
 | **CSUB-4** The atomics API (**landed 2026-11-27**, §4.6) | `<stdatomic.h>`'s explicit-order calls: `atomic_load_explicit`, `atomic_store_explicit`, `atomic_fetch_add_explicit` and `atomic_compare_exchange_*_explicit`, with `memory_order`. They map onto the memory model the oracle already states (`lower.memory_model`) and the law rail's atomic orderings. | `bcir_ring.c` and the lock-free single-producer, single-consumer structures the AI system's services run on (`BCIR_AI_SYSTEM_ROADMAP.md` §5.2). |
 | **CSUB-5** A hosted profile (**four slices landed**: the `<string.h>` reads 2026-11-20, the hosted headers 2026-11-27, the tools' next forms and `atomic_flag` 2026-11-28, §4.3; 61 of the 68 units compile clean) | A declared hosted class, not part of the freestanding subset: `<stdio.h>` streams and file I/O under the injected-allocator memory class (`../languages/C_MEMORY_DISCIPLINE.md`). Memory mapping goes through a declared host interface. The `<string.h>` reads -- `memcmp`, `strcmp`, `strncmp`, `memchr`, `strchr`, `strrchr`, `strstr` and `strlen`, freestanding since C23 -- landed first: `bcir_decoder_gem.c`, `bcir_decoder_pack.c`, `bcir_verify.c`, `bcir_spm.c`, `bcir_bpe.c` and `bcir_diag.c` stopped at one. | The loaders `bcir_q8_model.c` and `bcir_llama.c`, and the quarantine's recovery |
-| **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) (Landed as CSUB-6b, §4.8: `#pragma STDC` on both rails, the decode and train kernels stating it.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
+| **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) (Landed as CSUB-6b, §4.8: `#pragma STDC` on both rails, the decode and train kernels stating it.) (Landed as CSUB-6c, §4.8: `unreachable()` and `__builtin_assume` as facts on both rails.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
 
 **Two things should not change:**
 - **R18 stays.** `bcir_per.c` should drop its one-level recursion: the length of an
@@ -1001,8 +1001,20 @@ on both rails. Under the verified compiler each is its serial scalar build:
 - **Found on the way.** CF-EMBEDLINE: the twin's `#embed` ran the next line's first token onto its last number.
 - **Witnesses.** Five C front end tests and two of M17's; faults `cfront-stdcpragma.json`.
 
-The rest of the rung is unchanged: bf16 and `_Float16` with declared conversions, and `unreachable()` with an assume
-form that feeds verifier facts.
+**CSUB-6c: `unreachable()` and `__builtin_assume` as facts (2026-11-29).**
+- **Taken.** C23's `unreachable()` (7.21.1; the built-in `<stddef.h>` spells it `__builtin_unreachable()`, as Clang's
+  does) and Clang's `__builtin_assume(e)` lower on both rails. Each lowers to a provenance note: `c.unreachable`, and
+  `c.assume` reading e's value. No step runs a note, and the structural digest holds it. Both rails had refused each as
+  a call to an undefined function (R18).
+- **Emitted portably.** `__builtin_unreachable();` and `if (!(e)) __builtin_unreachable();`, which GCC and Clang both
+  read.
+- **Refused alike.** An assume's operand, which no compiler evaluates, must change no state. It is held to the claims
+  C may compute eagerly, plus a non-volatile load, a bit-field read, a division, a remainder or a pure builtin.
+  Anything else is refused in Clang's words, as is either builtin with the wrong arguments.
+- **Not claimed.** No law narrows on an assumed fact yet. The note is what a verifier pass reads.
+- **Witnesses.** One C front end test; faults `cfront-assume.json`.
+
+The rest of the rung is unchanged: bf16 and `_Float16` with declared conversions.
 
 ## 5. Subsystems
 
