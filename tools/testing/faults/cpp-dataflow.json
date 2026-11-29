@@ -1,0 +1,188 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_dataflow:_CXX",
+    "bcir.tests.test_cpp_dataflow:test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+    "bcir.tests.test_cpp_dataflow:test_the_cpp_models_refuse_what_the_oracle_refuses",
+    "bcir.tests.test_cpp_dataflow:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF1 an empty rate list is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    if (ports[k].n_rates == 0) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF2 a negative rate is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (ports[k].rates[r] < 0) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF3 a port named twice is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (ports[j].rid == ports[k].rid) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF4 ports disagreeing on phases are taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    if (!same || !any) { rate = true; break; }",
+      "new": "    if (!any) { rate = true; break; }"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF5 a FIFO consumed but not read is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (!names(x.reads, x.n_reads, p.rid) || consumers.count(p.rid)) rate = true;",
+      "new": "      if (consumers.count(p.rid)) rate = true;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF6 a FIFO with two producers is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (!names(x.writes, x.n_writes, p.rid) || producers.count(p.rid)) rate = true;",
+      "new": "      if (!names(x.writes, x.n_writes, p.rid)) rate = true;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF7 initial tokens on a FIFO not produced are taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (!produced || t.tokens < 0 || initial.count(t.rid)) rate = true;",
+      "new": "      if (t.tokens < 0 || initial.count(t.rid)) rate = true;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF8 a FIFO consumed and never produced is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "  for (const auto &[rid, c] : consumers)\n    if (!producers.count(rid)) return BCIR_DF_ERR_OPEN_STREAM;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF8b a FIFO produced and never consumed is taken",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "  for (const auto &[rid, p] : producers)\n    if (!consumers.count(rid)) return BCIR_DF_ERR_OPEN_STREAM;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF9 a FIFO moving no token is balanced",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    if (!range && (p == 0 || c == 0)) return BCIR_DF_ERR_RATE;",
+      "new": "    if (!range && p == 0 && c == 0) return BCIR_DF_ERR_RATE;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF10 an inconsistency is never found",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "        } else if (q[e.to].num != want.num || q[e.to].den != want.den) {",
+      "new": "        } else if (q[e.to].num != want.num && q[e.to].den != want.den) {"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF11 the budget is one firing over",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "  if (total > BCIR_DF_ITERATION_BUDGET) return BCIR_DF_ERR_BUDGET;",
+      "new": "  if (total > 4 * BCIR_DF_ITERATION_BUDGET) return BCIR_DF_ERR_BUDGET;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF12 an actor fires without its tokens",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      for (size_t k : inputs[i]) ready = ready && tokens[k] >= out.channels[k].consume[phase];",
+      "new": "      for (size_t k : inputs[i]) ready = ready && tokens[k] >= 0;"
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF13 a FIFO's bound is not its peak",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "        out.buffer[k] = std::max(out.buffer[k], tokens[k]);",
+      "new": "        out.buffer[k] = std::max(out.buffer[k], tokens[k] - 1);"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF14 a deadlock runs on",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    if (!progressed) return BCIR_DF_ERR_DEADLOCK;",
+      "new": "    if (!progressed) break;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF15 a multirate region is timed",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    if (ch.produce[0] != 1 || ch.consume[0] != 1) return BCIR_DF_ERR_RATE;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF16 an actor overlaps its own firings",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "  for (size_t i = 0; i < n; i++) all.push_back({-1 - static_cast<int64_t>(i), i, i, nullptr, nullptr, 1, 1});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF17 a channel's tokens past the first get no relays",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    if (ch.initial <= 1) { edge(ch.producer, ch.consumer, ch.initial, latency[ch.producer]); continue; }",
+      "new": "    if (ch.initial >= 1) { edge(ch.producer, ch.consumer, 1, latency[ch.producer]); continue; }\n    if (ch.initial <= 1) { edge(ch.producer, ch.consumer, ch.initial, latency[ch.producer]); continue; }"
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF19 the zero-token closure is dropped",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "        if (w != kNone && (star[v * size + j] == kNone || su + w > star[v * size + j])) star[v * size + j] = su + w;",
+      "new": "        if (false) star[v * size + j] = su + w;"
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF20 the max-plus product takes the shorter path",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "        if (s != kNone && t != kNone && (best == kNone || s + t > best)) best = s + t;",
+      "new": "        if (s != kNone && t != kNone && (best == kNone || s + t < best)) best = s + t;"
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF21 Karp's walks keep the last of equal costs",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (to == kNone || candidate < to) to = candidate, parent[k * N + e.to] = e.from;",
+      "new": "      if (to == kNone || candidate <= to) to = candidate, parent[k * N + e.to] = e.from;"
+    },
+    {
+      "expects": "test_the_cpp_models_refuse_what_the_oracle_refuses",
+      "label": "DF22 the nodes are not sorted by name",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "  std::sort(by.begin(), by.end(), [&](size_t x, size_t y) { return label[x] < label[y]; });\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF23 Karp's mean takes the least ratio over walks",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "      if (!any || num * wd > wn * den) wn = num, wd = den, any = true;",
+      "new": "      if (!any || num * wd < wn * den) wn = num, wd = den, any = true;"
+    },
+    {
+      "expects": "test_the_cpp_models_are_the_oracles_on_the_oracle_tests_regions",
+      "label": "DF24 the critical cycle is left reversed",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "    std::reverse(cycle.begin(), cycle.end());\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "DF25 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_dataflow.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_DF_ERR_NOMEM;\n  }\n}\n\nextern \"C\" bcir_df_status bcir_df_timed_model",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_DF_ERR_INVALID;\n  }\n}\n\nextern \"C\" bcir_df_status bcir_df_timed_model"
+    }
+  ]
+}

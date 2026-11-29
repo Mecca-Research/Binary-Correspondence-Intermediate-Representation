@@ -313,6 +313,37 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, fourth slice: SDF and timed-event regions (`kbcir.dataflow`) in the hosted C++ library.**
+  - **What it was.** G23 and G24's region models -- the balance equations of a synchronous dataflow region, its
+    liveness and FIFO bounds, and a timed region's cycle time -- ran in Python only.
+  - **What it is.** `runtime/cpp/bcir_dataflow.cpp` behind `bcir_dataflow.h`, over PORT-5's arena and errors:
+    - `sdf_model`: the ports read as `_channels` reads them, every malformation a `rate`, then `open-stream`, then a
+      FIFO moving no token; the balance equations solved over every connected component before any is scaled, so an
+      inconsistency anywhere is found as the oracle finds it; the round-robin liveness run and each FIFO's peak.
+    - `timed_model`: the oracle's nodes, relays (one per token past the first) and matrices, the zero-token closure
+      and max-plus product, and Karp's theorem over the nodes sorted by the oracle's names and the edges in its
+      order, so the parent each tie keeps, and the critical cycle walked back from it, are the oracle's.
+  - **Changes of representation, none of meaning.** A repetition vector past 64 bits is known to be past the
+    budget: its first actor's entry is its component's least common denominator, so the C++ says
+    `iteration-budget` as the oracle does. A rate or initial count of 2^40, a latency of 2^30, or a balance whose
+    exact ratios pass 2^62 in a part is refused (`BCIR_DF_ERR_RANGE`); a timed graph past 512 nodes, whose matrices
+    are dense, too (`BCIR_DF_ERR_LIMIT`). An actor id given twice is refused.
+  - **Evidence.** `test_cpp_dataflow.py`: `test_dataflow FILE` prints the oracle's model over the hand-derived corpus,
+    120 generated SDF regions and 120 timed ones, each modelled as SDF and as timed, and 1,600 perturbed regions --
+    the repetition vector, the firings, each bound, the whole schedule, the cycle time and the critical cycle node for
+    node. `test_dataflow.cpp` holds the corpus's regions, every refusal, capacity, determinism and every allocation
+    refused in turn. `fuzz_dataflow.cpp` replays each schedule as the oracle defines it and enumerates every simple
+    cycle for each cycle time, under libFuzzer (500,000 runs, no finding), ASan and UBSan. Its fixed stream first
+    drew no open stream (every FIFO it made had both ends); it now also takes a FIFO's consumer out of the region,
+    requires that refusal, and holds each such input to it.
+  - **Standing faults.** `cpp-dataflow.json`, 25, each swept RED. Two mutants were dropped as equivalent: dividing
+    the repetition vector by no common factor (the scaled vector's entries already share none), and parallel timed
+    edges keeping the shorter latency (they share their source, so their latency). The first sweep left two alive:
+    an empty rate list taken, which differs from the oracle only on a FIFO with one end in the region, and a FIFO
+    consumed and never produced taken -- the open-stream check zipped the two maps, and so also read past the
+    shorter one's end. The check now asks each FIFO for its other end, the corpus draws both cases, and the table
+    was swept again whole. The inventory gains its sixth C++ twin.
+
 - **2026-11-29 — PORT-6, third slice: the data-movement bounds (`kbcir.io_bounds`) in the hosted C++ library.**
   - **What it was.** G25's member of the lower-bound stack -- the red-blue pebble bound, the exact optimum it is
     held to, and the hierarchical roofline -- ran in Python only.
