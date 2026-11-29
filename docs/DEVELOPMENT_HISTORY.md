@@ -390,6 +390,13 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     anchored on lines the slice moves (the target table's new column, the lexer's shared suffix reader, the half
     checks beside the unary and condition predicates) are re-anchored to the same mutation and each re-swept RED:
     KO30, DS16, DS19, ET8, T11, UO4, UO5 and UT4.
+  - **On AArch64, Clang 18 lowers no `__bf16` conversion at all.** Its backend selects no `bf16` node ("Cannot
+    select"), at -O0 and at -O2, where its x86 backend lacks only the `__bf16` to `_Float16` conversion; Clang 23
+    builds every unit on both. CI's ARM oracle job, which runs Clang 18, failed the witness on c0dd553: its probe
+    built a `__bf16` conversion and held that every host but Windows' runs it. The probe now asks for `_Float16`
+    alone; a second probe names a backend that lowers no `__bf16`, and on that host the witness runs every `_Float16`
+    unit and records each `__bf16` unit as one the backend cannot build, still lowering both rails alike and
+    compiling both emits strictly. Any other failure of either probe fails the test (`_half_backend_gap`).
   - **Not claimed.** No arithmetic in either type, and no `__bf16` suffix (Clang has none). `<float.h>`'s `FLT16_*`
     macros are not defined.
 

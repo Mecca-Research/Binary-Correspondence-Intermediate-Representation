@@ -12669,7 +12669,7 @@ _HALF_TAKEN = (
         "f",
         "float f(float x){ double d = (double)x / 3.0; _Float16 h = d; __bf16 b = d; return (float)h - (float)b; }",
     ),
-    # a conversion from `__bf16` to `_Float16`, which Clang 18's backend cannot lower (`_HALF_SOFT_PROMOTE`)
+    # a conversion from `__bf16` to `_Float16`, which Clang 18's x86 backend cannot lower (`_half_backend_gap`)
     (
         "f",
         "struct R { __bf16 v; _Float16 w[2]; }; static struct R r; float f(float x){ r.v = x; r.w[1] = r.v; "
@@ -12723,9 +12723,15 @@ _HALF_FLOAT_INPUTS = (
     '6e-8f, 1e-40f, -2.5f, 0.1f, __builtin_inff(), -__builtin_inff(), __builtin_nanf(""), 257.0f, 16777217.0f'
 )
 _HALF_INT_INPUTS = "0, 1, -3, 257, 2049, 65504, 65519, 65520, 70000, 16777217, -70000, 2047, 4099"
-#: Clang 18's backend error lowering a `__bf16` to `_Float16` conversion -- of the source as of either emit, which Clang
-#: 23 and GCC 13 both compile.
-_HALF_SOFT_PROMOTE = "Do not know how to soft promote"
+
+
+def _half_backend_gap(err: str) -> bool:
+    """Whether a build failed for a host backend's gap, not for the program: Clang 18's x86 backend cannot lower a
+    `__bf16` to `_Float16` conversion ("Do not know how to soft promote"), and its AArch64 backend selects no `__bf16`
+    conversion at all ("Cannot select" a bf16 node). Clang 23 and GCC 13 lower both."""
+    return "Do not know how to soft promote" in err or ("Cannot select" in err and "bf16" in err)
+
+
 _HALF_ARITH = "arithmetic on {} is not supported"
 #: The forms both rails refuse, the words they refuse each in, and whether Clang (every warning an error) takes it.
 _HALF_REFUSED = (
@@ -12849,16 +12855,33 @@ _HALF_OPTS = ("-O0", "-O2")
 
 
 def _half_runtime(d: str) -> str:
-    """Why the host compiler cannot run a 2-byte float's conversions ("" when it can): a host whose C library has no
+    """Why the host compiler cannot run a `_Float16`'s conversions ("" when it can): a host whose C library has no
     conversion routines for them -- Windows' -- builds no witness; on every other host they must run."""
     out, err = _half_build(
         d,
         "probe",
         "#include <stdio.h>\nvolatile float v = 1.0f / 3;\nvolatile double w = 1.0 / 3;\n"
-        "int main(void){ _Float16 h = v; __bf16 b = v; _Float16 g = w; __bf16 c = w;\n"
-        '  printf("%d\\n", (float)h != (float)b && (float)g != (float)c); return 0; }\n',
+        "int main(void){ _Float16 h = v; _Float16 g = w;\n"
+        '  printf("%d\\n", (float)h != v && (double)g != w); return 0; }\n',
+        "-O0",
     )
     return "" if out == "1" else (err or out or "no output")
+
+
+def _bf16_gap(d: str) -> str:
+    """The host backend's error where it lowers no `__bf16` conversion at all (Clang 18 on AArch64), else "": its
+    `__bf16` units are then none the witness can run, and every other host runs them. Any other failure is a failure."""
+    out, err = _half_build(
+        d,
+        "probe16b",
+        "#include <stdio.h>\nvolatile float v = 1.0f / 3;\n"
+        'int main(void){ __bf16 b = v; printf("%d\\n", (float)b != v); return 0; }\n',
+        "-O0",
+    )
+    if out == "1":
+        return ""
+    assert _half_backend_gap(err), (out, err[-600:])
+    return err
 
 
 def test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails():
@@ -12884,7 +12907,8 @@ def test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails():
         assert not runtime or os.name == "nt" or exe is None, (
             runtime
         )  # every host but Windows' runs the witness
-        ran = 0
+        gap = _bf16_gap(d) if not runtime else ""
+        ran = skipped = 0
         for kind, body in _HALF_TAKEN:
             src = "#include <stdint.h>\n" + body + "\n"
             summary, r, entry = _oracle(src)
@@ -12898,15 +12922,20 @@ def test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails():
             emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
             if runtime:
                 continue
-            # the source alone: a unit the host compiler cannot build (Clang 18, `__bf16` to `_Float16`) is one neither
-            # emit builds either, for the same reason
+            # a backend that lowers no `__bf16` conversion runs no unit holding one
+            if gap and "__bf16" in body:
+                _emits_compile_strictly(d, src, emits)
+                skipped += 1
+                continue
+            # the source alone: a unit the host compiler cannot build (Clang 18 on x86, `__bf16` to `_Float16`) is one
+            # neither emit builds either, for the same reason
             _out, alone = _half_build(d, "alone", _half_harness(src, "", entry, kind).replace(
                 "bcir_f(x)", "f(x)"))  # fmt: skip
             for rail, emit in emits.items():
                 for opt in _HALF_OPTS:
                     out, err = _half_build(d, rail, _half_harness(src, emit, entry, kind), opt)
                     if alone:
-                        assert _HALF_SOFT_PROMOTE in alone and _HALF_SOFT_PROMOTE in err, (
+                        assert _half_backend_gap(alone) and _half_backend_gap(err), (
                             rail,
                             body,
                             alone[-300:],
@@ -12916,7 +12945,15 @@ def test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails():
                     ran += 1
             if not alone:
                 _emits_compile_strictly(d, src, emits)
-        assert runtime or exe is None or ran >= 2 * len(_HALF_OPTS) * (len(_HALF_TAKEN) - 1), ran
+        # every unit runs on every rail at both levels, but the one Clang 18's x86 backend cannot build, or, on a
+        # backend that lowers no `__bf16`, those holding one (each `_Float16` unit still runs there)
+        held = sum("__bf16" not in body for _kind, body in _HALF_TAKEN)
+        assert (
+            runtime
+            or exe is None
+            or ran >= 2 * len(_HALF_OPTS) * (held if gap else len(_HALF_TAKEN) - 1)
+        ), ran
+        assert not gap or skipped == len(_HALF_TAKEN) - held, skipped
     # each rail spells the type the source declares: a `__bf16` is no `_Float16`, which one width cannot tell apart
     if exe is not None:
         for t, other in (("__bf16", "_Float16"), ("_Float16", "__bf16")):
