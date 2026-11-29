@@ -116,8 +116,8 @@
    "expects": "test_a_c23_digit_separator_is_read_by_one_grammar_on_every_rail",
    "label": "DS16 oracle lexer: a hex exponent takes no separator",
    "path": "bcir/frontends/cfront/clex.py",
-   "old": "        return None\n    while j < n and (_digit(src[j]) or _sep(src, j, n)):\n        j += 1\n    if j < n and src[j] in \"fFlL\":",
-   "new": "        return None\n    while j < n and _digit(src[j]):\n        j += 1\n    if j < n and src[j] in \"fFlL\":"
+   "old": "        return None\n    while j < n and (_digit(src[j]) or _sep(src, j, n)):\n        j += 1\n    return _float_suffix(src, j, n)",
+   "new": "        return None\n    while j < n and _digit(src[j]):\n        j += 1\n    return _float_suffix(src, j, n)"
   },
   {
    "expects": "test_a_c23_digit_separator_is_read_by_one_grammar_on_every_rail",
@@ -137,8 +137,8 @@
    "expects": "test_a_c23_digit_separator_is_read_by_one_grammar_on_every_rail",
    "label": "DS19 oracle parser: a floating constant keeps its separators",
    "path": "bcir/frontends/cfront/cparse.py",
-   "old": "            return cast.FloatLit(self.nxt().text.replace(\"'\", \"\"))",
-   "new": "            return cast.FloatLit(self.nxt().text)"
+   "old": "            return cast.FloatLit(tk.text.replace(\"'\", \"\"))",
+   "new": "            return cast.FloatLit(tk.text)"
   },
   {
    "expects": "test_a_c23_digit_separator_is_read_by_one_grammar_on_every_rail",

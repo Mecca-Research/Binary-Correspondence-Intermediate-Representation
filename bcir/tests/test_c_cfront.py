@@ -12636,6 +12636,333 @@ def test_unreachable_and_an_assume_are_facts_alike_on_both_rails():
             assert _clang_takes(src) is clang_takes, body
 
 
+# CSUB-6d: the 2-byte floats, `_Float16` (IEEE binary16, C23 Annex X) and `__bf16` (bfloat16), stored and converted on
+# both rails -- each unit an `f` of a `float` ("f") or of an `int32_t` ("i"), run as the host compiler's build of its
+# source over inputs that round apart in the two formats: binary16's 11-bit significand and 65504 ceiling against
+# bfloat16's 8 bits and `float`'s range.
+_HALF_TAKEN = (
+    ("f", "float f(float x){ __bf16 b = x; return b; }"),
+    ("f", "float f(float x){ _Float16 h = x; return h; }"),
+    ("f", "float f(float x){ return (__bf16)x; }"),
+    ("f", "float f(float x){ return (float)(_Float16)(double)x; }"),
+    ("f", "static _Float16 g(_Float16 h){ return h; } float f(float x){ return g(x); }"),
+    ("f", "static __bf16 nar(double d){ return d; } float f(float x){ return nar(x); }"),
+    (
+        "f",
+        "struct S { _Float16 h; __bf16 b; int k; }; float f(float x){ struct S s; s.h = x; s.b = x; s.k = 1; "
+        "return (float)s.h + (float)s.b; }",
+    ),
+    (
+        "f",
+        "static void put(_Float16 *p, float v){ *p = v; } float f(float x){ _Float16 h; put(&h, x); return h; }",
+    ),
+    (
+        "f",
+        "float f(float x){ __bf16 t[3]; t[0] = x; t[1] = x * 2.0f; t[2] = t[0]; return (float)t[1] - (float)t[2]; }",
+    ),
+    ("f", "_Float16 g_h[4]; float f(float x){ g_h[1] = x; return g_h[1]; }"),
+    ("f", "float f(float x){ _Float16 h = x; return h * 0.5f + 1.0f; }"),
+    ("f", "float f(float x){ __bf16 b = x; return b < 1.0f ? 1.0f : 2.0f; }"),
+    ("f", "float f(float x){ _Float16 h = x; h += 1.0f; return h; }"),
+    ("f", "float f(float x){ _Float16 h = x; __bf16 b = h; return b; }"),
+    (
+        "f",
+        "float f(float x){ double d = (double)x / 3.0; _Float16 h = d; __bf16 b = d; return (float)h - (float)b; }",
+    ),
+    # a conversion from `__bf16` to `_Float16`, which Clang 18's backend cannot lower (`_HALF_SOFT_PROMOTE`)
+    (
+        "f",
+        "struct R { __bf16 v; _Float16 w[2]; }; static struct R r; float f(float x){ r.v = x; r.w[1] = r.v; "
+        "return r.w[1]; }",
+    ),
+    (
+        "f",
+        "float f(float x){ __bf16 b = x; return (float)_Generic(b, _Float16: 1, __bf16: 2, default: 3) + "
+        "(float)_Generic((_Float16)x, _Float16: 10, __bf16: 20, default: 30); }",
+    ),
+    (
+        "f",
+        "struct S { char c; _Float16 h; __bf16 b[3]; }; float f(float x){ (void)x; "
+        "return (float)(sizeof(struct S) * 10u + _Alignof(struct S)); }",
+    ),
+    (
+        "i",
+        "float f(int32_t i){ _Float16 h = i; __bf16 b = (__bf16)i; return (float)h + (float)b; }",
+    ),
+    (
+        "i",
+        "int32_t f(int32_t i){ _Float16 h = (float)(i % 2048); return (int32_t)h * 2 + (int32_t)(__bf16)(float)(i % 300); }",
+    ),
+    (
+        "i",
+        "float f(int32_t i){ uint64_t u = (uint64_t)(uint32_t)i * 4099u; __bf16 b = u; _Float16 h = (uint16_t)i; "
+        "return (float)b + (float)h; }",
+    ),
+    (
+        "f",
+        "struct P { _Float16 a, b; }; static struct P mk(float x){ struct P p; p.a = x; p.b = -x; return p; } "
+        "float f(float x){ struct P p = mk(x); return (float)p.a - (float)p.b; }",
+    ),
+    ("f", "double f(float x){ __bf16 b = x; _Float16 h = x; return (double)b * (double)h; }"),
+    ("f", "float f(float x){ volatile _Float16 h = x; return h; }"),
+    ("f", "float f(float x){ volatile __bf16 *p; __bf16 v; p = &v; *p = x; return *p; }"),
+    (
+        "f",
+        "typedef __bf16 (*bfn)(float); static __bf16 cv(float v){ return v; } float f(float x){ bfn p = cv; return p(x); }",
+    ),
+    (
+        "f",
+        "struct S { __bf16 *p; }; float f(float x){ __bf16 v = x; struct S s; s.p = &v; return *s.p; }",
+    ),
+    ("f", "float f(float x){ return x * 0.1f16 + 1.5F16; }"),
+    ("f", "float f(float x){ _Float16 h = 0x1.8p-3f16; __typeof__(h) y = h; return y + x; }"),
+    ("f", "float f(float x){ return (float)(sizeof 1.5f16 + sizeof(__bf16) * 10u) + x * 0.0f; }"),
+)
+_HALF_FLOAT_INPUTS = (
+    "0.0f, -0.0f, 1.0f/3, 999.0f, 1000.5f, 2049.0f, 65504.0f, 65519.0f, 65520.0f, 65536.0f, 3e38f, -3e38f, 1e-8f, "
+    '6e-8f, 1e-40f, -2.5f, 0.1f, __builtin_inff(), -__builtin_inff(), __builtin_nanf(""), 257.0f, 16777217.0f'
+)
+_HALF_INT_INPUTS = "0, 1, -3, 257, 2049, 65504, 65519, 65520, 70000, 16777217, -70000, 2047, 4099"
+#: Clang 18's backend error lowering a `__bf16` to `_Float16` conversion -- of the source as of either emit, which Clang
+#: 23 and GCC 13 both compile.
+_HALF_SOFT_PROMOTE = "Do not know how to soft promote"
+_HALF_ARITH = "arithmetic on {} is not supported"
+#: The forms both rails refuse, the words they refuse each in, and whether Clang (every warning an error) takes it.
+_HALF_REFUSED = (
+    ("float f(_Float16 x){ return x + x; }", _HALF_ARITH.format("_Float16"), True),
+    ("float f(__bf16 x){ return -x; }", _HALF_ARITH.format("__bf16"), True),
+    ("int f(_Float16 x){ return !x; }", _HALF_ARITH.format("_Float16"), True),
+    ("int f(_Float16 x){ if (x) return 1; return 0; }", _HALF_ARITH.format("_Float16"), True),
+    ("int f(_Float16 x, int k){ return x == k; }", _HALF_ARITH.format("_Float16"), True),
+    ("float f(_Float16 x){ x++; return x; }", _HALF_ARITH.format("_Float16"), True),
+    # a step of any lvalue form, whose `+ 1` is the operation refused
+    ("float f(_Float16 *p){ float y = (*p)++; return y; }", _HALF_ARITH.format("_Float16"), True),
+    ("float f(__bf16 *p){ p[1]++; return p[1]; }", _HALF_ARITH.format("__bf16"), True),
+    (
+        "struct S { _Float16 h; }; float f(struct S *s){ float y = s->h--; return y; }",
+        _HALF_ARITH.format("_Float16"),
+        True,
+    ),
+    ("float f(volatile _Float16 *p){ (*p)++; return *p; }", _HALF_ARITH.format("_Float16"), True),
+    ("float f(_Float16 x){ x += 1; return x; }", _HALF_ARITH.format("_Float16"), True),
+    ("int f(_Float16 x, int k){ return x && k; }", _HALF_ARITH.format("_Float16"), True),
+    (
+        "float f(int c, _Float16 a, _Float16 b){ return c ? a : b; }",
+        _HALF_ARITH.format("_Float16"),
+        True,
+    ),
+    ("unsigned f(_Float16 x){ return sizeof(x++); }", _HALF_ARITH.format("_Float16"), False),
+    ("int f(_Float16 x, __bf16 y){ return x < y; }", _HALF_ARITH.format("_Float16"), True),
+    ("float f(_Float16 x){ return x * 1.5f16; }", _HALF_ARITH.format("_Float16"), True),
+    ("int f(__bf16 x){ switch (x) { default: return 1; } }", _HALF_ARITH.format("__bf16"), False),
+    ("float f(__bf16 *p, __bf16 i){ return *(p + i); }", _HALF_ARITH.format("__bf16"), False),
+    (
+        "unsigned _Float16 g; int f(void){ return 0; }",
+        "'_Float16' cannot be signed or unsigned",
+        False,
+    ),
+    (
+        "long _Float16 g; int f(void){ return 0; }",
+        "'_Float16' cannot be combined with 'long'",
+        False,
+    ),
+    ("__bf16 int g; int f(void){ return 0; }", "'__bf16' cannot be combined with 'int'", False),
+    (
+        "_Float16 _Complex g; int f(void){ return 0; }",
+        "unsupported _Complex element type '_Float16'",
+        True,
+    ),
+    # CF-CPLXINT: the twin had lowered a complex integer as a `float _Complex`
+    ("int _Complex g; int f(void){ return 0; }", "unsupported _Complex element type 'int'", True),
+    (
+        "unsigned long _Complex g; int f(void){ return 0; }",
+        "unsupported _Complex element type 'unsigned long'",
+        True,
+    ),
+    # CF-FILEVLA: the oracle had lowered these as variable-length; the first is no C, the others C reads as constant
+    (
+        "int n = 3; static int g[n]; int f(void){ return g[0]; }",
+        "not an integer constant expression",
+        False,
+    ),
+    (
+        "static int g[(int)1.5L]; int f(void){ return g[0]; }",
+        "not an integer constant expression",
+        True,
+    ),
+    (
+        "struct S { int a[(int)2.5f16]; }; int f(struct S *s){ return s->a[0]; }",
+        "not an integer constant expression",
+        True,
+    ),
+    (
+        "typedef int T[(int)1.5L]; int f(void){ return 0; }",
+        "not an integer constant expression",
+        True,
+    ),
+)
+#: What i386 Linux, whose `i686` baseline has neither 2-byte float, refuses, in Clang's words.
+_HALF_TARGET_REFUSED = (
+    ("_Float16 g; int f(void){ return 0; }", "_Float16 is not supported on this target"),
+    ("float f(float x){ __bf16 b = x; return b; }", "__bf16 is not supported on this target"),
+    ("unsigned f(void){ return sizeof(__bf16); }", "__bf16 is not supported on this target"),
+    ("float f(float x){ return x * 2.5F16; }", "invalid suffix 'F16' on floating constant"),
+    (
+        "int f(void){ return _Generic(1.5f16, _Float16: 1, default: 0); }",
+        "invalid suffix 'f16' on floating constant",
+    ),
+)
+
+
+def _half_harness(src: str, emit: str, entry, kind: str) -> str:
+    """The witness program of a `_HALF_TAKEN` unit: its source and one rail's emit, `f` and `bcir_f` called on each
+    input and their results compared byte for byte (a NaN's bits, a signed zero's)."""
+    arr, ty = ("in_f", "float") if kind == "f" else ("in_i", "int32_t")
+    rt = _cname(entry.ret_type)
+    return (
+        f"#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n{_BOUNDS_GUARD}\n{src}\n{emit}\n"
+        f"static volatile float in_f[] = {{{_HALF_FLOAT_INPUTS}}};\n"
+        f"static volatile int32_t in_i[] = {{{_HALF_INT_INPUTS}}};\n"
+        f"int main(void){{ for(unsigned k=0;k<sizeof {arr}/sizeof {arr}[0];k++){{ {ty} x={arr}[k];\n"
+        f'  {rt} a=f(x), b=bcir_f(x); if(memcmp(&a,&b,sizeof a)){{printf("MISMATCH@%u\\n",k);return 1;}} }}\n'
+        f'  printf("MATCH\\n"); return 0; }}\n'
+    )
+
+
+def _half_build(d: str, name: str, text: str, opt: str = "-O2") -> tuple:
+    """Build and run `text` with the host compiler at `opt`: (stdout, "") or ("", the build's diagnostics)."""
+    c, e = os.path.join(d, f"{name}.c"), os.path.join(d, name)
+    with open(c, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    b = subprocess.run(
+        host_link_args([_CC, "-std=c2x", opt, c, "-o", e, "-lm"]), capture_output=True, text=True
+    )
+    if b.returncode:
+        return "", b.stderr
+    return subprocess.run([e], capture_output=True, text=True).stdout.strip(), ""
+
+
+#: The witness builds each program at both: Clang 18's optimizer forwards a `__bf16` stored to memory into a `_Float16`
+#: read of its bytes by value, so at -O2 an emit that read one's bytes as the other's matched its source there; at -O0,
+#: and under Clang 23 and GCC 13 at either, it does not.
+_HALF_OPTS = ("-O0", "-O2")
+
+
+def _half_runtime(d: str) -> str:
+    """Why the host compiler cannot run a 2-byte float's conversions ("" when it can): a host whose C library has no
+    conversion routines for them -- Windows' -- builds no witness; on every other host they must run."""
+    out, err = _half_build(
+        d,
+        "probe",
+        "#include <stdio.h>\nvolatile float v = 1.0f / 3;\nvolatile double w = 1.0 / 3;\n"
+        "int main(void){ _Float16 h = v; __bf16 b = v; _Float16 g = w; __bf16 c = w;\n"
+        '  printf("%d\\n", (float)h != (float)b && (float)g != (float)c); return 0; }\n',
+    )
+    return "" if out == "1" else (err or out or "no output")
+
+
+def test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails():
+    """CSUB-6d. Both rails refused `_Float16` and `__bf16` as unknown types. Each is now a 2-byte floating type of its
+    own -- one width, two formats, which the twin's `is_float` tells apart (`BCIR_FLOAT_BF16`) where the oracle names
+    them -- stored, loaded, passed, returned and converted to and from every real and integer type, a store into or out
+    of one a declared `c.cast`; C23 Annex X's `f16` suffix types a `_Float16` constant. Every taken unit lowers alike,
+    and each rail's emit runs as the host compiler's build of the source, byte for byte, over inputs binary16 and
+    bfloat16 round apart. An operation whose usual arithmetic conversions give a 2-byte float is refused alike: Clang and
+    GCC evaluate one in `float`, rounding only where the source converts (`(a + b) - c` of three 65504s is 65504; a
+    temp of the expression's type would round `a + b` to inf), and they disagree on `h == 2049`. A sign or another type
+    specifier on one is refused, as is a complex of one (CF-CPLXINT: and of an integer, which the twin had lowered as a
+    `float _Complex`), and a dimension of an object at file scope or a member that is no integer constant expression
+    (CF-FILEVLA: the oracle had lowered `static int g[n]`). i386 Linux has neither type, as Clang has neither there."""
+    from bcir.frontends.cfront.clex import CLexError
+    from bcir.frontends.cfront.cparse import CParseError
+    from bcir.frontends.cfront.cpp import CPPError
+    from bcir.frontends.cfront.lower import CLowerError
+
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    with tempfile.TemporaryDirectory() as d:
+        runtime = _half_runtime(d) if exe is not None else "no compiler"
+        assert not runtime or os.name == "nt" or exe is None, (
+            runtime
+        )  # every host but Windows' runs the witness
+        ran = 0
+        for kind, body in _HALF_TAKEN:
+            src = "#include <stdint.h>\n" + body + "\n"
+            summary, r, entry = _oracle(src)
+            if exe is None:
+                continue
+            path = os.path.join(d, "half.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (body, twin_summary, summary)
+            emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
+            if runtime:
+                continue
+            # the source alone: a unit the host compiler cannot build (Clang 18, `__bf16` to `_Float16`) is one neither
+            # emit builds either, for the same reason
+            _out, alone = _half_build(d, "alone", _half_harness(src, "", entry, kind).replace(
+                "bcir_f(x)", "f(x)"))  # fmt: skip
+            for rail, emit in emits.items():
+                for opt in _HALF_OPTS:
+                    out, err = _half_build(d, rail, _half_harness(src, emit, entry, kind), opt)
+                    if alone:
+                        assert _HALF_SOFT_PROMOTE in alone and _HALF_SOFT_PROMOTE in err, (
+                            rail,
+                            body,
+                            alone[-300:],
+                        )
+                        continue
+                    assert out == "MATCH", (rail, opt, body, out, err[-400:])
+                    ran += 1
+            if not alone:
+                _emits_compile_strictly(d, src, emits)
+        assert runtime or exe is None or ran >= 2 * len(_HALF_OPTS) * (len(_HALF_TAKEN) - 1), ran
+    # each rail spells the type the source declares: a `__bf16` is no `_Float16`, which one width cannot tell apart
+    if exe is not None:
+        for t, other in (("__bf16", "_Float16"), ("_Float16", "__bf16")):
+            src = f"#include <stdint.h>\nfloat f(float x){{ {t} v = x; return v; }}\n"
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "u.c")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                emits = ("\n".join(_oracle(src)[1].emitted.values()), _c_run(exe, path)[1])
+            assert all(t in e and other not in e for e in emits), (t, emits)
+    # a conversion, a store and a constant of one differ in the digest from those of the other, and of `float`
+    for pair in (
+        ("float f(float x){ return (__bf16)x; }", "float f(float x){ return (_Float16)x; }"),
+        (
+            "void f(__bf16 *p, float v){ *p = v; }",
+            "void f(_Float16 *p, float v){ *p = v; }",
+        ),
+        ("float f(float x){ return x * 1.5f16; }", "float f(float x){ return x * 1.5f; }"),
+    ):
+        digests = {
+            _oracle("#include <stdint.h>\n" + u + "\n")[0].rsplit("digest=", 1)[1] for u in pair
+        }
+        assert len(digests) == 2, pair
+    for body, why, clang_takes in _HALF_REFUSED:
+        src = "#include <stdint.h>\n" + body + "\n"
+        _refused_alike(exe, src, why, phase="PARSE")
+        if shutil.which("clang"):
+            assert _clang_takes(src) is clang_takes, body
+    for body, why in _HALF_TARGET_REFUSED:
+        src = "#include <stdint.h>\n" + body + "\n"
+        try:
+            compile_unit(src, check_clang=False, target="i386-linux")
+        except (CPPError, CLexError, CParseError, CLowerError) as e:
+            assert str(e) == why, (body, str(e))
+        else:
+            raise AssertionError(f"i386 lowered {body}")
+        if exe is not None:
+            assert _twin_line(exe, src, "--target", "i386-linux") == (1, f"PARSE-ERR {why}"), body
+        if shutil.which("clang"):
+            assert not _clang_takes(src, "--target=i386-unknown-linux-gnu", "-march=i686"), body
+        for target in ("x86_64-linux", "aarch64-linux", "riscv64-linux", "x86_64-windows"):
+            summary = _summary_line(compile_unit(src, check_clang=False, target=target))
+            if exe is not None:
+                assert _twin_line(exe, src, "--target", target) == (0, summary), (target, body)
+
+
 # CF-LIMITS: the bound CF-BUF set where the lexers read a name, held where the text enters before them -- the
 # preprocessors and the twin's driver. A macro name or a macro parameter is at most 63 characters on both rails
 # (`IDENT_MAX`, C11 5.2.4.1) and a longer one is refused for one reason wherever a directive reads one; the twin's

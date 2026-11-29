@@ -313,6 +313,61 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — CSUB-6d: `_Float16` and `__bf16` stored and converted on both rails; CF-CPLXINT, CF-FILEVLA.**
+  - **What it was.** Both rails refused `_Float16` and `__bf16` as unknown types.
+  - **What it is.**
+    - Each is a 2-byte floating type of its own, as Clang 18 and 23 and GCC 13 give them: `_Float16`, IEEE binary16
+      (C23 Annex X), and `__bf16`, bfloat16. Each is stored, loaded, passed and returned, and converted to and from
+      every real and integer type.
+    - One width holds two formats. The twin's `is_float` now carries the format (`BCIR_FLOAT_BF16`), every place it
+      was flattened to 0 or 1 keeps it, and every emit site spells a 2-byte float by it (`float_spelling`). The oracle
+      names the type.
+    - A store into or out of one through memory is a declared `c.cast` in the claim graph. Each 2-byte type is an
+      arithmetic class of its own (`_arith_class`, `res_arith_class`), so the two never meet in a byte copy.
+    - As for `float` and `double`, a declared type is no part of the digest. A cast, a store and a constant of one
+      are.
+    - C23 Annex X's `f16`/`F16` suffix types a `_Float16` constant on both lexers.
+  - **No operation takes one.** Every operation whose usual arithmetic conversions give a 2-byte float is refused
+    alike (`arithmetic on _Float16 is not supported`):
+    - arithmetic, a comparison, `&&` and `||`, and a condition;
+    - a unary operator, a step, and a compound assignment of an integer;
+    - the arms of `?:`, and `*(p + h)`.
+
+    The reason is what the compilers do. Clang and GCC evaluate one in `float` on x86-64
+    (`-ffloat16-excess-precision`), rounding only where the source converts. So `(a + b) - c` of three 65504s is
+    65504, where a temp of the expression's type would round `a + b` to inf. They also disagree with each other on
+    `h == 2049`: Clang gives 1, GCC 0. An operation beside a wider real float converts the 2-byte operand exactly, and
+    is taken.
+  - **Refused alike in Clang's words.** A sign on one, another type specifier, and a complex of one. i386 Linux, whose
+    `i686` baseline has neither type, refuses both types and the suffix.
+  - **CF-CPLXINT.** The twin lowered `int _Complex` as a `float _Complex`: `_Complex` set the float flag whatever the
+    base was. Both rails now refuse a complex of any element that is no real floating type, as the oracle did.
+  - **CF-FILEVLA.** The oracle lowered these as variable-length:
+    - a file-scope object, a file-scope typedef or a struct member whose dimension is no integer constant expression;
+    - for example `int n = 3; static int g[n];` and `static int g[(int)1.5L];`.
+
+    The twin and Clang refuse the first. Both rails now refuse each (`not an integer constant expression`).
+  - **Clang 18.** Its backend cannot lower a conversion from `__bf16` to `_Float16` (`Do not know how to soft
+    promote`), in the source or in either emit. Clang 23 and GCC 13 compile all three. The witness asserts that the
+    failure is the same for all three there.
+  - **Evidence.** `test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails`:
+    - 30 units lower alike, and each rail's emit runs byte for byte as the host compiler's build of the source, over
+      inputs that binary16 and bfloat16 round apart, under Clang 18 and 23.
+    - Each rail spells the declared type, and casts, stores and constants differ in the digest.
+    - 28 forms are refused alike, each as Clang decides.
+    - 5 are refused on i386 and taken on the other four targets.
+  - **The witness runs at -O0 and -O2.** Clang 18's optimizer forwards a `__bf16` stored to memory into a `_Float16`
+    read of its bytes by value. So at -O2 an emit that read one's bytes as the other's matched its source there, and
+    the first sweep's TF17 survived it. At -O0, and under Clang 23 and GCC 13 at either level, the read shows.
+  - **One predicate.** The oracle's step had its own refusal, which the step's `+ 1` already met through
+    `_half_operation`. The first sweep's HF7 survived its removal, and it was removed.
+  - **Standing faults.** `cfront-half.json`, HF1-HF16 and TF1-TF20, each swept RED. Eight rows of five older tables
+    anchored on lines the slice moves (the target table's new column, the lexer's shared suffix reader, the half
+    checks beside the unary and condition predicates) are re-anchored to the same mutation and each re-swept RED:
+    KO30, DS16, DS19, ET8, T11, UO4, UO5 and UT4.
+  - **Not claimed.** No arithmetic in either type, and no `__bf16` suffix (Clang has none). `<float.h>`'s `FLT16_*`
+    macros are not defined.
+
 - **2026-11-29 — CSUB-6c: `unreachable()` and `__builtin_assume` as facts on both rails.**
   - **What it was.** Both rails refused `unreachable()` as a call to an undefined function (R18), since the built-in
     `<stddef.h>` left C23's macro out, and `__builtin_assume` the same way.

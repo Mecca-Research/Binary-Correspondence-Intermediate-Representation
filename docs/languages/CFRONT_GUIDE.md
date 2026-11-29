@@ -767,6 +767,11 @@ These are reported as diagnostics, or — with `--fallback` — as a fallback-to
   note the digest holds, emitted as `__builtin_unreachable();` and `if (!(e)) __builtin_unreachable();`. An assume's
   operand must change no state -- no increment, assignment, call or volatile read, and nothing the rails would branch on
   -- or it is refused, in Clang's words. GCC's `__attribute__((assume(e)))` is not read.
+- `_Float16` and `__bf16` (CSUB-6d): 2-byte floats stored, loaded, passed, returned and converted to and from every
+  real and integer type, a store into or out of one a `c.cast`; the `f16` suffix types a `_Float16` constant. No
+  operation takes one: anything whose usual arithmetic conversions give a 2-byte float is refused (`arithmetic on
+  _Float16 is not supported`) -- convert it to `float` first, which is exact. A sign, another type specifier or
+  `_Complex` on one is refused, and i386 Linux has neither.
 - An assignment used as a value of a device object -- a `volatile` object, or any member of a struct that holds
   volatile storage reached through a pointer -- and a prefix step of one that narrows (`++*c` of a
   `volatile uint8_t *`): its value would be a second device access. A bitfield of a device region stepped. Both rails

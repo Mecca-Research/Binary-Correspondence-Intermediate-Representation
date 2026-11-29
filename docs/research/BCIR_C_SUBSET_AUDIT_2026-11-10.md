@@ -144,7 +144,7 @@ itself forbids, and RED before GREEN.
 | **CSUB-3** C23 bits and checked arithmetic (**landed 2026-11-27**: `<stdckdint.h>`, `<stdbit.h>` and the one `bcir_bytes.h`, §4.4) | `<stdbit.h>` (endian queries, bit width, leading and trailing zeros, population count) and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`), each with its exact C23 semantics. The master roadmap lists both as near-term gaps (§4.1). One shared `bcir_bytes.h` built on them replaces the nine copies of the endian helpers, byte-identical. | Varints, bitmaps, length fields and every bounds check of the L3 kind ("bounds live where the resource commits") written as checked arithmetic rather than hand-rolled comparisons. |
 | **CSUB-4** The atomics API (**landed 2026-11-27**, §4.6) | `<stdatomic.h>`'s explicit-order calls: `atomic_load_explicit`, `atomic_store_explicit`, `atomic_fetch_add_explicit` and `atomic_compare_exchange_*_explicit`, with `memory_order`. They map onto the memory model the oracle already states (`lower.memory_model`) and the law rail's atomic orderings. | `bcir_ring.c` and the lock-free single-producer, single-consumer structures the AI system's services run on (`BCIR_AI_SYSTEM_ROADMAP.md` §5.2). |
 | **CSUB-5** A hosted profile (**four slices landed**: the `<string.h>` reads 2026-11-20, the hosted headers 2026-11-27, the tools' next forms and `atomic_flag` 2026-11-28, §4.3; 61 of the 68 units compile clean) | A declared hosted class, not part of the freestanding subset: `<stdio.h>` streams and file I/O under the injected-allocator memory class (`../languages/C_MEMORY_DISCIPLINE.md`). Memory mapping goes through a declared host interface. The `<string.h>` reads -- `memcmp`, `strcmp`, `strncmp`, `memchr`, `strchr`, `strrchr`, `strstr` and `strlen`, freestanding since C23 -- landed first: `bcir_decoder_gem.c`, `bcir_decoder_pack.c`, `bcir_verify.c`, `bcir_spm.c`, `bcir_bpe.c` and `bcir_diag.c` stopped at one. | The loaders `bcir_q8_model.c` and `bcir_llama.c`, and the quarantine's recovery |
-| **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) (Landed as CSUB-6b, §4.8: `#pragma STDC` on both rails, the decode and train kernels stating it.) (Landed as CSUB-6c, §4.8: `unreachable()` and `__builtin_assume` as facts on both rails.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
+| **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) (Landed as CSUB-6b, §4.8: `#pragma STDC` on both rails, the decode and train kernels stating it.) (Landed as CSUB-6c, §4.8: `unreachable()` and `__builtin_assume` as facts on both rails.) (Landed as CSUB-6d, §4.8: `_Float16` and `__bf16` stored and converted on both rails; the rung is complete.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
 
 **Two things should not change:**
 - **R18 stays.** `bcir_per.c` should drop its one-level recursion: the length of an
@@ -1014,7 +1014,26 @@ on both rails. Under the verified compiler each is its serial scalar build:
 - **Not claimed.** No law narrows on an assumed fact yet. The note is what a verifier pass reads.
 - **Witnesses.** One C front end test; faults `cfront-assume.json`.
 
-The rest of the rung is unchanged: bf16 and `_Float16` with declared conversions.
+**CSUB-6d: `_Float16` and `__bf16`, stored and converted (2026-11-29).**
+- **Taken.** The two 2-byte floats are each a type of its own on both rails: `_Float16`, IEEE binary16 (C23 Annex X),
+  and `__bf16`, bfloat16. Each is stored, loaded, passed and returned, and converted to and from every real and
+  integer type. The twin's `is_float` carries the format (`BCIR_FLOAT_BF16`) where one width cannot tell them apart.
+- **Declared conversions.** A store into or out of one through memory is a `c.cast`, so each 2-byte type is an
+  arithmetic class of its own. Every other conversion is C's, spelled in the emit as the source declares it. C23's
+  `f16` suffix types a `_Float16` constant.
+- **Refused alike.** Every operation whose usual arithmetic conversions give a 2-byte float. Clang and GCC compute one
+  in `float` and round only where the source converts, so a rail's temporaries would round where they do not, and
+  the two compilers disagree on `h == 2049`. Also refused: a sign, another specifier or `_Complex` on one, and either
+  type or the suffix on i386 Linux, as Clang refuses them.
+- **Findings.** Two, each a gate now:
+  - CF-CPLXINT: the twin had lowered `int _Complex` as a `float _Complex`.
+  - CF-FILEVLA: the oracle had lowered `static int g[n]` at file scope as variable-length.
+- **Not claimed.** No arithmetic in either type. Clang 18 cannot lower a `__bf16` to `_Float16` conversion, in the
+  source or in either emit; Clang 23 and GCC 13 can.
+- **Witnesses.** One C front end test; faults `cfront-half.json`.
+
+**CSUB-6 is complete.** Every item of its row has landed. Threads, vector types and ISA intrinsics stay outside the
+subset under the fallback contract, as the row says.
 
 ## 5. Subsystems
 

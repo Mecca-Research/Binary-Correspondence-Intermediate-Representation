@@ -1464,6 +1464,9 @@ def _slot_ctype(vt, size: int, is_bool: bool) -> str:
             if size == 8
             else ("long double _Complex" if size > 16 else "double _Complex")
         )
+    # a 2-byte float (CSUB-6d), one of two types: the value's own, as converted
+    if vt is not None and vt.is_half:
+        return vt.name
     if vt is not None and vt.is_float:
         return "float" if size == 4 else ("long double" if size > 8 else "double")
     if vt is not None and (vt.kind == "pointer" or vt.is_aggregate):

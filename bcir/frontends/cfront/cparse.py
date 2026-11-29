@@ -16,10 +16,11 @@ from .abi import HOST
 from .clex import KEYWORDS, Tok, char_constant, parse_int_literal, tokenize
 from .cpp import PRAGMA_STDC_MARKER, pragma_stdc_place
 from .ctype_model import int_literal_type
-from .ctype_model import is_scalar_name
+from .ctype_model import HALF_FLOATS, is_scalar_name
 from .diagnostics import FixIt, SourceDiagnostic, Span
 from ...model import Timing
 from .lower import (
+    ICE_NOT,
     BF_WIDTH,
     DIM_RANGE,
     ENUM_INCOMPLETE,
@@ -184,6 +185,8 @@ _TYPE_KW = frozenset(
         "signed",
         "float",
         "double",
+        "_Float16",
+        "__bf16",
         "_Complex",
         "complex",
         "const",
@@ -277,6 +280,15 @@ class _Descend:
     def __exit__(self, *exc):
         self._p._depth -= 1
         return False
+
+
+def _constant_dims(tref: cast.TypeRef, pos) -> None:
+    """Refuse a dimension that is no integer constant expression where C requires one (C11 6.7.6.2p2): an object or a
+    typedef at file scope, or a member of a struct or union, which cannot have a variably modified type. The oracle had read
+    `int n = 3; static int g[n];`, `static int g[(int)1.5L];` and a member `int a[(int)2.5L]` as variable-length,
+    and lowered them, where Clang refuses each and the twin's `ce_dim` refuses each in these words (CF-FILEVLA)."""
+    if tref.vla is not None or tref.vla_dims:
+        raise CParseError(ICE_NOT, pos=pos)
 
 
 class _Parser:
@@ -813,6 +825,7 @@ class _Parser:
         while True:
             if tref.row_ptr:  # `T (*g)[N]` at file scope (CSUB-2d)
                 raise CParseError(ROW_PTR_PLACE, pos=self.peek().pos)
+            _constant_dims(tref, self.peek().pos)
             unit.globals.append(
                 dataclasses.replace(
                     self._global(tref, name, extern=extern, static=static), align=align
@@ -899,6 +912,9 @@ class _Parser:
             tref, name = self._funcptr_declarator(base)  # typedef RET (*NAME)(PARAMS);
         else:
             tref, name = self._declarator(base)
+            _constant_dims(
+                tref, self.peek().pos
+            )  # a file-scope typedef names no variably modified type
             if (
                 tref.aggregate
                 and tref.base.startswith("$anon")
@@ -1295,6 +1311,7 @@ class _Parser:
                     tref, name = self._declarator(
                         base
                     )  #   `unsigned x, y, z;` / `unsigned a:3, b:5;`  `o->fn(a)`)
+                    _constant_dims(tref, self.peek().pos)
                     if inline_agg and base.base.startswith("$anon"):
                         # `struct {...} m;`: the anonymous type is m's, its first declarator's
                         member = (tag, name, tref.ptr, len(tref.array))
@@ -1509,6 +1526,9 @@ class _Parser:
                 self.nxt()
                 break
             elif w in _TYPE_KW or is_scalar_name(w):
+                # a 2-byte float where the target has none: i386 Linux (CSUB-6d), in Clang's words
+                if w in HALF_FLOATS and not self.abi.float16:
+                    raise CParseError(f"{w} is not supported on this target", pos=self.peek().pos)
                 if w not in _TYPE_KW and words:
                     # `typedef unsigned long size_t;`: a <stdint.h> or <stddef.h> name is a typedef name, no keyword,
                     # so after a type it is the declarator, as any name is -- a unit may declare it itself (CF-RTFP;
@@ -1593,6 +1613,16 @@ class _Parser:
             if flt not in ("float", "double", "long double"):
                 raise CParseError(f"unsupported _Complex element type {flt!r}")
             return f"{flt} _Complex"
+        # a 2-byte float (CSUB-6d) takes no other type specifier: a sign as Clang refuses it, any other in one reason
+        halves = [w for w in words if w in HALF_FLOATS]
+        if halves:
+            others = list(words)
+            others.remove(halves[0])
+            if any(w in ("signed", "unsigned") for w in others):
+                raise CParseError(f"'{halves[0]}' cannot be signed or unsigned")
+            if others:
+                raise CParseError(f"'{halves[0]}' cannot be combined with '{others[0]}'")
+            return halves[0]
         words = [w for w in words if w != "signed"]
         if not words:
             return "int"  # a bare `signed` == int
@@ -2806,7 +2836,13 @@ class _Parser:
         # a floating-point literal (1.5 / 3.14f), its spelling without C23 separators: what its claim names and
         # the emit writes, which C11 reads as `1` and an open `'` (CF-DIGITSEP; the twin's `flt_spelling`)
         if self.at("FLOAT"):
-            return cast.FloatLit(self.nxt().text.replace("'", ""))
+            tk = self.nxt()
+            # a `_Float16` constant where the target has none (CSUB-6d), as Clang refuses it
+            if tk.text[-3:] in ("f16", "F16") and not self.abi.float16:
+                raise CParseError(
+                    f"invalid suffix '{tk.text[-3:]}' on floating constant", pos=tk.pos
+                )
+            return cast.FloatLit(tk.text.replace("'", ""))
         if self.at("STRING"):
             text = self.nxt().text
             while self.at("STRING"):  # adjacent literals concatenate (phase 6),

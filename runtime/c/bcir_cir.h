@@ -65,6 +65,9 @@ typedef enum bcir_bounds { BCIR_BND_STRICT = 0, BCIR_BND_MASKED = 1, BCIR_BND_AS
                                                   * constant (`c.fconst:` + 63), a pointer cast's type (`c.cast:volatile
                                                   * union <tag> ` and 16 `*`s: 102 characters) */
 
+/* `is_float`'s value for bfloat16, `__bf16` (CSUB-6d); 1 is an IEEE binary format, `_Float16` at 2 bytes. */
+#define BCIR_FLOAT_BF16 2
+
 /* shape kind of a resource (drives how the emitter takes its address). */
 typedef enum bcir_rkind { BCIR_RK_SCALAR = 0, BCIR_RK_AGGREGATE = 1, BCIR_RK_POINTER = 2 } bcir_rkind;
 
@@ -76,7 +79,9 @@ typedef struct bcir_resource {
   uint8_t  is_volatile;      /* MMIO/volatile access */
   uint8_t  read_only;
   uint8_t  kind;             /* bcir_rkind */
-  uint8_t  is_float;         /* a floating value (emit float/double, not uint32_t) -- complex sets this too */
+  uint8_t  is_float;         /* a floating value (emit float/double, not uint32_t) -- complex sets this too. Its value
+                              * is the format: 1 IEEE binary (float, double, long double, `_Float16`), BCIR_FLOAT_BF16
+                              * bfloat16 (`__bf16`) -- the two 2-byte floats are two types of one width (CSUB-6d) */
   uint8_t  is_complex;       /* a C99 `_Complex` value (a pair of floats): emit `<elem> _Complex`, native
                               * operators; the element float width is elem_bytes/2 (so 16-byte = double) */
   uint8_t  is_signed;        /* a signed integer value (drives signed C emit + the usual arith conv) */
@@ -162,7 +167,8 @@ typedef struct bcir_ctype {
   uint8_t  ptr_to_struct;    /* a pointer whose pointee is a struct */
   uint8_t  ptr_depth;        /* pointer indirection depth: 1 `T*`, 2 `T**`, ... (kind 2); 0 == 1 */
   uint8_t  is_union;         /* the aggregate is a union (emit `union` not `struct`) */
-  uint8_t  is_float;         /* a floating type (float/double) -- a _Complex type sets this too */
+  uint8_t  is_float;         /* a floating type (float/double) -- a _Complex type sets this too; its format, as
+                              * bcir_resource's (1, or BCIR_FLOAT_BF16 for `__bf16`) */
   uint8_t  is_complex;       /* a C99 `_Complex` type (size is 2x the element float; element-aligned) */
   uint8_t  is_bool;          /* a _Bool/bool type: emit `_Bool` so conversions normalize to 0/1 (§6.3.1.2) */
   uint8_t  is_plain_char;    /* a plain `char` (vs signed/unsigned char): emit `char` (impl-defined sign) */

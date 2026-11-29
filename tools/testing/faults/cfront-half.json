@@ -1,0 +1,263 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF1 the oracle has no `__bf16`",
+      "path": "bcir/frontends/cfront/ctype_model.py",
+      "old": "_FLOAT = {\"_Float16\": 2, \"__bf16\": 2, \"float\": 4,",
+      "new": "_FLOAT = {\"_Float16\": 2, \"float\": 4,"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF2 a 2-byte float is the real floating class on the oracle",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "    if ct.is_half:\n        return 3 if ct.name == \"_Float16\" else 4\n",
+      "new": "    if ct.is_half:\n        return 1\n"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF3 the oracle takes an operation over two 2-byte floats",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "    if op not in (\"&&\", \"||\") and len(halves) == 1 and wider:",
+      "new": "    if op not in (\"&&\", \"||\"):"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF4 the oracle refuses a 2-byte float beside a wider float",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "    if op not in (\"&&\", \"||\") and len(halves) == 1 and wider:\n        return\n",
+      "new": "    if False:\n        return\n"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF5 the oracle takes a unary operator on a 2-byte float",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "        # CSUB-6d: no operator takes a 2-byte float, `!` included (it compares with 0)\n        if t.is_half:\n            raise CLowerError(HALF_ARITH.format(t.name))\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF6 the oracle takes a 2-byte float as a condition",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "        if t is not None and t.is_half:  # CSUB-6d: a 2-byte float's truth is a comparison with 0\n            raise CLowerError(HALF_ARITH.format(t.name))\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF7 `_Generic` tells the 2-byte floats apart by width alone on the oracle",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "            return (\"float\", t.size, t.name == \"__bf16\")",
+      "new": "            return (\"float\", t.size, False)"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF8 the oracle's volatile store spells a 2-byte float by width",
+      "path": "bcir/frontends/cfront/emit.py",
+      "old": "    if vt is not None and vt.is_half:\n        return vt.name\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF9 the oracle takes a sign on a 2-byte float",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "            if any(w in (\"signed\", \"unsigned\") for w in others):\n                raise CParseError(f\"'{halves[0]}' cannot be signed or unsigned\")\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF10 the oracle takes `_Float16` on i386",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "                if w in HALF_FLOATS and not self.abi.float16:\n",
+      "new": "                if w in HALF_FLOATS and False:\n"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF11 the oracle's lexer has no `f16` suffix",
+      "path": "bcir/frontends/cfront/clex.py",
+      "old": "    if j + 2 < n and src[j] in \"fF\" and src[j + 1 : j + 3] == \"16\":\n        return j + 3\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF12 an `f16` constant is a `float` on the oracle",
+      "path": "bcir/frontends/cfront/lower.py",
+      "old": "    if s[-3:] in (\"f16\", \"F16\"):\n        return scalar(\"_Float16\", abi)",
+      "new": "    if s[-3:] in (\"f16\", \"F16\"):\n        return scalar(\"float\", abi)"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF13 i386 takes an `f16` constant on the oracle",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "            if tk.text[-3:] in (\"f16\", \"F16\") and not self.abi.float16:",
+      "new": "            if tk.text[-3:] in (\"f16\", \"F16\") and False:"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF14 the oracle takes a complex of a 2-byte float",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "            if flt not in (\"float\", \"double\", \"long double\"):\n                raise CParseError(f\"unsupported _Complex element type {flt!r}\")",
+      "new": "            if flt not in (\"float\", \"double\", \"long double\", \"_Float16\"):\n                raise CParseError(f\"unsupported _Complex element type {flt!r}\")"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF15 i386 has the 2-byte floats on the oracle",
+      "path": "bcir/frontends/cfront/abi.py",
+      "old": "        march=\"i686\",\n        float16=False,\n",
+      "new": "        march=\"i686\",\n"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "HF16 the oracle lowers a file-scope array of a runtime dimension (CF-FILEVLA)",
+      "path": "bcir/frontends/cfront/cparse.py",
+      "old": "    if tref.vla is not None or tref.vla_dims:\n        raise CParseError(ICE_NOT, pos=pos)",
+      "new": "    if False:\n        raise CParseError(ICE_NOT, pos=pos)"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF1 a typed float temp of the twin is never a `__bf16`",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(c->fn->n_res && fmt) c->fn->res[c->fn->n_res-1].is_float=(uint8_t)fmt; return r; }",
+      "new": "  (void)fmt; return r; }"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF2 the twin spells every 2-byte float `_Float16`",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  return size==2 ? (fmt==BCIR_FLOAT_BF16?\"__bf16\":\"_Float16\") :",
+      "new": "  return size==2 ? \"_Float16\" :"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF3 a 2-byte float is the real floating class on the twin",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(is_float && size==2) return is_float==BCIR_FLOAT_BF16 ? 4 : 3;",
+      "new": "  if(is_float && size==2) return 1;"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF4 the twin takes every operation on a 2-byte float",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(!ha && !hb) return 0;\n  int logical=",
+      "new": "  if(1) return 0;\n  int logical="
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF5 the twin takes a unary operator on a 2-byte float",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(r && res_half(r)){ half_refused(c,r); return 0; }   /* no operator takes a 2-byte float, `!` included (CSUB-6d) */\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF6 the twin takes a 2-byte float as a condition",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(r && res_half(r)){ half_refused(c,r); return 0; }   /* a 2-byte float's truth compares it with 0 (CSUB-6d) */\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF7 the twin compares a 2-byte float with an integer",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "    if(is_cmp && half_operation(c,suf,lhs,rhs)) return lhs;   /* `h == 1` (CSUB-6d) */\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF8 the twin's `&&` takes a 2-byte float",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "    if(half_operation(c,suf,lhs,rhs)) return r;    /* `h && x` (CSUB-6d) */\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF9 the twin's `?:` takes two 2-byte arms",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(half_operation(c,\"add\",a,b)) return 0;        /* arms of a 2-byte float's common type (CSUB-6d) */\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF10 the twin's `sizeof` of a 2-byte float's step reads its type",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  return !t->nd && !t->addr && t->ty.kind==0 && t->ty.is_float && !t->ty.is_complex && t->ty.size==2;",
+      "new": "  (void)t; return 0;"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF11 the twin lowers a complex integer as a float pair (CF-CPLXINT)",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "    if(k && strcmp(el,\"float\") && strcmp(el,\"double\") && strcmp(el,\"long double\")){",
+      "new": "    if(0){"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF12 the twin takes another type specifier on a 2-byte float",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  snprintf(m,sizeof m,\"'%.*s' cannot be combined with '%.*s'\",h->n,h->s,other->n,other->s); fail(c,m); return 1;\n}",
+      "new": "  (void)other; return 0;\n}"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF13 the twin takes `_Float16` on i386",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      if(half && !cc_abi(c)->float16){ char m[64];       /* i386 Linux, in Clang's words */",
+      "new": "      if(half && 0){ char m[64];       /* i386 Linux, in Clang's words */"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF14 the twin's lexer has no `f16` suffix",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if((*q=='f'||*q=='F') && q[1]=='1' && q[2]=='6') return q+3;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF15 an `f16` constant is a `float` on the twin",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "      return 0; }\n    return 2; }\n  char last=n>0 ? s[n-1] : 0;",
+      "new": "      return 0; }\n    return 4; }\n  char last=n>0 ? s[n-1] : 0;"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF16 a function pointer's 2-byte return is a `_Float16` on the twin",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "fp->fp_ret_float=(uint8_t)(ret->is_float);",
+      "new": "fp->fp_ret_float=(uint8_t)(ret->is_float?1:0);"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF17 a pointer member's 2-byte pointee is a `_Float16` on the twin",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "f->ptee_float=(isptr||elptr)?(ty.is_float):0;",
+      "new": "f->ptee_float=(isptr||elptr)?(ty.is_float?1:0):0;"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF18 the twin's volatile slot spells a 2-byte float by width",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "  if(vr && vr->is_float) return float_spelling(sz,vr->is_float);",
+      "new": "  if(vr && vr->is_float) return sz==4?\"float\":sz>8?\"long double\":\"double\";"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF19 a declared `__bf16` member is a `_Float16` on the twin",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "f->is_float=(!isptr && !elptr)?ty.is_float:0;",
+      "new": "f->is_float=(!isptr && !elptr && ty.is_float)?1:0;"
+    },
+    {
+      "expects": "test_the_2_byte_floats_are_stored_and_converted_alike_on_both_rails",
+      "label": "TF20 the twin's keyword gives `__bf16` the IEEE format",
+      "path": "runtime/c/bcir_cfront.c",
+      "old": "ty->is_float=(uint8_t)(half&&pk(c)->n==6?BCIR_FLOAT_BF16:1);",
+      "new": "ty->is_float=(uint8_t)1;"
+    }
+  ]
+}

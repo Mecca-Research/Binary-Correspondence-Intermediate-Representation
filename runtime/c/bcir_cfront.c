@@ -181,6 +181,8 @@ typedef struct {
                               * Clang on System V), not `int` (the MSVC ABI); 6.7.2.2p4 (CF-ENUMOBJ) */
   int char_signed;           /* plain `char` is signed (x86-64, i386, Windows), not (AArch64, RISC-V): a `#if` reads a
                               * character constant by it (CF-PPARITH) */
+  int float16;               /* the 2-byte floats `_Float16` and `__bf16` (CSUB-6d): every target but i386 Linux, whose
+                              * `i686` baseline Clang and GCC give neither (the oracle's `TargetABI.float16`) */
 } bcir_abi;
 
 /* The named matrix (mirrors abi.py TARGETS). x86-64 / AArch64 / RISC-V are all LP64, so their
@@ -188,11 +190,11 @@ typedef struct {
  * cases that change what the frontend lays out. g_targets[0] is the default (host LP64) model, so
  * --target-less compilation is byte-identical to the layout used before --target existed. */
 static const bcir_abi g_targets[] = {
-  {"x86_64-linux",   "x86_64-unknown-linux-gnu",  "LP64",  8, 8, 16, 16, 16, 8, 4, 1, 1, 1},
-  {"aarch64-linux",  "aarch64-unknown-linux-gnu", "LP64",  8, 8, 16, 16, 16, 8, 4, 0, 1, 0},
-  {"riscv64-linux",  "riscv64-unknown-linux-gnu", "LP64",  8, 8, 16, 16, 16, 8, 4, 1, 1, 0},
-  {"x86_64-windows", "x86_64-pc-windows-msvc",    "LLP64", 4, 8,  8,  8, 16, 8, 2, 0, 0, 1},
-  {"i386-linux",     "i386-unknown-linux-gnu",    "ILP32", 4, 4, 12,  4,  8, 4, 4, 1, 1, 1},
+  {"x86_64-linux",   "x86_64-unknown-linux-gnu",  "LP64",  8, 8, 16, 16, 16, 8, 4, 1, 1, 1, 1},
+  {"aarch64-linux",  "aarch64-unknown-linux-gnu", "LP64",  8, 8, 16, 16, 16, 8, 4, 0, 1, 0, 1},
+  {"riscv64-linux",  "riscv64-unknown-linux-gnu", "LP64",  8, 8, 16, 16, 16, 8, 4, 1, 1, 0, 1},
+  {"x86_64-windows", "x86_64-pc-windows-msvc",    "LLP64", 4, 8,  8,  8, 16, 8, 2, 0, 0, 1, 1},
+  {"i386-linux",     "i386-unknown-linux-gnu",    "ILP32", 4, 4, 12,  4,  8, 4, 4, 1, 1, 1, 0},
 };
 #define BCIR_N_TARGETS ((int)(sizeof g_targets / sizeof g_targets[0]))
 static const bcir_abi *bcir_abi_host(void){ return &g_targets[0]; }
@@ -497,6 +499,14 @@ static int flt_spelling(const char *s, int n, char *b, int cap){
   int k=0; for(int j=0;j<n;j++) if(s[j]!='\'' && k<cap-1) b[k++]=s[j];
   b[k]=0; return k; }
 static int is_id0(int c){return c=='_'||(c>='a'&&c<='z')||(c>='A'&&c<='Z');}
+/* The end of a floating constant's suffix at `q` (C11 6.4.4.2p4): `f`/`F`, `l`/`L`, and C23 Annex X's `f16`/`F16` (a
+ * `_Float16`, CSUB-6d), as Clang reads them (the oracle's `clex._float_suffix`). */
+static const char *flt_suffix_end(const char *q){
+  if((*q=='f'||*q=='F') && q[1]=='1' && q[2]=='6') return q+3;
+  return (*q=='f'||*q=='F'||*q=='l'||*q=='L') ? q+1 : q;
+}
+/* Whether the floating constant s[0..n) has the `_Float16` suffix `f16`/`F16` (CSUB-6d). */
+static int flt_is_f16(const char *s, int n){ return n>=3 && (s[n-3]=='f'||s[n-3]=='F') && s[n-2]=='1' && s[n-1]=='6'; }
 
 /* An integer constant's reader, `int_literal`, lives in bcir_intlit.h, which the preprocessor's `#if` reads through too
  * (CF-SUFFIX). */
@@ -670,7 +680,7 @@ static void lex(CC *c, const char *src) {
       if(hasdig&&((*q|0x20)=='e')){ const char *r=q+1; if(*r=='+'||*r=='-')r++;
         if(*r>='0'&&*r<='9'){hasexp=1;q=r; while((*q>='0'&&*q<='9')||lex_sep(q))q++;}}
       if(hasdig&&(hasdot||hasexp)){
-        if(*q=='f'||*q=='F'||*q=='l'||*q=='L')q++;
+        q=flt_suffix_end(q);
         t->k=T_FLT;t->s=p;t->n=(int)(q-p);p=q;
         if(t->n>BCIR_CIR_IDENT_MAX){ fail(c,BCIR_LONG_FLT); break; }
         if(!digit_seps_ok(t->s,t->n)){ char m[96]; lit_why(m,sizeof m,BCIR_BAD_FLT,t->s,t->n); fail(c,m); break; }
@@ -686,7 +696,7 @@ static void lex(CC *c, const char *src) {
       #undef _ISHEX
       if(hd && (*q|0x20)=='p'){ const char *r=q+1; if(*r=='+'||*r=='-')r++;
         if(*r>='0'&&*r<='9'){ q=r+1; while((*q>='0'&&*q<='9')||lex_sep(q))q++;
-          if(*q=='f'||*q=='F'||*q=='l'||*q=='L')q++;
+          q=flt_suffix_end(q);
           t->k=T_FLT;t->s=p;t->n=(int)(q-p);p=q;
           if(t->n>BCIR_CIR_IDENT_MAX){ fail(c,BCIR_LONG_FLT); break; }
           if(!digit_seps_ok(t->s,t->n)){ char m[96]; lit_why(m,sizeof m,BCIR_BAD_FLT,t->s,t->n); fail(c,m); break; }
@@ -844,6 +854,7 @@ static int scalar_size(const char *s,int n) {
     {"uint32_t",4},{"int32_t",4},{"uint64_t",8},{"int64_t",8},
     {"size_t",8},{"intptr_t",8},{"uintptr_t",8},     /* the pointer-tracking size_t-class types */
     {"wchar_t",4},                                   /* the target's wchar_t (p_type_base resolves it) */
+    {"_Float16",2},{"__bf16",2},                     /* the 2-byte floats (CSUB-6d) */
     {"float",4},{"double",8},{0,0}};
   for(int i=0;T[i].k;i++) if((int)strlen(T[i].k)==n&&!strncmp(T[i].k,s,n)) return T[i].sz;
   return -1;
@@ -869,8 +880,9 @@ static int is_ptr_tracking(const char *s,int n) {
   for(int i=0;T[i];i++) if((int)strlen(T[i])==n&&!strncmp(T[i],s,n)) return 1;
   return 0;
 }
-/* The size of a floating type (float = 4, double = 8) or -1 if not a floating type. */
+/* The size of a floating type (float = 4, double = 8, `_Float16` and `__bf16` 2) or -1 if not a floating type. */
 static int scalar_float_size(const char *s,int n) {
+  if((n==8&&!strncmp("_Float16",s,8))||(n==6&&!strncmp("__bf16",s,6))) return 2;   /* CSUB-6d */
   if((int)strlen("float")==n&&!strncmp("float",s,n)) return 4;
   if((int)strlen("double")==n&&!strncmp("double",s,n)) return 8;
   return -1;
@@ -1169,6 +1181,41 @@ static int alignas_spec(CC *c, int aok){
   if(n>c->decl_align) c->decl_align=n;
   return !eat(c,")");
 }
+/* The type-specifier words of one declaration-specifier run, in source order (the oracle's `_type_spec_run` `words`):
+ * the scalar keywords, `signed`, `unsigned` and `_Complex`, which `spec_words_ok` reads as `_canon_scalar` does. A run
+ * longer than any C spells keeps its first eight. */
+typedef struct { const tok *w[8]; int n; } spec_words;
+static void spec_word(spec_words *sw, const tok *t){ if(sw->n<8) sw->w[sw->n++]=t; }
+/* A scalar type-specifier keyword (C11 6.7.2), as the oracle's `_TYPE_KW` holds them: one after which a run of them
+ * goes on, where a <stdint.h> name is the whole type. */
+static int spec_keyword(const tok *t){
+  static const char *const K[]={"void","char","short","int","long","float","double","_Bool","bool","_Float16","__bf16",0};
+  for(int i=0;K[i];i++) if(tok_is(t,K[i])) return 1;
+  return 0;
+}
+/* The oracle's `_canon_scalar` refusals over a run's words (CSUB-6d): a `_Complex` of an element that is no real
+ * floating type -- `int _Complex` had lowered as a `float _Complex` (CF-CPLXINT) -- and a 2-byte float with any other
+ * type specifier, a sign as Clang refuses it. 1 after a failure. */
+static BCIR_NOINLINE int spec_words_ok(CC *c, const spec_words *sw, int cplx){
+  char m[160]; int half=-1;
+  if(cplx){
+    char el[96]; size_t k=0; el[0]=0;
+    for(int i=0;i<sw->n;i++){ const tok *t=sw->w[i];
+      if(tok_is(t,"_Complex")||tok_is(t,"complex")||tok_is(t,"signed")) continue;
+      int r=snprintf(el+k,sizeof el-k,"%s%.*s",k?" ":"",t->n,t->s); if(r>0) k+=(size_t)r; if(k>=sizeof el) k=sizeof el-1; }
+    if(k && strcmp(el,"float") && strcmp(el,"double") && strcmp(el,"long double")){
+      snprintf(m,sizeof m,"unsupported _Complex element type '%s'",el); fail(c,m); return 1; }
+    return 0;
+  }
+  for(int i=0;i<sw->n && half<0;i++) if(tok_is(sw->w[i],"_Float16")||tok_is(sw->w[i],"__bf16")) half=i;
+  if(half<0 || sw->n<2) return 0;
+  const tok *h=sw->w[half], *other=NULL;
+  for(int i=0;i<sw->n;i++){ if(i==half) continue;
+    if(tok_is(sw->w[i],"signed")||tok_is(sw->w[i],"unsigned")){
+      snprintf(m,sizeof m,"'%.*s' cannot be signed or unsigned",h->n,h->s); fail(c,m); return 1; }
+    if(!other) other=sw->w[i]; }
+  snprintf(m,sizeof m,"'%.*s' cannot be combined with '%.*s'",h->n,h->s,other->n,other->s); fail(c,m); return 1;
+}
 static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
   memset(ty,0,sizeof *ty); ty->kind=0; ty->size=4; ty->signd=1; *sidx=-1; c->td_nd=0;
   int aok=c->align_ok; c->align_ok=0;               /* an alignment specifier is this run's alone: a nested type name
@@ -1178,6 +1225,7 @@ static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
   int seen=0, longs=0, ptrtrk=0, sign_explicit=0, floatkw=0, cplxkw=0;   /* longs: `long` (data-model) vs `long
                                                                * long` (8); floatkw / cplxkw: a float/double or a
                                                                * `_Complex` keyword was scanned in THIS specifier */
+  spec_words sw; sw.n=0;                              /* the run's type-specifier words, as the oracle's `words` */
   for(;;){
     if(is(c,"volatile")){ty->is_volatile=1;c->i++;continue;}
     if(is(c,"_Atomic")){ c->i++;
@@ -1227,10 +1275,10 @@ static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
       else { if(ov) ty->is_volatile=1; if(oc) ty->is_const=1; }   /* the oracle's `tref.quals` */
       if(oa) ty->is_atomic=1;
       seen=1; break; }
-    if(is(c,"signed")){ty->signd=1;sign_explicit=1;ty->size=4;seen=1;c->i++;continue;}   /* `signed` alone ==
+    if(is(c,"signed")){spec_word(&sw,pk(c));ty->signd=1;sign_explicit=1;ty->size=4;seen=1;c->i++;continue;}   /* `signed` alone ==
                                                           * `signed int`; a following base (char/long/...) overrides */
-    if(is(c,"unsigned")){ty->signd=0;sign_explicit=1;ty->size=4;seen=1;c->i++;continue;}
-    if(is(c,"_Complex")||is(c,"complex")){ty->is_complex=1;ty->is_float=1;cplxkw=1;seen=1;c->i++;continue;}  /* C99 _Complex
+    if(is(c,"unsigned")){spec_word(&sw,pk(c));ty->signd=0;sign_explicit=1;ty->size=4;seen=1;c->i++;continue;}
+    if(is(c,"_Complex")||is(c,"complex")){spec_word(&sw,pk(c));ty->is_complex=1;ty->is_float=1;cplxkw=1;seen=1;c->i++;continue;}  /* C99 _Complex
                                                        * (a modifier on a float base; bare _Complex == double) */
     if(is(c,"_BitInt")){                                /* C23 `_BitInt ( N )` -- a bit-precise integer type */
       c->i++; if(!eat(c,"(")){return 1;}
@@ -1291,13 +1339,22 @@ static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
       if(inh>=0 && (!sign_explicit || !is_base_int(pk(c)->s,pk(c)->n))) ty->signd=inh;
       if((int)strlen("long")==pk(c)->n&&!strncmp("long",pk(c)->s,pk(c)->n)) longs++;   /* count `long`s */
       if(is_ptr_tracking(pk(c)->s,pk(c)->n)) ptrtrk=1;
-      if(scalar_float_size(pk(c)->s,pk(c)->n)>=0){ty->is_float=1;floatkw=1;}     /* float / double */
+      int half=scalar_float_size(pk(c)->s,pk(c)->n)==2;   /* `_Float16` / `__bf16` (CSUB-6d) */
+      if(half && !cc_abi(c)->float16){ char m[64];       /* i386 Linux, in Clang's words */
+        snprintf(m,sizeof m,"%.*s is not supported on this target",pk(c)->n,pk(c)->s); fail(c,m); return 1; }
+      if(scalar_float_size(pk(c)->s,pk(c)->n)>=0){ty->is_float=(uint8_t)(half&&pk(c)->n==6?BCIR_FLOAT_BF16:1);floatkw=1;}   /* float /
+                                                         * double / a 2-byte one, `__bf16` its own format */
+      int kw=spec_keyword(pk(c));                       /* a keyword, not a <stdint.h> name: the run goes on */
+      spec_word(&sw,pk(c));
       if((pk(c)->n==5&&!strncmp("_Bool",pk(c)->s,5))||(pk(c)->n==4&&!strncmp("bool",pk(c)->s,4)))
         ty->is_bool=1;                                               /* a boolean: a store normalizes to 0/1 */
       if(pk(c)->n==4&&!strncmp("char",pk(c)->s,4)&&!sign_explicit)
         ty->is_plain_char=1;        /* plain `char` (no signed/unsigned): emit `char`, NOT int8_t (ARM) */
       seen=1;c->i++;   /* `long double` / `double _Complex` keep scanning the run */
-      if(is(c,"long")||is(c,"int")||is(c,"char")||is(c,"double")||is(c,"_Complex")||is(c,"complex"))continue;break;}
+      if(is(c,"long")||is(c,"int")||is(c,"char")||is(c,"double")||is(c,"_Complex")||is(c,"complex"))continue;
+      if(kw && (half ? (spec_keyword(pk(c))||is(c,"signed")||is(c,"unsigned")) : (is(c,"_Float16")||is(c,"__bf16"))))
+        continue;   /* a 2-byte float and another keyword: the run the oracle reads, refused whole below (CSUB-6d) */
+      break;}
     break;
   }
   /* declaration specifiers come in any order (C11 6.7p1): a qualifier or storage class AFTER a struct tag, a
@@ -1315,6 +1372,7 @@ static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
     break;
   }
   if(!seen){fail(c,"expected a type");return 1;}
+  if(spec_words_ok(c,&sw,cplxkw)) return 1;          /* `int _Complex`, `unsigned _Float16` (CSUB-6d) */
   if(ty->is_atomic && ty->kind==1){   /* as the oracle refuses it: its promoted layout would reach every
                                        * declaration, copy and extent, and its accesses must be atomic whole */
     fail(c,"an `_Atomic` struct or union is not supported"); return 1; }
@@ -1344,7 +1402,7 @@ static int p_type(CC *c, bcir_ctype *ty, int *sidx) {
  * `void` from a return that was not captured, and a call through a pointer to a void function has no value
  * (CF-VOIDCB). A `void *` return is a pointer, not `void`. */
 static void fp_capture_ret(bcir_ctype *fp, const bcir_ctype *ret, int ret_si){
-  fp->fp_ret_size=ret->size; fp->fp_ret_signd=(uint8_t)(ret->signd?1:0); fp->fp_ret_float=(uint8_t)(ret->is_float?1:0);
+  fp->fp_ret_size=ret->size; fp->fp_ret_signd=(uint8_t)(ret->signd?1:0); fp->fp_ret_float=(uint8_t)(ret->is_float);
   fp->fp_ret_agg=ret->kind==1 && ret_si>=0 ? ret_si+1 : 0;
   fp->fp_ret_void=(uint8_t)(ret->kind==0 && ret->size==0 && !ret->is_float && !ret->is_valist && ret->bit_width==0);
 }
@@ -1716,7 +1774,7 @@ static int p_struct_body_in(CC *c) {
       idcpy(c,f->name,&nm);f->size=sz;f->access_bytes=sz;f->signd=ty.signd;f->bit_w=width;f->arr_count=arr_count;
       f->bit_width=(!isptr && !elptr && !arr && ty.bit_width>0)?ty.bit_width:0;   /* a C23 `_BitInt(N)` member (plain OR
                                                                               * bitfield): exact N; f->bit_w holds W */
-      f->is_float=(!isptr && !elptr && ty.is_float)?1:0;   /* a float/double member loads/stores as itself */
+      f->is_float=(!isptr && !elptr)?ty.is_float:0;   /* a float/double member loads/stores as itself */
       f->is_complex=(!isptr && !elptr && ty.is_complex)?1:0;   /* a `_Complex` member: load/store as the complex pair,
                                                          * NOT a same-size real (16B would wrongly read as long double) */
       f->is_bool=(!isptr && !elptr && ty.is_bool)?1:0;  /* a _Bool member: a store normalizes any nonzero to 1 */
@@ -1724,7 +1782,7 @@ static int p_struct_body_in(CC *c) {
                                                          * sign), NOT int8_t -- `char` is UNSIGNED on AArch64 */
       f->nadims=nadims; for(int z=0;z<3;z++) f->adims[z]=adims[z];
       f->is_ptr=isptr; f->elem_ptr=elptr;
-      f->ptee_size=(isptr||elptr)?ty.size:0; f->ptee_float=(isptr||elptr)?(ty.is_float?1:0):0;   /* pointee type */
+      f->ptee_size=(isptr||elptr)?ty.size:0; f->ptee_float=(isptr||elptr)?(ty.is_float):0;   /* pointee type */
       f->ptee_plain_char=(isptr||elptr) && ty.kind==2 && ty.is_plain_char && !ty.ptr_to_struct && !ty.ptr_to_fp;
       f->ptee_sidx=((isptr||elptr) && ty.ptr_to_struct)?si:-1;  /* a pointer-to-struct member: the pointee struct tag */
       f->ptee_depth=(isptr||elptr)?(ty.ptr_depth?ty.ptr_depth:1):0;
@@ -1896,6 +1954,17 @@ static int float_operand_at(CC *c){
   return tat(c,k)->k==T_FLT;
 }
 #define CE_FLOAT_SPELLING 255   /* the oracle's `_FLOAT_SPELLING` */
+/* A floating constant's size by its suffix (6.4.4.2p4): `f`/`F` a `float`, `f16`/`F16` a `_Float16` (C23 Annex X,
+ * CSUB-6d) -- refused in Clang's words where the target has none -- `l`/`L` the target's `long double`, else a `double`.
+ * 0 after a failure (the oracle's `_float_lit_type`). */
+static int flt_lit_size(CC *c, const char *s, int n){
+  if(flt_is_f16(s,n)){
+    if(!cc_abi(c)->float16){ char m[64]; snprintf(m,sizeof m,"invalid suffix '%.3s' on floating constant",s+n-3); fail(c,m);
+      return 0; }
+    return 2; }
+  char last=n>0 ? s[n-1] : 0;
+  return (last=='f'||last=='F') ? 4 : (last=='l'||last=='L') ? cc_abi(c)->long_double_size : 8;
+}
 /* `(T)c` of a floating constant `c`, the cursor past the cast's `)` -- the one floating operand an integer constant
  * expression takes (6.6p6) -- folded as C converts it (6.3.1.4p1): its value rounded to its own type, read by `strtod`
  * (a `double`) or `strtof` (a `float`, `f`/`F`), each correctly rounded, then truncated toward zero; a value the
@@ -1908,6 +1977,7 @@ static BCIR_NOINLINE int ce_float_cast(CC *c,int live,const kval *t,kval *out){
   for(int j=0;j<k;j++){ if(!is(c,")")) return 0; c->i++; }
   for(int j=0;j<f.n;j++){ if(f.s[j]=='\'') continue; if(n>=CE_FLOAT_SPELLING) return 0; b[n++]=f.s[j]; }
   if(n>0 && (b[n-1]=='l'||b[n-1]=='L')) return 0;
+  if(flt_is_f16(b,n)) return 0;                      /* a `_Float16` one, whose rounding no format here models (CSUB-6d) */
   int isf = n>0 && (b[n-1]=='f'||b[n-1]=='F');
   b[n-isf]=0;
   double d = isf ? (double)strtof(b,NULL) : strtod(b,NULL);
@@ -2348,6 +2418,16 @@ static uint32_t tempi(CC *c,int size,int signd){ uint32_t r=add_res(c,BCIR_DOM_R
 /* A floating temporary (size 4 float / 8 double) -- the emit renders it as float/double, not uint32. */
 static uint32_t tempf(CC *c,int size){ uint32_t r=add_res(c,BCIR_DOM_RAM,size,1,0,BCIR_RK_SCALAR,"");
   if(c->fn->n_res) c->fn->res[c->fn->n_res-1].is_float=1; return r; }
+/* A floating temporary of a type's format (`is_float`'s value): a 2-byte one is a `_Float16` or a `__bf16` (CSUB-6d),
+ * which one width cannot tell apart, so a temp typed by a declaration, a member, a cast or a return carries it. */
+static uint32_t tempfk(CC *c,int size,int fmt){ uint32_t r=tempf(c,size);
+  if(c->fn->n_res && fmt) c->fn->res[c->fn->n_res-1].is_float=(uint8_t)fmt; return r; }
+/* The C spelling of a real floating type of `size` bytes and format `fmt` (`is_float`'s value): at 2 bytes `__bf16` or
+ * `_Float16` (CSUB-6d), at 4 `float`, past 8 `long double` (16 or 12 bytes), else `double`. The oracle spells a type
+ * by its name, which carries the format. */
+static const char *float_spelling(int size,int fmt){
+  return size==2 ? (fmt==BCIR_FLOAT_BF16?"__bf16":"_Float16") : size==4 ? "float" : size>8 ? "long double" : "double";
+}
 /* a `_Complex` temp (size = the full 2x-element bytes): is_float AND is_complex, so the emit spells
  * `<elem> _Complex` (elem width = size/2) and the value is delegated to the backend like any float. */
 static uint32_t tempc(CC *c,int size){ uint32_t r=add_res(c,BCIR_DOM_RAM,size,1,0,BCIR_RK_SCALAR,"");
@@ -2396,7 +2476,7 @@ static uint32_t fp_result_temp(CC *c, const bcir_ctype *fp){
     if(rt->kind==3) return fp_ret_temp(c,rt);
     if(rt->kind==2) return temp_ptr(c,rt,rt->ptr_to_struct?find_struct(c,rt->tag,(int)strlen(rt->tag)):-1); }
   if(fp->fp_ret_agg) return tempagg(c, fp->fp_ret_agg-1);
-  if(fp->fp_ret_float) return tempf(c, fp->fp_ret_size?fp->fp_ret_size:4);
+  if(fp->fp_ret_float) return tempfk(c, fp->fp_ret_size?fp->fp_ret_size:4, fp->fp_ret_float);
   if(fp->fp_ret_size>4) return tempi(c, fp->fp_ret_size, fp->fp_ret_signd);
   if(fp->fp_ret_signd && fp->fp_ret_size && fp->fp_ret_size<=4) return tempi(c,4,1);
   return temp(c,4);
@@ -2719,7 +2799,7 @@ static uint32_t temp_ptr(CC *c,const bcir_ctype *ty,int si){
   uint32_t t=add_res(c,ty_mmio(c,ty,si,0)?BCIR_DOM_MMIO:BCIR_DOM_RAM,ty->size>0?ty->size:1,1<<16,ty->is_volatile,
                      BCIR_RK_POINTER,"");
   if(c->fn->n_res){ bcir_resource *pr=&c->fn->res[c->fn->n_res-1];
-    pr->is_signed=(uint8_t)(ty->signd?1:0); pr->is_float=(uint8_t)(ty->is_float?1:0);
+    pr->is_signed=(uint8_t)(ty->signd?1:0); pr->is_float=(uint8_t)(ty->is_float);
     pr->is_complex=(uint8_t)(ty->is_complex?1:0); pr->is_bool=(uint8_t)(ty->is_bool?1:0);
     pr->is_plain_char=(uint8_t)(ty->is_plain_char?1:0); pr->ptr_depth=ty->ptr_depth;
     pr->is_atomic=(uint8_t)(ty->is_atomic?1:0);          /* a pointer to `_Atomic` storage (CF-ATOMIC) */
@@ -2736,7 +2816,7 @@ static uint32_t addr_temp(CC *c,const bcir_ctype *ty){
   if(ty->kind==2 && (ty->ptr_depth?ty->ptr_depth:1)>=BCIR_MAX_PTR_DEPTH){ fail(c,"pointer nesting too deep"); return 0; }
   uint32_t t=add_res(c,BCIR_DOM_RAM, ty->size?ty->size:4, 1,0,BCIR_RK_POINTER,"");
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-    tr->is_signed=(uint8_t)(ty->signd?1:0); tr->is_float=(uint8_t)(ty->is_float?1:0);
+    tr->is_signed=(uint8_t)(ty->signd?1:0); tr->is_float=(uint8_t)(ty->is_float);
     tr->is_complex=(uint8_t)(ty->is_complex?1:0); tr->is_bool=(uint8_t)(ty->is_bool?1:0);
     tr->is_plain_char=(uint8_t)(ty->is_plain_char?1:0);
     tr->is_atomic=(uint8_t)(ty->is_atomic?1:0);         /* `&a` of an `_Atomic` object: `_Atomic T *` */
@@ -2772,7 +2852,7 @@ static uint32_t null_pointer(CC *c, uint32_t v, const bcir_ctype *ty){
   if(!k || strcmp(k->op,"c.const") || k->n_imm!=1 || k->imm[0]!=0) return v;
   if(ty->kind==3){ r->is_funcptr=1; fits(c,r->agg,BCIR_CIR_AGG,"%s",ty->tag); return v; }   /* `op_t f = 0;` */
   r->kind=BCIR_RK_POINTER; r->elem_bytes=(uint32_t)(ty->size>0?ty->size:0); r->ptr_depth=ty->ptr_depth;
-  r->is_signed=(uint8_t)(ty->signd?1:0); r->is_float=(uint8_t)(ty->is_float?1:0); r->is_complex=(uint8_t)(ty->is_complex?1:0);
+  r->is_signed=(uint8_t)(ty->signd?1:0); r->is_float=(uint8_t)(ty->is_float); r->is_complex=(uint8_t)(ty->is_complex?1:0);
   r->is_plain_char=(uint8_t)(ty->is_plain_char?1:0); r->is_bool=(uint8_t)(ty->is_bool?1:0);
   r->is_volatile=(uint8_t)(ty->is_volatile?1:0); r->is_atomic=(uint8_t)(ty->is_atomic?1:0);
   if(ty->ptr_to_struct) fits(c,r->agg,BCIR_CIR_AGG,"%s %s",ty->is_union?"union":"struct",ty->tag);
@@ -2911,7 +2991,7 @@ static uint32_t ctype_value_temp(CC *c,const bcir_ctype *ty){
   bcir_ctype t=*ty; t.is_volatile=0; t.is_atomic=0;
   if(t.kind==2) return temp_ptr(c,&t,-1);
   if(t.is_complex) return tempc(c,t.size);
-  if(t.is_float) return tempf(c,t.size);
+  if(t.is_float) return tempfk(c,t.size,t.is_float);
   if(t.bit_width>0) return tempbi(c,t.bit_width,t.signd?1:0);
   uint32_t r=tempi(c,t.size?t.size:4,t.signd?1:0);
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
@@ -3063,7 +3143,7 @@ static uint32_t tempptr_field(CC *c, const field *fld){
   uint32_t r=add_res(c,dev?BCIR_DOM_MMIO:BCIR_DOM_RAM, fld->ptee_size?fld->ptee_size:4, 1,
                      fld->ptee_volatile, BCIR_RK_POINTER, "");
   if(c->fn->n_res){ bcir_resource *t=&c->fn->res[c->fn->n_res-1];
-    t->is_signed=(uint8_t)(fld->signd?1:0); t->is_float=(uint8_t)(fld->ptee_float?1:0);
+    t->is_signed=(uint8_t)(fld->signd?1:0); t->is_float=(uint8_t)(fld->ptee_float);
     t->is_atomic=(uint8_t)(fld->ptee_atomic?1:0);          /* a pointer to `_Atomic` storage (CF-ATOMIC) */
     t->is_plain_char=(uint8_t)(fld->ptee_plain_char?1:0);  /* a `char *` member loads as a `char *`, not an `int8_t *`
                                                            * no compiler compares with the `char *` beside it (CSUB-5g) */
@@ -3083,7 +3163,7 @@ static uint32_t emit_member(CC *c, venv *base, const field *fld, int declared_bf
   int usz = fld->bit_w ? (fld->access_bytes<=4?4:8) : fld->size;
   uint32_t t=(fld->fp_sig && !fld->is_ptr)?fp_value_temp(c,sig_alias(c,fld->fp_sig))   /* a function pointer read from a
                                           * member: a function-pointer value of its type (CF-FPTAB) */
-            :fld->is_ptr?tempptr_field(c,fld):fld->is_complex?tempc(c,fld->size):fld->is_float?tempf(c,fld->size)
+            :fld->is_ptr?tempptr_field(c,fld):fld->is_complex?tempc(c,fld->size):fld->is_float?tempfk(c,fld->size,fld->is_float)
             :fld->bit_w?tempi(c,usz,0)   /* a BITFIELD storage unit: a plain unsigned load (bf.get extracts below),
                                           * even a `_BitInt(N)` bitfield -- its unit is read raw, then masked. */
             :fld->bit_width>0?tempbi(c,fld->bit_width,fld->signd)   /* a PLAIN C23 `_BitInt(N)` member: load at the
@@ -3120,7 +3200,7 @@ static uint32_t emit_member_index(CC *c, venv *base, const field *fld, uint32_t 
                                                         * table of function pointers (CF-FPTAB) */
             :fld->elem_ptr?tempptr_field(c,fld)        /* an array-of-pointers element: a `T *` temp */
             :fld->elem_sidx>=0?tempagg(c,fld->elem_sidx)   /* an array-of-structs element: the aggregate (CF-STRUCTVAL) */
-            :fld->is_complex?tempc(c,fld->size):fld->is_float?tempf(c,fld->size):tempi(c,fld->size,fld->signd);
+            :fld->is_complex?tempc(c,fld->size):fld->is_float?tempfk(c,fld->size,fld->is_float):tempi(c,fld->size,fld->signd);
   if(fld->is_plain_char && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_plain_char=1;   /* `char[]` element: `char` */
   if(fld->is_bool && fld->is_atomic && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_bool=1;   /* `_Atomic _Bool[]` */
   bcir_claim *cl=new_claim(c,"c.load",BCIR_OP_LOAD); if(!cl) return t;
@@ -3177,7 +3257,7 @@ static int elem_field(CC *c, const field *arr, field *sub) {
  * element size `arr->size` (imm[2]) -- decoupled from the field copy size (imm[1]). */
 static uint32_t emit_member_index_field(CC *c, venv *base, const field *arr, uint32_t idx, const field *sub) {
   uint32_t t=sub->is_ptr?tempptr_field(c,sub):sub->sidx>=0?tempagg(c,sub->sidx)
-    :sub->is_float?tempf(c,sub->size):tempi(c,sub->size,sub->signd);   /* a struct member: the aggregate value (CSUB-2c) */
+    :sub->is_float?tempfk(c,sub->size,sub->is_float):tempi(c,sub->size,sub->signd);   /* a struct member: the aggregate value (CSUB-2c) */
   if(sub->is_plain_char && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_plain_char=1;
   if(sub->is_bool && sub->is_atomic && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_bool=1;   /* `_Atomic _Bool` field */
   bcir_claim *cl=new_claim(c,"c.load",BCIR_OP_LOAD); if(!cl) return t;
@@ -3209,7 +3289,7 @@ static int aos_elem_field(CC *c, venv *base, field *sub) {
  * the element (struct) size `v->type.size` (imm[2]) -- the base is the array itself (member offset 0). */
 static uint32_t emit_index_field(CC *c, venv *base, uint32_t idx, const field *sub) {
   uint32_t t=sub->is_ptr?tempptr_field(c,sub):sub->sidx>=0?tempagg(c,sub->sidx)
-    :sub->is_float?tempf(c,sub->size):tempi(c,sub->size,sub->signd);   /* a struct member: the aggregate value (CSUB-2c) */
+    :sub->is_float?tempfk(c,sub->size,sub->is_float):tempi(c,sub->size,sub->signd);   /* a struct member: the aggregate value (CSUB-2c) */
   if(sub->is_plain_char && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_plain_char=1;
   if(sub->is_bool && sub->is_atomic && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_bool=1;   /* `_Atomic _Bool` field */
   bcir_claim *cl=new_claim(c,"c.load",BCIR_OP_LOAD); if(!cl) return t;
@@ -3239,7 +3319,7 @@ static uint32_t emit_cast(CC *c, uint32_t v, const bcir_ctype *tyin, int si){
              : ty.kind==2 ? temp_ptr(c, &ty, si)                /* a pointer cast: a `T *` of the target (first:
                                                                   * a `float *` target is a pointer, not a float) */
              : ty.is_complex ? tempc(c, ty.size)                /* a _Complex cast -> a complex temp */
-             : ty.is_float ? tempf(c, ty.size)                  /* a float cast -> a float temp */
+             : ty.is_float ? tempfk(c, ty.size, ty.is_float)    /* a float cast -> a float temp */
              : ty.bit_width>0 ? tempbi(c, ty.bit_width, ty.signd?1:0)   /* a C23 `_BitInt(N)` cast */
                           : tempi(c, ty.size?ty.size:4, ty.signd?1:0);   /* an integer cast */
   if(ty.kind==2 && ty.nadims==2 && ty.adims[1]>0 && c->fn->n_res)
@@ -3256,10 +3336,42 @@ static uint32_t emit_cast(CC *c, uint32_t v, const bcir_ctype *tyin, int si){
 /* A value's arithmetic class for C's assignment conversion -- 0 integer, 1 real floating, 2 complex -- or -1
  * when it takes none: a pointer (a file-scope one's slot included), an aggregate, a function pointer, an
  * array. The oracle's `_arith_class` over a scalar value type. */
+static int arith_class(int is_float, int is_complex, int size){
+  if(is_complex) return 2;
+  if(is_float && size==2) return is_float==BCIR_FLOAT_BF16 ? 4 : 3;   /* `__bf16` / `_Float16`: a class each (CSUB-6d) */
+  return is_float ? 1 : 0;
+}
 static int res_arith_class(const bcir_resource *r){
   if(!r || r->kind!=BCIR_RK_SCALAR || r->is_funcptr || r->is_pointer || r->count>1 || r->is_array || r->is_vla)
     return -1;
-  return r->is_complex?2:r->is_float?1:0;
+  return arith_class(r->is_float,r->is_complex,(int)r->elem_bytes);
+}
+/* CSUB-6d: no operation takes a 2-byte float (the oracle's `HALF_ARITH`). Clang and GCC evaluate one in `float` where
+ * the target has no 2-byte arithmetic, rounding only where the source converts: a temp of the expression's type would
+ * round where they do not. */
+#define CC_HALF_ARITH "arithmetic on %s is not supported"
+static int res_half(const bcir_resource *r){ int k=res_arith_class(r); return k==3 || k==4; }
+static BCIR_NOINLINE void half_refused(CC *c, const bcir_resource *r){
+  char m[64]; snprintf(m,sizeof m,CC_HALF_ARITH,r->is_float==BCIR_FLOAT_BF16?"__bf16":"_Float16"); fail(c,m);
+}
+/* A binary operation `suf` -- arithmetic, comparison, `&&`, `||`, a compound assignment's or a step's operator, the arms
+ * of `?:` (`add`) -- whose usual arithmetic conversions give a 2-byte float: a `_Float16` or `__bf16` operand unless the
+ * other is a wider real floating value, to which the 2-byte one converts exactly; `&&` and `||` compare each operand with
+ * 0. Refused, 1 after the failure (the oracle's `_half_operation`). A multi-dimensional VLA beside `+` or `-` and a
+ * `_BitInt` beside an operator that is no comparison are refused for themselves first, as the oracle orders them. */
+static BCIR_NOINLINE int half_operation(CC *c, const char *suf, uint32_t lhs, uint32_t rhs){
+  if(c->failed) return 1;
+  const bcir_resource *a=res_of(c->fn,lhs), *b=res_of(c->fn,rhs);
+  int ha=res_half(a), hb=res_half(b);
+  if(!ha && !hb) return 0;
+  int logical=!strcmp(suf,"land")||!strcmp(suf,"lor");
+  int cmp=logical||!strcmp(suf,"lt")||!strcmp(suf,"gt")||!strcmp(suf,"le")||!strcmp(suf,"ge")||!strcmp(suf,"eq")
+          ||!strcmp(suf,"ne");
+  if((!strcmp(suf,"add")||!strcmp(suf,"sub")) && ((a && a->vla_ndims>1) || (b && b->vla_ndims>1))) return 0;
+  if(!cmp && ((a && a->bit_width>0) || (b && b->bit_width>0))) return 0;
+  const bcir_resource *o=ha?b:a;
+  if(!logical && !(ha && hb) && res_arith_class(o)==1) return 0;   /* the wider real float it converts to */
+  half_refused(c,ha?a:b); return 1;
 }
 /* Whether `a` is an operand C gives the unary operator whose claim suffix is `suf` (C11 6.5.3.3p1; the oracle's
  * `_unary_operand`): `+` ("plus") and `-` take an arithmetic operand, `~` an integer one -- or a complex, whose conjugate
@@ -3271,6 +3383,7 @@ static int res_arith_class(const bcir_resource *r){
 static BCIR_NOINLINE int unary_operand_ok(CC *c, uint32_t a, const char *suf){
   if(c->failed || agg_operand(c,a)) return 0;
   const bcir_resource *r=res_of(c->fn,a);
+  if(r && res_half(r)){ half_refused(c,r); return 0; }   /* no operator takes a 2-byte float, `!` included (CSUB-6d) */
   if(!r || !strcmp(suf,"lnot")) return 1;
   int k=res_arith_class(r);                         /* -1: a pointer, a function, an array */
   if(k<0 || (k==1 && !strcmp(suf,"bnot"))){ fail(c,CC_UNARY_NOT); return 0; }
@@ -3284,6 +3397,7 @@ static BCIR_NOINLINE int unary_operand_ok(CC *c, uint32_t a, const char *suf){
 static BCIR_NOINLINE int cond_value_ok(CC *c, uint32_t v, int sw){
   if(c->failed || agg_operand(c,v)) return 0;
   const bcir_resource *r=res_of(c->fn,v);
+  if(r && res_half(r)){ half_refused(c,r); return 0; }   /* a 2-byte float's truth compares it with 0 (CSUB-6d) */
   if(sw && r && !r->is_void && res_arith_class(r)!=0){ fail(c,CC_SWITCH_NOT); return 0; }
   return 1;
 }
@@ -3317,7 +3431,7 @@ static BCIR_NOINLINE uint32_t part_temp(CC *c, uint32_t a){
   bcir_resource ar;
   if(!res_copy(c,a,&ar)) return tempf(c,8);
   if(ar.is_complex) return tempf(c,(int)ar.elem_bytes/2);
-  if(ar.is_float) return tempf(c,(int)ar.elem_bytes);
+  if(ar.is_float) return tempfk(c,(int)ar.elem_bytes,ar.is_float);
   uint32_t r = ar.bit_width>0 ? tempbi(c,ar.bit_width,ar.is_signed) : tempi(c,(int)ar.elem_bytes,ar.is_signed);
   if(c->fn->n_res){ bcir_resource *t=&c->fn->res[c->fn->n_res-1]; t->is_bool=ar.is_bool; t->is_plain_char=ar.is_plain_char; }
   return r;
@@ -3333,7 +3447,7 @@ static BCIR_NOINLINE uint32_t part_temp(CC *c, uint32_t a){
 static uint32_t store_conv(CC *c, uint32_t val, const bcir_ctype *slot){
   if(slot->kind!=0 || slot->is_bool || slot->size<=0) return val;
   int vc=res_arith_class(res_of(c->fn,val));
-  int sc=slot->is_complex?2:slot->is_float?1:0;
+  int sc=arith_class(slot->is_float,slot->is_complex,slot->size);
   if(vc<0 || vc==sc) return val;
   bcir_ctype t=*slot; t.is_volatile=0; t.is_atomic=0;   /* a value is never qualified (6.3.2.1p2) */
   return emit_cast(c,val,&t,-1);
@@ -3343,7 +3457,7 @@ static uint32_t store_conv(CC *c, uint32_t val, const bcir_ctype *slot){
 static bcir_ctype field_slot(const field *f){
   bcir_ctype t; memset(&t,0,sizeof t);
   t.kind=(uint8_t)((f->is_ptr||f->elem_ptr)?2:(f->sidx>=0||f->elem_sidx>=0)?1:0);
-  t.size=f->size; t.signd=f->signd; t.is_float=(uint8_t)(f->is_float?1:0);
+  t.size=f->size; t.signd=f->signd; t.is_float=(uint8_t)(f->is_float);
   t.is_complex=(uint8_t)(f->is_complex?1:0); t.is_bool=(uint8_t)(f->is_bool?1:0);
   t.is_plain_char=(uint8_t)(f->is_plain_char?1:0); t.bit_width=f->bit_width;
   t.is_atomic=(uint8_t)(f->is_atomic?1:0);                  /* `_Atomic` storage (CF-ATOMIC) */
@@ -4010,7 +4124,7 @@ static uint32_t elem_temp(CC *c, venv *base) {
     t=add_res(c,BCIR_DOM_RAM,base->type.size?base->type.size:4,1,0,BCIR_RK_POINTER,"");
     if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
       tr->ptr_depth=base->type.ptr_depth?base->type.ptr_depth:1;
-      tr->is_signed=(uint8_t)(base->type.signd?1:0); tr->is_float=(uint8_t)(base->type.is_float?1:0);
+      tr->is_signed=(uint8_t)(base->type.signd?1:0); tr->is_float=(uint8_t)(base->type.is_float);
       tr->is_plain_char=(uint8_t)(base->type.is_plain_char?1:0);
       tr->is_atomic=(uint8_t)(base->type.is_atomic?1:0);   /* a pointer to `_Atomic` storage (CF-ATOMIC) */
       if(base->type.ptr_to_struct) fits(c,tr->agg,sizeof tr->agg,"%s %s",base->type.is_union?"union":"struct",base->type.tag);
@@ -4025,7 +4139,7 @@ static uint32_t elem_temp(CC *c, venv *base) {
     * one (`ps[i]`, `pp[i]`, `*gp`): the struct/union value itself (CF-STRUCTVAL) */
     t=tempagg(c,index_elem_sidx(c,base));
   } else { int es=base->type.size?base->type.size:4;
-    t=base->type.is_float ? tempf(c,es) : tempi(c,es,base->type.signd);   /* float -> a float temp; else keep the sign */
+    t=base->type.is_float ? tempfk(c,es,base->type.is_float) : tempi(c,es,base->type.signd);   /* float -> a float temp; else keep the sign */
     if(base->type.is_bool && index_elem_atomic(c,base) && c->fn->n_res)   /* an `_Atomic _Bool` element */
       c->fn->res[c->fn->n_res-1].is_bool=1;
     if(base->type.is_plain_char && !base->type.is_float && c->fn->n_res)   /* a `char` element is a `char`, its */
@@ -4267,7 +4381,7 @@ static uint32_t addr_member_elem(CC *c, const venv *v, const field *mf, uint32_t
   int es=mf->size?mf->size:4;
   uint32_t t=add_res(c,BCIR_DOM_RAM, es, 1,0,BCIR_RK_POINTER,"");
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-    tr->is_signed=(uint8_t)(mf->signd?1:0); tr->is_float=(uint8_t)(mf->is_float?1:0); tr->ptr_depth=1;
+    tr->is_signed=(uint8_t)(mf->signd?1:0); tr->is_float=(uint8_t)(mf->is_float); tr->ptr_depth=1;
     tr->is_atomic=(uint8_t)(mf->is_atomic?1:0); tr->is_complex=(uint8_t)(mf->is_complex?1:0);
     tr->is_bool=(uint8_t)(mf->is_bool?1:0); tr->is_plain_char=(uint8_t)(mf->is_plain_char?1:0); }
   last_ptr_to_volatile(c,mf->is_volatile||v->type.is_volatile,0);   /* of volatile storage: a `volatile T *`, as
@@ -4365,7 +4479,7 @@ static uint32_t emit_deref_rid(CC *c, uint32_t rid) {
       tr->is_atomic=r_atom;                          /* one level down, still pointing at `_Atomic` storage */
       tr->ptee_funcptr=r_fp;                         /* ... and at function pointers */
       fits(c,tr->agg,sizeof tr->agg,"%s",r_agg); }
-  } else { t = r_float ? tempf(c,base) : tempi(c,base,r_signd);
+  } else { t = r_float ? tempfk(c,base,r_float) : tempi(c,base,r_signd);
     if(depth==1 && r_plain_char && c->fn->n_res)   /* a `char *` deref loads a plain `char` value */
       c->fn->res[c->fn->n_res-1].is_plain_char=1;
     if(depth==1 && r_atom && r_bool && c->fn->n_res)   /* through `_Atomic _Bool *`: a `_Bool` value */
@@ -4450,14 +4564,14 @@ static uint32_t member_array_value(CC *c, const venv *base, const field *mf){
   if(mf->elem_ptr){                                 /* an array of pointers: a pointer to its first pointer */
     t=add_res(c,BCIR_DOM_RAM, mf->ptee_size?mf->ptee_size:4, 1,0,BCIR_RK_POINTER,"");
     if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-      tr->is_signed=(uint8_t)(mf->signd?1:0); tr->is_float=(uint8_t)(mf->ptee_float?1:0);
+      tr->is_signed=(uint8_t)(mf->signd?1:0); tr->is_float=(uint8_t)(mf->ptee_float);
       tr->ptr_depth=(uint8_t)((mf->ptee_depth>0?mf->ptee_depth:1)+1); tr->is_atomic=(uint8_t)(mf->ptee_atomic?1:0);
       if(mf->ptee_sidx>=0) fits(c,tr->agg,sizeof tr->agg,"%s %s",c->s[mf->ptee_sidx].is_union?"union":"struct",c->s[mf->ptee_sidx].tag); }
   } else {                                          /* a pointer to its element, as `&s.m`'s leaf pointer */
     t=add_res(c,BCIR_DOM_RAM, mf->size?mf->size:4, 1,0,BCIR_RK_POINTER,"");
     if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
       tr->is_signed=(uint8_t)(mf->signd?1:0); tr->ptr_depth=1;
-      tr->is_float=(uint8_t)(mf->is_float?1:0); tr->is_complex=(uint8_t)(mf->is_complex?1:0);
+      tr->is_float=(uint8_t)(mf->is_float); tr->is_complex=(uint8_t)(mf->is_complex?1:0);
       tr->is_bool=(uint8_t)(mf->is_bool?1:0); tr->is_plain_char=(uint8_t)(mf->is_plain_char?1:0);
       tr->is_atomic=(uint8_t)(mf->is_atomic?1:0);
       tr->row_n=(uint16_t)row;                      /* `s.m` of a `T m[A][N]`: a `T (*)[N]`, its first row's (CSUB-2f) */
@@ -4823,7 +4937,7 @@ static uint32_t plv_addr(CC *c, const plv *lv){
   bcir_ctype ty=plv_slot(lv); int sz=ty.size?ty.size:4;
   uint32_t t=add_res(c,BCIR_DOM_RAM, sz, 1,0,BCIR_RK_POINTER,"");   /* a `T *` to the object */
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-    tr->is_signed=(uint8_t)(ty.signd?1:0); tr->is_float=(uint8_t)(ty.is_float?1:0); tr->ptr_depth=1;
+    tr->is_signed=(uint8_t)(ty.signd?1:0); tr->is_float=(uint8_t)(ty.is_float); tr->ptr_depth=1;
     tr->is_complex=(uint8_t)(ty.is_complex?1:0); tr->is_bool=(uint8_t)(ty.is_bool?1:0);
     tr->is_plain_char=(uint8_t)(ty.is_plain_char?1:0); tr->is_atomic=(uint8_t)(plv_atomic(c,lv)?1:0);
     if(lv->kind==3 && lv->f.sidx>=0)               /* `&p->a[i].in`: a pointer to the struct member (CSUB-2c) */
@@ -5248,10 +5362,10 @@ static uint32_t p_call(CC *c, const tok *name) {
     int k0=c->i; bcir_ctype ty; int si; if(p_type(c,&ty,&si)) return 0;
     int k1=c->i; eat(c,")");
     uint32_t t;                        /* type the result by T so downstream arithmetic/loads are correct */
-    if(ty.is_float) t=tempf(c,ty.size);
+    if(ty.is_float) t=tempfk(c,ty.size,ty.is_float);
     else if(ty.kind==1 && si>=0) t=tempagg(c,si);   /* `va_arg(ap, struct T)`: the struct value (CF-STRUCTVAL) */
     else if(ty.kind==2){ t=temp(c,cc_abi(c)->pointer_size); bcir_resource *pr=&c->fn->res[c->fn->n_res-1];
-      pr->is_signed=(uint8_t)(ty.signd?1:0); pr->is_float=(uint8_t)(ty.is_float?1:0);
+      pr->is_signed=(uint8_t)(ty.signd?1:0); pr->is_float=(uint8_t)(ty.is_float);
       pr->ptr_depth=ty.ptr_depth?ty.ptr_depth:1; pr->is_plain_char=(uint8_t)(ty.is_plain_char?1:0);
       if(ty.ptr_to_struct) fits(c,pr->agg,sizeof pr->agg,"%s %s",ty.is_union?"union":"struct",ty.tag);
       else if(ty.ptr_to_fp) ptee_fp(c,pr,&ty); }
@@ -5403,7 +5517,7 @@ static uint32_t p_call(CC *c, const tok *name) {
                  : ptt->kind==2 ? temp_ptr(c,ptt,ptt->ptr_to_struct?find_struct(c,ptt->tag,(int)strlen(ptt->tag)):-1)
                  : ptt->kind==3 ? fp_ret_temp(c,ptt)
                  : ptt->is_complex ? tempc(c,ptt->size)
-                 : ptt->is_float   ? tempf(c,ptt->size)
+                 : ptt->is_float   ? tempfk(c,ptt->size,ptt->is_float)
                  : (ptt->kind==0 && ptt->bit_width>0) ? tempbi(c,ptt->bit_width,ptt->signd)
                  : (ptt->kind==0 && ptt->size==8) ? tempi(c,8,ptt->signd)
                  : (ptt->kind==0 && ptt->size<=4 && ptt->signd) ? tempi(c,4,1)
@@ -5437,7 +5551,7 @@ static uint32_t p_call(CC *c, const tok *name) {
                                                             * a 4-byte unit truncated it (the oracle's _call_result_ct) */
       : (rt && rt->kind==3)             ? fp_ret_temp(c,rt)   /* a function pointer: that pointer (CF-FPRET) */
       : (rt && rt->is_complex)          ? tempc(c,rt->size)   /* _Complex user return (a float pair) */
-      : (rt && rt->is_float)            ? tempf(c,rt->size)   /* float/double user return */
+      : (rt && rt->is_float)            ? tempfk(c,rt->size,rt->is_float)   /* float/double user return */
       : (rt && rt->kind==0 && rt->bit_width>0) ? tempbi(c,rt->bit_width,rt->signd)  /* a C23 `_BitInt(N)` return:
                                                             * keep the exact width (it does not promote; same-type
                                                             * arithmetic on the result must stay `_BitInt(N)`) */
@@ -5751,7 +5865,7 @@ static uint32_t elem_addr(CC *c, const venv *v, uint32_t ix){
   int stride=pel ? cc_abi(c)->pointer_size : es;
   uint32_t t=add_res(c,BCIR_DOM_RAM, es, 1,0,BCIR_RK_POINTER,"");
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-    tr->is_signed=(uint8_t)(v->type.signd?1:0); tr->is_float=(uint8_t)(v->type.is_float?1:0);
+    tr->is_signed=(uint8_t)(v->type.signd?1:0); tr->is_float=(uint8_t)(v->type.is_float);
     tr->ptr_depth=(uint8_t)(pel ? ptr_levels(&v->type)+(parr?1:0) : 1);
     if(pel && v->type.size==0 && !v->type.is_float && !v->type.ptr_to_struct && !v->type.ptr_to_fp)
       tr->is_voidptr=1;                     /* `&va[i]` of `void *va[N]`: a `void **` */
@@ -5945,14 +6059,14 @@ static void szt_field(CC *c, szt *t, const field *f){
   memset(t,0,sizeof *t); t->si=-1;
   bcir_ctype *e=&t->ty;
   if(f->is_ptr || f->elem_ptr){
-    e->kind=2; e->size=f->ptee_size; e->signd=f->signd; e->is_float=(uint8_t)(f->ptee_float?1:0);
+    e->kind=2; e->size=f->ptee_size; e->signd=f->signd; e->is_float=(uint8_t)(f->ptee_float);
     e->is_atomic=(uint8_t)(f->ptee_atomic?1:0); e->ptr_depth=(uint8_t)(f->ptee_depth>0?f->ptee_depth:1);
     if(f->ptee_sidx>=0){ e->ptr_to_struct=1; t->si=f->ptee_sidx; }
     if(f->row_n>0){ e->nadims=2; e->adims[1]=f->row_n; }   /* `T (*m)[N]`: `*p->m` is the row (CSUB-2d) */
   } else if(f->sidx>=0 || f->elem_sidx>=0){
     e->kind=1; t->si=f->sidx>=0?f->sidx:f->elem_sidx; e->size=c->s[t->si].size;
   } else {                                        /* a scalar: `size` is its laid-out width, `_Atomic` included */
-    e->kind=0; e->size=f->size; e->signd=f->signd; e->is_float=(uint8_t)(f->is_float?1:0);
+    e->kind=0; e->size=f->size; e->signd=f->signd; e->is_float=(uint8_t)(f->is_float);
     e->is_complex=(uint8_t)(f->is_complex?1:0); e->is_bool=(uint8_t)(f->is_bool?1:0);
     e->is_plain_char=(uint8_t)(f->is_plain_char?1:0); e->bit_width=f->bit_width;
   }
@@ -6049,6 +6163,10 @@ static int is_assign_op(CC *c){
   return t->k==T_PUN && ((t->n==1 && t->s[0]=='=') || is_compound_op(t));
 }
 static int sz_unary(CC *c, szt *t);
+/* A designator of a 2-byte float (CSUB-6d), whose step `sizeof` lowers, so it is refused as the step itself is. */
+static int szt_half(const szt *t){
+  return !t->nd && !t->addr && t->ty.kind==0 && t->ty.is_float && !t->ty.is_complex && t->ty.size==2;
+}
 /* Whether the parenthesized type name whose first token is at `k` is a compound literal's: the index of its `)` when a
  * `{` follows it, else 0 (CF-RTFP). Nothing is consumed. */
 static int literal_close(CC *c, int k){
@@ -6136,7 +6254,7 @@ static int sz_postfix(CC *c, szt *t){
     } else if(is(c,".")){ c->i++; if(!sz_member(c,t)) return 0; }
     else if(is(c,"->")){ c->i++; if(!szt_elem(t) || !sz_member(c,t)) return 0; }
     else if(is(c,"++") || is(c,"--")){              /* `x++`: the operand's declared type (6.5.2.4) */
-      if(t->nd || t->addr || t->ty.kind==1) return 0;
+      if(t->nd || t->addr || t->ty.kind==1 || szt_half(t)) return 0;   /* a 2-byte float's: lowered, refused (CSUB-6d) */
       c->i++; t->bf=0; t->ty.is_atomic=0; t->vla=0;
       return 1;
     }
@@ -6162,7 +6280,7 @@ static int sz_unary(CC *c, szt *t){
   int r;
   if(is(c,"++") || is(c,"--")){                     /* `++x`: the operand's declared type (6.5.3.1) */
     c->i++; r=sz_unary(c,t);
-    if(r==1 && (t->nd || t->addr || t->ty.kind==1)) r=0;
+    if(r==1 && (t->nd || t->addr || t->ty.kind==1 || szt_half(t))) r=0;
     if(r==1){ t->bf=0; t->ty.is_atomic=0; t->vla=0; }
   }
   else if(is(c,"*") && star_names_fn(c,c->i)){ fail(c,CC_SIZEOF_FN); r=-1; }   /* `sizeof *fp` (CF-FPTAB) */
@@ -6323,8 +6441,7 @@ static BCIR_NOINLINE int ce_sizeof(CC *c,kval *out){
       for(int j=1;j<=open;j++) if(!tok_is(tat(c,k+j),")")) return 0;
       if(v->k==T_ID) sz=1;                               /* C23's `true`/`false`: a `bool` (CSUB-1) */
       else if(v->k==T_INT) lit_int_type(v->s,v->n,cc_abi(c),&sz,&sg);
-      else { char last=v->n>0 ? v->s[v->n-1] : 0;
-        sz = (last=='f'||last=='F') ? 4 : (last=='l'||last=='L') ? cc_abi(c)->long_double_size : 8; }
+      else { sz=flt_lit_size(c,v->s,v->n); if(!sz) return 0; }
       c->i=k+1+open;
       *out=kint((unsigned long long)sz,cc_abi(c)->pointer_size*8,0); return 1; } }
   if(!is(c,"(")) return 0;
@@ -6457,9 +6574,8 @@ static uint32_t p_primary(CC *c) {
     bcir_claim *cl=new_claim(c,"c.const",BCIR_OP_LOAD);if(!cl)return r;
     cl->n_wr=1;cl->wr[0]=r;cl->n_imm=1;cl->imm[0]=t.v;return call_value(c,r);}   /* `1(2)`: refused (CF-FPTAB) */
   if(isk(c,T_FLT)){tok t=adv(c);                       /* a floating constant -> a typed c.fconst */
-    int isf = t.n>0 && (t.s[t.n-1]=='f'||t.s[t.n-1]=='F');   /* f/F -> float(4) */
-    int isl = t.n>0 && (t.s[t.n-1]=='l'||t.s[t.n-1]=='L');   /* l/L -> long double, else double(8) */
-    uint32_t r=tempf(c, isf?4:isl?cc_abi(c)->long_double_size:8);
+    int fsz=flt_lit_size(c,t.s,t.n); if(!fsz) return 0;   /* by its suffix (`flt_lit_size`) */
+    uint32_t r=tempf(c, fsz);
     char sp[BCIR_CIR_IDENT_MAX+1]; int sn=flt_spelling(t.s,t.n,sp,(int)sizeof sp);
     char op[BCIR_CIR_OP]; fits(c,op,sizeof op,"c.fconst:%.*s",sn,sp);
     bcir_claim *cl=new_claim(c,op,BCIR_OP_LOAD); if(cl){cl->n_wr=1;cl->wr[0]=r;} return call_value(c,r);}
@@ -6546,7 +6662,7 @@ static void cast_name(CC *c,const bcir_ctype *ty,int signed_int,char *o,size_t n
     else if(ty->size==0 && !ty->is_float) snprintf(base,sizeof base,"void");
     else if(ty->bit_width>0) snprintf(base,sizeof base,"%s_BitInt(%d)",ty->signd?"":"unsigned ",ty->bit_width);
     else if(ty->is_complex) snprintf(base,sizeof base,"%s",ty->size==8?"float _Complex":ty->size>16?"long double _Complex":"double _Complex");
-    else if(ty->is_float) snprintf(base,sizeof base,"%s",ty->size==4?"float":ty->size>8?"long double":"double");
+    else if(ty->is_float) snprintf(base,sizeof base,"%s",float_spelling(ty->size,ty->is_float));
     else if(ty->is_bool) snprintf(base,sizeof base,"_Bool");
     else if(ty->is_plain_char) snprintf(base,sizeof base,"char");
     else snprintf(base,sizeof base,"%s",ty->signd?(ty->size==1?"int8_t":ty->size==2?"int16_t":ty->size==8?"int64_t":"int32_t")
@@ -6559,7 +6675,7 @@ static void cast_name(CC *c,const bcir_ctype *ty,int signed_int,char *o,size_t n
     fits(c,o,n,"c.cast:%s_BitInt(%d)",ty->signd?"":"unsigned ",ty->bit_width); return; }
   const char *nm=ty->is_complex ? (ty->size==8?"float _Complex":ty->size>16?"long double _Complex":"double _Complex")
                 : ty->is_bool ? "_Bool"           /* a bool cast normalizes any nonzero (full value) to 1 */
-                : ty->is_float ? (ty->size==4?"float":ty->size>8?"long double":"double")  /* >8: extended (matches the oracle's `long double`) */
+                : ty->is_float ? float_spelling(ty->size,ty->is_float)  /* >8: extended (matches the oracle's `long double`) */
                 : signed_int ? (ty->size==1?"int8_t":ty->size==2?"int16_t":ty->size==8?"int64_t":"int32_t")
                 : ty->size==1?"uint8_t":ty->size==2?"uint16_t":ty->size==8?"uint64_t":"uint32_t";
   fits(c,o,n,"c.cast:%s",nm);
@@ -6802,7 +6918,7 @@ static BCIR_NOINLINE uint32_t addr_of_member(CC *c, venv *v, field mf){
       fail(c,"address-of a nested member-array element is a follow-on"); return 0; }
     uint32_t t=add_res(c,BCIR_DOM_RAM, resz, 1,0,BCIR_RK_POINTER,"");   /* an `element/field *` */
     if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-      tr->is_signed=(uint8_t)(rsd?1:0); tr->is_float=(uint8_t)(rfl?1:0); tr->ptr_depth=1;
+      tr->is_signed=(uint8_t)(rsd?1:0); tr->is_float=(uint8_t)rfl; tr->ptr_depth=1;
       tr->is_atomic=(uint8_t)(rat?1:0); tr->is_complex=(uint8_t)(rcx?1:0);
       tr->is_bool=(uint8_t)(rbo?1:0); tr->is_plain_char=(uint8_t)(rpc?1:0);
       if(rsx>=0) fits(c,tr->agg,sizeof tr->agg,"%s %s",c->s[rsx].is_union?"union":"struct",c->s[rsx].tag); }
@@ -6814,7 +6930,7 @@ static BCIR_NOINLINE uint32_t addr_of_member(CC *c, venv *v, field mf){
   uint32_t t=add_res(c,BCIR_DOM_RAM, mf.size?mf.size:4, 1,0,BCIR_RK_POINTER,"");   /* a `leaf *` */
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
     tr->is_signed=(uint8_t)(mf.signd?1:0); tr->ptr_depth=1;
-    tr->is_float=(uint8_t)(mf.is_float?1:0); tr->is_complex=(uint8_t)(mf.is_complex?1:0);   /* the leaf's own */
+    tr->is_float=(uint8_t)(mf.is_float); tr->is_complex=(uint8_t)(mf.is_complex?1:0);   /* the leaf's own */
     tr->is_bool=(uint8_t)(mf.is_bool?1:0); tr->is_plain_char=(uint8_t)(mf.is_plain_char?1:0);   /* type, as the */
     tr->is_atomic=(uint8_t)(mf.is_atomic?1:0);                                   /* oracle's `T *` */
     if(mf.sidx>=0) fits(c,tr->agg,sizeof tr->agg,"%s %s",c->s[mf.sidx].is_union?"union":"struct",c->s[mf.sidx].tag); }
@@ -6830,7 +6946,7 @@ static BCIR_NOINLINE uint32_t addr_of_member(CC *c, venv *v, field mf){
 static uint32_t addr_ptr_member_res(CC *c, const field *mf){
   uint32_t t=add_res(c,BCIR_DOM_RAM, mf->ptee_size?mf->ptee_size:4, 1,0,BCIR_RK_POINTER,"");
   if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];   /* pointee = the member's pointee */
-    tr->is_signed=(uint8_t)(mf->signd?1:0); tr->is_float=(uint8_t)(mf->ptee_float?1:0);
+    tr->is_signed=(uint8_t)(mf->signd?1:0); tr->is_float=(uint8_t)(mf->ptee_float);
     tr->ptr_depth=(uint8_t)((mf->ptee_depth>0?mf->ptee_depth:1)+1);
     tr->is_atomic=(uint8_t)(mf->ptee_atomic?1:0);   /* still reaching `_Atomic` storage (CF-ATOMIC) */
     tr->is_plain_char=(uint8_t)(mf->ptee_plain_char?1:0);
@@ -6989,7 +7105,7 @@ static uint32_t p_unary_inner(CC *c) {
               return t; }
             uint32_t t=add_res(c,BCIR_DOM_RAM, fz, 1,0,BCIR_RK_POINTER,"");   /* a `field *` */
             if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1];
-              tr->is_signed=(uint8_t)(sub.signd?1:0); tr->is_float=(uint8_t)(sub.is_float?1:0); tr->ptr_depth=1;
+              tr->is_signed=(uint8_t)(sub.signd?1:0); tr->is_float=(uint8_t)(sub.is_float); tr->ptr_depth=1;
               tr->is_complex=(uint8_t)(sub.is_complex?1:0); tr->is_bool=(uint8_t)(sub.is_bool?1:0);
               tr->is_plain_char=(uint8_t)(sub.is_plain_char?1:0); tr->is_atomic=(uint8_t)(sub.is_atomic?1:0);
               if(sub.sidx>=0) fits(c,tr->agg,sizeof tr->agg,"%s %s",c->s[sub.sidx].is_union?"union":"struct",c->s[sub.sidx].tag); }
@@ -7169,6 +7285,7 @@ static int rid_multidim(CC *c, uint32_t rid){
 static int rid_addr(const bcir_resource *r){ return r && (r->kind==BCIR_RK_POINTER || r->is_array); }
 static uint32_t binop_result(CC *c, const char *suf, uint32_t lhs, uint32_t rhs){
   if(agg_operand(c,lhs) || agg_operand(c,rhs)) return temp(c,4);   /* `a + 1`, `a += 5`, `a++` (CF-STRUCTARITH) */
+  if(half_operation(c,suf,lhs,rhs)) return temp(c,4);              /* `h + h`, `h += 1`, `h++` (CSUB-6d) */
   if(!strcmp(suf,"add") || !strcmp(suf,"sub")){      /* address arithmetic, ahead of the arithmetic types an array's
                                                       * ELEMENT would give it (the integer path typed `la + 1` int) */
     const bcir_resource *lr=res_of(c->fn,lhs), *rr=res_of(c->fn,rhs);
@@ -7399,6 +7516,7 @@ static uint32_t select_temp(CC *c, uint32_t a, uint32_t b){
       uint32_t t=add_res(c,BCIR_DOM_RAM,cc_abi(c)->pointer_size,1,0,BCIR_RK_SCALAR,"");
       if(c->fn->n_res){ bcir_resource *tr=&c->fn->res[c->fn->n_res-1]; tr->is_funcptr=1; fits(c,tr->agg,BCIR_CIR_AGG,"%s",al); }
       return t; } }
+  if(half_operation(c,"add",a,b)) return 0;        /* arms of a 2-byte float's common type (CSUB-6d) */
   if(fa||fb){ int w=(fa?sa:0)>(fb?sb:0)?(fa?sa:0):(fb?sb:0); return tempf(c,w); }   /* the wider float */
   if(rid_int(c,a,&sa,&za) && rid_int(c,b,&sb,&zb)){ int rs,rz; uac_i(sa,za,sb,zb,&rs,&rz); return tempi(c,rs,rz); }
   return temp(c,4);
@@ -7442,6 +7560,7 @@ static uint32_t p_logical(CC *c,const char *suf,bcir_opcode oc,int prec,uint32_t
   if(operand_is_pure(c,p_binrhs_operand,prec)){
     uint32_t rhs=p_binrhs_operand(c,prec), r=tempi(c,4,1);
     if(agg_operand(c,rhs)) return r;
+    if(half_operation(c,suf,lhs,rhs)) return r;    /* `h && x` (CSUB-6d) */
     bcir_claim *cl=new_claim(c,op,oc);if(cl){cl->n_rd=2;cl->rd[0]=lhs;cl->rd[1]=rhs;cl->n_wr=1;cl->wr[0]=r;}
     return r; }
   uint32_t sel=branch_local(c);
@@ -7472,6 +7591,7 @@ static uint32_t p_binrhs(CC *c,int min_prec,uint32_t lhs) {
      * wider float; a shift the promoted LHS; else the integer UAC) -- shared. */
     int is_cmp=!strcmp(suf,"lt")||!strcmp(suf,"gt")||!strcmp(suf,"le")||!strcmp(suf,"ge")
              ||!strcmp(suf,"eq")||!strcmp(suf,"ne");
+    if(is_cmp && half_operation(c,suf,lhs,rhs)) return lhs;   /* `h == 1` (CSUB-6d) */
     uint32_t r = is_cmp ? tempi(c,4,1)              /* relational -> int */
                         : binop_result(c,suf,lhs,rhs);   /* the usual arithmetic conversions (shared) */
     char op[BCIR_CIR_OP];fits(c,op,sizeof op,"c.bin.%s",suf);
@@ -7638,19 +7758,19 @@ static venv *use_global(CC *c,const tok *id){
     /* the value type rides on the resource, as a local's does: every temp typed from it (a deref of the
      * array, `-g`, the usual arithmetic conversions, a volatile read) is the global's type, not uint32 */
     if(g->ty.kind==0 && kind==BCIR_RK_POINTER){       /* an array: its element, as a pointer local's pointee */
-      gr->is_signed=(uint8_t)(g->ty.signd?1:0); gr->is_float=(uint8_t)(g->ty.is_float?1:0);
+      gr->is_signed=(uint8_t)(g->ty.signd?1:0); gr->is_float=(uint8_t)(g->ty.is_float);
       gr->is_plain_char=(uint8_t)(g->ty.is_plain_char?1:0); }
     else if(g->ty.kind==2 && kind==BCIR_RK_POINTER){  /* an array of pointers `T *g[N]`: it decays to a `T **` -- what
                                                        * `*g` reads is a pointer, never the `uint32_t` it had read, and
                                                        * `g + 1` is a `T **` (CF-IDXARROW) */
-      gr->is_signed=(uint8_t)(g->ty.signd?1:0); gr->is_float=(uint8_t)(g->ty.is_float?1:0);
+      gr->is_signed=(uint8_t)(g->ty.signd?1:0); gr->is_float=(uint8_t)(g->ty.is_float);
       gr->is_plain_char=(uint8_t)(g->ty.is_plain_char?1:0);
       gr->ptr_depth=(uint8_t)(ptr_levels(&g->ty)+1);
       if(g->ty.ptr_to_struct) fits(c,gr->agg,BCIR_CIR_AGG,"%s %s",g->ty.is_union?"union":"struct",g->ty.tag);
       else if(g->ty.ptr_to_fp) ptee_fp(c,gr,&g->ty);
       else if(g->ty.size==0 && !g->ty.is_float) gr->is_voidptr=1; }
     else if(g->ty.kind==0){                           /* a scalar: as a scalar local */
-      gr->is_signed=(uint8_t)(g->ty.signd?1:0); gr->is_float=(uint8_t)(g->ty.is_float?1:0);
+      gr->is_signed=(uint8_t)(g->ty.signd?1:0); gr->is_float=(uint8_t)(g->ty.is_float);
       gr->is_complex=(uint8_t)(g->ty.is_complex?1:0); gr->is_bool=(uint8_t)(g->ty.is_bool?1:0);
       gr->is_plain_char=(uint8_t)(g->ty.is_plain_char?1:0); gr->bit_width=g->ty.bit_width; }
     else if(kind==BCIR_RK_AGGREGATE || (g->is_arr && g->ty.kind==1))   /* a struct or union: its type, as a local's
@@ -8207,12 +8327,12 @@ static uint32_t incdec_snapshot(CC *c, venv *v){
   if(st.kind==2){                                          /* a POINTER snapshot -> a real `T *` temp (kind ptr) */
     old=add_res(c,BCIR_DOM_RAM, sz?sz:4, 1,0,BCIR_RK_POINTER,"");
     if(c->fn->n_res){ bcir_resource *pr=&c->fn->res[c->fn->n_res-1];   /* carry the pointee (width/sign/struct) */
-      pr->is_signed=(uint8_t)(st.signd?1:0); pr->is_float=(uint8_t)(st.is_float?1:0); pr->ptr_depth=st.ptr_depth;
+      pr->is_signed=(uint8_t)(st.signd?1:0); pr->is_float=(uint8_t)(st.is_float); pr->ptr_depth=st.ptr_depth;
       pr->is_plain_char=(uint8_t)(st.is_plain_char?1:0);
       if(st.ptr_to_struct) fits(c,pr->agg,BCIR_CIR_AGG,"%s %s",st.is_union?"union":"struct",st.tag);
       else if(st.ptr_to_fp) ptee_fp(c,pr,&st); }
   } else {
-    old = st.is_float ? tempf(c,sz) : tempi(c,sz,st.signd?1:0);
+    old = st.is_float ? tempfk(c,sz,st.is_float) : tempi(c,sz,st.signd?1:0);
     if(c->fn->n_res && st.is_plain_char) c->fn->res[c->fn->n_res-1].is_plain_char=1;
   }
   char op[BCIR_CIR_OP]; cast_name(c,&st,0,op,sizeof op);   /* width-named UNSIGNED spelling, like _cast_name */
@@ -9426,7 +9546,7 @@ static uint32_t p_compound_literal(CC *c, const bcir_ctype *ty, int si) {
   uint32_t rid=ty->kind==2 ? temp_ptr(c,ty,si) : add_res(c,BCIR_DOM_RAM, ty->size?ty->size:4, 1, 0, BCIR_RK_SCALAR, nm);
   if(c->fn->n_res){ bcir_resource *rr=&c->fn->res[c->fn->n_res-1];
     if(ty->kind==2) fits(c,rr->name,sizeof rr->name,"%s",nm);
-    else { rr->is_signed=(uint8_t)(ty->signd?1:0); rr->is_float=(uint8_t)(ty->is_float?1:0);
+    else { rr->is_signed=(uint8_t)(ty->signd?1:0); rr->is_float=(uint8_t)(ty->is_float);
       rr->is_bool=(uint8_t)(ty->is_bool?1:0); rr->is_plain_char=(uint8_t)(ty->is_plain_char?1:0);
       if(ty->kind==3 && ty->tag[0]){ rr->is_funcptr=1; fits(c,rr->agg,BCIR_CIR_AGG,"%s",ty->tag); } } }
   eat(c,"{");
@@ -9460,7 +9580,7 @@ static uint32_t p_array_literal(CC *c, const bcir_ctype *ty, int si, int count, 
   if(ty->kind==1) fits(c,c->fn->res[ari].agg,BCIR_CIR_AGG,"%s %s",ty->is_union?"union":"struct",ty->tag);
   else if(ty->kind==3) ptee_fp(c,&c->fn->res[ari],ty);   /* `(op_t[N]){f, g}`: a table of function pointers, declared
                                                          * by its alias as a local table is (CF-RTFP) */
-  else if(ty->is_float) c->fn->res[ari].is_float=1;  /* element type flags -> the decl emits `float`/`char`/... */
+  else if(ty->is_float) c->fn->res[ari].is_float=ty->is_float;  /* element type flags -> the decl emits `float`/`char`/... */
   else if(ty->kind==0){ c->fn->res[ari].is_signed=(uint8_t)(ty->signd?1:0);
     if(ty->is_bool) c->fn->res[ari].is_bool=1;
     if(ty->is_plain_char) c->fn->res[ari].is_plain_char=1; }
@@ -10122,20 +10242,20 @@ static void p_stmt_inner(CC *c) {
         * which Clang 23 refuses for a string or another pointer type in its initializer (CSUB-2) */
         ar->ptr_depth=ty.ptr_depth?ty.ptr_depth:1;
         ar->ptee_bytes=(uint32_t)(ty.size>0?ty.size:0); ar->ptee_signed=(uint8_t)(ty.signd?1:0);   /* the decl's `T` */
-        ar->ptee_float=(uint8_t)(ty.is_float?1:0); ar->ptee_plain_char=(uint8_t)(ty.is_plain_char?1:0);
+        ar->ptee_float=(uint8_t)(ty.is_float); ar->ptee_plain_char=(uint8_t)(ty.is_plain_char?1:0);
         if(ty.ptr_to_struct) fits(c,ar->agg,BCIR_CIR_AGG,"%s %s",ty.is_union?"union":"struct",ty.tag);
         else if(ty.ptr_to_fp) fits(c,ar->agg,BCIR_CIR_AGG,"%s",ty.tag);   /* `op_t *a[N]`: spelled by the alias */
         else if(ty.size==0 && !ty.is_float) ar->is_voidptr=1; }
       else if(ty.kind==2&&!arr){ bcir_resource *pr=&c->fn->res[c->fn->n_res-1];   /* a pointer local: carry the
         * pointee type (elem_bytes already = pointee size) so the decl emits `T *p`, not a truncating uint32 */
-        pr->is_signed=(uint8_t)(ty.signd?1:0); pr->is_float=(uint8_t)(ty.is_float?1:0); pr->ptr_depth=ty.ptr_depth;
+        pr->is_signed=(uint8_t)(ty.signd?1:0); pr->is_float=(uint8_t)(ty.is_float); pr->ptr_depth=ty.ptr_depth;
         pr->is_plain_char=(uint8_t)(ty.is_plain_char?1:0);   /* a `char *` pointee: the deref load emits `char` */
         pr->is_bool=(uint8_t)(ty.is_bool?1:0);   /* a `_Bool *` pointee: its element is `_Bool` (CF-ATOMIC) */
         if(ty.ptr_to_struct) fits(c,pr->agg,BCIR_CIR_AGG,"%s %s",ty.is_union?"union":"struct",ty.tag);
         else if(ty.ptr_to_fp) ptee_fp(c,pr,&ty);   /* `op_t *p`: a pointer to function pointers (CF-FPTAB) */
         else if(ty.size==0 && !ty.is_float) pr->is_voidptr=1; }   /* a `void *` local (void pointee) -> emit `void *` */
       else if(ty.is_valist) c->fn->res[c->fn->n_res-1].is_valist=1;     /* a `va_list ap;` local -> emit `va_list` */
-      else if(ty.is_float){ c->fn->res[c->fn->n_res-1].is_float=1;      /* a float/double (element) local */
+      else if(ty.is_float){ c->fn->res[c->fn->n_res-1].is_float=ty.is_float;   /* a float/double (element) local */
         if(ty.is_complex) c->fn->res[c->fn->n_res-1].is_complex=1; }    /* a _Complex local (a float pair) */
       else if(ty.kind==0){ c->fn->res[c->fn->n_res-1].is_signed=(uint8_t)(ty.signd?1:0);  /* (element) signedness */
         if(ty.is_bool) c->fn->res[c->fn->n_res-1].is_bool=1;       /* a _Bool local: emit `_Bool`, store normalizes */
@@ -10717,13 +10837,13 @@ static int p_func(CC *c, bcir_func *fn) {
     if(c->fn->n_res) c->fn->res[c->fn->n_res-1].is_atomic=(uint8_t)(ty.is_atomic?1:0);   /* `_Atomic` (CF-ATOMIC) */
     if(ty.kind==2){ bcir_resource *pr=&c->fn->res[c->fn->n_res-1];   /* a pointer param: carry the pointee
       * (width/sign/tag/depth) so pointer arithmetic on it (`p + i`) clones the real `T *` type, not uint32 */
-      pr->is_signed=(uint8_t)(ty.signd?1:0); pr->is_float=(uint8_t)(ty.is_float?1:0); pr->ptr_depth=ty.ptr_depth;
+      pr->is_signed=(uint8_t)(ty.signd?1:0); pr->is_float=(uint8_t)(ty.is_float); pr->ptr_depth=ty.ptr_depth;
       pr->is_plain_char=(uint8_t)(ty.is_plain_char?1:0);   /* a `char *` pointee: the deref load emits `char` */
       pr->is_bool=(uint8_t)(ty.is_bool?1:0);   /* a `_Bool *` pointee: its element is `_Bool` (a typed store
                                                 * through `_Atomic _Bool *` converts, never a byte copy) */
       if(ty.ptr_to_struct) fits(c,pr->agg,BCIR_CIR_AGG,"%s %s",ty.is_union?"union":"struct",ty.tag);
       else if(ty.ptr_to_fp) ptee_fp(c,pr,&ty); }   /* `op_t *ops`: a pointer to function pointers (CF-FPTAB) */
-    else if(ty.is_float){ c->fn->res[c->fn->n_res-1].is_float=1;       /* a float/double parameter */
+    else if(ty.is_float){ c->fn->res[c->fn->n_res-1].is_float=ty.is_float;   /* a float/double parameter */
       if(ty.is_complex) c->fn->res[c->fn->n_res-1].is_complex=1; }     /* a _Complex parameter (a float pair) */
     else if(ty.kind==0){ c->fn->res[c->fn->n_res-1].is_signed=(uint8_t)(ty.signd?1:0);  /* signedness */
       if(ty.is_bool) c->fn->res[c->fn->n_res-1].is_bool=1;       /* a _Bool parameter */
@@ -10893,7 +11013,7 @@ static void ctype_str(const bcir_ctype *ty,char *o,size_t n){
                    : ty->is_bool ? "_Bool"
                    : ty->is_plain_char ? "char"   /* plain `char`: impl-defined sign (not int8_t -> ARM) */
                    : ty->is_complex ? (ty->size==8?"float _Complex":ty->size>16?"long double _Complex":"double _Complex")
-                   : ty->is_float ? (ty->size==4?"float":ty->size>8?"long double":"double")
+                   : ty->is_float ? float_spelling(ty->size,ty->is_float)
                    : ty->size==0 ? "void"
                    : ty->signd ? (ty->size==1?"int8_t":ty->size==2?"int16_t":ty->size==8?"int64_t":"int32_t")
                    : (ty->size==1?"uint8_t":ty->size==2?"uint16_t":ty->size==8?"uint64_t":"uint32_t");
@@ -11202,7 +11322,7 @@ static const char *tty(bcir_emit_type_scratch *scratch,const bcir_func *f,uint32
   if(r->is_valist) return "va_list";   /* a variadic cursor object -- opaque, declared `va_list ap;` */
   if(r->bit_width>0) return bitint_spelling(scratch,r->bit_width,r->is_signed);   /* C23 `_BitInt(N)` -- faithful spelling */
   if(r->is_complex) return r->elem_bytes==8?"float _Complex":r->elem_bytes>16?"long double _Complex":"double _Complex";
-  if(r->is_float) return r->elem_bytes==4?"float":r->elem_bytes>8?"long double":"double";   /* 16/12 -> long double */
+  if(r->is_float) return float_spelling((int)r->elem_bytes,r->is_float);   /* 16/12 -> long double */
   if(r->is_bool) return "_Bool";   /* a store into a bool object normalizes any nonzero to 1 (§6.3.1.2) */
   if(r->is_plain_char) return "char";   /* plain `char`: impl-defined sign (not int8_t -> wrong on ARM) */
   if(r->kind==BCIR_RK_AGGREGATE && r->agg[0]) return r->agg;   /* a struct/union value: `struct T` (CF-STRUCTVAL) */
@@ -11226,7 +11346,7 @@ static const char *ptr_spelling(char *buf,size_t n,int vol,int voidp,const char 
   const char *base = voidp ? "void"   /* a `void *` pointee (`&&L`, void-pointee local): no width/sign */
     : agg[0] ? agg
     : cplx ? (bytes==8?"float _Complex":bytes>16?"long double _Complex":"double _Complex")
-    : flt ? (bytes==4?"float":bytes>8?"long double":"double")
+    : flt ? float_spelling((int)bytes,flt)
     : boolp ? "_Bool" : pchar ? "char"   /* the pointee's own type (the oracle's `_cname`) */
     : bytes==1?(signd?"int8_t":"uint8_t") : bytes==2?(signd?"int16_t":"uint16_t")
     : bytes==8?(signd?"int64_t":"uint64_t") : (signd?"int32_t":"uint32_t");
@@ -11287,7 +11407,7 @@ static const char *vol_slot_ty(bcir_emit_type_scratch *scratch,const bcir_func *
   const bcir_resource *vr=res_of(f,vrid);
   if(flag==1) return "_Bool";
   if(vr && vr->is_complex) return sz==8?"float _Complex":sz>16?"long double _Complex":"double _Complex";
-  if(vr && vr->is_float) return sz==4?"float":sz>8?"long double":"double";
+  if(vr && vr->is_float) return float_spelling(sz,vr->is_float);
   if(vr && vr->kind==BCIR_RK_POINTER) return decl_ty(scratch,f,vrid,buf,n);
   if(vr && vr->kind==BCIR_RK_AGGREGATE && vr->agg[0]) return vr->agg;
   return sz==1?"uint8_t":sz==2?"uint16_t":sz==8?"uint64_t":"uint32_t";
@@ -11658,7 +11778,7 @@ static size_t emit_func(const bcir_func *f,char *o,size_t on){
                       :(vr&&(vr->is_array||vr->is_vla))?"const volatile void *"   /* an array decays to its
                        * address (CF-MEMDECAY): the pointer is staged, never an integer holding the array */
                       :(vr&&vr->is_complex)?(es==8?"float _Complex":es>16?"long double _Complex":"double _Complex")
-                      :(vr&&vr->is_float)?(es==4?"float":es>8?"long double":"double")
+                      :(vr&&vr->is_float)?float_spelling((int)es,vr->is_float)
                       :(es==1?"uint8_t":es==2?"uint16_t":es==8?"uint64_t":"uint32_t");
         if(cl->is_volatile){ char st[BCIR_EMIT_TYPE], vp[BCIR_EMIT_TYPE+16];     /* a volatile element: one store of exactly its slot */
           w+=snprintf(o+EO,on-EO,"*(%s)((volatile char *)%s%s + %lld + (size_t)%s * %lld) = %s;\n",
@@ -11725,7 +11845,7 @@ static size_t emit_func(const bcir_func *f,char *o,size_t on){
                       :(vr&&(vr->is_array||vr->is_vla))?"const volatile void *"   /* an array decays to its address
                        * (C11 6.3.2.1p3, CF-MEMDECAY): `uintN _v = arr` does not compile */
                       :(vr&&vr->is_complex)?(sz==8?"float _Complex":sz>16?"long double _Complex":"double _Complex")
-                      :(vr&&vr->is_float)?(sz==4?"float":sz>8?"long double":"double")
+                      :(vr&&vr->is_float)?float_spelling((int)sz,vr->is_float)
                       :(sz==1?"uint8_t":sz==2?"uint16_t":sz==8?"uint64_t":"uint32_t");
         w+=snprintf(o+EO,on-EO,"{ %s _v = %s; memcpy((char *)%s%s + %lld, &_v, %lld); }\n",vt,rname(f,cl->rd[1],b),amp,rname(f,cl->rd[0],a),off,sz); } }
     }else if(!strcmp(cl->op,"c.bf.get")){

@@ -140,7 +140,7 @@ def _cast_name(ct: CType) -> str:
     return _CAST_W.get(ct.size, "uint32_t")
 
 
-_FLOAT_RANK = {"float": 0, "double": 1, "long double": 2}
+_FLOAT_RANK = {"_Float16": -1, "__bf16": -1, "float": 0, "double": 1, "long double": 2}
 _RANK_FLOAT = {0: "float", 1: "double", 2: "long double"}
 
 
@@ -167,6 +167,9 @@ def _float_lit_type(spelling: str, abi=None) -> CType:
         if name in _FLOAT_BUILTIN_BASES:
             return scalar("double", abi)
         return scalar("float" if name.endswith("f") else "long double", abi)
+    # C23 Annex X's suffix: a `_Float16` (CSUB-6d), refused where the target has none as the parser reads it
+    if s[-3:] in ("f16", "F16"):
+        return scalar("_Float16", abi)
     if s and s[-1] in "fF":
         return scalar("float", abi)
     if s and s[-1] in "lL":
@@ -1352,8 +1355,14 @@ def _kfloat_cast(spelling: str, t: _KVal, live: bool) -> _KVal:
     rails."""
     text = spelling.replace("'", "")
     suffix = text[-1:].lower() if text[-1:] in ("f", "F", "l", "L") else ""
-    # ... and so is a float builtin (`__builtin_inff()`, CSUB-1): a NaN or an infinity, which no integer holds
-    if suffix == "l" or len(text) > _FLOAT_SPELLING or text.startswith("__builtin_"):
+    # ... and so is a float builtin (`__builtin_inff()`, CSUB-1): a NaN or an infinity, which no integer holds; and a
+    # `_Float16` one (`f16`, CSUB-6d), whose rounding no format here models
+    if (
+        suffix == "l"
+        or text[-3:].lower() == "f16"
+        or len(text) > _FLOAT_SPELLING
+        or text.startswith("__builtin_")
+    ):
         raise CLowerError(ICE_NOT)
     v = _float_value(text[: len(text) - len(suffix)], *_FLOAT_FORMATS[suffix])
     if t.kind == "b":
@@ -1387,9 +1396,38 @@ def _switch_promoted(ct: "CType | None") -> "tuple[int, bool]":
 
 def _arith_class(ct: CType) -> int:
     """An arithmetic type's class for C's assignment conversion: 0 integer, 1 real floating, 2 complex
-    (a complex type is floating too). A store between classes converts the value; within one it is a
-    width or sign change the emit makes (`emit._store_conv`)."""
+    (a complex type is floating too), 3 `_Float16` and 4 `__bf16` (CSUB-6d). A store between classes converts
+    the value; within one it is a width or sign change the emit makes (`emit._store_conv`). A 2-byte float is a
+    class of its own, so a store into or out of one is a declared `c.cast` in the claim graph, and the two of them,
+    one width, never meet in a byte copy (the twin's `res_arith_class`)."""
+    if ct.is_half:
+        return 3 if ct.name == "_Float16" else 4
     return 2 if ct.is_complex else (1 if ct.is_float else 0)
+
+
+#: CSUB-6d: the refusal of an operation on a 2-byte float, `{}` its type. Clang and GCC evaluate one in `float` where
+#: the target has no 2-byte arithmetic (`-ffloat16-excess-precision`, x86-64's default), rounding only where the
+#: source converts, so `(a + b) - c` of three 65504s is 65504 -- a rail's temporary, of the expression's type, would
+#: round `a + b` to inf -- and they disagree with each other on `h == 2049` (Clang 1, GCC 0). The subset stores and
+#: converts the 2-byte floats and operates on neither (the twin's `CC_HALF_ARITH`).
+HALF_ARITH = "arithmetic on {} is not supported"
+
+
+def _half_operation(op: str, ta, tb) -> None:
+    """Refuse a binary operation -- arithmetic, comparison, `&&`, `||`, a compound assignment's operator, the arms of
+    `?:` -- whose usual arithmetic conversions give a 2-byte float (CSUB-6d): one with a `_Float16` or `__bf16`
+    operand unless the other is a wider real floating value, to which the 2-byte one converts exactly (6.3.1.8p1).
+    `&&` and `||` compare each operand with 0, so a 2-byte one is refused there whatever the other. The twin's
+    `half_operation`."""
+    halves = [t for t in (ta, tb) if t is not None and t.is_half]
+    if not halves:
+        return
+    wider = [
+        t for t in (ta, tb) if t is not None and t.is_float and not t.is_half and not t.is_complex
+    ]
+    if op not in ("&&", "||") and len(halves) == 1 and wider:
+        return
+    raise CLowerError(HALF_ARITH.format(halves[0].name))
 
 
 def _access_order(mmio: bool, atomic: bool) -> dict:
@@ -2649,6 +2687,8 @@ class _FuncLowerer:
                 isinstance(operand, cast.Binary) and operand.op == "+" and not row_sum
             ):  # *(p + i) == p[i]
                 lt = self._static_type(operand.lhs)
+                # the sum is typed as the twin's general deref types it: `*(p + h)` of a 2-byte float (CSUB-6d)
+                _half_operation("+", lt, self._static_type(operand.rhs))
                 # `*(p + i + j)`, `*(p - 1u + i)`: the left operand is itself a sum, which no subscript
                 # bases -- the pointer value it is, dereferenced below (CF-DEREFSUM). So is `*((T *)b + i)`, a
                 # cast's value plus `i`, as the twin's general deref of a pointer rvalue takes it (CSUB-5c)
@@ -3162,6 +3202,7 @@ class _FuncLowerer:
         takes the promoted *left* operand; everything else (`+ - * / %`, bitwise) takes the integer usual
         arithmetic conversions over both operands. Shared by `_rvalue` (emitting) and `_type_of` (typeof)."""
         self._scalar_operands(ta, tb)
+        _half_operation(op, ta, tb)  # CSUB-6d
         if op in ("+", "-", "*", "/"):
             floats = [t for t in (ta, tb) if t is not None and t.is_float]
             if floats:
@@ -3459,6 +3500,8 @@ class _FuncLowerer:
         if isinstance(node, cast.IncDec):
             t = unqualified(self._sizeof_object(node.operand))
             self._scalar_operands(t)  # `sizeof((*p)++)` of a struct (CF-STRUCTCOND)
+            if t.is_half:  # `sizeof(h++)` (CSUB-6d), as the step itself
+                raise CLowerError(HALF_ARITH.format(t.name))
             return t
         if isinstance(node, cast.CallExpr):
             if node.callee not in self.env and (
@@ -3504,8 +3547,8 @@ class _FuncLowerer:
             return ("bool",)
         if t.name == "char":  # plain char -- a distinct type from signed/unsigned char
             return ("char",)
-        if t.is_float:
-            return ("float", t.size)
+        if t.is_float:  # the two 2-byte floats are two types (CSUB-6d)
+            return ("float", t.size, t.name == "__bf16")
         return ("int", t.size, t.signed)
 
     def _generic_select(self, node: "cast.Generic"):
@@ -4327,6 +4370,9 @@ class _FuncLowerer:
         if t is None:
             return
         self._scalar_operands(t)
+        # CSUB-6d: no operator takes a 2-byte float, `!` included (it compares with 0)
+        if t.is_half:
+            raise CLowerError(HALF_ARITH.format(t.name))
         if op == "!":
             return
         # a scalar of a value type: no pointer, function, array or void
@@ -4340,7 +4386,10 @@ class _FuncLowerer:
         (`_STRUCT_OPERAND`), a void value as every use of one (`_rvalue`). Both rails had lowered `if (a)` of a
         struct, an emit no compiler takes (CF-STRUCTCOND; the twin's `cond_value_ok`)."""
         v = self._rvalue(node)
-        self._scalar_operands(self.rtypes.get(v))
+        t = self.rtypes.get(v)
+        self._scalar_operands(t)
+        if t is not None and t.is_half:  # CSUB-6d: a 2-byte float's truth is a comparison with 0
+            raise CLowerError(HALF_ARITH.format(t.name))
         return v
 
     def _switch_value(self, node) -> int:

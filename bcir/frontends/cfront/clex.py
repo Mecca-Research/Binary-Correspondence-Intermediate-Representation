@@ -161,9 +161,15 @@ def _scan_decimal_float(src: str, i: int, n: int) -> int | None:
                 j += 1
     if not has_digit or not (has_dot or has_exp):  # no fraction/exponent -> not a float
         return None
-    if j < n and src[j] in "fFlL":  # f/F (float) or l/L (long double) suffix
-        j += 1
-    return j
+    return _float_suffix(src, j, n)
+
+
+def _float_suffix(src: str, j: int, n: int) -> int:
+    """The end of a floating constant's suffix at `j` (C11 6.4.4.2p4): `f`/`F` a `float`, `l`/`L` a `long double`, and
+    C23 Annex X's `f16`/`F16` a `_Float16` (CSUB-6d), as Clang reads them; else none. The twin's lexer reads the same."""
+    if j + 2 < n and src[j] in "fF" and src[j + 1 : j + 3] == "16":
+        return j + 3
+    return j + 1 if j < n and src[j] in "fFlL" else j
 
 
 _HEXD = "0123456789abcdefABCDEF"  # hex digits (a C23 ' separator is `_sep`'s)
@@ -197,9 +203,7 @@ def _scan_hex_float(src: str, i: int, n: int) -> int | None:
         return None
     while j < n and (_digit(src[j]) or _sep(src, j, n)):
         j += 1
-    if j < n and src[j] in "fFlL":  # f/F (float) or l/L (long double) suffix
-        j += 1
-    return j
+    return _float_suffix(src, j, n)
 
 
 #: The longest identifier or floating constant the frontend accepts (CF-BUF): C11 5.2.4.1's 63 significant
