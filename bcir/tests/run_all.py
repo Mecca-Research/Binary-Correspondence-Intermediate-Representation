@@ -486,6 +486,7 @@ _MODULES = [
     "bcir.tests.test_cpp_expectation",
     "bcir.tests.test_cpp_dispatch",
     "bcir.tests.test_cpp_static_memory",
+    "bcir.tests.test_cpp_joint",
     "bcir.tests.test_asn1_simd_hosts",
     "bcir.tests.test_asn1_graph",
     "bcir.tests.test_asn1_program",

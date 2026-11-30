@@ -1,0 +1,258 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_joint:_CXX",
+    "bcir.tests.test_cpp_joint:test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+    "bcir.tests.test_cpp_joint:test_the_cpp_joint_refuses_what_the_oracle_refuses",
+    "bcir.tests.test_cpp_joint:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT1 domains below 1 are taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (in.domains < 1) return BCIR_JT_ERR_INVALID;",
+      "new": "  if (in.domains < 0) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT2 a zero duration is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    if (in.tasks[k].duration < 1) return BCIR_JT_ERR_INVALID;",
+      "new": "    if (in.tasks[k].duration < 0) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT3 a zero size is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    if (in.values[k].size < 1) return BCIR_JT_ERR_INVALID;",
+      "new": "    if (in.values[k].size < 0) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT4 a task id given twice is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    if (r.tasks[k - 1]->id == r.tasks[k]->id) return BCIR_JT_ERR_INVALID;",
+      "new": "    if (false) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT5 a value id given twice is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    if (r.sizes[k - 1].id == r.sizes[k].id) return BCIR_JT_ERR_INVALID;",
+      "new": "    if (false) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT6 a task may touch a value with no size",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      if (!r.has_size(t->touches[k])) return BCIR_JT_ERR_INVALID;",
+      "new": "      if (false && !r.has_size(t->touches[k])) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT7 a negative time weight is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (in.w_time < 0 || in.w_memory < 0) return BCIR_JT_ERR_INVALID;",
+      "new": "  if (in.w_memory < 0) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT8 a negative memory weight is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (in.w_time < 0 || in.w_memory < 0) return BCIR_JT_ERR_INVALID;",
+      "new": "  if (in.w_time < 0) return BCIR_JT_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_joint_refuses_what_the_oracle_refuses",
+      "label": "JT9 a task waiting for a later one is scheduled",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      if (!placed[q]) throw Fail{BCIR_JT_ERR_INVALID};  // a task waiting for a later one: the oracle's KeyError\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT10 a lifetime ends at its last start",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      hi = std::max(hi, add(starts[t], r.tasks[t]->duration));",
+      "new": "      hi = std::max(hi, starts[t] + 1);"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT11 a lifetime begins a tick late",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      lo = std::min(lo, starts[t]);",
+      "new": "      lo = std::min(lo, starts[t] + 1);"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT12 a full instant is not covered",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (running(busy, s) >= domains) return true;",
+      "new": "  if (running(busy, s) > domains) return true;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT13 a start at the window's end covers it",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    if (s < a && a < end && running(busy, a) >= domains) return true;",
+      "new": "    if (s < a && a <= end && running(busy, a) >= domains) return true;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT14 a covered window moves a tick past an end",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "          s = b;\n          found = true;",
+      "new": "          s = b + 1;\n          found = true;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT15 a task starts with its predecessor",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      s = std::max(s, add(p.starts[q], r.tasks[q]->duration));",
+      "new": "      s = std::max(s, p.starts[q]);"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT16 the layout aligns every value to two",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    items.push_back({r.sizes[r.values[k]].id, r.sizes[r.values[k]].size, 1, life[k].first, life[k].second});",
+      "new": "    items.push_back({r.sizes[r.values[k]].id, r.sizes[r.values[k]].size, 2, life[k].first, life[k].second});"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT17 the plan's definition refuses a full domain count",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    if (running(spans, s) > r.domains) return false;",
+      "new": "    if (running(spans, s) >= r.domains) return false;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT18 values whose lifetimes touch may not share memory",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      if (a0 < b1 && b0 < a1 && p.offsets[i] < add(p.offsets[j], sb) && p.offsets[j] < add(p.offsets[i], sa))",
+      "new": "      if (a0 <= b1 && b0 <= a1 && p.offsets[i] < add(p.offsets[j], sb) && p.offsets[j] < add(p.offsets[i], sa))"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT19 the extent is the highest offset",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    p.extent = std::max(p.extent, add(p.offsets[k], r.sizes[r.values[k]].size));",
+      "new": "    p.extent = std::max(p.extent, p.offsets[k]);"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT20 the makespan is weighed by the memory weight",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  p.objective = add(mul(r.w_time, p.makespan), mul(r.w_memory, p.extent));",
+      "new": "  p.objective = add(mul(r.w_memory, p.makespan), mul(r.w_memory, p.extent));"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT21 an overflowing product is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (__builtin_mul_overflow(a, b, &s)) throw Fail{BCIR_JT_ERR_RANGE};",
+      "new": "  if (__builtin_mul_overflow(a, b, &s)) s = INT64_MAX;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT22 the makespan is branched with the starts",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  vars.push_back({0, horizon, 1});",
+      "new": "  vars.push_back({0, horizon, 0});"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT23 a hazard row asks no wait",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      row(static_cast<uint32_t>(t), static_cast<uint32_t>(q), r.tasks[q]->duration);",
+      "new": "      row(static_cast<uint32_t>(t), static_cast<uint32_t>(q), 0);"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT24 the cumulative grants a domain more",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "      c.capacity = r.domains;",
+      "new": "      c.capacity = r.domains + 1;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT25 a lifetime's rectangle ends at its last start",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "        rects.push_back({static_cast<uint32_t>(i), 0, static_cast<uint32_t>(j), r.tasks[j]->duration, offset.back(),",
+      "new": "        rects.push_back({static_cast<uint32_t>(i), 0, static_cast<uint32_t>(j), 0, offset.back(),"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT26 two values need no disjointness",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (m > 1) order.push_back(2);",
+      "new": "  if (m > 2) order.push_back(2);"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT27 the search is not seeded",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  switch (bcir_csp_solve(&model, budget, incumbent.data(), allocator, &res)) {",
+      "new": "  switch (bcir_csp_solve(&model, budget, nullptr, allocator, &res)) {"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT28 a budget stop is reported optimal",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "res.stop == BCIR_CSP_BUDGET ? BCIR_JT_BUDGET : BCIR_JT_INFEASIBLE;",
+      "new": "res.stop == BCIR_CSP_BUDGET ? BCIR_JT_OPTIMAL : BCIR_JT_INFEASIBLE;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT29 the solver's bound is dropped",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  p.lower_bound = res.lower_bound;",
+      "new": "  p.lower_bound = 0;"
+    },
+    {
+      "expects": "test_the_cpp_joint_is_the_oracles_on_the_oracle_tests_regions",
+      "label": "JT30 an offset is reported under the n-th value's id",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  for (size_t k = 0; k < r.values.size(); k++) out->offsets[k] = {r.sizes[r.values[k]].id, p.offsets[k]};",
+      "new": "  for (size_t k = 0; k < r.values.size(); k++) out->offsets[k] = {r.sizes[k].id, p.offsets[k]};"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT31 a buffer one entry short is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (r.tasks.size() > out->cap_starts || r.values.size() > out->cap_offsets ||",
+      "new": "  if (r.tasks.size() > out->cap_starts + 1 || r.values.size() > out->cap_offsets + 1 ||"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT32 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_JT_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_JT_ERR_INTERNAL;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT33 the layout's refused allocation is a defect",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    case BCIR_SM_ERR_NOMEM: throw std::bad_alloc();",
+      "new": "    case BCIR_SM_ERR_NOMEM: throw Fail{BCIR_JT_ERR_INTERNAL};"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT34 the search's refused allocation is a defect",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "    case BCIR_CSP_ERR_NOMEM: throw std::bad_alloc();",
+      "new": "    case BCIR_CSP_ERR_NOMEM: throw Fail{BCIR_JT_ERR_INTERNAL};"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "JT35 an invalid allocator is taken",
+      "path": "runtime/cpp/bcir_joint.cpp",
+      "old": "  if (allocator && !bcir_host_allocator_valid(allocator)) return BCIR_JT_ERR_INVALID;\n",
+      "new": ""
+    }
+  ]
+}

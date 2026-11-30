@@ -313,6 +313,47 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, eighth slice: the joint schedule x memory optimum (`kbcir.joint`) in the hosted C++
+  library.**
+  - **What it was.** G28's region -- the parent's pipeline (schedule, then lay out) and the region solved as one
+    finite-domain model, so no schedule is chosen blind to the memory it costs -- ran in Python only, though both
+    solvers it composes had landed native: the finite-domain search (the first slice) and the exact layout (the
+    seventh).
+  - **What it is.** `runtime/cpp/bcir_joint.cpp` behind `bcir_joint.h`, over PORT-5's arena and errors and the
+    library's own solvers:
+    - `bcir_jt_sequential` is `sequential_plan`: the earliest-finish list schedule in task order, a covered window
+      moved to the first running task's end that clears it (the oracle's tick-by-tick loop, jumped), then
+      `bcir_sm_exact` over the lifetimes at alignment one;
+    - `bcir_jt_optimum` is `joint_optimum`: `joint_model` built variable for variable and row for row in the oracle's
+      order -- the starts, the makespan, the extent and the offsets; the hazard and extent rows, one cumulative over
+      the domains, a rectangle for each pair of a value's tasks -- and `bcir_csp_solve` seeded with the sequential
+      plan, so the search is the oracle's node for node and the answer never worse than the parent's;
+    - every plan read back through `evaluate`, the plan's own definition, and a solver's answer it refuses reported
+      as a defect (`BCIR_JT_ERR_INTERNAL`) rather than returned.
+  - **Changes of representation, none of meaning.** A task waiting for a later one in id order, which the oracle's
+    list schedule cannot place (a `KeyError`, not a `JointError`), is refused as invalid; an id given twice, which
+    the oracle's dictionaries cannot hold, is refused. Integers are 64 bits: an objective past 2^63 - 1, or a model
+    past the solver's range, is refused (`BCIR_JT_ERR_RANGE`).
+  - **Evidence.** `test_cpp_joint.py`: `test_joint FILE` prints the oracle's plan -- every start, offset, makespan,
+    extent, objective, bound, stop and node -- over 1,066 cases: the oracle tests' one-phase module made a region,
+    the region where scheduling first loses and its time-heavy twin, and 200 generated regions
+    (`joint_fixtures.random_region`), each sequential and at budgets of 200,000, 0, 3 and 40 nodes, the joint plan
+    strictly better than the parent's on 44 of the 205; and the oracle's refusals and the regions it takes
+    (no value touched, a value no task touches, no task at all). `test_joint.cpp` holds the hand-derived region, every
+    refusal, every plan against the plan's definition, the joint never worse, the budget's stops, determinism and
+    every allocation refused in turn, the composed solvers' included. `fuzz_joint.cpp` holds every plan to the plan's
+    definition, each optimum to its own enumeration of every start vector and offset, and a malformed region to a
+    refusal that writes nothing, under libFuzzer (275,449 runs in 300 s, no finding), ASan and UBSan.
+  - **What the sweep found.** Its first pass left seven rows uncaught. Four were equivalent and were dropped: a
+    start's or an offset's domain widened to the whole horizon or sum, which the makespan and extent rows cut back
+    at the root, so the search is node for node the same; the plan's definition relaxed by a tick, which reads back
+    plans the solvers already make lawful; and a task waiting for no task, which the list schedule still refuses as
+    one waiting for a task not yet placed. One was malformed: deleting an unbraced line made the next loop the
+    loop's body, so it and its twin now keep the code's shape. Two were real and reached by no case -- a free window
+    whose end is a full instant, and an untouched value whose id sorts before a touched one -- and a contract's
+    duplicate value was refused for a second reason too. Each is a case now.
+  - **Standing faults.** `cpp-joint.json`, 35, each swept RED. The inventory gains its tenth C++ twin.
+
 - **2026-11-29 — PORT-6, seventh slice: static tensor-address layouts (`kbcir.static_memory`) in the hosted C++
   library.**
   - **What it was.** G5 and G26's layouts -- the alignment-aware bound, first fit, the best-fit portfolio and the
