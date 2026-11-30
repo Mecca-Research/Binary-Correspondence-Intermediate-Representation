@@ -645,12 +645,13 @@ else
 fi
 
 # The hosted C++ solver library (runtime/cpp: PORT-5's bcir_exact.cpp, PORT-6's bcir_csp.cpp, bcir_diff.cpp,
-# bcir_io_bounds.cpp, bcir_dataflow.cpp, bcir_expectation.cpp, bcir_dispatch.cpp, bcir_static_memory.cpp and
-# bcir_joint.cpp): C++23 behind C ABIs, built warning-clean without RTTI, the facades' symbols alone and no global
-# state, its contracts (every allocation refused in turn), ASan + UBSan and a bounded libFuzzer run over each facade.
+# bcir_io_bounds.cpp, bcir_dataflow.cpp, bcir_expectation.cpp, bcir_dispatch.cpp, bcir_static_memory.cpp,
+# bcir_joint.cpp and bcir_objectives.cpp): C++23 behind C ABIs, built warning-clean without RTTI, the facades' symbols
+# alone and no global state, its contracts (every allocation refused in turn), ASan + UBSan and a bounded libFuzzer
+# run over each facade.
 # Their parity with the oracle is bcir/tests/test_cpp_exact.py's, test_cpp_csp.py's, test_cpp_diff.py's,
 # test_cpp_io_bounds.py's, test_cpp_dataflow.py's, test_cpp_expectation.py's, test_cpp_dispatch.py's,
-# test_cpp_static_memory.py's and test_cpp_joint.py's. Self-skips with no C++23 compiler.
+# test_cpp_static_memory.py's, test_cpp_joint.py's and test_cpp_objectives.py's. Self-skips with no C++23 compiler.
 echo "[c-runtime] hosted C++ solver library: each solver behind its C ABI (tools/cpp/check_solver.sh)"
 if [ "${BCIR_SKIP_DELEGATED_GATES:-0}" = "1" ]; then
   echo "  SKIP hosted C++ solver library (BCIR_SKIP_DELEGATED_GATES=1; CTest runs it as cpp-solver)"

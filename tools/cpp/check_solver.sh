@@ -4,8 +4,9 @@
 # bcir_csp.h), its plan and certificate diff (bcir_diff.cpp, bcir_diff.h), its data-movement bounds
 # (bcir_io_bounds.cpp, bcir_io_bounds.h), its dataflow regions (bcir_dataflow.cpp, bcir_dataflow.h), its expected
 # cost (bcir_expectation.cpp, bcir_expectation.h), its dispatch law (bcir_dispatch.cpp, bcir_dispatch.h), its
-# static memory layouts (bcir_static_memory.cpp, bcir_static_memory.h) and its joint schedule x memory optimum
-# (bcir_joint.cpp, bcir_joint.h) -- over the library's shared memory and errors (bcir_solver.hpp).
+# static memory layouts (bcir_static_memory.cpp, bcir_static_memory.h), its joint schedule x memory optimum
+# (bcir_joint.cpp, bcir_joint.h) and its typed objective registry (bcir_objectives.cpp, bcir_objectives.h,
+# bcir_objectives.hpp) -- over the library's shared memory and errors (bcir_solver.hpp).
 #
 # The library is C++23 behind a C ABI (the native port audit's rules, docs/research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md
 # section 4.4). What is checked HERE:
@@ -25,8 +26,8 @@
 #
 # The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py, test_cpp_csp.py, test_cpp_diff.py,
 # test_cpp_io_bounds.py, test_cpp_dataflow.py, test_cpp_expectation.py, test_cpp_dispatch.py,
-# test_cpp_static_memory.py and test_cpp_joint.py hold each solver's text driver to the oracle over its generated
-# corpus, and check every answer with code that shares nothing with it.
+# test_cpp_static_memory.py, test_cpp_joint.py and test_cpp_objectives.py hold each solver's text driver to the
+# oracle over its generated corpus, and check every answer with code that shares nothing with it.
 #
 # Self-skips (exit 0) when no C++23 compiler is present, like the other C++ gates; a sanitizer or libFuzzer runtime
 # the host lacks is a SKIP line naming it, never a pass.
@@ -63,7 +64,8 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "dataflow:bcir_df_sdf_model bcir_df_timed_model" "expectation:bcir_ex_expected bcir_ex_loop_trips"
          "dispatch:bcir_dp_dispatch bcir_dp_dispatch_by_value bcir_dp_priced_budget bcir_dp_priced_out bcir_dp_ranked"
          "static_memory:bcir_sm_best_fit bcir_sm_exact bcir_sm_first_fit bcir_sm_incumbent bcir_sm_lower_bound"
-         "joint:bcir_jt_optimum bcir_jt_sequential")
+         "joint:bcir_jt_optimum bcir_jt_sequential"
+         "objectives:bcir_ob_admit bcir_ob_better bcir_ob_combine bcir_ob_dag_best_path bcir_ob_dag_path_sum bcir_ob_dominates bcir_ob_expect_combine bcir_ob_expect_select bcir_ob_frontier bcir_ob_lookup bcir_ob_name bcir_ob_pareto_better bcir_ob_pareto_combine bcir_ob_pareto_select bcir_ob_select bcir_ob_verify")
 
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
@@ -87,7 +89,7 @@ for entry in "${solvers[@]}"; do
 done
 library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "${CPP}"/bcir_io_bounds.cpp
          "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp
-         "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp)
+         "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp)
 
 # 2. the facades: their strong symbols alone, no static initializer
 if command -v nm >/dev/null 2>&1; then

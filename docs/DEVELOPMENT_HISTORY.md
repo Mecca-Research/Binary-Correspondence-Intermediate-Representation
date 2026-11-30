@@ -313,6 +313,48 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, ninth slice: the typed objective registry (`kbcir.objectives`) in the hosted C++
+  library.**
+  - **What it was.** G6 and G22's registry -- semiring-shaped objectives with their laws attached and proven on
+    samples before admission, and the one relaxation over a layered DAG that is the planner's path under `min_plus`
+    and the critical path under `max_plus` -- ran in Python only.
+  - **What it is.** `runtime/cpp/bcir_objectives.cpp` behind `bcir_objectives.h`, over PORT-5's arena and errors:
+    - the seven entries' `combine`, `select` and `better` under the `checked` and `saturate` policies, a scalar an
+      i64 or one of the two infinities the identities live at, whose sum with each other is no integer;
+    - the Pareto frontier and its operations, and the expectation semiring over exact rationals, a sum's unreduced
+      words kept in two so its answer is exact (gcd(n, d) = gcd(n, g), Knuth 4.5.1) and a product cross-reduced;
+    - `verify_objective`'s two law sets in the oracle's evaluation order, every failure named as the oracle names
+      it, as templates in `bcir_objectives.hpp` the contract test instantiates over the oracle tests' broken
+      entries; the registry's admission over samples of its own stream in the shapes of the oracle's `_samples`;
+    - `dag_best_path` with `identity_for`'s probe, and `dag_path_sum` with its order refusal.
+  - **Changes of representation, none of meaning.** A rational whose reduced parts leave 63 bits is refused
+    (`BCIR_OB_ERR_RANGE`), never wrapped; a tuple's arity is the call's, so a tuple of another arity cannot be
+    given; an edge to no node, a source past the nodes and a boolean neither 0 nor 1 are refused up front.
+  - **Evidence.** `test_cpp_objectives.py`: `test_objectives FILE` prints the oracle's answer over 10,246 cases: 4,510
+    operations at random, at the 64-bit edges and at the infinities under both policies; 3,000 frontier, dominance
+    and Pareto cases and 1,600 expectation operations, a refusal past 64 bits predicted from the oracle's exact
+    intermediates; 322 law checks -- the oracle's own samples for every entry and policy, random samples of each
+    carrier, and samples that break a law (infinities whose sum is no integer, frontiers not their own, rationals
+    below zero, all-zero pairs, none); 605 best paths (the oracle test's 200 DAGs under `min_plus` and `max_plus`,
+    200 under every scalar entry, the edgeless case of each) and 200 path sums. `test_objectives.cpp` holds the
+    oracle tests' worked cases, the overflow policy, every entry admitted, the law checker refusing the oracle tests'
+    broken entries (`a - b`, the reversed order, the componentwise max, an ordered sum, an unweighted combine) for
+    the laws they break, every refusal, determinism and every allocation refused in turn. `fuzz_objectives.cpp` holds
+    lawful samples admitted, each relaxation to every path it enumerates, each path sum to its own sum over paths and
+    its order refusal, and each frontier to its definition, under libFuzzer (181,261 runs in 300 s, no finding), ASan and UBSan.
+  - **What the port found.** Nothing in the oracle. Two things the native draft had to learn from it: the oracle's
+    admission samples for `pareto` are frontiers of random points, not the points (the draft's own admission failed
+    the select identity until it took the frontier), and a set of samples whose first frontier is empty fails the
+    combine identity on both rails, since `identity_for` takes the identities' arity from it. And one thing UBSan
+    found in the draft: its entry points took the kind and the policy as C enumerations, which a C caller may fill
+    with any int, while a C++ callee reading a value outside the enumeration's range is undefined before any check
+    runs. The facade takes them as `int` and refuses what it does not name (`BCIR_OB_ERR_INVALID`); the JER SIMD
+    seam's tier has the same exposure, recorded for its own change.
+  - **What the sweep found.** One row survived its first pass: a raise in a law's evaluation left unnamed. Every
+    registry entry that raises in a triple raises in a pair too, so the bit was set all the same; a contract entry
+    whose combine raises only past a bound its samples' pairs never reach now holds the triple's own catch.
+  - **Standing faults.** `cpp-objectives.json`, 47, each swept RED. The inventory gains its eleventh C++ twin.
+
 - **2026-11-29 — PORT-6, eighth slice: the joint schedule x memory optimum (`kbcir.joint`) in the hosted C++
   library.**
   - **What it was.** G28's region -- the parent's pipeline (schedule, then lay out) and the region solved as one
