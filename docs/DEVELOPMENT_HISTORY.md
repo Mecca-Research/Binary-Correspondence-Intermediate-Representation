@@ -313,6 +313,62 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-30 — PORT-6, eleventh slice: typed regions over the claim DAG (`kbcir.regions`, `kbcir.polyhedral`)
+  in the hosted C++ library.**
+  - **What it was.** G6's region layer -- affine runs with their access maps and dependence distances, G23's SDF and
+    G24's timed dataflow runs, G30's declared 2-D nests with their exact dependences and legality, the opaque
+    fallback, the verifier that re-derives every region, and the floors a selection certificate reports -- ran in
+    Python only.
+  - **What it is.** `runtime/cpp/bcir_regions.cpp` behind `bcir_regions.h`, over PORT-5's arena and errors:
+    - `region_graph`'s recognition, phase by phase in the caller's topological order, every refusal named in the
+      oracle's order; a dataflow run's model built by the library's own dataflow solver (`bcir_df_sdf_model`,
+      `bcir_df_timed_model`), never a second copy of it, and homogeneity read from the actors' ports;
+    - `nest_model`'s exact solve of each access equation over the box, its dependences sorted as the oracle sorts
+      them (by distance, resource, then the kind's name) and its four legality flags;
+    - `verify_region` as a mask of the problems the oracle names, a forged region given as its own lists;
+    - `claim_floor` under `_best_factor`'s most favourable context over the caller's offer and weights, and
+      `region_floor`, `iteration_floor` and `module_floor` from it, past 64 bits refused (`BCIR_RG_ERR_RANGE`);
+    - A nest's distinct distances kept in a bitmap a written resource, a kind and a distance a bit, read back in the
+      oracle's order; a map checked against its resource with checked arithmetic, a bound past 64 bits past the
+      resource as the oracle's unbounded integers find it.
+  - **Changes of representation, none of meaning.** A region carries its dataflow model as its firings, (actor, count)
+    in the model's order, and a timed one's cycle time, with `has_model` for the oracle's `model is not None`; the
+    verifier compares those, which is where a reordered or re-counted forgery shows. A timed region past the solver's
+    `BCIR_DF_TIMED_LIMIT` nodes is the call's refusal (`BCIR_RG_ERR_LIMIT`), where the oracle has no bound. A claim
+    twice in a forged dataflow region is no dataflow region (`KIND`), as the oracle's `sdf_model` refuses it with a
+    FIFO of two producers; a forged affine region whose dependence distance is past 64 bits has dependences no region
+    can carry (`DEPS`).
+  - **Evidence.** `test_cpp_regions.py`: `test_regions FILE` prints the oracle's answer over 7,424 cases -- 635
+    modules recognized region for region (the example programs, the general fixture, 40 generated and 40 random
+    modules, the dataflow corpus, 240 generated SDF and timed graphs, 160 generated nests, 90 mixed phases whose runs
+    meet every kind, every affine and nest refusal at its edge: all five kinds, every refusal the model reaches);
+    6,153 genuine and forged regions (another phase, a claim dropped, doubled, moved or foreign, another kind or
+    refusal, a map, a dependence, a nest distance, a flag, a firing count or a cycle time changed), every problem
+    named; 636 floor sets over the planner's own `fused_candidates` and weights on two targets, under every policy,
+    cool and hot. Two checks share nothing with either rail: the regions' claims, read in order, are the module's in
+    flatten order (the expansion is the identity), and every generated nest's dependences and legality are what an
+    enumeration of every pair of its instances finds. `test_regions.cpp` holds the oracle's own graph of a module
+    holding every kind, forgeries, the floors' discount and penalty at their thresholds, every refusal and every
+    allocation refused in turn. `fuzz_regions.cpp` holds the partition, each claim's kind and refusal against a
+    predicate of its own, the maps and dependences, a nest's distances against an enumeration, every region verified
+    clean and refused when bent, the firings and the floors' sums and bounds, under libFuzzer (200,000 runs, no
+    finding), ASan and UBSan.
+  - **What the port found.** Nothing in the oracle. The `stride` refusal is unreachable over the model's six stride
+    classes, on both rails; an opaque run keeps its first claim's refusal across claims refused for other reasons,
+    as the oracle names it; and two opaque runs side by side -- a refused nest, then claims refused for anything --
+    are one region to the verifier, which the recognizer keeps apart only by their refusals.
+  - **What the sweep found.** Four rows survived the first pass, 83 of 87 RED. Two were the corpus's and the
+    contracts' gaps: the nest of no row mapped its resources with a row stride, so its maps left the resource and the
+    bounds check refused it whether the extents check ran or not (RG26: its maps now stay inside, and a nest of no
+    column joins it); and every buffer of the contracts' short graph was short, so a regions buffer taken at any
+    capacity still met another's (RG87: one graph now has only its regions short). One was an equivalent mutant: a
+    dataflow region with no model carries no firings, so the firings' comparison already refused it, and the row
+    became a firing count left uncompared (RG67). One had no defined behaviour: a map more than the operands read past
+    the claim's writes and was refused only by what that memory held, so the row became a map short of the operands
+    taken (RG28). All four RED on the second pass.
+  - **Standing faults.** `cpp-regions.json`, 87 rows, each swept RED. The inventory's C++ twins gain `kbcir.regions`
+    and `kbcir.polyhedral`.
+
 - **2026-11-30 — PORT-6, tenth slice: the execution scope a certificate is about (`kbcir.scope`) in the hosted C++
   library, and one written form in the oracle.**
   - **What it was.** G0's `ExecutionScopeV1` -- the ten-component identity every TMSAO certificate binds to, its

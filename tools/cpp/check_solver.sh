@@ -6,7 +6,8 @@
 # cost (bcir_expectation.cpp, bcir_expectation.h), its dispatch law (bcir_dispatch.cpp, bcir_dispatch.h), its
 # static memory layouts (bcir_static_memory.cpp, bcir_static_memory.h), its joint schedule x memory optimum
 # (bcir_joint.cpp, bcir_joint.h), its typed objective registry (bcir_objectives.cpp, bcir_objectives.h,
-# bcir_objectives.hpp) and the execution scope a certificate is about (bcir_scope.cpp, bcir_scope.h) -- over the
+# bcir_objectives.hpp), the execution scope a certificate is about (bcir_scope.cpp, bcir_scope.h) and the typed
+# regions over the claim DAG with their depth-two nest model (bcir_regions.cpp, bcir_regions.h) -- over the
 # library's shared memory and errors (bcir_solver.hpp), and the runtime's one SHA-256 (runtime/c/bcir_sha256.c,
 # bcir_base's), which the library links and never copies.
 #
@@ -28,8 +29,9 @@
 #
 # The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py, test_cpp_csp.py, test_cpp_diff.py,
 # test_cpp_io_bounds.py, test_cpp_dataflow.py, test_cpp_expectation.py, test_cpp_dispatch.py,
-# test_cpp_static_memory.py, test_cpp_joint.py, test_cpp_objectives.py and test_cpp_scope.py hold each solver's text
-# driver to the oracle over its generated corpus, and check every answer with code that shares nothing with it.
+# test_cpp_static_memory.py, test_cpp_joint.py, test_cpp_objectives.py, test_cpp_scope.py and test_cpp_regions.py hold
+# each solver's text driver to the oracle over its generated corpus, and check every answer with code that shares
+# nothing with it.
 #
 # Self-skips (exit 0) when no C++23 compiler is present, like the other C++ gates; a sanitizer or libFuzzer runtime
 # the host lacks is a SKIP line naming it, never a pass.
@@ -68,7 +70,8 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "static_memory:bcir_sm_best_fit bcir_sm_exact bcir_sm_first_fit bcir_sm_incumbent bcir_sm_lower_bound"
          "joint:bcir_jt_optimum bcir_jt_sequential"
          "objectives:bcir_ob_admit bcir_ob_better bcir_ob_combine bcir_ob_dag_best_path bcir_ob_dag_path_sum bcir_ob_dominates bcir_ob_expect_combine bcir_ob_expect_select bcir_ob_frontier bcir_ob_lookup bcir_ob_name bcir_ob_pareto_better bcir_ob_pareto_combine bcir_ob_pareto_select bcir_ob_select bcir_ob_verify"
-         "scope:bcir_sc_canonical bcir_sc_class bcir_sc_component_digest bcir_sc_diff bcir_sc_digest bcir_sc_gap bcir_sc_undeclared")
+         "scope:bcir_sc_canonical bcir_sc_class bcir_sc_component_digest bcir_sc_diff bcir_sc_digest bcir_sc_gap bcir_sc_undeclared"
+         "regions:bcir_rg_floors bcir_rg_graph_of bcir_rg_verify")
 
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
@@ -92,7 +95,8 @@ for entry in "${solvers[@]}"; do
 done
 library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "${CPP}"/bcir_io_bounds.cpp
          "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp
-         "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp "${CPP}"/bcir_scope.cpp)
+         "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp "${CPP}"/bcir_scope.cpp
+         "${CPP}"/bcir_regions.cpp)
 
 # The library's one C dependency, the runtime's SHA-256 (bcir_base), built by the C compiler of each C++ one here
 # and linked beside the library's objects (the facade check below reads the library's alone).
