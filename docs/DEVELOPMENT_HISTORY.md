@@ -313,6 +313,58 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-30 — PORT-6, tenth slice: the execution scope a certificate is about (`kbcir.scope`) in the hosted C++
+  library, and one written form in the oracle.**
+  - **What it was.** G0's `ExecutionScopeV1` -- the ten-component identity every TMSAO certificate binds to, its
+    canonical JSON, its digest, `diff`, the class ladder and the gap -- ran in Python only.
+  - **What the port found, in the oracle.** A twin can reproduce a canonical form only if the form is defined by
+    what it writes, and `_canonical` was defined in part by how Python spells a value:
+    - a set was ordered by its members' `repr`, and the `repr` of a frozenset follows string hashing, so one set of
+      frozensets of strings had three digests under 31 values of `PYTHONHASHSEED` -- one scope, three identities;
+    - a mapping's keys were written by `str`, so `{1: x, "1": y}` was the scope `{"1": y}` (a value dropped, two
+      scopes one digest) and a float key passed the float refusal (`{0.1 + 0.2: 1}` wrote `"0.30000000000000004"`);
+    - a mapping keyed by one of the encoding's tags wrote as the value the tag stands for (`{"__set__": [1]}` was
+      `{1}`), and a lone surrogate wrote as the escape a valid pair writes (the two code points `\ud83d\ude00` were
+      the one they pair to);
+    - a component nested past the interpreter's recursion limit raised `RecursionError`, and `gap` with an epsilon
+      of zero divided by zero.
+
+    The canonical form is now the written form: a set in the order of its members' written octets, a key a string
+    (a JSON key is one), neither tag a key, text Unicode scalar values, a component at most 64 containers deep
+    (`MAX_DEPTH`), an integer at most `MAX_DIGITS` = 4300 digits (Python's own default, made the scope's), an epsilon
+    positive and finite. No scope that had one process-independent digest changes it: an integer set's written order
+    is its `repr` order, and every scope the planner's certificates bind to digests as before. Each new test fails on
+    the old oracle.
+  - **What it is.** `runtime/cpp/bcir_scope.cpp` behind `bcir_scope.h`, over PORT-5's arena and errors and the
+    runtime's one SHA-256 (`bcir_sha256`, `bcir_base`'s: the library's first C dependency, linked, never copied):
+    - a component is a forest of nodes -- null, the booleans, an integer as its numeral, a UTF-8 string, a byte
+      string, a list, a mapping, a set -- written as `json.dumps` writes the oracle's canonical value, its ASCII
+      escapes and surrogate pairs included, every refusal the oracle's and met in the oracle's order;
+    - the scope's digest and its components' domain-separated digests, `diff` (the version alone when the versions
+      differ), `undeclared` and the class ladder over the roots alone, as the oracle reads them, the reasons word for
+      word, written with no allocation;
+    - the gap's relative distance the double Python's integer division rounds to, ties to even, computed exactly
+      in 64-bit words, where the two-step float division is an ulp off.
+  - **Changes of representation, none of meaning.** A mapping with one key twice and a set with two members that
+    write alike, which no Python value holds, are refused (`BCIR_SC_ERR_KEY`, `BCIR_SC_ERR_DUPLICATE`); a node is
+    the child of at most one container, so what a scope writes is linear in what it holds, and a cycle is a nesting
+    past the bound; the gap takes the integer costs the certificates carry.
+  - **Evidence.** `test_cpp_scope.py`: `test_scope FILE` prints the oracle's answer over 16,964 cases -- 1,519
+    generated scopes of every kind and escape class, one in three with faults (6,076 cases: 5,218 written, 858
+    refused), the nesting and integer bounds at their edges and sets whose written order is not their `repr` order;
+    the 72 scopes `certify_schedule` and `certify_selection` bind their certificates to, over the example programs
+    and random modules on two targets, digested to each certificate's own `scope`; 600 `diff` pairs; 4,000 evidence
+    sets of every truthy and falsy spelling over every pattern of undeclared components (all four classes); 6,000
+    gaps at the 64-bit edges, bit for bit -- and every accepted text is its own fixed point under `json.loads` and
+    `json.dumps`, code that shares nothing with `_canonical`. `test_scope.cpp` pins the oracle's octets and digests
+    and holds every refusal, the order a value with two faults meets them in, the forest, the ladder, the correctly
+    rounded division (four quotients the float division misses) and every allocation refused in turn.
+    `fuzz_scope.cpp` holds the digests to SHA-256 over the written octets, the written form to every mapping's and
+    set's reversal, the ladder to its own reading and the gap to the double division, under libFuzzer (500,000 runs,
+    no finding), ASan and UBSan.
+  - **What the sweep found.** Every row RED on its first pass, its own check among those that fired: the contract test pins the oracle's octets and digests, so a defect in the written form fails it as well as the parity it names. The fuzzer's one finding under libFuzzer was its own: an epsilon small enough to carry the relative gap past `DBL_MAX` gives infinity, as Python's float division does, where its one-ulp reading of the division had no meaning.
+  - **Standing faults.** `cpp-scope.json`, 61, each swept RED. The inventory gains its twelfth C++ twin.
+
 - **2026-11-29 — PORT-6, ninth slice: the typed objective registry (`kbcir.objectives`) in the hosted C++
   library.**
   - **What it was.** G6 and G22's registry -- semiring-shaped objectives with their laws attached and proven on

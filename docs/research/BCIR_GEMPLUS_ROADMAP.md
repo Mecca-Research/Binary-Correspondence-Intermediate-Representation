@@ -268,7 +268,7 @@ certificate classes and the gap arithmetic.
 | `exact` A scope digest separates two plans that differ | collided (51,200 vs 1,574,912, one digest) | **distinct**, `diff` names `H` |
 | `exact` Declared claim order changes the digest | collided (3,840 vs 4,352, one digest) | **distinct**, `diff` names `P` |
 | `exact` An optimality class is refused over an undeclared model | n/a | TMSAO-1/2 refused without `P`, `H`, `A`, `O` |
-| `exact` Equal scopes serialize to equal bytes | n/a | insertion order and set order both canonical |
+| `exact` Equal scopes serialize to equal bytes | n/a | insertion order and set order both canonical (a set in its members' written order since PORT-6j: by `repr` before it, which string hashing moved for a frozenset) |
 
 **The design decision worth recording, because the obvious approach was wrong.** The direct
 repair is to add the memory tiers to `hash_target`. That is a *cross-rail* hash:

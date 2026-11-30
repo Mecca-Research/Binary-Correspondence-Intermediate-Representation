@@ -5,8 +5,10 @@
 # (bcir_io_bounds.cpp, bcir_io_bounds.h), its dataflow regions (bcir_dataflow.cpp, bcir_dataflow.h), its expected
 # cost (bcir_expectation.cpp, bcir_expectation.h), its dispatch law (bcir_dispatch.cpp, bcir_dispatch.h), its
 # static memory layouts (bcir_static_memory.cpp, bcir_static_memory.h), its joint schedule x memory optimum
-# (bcir_joint.cpp, bcir_joint.h) and its typed objective registry (bcir_objectives.cpp, bcir_objectives.h,
-# bcir_objectives.hpp) -- over the library's shared memory and errors (bcir_solver.hpp).
+# (bcir_joint.cpp, bcir_joint.h), its typed objective registry (bcir_objectives.cpp, bcir_objectives.h,
+# bcir_objectives.hpp) and the execution scope a certificate is about (bcir_scope.cpp, bcir_scope.h) -- over the
+# library's shared memory and errors (bcir_solver.hpp), and the runtime's one SHA-256 (runtime/c/bcir_sha256.c,
+# bcir_base's), which the library links and never copies.
 #
 # The library is C++23 behind a C ABI (the native port audit's rules, docs/research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md
 # section 4.4). What is checked HERE:
@@ -26,8 +28,8 @@
 #
 # The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py, test_cpp_csp.py, test_cpp_diff.py,
 # test_cpp_io_bounds.py, test_cpp_dataflow.py, test_cpp_expectation.py, test_cpp_dispatch.py,
-# test_cpp_static_memory.py, test_cpp_joint.py and test_cpp_objectives.py hold each solver's text driver to the
-# oracle over its generated corpus, and check every answer with code that shares nothing with it.
+# test_cpp_static_memory.py, test_cpp_joint.py, test_cpp_objectives.py and test_cpp_scope.py hold each solver's text
+# driver to the oracle over its generated corpus, and check every answer with code that shares nothing with it.
 #
 # Self-skips (exit 0) when no C++23 compiler is present, like the other C++ gates; a sanitizer or libFuzzer runtime
 # the host lacks is a SKIP line naming it, never a pass.
@@ -65,7 +67,8 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "dispatch:bcir_dp_dispatch bcir_dp_dispatch_by_value bcir_dp_priced_budget bcir_dp_priced_out bcir_dp_ranked"
          "static_memory:bcir_sm_best_fit bcir_sm_exact bcir_sm_first_fit bcir_sm_incumbent bcir_sm_lower_bound"
          "joint:bcir_jt_optimum bcir_jt_sequential"
-         "objectives:bcir_ob_admit bcir_ob_better bcir_ob_combine bcir_ob_dag_best_path bcir_ob_dag_path_sum bcir_ob_dominates bcir_ob_expect_combine bcir_ob_expect_select bcir_ob_frontier bcir_ob_lookup bcir_ob_name bcir_ob_pareto_better bcir_ob_pareto_combine bcir_ob_pareto_select bcir_ob_select bcir_ob_verify")
+         "objectives:bcir_ob_admit bcir_ob_better bcir_ob_combine bcir_ob_dag_best_path bcir_ob_dag_path_sum bcir_ob_dominates bcir_ob_expect_combine bcir_ob_expect_select bcir_ob_frontier bcir_ob_lookup bcir_ob_name bcir_ob_pareto_better bcir_ob_pareto_combine bcir_ob_pareto_select bcir_ob_select bcir_ob_verify"
+         "scope:bcir_sc_canonical bcir_sc_class bcir_sc_component_digest bcir_sc_diff bcir_sc_digest bcir_sc_gap bcir_sc_undeclared")
 
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
@@ -89,7 +92,25 @@ for entry in "${solvers[@]}"; do
 done
 library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "${CPP}"/bcir_io_bounds.cpp
          "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp
-         "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp)
+         "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp "${CPP}"/bcir_scope.cpp)
+
+# The library's one C dependency, the runtime's SHA-256 (bcir_base), built by the C compiler of each C++ one here
+# and linked beside the library's objects (the facade check below reads the library's alone).
+support="${C}/bcir_sha256.c"
+cc_of() {
+  case "$1" in
+    *clang++*) printf '%s\n' "${1/clang++/clang}" ;;
+    *g++*) printf '%s\n' "${1/g++/gcc}" ;;
+    *) printf '%s\n' "${1/c++/cc}" ;;
+  esac
+}
+c_object() {  # c_object CXX OUT FLAGS...: the support unit, by the C compiler of CXX
+  local cxx="$1" out="$2"
+  shift 2
+  "$(cc_of "${cxx}")" -std=c11 "$@" -I "${C}" -c "${support}" -o "${out}" 2>"${tmp}/build.err" \
+    || { echo "FAIL: bcir_sha256.c did not build with $(cc_of "${cxx}")"; cat "${tmp}/build.err"; exit 1; }
+}
+c_object "${CXX}" "${tmp}/support.o" -O2 -Wall -Wextra -Werror
 
 # 2. the facades: their strong symbols alone, no static initializer
 if command -v nm >/dev/null 2>&1; then
@@ -112,7 +133,8 @@ fi
 # 3. the contracts
 for entry in "${solvers[@]}"; do
   name="${entry%%:*}"
-  "${CXX}" "${strict[@]}" "${CPP}/test_${name}.cpp" "${objects[@]}" -o "${tmp}/test_${name}" 2>"${tmp}/build.err" \
+  "${CXX}" "${strict[@]}" "${CPP}/test_${name}.cpp" "${objects[@]}" "${tmp}/support.o" -o "${tmp}/test_${name}" \
+    2>"${tmp}/build.err" \
     || { echo "FAIL: test_${name} did not build"; cat "${tmp}/build.err"; exit 1; }
   contracts="$("${tmp}/test_${name}" 2>&1)" \
     || { echo "FAIL: test_${name}'s contracts"; echo "${contracts}" | tail -n 30; exit 1; }
@@ -131,11 +153,14 @@ for cxx in "${compilers[@]}"; do
   fi
 done
 if [ -n "${SANCXX}" ]; then
+  c_object "${SANCXX}" "${tmp}/support_san.o" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
   for entry in "${solvers[@]}"; do
     name="${entry%%:*}"
-    "${SANCXX}" "${san[@]}" "${CPP}/test_${name}.cpp" "${library[@]}" -o "${tmp}/test_${name}_san" 2>"${tmp}/build.err" \
+    "${SANCXX}" "${san[@]}" "${CPP}/test_${name}.cpp" "${library[@]}" "${tmp}/support_san.o" \
+      -o "${tmp}/test_${name}_san" 2>"${tmp}/build.err" \
       || { echo "FAIL: sanitized test_${name} build"; cat "${tmp}/build.err"; exit 1; }
-    "${SANCXX}" "${san[@]}" "${CPP}/fuzz_${name}.cpp" "${library[@]}" -o "${tmp}/fuzz_${name}_san" 2>"${tmp}/build.err" \
+    "${SANCXX}" "${san[@]}" "${CPP}/fuzz_${name}.cpp" "${library[@]}" "${tmp}/support_san.o" \
+      -o "${tmp}/fuzz_${name}_san" 2>"${tmp}/build.err" \
       || { echo "FAIL: sanitized fuzz_${name} build"; cat "${tmp}/build.err"; exit 1; }
     "${tmp}/test_${name}_san" > "${tmp}/san.out" 2>&1 \
       || { echo "FAIL: test_${name} under ASan/UBSan"; tail -n 30 "${tmp}/san.out"; exit 1; }
@@ -153,10 +178,12 @@ runs="${FUZZ_SOLVER_RUNS:-20000}"
 case "${runs}" in ''|*[!0-9]*|0) echo "FAIL: FUZZ_SOLVER_RUNS must be a positive count, not '${runs}'"; exit 1 ;; esac
 if [ -n "${CLANGXX}" ] && printf 'extern "C" int LLVMFuzzerTestOneInput(const unsigned char*, unsigned long){return 0;}\n' \
      | "${CLANGXX}" -std=c++23 -fsanitize=fuzzer,address -x c++ - -o "${tmp}/fprobe" 2>/dev/null; then
+  c_object "${CLANGXX}" "${tmp}/support_lf.o" -O1 -g -fsanitize=fuzzer-no-link,address,undefined
   for entry in "${solvers[@]}"; do
     name="${entry%%:*}"
     "${CLANGXX}" -std=c++23 -O1 -g -DBCIR_LIBFUZZER -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-      -I "${C}" -I "${CPP}" "${CPP}/fuzz_${name}.cpp" "${library[@]}" -o "${tmp}/fuzz_${name}_lf" 2>"${tmp}/build.err" \
+      -I "${C}" -I "${CPP}" "${CPP}/fuzz_${name}.cpp" "${library[@]}" "${tmp}/support_lf.o" -o "${tmp}/fuzz_${name}_lf" \
+      2>"${tmp}/build.err" \
       || { echo "FAIL: fuzz_${name}'s libFuzzer target did not build"; cat "${tmp}/build.err"; exit 1; }
     rm -rf "${tmp:?}/corpus"; mkdir -p "${tmp}/corpus"
     (cd "${tmp}" && "./fuzz_${name}_lf" -runs="${runs}" -max_len=512 -seed=1 corpus > "${tmp}/fuzz.out" 2>&1) \

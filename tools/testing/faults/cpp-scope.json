@@ -1,0 +1,443 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_scope:_CXX",
+    "--require",
+    "bcir.tests.test_cpp_scope:_CC",
+    "bcir.tests.test_cpp_scope:test_the_cpp_written_form_is_the_oracles",
+    "bcir.tests.test_cpp_scope:test_the_cpp_digests_the_planners_scopes",
+    "bcir.tests.test_cpp_scope:test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+    "bcir.tests.test_cpp_scope:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC1 an overlong form is scalar text",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (cp < low || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { *len = 0; return 0; }",
+      "new": "  if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { *len = 0; return 0; }"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC2 a surrogate is scalar text",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (cp < low || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { *len = 0; return 0; }",
+      "new": "  if (cp < low || cp > 0x10FFFF) { *len = 0; return 0; }"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC3 a code point past U+10FFFF is scalar text",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (cp < low || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { *len = 0; return 0; }",
+      "new": "  if (cp < low || (cp >= 0xD800 && cp <= 0xDFFF)) { *len = 0; return 0; }"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC4 a continuation octet is not checked",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    if ((p[k] & 0xC0) != 0x80) { *len = 0; return 0; }\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC5 a numeral with a leading zero is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (s[at] == '0' && (digits > 1 || at == 1)) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC6 an integer one digit too long is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (digits == 0 || digits > BCIR_SC_MAX_DIGITS) return false;",
+      "new": "  if (digits == 0 || digits > BCIR_SC_MAX_DIGITS + 1) return false;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC7 a numeral's digits are not checked",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  for (size_t k = at; k < n; k++)\n    if (s[k] < '0' || s[k] > '9') return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC8 an escape's hex is upper case",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  static constexpr char hex[] = \"0123456789abcdef\";\n  char buf[6]",
+      "new": "  static constexpr char hex[] = \"0123456789ABCDEF\";\n  char buf[6]"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC9 a byte string's hex is upper case",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "        static constexpr char hex[] = \"0123456789abcdef\";\n        put(out, \"{\\\"__bytes__\\\":\\\"\");",
+      "new": "        static constexpr char hex[] = \"0123456789ABCDEF\";\n        put(out, \"{\\\"__bytes__\\\":\\\"\");"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC10 DEL is written as itself",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    if (cp >= 0x20 && cp <= 0x7E) {",
+      "new": "    if (cp >= 0x20 && cp <= 0x7F) {"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC11 a backspace has no short escape",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      case '\\b': put(t, \"\\\\b\"); continue;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC12 a solidus is escaped",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      case '\\\\': put(t, \"\\\\\\\\\"); continue;\n",
+      "new": "      case '\\\\': put(t, \"\\\\\\\\\"); continue;\n      case '/': put(t, \"\\\\/\"); continue;\n"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC13 a code point past the BMP is one escape",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    } else if (cp < 0x10000) {",
+      "new": "    } else if (cp < 0x110000) {"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC14 a pair's low half loses a bit",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      put_u4(t, 0xDC00 | (v & 0x3FF));",
+      "new": "      put_u4(t, 0xDC00 | (v & 0x1FF));"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC15 the nesting bound is one container deeper",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "        if (depth >= BCIR_SC_MAX_DEPTH) fail(BCIR_SC_ERR_DEPTH);",
+      "new": "        if (depth > BCIR_SC_MAX_DEPTH) fail(BCIR_SC_ERR_DEPTH);"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC16 a nesting past the bound is INVALID",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "        if (depth >= BCIR_SC_MAX_DEPTH) fail(BCIR_SC_ERR_DEPTH);",
+      "new": "        if (depth >= BCIR_SC_MAX_DEPTH) fail(BCIR_SC_ERR_INVALID);"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC17 the byte string's tag is a key",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      if (same(key.text, key.length, \"__bytes__\", 9) || same(key.text, key.length, \"__set__\", 7))",
+      "new": "      if (same(key.text, key.length, \"__set__\", 7))"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC18 the set's tag is a key",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      if (same(key.text, key.length, \"__bytes__\", 9) || same(key.text, key.length, \"__set__\", 7))",
+      "new": "      if (same(key.text, key.length, \"__bytes__\", 9))"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC19 a key that is not a string is written",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      if (key.kind != BCIR_SC_STRING) fail(BCIR_SC_ERR_INVALID);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC20 a key that is not scalar text is INVALID",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      if (!scalar_text(key.text, key.length)) fail(BCIR_SC_ERR_TEXT);\n      if (same(",
+      "new": "      if (!scalar_text(key.text, key.length)) fail(BCIR_SC_ERR_INVALID);\n      if (same("
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC21 one key twice is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    for (size_t k = 1; k < keys.size(); k++)\n      if (text(keys[k - 1]) == text(keys[k])) fail(BCIR_SC_ERR_KEY);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC22 a mapping keeps the caller's order",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    std::sort(keys.begin(), keys.end(), [&](size_t a, size_t b) {\n      std::string_view x = text(a), y = text(b);\n      return before(x.data(), x.size(), y.data(), y.size());\n    });\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC23 a shorter octet string sorts first",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  return c < 0 || (c == 0 && na < nb);",
+      "new": "  return na != nb ? na < nb : c < 0;"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC24 a set keeps the caller's order",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    std::sort(members.begin(), members.end(), [](const Text &a, const Text &b) {\n      return before(a.data(), a.size(), b.data(), b.size());\n    });\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC25 a set member twice is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    for (size_t k = 1; k < members.size(); k++)\n      if (same(members[k - 1].data(), members[k - 1].size(), members[k].data(), members[k].size()))\n        fail(BCIR_SC_ERR_DUPLICATE);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC26 a set member twice is a key twice",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "        fail(BCIR_SC_ERR_DUPLICATE);",
+      "new": "        fail(BCIR_SC_ERR_KEY);"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC27 a set's tag is misspelt",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    put(out, \"{\\\"__set__\\\":[\");",
+      "new": "    put(out, \"{\\\"__set\\\":[\");"
+    },
+    {
+      "expects": "test_the_cpp_digests_the_planners_scopes",
+      "label": "SC28 a list's commas are dropped",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      if (k) out.push_back(',');\n      value(v.first + k, depth + 1, out);",
+      "new": "      value(v.first + k, depth + 1, out);"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC29 a key is written unescaped",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      put_string(out, key.text, key.length);\n      out.push_back(':');",
+      "new": "      out.insert(out.end(), key.text, key.text + key.length);\n      out.push_back(':');"
+    },
+    {
+      "expects": "test_the_cpp_digests_the_planners_scopes",
+      "label": "SC30 the components are written in the oracle's order",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    int c = kWritten[k];",
+      "new": "    int c = k;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC31 the components are read in the body's order",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  for (int c = 0; c < BCIR_SC_COMPONENTS; c++) parts.push_back(w.component(c));",
+      "new": "  for (int k = 0; k < BCIR_SC_COMPONENTS; k++) parts.push_back(Text(mem));\n  for (int k = 0; k < BCIR_SC_COMPONENTS; k++) parts[kWritten[k]] = w.component(kWritten[k]);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC32 the version is read after the components",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  Text version = w.version();\n  pvec<Text> parts(mem);\n  parts.reserve(BCIR_SC_COMPONENTS);\n  for (int c = 0; c < BCIR_SC_COMPONENTS; c++) parts.push_back(w.component(c));\n",
+      "new": "  pvec<Text> parts(mem);\n  parts.reserve(BCIR_SC_COMPONENTS);\n  for (int c = 0; c < BCIR_SC_COMPONENTS; c++) parts.push_back(w.component(c));\n  Text version = w.version();\n"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC33 the version is written raw",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    put_string(out, s_->version, s_->version_length);",
+      "new": "    out.push_back('\"');\n    out.insert(out.end(), s_->version, s_->version + s_->version_length);\n    out.push_back('\"');"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC34 a component's digest leaves its name out",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  put(out, kNames[c]);\n  put(out, \"\\\",\\\"value\\\":\");",
+      "new": "  put(out, \"W\");\n  put(out, \"\\\",\\\"value\\\":\");"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC35 a component's digest misnames the version",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  put(out, \",\\\"version\\\":\");\n  out.insert(out.end(), version.begin(), version.end());\n  out.push_back('}');\n  bcir_sha256_digest",
+      "new": "  put(out, \",\\\"versions\\\":\");\n  out.insert(out.end(), version.begin(), version.end());\n  out.push_back('}');\n  bcir_sha256_digest"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC36 diff ignores the versions",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    if (!same(a->version, a->version_length, b->version, b->version_length)) {",
+      "new": "    if (false) {"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC37 diff compares a scope with itself",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "        component_digest(b, c, mem, y);",
+      "new": "        component_digest(a, c, mem, y);"
+    },
+    {
+      "expects": "test_the_cpp_written_form_is_the_oracles",
+      "label": "SC38 the undeclared word is one octet short",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "same(v.text, v.length, kUndeclared.data(), kUndeclared.size())",
+      "new": "same(v.text, v.length, kUndeclared.data(), kUndeclared.size() - 1)"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC39 TMSAO-1 needs no complete census",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (e.candidate_census && e.proof && e.lower_bound && e.incumbent && !no_scope && e.census_complete) {",
+      "new": "  if (e.candidate_census && e.proof && e.lower_bound && e.incumbent && !no_scope) {"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC40 TMSAO-1 needs no proof",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (e.candidate_census && e.proof && e.lower_bound && e.incumbent && !no_scope && e.census_complete) {",
+      "new": "  if (e.candidate_census && e.lower_bound && e.incumbent && !no_scope && e.census_complete) {"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC41 TMSAO-2 ignores an undeclared component",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (e.lower_bound && e.incumbent && !no_scope) {",
+      "new": "  if (e.lower_bound && e.incumbent) {"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC42 TMSAO-3 takes a falsy coverage",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (e.prediction_interval && e.search_coverage == 1 && e.incumbent && !no_measured) {",
+      "new": "  if (e.prediction_interval && e.search_coverage != -1 && e.incumbent && !no_measured) {"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC43 A is measured, not W",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "constexpr int kMeasured[] = {BCIR_SC_P, BCIR_SC_H, BCIR_SC_W, BCIR_SC_M};",
+      "new": "constexpr int kMeasured[] = {BCIR_SC_P, BCIR_SC_H, BCIR_SC_A, BCIR_SC_M};"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC44 the missing components are named out of order",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "constexpr int kOptimality[] = {BCIR_SC_P, BCIR_SC_H, BCIR_SC_A, BCIR_SC_O};",
+      "new": "constexpr int kOptimality[] = {BCIR_SC_P, BCIR_SC_H, BCIR_SC_O, BCIR_SC_A};"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC45 a coverage of None is a measured-best claim",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (e.search_coverage != -1 && !e.lower_bound) {",
+      "new": "  if (!e.lower_bound) {"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC46 a negative stale count loses its sign",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (v < 0) t.put(\"-\");\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC47 an absent tenancy is unknown",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "std::string_view(\"unattested\")",
+      "new": "std::string_view(\"unknown\")"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC48 a stale count is reported over a truthy coverage",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    if (e.search_coverage == 0) {",
+      "new": "    if (e.search_coverage == 0 || e.stale) {"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC49 a flag outside 0 and 1 is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "bool flag(int32_t v) { return v == 0 || v == 1; }",
+      "new": "bool flag(int32_t v) { return v >= 0; }"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC50 a reason one octet past its buffer is written",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (measure.n > capacity || !reason) return BCIR_SC_ERR_CAPACITY;",
+      "new": "  if (measure.n > capacity + 1 || !reason) return BCIR_SC_ERR_CAPACITY;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC51 a text one octet past its buffer is written",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (text.size() > capacity || (text.size() && !out)) return BCIR_SC_ERR_CAPACITY;",
+      "new": "  if (text.size() > capacity + 1 || (text.size() && !out)) return BCIR_SC_ERR_CAPACITY;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC52 the epsilon is checked after the order",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (!out || !(std::isfinite(epsilon) && epsilon > 0)) return BCIR_SC_ERR_INVALID;\n  if (lower_bound > incumbent) return BCIR_SC_ERR_ORDER;\n",
+      "new": "  if (lower_bound > incumbent) return BCIR_SC_ERR_ORDER;\n  if (!out || !(std::isfinite(epsilon) && epsilon > 0)) return BCIR_SC_ERR_INVALID;\n"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC53 an infinite epsilon is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (!out || !(std::isfinite(epsilon) && epsilon > 0)) return BCIR_SC_ERR_INVALID;",
+      "new": "  if (!out || !(epsilon > 0)) return BCIR_SC_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC54 a tie on |U| takes the floor",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  return w > u || (w == u && epsilon > whole);",
+      "new": "  return w >= u;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC55 a tie rounds away from zero",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (guard && (rest || (keep & 1))) keep++;",
+      "new": "  if (guard) keep++;"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC56 the sticky bits are dropped",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  bool guard = (m >> 1) & 1, rest = (m & 1) || sticky;",
+      "new": "  bool guard = (m >> 1) & 1, rest = (m & 1) || (sticky && false);"
+    },
+    {
+      "expects": "test_the_cpp_diff_and_ladder_and_gap_are_the_oracles",
+      "label": "SC57 |U| of a negative incumbent is one short",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  uint64_t magnitude = incumbent < 0 ? 0 - static_cast<uint64_t>(incumbent) : static_cast<uint64_t>(incumbent);",
+      "new": "  uint64_t magnitude = incumbent < 0 ? static_cast<uint64_t>(-(incumbent + 1)) : static_cast<uint64_t>(incumbent);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC58 a node two containers list is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "      if (listed[k]) fail(BCIR_SC_ERR_INVALID);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC59 a text with no octets is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "    if (textual(v.kind) && v.length && !v.text) fail(BCIR_SC_ERR_INVALID);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC60 an incomplete allocator is taken",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  if (allocator && !bcir_host_allocator_valid(allocator)) return BCIR_SC_ERR_INVALID;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SC61 a refused allocation is INVALID, not NOMEM",
+      "path": "runtime/cpp/bcir_scope.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_SC_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_SC_ERR_INVALID;"
+    }
+  ]
+}

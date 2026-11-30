@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 
 #: Bump when the serialization changes shape. A scope digest is only comparable within a
@@ -68,24 +69,75 @@ COMPONENTS: tuple[tuple[str, str], ...] = (
 _NAMES = tuple(name for name, _ in COMPONENTS)
 
 
-def _canonical(value) -> object:
-    """A value's canonical form, so equal scopes serialize to equal bytes.
+#: How deep a component may nest: the containers (mappings, sequences, sets) on the path from
+#: the component to any value in it, the component's own included. A scope is a model's
+#: identity, a few levels deep in every caller; the bound makes a deeper value a refusal of the
+#: scope's own, where it had been a `RecursionError` at whatever depth the interpreter allowed.
+MAX_DEPTH = 64
 
-    Mappings are emitted in sorted key order and sets as sorted sequences, because Python's
-    iteration order is an artifact of insertion and hashing, not of the value. That is not a
-    hypothetical concern here: the same audit found a certificate's `value_digest` following
-    dict insertion order, so `{"a": 1, "b": 2}` and `{"b": 2, "a": 1}` -- byte-identical once
-    encoded -- produced two different digests and two certificates for one value.
+#: The most decimal digits an integer may have: Python's default for writing an integer as
+#: text, made the scope's own so a longer integer is refused HERE, by one rule, and not by a
+#: limit the process happens to set.
+MAX_DIGITS = 4300
+_INT_BOUND = 10**MAX_DIGITS
+
+#: The two keys the encoding writes for values JSON has no form for. A mapping that used one
+#: as its own key would write as a byte string or a set does -- `{"__set__": [1]}` and `{1}`
+#: were one scope -- so neither is a key a mapping may have.
+TAGS = ("__bytes__", "__set__")
+
+
+def _text(value: str, what: str) -> str:
+    """A string the scope writes: Unicode scalar values, so it has one UTF-8 form. A lone
+    surrogate does not (JSON writes it as an escape a valid pair writes too, so the two code
+    points `\\ud83d\\ude00` and the one they pair to were one scope)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            f"{what} holds a code point that is not a Unicode scalar value (a lone surrogate at "
+            f"{exc.start}), so it has no UTF-8 form to write"
+        ) from None
+    return value
+
+
+def _written(canonical: object) -> str:
+    """The octets a canonical value is written as: what a digest reads, and what orders a set."""
+    return json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _canonical(value, depth: int = 0) -> object:
+    """A value's canonical form, so equal scopes serialize to equal bytes -- and only equal
+    scopes do: the canonical form is defined by the WRITTEN form, never by how Python spells a
+    value.
+
+    Mappings are emitted in sorted key order and sets as sequences in the order of their
+    members' written octets, because Python's iteration order is an artifact of insertion and
+    hashing, not of the value. That is not a hypothetical concern here: the same audit found a
+    certificate's `value_digest` following dict insertion order, so `{"a": 1, "b": 2}` and
+    `{"b": 2, "a": 1}` -- byte-identical once encoded -- produced two different digests and two
+    certificates for one value.
+
+    The same holds for every other choice the form makes. A set was ordered by its members'
+    `repr`, which for a frozenset follows string hashing, so one set of frozensets had three
+    digests across processes; a mapping's keys were written by `str`, so `{1: x, "1": y}` was
+    the scope `{"1": y}` (one value dropped) and a float key passed the float refusal. A key is
+    therefore a string (a JSON key is one), and a set's order is its members' written order,
+    which a native twin computes from the same octets.
 
     Floats are rejected rather than rounded. A scope is an identity, and a value whose
     equality depends on the last bit of an IEEE double is not one; a caller with a measured
     quantity should declare it as a rational or a fixed-point integer so the scope says what
     precision it meant.
     """
-    if isinstance(value, bool) or isinstance(value, int) or isinstance(value, str):
+    if isinstance(value, bool) or value is None:
         return value
-    if value is None:
-        return None
+    if isinstance(value, int):
+        if not -_INT_BOUND < value < _INT_BOUND:
+            raise ValueError(f"an integer of a scope has at most {MAX_DIGITS} decimal digits")
+        return value
+    if isinstance(value, str):
+        return _text(value, "a string")
     if isinstance(value, float):
         raise TypeError(
             "a scope component may not hold a float: identity must not depend on binary "
@@ -93,16 +145,37 @@ def _canonical(value) -> object:
         )
     if isinstance(value, (bytes, bytearray)):
         return {"__bytes__": bytes(value).hex()}
+    if not isinstance(value, (dict, set, frozenset, list, tuple)):
+        raise TypeError(
+            f"a scope component may not hold {type(value).__name__}; a scope is serialized, so "
+            f"every part of it has to have a written form"
+        )
+    if depth >= MAX_DEPTH:
+        raise ValueError(f"a scope component nests at most {MAX_DEPTH} containers deep")
     if isinstance(value, dict):
-        return {str(key): _canonical(value[key]) for key in sorted(value, key=str)}
+        for key in value:
+            if not isinstance(key, str):
+                raise TypeError(
+                    f"a mapping's key is written as a JSON string, so it must be one, not "
+                    f"{type(key).__name__}"
+                )
+            _text(key, "a mapping's key")
+            if key in TAGS:
+                raise ValueError(
+                    f"a mapping may not use {key!r} as a key: the encoding writes a "
+                    f"{'byte string' if key == '__bytes__' else 'set'} with it"
+                )
+        return {key: _canonical(value[key], depth + 1) for key in sorted(value)}
     if isinstance(value, (set, frozenset)):
-        return {"__set__": [_canonical(item) for item in sorted(value, key=repr)]}
-    if isinstance(value, (list, tuple)):
-        return [_canonical(item) for item in value]
-    raise TypeError(
-        f"a scope component may not hold {type(value).__name__}; a scope is serialized, so "
-        f"every part of it has to have a written form"
-    )
+        members = sorted(
+            ((_written(member), member) for member in (_canonical(m, depth + 1) for m in value)),
+            key=lambda pair: pair[0],
+        )
+        for (before, _), (after, _) in zip(members, members[1:]):
+            if before == after:
+                raise ValueError("two members of a set write the same octets")
+        return {"__set__": [member for _, member in members]}
+    return [_canonical(item, depth + 1) for item in value]
 
 
 @dataclass(frozen=True)
@@ -138,9 +211,15 @@ class ExecutionScope:
         """
         return tuple(name for name in _NAMES if self.component(name) == UNDECLARED)
 
+    def _version(self) -> str:
+        """The version as written: a string, of Unicode scalar values like any other."""
+        if not isinstance(self.version, str):
+            raise TypeError(f"a scope's version is a string, not {type(self.version).__name__}")
+        return _text(self.version, "the version")
+
     def to_canonical_json(self) -> str:
         body = {
-            "version": self.version,
+            "version": self._version(),
             "components": {name: _canonical(self.component(name)) for name in _NAMES},
         }
         return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -156,7 +235,11 @@ class ExecutionScope:
         same value do not produce the same digest and a diff cannot confuse them.
         """
         body = json.dumps(
-            {"version": self.version, "component": name, "value": _canonical(self.component(name))},
+            {
+                "version": self._version(),
+                "component": name,
+                "value": _canonical(self.component(name)),
+            },
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
@@ -377,8 +460,12 @@ def gap(incumbent: int | float, lower_bound: int | float, *, epsilon: float = 1e
 
     `(U - L) / max(|U|, epsilon)`, as the proposal specifies. A lower bound above the
     incumbent is a contradiction rather than a negative gap -- one of the two is wrong, and
-    reporting a tidy negative number would hide which.
+    reporting a tidy negative number would hide which. `epsilon` is a positive finite floor:
+    at zero or below, an incumbent of zero divided by zero, and a NaN floor answered whatever
+    `max` met first.
     """
+    if not (isinstance(epsilon, (int, float)) and math.isfinite(epsilon) and epsilon > 0):
+        raise ValueError(f"the gap's epsilon is a positive finite number, not {epsilon!r}")
     if lower_bound > incumbent:
         raise ValueError(
             f"lower bound {lower_bound} exceeds incumbent {incumbent}: a bound above the "
@@ -398,9 +485,12 @@ __all__ = [
     "CLASS_REQUIREMENTS",
     "COMPONENTS",
     "ExecutionScope",
+    "MAX_DEPTH",
+    "MAX_DIGITS",
     "MEASURED_COMPONENTS",
     "OPTIMALITY_COMPONENTS",
     "SCOPE_VERSION",
+    "TAGS",
     "UNDECLARED",
     "certificate_class_allowed",
     "gap",
