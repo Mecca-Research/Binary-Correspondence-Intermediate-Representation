@@ -313,6 +313,37 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, sixth slice: the dispatch law and the value of optimization (`gem.dispatch`) in the
+  hosted C++ library.**
+  - **What it was.** G12's dispatch law -- the choice of solver as a function of the request, which a certificate
+    records -- and G27's pricing of a search by what its gap repays ran in Python only.
+  - **What it is.** `runtime/cpp/bcir_dispatch.cpp` behind `bcir_dispatch.h`:
+    - `dispatch`: the oracle's table over (region kind, rail) and its bounded sizes; TMSAO-4 or no budget to the
+      fast rail, TMSAO-3 to the measured rail only with a workload, a measured solver and evidence, and the proof
+      rail expected to close up to the bounded size; each reason the oracle's sentence, character for character;
+    - `priced_budget`, `dispatch_by_value` and `_priced_out`: a closed gap needs no search (TMSAO-1), a gap that
+      repays less than one work unit is stated (TMSAO-2, `value`), otherwise the proof rail on
+      `min(budget, executions x gap / price)`; a request the table does not search is its answer unchanged, an
+      unsound bound and all;
+    - `ranked`'s law: a ranker's order held to a permutation of the census, the members either side lacks named in
+      the oracle's order.
+  - **Changes of representation, none of meaning.** Requests and incumbents are 64-bit integers; where the oracle's
+    products pass 64 bits -- a gap of up to 2^64 - 1, `executions x gap`, `executions x gap x den` -- the arithmetic
+    is two words, exact, and a product past 128 bits is known to repay more than any budget. The reason is written
+    into a caller's buffer (`BCIR_DP_REASON_MAX` suffices). The runners (`solve_*`) stay in Python until the solvers
+    they call are native: static memory and the selection. The learned ranker and the LLVM delegation are not the
+    library's.
+  - **Evidence.** `test_cpp_dispatch.py`: `test_dispatch FILE` prints the oracle's decision, reason included, over the
+    memory corpus's 500 instances priced from their first-fit layouts and the six-job corpus's 1,716 schedules priced
+    from their exact roots, at seven values and every class (26,012 requests, over which the native law, like the
+    oracle's, grants no search more work than its gap repays); over 8,460 requests across the whole table and around
+    it, well-formed and refused, 6,020 random values to the 64-bit edges and 15 whose products' middle words carry;
+    and over 403 censuses. `test_dispatch.cpp` holds every cell and branch, the arithmetic against the compiler's own
+    128-bit words over 200,000 draws, the longest reason, a short buffer, every refusal, determinism and every
+    allocation refused in turn. `fuzz_dispatch.cpp` holds each budget to the largest its gap repays and each census to
+    a multiset of its own, under libFuzzer (500,000 runs, no finding), ASan and UBSan.
+  - **Standing faults.** `cpp-dispatch.json`, 34, each swept RED. The inventory gains its eighth C++ twin.
+
 - **2026-11-29 — G26's layout bound made a function of the items alone (`kbcir.static_memory`).**
   - **What it was.** `layout_lower_bound`'s general sweep (`_mixed_alignment_bound`, used wherever a bank holds
     more than one alignment) read a tick after each take, in the order the caller gave the items, at the smallest

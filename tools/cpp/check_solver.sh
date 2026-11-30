@@ -2,8 +2,9 @@
 # check_solver.sh -- the gate of the hosted C++ solver library (runtime/cpp): each solver behind its C ABI --
 # PORT-5's exact scheduler (bcir_exact.cpp, bcir_exact.h), PORT-6's finite-domain solver (bcir_csp.cpp,
 # bcir_csp.h), its plan and certificate diff (bcir_diff.cpp, bcir_diff.h), its data-movement bounds
-# (bcir_io_bounds.cpp, bcir_io_bounds.h), its dataflow regions (bcir_dataflow.cpp, bcir_dataflow.h) and its expected
-# cost (bcir_expectation.cpp, bcir_expectation.h) -- over the library's shared memory and errors (bcir_solver.hpp).
+# (bcir_io_bounds.cpp, bcir_io_bounds.h), its dataflow regions (bcir_dataflow.cpp, bcir_dataflow.h), its expected
+# cost (bcir_expectation.cpp, bcir_expectation.h) and its dispatch law (bcir_dispatch.cpp, bcir_dispatch.h) -- over
+# the library's shared memory and errors (bcir_solver.hpp).
 #
 # The library is C++23 behind a C ABI (the native port audit's rules, docs/research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md
 # section 4.4). What is checked HERE:
@@ -22,8 +23,8 @@
 #      present (CLANGXX names one).
 #
 # The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py, test_cpp_csp.py, test_cpp_diff.py,
-# test_cpp_io_bounds.py, test_cpp_dataflow.py and test_cpp_expectation.py hold each solver's text driver to the
-# oracle over its generated corpus, and check every answer with code that shares nothing with it.
+# test_cpp_io_bounds.py, test_cpp_dataflow.py, test_cpp_expectation.py and test_cpp_dispatch.py hold each solver's
+# text driver to the oracle over its generated corpus, and check every answer with code that shares nothing with it.
 #
 # Self-skips (exit 0) when no C++23 compiler is present, like the other C++ gates; a sanitizer or libFuzzer runtime
 # the host lacks is a SKIP line naming it, never a pass.
@@ -57,7 +58,8 @@ strict=(-std=c++23 -O2 -Wall -Wextra -Wpedantic -Werror -I "${C}" -I "${CPP}")
 # Each solver: its name (bcir_<name>.cpp, test_<name>.cpp, fuzz_<name>.cpp) and its facade's symbols.
 solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds bcir_diff_empty bcir_diff_plans"
          "io_bounds:bcir_io_optimal bcir_io_pebble_bound bcir_io_roofline"
-         "dataflow:bcir_df_sdf_model bcir_df_timed_model" "expectation:bcir_ex_expected bcir_ex_loop_trips")
+         "dataflow:bcir_df_sdf_model bcir_df_timed_model" "expectation:bcir_ex_expected bcir_ex_loop_trips"
+         "dispatch:bcir_dp_dispatch bcir_dp_dispatch_by_value bcir_dp_priced_budget bcir_dp_priced_out bcir_dp_ranked")
 
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
@@ -80,7 +82,7 @@ for entry in "${solvers[@]}"; do
   objects+=("${tmp}/bcir_${name}.o")
 done
 library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "${CPP}"/bcir_io_bounds.cpp
-         "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp)
+         "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp)
 
 # 2. the facades: their strong symbols alone, no static initializer
 if command -v nm >/dev/null 2>&1; then
