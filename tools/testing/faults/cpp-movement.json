@@ -1,0 +1,583 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_movement:_CXX",
+    "--require",
+    "bcir.tests.test_cpp_movement:_CC",
+    "bcir.tests.test_cpp_movement:test_the_cpp_transform_and_fit_are_the_oracles",
+    "bcir.tests.test_cpp_movement:test_the_cpp_laws_are_the_oracles",
+    "bcir.tests.test_cpp_movement:test_the_cpp_planner_is_the_oracles",
+    "bcir.tests.test_cpp_movement:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV01 a route one hop longer than max_hops",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (k.hops >= s.max_hops) continue;",
+      "new": "if (k.hops > s.max_hops) continue;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV02 a route that prefers more hops",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (a.hops != b.hops) return a.hops < b.hops;",
+      "new": "if (a.hops != b.hops) return a.hops > b.hops;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV03 a route's ties broken by latency's reverse",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (!(a.lat == b.lat)) return a.lat < b.lat;",
+      "new": "if (!(a.lat == b.lat)) return b.lat < a.lat;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV04 every two-bank move staged",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (r.size() > 2) return BCIR_MV_STAGED;",
+      "new": "if (r.size() >= 2) return BCIR_MV_STAGED;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV05 a move is direct only between two host banks",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "s.banks[r.front()].domain == BCIR_MV_RAM || s.banks[r.back()].domain == BCIR_MV_RAM",
+      "new": "s.banks[r.front()].domain == BCIR_MV_RAM && s.banks[r.back()].domain == BCIR_MV_RAM"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV06 the spec's digest without its deadline",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "  o += \"],\\\"deadline\\\":\";\n  json_int(o, s.deadline);",
+      "new": "  o += \"],\\\"deadline\\\":\";\n  json_int(o, 0);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "MV07 a codec of 0 bits taken",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (b < 1 || b > 31) fail(BCIR_MV_ERR_INVALID);",
+      "new": "if (b < 0 || b > 31) fail(BCIR_MV_ERR_INVALID);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "MV08 a site restriction naming a device bank taken",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (x.banks[k] >= hw.n_banks || hw.banks[x.banks[k]].domain == BCIR_MV_MMIO) fail(BCIR_MV_ERR_INVALID);",
+      "new": "if (x.banks[k] >= hw.n_banks) fail(BCIR_MV_ERR_INVALID);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "MV09 a claim id twice taken",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (!ids.insert(c.id).second) fail(BCIR_MV_ERR_INVALID);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV10 a remapped claim keeps its domain whatever it touches",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "return !any || mine ? own : site_domain;",
+      "new": "return own;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV11 a dynamic count whole-writes",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "bool whole_write(const Claim &c, const Res &r) { return c.count >= r.count && !c.dyn; }",
+      "new": "bool whole_write(const Claim &c, const Res &r) { return c.count >= r.count; }"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV12 an in-place update replayed",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    if (c.writes(c.rd[j])) return \"an in-place update\";",
+      "new": "    if (false) return \"an in-place update\";"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV13 an ordered claim replayed",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (atomic_opcode(c.opcode) || c.hazard != BCIR_MV_UNIQUE)",
+      "new": "if (atomic_opcode(c.opcode))"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV14 a reduction's bound one ULP",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "int64_t base = c.op.substr(0, 7) == \"reduce.\" ? n : 1;",
+      "new": "int64_t base = 1;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV15 a codec's step not counted",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "  if (bits > 0) base = add64(base, 1);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV16 a remat certificate a count off",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "  json_int(o, p.count);",
+      "new": "  json_int(o, p.count + 1);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV17 an accuracy certificate's readers unsorted",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "std::stable_sort(readers.begin(), readers.end(), [](const Claim *a, const Claim *b) { return a->id < b->id; });",
+      "new": "std::stable_sort(readers.begin(), readers.end(), [](const Claim *a, const Claim *b) { return a->id > b->id; });"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV18 a copy's episode not counted",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "  e = add64(e, 1);",
+      "new": "  e = add64(e, 0);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV19 a lossy copy fresh for a move",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (it->second.version == v && (it->second.exact || !exact_only)) out.push_back(it->first.second);",
+      "new": "if (it->second.version == v) out.push_back(it->first.second);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV20 a staged hop keeps its route's kind",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "int32_t hop_kind = n == 1 || (last && kind == BCIR_MV_EVICTED) ? kind : BCIR_MV_STAGED;",
+      "new": "int32_t hop_kind = kind;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV21 every hop carries the writeback",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "last ? coherence : BCIR_MV_NONE, v, bytes_of(res), -1, bits, cert, Opt(), Opt(), 0u};",
+      "new": "coherence, v, bytes_of(res), -1, bits, cert, Opt(), Opt(), 0u};"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV22 a compressed count rounded down",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "int64_t ceil = add64(add64(mul64(q, bits), whole), rem > 0 ? 1 : 0);",
+      "new": "int64_t ceil = add64(mul64(q, bits), whole);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV23 a move not ordered after its source's writer",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      after(phase, writer_of(src));\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV24 a version its own phase produced crosses banks",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (v > 0 && pid_of_.at(v_.producer.at({f.rid, v})) == pid) refuse(BCIR_MV_R_SAME_PHASE, claim.id, f.rid);",
+      "new": "(void)pid_of_;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV25 a producer of two resources replayed",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "bool ok = !*replay_unsafe(m_, p) && p.nwr == 1;",
+      "new": "bool ok = !*replay_unsafe(m_, p);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV26 a staged transfer compressed",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (compress_.count(f.rid) && s_.codec_of(f.rid) && r.size() == 2 && next_writer_site(index, f.rid) != site) {",
+      "new": "if (compress_.count(f.rid) && s_.codec_of(f.rid) && next_writer_site(index, f.rid) != site) {"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV27 a compressed copy its next writer writes",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "&& next_writer_site(index, f.rid) != site",
+      "new": "&& true"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV28 a lossy copy serves a replay",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (it != state_.end() && it->second.version == version) return it->second.exact;",
+      "new": "if (it != state_.end() && it->second.version == version) return true;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV29 a writeback always direct",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "hops(phase, rid, r, kind >= 0 ? kind : move_kind(s_, r), BCIR_MV_WRITEBACK, true, 0, 0);",
+      "new": "hops(phase, rid, r, kind >= 0 ? kind : BCIR_MV_DIRECT, BCIR_MV_WRITEBACK, true, 0, 0);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV30 an evicted recomputable sole copy dropped unwritten",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if ((only && cls == BCIR_MV_MUTABLE) || (only && cls == BCIR_MV_RECOMPUTABLE && !remat_.count(ev.rid))) {",
+      "new": "if (only && cls == BCIR_MV_MUTABLE) {"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV31 a reload not ordered after the eviction",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      after(inbound(pid), freed_by);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV32 a whole write's reuse not ordered",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "          if (st != state_.end()) reuse(pid, st->second.copy);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV33 a home already final written back again",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (st != state_.end() && st->second.copy == rid && st->second.version == cur_[rid]) continue;",
+      "new": "if (st != state_.end() && st->second.version == cur_[rid]) continue;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV34 an outbound phase outside its anchor's chains",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (std::find(ph.deps, ph.deps + ph.ndeps, anchor) != ph.deps + ph.ndeps) after(ph.id, o);\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV35 a reused copy's landing left unordered",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    order_landed();\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV36 an order the graph implies added again",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (reaches(deps, reader, writer)) continue;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV37 a certificate naming the resource's readers, not the copy's",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        auto it = readers.find(mv.dst_copy);",
+      "new": "        auto it = readers.find(mv.rid);"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV38 a window's last reader, not its first",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "          mv.before = order[i]->id;\n          break;",
+      "new": "          mv.before = order[i]->id;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV39 a pinned claim free of its restriction",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "bool home = !allowed || std::find(allowed->begin(), allowed->end(), base.at(c.id)) != allowed->end();",
+      "new": "bool home = true;"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV40 evictions in bank index order",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    return s.before(a.bank, b.bank);\n  });",
+      "new": "    return a.bank < b.bank;\n  });"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV41 a copy live only where it is written",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      for (int64_t r : c.rd) touch(r, pos.at(ph.id));\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV42 a bank full when exactly filled",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "if (Wide(f.s.banks[b].allocatable) < used) {",
+      "new": "if (!(used < Wide(f.s.banks[b].allocatable))) {"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV43 a victim busy in its inbound phase",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    if (p.role == BCIR_MV_IN && p.anchor == target) busy.insert(pos.at(p.id));\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV44 Belady's victim the nearest reuse",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "bool better = !have || nxt > bn || (nxt == bn && (size > bsize || (size == bsize && x.rid < brid)));",
+      "new": "bool better = !have || nxt < bn || (nxt == bn && (size > bsize || (size == bsize && x.rid < brid)));"
+    },
+    {
+      "expects": "test_the_cpp_transform_and_fit_are_the_oracles",
+      "label": "MV45 one eviction round short",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "  for (size_t round = 0; round <= max_evictions; round++) {",
+      "new": "  for (size_t round = 0; round < max_evictions; round++) {"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV46 a forged spec hash bound",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (plan_.spec_hash != spec_digest(s_, mr_)) f_.add(11, BCIR_MV_D_SPEC_HASH, {});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV47 a phase declared twice judged",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (nphase[pid] > 1) f_.add(2, BCIR_MV_D_PHASE_TWICE, {pid, nphase[pid]});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV48 a claim declared twice judged",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (nclaim[cid] > 1) f_.add(3, BCIR_MV_D_CLAIM_TWICE, {cid, nclaim[cid]});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV49 a source claim moved to another phase",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (pid != spid || !remapped(o, c, c.id)) {",
+      "new": "        if (!remapped(o, c, c.id)) {"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV50 a remapped claim's domain anything",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    return d == c.domain;\n  }",
+      "new": "    return true;\n  }"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV51 a copy holding two resources",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    if (!fresh && it->second != lrid) f_.add(1, BCIR_MV_D_HOLDS_BOTH, {where, cid, rid, it->second, lrid});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV52 a move's opcode unchecked",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": " || c.opcode != kAdd || c.nrd != 1 || c.nwr != 1) {",
+      "new": " || c.nrd != 1 || c.nwr != 1) {"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV53 a copy in an isolated domain",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (res.domain == BCIR_MV_MMIO) {\n        f_.add(1, BCIR_MV_D_COPY_ISOLATED, {res.rid, l->second});\n        continue;\n      }\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV54 a touched resource without a lifetime",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        f_.add(9, BCIR_MV_D_NO_LIFETIME, {rid});\n        continue;",
+      "new": "        continue;"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV55 a race across a transitive order",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (it != before.end()) seen.insert(it->second.begin(), it->second.end());\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV56 a claim across two sites",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (banks.size() > 1) f_.add(2, BCIR_MV_D_TWO_SITES, {cid});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV57 an implicit cross-tier access",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (c.op.substr(0, kMovePrefix.size()) != kMovePrefix) f_.add(2, BCIR_MV_D_CROSS_TIER, {c.id});\n        else ",
+      "new": "        "
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV58 a move misspelled",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (c.op != std::string_view(want)) f_.add(3, BCIR_MV_D_SPELLED, {cid});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV59 a route that skips its hop",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (!through || !declared) f_.add(11, BCIR_MV_D_ROUTE, {cid});",
+      "new": "      if (!declared) f_.add(11, BCIR_MV_D_ROUTE, {cid});"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV60 an edge at an offset",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (!fits || mv.size != whole || mv.offset != 0) f_.add(11, BCIR_MV_D_WHOLE, {cid, mv.rid});",
+      "new": "      if (!fits || mv.size != whole) f_.add(11, BCIR_MV_D_WHOLE, {cid, mv.rid});"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV61 a compressed edge's kind its route's",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (mv.bits) want_kind = BCIR_MV_COMPRESSED;\n      else if",
+      "new": "      if"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV62 a read of the wrong version",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "          if (held(b) != want) f_.add(4, BCIR_MV_D_READ_VERSION, {o.id, arg(held(b)), a, want});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV63 a claim's second name judged after its first lands",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "          landed.push_back({a, b});\n        }\n        for (auto [a, b] : landed) {\n          held_[b] = v_.writes.at({o.id, a});\n          approx_.erase(b);\n        }",
+      "new": "          held_[b] = v_.writes.at({o.id, a});\n          approx_.erase(b);\n        }"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV64 a certificate re-derived for a version never written",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (w != v_.writes.end() && mv.cert != replay_certificate(src_, v_, p, mv.rid, mv.dst, mr_))",
+      "new": "        if (mv.cert != replay_certificate(src_, v_, p, mv.rid, mv.dst, mr_))"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV65 an edge's version unchecked",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (held(src) != mv.version) f_.add(11, BCIR_MV_D_EDGE_VERSION, {c.id, mv.version, arg(held(src))});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV66 a home that never reaches its final version",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        f_.add(5, BCIR_MV_D_FINAL, {rid, arg(held(rid)), final_});",
+      "new": "        (void)final_;"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV67 a compressed copy feeding a move onward",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "          if (j > index_.at(cid) && !src_claims_.count(id)) onward.push_back(id);",
+      "new": "          (void)j;"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV68 a window unchecked",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (got_after != after || got_before != before)\n",
+      "new": "      if (false)\n"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV69 an exact reload after a lossy copy thrash",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "filled.insert_or_assign(claim_dst(cid), std::make_pair(mv.version, mv.bits));",
+      "new": "filled.insert_or_assign(claim_dst(cid), std::make_pair(mv.version, 0));"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV70 a lifetime past its bank",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        f_.add(9, BCIR_MV_D_PAST_BANK, {lt.rid});",
+      "new": "        (void)lt;"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "MV71 the deadline unchecked",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    if (s_.deadline && plan_.makespan > s_.deadline) f_.add(10, BCIR_MV_D_DEADLINE, {plan_.makespan, s_.deadline});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV72 the key compares sites by bank index",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (a.sites[i] != b.sites[i]) return s_.banks[a.sites[i]].name < s_.banks[b.sites[i]].name;",
+      "new": "      if (a.sites[i] != b.sites[i]) return a.sites[i] < b.sites[i];"
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV73 the key blind to the serial Sigma",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    if (a.serial != b.serial) return a.serial < b.serial;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV74 the exact search without remats",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        for (const auto &rm : subsets_r)",
+      "new": "        for (const auto &rm : vec<vec<int64_t>>(1, vec<int64_t>(mr_), mr_))"
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV75 the search one evaluation past its budget",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "            if (evaluated >= budget) break;",
+      "new": "            if (evaluated > budget) break;"
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV76 the baselines not counted",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    uint64_t evaluated = 3;",
+      "new": "    uint64_t evaluated = 0;"
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV77 the sequential tie-break blind to the home",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "        if (!have || cost < bc || (cost == bc && (off < boff || (off == boff && s_.banks[b].name < s_.banks[best].name)))) {\n          have = true;\n          bc = cost;\n          best = b;\n        }\n      }\n      out[c.id] = best;\n    }\n    return out;\n  }\n\n  // `greedy_sites`",
+      "new": "        if (!have || cost < bc || (cost == bc && s_.banks[b].name < s_.banks[best].name)) {\n          have = true;\n          bc = cost;\n          best = b;\n        }\n      }\n      out[c.id] = best;\n    }\n    return out;\n  }\n\n  // `greedy_sites`"
+    },
+    {
+      "expects": "test_the_cpp_planner_is_the_oracles",
+      "label": "MV78 a transfer priced where the resource is fresh",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "          if (!fresh.at(r).count(b)) cost += transfer(r, pid);",
+      "new": "          cost += transfer(r, pid);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "MV79 a plan past the deadline priced",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "    if (s_.deadline && makespan > s_.deadline) return;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "MV80 a key twice in a choice taken",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "      if (!c.sites.emplace(in->sites[i].claim, in->sites[i].bank).second) fail(BCIR_MV_ERR_INVALID);",
+      "new": "      c.sites.insert_or_assign(in->sites[i].claim, in->sites[i].bank);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "MV81 a refused allocation INVALID",
+      "path": "runtime/cpp/bcir_movement.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_MV_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_MV_ERR_INVALID;"
+    }
+  ]
+}

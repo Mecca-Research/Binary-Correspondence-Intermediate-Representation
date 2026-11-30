@@ -626,7 +626,7 @@ Gate: new metrics, plus **no regression** on every row above.
 | `exact` The plan carries what moves | no edge; the parent's codec had no move tail | **met** — ExecutionPlan v3 (move tail + source/spec binding, append-only): `movement.roundtrip.mismatch` 9 → **0**; both rails verdict for verdict, `movement.parity.mismatch` 11 → **0**; the ASN.1 projection held to the wire laws, `movement.asn1.accepted` 18 → **0** |
 | `exact` No regression | — | **held** — a plan that moves nothing is the parent's byte for byte (`movement.identity.drift` **0**); every existing row unchanged |
 
-What landed (S5-C; the reference is [`BCIR_DATA_MOVEMENT.md`](../kernel/BCIR_DATA_MOVEMENT.md)):
+What landed (S5-C; the reference is [`BCIR_DATA_MOVEMENT.md`](../kernel/BCIR_DATA_MOVEMENT.md); since PORT-6, 2026-11-30, the transform, the laws and the planner's search also run in the hosted C++ library, `runtime/cpp/bcir_movement.cpp`, case for case with the oracle):
 
 - **A module transform, not a second scheduler.** The optimizer chooses each claim's site and
   transforms M into M′ -- explicit move claims over copy resources, in inbound/outbound/final

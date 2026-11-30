@@ -313,6 +313,61 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-30 — PORT-6, twelfth slice: data movement as a checked transformation (`kbcir.movement`) in the
+  hosted C++ library; N5 complete.**
+  - **What it was.** G8's movement -- the route between banks, the spec's digest, the transform M → M′ with its
+    copies, moves, remats, writebacks and compressed transfers, the capacity loop's Belady evictions, MV1–MV11 and
+    the joint planner -- ran in Python only, the last of N5's solvers to.
+  - **What it is.** `runtime/cpp/bcir_movement.cpp` behind `bcir_movement.h`, over PORT-5's arena and errors and the
+    runtime's one SHA-256:
+    - `best_route` and `move_kind`, `spec_digest` over the oracle's canonical JSON;
+    - `transform`'s single pass -- sites, remats, compressed transfers and forced evictions -- and `price`'s
+      capacity loop, every refusal by the reason the oracle's `ValueError` gives and what it names;
+    - `verify_movement` (MV1–MV11, in the oracle's order) as a list of findings, each its law, the message it stands
+      for and the integers that message carries;
+    - `plan_movement`'s exact enumeration and greedy search with every baseline, priced through three callbacks.
+  - **Changes of representation, none of meaning.** The oracle's unbounded integers are 64 bits, a route's summed
+    latency and a sum of prices held exactly in a two-limb integer, anything past them refused
+    (`BCIR_MV_ERR_RANGE`); a compressed count is computed without its product. The planner prices through the
+    caller: the parity test serves the oracle's own `price`, `standalone_cost` and transfer units from a table the
+    library may only read, so the search is the library's and no price is.
+  - **Evidence.** `test_cpp_movement.py`: `test_movement FILE` prints the oracle's answer over 23,922 cases -- 10,748
+    transforms and fits (four seeds of generated modules, and the oracle's PORT-6 witnesses, which
+    `movement_fixtures.port_witnesses` now builds for the oracle's own tests too), 12,888 verdicts over the plans the
+    oracle mints and forgeries of each (every law found), 286 plans, exact and greedy (three seeds, and the fixtures
+    under a deadline their best plan meets). Over a corpus four times as large, drawn from fresh seeds, the library
+    and the oracle agreed on all 63,082 cases. `test_movement.cpp` holds the facade's contracts and every allocation
+    refused in turn; `fuzz_movement.cpp` holds every transform the capacity loop accepts from a race-free module
+    lawful under the library's own laws and one bent edge found (6,000 inputs: 1,372 transforms, 851 held lawful), the
+    planner no worse than a feasible baseline, and determinism, under libFuzzer (200,000 runs, no finding), ASan and
+    UBSan.
+  - **What the port found.** Ten oracle defects, each fixed on both rails with a test that fails before the fix
+    and passes after (`test_movement.py`): a remat of a producer that never wrote its resource crashed MV7; a phase
+    declared twice in M′ hid a rogue claim, and a claim declared twice drew the wrong law; a compressed copy could
+    be written by the next writer; a replay could read a lossy copy; a copy two unordered phases share raced; a
+    pinned claim ignored the spec's site restriction; a claim naming one resource twice was judged against its own
+    first landing; an exact reload after a lossy copy was flagged as thrash; a site restriction could name a device
+    bank. One more test pins a producer of two resources as never replayed (no defect: the C++ sweep needed its
+    witness). The standing fault `movement.json`'s MV7 row was re-anchored on the fixed line.
+  - **What the sweep found.** Eighteen rows survived the first pass, 63 of 81 RED. A mutant hunt built each survivor
+    and held it to the oracle over 63,082 fresh cases, on which the unmutated library agreed with the oracle every
+    time. Six were separated there, in draws one seed's corpus missed (a staged hop's kind, a compressed count rounded
+    down, a staged transfer compressed, an in-place producer replayed, the planner's key by bank index or blind to the
+    serial Sigma), so the transform and plan tests now draw four and three seeds. Five needed inputs no generated
+    module reaches: a lossy copy where a remat would replay, a claim naming its resource twice, an exact reload after
+    a lossy copy and a producer of two resources, which the oracle's PORT-6 witnesses now carry into the parity corpus
+    (`port_witnesses`, shared with the oracle's tests), and a source claim moved to another phase, now a forgery.
+    Three are the library's own guards, which no spec or price the oracle can produce reaches (a codec of no bit, a
+    device bank in a site restriction, a plan past the deadline that its pricing calls feasible): they are contracts
+    now. Four were equivalent or unreachable and were replaced by rows that bite: a claim with no tolerance (the
+    accuracy bound is never below one ULP), a remat or move among a certificate's readers (only original claims read a
+    compressed copy), a victim chosen twice (never met in any fit) and the local search keeping a tie (the key is a
+    total order); in their place the codec's step not counted, a certificate naming the resource's readers, one
+    eviction round short, and the search one evaluation past its budget. All 18 RED on the second pass, and the
+    oracle's own `movement.json` 51 of 51 over the fixed oracle.
+  - **Standing faults.** `cpp-movement.json`, 81 rows, each swept RED. The inventory's C++ twins gain
+    `kbcir.movement`: every module of N5 now has one.
+
 - **2026-11-30 — PORT-6, eleventh slice: typed regions over the claim DAG (`kbcir.regions`, `kbcir.polyhedral`)
   in the hosted C++ library.**
   - **What it was.** G6's region layer -- affine runs with their access maps and dependence distances, G23's SDF and

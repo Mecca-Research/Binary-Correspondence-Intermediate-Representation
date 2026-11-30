@@ -121,8 +121,8 @@
       "label": "MV7: a remat's certificate is not re-derived",
       "expects": "movement.laws.accepted",
       "path": "bcir/kbcir/movement.py",
-      "old": "            if mv.cert != replay_certificate(source, versions, p.id, mv.rid, mv.dst_bank):",
-      "new": "            if False:"
+      "old": "            if want is not None and mv.cert != replay_certificate(",
+      "new": "            if False and mv.cert != replay_certificate("
     },
     {
       "label": "MV7: a producer need not be replay-safe to be rematerialized",

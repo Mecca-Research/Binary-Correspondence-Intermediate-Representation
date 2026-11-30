@@ -490,6 +490,7 @@ _MODULES = [
     "bcir.tests.test_cpp_objectives",
     "bcir.tests.test_cpp_scope",
     "bcir.tests.test_cpp_regions",
+    "bcir.tests.test_cpp_movement",
     "bcir.tests.test_asn1_simd_hosts",
     "bcir.tests.test_asn1_graph",
     "bcir.tests.test_asn1_program",

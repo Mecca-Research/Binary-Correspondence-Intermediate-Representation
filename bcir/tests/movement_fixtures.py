@@ -48,6 +48,7 @@ Rows (`measure`), each `exact`:
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 
 from ..frontends.models.assessment import BankEnvelope, HardwareEnvelope, LinkEnvelope
@@ -766,3 +767,628 @@ def measure(baseline: str | None = None, cc: bool = True) -> dict[str, float]:
             if exe is not None:
                 rows["movement.parity.mismatch"] = float(parity_mismatch(exe, tmp))
     return rows
+
+
+# --- generated modules, choices and forged transforms (PORT-6's parity corpus, and the oracle's own laws) ---------
+
+
+_POOL = (
+    ("hbm", "HBM", "accel"),
+    ("vram", "VRAM", "gpu"),
+    ("ssd", "NVM", "storage"),
+    ("cxl", "CXL", "fabric"),
+    ("regs", "MMIO", "device"),
+    ("dram", "RAM", "host2"),
+)
+
+
+def _gen_hardware(rng: random.Random) -> HardwareEnvelope:
+    def bank(name, domain, channel):
+        cap = rng.choice([1 << 30, 1 << 30, 1 << 20, 1 << 16, 3 * (1 << 14) + 4096, 1 << 14, 4096])
+        return BankEnvelope(
+            name, domain, channel, cap, cap, 1 << 30, 1 << 30, rng.choice([16, 64, 64, 256, 4096])
+        )
+
+    banks = [bank("ram", "RAM", "host")]
+    for name, domain, channel in _POOL:
+        if rng.random() < (0.8 if name == "hbm" else 0.3):
+            banks.append(bank(name, domain, channel))
+    rng.shuffle(banks)
+    links = []
+    names = [b.name for b in banks if b.domain != "MMIO"]
+    for a in names:
+        for b in names:
+            if a != b and rng.random() < (0.9 if {a, b} <= {"ram", "hbm"} else 0.5):
+                links.append(LinkEnvelope(a, b, 1 << 30, rng.choice([0, 100, 1000, 1000, 5000])))
+    rng.shuffle(links)
+    return HardwareEnvelope("gen", "x86_64", tuple(banks), tuple(links), ())
+
+
+def _gen_module(rng: random.Random, hw: HardwareEnvelope) -> Module:
+    domains = sorted({b.domain for b in hw.banks})
+    m = Module(name=rng.choice(["gen", "mv"]))
+    rids = rng.sample(range(1, 48), rng.randint(2, 6))
+    for rid in rids:
+        dom = Domain[rng.choice(domains)] if rng.random() > 0.04 else Domain.CXL
+        n = rng.choice([1, 16, 256, 1024, 4096, 1 << 14])
+        m.add_resource(
+            Resource(
+                rid,
+                dom,
+                rng.choice([1, 2, 4, 8]),
+                (n,),
+                align=rng.choice([16, 64, 64]),
+                map_gen=rng.randint(0, 2),
+                data_gen=rng.randint(0, 2),
+                name=rng.choice(["", f"R{rid}"]),
+            )
+        )
+    ids = iter(rng.sample(range(100, 400), 24))
+    pids = rng.sample(range(0, 24), rng.randint(1, 4))
+    ops = ("vector.add", "reduce.sum", "vector.scale", "quantize.q8", "vector.copy")
+    for i, pid in enumerate(pids):
+        deps = tuple(p for p in pids[:i] if rng.random() < 0.7)
+        claims = []
+        for _ in range(rng.randint(1, 3)):
+            rd = tuple(rng.sample(rids, rng.randint(0, 2)))
+            wr = tuple(rng.sample(rids, 1)) if (not rd or rng.random() < 0.8) else ()
+            if rng.random() < 0.15 and rd:
+                wr = (rd[0],)  # an in-place update
+            touched = [m.resources[r] for r in (*wr, *rd)]
+            mmio = any(r.domain == Domain.MMIO for r in touched)
+            first = touched[0] if touched else None
+            count = first.count if first else 1
+            if rng.random() < 0.2:
+                count = max(1, count // 2)  # a partial write
+            domain = Domain.MMIO if mmio else (first.domain if first else Domain.RAM)
+            claims.append(
+                Claim(
+                    id=next(ids),
+                    opcode=rng.choice(
+                        [Opcode.ADD, Opcode.ADD, Opcode.MUL, Opcode.LOAD, Opcode.STORE]
+                    )
+                    if rng.random() > 0.08
+                    else rng.choice([Opcode.ATOMIC_ADD, Opcode.BARRIER]),
+                    count=count,
+                    rd=rd,
+                    wr=wr,
+                    op="mmio.write"
+                    if mmio
+                    else (
+                        "mem.move.raw" if len(rd) == 2 and rng.random() < 0.15 else rng.choice(ops)
+                    ),
+                    domain=domain,
+                    volatile=mmio and rng.random() < 0.7,
+                    dynamic=rng.random() < 0.06,
+                    hazard="barriered" if mmio else ("unique" if rng.random() > 0.05 else "atomic"),
+                    tolerance_ulp=rng.choice([0, 0, 4, 8, 100]),
+                )
+            )
+        m.add_phase(Phase(pid, deps, claims))
+    return m
+
+
+def _gen_spec(rng: random.Random, hw: HardwareEnvelope, m: Module):
+    from ..kbcir.movement import MovementSpec
+
+    written = {r for ph in m.phases for c in ph.claims for r in c.wr}
+    classes, codecs, remat, homes, sites = [], [], [], [], []
+    by_domain: dict = {}
+    for b in hw.banks:
+        by_domain.setdefault(b.domain, []).append(b.name)
+    for rid, res in m.resources.items():
+        if rid not in written and rng.random() < 0.6:
+            classes.append((rid, "immutable"))
+        elif rid in written and rng.random() < 0.35:
+            classes.append((rid, "recomputable"))
+            if rng.random() < 0.7:
+                remat.append(rid)
+        elif rng.random() < 0.1:
+            classes.append((rid, rng.choice(["mutable", "immutable"])))
+        if rng.random() < 0.3:
+            codecs.append((rid, rng.randint(4, 16)))
+        banks = by_domain.get(res.domain.name, [])
+        if len(banks) > 1 or (banks and rng.random() < 0.1):
+            homes.append((rid, rng.choice(banks)))
+    compute = sorted(b.name for b in hw.banks if b.domain != "MMIO")
+    for ph in m.phases:
+        for c in ph.claims:
+            if rng.random() < 0.2:
+                allowed = rng.sample(compute, rng.randint(1, len(compute)))
+                if rng.random() < 0.05:
+                    allowed.append(allowed[0])
+                sites.append((c.id, tuple(allowed)))
+    return MovementSpec(
+        hw,
+        homes=tuple(homes),
+        classes=tuple(classes),
+        codecs=tuple(codecs),
+        sites=tuple(sites),
+        deadline=0,
+        remat=tuple(remat),
+        max_hops=rng.choice([1, 2, 3, 3, 3]),
+    )
+
+
+def _gen_stream(rng: random.Random):
+    """Weights cycled through an accelerator bank that holds fewer of them than the cycle reads: forced evictions,
+    writebacks of the mutable ones, reloads, and now and then a bank too small for any of it."""
+    from ..kbcir.movement import MovementSpec
+
+    n, size = rng.randint(2, 5), rng.choice([1 << 10, 1 << 12, 1 << 14])
+    held = rng.randint(1, n)
+    elem = rng.choice([1, 4])
+    hbm = held * size * elem + size * elem + rng.choice([0, 0, 4096, size * elem // 2])
+    banks = (
+        BankEnvelope("ram", "RAM", "host", 1 << 30, 1 << 30, 1 << 30, 1 << 30, 64),
+        BankEnvelope("hbm", "HBM", "accel", hbm, hbm, 1 << 30, 1 << 30, rng.choice([64, 64, 256])),
+    )
+    links = (LinkEnvelope("ram", "hbm", 1 << 30, 1000), LinkEnvelope("hbm", "ram", 1 << 30, 1000))
+    hw = HardwareEnvelope("stream", "x86_64", banks, links, ())
+    m = Module(name="stream")
+    for i in range(n):
+        m.add_resource(Resource(1 + i, Domain.RAM, elem, (size,), name=f"W{i}"))
+    m.add_resource(Resource(50, Domain.HBM, elem, (size,), name="acc"))
+    order = [rng.randrange(n) for _ in range(rng.randint(n, 3 * n))]
+    for k, i in enumerate(order):
+        write = rng.random() < 0.3
+        claim = Claim(
+            id=100 + k,
+            opcode=Opcode.ADD,
+            count=size,
+            rd=(1 + i, 50),
+            wr=(1 + i,) if write else (50,),
+            op="vector.add",
+            domain=Domain.RAM if write else Domain.HBM,
+        )
+        m.add_phase(Phase(k, (k - 1,) if k else (), [claim]))
+    written = {c.wr[0] for ph in m.phases for c in ph.claims}
+    classes = tuple(
+        (
+            1 + i,
+            rng.choice(["mutable", "recomputable"])
+            if 1 + i in written
+            else rng.choice(["immutable", "mutable"]),
+        )
+        for i in range(n)
+    )
+    remat = tuple(r for r, cls in classes if cls == "recomputable" and rng.random() < 0.5)
+    sites = tuple((100 + k, ("hbm",)) for k in range(len(order)) if rng.random() < 0.8)
+    return m, MovementSpec(hw, classes=classes, sites=sites, remat=remat)
+
+
+def _gen_remat(rng: random.Random):
+    """Temporaries produced at home and read in another bank, recomputable and declared for replay: remats whose
+    producers read what they read, at the versions they first read, some through a remat of their own."""
+    from ..kbcir.movement import MovementSpec
+
+    n = rng.choice([1 << 10, 1 << 14])
+    banks = (
+        BankEnvelope("ram", "RAM", "host", 1 << 30, 1 << 30, 1 << 30, 1 << 30, 64),
+        BankEnvelope("hbm", "HBM", "accel", 1 << 30, 1 << 30, 1 << 30, 1 << 30, 64),
+    )
+    links = (LinkEnvelope("ram", "hbm", 1 << 30, 1000), LinkEnvelope("hbm", "ram", 1 << 30, 1000))
+    hw = HardwareEnvelope("remat", "x86_64", banks, links, ())
+    m = Module(name="remat")
+    m.add_resource(Resource(1, Domain.HBM, 4, (n,), name="x"))
+    m.add_resource(Resource(2, Domain.RAM, 4, (n,), name="t"))
+    m.add_resource(Resource(3, Domain.RAM, 4, (n,), name="u"))
+    m.add_resource(Resource(4, Domain.HBM, 4, (n,), name="y"))
+    m.add_resource(Resource(5, Domain.RAM, 4, (16,), name="s"))
+    claims = [
+        Claim(
+            id=10,
+            opcode=Opcode.MUL,
+            count=n,
+            rd=(1,),
+            wr=(2,),
+            op="vector.square",
+            domain=Domain.RAM,
+        ),
+        Claim(
+            id=11,
+            opcode=Opcode.ADD,
+            count=n,
+            rd=(2,),
+            wr=(3,),
+            op="vector.scale",
+            domain=Domain.RAM,
+        ),
+        Claim(
+            id=12, opcode=Opcode.ADD, count=n, rd=(3,), wr=(5,), op="reduce.sum", domain=Domain.RAM
+        ),
+        Claim(
+            id=13,
+            opcode=Opcode.ADD,
+            count=n,
+            rd=rng.choice([(3, 1), (2, 1), (3, 2)]),
+            wr=(4,),
+            op="vector.add",
+            domain=Domain.HBM,
+        ),
+    ]
+    if rng.random() < 0.3:
+        claims[1] = replace(claims[1], dynamic=True)  # a producer no replay may certify
+    if rng.random() < 0.2:
+        claims[0] = replace(claims[0], hazard="atomic")
+    for k, c in enumerate(claims):
+        m.add_phase(Phase(k, (k - 1,) if k else (), [c]))
+    classes = [(1, "immutable"), (2, "recomputable"), (3, rng.choice(["recomputable", "mutable"]))]
+    remat = tuple(r for r in (2, 3) if rng.random() < 0.8)
+    sites = ((10, ("ram",)), (11, ("ram",)), (12, ("ram",)), (13, ("hbm",)))
+    codecs = ((3, 8),) if rng.random() < 0.4 else ()
+    return m, MovementSpec(hw, classes=tuple(classes), remat=remat, sites=sites, codecs=codecs)
+
+
+def _gen_fanout(rng: random.Random):
+    """Phases the module leaves unordered, each reading one shared resource in the same bank: the first lands the
+    copy, the others reuse it, and each must run after the landing; now and then a later phase joins them."""
+    from ..kbcir.movement import MovementSpec
+
+    n = rng.choice([1 << 10, 1 << 14])
+    hw = hardware(hbm=rng.choice([1 << 30, 1 << 30, 3 * 4 * n + 4096]))
+    m = Module(name="fanout")
+    m.add_resource(Resource(1, Domain.RAM, 4, (n,), name="x"))
+    k = rng.randint(2, 4)
+    for i in range(k):
+        m.add_resource(Resource(10 + i, Domain.HBM, 4, (n,), name=f"y{i}"))
+    for i in range(k):
+        claim = Claim(
+            id=100 + i,
+            opcode=Opcode.ADD,
+            count=n,
+            rd=(1,),
+            wr=(10 + i,),
+            op="vector.scale",
+            domain=Domain.HBM,
+        )
+        m.add_phase(Phase(i, (), [claim]))
+    if rng.random() < 0.5:
+        m.add_resource(Resource(20, Domain.HBM, 4, (n,), name="z"))
+        m.add_phase(
+            Phase(
+                k,
+                tuple(range(k)),
+                [
+                    Claim(
+                        id=100 + k,
+                        opcode=Opcode.ADD,
+                        count=n,
+                        rd=tuple(10 + i for i in range(k)),
+                        wr=(20,),
+                        op="vector.add",
+                        domain=Domain.HBM,
+                    )
+                ],
+            )
+        )
+    classes = ((1, rng.choice(["immutable", "mutable"])),)
+    sites = tuple((100 + i, ("hbm",)) for i in range(k) if rng.random() < 0.7)
+    return m, MovementSpec(hw, classes=classes, sites=sites)
+
+
+def generated_corpus(seed: int, n: int) -> list:
+    """`[(name, module, spec)]`: the movement corpus and `n` generated modules under generated specs -- two in five
+    drawn at random, the rest streams, recomputable temporaries and fan-outs."""
+    out = [(name, module, spec) for name, module, spec in fixtures()]
+    rng = random.Random(seed)
+    while len(out) < 11 + n:
+        family = rng.random()
+        try:
+            if family < 0.2:
+                module, spec = _gen_stream(rng)
+            elif family < 0.4:
+                module, spec = _gen_remat(rng)
+            elif family < 0.6:
+                module, spec = _gen_fanout(rng)
+            else:
+                hw = _gen_hardware(rng)
+                module = _gen_module(rng, hw)
+                spec = _gen_spec(rng, hw, module)
+        except ValueError:
+            continue
+        out.append((f"gen{len(out)}", module, spec))
+    return out
+
+
+def generated_choices(rng: random.Random, module, spec, k: int) -> list:
+    """`k` choices `(sites, remat, compress)`: `default_sites` first, then sites drawn from `site_choices`, now and
+    then one a claim may not take or one left out."""
+    from ..kbcir.movement import site_choices
+
+    out = [(None, (), ())]
+    try:
+        choices = site_choices(module, spec)
+    except ValueError:
+        return out
+    banks = [b.name for b in spec.hardware.banks]
+    for _ in range(k):
+        sites = {
+            cid: rng.choice(allowed or banks) for cid, allowed in choices.items()
+        }  # none: a refusal
+        if sites and rng.random() < 0.05:
+            sites[rng.choice(sorted(sites))] = rng.choice(banks)
+        if sites and rng.random() < 0.03:
+            del sites[rng.choice(sorted(sites))]
+        remat = tuple(r for r in spec.remat if rng.random() < 0.6)
+        compress = tuple(r for r, _bits in spec.codecs if rng.random() < 0.6)
+        out.append((sites, remat, compress))
+    return out
+
+
+def generated_evictions(rng: random.Random, module, spec) -> list:
+    banks = [b.name for b in spec.hardware.banks]
+    rids = sorted(module.resources)
+    pids = [ph.phase_id for ph in module.phases]
+    from ..kbcir.movement import Eviction
+
+    return [
+        Eviction(rng.choice(rids), rng.choice(banks), rng.choice(pids))
+        for _ in range(rng.randint(1, 3))
+    ]
+
+
+def fitted(module: Module, spec, sites, remat=(), compress=(), max_evictions: int = 64):
+    """`price`'s first half: the transform with Belady's evictions until every bank holds its copies, or None."""
+    from ..kbcir.movement import _overflow, _victim, copy_intervals, transform
+
+    evictions: list = []
+    for _ in range(max_evictions + 1):
+        try:
+            tr = transform(module, spec, sites, remat=remat, compress=compress, evictions=evictions)
+        except ValueError:
+            return None
+        intervals = copy_intervals(tr)
+        over = _overflow(tr, intervals)
+        if over is None:
+            return tr
+        ev = _victim(tr, intervals, *over)
+        if ev is None or ev in evictions:
+            return None
+        evictions.append(ev)
+    return None
+
+
+def described(tr):
+    """A plan that describes a transform and nothing else: one edge per move or remat, every copy M' touches at
+    offset 0 of its bank, bound to M and the spec (or, when nothing moved, M's own plan's binding)."""
+    from ..gem.execution_plan import ExecutionPlan, Lifetime
+    from ..kbcir.movement import PricedMovement, _aligned_bytes, movement_edges, source_digest
+    from ..kbcir.provenance import digest_of
+
+    edges = movement_edges(PricedMovement(tr, None, 0, 0, None))
+    touched = {r for ph in tr.module.phases for c in ph.claims for r in (*c.rd, *c.wr)}
+    lifetimes = []
+    for r in sorted(touched):
+        res = tr.module.resources[r]
+        if r in tr.copies and res.domain != Domain.MMIO:
+            bank = tr.spec.hardware.bank(tr.copies[r].bank)
+            lifetimes.append(
+                Lifetime(r, bank.name, 0, _aligned_bytes(res, bank), bank.alignment, 0, 0)
+            )
+    plan = ExecutionPlan(moves=edges, lifetimes=lifetimes)
+    if edges or tr.module != tr.source:
+        plan.source_hash, plan.spec_hash = source_digest(tr.source), tr.spec.digest()
+    else:
+        plan.module_hash = digest_of(tr.source)
+    return plan
+
+
+def forged_witnesses():
+    """`[(name, source, spec, module, plan)]`: three forged transforms the oracle mis-answered before PORT-6 --
+    a remat edge re-pointed at a producer that wrote no version of what it lands (a traceback), a phase declared
+    twice with a claim the phase map hid (accepted), a move claim declared twice (the wrong finding)."""
+    from ..kbcir.movement import execution_plan_of
+
+    out = []
+    h, _ = target_and_theta()
+    base = planned()
+    src, spec, mp = base["remat"]
+    plan = execution_plan_of(mp.best, h)
+    mod = mp.best.transform.module
+    i = next(k for k, e in enumerate(plan.moves) if e.kind == "rematerialized")
+    edge = plan.moves[i]
+    other = next(
+        c for ph in src.phases for c in ph.claims if c.id != edge.producer and edge.rid not in c.wr
+    )
+    remat = _claim_of(mod, edge.claim)
+    clone = replace(other, id=remat.id, rd=tuple(other.rd), wr=remat.wr, domain=other.domain)
+    moves = list(plan.moves)
+    moves[i] = replace(edge, producer=other.id)
+    out.append(
+        (
+            "remat.foreign_producer",
+            src,
+            spec,
+            _swap_claim(mod, remat.id, clone),
+            replace(plan, moves=moves),
+        )
+    )
+    src, spec, mp = base["writeback"]
+    plan = execution_plan_of(mp.best, h)
+    mod = mp.best.transform.module
+    first = mod.phases[0]
+    rogue = replace(first.claims[0], id=9999)
+    out.append(
+        (
+            "phase.declared_twice",
+            src,
+            spec,
+            replace(mod, phases=[replace(first, claims=[rogue]), *mod.phases]),
+            plan,
+        )
+    )
+    edge = next(e for e in plan.moves if e.kind != "rematerialized")
+    move = _claim_of(mod, edge.claim)
+    host = next(ph for ph in mod.phases if all(c.id != move.id for c in ph.claims))
+    bare = replace(move, rd=(), wr=())
+    phases = [replace(ph, claims=[bare, *ph.claims]) if ph is host else ph for ph in mod.phases]
+    out.append(("claim.declared_twice", src, spec, replace(mod, phases=phases), plan))
+    return out
+
+
+def _staged_lossy_hardware() -> HardwareEnvelope:
+    """RAM and VRAM reached from each other only through HBM: a VRAM resource read in RAM is staged."""
+    banks = (
+        BankEnvelope("ram", "RAM", "host", 1 << 30, 1 << 30, 1, 1, 16),
+        BankEnvelope("hbm", "HBM", "accel", 1 << 30, 1 << 30, 1, 1, 16),
+        BankEnvelope("vram", "VRAM", "gpu", 1 << 20, 1 << 20, 1, 1, 32),
+    )
+    links = tuple(
+        LinkEnvelope(a, b, 1, 1000)
+        for a, b in (("ram", "hbm"), ("hbm", "ram"), ("hbm", "vram"), ("vram", "hbm"))
+    )
+    return HardwareEnvelope("staged-lossy", "x86_64", banks, links, ())
+
+
+def port_witnesses() -> dict:
+    """`{name: (module, spec, sites, remat, compress)}`: the modules the oracle's PORT-6 fixes are pinned on
+    (`test_movement.py`), which the C++ parity corpus draws too -- each one the only kind of input that reaches
+    the line it fixed:
+
+    - `in-place`: a tolerant claim updates a compressible resource in place (its transfer is not compressed);
+    - `compress-reader`: the same claim reading it only (its transfer is);
+    - `lossy-replay`: a remat whose producer's input stands only as a lossy copy where it would replay;
+    - `fan-out`: two phases M leaves unordered reuse one copy;
+    - `twice`: a partial write naming its resource twice;
+    - `staged-lossy`: a tolerant reader takes a compressed copy, a later exact reader is reached by staging
+      through the same bank;
+    - `two-writes`: a recomputable temporary whose producer writes two resources (never replayed)."""
+    from ..kbcir.movement import MovementSpec
+
+    out = {}
+    m = Module(name="in-place")
+    m.add_resource(Resource(1, Domain.RAM, 4, (4096,), name="w"))
+    m.add_resource(Resource(2, Domain.HBM, 4, (4096,), name="y"))
+    upd = Claim(
+        id=10,
+        opcode=Opcode.ADD,
+        count=4096,
+        rd=(1,),
+        wr=(1,),
+        op="vector.scale",
+        domain=Domain.HBM,
+        tolerance_ulp=64,
+    )
+    m.add_phase(Phase(0, (), [upd]))
+    spec = MovementSpec(hardware(), codecs=((1, 8),), sites=((10, ("hbm",)),))
+    out["in-place"] = (m, spec, {10: "hbm"}, (), (1,))
+    reader = replace(m, phases=[Phase(0, (), [replace(upd, wr=(2,))])])
+    spec = MovementSpec(hardware(), classes=((1, "immutable"),), codecs=((1, 8),))
+    out["compress-reader"] = (reader, spec, {10: "hbm"}, (), (1,))
+
+    m = Module(name="lossy-replay")
+    for rid, dom, name in (
+        (1, Domain.RAM, "x"),
+        (2, Domain.RAM, "t"),
+        (3, Domain.HBM, "y"),
+        (4, Domain.HBM, "z"),
+    ):
+        m.add_resource(Resource(rid, dom, 4, (4096,), name=name))
+    m.add_phase(
+        Phase(
+            0,
+            (),
+            [Claim(id=10, opcode=Opcode.MUL, count=4096, rd=(1,), wr=(2,), op="vector.square")],
+        )
+    )
+    scale = Claim(
+        id=11,
+        opcode=Opcode.ADD,
+        count=4096,
+        rd=(1,),
+        wr=(3,),
+        op="vector.scale",
+        domain=Domain.HBM,
+        tolerance_ulp=64,
+    )
+    m.add_phase(Phase(1, (0,), [scale]))
+    add = Claim(
+        id=12, opcode=Opcode.ADD, count=4096, rd=(2,), wr=(4,), op="vector.add", domain=Domain.HBM
+    )
+    m.add_phase(Phase(2, (1,), [add]))
+    spec = MovementSpec(
+        hardware(),
+        classes=((1, "immutable"), (2, "recomputable")),
+        remat=(2,),
+        codecs=((1, 8),),
+        sites=((10, ("ram",)), (11, ("hbm",)), (12, ("hbm",))),
+    )
+    out["lossy-replay"] = (m, spec, {10: "ram", 11: "hbm", 12: "hbm"}, (2,), (1,))
+
+    m = Module(name="fan-out")
+    m.add_resource(Resource(1, Domain.RAM, 4, (1024,), name="x"))
+    for i in range(2):
+        m.add_resource(Resource(10 + i, Domain.HBM, 4, (1024,), name=f"y{i}"))
+        claim = Claim(
+            id=100 + i,
+            opcode=Opcode.ADD,
+            count=1024,
+            rd=(1,),
+            wr=(10 + i,),
+            op="vector.scale",
+            domain=Domain.HBM,
+        )
+        m.add_phase(Phase(i, (), [claim]))
+    out["fan-out"] = (
+        m,
+        MovementSpec(hardware(), classes=((1, "immutable"),)),
+        {100: "hbm", 101: "hbm"},
+        (),
+        (),
+    )
+
+    m = Module(name="twice")
+    m.add_resource(Resource(1, Domain.RAM, 2, (128,), name="r"))
+    m.add_phase(
+        Phase(0, (), [Claim(id=100, opcode=Opcode.ADD, count=64, wr=(1, 1), op="vector.add")])
+    )
+    out["twice"] = (m, MovementSpec(hardware()), None, (), ())
+
+    m = Module(name="staged-lossy")
+    m.add_resource(Resource(1, Domain.VRAM, 4, (64,), name="w"))
+    m.add_resource(Resource(2, Domain.RAM, 4, (64,), name="y"))
+    tolerant = Claim(
+        id=100,
+        opcode=Opcode.ADD,
+        count=64,
+        rd=(1,),
+        op="vector.scale",
+        domain=Domain.HBM,
+        tolerance_ulp=64,
+    )
+    m.add_phase(Phase(0, (), [tolerant]))
+    m.add_phase(
+        Phase(
+            1,
+            (0,),
+            [Claim(id=101, opcode=Opcode.ADD, count=64, rd=(1,), wr=(2,), op="vector.copy")],
+        )
+    )
+    spec = MovementSpec(_staged_lossy_hardware(), classes=((1, "immutable"),), codecs=((1, 12),))
+    out["staged-lossy"] = (m, spec, {100: "hbm", 101: "ram"}, (), (1,))
+
+    m = Module(name="two-writes")
+    for rid, dom, name in (
+        (1, Domain.RAM, "x"),
+        (2, Domain.RAM, "t"),
+        (3, Domain.RAM, "u"),
+        (4, Domain.HBM, "y"),
+    ):
+        m.add_resource(Resource(rid, dom, 4, (1024,), name=name))
+    m.add_phase(
+        Phase(
+            0,
+            (),
+            [Claim(id=10, opcode=Opcode.MUL, count=1024, rd=(1,), wr=(2, 3), op="vector.split")],
+        )
+    )
+    use = Claim(
+        id=11, opcode=Opcode.ADD, count=1024, rd=(2,), wr=(4,), op="vector.add", domain=Domain.HBM
+    )
+    m.add_phase(Phase(1, (0,), [use]))
+    spec = MovementSpec(
+        hardware(), classes=((1, "immutable"), (2, "recomputable"), (3, "recomputable")), remat=(2,)
+    )
+    out["two-writes"] = (m, spec, {10: "ram", 11: "hbm"}, (2,), ())
+    return out

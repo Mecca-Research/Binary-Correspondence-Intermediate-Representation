@@ -151,9 +151,16 @@ class MovementSpec:
         for rid, bank in self.homes:
             if bank not in banks:
                 raise ValueError(f"resource {rid} home names unknown bank {bank!r}")
+        devices = {
+            b.name for b in self.hardware.banks if Domain[b.domain] in ISOLATED_DOMAINS
+        }  # a device register file is never a site (`compute_banks`)
         for cid, allowed in self.sites:
             if not allowed or any(b not in banks for b in allowed):
                 raise ValueError(f"claim {cid} site restriction names an unknown bank")
+            if any(b in devices for b in allowed):
+                raise ValueError(
+                    f"claim {cid} site restriction names a device bank, which is never a site"
+                )
 
     # the lookups the transform and the verifier share
     def bank_domain(self, bank: str) -> Domain:
@@ -495,6 +502,9 @@ class _Builder:
         self.in_pid: dict[int, int] = {}  # M phase -> its inbound phase
         self.out_pid: dict[int, int] = {}  # M' phase -> its outbound phase
         self.final_pid: int | None = None
+        # (M phase, M' phase): a claim of the first reads or writes a copy the second (one the
+        # transform made) landed -- ordered at assembly where nothing else orders it
+        self.landed: list[tuple[int, int]] = []
         self.homes: dict[int, str] = {}
         for rid, res in module.resources.items():
             home = spec.home_of(module, rid)
@@ -542,6 +552,13 @@ class _Builder:
             for (r, b), st in self.state.items()
             if r == rid and st[1] == v and (st[2] or not exact_only)
         )
+
+    def _reuse(self, pid: int, crid: int) -> None:
+        """M phase `pid` touches copy `crid` as it stands: if a phase the transform made landed it,
+        `pid` must run after that phase (`_order_landed`)."""
+        writer = self.writer_phase.get(crid)
+        if writer is not None and writer in self.extra:
+            self.landed.append((pid, writer))
 
     def _new_copy(self, rid: int, bank: str) -> int:
         logical = self.m.resources[rid]
@@ -638,12 +655,20 @@ class _Builder:
                 break
         return out
 
+    def _next_writer_site(self, index: int, rid: int) -> str | None:
+        """The site of the next claim, from the claim at `index` on, that writes `rid` (None: none does)."""
+        for _pid, c in self.order[index:]:
+            if rid in c.wr:
+                return self.sites[c.id]
+        return None
+
     def _need(self, index: int, pid: int, claim: Claim, rid: int, site: str) -> int:
         """The RID of a copy of `rid` in `site` holding the current version, made fresh."""
         st = self.state.get((rid, site))
         v = self.cur[rid]
         if st is not None and st[1] == v:
             st[3], st[4] = claim.id, pid
+            self._reuse(pid, st[0])
             return st[0]
         if v > 0 and self.pid_of[self.versions.producer[(rid, v)]] == pid:
             raise ValueError(
@@ -707,7 +732,14 @@ class _Builder:
         if route is None:
             raise ValueError(f"no route lands resource {rid} in bank {site!r} for claim {claim.id}")
         bits = cert = 0
-        if rid in self.compress and self.spec.codec_of(rid) and len(route) == 2:
+        if (
+            rid in self.compress
+            and self.spec.codec_of(rid)
+            and len(route) == 2
+            and self._next_writer_site(index, rid) != site
+        ):
+            # a compressed copy is read-only: were the next write of `rid` to run in `site`, it
+            # would write into the lossy copy, and its new version would leave through it
             readers = self._readers_until_write(index, rid, site)
             b = self.spec.codec_of(rid)
             if readers and all(codec_admits(c, b) for c in readers):
@@ -718,11 +750,12 @@ class _Builder:
         return st[0]
 
     def _replayable_input(self, rid: int, version: int, site: str) -> bool:
-        """Whether a replay in `site` can read `version` of `rid`: a copy there holds it, or it
-        is still the current version and a route lands it there."""
+        """Whether a replay in `site` can read `version` of `rid`: an exact copy there holds it,
+        or it is still the current version and a route lands it there. A lossy copy holding it
+        cannot serve: the replay would read what only a tolerant claim may (MV7, MV8)."""
         held = self.state.get((rid, site))
         if held is not None and held[1] == version:
-            return True
+            return bool(held[2])
         if _isolated(self.m, rid) or self.cur[rid] != version:
             return False
         return self._route_from(rid, site) is not None
@@ -781,6 +814,8 @@ class _Builder:
                     wr.append(self._need(index, pid, c, rid, site))
                 else:
                     st = self.state.get((rid, site))
+                    if st is not None:
+                        self._reuse(pid, st[0])
                     wr.append(st[0] if st is not None else self._new_copy(rid, site))
             moved = replace(c, rd=tuple(rd), wr=tuple(wr))
             domain = _declared_domain(moved, self.resources, self.spec.bank_domain(site))
@@ -810,6 +845,7 @@ class _Builder:
             for pid in self.extra:
                 if pid != out and anchor in self.extra_deps.get(pid, ()):
                     self._after(pid, out)
+        self._order_landed()
         phases: list[Phase] = []
         for ph in self.m.phases:
             p = ph.phase_id
@@ -859,6 +895,51 @@ class _Builder:
             roles=self._roles(),
         )
 
+    def _graph(self) -> dict:
+        """Each M' phase's dependences as `_assemble` writes them (the final phase, a sink, left out)."""
+        deps: dict[int, set] = {}
+        for ph in self.m.phases:
+            p = ph.phase_id
+            deps[p] = (set(ph.deps) | self.extra_deps.get(p, set())) - {p}
+            if p in self.in_pid:
+                i = self.in_pid[p]
+                deps[p].add(i)
+                deps[i] = (set(ph.deps) | self.extra_deps.get(i, set())) - {i}
+        for out in self.out_pid.values():
+            deps[out] = self.extra_deps.get(out, set()) - {out}
+        return deps
+
+    @staticmethod
+    def _reaches(deps: dict, start: int, target: int) -> bool:
+        """Whether `target` is `start` or one of its dependences, transitively."""
+        seen, stack = {start}, [start]
+        while stack:
+            here = stack.pop()
+            if here == target:
+                return True
+            for d in deps.get(here, ()):
+                if d not in seen:
+                    seen.add(d)
+                    stack.append(d)
+        return False
+
+    def _order_landed(self) -> None:
+        """A phase that touches a copy another phase of M' landed runs after it: a copy reused across
+        two phases M leaves unordered would race (MV4). The dependence is added only where the
+        assembled graph does not already imply it, so a transform that needs none is unchanged."""
+        if not self.landed:
+            return
+        deps = self._graph()
+        for reader, writer in self.landed:
+            if self._reaches(deps, reader, writer):
+                continue
+            if self._reaches(deps, writer, reader):
+                raise ValueError(
+                    f"phase {reader} touches a copy phase {writer} lands after it: no order serves both"
+                )
+            self.extra_deps.setdefault(reader, set()).add(writer)
+            deps[reader].add(writer)
+
     def _roles(self) -> dict:
         roles = {ph.phase_id: ("main", ph.phase_id) for ph in self.m.phases}
         for p, i in self.in_pid.items():
@@ -895,7 +976,10 @@ def site_choices(module: Module, spec: MovementSpec) -> dict[int, tuple[str, ...
             or c.volatile
             or any(_isolated(module, r) for r in (*c.rd, *c.wr))
         ):
-            out[c.id] = (base[c.id],)
+            # pinned to its home, unless the spec's restriction leaves that out: then nowhere (a
+            # restriction the transform ignored would come back as an MV2 finding)
+            allowed = spec.sites_for(c.id)
+            out[c.id] = (base[c.id],) if not allowed or base[c.id] in allowed else ()
             continue
         out[c.id] = spec.sites_for(c.id) or banks
     return out
@@ -1433,9 +1517,23 @@ def verify_movement(source: Module, spec: MovementSpec, module: Module, plan) ->
 
     mprime = {c.id: (pid, c) for pid, c in execution_order(module)}
     # what the relation is judged over, checked before any lookup below could trip on it (a
-    # malformed transform is answered with a verdict, never a traceback): every operand M' names
-    # is a resource M' declares, and every edge moves a logical, non-isolated resource of M
+    # malformed transform is answered with a verdict, never a traceback): every phase and claim of
+    # M' is declared once (the phase map and the claim map would each hide the other one, and the
+    # replay would never see it), every operand M' names is a resource M' declares, and every edge
+    # moves a logical, non-isolated resource of M
     bound = len(diags)
+    phase_count: dict[int, int] = {}
+    claim_count: dict[int, int] = {}
+    for ph in module.phases:
+        phase_count[ph.phase_id] = phase_count.get(ph.phase_id, 0) + 1
+        for c in ph.claims:
+            claim_count[c.id] = claim_count.get(c.id, 0) + 1
+    for pid, n in phase_count.items():
+        if n > 1:
+            fail("MV2", f"phase {pid} is declared {n} times in the transform")
+    for cid, n in claim_count.items():
+        if n > 1:
+            fail("MV3", f"claim {cid} is declared {n} times in the transform")
     for cid, (_pid, c) in mprime.items():
         for r in (*c.rd, *c.wr):
             if r not in module.resources:
@@ -1649,6 +1747,10 @@ def verify_movement(source: Module, spec: MovementSpec, module: Module, plan) ->
                     )
                 if b in approx:
                     readers_of.setdefault(b, []).append(o)
+            # every write is judged against what the copies held before the claim ran, then lands: a
+            # claim that names one resource twice writes it once (its second name must not be judged
+            # against the version its first just landed)
+            landed = []
             for a, b in zip(o.wr, c.wr):
                 if _isolated(source, a):
                     continue
@@ -1661,6 +1763,8 @@ def verify_movement(source: Module, spec: MovementSpec, module: Module, plan) ->
                         )
                 if spec.class_of(a) == "immutable":
                     fail("MV6", f"claim {o.id} writes immutable resource {a}")
+                landed.append((a, b))
+            for a, b in landed:
                 held[b] = versions.writes[(o.id, a)]
                 approx.discard(b)
             continue
@@ -1686,7 +1790,10 @@ def verify_movement(source: Module, spec: MovementSpec, module: Module, plan) ->
                         "MV7",
                         f"remat {c.id} reads version {held.get(b)} of {x}, not the {vx} its producer read",
                     )
-            if mv.cert != replay_certificate(source, versions, p.id, mv.rid, mv.dst_bank):
+            # the certificate names the version the producer wrote: none re-derives when it wrote none
+            if want is not None and mv.cert != replay_certificate(
+                source, versions, p.id, mv.rid, mv.dst_bank
+            ):
                 fail("MV7", f"remat {c.id}'s certificate does not re-derive")
             held[c.wr[0]] = mv.version
             approx.discard(c.wr[0])
@@ -1830,11 +1937,12 @@ def _capacity_laws(source, spec, module, plan, bank_of, moves, fail) -> None:
     for rid, (first, last) in live.items():
         for p in range(first, last + 1):
             occupancy[(bank_of[rid], p)] = occupancy.get((bank_of[rid], p), 0) + size[rid]
-    # the episodes of each (logical, bank), in order, with the version each one was filled with
-    filled: dict[int, int] = {}
+    # the episodes of each (logical, bank), in order, with what each was filled with: the version
+    # and the codec (a lossy copy is not the exact one, so an exact reload after it is forced)
+    filled: dict[int, tuple[int, int]] = {}
     for cid, mv in moves.items():
         if mv.kind != "rematerialized":
-            filled[module_claim_dst(module, cid)] = mv.version
+            filled[module_claim_dst(module, cid)] = (mv.version, mv.bits)
     episodes: dict[tuple[int, str], list] = {}
     for rid in live:
         if rid in source.resources or rid not in filled:
@@ -1851,7 +1959,7 @@ def _capacity_laws(source, spec, module, plan, bank_of, moves, fail) -> None:
             if not any(occupancy.get((bank, p), 0) + size[a] > cap for p in gap):
                 fail(
                     "MV9",
-                    f"resource {lrid} is reloaded into {bank!r} at version {filled[b]} though keeping "
+                    f"resource {lrid} is reloaded into {bank!r} at version {filled[b][0]} though keeping "
                     f"its copy would have fit: an unforced reload (thrash)",
                 )
 

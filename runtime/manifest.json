@@ -311,7 +311,7 @@
       "sources": ["bcir_jer_index.cpp", "bcir_jer_simd.cpp"],
       "libraries": ["bcir_asn1", "bcir_base"]
     },
-    "bcir_solver": {"sources": ["bcir_exact.cpp", "bcir_csp.cpp", "bcir_diff.cpp", "bcir_io_bounds.cpp", "bcir_dataflow.cpp", "bcir_expectation.cpp", "bcir_dispatch.cpp", "bcir_static_memory.cpp", "bcir_joint.cpp", "bcir_objectives.cpp", "bcir_scope.cpp", "bcir_regions.cpp"], "libraries": ["bcir_base"], "cxx_standard": 23}
+    "bcir_solver": {"sources": ["bcir_exact.cpp", "bcir_csp.cpp", "bcir_diff.cpp", "bcir_io_bounds.cpp", "bcir_dataflow.cpp", "bcir_expectation.cpp", "bcir_dispatch.cpp", "bcir_static_memory.cpp", "bcir_joint.cpp", "bcir_objectives.cpp", "bcir_scope.cpp", "bcir_regions.cpp", "bcir_movement.cpp"], "libraries": ["bcir_base"], "cxx_standard": 23}
   },
   "seam_tests": {
     "test_orchestrator": {"sources": ["test_orchestrator.cpp"], "libraries": ["bcir_seam"]},
@@ -342,7 +342,9 @@
     "test_scope": {"sources": ["test_scope.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
     "fuzz_scope": {"sources": ["fuzz_scope.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
     "test_regions": {"sources": ["test_regions.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
-    "fuzz_regions": {"sources": ["fuzz_regions.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23}
+    "fuzz_regions": {"sources": ["fuzz_regions.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "test_movement": {"sources": ["test_movement.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "fuzz_movement": {"sources": ["fuzz_movement.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23}
   },
   "variants": {
     "test_decoder_train_c11": {"of": "test_decoder_train", "standard": 11},
