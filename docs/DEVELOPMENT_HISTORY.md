@@ -313,6 +313,47 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     The ratchet stays at 46 of 68: `bcir_tensor.c`
     moves on to a call of 18 arguments (CSUB-6), and no unit's first refusal is CSUB-2's any more.
 
+- **2026-11-29 — PORT-6, seventh slice: static tensor-address layouts (`kbcir.static_memory`) in the hosted C++
+  library.**
+  - **What it was.** G5 and G26's layouts -- the alignment-aware bound, first fit, the best-fit portfolio and the
+    bounded exact search with its resumable state -- ran in Python only, and so did every planner that waits on them:
+    the dispatch law's memory runner and `kbcir.joint`.
+  - **What it is.** `runtime/cpp/bcir_static_memory.cpp` behind `bcir_static_memory.h`, over PORT-5's arena and
+    errors:
+    - `layout_lower_bound`, as the entry "G26's layout bound made a function of the items alone" below defines it,
+      its padded sums in two words so a sum the
+      oracle's integers hold is never wrapped;
+    - `first_fit_layout` over the oracle's coalescing free list and its heap of live items; `best_fit_layout` under
+      the portfolio's three orders and `incumbent_layout`;
+    - `exact_layout`: the oracle's search order, conflict lists, symmetry breaking and explicit stack, budgeted in
+      candidate placements and stopped the moment the bound is met; a state it returns resumes to what the
+      uninterrupted run with the summed budget gives.
+  - **Changes of representation, none of meaning.** A search state carries the search's items in place of the
+    oracle's `inputs` digest and is checked against them by value; the library adds no SHA-256 of its own. An
+    address or a bound past 2^63 - 1 is refused (`BCIR_SM_ERR_RANGE`): the oracle refuses the address, and its
+    unbounded sum returns a bound no layout of the bank can meet. A negative size is refused where the oracle's
+    address arithmetic refuses it. An empty or reversed interval and a rid given twice, which the planner never makes
+    (`StaticAllocation`'s laws), are refused.
+  - **Evidence.** `test_cpp_static_memory.py`: `test_static_memory FILE` prints the oracle's bound, every layout
+    offset for offset and the exact search's state frame for frame, stopped on its budget and resumed, over
+    12,340 cases -- the 512- and 2,048-resource audit fixtures through the real planner, the report's worst case
+    at units and 64-byte lines, the memory corpus's 500 fixtures, the oracle tests' brute-force, mixed-alignment and
+    one-alignment banks (negative ticks among them), the bank whose old sweep followed its caller's order under 58
+    orders, the joint solver's regions, and the oracle's refusals.
+    `test_static_memory.cpp` holds hand-derived banks, the budget stop and its resume, every refusal, soundness,
+    determinism and every allocation refused in turn. `fuzz_static_memory.cpp` holds every layout aligned, disjoint
+    where live together and at its stated extent, every layout's bound the standalone bound, and each stopped search
+    resumed to the uninterrupted one, under libFuzzer (189,799 runs in 600 s, no finding), ASan and UBSan.
+  - **What the port found.** The fuzzer's first draft held each layout's bound to the standalone call's, and they
+    disagreed: the oracle's sweep read a tick after each take, in the order its caller gave the items. That entry
+    makes the bound a function of the items alone, on the oracle first; this port implements its definition. The
+    fault sweep's first pass then left five rows uncaught. Two were equivalent and were replaced: reading after each
+    take, with releases first, is reading once a tick is in (the faithful old sweep, at the smallest live alignment,
+    is the row now), and an optimal incumbent searched closes at once. Three were real and reached by no case: an
+    address past 2^63 - 1 under a bound that fits, a padded sum past one word, and a closed state that still holds
+    frames. Each is a parity case now.
+  - **Standing faults.** `cpp-static-memory.json`, 34, each swept RED. The inventory gains its ninth C++ twin.
+
 - **2026-11-29 — PORT-6, sixth slice: the dispatch law and the value of optimization (`gem.dispatch`) in the
   hosted C++ library.**
   - **What it was.** G12's dispatch law -- the choice of solver as a function of the request, which a certificate

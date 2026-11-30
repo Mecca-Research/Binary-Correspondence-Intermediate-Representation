@@ -1,0 +1,252 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_static_memory:_CXX",
+    "bcir.tests.test_cpp_static_memory:test_the_cpp_layouts_are_the_oracles_on_real_banks",
+    "bcir.tests.test_cpp_static_memory:test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+    "bcir.tests.test_cpp_static_memory:test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+    "bcir.tests.test_cpp_static_memory:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+      "label": "SM1 a sum past 2^63 - 1 is taken",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  if (a < 0 || b < 0 || a > kMax - b) throw Range{};",
+      "new": "  if (a < 0 || b < 0) throw Range{};"
+    },
+    {
+      "expects": "test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+      "label": "SM2 an alignment that is not a power of two is taken",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "bool power_of_two(int64_t a) { return a >= 1 && !(a & (a - 1)); }",
+      "new": "bool power_of_two(int64_t a) { return a >= 1; }"
+    },
+    {
+      "expects": "test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+      "label": "SM3 a layout's negative size is malformed, not past the range",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if ((x.size < 0 && !negative_sizes) || !power_of_two(x.alignment) || x.last_tick <= x.first_tick) return false;",
+      "new": "    if (x.size < 0 || !power_of_two(x.alignment) || x.last_tick <= x.first_tick) return false;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM4 the bound takes releases after takes at a tick",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    events.emplace_back(rows[k].first_tick, 1, k);\n    events.emplace_back(rows[k].last_tick, 0, k);",
+      "new": "    events.emplace_back(rows[k].first_tick, 0, k);\n    events.emplace_back(rows[k].last_tick, 1, k);"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM5 the bound reads the smallest live alignment alone",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "      best = std::max(best, bound);\n    }\n  }\n  return best;",
+      "new": "      best = std::max(best, bound);\n      break;\n    }\n  }\n  return best;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM6 the bound keeps no slack",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "      const int64_t top = slacks[a].empty() ? 0 : slacks[a].rbegin()->first;",
+      "new": "      const int64_t top = 0;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM7 the bound keeps the smallest slack",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "      const int64_t top = slacks[a].empty() ? 0 : slacks[a].rbegin()->first;",
+      "new": "      const int64_t top = slacks[a].empty() ? 0 : slacks[a].begin()->first;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+      "label": "SM8 a padded sum wraps past one word",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    hi += s < lo;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM9 a size rounds down",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  return (s / u + (s % u != 0)) * u;",
+      "new": "  return (s / u) * u;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM10 a freed span does not coalesce with the one before",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  if (index && free[index - 1].second >= start) {",
+      "new": "  if (index && free[index - 1].second > start) {"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM11 a freed span does not coalesce with the ones after",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  while (index < free.size() && free[index].first <= end) {",
+      "new": "  while (index < free.size() && free[index].first < end) {"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM12 first fit drops a span's lower fragment",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (start < offset) free.insert(free.begin() + static_cast<std::ptrdiff_t>(at++), Span{start, offset});\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM13 first fit releases an item one tick late",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    while (!active.empty() && std::get<0>(active.front()) <= x.first_tick) {",
+      "new": "    while (!active.empty() && std::get<0>(active.front()) < x.first_tick) {"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_real_banks",
+      "label": "SM14 first fit's order is rid alone",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    return std::tie(a.first_tick, a.rid) < std::tie(b.first_tick, b.rid);\n  });\n  using Held",
+      "new": "    return a.rid < b.rid;\n  });\n  using Held"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM15 best fit takes the loosest gap",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "      if (room >= x.size && (best_room < 0 || room < best_room)) best_offset = aligned, best_room = room;",
+      "new": "      if (room >= x.size && (best_room < 0 || room > best_room)) best_offset = aligned, best_room = room;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM16 best fit's cursor stops at the last end",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "      cursor = std::max(cursor, end);",
+      "new": "      cursor = end;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM17 best fit's second order is the first's",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  if (order == 1) return std::make_tuple(a.first_tick, -a.size, a.rid) < std::make_tuple(b.first_tick, -b.size, b.rid);",
+      "new": "  if (order == 1) return std::make_tuple(a.first_tick, -a.last_tick, a.rid) < std::make_tuple(b.first_tick, -b.last_tick, b.rid);"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM18 the incumbent takes a best fit no smaller",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (candidate.extent < best.extent) best = std::move(candidate);",
+      "new": "    if (candidate.extent <= best.extent) best = std::move(candidate);"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM19 the search's blockers include items no longer live",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    while (!active.empty() && active.front().first <= rows[index].first_tick) {",
+      "new": "    while (!active.empty() && active.front().first < rows[index].first_tick) {"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM20 the search breaks no symmetry",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "        offset = std::max(offset, st.placed[k]);",
+      "new": "        (void)k;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM21 the search prunes nothing at the incumbent",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    const int64_t ceiling = st.best_extent - x.size;  // any higher offset cannot beat the incumbent",
+      "new": "    const int64_t ceiling = st.best_extent - x.size + x.alignment;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM22 the search runs past a met bound",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  while (!st.stack.empty() && !st.closed && !exhausted && st.best_extent != st.lower_bound) {",
+      "new": "  while (!st.stack.empty() && !st.closed && !exhausted) {"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_real_banks",
+      "label": "SM23 the search spends one more placement than its budget",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (expansions >= budget) {",
+      "new": "    if (expansions > budget) {"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM24 a frame's next candidate is its last",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    frame.offset = align_up(next, x.alignment);",
+      "new": "    frame.offset = found;\n    (void)next;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM25 an optimal incumbent is reported a budget stop",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "      out.stop = BCIR_SM_OPTIMAL;\n      out.expansions = 0;\n      return;",
+      "new": "      out.stop = BCIR_SM_BUDGET;\n      out.expansions = 0;\n      return;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_real_banks",
+      "label": "SM26 a resumed search forgets its spent work",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    spent_before = resume->expansions;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SM27 a state from other items is taken",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (!same_item(s.items[k], rows[k])) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM28 a closed state is searched again",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    st.closed = resume->closed != 0;",
+      "new": "    st.closed = false;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SM29 a rid given twice is taken",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (!rids_unique(rows, &arena)) return BCIR_SM_ERR_INVALID;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+      "label": "SM30 an empty bank needs a budget",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (rows.empty()) {  // the oracle answers before it reads the budget or the state",
+      "new": "    if (rows.empty() && budget > 0) {  // the oracle answers before it reads the budget or the state"
+    },
+    {
+      "expects": "test_the_cpp_layouts_refuse_what_the_oracle_refuses",
+      "label": "SM31 a budget past 2^63 - 1 is taken",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    if (budget < 1 || budget > static_cast<uint64_t>(kMax)) return BCIR_SM_ERR_INVALID;",
+      "new": "    if (budget < 1) return BCIR_SM_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SM32 a short offsets buffer is written past",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  if (l.offsets.size() > out->cap_offsets) {\n    out->n_offsets = l.offsets.size();\n    return BCIR_SM_ERR_CAPACITY;\n  }\n  sort_by_rid",
+      "new": "  sort_by_rid"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "SM33 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_SM_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_SM_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_layouts_are_the_oracles_on_the_oracle_tests_banks",
+      "label": "SM34 the first sweep: the bound read after each take, at the smallest alignment then live",
+      "path": "runtime/cpp/bcir_static_memory.cpp",
+      "old": "    for (; at < events.size() && std::get<0>(events[at]) == tick; at++) {\n      const int take = std::get<1>(events[at]);\n      const bcir_sm_item &x = rows[std::get<2>(events[at])];\n      took = took || take;\n      if (take) live[x.alignment]++;\n      else if (--live[x.alignment] == 0) live.erase(x.alignment);\n      for (size_t a = 0; a < m && aligns[a] <= x.alignment; a++) {  // the alignments the item sits on\n        const uint64_t r = rounded(x.size, aligns[a]);\n        const int64_t slack = static_cast<int64_t>(r - static_cast<uint64_t>(x.size));\n        if (take) {\n          padded[a].add(r);\n          slacks[a][slack]++;\n        } else {\n          padded[a].sub(r);\n          if (--slacks[a][slack] == 0) slacks[a].erase(slack);\n        }\n      }\n    }\n    if (!took) continue;  // only a take can raise the bound\n    for (const auto &[alignment, count] : live) {\n      (void)count;\n      const size_t a = static_cast<size_t>(std::lower_bound(aligns.begin(), aligns.end(), alignment) - aligns.begin());\n      const int64_t top = slacks[a].empty() ? 0 : slacks[a].rbegin()->first;\n      int64_t bound = 0;\n      if (!padded[a].less(static_cast<uint64_t>(top), bound)) throw Range{};\n      best = std::max(best, bound);\n    }\n  }\n",
+      "new": "    for (; at < events.size() && std::get<0>(events[at]) == tick && !took; at++) {\n      const int take = std::get<1>(events[at]);\n      const bcir_sm_item &x = rows[std::get<2>(events[at])];\n      took = took || take;\n      if (take) live[x.alignment]++;\n      else if (--live[x.alignment] == 0) live.erase(x.alignment);\n      for (size_t a = 0; a < m && aligns[a] <= x.alignment; a++) {  // the alignments the item sits on\n        const uint64_t r = rounded(x.size, aligns[a]);\n        const int64_t slack = static_cast<int64_t>(r - static_cast<uint64_t>(x.size));\n        if (take) {\n          padded[a].add(r);\n          slacks[a][slack]++;\n        } else {\n          padded[a].sub(r);\n          if (--slacks[a][slack] == 0) slacks[a].erase(slack);\n        }\n      }\n    }\n    if (!took) continue;  // only a take can raise the bound\n    for (const auto &[alignment, count] : live) {\n      (void)count;\n      const size_t a = static_cast<size_t>(std::lower_bound(aligns.begin(), aligns.end(), alignment) - aligns.begin());\n      const int64_t top = slacks[a].empty() ? 0 : slacks[a].rbegin()->first;\n      int64_t bound = 0;\n      if (!padded[a].less(static_cast<uint64_t>(top), bound)) throw Range{};\n      best = std::max(best, bound);\n      break;\n    }\n  }\n"
+    }
+  ]
+}

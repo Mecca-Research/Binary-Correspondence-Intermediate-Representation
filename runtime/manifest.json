@@ -311,7 +311,7 @@
       "sources": ["bcir_jer_index.cpp", "bcir_jer_simd.cpp"],
       "libraries": ["bcir_asn1", "bcir_base"]
     },
-    "bcir_solver": {"sources": ["bcir_exact.cpp", "bcir_csp.cpp", "bcir_diff.cpp", "bcir_io_bounds.cpp", "bcir_dataflow.cpp", "bcir_expectation.cpp", "bcir_dispatch.cpp"], "cxx_standard": 23}
+    "bcir_solver": {"sources": ["bcir_exact.cpp", "bcir_csp.cpp", "bcir_diff.cpp", "bcir_io_bounds.cpp", "bcir_dataflow.cpp", "bcir_expectation.cpp", "bcir_dispatch.cpp", "bcir_static_memory.cpp"], "cxx_standard": 23}
   },
   "seam_tests": {
     "test_orchestrator": {"sources": ["test_orchestrator.cpp"], "libraries": ["bcir_seam"]},
@@ -332,7 +332,9 @@
     "test_expectation": {"sources": ["test_expectation.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
     "fuzz_expectation": {"sources": ["fuzz_expectation.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
     "test_dispatch": {"sources": ["test_dispatch.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
-    "fuzz_dispatch": {"sources": ["fuzz_dispatch.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23}
+    "fuzz_dispatch": {"sources": ["fuzz_dispatch.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "test_static_memory": {"sources": ["test_static_memory.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "fuzz_static_memory": {"sources": ["fuzz_static_memory.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23}
   },
   "variants": {
     "test_decoder_train_c11": {"of": "test_decoder_train", "standard": 11},
