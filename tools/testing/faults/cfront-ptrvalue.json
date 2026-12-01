@@ -4,7 +4,8 @@
   "tools/testing/check_tests.py",
   "--require",
   "bcir.tests.test_c_cfront:_CC",
-  "bcir.tests.test_c_cfront:test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails"
+  "bcir.tests.test_c_cfront:test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
+  "bcir.tests.test_c_cfront:test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails"
  ],
  "faults": [
   {
@@ -18,15 +19,15 @@
    "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
    "label": "PV2 the oracle refuses a function pointer assigned as a value",
    "path": "bcir/frontends/cfront/lower.py",
-   "old": "lv.ct.kind in (\"pointer\", \"funcptr\")",
-   "new": "lv.ct.kind == \"pointer\""
+   "old": "pointer_lv = lv.kind == \"mem\" and lv.ct.kind in (\"pointer\", \"funcptr\") and not lv.bit_width",
+   "new": "pointer_lv = lv.kind == \"mem\" and lv.ct.kind == \"pointer\" and not lv.bit_width"
   },
   {
    "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
    "label": "PV3 the twin refuses `*pp = q` as a value",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    int pdeep = ok && pv && pv->type.ptr_depth==2 && is_eq;",
-   "new": "    int pdeep = 0;"
+   "old": "    int pdeep = ok && pv && pv->type.ptr_depth==2",
+   "new": "    int pdeep = 0 && pv && pv->type.ptr_depth==2"
   },
   {
    "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
@@ -46,8 +47,8 @@
    "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
    "label": "PV6 the twin refuses a pointer element assigned as a value",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    int parr = !v->type.is_volatile ",
-   "new": "    int parr = 0 && !v->type.is_volatile "
+   "old": "    int parr = (!v->type.is_volatile",
+   "new": "    int parr = 0 && (!v->type.is_volatile"
   },
   {
    "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
@@ -74,46 +75,46 @@
    "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
    "label": "PV10 the twin refuses a pointer member assigned as a value",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "(f.is_ptr && (!is_eq || f.fp_sig))",
-   "new": "f.is_ptr"
+   "old": "|| (f.is_ptr && f.fp_sig) || farr(&f) || f.sidx>=0",
+   "new": "|| f.is_ptr || farr(&f) || f.sidx>=0"
   },
   {
-   "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
-   "label": "PV11 the twin lowers a pointer element's compound assignment as a value",
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "PV11 the twin refuses a pointer element's compound assignment as a value again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(parr && is_compound_op(op)){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }",
-   "new": "    if(0){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }"
+   "old": "    int istart=c->i; c->i++; uint32_t idx=array_index(c,v);   /* resolve the index ONCE (Horner-flattened) */\n    const tok *op=&c->t[c->i];\n    int is_eq = op->k==T_PUN && op->n==1 && op->s[0]=='=';\n",
+   "new": "    int istart=c->i; c->i++; uint32_t idx=array_index(c,v);   /* resolve the index ONCE (Horner-flattened) */\n    const tok *op=&c->t[c->i];\n    int is_eq = op->k==T_PUN && op->n==1 && op->s[0]=='=';\n    if(parr && is_compound_op(op)){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }\n"
   },
   {
-   "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
-   "label": "PV12 the twin refuses a pointer member's compound assignment as a value in its own words",
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "PV12 the twin leaves a pointer member's compound assignment as a value to the fallback again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "       && ((f.is_ptr && !is_eq) || member_value_device(c,v,&f))){",
-   "new": "       && member_value_device(c,v,&f)){"
+   "old": "|| (f.is_ptr && f.fp_sig) || farr(&f) || f.sidx>=0",
+   "new": "|| (f.is_ptr && (f.fp_sig || !is_eq)) || farr(&f) || f.sidx>=0"
   },
   {
-   "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
-   "label": "PV13 the twin refuses `(*pp += 2)` in its own words",
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "PV13 the twin refuses `(*pp += 2)` as a value again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "       && is_compound_op(op)){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }   /* `(*pp += 2)`: the oracle's reason */",
-   "new": "       && 0){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }   /* `(*pp += 2)`: the oracle's reason */"
+   "old": "                && (is_eq || (is_compound_op(op) && !has_idx));",
+   "new": "                && is_eq;"
   },
   {
-   "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
-   "label": "PV14 the twin lowers a device member assigned as a value, a second access",
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "PV14 the twin re-reads a device member assigned as a value, a second access",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(member_value_device(c,mbase,&mf)){",
-   "new": "    if(0 && member_value_device(c,mbase,&mf)){"
+   "old": "      if(dev) return device_value(c,st,&mslot,&mf);",
+   "new": "      if(0) return device_value(c,st,&mslot,&mf);"
   },
   {
-   "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
    "label": "PV15 a struct holding volatile storage is no device to the value path",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  return base->type.is_volatile || f->is_volatile || (r && r->domain==BCIR_DOM_MMIO);",
    "new": "  return base->type.is_volatile || f->is_volatile;"
   },
   {
-   "expects": "test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails",
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
    "label": "PV16 a volatile struct is no device to the value path",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  return base->type.is_volatile || f->is_volatile || (r && r->domain==BCIR_DOM_MMIO);",

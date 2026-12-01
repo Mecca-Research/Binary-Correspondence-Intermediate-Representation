@@ -1406,7 +1406,12 @@ def _claim_stmt(lf: LoweredFunc, c: Claim, ref) -> str:
         fn = c.op.split(".")[-1]  # fetch_add / fetch_sub / fetch_xor / load / store
         # an explicit-order form carries its orders as immediates, spelled by name after the operands (CSUB-4)
         sfx = "_explicit" if c.imm else ""
-        mo = "".join(f", {_MEMORY_ORDERS[o]}" for o in c.imm)
+        # an order read at run time (its immediate 6) is the claim's read after its operands, spelled as it was (CSUB-8)
+        runtime = iter(c.rd[len(c.rd) - sum(1 for o in c.imm if o >= len(_MEMORY_ORDERS)) :])
+        mo = "".join(
+            f", {_MEMORY_ORDERS[o]}" if o < len(_MEMORY_ORDERS) else f", {ref(next(runtime))}"
+            for o in c.imm
+        )
         if fn == "load":
             return deftmp(c.wr[0], f"atomic_load{sfx}({ref(c.rd[0])}{mo})")
         if fn == "store":
@@ -1471,6 +1476,10 @@ def _slot_ctype(vt, size: int, is_bool: bool) -> str:
         return "float" if size == 4 else ("long double" if size > 8 else "double")
     if vt is not None and (vt.kind == "pointer" or vt.is_aggregate):
         return _cname(unqualified(vt))
+    # an array name stored decays to a pointer to its element (C11 6.3.2.1p3): the slot is that pointer, as the
+    # twin's is -- the integer of the slot's width took a pointer, which C forbids (CF-VOLARRSTORE)
+    if vt is not None and vt.kind == "array" and vt.of is not None:
+        return _cname(pointer(unqualified(vt.of)))
     return _unit_ctype(size)
 
 

@@ -1429,6 +1429,7 @@ static void h_stdatomic(hbuf *b) {
   hput(b, "#define ATOMIC_FLAG_INIT { 0 }");
   hput(b, "#define kill_dependency(y) (y)");
   hput(b, "__bcir_builtin typedef struct { _Bool __bcir_flag; } atomic_flag;");   /* the flag (CSUB-5d) */
+  hput(b, "__bcir_builtin typedef unsigned int memory_order;");   /* the order's type, an order a variable holds (CSUB-8) */
 }
 /* C23's bit utilities (7.18), the oracle's `stdheaders._stdbit` line for line: each typed function a `static inline`
  * one in the subset's own C over the integer builtins both rails lower verbatim -- a builtin's count taken in its own

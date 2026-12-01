@@ -435,10 +435,8 @@ _BUILTIN_CKD = frozenset(
 CKD_OPERANDS = (
     "an overflow builtin takes two integers and a pointer to an integer, none of them a bool"
 )
-#: ... and a result through a pointer to volatile or `_Atomic` storage, a device access or an atomic one
-CKD_RESULT_FO = (
-    "an overflow builtin's result through a pointer to volatile or atomic storage is a follow-on"
-)
+#: ... and a result through a pointer to `_Atomic` storage, which Clang refuses (a volatile one is a device store, CSUB-8)
+CKD_RESULT_ATOMIC = "an overflow builtin's result through a pointer to atomic storage is refused, as Clang refuses it"
 
 # PORT-3 -- a statement's timing, the metadata the timing laws R19 and R20 read (`bcir.model.Timing`). A C23
 # attribute `[[bcir::timing(field = value, ...)]]` (`__bcir__` and `__timing__` too) leads a statement, and every
@@ -766,12 +764,11 @@ ARGC_FEW = "too few arguments to function call"
 # signed, `bool` or non-integer argument, which C23 7.18.1p3 leaves out -- in one set of words (the twin's
 # CC_GENERIC_NONE; CSUB-3)
 GENERIC_NONE = "no _Generic association matches the controlling expression's type"
-# A C11 atomic generic's memory order, in its explicit-order form (CSUB-4): a constant, and one the operation takes
-# (C11 7.17.7) -- the twin's CC_ORDER_CONST and CC_ORDER_INVALID
-ATOMIC_ORDER_CONST = (
-    "an atomic operation's memory order is a constant: a variable order is a follow-on"
-)
+# A C11 atomic generic's memory order, in its explicit-order form (CSUB-4): a constant the operation takes (C11
+# 7.17.7) -- the twin's CC_ORDER_INVALID -- or a value read at run time, which Clang honours as it finds it: the
+# claim's immediate is then ORDER_RUNTIME and the value is a read of the claim, after its operands (CSUB-8)
 ATOMIC_ORDER_INVALID = "a memory order this atomic operation does not take"
+ORDER_RUNTIME = 6
 ARGC_MANY = "too many arguments to function call"
 
 # A struct or union object takes only a value of its own type: its initializer, when not a brace list, is
@@ -1493,6 +1490,12 @@ def _is_scalar_member_lv(target, lv: "_LV") -> bool:
     masked/sign-extended stored field via bf.get; an array-of-structs field re-reads the same strided element.
     MMIO/volatile lvalues are excluded at the `_assign` call sites -- a re-read would be an extra access.)"""
     return lv.kind == "mem" and lv.ct.kind == "scalar"
+
+
+def _is_pointer_lv(lv: "_LV") -> bool:
+    """A pointer member, element or `*pp` (no function pointer: it takes no arithmetic): its compound assignment as a
+    value is its sum, stored full width (CSUB-7a)."""
+    return lv.kind == "mem" and lv.ct.kind == "pointer" and not lv.bit_width
 
 
 # --- the structured body tree (L6): a block is a list mixing straight-line Claims with these. ---
@@ -2239,7 +2242,9 @@ class _FuncLowerer:
         """`__builtin_add_overflow(a, b, r)` and its `sub` and `mul` peers, <stdckdint.h>'s `ckd_add`, `ckd_sub` and
         `ckd_mul` (C23 7.20): a `bool`, true when the mathematical result does not fit `*r`, which takes it wrapped.
         Verbatim and opaque to R18, as the integer builtins are; the escape analysis reads it, a library routine, as
-        writing what `r` points at (CSUB-3). Its operands and result are the builtins' (`CKD_OPERANDS`)."""
+        writing what `r` points at (CSUB-3). Its operands and result are the builtins' (`CKD_OPERANDS`). A result through
+        a pointer to volatile or device storage is a device store, ordered as one (CSUB-8); through one to `_Atomic`
+        storage it is refused, as Clang refuses it."""
         if len(actuals) != 3:
             raise CLowerError(CKD_OPERANDS)
         a, b, r = (self.rtypes.get(v) for v in actuals)
@@ -2255,11 +2260,22 @@ class _FuncLowerer:
             and plain_int(r.of)
         ):
             raise CLowerError(CKD_OPERANDS)
-        if r.of.volatile or r.of.atomic:
-            raise CLowerError(CKD_RESULT_FO)
+        if r.of.atomic:
+            raise CLowerError(CKD_RESULT_ATOMIC)
+        dev = r.of.volatile or self._mmio(actuals[2])
         t = self._temp(scalar("_Bool"), "ckd")
+        if not dev:
+            return self._emit(
+                f"c.call.builtin:{callee[len('__builtin_') :]}", Opcode.GEM_DISPATCH, actuals, (t,)
+            )
         return self._emit(
-            f"c.call.builtin:{callee[len('__builtin_') :]}", Opcode.GEM_DISPATCH, actuals, (t,)
+            f"c.call.builtin:{callee[len('__builtin_') :]}",
+            Opcode.GEM_DISPATCH,
+            actuals,
+            (t,),
+            domain=Domain.MMIO,
+            volatile=bool(r.of.volatile),
+            **_access_order(True, False),
         )
 
     def _null_pointer_args(self, actuals: tuple, params: tuple) -> None:
@@ -4408,9 +4424,35 @@ class _FuncLowerer:
             return scalar(t.name.replace(" _Complex", ""), self.abi)
         return unqualified(t)
 
+    def _device(self, lv: "_LV") -> bool:
+        """Device storage: a volatile object, or one in the MMIO domain (a volatile member's struct) -- what an
+        assignment's value must not re-read (CSUB-7b)."""
+        return lv.kind == "mem" and (lv.ct.volatile or self._mmio(lv.rid))
+
+    def _stored_value(self, lv: "_LV", stored: int) -> int:
+        """The value an assignment to device storage gives, with no second access (CSUB-7b): the value stored,
+        converted to the object's unqualified type; a bit-field's, extracted from the unit the store wrote (the
+        read `_read` makes, of the new unit instead of a reload)."""
+        if lv.bit_width:
+            unit = self._last_unit
+            signed = lv.ct.is_integer and lv.ct.signed
+            rt = (
+                lv.ct
+                if lv.bit_width > 32
+                else scalar("int" if (signed or lv.bit_width < 32) else "uint32_t", self.abi)
+            )
+            t = self._temp(rt, "bf")
+            return self._emit(
+                "c.bf.get", Opcode.ADD, (unit,), (t,), imm=(lv.bit_off, lv.bit_width, int(signed))
+            )
+        # a pointer stored is already the object's type: nothing to convert
+        if lv.ct.kind in ("pointer", "funcptr"):
+            return stored
+        return self._cast_value(stored, unqualified(lv.ct))
+
     def _write(self, lv: "_LV", v: int) -> int:
         """Store `v` through `lv`; returns the value stored -- after C's conversion, before a
-        bitfield's insertion into its unit."""
+        bitfield's insertion into its unit (which `_last_unit` keeps)."""
         # a store the emit spells as a byte copy takes C's conversion first; a typed `base[idx] = v`
         # converts in the emitted C itself -- where a null pointer constant takes the element's type
         if lv.idx is None or lv.member or lv.stride:
@@ -4424,6 +4466,7 @@ class _FuncLowerer:
                 scalar("uint32_t" if lv.unit_bytes() <= 4 else "uint64_t", self.abi), "bf"
             )
             v = self._emit("c.bf.set", Opcode.ADD, (old, v), (t,), imm=(lv.bit_off, lv.bit_width))
+            self._last_unit = v
         vol = lv.ct.volatile
         mmio = vol or self._mmio(lv.rid)
         if lv.idx is None:  # member/deref: carry (offset, size) -- a packed
@@ -5088,28 +5131,22 @@ class _FuncLowerer:
         side-effecting index `arr[f()]++` runs f() once). A pointer steps by element (c.ptradd/sub). A
         NAMED-LOCAL postfix must SNAPSHOT the old value first -- `_read` returns the mutable storage rid, which
         the store would then clobber. A volatile object steps as one read and one write -- a named one read once,
-        into the temp that is its old value -- and a prefix step of one that narrows stays a both-rails fallback (its
-        value would re-read it, a second access), as a non-scalar memory lvalue does (CSUB-2e)."""
+        into the temp that is its old value -- and a prefix step of one that narrows gives the value stored, converted,
+        never a re-read (CSUB-7b); a device bit-field steps as a compound assignment to it does (CSUB-7c)."""
         lv = self._lvalue(node.operand)
         # `(*p)++`, `p->in++`, `g_a[1]++` of a struct: the operand of `++` and `--` is a real or a pointer (C11
         # 6.5.2.4p1, 6.5.3.1p1), refused as an operator's operand is (CF-STRUCTCOND; was the follow-on below, and
         # a parse error on the twin)
         self._scalar_operands(lv.ct)
-        if lv.bit_width and lv.kind == "mem" and self._mmio(lv.rid):
-            raise CLowerError("inc/dec of a volatile/MMIO bitfield is a follow-on")
         # a volatile object -- through a pointer to volatile storage, `(*c)++` of `bcir_quarantine.h`'s counter, or an
         # element or a member of a device region -- steps as any memory scalar does: one read, one write (CSUB-2e)
         # a pointer member (`j->p++`, `--s.cur`) steps by its pointee as `j->p += 1` does: one read, the sum, one
-        # write -- of plain storage; of a volatile or a device's object it stays the fallback, as the twin's step does,
-        # and so does a pointer to a row (`p->w++` of a `T (*w)[N]`) and a member of an array element (`t[i].p++`),
-        # which both rails refuse (CSUB-2) (CSUB-5g)
+        # write (CSUB-5g) -- of a volatile or a device's object too, whose value needs no re-read (CSUB-7c); a pointer
+        # to a row (`p->w++` of a `T (*w)[N]`) and a member of an array element (`t[i].p++`) stay refused alike (CSUB-2)
         ptr_member = (
             lv.kind == "mem"
             and lv.ct.kind == "pointer"
             and isinstance(node.operand, cast.Member)
-            and not self._mmio(
-                lv.rid
-            )  # a volatile object's storage is a device's, so this holds it too
             and not lv.ct.shape  # a pointer to a row, `T (*w)[N]`
             and not self._aos_rooted(node.operand)
         )
@@ -5150,14 +5187,14 @@ class _FuncLowerer:
         rt = self._bin_result_type(node.op, cur, one)
         new = self._temp(rt, f"id_{suf}")
         self._emit(f"c.bin.{suf}", opcode, (cur, one), (new,))
-        self._write(lv, new)
+        stored = self._write(lv, new)
         if not node.prefix:
             return old  # postfix: the pre-step value
         nt = self.rtypes.get(new)  # prefix: the STORED new value -- re-read if the target
         if lv.bit_width or (nt is not None and lv.ct.size < nt.size):
-            # the re-read: a second access of the object
-            if named_vol or (lv.kind == "mem" and self._mmio(lv.rid)):
-                raise CLowerError("inc/dec of this lvalue form is a follow-on")
+            # of device storage the value stored, converted: a re-read would be a second access (CSUB-7b)
+            if named_vol or (lv.kind == "mem" and self._device(lv)):
+                return self._stored_value(lv, stored)
             return self._read(lv)  # narrows (a bitfield / sub-int local), else `new`
         return new
 
@@ -5211,7 +5248,9 @@ class _FuncLowerer:
             and not isinstance(node.target, cast.Name)
         ):
             lv = self._lvalue(node.target)
-            if not stmt and not (_is_scalar_member_lv(node.target, lv) and not self._mmio(lv.rid)):
+            # a pointer member, element or `*pp` stepped as a value -- `(t->p += 1)`, `(v[1] += 2)` -- is a scalar
+            # one's case: its sum is the value stored, full width (CSUB-7a)
+            if not stmt and not (_is_scalar_member_lv(node.target, lv) or _is_pointer_lv(lv)):
                 raise CLowerError(
                     "this lvalue form's compound assignment as a value is a follow-on"
                 )
@@ -5231,7 +5270,10 @@ class _FuncLowerer:
             # narrows to its BIT width (its ct.size is the full underlying type, so the size test misses it) --
             # re-read it too. A full-width non-bitfield target needs no re-read (res == the stored value).
             narrows = lv.bit_width or lv.ct.size < self.rtypes.get(res, rt).size
-            return res if (stmt or not narrows) else self._read(lv)
+            if stmt or not narrows:
+                return res
+            # device storage gives the value stored, never a second access (CSUB-7b)
+            return self._stored_value(lv, res) if self._device(lv) else self._read(lv)
         value = node.value
         # `*(void (**)(void))((char *)p + K) = (void (*)(void))f`: the emit's store of a function pointer through a
         # generic slot is the member store it was emitted from, `p->m = f` (CF-RTFP) -- its cast spells the slot,
@@ -5266,23 +5308,27 @@ class _FuncLowerer:
             )  # §5.12: `p = malloc(N*…)` -> N
             if _ct.atomic and not stmt:  # the value stored, converted: a re-read by name would be
                 return self._cast_value(v, unqualified(_ct))  # a second atomic access
+            # ... and so would a volatile object's, an access Clang does not make (CSUB-7b)
+            if _ct.volatile and _ct.kind == "scalar" and not stmt:
+                return self._cast_value(v, unqualified(_ct))
             return rid
         lv = self._lvalue(node.target)
         # a pointer member, element or `*pp` assigned as a value -- `!(t->pieces = alloc(...))`, `*low = *high = &a`
         # -- is stored, then reloaded, as a scalar one is (CSUB-2e); a function pointer's too, as the twin's is
         pointer_lv = lv.kind == "mem" and lv.ct.kind in ("pointer", "funcptr") and not lv.bit_width
-        if not stmt and not (
-            (_is_scalar_member_lv(node.target, lv) or pointer_lv) and not self._mmio(lv.rid)
-        ):
-            raise CLowerError(
-                "this lvalue form's assignment as a value is a follow-on"
-            )  # MMIO re-read unsound
+        if not stmt and not (_is_scalar_member_lv(node.target, lv) or pointer_lv):
+            raise CLowerError("this lvalue form's assignment as a value is a follow-on")
         # a struct member, element or `*p` is assigned only its own type
         self._struct_value(lv.ct, v, _STRUCT_ASSIGNED)
         stored = self._write(lv, v)
         if lv.ct.atomic and not stmt:  # the value stored, converted to the object's type: a re-read
             return self._cast_value(stored, unqualified(lv.ct))  # would be a second atomic access
-        return v if stmt else self._read(lv)  # value context: the stored/converted value (re-read)
+        if stmt:
+            return v
+        # device storage -- a volatile object, a member of one, storage a volatile member shares a struct with --
+        # gives the value stored, converted to its type, as Clang does: a re-read would be a second access, which
+        # C allows and does not require (C11 6.5.16p3 and its footnote) (CSUB-7b). Other storage is re-read.
+        return self._stored_value(lv, stored) if self._device(lv) else self._read(lv)
 
     # --- inline assembly (ASM1): an ISA-neutral TRUSTED OPAQUE EFFECT EDGE, modeled on c.call.libm.void: ---
     def _asm_output_rid(self, name_or_none, constraint: str, lvalue) -> int:
@@ -5526,18 +5572,20 @@ class _FuncLowerer:
     def _c11_explicit(self, node: cast.CallExpr, actuals: tuple) -> int:
         """A C11 generic's explicit-order form (CSUB-4): its implicit form's claim, reading its object and its
         operands, with its memory orders as the claim's immediates. Each order is a constant (`_order_value`)
-        the operation takes (`_ORDERS_REFUSED`); a variable order is a follow-on. The twin's `p_atomic`."""
+        the operation takes (`_ORDERS_REFUSED`), or a value read at run time -- a variable, an expression -- whose
+        immediate is ORDER_RUNTIME and whose value the claim reads after its operands, the emit spelling it as the
+        source does (CSUB-8). The twin's `p_atomic_explicit`."""
         op, oc, n, k = self._C11_EXPLICIT[node.callee]
         orders = tuple(self._order_value(a) for a in node.args[n : n + k])
-        if any(o is None for o in orders):
-            raise CLowerError(ATOMIC_ORDER_CONST)
         refused = self._ORDERS_REFUSED.get(op, ())
         if any(
-            o not in range(6) or (j < len(refused) and o in refused[j])
+            o is not None and (o not in range(6) or (j < len(refused) and o in refused[j]))
             for j, o in enumerate(orders)
         ):
             raise CLowerError(ATOMIC_ORDER_INVALID)
-        ptr, vals = actuals[0], actuals[1:n]
+        runtime = tuple(actuals[n + j] for j, o in enumerate(orders) if o is None)
+        orders = tuple(ORDER_RUNTIME if o is None else o for o in orders)
+        ptr, vals = actuals[0], (*actuals[1:n], *runtime)
         dom = self.resources[ptr].domain if ptr in self.resources else Domain.RAM
         if op in ("c.c11atom.store", "c.c11atom.flag_clear"):
             self._emit(

@@ -365,6 +365,9 @@ def _stdatomic(abi: TargetABI) -> list[str]:
         # the flag: one byte the operations set and clear (7.17.8), a structure a compiler's own header defines --
         # Clang's tagged, GCC's not -- so the emit names it by its typedef, as any untagged structure's (CSUB-5d)
         "__bcir_builtin typedef struct { _Bool __bcir_flag; } atomic_flag;",
+        # the order's type (7.17.1p4), an enumeration whose constants are both rails' own: its compatible type, the
+        # `unsigned int` Clang and GCC give an enumeration of 0 to 5, so an order a variable holds is declared (CSUB-8)
+        "__bcir_builtin typedef unsigned int memory_order;",
     ]
 
 
