@@ -25,6 +25,8 @@
 >   [BCIR_WSP_SIM_HYBRID_REPORT_2026-11-27.md](BCIR_WSP_SIM_HYBRID_REPORT_2026-11-27.md)
 > - Literature-grounded 7-upgrade `Arch-7d` performance report (`AdaGC`/Kahan, Output-Boundary, `FWP-Snapshot`, Co-Evolution, `CIG`+Turbo, `ES`/Critic, `WeightWatcher`/`Tracr`/`IWIBench`):
 >   [BCIR_ARCH7D_UPGRADES_REPORT_2026-11-28.md](BCIR_ARCH7D_UPGRADES_REPORT_2026-11-28.md)
+> - `100M` & `200M` `BCIR-Arch7d` scaling, `128K` cache-occupancy decode & `64K` exact recall-horizon report:
+>   [BCIR_ARCH7D_100M_200M_LONGCTX_REPORT_2026-11-28.md](BCIR_ARCH7D_100M_200M_LONGCTX_REPORT_2026-11-28.md)
 
 The GEM+ measurement discipline
 ([BCIR_GEMPLUS_ROADMAP.md §0](BCIR_GEMPLUS_ROADMAP.md#0-the-measurement-discipline-and-why-it-comes-first))
@@ -143,7 +145,7 @@ beyond the original list and established the new #1 empirical result across both
 
 | ID | Architecture | Primary Gap Solved | Core Mixing Complexity (Train / Infer State) | Fits BCIR Blocked GEMM / AMX? | Status & Target Scale |
 |---|---|---|---|---|---|
-| **Arch-7** | **Hybrid `GDN-2` + `G1-NoPE-MLA` + `Canon-AC` + `mHC`** (`BCIR-Arch7d`) | **#1 overall (`wide10m` `9.51` PPL, `1.024M` pilot `4.81` PPL w/ Q8-Muon)**; `2.04×` lower `COMP-1` PTQ error, `4.27×` smaller `T=4k` state, `4.84×` lower peak act | $O(B T (d^2 + C d))$ / `3.75 MiB` @ 4k | **Yes (WY GEMMs + `online_softmax`)** | **IMPLEMENTED (ABI 6)** · 1M → 10M → 50M |
+| **Arch-7** | **Hybrid `GDN-2` + `G1-NoPE/RoPE-MLA` + `Canon-AC` + `mHC`** (`BCIR-Arch7d`) | **#1 overall (`wide10m` `9.51` PPL, `1.024M` pilot `4.81` PPL w/ Q8-Muon, `100M/200M` `-0.77/-3.70` nats vs GQA)**; `4.5×` faster `64K` & `7.8×` smaller `128K` state | $O(B T (d^2 + C d))$ / `3.75 MiB` @ 4k (`10M`) | **Yes (WY GEMMs + `online_softmax`)** | **IMPLEMENTED (ABI 6)** · 1M → 10M → 100M → 200M |
 | **Arch-1** | **Chunkwise Gated DeltaNet** (`BCIR-DeltaNet`) | Write-side KV binding, filler suppression, `0.00 MiB` KV cache | $O(B T (d^2 + C d))$ / $O(h d_k d_v)$ fixed | **Yes (>90% GEMM via WY chunks)** | **IMPLEMENTED (ABI 6)** · 526k → 10M → 50M |
 | **Arch-2** | **Hybrid DeltaNet/SWA + Global Attn** (`BCIR-Hybrid-DN+GQA` / `SWA`) | Local LM vs global recall trade-off without 50/50 interference | $O(B T (W d + d^2))$ / `4.75 MiB` @ 4k | **Yes (SWA/DeltaNet + GQA)** | **IMPLEMENTED (ABI 6)** · 526k → 10M → 50M |
 | **Arch-3** | **Write-Gated Keyed-Wedge** (Sym + Antisym Bilinear Memory) | Repairs all 3 geometric flaws of `wedge-query-qware` | $O(B T (d^2 + C r^2))$ / $O(h r^2)$ fixed | **Yes (chunked $K^\top V$ GEMMs)** | **P1 (Geometric)** · 526k → 10M |
@@ -540,6 +542,23 @@ Auditing all 67 references in `arXiv:2611.18856`, all 42 BibTeX refs + 11 Nov 20
 6. **Forward-Only `ES`/Critic vs Matched-Budget `Best-of-K` (`arXiv:2509.24372`, `arXiv:2610.08993`, `arXiv:2607.12227`):** Inside inference-only RAM (`0` backward passes), `ES` beats `MeZO`/`Random` on the `520`-param Tier-2 surface (`36.71` vs `34.63`/`31.05`, `dCE=-0.00019`) and recovers `-0.01608` nats + `+3.72` pts on `COMP-1` 12 scales; zero-edit `Best-of-4` reaches `98.98` (`0.0%` loops, `0.0` KL) at `4.37×` latency (`Best-of-8 = 99.52` at `7.91×`). The `0.18 ms` Idea-Level Critic hits tie-aware Spearman `ρ = 0.827` on held-out `D4 COMP-1`, recovering `100%` of the oracle optimum in Top-3 (`85%` C11 rollouts saved, `6.67×` faster).
 7. **Muon `WeightWatcher` ESD Law, `Tracr` Circuits & `IWI5` Data-Free `COMP-1` RMS Restoration:** Muon polar orthogonalization preserves full spectral rank (`48.2` @ 2M, `92.7` @ 10M vs AdamW `-18.5%` contraction to `39.4`) and pushes ESD $\alpha$ to `5.7–7.4` (so classical SGD `[2, 4]` HT-SR bounds do NOT apply to Muon or detect `COMP-1` PPL doubling). Compiled `Tracr` parity/Dyck-1 circuits hit `100.0%` exact vs `51.2%`/`98.1%` 3-seed Adam. On `BCIR-Arch7d-10M` `IWIBench`, analytical **data-free Frobenius RMS restoration (`IWI5`, `12` scalars, `0` forward passes, `0` data) recovers `-0.11107` nats (`PPL 8.19 → 7.33`) on `COMP-1`**, while `IWI2`/`IWI3` document null/reversal boundaries of naive mid-MLP/norm projection steering.
 
+### Verified `100M`/`200M` Scaling, `128K` Cache-Occupancy Decode & Exact Recall-Horizon Laws ([BCIR_ARCH7D_100M_200M_LONGCTX_REPORT_2026-11-28.md](BCIR_ARCH7D_100M_200M_LONGCTX_REPORT_2026-11-28.md), `Modular-AI` PR #233 `02a5f2e`)
+
+Extending `BCIR-Arch7d` to canonical **`100M` (`102.455M`)** and **`200M` (`208.741M`)** scales alongside a pure ISO C11 absorbed-latent streaming probe (`0`-bit `1T == 2T`, Clang 23 ASan+UBSan clean across `4/4` architectures) and controlled `6`-arm recall baselines out to `T = 65,536` (`128×`) / `131,072` (`128K` cache occupancy) establishes five architectural scaling laws:
+
+1. **Canonical `100M` & `200M` `BCIR-Arch7d` Specifications:**
+   - **`BCIR-Arch7d-100M`** (`102.455M`, `d=1024, L=12 [9× GDN-2 + 3× MLA], h=16, kvh=4, ff=1408, dc=256, gr=64`, `36/36` `P4` MLPs): `Q8_Muon` training RAM `688.3 MiB` (`7.04 B/p`, `2.27×` below FP32 AdamW), `COMP-1 = 56.2 MiB` (`6.95×`), `KV = 3,072 B/t`, `Rec = 4.50 MiB`, **`COMP-1 + 128K = 444.7 MiB`** vs `GQA_Full-100M`'s `3,112.1 MiB` (**`7.00×` smaller**).
+   - **`BCIR-Arch7d-200M`** (`208.741M`, `d=1280, L=16 [12× GDN-2 + 4× MLA], h=20, kvh=4, ff=1728, dc=256, gr=64`, `48/48` `P4` MLPs): `Q8_Muon` training RAM `1,400.5 MiB` (`7.04 B/p`), `COMP-1 = 114.1 MiB` (`6.98×`), `KV = 4,096 B/t`, `Rec = 7.50 MiB`, **`COMP-1 + 128K = 633.6 MiB`** vs `GQA_Full-200M`'s `4,176.7 MiB` (**`6.59×` smaller**).
+2. **Bare-Metal `100M`/`200M` Inductive Bias & `128K` Cache-Occupancy Decode Dominance:** Under matched `T=512` bare-metal training, `BCIR-Arch7d` beats `GQA_Full` by **`-0.766` nats (`PPL 18.95` vs `40.76`) & `+17.5%` faster** at `100M` (`6,144` tok) and **`-3.697` nats (`PPL 51.39` vs `2,071.5`, curing deep-GQA early logit instability) & `+20.3%` faster** at `200M` (`3,072` tok). On synthetic tiled cache-occupancy decode benchmarks (`T = 512 → 128K`, `4–6` full-scan steps after `128`-token seed), `BCIR-Arch7d` decodes **`4.52×` (`100M`: `3.24` vs `0.72 tok/s`)** and **`4.26×` (`200M`: `1.86` vs `0.44 tok/s`) faster** at `64K` with `7.8×` smaller state, and runs **`128K` cache occupancy** inside `7.8 GiB` RAM (`Arch7d-100M`: `1.65 tok/s, 388.9 MiB`; `Arch7d-200M`: `0.98 tok/s, 520.1 MiB`) while `GQA_Full` (`3,072 / 4,096 MiB` KV alone) trips the host guard.
+3. **LM Extrapolation (`128×` Full-Stream to `64K`) ≠ Exact Needle Recall (`4×–8×` Zero-Shot):** Converged `BCIR-Arch7d-10M` (`T_train = 512`) holds **`PPL 4.766 → 4.784` (`+0.0037` nats)** and **exact `52.34% → 52.34%`** accuracy across 11 SHA-256-verified full-stream doublings (`T = 64 → 65,536`, `32.81 MiB` state, `0` NaN), while unscaled `NoPE-MLA` entropy grows strictly by $\Delta H = \ln 2$ per doubling (`5.609 → 10.492` vs theory `10.461`, `far_mass = 0.992`). Thus LM PPL alone hides the associative-recall cliff.
+4. **Hybrid Recurrent Laziness vs Decoupled `RoPE-MLA` Symmetry Breaking (`Stage 4`, `6` Arms to `64K`):**
+   - `GQA_Full_RoPE10k` (`2,048 B/t`) collapses at `2×` (`83.3% → 27.8% @ 1K → 0.0% @ 2K–4K`, `41 s/probe` `O(T²)` wall at `16K`); NTK `500k` sacrifices `T=512` (`72.2%`) for `38.9%` at `2K–4K` and `0.0%` at `16K`.
+   - `Arch7d_NoPE_MLA` (`256 B/t`, `8× < GQA`) extends to `T_≥80% = 1K` / `T_≥50% = 2K (77.8%)`, but post-hoc `NoPE log_n` (`H: 5.21 → 1.50`) moves NIAH CE `< 0.001` nats because `3× GDN-2` solves `T=512` and `G1` gates down `NoPE-MLA`.
+   - **Decoupled `RoPE-MLA` (`Arch7d_RoPE_MLA`, `384 B/t`, still `5.3× < GQA`)** breaks symmetry (`H = 0.12–0.29`), doubling exact retention to **`T_≥90% = 2,048 (4×, 94.4%)`** and **`T_≥50% = 4,096 (8×, 50.0%)`**, and winning 4-key `MQAR` (`33.3% @ 2K`, bounded CE out to `32K`).
+   - `Arch7a_Pure_GDN2` (`0 B/t`) achieves `100% @ 2K, 83.3% @ 4K, 50% @ 8K` single-needle before recurrent overwrite (`8.3% → 0%` at `16K–64K`), while collapsing to `8.3%` on 4-key `MQAR` at `2K` — confirming why `3:1` hybrid `GDN-2 + MLA` beats both pure extremes.
+   - **Promotion Rule:** Keep `NoPE-MLA` for minimal-KV LM streaming; **select Decoupled `RoPE-MLA` on `l ≡ 3 mod 4` global anchors whenever `≥90%` needle/MQAR recall is required**, paired with `T_train ≥ 8K–16K` long-context continuation for `64K–128K` recall guarantees.
+5. **Depth-Scaling `IWI5` Free `COMP-1` Recovery:** Analytical data-free Frobenius RMS restoration scales superlinearly with residual depth (`-0.111` nats / `16.4%` at `4L 10M` → **`-0.1728` nats / `38.5%` at `12L 100M`** → **`-0.3211` nats / `51.4%` at `16L 200M`** with `0` forward passes and `0` calibration data).
+
 ---
 
 ## 3. Unified Architecture Qualification Ladder (`ARCH-GATE`)
@@ -567,29 +586,28 @@ caught in `gp-global` and `wedge-next`):
    (`KDA`, `GDN-2`, `G1`, `QK-Norm`, `Canon-A/C`, `DeepSeek mHC`, `TRAIN-OPT-5` `online_softmax`),
    and Upgrade 1 (`AdaGC` per-tensor EMA clipping, FP32 Kahan compensated rounding, per-tensor `cos(g_t, m_{t-1})` telemetry, per-tensor `lr_mult`, `BCIROPT1` v2 resume),
    keeping ABI 5 `bcir_decoder_train.c` untouched.
-2. **Phase M2 (`BCIR-Arch7d-10M` Reference Model, `1.114M`-Token Curriculum & `4×` Fixed-Target Extrapolation) — COMPLETED (G1/G4/10M Reference):**
+2. **Phase M2 (`BCIR-Arch7d-10M` Reference Model, `1.114M`-Token Curriculum & `4×`/`128×` Extrapolation) — COMPLETED (G1/G4/10M Reference):**
    Locked in `BCIR-Arch7d-10M` (`d=512, L=4, ff=928, mla_dc=128, gate_rank=32`, `10.037M` params) via
    Stage 0 sizing/ablation, verified progressive `T=128 → 256 → 512` curriculum (`1.114M` tokens,
-   untouched test `PPL 4.30` @ `T=512`, `4×` zero-shot fixed-target `T=2048` `PPL 4.21` with `-0.0004` nat drift on identical `2 kB` tail targets and `-0.0053` nat improvement on identical `16 kB` spans, `2.75 MiB` `T=4K` state,
+   untouched test `PPL 4.30` @ `T=512`, `4×` zero-shot fixed-target `T=2048` `PPL 4.21`, `128×` SHA-256-verified full-stream `T=65,536` `PPL 4.784` with exact `52.34%` byte accuracy and `128K` tiled cache-occupancy decode at `15.9 tok/s` / `64.82 MiB`,
    permanent `9.87 MiB` `BCIRQ8 v1` checkpoint at `+0.0001` nats, merged `Modular-AI` PR #230 `8039838`;
    prior 10-arch ablation in merged PR #229 `529f3f2`; `WSP`/`SSP-Live`/`SIM` 3-tier control study in
-   PR #231 `d823c20`; 7-upgrade empirical suite in PR #232 `616caec`).
-3. **Phase M3 (Native `Arch-7d` Inference Decode Lowering, `BCIR-FWP-Snapshot` / Echo-Gated Output-Boundary Hooks & Tier M `10M`-Token Scaling):**
-   - Lower `BCIR-Arch7d-10M` (`GDN-2` + `NoPE-MLA` + `Canon-AC` + `mHC`) together with **Tier 1 echo-gated Output-Boundary Control**, **`BCIR-FWP-Snapshot` (`0.75 MiB` FP64 / `0.375 MiB` FP32 revisable fast-weight state $S_t$ + rank-1 delta erasure)**, and **`SSP-Live`** onto BCIR's `BCIRQ8 v1` /
-     `BCIRQ8 v2 LUT4-LANES` inference engine (`runtime/c/bcir_q8_model.{h,c}`, `bcir_ai_kernels.{h,c}`), adding automatic **data-free Frobenius RMS restoration (`IWI5`, `-0.111` nats free)** before Exact Differentiable Scale-Factor `COMP-1` KD-QAT (`200–500` steps) or inference-RAM `ES`.
+   PR #231 `d823c20`; 7-upgrade empirical suite in PR #232 `616caec`; `100M`/`200M` + `64K–128K` recall study in PR #233 `02a5f2e`).
+3. **Phase M3 (Native `Arch-7d` Inference Decode Lowering, `BCIR-FWP-Snapshot` / Echo-Gated Output-Boundary Hooks, `TRAIN-OPT-11` Remat & Tier M `10M`-Token Scaling):**
+   - Lower `BCIR-Arch7d` (`GDN-2` + `NoPE-MLA` / Decoupled `RoPE-MLA` absorbed-latent streaming + `Canon-AC` + `mHC`) together with **Tier 1 echo-gated Output-Boundary Control**, **`BCIR-FWP-Snapshot` (`0.75 MiB` FP64 / `0.375 MiB` FP32 revisable fast-weight state $S_t$ + rank-1 delta erasure)**, and **`SSP-Live`** onto BCIR's `BCIRQ8 v1` /
+     `BCIRQ8 v2 LUT4-LANES` inference engine (`runtime/c/bcir_q8_model.{h,c}`, `bcir_ai_kernels.{h,c}`), adding automatic **data-free Frobenius RMS restoration (`IWI5`: `-0.111` at `10M`, `-0.173` at `100M`, `-0.321` at `200M`)** before Exact Differentiable Scale-Factor `COMP-1` KD-QAT or inference-RAM `ES`.
+   - Implement **`TRAIN-OPT-11` (Layer-Boundary Activation & `GDN-2` WY Rematerialization)** in `runtime/c/bcir_mixer_ext.c` to shrink `GDN-2` WY training caches (`1.44 / 2.40 GiB` at `T=4K`) and unlock `T=4K–8K` long-context continuation on `8 GiB` hosts.
    - Standardize `bcir.wsp1.weight_patch.v1` and **`bcir.sim.cig.v2`** (Factorized Universal-Core + `TurboRouter` overlays + `CIG` graph + `0.18 ms` Idea-Level Critic pre-screening + `COEV-1` anchored co-evolution) alongside `bcir/frontends/models/deploy_policy.py`.
    - Execute full Tier M (`10M` tokens, `~1.2 hrs` est. on 16-core AVX2 / `~0.43 hrs` on 32-core AVX-512)
      on `BCIR-Arch7d-10M` using the progressive `T=128 → 256 → 512` curriculum + `Opt_Q8_Muon_BF16Grad` + `AdaGC` + Kahan (`embed`/`norm`),
      and implement `Arch-5` (`BCIR-BLT` 4-byte / UAX #29 patches after UC-6).
-4. **Phase M4 (`BCIR-Arch7d-50M` & `BCIR-MoE` Scaling):** Apply the verified `P4` width-gate, `3:1`
-   global-anchor stratum (`L3, L7` `NoPE-MLA + G1` anchors for `WSP` / `SSP-Live` controllability), and
-   compact-latent sizing law (`d=768, L=8 [3:1 × 2], mla_dc=192 = d/4, gate_rank=48`) to scale
-   `Arch-7d` and `BCIR-MoE` to 50M+ parameters (`>= 10M–50M` tokens) using `Opt_Q8_Muon_BF16Grad` + `AdaGC`
-   (`~342 MiB` persistent state at `50.7M` params) and archive checkpoints/logs in `Mecca-Research/Modular-AI`.
+4. **Phase M4 (`BCIR-Arch7d-50M` / `100M` / `200M` Chinchilla Scaling, Long-Context Continuation & `BCIR-MoE`):**
+   - Canonical `100M` (`102.455M`, `d=1024, L=12 [9+3], dc=256`) and `200M` (`208.741M`, `d=1280, L=16 [12+4], dc=256`) bare-metal qualification (`T=256 → 512 → 1024`, `BCIROPT1` v2 `0`-bit resumes, `128K` tiled cache-occupancy decode at `444.7 / 633.6 MiB` `COMP-1 + 128K`) is verified in `Modular-AI` PR #233 (`02a5f2e`).
+   - Next milestone on multi-core / BF16 GPU hardware (`~1.1 hrs` `100M` / `~4.7 hrs` `200M` Chinchilla on a single `300 TFLOP/s` GPU): run full Chinchilla pretraining with `Opt_Q8_Muon_BF16Grad` (`N ≥ 4K–16K` grad-accum + `√d`-scaled LR) + `AdaGC` + `TRAIN-OPT-11`, followed by `T_train ≥ 8K–16K` Decoupled `RoPE-MLA` continuation to guarantee `≥90%` needle/MQAR recall at `64K–128K`, and scale `BCIR-MoE` (`Arch-6`).
 5. **Phase M5 (`COMP-1` Deployment Export) — IMPLEMENTED:** Landed `BCIRQ8 v2` hybrid Q8-Attention
    + Sub-1-Bit Packed-LUT4 MLP (`bcir_ai_kernels.{h,c}`, `bcir_q8_model.{h,c}`, `deploy_policy.py`)
    with permanent `bcir.deploy_baseline.v1` baseline checkpoint (`Modular-AI` PR #228 `8cc3f23`),
-   verified Exact Differentiable Scale-Factor `COMP-1` QAT recovery (`PR #230` `8039838`), and zero-shot data-free Frobenius RMS restoration (`IWI5`, `-0.11107` nats, `PR #232` `616caec`).
+   verified Exact Differentiable Scale-Factor `COMP-1` QAT recovery (`PR #230` `8039838`), and zero-shot data-free Frobenius RMS restoration (`IWI5`: `-0.111` @ `10M` `PR #232` `616caec`, **`-0.1728` @ `100M` (`38.5%` cut) & `-0.3211` @ `200M` (`51.4%` cut)** `PR #233` `02a5f2e`).
 
 ---
 
@@ -627,3 +645,4 @@ caught in `gp-global` and `wedge-next`):
 - Pinned `BCIR-Arch7d-10M` 6-Stage Curriculum, Controls, Fixed-Target `4×` Extrapolation & Deployment bundle (`arch7d-10m-training-study`, merged commit `803983803b72b7d313924fe5d4c3c644d969385e`, PR #230): https://github.com/Mecca-Research/Modular-AI/tree/803983803b72b7d313924fe5d4c3c644d969385e/BCIR%20Model%20Training/arch7d-10m-training-study
 - Pinned `WSP` / `SSP-Live` / `SIM` Hybrid Control Study bundle (`wsp-sim-hybrid-study`, commit `d823c202c211ac4bb31c89ef35b398984a9ac4d1`, PR #231): https://github.com/Mecca-Research/Modular-AI/tree/d823c202c211ac4bb31c89ef35b398984a9ac4d1/BCIR%20Model%20Training/wsp-sim-hybrid-study
 - Pinned `BCIR-Arch7d` 7-Upgrade Empirical Study bundle (`arch7d-upgrades-study`, commit `616caec3ef875c394c65266cd554893c4b21cbcb`, PR #232): https://github.com/Mecca-Research/Modular-AI/tree/616caec3ef875c394c65266cd554893c4b21cbcb/BCIR%20Model%20Training/arch7d-upgrades-study
+- Pinned `BCIR-Arch7d` `100M`/`200M` Scaling, `128K` Cache-Occupancy Decode & `64K` Exact Recall-Horizon Study bundle (`arch7d-100m-200m-longctx-study`, commit `02a5f2eef5baede91be3c25e69b4091513ec9fcf`, PR #233): https://github.com/Mecca-Research/Modular-AI/tree/02a5f2eef5baede91be3c25e69b4091513ec9fcf/BCIR%20Model%20Training/arch7d-100m-200m-longctx-study
