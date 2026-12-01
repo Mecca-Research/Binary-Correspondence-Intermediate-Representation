@@ -427,7 +427,8 @@ def test_a_short_scratch_reports_the_visit_count_it_needed():
             if line != "ok"
         ]
     assert replies[0].startswith("err 7 "), replies[0]  # SCRATCH_SHORT
-    assert int(replies[0].split()[3]) > 4, replies[0]
+    # every visit counted, past the short scratch too: the root, the SEQUENCE OF and its 50 elements
+    assert int(replies[0].split()[3]) == 52, replies[0]
     # JER never touches the scratch, so a tiny one is irrelevant to it.
     assert replies[1].startswith("ok "), replies[1]
     assert bytes.fromhex(replies[1][3:]) == emit(plan, stream, rules=EmitRules.JER)
@@ -454,6 +455,11 @@ def test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold()
     free = compile_encode_plan(
         _seq(Component("v", SequenceOf(_N, "SEQ"))), module="Test", type_name="free"
     )
+    flagged = compile_encode_plan(
+        _seq(Component("v", SequenceOf(_seq(Component("a", _I, optional=True), name="E"), "SEQ"))),
+        module="Test",
+        type_name="flagged",
+    )
     # A count of 2^32-1 with a one-octet minimum element, and a three-octet stream.
     hostile = (0xFFFFFFFF).to_bytes(4, "big")
     with tempfile.TemporaryDirectory() as tmp:
@@ -469,6 +475,9 @@ def test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold()
                     f"emit ber {hostile.hex()}",
                     "plan " + free.serialize().hex(),
                     f"emit jer {hostile.hex()}",
+                    "plan " + flagged.serialize().hex(),
+                    f"emit der {hostile.hex()}",
+                    f"emit cper-u {hostile.hex()}",
                 ],
             )
             if line != "ok"
@@ -478,6 +487,9 @@ def test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold()
         assert reply.startswith("err 4 "), reply  # STREAM_SHORT
     # A zero-cost element has no stream bound at all, so it meets an explicit ceiling.
     assert replies[4].startswith("err 9 "), replies[4]  # UNSUPPORTED
+    # An element whose one component is OPTIONAL costs its presence octet, so it is bounded by the stream.
+    for reply in replies[5:7]:
+        assert reply.startswith("err 4 "), reply  # STREAM_SHORT
 
 
 def test_a_nested_sequence_does_not_cost_exponential_time_in_oer():
@@ -944,3 +956,309 @@ def test_a_plan_with_tags_no_member_shows_is_refused_by_this_reader():
     with tempfile.TemporaryDirectory() as tmp:
         replies = _drive(_build(tmp), ["plan " + plan.serialize().hex()])
     assert replies[0].startswith("err 2 "), replies[0]  # PLAN_VERSION_BAD
+
+
+# --- the walks on explicit stacks (the C subset audit, section 4.7) -------------------------------
+#
+# Each encoder, the plan reader and the walks beside them (the DEFAULT skip, a SEQUENCE OF's minimum
+# cost, PER's CHOICE sort key) had recursed once per level of the schema tree; the subset's R18
+# refuses a call cycle, so they walk the tree on explicit stacks now, a frame per depth. These two
+# tests hold the walks where a stack can go wrong: at the depth bound, and inside the long and the
+# nested shapes a frame has to carry state across -- a SEQUENCE OF fragmented by its length
+# determinant, a DEFAULT walked to compare it, an untagged CHOICE inside a CHOICE.
+
+_RULE_NAMES = tuple(name for _rules, name in _RULES)
+
+
+def _chain(rng, levels: int):
+    """A type `levels` constructed levels deep along one path, leaves beside it, and a value that walks
+    the whole path (every member on it present, every SEQUENCE OF on it one element, every CHOICE on it
+    choosing it), so the deepest node any rule visits is the path's leaf at depth `levels`."""
+    leaf_types = (
+        (_I, lambda: rng.randint(-(2**40), 2**40)),
+        (_B, lambda: rng.random() < 0.5),
+        (_S, lambda: rng.choice(["", "a", "x" * 130])),
+        (_O, lambda: bytes(rng.randrange(256) for _ in range(rng.choice([0, 3])))),
+    )
+
+    def build(depth):
+        if depth == levels:
+            kind, value = rng.choice(leaf_types)
+            return kind, value
+        inner, inner_value = build(depth + 1)
+        shape = rng.randrange(3)
+        if shape == 0:  # a SEQUENCE: the path's member among leaves, some optional, some tagged
+            comps, values = [], []
+            at = rng.randrange(3)
+            for j in range(3):
+                if j == at:
+                    tag = rng.choice([None, j])
+                    comps.append(Component(f"m{j}", inner, tag=tag, explicit=tag is not None))
+                    values.append((f"m{j}", inner_value, False))
+                else:
+                    kind, value = rng.choice(leaf_types)
+                    optional = rng.random() < 0.5
+                    comps.append(Component(f"m{j}", kind, optional=optional, tag=j + 10))
+                    values.append((f"m{j}", value, optional))
+
+            def value():
+                return {n: v() for n, v, opt in values if not (opt and rng.random() < 0.5)}
+
+            return Sequence(tuple(comps), name="Q", extensible=rng.random() < 0.3), value
+        if shape == 1:  # a SEQUENCE OF the path, one element: a value linear in the depth
+            return SequenceOf(inner, "L"), lambda: [inner_value()]
+        alts = [Component("p", inner, tag=0, explicit=True)]
+        alts += [
+            Component(f"q{j}", rng.choice(leaf_types)[0], tag=j + 1)
+            for j in range(rng.randrange(2))
+        ]
+        return Choice(tuple(alts), name="C", extensible=rng.random() < 0.3), lambda: (
+            "p",
+            inner_value(),
+        )
+
+    return build(0)
+
+
+def _deep_plan_text(levels: int) -> str:
+    """A plan `levels` SEQUENCEs deep as the reader reads it: the compiler refuses one past 32 (§5.1), so
+    the reader's own bound can only be reached by text it did not write."""
+    lines = [
+        "plan-version 5",
+        "compiler bcir-encode-plan/1",
+        "module M",
+        "type T",
+        "source-sha256 " + "0" * 64,
+    ]
+    path = "."
+    for _ in range(levels):
+        lines.append(
+            f"node {path} kind=sequence universal=16 members=1 element=0 enum=- ext=0 type=Q"
+        )
+        lines.append(f"member {path} 0 name=m id=m opt=0 def=0 tag=- class=context exp=0 dval=-")
+        path += "/m"
+    lines.append(f"node {path} kind=null universal=5 members=0 element=0 enum=- ext=0 type=N")
+    return "\n".join(lines) + "\n"
+
+
+def test_the_walks_reach_the_depth_bound_alike_on_every_rule():
+    """Sixty chains -- every depth from one level to 32, the deepest a plan may be, and more -- each
+    encoded by the twin as the oracle encodes it under every rule; then again with the depth bound at
+    the value's depth, the same, and one short of it, refused as too deep (TOO_DEEP) by every rule. The
+    reader takes a plan of 32 levels and refuses one of 33 where its 34th node line begins."""
+    if not _available():
+        return
+    import random
+
+    rng = random.Random(0x0E5C)
+    lines: list[str] = []
+    expect: list[tuple[str, object]] = []
+    levels_seen = set()
+    for case in range(60):
+        levels = (
+            case + 1 if case < 32 else rng.choice([32, rng.randint(1, 32)])
+        )  # every depth, then more
+        levels_seen.add(levels)
+        kind, value = _chain(rng, levels)
+        plan = compile_encode_plan(kind, module="M", type_name="T")
+        stream = flatten(plan, value())
+        lines.append("plan " + plan.serialize().hex())
+        expect.append((f"chain {case}", "ok"))
+        for cap, want in ((32, "same"), (levels, "same"), (levels - 1, "deep")):
+            lines.append(f"depthcap {cap}")
+            expect.append((f"chain {case} cap {cap}", "ok"))
+            for rules, name in _RULES:
+                lines.append(f"emit {name} {stream.hex() or '-'}")
+                octets = emit(plan, stream, rules=rules)
+                expect.append(
+                    (
+                        f"chain {case} ({levels} levels) {name} cap {cap}",
+                        octets if want == "same" else "deep",
+                    )
+                )
+    assert levels_seen == set(range(1, 33)), sorted(levels_seen)
+    # A DEFAULT at a chain's bottom whose value is its default: the rules that omit it walk it to compare
+    # (X.690 11.5), the others write it, and each reaches its elements, one level below the member.
+    for depth in (1, 15, 31):
+        kind = Sequence(
+            (Component("d", SequenceOf(_I, "L"), default=[1, 2]), Component("x", _B)), name="Q"
+        )
+        value = {"d": [1, 2], "x": True}
+        for _ in range(depth - 1):
+            kind, value = Sequence((Component("m", kind),), name="Q"), {"m": value}
+        plan = compile_encode_plan(kind, module="M", type_name="T")
+        stream = flatten(plan, value)
+        levels = depth + 1  # the SEQUENCE OF at `depth`, its elements one below
+        lines.append("plan " + plan.serialize().hex())
+        expect.append((f"default at {depth}", "ok"))
+        for cap, want in ((levels, "same"), (levels - 1, "deep")):
+            lines.append(f"depthcap {cap}")
+            expect.append((f"default at {depth} cap {cap}", "ok"))
+            for rules, name in _RULES:
+                lines.append(f"emit {name} {stream.hex()}")
+                octets = emit(plan, stream, rules=rules)
+                expect.append(
+                    (f"default at {depth} {name} cap {cap}", octets if want == "same" else "deep")
+                )
+    for levels in (32, 33):
+        text = _deep_plan_text(levels)
+        lines.append("plan " + text.encode().hex())
+        if levels == 32:
+            expect.append(("a plan 32 levels deep", "ok"))
+        else:
+            at = text.index("node ./" + "/".join(["m"] * 33))
+            expect.append(("a plan 33 levels deep", f"err 8 {at} 0"))
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = _drive(_build(tmp), lines)
+    assert len(replies) == len(expect), (len(replies), len(expect))
+    for (label, want), reply in zip(expect, replies):
+        if want == "deep":
+            assert reply.startswith("err 8 "), f"{label}: {reply}"  # TOO_DEEP
+        elif isinstance(want, bytes):
+            assert reply.startswith("ok "), f"{label}: {reply}"
+            assert bytes.fromhex(reply[3:]) == want, label
+        else:
+            assert reply == want, f"{label}: {reply!r} != {want!r}"
+
+
+def _walk_case(rng):
+    """A random schema and value for the walks' inner shapes: DEFAULTs of every kind (a SEQUENCE OF and a
+    SEQUENCE among them, compared by walking their stream form), untagged CHOICEs inside CHOICEs (PER's sort
+    key reads the smallest tag beneath them), constrained and extensible sizes, and absent OPTIONALs."""
+    from bcir.asn1.constraints import Extensible, Size, ValueRange
+
+    def leaf():
+        k = rng.randrange(5)
+        if k == 0:
+            return _I, lambda: rng.choice([0, 7, -1, 300, 2**64 + 7])
+        if k == 1:
+            return _B, lambda: rng.random() < 0.5
+        if k == 2:
+            return Primitive(
+                Universal.INTEGER, "I", constraint=ValueRange(0, 255)
+            ), lambda: rng.randrange(256)
+        if k == 3:
+            return _S, lambda: rng.choice(["", "hi", "x" * 40])
+        return _N, lambda: NULL
+
+    def node(depth):
+        if depth > rng.choice([1, 3, 5]):
+            return leaf()
+        shape = rng.randrange(4)
+        if shape == 0:
+            comps, gens = [], []
+            for j in range(rng.randint(1, 4)):
+                t, g = node(depth + 1)
+                mode = rng.randrange(3)
+                if mode == 2:  # a DEFAULT: the value is it half the time, so a walk compares it
+                    try:
+                        dflt = g()
+                        compile_encode_plan(
+                            Sequence((Component("d", t, default=dflt),), name="P"),
+                            module="M",
+                            type_name="P",
+                        )
+                    except Exception:
+                        mode = 0
+                if mode == 2:
+                    comps.append(Component(f"m{j}", t, tag=j, explicit=True, default=dflt))
+                    gens.append(
+                        (
+                            f"m{j}",
+                            (lambda gen, d: lambda: d if rng.random() < 0.5 else gen())(g, dflt),
+                            True,
+                        )
+                    )
+                else:
+                    comps.append(Component(f"m{j}", t, tag=j, explicit=True, optional=mode == 1))
+                    gens.append((f"m{j}", g, mode == 1))
+            return Sequence(tuple(comps), name="Q", extensible=rng.random() < 0.3), lambda: {
+                n: g() for n, g, skippable in gens if not (skippable and rng.random() < 0.3)
+            }
+        if shape == 1:
+            t, g = node(depth + 1)
+            size = rng.choice(
+                [
+                    None,
+                    Size(ValueRange(0, 3)),
+                    Size(ValueRange(2, 2)),
+                    Extensible(Size(ValueRange(1, 2))),
+                ]
+            )
+
+            def seq_of(g=g, size=size):
+                n = rng.choice([0, 1, 2, 3])
+                if isinstance(size, Size) and size.constraint.lower == size.constraint.upper:
+                    n = size.constraint.lower
+                return [g() for _ in range(n)]
+
+            return SequenceOf(t, "L", constraint=size), seq_of
+        if shape == 2:  # a CHOICE whose first alternative is an untagged CHOICE of tagged ones
+            tags = rng.sample(range(1, 30), 4)
+            inner = Choice(
+                tuple(Component(f"i{j}", leaf()[0], tag=tags[j]) for j in range(2)), name="D"
+            )
+            t, g = node(depth + 1)
+            alts = (Component("u", inner), Component("t", t, tag=tags[2], explicit=True))
+            return Choice(alts, name="C"), lambda: rng.choice([("u", ("i0", None)), ("t", g())])
+        return leaf()
+
+    for _ in range(50):
+        t, g = node(0)
+        if not isinstance(t, (Sequence, SequenceOf, Choice)):
+            t, g = Sequence((Component("v", t),), name="X"), (lambda gen: lambda: {"v": gen()})(g)
+        try:
+            plan = compile_encode_plan(t, module="M", type_name="T")
+            value = g()
+            if isinstance(value, tuple) and value == ("u", ("i0", None)):
+                value = ("u", ("i0", 0))
+            return plan, flatten(plan, value)
+        except Exception:
+            continue
+    raise AssertionError("no case")
+
+
+def test_the_walks_carry_their_state_alike_through_every_rule():
+    """300 seeded schemas and values through every rule, and SEQUENCE OFs of 16,383 to 81,920 elements,
+    each encoded by the twin as the oracle encodes it, or refused by both. The long ones put PER's
+    fragments (X.691 11.9.3.8) between a SEQUENCE OF's elements, the determinant a frame carries."""
+    if not _available():
+        return
+    import random
+
+    rng = random.Random(0x5EED)
+    cases = [_walk_case(rng) for _ in range(300)]
+    for count in (16383, 16384, 16385, 32768, 65536, 65537, 81920):
+        element = Sequence((Component("b", _B), Component("n", _N)), name="E") if count % 2 else _B
+        kind = _seq(Component("v", SequenceOf(element, "L")), Component("w", _B))
+        plan = compile_encode_plan(kind, module="M", type_name="T")
+        items = [{"b": bool(i & 1), "n": NULL} if count % 2 else bool(i & 1) for i in range(count)]
+        cases.append((plan, flatten(plan, {"v": items, "w": True})))
+    lines: list[str] = []
+    expect: list[tuple[str, object]] = []
+    refused = 0
+    for index, (plan, stream) in enumerate(cases):
+        lines.append("plan " + plan.serialize().hex())
+        expect.append((f"case {index}", "ok"))
+        for rules, name in _RULES:
+            lines.append(f"emit {name} {stream.hex() or '-'}")
+            try:
+                want: object = emit(plan, stream, rules=rules)
+            except Exception:
+                want = "err"
+                refused += 1
+            expect.append((f"case {index} {name}", want))
+    assert refused < len(cases) * len(_RULES) // 4, refused
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = _drive(_build(tmp), lines)
+    assert len(replies) == len(expect), (len(replies), len(expect))
+    for (label, want), reply in zip(expect, replies):
+        if want == "err":
+            assert reply.startswith("err "), (
+                f"{label}: the oracle refused, the twin wrote {reply[:80]}"
+            )
+        elif isinstance(want, bytes):
+            assert reply.startswith("ok "), f"{label}: {reply}"
+            assert bytes.fromhex(reply[3:]) == want, label
+        else:
+            assert reply == want, f"{label}: {reply!r}"

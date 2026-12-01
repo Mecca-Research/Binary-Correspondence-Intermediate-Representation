@@ -34,15 +34,15 @@
     {
       "expects": "test_void_values_struct_conditions_and_unary_operands_refused_and_lowered_alike",
       "label": "UO4 the oracle's unary operand predicate gives a struct no reason of its own",
-      "new": "        if t is None:\n            return\n        if op == \"!\":\n            return\n",
-      "old": "        if t is None:\n            return\n        self._scalar_operands(t)\n        if op == \"!\":\n            return\n",
+      "new": "        if t is None:\n            return\n        # CSUB-6d: no operator takes a 2-byte float, `!` included (it compares with 0)\n",
+      "old": "        if t is None:\n            return\n        self._scalar_operands(t)\n        # CSUB-6d: no operator takes a 2-byte float, `!` included (it compares with 0)\n",
       "path": "bcir/frontends/cfront/lower.py"
     },
     {
       "expects": "test_void_values_struct_conditions_and_unary_operands_refused_and_lowered_alike",
       "label": "UO5 the oracle takes a struct as a controlling expression",
-      "new": "        v = self._rvalue(node)\n        return v\n",
-      "old": "        v = self._rvalue(node)\n        self._scalar_operands(self.rtypes.get(v))\n        return v\n",
+      "new": "        t = self.rtypes.get(v)\n        if t is not None and t.is_half:",
+      "old": "        t = self.rtypes.get(v)\n        self._scalar_operands(t)\n        if t is not None and t.is_half:",
       "path": "bcir/frontends/cfront/lower.py"
     },
     {
@@ -265,8 +265,8 @@
     {
       "expects": "test_void_values_struct_conditions_and_unary_operands_refused_and_lowered_alike",
       "label": "UT4 the twin's unary operand predicate refuses no struct",
-      "new": "  if(c->failed) return 0;\n  const bcir_resource *r=res_of(c->fn,a);\n  if(!r || !strcmp(suf,\"lnot\")) return 1;\n",
-      "old": "  if(c->failed || agg_operand(c,a)) return 0;\n  const bcir_resource *r=res_of(c->fn,a);\n  if(!r || !strcmp(suf,\"lnot\")) return 1;\n",
+      "new": "  if(c->failed) return 0;\n  const bcir_resource *r=res_of(c->fn,a);\n  if(r && res_half(r))",
+      "old": "  if(c->failed || agg_operand(c,a)) return 0;\n  const bcir_resource *r=res_of(c->fn,a);\n  if(r && res_half(r))",
       "path": "runtime/c/bcir_cfront.c"
     },
     {
@@ -314,8 +314,8 @@
     {
       "expects": "test_unary_operators_controlling_expressions_and_void_values_run_as_the_original",
       "label": "UT11 the twin refuses `++(x)`",
-      "new": "      else if(0 && !star && is_name && w>start && (tok_is(&c->t[w-1],\"++\")||tok_is(&c->t[w-1],\"--\"))",
-      "old": "      else if(!star && is_name && w>start && (tok_is(&c->t[w-1],\"++\")||tok_is(&c->t[w-1],\"--\"))",
+      "new": "      else if(0 && !star && !amp && is_name && w>start && (tok_is(&c->t[w-1],\"++\")||tok_is(&c->t[w-1],\"--\"))",
+      "old": "      else if(!star && !amp && is_name && w>start && (tok_is(&c->t[w-1],\"++\")||tok_is(&c->t[w-1],\"--\"))",
       "path": "runtime/c/bcir_cfront.c"
     },
     {

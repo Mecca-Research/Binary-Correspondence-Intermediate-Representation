@@ -1,0 +1,343 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_objectives:_CXX",
+    "bcir.tests.test_cpp_objectives:test_the_cpp_operations_are_the_oracles",
+    "bcir.tests.test_cpp_objectives:test_the_cpp_laws_are_the_oracles",
+    "bcir.tests.test_cpp_objectives:test_the_cpp_relaxations_are_the_oracles",
+    "bcir.tests.test_cpp_objectives:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB1 the infinities' sum is an infinity",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "    if (a.infinite && b.infinite && a.infinite != b.infinite) throw Fail{BCIR_OB_ERR_INVALID};  // inf - inf\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB2 the saturate policy clamps a negative sum to the top",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  return {a.value > 0 ? INT64_MAX : INT64_MIN, 0};",
+      "new": "  return {INT64_MAX, 0};"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB3 the checked policy saturates",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  if (checked) throw Fail{BCIR_OB_ERR_OVERFLOW};\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB4 the infinities are ordered backwards",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  if (a.infinite != b.infinite) return a.infinite < b.infinite ? -1 : 1;",
+      "new": "  if (a.infinite != b.infinite) return a.infinite > b.infinite ? -1 : 1;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB5 a point worse in one component still dominates",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "    if (a[k] > b[k]) return false;\n    strict = strict || a[k] < b[k];",
+      "new": "    if (a[k] > b[k]) continue;\n    strict = strict || a[k] < b[k];"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB6 a select entry's empty samples are admitted",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  if (xs.empty()) return BCIR_OB_LAW_NO_SAMPLES;\n  if (!ops.ordered)",
+      "new": "  if (xs.empty()) return 0;\n  if (!ops.ordered)"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB7 an overflow the checked policy refuses fails closure",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "        if (!(ops.checked && f.overflow())) problems |= BCIR_OB_LAW_RAISED;",
+      "new": "        problems |= BCIR_OB_LAW_RAISED;"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB8 a raise in closure is not named",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "        if (!(ops.checked && f.overflow())) problems |= BCIR_OB_LAW_RAISED;",
+      "new": "        (void)f;"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB9 the select identity is not checked",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "    if (!(ops.select(a, zero) == a) || !(ops.select(zero, a) == a)) problems |= BCIR_OB_LAW_SELECT_IDENTITY;\n  }\n  // associativity",
+      "new": "  }\n  // associativity"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB10 a raise in a law's evaluation is not named",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "        } catch (const Fail &f) {\n          if (!(ops.checked && f.overflow())) problems |= BCIR_OB_LAW_EVALUATION;\n        }\n      }\n      if (!(ops.select(a, b)",
+      "new": "        } catch (const Fail &f) {\n          (void)f;\n        }\n      }\n      if (!(ops.select(a, b)"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB11 select realizing the order is not checked",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "      if (ba && !(chosen == b)) problems |= BCIR_OB_LAW_REALIZE;\n      if (ab && !(chosen == a)) problems |= BCIR_OB_LAW_REALIZE;\n",
+      "new": "      (void)chosen;\n"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB12 a sum entry's empty samples are admitted",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  if (xs.empty()) return BCIR_OB_LAW_NO_SAMPLES;\n  uint32_t problems = 0;\n  if (ops.ordered)",
+      "new": "  if (xs.empty()) return 0;\n  uint32_t problems = 0;\n  if (ops.ordered)"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB13 a sum entry with an order is admitted",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  if (ops.ordered) problems |= BCIR_OB_LAW_SUM_ORDERED;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB14 a zero that does not annihilate is admitted",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "    if (!(ops.combine(a, zero) == zero) || !(ops.combine(zero, a) == zero)) problems |= BCIR_OB_LAW_ANNIHILATE;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB15 a sum entry's distributivity is not checked",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "        if (ops.distributive && (!(ops.combine(a, ops.select(b, c))",
+      "new": "        if (false && (!(ops.combine(a, ops.select(b, c))"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB16 an idempotent sum is admitted",
+      "path": "runtime/cpp/bcir_objectives.hpp",
+      "old": "  if (idempotent) problems |= BCIR_OB_LAW_SUM_IDEMPOTENT;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB17 min_max's combine is the minimum",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      case BCIR_OB_MIN_MAX: return compare(a, b) >= 0 ? a : b;  // the bottleneck: `a if a >= b else b`",
+      "new": "      case BCIR_OB_MIN_MAX: return compare(a, b) <= 0 ? a : b;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB18 boolean's combine is or",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      default: return a.value ? b : a;                          // `a and b`",
+      "new": "      default: return a.value ? a : b;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB19 max_plus's select is the minimum",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      case BCIR_OB_MAX_PLUS: return compare(a, b) >= 0 ? a : b;\n      case BCIR_OB_BOOLEAN: return a.value ? a : b;",
+      "new": "      case BCIR_OB_MAX_PLUS: return compare(a, b) <= 0 ? a : b;\n      case BCIR_OB_BOOLEAN: return a.value ? a : b;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB20 boolean's select is and",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      case BCIR_OB_BOOLEAN: return a.value ? a : b;  // `a or b`",
+      "new": "      case BCIR_OB_BOOLEAN: return a.value ? b : a;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB21 boolean's order ignores its second operand",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      case BCIR_OB_BOOLEAN: return a.value && !b.value;",
+      "new": "      case BCIR_OB_BOOLEAN: return a.value;"
+    },
+    {
+      "expects": "test_the_cpp_relaxations_are_the_oracles",
+      "label": "OB22 min_plus's zero is -inf",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      case BCIR_OB_MIN_PLUS: return {{0, 0}, {0, 1}};",
+      "new": "      case BCIR_OB_MIN_PLUS: return {{0, 0}, {0, -1}};"
+    },
+    {
+      "expects": "test_the_cpp_relaxations_are_the_oracles",
+      "label": "OB23 min_max's one is 0",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      case BCIR_OB_MIN_MAX: return {{0, -1}, {0, 1}};",
+      "new": "      case BCIR_OB_MIN_MAX: return {{0, 0}, {0, 1}};"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB24 a frontier keeps a point twice",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  f.erase(std::unique(f.begin(), f.end()), f.end());\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB25 a frontier is better than itself",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "    if (a == b) return false;\n    for (const Point &q : b) {",
+      "new": "    for (const Point &q : b) {"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB26 pareto's identities take the arity two",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "    const size_t arity = first.empty() ? 0 : first.front().size();",
+      "new": "    const size_t arity = 2;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB27 the expectation's combine adds costs unweighted",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "    return {times(a.p, b.p), plus(times(a.p, b.r), times(b.p, a.r))};",
+      "new": "    return {times(a.p, b.p), plus(a.r, b.r)};"
+    },
+    {
+      "expects": "test_the_cpp_laws_are_the_oracles",
+      "label": "OB28 an expectation pair below zero in cost is a member",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  bool member(const Value &v) const { return v.p.n >= 0 && v.r.n >= 0; }",
+      "new": "  bool member(const Value &v) const { return v.p.n >= 0; }"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB29 a sum keeps the common factor",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  const uint64_t h = gcd(g, rem);  // gcd(n, g)",
+      "new": "  const uint64_t h = 1;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB30 a difference takes the larger operand's sign from the smaller",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  else if (less(a, b)) n = difference(b, a), negative = bn;",
+      "new": "  else if (less(a, b)) n = difference(b, a), negative = an;"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB31 a product is not cross-reduced",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  const uint64_t g1 = std::max<uint64_t>(1, gcd(magnitude(x.n), magnitude(y.d))),",
+      "new": "  const uint64_t g1 = 1,"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB32 a part past 63 bits wraps",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  if (magnitude > static_cast<uint64_t>(INT64_MAX)) throw Fail{BCIR_OB_ERR_RANGE};\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB33 a product past 64 bits keeps its low word",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  if (n.hi || d.hi) throw Fail{BCIR_OB_ERR_RANGE};\n  if (n.lo == 0) return {0, 1};",
+      "new": "  if (n.lo == 0) return {0, 1};"
+    },
+    {
+      "expects": "test_the_cpp_operations_are_the_oracles",
+      "label": "OB34 a name matches the registry's by its first three letters",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "    if (std::strcmp(name, kNames[k]) == 0) {",
+      "new": "    if (std::strncmp(name, kNames[k], 3) == 0) {"
+    },
+    {
+      "expects": "test_the_cpp_relaxations_are_the_oracles",
+      "label": "OB35 an unreached node is relaxed",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "    if (best[u] == ids.second) continue;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_relaxations_are_the_oracles",
+      "label": "OB36 a tie moves the predecessor",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      if (ops.better(candidate, best[v])) {",
+      "new": "      if (!ops.better(best[v], candidate)) {"
+    },
+    {
+      "expects": "test_the_cpp_relaxations_are_the_oracles",
+      "label": "OB37 the path sum reads an unreached node's edges",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      if (val[u] == zero) continue;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_relaxations_are_the_oracles",
+      "label": "OB38 the path sum takes an edge to itself",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "        if (v <= u) return BCIR_OB_ERR_ORDER;  // \"dag_path_sum needs edges to higher node ids\"",
+      "new": "        if (v < u) return BCIR_OB_ERR_ORDER;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB39 an edge to no node is taken",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "    if (edges[k].u >= n || edges[k].v >= n) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB40 a source past the nodes is taken",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  if (source >= n || (m && !edges)) return false;",
+      "new": "  if (m && !edges) return false;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB41 the relaxation takes pareto",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  if (!scalar_kind(kind) && kind != BCIR_OB_LEXICOGRAPHIC) return BCIR_OB_ERR_INVALID;  // a select over scalars\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB42 a boolean weight neither 0 nor 1 is taken",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "      if (!boolean(weights[k])) return BCIR_OB_ERR_INVALID;\n  return guarded",
+      "new": "      (void)weights[k];\n  return guarded"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB43 a boolean sample neither 0 nor 1 is taken",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "        if (!boolean(s.scalars[k])) return false;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB44 the admission's pareto samples are not frontiers",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "        const Frontier f = frontier_of(read_points(2, six, 6, mem), mem);",
+      "new": "        const Frontier f = read_points(2, six, 6, mem);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB45 a buffer one point short is written",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  if (f.size() > cap || (f.size() && arity && !out)) return BCIR_OB_ERR_CAPACITY;",
+      "new": "  if (f.size() > cap + 1 || (f.size() && arity && !out)) return BCIR_OB_ERR_CAPACITY;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB46 an incomplete allocator is taken",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  if (allocator && !bcir_host_allocator_valid(allocator)) return BCIR_OB_ERR_INVALID;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "OB47 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_objectives.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_OB_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_OB_ERR_INVALID;"
+    }
+  ]
+}

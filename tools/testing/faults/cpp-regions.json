@@ -1,0 +1,623 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_regions:_CXX",
+    "bcir.tests.test_cpp_regions:test_the_cpp_regions_are_the_oracles",
+    "bcir.tests.test_cpp_regions:test_the_cpp_verifier_is_the_oracles",
+    "bcir.tests.test_cpp_regions:test_the_cpp_floors_are_the_oracles",
+    "bcir.tests.test_cpp_regions:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "label": "RG1 a claim id twice taken",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      std::adjacent_find(out.claims.begin(), out.claims.end(), same_key) != out.claims.end())",
+      "new": "      false)"
+    },
+    {
+      "label": "RG2 a lane past H taken",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.lane < BCIR_RG_LANE_U || c.lane > BCIR_RG_LANE_H) return false;",
+      "new": "  if (c.lane < BCIR_RG_LANE_U) return false;"
+    },
+    {
+      "label": "RG3 a hazard past barriered taken",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.hazard < BCIR_RG_UNIQUE || c.hazard > BCIR_RG_BARRIERED) return false;",
+      "new": "  if (c.hazard < BCIR_RG_UNIQUE) return false;"
+    },
+    {
+      "label": "RG4 a negative resource count taken",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (m->resources[r].count < 0) fail(BCIR_RG_ERR_INVALID);\n",
+      "new": ""
+    },
+    {
+      "label": "RG5 a dynamic trip count affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.dynamic) return BCIR_RG_DYNAMIC;\n",
+      "new": ""
+    },
+    {
+      "label": "RG6 a volatile claim affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.volatile_) return BCIR_RG_VOLATILE;\n",
+      "new": ""
+    },
+    {
+      "label": "RG7 a barriered claim no fence",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.hazard == BCIR_RG_BARRIERED) return BCIR_RG_FENCE;\n",
+      "new": ""
+    },
+    {
+      "label": "RG8 the atomic lane no atomic",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.hazard == BCIR_RG_ATOMIC || c.lane == BCIR_RG_LANE_A) return BCIR_RG_REF_ATOMIC;",
+      "new": "  if (c.hazard == BCIR_RG_ATOMIC) return BCIR_RG_REF_ATOMIC;"
+    },
+    {
+      "label": "RG9 a gather lane not sparse",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.lane == BCIR_RG_LANE_GGG || c.stride_class == BCIR_RG_RANDOM) return BCIR_RG_SPARSE;",
+      "new": "  if (c.stride_class == BCIR_RG_RANDOM) return BCIR_RG_SPARSE;"
+    },
+    {
+      "label": "RG10 a random stride not sparse",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.lane == BCIR_RG_LANE_GGG || c.stride_class == BCIR_RG_RANDOM) return BCIR_RG_SPARSE;",
+      "new": "  if (c.lane == BCIR_RG_LANE_GGG) return BCIR_RG_SPARSE;"
+    },
+    {
+      "label": "RG11 the UX lane not cacheline-indexed",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.stride_class == BCIR_RG_CACHELINE || c.lane == BCIR_RG_LANE_UX) return BCIR_RG_CACHELINE_INDEXED;",
+      "new": "  if (c.stride_class == BCIR_RG_CACHELINE) return BCIR_RG_CACHELINE_INDEXED;"
+    },
+    {
+      "label": "RG12 the tile lane not a tile",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.stride_class == BCIR_RG_TILE || c.lane == BCIR_RG_LANE_T) return BCIR_RG_REF_TILE;",
+      "new": "  if (c.stride_class == BCIR_RG_TILE) return BCIR_RG_REF_TILE;"
+    },
+    {
+      "label": "RG13 a hazard lane affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.lane != BCIR_RG_LANE_U) return BCIR_RG_REF_LANE;\n",
+      "new": ""
+    },
+    {
+      "label": "RG14 a count of 0 affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.count < 1 || c.stride_k < 1 || c.offset < 0) return BCIR_RG_COUNT;",
+      "new": "  if (c.count < 0 || c.stride_k < 1 || c.offset < 0) return BCIR_RG_COUNT;"
+    },
+    {
+      "label": "RG15 a stride of 0 affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.count < 1 || c.stride_k < 1 || c.offset < 0) return BCIR_RG_COUNT;",
+      "new": "  if (c.count < 1 || c.stride_k < 0 || c.offset < 0) return BCIR_RG_COUNT;"
+    },
+    {
+      "label": "RG16 a negative offset affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.count < 1 || c.stride_k < 1 || c.offset < 0) return BCIR_RG_COUNT;",
+      "new": "  if (c.count < 1 || c.stride_k < 1 || c.offset < -1) return BCIR_RG_COUNT;"
+    },
+    {
+      "label": "RG17 an operand of no resource affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (!count) return BCIR_RG_EXTENT;",
+      "new": "    if (!count) continue;"
+    },
+    {
+      "label": "RG18 the last element the resource's end affine",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "                   __builtin_add_overflow(c.offset, last, &last) || last >= *count))",
+      "new": "                   __builtin_add_overflow(c.offset, last, &last) || last > *count))"
+    },
+    {
+      "label": "RG19 the last element one past where it is",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (*count && (__builtin_mul_overflow(c.count - 1, c.stride_k, &last) ||",
+      "new": "    if (*count && (__builtin_mul_overflow(c.count, c.stride_k, &last) ||"
+    },
+    {
+      "label": "RG20 a unit claim strides by its stride_k",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  int64_t stride = c.stride_class == BCIR_RG_SCALAR || c.stride_class == BCIR_RG_UNIT ? 1 : c.stride_k;",
+      "new": "  int64_t stride = c.stride_class == BCIR_RG_SCALAR ? 1 : c.stride_k;"
+    },
+    {
+      "label": "RG21 a write mapped as a read",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  for (size_t k = 0; k < c.n_writes; k++) out.push_back({c.id, c.writes[k], 1, c.offset, stride, c.count});",
+      "new": "  for (size_t k = 0; k < c.n_writes; k++) out.push_back({c.id, c.writes[k], 0, c.offset, stride, c.count});"
+    },
+    {
+      "label": "RG22 a raw dependence dropped",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "        if (names(later.reads, later.n_reads, rid)) out.push_back({earlier.id, later.id, rid, 0, distance});\n",
+      "new": ""
+    },
+    {
+      "label": "RG23 a waw dependence dropped",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "        if (names(later.writes, later.n_writes, rid)) out.push_back({earlier.id, later.id, rid, 2, distance});\n",
+      "new": ""
+    },
+    {
+      "label": "RG24 a war dependence where the earlier claim writes it too",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "        if (names(later.writes, later.n_writes, rid) && !names(earlier.writes, earlier.n_writes, rid))",
+      "new": "        if (names(later.writes, later.n_writes, rid))"
+    },
+    {
+      "label": "RG25 a distance's sign flipped",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      if (__builtin_sub_overflow(later.offset, earlier.offset, &distance)) exact = false;",
+      "new": "      if (__builtin_sub_overflow(earlier.offset, later.offset, &distance)) exact = false;"
+    },
+    {
+      "label": "RG26 a nest of no row analysed",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (!c.has_nest || c.rows < 1 || c.cols < 1) return false;",
+      "new": "  if (!c.has_nest || c.cols < 1) return false;"
+    },
+    {
+      "label": "RG27 NEST_LIMIT's iterations refused",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.rows > BCIR_RG_NEST_LIMIT || c.cols > BCIR_RG_NEST_LIMIT || c.rows * c.cols > BCIR_RG_NEST_LIMIT) return false;",
+      "new": "  if (c.rows > BCIR_RG_NEST_LIMIT || c.cols > BCIR_RG_NEST_LIMIT || c.rows * c.cols >= BCIR_RG_NEST_LIMIT) return false;"
+    },
+    {
+      "label": "RG28 a map short of the operands taken",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (c.n_maps != c.n_reads + c.n_writes) return false;",
+      "new": "  if (c.n_maps > c.n_reads + c.n_writes) return false;"
+    },
+    {
+      "label": "RG29 a map of another resource taken",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (e.rid != rid) return false;\n",
+      "new": ""
+    },
+    {
+      "label": "RG30 a map of a resource the module lacks taken",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (!count) return false;",
+      "new": "    if (!count) { out.push_back({rid, read ? 0 : 1, e.offset, e.row_stride, e.col_stride}); continue; }"
+    },
+    {
+      "label": "RG31 an element one below the resource taken",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "        __builtin_add_overflow(low, std::min<int64_t>(0, col), &low) || low < 0)",
+      "new": "        __builtin_add_overflow(low, std::min<int64_t>(0, col), &low) || low < -1)"
+    },
+    {
+      "label": "RG32 the resource's end taken",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "        __builtin_add_overflow(high, std::max<int64_t>(0, col), &high) || high >= *count)",
+      "new": "        __builtin_add_overflow(high, std::max<int64_t>(0, col), &high) || high > *count)"
+    },
+    {
+      "label": "RG33 the column's reach left out of the bound",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "        __builtin_add_overflow(high, std::max<int64_t>(0, col), &high) || high >= *count)",
+      "new": "        __builtin_add_overflow(high, 0, &high) || high >= *count)"
+    },
+    {
+      "label": "RG34 flow and anti swapped",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      int name = s.mode == 0 ? 0 : t.mode == 0 ? 1 : 2;",
+      "new": "      int name = s.mode == 0 ? 1 : t.mode == 0 ? 0 : 2;"
+    },
+    {
+      "label": "RG35 two reads a dependence",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      if (s.rid != t.rid || (s.mode == 0 && t.mode == 0)) continue;",
+      "new": "      if (s.rid != t.rid) continue;"
+    },
+    {
+      "label": "RG36 one iteration its own dependence",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "                if (i2 > i || j2 > j) mark(r, name, i2 - i, j2 - j);",
+      "new": "                if (i2 >= i) mark(r, name, i2 - i, j2 - j);"
+    },
+    {
+      "label": "RG37 a column past the box",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "              if (j2 >= 0 && j2 < cols && (i2 > i || j2 > j)) mark(r, name, i2 - i, j2 - j);",
+      "new": "              if (j2 >= 0 && j2 <= cols && (i2 > i || j2 > j)) mark(r, name, i2 - i, j2 - j);"
+    },
+    {
+      "label": "RG38 a fixed column met at every address",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "              if (r2 != 0) continue;\n",
+      "new": ""
+    },
+    {
+      "label": "RG39 interchange refuses a column distance of 0",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "            out.interchange = out.interchange && (dj > 0 || (dj == 0 && di > 0));",
+      "new": "            out.interchange = out.interchange && dj > 0;"
+    },
+    {
+      "label": "RG40 tiling past a negative column distance",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "            out.tiling = out.tiling && di >= 0 && dj >= 0;",
+      "new": "            out.tiling = out.tiling && di >= 0;"
+    },
+    {
+      "label": "RG41 the outer loop parallel past a row distance of 1",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "            out.outer = out.outer && !(di > 0);",
+      "new": "            out.outer = out.outer && !(di > 1);"
+    },
+    {
+      "label": "RG42 the inner loop serial past another row",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "            out.inner = out.inner && !(di == 0 && dj > 0);",
+      "new": "            out.inner = out.inner && !(dj > 0);"
+    },
+    {
+      "label": "RG43 the kinds numbered by name",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  static const int32_t kCode[3] = {1, 0, 2};",
+      "new": "  static const int32_t kCode[3] = {0, 1, 2};"
+    },
+    {
+      "label": "RG44 the distances out of order",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    for (int64_t dj = -(cols - 1); dj < cols; dj++)",
+      "new": "    for (int64_t dj = cols - 1; dj > -cols; dj--)"
+    },
+    {
+      "label": "RG45 a stream claim with a nest a nest",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      if (!c.has_stream && c.has_nest) {",
+      "new": "      if (c.has_nest) {"
+    },
+    {
+      "label": "RG46 a refused nest joined by the claims after it",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      bool alone = kind == kNest || refusal == BCIR_RG_REF_NEST || run_refusal == BCIR_RG_REF_NEST;",
+      "new": "      bool alone = kind == kNest || refusal == BCIR_RG_REF_NEST;"
+    },
+    {
+      "label": "RG47 a run's refusal its last claim's",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      if (run.empty()) run_kind = kind, run_refusal = refusal;",
+      "new": "      run_kind = kind, run_refusal = refusal;"
+    },
+    {
+      "label": "RG48 an open stream a rate",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    case BCIR_DF_ERR_OPEN_STREAM: return BCIR_RG_OPEN_STREAM;",
+      "new": "    case BCIR_DF_ERR_OPEN_STREAM: return BCIR_RG_RATE;"
+    },
+    {
+      "label": "RG49 inconsistent rates a deadlock",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    case BCIR_DF_ERR_INCONSISTENT: return BCIR_RG_INCONSISTENT;",
+      "new": "    case BCIR_DF_ERR_INCONSISTENT: return BCIR_RG_DEADLOCK;"
+    },
+    {
+      "label": "RG50 a deadlock inconsistent rates",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    case BCIR_DF_ERR_DEADLOCK: return BCIR_RG_DEADLOCK;",
+      "new": "    case BCIR_DF_ERR_DEADLOCK: return BCIR_RG_INCONSISTENT;"
+    },
+    {
+      "label": "RG51 a rate of 2 homogeneous",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      homogeneous = homogeneous && p.n_rates == 1 && p.rates[0] == 1;",
+      "new": "      homogeneous = homogeneous && p.n_rates == 1;"
+    },
+    {
+      "label": "RG52 an undeclared latency timed",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    latencies = latencies && c->latency > 0;",
+      "new": "    latencies = latencies && c->latency >= 0;"
+    },
+    {
+      "label": "RG53 the firings the repetition vector",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  for (size_t k = 0; k < n; k++) out.firings.push_back({claims[k]->id, firings[k]});",
+      "new": "  for (size_t k = 0; k < n; k++) out.firings.push_back({claims[k]->id, repetition[k]});"
+    },
+    {
+      "label": "RG54 the cycle time a cycle long",
+      "expects": "test_the_cpp_regions_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  out.cycle_num = t.cycle_num;",
+      "new": "  out.cycle_num = t.cycle_num + t.cycle_den;"
+    },
+    {
+      "label": "RG55 the dataflow solver's NOMEM INVALID",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    case BCIR_DF_ERR_NOMEM: fail(BCIR_RG_ERR_NOMEM);",
+      "new": "    case BCIR_DF_ERR_NOMEM: fail(BCIR_RG_ERR_INVALID);"
+    },
+    {
+      "label": "RG56 a region of another phase taken",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (!pp) return BCIR_RG_PROBLEM_PHASE;",
+      "new": "  if (!pp) return 0;"
+    },
+    {
+      "label": "RG57 a claim twice consecutive",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (positions[k] != positions[0] + k) problems |= BCIR_RG_PROBLEM_ORDER;",
+      "new": "    if (positions[k] < positions[0]) problems |= BCIR_RG_PROBLEM_ORDER;"
+    },
+    {
+      "label": "RG58 an affine region's refusal carried",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (r.refusal || r.has_model) problems |= BCIR_RG_PROBLEM_CARRIES;",
+      "new": "    if (r.has_model) problems |= BCIR_RG_PROBLEM_CARRIES;"
+    },
+    {
+      "label": "RG59 an affine region's maps unchecked",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (!same_list(g.maps + r.map_first, r.n_maps, maps, same_map)) problems |= BCIR_RG_PROBLEM_MAPS;\n",
+      "new": ""
+    },
+    {
+      "label": "RG60 a map's offset not compared",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  return a.claim == b.claim && a.rid == b.rid && a.mode == b.mode && a.offset == b.offset && a.stride == b.stride &&",
+      "new": "  return a.claim == b.claim && a.rid == b.rid && a.mode == b.mode && a.stride == b.stride &&"
+    },
+    {
+      "label": "RG61 a dependence's distance not compared",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  return a.producer == b.producer && a.consumer == b.consumer && a.rid == b.rid && a.kind == b.kind &&\n         a.distance == b.distance;",
+      "new": "  return a.producer == b.producer && a.consumer == b.consumer && a.rid == b.rid && a.kind == b.kind;"
+    },
+    {
+      "label": "RG62 a dataflow region's refusal carried",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (r.n_maps || r.n_deps || r.refusal) return BCIR_RG_PROBLEM_CARRIES;",
+      "new": "  if (r.n_maps || r.n_deps) return BCIR_RG_PROBLEM_CARRIES;"
+    },
+    {
+      "label": "RG63 a claim of no stream in a dataflow region",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (!c->has_stream) return BCIR_RG_PROBLEM_KIND;",
+      "new": "    if (!c->has_stream) return 0;"
+    },
+    {
+      "label": "RG64 a claim twice no rate",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    out.refusal = BCIR_RG_RATE;\n    return;",
+      "new": "    out.refusal = BCIR_RG_NO_REFUSAL;\n    return;"
+    },
+    {
+      "label": "RG65 a timed model called sdf the model's fault",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if ((r.kind == kTimed) != d.timed) return BCIR_RG_PROBLEM_KIND;\n",
+      "new": ""
+    },
+    {
+      "label": "RG66 a cycle time not compared",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  same = same && r.cycle_num == d.cycle_num && r.cycle_den == d.cycle_den;\n",
+      "new": ""
+    },
+    {
+      "label": "RG67 a firing count not compared",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "                                         return a.actor == b.actor && a.firings == b.firings;",
+      "new": "                                         return a.actor == b.actor;"
+    },
+    {
+      "label": "RG68 a nest region of two claims",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (claims.size() != 1 || !claims[0]->has_nest) return problems | BCIR_RG_PROBLEM_KIND;",
+      "new": "    if (!claims[0]->has_nest) return problems | BCIR_RG_PROBLEM_KIND;"
+    },
+    {
+      "label": "RG69 a nest region's refusal carried",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (r.n_maps || r.n_deps || r.refusal) problems |= BCIR_RG_PROBLEM_CARRIES;",
+      "new": "    if (r.n_maps || r.n_deps) problems |= BCIR_RG_PROBLEM_CARRIES;"
+    },
+    {
+      "label": "RG70 a nest's interchange not compared",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "                  r.interchange == model.interchange && r.tiling == model.tiling &&",
+      "new": "                  r.tiling == model.tiling &&"
+    },
+    {
+      "label": "RG71 an opaque region's model carried",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (r.n_maps || r.n_deps || r.has_model) problems |= BCIR_RG_PROBLEM_CARRIES;",
+      "new": "    if (r.n_maps || r.n_deps) problems |= BCIR_RG_PROBLEM_CARRIES;"
+    },
+    {
+      "label": "RG72 an unknown refusal named",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (r.refusal && (r.refusal < 0 || r.refusal >= BCIR_RG_REFUSALS)) problems |= BCIR_RG_PROBLEM_REFUSAL;",
+      "new": "    if (r.refusal && (r.refusal < 0 || r.refusal >= 100)) problems |= BCIR_RG_PROBLEM_REFUSAL;"
+    },
+    {
+      "label": "RG73 stream claims opaque with no refusal",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (streams && !r.refusal) problems |= BCIR_RG_PROBLEM_REFUSAL;\n",
+      "new": ""
+    },
+    {
+      "label": "RG74 a declared nest opaque with another refusal",
+      "expects": "test_the_cpp_verifier_is_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (nests && r.refusal != BCIR_RG_REF_NEST) problems |= BCIR_RG_PROBLEM_REFUSAL;\n",
+      "new": ""
+    },
+    {
+      "label": "RG75 the memory discount with no vector predecessor",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (prev && vector_possible && cand.width > 1 && shares(prev->reads, prev->n_reads, cand.reads, cand.n_reads))",
+      "new": "    if (prev && cand.width > 1 && shares(prev->reads, prev->n_reads, cand.reads, cand.n_reads))"
+    },
+    {
+      "label": "RG76 the memory discount with no read shared",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (prev && vector_possible && cand.width > 1 && shares(prev->reads, prev->n_reads, cand.reads, cand.n_reads))",
+      "new": "    if (prev && vector_possible && cand.width > 1)"
+    },
+    {
+      "label": "RG77 the memory discount for a scalar",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (prev && vector_possible && cand.width > 1 && shares(prev->reads, prev->n_reads, cand.reads, cand.n_reads))",
+      "new": "    if (prev && vector_possible && shares(prev->reads, prev->n_reads, cand.reads, cand.n_reads))"
+    },
+    {
+      "label": "RG78 the memory discount a half",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      factor[1] = 192;  // MEMORY",
+      "new": "      factor[1] = 128;  // MEMORY"
+    },
+    {
+      "label": "RG79 the thermal penalty from 61",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (thermal >= 60 && cand.width >= 16) factor[5] = 320, factor[6] = 320;  // THERMAL, POWER",
+      "new": "    if (thermal > 60 && cand.width >= 16) factor[5] = 320, factor[6] = 320;  // THERMAL, POWER"
+    },
+    {
+      "label": "RG80 the thermal penalty from 17 lanes",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (thermal >= 60 && cand.width >= 16) factor[5] = 320, factor[6] = 320;  // THERMAL, POWER",
+      "new": "    if (thermal >= 60 && cand.width > 16) factor[5] = 320, factor[6] = 320;  // THERMAL, POWER"
+    },
+    {
+      "label": "RG81 no power penalty",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    if (thermal >= 60 && cand.width >= 16) factor[5] = 320, factor[6] = 320;  // THERMAL, POWER",
+      "new": "    if (thermal >= 60 && cand.width >= 16) factor[5] = 320;  // THERMAL"
+    },
+    {
+      "label": "RG82 the dearest candidate",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    best = k ? std::min(best, cost) : cost;",
+      "new": "    best = k ? std::max(best, cost) : cost;"
+    },
+    {
+      "label": "RG83 the predecessor two claims back",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  const bcir_rg_claim *prev = i ? m.flat[i - 1] : nullptr;",
+      "new": "  const bcir_rg_claim *prev = i > 1 ? m.flat[i - 2] : nullptr;"
+    },
+    {
+      "label": "RG84 an iteration one firing an actor",
+      "expects": "test_the_cpp_floors_are_the_oracles",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "          per = add64(per, mul64(f.firings, claim_floor(m, offer, index(f.actor), w, thermal)));",
+      "new": "          per = add64(per, claim_floor(m, offer, index(f.actor), w, thermal));"
+    },
+    {
+      "label": "RG85 a claim with no candidate floored at 0",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "  if (offer[i].n_candidates == 0) fail(BCIR_RG_ERR_OFFER);\n",
+      "new": ""
+    },
+    {
+      "label": "RG86 a floor past 64 bits wrapped",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "      cost = add64(cost, mul64(mul64(cand.base[d], factor[d]) >> 8, w[d]));  // `>>` floors, as the oracle's does",
+      "new": "      cost = static_cast<int64_t>(static_cast<uint64_t>(cost) + static_cast<uint64_t>((cand.base[d] * factor[d] >> 8) * w[d]));"
+    },
+    {
+      "label": "RG87 a region buffer short of its regions written",
+      "expects": "test_the_cpp_contracts_hold",
+      "path": "runtime/cpp/bcir_regions.cpp",
+      "old": "    bool fits = g.regions.size() <= graph->cap_regions && g.claims.size() <= graph->cap_claims &&",
+      "new": "    bool fits = g.claims.size() <= graph->cap_claims &&"
+    }
+  ]
+}

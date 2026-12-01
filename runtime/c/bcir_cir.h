@@ -46,10 +46,10 @@ typedef enum bcir_stride {
 typedef enum bcir_hazard { BCIR_HZ_UNIQUE = 0, BCIR_HZ_ATOMIC = 1, BCIR_HZ_BARRIERED = 2 } bcir_hazard;
 typedef enum bcir_bounds { BCIR_BND_STRICT = 0, BCIR_BND_MASKED = 1, BCIR_BND_ASSUMED = 2 } bcir_bounds;
 
-/* The arguments a call carries, on both rails (the oracle's `lower.MAX_CALL_ARGS`): a seventeenth is refused alike,
- * where the twin once kept six and dropped the rest (CF-CALLARGS). A claim reads a callee value or an object base
- * and then the arguments, so its reads are one more. */
-#define BCIR_CALL_MAX_ARGS 16
+/* The arguments a call carries, on both rails (the oracle's `lower.MAX_CALL_ARGS`): a twenty-fifth is refused alike,
+ * where the twin once kept six and dropped the rest (CF-CALLARGS). Sixteen until the tensor kernels' calls of eighteen
+ * (CSUB-6a). A claim reads a callee value or an object base and then the arguments, so its reads are one more. */
+#define BCIR_CALL_MAX_ARGS 24
 #define BCIR_CLAIM_MAX_RD (BCIR_CALL_MAX_ARGS + 1)
 #define BCIR_CLAIM_MAX_WR 2
 #define BCIR_CLAIM_MAX_IMM 4   /* off, size, flag, stride -- the array-of-structs `arr[i].field` store */
@@ -65,6 +65,9 @@ typedef enum bcir_bounds { BCIR_BND_STRICT = 0, BCIR_BND_MASKED = 1, BCIR_BND_AS
                                                   * constant (`c.fconst:` + 63), a pointer cast's type (`c.cast:volatile
                                                   * union <tag> ` and 16 `*`s: 102 characters) */
 
+/* `is_float`'s value for bfloat16, `__bf16` (CSUB-6d); 1 is an IEEE binary format, `_Float16` at 2 bytes. */
+#define BCIR_FLOAT_BF16 2
+
 /* shape kind of a resource (drives how the emitter takes its address). */
 typedef enum bcir_rkind { BCIR_RK_SCALAR = 0, BCIR_RK_AGGREGATE = 1, BCIR_RK_POINTER = 2 } bcir_rkind;
 
@@ -76,7 +79,9 @@ typedef struct bcir_resource {
   uint8_t  is_volatile;      /* MMIO/volatile access */
   uint8_t  read_only;
   uint8_t  kind;             /* bcir_rkind */
-  uint8_t  is_float;         /* a floating value (emit float/double, not uint32_t) -- complex sets this too */
+  uint8_t  is_float;         /* a floating value (emit float/double, not uint32_t) -- complex sets this too. Its value
+                              * is the format: 1 IEEE binary (float, double, long double, `_Float16`), BCIR_FLOAT_BF16
+                              * bfloat16 (`__bf16`) -- the two 2-byte floats are two types of one width (CSUB-6d) */
   uint8_t  is_complex;       /* a C99 `_Complex` value (a pair of floats): emit `<elem> _Complex`, native
                               * operators; the element float width is elem_bytes/2 (so 16-byte = double) */
   uint8_t  is_signed;        /* a signed integer value (drives signed C emit + the usual arith conv) */
@@ -135,6 +140,12 @@ typedef struct bcir_resource {
   uint8_t  typedef_named;    /* a named local whose name is one of the unit's typedef names, which the emitted function
                               * may spell: its hoisted declaration may not take the name (CF-TYPEDEFSCOPE; the oracle's
                               * `_uniq`). Emit-only. */
+  uint16_t row_n;            /* a POINTER to a row, loaded from a member `T (*m)[N]` (CSUB-2d): N, the row's scalars (0:
+                              * not one). It is declared flat, as a `T m[][N]` parameter is, so arithmetic on it, which
+                              * would step by the row, is refused, as a parameter's is (`rid_multidim`), and `typeof` of
+                              * it is the row pointer (`p_typeof_expr`). In the padding before `align` */
+  uint16_t align;            /* a local's or a static's `_Alignas(N)` (CSUB-2), spelled on its declaration; 0 -- none.
+                              * Emit-only, as a declared type is: the claim graph and its digest do not read it. */
 } bcir_resource;
 
 /* a C type descriptor (for signatures + faithful emission). */
@@ -156,7 +167,8 @@ typedef struct bcir_ctype {
   uint8_t  ptr_to_struct;    /* a pointer whose pointee is a struct */
   uint8_t  ptr_depth;        /* pointer indirection depth: 1 `T*`, 2 `T**`, ... (kind 2); 0 == 1 */
   uint8_t  is_union;         /* the aggregate is a union (emit `union` not `struct`) */
-  uint8_t  is_float;         /* a floating type (float/double) -- a _Complex type sets this too */
+  uint8_t  is_float;         /* a floating type (float/double) -- a _Complex type sets this too; its format, as
+                              * bcir_resource's (1, or BCIR_FLOAT_BF16 for `__bf16`) */
   uint8_t  is_complex;       /* a C99 `_Complex` type (size is 2x the element float; element-aligned) */
   uint8_t  is_bool;          /* a _Bool/bool type: emit `_Bool` so conversions normalize to 0/1 (§6.3.1.2) */
   uint8_t  is_plain_char;    /* a plain `char` (vs signed/unsigned char): emit `char` (impl-defined sign) */
@@ -180,6 +192,10 @@ typedef struct bcir_ctype {
                               * definition (0: not one) -- the call's result is that aggregate value */
   int      adims[3];         /* decayed multi-dim array-param shape (outer-first), for m[i][j] */
   int      nadims;           /* number of array dims (0 == not an array parameter) */
+  uint8_t  c_long;           /* an integer's `long`s as the source spells them: 1 `long`, 2 `long long`, else 0. The
+                              * emit spells an integer by its width (`int64_t`); a declaration of a function the C
+                              * library or another unit defines spells it as C does, which the library's own agrees
+                              * with -- `long long strtoll(...)`, not `int64_t`, which is `long` on LP64 (CSUB-5) */
 } bcir_ctype;
 
 typedef struct bcir_param { char name[BCIR_CIR_NAME]; uint32_t rid; bcir_ctype type; } bcir_param;
@@ -213,7 +229,26 @@ typedef struct bcir_claim {
                                * function's `qcasts` of the first of its casts, which follow one another; 0 for
                                * none. Held on the claim so that a lowering rolled back takes its casts with it.
                                * OPTIONAL annotation, digest-excluded, default 0. In the struct's tail padding. */
+  uint32_t timing;            /* the timing the timing laws R19/R20 read (PORT-3): 1 + the index in its function's
+                               * `timings` of the one a `[[bcir::timing(...)]]` statement gave it; 0 for none (the
+                               * oracle's `Claim.timing is None`). OPTIONAL annotation, excluded from the R13
+                               * provenance digest as the oracle excludes it; the cross-rail canon holds it. */
 } bcir_claim;
+
+/* A statement's timing (PORT-3): the oracle's `bcir.model.Timing`, field for field, as the law rail's `#bcir.timing`
+ * holds it -- three names of at most 63 letters, digits, `_`, `.` and `-` (the front ends refuse any other), four
+ * signed 64-bit counts and a flag. */
+#define BCIR_TIMING_TEXT 64
+typedef struct bcir_timing {
+  char     clock_domain[BCIR_TIMING_TEXT];   /* the clock net ("" = the implicit default) */
+  int64_t  latency_cycles;                   /* the stage's latency in cycles (0 = unspecified) */
+  int64_t  min_throughput_q16;               /* items per cycle, Q16 (0 = unspecified) */
+  uint8_t  critical_path;                    /* on the longest timing path */
+  char     power_domain[BCIR_TIMING_TEXT];   /* the power or voltage domain ("" = the implicit default) */
+  char     sync_type[BCIR_TIMING_TEXT];      /* "" | "synchronous" | "asynchronous" | "mixed"; R19 refuses others */
+  int64_t  clock_frequency_mhz;              /* the target clock (0 = unspecified) */
+  int64_t  setup_hold_margin;                /* extra setup/hold margin in cycles */
+} bcir_timing;
 
 /* A cast the emit puts on an operand of a call, or on its result (CF-QUALS): the callee's function type keeps a
  * qualifier below a parameter's top level, or below its return's, that the emit's own objects -- spelled without
@@ -290,9 +325,16 @@ typedef struct bcir_func {
   bcir_qcast *qcasts; int n_qcasts, cap_qcasts;           /* the casts its calls' operands take (CF-QUALS) */
   bcir_qglobal *qglobals; int n_qglobals, cap_qglobals;   /* its qualified globals, as the emit names them
                                                            * (CF-LINKEMIT) */
+  bcir_timing *timings; int n_timings, cap_timings;       /* the timings its statements carry, which its claims'
+                                                           * `timing` index (PORT-3) */
   struct bcir_emit_names *emit_names;                     /* the names its objects emit as, built once per emission
                                                            * and read by every reference (CF-NAMECACHE); NULL
                                                            * otherwise. Emit-only; owned by the lowering's allocator. */
+  char *block_types;                                      /* the untagged aggregates its block declarations define,
+                                                           * `struct { ... } t[]`, as the typedef lines the emit opens
+                                                           * the function with, `typedef <their tokens> __bcir_anonN;`
+                                                           * (CSUB-2); NULL when none. Emit-only; owned by the
+                                                           * lowering's allocator. */
 } bcir_func;
 
 /* A translation unit: a growable list of functions sharing struct definitions + a call graph. */

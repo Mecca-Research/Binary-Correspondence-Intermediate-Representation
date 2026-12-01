@@ -1,0 +1,170 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_emit:test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+    "bcir.tests.test_c_emit:test_the_walks_carry_their_state_alike_through_every_rule",
+    "bcir.tests.test_c_emit:test_a_short_scratch_reports_the_visit_count_it_needed",
+    "bcir.tests.test_c_emit:test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold",
+    "bcir.tests.test_c_emit:test_the_twin_reaches_the_same_octets_for_a_constrained_type",
+    "bcir.tests.test_c_emit:test_the_c_encoder_matches_the_python_reference_octet_for_octet"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM1a the reader reads a plan one level past its bound",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (depth > BCIR_EMIT_MAX_PLAN_DEPTH) return plan_fail(b, BCIR_EMIT_TOO_DEEP);\n      status = plan_read_header(b, &f[depth]);",
+      "new": "      if (depth > BCIR_EMIT_MAX_PLAN_DEPTH + 1u) return plan_fail(b, BCIR_EMIT_TOO_DEEP);\n      status = plan_read_header(b, &f[depth]);"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM1b the reader hands a member's node to the element slot",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    if (t->i < t->members) {\n      b->t.members[b->t.nodes[t->self].first_member + t->i].node = done;\n      t->i++;\n    } else {",
+      "new": "    if (t->i < t->members && t->i > 0) {\n      b->t.members[b->t.nodes[t->self].first_member + t->i].node = done;\n      t->i++;\n    } else if (t->i < t->members) {\n      t->i++;\n    } else {"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM1c the DEFAULT skip reads no presence octet",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        if (m->optional || m->has_default) {\n          uint8_t byte = 0;\n          if (!rd_u8(c, &byte)) return 0;",
+      "new": "        if (0) {\n          uint8_t byte = 0;\n          if (!rd_u8(c, &byte)) return 0;"
+    },
+    {
+      "expects": "test_the_c_encoder_matches_the_python_reference_octet_for_octet",
+      "label": "EM1d the DEFAULT skip walks a SEQUENCE OF's member count, not its element count",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "              if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);\n            }\n            f[n].node = node_index;",
+      "new": "              if (node->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);\n              count = node->member_count;\n            }\n            f[n].node = node_index;"
+    },
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM1e the DEFAULT skip descends at its parent's depth",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        node_index = (uint32_t)node->element;\n      }\n      depth = t->depth + 1;",
+      "new": "        node_index = (uint32_t)node->element;\n      }\n      depth = t->depth;"
+    },
+    {
+      "expects": "test_a_sequence_of_cannot_declare_more_elements_than_the_stream_could_hold",
+      "label": "EM1f a SEQUENCE's minimum cost counts no presence octet",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        total += 1;                                       /* the presence octet */",
+      "new": "        total += 0;                                       /* the presence octet */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM2a DER's measure adds no identifier to a full length",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "                  : identifier_size(nd->universal) + definite_length_size(ret) + ret;",
+      "new": "                  : identifier_size(nd->universal) * 0 + definite_length_size(ret) + ret;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM2b DER's measure leaves a CHOICE's slot unwritten",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        t->content = ret;                           /* the alternative is the CHOICE's content */",
+      "new": "        t->content = 0;                             /* the alternative is the CHOICE's content */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM2c DER's write keeps a component equal to its DEFAULT, which its measure omitted",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        if (!member_present(c, mm, 1, t->depth + 1, &present)) return 0;\n        if (present) break;",
+      "new": "        if (!member_present(c, mm, 0, t->depth + 1, &present)) return 0;\n        if (present) break;"
+    },
+    {
+      "expects": "test_a_short_scratch_reports_the_visit_count_it_needed",
+      "label": "EM2d DER's measure stops counting visits at a short scratch",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        t->content += ret;\n        if (c->status != BCIR_EMIT_OK && c->status != BCIR_EMIT_SCRATCH_SHORT) {",
+      "new": "        t->content += ret;\n        if (c->status != BCIR_EMIT_OK) {"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM3a BER closes no constructed encoding",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        put(c, 0x00);                               /* 8.1.5: the end-of-contents octets close it */\n        put(c, 0x00);\n        n--;",
+      "new": "        n--;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM3b BER leaves a tagged constructed encoding open",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          f[n].role = BER_CLOSE;\n          n++;\n          role = m->explicit_tag ? DER_FULL : DER_CONTENT;",
+      "new": "          role = m->explicit_tag ? DER_FULL : DER_CONTENT;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM4a JER writes no comma between a SEQUENCE OF's components",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "        if (t->i) put(c, ',');\n        node = (uint32_t)nd->element;",
+      "new": "        node = (uint32_t)nd->element;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM4b JER closes no CHOICE",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      put(c, '}');                                  /* a CHOICE's one alternative written */",
+      "new": "      ;                                             /* a CHOICE's one alternative written */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM5a OER's preamble bits start at the extension bit",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          f[n].seen = node_p->extensible ? 1u : 0u;",
+      "new": "          f[n].seen = 0u;"
+    },
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM5b OER's walk descends at its parent's depth",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      node = (uint32_t)nd->element;\n      depth = t->depth + 1;\n      call = 1;\n      continue;\n    }\n    n--;                                            /* the components written */\n    if (n == 0) return 1;\n    f[n - 1].i++;\n  }\n}\n\n/* --- X.691 PER",
+      "new": "      node = (uint32_t)nd->element;\n      depth = t->depth;\n      call = 1;\n      continue;\n    }\n    n--;                                            /* the components written */\n    if (n == 0) return 1;\n    f[n - 1].i++;\n  }\n}\n\n/* --- X.691 PER"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6a PER writes a SEQUENCE OF's next determinant before its segment's elements",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (t->at == t->stop && t->more) {            /* the segment written: the next determinant */",
+      "new": "      if (t->more) {                                /* the segment written: the next determinant */"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6b PER writes no determinant after a SEQUENCE OF's last fragment",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    *stop = at + blocks * PER_FRAG_UNIT;\n    *more = 1;\n    return 1;",
+      "new": "    *stop = at + blocks * PER_FRAG_UNIT;\n    *more = at + blocks * PER_FRAG_UNIT != count;\n    return 1;"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6c PER patches every presence bit into the first slot",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          patch_bit(c, t->bitmap_at + t->seen, present);",
+      "new": "          patch_bit(c, t->bitmap_at, present);"
+    },
+    {
+      "expects": "test_the_walks_carry_their_state_alike_through_every_rule",
+      "label": "EM6d PER's sort key takes a nested CHOICE's first tag, not its least",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    } else if (!any || key < best) {",
+      "new": "    } else if (!any) {"
+    },
+    {
+      "expects": "test_the_twin_reaches_the_same_octets_for_a_constrained_type",
+      "label": "EM6e PER's indefinite constrained number writes its length one bit wide",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    if (length_upper != 1u && !put_bits(c, (uint64_t)(octets - 1u), bits_for_range((uint64_t)length_upper)))",
+      "new": "    if (length_upper != 1u && !put_bits(c, (uint64_t)(octets - 1u), 1u))"
+    },
+    {
+      "expects": "test_the_walks_reach_the_depth_bound_alike_on_every_rule",
+      "label": "EM6f PER's walk descends at its parent's depth",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (t->at < t->stop) {\n        node = (uint32_t)nd->element;\n        depth = t->depth + 1;",
+      "new": "      if (t->at < t->stop) {\n        node = (uint32_t)nd->element;\n        depth = t->depth;"
+    }
+  ]
+}

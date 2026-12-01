@@ -1,0 +1,139 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_diff:_CXX",
+    "bcir.tests.test_cpp_diff:test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+    "bcir.tests.test_cpp_diff:test_the_cpp_diff_is_the_oracles_on_the_planners_plans",
+    "bcir.tests.test_cpp_diff:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D1 a claim placed twice is where its first step is",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "    if (k + 1 == order.size() || key(order[k + 1]) != key(order[k])) last.push_back(order[k]);",
+      "new": "    if (k == 0 || key(order[k - 1]) != key(order[k])) last.push_back(order[k]);"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D2 the claims are walked in input order",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return key(a) < key(b); });\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D3 a claim only the first plan places is not removed",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "      removed.push_back(a[first[i++]].claim_id);",
+      "new": "      i++;"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D4 a claim only the second plan places is not added",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "      added.push_back(b[second[j++]].claim_id);",
+      "new": "      j++;"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D5 a move of stream alone is no move",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "    if (x.stream != y.stream || x.start != y.start || x.duration != y.duration)",
+      "new": "    if (x.start != y.start || x.duration != y.duration)"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D6 a move of duration alone is no move",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "    if (x.stream != y.stream || x.start != y.start || x.duration != y.duration)",
+      "new": "    if (x.stream != y.stream || x.start != y.start)"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D7 a schedule's slots are re-selected",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "  const bool selections = before.shape == BCIR_DIFF_PLAN && after.shape == BCIR_DIFF_PLAN;",
+      "new": "  const bool selections = before.shape == BCIR_DIFF_PLAN || after.shape == BCIR_DIFF_PLAN;"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D8 a width alone re-selects nothing",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "      if (!same_text(x.candidate, y.candidate) || x.width != y.width)",
+      "new": "      if (!same_text(x.candidate, y.candidate))"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_the_planners_plans",
+      "label": "D9 a re-pricing is not named",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "      if (x.cost != y.cost) repriced.push_back({x.claim_id, x.cost, y.cost});",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D10 a re-layout of bank alone is none",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "      if (!same_text(r.bank, s.bank) || r.offset != s.offset || r.size != s.size)",
+      "new": "      if (r.offset != s.offset || r.size != s.size)"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D11 a resource laid out twice keeps its first row",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "    pvec<size_t> rows_before = last_by_key(memory[0].n_rows, [&](size_t k) { return p[k].rid; }, &arena);",
+      "new": "    pvec<size_t> rows_before = last_by_key(memory[0].n_rows, [&](size_t k) { return -p[k].rid; }, &arena);"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D12 the bounds are given back crossed",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "  out.lower_bound[0] = lower_bounds ? lower_bounds[0] : 0;\n  out.lower_bound[1] = lower_bounds ? lower_bounds[1] : 0;",
+      "new": "  out.lower_bound[0] = lower_bounds ? lower_bounds[1] : 0;\n  out.lower_bound[1] = lower_bounds ? lower_bounds[0] : 0;"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_the_planners_plans",
+      "label": "D13 the makespans are given back crossed",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "  out.makespan[0] = before.makespan, out.makespan[1] = after.makespan;",
+      "new": "  out.makespan[0] = after.makespan, out.makespan[1] = before.makespan;"
+    },
+    {
+      "expects": "test_the_cpp_diff_is_the_oracles_on_every_shape_it_reads",
+      "label": "D14 a value past 2^62 is taken",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "bool in_range(int64_t v) { return v > -kValue && v < kValue; }",
+      "new": "bool in_range(int64_t v) { (void)v; return true; }"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "D15 a short buffer is written past",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "bool fits(size_t n, size_t cap, const void *buf) { return n == 0 || (n <= cap && buf != nullptr); }",
+      "new": "bool fits(size_t n, size_t cap, const void *buf) { (void)cap; return n == 0 || buf != nullptr; }"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "D16 a plan's step with no candidate is taken",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "    if (p->shape == BCIR_DIFF_PLAN && !s.candidate) return BCIR_DIFF_ERR_INVALID;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "D17 an allocation refused is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_DIFF_ERR_NOMEM;\n  }",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_DIFF_ERR_INVALID;\n  }"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "D18 the bounds undercount the re-layouts",
+      "path": "runtime/cpp/bcir_diff.cpp",
+      "old": "  size_t m0 = memory ? std::min(memory[0].n_rows, memory[1].n_rows) : 0;",
+      "new": "  size_t m0 = memory ? std::min(memory[0].n_rows, memory[1].n_rows) / 2 : 0;"
+    }
+  ]
+}

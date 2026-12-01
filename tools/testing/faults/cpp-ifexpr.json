@@ -1,0 +1,69 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+    "bcir.tests.test_c_cfront:test_if_expressions_take_the_branch_clang_takes_on_each_target",
+    "bcir.tests.test_c_cfront:test_if_expressions_refused_for_one_reason_on_both_rails"
+  ],
+  "faults": [
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF1 the evaluator's stack a quarter of what the nesting bound needs",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "#define CE_FRAMES ((PP_MAX_DEPTH + 1) * 16)",
+      "new": "#define CE_FRAMES ((PP_MAX_DEPTH + 1) * 4)"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF2 `||` evaluates its right operand after a true left",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "clive=f->live && !(!strcmp(op,\"&&\") && !f->a.v) && !(!strcmp(op,\"||\") && f->a.v);",
+      "new": "clive=f->live && !(!strcmp(op,\"&&\") && !f->a.v);"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF3 `?:` evaluates the arm after a true condition",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "c->i++; f->pc=3; call=CE_COND; clive=f->live && !f->a.v;",
+      "new": "c->i++; f->pc=3; call=CE_COND; clive=f->live;"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF4 `?:` takes the arm its condition does not",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "{ ppv r = f->a.v ? f->b : ret;",
+      "new": "{ ppv r = f->a.v ? ret : f->b;"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF5 a binary chain grouped right to left",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "f->pc=2; call=CE_BIN; cminp=p+1; break; }",
+      "new": "f->pc=2; call=CE_BIN; cminp=p; break; }"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF6 an unclosed `(` read",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "        if(!ce_is(c,\")\")){ ce_fail(c,PP_MALFORMED); ret=z; break; }\n        c->i++; break; }",
+      "new": "        if(ce_is(c,\")\")) c->i++;\n        break; }"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF7 a `?:` past the nesting bound read",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "        if(f->depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }\n        c->i++; f->pc=2;",
+      "new": "        if(f->depth>PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }\n        c->i++; f->pc=2;"
+    },
+    {
+      "expects": "test_a_generated_corpus_of_if_expressions_reads_alike_on_both_rails",
+      "label": "IF8 a prefix run applied outermost first",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "      for(int k=f->end-1;k>=f->start;k--){ char op=c->t[k][0];",
+      "new": "      for(int k=f->start;k<f->end;k++){ char op=c->t[k][0];"
+    }
+  ]
+}

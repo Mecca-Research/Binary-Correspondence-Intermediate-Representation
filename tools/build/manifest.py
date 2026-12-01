@@ -15,7 +15,8 @@ The rules, each with the code its findings carry:
 
   M1  schema       the schema tag, the six unit kinds and a non-empty freestanding_checks list
   M2  shape        sources/libraries/link/options are lists of strings; class only on libraries,
-                   max_len only on fuzzers and a positive integer; no unknown keys
+                   max_len only on fuzzers and a positive integer; cxx_standard only on seam units, 17
+                   or 23, and a seam unit linking a C++23 seam library is C++23; no unknown keys
   M3  files        every source exists under runtime/c (seam kinds: runtime/cpp) with its extension
   M4  roles        every bcir_*.c is in exactly one library or is one tool's main; every test_*.c
                    one harness; every fuzz_*.c one fuzzer; every runtime/cpp/*.cpp one seam unit;
@@ -79,7 +80,10 @@ The rules, each with the code its findings carry:
                    unit's options to its own sources); no unit or variant passes an option that turns
                    contraction back on; and a Python function under bcir/ or tools/ that names one
                    names the option too -- in its own body or at its module's top level, or anywhere
-                   in the module for a name at the top level -- as does a gate script M9 reads
+                   in the module for a name at the top level -- as does a gate script M9 reads; and
+                   each source states the contract in its own text too, `#pragma STDC FP_CONTRACT
+                   OFF` on a line of its own, which Clang and the verified compiler read (GCC, which
+                   does not implement the pragma, reads the flag; CSUB-6b)
   M18 branches     on x86-64 the decoder's units (bcir_models: the matvec and head kernels, the
                    decode loop) build with the JCC-erratum mitigation wherever the repository times
                    them: the unit names x86_64:clang:-mbranches-within-32B-boundaries and
@@ -122,7 +126,10 @@ C_KINDS = ("libraries", "tools", "harnesses", "fuzzers")
 CPP_KINDS = ("seam_libraries", "seam_tests")
 KINDS = C_KINDS + CPP_KINDS
 LIBRARY_KINDS = ("libraries", "seam_libraries")
-UNIT_KEYS = ("sources", "libraries", "link", "options", "class", "max_len")
+UNIT_KEYS = ("sources", "libraries", "link", "options", "class", "max_len", "cxx_standard")
+# The C++ standards a seam unit may name (`cxx_standard`; absent is the seam's 17): the hosted solver
+# library is C++23 (the native port audit's rule 6), and a unit linking a C++23 library is C++23 too.
+CXX_STANDARDS = (17, 23)
 TOP_KEYS = (
     "schema",
     "comment",
@@ -188,6 +195,7 @@ GATES = (
     "tools/cpp/check_jer_index.sh",
     "tools/cpp/check_jer_simd.sh",
     "tools/cpp/check_sycl.sh",
+    "tools/cpp/check_solver.sh",
 )
 FUZZ_GATE = "tools/c/fuzz_streampack.sh"
 SEAM_PAIRS = (
@@ -209,6 +217,10 @@ CONTRACTION_FREE = ("bcir_decode.c", "bcir_train.c", "test_decode.c")
 CONTRACTION_OFF = "-ffp-contract=off"
 CONTRACTION_ON = re.compile(r"^(?:x86_64:)?(?:(?:gcc|clang):)?-ffp-contract=(?!off$)\S*$")
 CONTRACTION_IN_GATE = re.compile(r"(?<![\w-])-ffp-contract=off(?![\w=-])")
+# ... and the pragma each of them states the contract in, a line of its own (C11 7.12.2)
+CONTRACTION_PRAGMA = re.compile(
+    r"^[ \t]*#[ \t]*pragma[ \t]+STDC[ \t]+FP_CONTRACT[ \t]+OFF[ \t]*$", re.M
+)
 # M18: the decoder's units take the JCC-erratum mitigation on x86-64 in every build that times them
 # (KERNEL-ALIGN: on the Cascade Lake core it measured, their vector kernels read up to x1.35 slower
 # at some placements without it): the unit, its two options, the word every spelling holds, the
@@ -540,6 +552,13 @@ class Tree(KernelFacts):
         # M17: every gate script and Python scope that names a contraction-free source, with
         # whether it names the option beside it
         self.contraction: list[tuple[str, list[str], bool]] = []
+        # ... and whether each contraction-free source states the pragma in its own text (None: missing)
+        self.contraction_pragma: dict[str, bool | None] = {}
+        for source in CONTRACTION_FREE:
+            text = self._read(self.c_dir / source)
+            self.contraction_pragma[source] = (
+                None if text is None else CONTRACTION_PRAGMA.search(text) is not None
+            )
         # M18: each Python build that times the decoder's units -- the sources it names and whether
         # it takes the manifest's options (None: the module is missing) -- and every module or gate
         # script that spells the mitigation itself
@@ -694,6 +713,21 @@ def check_schema(manifest: dict, errors: list[str]) -> None:
                     errors.append(f"M2: {where} needs a class from {CLASSES}")
             elif "class" in unit:
                 errors.append(f"M2: {where} carries a class; only libraries have one")
+            if "cxx_standard" in unit:
+                value = unit["cxx_standard"]
+                if kind not in CPP_KINDS:
+                    errors.append(f"M2: {where} carries cxx_standard; only seam units have one")
+                elif isinstance(value, bool) or value not in CXX_STANDARDS:
+                    errors.append(
+                        f"M2: {where}.cxx_standard {value!r} is not one of {CXX_STANDARDS}"
+                    )
+            if kind in CPP_KINDS:
+                own = unit.get("cxx_standard", 17)
+                libs = unit.get("libraries")
+                for lib in libs if isinstance(libs, list) else []:
+                    dep = _units(manifest, "seam_libraries").get(lib)
+                    if isinstance(dep, dict) and dep.get("cxx_standard", 17) == 23 and own != 23:
+                        errors.append(f"M2: {where} is C++{own} but links {lib}, a C++23 library")
             if "max_len" in unit:
                 value = unit["max_len"]
                 if kind != "fuzzers":
@@ -1322,6 +1356,14 @@ def check_contraction(manifest: dict, tree: Tree, errors: list[str]) -> None:
         if not option:
             errors.append(
                 f"M17: {where} compiles {', '.join(sources)} and names no {CONTRACTION_OFF} beside it"
+            )
+    for source, stated in sorted(tree.contraction_pragma.items()):
+        if not stated:
+            errors.append(
+                f"M17: runtime/c/{source} does not state #pragma STDC FP_CONTRACT OFF in its own source"
+                " (the flag alone holds it; CSUB-6b)"
+                if stated is not None
+                else f"M17: runtime/c/{source} is missing"
             )
 
 

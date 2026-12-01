@@ -71,8 +71,8 @@
     {
       "expects": "test_the_twin_reaches_the_same_octets_for_a_constrained_type",
       "label": "OE3 the E1 emitter's C twin sizes and fills the preamble without the extension bit",
-      "new": "      size_t seen = 0u;\n",
-      "old": "      size_t seen = node->extensible ? 1u : 0u;\n",
+      "new": "          preamble_octets = (optional_count + 0u + 7u) / 8u;\n          preamble_at = c->written;\n          for (i = 0; i < preamble_octets; i++) put(c, 0x00);\n          if (n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);\n          f[n].node = node;\n          f[n].depth = depth;\n          f[n].i = 0;\n          f[n].count = node_p->member_count;\n          f[n].preamble_at = preamble_at;\n          f[n].seen = 0u;\n",
+      "old": "          preamble_octets = (optional_count + (node_p->extensible ? 1u : 0u) + 7u) / 8u;\n          preamble_at = c->written;\n          for (i = 0; i < preamble_octets; i++) put(c, 0x00);\n          if (n == EMIT_FRAMES) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);\n          f[n].node = node;\n          f[n].depth = depth;\n          f[n].i = 0;\n          f[n].count = node_p->member_count;\n          f[n].preamble_at = preamble_at;\n          f[n].seen = node_p->extensible ? 1u : 0u;\n",
       "path": "runtime/c/bcir_emit.c"
     },
     {

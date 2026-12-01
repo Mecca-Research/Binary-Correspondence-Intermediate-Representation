@@ -19,10 +19,13 @@
  * and JER a typed object would measure the adapters rather than the encodings, which is the
  * error 2 warns about one level up.
  *
- * NO ALLOCATION AND NO FLOATING POINT. Recursion is present and STATICALLY BOUNDED: the plan
- * compiler refuses a schema deeper than 32, every descent is checked against the caller's
- * `max_depth`, and a SEQUENCE OF's elements are iteration rather than depth. Claiming "no
- * recursion" and then recursing would be worse than recursing.
+ * NO ALLOCATION, NO FLOATING POINT AND NO RECURSION. Every walk of the schema tree runs on an
+ * explicit stack inside the walker's own frame, one frame per depth: the plan compiler and this
+ * reader both refuse a schema deeper than 32, every descent is checked against the caller's
+ * `max_depth` (clamped to the same 32), and a SEQUENCE OF's elements are iteration rather than
+ * depth. So a fixed array of frames holds every walk, and the stack the encoder takes is bounded by
+ * the plan format, never by the schema or the value. The C subset's R18 refuses a call cycle, and the
+ * verified compiler lowers this unit (the C subset audit, section 4.7).
  *
  * DER PAYS FOR ITS LENGTHS, AND THAT COST IS DER'S. X.690 10.1 forbids the indefinite form,
  * so a DER encoder must know each constructed length before it writes the header: this one

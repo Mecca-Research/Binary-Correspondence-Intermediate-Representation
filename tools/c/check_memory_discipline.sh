@@ -46,6 +46,30 @@ case "$(uname -s 2>/dev/null || true)" in
   *) link_args=(-lm) ;;
 esac
 
+# The twin's parser recurses once per nesting level, to its depth cap (BCIR_MAXDEPTH, 1,200 levels), and at that depth
+# it takes more stack than the 1 MB Windows reserves for a program by default: cfront_sec_deepnest.c, compiled by the
+# --cfront-moving-in run below, needs about 1.1 MB at -O1 and overflows it, where Linux reserves 8 MB. So the harness
+# is linked to reserve Linux's 8 MB on Windows, in whichever spelling its linker reads: link.exe and lld-link take
+# `-stack:` (the dash form, which MSYS leaves alone where it would rewrite a leading `/` as a path), GNU ld `--stack`.
+# A linker that takes neither leaves the run to overflow, so the gate refuses rather than crash later.
+case "$(uname -s 2>/dev/null || true)" in
+  MINGW*|MSYS*|CYGWIN*)
+    printf 'int main(void) { return 0; }\n' > "${tmp}/stack-probe.c"
+    stack_flag=""
+    for flag in -Wl,-stack:8388608 -Wl,--stack,8388608; do
+      if "${CC_BIN}" "${host_defines[@]}" "${tmp}/stack-probe.c" "${flag}" -o "${tmp}/stack-probe" >/dev/null 2>&1; then
+        stack_flag="${flag}"
+        break
+      fi
+    done
+    if [ -z "${stack_flag}" ]; then
+      echo "memory-discipline: the linker takes no spelling of an 8 MB stack reserve (-stack:, --stack)" >&2
+      exit 1
+    fi
+    link_args+=("${stack_flag}")
+    ;;
+esac
+
 "${PYTHON}" "${ROOT}/tools/c/check_memory_discipline.py"
 
 strict=(-std=c11 -Wall -Wextra -Wpedantic -Werror "${host_defines[@]}" -I "${C}")
@@ -87,6 +111,12 @@ ai_sources=(
   "${sources[@]}" -o "${tmp}/memory-discipline" "${link_args[@]}"
 "${tmp}/memory-discipline" "${model}"
 "${tmp}/memory-discipline" "${wide_model}"
+# CF-TAGREALLOC: every cfront_*.c unit compiled under the default allocator and under one that moves a block on every
+# growth and poisons the bytes it leaves, which must agree -- a pointer the front end holds into one of its tables
+# across that table's growth reads poison there, with no sanitizer. The units are named in a file, by name, beside
+# their directory: the corpus as arguments outgrows a Windows command line.
+(cd "${C}" && printf '%s\n' cfront_*.c) > "${tmp}/cfront-units.txt"
+"${tmp}/memory-discipline" --cfront-moving-in "${C}" "${tmp}/cfront-units.txt"
 "${CC_BIN}" "${strict[@]}" -O2 -ffp-contract=off \
   "${ai_sources[@]}" -o "${tmp}/ai-kernels" "${link_args[@]}"
 "${tmp}/ai-kernels"
@@ -104,6 +134,9 @@ if [ "${MEMORY_DISCIPLINE_SANITIZE:-0}" = 1 ]; then
       ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
       UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
         "${tmp}/memory-discipline-sanitize" "${wide_model}"
+      ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+      UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+        "${tmp}/memory-discipline-sanitize" --cfront-moving-in "${C}" "${tmp}/cfront-units.txt"
       "${CC_BIN}" -std=c11 -O1 -g -fno-omit-frame-pointer -ffp-contract=off \
         -fsanitize=address,undefined "${compat_warnings[@]}" -I "${C}" \
         "${ai_sources[@]}" -o "${tmp}/ai-kernels-sanitize" "${link_args[@]}"

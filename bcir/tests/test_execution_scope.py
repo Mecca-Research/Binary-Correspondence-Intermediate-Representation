@@ -27,12 +27,17 @@ stays intact and the gap still closes.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from dataclasses import replace
 
 from bcir.kbcir import TARGETS
 from bcir.kbcir.cost import MemoryHierarchy, Theta, Tier
 from bcir.kbcir.scope import (
     COMPONENTS,
+    MAX_DEPTH,
+    MAX_DIGITS,
     SCOPE_VERSION,
     UNDECLARED,
     ExecutionScope,
@@ -193,6 +198,84 @@ def test_a_float_may_not_enter_a_scope() -> None:
     assert ExecutionScope(M={"warmup_seconds": "1/10"}).digest()
 
 
+def test_a_set_is_ordered_by_its_members_written_octets_in_every_process() -> None:
+    """A set's order is its members' written order, never their `repr`.
+
+    `repr` of a frozenset follows string hashing, so one set of frozensets of strings had three
+    digests across `PYTHONHASHSEED` values -- one scope, three identities. The written order is
+    the value's own, and a native twin computes it from the same octets.
+    """
+    script = (
+        "from bcir.kbcir.scope import ExecutionScope as S;"
+        "print(S(A={frozenset({'alpha','beta'}),frozenset({'alpha','gamma'}),"
+        "frozenset({'delta','beta'})}).digest())"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    digests = set()
+    for seed in ("0", "1", "2", "5", "9"):
+        env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": root}
+        run = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=120
+        )
+        assert run.returncode == 0, run.stderr[-2000:]
+        digests.add(run.stdout.strip())
+    assert len(digests) == 1, f"one set, {len(digests)} digests across hash seeds"
+
+    # The order is the written one: `[5,[1,2]]`, where `repr` put the tuple first ("(" < "5"),
+    # and a string with an apostrophe after one without ("b'x" was first by its `repr`).
+    body = json.loads(ExecutionScope(A={(1, 2), 5}).to_canonical_json())
+    assert body["components"]["A"] == {"__set__": [5, [1, 2]]}
+    body = json.loads(ExecutionScope(A={"b'x", "a"}).to_canonical_json())
+    assert body["components"]["A"] == {"__set__": ["a", "b'x"]}
+
+
+def _refused(value, kind, words) -> None:
+    try:
+        ExecutionScope(W=value).digest()
+    except kind as exc:
+        assert words in str(exc), str(exc)
+    else:
+        raise AssertionError(f"{value!r} was accepted into a scope")
+
+
+def test_one_written_form_one_scope() -> None:
+    """Two scopes that write the same octets are one scope only if they are one value.
+
+    A mapping's keys were written by `str`, so `{1: x, "1": y}` was the scope `{"1": y}` (one
+    value dropped) and a float key passed the float refusal; a mapping keyed by a tag wrote as
+    the value the tag stands for; a lone surrogate wrote as the escape of a valid pair. Each is
+    refused now, and each refusal names its rule.
+    """
+    _refused({1: "x", "1": "y"}, TypeError, "must be one, not int")
+    _refused({0.1 + 0.2: 1}, TypeError, "must be one, not float")
+    _refused({True: 1}, TypeError, "not bool")
+    _refused({("a", 1): 1}, TypeError, "not tuple")
+    _refused({"__set__": [1]}, ValueError, "the encoding writes a set")
+    _refused({"__bytes__": "61"}, ValueError, "the encoding writes a byte string")
+    _refused("\ud83d\ude00", ValueError, "not a Unicode scalar value")
+    _refused({"\udfff": 1}, ValueError, "a mapping's key holds a code point")
+    assert ExecutionScope(W="\U0001f600").digest() != ExecutionScope(W="\u263a").digest()
+    # the forms that write once are untouched
+    assert ExecutionScope(W={"__set__x": 1, "1": "y"}).digest()
+    assert ExecutionScope(W=b"a").digest() != ExecutionScope(W={"x": "61"}).digest()
+
+
+def test_a_scope_bounds_its_nesting_and_its_integers() -> None:
+    """A deeper value is a refusal of the scope's own, not a `RecursionError` at whatever depth
+    the interpreter allowed; an integer past `MAX_DIGITS` digits is refused by the scope, not by
+    the process's conversion limit."""
+    value: object = 0
+    for _ in range(MAX_DEPTH):
+        value = [value]
+    assert ExecutionScope(W=value).digest()
+    _refused([value], ValueError, f"at most {MAX_DEPTH} containers deep")
+    _refused({"k": [value]}, ValueError, "containers deep")
+    assert ExecutionScope(W=10**MAX_DIGITS - 1).digest()
+    assert ExecutionScope(W=-(10**MAX_DIGITS) + 1).digest()
+    _refused(10**MAX_DIGITS, ValueError, f"at most {MAX_DIGITS} decimal digits")
+    _refused(-(10**MAX_DIGITS), ValueError, "decimal digits")
+
+
 def test_the_serialization_is_versioned_and_complete() -> None:
     """A silent format change would make two incomparable scopes look equal."""
     body = json.loads(_full_scope().to_canonical_json())
@@ -310,6 +393,16 @@ def test_the_gap_is_reported_both_ways_and_refuses_a_contradiction() -> None:
         assert "exceeds incumbent" in str(exc)
     else:
         raise AssertionError("a bound above the incumbent was reported as a negative gap")
+
+    for epsilon in (0, 0.0, -1e-9, float("nan"), float("inf"), "1e-9"):
+        try:
+            gap(0, -5, epsilon=epsilon)
+        except ValueError as exc:
+            assert "positive finite" in str(exc)
+        else:
+            raise AssertionError(f"the epsilon {epsilon!r} was taken")
+    assert gap(0, -5) == {"incumbent": 0, "lower_bound": -5, "absolute": 5, "relative": 5 / 1e-9}
+    assert gap(3, 0, epsilon=3.0)["relative"] == 1.0  # max keeps |U| on a tie
 
 
 def test_a_scope_built_from_nothing_still_has_a_stable_identity() -> None:

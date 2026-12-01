@@ -43,8 +43,12 @@ _SCALAR = {
     "intptr_t": (8, True),
     "uintptr_t": (8, False),
 }
-# Floating types -> size in bytes (Linux/Clang ABI: long double is 80-bit, 16-byte-aligned).
-_FLOAT = {"float": 4, "double": 8, "long double": 16}
+# Floating types -> size in bytes (Linux/Clang ABI: long double is 80-bit, 16-byte-aligned). The two 2-byte floats
+# (CSUB-6d) are distinct types of one width: `_Float16`, IEEE binary16 (C23 Annex X), and `__bf16`, bfloat16 (Clang's
+# and GCC's). The subset stores and converts them; it does no arithmetic in either (`HALF_FLOATS`).
+_FLOAT = {"_Float16": 2, "__bf16": 2, "float": 4, "double": 8, "long double": 16}
+#: The 2-byte floating types (CSUB-6d), each named as C and Clang spell it.
+HALF_FLOATS = ("_Float16", "__bf16")
 # Complex types (C99 _Complex) -> size in bytes (a pair of the element float; element-aligned, so the
 # alignment is size/2). Modeled as a float *scalar* carrying the `is_complex` flag: it rides every
 # existing float code path (binop result typing, load/store-as-itself, no truncation) and the emitter
@@ -116,6 +120,11 @@ class CType:
     @property
     def is_complex(self) -> bool:
         return self.kind == "scalar" and self.name in _COMPLEX
+
+    @property
+    def is_half(self) -> bool:
+        """A 2-byte floating type, `_Float16` or `__bf16` (CSUB-6d): stored and converted, never operated on."""
+        return self.kind == "scalar" and self.name in HALF_FLOATS
 
     @property
     def is_aggregate(self) -> bool:

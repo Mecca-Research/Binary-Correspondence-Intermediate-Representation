@@ -32,12 +32,27 @@
 #define BCIR_CPP_LINE 8192
 #define BCIR_CPP_ARGS 16
 #define BCIR_CPP_LONG_NAME "macro name is too long"
+/* A macro as `define_macro` reads one: fixed fields, held only while its line is read. */
 typedef struct {
   char name[BCIR_CPP_NAME];
   int isfunc;
   int np; char params[16][BCIR_CPP_NAME]; int variadic;
   char body[1024];
+} MacroDef;
+/* A macro as the table holds one: its parameters and body in one allocation of their own size (`blk`). Each had held
+ * 2 KiB whatever it spelled, in a table of 1024 that `define_macro` refused past (`too many macros`), where the oracle
+ * took any number (CF-MACROCAP). */
+typedef struct {
+  char name[BCIR_CPP_NAME];
+  int isfunc, np, variadic;
+  char (*params)[BCIR_CPP_NAME];
+  char *body;
+  void *blk;
 } Macro;
+/* The most macros the table holds, predefined and `-D` ones included, on both rails (the oracle's `cpp._MAX_MACROS`):
+ * a hide set names a macro by a 16-bit index, and a token from a macro's body by PPX_BODY + its index. */
+#define BCIR_CPP_MAX_MACROS 65534u
+#define PP_TOO_MANY_MACROS "too many macros"
 
 /* A token in macro replacement (the engine below): its spelling (`len` bytes at `off` in the text `src` names), its
  * hide set (an interned set of macro indices, 0 the empty one), its kind as `ntok` reads it ('i', 'n', 's', 'p'; 0 a
@@ -50,12 +65,14 @@ typedef struct { uint32_t start, len, hash, slot; } PPHide;
 typedef struct CppState {
   bcir_host_allocator allocator;
   bcir_host_arena scratch;
-  Macro macros[1024];
+  Macro *macros; size_t macro_cap;           /* the macro table, grown from the allocator (CF-MACROCAP) */
   int macro_count;
+  int *macro_index; size_t macro_index_cap;   /* each macro's index by its name's hash, -1 an empty slot (find_macro) */
   const char *limit_error;
   char constant_error[96];   /* the text of a malformed `#if` constant's refusal (`lit`), which limit_error names */
   const char *current_file;
   int current_line;
+  int line_spliced;          /* the current line's continuation holds `__LINE__` (`splice_lines`, PP_LINE_ON_SPLICED) */
   int include_depth;
   int long_size, pointer_size, long_double, msvc, flt_eval;   /* the rest of the target the standard headers the
                                                 * preprocessor supplies read (`bcir_cpp_context_set_target`) */
@@ -67,6 +84,8 @@ typedef struct CppState {
    * the replacement lists being read -- each a stack the nested prescans grow and give back -- the spellings `#`, `##`,
    * `__LINE__` and `__FILE__` make, the expansion as text, the text expanded and the work done; the hide sets */
   PPToks ppx_stack, ppx_out, ppx_args, ppx_sub, ppx_body;
+  struct ppx_frame *ppx_frames; size_t ppx_nframes, ppx_frames_cap;   /* the expander's calls (ppx_run) */
+  struct ppx_rep *ppx_reps; size_t ppx_nreps, ppx_reps_cap;
   char *ppx_pool; size_t ppx_pool_n, ppx_pool_cap;
   char *ppx_text; size_t ppx_text_cap;
   const char *ppx_in;
@@ -74,7 +93,7 @@ typedef struct CppState {
   PPHide *hs_v; size_t hs_n, hs_cap;
   uint16_t *hs_el; size_t hs_el_n, hs_el_cap;
   uint32_t *hs_tab; size_t hs_tab_cap;
-  uint16_t hs_tmp[1024];                     /* a set being made: at most every macro */
+  uint16_t hs_tmp[BCIR_CPP_MAX_MACROS];      /* a set being made: at most every macro */
   char ppx_tok[BCIR_CPP_LINE];               /* ntok's copy of the token it reads */
   char line_token[BCIR_CPP_LINE];            /* a `#line` operand (cpp_process recurses per #include: no frame) */
   char *out_buf;                             /* the caller's output buffer, and whether the output filled it */
@@ -98,15 +117,79 @@ static void cpp_limit(CppState *state, const char *message) {
   if (state && !state->limit_error) state->limit_error = message;
 }
 
+/* The macro table's index: open addressing with linear probing over a power-of-two table at most half full, keyed by
+ * a name's FNV-1a hash. A lookup had walked every macro, which a table past 1024 could not afford (CF-MACROCAP). */
+static size_t macro_home(const CppState *state, const char *n, size_t len) {
+  uint32_t h = 2166136261u;
+  for (size_t k = 0; k < len; k++) { h ^= (unsigned char)n[k]; h *= 16777619u; }
+  return (size_t)h & (state->macro_index_cap - 1u);
+}
 static int find_macro(CppState *state, const char *n, int len) {
-  for (int i = 0; i < state->macro_count; i++)
-    if ((int)strlen(state->macros[i].name) == len &&
-        !strncmp(state->macros[i].name, n, (size_t)len)) return i;
+  if (!state->macro_index_cap) return -1;
+  for (size_t h = macro_home(state, n, (size_t)len), i; (i = (size_t)state->macro_index[h]) != (size_t)-1;
+       h = (h + 1u) & (state->macro_index_cap - 1u))
+    if ((int)strlen(state->macros[i].name) == len && !strncmp(state->macros[i].name, n, (size_t)len)) return (int)i;
   return -1;
 }
+/* The index slot that holds macro i. */
+static size_t macro_slot(const CppState *state, int i) {
+  size_t h = macro_home(state, state->macros[i].name, strlen(state->macros[i].name));
+  while (state->macro_index[h] != i) h = (h + 1u) & (state->macro_index_cap - 1u);
+  return h;
+}
+static void macro_index_put(CppState *state, int i) {
+  size_t h = macro_home(state, state->macros[i].name, strlen(state->macros[i].name));
+  while (state->macro_index[h] >= 0) h = (h + 1u) & (state->macro_index_cap - 1u);
+  state->macro_index[h] = i;
+}
+/* Room in the index for one macro more, keeping it at most half full: 0 on an exhausted allocator. */
+static int macro_index_room(CppState *state) {
+  size_t cap = state->macro_index_cap ? state->macro_index_cap : 32u;
+  int *t;
+  while ((size_t)(state->macro_count + 1) * 2u > cap) cap *= 2u;
+  if (cap == state->macro_index_cap) return 1;
+  if (!(t = (int *)bcir_host_allocate(&state->allocator, cap * sizeof *t))) return 0;
+  for (size_t k = 0; k < cap; k++) t[k] = -1;
+  bcir_host_deallocate(&state->allocator, state->macro_index);
+  state->macro_index = t; state->macro_index_cap = cap;
+  for (int i = 0; i < state->macro_count; i++) macro_index_put(state, i);
+  return 1;
+}
+/* Empty slot s, shifting back each entry after it that its home no longer reaches past the hole. */
+static void macro_index_remove(CppState *state, size_t s) {
+  size_t mask = state->macro_index_cap - 1u, j = s, k = s;
+  int *t = state->macro_index;
+  for (;;) {
+    t[j] = -1;
+    for (;;) {
+      size_t h;
+      k = (k + 1u) & mask;
+      if (t[k] < 0) return;
+      h = macro_home(state, state->macros[t[k]].name, strlen(state->macros[t[k]].name));
+      if (j <= k ? (j < h && h <= k) : (j < h || h <= k)) continue;   /* its home lies after the hole: it stays */
+      break;
+    }
+    t[j] = t[k]; j = k;
+  }
+}
+/* Remove the macro `n`: its slot emptied, its allocation freed, the last macro moved into its place. */
 static void undef_macro(CppState *state, const char *n) {
-  int i = find_macro(state, n, (int)strlen(n));
-  if (i >= 0) state->macros[i] = state->macros[--state->macro_count];
+  int i = find_macro(state, n, (int)strlen(n)), last;
+  if (i < 0) return;
+  macro_index_remove(state, macro_slot(state, i));
+  bcir_host_deallocate(&state->allocator, state->macros[i].blk);
+  last = --state->macro_count;
+  if (i != last) {
+    size_t s = macro_slot(state, last);
+    state->macros[i] = state->macros[last];
+    state->macro_index[s] = i;
+  }
+}
+/* Every macro freed and the table emptied (a context reset, or its end). */
+static void macros_clear(CppState *state) {
+  for (int i = 0; i < state->macro_count; i++) bcir_host_deallocate(&state->allocator, state->macros[i].blk);
+  state->macro_count = 0;
+  for (size_t k = 0; k < state->macro_index_cap; k++) state->macro_index[k] = -1;
 }
 
 /* __FILE__/__LINE__: the file currently being processed + its 1-based logical line number. These
@@ -126,6 +209,25 @@ static int is_defined(CppState *state, const char *n) {
 }
 
 /* __has_attribute(x): the L8 ABI attributes (GCC __x__ spelling accepted), conservatively. */
+/* `__has_c_attribute`'s operand, `s` (`n` octets), names PORT-3's attribute: `bcir::timing`, each name also as `__x__`
+ * (C23 6.7.13.2), with any space around the names but none inside the `::` -- 1 for it, as Clang answers for a vendor
+ * attribute it implements; the standard attributes each rail drops are reported absent. The oracle's
+ * `_TIMING_ATTRIBUTE`. */
+static int ta_space(char ch){ return ch==' '||ch=='\t'||ch=='\n'||ch=='\r'||ch=='\f'||ch=='\v'; }   /* Python's ASCII `\s` */
+static int ta_word(char ch){ return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='_'; }
+static int timing_attribute(const char *s, size_t n){
+  size_t k=0, a, b;
+  while(k<n && ta_space(s[k])) k++;
+  a=k; while(k<n && ta_word(s[k])) k++;
+  if(!((k-a==4 && !memcmp(s+a,"bcir",4)) || (k-a==8 && !memcmp(s+a,"__bcir__",8)))) return 0;
+  while(k<n && ta_space(s[k])) k++;
+  if(k+2>n || s[k]!=':' || s[k+1]!=':') return 0;
+  k+=2; while(k<n && ta_space(s[k])) k++;
+  b=k; while(k<n && ta_word(s[k])) k++;
+  if(!((k-b==6 && !memcmp(s+b,"timing",6)) || (k-b==10 && !memcmp(s+b,"__timing__",10)))) return 0;
+  while(k<n && ta_space(s[k])) k++;
+  return k==n;
+}
 static int has_attribute(const char *n) {
   char b[64]; int j = 0;
   for (const char *p = n; *p && j < 63; p++) b[j++] = *p;
@@ -146,6 +248,69 @@ static int ident_at(const char *s, int *i) {
   while (pp_space(s[*i])) (*i)++;
   if (id0((unsigned char)s[*i])) while (idc((unsigned char)s[*i + n])) n++;
   return n;
+}
+/* The standard pragmas (C11 6.10.6p2, 7.3.4, 7.6.1, 7.12.2; C23 7.6.2-7.6.3), read before macro replacement: a `#pragma
+ * STDC` or a `_Pragma("STDC ...")` of a name here and one of the switches is written out as the marker PP_STDC_MARKER
+ * NAME `_` SWITCH, which the parser takes at file scope or at the start of a compound statement (`pragma_claim` in
+ * bcir_cfront.c), and has no effect on lowering: the rails never contract `a * b + c` (two claims), which ON permits and
+ * OFF forbids, and assume the default floating-point environment, which FENV_ACCESS OFF states. Every other STDC pragma
+ * is refused in Clang's words, as the oracle's `_pragma_stdc` refuses it (CSUB-6b): the rails model no floating-point
+ * environment, so FENV_ACCESS ON and C23's FENV_ROUND and FENV_DEC_ROUND are none of theirs. A pragma of any other
+ * namespace is accepted and has no effect, as before. */
+#define PP_STDC_MARKER "__bcir_pragma_stdc_"
+#define PP_STDC_UNKNOWN "unknown pragma in STDC namespace"
+#define PP_STDC_SWITCH "expected 'ON' or 'OFF' or 'DEFAULT' in pragma"
+#define PP_STDC_EXTRA "expected end of directive in pragma"
+#define PP_STDC_NO_FENV " is not supported: the rails model no floating-point environment"
+#define PP_PRAGMA_OPERAND "_Pragma takes a parenthesized string literal"
+#define PP_STDC_MARKER_MAX 64              /* the prefix, the longest name and switch, `_` and the NUL fit */
+static void strip_comments(const char *s, char *o, size_t ocap);
+static int pp_word(const char *s, int n, const char *w) { return (int)strlen(w) == n && !memcmp(s, w, (size_t)n); }
+/* The marker the pragma whose text after `pragma` is `s` writes out, into `marker` (PP_STDC_MARKER_MAX bytes): 1; 0 for
+ * one not in the STDC namespace, which has no effect; -1, `*why` the refusal, for a standard pragma the rails do not
+ * take. Its words are read as written: no macro replaces one (C11 6.10.6p2). The oracle's `_pragma_stdc`. */
+static int pragma_stdc(const char *s, char *marker, const char **why) {
+  static const char *const names[] = {"FP_CONTRACT", "FENV_ACCESS", "CX_LIMITED_RANGE"};
+  static const char *const switches[] = {"ON", "OFF", "DEFAULT"};
+  int i = 0, n = ident_at(s, &i), k, name = -1, sw = -1;
+  const char *nm;
+  if (!pp_word(s + i, n, "STDC")) return 0;
+  i += n; n = ident_at(s, &i); nm = s + i;
+  if (pp_word(nm, n, "FENV_ROUND")) { *why = "pragma STDC FENV_ROUND" PP_STDC_NO_FENV; return -1; }
+  if (pp_word(nm, n, "FENV_DEC_ROUND")) { *why = "pragma STDC FENV_DEC_ROUND" PP_STDC_NO_FENV; return -1; }
+  for (k = 0; k < 3; k++) if (pp_word(nm, n, names[k])) name = k;
+  if (name < 0) { *why = PP_STDC_UNKNOWN; return -1; }
+  i += n; n = ident_at(s, &i);
+  for (k = 0; k < 3; k++) if (pp_word(s + i, n, switches[k])) sw = k;
+  if (sw < 0) { *why = PP_STDC_SWITCH; return -1; }
+  i += n;
+  while (pp_space(s[i])) i++;
+  if (s[i]) { *why = PP_STDC_EXTRA; return -1; }
+  if (name == 1 && sw == 0) { *why = "pragma STDC FENV_ACCESS ON" PP_STDC_NO_FENV; return -1; }
+  snprintf(marker, PP_STDC_MARKER_MAX, "%s%s_%s", PP_STDC_MARKER, names[name], switches[sw]);
+  return 1;
+}
+/* `_Pragma`'s operand (C11 6.10.9p1), the `n` bytes at `lit`: a string literal, its encoding prefix and its quotes
+ * deleted, each `\"` a `"` and each `\\` a `\`, into `out` (n bytes at least) and 1; 0 when it is no string literal,
+ * or one its line ends before it closes. The oracle's `_destringize`, whose comments the caller strips. */
+static int destringize(const char *lit, size_t n, char *out) {
+  size_t i = 0, w = 0;
+  if (n >= 3 && lit[0] == 'u' && lit[1] == '8' && lit[2] == '"') i = 2;
+  else if (n >= 2 && (lit[0] == 'L' || lit[0] == 'u' || lit[0] == 'U') && lit[1] == '"') i = 1;
+  if (i >= n || lit[i] != '"') return 0;
+  for (i++; i < n; ) {
+    char ch = lit[i];
+    if (ch == '\\' && i + 1 < n) {
+      char nx = lit[i + 1];
+      if (nx != '"' && nx != '\\') out[w++] = ch;
+      out[w++] = nx; i += 2;
+    } else if (ch == '"') {
+      if (i != n - 1) return 0;
+      out[w] = 0;
+      return 1;
+    } else { out[w++] = ch; i++; }
+  }
+  return 0;
 }
 /* A macro name a directive reads -- the one #define or -D defines, #undef removes, #ifdef/#ifndef/#elifdef/#elifndef
  * or defined tests: the identifier at s[*i] into `out` (BCIR_CPP_NAME bytes), *i past it. 0, with the refusal
@@ -210,12 +375,20 @@ static int ntok(CppState *state, const char *s, int *i, char *out, int cap) {
                                                           * e/E/p/P binary/decimal exponent's +/- sign, and C23's
                                                           * `'` separators (6.4.8), read as the oracle's `_TOKEN_RE`
                                                           * reads them: the twin had ended the number at one and read
-                                                          * a character constant from it (CF-PPARITH) */
-    while (idc((unsigned char)s[*i]) || s[*i] == '.' || s[*i] == '\'') {
+                                                          * a character constant from it (CF-PPARITH). A `'` is the
+                                                          * number's only before a digit or a nondigit (`pp-number '
+                                                          * digit`, `pp-number ' nondigit`), taken with it as one step,
+                                                          * so a sign after `'e` is no exponent's: any `'` had been, so
+                                                          * `1'c'` was one number where Clang and GCC read `1'c` and an
+                                                          * unterminated `'` (CF-DIGITSEP) */
+    while (idc((unsigned char)s[*i]) || s[*i] == '.' || (s[*i] == '\'' && idc((unsigned char)s[*i+1]))) {
       char d = s[*i];
       if (j < cap - 1) out[j++] = d; else cpp_limit(state, "preprocessor token too long");
       (*i)++;
-      if ((d=='e'||d=='E'||d=='p'||d=='P') && (s[*i]=='+'||s[*i]=='-')) {
+      if (d == '\'') {
+        if (j < cap - 1) out[j++] = s[*i]; else cpp_limit(state, "preprocessor token too long");
+        (*i)++;
+      } else if ((d=='e'||d=='E'||d=='p'||d=='P') && (s[*i]=='+'||s[*i]=='-')) {
         if (j < cap - 1) out[j++] = s[*i]; else cpp_limit(state, "preprocessor token too long");
         (*i)++;
       }
@@ -245,6 +418,13 @@ static int next_is(const char *s, int *i, char c) {
 #define PP_UNTERMINATED_ARGS "unterminated macro argument list"
 #define PP_DIRECTIVE_IN_ARGS "preprocessing directive inside macro arguments"
 #define PP_LINE_IN_CONTINUED "__LINE__ on a continued line of a macro invocation"
+/* ... and `__LINE__` on a line a backslash-newline continues, where the continuation holds it: Clang and GCC give one
+ * after the splice the line it stands on, which the twin does not track per token (CF-SPLICELINE; the oracle's
+ * `cpp.LINE_ON_SPLICED`) */
+#define PP_LINE_ON_SPLICED "__LINE__ on a line a backslash continues"
+/* An `#embed` whose header name C23's parameters follow (`limit`, `prefix`, `suffix`, `if_empty`): read by neither rail,
+ * and both had embedded the whole file past a `limit(1)` (CF-INCLUDEX; the oracle's `cpp.EMBED_PARAMETERS`) */
+#define PP_EMBED_PARAMETERS "#embed parameters are not supported"
 
 /* --- macro expansion (expand a line until stable) ------------------------ */
 static void app(CppState *state, char *o, size_t cap, size_t *w, const char *s) {
@@ -324,6 +504,7 @@ static int pastes(const char *prevp, char a, const char *t, int anum) {
 #define PPX_IN 0u
 #define PPX_POOL 1u
 #define PPX_BODY 2u
+_Static_assert(BCIR_CPP_MAX_MACROS - 1u + PPX_BODY <= 0xFFFFu, "a body token's source is a 16-bit PPX_BODY + index");
 
 static int ppx_grow(CppState *st, void **v, size_t *cap, size_t need, size_t elem) {
   size_t c = *cap ? *cap : 256u;
@@ -499,8 +680,8 @@ typedef struct { size_t start[BCIR_CPP_ARGS], end[BCIR_CPP_ARGS]; uint8_t comma_
 /* A parameter's two replacements: the argument as written, and -- made once, when first wanted -- prescanned. */
 typedef struct { size_t raw0, raw1, pre0, pre1; int prescanned; } PPParam;
 typedef struct { int mi, depth; PPParam p[BCIR_CPP_ARGS + 1]; } PPSubst;
+typedef struct ppx_frame ppx_frame;
 
-static int ppx_rescan(CppState *st, size_t base, int top, int depth);
 
 /* Pop the pending `(` and then through the `)` that closes it (the oracle's `_collect_args`): the arguments appended
  * to st->ppx_args. Running out of the level's tokens (those above `base`) is the next line's for a source line
@@ -609,22 +790,6 @@ static int ppx_stringize(CppState *st, const PPToks *v, size_t r0, size_t r1, PP
   return 1;
 }
 
-/* Parameter q's prescanned argument (made once): the argument rescanned on its own one level deeper, into st->ppx_out. */
-static int ppx_prescan(CppState *st, PPSubst *sb, int q) {
-  PPParam *p = &sb->p[q];
-  PPToks *S = &st->ppx_stack;
-  size_t base = S->n;
-  if (p->prescanned) return 1;
-  if (sb->depth >= PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }
-  if (!toks_room(st, S, p->raw1 - p->raw0)) return 0;
-  for (size_t k = p->raw1; k > p->raw0; k--) S->v[S->n++] = st->ppx_args.v[k - 1u];
-  p->pre0 = st->ppx_out.n;
-  if (!ppx_rescan(st, base, 0, sb->depth + 1)) return 0;
-  p->pre1 = st->ppx_out.n;
-  p->prescanned = 1;
-  return 1;
-}
-
 /* The parameter body token `b` names, or -1. */
 static int ppx_param(const CppState *st, const Macro *m, const PPTok *b) {
   if (!m->isfunc || b->kind != 'i') return -1;
@@ -633,168 +798,111 @@ static int ppx_param(const CppState *st, const Macro *m, const PPTok *b) {
   return -1;
 }
 
-/* The replacement list's tokens body[b0..b1) (st->ppx_body) substituted onto the end of st->ppx_sub (the oracle's
- * `_subst_tokens`): each parameter replaced, `#` stringized, `##` pasted, `__VA_OPT__` taken or dropped. */
-static int ppx_subst(CppState *st, PPSubst *sb, size_t b0, size_t b1, int *carry_out) {
-  const Macro *m = &st->macros[sb->mi];
-  PPToks *O = &st->ppx_sub;
-  size_t region = O->n;                     /* this call's own output: what a `##` here can see */
-  int carry = 0;                            /* white space an empty run handed on: past the end too (*carry_out) */
-  size_t i = b0;
-  while (i < b1 && !ppx_stopped(st)) {
-    PPTok t = st->ppx_body.v[i];
-    const PPTok *nx = i + 1u < b1 ? &st->ppx_body.v[i + 1u] : NULL;
-    int q;
-    if (t.kind == 'i' && ppx_is(st, &t, "__VA_OPT__") && nx && ppx_is(st, nx, "(")) {
-      size_t j = i + 2u, c0 = j;
-      int depth = 1;
-      while (j < b1) {
-        const PPTok *u = &st->ppx_body.v[j];
-        if (ppx_is(st, u, "(")) depth++;
-        else if (ppx_is(st, u, ")") && !--depth) break;
-        j++;
-      }
-      {
-        int vq = m->variadic ? m->np - 1 : -1;
-        int taken = vq >= 0 && sb->p[vq].raw1 > sb->p[vq].raw0;
-        size_t r0 = O->n;
-        int inner = 0;
-        if (taken && !ppx_subst(st, sb, c0, j, &inner)) return 0;
-        if (!ppx_put(st, NULL, r0, taken ? O->n : r0, t.ws, &carry)) return 0;
-        carry = carry || inner;
-      }
-      i = j < b1 ? j + 1u : j;
-      continue;
-    }
-    if (t.kind == 'p' && t.len == 1u && ppx_s(st, &t)[0] == '#' && nx && (q = ppx_param(st, m, nx)) >= 0) {
-      PPTok sp;
-      sp.hs = 0u; sp.ws = 0u;
-      if (!ppx_stringize(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, &sp)) return 0;
-      if (!ppx_charge(st, sp.len) || !ppx_put1(st, sp, t.ws, &carry)) return 0;
-      i += 2u;
-      continue;
-    }
-    if (t.kind == 'p' && ppx_is(st, &t, "##") && nx) {
-      int rq = ppx_param(st, m, nx);
-      PPToks one; PPTok lit = *nx;
-      const PPToks *rv; size_t r0, r1;
-      lit.hs = 0u;
-      if (rq >= 0) { rv = &st->ppx_args; r0 = sb->p[rq].raw0; r1 = sb->p[rq].raw1; }
-      else { one.v = &lit; one.n = one.cap = 1u; rv = &one; r0 = 0u; r1 = 1u; }
-      if (O->n > region && O->v[O->n - 1u].len) {             /* a token on the left */
-        if (r1 > r0) {
-          PPTok left = O->v[O->n - 1u], right = rv->v[r0], glued;
-          uint32_t h;
-          if (!ppx_spell(st, &left, &right, &glued) || !ppx_charge(st, glued.len)) return 0;
-          if (!hs_and(st, left.hs, right.hs, &h)) return 0;
-          glued.hs = h; glued.ws = left.ws;
-          O->v[O->n - 1u] = glued;
-          if (!ppx_put(st, rv, r0 + 1u, r1, r1 > r0 + 1u ? rv->v[r0 + 1u].ws : 0, &carry)) return 0;
-        }                                                     /* x ## placemarker: x */
-      } else {                                                /* a placemarker on the left takes the right's place */
-        int pws = 0;
-        if (O->n > region) pws = O->v[--O->n].ws;
-        if (r1 > r0) { if (!ppx_put(st, rv, r0, r1, pws, &carry)) return 0; }
-        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, pws, &carry)) return 0; }
-      }
-      i += 2u;
-      continue;
-    }
-    if ((q = ppx_param(st, m, &t)) >= 0) {
-      if (nx && ppx_is(st, nx, "##")) {                       /* the left operand of `##`: the argument as written */
-        if (sb->p[q].raw1 > sb->p[q].raw0) { if (!ppx_put(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, t.ws, &carry)) return 0; }
-        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, t.ws, &carry)) return 0; }
-      } else {
-        if (!ppx_prescan(st, sb, q)) return 0;
-        if (!ppx_put(st, &st->ppx_out, sb->p[q].pre0, sb->p[q].pre1, t.ws, &carry)) return 0;
-      }
-      i++;
-      continue;
-    }
-    t.hs = 0u;
-    if (!ppx_put1(st, t, t.ws, &carry)) return 0;
-    i++;
-  }
-  *carry_out = carry;
-  return !ppx_stopped(st);
-}
-
-/* Macro `mi`'s replacement for the invocation `a` (NULL for an object-like macro), each token's hide set joined with
- * `hs`, pushed onto the level's pending stack (the oracle's `_substitute` and `_push`): its first token takes the
- * name's spacing `ws`, and the next pending token above `base` takes the white space an empty run at its end handed
- * on -- or, where it is empty, the name's too. */
-static int ppx_replace(CppState *st, int mi, const PPArgs *a, uint32_t hs, int depth, int ws, size_t base) {
-  const Macro *m = &st->macros[mi];
+/* The expander's three steps -- rescanning a level's pending tokens (the oracle's `_rescan`), a macro's replacement
+ * for one invocation (`_substitute` and `_push`), and its replacement list substituted (`_subst_tokens`) -- walked on
+ * an explicit stack of their calls, where each had called the next on the C stack: a parameter's prescan rescanned
+ * its argument one level deeper, and `__VA_OPT__`'s content was substituted within its list. Each runs as it ran, its
+ * tokens read and its work charged in the same order, so its result, and the first limit it meets, are the same
+ * (§4.7 of the C subset audit). A frame (`ppx_frame`) is one call: which step (`kind`), where it resumes (`pc`), and
+ * what it holds across the call it makes; a replacement's own state -- the invocation's arguments and their
+ * substitutions (`PPSubst`) -- is a `ppx_rep` beside it, as the frame held it on the C stack. PPX_MAX_DEPTH bounds
+ * the levels, so the replacements; `__VA_OPT__` nests no deeper than its list is long. Both stacks grow as the
+ * expander's token stacks grow (`ppx_grow`), and are addressed by index: a frame is never pointed at across a push. */
+enum { PPX_RESCAN, PPX_REPLACE, PPX_SUBST };
+struct ppx_frame {
+  uint8_t kind, pc;
+  int depth, top, ws, q, inner, carry, has_amark, carry_to_rep;
+  size_t base, amark;                       /* a rescan: its level, and the arguments' mark around an invocation */
+  size_t rep;                               /* a replacement's `ppx_rep`, or the one a substitution reads */
+  size_t b0, b1, i, region, r0, j;          /* a substitution: its list, its place, its own output, a `__VA_OPT__` */
+  size_t carry_to;                          /* the frame (or replacement) a substitution hands its carry to */
+  size_t omark;                             /* a rescan: the output's mark around a `_Pragma`'s operand (pc 2) */
+};
+struct ppx_rep {
+  int mi, has_args, carry;
+  uint32_t hs;
+  size_t bmark, smark, omark, amark;
+  PPArgs a;
   PPSubst sb;
-  size_t bmark = st->ppx_body.n, smark = st->ppx_sub.n, omark = st->ppx_out.n, amark = st->ppx_args.n, w;
-  int ok = 0, carry = 0;
-  memset(&sb, 0, sizeof sb);
-  sb.mi = mi; sb.depth = depth;
-  for (int q = 0; q < m->np && a; q++) {                      /* each parameter's argument; the variadic one flat */
-    if (m->variadic && q == m->np - 1) {
-      sb.p[q].raw0 = st->ppx_args.n;
-      for (int k = q; k < a->n && k < BCIR_CPP_ARGS; k++) {
-        if (k > q) {
-          PPTok comma; memset(&comma, 0, sizeof comma);
-          if (!ppx_spell_text(st, ",", 1u, &comma)) goto done;
-          comma.ws = a->comma_ws[k - 1];
-          if (!toks_push(st, &st->ppx_args, comma)) goto done;
-        }
-        if (!toks_room(st, &st->ppx_args, a->end[k] - a->start[k])) goto done;
-        for (size_t z = a->start[k]; z < a->end[k]; z++) st->ppx_args.v[st->ppx_args.n++] = st->ppx_args.v[z];
-      }
-      sb.p[q].raw1 = st->ppx_args.n;
-    } else if (q < a->n) {
-      sb.p[q].raw0 = a->start[q]; sb.p[q].raw1 = a->end[q];
-    }
-  }
-  {                                                            /* the replacement list, as tokens */
-    const char *body = m->body;
-    int i = 0;
-    for (;;) {
-      PPTok t; int s, k;
-      while (pp_space(body[i])) i++;
-      s = i;
-      k = ntok(st, body, &i, st->ppx_tok, sizeof st->ppx_tok);
-      if (!k) break;
-      t.src = (uint16_t)(PPX_BODY + (unsigned)mi); t.off = (uint32_t)s; t.len = (uint32_t)(i - s);
-      t.kind = (uint8_t)k; t.ws = (uint8_t)(s > 0 && pp_space(body[s - 1])); t.hs = 0u;
-      if (!toks_push(st, &st->ppx_body, t)) goto done;
-    }
-  }
-  if (!ppx_subst(st, &sb, bmark, st->ppx_body.n, &carry)) goto done;
-  w = smark;                                                   /* the placemarkers go; each token joins `hs` */
-  for (size_t k = smark; k < st->ppx_sub.n; k++) {
-    PPTok t = st->ppx_sub.v[k];
-    uint32_t h;
-    if (!t.len) continue;
-    if (!hs_or(st, t.hs, hs, &h)) goto done;
-    t.hs = h;
-    st->ppx_sub.v[w++] = t;
-  }
-  {
-    PPToks *S = &st->ppx_stack;
-    size_t n = w - smark;
-    if ((carry || (ws && !n)) && S->n > base) S->v[S->n - 1u].ws = 1u;
-    if (n) {
-      st->ppx_sub.v[smark].ws = (uint8_t)ws;
-      if (!toks_room(st, S, n)) goto done;
-      for (size_t k = w; k > smark; k--) S->v[S->n++] = st->ppx_sub.v[k - 1u];
-    }
-  }
-  ok = 1;
-done:
-  st->ppx_body.n = bmark; st->ppx_sub.n = smark; st->ppx_out.n = omark; st->ppx_args.n = amark;
-  return ok;
+};
+static int ppx_call(CppState *st, int kind, size_t *k) {
+  if (!ppx_grow(st, (void **)&st->ppx_frames, &st->ppx_frames_cap, st->ppx_nframes + 1u, sizeof *st->ppx_frames))
+    return 0;
+  *k = st->ppx_nframes++;
+  memset(&st->ppx_frames[*k], 0, sizeof st->ppx_frames[*k]);
+  st->ppx_frames[*k].kind = (uint8_t)kind;
+  return 1;
+}
+/* Call a rescan of the tokens above `base`, `depth` levels down. */
+static int ppx_call_rescan(CppState *st, size_t base, int top, int depth) {
+  size_t k;
+  if (!ppx_call(st, PPX_RESCAN, &k)) return 0;
+  st->ppx_frames[k].base = base; st->ppx_frames[k].top = top; st->ppx_frames[k].depth = depth;
+  return 1;
+}
+/* Call macro `mi`'s replacement for the invocation `a` (NULL for an object-like macro), its tokens' hide sets joined
+ * with `hs`, onto the level above `base`. */
+static int ppx_call_replace(CppState *st, int mi, const PPArgs *a, uint32_t hs, int depth, int ws, size_t base) {
+  size_t k, r;
+  if (!ppx_grow(st, (void **)&st->ppx_reps, &st->ppx_reps_cap, st->ppx_nreps + 1u, sizeof *st->ppx_reps)) return 0;
+  r = st->ppx_nreps++;
+  memset(&st->ppx_reps[r], 0, sizeof st->ppx_reps[r]);
+  st->ppx_reps[r].mi = mi; st->ppx_reps[r].hs = hs; st->ppx_reps[r].has_args = a != NULL;
+  if (a) st->ppx_reps[r].a = *a;
+  if (!ppx_call(st, PPX_REPLACE, &k)) { st->ppx_nreps--; return 0; }
+  st->ppx_frames[k].rep = r; st->ppx_frames[k].depth = depth; st->ppx_frames[k].ws = ws; st->ppx_frames[k].base = base;
+  return 1;
+}
+/* Call the substitution of replacement `rep`'s list body[b0..b1), its carry handed to replacement `to` (`to_rep`) or to
+ * frame `to`'s `inner`. */
+static int ppx_call_subst(CppState *st, size_t rep, size_t b0, size_t b1, size_t to, int to_rep) {
+  size_t k;
+  if (!ppx_call(st, PPX_SUBST, &k)) return 0;
+  ppx_frame *f = &st->ppx_frames[k];
+  f->rep = rep; f->b0 = b0; f->b1 = b1; f->i = b0; f->region = st->ppx_sub.n;
+  f->carry_to = to; f->carry_to_rep = to_rep;
+  return 1;
 }
 
-/* Rescan the level's pending tokens -- those above `base` on st->ppx_stack -- onto st->ppx_out (the oracle's
- * `_rescan`). `top`: they are a source line's, which the next line may continue: the end of them inside an invocation
- * (st->incomplete = 1), or just after a function-like macro's name (2), stops the expansion for cpp_process to join
- * the next line. */
-static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
+/* One step of a rescan (frame `k`): the next pending token read, until the level is empty (1, returned), a limit or
+ * an incomplete line (0, returned), or a replacement to call (-1). `ret` is what the replacement it called returned. */
+static int ppx_rescan_step(CppState *st, size_t k, int ret) {
   PPToks *S = &st->ppx_stack;
-  while (S->n > base) {
+  ppx_frame *f = &st->ppx_frames[k];
+  if (f->pc == 1) {                                         /* the replacement it called returned */
+    f->pc = 0;
+    if (f->has_amark) { st->ppx_args.n = f->amark; f->has_amark = 0; }
+    if (!ret) return 0;
+  } else if (f->pc == 2) {                                  /* a `_Pragma`'s operand replaced: a string literal, the
+                                                             * pragma its destringized text spells (`pragma_stdc`) */
+    const PPTok *o = st->ppx_out.v + f->omark;
+    size_t no = st->ppx_out.n - f->omark, at = st->ppx_pool_n, len = 0;
+    PPTok lit; char mk[PP_STDC_MARKER_MAX]; const char *why = NULL; int r;
+    f->pc = 0;
+    st->ppx_args.n = f->amark; f->has_amark = 0;
+    if (!ret) return 0;
+    memset(&lit, 0, sizeof lit);
+    if (no == 1 && o[0].kind == 's') lit = o[0];       /* one literal, or a prefix the string is written against */
+    else if (no == 2 && o[1].kind == 's' && !o[1].ws &&
+             (ppx_is(st, &o[0], "u8") || ppx_is(st, &o[0], "L") || ppx_is(st, &o[0], "u") || ppx_is(st, &o[0], "U")))
+      lit = o[1];
+    st->ppx_out.n = f->omark;
+    len = lit.len;
+    if (!ppx_grow(st, (void **)&st->ppx_pool, &st->ppx_pool_cap, at + len + 1u, 1u)) return 0;
+    if (!len || !destringize(ppx_s(st, &lit), len, st->ppx_pool + at)) { cpp_limit(st, PP_PRAGMA_OPERAND); return 0; }
+    strip_comments(st->ppx_pool + at, st->ppx_pool + at, len + 1u);
+    r = pragma_stdc(st->ppx_pool + at, mk, &why);
+    st->ppx_pool_n = at;                                    /* the text read, its bytes given back */
+    if (r < 0) { cpp_limit(st, why); return 0; }
+    if (r > 0) {                                            /* its marker, output as the token `_Pragma` was */
+      PPTok m;
+      memset(&m, 0, sizeof m);
+      if (!ppx_spell_text(st, mk, strlen(mk), &m)) return 0;
+      m.hs = 0u; m.ws = (uint8_t)f->ws;
+      if (!ppx_charge(st, m.len) || !toks_push(st, &st->ppx_out, m)) return 0;
+    }
+  }
+  while (S->n > f->base) {
     PPTok t;
     if (!ppx_charge(st, 1u)) return 0;
     t = S->v[--S->n];
@@ -804,29 +912,46 @@ static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
         const Macro *m = &st->macros[mi];
         uint32_t h;
         if (!m->isfunc) {
-          if (!hs_add(st, t.hs, mi, &h) || !ppx_replace(st, mi, NULL, h, depth, t.ws, base)) return 0;
-          continue;
+          size_t base = f->base; int depth = f->depth;
+          if (!hs_add(st, t.hs, mi, &h)) return 0;
+          f->pc = 1; f->has_amark = 0;
+          return ppx_call_replace(st, mi, NULL, h, depth, t.ws, base) ? -1 : 0;
         }
-        if (S->n > base && ppx_is(st, &S->v[S->n - 1u], "(")) {
+        if (S->n > f->base && ppx_is(st, &S->v[S->n - 1u], "(")) {
           PPArgs a;
-          size_t amark = st->ppx_args.n;
+          size_t amark = st->ppx_args.n, base = f->base;
+          int depth = f->depth;
           uint32_t h0;
-          int ok = ppx_collect(st, base, top, &a) && ppx_arity(st, m, &a) && hs_and(st, t.hs, a.close, &h0) &&
-                   hs_add(st, h0, mi, &h) && ppx_replace(st, mi, &a, h, depth, t.ws, base);
+          int ok = ppx_collect(st, f->base, f->top, &a) && ppx_arity(st, m, &a) && hs_and(st, t.hs, a.close, &h0) &&
+                   hs_add(st, h0, mi, &h);
+          if (!ok) { st->ppx_args.n = amark; return 0; }
+          f->pc = 1; f->has_amark = 1; f->amark = amark;
+          if (ppx_call_replace(st, mi, &a, h, depth, t.ws, base)) return -1;
+          st->ppx_frames[k].has_amark = 0;
           st->ppx_args.n = amark;
-          if (!ok) return 0;
-          continue;
+          return 0;
         }
-        if (top && S->n == base) { st->incomplete = 2; return 0; }   /* its `(` may open the next line */
+        if (f->top && S->n == f->base) { st->incomplete = 2; return 0; }   /* its `(` may open the next line */
       } else if (ppx_is(st, &t, "__LINE__") || ppx_is(st, &t, "__FILE__")) {
         goto dynamic;                       /* the dynamic predefined macros: a #define of either wins unless painted */
-      } else if (ppx_is(st, &t, "_Pragma") && S->n > base && ppx_is(st, &S->v[S->n - 1u], "(")) {
+      } else if (ppx_is(st, &t, "_Pragma") && S->n > f->base && ppx_is(st, &S->v[S->n - 1u], "(")) {
+        /* `_Pragma("...")` is the pragma its destringized operand spells (C11 6.10.9): a standard one leaves its marker
+         * in the text, where the directive leaves it a line; any other, nothing. Its one operand is replaced first, one
+         * level deeper, as a parameter's argument is prescanned (`ppx_subst_step`; Clang and GCC read
+         * `_Pragma(S(STDC FP_CONTRACT OFF))` of `#define S(x) #x`), and read when that rescan returns (pc 2) */
         PPArgs a;
-        size_t amark = st->ppx_args.n;
-        int ok = ppx_collect(st, base, top, &a);            /* _Pragma("..."): a lowering no-op, like #pragma */
-        st->ppx_args.n = amark;
-        if (!ok) return 0;
-        continue;
+        size_t amark = st->ppx_args.n, base;
+        if (!ppx_collect(st, f->base, f->top, &a)) { st->ppx_args.n = amark; return 0; }
+        if (a.n != 1) { st->ppx_args.n = amark; cpp_limit(st, PP_PRAGMA_OPERAND); return 0; }
+        if (f->depth >= PPX_MAX_DEPTH) { st->ppx_args.n = amark; cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }
+        base = S->n;
+        if (!toks_room(st, S, a.end[0] - a.start[0])) { st->ppx_args.n = amark; return 0; }
+        for (size_t z = a.end[0]; z > a.start[0]; z--) S->v[S->n++] = st->ppx_args.v[z - 1u];
+        f->pc = 2; f->has_amark = 1; f->amark = amark; f->omark = st->ppx_out.n; f->ws = t.ws;
+        {
+          int depth = f->depth;
+          return ppx_call_rescan(st, base, 0, depth + 1) ? -1 : 0;
+        }
       }
     }
     goto output;
@@ -834,18 +959,19 @@ static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
     {
       PPTok v = t;
       if (ppx_is(st, &t, "__LINE__")) {
+        if (st->line_spliced) { cpp_limit(st, PP_LINE_ON_SPLICED); return 0; }
         char num[16]; int n = snprintf(num, sizeof num, "%d", st->current_line);
         if (!ppx_spell_text(st, num, (size_t)n, &v)) return 0;
       } else {
-        const char *f = st->current_file ? st->current_file : "";
+        const char *fl = st->current_file ? st->current_file : "";
         size_t n = 2u, at;
-        for (const char *q = f; *q; q++) n += (*q == '\\' || *q == '"') ? 2u : 1u;
+        for (const char *q = fl; *q; q++) n += (*q == '\\' || *q == '"') ? 2u : 1u;
         at = st->ppx_pool_n;
         if (!ppx_grow(st, (void **)&st->ppx_pool, &st->ppx_pool_cap, at + n + 1u, 1u)) return 0;
         {
           char *p = st->ppx_pool + at;
           *p++ = '"';
-          for (const char *q = f; *q; q++) { if (*q == '\\' || *q == '"') *p++ = '\\'; *p++ = *q; }
+          for (const char *q = fl; *q; q++) { if (*q == '\\' || *q == '"') *p++ = '\\'; *p++ = *q; }
           *p++ = '"'; *p = 0;
         }
         st->ppx_pool_n = at + n + 1u;
@@ -858,6 +984,232 @@ static int ppx_rescan(CppState *st, size_t base, int top, int depth) {
     if (!ppx_charge(st, t.len) || !toks_push(st, &st->ppx_out, t)) return 0;
   }
   return 1;
+}
+
+/* One step of a replacement (frame `k`): its arguments laid out and its list read, then the substitution called (-1);
+ * once that returns `ret`, its tokens joined to the hide set and pushed onto the level (1), or a limit met (0). Its
+ * marks are given back either way. */
+static int ppx_replace_step(CppState *st, size_t k, int ret) {
+  ppx_frame *f = &st->ppx_frames[k];
+  size_t r = f->rep;
+  struct ppx_rep *R = &st->ppx_reps[r];
+  const Macro *m = &st->macros[R->mi];
+  int ok = 0;
+  size_t w;
+  if (f->pc == 0) {
+    R->bmark = st->ppx_body.n; R->smark = st->ppx_sub.n; R->omark = st->ppx_out.n; R->amark = st->ppx_args.n;
+    R->sb.mi = R->mi; R->sb.depth = f->depth;
+    for (int q = 0; q < m->np && R->has_args; q++) {         /* each parameter's argument; the variadic one flat */
+      const PPArgs *a = &R->a;
+      if (m->variadic && q == m->np - 1) {
+        R->sb.p[q].raw0 = st->ppx_args.n;
+        for (int z = q; z < a->n && z < BCIR_CPP_ARGS; z++) {
+          if (z > q) {
+            PPTok comma; memset(&comma, 0, sizeof comma);
+            if (!ppx_spell_text(st, ",", 1u, &comma)) goto done;
+            comma.ws = a->comma_ws[z - 1];
+            if (!toks_push(st, &st->ppx_args, comma)) goto done;
+          }
+          if (!toks_room(st, &st->ppx_args, a->end[z] - a->start[z])) goto done;
+          for (size_t y = a->start[z]; y < a->end[z]; y++) st->ppx_args.v[st->ppx_args.n++] = st->ppx_args.v[y];
+        }
+        R->sb.p[q].raw1 = st->ppx_args.n;
+      } else if (q < a->n) {
+        R->sb.p[q].raw0 = a->start[q]; R->sb.p[q].raw1 = a->end[q];
+      }
+    }
+    {                                                          /* the replacement list, as tokens */
+      const char *body = m->body;
+      int i = 0;
+      for (;;) {
+        PPTok t; int s, kk;
+        while (pp_space(body[i])) i++;
+        s = i;
+        kk = ntok(st, body, &i, st->ppx_tok, sizeof st->ppx_tok);
+        if (!kk) break;
+        t.src = (uint16_t)(PPX_BODY + (unsigned)R->mi); t.off = (uint32_t)s; t.len = (uint32_t)(i - s);
+        t.kind = (uint8_t)kk; t.ws = (uint8_t)(s > 0 && pp_space(body[s - 1])); t.hs = 0u;
+        if (!toks_push(st, &st->ppx_body, t)) goto done;
+      }
+    }
+    f->pc = 1;
+    if (ppx_call_subst(st, r, R->bmark, st->ppx_body.n, r, 1)) return -1;
+    goto done;
+  }
+  if (!ret) goto done;                                         /* the substitution's own limit */
+  w = R->smark;                                                /* the placemarkers go; each token joins `hs` */
+  for (size_t z = R->smark; z < st->ppx_sub.n; z++) {
+    PPTok t = st->ppx_sub.v[z];
+    uint32_t h;
+    if (!t.len) continue;
+    if (!hs_or(st, t.hs, R->hs, &h)) goto done;
+    t.hs = h;
+    st->ppx_sub.v[w++] = t;
+  }
+  {
+    PPToks *S = &st->ppx_stack;
+    size_t n = w - R->smark;
+    if ((R->carry || (f->ws && !n)) && S->n > f->base) S->v[S->n - 1u].ws = 1u;
+    if (n) {
+      st->ppx_sub.v[R->smark].ws = (uint8_t)f->ws;
+      if (!toks_room(st, S, n)) goto done;
+      for (size_t z = w; z > R->smark; z--) S->v[S->n++] = st->ppx_sub.v[z - 1u];
+    }
+  }
+  ok = 1;
+done:
+  R = &st->ppx_reps[r];
+  st->ppx_body.n = R->bmark; st->ppx_sub.n = R->smark; st->ppx_out.n = R->omark; st->ppx_args.n = R->amark;
+  st->ppx_nreps = r;
+  return ok;
+}
+
+/* One step of a substitution (frame `k`) onto the end of st->ppx_sub: each parameter replaced, `#` stringized, `##`
+ * pasted, `__VA_OPT__` taken or dropped; a parameter's prescan, the first time it is wanted, and a `__VA_OPT__`'s
+ * content called (-1), `ret` what the call returned; the end (1, its carry handed on) or a limit (0). */
+static int ppx_subst_step(CppState *st, size_t k, int ret) {
+  ppx_frame *f = &st->ppx_frames[k];
+  PPSubst *sb = &st->ppx_reps[f->rep].sb;
+  const Macro *m = &st->macros[sb->mi];
+  PPToks *O = &st->ppx_sub;
+  if (f->pc == 1) {                                          /* a `__VA_OPT__`'s content substituted */
+    f->pc = 0;
+    if (!ret) return 0;
+    if (!ppx_put(st, NULL, f->r0, O->n, f->ws, &f->carry)) return 0;
+    f->carry = f->carry || f->inner;
+    f->i = f->j < f->b1 ? f->j + 1u : f->j;
+  } else if (f->pc == 2) {                                   /* a parameter's argument prescanned */
+    PPParam *p = &sb->p[f->q];
+    f->pc = 0;
+    if (!ret) return 0;
+    p->pre1 = st->ppx_out.n;
+    p->prescanned = 1;
+    if (!ppx_put(st, &st->ppx_out, p->pre0, p->pre1, f->ws, &f->carry)) return 0;
+    f->i++;
+  }
+  while (f->i < f->b1 && !ppx_stopped(st)) {
+    PPTok t = st->ppx_body.v[f->i];
+    const PPTok *nx = f->i + 1u < f->b1 ? &st->ppx_body.v[f->i + 1u] : NULL;
+    int q;
+    if (t.kind == 'i' && ppx_is(st, &t, "__VA_OPT__") && nx && ppx_is(st, nx, "(")) {
+      size_t j = f->i + 2u, c0 = j;
+      int depth = 1;
+      while (j < f->b1) {
+        const PPTok *u = &st->ppx_body.v[j];
+        if (ppx_is(st, u, "(")) depth++;
+        else if (ppx_is(st, u, ")") && !--depth) break;
+        j++;
+      }
+      {
+        int vq = m->variadic ? m->np - 1 : -1;
+        int taken = vq >= 0 && sb->p[vq].raw1 > sb->p[vq].raw0;
+        size_t r0 = O->n;
+        if (taken) {
+          f->r0 = r0; f->j = j; f->ws = t.ws; f->inner = 0; f->pc = 1;
+          return ppx_call_subst(st, f->rep, c0, j, k, 0) ? -1 : 0;
+        }
+        if (!ppx_put(st, NULL, r0, r0, t.ws, &f->carry)) return 0;
+      }
+      f->i = j < f->b1 ? j + 1u : j;
+      continue;
+    }
+    if (t.kind == 'p' && t.len == 1u && ppx_s(st, &t)[0] == '#' && nx && (q = ppx_param(st, m, nx)) >= 0) {
+      PPTok sp;
+      sp.hs = 0u; sp.ws = 0u;
+      if (!ppx_stringize(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, &sp)) return 0;
+      if (!ppx_charge(st, sp.len) || !ppx_put1(st, sp, t.ws, &f->carry)) return 0;
+      f->i += 2u;
+      continue;
+    }
+    if (t.kind == 'p' && ppx_is(st, &t, "##") && nx) {
+      int rq = ppx_param(st, m, nx);
+      PPToks one; PPTok lit = *nx;
+      const PPToks *rv; size_t r0, r1;
+      lit.hs = 0u;
+      if (rq >= 0) { rv = &st->ppx_args; r0 = sb->p[rq].raw0; r1 = sb->p[rq].raw1; }
+      else { one.v = &lit; one.n = one.cap = 1u; rv = &one; r0 = 0u; r1 = 1u; }
+      if (O->n > f->region && O->v[O->n - 1u].len) {         /* a token on the left */
+        if (r1 > r0) {
+          PPTok left = O->v[O->n - 1u], right = rv->v[r0], glued;
+          uint32_t h;
+          if (!ppx_spell(st, &left, &right, &glued) || !ppx_charge(st, glued.len)) return 0;
+          if (!hs_and(st, left.hs, right.hs, &h)) return 0;
+          glued.hs = h; glued.ws = left.ws;
+          O->v[O->n - 1u] = glued;
+          if (!ppx_put(st, rv, r0 + 1u, r1, r1 > r0 + 1u ? rv->v[r0 + 1u].ws : 0, &f->carry)) return 0;
+        }                                                     /* x ## placemarker: x */
+      } else {                                                /* a placemarker on the left takes the right's place */
+        int pws = 0;
+        if (O->n > f->region) pws = O->v[--O->n].ws;
+        if (r1 > r0) { if (!ppx_put(st, rv, r0, r1, pws, &f->carry)) return 0; }
+        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, pws, &f->carry)) return 0; }
+      }
+      f->i += 2u;
+      continue;
+    }
+    if ((q = ppx_param(st, m, &t)) >= 0) {
+      if (nx && ppx_is(st, nx, "##")) {                       /* the left operand of `##`: the argument as written */
+        if (sb->p[q].raw1 > sb->p[q].raw0) { if (!ppx_put(st, &st->ppx_args, sb->p[q].raw0, sb->p[q].raw1, t.ws, &f->carry)) return 0; }
+        else { PPTok pm; memset(&pm, 0, sizeof pm); if (!ppx_put1(st, pm, t.ws, &f->carry)) return 0; }
+      } else {
+        PPParam *p = &sb->p[q];
+        if (!p->prescanned) {                                 /* the argument rescanned on its own one level deeper */
+          PPToks *S = &st->ppx_stack;
+          size_t base = S->n;
+          if (sb->depth >= PPX_MAX_DEPTH) { cpp_limit(st, PP_EXPANSION_TOO_DEEP); return 0; }
+          if (!toks_room(st, S, p->raw1 - p->raw0)) return 0;
+          for (size_t z = p->raw1; z > p->raw0; z--) S->v[S->n++] = st->ppx_args.v[z - 1u];
+          p->pre0 = st->ppx_out.n;
+          f->q = q; f->ws = t.ws; f->pc = 2;
+          return ppx_call_rescan(st, base, 0, sb->depth + 1) ? -1 : 0;
+        }
+        if (!ppx_put(st, &st->ppx_out, p->pre0, p->pre1, t.ws, &f->carry)) return 0;
+      }
+      f->i++;
+      continue;
+    }
+    t.hs = 0u;
+    if (!ppx_put1(st, t, t.ws, &f->carry)) return 0;
+    f->i++;
+  }
+  if (f->carry_to_rep) st->ppx_reps[f->carry_to].carry = f->carry;
+  else st->ppx_frames[f->carry_to].inner = f->carry;
+  return !ppx_stopped(st);
+}
+
+/* Rescan the tokens above `base` on st->ppx_stack onto st->ppx_out, as a source line's when `top` (the oracle's
+ * `_rescan`): the end of them inside an invocation (st->incomplete = 1), or just after a function-like macro's name
+ * (2), stops the expansion for cpp_process to join the next line. The stack of calls it runs on is its own. */
+static int ppx_run(CppState *st, size_t base, int top) {
+  int ret = 1;
+  st->ppx_nframes = 0u; st->ppx_nreps = 0u;
+  if (!ppx_call_rescan(st, base, top, 0)) return 0;
+  while (st->ppx_nframes) {
+    size_t k = st->ppx_nframes - 1u;
+    int r;
+    switch (st->ppx_frames[k].kind) {
+    case PPX_RESCAN: r = ppx_rescan_step(st, k, ret); break;
+    case PPX_REPLACE: r = ppx_replace_step(st, k, ret); break;
+    default: r = ppx_subst_step(st, k, ret); break;
+    }
+    if (r < 0) { ret = 1; continue; }                          /* a call made: the frame above runs */
+    ret = r;
+    st->ppx_nframes = k;                                       /* returned: the frame below resumes with `ret` */
+    if (!ret) {                                                /* a limit, or an incomplete line: every call stops */
+      while (st->ppx_nframes) {
+        size_t z = --st->ppx_nframes;
+        ppx_frame *f = &st->ppx_frames[z];
+        if (f->kind == PPX_RESCAN && f->has_amark) st->ppx_args.n = f->amark;
+        if (f->kind == PPX_REPLACE) {
+          struct ppx_rep *R = &st->ppx_reps[f->rep];
+          if (f->pc) { st->ppx_body.n = R->bmark; st->ppx_sub.n = R->smark; st->ppx_out.n = R->omark; st->ppx_args.n = R->amark; }
+          st->ppx_nreps = f->rep;
+        }
+      }
+      return 0;
+    }
+  }
+  return ret;
 }
 
 /* The expansion of the text `line` -- a source line when `top` -- in st->ppx_text, re-lexable to exactly its tokens:
@@ -887,7 +1239,7 @@ static const char *expand_text(CppState *st, const char *line, int top) {
   if (st->limit_error || !toks_room(st, S, O->n)) return NULL;
   for (size_t k = O->n; k > 0; k--) S->v[S->n++] = O->v[k - 1u];
   O->n = 0u;
-  if (!ppx_rescan(st, 0u, top, 0) || ppx_stopped(st)) return NULL;
+  if (!ppx_run(st, 0u, top) || ppx_stopped(st)) return NULL;
   if (!ppx_grow(st, (void **)&st->ppx_text, &st->ppx_text_cap, 1u, 1u)) return NULL;
   st->ppx_text[0] = 0;
   for (size_t k = 0; k < O->n; k++) {
@@ -991,6 +1343,7 @@ static void h_stddef(const CppState *st, hbuf *b) {
   else hput(b, "__bcir_builtin typedef struct { _Alignas(8) long long __bcir_max_align_ll; "
                "long double __bcir_max_align_ld; } max_align_t;");
   hput(b, "#define NULL ((void*)0)"); hput(b, "#define offsetof(t, d) __builtin_offsetof(t, d)");
+  hput(b, "#define unreachable() __builtin_unreachable()");   /* C23 7.21.1, as Clang spells it (CSUB-6c) */
 }
 static void h_stdbool(hbuf *b) {
   hput(b, "#if __STDC_VERSION__ < 202311L");
@@ -1017,6 +1370,9 @@ static void h_limits(const CppState *st, hbuf *b) {
     static const int w[] = {8, 8, 8, 16, 16, 32, 32, 0, 0, 64, 64};
     for (int i = 0; k[i]; i++) hput(b, "#define %s_WIDTH %d", k[i], w[i] ? w[i] : long_bits); }
   hput(b, "#endif");
+  if (!st->msvc) {   /* POSIX's longest path, glibc's, where a POSIX feature macro asks for it (the oracle's, CSUB-5g) */
+    hput(b, "#if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)");
+    hput(b, "#define PATH_MAX 4096"); hput(b, "#endif"); }
 }
 /* <float.h>'s limits, as Clang predefines them (the oracle's `_FLT`, `_DBL` and `_LDBL`): one row a name and a value
  * per format -- `float`, `double`, and `long double`'s x87 80-bit one (x86-64 and i386 Linux) and IEEE binary128
@@ -1058,6 +1414,229 @@ static void h_stdalign(hbuf *b) {
   hput(b, "#define __alignas_is_defined 1"); hput(b, "#define __alignof_is_defined 1");
   hput(b, "#endif");
 }
+static void h_stdckdint(hbuf *b) {   /* C23's checked arithmetic (7.20) as Clang and GCC spell it (CSUB-3) */
+  hput(b, "#define __STDC_VERSION_STDCKDINT_H__ 202311L");
+  hput(b, "#define ckd_add(R, A, B) __builtin_add_overflow((A), (B), (R))");
+  hput(b, "#define ckd_sub(R, A, B) __builtin_sub_overflow((A), (B), (R))");
+  hput(b, "#define ckd_mul(R, A, B) __builtin_mul_overflow((A), (B), (R))");
+}
+/* C11's atomics (7.17), the macros, the oracle's `stdheaders._stdatomic` line for line: each standard type always
+ * lock-free on every target of the matrix, the flag's initializer and `kill_dependency` (CSUB-4). */
+static void h_stdatomic(hbuf *b) {
+  static const char *const T[] = {"BOOL", "CHAR", "CHAR16_T", "CHAR32_T", "WCHAR_T", "SHORT", "INT", "LONG",
+                                  "LLONG", "POINTER", 0};
+  for (int k = 0; T[k]; k++) hput(b, "#define ATOMIC_%s_LOCK_FREE 2", T[k]);
+  hput(b, "#define ATOMIC_FLAG_INIT { 0 }");
+  hput(b, "#define kill_dependency(y) (y)");
+  hput(b, "__bcir_builtin typedef struct { _Bool __bcir_flag; } atomic_flag;");   /* the flag (CSUB-5d) */
+}
+/* C23's bit utilities (7.18), the oracle's `stdheaders._stdbit` line for line: each typed function a `static inline`
+ * one in the subset's own C over the integer builtins both rails lower verbatim -- a builtin's count taken in its own
+ * type's width and narrowed to the argument's, a zero argument's count the width, `bit_ceil` of a value whose ceiling
+ * the type cannot hold 0 -- and the type-generic forms a `_Generic` of them (CSUB-3). */
+static const char *const stdbit_ops[] = {"leading_zeros", "leading_ones", "trailing_zeros", "trailing_ones",
+                                         "first_leading_zero", "first_leading_one", "first_trailing_zero",
+                                         "first_trailing_one", "count_zeros", "count_ones", "has_single_bit",
+                                         "bit_width", "bit_floor", "bit_ceil", 0};
+/* ... in the order they are defined: each body calls only those before it */
+static const char *const stdbit_defs[] = {"leading_zeros", "leading_ones", "trailing_zeros", "trailing_ones",
+                                          "first_leading_zero", "first_leading_one", "first_trailing_zero",
+                                          "first_trailing_one", "count_ones", "count_zeros", "has_single_bit",
+                                          "bit_width", "bit_floor", "bit_ceil", 0};
+static void h_stdbit(const CppState *st, hbuf *b) {
+  int long_bits = 8 * st->long_size;
+  hput(b, "#define __STDC_VERSION_STDBIT_H__ 202311L");
+  hput(b, "#define __STDC_ENDIAN_LITTLE__ 1234");
+  hput(b, "#define __STDC_ENDIAN_BIG__ 4321");
+  hput(b, "#define __STDC_ENDIAN_NATIVE__ 1234");          /* every target of the matrix is little-endian */
+  static const struct { const char *suf, *ty, *b; int w; } T[] = {
+    {"uc", "unsigned char", "", 8}, {"us", "unsigned short", "", 16}, {"ui", "unsigned int", "", 32},
+    {"ul", "unsigned long", "l", 0}, {"ull", "unsigned long long", "ll", 64}};
+  for (size_t t = 0; t < sizeof T / sizeof T[0]; t++) {
+    const char *suf = T[t].suf, *ty = T[t].ty, *bs = T[t].b;
+    int w = T[t].w ? T[t].w : long_bits;
+    int pad = (bs[0] == 0 ? 32 : bs[1] == 0 ? long_bits : 64) - w;
+    char clz[64], ones[64];
+    if (pad) snprintf(clz, sizeof clz, "(unsigned int)__builtin_clz%s(x) - %du", bs, pad);
+    else snprintf(clz, sizeof clz, "(unsigned int)__builtin_clz%s(x)", bs);
+    snprintf(ones, sizeof ones, "((%s)~(%s)0)", ty, ty);
+    for (int k = 0; stdbit_defs[k]; k++) {
+      const char *op = stdbit_defs[k];
+      const char *ret = !strcmp(op, "has_single_bit") ? "_Bool"
+                        : (!strcmp(op, "bit_floor") || !strcmp(op, "bit_ceil")) ? ty : "unsigned int";
+      char body[256];
+      if (!strcmp(op, "leading_zeros")) snprintf(body, sizeof body, "return x ? %s : %du;", clz, w);
+      else if (!strcmp(op, "leading_ones")) snprintf(body, sizeof body, "return stdc_leading_zeros_%s((%s)~x);", suf, ty);
+      else if (!strcmp(op, "trailing_zeros"))
+        snprintf(body, sizeof body, "return x ? (unsigned int)__builtin_ctz%s(x) : %du;", bs, w);
+      else if (!strcmp(op, "trailing_ones")) snprintf(body, sizeof body, "return stdc_trailing_zeros_%s((%s)~x);", suf, ty);
+      else if (!strcmp(op, "first_leading_zero"))
+        snprintf(body, sizeof body, "return x == %s ? 0u : stdc_leading_ones_%s(x) + 1u;", ones, suf);
+      else if (!strcmp(op, "first_leading_one"))
+        snprintf(body, sizeof body, "return x ? stdc_leading_zeros_%s(x) + 1u : 0u;", suf);
+      else if (!strcmp(op, "first_trailing_zero"))
+        snprintf(body, sizeof body, "return x == %s ? 0u : stdc_trailing_ones_%s(x) + 1u;", ones, suf);
+      else if (!strcmp(op, "first_trailing_one"))
+        snprintf(body, sizeof body, "return x ? stdc_trailing_zeros_%s(x) + 1u : 0u;", suf);
+      else if (!strcmp(op, "count_zeros")) snprintf(body, sizeof body, "return %du - stdc_count_ones_%s(x);", w, suf);
+      else if (!strcmp(op, "count_ones")) snprintf(body, sizeof body, "return (unsigned int)__builtin_popcount%s(x);", bs);
+      else if (!strcmp(op, "has_single_bit")) snprintf(body, sizeof body, "return stdc_count_ones_%s(x) == 1u;", suf);
+      else if (!strcmp(op, "bit_width")) snprintf(body, sizeof body, "return %du - stdc_leading_zeros_%s(x);", w, suf);
+      else if (!strcmp(op, "bit_floor"))
+        snprintf(body, sizeof body, "return x ? (%s)((%s)1 << (stdc_bit_width_%s(x) - 1u)) : (%s)0;", ty, ty, suf, ty);
+      else
+        snprintf(body, sizeof body, "return x <= 1u ? (%s)1 : stdc_bit_width_%s((%s)(x - 1u)) >= %du ? (%s)0"
+                 " : (%s)((%s)1 << stdc_bit_width_%s((%s)(x - 1u)));", ty, suf, ty, w, ty, ty, ty, suf, ty);
+      hput(b, "static inline %s stdc_%s_%s(%s x) { %s }", ret, op, suf, ty, body);
+    }
+  }
+  for (int k = 0; stdbit_ops[k]; k++) {
+    const char *op = stdbit_ops[k];
+    hput(b, "#define stdc_%s(x) _Generic((x), unsigned char: stdc_%s_uc, unsigned short: stdc_%s_us,"
+         " unsigned int: stdc_%s_ui, unsigned long: stdc_%s_ul, unsigned long long: stdc_%s_ull)(x)",
+         op, op, op, op, op, op);
+  }
+}
+/* The hosted profile (CSUB-5), the oracle's `stdheaders._stdio`, `_stdlib`, `_errno` and `_time` line for line: what the
+ * runtime's tools call of the C library, declared as the target's library declares it -- glibc's tags and
+ * `__errno_location` on Linux, the UCRT's `_iobuf` and `_errno` on Windows (`msvc`) -- so each call is a typed
+ * external edge the host linker resolves, and each emitted `extern` declaration agrees with the library's own. */
+static void h_lines(hbuf *b, const char *const *lines) {
+  for (int k = 0; lines[k]; k++) hput(b, "%s", lines[k]);
+}
+static void h_stdio(const CppState *st, hbuf *b) {
+  static const char *const head[] = {"#define EOF (-1)", "#define SEEK_SET 0", "#define SEEK_CUR 1", "#define SEEK_END 2", 0};
+  static const char *const decls[] = {
+    "extern FILE *stdin;", "extern FILE *stdout;", "extern FILE *stderr;",
+    "FILE *fopen(const char *, const char *);", "int fclose(FILE *);",
+    "size_t fread(void *, size_t, size_t, FILE *);", "size_t fwrite(const void *, size_t, size_t, FILE *);",
+    "int fputs(const char *, FILE *);", "int fputc(int, FILE *);", "int putc(int, FILE *);", "int putchar(int);",
+    "int puts(const char *);", "int fgetc(FILE *);", "int getc(FILE *);", "int getchar(void);",
+    "int ungetc(int, FILE *);", "char *fgets(char *, int, FILE *);", "int fflush(FILE *);", "int ferror(FILE *);",
+    "int feof(FILE *);", "void clearerr(FILE *);", "int fseek(FILE *, long, int);", "long ftell(FILE *);",
+    "void rewind(FILE *);", "int remove(const char *);", "int rename(const char *, const char *);",
+    "FILE *tmpfile(void);", "void perror(const char *);", 0};
+  h_lines(b, head);
+  hput(b, "typedef struct %s FILE;", st->msvc ? "_iobuf" : "_IO_FILE");
+  h_lines(b, decls);
+  if (!st->msvc) {                                  /* POSIX's; the UCRT's are `_fileno` and `_fdopen` */
+    hput(b, "int fileno(FILE *);");
+    hput(b, "FILE *fdopen(int, const char *);");
+  }
+}
+static void h_stdlib(const CppState *st, hbuf *b) {   /* the allocator's four are both rails' own edges */
+  static const char *const decls[] = {
+    "#define EXIT_SUCCESS 0", "#define EXIT_FAILURE 1", "void exit(int);", "void abort(void);",
+    "long strtol(const char *, char **, int);", "unsigned long strtoul(const char *, char **, int);",
+    "long long strtoll(const char *, char **, int);", "unsigned long long strtoull(const char *, char **, int);",
+    "double strtod(const char *, char **);", "int atoi(const char *);", "long atol(const char *);",
+    "char *getenv(const char *);", "void qsort(void *, size_t, size_t, int (*)(const void *, const void *));",
+    "void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));",
+    "int abs(int);", "long labs(long);", 0};
+  h_lines(b, decls);
+  if (!st->msvc) {
+    hput(b, "int mkstemp(char *);");                  /* POSIX's */
+    hput(b, "char *realpath(const char *, char *);");  /* ... and XSI's (CSUB-5g) */
+  }
+}
+static void h_errno(const CppState *st, hbuf *b) {    /* the codes both libraries give the same values */
+  static const struct { const char *n; int v; } codes[] = {
+    {"EPERM", 1}, {"ENOENT", 2}, {"EINTR", 4}, {"EIO", 5}, {"EBADF", 9}, {"EAGAIN", 11}, {"ENOMEM", 12},
+    {"EACCES", 13}, {"EEXIST", 17}, {"EINVAL", 22}, {"ENOSPC", 28}, {"ERANGE", 34}, {0, 0}};
+  const char *loc = st->msvc ? "_errno" : "__errno_location";
+  hput(b, "int *%s(void);", loc);
+  hput(b, "#define errno (*%s())", loc);
+  for (int k = 0; codes[k].n; k++) hput(b, "#define %s %d", codes[k].n, codes[k].v);
+}
+/* `time_t` and `struct timespec`, once however many headers declare them: `<time.h>` and `<sys/stat.h>`, whose times
+ * are three of them (the oracle's `_timespec`, CSUB-5f). */
+static void h_timespec(const CppState *st, hbuf *b) {
+  hput(b, "#ifndef __BCIR_TIMESPEC"); hput(b, "#define __BCIR_TIMESPEC 1");
+  hput(b, "%s", st->msvc ? "typedef long long time_t;" : "typedef long time_t;");
+  hput(b, "struct timespec { time_t tv_sec; long tv_nsec; };");
+  hput(b, "#endif");
+}
+/* `struct tm` as the target's C library lays it out, and the three calls that make one or read one (the oracle's `_tm`,
+ * CSUB-2f): ISO C's nine `int`s in the order every library lays them out -- the UCRT's whole structure -- and the zone's
+ * offset and name glibc and musl add after them, `__tm_gmtoff` and `__tm_zone` as musl names them and glibc does in
+ * strict ISO C, which these headers are (glibc's `tm_gmtoff` is a `_DEFAULT_SOURCE` spelling). */
+static void h_tm(const CppState *st, hbuf *b) {
+  hput(b, "struct tm { int tm_sec; int tm_min; int tm_hour; int tm_mday; int tm_mon; int tm_year; int tm_wday; "
+          "int tm_yday; int tm_isdst;%s };", st->msvc ? "" : " long __tm_gmtoff; const char *__tm_zone;");
+  hput(b, "struct tm *gmtime(const time_t *);");
+  hput(b, "struct tm *localtime(const time_t *);");
+  hput(b, "time_t mktime(struct tm *);");
+}
+static void h_time(const CppState *st, hbuf *b) {
+  h_timespec(st, b);
+  hput(b, "#define TIME_UTC 1");
+  hput(b, "int timespec_get(struct timespec *, int);");
+  hput(b, "time_t time(time_t *);");
+  h_tm(st, b);
+  if (!st->msvc) {                                    /* POSIX's clocks; the UCRT has none */
+    hput(b, "#define CLOCK_REALTIME 0");
+    hput(b, "#define CLOCK_MONOTONIC 1");
+    hput(b, "int clock_gettime(int, struct timespec *);");
+  }
+}
+/* `<inttypes.h>`'s format macros (the oracle's `_inttypes`): `l` for a 64-bit integer where `long` is one (LP64
+ * Linux), `ll` where it is not (i386, Windows); a pointer's and `intmax_t`'s likewise. */
+static void h_inttypes(const CppState *st, hbuf *b) {
+  int lp64 = st->long_size == 8;
+  const char *w64 = lp64 ? "l" : "ll", *wptr = lp64 ? "l" : st->pointer_size == 4 ? "" : "ll";
+  static const char *const W[] = {"8", "16", "32", "64", "PTR", "MAX"};
+  static const char *const C[] = {"d", "i", "u", "x", "X", "o"};
+  for (int w = 0; w < 6; w++) {
+    const char *m = w < 3 ? "" : w == 3 ? w64 : w == 4 ? wptr : w64;
+    for (int k = 0; k < 6; k++) hput(b, "#define PRI%s%s \"%s%s\"", C[k], W[w], m, C[k]);
+  }
+}
+static void h_unistd(const CppState *st, hbuf *b) {  /* POSIX's, as glibc declares it (never on Windows: the caller) */
+  static const char *const D[] = {"typedef int pid_t;", "int close(int);", "int fsync(int);",
+    "ssize_t read(int, void *, size_t);", "ssize_t write(int, const void *, size_t);", "int unlink(const char *);",
+    "pid_t getpid(void);", "pid_t fork(void);", "void _exit(int);", 0};
+  hput(b, "%s", st->pointer_size == 8 ? "typedef long ssize_t;" : "typedef int ssize_t;");
+  for (int k = 0; D[k]; k++) hput(b, "%s", D[k]);
+}
+/* POSIX's file status and directory reading, as glibc lays them out (the oracle's `_sys_stat` and `_dirent`, CSUB-5f;
+ * never on Windows: the caller). The emit reads a member at its offset, so each layout is the C library's exactly:
+ * glibc's x86 one where pointers are 4 bytes (i386) or `long double` is x87 (x86-64), its generic Linux one where
+ * `long double` is a quad (aarch64, riscv64) -- read off the facts both rails share, so they choose it alike. */
+static void h_sys_stat(const CppState *st, hbuf *b) {
+  static const char *const x86_64 =
+    "unsigned long st_dev; unsigned long st_ino; unsigned long st_nlink; unsigned int st_mode; "
+    "unsigned int st_uid; unsigned int st_gid; int __pad0; unsigned long st_rdev; long st_size; "
+    "long st_blksize; long st_blocks; struct timespec st_atim; struct timespec st_mtim; "
+    "struct timespec st_ctim; long __glibc_reserved[3];";
+  static const char *const i386 =
+    "unsigned long long st_dev; unsigned short __pad1; unsigned long st_ino; unsigned int st_mode; "
+    "unsigned int st_nlink; unsigned int st_uid; unsigned int st_gid; unsigned long long st_rdev; "
+    "unsigned short __pad2; long st_size; long st_blksize; long st_blocks; struct timespec st_atim; "
+    "struct timespec st_mtim; struct timespec st_ctim; unsigned long __glibc_reserved4; "
+    "unsigned long __glibc_reserved5;";
+  static const char *const generic =
+    "unsigned long st_dev; unsigned long st_ino; unsigned int st_mode; unsigned int st_nlink; "
+    "unsigned int st_uid; unsigned int st_gid; unsigned long st_rdev; unsigned long __pad1; long st_size; "
+    "int st_blksize; int __pad2; long st_blocks; struct timespec st_atim; struct timespec st_mtim; "
+    "struct timespec st_ctim; int __glibc_reserved[2];";
+  static const char *const D[] = {"#define S_IFMT 0170000", "#define S_IFDIR 0040000", "#define S_IFREG 0100000",
+    "#define S_IFLNK 0120000", "#define S_ISDIR(m) ((((m)) & 0170000) == (0040000))",
+    "#define S_ISREG(m) ((((m)) & 0170000) == (0100000))", "#define S_ISLNK(m) ((((m)) & 0170000) == (0120000))",
+    "int stat(const char *, struct stat *);", "int lstat(const char *, struct stat *);",
+    "int fstat(int, struct stat *);", 0};
+  h_timespec(st, b);
+  hput(b, "typedef unsigned int mode_t;");
+  hput(b, "struct stat { %s };", st->pointer_size == 4 ? i386 : st->long_double == 1 ? x86_64 : generic);
+  for (int k = 0; D[k]; k++) hput(b, "%s", D[k]);
+}
+static void h_dirent(hbuf *b) {
+  hput(b, "typedef struct __dirstream DIR;");
+  hput(b, "struct dirent { unsigned long d_ino; long d_off; unsigned short d_reclen; unsigned char d_type; "
+          "char d_name[256]; };");
+  hput(b, "DIR *opendir(const char *);");
+  hput(b, "struct dirent *readdir(DIR *);");
+  hput(b, "int closedir(DIR *);");
+}
 static void h_math(hbuf *b) {
   hput(b, "#define NAN (__builtin_nanf(\"\"))"); hput(b, "#define INFINITY (__builtin_inff())");
   hput(b, "#define HUGE_VAL (__builtin_huge_val())"); hput(b, "#define HUGE_VALF (__builtin_huge_valf())");
@@ -1067,7 +1646,9 @@ static void h_math(hbuf *b) {
   hput(b, "#define isnormal(x) __builtin_isnormal(x)");
 }
 static const char *const builtin_names[] = {"stdint.h", "stddef.h", "stdbool.h", "limits.h", "float.h", "iso646.h",
-                                            "stdalign.h", "math.h", 0};
+                                            "stdalign.h", "stdckdint.h", "stdatomic.h", "stdbit.h", "math.h",
+                                            "stdio.h", "stdlib.h", "errno.h", "time.h", "inttypes.h", "unistd.h",
+                                            "sys/stat.h", "dirent.h", 0};
 static int builtin_known(const char *name) {
   for (int k = 0; builtin_names[k]; k++) if (!strcmp(builtin_names[k], name)) return 1;
   return 0;
@@ -1076,10 +1657,13 @@ static int builtin_known(const char *name) {
  * include reads nothing: 1, or 0 for a header the preprocessor does not supply (or, never, one past the buffer). */
 static int builtin_header(CppState *st, const char *name) {
   if (!builtin_known(name)) return 0;
+  if (st->msvc && (!strcmp(name, "unistd.h") || !strcmp(name, "sys/stat.h") || !strcmp(name, "dirent.h")))
+    return 0;   /* the UCRT has none of these: read as nothing (CSUB-5c, CSUB-5f) */
   hbuf b = {st->builtin_text, sizeof st->builtin_text, 0, 0};
   char guard[32]; size_t g = 0;
   g += (size_t)snprintf(guard, sizeof guard, "__BCIR_");
-  for (const char *q = name; *q && g + 1 < sizeof guard; q++) guard[g++] = *q == '.' ? '_' : (char)(*q >= 'a' && *q <= 'z' ? *q - 32 : *q);
+  for (const char *q = name; *q && g + 1 < sizeof guard; q++)
+    guard[g++] = (*q == '.' || *q == '/') ? '_' : (char)(*q >= 'a' && *q <= 'z' ? *q - 32 : *q);
   guard[g] = 0;
   st->builtin_text[0] = 0;
   hput(&b, "#ifndef %s", guard); hput(&b, "#define %s 1", guard);
@@ -1090,6 +1674,17 @@ static int builtin_header(CppState *st, const char *name) {
   else if (!strcmp(name, "float.h")) h_float(st, &b);
   else if (!strcmp(name, "iso646.h")) h_iso646(&b);
   else if (!strcmp(name, "stdalign.h")) h_stdalign(&b);
+  else if (!strcmp(name, "stdckdint.h")) h_stdckdint(&b);
+  else if (!strcmp(name, "stdatomic.h")) h_stdatomic(&b);
+  else if (!strcmp(name, "stdbit.h")) h_stdbit(st, &b);
+  else if (!strcmp(name, "stdio.h")) h_stdio(st, &b);
+  else if (!strcmp(name, "stdlib.h")) h_stdlib(st, &b);
+  else if (!strcmp(name, "errno.h")) h_errno(st, &b);
+  else if (!strcmp(name, "time.h")) h_time(st, &b);
+  else if (!strcmp(name, "inttypes.h")) h_inttypes(st, &b);
+  else if (!strcmp(name, "unistd.h")) h_unistd(st, &b);
+  else if (!strcmp(name, "sys/stat.h")) h_sys_stat(st, &b);
+  else if (!strcmp(name, "dirent.h")) h_dirent(&b);
   else h_math(&b);
   hput(&b, "#endif");
   if (b.full) { cpp_limit(st, "standard header text too large"); return 0; }
@@ -1110,12 +1705,14 @@ static int builtin_header(CppState *st, const char *name) {
 #define PP_TOO_MANY "too many tokens in #if expression"
 #define PP_DEEP "#if expression nested too deeply"
 #define PP_MAX_DEPTH 63                     /* nested `(` and `?:`: C11 5.2.4.1's minimum */
-typedef struct { char t[512][64]; int n, i; CppState *state; } CE;
 /* A `#if` operand (6.10.1p4): its 64 bits, and whether it is a `uintmax_t` (else an `intmax_t`). */
 typedef struct { unsigned long long v; int u; } ppv;
+/* A call of one of the evaluator's rules (`ce_eval`), and the most an expression holds at once */
+typedef struct { uint8_t rule, pc, live; int16_t depth, minp, start, end, op; ppv a, b; } ce_frame;
+#define CE_FRAMES ((PP_MAX_DEPTH + 1) * 16)
+typedef struct { char t[512][64]; int n, i; CppState *state; ce_frame f[CE_FRAMES]; int nf; } CE;
 static void ce_fail(CE *c, const char *message){ cpp_limit(c->state, message); }
 static long long ppv_signed(ppv a){ return a.v>>63 ? -(long long)(~a.v)-1 : (long long)a.v; }
-static ppv ce_comma(CE *c, int live, int depth);
 /* An integer constant of a `#if`, read as the lexer reads one (`int_literal`, bcir_intlit.h; the oracle's `_int_lit`
  * reads `clex.parse_int_literal`): its digits checked against its base, an octal one read as octal -- `strtol` had read
  * `0777` as 777 where the oracle's `#if` and both lexers read 511, and a malformed digit or suffix (`08`, `1lL`)
@@ -1127,7 +1724,7 @@ static ppv lit(CE *expression, const char *s) {
   CppState *state=expression->state;
   if(why){
     if(!state->limit_error){
-      if(why==int_bad) snprintf(state->constant_error,sizeof state->constant_error,"%s '%.48s'",why,s);
+      if(why==int_bad) lit_why(state->constant_error,sizeof state->constant_error,why,s,(int)strlen(s));
       else if(why==int_bad_suffix) snprintf(state->constant_error,sizeof state->constant_error,"%s '%.*s' on integer constant",why,L.nsuf,L.suf);
       else snprintf(state->constant_error,sizeof state->constant_error,"%s",why);
       cpp_limit(state,state->constant_error); }
@@ -1164,32 +1761,6 @@ static int is_char_token(const char *t){
   return t[0]=='\'';
 }
 static int ce_is(CE *c, const char *op){ return c->i<c->n && !strcmp(c->t[c->i],op); }
-static ppv ce_prim(CE *c, int live, int depth){
-  ppv z={0,0}; const char *t;
-  if(c->i>=c->n){ ce_fail(c,PP_MALFORMED); return z; }
-  t=c->t[c->i++];
-  if(!strcmp(t,"(")){
-    if(depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); return z; }
-    ppv v=ce_comma(c,live,depth+1);
-    if(!ce_is(c,")")){ ce_fail(c,PP_MALFORMED); return z; }
-    c->i++; return v; }
-  if(t[0]>='0'&&t[0]<='9') return lit(c, t);
-  if(is_char_token(t)) return chr(c, t);
-  if(is_name(t)){ z.v=!strcmp(t,"true"); return z; }   /* C23 6.10.1p11: `true` is 1, any other identifier 0 */
-  ce_fail(c,PP_MALFORMED); return z;
-}
-/* Prefix operators, read as a run and applied innermost first, so a long run takes no stack. */
-static ppv ce_unary(CE *c, int live, int depth){
-  int start=c->i, end;
-  while(ce_is(c,"+")||ce_is(c,"-")||ce_is(c,"~")||ce_is(c,"!")) c->i++;
-  end=c->i;
-  ppv v=ce_prim(c,live,depth);
-  for(int k=end-1;k>=start;k--){ char op=c->t[k][0];
-    if(op=='!'){ v.v=!v.v; v.u=0; }
-    else if(op=='~') v.v=~v.v;
-    else if(op=='-'){ if(!v.u && v.v==1ull<<63 && live) ce_fail(c,PP_OVERFLOW); v.v=0-v.v; } }
-  return v;
-}
 static int prec(const char *o){
   if(!strcmp(o,"||"))return 1;
   if(!strcmp(o,"&&"))return 2;
@@ -1243,40 +1814,98 @@ static ppv apply(CE *c, const char *o, ppv a, ppv b, int live){
   r.v = o[0]=='+' ? a.v+b.v : o[0]=='-' ? a.v-b.v : a.v*b.v;   /* the wrapped value, read by nothing live */
   return r;
 }
-/* Precedence climbing: one frame per operator level, so a long chain takes no stack. */
-static ppv ce_bin(CE *c, int minp, int live, int depth){
-  ppv lhs=ce_unary(c,live,depth);
-  while(c->i<c->n && !c->state->limit_error){ const char *op=c->t[c->i]; int p=prec(op);
-    if(!p || p<minp) break;
-    c->i++;
-    int rlive=live && !(!strcmp(op,"&&") && !lhs.v) && !(!strcmp(op,"||") && lhs.v);
-    ppv rhs=ce_bin(c,p+1,rlive,depth);
-    lhs=apply(c,op,lhs,rhs,live); }
-  return lhs;
+/* The grammar's five rules -- an expression (`,`), a conditional (`?:`), a binary chain by precedence, a run of prefix
+ * operators and a primary -- walked on an explicit stack of their calls (`ce_frame`), where each had called the next
+ * on the C stack: the oracle's descent step for step, its operands read left to right and its errors in the order it
+ * meets them, so the first one refused is the same, and its value the same. A frame is a rule's call: where it resumes
+ * (`pc`), whether C evaluates it (`live`), its nesting (`depth`), a chain's least precedence (`minp`), the prefix run's
+ * tokens (`start`, `end`), the operator awaiting its right operand (`op`), and the values held across a call (`a`,
+ * `b`); `ret` carries a returned value to the frame below. Each `(` and `?:` level holds at most fifteen frames -- an
+ * expression, a conditional, eleven chains (each call's least precedence above its caller's, of ten levels), a run
+ * and a primary -- and PP_MAX_DEPTH bounds the levels, so CE_FRAMES holds every expression; one past it would be
+ * refused as too deep, never written past. The recursion was R18's to refuse (§4.7 of the C subset audit). */
+enum { CE_COMMA, CE_COND, CE_BIN, CE_UNARY, CE_PRIM };
+static int ce_push(CE *c, int rule, int live, int depth, int minp){
+  if(c->nf >= CE_FRAMES){ ce_fail(c,PP_DEEP); return 0; }
+  ce_frame *f=&c->f[c->nf++];
+  memset(f,0,sizeof *f);
+  f->rule=(uint8_t)rule; f->live=(uint8_t)(live!=0); f->depth=(int16_t)depth; f->minp=(int16_t)minp;
+  return 1;
 }
-static ppv ce_cond(CE *c, int live, int depth){
-  ppv k=ce_bin(c,1,live,depth), z={0,0};
-  if(!ce_is(c,"?")) return k;
-  if(depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); return z; }
-  c->i++;
-  ppv a=ce_comma(c,live && k.v,depth+1);
-  if(!ce_is(c,":")){ ce_fail(c,PP_MALFORMED); return z; }
-  c->i++;
-  ppv b=ce_cond(c,live && !k.v,depth+1);
-  ppv r = k.v ? a : b; r.u=a.u||b.u;
-  return r;
-}
-static ppv ce_comma(CE *c, int live, int depth){
-  ppv v=ce_cond(c,live,depth);
-  while(ce_is(c,",") && !c->state->limit_error){
-    if(live) ce_fail(c,PP_COMMA);
-    c->i++; v=ce_cond(c,live,depth); }
-  return v;
+/* The expression `c->t[c->i..)` begins, evaluated (the descent's `ce_comma(c, 1, 0)`). */
+static ppv ce_eval(CE *c){
+  ppv ret={0,0}, z={0,0};
+  c->nf=0;
+  if(!ce_push(c,CE_COMMA,1,0,0)) return z;
+  while(c->nf>0){
+    ce_frame *f=&c->f[c->nf-1];
+    int call=-1, clive=0, cdepth=f->depth, cminp=0;   /* the rule this frame calls next, or -1: it returns `ret` */
+    switch(f->rule){
+    case CE_COMMA:                                   /* conditional ( `,` conditional )* */
+      if(f->pc==1 && ce_is(c,",") && !c->state->limit_error){
+        if(f->live) ce_fail(c,PP_COMMA);
+        c->i++; call=CE_COND; clive=f->live; break; }
+      if(f->pc==0){ f->pc=1; call=CE_COND; clive=f->live; }
+      break;                                         /* pc 1, no `,`: the last conditional's value */
+    case CE_COND:                                    /* chain ( `?` expression `:` conditional )? */
+      if(f->pc==0){ f->pc=1; call=CE_BIN; cminp=1; clive=f->live; break; }
+      if(f->pc==1){
+        f->a=ret;                                    /* the condition */
+        if(!ce_is(c,"?")) break;
+        if(f->depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }
+        c->i++; f->pc=2; call=CE_COMMA; clive=f->live && f->a.v; cdepth=f->depth+1; break; }
+      if(f->pc==2){
+        f->b=ret;                                    /* the arm taken where it is nonzero */
+        if(!ce_is(c,":")){ ce_fail(c,PP_MALFORMED); ret=z; break; }
+        c->i++; f->pc=3; call=CE_COND; clive=f->live && !f->a.v; cdepth=f->depth+1; break; }
+      { ppv r = f->a.v ? f->b : ret; r.u = f->b.u || ret.u; ret=r; }   /* pc 3: both arms read */
+      break;
+    case CE_BIN:                                     /* run ( op chain-above-op )* -- precedence climbing */
+      if(f->pc==0){ f->pc=1; call=CE_UNARY; clive=f->live; break; }
+      f->a = f->pc==2 ? apply(c,c->t[f->op],f->a,ret,f->live) : ret;
+      if(c->i<c->n && !c->state->limit_error){
+        const char *op=c->t[c->i]; int p=prec(op);
+        if(p && p>=f->minp){
+          f->op=(int16_t)c->i++;
+          clive=f->live && !(!strcmp(op,"&&") && !f->a.v) && !(!strcmp(op,"||") && f->a.v);
+          f->pc=2; call=CE_BIN; cminp=p+1; break; } }
+      ret=f->a; break;
+    case CE_UNARY:                                   /* a run of prefix operators, applied innermost first */
+      if(f->pc==0){
+        f->start=(int16_t)c->i;
+        while(ce_is(c,"+")||ce_is(c,"-")||ce_is(c,"~")||ce_is(c,"!")) c->i++;
+        f->end=(int16_t)c->i; f->pc=1; call=CE_PRIM; clive=f->live; break; }
+      for(int k=f->end-1;k>=f->start;k--){ char op=c->t[k][0];
+        if(op=='!'){ ret.v=!ret.v; ret.u=0; }
+        else if(op=='~') ret.v=~ret.v;
+        else if(op=='-'){ if(!ret.u && ret.v==1ull<<63 && f->live) ce_fail(c,PP_OVERFLOW); ret.v=0-ret.v; } }
+      break;
+    default:                                         /* CE_PRIM: `(` expression `)`, a constant, a name */
+      if(f->pc==1){
+        if(!ce_is(c,")")){ ce_fail(c,PP_MALFORMED); ret=z; break; }
+        c->i++; break; }                             /* the parenthesized expression's value */
+      if(c->i>=c->n){ ce_fail(c,PP_MALFORMED); ret=z; break; }
+      { const char *t=c->t[c->i++];
+        if(!strcmp(t,"(")){
+          if(f->depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }
+          f->pc=1; call=CE_COMMA; clive=f->live; cdepth=f->depth+1; break; }
+        if(t[0]>='0'&&t[0]<='9') ret=lit(c,t);
+        else if(is_char_token(t)) ret=chr(c,t);
+        else if(is_name(t)){ ret=z; ret.v=!strcmp(t,"true"); }   /* C23 6.10.1p11: `true` is 1, any other name 0 */
+        else { ce_fail(c,PP_MALFORMED); ret=z; } }
+      break;
+    }
+    if(call<0) c->nf--;                              /* returned `ret` to the frame below */
+    else if(!ce_push(c,call,clive,cdepth,cminp)) return z;
+  }
+  return ret;
 }
 
 /* Does header `name` resolve against the search dirs (existence only, no read)? Mirrors
  * read_file_dirs' search so __has_include in #if agrees with #include. */
 static char *joined_path(CppState *state, const char *base, const char *name);
+static int read_file_dirs(CppState *state, const char *const *dirs, int ndirs, const char *name,
+                          unsigned char **out, size_t *out_len);
 static int header_exists(CppState *state, const char *const *dirs, int ndirs, const char *name) {
   int tries=ndirs?ndirs:1;
   for(int d=0;d<tries;d++){
@@ -1287,14 +1916,33 @@ static int header_exists(CppState *state, const char *const *dirs, int ndirs, co
   return 0;
 }
 
-/* Parse the header name out of a `__has_include`/`#include` argument `s[0..e)`: the text between the
- * first <...> or "..." pair. Writes into `nm` (NUL-terminated). */
-static void header_name_of(CppState *state, const char *s, int e, char *nm, size_t cap) {
-  int p=0; while(p<e && s[p]!='<' && s[p]!='"') p++;
-  if(p<e && (s[p]=='<' || s[p]=='"')) p++;
-  int q=p; while(q<e && s[q]!='>' && s[q]!='"') q++;
-  int nl=q-p; if(nl<0) nl=0; if((size_t)nl>cap-1){cpp_limit(state, "header name is too long");nl=(int)cap-1;}
-  memcpy(nm, s+p, (size_t)nl); nm[nl]=0;
+/* The header name of an `#include`, `#embed`, `__has_include` or `__has_embed` operand `rest` (kind 0, 1, 2 or 3:
+ * which, for the refusal) into nm (1024 bytes), *sys whether it is a `<...>` one and *after the text after it, read as
+ * the oracle's `_header_operand` reads it (CF-INCLUDEX). A header name written as one, `"..."` or `<...>`, is read as it
+ * stands, no macro replaced inside it (C11 6.10.2p2-3); any other operand is macro-expanded and must then be one
+ * (6.10.2p4) -- the twin had refused every computed operand as `malformed #include`. NULL, or the reason it is
+ * refused: none of the two forms, a `>` or `"` that never comes, a name past 1023 bytes, or the expansion's own. */
+static const char *header_operand(CppState *st, const char *rest, int kind, char *nm, int *sys, const char **after) {
+  static const char *const malformed[]={"malformed #include","malformed #embed","malformed __has_include",
+                                        "malformed __has_embed"};
+  static const char *const open[]={"unterminated #include name","unterminated #embed name",
+                                   "unterminated __has_include name","unterminated __has_embed name"};
+  static const char *const long_[]={"#include name too long","#embed name too long","__has_include name too long",
+                                    "__has_embed name too long"};
+  const char *t=rest; while(pp_space(*t)) t++;
+  if(*t!='<' && *t!='"'){
+    t=expand_text(st,t,0);
+    if(!t) return st->limit_error ? st->limit_error : "preprocessor error";
+    while(pp_space(*t)) t++;
+    if(*t!='<' && *t!='"') return malformed[kind];
+  }
+  *sys = *t=='<';
+  const char *e=strchr(t+1, *sys ? '>' : '"');
+  if(!e) return open[kind];
+  size_t nl=(size_t)(e-(t+1));
+  if(nl>1023) return long_[kind];
+  memcpy(nm,t+1,nl); nm[nl]=0; *after=e+1;
+  return NULL;
 }
 
 static int eval_if(CppState *state, const char *expr, const char *const *dirs, int ndirs) {
@@ -1322,26 +1970,47 @@ static int eval_if(CppState *state, const char *expr, const char *const *dirs, i
     if(k=='i'&&(!strcmp(t,"__has_attribute")||!strcmp(t,"__has_builtin")||
                 !strcmp(t,"__has_c_attribute"))){
       /* feature-test: only the L8 ABI attributes are honoured (no builtins, no [[...]] attrs). */
-      char nm[256]=""; int j=i, attr=!strcmp(t,"__has_attribute");
-      if(next_is(expr,&j,'(')){ int depth=1; int first=1;   /* the operand's tokens through `t`, whose name is read */
-        while(depth){int ak=ntok(state,expr,&j,t,sizeof t); if(!ak)break;
-          if(!strcmp(t,"("))depth++; else if(!strcmp(t,")")){depth--; if(!depth)break;}
+      char nm[256]=""; int j=i, attr=!strcmp(t,"__has_attribute"), cattr=!strcmp(t,"__has_c_attribute"), timing=0;
+      if(next_is(expr,&j,'(')){ int depth=1; int first=1, open=j;   /* the operand's tokens through `t`, whose name is read */
+        while(depth){int close=j, ak=ntok(state,expr,&j,t,sizeof t); if(!ak)break;
+          if(!strcmp(t,"("))depth++; else if(!strcmp(t,")")){depth--; if(!depth){ timing=cattr && timing_attribute(expr+open,(size_t)(close-open)); break;}}
           else if(first&&ak=='i'){strncpy(nm,t,sizeof nm-1);nm[sizeof nm-1]=0;first=0;} }
         i=j; }
-      int yes = attr && has_attribute(nm);
+      int yes = (attr && has_attribute(nm)) || timing;
       { char bit[2]={(char)(yes?'1':'0'),0}; app(state,buf,sizeof state->conditional_buffer,&w,bit); } continue;}
     if(k=='i'&&!strcmp(t,"__has_include")){
       /* resolve the header against the include search path (the raw <...>/"..." argument). */
       int j=i; while(expr[j]&&expr[j]!='(') j++; int has=0;
       if(expr[j]=='('){ int s=j+1, depth=1, e=s;
         while(expr[e]&&depth){ if(expr[e]=='(')depth++; else if(expr[e]==')'){depth--; if(!depth)break;} e++; }
-        char nm[1024]; header_name_of(state, expr+s, e-s, nm, sizeof nm);
-        has = nm[0] ? header_exists(state, dirs, ndirs, nm) : 0;
-        if (!has && nm[0]) {                     /* ... or a `<...>` one the preprocessor supplies (CSUB-1) */
-          int z = s; while (z < e && pp_space(expr[z])) z++;
-          has = expr[z] == '<' && builtin_known(nm); }
+        char op[BCIR_CPP_LINE], nm[1024]; int sys=0; const char *after=NULL;
+        size_t on=(size_t)(e-s); if(on>sizeof op-1) on=sizeof op-1;
+        memcpy(op, expr+s, on); op[on]=0;
+        const char *why=header_operand(state, op, 2, nm, &sys, &after);
+        if(why) cpp_limit(state, why);
+        else {
+          has = header_exists(state, dirs, ndirs, nm);
+          if (!has) has = sys && builtin_known(nm); }   /* ... or a `<...>` one the preprocessor supplies (CSUB-1) */
         i = (expr[e]==')') ? e+1 : e; }
       { char bit[2]={(char)(has?'1':'0'),0}; app(state,buf,sizeof state->conditional_buffer,&w,bit); } continue;}
+    if(k=='i'&&!strcmp(t,"__has_embed")){
+      /* C23 6.10.1: 1 where the resource is found and holds bytes, 2 where it is found empty, 0 where it is not
+       * (`__STDC_EMBED_FOUND__`, `_EMPTY__`, `_NOT_FOUND__`), its name read as `#embed` reads one: the twin had read the
+       * operator as an identifier, a malformed expression, where the oracle evaluated it (CF-INCLUDEX) */
+      int j=i; while(expr[j]&&expr[j]!='(') j++; int has=0;
+      if(expr[j]=='('){ int s=j+1, depth=1, e=s;
+        while(expr[e]&&depth){ if(expr[e]=='(')depth++; else if(expr[e]==')'){depth--; if(!depth)break;} e++; }
+        char op[BCIR_CPP_LINE], nm[1024]; int sys=0; const char *after=NULL;
+        size_t on=(size_t)(e-s); if(on>sizeof op-1) on=sizeof op-1;
+        memcpy(op, expr+s, on); op[on]=0;
+        const char *why=header_operand(state, op, 3, nm, &sys, &after);
+        if(!why){ while(pp_space(*after)) after++; if(*after) why=PP_EMBED_PARAMETERS; }
+        if(why) cpp_limit(state, why);
+        else { unsigned char *blob=NULL; size_t bn=0; int rr=read_file_dirs(state,dirs,ndirs,nm,&blob,&bn);
+          has = rr<0 ? 0 : bn ? 1 : 2;
+          if(rr>=0) bcir_host_deallocate(&state->allocator,blob); }
+        i = (expr[e]==')') ? e+1 : e; }
+      { char bit[2]={(char)('0'+has),0}; app(state,buf,sizeof state->conditional_buffer,&w,bit); } continue;}
     app(state,buf,sizeof state->conditional_buffer,&w,t);}
   if(state->limit_error) return 0;
   const char *ex=expand_text(state,buf,0);
@@ -1352,14 +2021,14 @@ static int eval_if(CppState *state, const char *expr, const char *const *dirs, i
     if(c.n>=512){cpp_limit(state, PP_TOO_MANY);break;}
     strncpy(c.t[c.n++],tk,63);c.t[c.n-1][63]=0;}
   if(state->limit_error) return 0;
-  ppv v=ce_comma(&c,1,0);
+  ppv v=ce_eval(&c);
   if(c.i!=c.n) cpp_limit(state,PP_MALFORMED);    /* a token past the expression's end */
   return v.v!=0;
 }
 
 /* --- directive processing ------------------------------------------------ */
 static void define_macro(CppState *state, const char *rest) {
-  int i=0; Macro m; memset(&m,0,sizeof m);
+  int i=0; MacroDef m; memset(&m,0,sizeof m);
   if(!macro_name(state,rest,&i,m.name,"macro name must be an identifier"))return;
   if(rest[i]=='('){m.isfunc=1;i++; for(;;){
       while(pp_space(rest[i]))i++;
@@ -1396,8 +2065,17 @@ static void define_macro(CppState *state, const char *rest) {
   if(strlen(rest+i)>=sizeof m.body){cpp_limit(state, "macro replacement is too large");return;}
   strcpy(m.body,rest+i);
   undef_macro(state, m.name);
-  if(state->macro_count>=1024){cpp_limit(state, "too many macros");return;}
-  state->macros[state->macro_count++]=m;
+  if((unsigned)state->macro_count>=BCIR_CPP_MAX_MACROS){cpp_limit(state, PP_TOO_MANY_MACROS);return;}
+  { size_t pl=(size_t)m.np*BCIR_CPP_NAME, bl=strlen(m.body)+1u;
+    char *blk=(char *)bcir_host_allocate(&state->allocator,pl+bl);
+    if(!blk || !ppx_grow(state,(void **)&state->macros,&state->macro_cap,(size_t)state->macro_count+1u,
+                         sizeof *state->macros) || !macro_index_room(state)){
+      bcir_host_deallocate(&state->allocator,blk); if(!state->limit_error) cpp_limit(state,"oom"); return; }
+    memcpy(blk,m.params,pl); memcpy(blk+pl,m.body,bl);
+    Macro *t=&state->macros[state->macro_count];
+    memcpy(t->name,m.name,sizeof t->name); t->isfunc=m.isfunc; t->np=m.np; t->variadic=m.variadic;
+    t->params=(char (*)[BCIR_CPP_NAME])(void *)blk; t->body=blk+pl; t->blk=blk;
+    macro_index_put(state,state->macro_count++); }
 }
 
 /* Join one include-search directory and name without a path-length truncation. */
@@ -1484,6 +2162,7 @@ static void strip_comments(const char *s, char *o, size_t ocap) {
       o[w++]=c; i++;                                  /* a string/char literal: copy verbatim */
       while(s[i] && w+2<ocap){ char ch=s[i];
         if(ch=='\\' && s[i+1]){ o[w++]=ch; o[w++]=s[i+1]; i+=2; continue; }
+        if(ch=='\n') break;                          /* an open one ends at its line (CF-STRIPQUOTE) */
         o[w++]=ch; i++; if(ch==c) break; }
       continue; }
     if(c=='/' && s[i+1]=='/'){ i+=2; while(s[i] && s[i]!='\n') i++; o[w++]=' '; continue; }
@@ -1499,17 +2178,51 @@ static void strip_comments(const char *s, char *o, size_t ocap) {
   o[w]=0;
 }
 
-/* The logical line at *pp into `line` (cap bytes): its backslash-newlines spliced, a CRLF end of line read as a
- * new-line (translation phase 1), *pp past its new-line. Returns its length; *too_long when it outgrew `line`. */
+/* Translation phases 1 and 2 over a whole text, in place, before phase 3 (`strip_comments`), as the oracle's
+ * `_logical_lines` runs them: each CRLF read as a new-line, then each backslash-newline deleted, one pass each, so a
+ * `\\\r\n` splices and a CRLF file ends its directives as an LF file does (CF-PPSPLITS). The twin had stripped first
+ * and spliced each line as it read it, so a `//` comment a backslash continues ended at its new-line and the line
+ * after it was code -- a function the oracle and Clang read as part of the comment lowered on the twin alone -- and
+ * a splice inside a block comment kept its new-line, one line more for every `__LINE__` after it (CF-STRIPQUOTE). */
+/* Phase 2 keeps the line count: the new-lines a logical line's splices deleted are put back where it ends, so each
+ * line after it keeps its physical number -- `__LINE__` after a spliced line had been one less for every splice
+ * above it, on both rails (CF-SPLICELINE; the oracle's `_splice`). It never writes past what it has read: a splice
+ * takes two bytes and gives one back. *flags gets a bit for each (0-based) line whose continuation holds the text
+ * `__LINE__`, allocated only where one does (`PP_LINE_ON_SPLICED`). 1 on an exhausted allocator, else 0. */
+static int splice_lines(CppState *st, char *s, unsigned char **flags) {
+  size_t r=0, w=0, nl=0;
+  *flags=NULL;
+  for(; s[r]; r++){ if(s[r]=='\r' && s[r+1]=='\n') continue; if(s[r]=='\n') nl++; s[w++]=s[r]; }
+  s[w]=0;
+  size_t pending=0, line=0, start=0; int holds=0;
+  for(r=0, w=0; s[r]; ){
+    if(s[r]=='\\' && s[r+1]=='\n'){
+      r+=2; pending++;
+      for(size_t q=r; s[q] && s[q]!='\n' && !holds; q++) holds = !strncmp(s+q,"__LINE__",8);
+      continue; }
+    if(s[r]=='\n'){
+      for(size_t k=0; k<=pending; k++) s[w++]='\n';
+      line += pending+1;
+      if(holds){
+        if(!*flags && !(*flags=(unsigned char *)bcir_host_allocate_zeroed(&st->allocator,nl/8u+1u))) return 1;
+        (*flags)[start>>3] |= (unsigned char)(1u<<(start&7u)); }
+      start=line; pending=0; holds=0; r++; continue; }
+    s[w++]=s[r++];
+  }
+  if(holds){                                     /* a splice ends the text: no line after it to number */
+    if(!*flags && !(*flags=(unsigned char *)bcir_host_allocate_zeroed(&st->allocator,nl/8u+1u))) return 1;
+    (*flags)[start>>3] |= (unsigned char)(1u<<(start&7u)); }
+  s[w]=0;
+  return 0;
+}
+
+/* The line at *pp into `line` (cap bytes), *pp past its new-line: the text is spliced already (`splice_lines`), so a
+ * line is a logical line. A backslash-newline that splicing makes (two backslashes before two new-lines: the second
+ * backslash and the first new-line deleted) is not spliced again, as on the oracle. Returns its length; *too_long
+ * when it outgrew `line`. */
 static int read_logical(const char **pp, char *line, int cap, int *too_long) {
   const char *p = *pp; int L = 0; *too_long = 0;
   while(*p&&*p!='\n'){
-    if(*p=='\\'&&p[1]=='\n'){p+=2;continue;}
-    if(*p=='\\'&&p[1]=='\r'&&p[2]=='\n'){p+=3;continue;}   /* a CRLF end of line is a new-line (translation
-                                                           * phase 1): spliced as one, ended as one -- `#if K\r`
-                                                           * was malformed here and lowered on the oracle, and a
-                                                           * `\\\r\n` splice was none (CF-PPSPLITS) */
-    if(*p=='\r'&&p[1]=='\n'){p++;continue;}
     if(L<cap-2)line[L++]=*p;else *too_long=1;
     p++;
   }
@@ -1570,31 +2283,73 @@ static int expand_source_line(CppState *state, char *line, const char **pp, cons
     *pp = q; *extra += taken;
   }
 }
-static int cpp_process(CppState *state, const char *src, const char *curfile,
+/* One file being read (a frame of `cpp_process`'s include stack): its text and the cursor in it, which of its lines
+ * were spliced (`spliced`, per line) and the index of the line read (`pl`), the presumed line number, the name
+ * `__FILE__` gives -- its own (`name`, an `#include`'s), the caller's (the source's), or `#line`'s (`filebuf`) --
+ * the file's own name of those two (`file`, the one an unterminated `#if` names),
+ * its conditional stack (`cs`, active flag + taken flag; parent == all enclosing frames active), and the text and
+ * flags it owns, released at its end (a header's; NULL for one borrowed). */
+#define CPP_MAX_INCLUDE 64
+typedef struct {
+  const char *p; const unsigned char *spliced; size_t pl; long long presumed;
+  const char *curf, *file; char name[1024]; char filebuf[1024];
+  struct { int active, taken, parent, seen_else; } cs[64]; int ncs;
+  unsigned char *text, *flags;
+} cpp_file;
+/* Open `src` in the frame `F`, named `name` (copied) or `curfile` (borrowed), owning `text` and `flags`. */
+static void cpp_open(cpp_file *F, const char *src, const unsigned char *spliced, const char *name, const char *curfile,
+                     unsigned char *text, unsigned char *flags) {
+  F->p=src; F->spliced=spliced; F->pl=0; F->presumed=1; F->ncs=0; F->text=text; F->flags=flags;
+  if(name){ snprintf(F->name,sizeof F->name,"%s",name); F->curf=F->name; }
+  else F->curf=curfile;
+  F->file=F->curf;                                /* the file's own name, which #line never repoints */
+}
+static void cpp_close(CppState *state, cpp_file *F) {
+  bcir_host_deallocate(&state->allocator,F->flags);
+  bcir_host_deallocate(&state->allocator,F->text);
+  F->flags=NULL; F->text=NULL;
+}
+static int cpp_process(CppState *state, const char *src, const unsigned char *spliced, const char *curfile,
                        const char *const *dirs, int ndirs,
                        char *out, size_t outcap, size_t *w, char *err, size_t errcap) {
-  /* a conditional stack: active flag + taken flag (parent == all enclosing frames active) */
-  struct { int active, taken, parent, seen_else; } cs[64]; int ncs=0;
-  const char *p=src; char line[8192]; long long presumed=1;
-  char filebuf[1024]; const char *curf=curfile;    /* #line may repoint the current file at filebuf */
-  while(*p){
-    if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
+  /* the files being read, the source and each header it includes open around the one being read (`cpp_file`): an
+   * `#include` opens its header on top, and the header's end resumes its includer at the line after the directive --
+   * the recursion per `#include` this was (§4.7 of the C subset audit), on an explicit stack bounded as it was
+   * bounded, 64 deep */
+  cpp_file *fs=(cpp_file *)bcir_host_allocate(&state->allocator,(size_t)(CPP_MAX_INCLUDE+1)*sizeof *fs);
+  int nf=0;
+  char line[8192];
+  if(!fs){if(err&&errcap)snprintf(err,errcap,"oom");return 1;}
+  cpp_open(&fs[nf++],src,spliced,NULL,curfile,NULL,NULL);
+  for(;;){
+    cpp_file *F=&fs[nf-1];
+    if(!*F->p){                                   /* a file's end: checked as each was, then its includer resumes */
+      if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
+      if(F->ncs){if(err&&errcap)snprintf(err,errcap,"unterminated #if in %s",F->file);goto fail;}   /* the file it
+                                                       * opened in, as the oracle names it (CF-PPGROUP) */
+      cpp_close(state,F); nf--;
+      if(!nf) break;
+      state->include_depth--;
+      continue;
+    }
+    if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
     int line_too_long=0;
-    read_logical(&p,line,(int)sizeof line,&line_too_long);
-    if(line_too_long){if(err&&errcap)snprintf(err,errcap,"preprocessor line too long");return 1;}
-    if(presumed<1||presumed>INT_MAX){if(err&&errcap)snprintf(err,errcap,"presumed line number is out of range");return 1;}
-    state->current_file=curf; state->current_line=(int)presumed; presumed++;
+    read_logical(&F->p,line,(int)sizeof line,&line_too_long);
+    state->line_spliced = F->spliced && ((F->spliced[F->pl>>3]>>(F->pl&7u))&1u); F->pl++;
+    if(line_too_long){if(err&&errcap)snprintf(err,errcap,"preprocessor line too long");goto fail;}
+    if(F->presumed<1||F->presumed>INT_MAX){if(err&&errcap)snprintf(err,errcap,"presumed line number is out of range");goto fail;}
+    state->current_file=F->curf; state->current_line=(int)F->presumed; F->presumed++;
     int q=0; while(pp_space(line[q]))q++;
     if(line[q]=='#'){
       q++; while(pp_space(line[q]))q++; int ds=q; while(idc((unsigned char)line[q]))q++;
       char dir[32]; int dl=q-ds;
-      if(dl>31){if(err&&errcap)snprintf(err,errcap,"preprocessor directive name too long");return 1;}
+      if(dl>31){if(err&&errcap)snprintf(err,errcap,"preprocessor directive name too long");goto fail;}
       memcpy(dir,line+ds,(size_t)dl);dir[dl]=0;
       const char *rest=line+q; while(pp_space(*rest))rest++;
-      int parent=1; for(int k=0;k<ncs;k++) if(!cs[k].active){parent=0;break;}
+      int parent=1; for(int k=0;k<F->ncs;k++) if(!F->cs[k].active){parent=0;break;}
       /* a name running on past ASCII -- `#caf\xc3\xa9`, `#\xc2\xa0define` -- in a group read: not a directive name
        * cut at its ASCII start, nor a null directive (CF-PPLIMITS; the oracle's `_directive`) */
-      if((unsigned char)line[q]>=0x80&&parent){if(err&&errcap)snprintf(err,errcap,"%s",nonascii_outside);return 1;}
+      if((unsigned char)line[q]>=0x80&&parent){if(err&&errcap)snprintf(err,errcap,"%s",nonascii_outside);goto fail;}
       if(!strcmp(dir,"ifdef")||!strcmp(dir,"ifndef")||!strcmp(dir,"if")){
         int tk=0;
         if(!strcmp(dir,"ifdef")||!strcmp(dir,"ifndef")){   /* a skipped group's operand is never read (C11 6.10.1p6) */
@@ -1602,78 +2357,77 @@ static int cpp_process(CppState *state, const char *src, const char *curfile,
           if(parent&&macro_name(state,rest,&j,n,"conditional directive requires an identifier"))
             tk=!strcmp(dir,"ifdef")?is_defined(state,n):!is_defined(state,n);
         } else if(parent)tk=eval_if(state,rest,dirs,ndirs)!=0;
-        if(ncs>=64){if(err&&errcap)snprintf(err,errcap,"conditional nesting too deep");return 1;}
-        cs[ncs].active=parent&&tk;cs[ncs].taken=tk;cs[ncs].parent=parent;cs[ncs].seen_else=0;ncs++;
+        /* the directive's own operand refused before the nesting it would open, as the oracle reads them (CF-PPGROUP) */
+        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
+        if(F->ncs>=64){if(err&&errcap)snprintf(err,errcap,"conditional nesting too deep");goto fail;}
+        F->cs[F->ncs].active=parent&&tk;F->cs[F->ncs].taken=tk;F->cs[F->ncs].parent=parent;F->cs[F->ncs].seen_else=0;F->ncs++;
       } else if(!strcmp(dir,"endif")){
-        if(!ncs){if(err&&errcap)snprintf(err,errcap,"unexpected #endif");return 1;}ncs--;
+        if(!F->ncs){if(err&&errcap)snprintf(err,errcap,"#endif without #if");goto fail;}F->ncs--;
       }
       else if(!strcmp(dir,"else")||!strcmp(dir,"elif")||!strcmp(dir,"elifdef")||!strcmp(dir,"elifndef")){
-        if(!ncs){if(err&&errcap)snprintf(err,errcap,"unexpected #%s",dir);return 1;}
-        if(cs[ncs-1].seen_else){if(err&&errcap)snprintf(err,errcap,"#%s after #else",dir);return 1;}
-        if(!strcmp(dir,"else"))cs[ncs-1].seen_else=1;
-        { int par=cs[ncs-1].parent; int take;
-        if(!strcmp(dir,"else")) take=!cs[ncs-1].taken;
+        if(!F->ncs){if(err&&errcap)snprintf(err,errcap,"#%s without #if",dir);goto fail;}
+        if(F->cs[F->ncs-1].seen_else){if(err&&errcap)snprintf(err,errcap,"#%s after #else",dir);goto fail;}
+        if(!strcmp(dir,"else"))F->cs[F->ncs-1].seen_else=1;
+        { int par=F->cs[F->ncs-1].parent; int take;
+        if(!strcmp(dir,"else")) take=!F->cs[F->ncs-1].taken;
         else if(!strcmp(dir,"elifdef")||!strcmp(dir,"elifndef")){   /* read only where no group was taken */
           char n[BCIR_CPP_NAME];int j=0;
-          take=!cs[ncs-1].taken&&par&&macro_name(state,rest,&j,n,"conditional directive requires an identifier")&&
+          take=!F->cs[F->ncs-1].taken&&par&&macro_name(state,rest,&j,n,"conditional directive requires an identifier")&&
                (!strcmp(dir,"elifdef")?is_defined(state,n):!is_defined(state,n));
         }
-        else take=!cs[ncs-1].taken&&par&&(eval_if(state,rest,dirs,ndirs)!=0);
-        cs[ncs-1].active=par&&take; cs[ncs-1].taken=cs[ncs-1].taken||take; }
+        else take=!F->cs[F->ncs-1].taken&&par&&(eval_if(state,rest,dirs,ndirs)!=0);
+        F->cs[F->ncs-1].active=par&&take; F->cs[F->ncs-1].taken=F->cs[F->ncs-1].taken||take; }
       }
       else if(parent){                              /* parent == every enclosing frame is active */
         if(!strcmp(dir,"define")) define_macro(state,rest);
         else if(!strcmp(dir,"undef")){char n[BCIR_CPP_NAME];int j=0;
           if(macro_name(state,rest,&j,n,"#undef requires an identifier"))undef_macro(state,n);}
         else if(!strcmp(dir,"include")){
-          int sys=(rest[0]=='<');char close=sys?'>':'"';char nm[1024];int j=0;
-          if(rest[0]!='<'&&rest[0]!='"'){if(err&&errcap)snprintf(err,errcap,"malformed #include");return 1;}
-          j++;int s2=j;while(rest[j]&&rest[j]!=close)j++;
-          if(rest[j]!=close){if(err&&errcap)snprintf(err,errcap,"unterminated #include name");return 1;}
-          int nl=j-s2;
-          if(nl>1023){if(err&&errcap)snprintf(err,errcap,"#include name too long");return 1;}
-          memcpy(nm,rest+s2,(size_t)nl);nm[nl]=0;
+          int sys=0;char nm[1024];const char *after=NULL;   /* (tokens after the name ignored, as Clang's) */
+          const char *why=header_operand(state,rest,0,nm,&sys,&after);
+          if(why){if(err&&errcap)snprintf(err,errcap,"%s",why);goto fail;}
           unsigned char *hd=NULL;size_t hn=0;int rr=read_file_dirs(state,dirs,ndirs,nm,&hd,&hn);
           if(rr<0){
-            if(rr==-2){if(err&&errcap)snprintf(err,errcap,"cannot read #include %s",nm);return 1;}
-            if(!sys){if(err&&errcap)snprintf(err,errcap,"#include %s not found",nm);return 1;}
+            if(rr==-2){if(err&&errcap)snprintf(err,errcap,"cannot read #include %s",nm);goto fail;}
+            if(!sys){if(err&&errcap)snprintf(err,errcap,"#include %s not found",nm);goto fail;}
             if(builtin_header(state,nm)){           /* a standard header the preprocessor supplies (CSUB-1) */
-              if(state->include_depth>=64){if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");return 1;}
+              if(state->include_depth>=64){if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");goto fail;}
               state->include_depth++;
-              int rc=cpp_process(state,state->builtin_text,nm,dirs,ndirs,out,outcap,w,err,errcap);
-              state->include_depth--;
-              if(rc)return rc;
+              cpp_open(&fs[nf++],state->builtin_text,NULL,nm,NULL,NULL,NULL);   /* read now, its includer after it */
+              continue;
             }
-            else if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
+            else if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);goto fail;}
           } else {
-            if(memchr(hd,0,hn)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include %s contains NUL",nm);return 1;}
-            if(state->include_depth>=64){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");return 1;}
-            strip_comments((char *)hd,(char *)hd,hn+1u);    /* phase 3 for the header (in-place safe) */
+            if(memchr(hd,0,hn)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include %s contains NUL",nm);goto fail;}
+            if(state->include_depth>=64){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"#include nesting too deep");goto fail;}
+            unsigned char *hflags=NULL;                     /* phases 1 and 2 for the header, then 3 (in place) */
+            if(splice_lines(state,(char *)hd,&hflags)){bcir_host_deallocate(&state->allocator,hd);if(err&&errcap)snprintf(err,errcap,"oom");goto fail;}
+            strip_comments((char *)hd,(char *)hd,hn+1u);
             state->include_depth++;
-            int rc=cpp_process(state,(char *)hd,nm,dirs,ndirs,out,outcap,w,err,errcap);
-            state->include_depth--;
-            bcir_host_deallocate(&state->allocator,hd);if(rc)return rc;
+            cpp_open(&fs[nf++],(char *)hd,hflags,nm,NULL,hd,hflags);   /* the frame holds the text and its flags */
+            continue;
           }
         }
         else if(!strcmp(dir,"embed")){
-          int sys=(rest[0]=='<');char close=sys?'>':'"';char nm[1024];int j=0;
-          if(rest[0]!='<'&&rest[0]!='"'){if(err&&errcap)snprintf(err,errcap,"malformed #embed");return 1;}
-          j++;int s2=j;while(rest[j]&&rest[j]!=close)j++;
-          if(rest[j]!=close){if(err&&errcap)snprintf(err,errcap,"unterminated #embed name");return 1;}
-          int nl=j-s2;if(nl>1023){if(err&&errcap)snprintf(err,errcap,"#embed name too long");return 1;}
-          memcpy(nm,rest+s2,(size_t)nl);nm[nl]=0;
+          int sys=0;char nm[1024];const char *after=NULL;
+          const char *why=header_operand(state,rest,1,nm,&sys,&after);
+          if(why){if(err&&errcap)snprintf(err,errcap,"%s",why);goto fail;}
+          while(pp_space(*after)) after++;
+          if(*after){if(err&&errcap)snprintf(err,errcap,"%s",PP_EMBED_PARAMETERS);goto fail;}
           unsigned char *blob=NULL;size_t bn=0;int rr=read_file_dirs(state,dirs,ndirs,nm,&blob,&bn);
-          if(rr<0){if(err&&errcap)snprintf(err,errcap,rr==-2?"cannot read #embed %s":"#embed %s not found",nm);return 1;}
+          if(rr<0){if(err&&errcap)snprintf(err,errcap,rr==-2?"cannot read #embed %s":"#embed %s not found",nm);goto fail;}
           char num[16];for(size_t b=0;b<bn&&!state->limit_error;b++){
             snprintf(num,sizeof num,"%s%u",b?", ":"",(unsigned)blob[b]);app(state,out,outcap,w,num);
           }
           bcir_host_deallocate(&state->allocator,blob);
+          app(state,out,outcap,w,"\n");      /* its own line, as the oracle's `_out` gives it: the next line's first
+                                               * token had run onto its last number (`66` then `7` read `667`) */
         }
-        else if(!strcmp(dir,"line")){          /* #line N ["file"]: presumed line of the NEXT line
+        else if(!strcmp(dir,"line")){          /* #line N ["file"]: F->presumed line of the NEXT line
                                                   is N (decimal); optional new __FILE__. Operands are
                                                   macro-expanded first. */
           const char *ex=expand_text(state,rest,0); int j=0; char *t=state->line_token;
-          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");return 1;}
+          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");goto fail;}
           { int digits=ntok(state,ex,&j,t,sizeof state->line_token)=='n';   /* a decimal digit sequence (C11 6.10.4p3):
                                                                              * `12abc` and `0x10` are none; both rails
                                                                              * refuse where each once read 12 or nothing */
@@ -1681,42 +2435,50 @@ static int cpp_process(CppState *state, const char *src, const char *curfile,
             if(!digits){                                     /* a character past ASCII in the operand is its own
                                                               * refusal (NONASCII), read before the digits are */
               if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"#line number is not a decimal digit sequence");
-              return 1; }
+              goto fail; }
             errno=0; long long line_no=strtoll(t,NULL,10);
             if(errno||line_no<1||line_no>INT_MAX){
               if(err&&errcap)snprintf(err,errcap,"#line number is out of range");
-              return 1;
+              goto fail;
             }
-            presumed=line_no;
-            if(ntok(state,ex,&j,t,sizeof state->line_token)=='s'){  /* strip the quotes + resolve \ escapes into filebuf */
+            F->presumed=line_no;
+            if(ntok(state,ex,&j,t,sizeof state->line_token)=='s'){  /* strip the quotes + resolve \ escapes into F->filebuf */
               size_t fw=0; for(int z=1; t[z] && t[z]!='"'; z++){
                 if(t[z]=='\\'&&t[z+1])z++;
-                if(fw>=sizeof filebuf-1){if(err&&errcap)snprintf(err,errcap,"#line file name too long");return 1;}
-                filebuf[fw++]=t[z]; }
-              filebuf[fw]=0; curf=filebuf; } } }
+                if(fw>=sizeof F->filebuf-1){if(err&&errcap)snprintf(err,errcap,"#line file name too long");goto fail;}
+                F->filebuf[fw++]=t[z]; }
+              F->filebuf[fw]=0; F->curf=F->filebuf; } } }
         else if(!strcmp(dir,"error")){           /* `#error text`: the compile's failure, the text macro-expanded
                                                   * (C11 6.10.5), as the oracle's; once ignored here (CF-PPSPLITS) */
           const char *ex=expand_text(state,rest,0);
-          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");return 1;}
+          if(!ex){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error?state->limit_error:"preprocessor error");goto fail;}
           size_t el=strlen(ex);
           while(el && pp_space((unsigned char)ex[el-1])) el--;
-          if(err&&errcap)snprintf(err,errcap,"#error %.*s",(int)el,ex); return 1; }
-        else if(!strcmp(dir,"warning")||!strcmp(dir,"pragma")||!dir[0]){ /* accepted, no effect on lowering */ }
-        else { if(err&&errcap)snprintf(err,errcap,"unknown directive #%s",dir); return 1; }   /* C11 6.10p9: a
+          if(err&&errcap)snprintf(err,errcap,"#error %.*s",(int)el,ex); goto fail; }
+        else if(!strcmp(dir,"pragma")){          /* a standard pragma's line in the output; any other has no effect */
+          char mk[PP_STDC_MARKER_MAX]; const char *why=NULL; int r=pragma_stdc(rest,mk,&why);
+          if(r<0){if(err&&errcap)snprintf(err,errcap,"%s",why);goto fail;}
+          if(r>0){app(state,out,outcap,w,mk);app(state,out,outcap,w,"\n");} }
+        else if(!strcmp(dir,"warning")||!dir[0]){ /* accepted, no effect on lowering */ }
+        else { if(err&&errcap)snprintf(err,errcap,"unknown directive #%s",dir); goto fail; }   /* C11 6.10p9: a
                                                   * non-directive's execution is undefined; the oracle refuses it */
       }
       continue;
     }
-    int active=1; for(int k=0;k<ncs;k++) if(!cs[k].active){active=0;break;}
+    int active=1; for(int k=0;k<F->ncs;k++) if(!F->cs[k].active){active=0;break;}
     if(active){ const char *ex=NULL; int extra=0;
-      if(expand_source_line(state,line,&p,&ex,&extra,err,errcap)) return 1;
+      if(expand_source_line(state,line,&F->p,&ex,&extra,err,errcap)) goto fail;
       app(state,out,outcap,w,ex); app(state,out,outcap,w,"\n");
-      for(int k=0;k<extra;k++){ presumed++; app(state,out,outcap,w,"\n"); }   /* each line it took keeps its place */
+      for(int k=0;k<extra;k++){ F->presumed++; app(state,out,outcap,w,"\n"); }   /* each line it took keeps its place */
+      F->pl+=(size_t)extra;
     }
   }
-  if(state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);return 1;}
-  if(ncs){if(err&&errcap)snprintf(err,errcap,"unterminated #if");return 1;}
+  bcir_host_deallocate(&state->allocator,fs);
   return 0;
+fail:                                             /* each open file released, as each level of the recursion had been */
+  while(nf>0){ cpp_close(state,&fs[nf-1]); if(nf>1) state->include_depth--; nf--; }
+  bcir_host_deallocate(&state->allocator,fs);
+  return 1;
 }
 
 /* __DATE__ ("Mmm dd yyyy", space-padded day) + __TIME__ ("hh:mm:ss"). Frozen from SOURCE_DATE_EPOCH
@@ -1764,7 +2526,7 @@ void bcir_cpp_context_reset(bcir_cpp_context *context) {
   if (!context || !context->state) return;
   state = (CppState *)context->state;
   bcir_host_arena_reset(&state->scratch);
-  state->macro_count = 0;
+  macros_clear(state);
   state->limit_error = NULL;
   state->current_file = "<source>";
   state->current_line = 0;
@@ -1781,9 +2543,12 @@ void bcir_cpp_context_destroy(bcir_cpp_context *context) {
   state = (CppState *)context->state;
   allocator = state->allocator;
   bcir_host_arena_destroy(&state->scratch);
-  {                                                  /* macro replacement's buffers (expand_text) */
+  macros_clear(state);
+  {                                                  /* the macro table and macro replacement's buffers */
     void *blocks[] = {state->ppx_stack.v, state->ppx_out.v, state->ppx_args.v, state->ppx_sub.v, state->ppx_body.v,
-                      state->ppx_pool, state->ppx_text, state->hs_v, state->hs_el, state->hs_tab};
+                      state->ppx_frames, state->ppx_reps,
+                      state->ppx_pool, state->ppx_text, state->hs_v, state->hs_el, state->hs_tab, state->macros,
+                      state->macro_index};
     for (size_t k = 0; k < sizeof blocks / sizeof blocks[0]; k++) bcir_host_deallocate(&allocator, blocks[k]);
   }
   memset(state, 0, sizeof *state);
@@ -1816,6 +2581,7 @@ int bcir_cpp_run_ex_context(bcir_cpp_context *context, const char *src,
                             char *out, size_t outcap, char *err, size_t errcap) {
   CppState *state;
   int rc = 1;
+  unsigned char *flags = NULL;   /* the lines whose continuation holds `__LINE__` (`splice_lines`) */
   if(err&&errcap)err[0]=0;
   if(out&&outcap)out[0]=0;
   if(!context || !context->state){
@@ -1855,12 +2621,15 @@ int bcir_cpp_run_ex_context(bcir_cpp_context *context, const char *src,
     }
     stripped=(char *)bcir_host_arena_allocate(&state->scratch,scratch_size,1u);
     if(!stripped){if(err&&errcap)snprintf(err,errcap,"oom");goto cleanup;}
-    strip_comments(src, stripped, scratch_size);
-    rc=cpp_process(state,stripped, (srcname && srcname[0]) ? srcname : "<source>",
+    memcpy(stripped, src, sl); stripped[sl]=0;       /* phases 1 and 2, then 3, in place, as the oracle runs them */
+    if(splice_lines(state, stripped, &flags)){if(err&&errcap)snprintf(err,errcap,"oom");goto cleanup;}
+    strip_comments(stripped, stripped, scratch_size);
+    rc=cpp_process(state,stripped, flags, (srcname && srcname[0]) ? srcname : "<source>",
                    dirs, ndirs, out, outcap, &w, err, errcap);
   }
   if(!rc&&state->limit_error){if(err&&errcap)snprintf(err,errcap,"%s",state->limit_error);rc=1;}
 cleanup:
+  bcir_host_deallocate(&state->allocator, flags);
   bcir_host_arena_reset(&state->scratch);
   return rc;
 }

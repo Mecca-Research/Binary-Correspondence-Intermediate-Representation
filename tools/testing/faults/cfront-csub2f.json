@@ -1,0 +1,202 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_c_cfront:_CC",
+  "bcir.tests.test_c_cfront:test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+  "bcir.tests.test_c_cfront:test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+  "bcir.tests.test_c_cfront:test_a_row_used_as_a_value_is_refused_on_both_rails"
+ ],
+ "faults": [
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB1 the oracle decays a member array of three dimensions as a row pointer",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        len(dims) != 2\n",
+   "new": "        len(dims) < 2\n"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB2 the oracle decays a volatile member array",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        or elem.volatile\n",
+   "new": ""
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB3 the oracle decays an _Atomic member array",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        or elem.atomic\n",
+   "new": ""
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB4 the oracle's decayed member array carries no row",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "self._temp(replace(pointer(elem, self.abi), shape=(0, n)), \"decay\")",
+   "new": "self._temp(pointer(elem, self.abi), \"decay\")"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB5 the oracle's cast to a row pointer carries no row",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "            return replace(pointer(elem, self.abi), shape=tuple(tref.array))\n        if tref.typeof_var:",
+   "new": "            return pointer(elem, self.abi)\n        if tref.typeof_var:"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB6 the oracle subscripts a cast to a row pointer as a flat pointer",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "                raise CLowerError(ROW_CAST_INDEX)\n",
+   "new": "                pass\n"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB7 the oracle refuses a row's ?: for the arithmetic's reason again",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "if a in self.vla_strides or b in self.vla_strides or _multidim(ta) or _multidim(tb):",
+   "new": "if a in self.vla_strides or b in self.vla_strides:"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB8 the oracle's parser reads no cast to a row pointer",
+   "path": "bcir/frontends/cfront/cparse.py",
+   "old": "if not ptr and self._row_ptr_type_name_at():",
+   "new": "if False and self._row_ptr_type_name_at():"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB9 the oracle takes a row of two dimensions behind a pointer",
+   "path": "bcir/frontends/cfront/cparse.py",
+   "old": "        len(dims) != 1\n        or not 0 < dims[0] <= 65535\n",
+   "new": "        not 0 < dims[0] <= 65535\n"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB10 the oracle takes a row of volatile scalars behind a pointer",
+   "path": "bcir/frontends/cfront/cparse.py",
+   "old": "        or base.base in (\"va_list\", \"void\")\n        or \"volatile\" in base.quals\n",
+   "new": "        or base.base in (\"va_list\", \"void\")\n"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB11 the oracle's parser takes a compound literal of a row pointer",
+   "path": "bcir/frontends/cfront/cparse.py",
+   "old": "        if self.at(\"PUNCT\", \"{\"):\n            raise CParseError(ROW_PTR_PLACE, pos=self.peek().pos)\n        return dataclasses.replace(base, array=(0, dims[0]), row_ptr=True)",
+   "new": "        return dataclasses.replace(base, array=(0, dims[0]), row_ptr=True)"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RB12 the oracle takes a row of void behind a pointer",
+   "path": "bcir/frontends/cfront/cparse.py",
+   "old": "        or base.base in (\"va_list\", \"void\")\n",
+   "new": "        or base.base == \"va_list\"\n"
+  },
+  {
+   "expects": "test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+   "label": "RB13 the oracle lays out the UCRT's struct tm as glibc's",
+   "path": "bcir/frontends/cfront/stdheaders.py",
+   "old": "zone = \"\" if _windows(abi) else",
+   "new": "zone = \"\" if not _windows(abi) else"
+  },
+  {
+   "expects": "test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+   "label": "RB14 the oracle's struct tm holds an int zone offset",
+   "path": "bcir/frontends/cfront/stdheaders.py",
+   "old": "\" long __tm_gmtoff; const char *__tm_zone;\"",
+   "new": "\" int __tm_gmtoff; const char *__tm_zone;\""
+  },
+  {
+   "expects": "test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+   "label": "RB15 the oracle declares no gmtime",
+   "path": "bcir/frontends/cfront/stdheaders.py",
+   "old": "        \"struct tm *gmtime(const time_t *);\",\n",
+   "new": ""
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT1 the twin decays a member array of three dimensions as a row pointer",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  if(mf->nadims!=2 || mf->adims[1]<=0",
+   "new": "  if(mf->nadims<2 || mf->adims[1]<=0"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT2 the twin decays a volatile member array",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "mf->fp_sig || mf->is_volatile || mf->is_atomic",
+   "new": "mf->fp_sig || mf->is_atomic"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT3 the twin's decayed member array carries no row",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      tr->row_n=(uint16_t)row;",
+   "new": "      (void)row;"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT4 the twin reads no cast to a row pointer",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  if(row_ptr_name_at(c,c->i)){",
+   "new": "  if(0 && row_ptr_name_at(c,c->i)){"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT5 the twin takes a row of two dimensions behind a pointer",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  return nd==1 && d>0",
+   "new": "  return d>0"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT6 the twin takes a compound literal of a row pointer",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    if(is(c,\")\") && tok_is(tat(c,c->i+1),\"{\")){ fail(c,CC_ROW_PTR_PLACE); return 1; }\n",
+   "new": ""
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT7 the twin's cast to a row pointer carries no row",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    c->fn->res[c->fn->n_res-1].row_n=(uint16_t)ty.adims[1];",
+   "new": "    (void)0;"
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT8 the twin subscripts a cast to a row pointer as a flat pointer",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    if(cr->row_n){ fail(c,CC_ROW_CAST_INDEX); return 0; } }",
+   "new": "    } "
+  },
+  {
+   "expects": "test_a_two_dimensional_member_array_and_a_cast_to_a_row_pointer_lower_alike_on_both_rails",
+   "label": "RT9 the twin takes a row of void behind a pointer",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "         && !ty->is_valist && !(ty->size==0 && !ty->is_float);",
+   "new": "         && !ty->is_valist;"
+  },
+  {
+   "expects": "test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+   "label": "RT10 the twin lays out the UCRT's struct tm as glibc's",
+   "path": "runtime/c/bcir_cpp.c",
+   "old": "\"int tm_yday; int tm_isdst;%s };\", st->msvc ? \"\" :",
+   "new": "\"int tm_yday; int tm_isdst;%s };\", !st->msvc ? \"\" :"
+  },
+  {
+   "expects": "test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+   "label": "RT11 the twin's struct tm holds an int zone offset",
+   "path": "runtime/c/bcir_cpp.c",
+   "old": "\" long __tm_gmtoff; const char *__tm_zone;\"",
+   "new": "\" int __tm_gmtoff; const char *__tm_zone;\""
+  },
+  {
+   "expects": "test_the_broken_down_time_lays_out_as_the_c_library_on_every_target",
+   "label": "RT12 the twin declares no gmtime",
+   "path": "runtime/c/bcir_cpp.c",
+   "old": "  hput(b, \"struct tm *gmtime(const time_t *);\");\n",
+   "new": ""
+  }
+ ]
+}

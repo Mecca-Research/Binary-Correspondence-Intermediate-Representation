@@ -1,0 +1,67 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_generated_include_trees_preprocess_alike_on_both_rails"
+  ],
+  "faults": [
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC1 a header's end resumes no includer",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "      if(!nf) break;\n      state->include_depth--;\n      continue;",
+      "new": "      break;"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC2 a header's end restores no include depth",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "      if(!nf) break;\n      state->include_depth--;\n",
+      "new": "      if(!nf) break;\n"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC3 a header's #line repoints its includer's __FILE__",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "              F->filebuf[fw]=0; F->curf=F->filebuf; } } }",
+      "new": "              F->filebuf[fw]=0; F->curf=F->filebuf; if(nf>1) fs[nf-2].curf=F->filebuf; } } }"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC4 an unterminated #if names the file #line names",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "\"unterminated #if in %s\",F->file);",
+      "new": "\"unterminated #if in %s\",F->curf);"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC5 every file's lines numbered from 2",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "  F->p=src; F->spliced=spliced; F->pl=0; F->presumed=1;",
+      "new": "  F->p=src; F->spliced=spliced; F->pl=0; F->presumed=2;"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC6 a header opened inside its includer's groups",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "            cpp_open(&fs[nf++],(char *)hd,hflags,nm,NULL,hd,hflags);",
+      "new": "            cpp_open(&fs[nf++],(char *)hd,hflags,nm,NULL,hd,hflags); fs[nf-1].ncs=fs[nf-2].ncs; memcpy(fs[nf-1].cs,fs[nf-2].cs,sizeof fs[nf-1].cs);"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC7 the twin reads a line past the last presumed line number",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "if(F->presumed<1||F->presumed>INT_MAX)",
+      "new": "if(F->presumed<1)"
+    },
+    {
+      "expects": "test_generated_include_trees_preprocess_alike_on_both_rails",
+      "label": "IC8 the oracle reads a line past the last presumed line number",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "                if self._presumed > MAX_PRESUMED_LINE:",
+      "new": "                if self._presumed > MAX_PRESUMED_LINE + 1:"
+    }
+  ]
+}

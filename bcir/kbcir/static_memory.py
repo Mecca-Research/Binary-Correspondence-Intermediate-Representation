@@ -568,16 +568,19 @@ def _one_alignment_bound(rows: list[LayoutItem], alignment: int) -> int:
 
 def layout_lower_bound(items) -> int:
     """The alignment-aware concurrent-live bound (G26): over every tick, the items live at it
-    need disjoint addresses, and every offset is a multiple of the smallest alignment `A` among
-    them (the alignments are powers of two), so in address order each item but the topmost
-    ends no lower than the next multiple of `A` above it -- it occupies its size rounded up to
-    `A` -- and the topmost its own size. No extent goes below `sum(ceil_A(size)) - max(slack)`
-    for that set, slack being the rounding an item would leave. With every size a multiple of
-    its alignment this is the plain concurrent-live sum; with sizes that are not, it is the
-    bound the plain sum understates (the 512-resource audit fixture: 5,400 -> 6,468 bytes). A
-    sweep over the (tick, delta) events, keeping per alignment the padded sum and the slacks,
-    O(n log n) for a handful of distinct alignments, so the fast path stays fast at the
-    audit's 2,048 resources."""
+    need disjoint addresses. Take any alignment `A` among them: the live items aligned to at
+    least `A` all sit at multiples of `A` (the alignments are powers of two), so in address
+    order each of them but the topmost ends no lower than the next multiple of `A` above it --
+    it occupies its size rounded up to `A` -- and the topmost its own size. No extent goes below
+    `sum(ceil_A(size)) - max(slack)` over that set, slack being the rounding an item would
+    leave; the bound is the largest of these over every tick and every live alignment. With
+    every size a multiple of its alignment this is the plain concurrent-live sum; with sizes
+    that are not, it is the bound the plain sum understates (the 512-resource audit fixture:
+    5,400 -> 6,468 bytes). It is a function of the items alone, never of the order they are
+    given in: each tick is read once all its releases and takes are in. A sweep over the
+    (tick, delta) events, keeping per alignment the padded sum and the slacks of the items
+    aligned to at least it, O(n log n) for a handful of distinct alignments, so the fast path
+    stays fast at the audit's 2,048 resources."""
     rows = list(items)
     if not rows:
         return 0
@@ -588,7 +591,13 @@ def layout_lower_bound(items) -> int:
 
 
 def _mixed_alignment_bound(rows: list[LayoutItem], aligns: list[int]) -> int:
-    """`layout_lower_bound`'s general sweep: per alignment, the padded sum and the slacks."""
+    """`layout_lower_bound`'s general sweep: per alignment `A`, the padded sum and the slacks of
+    the live items aligned to at least `A`, each rounded up to `A`. A tick is read once all its
+    events are in -- releases (last_tick, half-open) before takes, as the one-alignment path
+    orders them -- so the bound never depends on the order the items arrive in: a tick read
+    between two of its takes would see a set its later takes reshape (a take of a smaller
+    alignment brings a weaker rounding in), and the strongest set at that tick is one of
+    those read here anyway, the live items aligned to at least some live alignment."""
     padded = {a: 0 for a in aligns}
     slacks: dict[int, dict[int, int]] = {a: {} for a in aligns}
     top_slack = {a: 0 for a in aligns}
@@ -597,32 +606,39 @@ def _mixed_alignment_bound(rows: list[LayoutItem], aligns: list[int]) -> int:
     for index, item in enumerate(rows):
         events.append((item.first_tick, 1, index))
         events.append((item.last_tick, 0, index))
-    # at one tick, releases (last_tick, half-open) come before takes
     events.sort()
     best = 0
-    for _tick, take, index in events:
-        item = rows[index]
-        sign = 1 if take else -1
-        live_aligns[item.alignment] = live_aligns.get(item.alignment, 0) + sign
-        if not live_aligns[item.alignment]:
-            del live_aligns[item.alignment]
-        for a in aligns:
-            rounded = -(-item.size // a) * a
-            padded[a] += sign * rounded
-            slack = rounded - item.size
-            counts = slacks[a]
-            counts[slack] = counts.get(slack, 0) + sign
-            if not counts[slack]:
-                del counts[slack]
-                if slack == top_slack[a]:
-                    top_slack[a] = max(counts, default=0)
-            elif take and slack > top_slack[a]:
-                top_slack[a] = slack
-        if take:
-            low = min(live_aligns)
-            bound = padded[low] - top_slack[low]
-            if bound > best:
-                best = bound
+    at = 0
+    while at < len(events):
+        tick, took = events[at][0], False
+        while at < len(events) and events[at][0] == tick:
+            _tick, take, index = events[at]
+            at += 1
+            item = rows[index]
+            sign = 1 if take else -1
+            took = took or bool(take)
+            live_aligns[item.alignment] = live_aligns.get(item.alignment, 0) + sign
+            if not live_aligns[item.alignment]:
+                del live_aligns[item.alignment]
+            for a in aligns:
+                if a > item.alignment:
+                    break  # the item sits at a multiple of its own alignment, not of a coarser one
+                rounded = -(-item.size // a) * a
+                padded[a] += sign * rounded
+                slack = rounded - item.size
+                counts = slacks[a]
+                counts[slack] = counts.get(slack, 0) + sign
+                if not counts[slack]:
+                    del counts[slack]
+                    if slack == top_slack[a]:
+                        top_slack[a] = max(counts, default=0)
+                elif take and slack > top_slack[a]:
+                    top_slack[a] = slack
+        if took:  # only a take can raise the bound
+            for a in live_aligns:
+                bound = padded[a] - top_slack[a]
+                if bound > best:
+                    best = bound
     return best
 
 

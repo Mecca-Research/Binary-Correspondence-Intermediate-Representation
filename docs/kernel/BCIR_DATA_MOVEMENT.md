@@ -94,14 +94,18 @@ Each class admits exactly the swaps that cannot change what a program computes:
 declares it, and only if every claim that reads the compressed copy declares a tolerance
 R17's `meets_tolerance` admits at the codec's bits (`codec_admits`). The edge carries an
 **accuracy certificate**: a digest of the resource, the bits and the readers it was granted to.
-A compressed copy is never moved onward.
+A compressed copy is never moved onward, and never written: a transfer is compressed only where the
+next claim that writes the resource runs at another site, or its new version would leave through
+the lossy copy (MV8). A replay never reads a lossy copy (MV7): only a tolerant claim may.
 
 **Deadlines and backpressure.** Capacity is priced per phase as the aligned bytes each bank holds.
 When a bank overflows, the planner ends the episode that stays idle across the tightest phase and
 whose next use is farthest (Belady). It reloads that episode later, and the static memory plan
 then gives every copy its address. The **anti-thrash law** (MV9) makes every reload of a version a
 bank already held a forced one: keeping the earlier copy across the gap must have overflowed the
-bank at some phase of it. A plan past `spec.deadline` is refused (MV10).
+bank at some phase of it. An exact reload after a lossy copy of the same version is no reload of
+what the bank held: the codec is part of what an episode was filled with. A plan past
+`spec.deadline` is refused (MV10).
 
 ## The planner
 
@@ -149,6 +153,21 @@ lifetime in an undeclared bank or the wrong domain, a spec with no home for a re
 of a producer that reads an unplaced register is each answered by its law, never by a traceback.
 Before this was fixed, four of these crashed the verifier. A copy re-declared in the MMIO domain
 passed every law, because the isolation exemption meant for device registers also covered copies.
+
+The C++ port (PORT-6, 2026-11-30) found ten more, each fixed in the oracle with a test that fails
+before and passes after, and on both rails:
+
+- a remat whose producer never wrote the resource crashed MV7 (its certificate is now re-derived only
+  for a version the producer wrote);
+- a phase declared twice in M′ hid a claim from the replay, and a claim declared twice drew another
+  law's finding (each is now refused by its own law, MV2 and MV3);
+- a compressed copy could be written by the resource's next writer (MV8), a replay could read a lossy
+  copy (MV7, MV8), and a copy reused by two phases M leaves unordered raced (MV4: the transform now
+  orders the reader after the phase that landed it);
+- a pinned claim ignored the spec's site restriction (MV2), and a restriction could name a device
+  bank, which is never a site (MV1);
+- a claim naming one resource twice was judged against its own first landing (MV4), and an exact
+  reload after a lossy copy was taken for thrash (MV9).
 
 ## The plan as bytes: v3
 
@@ -199,8 +218,11 @@ Every reader of the plan reads v3:
   shares; making the price distance-aware is a four-rail change (the Python realize, the native
   planner, the C R9 re-derivation, the MLIR optimizer). It is recorded as a finding, not made
   here. `device_manifest`'s docstring claims distance-aware pricing that `realize` does not do.
-- **The transform, the planner and the movement laws are oracle-only.** The C twin holds the v3
-  wire laws on bytes, not MV1–MV11, which need the source module and the spec.
+- **The transform, the planner and the movement laws have a C++ twin, not a C one.** The hosted
+  library's `runtime/cpp/bcir_movement.cpp` (PORT-6) is the oracle's, case for case over 23,922
+  cases; its planner searches as the oracle does but prices through callbacks, which the parity test
+  serves from the oracle's own `price`, so no rail outside Python prices a movement plan yet. The C
+  twin holds the v3 wire laws on bytes, not MV1–MV11, which need the source module and the spec.
 - **No measurement on hardware.** The rows are exact counts over the plan model; nothing here was
   timed on a device with the banks the fixtures declare.
 

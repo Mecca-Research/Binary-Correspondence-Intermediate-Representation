@@ -126,7 +126,7 @@
       "expects": "test_if_expressions_take_the_branch_clang_takes_on_each_target",
       "label": "PO17 the oracle's tokenizer splits a prefixed character constant",
       "new": "",
-      "old": "    r\"|(?:u8|[LuU])'(?:\\\\.|[^'\\\\])*'\"  # a prefixed char: one token (C11 6.4.4.4), its `L` no macro (CF-PPARITH)\n",
+      "old": "    r\"|(?:u8|[LuU])'(?:\\\\.|[^'\\\\])*(?:'|\\\\)?\"  # a prefixed char: one token (C11 6.4.4.4), its `L` no macro (CF-PPARITH)\n",
       "path": "bcir/frontends/cfront/cpp.py"
     },
     {
@@ -216,22 +216,22 @@
     {
       "expects": "test_if_expressions_take_the_branch_clang_takes_on_each_target",
       "label": "PT6 the twin's `#if` evaluates the right of `&&` after 0",
-      "new": "    int rlive=live;",
-      "old": "    int rlive=live && !(!strcmp(op,\"&&\") && !lhs.v) && !(!strcmp(op,\"||\") && lhs.v);",
+      "new": "clive=f->live;",
+      "old": "clive=f->live && !(!strcmp(op,\"&&\") && !f->a.v) && !(!strcmp(op,\"||\") && f->a.v);",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
       "expects": "test_if_expressions_take_the_branch_clang_takes_on_each_target",
       "label": "PT7 the twin's `#if` evaluates the arm of `?:` not taken",
-      "new": "  ppv a=ce_comma(c,live,depth+1);",
-      "old": "  ppv a=ce_comma(c,live && k.v,depth+1);",
+      "new": "c->i++; f->pc=2; call=CE_COMMA; clive=f->live;",
+      "old": "c->i++; f->pc=2; call=CE_COMMA; clive=f->live && f->a.v;",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
       "expects": "test_if_expressions_take_the_branch_clang_takes_on_each_target",
       "label": "PT8 the twin's `#if` types `?:` by the arm taken alone",
-      "new": "  ppv r = k.v ? a : b;",
-      "old": "  ppv r = k.v ? a : b; r.u=a.u||b.u;",
+      "new": "{ ppv r = f->a.v ? f->b : ret; ret=r; }",
+      "old": "{ ppv r = f->a.v ? f->b : ret; r.u = f->b.u || ret.u; ret=r; }",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
@@ -258,15 +258,15 @@
     {
       "expects": "test_if_expressions_take_the_branch_clang_takes_on_each_target",
       "label": "PT12 the twin's `#if` reads `true` as 0",
-      "new": "  if(is_name(t)){ z.v=0; return z; }",
-      "old": "  if(is_name(t)){ z.v=!strcmp(t,\"true\"); return z; }",
+      "new": "else if(is_name(t)){ ret=z; ret.v=0; }",
+      "old": "else if(is_name(t)){ ret=z; ret.v=!strcmp(t,\"true\"); }",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
       "expects": "test_if_expressions_refused_for_one_reason_on_both_rails",
       "label": "PT13 the twin's `#if` takes an evaluated comma",
-      "new": "    if(0) ce_fail(c,PP_COMMA);",
-      "old": "    if(live) ce_fail(c,PP_COMMA);",
+      "new": "        if(0) ce_fail(c,PP_COMMA);",
+      "old": "        if(f->live) ce_fail(c,PP_COMMA);",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
@@ -293,8 +293,8 @@
     {
       "expects": "test_if_expressions_refused_for_one_reason_on_both_rails",
       "label": "PT17 the twin's `#if` nests parentheses without bound",
-      "new": "    if(0){ ce_fail(c,PP_DEEP); return z; }",
-      "old": "    if(depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); return z; }",
+      "new": "          if(0){ ce_fail(c,PP_DEEP); ret=z; break; }\n          f->pc=1; call=CE_COMMA;",
+      "old": "          if(f->depth>=PP_MAX_DEPTH){ ce_fail(c,PP_DEEP); ret=z; break; }\n          f->pc=1; call=CE_COMMA;",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
@@ -315,7 +315,7 @@
       "expects": "test_if_expressions_refused_for_one_reason_on_both_rails",
       "label": "PT20 the twin's `#if` negates INTMAX_MIN",
       "new": "if(0) ce_fail(c,PP_OVERFLOW);",
-      "old": "if(!v.u && v.v==1ull<<63 && live) ce_fail(c,PP_OVERFLOW);",
+      "old": "if(!ret.u && ret.v==1ull<<63 && f->live) ce_fail(c,PP_OVERFLOW);",
       "path": "runtime/c/bcir_cpp.c"
     },
     {
@@ -336,7 +336,7 @@
       "expects": "test_if_expressions_take_the_branch_clang_takes_on_each_target",
       "label": "PT23 the twin's tokenizer ends a number at a digit separator",
       "new": "    while (idc((unsigned char)s[*i]) || s[*i] == '.') {",
-      "old": "    while (idc((unsigned char)s[*i]) || s[*i] == '.' || s[*i] == '\\'') {",
+      "old": "    while (idc((unsigned char)s[*i]) || s[*i] == '.' || (s[*i] == '\\'' && idc((unsigned char)s[*i+1]))) {",
       "path": "runtime/c/bcir_cpp.c"
     }
   ]

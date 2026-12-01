@@ -57,6 +57,72 @@ static bcir_host_allocator fault_allocator(fault_state *state){
   fprintf(stderr,"memory-discipline check failed at %s:%d: %s\n",__FILE__,__LINE__,#condition); \
   return 1; } } while(0)
 
+/* A moving, poisoning allocator (the held-pointer class): every reallocation moves its block, and every byte a
+ * block leaves -- moved or released -- is overwritten and kept from reuse until the run ends. A pointer held into a
+ * table across that table's growth then reads poison, on every host and with no sanitizer, where the libc
+ * allocator would often have grown the block in place or left the old bytes readable: the defect is an answer that
+ * differs from the default allocator's, not a matter of luck (cfront_sec_tagrealloc.c, cfront_sec_envrealloc.c). */
+typedef union move_header {
+  struct { union move_header *next; size_t size; } h;
+  max_align_t align;                     /* the payload after the header keeps malloc's alignment */
+} move_header;
+
+typedef struct move_state {
+  move_header *retired;                  /* every block a reallocation or a release left, poisoned */
+  size_t live;
+  size_t moves;
+} move_state;
+
+enum { MOVE_POISON = 0xa5 };
+
+static void *move_allocate(void *opaque,size_t size){
+  move_state *state=(move_state *)opaque;
+  move_header *block;
+  if(size>SIZE_MAX-sizeof *block)return NULL;
+  block=(move_header *)malloc(sizeof *block+(size?size:1u));
+  if(!block)return NULL;
+  block->h.next=NULL;block->h.size=size;state->live++;
+  return block+1;
+}
+
+static void move_retire(move_state *state,move_header *block){
+  memset(block+1,MOVE_POISON,block->h.size);
+  block->h.next=state->retired;state->retired=block;
+}
+
+static void *move_reallocate(void *opaque,void *allocation,size_t size){
+  move_state *state=(move_state *)opaque;
+  move_header *old,*block;
+  if(!allocation)return move_allocate(opaque,size);
+  old=(move_header *)allocation-1;
+  if(size>SIZE_MAX-sizeof *block)return NULL;
+  block=(move_header *)malloc(sizeof *block+(size?size:1u));
+  if(!block)return NULL;                 /* a failed growth leaves the block where it was, as realloc does */
+  block->h.next=NULL;block->h.size=size;
+  memcpy(block+1,allocation,old->h.size<size?old->h.size:size);
+  move_retire(state,old);state->moves++;
+  return block+1;
+}
+
+static void move_deallocate(void *opaque,void *allocation){
+  move_state *state=(move_state *)opaque;
+  if(!allocation)return;
+  if(!state->live){fprintf(stderr,"allocator live-count underflow\n");abort();}
+  state->live--;
+  move_retire(state,(move_header *)allocation-1);
+}
+
+static void move_release(move_state *state){
+  while(state->retired){ move_header *next=state->retired->h.next; free(state->retired); state->retired=next; }
+}
+
+static bcir_host_allocator move_allocator(move_state *state){
+  bcir_host_allocator allocator;
+  allocator.context=state;allocator.allocate=move_allocate;
+  allocator.reallocate=move_reallocate;allocator.deallocate=move_deallocate;
+  return allocator;
+}
+
 static int checked_growth_test(void){
   fault_state state={0};
   bcir_host_allocator allocator=fault_allocator(&state);
@@ -599,7 +665,99 @@ static int channel_test(void){
   return 0;
 }
 
+/* One compile of `src` under `allocator` (NULL: the default), as its summary line or its refusal -- the verdict two
+ * allocators must agree on, emitted C included. */
+static int cfront_verdict(const char *src,const bcir_host_allocator *allocator,char *line,size_t cap,
+                          bcir_cfront_result *result){
+  bcir_cfront_context context;
+  CHECK(!bcir_cfront_context_init(&context,allocator));
+  bcir_cfront_result_init(result);
+  int rc=bcir_cfront_compile_context(&context,src,result);
+  if(rc) snprintf(line,cap,"PARSE-ERR %s",result->diag);
+  else bcir_cfront_summary(&result->unit,result->ok,line,cap);
+  bcir_cfront_context_destroy(&context);
+  return 0;
+}
+
+/* --cfront-moving <unit.c>...: each unit preprocessed, then compiled under the default allocator and under the
+ * moving one, which must agree -- the same verdict, summary, digest and emitted C, or the same refusal. A pointer
+ * the front end holds into one of its tables across that table's growth is what makes them differ. One unit prints
+ * its line (with the reallocations the moving run made, so a witness can show its tables grew); several print the
+ * count. */
+static int cfront_moving_test(int n,char **paths){
+  bcir_host_allocator heap=bcir_host_allocator_default();
+  size_t total_moves=0,compiled=0;
+  CHECK(n>0);
+  for(int k=0;k<n;k++){
+    /* a verdict is a summary line or `PARSE-ERR ` and the whole diagnostic (bcir_cfront_result.diag, 256 bytes) */
+    char base[1024],err[256],want[sizeof "PARSE-ERR "+256],got[sizeof "PARSE-ERR "+256];
+    char *raw=NULL,*src=NULL;
+    const char *slash=strrchr(paths[k],'/');
+    size_t blen=slash?(size_t)(slash-paths[k]):1u;
+    FILE *fp=fopen(paths[k],"rb");
+    CHECK(fp!=NULL);
+    const char *why=bcir_cpp_read_source(fp,&heap,&raw);
+    CHECK(!fclose(fp)&&!why);
+    CHECK(blen<sizeof base);
+    if(slash){ memcpy(base,paths[k],blen); base[blen]=0; } else { base[0]='.'; base[1]=0; }
+    int cpp_rc=bcir_cpp_run_alloc(raw,base,&src,NULL,err,sizeof err);
+    bcir_host_deallocate(&heap,raw);
+    if(cpp_rc){ if(n==1) printf("%s: CPP-ERR %s\n",paths[k],err); continue; }
+    bcir_cfront_result plain,moved;
+    move_state state={0};
+    bcir_host_allocator allocator=move_allocator(&state);
+    CHECK(!cfront_verdict(src,NULL,want,sizeof want,&plain));
+    CHECK(!cfront_verdict(src,&allocator,got,sizeof got,&moved));
+    bcir_host_deallocate(&heap,src);
+    if(strcmp(want,got)){
+      fprintf(stderr,"memory-discipline: %s differs under the moving allocator:\n  default: %s\n  moving:  %s\n",
+              paths[k],want,got);
+      return 1;
+    }
+    CHECK(plain.emitted_ok==moved.emitted_ok);
+    CHECK(!plain.emitted_ok || (plain.emitted_len==moved.emitted_len && !strcmp(plain.emitted,moved.emitted)));
+    compiled+=plain.emitted_ok?1u:0u;
+    bcir_cfront_free(&plain);bcir_cfront_free(&moved);
+    CHECK(state.live==0u);              /* every block the moving compile took, released */
+    move_release(&state);
+    total_moves+=state.moves;
+    if(n==1) printf("%s: moves=%zu %s\n",paths[k],state.moves,want);
+  }
+  printf("memory-discipline: cfront moving ok units=%d compiled=%zu moves=%zu\n",n,compiled,total_moves);
+  return 0;
+}
+
+/* --cfront-moving-in <dir> <list>: the units the file <list> names one to a line, each a file in <dir>, as
+ * --cfront-moving takes them. The corpus spelled out on a command line outgrew the 32,767 characters Windows gives
+ * one (CreateProcess), and a list written by the shell names each unit as the shell spells paths, which a native
+ * Windows program cannot open; a directory passed as an argument is converted for it, and bare names need no
+ * converting. A list it cannot read whole is refused, never run in part. */
+static int cfront_moving_in(const char *dir,const char *list){
+  enum { MAX_UNITS=2048 };
+  static char names[MAX_UNITS][512];
+  static char *paths[MAX_UNITS];
+  char line[256];
+  int n=0;
+  FILE *fp=fopen(list,"r");
+  CHECK(fp!=NULL);
+  while(fgets(line,sizeof line,fp)){
+    size_t len=strlen(line);
+    CHECK(len>0&&(line[len-1]=='\n'||feof(fp)));     /* a name longer than the line refused, not cut */
+    while(len&&(line[len-1]=='\n'||line[len-1]=='\r')) line[--len]=0;
+    if(!len) continue;
+    CHECK(n<MAX_UNITS);
+    CHECK(snprintf(names[n],sizeof names[n],"%s/%s",dir,line)<(int)sizeof names[n]);
+    paths[n]=names[n];
+    n++;
+  }
+  CHECK(!ferror(fp));
+  CHECK(!fclose(fp));
+  return cfront_moving_test(n,paths);
+}
+
 int main(int argc,char **argv){
+  if(argc>=3&&!strcmp(argv[1],"--cfront-moving")) return cfront_moving_test(argc-2,argv+2);
+  if(argc==4&&!strcmp(argv[1],"--cfront-moving-in")) return cfront_moving_in(argv[2],argv[3]);
   CHECK(argc==2&&argv[1]&&argv[1][0]);
   CHECK(!checked_growth_test());
   CHECK(!cfront_fault_test());

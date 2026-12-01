@@ -219,8 +219,8 @@
     {
       "expects": "test_case_labels_widths_and_constants_c_rejects_are_refused_alike_on_both_rails",
       "label": "KO30 the oracle folds a `long double` constant as a `double`",
-      "new": "    if len(text) > _FLOAT_SPELLING or text.startswith(\"__builtin_\"):\n        raise CLowerError(ICE_NOT)\n    v = _float_value(text[: len(text) - len(suffix)], *_FLOAT_FORMATS[suffix.replace(\"l\", \"\")])\n",
-      "old": "    if suffix == \"l\" or len(text) > _FLOAT_SPELLING or text.startswith(\"__builtin_\"):\n        raise CLowerError(ICE_NOT)\n    v = _float_value(text[: len(text) - len(suffix)], *_FLOAT_FORMATS[suffix])\n",
+      "new": "        text[-3:].lower() == \"f16\"\n        or len(text) > _FLOAT_SPELLING\n        or text.startswith(\"__builtin_\")\n    ):\n        raise CLowerError(ICE_NOT)\n    v = _float_value(text[: len(text) - len(suffix)], *_FLOAT_FORMATS[suffix.replace(\"l\", \"\")])\n",
+      "old": "        suffix == \"l\"\n        or text[-3:].lower() == \"f16\"\n        or len(text) > _FLOAT_SPELLING\n        or text.startswith(\"__builtin_\")\n    ):\n        raise CLowerError(ICE_NOT)\n    v = _float_value(text[: len(text) - len(suffix)], *_FLOAT_FORMATS[suffix])\n",
       "path": "bcir/frontends/cfront/lower.py"
     },
     {

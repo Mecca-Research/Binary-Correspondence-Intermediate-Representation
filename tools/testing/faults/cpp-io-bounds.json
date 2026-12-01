@@ -1,0 +1,196 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_io_bounds:_CXX",
+    "bcir.tests.test_cpp_io_bounds:test_the_cpp_bounds_are_the_oracles_on_the_native_training_step",
+    "bcir.tests.test_cpp_io_bounds:test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+    "bcir.tests.test_cpp_io_bounds:test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+    "bcir.tests.test_cpp_io_bounds:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO1 a negative capacity runs",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "  if (capacity < 0 || !d.sizes_ok) return BCIR_IO_ERR_INVALID;",
+      "new": "  if (!d.sizes_ok) return BCIR_IO_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO2 a size of 0 is taken",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (s.size < 1 || (k && o.sizes[by[k - 1]].rid == s.rid)) d.sizes_ok = false;",
+      "new": "    if (s.size < 0 || (k && o.sizes[by[k - 1]].rid == s.rid)) d.sizes_ok = false;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "IO3 a resource sized twice is taken",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (s.size < 1 || (k && o.sizes[by[k - 1]].rid == s.rid)) d.sizes_ok = false;",
+      "new": "    if (s.size < 1) d.sizes_ok = false;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO4 a step's working set is checked before its resources",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (i == d.unknown_at) return BCIR_IO_ERR_INVALID;\n    if (d.work[i] > capacity) return BCIR_IO_ERR_CANNOT_RUN;",
+      "new": "    if (d.work[i] > capacity) return BCIR_IO_ERR_CANNOT_RUN;\n    if (i == d.unknown_at) return BCIR_IO_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO5 the live-out set is never checked",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "  return d.live_ok ? BCIR_IO_OK : BCIR_IO_ERR_INVALID;",
+      "new": "  return BCIR_IO_OK;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO6 a step naming a resource twice reads it twice",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "        if (mark[r] == 2 * i + static_cast<size_t>(part)) continue;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO7 every read is a compulsory load",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "      if (!seen[d.idx[k]]) b.compulsory_loads += d.size[d.idx[k]];",
+      "new": "      b.compulsory_loads += d.size[d.idx[k]];"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO8 a value written first is loaded when it is read",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "      seen[r] = 1;\n",
+      "new": "      if (read) seen[r] = 1;\n"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO9 a live-out value never written is stored",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (written[r]) b.compulsory_stores += d.size[r];",
+      "new": "    b.compulsory_stores += d.size[r];"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO10 a value next written is counted live",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "      if (read && last[r] != SIZE_MAX && last[r] != i) {",
+      "new": "      if (last[r] != SIZE_MAX && last[r] != i) {"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO11 a value is live from the step after its access",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "        delta[last[r]] += d.size[r];",
+      "new": "        delta[last[r] + 1] += d.size[r];"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO12 the excesses are summed",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (live - capacity > b.capacity_excess) b.capacity_excess = live - capacity, b.at_step = static_cast<int64_t>(i);",
+      "new": "    if (live - capacity > 0) b.capacity_excess += live - capacity, b.at_step = static_cast<int64_t>(i);"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO13 a tie moves the excess to the later step",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (live - capacity > b.capacity_excess) b.capacity_excess = live - capacity, b.at_step = static_cast<int64_t>(i);",
+      "new": "    if (live - capacity >= b.capacity_excess && live > capacity) b.capacity_excess = live - capacity, b.at_step = static_cast<int64_t>(i);"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO14 an evicted dirty value is never stored",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "          if (!__builtin_add_overflow(c0, weight[resident & ~now & dirty & later], &c) &&",
+      "new": "          if (!__builtin_add_overflow(c0, int64_t{0}, &c) &&"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO15 an evicted dirty value no step needs is stored",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "          if (!__builtin_add_overflow(c0, weight[resident & ~now & dirty & later], &c) &&",
+      "new": "          if (!__builtin_add_overflow(c0, weight[resident & ~now & dirty], &c) &&"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO16 a value read where it is resident is loaded",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "              !__builtin_add_overflow(c, weight[reads & ~resident], &c)) {",
+      "new": "              !__builtin_add_overflow(c, weight[reads], &c)) {"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO17 the live-out values are never stored at the end",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "                               weight[static_cast<uint32_t>(st) & needed[d.steps]], &c))",
+      "new": "                               int64_t{0}, &c))"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO18 the optimum keeps every resident value",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "        if (!kept) break;",
+      "new": "        break;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "IO19 the optimum takes eleven resources",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "  if (m > BCIR_IO_OPTIMAL_LIMIT) return BCIR_IO_ERR_LIMIT;",
+      "new": "  if (m > BCIR_IO_OPTIMAL_LIMIT + 1) return BCIR_IO_ERR_LIMIT;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO20 each level's capacity is its own, not the faster levels' too",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "      if (__builtin_add_overflow(above, levels[k].capacity, &above)) return BCIR_IO_ERR_RANGE;",
+      "new": "      above = levels[k].capacity;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO21 a zero bandwidth refuses before the bound",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "      if ((status = check(d, above)) != BCIR_IO_OK) return status;\n      const int64_t traffic = pebble(d, above, &arena).total;\n      bcir_io_ratio bw{};\n      if (!input_ratio(levels[k].bandwidth, bw, status)) return status;\n      if (bw.num == 0) return BCIR_IO_ERR_INVALID;  // the oracle divides by the bandwidth\n",
+      "new": "      bcir_io_ratio bw{};\n      if (!input_ratio(levels[k].bandwidth, bw, status)) return status;\n      if (bw.num == 0) return BCIR_IO_ERR_INVALID;  // the oracle divides by the bandwidth\n      if ((status = check(d, above)) != BCIR_IO_OK) return status;\n      const int64_t traffic = pebble(d, above, &arena).total;\n"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO22 a zero peak is divided by",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "  if (p.num == 0) return BCIR_IO_ERR_INVALID;  // the oracle divides by the peak\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_native_training_step",
+      "label": "IO23 the roofline is the compute's alone",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    if (less(best, out[k])) best = out[k];",
+      "new": "    (void)less;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_refuse_what_the_oracle_refuses",
+      "label": "IO24 two negative rationals compare as their magnitudes",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "  return sx > 0 ? below : (!below && !equal);",
+      "new": "  return below;"
+    },
+    {
+      "expects": "test_the_cpp_bounds_are_the_oracles_on_the_oracle_tests_instances",
+      "label": "IO25 a term is left unreduced",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "  uint64_t g1 = gcd(mag(pq.num), mag(rs.num)), g2",
+      "new": "  uint64_t g1 = 1, g2"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "IO26 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_io_bounds.cpp",
+      "old": "    *bound = pebble(d, capacity, &arena);\n    return BCIR_IO_OK;\n  } catch (const std::bad_alloc &) {\n    return BCIR_IO_ERR_NOMEM;",
+      "new": "    *bound = pebble(d, capacity, &arena);\n    return BCIR_IO_OK;\n  } catch (const std::bad_alloc &) {\n    return BCIR_IO_ERR_INVALID;"
+    }
+  ]
+}

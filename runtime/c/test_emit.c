@@ -10,6 +10,7 @@
  *   emit <rules> <hex>            der | ber | jer | coer | {c,b}per-{a,u}; hex is the stream
  *   emitcap <rules> <cap> <hex>   the same with a deliberately small output buffer
  *   scratchcap <n>                cap the size scratch, to exercise SCRATCH_SHORT
+ *   depthcap <n>                  emit with max_depth n (32 until set), to reach TOO_DEEP at every depth
  *   constraint <node>             read back what the parser stored for one node
  *   enum <node>                   read back a node's extension marker and enumeration
  *
@@ -35,8 +36,8 @@
 #define MAX_MEMBERS 512
 #define MAX_CONSTRAINTS 64
 #define MAX_ENUMS 128
-#define MAX_OUT (1 << 20)
-#define MAX_SCRATCH 8192
+#define MAX_OUT (1 << 22) /* a JER document of 65,537 SEQUENCE OF components, whole */
+#define MAX_SCRATCH (1 << 18) /* a slot per visited node: a SEQUENCE OF of 2^18 elements, measured */
 
 static int hex_nibble(int c) {
   if (c >= '0' && c <= '9') return c - '0';
@@ -82,6 +83,7 @@ int main(void) {
   bcir_emit_diag diag;
   int have_plan = 0;
   size_t scratch_cap = MAX_SCRATCH;
+  uint32_t max_depth = 32;
 
   memset(&plan, 0, sizeof(plan));
   while (fgets(line, (int)sizeof(line), stdin) != NULL) {
@@ -168,6 +170,14 @@ int main(void) {
       continue;
     }
 
+    if (strcmp(op, "depthcap") == 0) {
+      unsigned long value = 0;
+      if (sscanf(line, "%31s %lu", op, &value) != 2 || value > 0xFFFFFFFFul) { printf("err 1 0 0\n"); continue; }
+      max_depth = (uint32_t)value;
+      printf("ok\n");
+      continue;
+    }
+
     if (strcmp(op, "emit") == 0 || strcmp(op, "emitcap") == 0) {
       char rules_name[16];
       unsigned long cap = MAX_OUT;
@@ -198,7 +208,7 @@ int main(void) {
       if (cap > MAX_OUT) cap = MAX_OUT;
 
       status = bcir_emit(&plan, rules, stream, (size_t)len, out, (size_t)cap, &written,
-                         scratch, scratch_cap, 32, &diag);
+                         scratch, scratch_cap, max_depth, &diag);
       if (status != BCIR_EMIT_OK) {
         printf("err %d %lu %lu\n", (int)status, (unsigned long)diag.offset,
                (unsigned long)diag.needed);

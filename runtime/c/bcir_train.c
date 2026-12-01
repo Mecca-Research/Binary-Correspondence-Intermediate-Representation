@@ -11,6 +11,13 @@
 #include <limits.h>
 #include <math.h>
 
+/* M17 stated in the source as well as in the flags: no floating-point contraction in this unit (C11 7.12.2), which the
+ * manifest's -ffp-contract=off also holds every build to. GCC does not implement the pragma and warns on it
+ * (-Wunknown-pragmas), so it reads the flag alone; Clang and the verified compiler's two rails read it here (CSUB-6b). */
+#if defined(__clang__) || !defined(__GNUC__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 static int tr_state_valid(const bcir_train_state *st) {
   if (!st || st->nf <= 0 || st->nf == INT_MAX || st->b <= 0 || !isfinite(st->lr) ||
       !st->X || !st->y || !st->w || !st->z || !st->act || !st->lossv || !st->grad)

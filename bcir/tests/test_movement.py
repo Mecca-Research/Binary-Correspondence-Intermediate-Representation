@@ -11,11 +11,13 @@ law. The v3 wire laws are driven on the Python codec here and on the C twin in
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 
 from bcir.abi.execution_plan_abi import decode_plan, encode_plan, plan_version
 from bcir.abi.streampack_abi import AbiError
 from bcir.gem.execution_plan import plan_from_realization
+from bcir.frontends.models.assessment import BankEnvelope, HardwareEnvelope, LinkEnvelope
 from bcir.kbcir.device_manifest import check_bank_moves
 from bcir.kbcir.movement import (
     MovementSpec,
@@ -26,6 +28,7 @@ from bcir.kbcir.movement import (
     races,
     replay_safe,
     site_choices,
+    transform,
     verify_movement,
     versions_of,
 )
@@ -330,3 +333,134 @@ def test_the_v3_wire_round_trips_and_its_laws_refuse_every_malformed_edge():
     assert raw[4] == 3
     raw[4] = 4
     assert pf.wire_refuses(pf.reseal(bytes(raw)))
+
+
+# --- the laws judge every transform, and the transform satisfies them (PORT-6) ---------------------------------------
+
+
+def test_a_forged_transform_is_answered_with_a_verdict():
+    """Three forgeries the laws once mis-answered: a remat edge re-pointed at a producer that wrote no version of what
+    it lands raised a KeyError; a phase declared twice hid its first copy's claim from the replay, which accepted it;
+    a move claim declared twice drew another law's finding. Each is now named."""
+    want = {
+        "remat.foreign_producer": ("MV7", "did not produce version"),
+        "phase.declared_twice": ("MV2", "is declared 2 times in the transform"),
+        "claim.declared_twice": ("MV3", "is declared 2 times in the transform"),
+    }
+    for name, src, spec, mod, plan in mf.forged_witnesses():
+        found = verify_movement(src, spec, mod, plan)
+        law, words = want[name]
+        assert any(d.law == law and words in d.message for d in found), (name, found)
+
+
+def test_a_compressed_copy_is_never_written():
+    """A tolerant claim that updates a compressible resource in place would write the lossy copy, and the writeback
+    would carry lossy bytes home: the transfer is not compressed. A reader that does not write it still is."""
+    m, spec, sites, _remat, compress = mf.port_witnesses()["in-place"]
+    tr = transform(m, spec, sites, compress=compress)
+    assert not any(mv.bits for mv in tr.moves) and any(
+        mv.coherence == "writeback" for mv in tr.moves
+    )
+    assert verify_movement(m, spec, tr.module, mf.described(tr)) == []
+    m2, spec2, sites2, _remat, compress2 = mf.port_witnesses()["compress-reader"]
+    tr2 = transform(m2, spec2, sites2, compress=compress2)
+    assert [mv.bits for mv in tr2.moves] == [8]
+
+
+def test_a_replay_never_reads_a_lossy_copy():
+    """A remat replayed where only a lossy copy of its producer's input stands would read what only a tolerant claim
+    may: the temporary is moved instead, and the plan the planner prices is lawful."""
+    m, spec, sites, remat, compress = mf.port_witnesses()["lossy-replay"]
+    h, theta = mf.target_and_theta()
+    pm = price(m, spec, sites, h, theta, remat=remat, compress=compress)
+    assert [(mv.kind, mv.rid) for mv in pm.transform.moves] == [("compressed", 1), ("direct", 2)]
+    assert verify_movement(m, spec, pm.transform.module, execution_plan_of(pm, h)) == []
+
+
+def test_a_copy_unordered_phases_share_is_read_after_it_lands():
+    """Two phases the module leaves unordered both read one resource in the same bank: the first lands the copy and
+    the second reuses it, so the second runs after the landing (it raced it before)."""
+    m, spec, sites, _remat, _compress = mf.port_witnesses()["fan-out"]
+    tr = transform(m, spec, sites)
+    landing = next(pid for pid, (role, anchor) in tr.roles.items() if role == "in" and anchor == 0)
+    assert landing in tr.module.phase_map()[1].deps
+    assert races(tr.module) == [] and verify_movement(m, spec, tr.module, mf.described(tr)) == []
+
+
+def test_a_pinned_claim_keeps_the_specs_site_restriction():
+    """A claim that touches a device register is pinned to its home; a spec that allows it only elsewhere leaves it
+    nowhere to run, and the transform refuses the choice rather than one the laws refuse."""
+    _name, module, spec = next(f for f in mf.fixtures() if f[0] == "device")
+    pinned = replace(spec, sites=((10, ("hbm",)),))
+    assert site_choices(module, pinned)[10] == ()
+    try:
+        transform(module, pinned)
+    except ValueError as exc:
+        assert "may not run in" in str(exc), exc
+    else:
+        raise AssertionError("a pinned claim was placed outside the spec's sites")
+
+
+def test_every_fitted_transform_of_a_race_free_module_is_lawful():
+    """The transform is correctness-neutral and checked: over generated modules, specs and choices, every transform the
+    capacity loop accepts from a module with no race, described by its own edges, satisfies MV1-MV11."""
+    rng = random.Random(41)
+    lawful = 0
+    for name, module, spec in mf.generated_corpus(41, 60):
+        if races(module):
+            continue  # the version a racing claim reads is the dispatch's to choose; MV4 refuses the source too
+        for sites, remat, compress in mf.generated_choices(rng, module, spec, 4):
+            tr = mf.fitted(module, spec, sites, remat, compress)
+            if tr is None:
+                continue
+            found = verify_movement(module, spec, tr.module, mf.described(tr))
+            assert found == [], (name, sites, remat, compress, [d.message for d in found])
+            lawful += 1
+    assert lawful >= 150, lawful
+
+
+def test_a_claim_that_names_a_resource_twice_writes_it_once():
+    """A partial write that names its resource twice is a legal program (the R-laws accept it), and its identity
+    transform is lawful: the second name is judged against what the copy held before the claim ran, not against the
+    version the first name landed."""
+    m, spec, _sites, _remat, _compress = mf.port_witnesses()["twice"]
+    assert verify_all(m) == []
+    tr = transform(m, spec)
+    assert tr.module == m and verify_movement(m, spec, tr.module, mf.described(tr)) == []
+
+
+def test_an_exact_reload_after_a_lossy_copy_is_forced():
+    """A tolerant reader takes a compressed copy into HBM; a later exact reader in RAM is reached only by staging
+    through HBM, which lands an exact copy of the same version there. The lossy copy could not have served it: the
+    reload is forced, not thrash."""
+    m, spec, sites, _remat, compress = mf.port_witnesses()["staged-lossy"]
+    tr = mf.fitted(m, spec, sites, compress=compress)
+    kinds = [(mv.kind, mv.src_bank, mv.dst_bank) for mv in tr.moves]
+    assert kinds == [
+        ("compressed", "vram", "hbm"),
+        ("staged", "vram", "hbm"),
+        ("staged", "hbm", "ram"),
+    ], kinds
+    assert verify_movement(m, spec, tr.module, mf.described(tr)) == []
+
+
+def test_a_site_is_never_a_device_bank():
+    """A claim runs in a memory bank: a spec whose site restriction names a device register file is refused (a claim
+    run there would make copies in an isolated domain, which MV1 refuses)."""
+    hw = mf.hardware(mmio=True)
+    try:
+        MovementSpec(hw, sites=((10, ("ram", "regs")),))
+    except ValueError as exc:
+        assert "device bank" in str(exc), exc
+    else:
+        raise AssertionError("a site restriction named a device bank")
+    assert MovementSpec(hw, sites=((10, ("ram", "hbm")),)).sites_for(10) == ("ram", "hbm")
+
+
+def test_a_producer_of_two_resources_is_never_replayed():
+    """A remat replays one claim to land one copy: a producer that writes two resources would land a second, which
+    no edge carries, so the recomputable temporary is moved instead -- and the transform is lawful."""
+    m, spec, sites, remat, _compress = mf.port_witnesses()["two-writes"]
+    tr = mf.fitted(m, spec, sites, remat)
+    assert [(mv.kind, mv.rid) for mv in tr.moves] == [("direct", 2)]
+    assert verify_movement(m, spec, tr.module, mf.described(tr)) == []

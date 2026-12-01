@@ -1,0 +1,67 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_c_cfront:_CC",
+    "bcir.tests.test_c_cfront:test_a_conditional_group_is_structured_alike_on_both_rails"
+  ],
+  "faults": [
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG1 the oracle takes a second #else",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "            if top[3]:\n                raise CPPError(f\"#{op} after #else\")",
+      "new": "            if False:\n                raise CPPError(f\"#{op} after #else\")"
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG2 the oracle marks no #else read",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "                top[3] = True\n",
+      "new": ""
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG3 the oracle nests a file's groups one deeper than the twin",
+      "path": "bcir/frontends/cfront/cpp.py",
+      "old": "            if len(cond) >= MAX_COND_NESTING:",
+      "new": "            if len(cond) > MAX_COND_NESTING:"
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG4 the twin takes a second #else",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "if(F->cs[F->ncs-1].seen_else){if(err&&errcap)",
+      "new": "if(0&&F->cs[F->ncs-1].seen_else){if(err&&errcap)"
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG5 the twin calls a stray #else unexpected",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "snprintf(err,errcap,\"#%s without #if\",dir)",
+      "new": "snprintf(err,errcap,\"unexpected #%s\",dir)"
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG6 the twin calls a stray #endif unexpected",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "snprintf(err,errcap,\"#endif without #if\")",
+      "new": "snprintf(err,errcap,\"unexpected #endif\")"
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG7 the twin names no file for an unterminated #if",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "snprintf(err,errcap,\"unterminated #if in %s\",F->file)",
+      "new": "snprintf(err,errcap,\"unterminated #if%s\",\"\")"
+    },
+    {
+      "expects": "test_a_conditional_group_is_structured_alike_on_both_rails",
+      "label": "PG8 the twin refuses a group past the bound before its own operand",
+      "path": "runtime/c/bcir_cpp.c",
+      "old": "        if(state->limit_error){if(err&&errcap)snprintf(err,errcap,\"%s\",state->limit_error);goto fail;}\n        if(F->ncs>=64){",
+      "new": "        if(F->ncs>=64){"
+    }
+  ]
+}

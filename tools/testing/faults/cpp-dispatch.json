@@ -1,0 +1,252 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_dispatch:_CXX",
+    "bcir.tests.test_cpp_dispatch:test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+    "bcir.tests.test_cpp_dispatch:test_the_cpp_table_is_the_oracles_whole",
+    "bcir.tests.test_cpp_dispatch:test_the_cpp_census_law_is_the_oracles",
+    "bcir.tests.test_cpp_dispatch:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP1 a heuristic request is searched",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (r.requested == 4) {\n    Decision d = made(r, r.budget, BCIR_DP_FAST, fast, 4);",
+      "new": "  if (false) {\n    Decision d = made(r, r.budget, BCIR_DP_FAST, fast, 4);"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP2 a zero budget is searched",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (r.budget == 0) {\n    Decision d = made(r, 0, BCIR_DP_FAST, fast, 4);",
+      "new": "  if (false) {\n    Decision d = made(r, 0, BCIR_DP_FAST, fast, 4);"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP3 the measured rail needs no workload",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    if (!r.workload) {",
+      "new": "    if (false) {"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP4 the measured rail needs no evidence",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    } else if (r.evidence == 0) {",
+      "new": "    } else if (false) {"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP5 a kind with no measured solver is measured",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    } else if (!measured.solver) {",
+      "new": "    } else if (false) {"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP6 the bounded size is exclusive",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (r.size <= kBounded[r.kind]) {",
+      "new": "  if (r.size < kBounded[r.kind]) {"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP7 a bounded size off by one",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "constexpr int64_t kBounded[5] = {int64_t{1} << 62, 64, 512, 12, 4};",
+      "new": "constexpr int64_t kBounded[5] = {int64_t{1} << 62, 64, 512, 13, 4};"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP8 the proof unit's last word is the whole unit",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "        .s(unit ? unit + 1 : proof.units)",
+      "new": "        .s(proof.units)"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP9 a closed gap is searched",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (gap == 0) {\n    Decision d = made(r, 0, BCIR_DP_FAST, fast, 1);",
+      "new": "  if (false) {\n    Decision d = made(r, 0, BCIR_DP_FAST, fast, 1);"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP10 a gap that repays no unit is searched",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (budget == 0) {\n    Decision d = made(r, 0, BCIR_DP_FAST, fast, 2);",
+      "new": "  if (false) {\n    Decision d = made(r, 0, BCIR_DP_FAST, fast, 2);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "DP11 the price is printed unreduced",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  num = v->price_num / g;\n  den = v->price_den / g;",
+      "new": "  num = v->price_num;\n  den = v->price_den;\n  (void)g;"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP12 the gap's worth is granted past the request",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  return huge ? requested : std::min(requested, a);",
+      "new": "  return huge ? requested : a;"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP13 a product past 128 bits repays nothing",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    huge = true;  // at least 2^128 / num > 2^65\n    return INT64_MAX;",
+      "new": "    huge = false;\n    return 0;"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP14 a quotient past 63 bits is taken",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (q.hi || q.lo > static_cast<uint64_t>(INT64_MAX)) {",
+      "new": "  if (q.hi) {"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP15 the product's middle carry is dropped",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  return {p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32), (mid << 32) | (p00 & 0xFFFFFFFFu)};",
+      "new": "  return {p11 + (p01 >> 32) + (p10 >> 32), (mid << 32) | (p00 & 0xFFFFFFFFu)};"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP16 the division keeps a remainder equal to the divisor",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    if (r >= d) {\n      r -= d;",
+      "new": "    if (r > d) {\n      r -= d;"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP17 an unsound bound is searched",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (base.rail != BCIR_DP_PROOF) return emit(base, decision);\n  if (lower_bound > incumbent) return BCIR_DP_ERR_UNSOUND;\n",
+      "new": "  if (base.rail != BCIR_DP_PROOF) return emit(base, decision);\n"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP18 an unsound bound refuses a request the table does not search",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  const Decision base = law(r);\n  if (base.rail != BCIR_DP_PROOF) return emit(base, decision);\n  if (lower_bound > incumbent) return BCIR_DP_ERR_UNSOUND;\n",
+      "new": "  if (lower_bound > incumbent) return BCIR_DP_ERR_UNSOUND;\n  const Decision base = law(r);\n  if (base.rail != BCIR_DP_PROOF) return emit(base, decision);\n"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP19 priced_budget takes an unsound bound",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (!budget || !value_ok(value, num, den)) return BCIR_DP_ERR_INVALID;\n  if (lower_bound > incumbent) return BCIR_DP_ERR_UNSOUND;\n",
+      "new": "  if (!budget || !value_ok(value, num, den)) return BCIR_DP_ERR_INVALID;\n"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP20 a negative execution count is taken",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (!v || v->executions < 0 || v->price_num < 1 || v->price_den < 1) return false;",
+      "new": "  if (!v || v->price_num < 1 || v->price_den < 1) return false;"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP21 an empty workload digest is taken",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "r->budget >= 0 && (!r->workload || r->workload[0] != '\\0') && r->evidence >= 0;",
+      "new": "r->budget >= 0 && r->evidence >= 0;"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP22 a negative size is taken",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "r->requested <= 4 && r->size >= 0 &&",
+      "new": "r->requested <= 4 &&"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP23 the measured rail spends no budget",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "      d = made(r, r.budget, BCIR_DP_MEASURED, measured, 3);",
+      "new": "      d = made(r, 0, BCIR_DP_MEASURED, measured, 3);"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP24 the priced reason names the request's budget",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "      .s(\") = \")\n      .i(budget)",
+      "new": "      .s(\") = \")\n      .i(r.budget)"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP25 the stated gap's worth is the gap",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "        .u(mul64(static_cast<uint64_t>(value->executions), gap))",
+      "new": "        .u({0, gap})"
+    },
+    {
+      "expects": "test_the_cpp_law_is_the_oracles_on_the_planners_requests",
+      "label": "DP26 a gap priced out is a heuristic",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    *stop = BCIR_DP_STOP_VALUE;\n    *granted = 2;",
+      "new": "    *stop = BCIR_DP_STOP_HEURISTIC;\n    *granted = 4;"
+    },
+    {
+      "expects": "test_the_cpp_table_is_the_oracles_whole",
+      "label": "DP27 a cell of the table names the fast rail's unit",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "{{\"optimize_scheduled\", \"trials\"}, {\"exact_selection\", \"assignments\"}",
+      "new": "{{\"optimize_scheduled\", \"trials\"}, {\"exact_selection\", \"trials\"}"
+    },
+    {
+      "expects": "test_the_cpp_census_law_is_the_oracles",
+      "label": "DP28 the order is compared unsorted",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  std::sort(sb.begin(), sb.end());\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_census_law_is_the_oracles",
+      "label": "DP29 a member the order lacks is never named",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    if (!in(sb, a[k])) removed.push_back(k);",
+      "new": "    if (!in(sa, a[k])) removed.push_back(k);"
+    },
+    {
+      "expects": "test_the_cpp_census_law_is_the_oracles",
+      "label": "DP30 a member the census lacks is never named",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "    if (!in(sa, b[k])) added.push_back(k);",
+      "new": "    if (!in(sb, b[k])) added.push_back(k);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "DP31 an empty order is no ranker",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (!order) return BCIR_DP_OK;  // no ranker: the census in its own order",
+      "new": "  if (!order || !m) return BCIR_DP_OK;  // no ranker: the census in its own order"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "DP32 short index buffers are taken",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (removed.size() > error.cap_removed || added.size() > error.cap_added ||",
+      "new": "  if (false ||"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "DP33 a reason with no room for its NUL is written",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  if (d.reason.n >= out->cap_reason || !out->reason) {",
+      "new": "  if (d.reason.n > out->cap_reason || !out->reason) {"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "DP34 a refused allocation is a defect, not NOMEM",
+      "path": "runtime/cpp/bcir_dispatch.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_DP_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_DP_ERR_INVALID;"
+    }
+  ]
+}

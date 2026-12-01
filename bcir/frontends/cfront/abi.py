@@ -43,7 +43,10 @@ class TargetABI:
     triple alone no longer fixes one. i386 Linux is the psABI's `i686` baseline: x87 arithmetic, so `<float.h>`'s
     `FLT_EVAL_METHOD` is 2 -- what GCC 13's `-m32` and Clang 18 give, and the x87 code `llc` (18 and 23) emits for
     the triple with no `-mcpu`. Clang 23 takes `pentium4` as that triple's default (SSE2, `FLT_EVAL_METHOD` 0), so a
-    Clang asked about this target is asked with `-march=i686`. Empty elsewhere, where Clang 18 and 23 agree."""
+    Clang asked about this target is asked with `-march=i686`. Empty elsewhere, where Clang 18 and 23 agree.
+    `float16`: the target has the 2-byte floating types `_Float16` and `__bf16` (CSUB-6d), as Clang 18 and 23 give
+    them: every target here but i386 Linux, whose `i686` baseline has no SSE2 -- "_Float16 is not supported on this
+    target", Clang and GCC 13 both."""
 
     name: str  # short id, e.g. "x86_64-linux"
     triple: str  # the Clang target triple (for `-target` / provenance)
@@ -60,6 +63,7 @@ class TargetABI:
     enum_unsigned: bool = True
     char_signed: bool = True
     march: str = ""
+    float16: bool = True
 
     @property
     def clang_target(self) -> list[str]:
@@ -130,6 +134,7 @@ TARGETS: dict[str, TargetABI] = {
         atomic_promote_size=8,
         eight_byte_align=4,
         march="i686",
+        float16=False,
     ),
 }
 
