@@ -28,6 +28,8 @@ from bcir.frontends.cfront.lower import (
     ATTR_VENDOR,
     GENERIC_NONE,
     ORDER_RUNTIME,
+    SIZEOF_CALL_UNKNOWN,
+    TYPEOF_FN,
     ROW_ADDR,
     ROW_CAST_INDEX,
     ROW_PTR_ELEM,
@@ -6128,9 +6130,8 @@ def test_lvalue_assignment_as_value_extended_forms():
     """§5.9 (#lvassignexpr): an assignment whose target is an ARRAY ELEMENT `a[i]`, a pointer DEREF `*p`, or a
     NESTED member `o.in.x` -- used as a VALUE (`(a[i]=v)+1`, `(*p=v)*2`, chained `a[0]=b[0]=v`) -- yields the
     stored/converted value (the once-resolved lvalue re-read). Extends the single-level-scalar-member case
-    (#memassignexpr). Behaviour-equivalent to Clang on both rails; a VOLATILE/MMIO lvalue stays a fallback
-    (the re-read would be an extra observable access), and a bitfield / array-of-structs target stays a
-    follow-on."""
+    (#memassignexpr). Behaviour-equivalent to Clang on both rails. A VOLATILE/MMIO lvalue, a fallback until CSUB-7,
+    gives the value stored with no second access (the re-read would be an extra observable access)."""
     from bcir.frontends.cfront import compile_unit
     from bcir.frontends.cfront.lower import CLowerError
 
@@ -6150,15 +6151,14 @@ def test_lvalue_assignment_as_value_extended_forms():
         ).equivalence
         == "match"
     )
-    # a VOLATILE lvalue as a value falls back (the re-read would be an extra MMIO access)
-    try:
-        compile_unit(
-            "struct R{volatile unsigned reg;}; unsigned f(volatile struct R *r, unsigned v){ return (r->reg=v)+1u; }",
-            check_clang=False,
-        )
-        assert False, "a volatile lvalue-as-value should fall back"
-    except CLowerError:
-        pass
+    # a VOLATILE lvalue as a value gives the value stored: one access, the store, and no re-read (CSUB-7)
+    r = compile_unit(
+        "struct R{volatile unsigned reg;}; unsigned f(volatile struct R *r, unsigned v){ return (r->reg=v)+1u; }",
+        check_clang=False,
+    )
+    claims = r.lowered.functions["f"].claims
+    store = max(i for i, c in enumerate(claims) if c.op == "c.store")
+    assert r.is_clean and not any(c.op == "c.load" for c in claims[store:]), [c.op for c in claims]
 
 
 @_requires_cc
@@ -15825,6 +15825,95 @@ def test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails():
         assert _lowers_alike(exe, value) == _lowers_alike(exe, spelled), (value, spelled)
 
 
+# CSUB-8: the splits the C subset audit recorded, closed alike on both rails. A store, an assignment value or a step
+# through the pointer a call returns, `h()->n = 1u` (the oracle lowered it, the twin refused it in every position);
+# `typeof` of a call -- its callee's declared return -- and of a `?:` -- its arms' common type -- (the twin lowered each,
+# the oracle refused it, and the twin's `typeof` of a call returning `int8_t` or `bool` was an `int`); `sizeof` of a call
+# to a <string.h> or <ctype.h> routine, its declared result (both had refused it, in different words). What stays
+# refused is refused in one set of words: `typeof` of a function designator (the twin had lowered it to a pointer its
+# verifier refused), and `sizeof` of a call to a routine whose result neither rail knows.
+_CSUB8_HDR = (
+    "#include <stdint.h>\n#include <stdbool.h>\n#include <string.h>\n#include <ctype.h>\n#include <stdlib.h>\n"
+    "struct t { uint32_t n; uint32_t m; };\nstruct p2 { int32_t x; int32_t y; };\n"
+    "static struct t g0 = {1, 2};\nstatic uint32_t buf[4];\n"
+    "static struct t *h(void){ return &g0; }\nstatic uint32_t *row(void){ return buf; }\n"
+    "static int64_t w(uint32_t x){ return -(int64_t)x; }\nstatic int8_t n8(uint32_t x){ return (int8_t)x; }\n"
+    "static double d(uint32_t x){ return x * 0.5; }\nstatic bool b(uint32_t x){ return x & 1u; }\n"
+    "static struct p2 mk(uint32_t x){ struct p2 r = {(int32_t)x, -1}; return r; }\n"
+    "int32_t proto(int32_t);\nint32_t proto(int32_t v){ return v - 1; }\n"
+)
+_CSUB8_LOWERED = tuple(
+    _CSUB8_HDR + "uint32_t f(uint32_t k){ " + body + " }\n"
+    for body in (
+        # through the pointer a call returns: a store, a compound one, a value, a step
+        "g0.n = 0u; g0.m = 0u; h()->n = k; h()->m += k; return g0.n + g0.m;",
+        "g0.n = 1u; g0.m = 2u; uint32_t r = (h()->n += k) + (h()->m = 3u); return r + g0.n + g0.m;",
+        "g0.n = k; g0.m = 2u; h()->m++; uint32_t a = ++h()->n; uint32_t c = h()->m--; return a + c + g0.m + g0.n;",
+        "buf[0] = 0; row()[1] = k; row()[2] = 7u; row()[2] += k; ++row()[0];"
+        " return buf[0] + buf[1] + buf[2] + (row()[3] = 5u);",
+        # `typeof` of a call: the callee's declared return
+        "__typeof__(w(k)) r = w(k); return (uint32_t)(r >> 40) + (uint32_t)_Generic(r, int64_t: 1, default: 2);",
+        "__typeof__(n8(k)) r = n8(k); return (uint32_t)(r >> 1) + (uint32_t)_Generic(r, int8_t: 1, default: 2);",
+        "__typeof__(d(k)) r = d(k); return (uint32_t)(r * 2.0) + (uint32_t)sizeof r;",
+        "__typeof__(b(k)) r = b(k); return (uint32_t)r + (uint32_t)_Generic(r, bool: 1, default: 2);",
+        "__typeof__(mk(k)) r = mk(k); return (uint32_t)r.x + (uint32_t)r.y;",
+        "__typeof__(row()) p = row(); p[k & 3u] = k; return buf[k & 3u] + (uint32_t)sizeof p;",
+        "__typeof__(proto(1)) r = proto((int32_t)k); return (uint32_t)(r >> 1);",
+        # ... and of a `?:`: its arms' common type
+        "__typeof__(k ? k : 1u) r = k; return r + 1u;",
+        "uint8_t a = (uint8_t)k, c = 2; __typeof__(k & 1u ? a : c) r = a; return (uint32_t)_Generic(r, int: 1, default: 2) + (uint32_t)r;",
+        "int32_t s = -3; __typeof__(k ? s : -1) r = s; return (uint32_t)(r >> 1) + k;",
+        "__typeof__(k ? buf : row()) p = buf; return *p + k;",
+        "double x = 1.5; __typeof__(k ? x : 1) r = x; return (uint32_t)(r * 2.0) + k;",
+        # `sizeof` of a call to a libc routine: its declared result
+        'char s[8] = "abc"; return (uint32_t)sizeof(strlen(s)) + (uint32_t)sizeof strcmp(s, s) + k;',
+        "char s[8]; return (uint32_t)sizeof(memcpy(s, s, 1)) + (uint32_t)sizeof(strchr(s, 'a')) + (uint32_t)sizeof(*strchr(s, 'a')) + k;",
+        "return (uint32_t)sizeof(toupper((int)k)) + (uint32_t)sizeof(memchr(\"ab\", 'a', 2)) + k;",
+    )
+)
+_CSUB8_REFUSED = tuple(
+    (_CSUB8_HDR + "uint32_t f(uint32_t k){ " + body + " }\n", why)
+    for body, why in (
+        ("typeof(w) *fp = w; return (uint32_t)fp(k);", TYPEOF_FN),
+        ("typeof(&w) fp = &w; return (uint32_t)fp(k);", TYPEOF_FN),
+        ("typeof(proto) *fp = proto; return (uint32_t)fp((int32_t)k);", TYPEOF_FN),
+        ("return (uint32_t)sizeof(malloc(4)) + k;", SIZEOF_CALL_UNKNOWN),
+    )
+)
+
+
+def test_the_recorded_splits_close_alike_on_both_rails():
+    """CSUB-8. A store, a compound store, an assignment value and a step through the pointer a call returns --
+    `h()->n = k`, `row()[i] += k`, `(h()->m = 3u)`, `++h()->n` -- lower alike: the oracle lowered each, the twin refused
+    each. `typeof` of a call is its callee's declared return (an `int64_t`, an `int8_t`, a `double`, a `bool`, a struct,
+    a pointer, a prototype's) and of a `?:` its arms' common type, as the value path types the select: the oracle had
+    refused both, and the twin had typed a call returning `int8_t` or `bool` as an `int`. `sizeof` of a call to a
+    <string.h> or <ctype.h> routine measures its declared result: both rails had refused it, in different words. Each
+    unit lowers alike, each rail's emit runs as Clang's build of the source and compiles as C11 strictly. `typeof` of a
+    function designator, which the twin had lowered to a pointer its own verifier refused, and `sizeof` of a call whose
+    callee declares no result, stay refused alike, in one set of words."""
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    with tempfile.TemporaryDirectory() as d:
+        for n, src in enumerate(_CSUB8_LOWERED):
+            assert _clang_c23_accepts(src) in (True, None), src[-300:]
+            summary, r, entry = _oracle(src)
+            assert " ok=1 " in summary, (src[-300:], summary)
+            if exe is None:
+                continue
+            path = os.path.join(d, f"s{n}.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (src[-300:], twin_summary, summary)
+            emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
+            for rail, emit in emits.items():
+                assert _equiv(src, emit, entry) == "MATCH", (rail, src[-300:], emit[-600:])
+            _emits_compile_strictly(d, src, emits)
+    for src, why in _CSUB8_REFUSED:
+        assert _clang_c23_accepts(src) in (True, None), src[-300:]
+        _refused_alike(exe, src, why, phase="PARSE")
+
+
 # CSUB-7: an assignment or a step used as a value. A pointer member, element or `*pp` stepped as a value is its sum, the
 # pointer stored (CSUB-7a). An assignment to device storage -- a volatile object, a member of one, storage a volatile
 # member shares a struct with; by name, through a pointer, a loaded pointer or a cast -- gives the value stored,
@@ -17643,9 +17732,18 @@ _ATOMIC_FLAG_LOWERED = (
         "  return r + (uint32_t)first * 11u + (uint32_t)second * 17u + (uint32_t)sizeof(atomic_flag) * 13u\n"
         "         + (uint32_t)sizeof(struct ring) * 19u; }\n"
     ),
+    # an order read at run time, a variable's (CSUB-8; refused alike as a follow-on until then)
+    (
+        "#include <stdint.h>\n#include <stdbool.h>\n#include <stdatomic.h>\n"
+        "static atomic_flag lock = ATOMIC_FLAG_INIT;\n"
+        "uint32_t f(uint32_t k){ atomic_flag *l = &lock;\n"
+        "  memory_order o = (k & 1u) ? memory_order_release : memory_order_seq_cst;\n"
+        "  bool was = atomic_flag_test_and_set_explicit(l, (k & 2u) ? memory_order_acquire : memory_order_relaxed);\n"
+        "  atomic_flag_clear_explicit(l, o); return (uint32_t)was * 3u + k; }\n"
+    ),
 )
-# ... refused alike, in the oracle's words: an order a clear does not take, a variable order, and a call of either
-# operation with as many arguments as the other form has
+# ... refused alike, in the oracle's words: an order a clear does not take, and a call of either operation with as many
+# arguments as the other form has
 _ATOMIC_FLAG_REFUSED = tuple(
     (
         "#include <stdint.h>\n#include <stdatomic.h>\nstatic atomic_flag f = ATOMIC_FLAG_INIT;\n"
@@ -17655,7 +17753,6 @@ _ATOMIC_FLAG_REFUSED = tuple(
     for call, why in (
         ("atomic_flag_clear_explicit(&f, memory_order_acquire)", "a memory order this atomic operation does not take"),
         ("atomic_flag_clear_explicit(&f, memory_order_acq_rel)", "a memory order this atomic operation does not take"),
-        ("atomic_flag_clear_explicit(&f, o)", "an atomic operation's memory order is a constant"),
         ("atomic_flag_clear()", "too few arguments to function call"),
         ("atomic_flag_test_and_set_explicit(&f)", "too few arguments to function call"),
         ("atomic_flag_test_and_set(&f, memory_order_relaxed)", "too many arguments to function call"),

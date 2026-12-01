@@ -768,6 +768,12 @@ GENERIC_NONE = "no _Generic association matches the controlling expression's typ
 # 7.17.7) -- the twin's CC_ORDER_INVALID -- or a value read at run time, which Clang honours as it finds it: the
 # claim's immediate is then ORDER_RUNTIME and the value is a read of the claim, after its operands (CSUB-8)
 ATOMIC_ORDER_INVALID = "a memory order this atomic operation does not take"
+# `typeof` of a function designator, `typeof(f)` or `typeof(&f)`: a function type whose parameters neither rail types
+# yet, refused in one set of words -- the twin had lowered it to a mistyped pointer its verifier refused (CSUB-8)
+TYPEOF_FN = "typeof of a function designator is not supported"
+# `sizeof` of a call whose callee declares no result -- no definition, prototype, function pointer or libc routine both
+# rails know (`_libc_ret`) -- in one set of words (the twin's CC_SIZEOF_CALL_UNKNOWN; CSUB-8)
+SIZEOF_CALL_UNKNOWN = "sizeof of a call to a function whose return type is unknown"
 ORDER_RUNTIME = 6
 ARGC_MANY = "too many arguments to function call"
 
@@ -2088,6 +2094,10 @@ class _FuncLowerer:
             elem = self._resolve_type(replace(tref, array=(), row_ptr=False))
             return replace(pointer(elem, self.abi), shape=tuple(tref.array))
         if tref.typeof_var:  # `typeof(var)` -> the in-scope variable's type
+            if tref.typeof_var not in self.env and (
+                tref.typeof_var in self.func_rets or tref.typeof_var in self.protos
+            ):
+                raise CLowerError(TYPEOF_FN)
             if tref.typeof_var not in self.env:
                 raise CLowerError(f"typeof of unknown variable {tref.typeof_var!r}")
             base = self.env[tref.typeof_var][1]
@@ -3289,8 +3299,9 @@ class _FuncLowerer:
         """The static C type of an expression, computed WITHOUT evaluating or emitting it -- the operand
         of `typeof` is unevaluated (like `sizeof`). Mirrors the result types `_rvalue` assigns its temps,
         so `typeof(expr)` resolves to exactly the type Clang gives the expression. Scoped to the forms
-        whose type both rails infer identically (the twin reads it off a speculatively-lowered value);
-        calls / address-of / ternary are a deferred follow-on (raised here rather than silently mistyped)."""
+        whose type both rails infer identically (the twin reads it off a speculatively-lowered value): a call
+        is its callee's declared return and a `?:` its arms' common type, as the value path types them
+        (CSUB-8); the address of a function stays refused (raised here rather than silently mistyped)."""
         if isinstance(node, cast.IntLit):
             return self._lit_type(node)
         if isinstance(node, cast.FloatLit):
@@ -3326,9 +3337,7 @@ class _FuncLowerer:
                 # `&f`, as `typeof(f)`: a function's parameters are not typed here (a follow-on)
                 o = node.operand
                 if self._designator(o) is not None:
-                    raise CLowerError(
-                        f"typeof of this expression form ({type(node).__name__}) is not yet supported"
-                    )
+                    raise CLowerError(TYPEOF_FN)
                 return pointer(self._type_of(o), self.abi)
             if node.op in ("!", "__real__", "__imag__"):
                 t = self._type_of(node.operand)
@@ -3369,6 +3378,36 @@ class _FuncLowerer:
             if node.stmts and isinstance(node.stmts[-1], cast.ExprStmt):
                 return self._type_of(node.stmts[-1].expr)
             return scalar("void")
+        if isinstance(node, (cast.CallExpr, cast.CallPtr)):  # the callee's declared return (CSUB-8)
+            rt = self._call_ret(node)
+            if rt is not None:
+                return rt
+        if isinstance(node, cast.Ternary):  # the select's type, as the value path gives it (CSUB-8)
+            return self._select_type(node)
+        raise CLowerError(
+            f"typeof of this expression form ({type(node).__name__}) is not yet supported"
+        )
+
+    def _select_type(self, node: cast.Ternary) -> CType:
+        """The type of `c ? a : b`, unevaluated (`typeof`, CSUB-8): its arms' usual arithmetic conversions, a pointer
+        arm's pointer (an array arm decayed), or the struct both arms are -- the type `_rvalue` gives the select.
+        A function-designator arm is refused, as `typeof(f)` is."""
+        ta, tb = self._operand_type(node.then), self._operand_type(node.els)
+        if _multidim(ta) or _multidim(tb):
+            raise CLowerError("a multi-dimensional array operand of `?:` is not yet supported")
+        if (ta.is_integer or ta.is_float) and (tb.is_integer or tb.is_float):
+            return self._bin_result_type_ct("+", ta, tb)
+        pa, pb = self._arith_decay(ta), self._arith_decay(tb)
+        if pa is not None and pa.kind == "pointer":
+            return pa
+        if pb is not None and pb.kind == "pointer":
+            return pb
+        if ta.is_aggregate or tb.is_aggregate:
+            if (ta.kind, ta.name) != (tb.kind, tb.name):
+                raise CLowerError(
+                    "the arms of `?:` are a struct or union and a value of another type"
+                )
+            return unqualified(ta)
         raise CLowerError(
             f"typeof of this expression form ({type(node).__name__}) is not yet supported"
         )
@@ -3530,16 +3569,29 @@ class _FuncLowerer:
                 ret = fpt.of if fpt.kind == "funcptr" else None
             elif ret is None and node.callee in self.protos:
                 ret = self.protos[node.callee][0]
+            elif (
+                ret is None
+            ):  # a libc routine both rails call by name: its declared result (CSUB-8)
+                ret = self._libc_ret(node.callee)
             if ret is None:
-                raise CLowerError(
-                    f"sizeof of a call to {node.callee!r}: its return type is unknown"
-                )
+                raise CLowerError(SIZEOF_CALL_UNKNOWN)
             return ret
         if isinstance(node, (cast.SizeOf, cast.AlignOf)):
             return scalar("size_t", self.abi)
         if isinstance(node, cast.Generic):
             return self._sizeof_type(self._generic_select(node))
         return self._type_of(node)
+
+    def _libc_ret(self, name: str) -> "CType | None":
+        """The declared result of a libc routine both rails call by name -- a <string.h> routine (`_STRING_TYPED`,
+        `_STRING_MEM`) or a <ctype.h> one -- or None: what `sizeof` of a call to it measures (CSUB-8). The twin's
+        `libc_ret`. A unit's own definition of the name is in `func_rets`, found first."""
+        spelled = _LIBC_TYPED.get(name) or ("void *" if name in _STRING_MEM else None)
+        if spelled is None:
+            return None
+        if spelled.endswith("*"):
+            return pointer(scalar(spelled[:-1].strip(), self.abi), self.abi)
+        return scalar(spelled, self.abi)
 
     def _type_key(self, t: CType):
         """A canonical, comparable identity for a type used by `_Generic` matching (C11 §6.5.1.1, after

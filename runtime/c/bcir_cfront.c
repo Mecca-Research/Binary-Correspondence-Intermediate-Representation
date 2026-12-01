@@ -1077,6 +1077,8 @@ static int p_type(CC *c, bcir_ctype *ty, int *sidx);          /* fwd: typeof(typ
 static int p_cast_type(CC *c, bcir_ctype *ty, int *si);       /* fwd: a type name, a function pointer's too (CF-RTFP) */
 static int fp_name_dims(CC *c, bcir_ctype *ty, long long *dims, int *n, int cap);   /* fwd: its dimensions (CF-RTFP) */
 static venv *lookup(CC *c, const tok *t);                     /* fwd: typeof(variable) resolves its type */
+static const bcir_ctype *declared_ret(CC *c, const tok *name);  /* fwd: typeof of a call, of a function (CSUB-8) */
+static int group_end(CC *c, int k);                             /* fwd: past a balanced group */
 static int p_typeof_expr(CC *c, bcir_ctype *ty, int *sidx);   /* fwd: typeof(expression) -- speculative lower */
 static int typeof_array(CC *c, bcir_ctype *ty, int *sidx);    /* fwd: typeof of an array object -- the array */
 static int res_sig(CC *c, uint32_t rid);   /* fwd: the function type a function-pointer value points at */
@@ -1153,6 +1155,8 @@ static int td_ptr_qual(CC *c, bcir_ctype *ty, int cst, int vol){
 /* `typeof` of an array whose size is no constant: a VLA, or `extern T a[];` -- its type has no size an object could
  * take, and neither rail can spell the VLA it would declare (the oracle's `TYPEOF_UNSIZED`) */
 #define CC_TYPEOF_UNSIZED "typeof of an array of unknown or variable length is not supported"
+#define CC_TYPEOF_FN "typeof of a function designator is not supported"   /* the oracle's TYPEOF_FN (CSUB-8) */
+#define CC_SIZEOF_CALL_UNKNOWN "sizeof of a call to a function whose return type is unknown"   /* SIZEOF_CALL_UNKNOWN */
 /* a pointer to the array a `typeof` names (`typeof(a) *p`, `(typeof(a) *)q`): a pointer to an array, which no
  * declaration the value model writes can spell -- as a typedef'd array's (`a pointer to a typedef'd array`) */
 #define CC_TYPEOF_ARR_PTR "a pointer to a typeof'd array is not supported"
@@ -1258,6 +1262,11 @@ static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
         if(arr<0) return 1;
         if(!arr){
         venv *v = (isk(c,T_ID) && tok_is(tat(c,c->i+1),")")) ? lookup(c,pk(c)) : NULL;
+        { int k=c->i+(tok_is(pk(c),"&")?1:0);                           /* `typeof(f)`, `typeof(&f)` of a function:
+                                                       * refused in the oracle's words, not mistyped (CSUB-8) */
+          const tok *fn=tat(c,k);
+          if(!v && fn->k==T_ID && tok_is(tat(c,k+1),")") && !lookup(c,fn) && find_global(c,fn->s,fn->n)<0
+             && declared_ret(c,fn)){ fail(c,CC_TYPEOF_FN); return 1; } }
         if(v){ c->i++; *ty=v->type; *sidx=v->sidx; }                    /* a bare in-scope variable -- exact type */
         else { if(p_typeof_expr(c,ty,sidx)) return 1;                    /* any other operand -- speculative lower */
           if(c->typeof_row){ fail(c,CC_ROW_VALUE); return 1; } } } }     /* of a row: the array it is, which the
@@ -3057,6 +3066,15 @@ static void spec_end(CC *c, const spec_mark *m){
   }
 }
 static int p_typeof_expr(CC *c, bcir_ctype *ty, int *sidx){
+  /* `typeof(f(...))`, a direct call of a declared function: its declared return, read off the declaration and nothing
+   * lowered -- the operand is unevaluated -- as the oracle's `_call_ret` reads it (CSUB-8). The call's value temp had
+   * typed it, which an `int8_t` or a `bool` return does not keep. */
+  { const tok *t0=pk(c);
+    if(t0->k==T_ID && tok_is(tat(c,c->i+1),"(") && !lookup(c,t0) && find_global(c,t0->s,t0->n)<0){
+      int j=group_end(c,c->i+1); const bcir_ctype *rt=j && tok_is(tat(c,j),")") ? declared_ret(c,t0) : NULL;
+      if(rt){ *ty=*rt; ty->nadims=0;
+        *sidx = rt->kind==1 || rt->ptr_to_struct ? find_struct(c,rt->tag,(int)strlen(rt->tag)) : -1;
+        c->typeof_row=0; c->i=j; return c->failed; } } }
   spec_mark m; spec_begin(c,&m);
   c->row_rid=0;
   uint32_t v=p_expr(c);                                  /* parse + speculatively lower the operand */
@@ -4671,6 +4689,16 @@ static int chain_end(CC *c, int j){
       while(tat(c,j)->k!=T_END && d){ char k0=tat(c,j)->s[0]; if(k0=='[')d++; else if(k0==']')d--; j++; } continue; }
     return j; }
 }
+/* The pointer member a base pointer `r` stands for -- what `plv_chain` and the store walk take -- described from the
+ * resource: its pointee's width, sign, class, qualifiers, depth and struct. One description for every base: `(*q)`, a
+ * cast's value, a call's result (CSUB-8). */
+static void ptr_base_field(CC *c, const bcir_resource *r, field *pf){
+  memset(pf,0,sizeof *pf); pf->sidx=-1; pf->elem_sidx=-1;
+  pf->is_ptr=1; pf->size=cc_abi(c)->pointer_size; pf->access_bytes=pf->size;
+  pf->ptee_size=r->elem_bytes?(int)r->elem_bytes:4; pf->signd=r->is_signed; pf->ptee_float=r->is_float;
+  pf->ptee_volatile=r->is_volatile; pf->ptee_atomic=r->is_atomic; pf->ptee_plain_char=r->is_plain_char;
+  pf->ptee_depth=r->ptr_depth?r->ptr_depth:1; pf->ptee_sidx=agg_sidx(c,r->agg);
+}
 static int paren_deref_base(CC *c, uint32_t *ptr, field *pf){
   int len=paren_base_len(c,c->i); if(!len) return 0;
   uint32_t p;
@@ -4686,11 +4714,29 @@ static int paren_deref_base(CC *c, uint32_t *ptr, field *pf){
     if(!cr || cr->kind!=BCIR_RK_POINTER || cr->is_funcptr){ fail(c,"unsupported base expression Cast"); return 0; }
     if(cr->row_n){ fail(c,CC_ROW_CAST_INDEX); return 0; } }   /* `((T (*)[N])p)[k]`: a row, no element (CSUB-2f) */
   const bcir_resource *r=res_of(c->fn,p); if(!r){ fail(c,CC_DEREF_NOT); return 0; }
-  memset(pf,0,sizeof *pf); pf->sidx=-1; pf->elem_sidx=-1;
-  pf->is_ptr=1; pf->size=cc_abi(c)->pointer_size; pf->access_bytes=pf->size;
-  pf->ptee_size=r->elem_bytes?(int)r->elem_bytes:4; pf->signd=r->is_signed; pf->ptee_float=r->is_float;
-  pf->ptee_volatile=r->is_volatile; pf->ptee_atomic=r->is_atomic; pf->ptee_plain_char=r->is_plain_char;
-  pf->ptee_depth=r->ptr_depth?r->ptr_depth:1; pf->ptee_sidx=agg_sidx(c,r->agg);
+  ptr_base_field(c,r,pf);
+  *ptr=p; return 1;
+}
+/* `f(...)->m`, `f(...)[i]` at `k`: a direct call of a declared function returning a pointer, followed by `->` or `[` --
+ * the tokens through the call's `)`, or 0. A store's, an assignment value's or a step's base, as the oracle's `_addr`
+ * takes a call's value (CSUB-8: the oracle lowered `h()->n = 1u` and the twin had refused it in every position). An
+ * object of the name -- a function pointer, a table -- is no direct call. Nothing is consumed or lowered. */
+static int call_base_len(CC *c, int k){
+  const tok *t=tat(c,k); if(t->k!=T_ID || !tok_is(tat(c,k+1),"(")) return 0;
+  if(lookup(c,t) || find_global(c,t->s,t->n)>=0) return 0;
+  const bcir_ctype *rt=declared_ret(c,t); if(!rt || rt->kind!=2) return 0;
+  int j=group_end(c,k+1); if(!j || (!tok_is(tat(c,j),"->") && !tok_is(tat(c,j),"["))) return 0;
+  return j-k;
+}
+static uint32_t p_call(CC *c, const tok *name);   /* fwd: a direct call, the cursor at its `(` */
+/* ... its call lowered, and the pointer it returns described as `paren_deref_base` describes a base's. */
+static int call_ptr_base(CC *c, uint32_t *ptr, field *pf){
+  if(!call_base_len(c,c->i)) return 0;
+  tok id=*pk(c); c->i++;
+  uint32_t p=p_call(c,&id); if(c->failed) return 0;
+  const bcir_resource *r=res_of(c->fn,p);
+  if(!r || r->kind!=BCIR_RK_POINTER || r->is_funcptr){ fail(c,CC_DEREF_NOT); return 0; }
+  ptr_base_field(c,r,pf);
   *ptr=p; return 1;
 }
 /* An object reached through a loaded pointer (plv_chain, below): its kind, the base, the member and the index. */
@@ -6107,6 +6153,22 @@ static int szt_elem(szt *t){
   if(e->ptr_to_struct){ e->ptr_to_struct=0; e->kind=1; } else e->kind=0;
   return 1;
 }
+/* The declared result of a libc routine both rails call by name -- a <string.h> routine (`string_read`,
+ * `is_string_mem`) or a <ctype.h> one (`ctype_call`) -- a unit's own definition aside: what `sizeof` of a call to it
+ * measures (CSUB-8: both rails had refused it, in different words). The oracle's `_libc_ret`. 0 for any other. */
+static int libc_ret(CC *c, const tok *id, bcir_ctype *rt){
+  if(unit_defines(c,id)) return 0;
+  int sr=string_read(id->s,id->n);
+  if(!sr && ctype_call(id->s,id->n)) sr=1;
+  if(!sr && is_string_mem(id->s,id->n)) sr=2;
+  if(!sr) return 0;
+  memset(rt,0,sizeof *rt);
+  if(sr==1){ rt->size=4; rt->signd=1; }                              /* an `int` */
+  else if(sr==3) rt->size=cc_abi(c)->pointer_size;                  /* `strlen`'s `size_t` */
+  else { rt->kind=2; rt->ptr_depth=1;                                /* a `void *`, a `char *` */
+    if(sr==4){ rt->size=1; rt->signd=1; rt->is_plain_char=1; } }
+  return 1;
+}
 /* A name: a local or a parameter (its env entry and resource: an array's dimensions, a VLA's runtime size), or
  * a file-scope object (its declaration, every dimension). An enumerator, a constant or an undeclared name is
  * lowered; a function designator is refused (C11 6.5.3.4p1). */
@@ -6125,8 +6187,8 @@ static int sz_name(CC *c, szt *t){
     } else if(oty) return 0;                         /* a call of an object that is no function: lowered (and refused) */
     else {
       const bcir_ctype *cr=declared_ret(c,&id);     /* a prototype declares it as a definition does */
-      if(!cr){ fail(c,"sizeof of a call to a function whose return type is unknown"); return -1; }
-      rt=*cr;
+      if(cr) rt=*cr;
+      else if(!libc_ret(c,&id,&rt)){ fail(c,CC_SIZEOF_CALL_UNKNOWN); return -1; }   /* a libc routine's (CSUB-8) */
     }
     memset(t,0,sizeof *t); t->ty=rt; t->si=-1;
     if(rt.kind==1 || rt.ptr_to_struct) t->si=find_struct(c,rt.tag,(int)strlen(rt.tag));
@@ -8017,6 +8079,16 @@ static BCIR_NOINLINE int deref_rvalue_assign_value(CC *c, uint32_t *out){
 }
 static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_assign's frame (BCIR_NOINLINE) */
   int save=c->i;
+  if(call_base_len(c,c->i)){                          /* `x = (h()->n = v)`: through the pointer a call returns (CSUB-8) */
+    const tok *aop=tat(c,chain_end(c,c->i+call_base_len(c,c->i)));
+    if(tok_is(aop,"=") || is_compound_op(aop)){
+      uint32_t dp; field df; plv lv;
+      if(!call_ptr_base(c,&dp,&df)) return 0;
+      int ok=plv_chain(c,dp,df.ptee_sidx,df,&lv);
+      if(c->failed) return 0;
+      const tok *op=pk(c);
+      if(!ok || !(tok_is(op,"=") || is_compound_op(op))){ fail(c,"unsupported store through a call's result"); return 0; }
+      *out=plv_assign_value(c,&lv); return 1; } }
   if(paren_base_len(c,c->i)){                         /* `x = ((*q)->m = v)` of a `T **` (CSUB-2e, A6), and a cast
                                                        * base's, `((T *)p)[i] = v` (CSUB-5c) */
     const tok *aop=tat(c,chain_end(c,c->i+paren_base_len(c,c->i)));
@@ -8573,6 +8645,20 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
         if(c->failed) return 0;
         if(!ok || !incdec_settle(c,pre,dsave)){
           c->fn->n_res=s_res;c->fn->n_claims=s_cl;c->rid=s_rid;c->cid=s_cid;c->cl_ctr=s_clc; c->i=dsave; return 0; }
+        *out=plv_incdec(c,&lv,pre,dch); return 1; } } }
+  { int pre=(is(c,"++")||is(c,"--")), at=c->i+pre, cb=call_base_len(c,at);   /* `h()->n++`, `++h()->n`: through the
+                                                          * pointer a call returns (CSUB-8) */
+    if(cb){
+      const tok *tj=tat(c,chain_end(c,at+cb));
+      int post=tj->k==T_PUN && tj->n==2 && (tj->s[0]=='+'||tj->s[0]=='-') && tj->s[1]==tj->s[0];
+      if(pre || post){
+        char dch=pre?pk(c)->s[0]:tj->s[0]; int dsave=c->i;
+        if(pre) c->i++;
+        uint32_t dp; field df; plv lv;
+        if(!call_ptr_base(c,&dp,&df)) return 0;
+        int ok=plv_step_chain(c,dp,df.ptee_sidx,df,&lv);
+        if(c->failed) return 0;
+        if(!ok || !incdec_settle(c,pre,dsave)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }
         *out=plv_incdec(c,&lv,pre,dch); return 1; } } }
   if(is(c,"++")||is(c,"--")){ prefix=1; ch=pk(c)->s[0]; }   /* a PREFIX `++`/`--` -- the operand follows */
   else if(isk(c,T_ID)){
@@ -10383,6 +10469,10 @@ static void p_stmt_inner(CC *c) {
                                                        * `T **` (CSUB-2e, A6): the store through the pointer `*q` holds;
                                                        * `((char *)b)[len] = 0`, through a cast's value (CSUB-5c) */
     uint32_t dp; field df; if(!paren_deref_base(c,&dp,&df)) return;
+    store_through_ptr(c,dp,df.ptee_sidx,df); eat(c,";"); return; }
+  if(call_base_len(c,c->i) && member_is_store(c,c->i+call_base_len(c,c->i))){   /* `h()->n = v`, `h()[i] OP= v`: the
+                                                       * store through the pointer a call returns (CSUB-8) */
+    uint32_t dp; field df; if(!call_ptr_base(c,&dp,&df)) return;
     store_through_ptr(c,dp,df.ptee_sidx,df); eat(c,";"); return; }
   if(is(c,"*")){
     int save=c->i; c->i++;
