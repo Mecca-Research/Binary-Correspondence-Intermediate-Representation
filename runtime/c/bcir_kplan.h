@@ -202,6 +202,40 @@ BCIR_NODISCARD bcir_status bcir_kp_plan_budgeted(const bcir_kp_input *in, const 
                                                  size_t cap, size_t *out_len,
                                                  uint32_t *infeasible_claim, size_t *labels_kept);
 
+/* ---- the Pareto front (N14): kbcir.rcsp's pareto_plans ------------------------------------------
+ *
+ * Every non-dominated plan over (score, the `dims` dimensions): the label DP above with those dimensions tracked in
+ * the caller's order (a repeat is a second coordinate) and none capped; the front is the last column's labels in
+ * the stable (score, resources) order, each kept unless one before it dominates it -- rcsp.pareto_plans' sort and
+ * `_insert`, plan for plan. The plans are BKPR records of bcir_kp_realization_size octets each, back to back by
+ * rising (score, resources), *n_plans of them and *out_len octets in all; an empty module's front is its one empty
+ * plan. Refused: more than BCIR_KP_BUDGET_MAX dimensions or one past cost.DIMS (BCIR_ERR_PLANNER); label storage
+ * short or absent, no n_plans or out_len, and an output shorter than the front (BCIR_ERR_NOSPACE, with *n_plans the
+ * front's size when the DP ran: the caller's sizing answer); a plan's value no BKPR field holds (OVERFLOW). Every
+ * refusal zeroes the output. */
+BCIR_NODISCARD bcir_status bcir_kp_pareto(const bcir_kp_input *in, const uint32_t *dims, size_t n_dims,
+                                          void *scratch, size_t scratch_len, void *labels, size_t labels_len,
+                                          uint8_t *out, size_t cap, size_t *out_len, size_t *n_plans);
+
+/* ---- D-R2 over a planner record (N11): kbcir.device_manifest's check_bank_moves ----------------------
+ *
+ * A claim whose operand resources span two memory tiers -- RAM, VRAM, NVM, CXL, HBM; a resource the record leaves
+ * undeclared never counts, nor one whose domain's bit is in `exempt_mask` (MMIO's, 1u << 3, the oracle's default)
+ * -- must be an explicit `mem.move.*` op with exactly one read and one write. Each finding names the claim's record
+ * index and id, BCIR_KP_MOVE_IMPLICIT (no mem.move) or BCIR_KP_MOVE_ARITY (a mem.move of another arity), and the
+ * tiers its operands span as a mask of domain bits; in record order (phases, then their claims: the module's), the
+ * oracle's message order. Returns how many findings there are; at most `cap` are written. The record is one
+ * bcir_kp_decode_input admitted. */
+#define BCIR_KP_MOVE_IMPLICIT 1u
+#define BCIR_KP_MOVE_ARITY    2u
+
+typedef struct bcir_kp_move_finding {
+  uint32_t claim, id, kind, tiers;
+} bcir_kp_move_finding;
+
+size_t bcir_kp_check_bank_moves(const bcir_kp_input *in, uint32_t exempt_mask, bcir_kp_move_finding *out,
+                                size_t cap);
+
 #define BCIR_KP_BINDING_MAGIC       "BKPB"
 #define BCIR_KP_BINDING_HEADER_SIZE 32u
 #define BCIR_KP_PLAN_NAME_MAX       65535u

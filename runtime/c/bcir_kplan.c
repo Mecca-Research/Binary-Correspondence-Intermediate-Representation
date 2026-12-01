@@ -903,9 +903,11 @@ typedef struct kp_budget {
   uint32_t k;
   uint8_t dim[BCIR_KP_BUDGET_MAX];
   kp_u128 cap[BCIR_KP_BUDGET_MAX];
+  int uncapped;            /* the Pareto front's run: the dimensions tracked, none capped */
   kp_u128 *lab;
   size_t n, max;          /* labels held; the most the storage holds */
   size_t prev_lo, prev_hi; /* the column before's labels */
+  size_t front;            /* the Pareto front's plans (bcir_kp_pareto) */
 } kp_budget;
 
 static kp_u128 *kp_lab(const kp_budget *B, size_t i) { return B->lab + i * (2u + B->k); }
@@ -954,6 +956,77 @@ static bcir_status kp_run(const bcir_kp_input *in, kp_budget *B, void *scratch, 
 bcir_status bcir_kp_plan(const bcir_kp_input *in, void *scratch, size_t scratch_len,
                          uint8_t *out, size_t cap, size_t *out_len) {
   return kp_run(in, NULL, scratch, scratch_len, out, cap, out_len, NULL);
+}
+
+bcir_status bcir_kp_pareto(const bcir_kp_input *in, const uint32_t *dims, size_t n_dims, void *scratch,
+                           size_t scratch_len, void *labels, size_t labels_len, uint8_t *out, size_t cap,
+                           size_t *out_len, size_t *n_plans) {
+  if (out_len) *out_len = 0;
+  if (n_plans) *n_plans = 0;
+  kp_budget B;
+  kp_zero((uint8_t *)&B, sizeof B);
+  /* the dimensions: cost.DIMS indices, in the caller's order (a repeat is a second coordinate, as in Python) */
+  int bad = n_dims > BCIR_KP_BUDGET_MAX || (n_dims && !dims);
+  for (size_t t = 0; !bad && t < n_dims; t++)
+    if (dims[t] >= (uint32_t)D_N) bad = 1;
+  if (bad) {
+    if (out && cap) kp_zero(out, cap);
+    return BCIR_ERR_PLANNER;
+  }
+  if (!n_plans || !labels) {
+    if (out && cap) kp_zero(out, cap);
+    return BCIR_ERR_NOSPACE;
+  }
+  B.k = (uint32_t)n_dims;
+  B.uncapped = 1;
+  for (size_t t = 0; t < n_dims; t++) B.dim[t] = (uint8_t)dims[t];
+  size_t stride = (2u + n_dims) * sizeof(kp_u128);
+  size_t pad = (size_t)((16u - ((uintptr_t)labels & 15u)) & 15u);
+  B.lab = (kp_u128 *)(void *)((uint8_t *)labels + (labels_len >= pad ? pad : 0u));
+  B.max = labels_len >= pad ? (labels_len - pad) / stride : 0u;
+  if (B.max > (size_t)KP_SOURCE - 1u) B.max = (size_t)KP_SOURCE - 1u;
+  if (B.max < 2u) {
+    if (out && cap) kp_zero(out, cap);
+    return BCIR_ERR_NOSPACE;
+  }
+  bcir_status st = kp_run(in, &B, scratch, scratch_len, out, cap, out_len, NULL);
+  *n_plans = B.front;
+  return st;
+}
+
+size_t bcir_kp_check_bank_moves(const bcir_kp_input *in, uint32_t exempt_mask, bcir_kp_move_finding *out,
+                                size_t cap) {
+  static const char move[] = "mem.move.";
+  if (!in || !in->data) return 0;
+  size_t n = 0;
+  uint64_t ref = 0;
+  for (uint32_t c = 0; c < in->n_claims; c++) {
+    const uint8_t *cl = in->data + in->off_claims + (size_t)BCIR_KP_CLAIM_SIZE * c;
+    uint32_t n_rd = CL_NRD(cl), n_wr = CL_NWR(cl), tiers = 0;
+    for (uint32_t k = 0; k < n_rd + n_wr; k++) {
+      uint32_t r = kp_rd32(in->data + in->off_refs + 4u * (size_t)(ref + k));
+      const uint8_t *res = in->data + in->off_resources + (size_t)BCIR_KP_RESOURCE_SIZE * r;
+      if (!res[0] || res[1] == DOM_MMIO || ((exempt_mask >> res[1]) & 1u)) continue; /* not a memory tier */
+      tiers |= 1u << res[1];
+    }
+    ref += (uint64_t)n_rd + n_wr;
+    if (!(tiers & (tiers - 1u))) continue; /* one tier at most */
+    size_t off = in->off_ops, len;
+    for (uint32_t i = 0; i < CL_OP(cl); i++) off += kp_rd16(in->data + in->off_op_lens + 2u * (size_t)i);
+    len = kp_rd16(in->data + in->off_op_lens + 2u * (size_t)CL_OP(cl));
+    int is_move = len >= sizeof move - 1u;
+    for (size_t i = 0; is_move && i < sizeof move - 1u; i++) is_move = in->data[off + i] == (uint8_t)move[i];
+    uint32_t kind = !is_move ? BCIR_KP_MOVE_IMPLICIT : (n_rd != 1u || n_wr != 1u) ? BCIR_KP_MOVE_ARITY : 0u;
+    if (!kind) continue;
+    if (out && n < cap) {
+      out[n].claim = c;
+      out[n].id = CL_ID(cl);
+      out[n].kind = kind;
+      out[n].tiers = tiers;
+    }
+    n++;
+  }
+  return n;
 }
 
 size_t bcir_kp_label_bytes(size_t n_caps, size_t labels) {
@@ -1034,7 +1107,7 @@ static int kp_label_column(kp_ctx *x, kp_budget *B, uint32_t pos, const uint8_t 
       int over = 0;
       for (uint32_t t = 0; t < B->k; t++) {
         nw[2u + t] = kp_add(pl ? pl[2u + t] : kp_u(0), fuse ? rf[t] : rp[t]);
-        if (kp_lt(B->cap[t], nw[2u + t])) over = 1; /* R(pi) would exceed B: cut */
+        if (!B->uncapped && kp_lt(B->cap[t], nw[2u + t])) over = 1; /* R(pi) would exceed B: cut */
       }
       if (over) continue;
       nw[1].lo = (uint64_t)(pl ? (uint32_t)p : KP_SOURCE) | ((uint64_t)i << 32) |
@@ -1046,6 +1119,114 @@ static int kp_label_column(kp_ctx *x, kp_budget *B, uint32_t pos, const uint8_t 
   B->prev_lo = lo;
   B->prev_hi = B->n;
   return 1;
+}
+
+/* The realization of the path x->s[chosen] holds, `score` its total, into out[0, need): each chosen row
+ * re-derived, its cost the edge the path took. OVERFLOW (out left for the caller to zero) for a value no
+ * signed 64-bit field holds. */
+static bcir_status kp_write(kp_ctx *x, const bcir_kp_input *in, kp_u128 score, uint8_t *out, size_t need) {
+  if (!kp_fits63(score)) return BCIR_ERR_OVERFLOW;
+  kp_zero(out, need);
+  out[0] = 'B';
+  out[1] = 'K';
+  out[2] = 'P';
+  out[3] = 'R';
+  kp_wr32(out + 8, in->n_claims);
+  kp_wr64(out + 16, score.lo);
+  uint32_t prev_width = 0;
+  for (uint32_t j = 0; j < in->n_claims; j++) {
+    uint32_t c = S32(x->L.pos_claim, j);
+    const uint8_t *cl = kp_claim(x, c);
+    uint32_t ref0 = S32(x->L.cl_ref, c), bw, lat;
+    int ham;
+    kp_factors(x, cl, ref0, &bw, &lat, &ham);
+    kp_spec specs[BCIR_KP_ROWS_MAX];
+    (void)kp_specs(x, cl, ham, specs);
+    const kp_spec *sp = &specs[x->s[x->L.chosen + j]];
+    kp_u128 base[D_N], plain, fused;
+    kp_base(x, cl, sp, bw, lat, x->s[x->L.pos_mode + j], base);
+    kp_edge(x, base, x->hot && sp->width >= 16u, &plain, &fused);
+    int shares = j > 0 && kp_shares_reads(x, S32(x->L.pos_claim, j - 1u), c);
+    kp_u128 cost = j > 0 && prev_width > 1u && sp->width > 1u && shares ? fused : plain;
+    uint8_t *step = out + BCIR_KP_REALIZATION_HEADER_SIZE + (size_t)BCIR_KP_STEP_SIZE * j;
+    if (!kp_fits63(cost)) return BCIR_ERR_OVERFLOW;
+    for (unsigned i = 0; i < D_N; i++) {
+      if (!kp_fits63(base[i])) return BCIR_ERR_OVERFLOW;
+      kp_wr64(step + 24 + 8u * i, base[i].lo);
+    }
+    kp_wr32(step, CL_ID(cl));
+    kp_wr32(step + 4, kp_rd32(in->data + in->off_phases + 12u * (size_t)S32(x->L.pos_phase, j)));
+    kp_wr32(step + 8, sp->width);
+    step[12] = sp->lane;
+    step[13] = sp->name;
+    kp_wr16(step + 14, sp->code); /* PX-3b-2: the measured alternative (0: its own) */
+    if (sp->code) out[4] = (uint8_t)BCIR_KP_VERSION_MEASURED;
+    kp_wr64(step + 16, cost.lo);
+    prev_width = sp->width;
+  }
+  size_t body = need - BCIR_KP_CRC_SIZE;
+  kp_wr32(out + body, bcir_crc32(out, body));
+  return BCIR_OK;
+}
+
+/* Label a precedes label b in rcsp.pareto_plans' stable sort by (score, resources). */
+static int kp_before(const kp_budget *B, size_t a, size_t b) {
+  if (kp_lex_lt(B, kp_lab(B, a), kp_lab(B, b))) return 1;
+  if (kp_lex_lt(B, kp_lab(B, b), kp_lab(B, a))) return 0;
+  return a < b;
+}
+
+/* bcir_kp_pareto's answer, rcsp.pareto_plans' front: the last column's labels in the stable (score, resources)
+ * order, each kept unless one before it in that order dominates it (`_insert` over the sorted labels never
+ * removes one it kept: a label after another dominates it only when the two are equal), one realization each,
+ * back to back, by rising (score, resources). An empty module's front is its one empty plan. */
+static bcir_status kp_front(kp_ctx *x, const bcir_kp_input *in, kp_budget *B, uint8_t *out, size_t cap,
+                            size_t *out_len, size_t need) {
+  if (!in->n_claims) {
+    B->front = 1;
+    bcir_status st = kp_write(x, in, kp_u(0), out, need);
+    if (st != BCIR_OK) {
+      kp_zero(out, cap);
+      return st;
+    }
+    *out_len = need;
+    return BCIR_OK;
+  }
+  size_t n = 0;
+  for (size_t e = B->prev_lo; e < B->prev_hi; e++) {
+    int kept = 1;
+    for (size_t m = B->prev_lo; kept && m < B->prev_hi; m++)
+      if (m != e && kp_before(B, m, e) && kp_dominates(B, kp_lab(B, m), kp_lab(B, e))) kept = 0;
+    kp_lab(B, e)[1].hi = (uint64_t)kept; /* the front's mark (a label's high meta word is otherwise 0) */
+    n += (size_t)kept;
+  }
+  B->front = n;
+  if (n > cap / need) { /* the caller sizes the output from bcir_kp_pareto's *n_plans */
+    kp_zero(out, cap);
+    return BCIR_ERR_NOSPACE;
+  }
+  size_t last = SIZE_MAX;
+  for (size_t k = 0; k < n; k++) {
+    size_t next = SIZE_MAX;
+    for (size_t e = B->prev_lo; e < B->prev_hi; e++)
+      if (kp_lab(B, e)[1].hi && (last == SIZE_MAX || kp_before(B, last, e)) &&
+          (next == SIZE_MAX || kp_before(B, e, next)))
+        next = e;
+    size_t e = next;
+    for (uint32_t j = in->n_claims; j-- > 0;) {
+      uint64_t meta = kp_lab(B, e)[1].lo;
+      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);
+      e = (size_t)(uint32_t)meta;
+    }
+    bcir_status st = kp_write(x, in, kp_lab(B, next)[0], out + k * need, need);
+    if (st != BCIR_OK) {
+      kp_zero(out, cap);
+      return st;
+    }
+    last = next;
+  }
+  *out_len = n * need;
+  return BCIR_OK;
 }
 
 static bcir_status kp_run(const bcir_kp_input *in, kp_budget *B, void *scratch, size_t scratch_len,
@@ -1241,6 +1422,7 @@ static bcir_status kp_run(const bcir_kp_input *in, kp_budget *B, void *scratch, 
     }
   }
   S32_SET(x->L.node_start, pos, node);
+  if (B && B->uncapped) return kp_front(x, in, B, out, cap, out_len, need);
 
   /* SINK: the first last-column row with the least distance; then the path, backwards. */
   kp_u128 score = kp_u(0);
@@ -1268,58 +1450,11 @@ static bcir_status kp_run(const bcir_kp_input *in, kp_budget *B, void *scratch, 
       b = x->s[x->L.pred + S32(x->L.node_start, j) + b];
     }
   }
-  if (!kp_fits63(score)) {
+  bcir_status wst = kp_write(x, in, score, out, need);
+  if (wst != BCIR_OK) {
     kp_zero(out, cap);
-    return BCIR_ERR_OVERFLOW;
+    return wst;
   }
-
-  /* The realization: each chosen row re-derived, its cost the edge the path took. */
-  kp_zero(out, need);
-  out[0] = 'B';
-  out[1] = 'K';
-  out[2] = 'P';
-  out[3] = 'R';
-  kp_wr32(out + 8, in->n_claims);
-  kp_wr64(out + 16, score.lo);
-  uint32_t prev_width = 0;
-  for (uint32_t j = 0; j < in->n_claims; j++) {
-    uint32_t c = S32(x->L.pos_claim, j);
-    const uint8_t *cl = kp_claim(x, c);
-    uint32_t ref0 = S32(x->L.cl_ref, c), bw, lat;
-    int ham;
-    kp_factors(x, cl, ref0, &bw, &lat, &ham);
-    kp_spec specs[BCIR_KP_ROWS_MAX];
-    (void)kp_specs(x, cl, ham, specs);
-    const kp_spec *sp = &specs[x->s[x->L.chosen + j]];
-    kp_u128 base[D_N], plain, fused;
-    kp_base(x, cl, sp, bw, lat, x->s[x->L.pos_mode + j], base);
-    kp_edge(x, base, x->hot && sp->width >= 16u, &plain, &fused);
-    int shares = j > 0 && kp_shares_reads(x, S32(x->L.pos_claim, j - 1u), c);
-    kp_u128 cost = j > 0 && prev_width > 1u && sp->width > 1u && shares ? fused : plain;
-    uint8_t *step = out + BCIR_KP_REALIZATION_HEADER_SIZE + (size_t)BCIR_KP_STEP_SIZE * j;
-    if (!kp_fits63(cost)) {
-      kp_zero(out, cap);
-      return BCIR_ERR_OVERFLOW;
-    }
-    for (unsigned i = 0; i < D_N; i++) {
-      if (!kp_fits63(base[i])) {
-        kp_zero(out, cap);
-        return BCIR_ERR_OVERFLOW;
-      }
-      kp_wr64(step + 24 + 8u * i, base[i].lo);
-    }
-    kp_wr32(step, CL_ID(cl));
-    kp_wr32(step + 4, kp_rd32(in->data + in->off_phases + 12u * (size_t)S32(x->L.pos_phase, j)));
-    kp_wr32(step + 8, sp->width);
-    step[12] = sp->lane;
-    step[13] = sp->name;
-    kp_wr16(step + 14, sp->code); /* PX-3b-2: the measured alternative (0: its own) */
-    if (sp->code) out[4] = (uint8_t)BCIR_KP_VERSION_MEASURED;
-    kp_wr64(step + 16, cost.lo);
-    prev_width = sp->width;
-  }
-  size_t body = need - BCIR_KP_CRC_SIZE;
-  kp_wr32(out + body, bcir_crc32(out, body));
   *out_len = need;
   return BCIR_OK;
 }

@@ -11,6 +11,10 @@ dimensions, from at the plan's own figure (feasible, maybe binding) down to zero
 - **The degenerate case**: with no cap the budgeted planner's plan is `bcir_kp_plan`'s (and the oracle's
   `optimize`'s) byte for byte.
 - **Feasibility**: every plan both rails admit fits its caps (`rcsp.feasible`).
+- **The Pareto front** (`bcir_kp_pareto`): `pareto_plans` over the same corpus and every shape of dimension list --
+  none, one, the default thermal and power, three, out of order and one named twice -- is the oracle's front, plan
+  for plan and octet for octet, by rising (score, resources); every plan on it is non-dominated and every plan the
+  oracle's DP keeps off it is dominated by one on it.
 """
 
 from __future__ import annotations
@@ -160,6 +164,102 @@ def test_the_c_planner_plans_under_a_budget_as_the_oracle_does():
         # not vacuous: plans under budgets that bind, infeasible budgets, and the degenerate case
         assert seen["planned"] > 1000 and seen["infeasible"] > 100 and seen["binding"] > 100, seen
         assert seen["unbounded"] == 500, seen
+
+
+_PARETO_DIMS = ((), (5,), (5, 6), (6, 5), (0, 1, 6), (1, 1), (2, 3, 7))
+
+
+def _pareto_oracle(case, dims) -> tuple[str, int, bytes]:
+    """(status, plans, the plans' BKPR records back to back): `pareto_plans` over `dims`, each plan encoded in its
+    front's order; the first plan the encoder refuses is the answer's status."""
+    front = pareto_plans(case.module, case.h, case.theta, case.policy, tuple(DIMS[d] for d in dims))
+    blob = b""
+    for plan in front:
+        try:
+            blob += pa.encode_realization(plan)
+        except pa.PlannerAbiError as exc:
+            return exc.status, 0, b""
+    return "BCIR_OK", len(front), blob
+
+
+def pareto_requests(seed: int = 61, count: int = 400):
+    r = random.Random(seed)
+    picked = r.sample(pf.corpus_cases(), count)
+    records, want = [], []
+    for case in picked:
+        bkpi = pa.encode_input(case.module, case.h, case.theta, case.policy)
+        for dims in r.sample(_PARETO_DIMS, 3):
+            records.append((bkpi, dims))
+            want.append((case, dims, _pareto_oracle(case, dims)))
+    return records, want
+
+
+def c_batch_pareto(exe: str, tmp: str, records) -> list[tuple[str, int, bytes]]:
+    import os
+    import subprocess
+
+    src, dst = os.path.join(tmp, "pareto.in"), os.path.join(tmp, "pareto.out")
+    with open(src, "wb") as f:
+        for bkpi, dims in records:
+            f.write(struct.pack("<I", len(bkpi)) + bkpi + struct.pack("<I", len(dims)))
+            for d in dims:
+                f.write(struct.pack("<I", d))
+    run = subprocess.run(
+        [exe, "--batch-pareto", src, dst], capture_output=True, text=True, timeout=900
+    )
+    if run.returncode != 0:
+        raise AssertionError(f"the Pareto batch failed ({run.returncode}): {run.stderr[-500:]}")
+    with open(dst, "rb") as f:
+        blob = f.read()
+    out, pos = [], 0
+    for _ in records:
+        status, plans, n = struct.unpack_from("<III", blob, pos)
+        pos += 12
+        out.append((pf.status_name(status), plans, blob[pos : pos + n]))
+        pos += n
+    assert pos == len(blob), "the batch output does not match the records sent"
+    return out
+
+
+def check_pareto(exe: str) -> dict:
+    """bcir_kp_pareto == `pareto_plans` over every (case, dimension list); what the corpus reached."""
+    records, want = pareto_requests()
+    with tempfile.TemporaryDirectory() as tmp:
+        got = c_batch_pareto(exe, tmp, records)
+    seen = {"runs": len(want), "fronts": 0, "plans": 0, "wide": 0}
+    for (case, dims, w), g in zip(want, got):
+        assert g == w, (case.label, dims, w[:2], g[:2])
+        if w[0] != "BCIR_OK":
+            continue
+        seen["fronts"] += 1
+        seen["plans"] += w[1]
+        seen["wide"] += w[1] > 1
+        # the front, read with code of this test's own: non-dominated, by rising (score, resources)
+        front = pareto_plans(
+            case.module, case.h, case.theta, case.policy, tuple(DIMS[d] for d in dims)
+        )
+        points = [(p.score, tuple(plan_resources(p, case.theta).v[d] for d in dims)) for p in front]
+        assert points == sorted(points), (case.label, dims)
+        for i, (s, res) in enumerate(points):
+            for j, (s2, res2) in enumerate(points):
+                if i != j:
+                    assert not (s2 <= s and all(a <= b for a, b in zip(res2, res))), (
+                        case.label,
+                        dims,
+                        i,
+                        j,
+                    )
+    return seen
+
+
+def test_the_c_planner_finds_the_oracles_pareto_front():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = pf.build_harness(tmp)
+        if exe is None:
+            return
+        seen = check_pareto(exe)
+        # not vacuous: fronts of more than one plan, over every dimension list
+        assert seen["fronts"] > 1000 and seen["wide"] > 200, seen
 
 
 def test_the_budgeted_planner_holds_its_api_laws():

@@ -12,7 +12,13 @@
  *                                    infeasible claim, u32 labels kept, u32 length, BKPR) -- the
  *                                    budgeted plan
  *   test_kplan --api-budget IN       N14: the budgeted planner's fail-closed API laws over the seed;
- *                                    prints "API OK <checks>"
+ *                                    prints "API OK <checks>" (bcir_kp_pareto's among them)
+ *   test_kplan --batch-bank-moves IN OUT   N11: IN a sequence of (u32 length, BKPI, u32 exempt
+ *                                    mask); OUT for each (u32 status, u32 findings, findings x (u32
+ *                                    claim, u32 id, u32 kind, u32 tiers)) -- check_bank_moves
+ *   test_kplan --batch-pareto IN OUT N14: IN a sequence of (u32 length, BKPI, u32 dims, dims x u32
+ *                                    dim); OUT for each (u32 status, u32 plans, u32 length, the
+ *                                    plans' BKPR records back to back) -- the Pareto front
  *   test_kplan --decode-realization IN   prints the BKPR decoder's status name
  *   test_kplan --api                 the fail-closed API laws (NULL, short scratch, short output,
  *                                    zeroing on failure); prints "API OK <checks>"
@@ -282,6 +288,152 @@ static int run_batch_budget(const char *in_path, const char *out_path) {
   return ok ? 0 : 2;
 }
 
+/* N14: the Pareto front of one record over its dimensions (bcir_kp_pareto), sized by its own answer */
+static bcir_status plan_pareto(const uint8_t *data, size_t len, const uint32_t *dims, size_t n_dims, uint8_t **out,
+                               size_t *out_len, size_t *n_plans) {
+  bcir_kp_input in;
+  *out = NULL;
+  *out_len = 0;
+  *n_plans = 0;
+  bcir_status st = bcir_kp_decode_input(data, len, &in);
+  if (st != BCIR_OK) return st;
+  size_t scratch_len = 0, one = 0;
+  st = bcir_kp_scratch_size(&in, &scratch_len);
+  if (st == BCIR_OK) st = bcir_kp_realization_size(&in, &one);
+  if (st != BCIR_OK) return st;
+  size_t labels_len = bcir_kp_label_bytes(n_dims, (size_t)1u << 18);
+  void *scratch = malloc(scratch_len ? scratch_len : 1u), *labels = malloc(labels_len ? labels_len : 1u);
+  size_t cap = one;
+  uint8_t *buf = (uint8_t *)malloc(cap);
+  if (!scratch || !buf || !labels) {
+    free(scratch), free(labels), free(buf);
+    return BCIR_ERR_NOSPACE;
+  }
+  st = bcir_kp_pareto(&in, dims, n_dims, scratch, scratch_len, labels, labels_len, buf, cap, out_len, n_plans);
+  if (st == BCIR_ERR_NOSPACE && *n_plans > 1u) { /* sized by the first answer: run again with room for the front */
+    free(buf);
+    cap = one * *n_plans;
+    buf = (uint8_t *)malloc(cap);
+    st = buf ? bcir_kp_pareto(&in, dims, n_dims, scratch, scratch_len, labels, labels_len, buf, cap, out_len,
+                              n_plans)
+             : BCIR_ERR_NOSPACE;
+  }
+  free(scratch);
+  free(labels);
+  if (st != BCIR_OK) {
+    free(buf);
+    *out_len = 0;
+    return st;
+  }
+  for (size_t k = 0; k < *n_plans; k++) {
+    bcir_kp_realization r;
+    bcir_status back = bcir_kp_decode_realization(buf + k * one, one, &r);
+    if (back != BCIR_OK || r.n_steps != in.n_claims) {
+      fprintf(stderr, "the Pareto front holds a realization its decoder refuses (%s)\n", status_name(back));
+      exit(3);
+    }
+  }
+  *out = buf;
+  return BCIR_OK;
+}
+
+static int run_batch_bank_moves(const char *in_path, const char *out_path) {
+  size_t len = 0;
+  uint8_t *all = read_file(in_path, &len);
+  if (!all) return 2;
+  FILE *out = fopen(out_path, "wb");
+  if (!out) {
+    free(all);
+    return 2;
+  }
+  size_t pos = 0, cases = 0;
+  int ok = 1;
+  while (ok && pos + 4u <= len) {
+    size_t n = rd32(all + pos);
+    pos += 4u;
+    if (n > len - pos || len - pos - n < 4u) {
+      ok = 0;
+      break;
+    }
+    const uint8_t *rec = all + pos;
+    pos += n;
+    uint32_t exempt = rd32(all + pos);
+    pos += 4u;
+    bcir_kp_input in;
+    bcir_status st = bcir_kp_decode_input(rec, n, &in);
+    size_t found = st == BCIR_OK ? bcir_kp_check_bank_moves(&in, exempt, NULL, 0) : 0;
+    bcir_kp_move_finding *f = (bcir_kp_move_finding *)malloc((found ? found : 1u) * sizeof *f);
+    if (!f) {
+      ok = 0;
+      break;
+    }
+    if (st == BCIR_OK && bcir_kp_check_bank_moves(&in, exempt, f, found) != found) {
+      fprintf(stderr, "check_bank_moves counted two answers for one record\n");
+      exit(3);
+    }
+    put32(out, (uint32_t)st);
+    put32(out, (uint32_t)found);
+    for (size_t k = 0; k < found; k++) {
+      put32(out, f[k].claim);
+      put32(out, f[k].id);
+      put32(out, f[k].kind);
+      put32(out, f[k].tiers);
+    }
+    free(f);
+    cases++;
+  }
+  if (pos != len) ok = 0;
+  if (fclose(out) != 0) ok = 0;
+  free(all);
+  printf("BATCH %zu\n", cases);
+  return ok ? 0 : 2;
+}
+
+static int run_batch_pareto(const char *in_path, const char *out_path) {
+  size_t len = 0;
+  uint8_t *all = read_file(in_path, &len);
+  if (!all) return 2;
+  FILE *out = fopen(out_path, "wb");
+  if (!out) {
+    free(all);
+    return 2;
+  }
+  size_t pos = 0, cases = 0;
+  int ok = 1;
+  while (ok && pos + 4u <= len) {
+    size_t n = rd32(all + pos);
+    pos += 4u;
+    if (n > len - pos || len - pos - n < 4u) {
+      ok = 0;
+      break;
+    }
+    const uint8_t *rec = all + pos;
+    pos += n;
+    size_t k = rd32(all + pos);
+    pos += 4u;
+    if (k > BCIR_KP_BUDGET_MAX + 1u || (len - pos) / 4u < k) {
+      ok = 0;
+      break;
+    }
+    uint32_t dims[BCIR_KP_BUDGET_MAX + 1u];
+    for (size_t t = 0; t < k; t++, pos += 4u) dims[t] = rd32(all + pos);
+    uint8_t *plans = NULL;
+    size_t plans_len = 0, n_plans = 0;
+    bcir_status st = plan_pareto(rec, n, dims, k, &plans, &plans_len, &n_plans);
+    put32(out, (uint32_t)st);
+    put32(out, st == BCIR_OK ? (uint32_t)n_plans : 0u);
+    put32(out, (uint32_t)plans_len);
+    if (plans_len) fwrite(plans, 1, plans_len, out);
+    free(plans);
+    cases++;
+  }
+  if (pos != len) ok = 0;
+  if (fclose(out) != 0) ok = 0;
+  free(all);
+  printf("BATCH %zu\n", cases);
+  return ok ? 0 : 2;
+}
+
 static int checks = 0, failures = 0;
 #define CHECK(cond, what)                     \
   do {                                        \
@@ -466,6 +618,40 @@ static int run_api_budget(const char *path) {
   CHECK(bcir_kp_plan_budgeted(&in, caps, 1, scratch, scratch_len, lab, lab_len, out, cap, NULL, &inf, NULL) ==
             BCIR_ERR_NOSPACE,
         "no out_len");
+  /* bcir_kp_pareto: no dimension is the least-score plans, the first of them bcir_kp_plan's; the refusals */
+  size_t plans = 0;
+  uint32_t dims[BCIR_KP_BUDGET_MAX + 1u] = {5, 6};
+  memset(out, 0xA5, cap);
+  CHECK(bcir_kp_pareto(&in, dims, 0, scratch, scratch_len, lab, lab_len, out, cap, &got_len, &plans) == BCIR_OK &&
+            plans == 1 && got_len == out_len && memcmp(out, plain, out_len) == 0,
+        "the front over no dimension: bcir_kp_plan's plan alone");
+  for (unsigned t = 0; t <= BCIR_KP_BUDGET_MAX; t++) dims[t] = t % 12u;
+  memset(out, 0xA5, cap);
+  CHECK(bcir_kp_pareto(&in, dims, BCIR_KP_BUDGET_MAX + 1u, scratch, scratch_len, lab, lab_len, out, cap, &got_len,
+                       &plans) == BCIR_ERR_PLANNER &&
+            got_len == 0 && plans == 0 && all_zero(out, cap),
+        "the front over thirteen dimensions");
+  dims[0] = 12;
+  memset(out, 0xA5, cap);
+  CHECK(bcir_kp_pareto(&in, dims, 1, scratch, scratch_len, lab, lab_len, out, cap, &got_len, &plans) ==
+                BCIR_ERR_PLANNER &&
+            all_zero(out, cap),
+        "the front over a dimension past cost.DIMS");
+  dims[0] = 6, dims[1] = 6; /* a repeat is a second coordinate, as in Python: accepted */
+  CHECK(bcir_kp_pareto(&in, dims, 2, scratch, scratch_len, lab, lab_len, out, cap, &got_len,
+                       &plans) != BCIR_ERR_PLANNER,
+        "a dimension twice: no refusal of its own");
+  memset(out, 0xA5, cap);
+  CHECK(bcir_kp_pareto(&in, dims, 1, scratch, scratch_len, NULL, lab_len, out, cap, &got_len, &plans) ==
+                BCIR_ERR_NOSPACE &&
+            all_zero(out, cap),
+        "the front with no label storage");
+  CHECK(bcir_kp_pareto(&in, dims, 1, scratch, scratch_len, lab, lab_len, out, cap, &got_len, NULL) ==
+            BCIR_ERR_NOSPACE,
+        "the front with no n_plans");
+  CHECK(bcir_kp_pareto(&in, dims, 1, scratch, scratch_len, lab, lab_len, out, cap, NULL, &plans) ==
+            BCIR_ERR_NOSPACE,
+        "the front with no out_len");
   free(scratch), free(plain), free(out), free(lab), free(data);
   if (failures) return 1;
   printf("API OK %d\n", checks);
@@ -856,6 +1042,8 @@ int main(int argc, char **argv) {
   if (argc == 4 && strcmp(argv[1], "--batch") == 0) return run_batch(argv[2], argv[3]);
   if (argc == 4 && strcmp(argv[1], "--batch-budget") == 0) return run_batch_budget(argv[2], argv[3]);
   if (argc == 3 && strcmp(argv[1], "--api-budget") == 0) return run_api_budget(argv[2]);
+  if (argc == 4 && strcmp(argv[1], "--batch-pareto") == 0) return run_batch_pareto(argv[2], argv[3]);
+  if (argc == 4 && strcmp(argv[1], "--batch-bank-moves") == 0) return run_batch_bank_moves(argv[2], argv[3]);
   if (argc == 3 && strcmp(argv[1], "--decode-realization") == 0) {
     size_t len = 0;
     uint8_t *data = read_file(argv[2], &len);

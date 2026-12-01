@@ -7,6 +7,10 @@
  *                                                           | `ERR CODE WHERE BITS`
  *                          `probe K NAME CAP TILE ...`   -> `probe BITS MESSAGES` (against the last manifest loaded)
  *                          `admit V`                     -> the bound table's admission bits, or `ERR CODE`
+ *                          `move SRC DST NBYTES`         -> `move COST OP DOMAIN` | `move ERR CODE` (N11: move_cost
+ *                                                           and move_claim's op, against the last manifest loaded)
+ *                          `cost SETUP N S D B ... V V`  -> `cost PRICE` | `cost ERR CODE WHERE DMA` (N12: dma_cost of
+ *                                                           the N descriptors given for the view pair)
  *                        TARGET and NAME in hexadecimal, `-` for none; CAP, TILE and CALGEN decimal or `-`; V as
  *                        test_dma reads it (`BANK OFF ELEM NDIM S... NSTR T...`).
  *===----------------------------------------------------------------------===*/
@@ -163,7 +167,7 @@ static int read_view(char **p, bcir_dma_view *v) {
 static int drive(const char *path) {
   FILE *f = fopen(path, "r");
   if (!f) { printf("TOOL cannot read the file\n"); return 2; }
-  static char line[1 << 16];
+  static char line[1 << 24]; /* a DMA program of a scattered view: a descriptor an element */
   int rc = 0;
   while (fgets(line, sizeof line, f)) {
     char a[4][4096];
@@ -236,6 +240,64 @@ static int drive(const char *path) {
       size_t messages = 0;
       unsigned bits = bcir_devman_probe_agree(&man, obs, k, &messages);
       printf("probe %u %zu\n", bits, messages);
+    } else if (!strncmp(line, "cost ", 5) && have_man) {
+      char *p = line + 5, *end;
+      unsigned long long setup = strtoull(p, &end, 10), n;
+      if (end == p) { rc = 2; break; }
+      p = end;
+      n = strtoull(p, &end, 10);
+      if (end == p || n > (1u << 20)) { rc = 2; break; }
+      p = end;
+      static bcir_dma_desc *descs, *work;
+      static unsigned long long held;
+      if (n > held) { /* the ring's storage, grown to the longest program asked */
+        free(descs);
+        free(work);
+        descs = (bcir_dma_desc *)malloc((size_t)n * sizeof *descs);
+        work = (bcir_dma_desc *)malloc((size_t)n * sizeof *work);
+        held = descs && work ? n : 0;
+        if (!held) { rc = 2; break; }
+      }
+      for (unsigned long long k = 0; k < n && !rc; k++) {
+        unsigned long long f[3];
+        for (int j = 0; j < 3; j++) {
+          f[j] = strtoull(p, &end, 10);
+          if (end == p) { rc = 2; break; }
+          p = end;
+        }
+        descs[k].src = f[0], descs[k].dst = f[1], descs[k].nbytes = f[2];
+      }
+      bcir_dma_view src, dst;
+      if (rc || !read_view(&p, &src) || !read_view(&p, &dst)) { rc = 2; break; }
+      static bcir_dma_bank table[256];
+      int r = bcir_devman_dma_banks(&man, table, 256);
+      uint64_t price = 0;
+      uint32_t where = 0;
+      int dma = 0;
+      if (!r) r = bcir_devman_dma_cost(&man, table, &src, &dst, descs, (size_t)n, setup, work, &price, &where, &dma);
+      if (r) printf("cost ERR %d %u %d\n", r, where, dma);
+      else printf("cost %llu\n", (unsigned long long)price);
+    } else if (!strncmp(line, "move ", 5) && have_man) {
+      unsigned long src, dst;
+      unsigned long long nbytes;
+      if (sscanf(line + 5, "%lu %lu %llu", &src, &dst, &nbytes) != 3) { rc = 2; break; }
+      uint64_t cost = 0;
+      int r = bcir_devman_move_cost(&man, (uint32_t)src, (uint32_t)dst, (uint64_t)nbytes, &cost);
+      if (r) {
+        printf("move ERR %d\n", r);
+        continue;
+      }
+      static char op[16384];
+      size_t op_len = 0;
+      uint32_t domain = 0;
+      r = bcir_devman_move_op(&man, (uint32_t)src, (uint32_t)dst, op, sizeof op, &op_len, &domain);
+      if (r) {
+        printf("move ERR %d\n", r);
+        continue;
+      }
+      printf("move %llu ", (unsigned long long)cost);
+      for (size_t k = 0; k < op_len; k++) printf("%02x", (unsigned char)op[k]);
+      printf(" %u\n", domain);
     } else if (!strncmp(line, "admit ", 6) && have_man) {
       char *p = line + 6;
       bcir_dma_view v;

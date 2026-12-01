@@ -5,7 +5,8 @@
   "--require",
   "bcir.tests.test_c_devman:_CC",
   "bcir.tests.test_c_devman:test_the_c_twin_holds_its_contracts",
-  "bcir.tests.test_c_devman:test_the_c_twin_binds_manifests_as_the_oracle_loads_them"
+  "bcir.tests.test_c_devman:test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+  "bcir.tests.test_c_devman:test_the_c_planner_checks_bank_moves_as_the_oracle"
  ],
  "faults": [
   {
@@ -287,6 +288,132 @@
    "path": "runtime/c/bcir_devman.c",
    "old": "  if (!plan(len, scanned, &L) || work_len < L.total) return BCIR_DEVMAN_ERR_SPACE;",
    "new": "  if (!plan(len, scanned, &L) || work_len + 4096u < L.total) return BCIR_DEVMAN_ERR_SPACE;"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV41 a move priced on the diagonal, free",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "uint64_t d = (uint64_t)m->distance[m->row_off[src] + dst];",
+   "new": "uint64_t d = (uint64_t)m->distance[m->row_off[src] + src];"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV42 a move's price rounded up",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  *cost = (hi << 56) | (lo >> 8);",
+   "new": "  *cost = ((hi << 56) | (lo >> 8)) + ((lo & 0xFFu) != 0);"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV43 a move's price past a u64 truncated",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  if (hi >> 8) return BCIR_DEVMAN_ERR_WIDTH;",
+   "new": "  if (hi >> 9) return BCIR_DEVMAN_ERR_WIDTH;"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV44 the product's carry from the middle words dropped",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  uint64_t hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);",
+   "new": "  uint64_t hi = p11 + (p01 >> 32) + (p10 >> 32);"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV45 every move near",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  const char *kind = s->domain == t->domain ? \"mem.move.near:\" : \"mem.move.far:\";",
+   "new": "  const char *kind = \"mem.move.near:\";"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV46 a move's domain its source's",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  *domain = t->domain;",
+   "new": "  *domain = s->domain;"
+  },
+  {
+   "expects": "test_the_c_planner_checks_bank_moves_as_the_oracle",
+   "label": "DV47 an undeclared operand counted",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "      if (!res[0] || res[1] == DOM_MMIO || ((exempt_mask >> res[1]) & 1u)) continue;",
+   "new": "      if (res[1] == DOM_MMIO || ((exempt_mask >> res[1]) & 1u)) continue;"
+  },
+  {
+   "expects": "test_the_c_planner_checks_bank_moves_as_the_oracle",
+   "label": "DV48 the exempt domains ignored",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "      if (!res[0] || res[1] == DOM_MMIO || ((exempt_mask >> res[1]) & 1u)) continue;",
+   "new": "      if (!res[0] || res[1] == DOM_MMIO) continue;"
+  },
+  {
+   "expects": "test_the_c_planner_checks_bank_moves_as_the_oracle",
+   "label": "DV49 a crossing of exactly two tiers taken",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "    if (!(tiers & (tiers - 1u))) continue; /* one tier at most */",
+   "new": "    if (!(tiers & (tiers - 1u) & (tiers - 2u))) continue; /* one tier at most */"
+  },
+  {
+   "expects": "test_the_c_planner_checks_bank_moves_as_the_oracle",
+   "label": "DV50 any op starting `mem.move` a move",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "    int is_move = len >= sizeof move - 1u;\n    for (size_t i = 0; is_move && i < sizeof move - 1u; i++)",
+   "new": "    int is_move = len >= sizeof move - 2u;\n    for (size_t i = 0; is_move && i < sizeof move - 2u; i++)"
+  },
+  {
+   "expects": "test_the_c_planner_checks_bank_moves_as_the_oracle",
+   "label": "DV51 a move of two reads taken",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "    uint32_t kind = !is_move ? BCIR_KP_MOVE_IMPLICIT : (n_rd != 1u || n_wr != 1u) ? BCIR_KP_MOVE_ARITY : 0u;",
+   "new": "    uint32_t kind = !is_move ? BCIR_KP_MOVE_IMPLICIT : (n_wr != 1u) ? BCIR_KP_MOVE_ARITY : 0u;"
+  },
+  {
+   "expects": "test_the_c_planner_checks_bank_moves_as_the_oracle",
+   "label": "DV52 the operands' running reference not advanced past the writes",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "    ref += (uint64_t)n_rd + n_wr;\n    if (!(tiers",
+   "new": "    ref += (uint64_t)n_rd;\n    if (!(tiers"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV53 a descriptor of no bytes taken",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "    if (descs[i].nbytes < 1u) { /* \"invalid DMA descriptor i\" */",
+   "new": "    if (descs[i].nbytes < 1u && i > 0u) { /* \"invalid DMA descriptor i\" */"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV54 a longer ring than the one given priced",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  if (r == BCIR_DMA_ERR_SPACE) return BCIR_DEVMAN_ERR_PROGRAM; /* a longer ring than the one given */",
+   "new": "  if (r == BCIR_DMA_ERR_SPACE) count = n, r = BCIR_DMA_OK; /* a longer ring than the one given */"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV55 a ring cut short priced",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  if (count != n) return BCIR_DEVMAN_ERR_PROGRAM;",
+   "new": "  if (count < n) return BCIR_DEVMAN_ERR_PROGRAM;"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV56 a descriptor's destination not compared",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "    if (work[i].src != descs[i].src || work[i].dst != descs[i].dst || work[i].nbytes != descs[i].nbytes)",
+   "new": "    if (work[i].src != descs[i].src || work[i].nbytes != descs[i].nbytes)"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV57 the setup charged once, not per descriptor",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  uint64_t setup = desc_setup * (uint64_t)n;",
+   "new": "  uint64_t setup = desc_setup;"
+  },
+  {
+   "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
+   "label": "DV58 a price past a u64 wrapped",
+   "path": "runtime/c/bcir_devman.c",
+   "old": "  if (setup > UINT64_MAX - moved) return BCIR_DEVMAN_ERR_WIDTH;",
+   "new": "  if (setup > UINT64_MAX - moved && 0) return BCIR_DEVMAN_ERR_WIDTH;"
   }
  ]
 }
