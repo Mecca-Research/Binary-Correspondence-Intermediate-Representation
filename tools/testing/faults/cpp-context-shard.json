@@ -1,0 +1,472 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_cpp_context_shard:_CXX",
+    "--require",
+    "bcir.tests.test_cpp_context_shard:_CC",
+    "bcir.tests.test_cpp_context_shard:test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+    "bcir.tests.test_cpp_context_shard:test_the_cpp_json_layer_refuses_as_the_oracle",
+    "bcir.tests.test_cpp_context_shard:test_the_cpp_resolves_and_certifies_as_the_oracle",
+    "bcir.tests.test_cpp_context_shard:test_the_cpp_verifies_the_payload_as_the_oracle",
+    "bcir.tests.test_cpp_context_shard:test_the_cpp_contracts_hold"
+  ],
+  "faults": [
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS01 an overlong two-octet form taken as UTF-8",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (b >= 0xC2 && b <= 0xDF) { need = 2;",
+      "new": "if (b >= 0xC0 && b <= 0xDF) { need = 2;"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS02 a surrogate's three octets taken as UTF-8",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (cp < low || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { *len = 0; return 0; }",
+      "new": "if (cp < low || cp > 0x10FFFF) { *len = 0; return 0; }"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS03 a code point past U+10FFFF taken as UTF-8",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (cp < low || cp > 0x10FFFF || (cp >= 0xD800",
+      "new": "if (cp < low || cp > 0x13FFFF || (cp >= 0xD800"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS04 a continuation octet left unchecked",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "    if ((p[k] & 0xC0) != 0x80) { *len = 0; return 0; }\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS05 a form feed taken as JSON whitespace",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "p_[at_] == '\\n' || p_[at_] == '\\r')) at_++;",
+      "new": "p_[at_] == '\\n' || p_[at_] == '\\r' || p_[at_] == '\\f')) at_++;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS06 a raw control character in a string taken (not `strict`)",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (c < 0x20) bad(\"json\");  // a raw control character",
+      "new": "if (c < 0x09) bad(\"json\");  // a raw control character"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS07 an escaped solidus read as a backslash",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "case '/': pool.push_back(U'/'); continue;",
+      "new": "case '/': pool.push_back(U'\\\\'); continue;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS08 an escaped tab read as a letter",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "case 't': pool.push_back(U'\\t'); continue;",
+      "new": "case 't': pool.push_back(U't'); continue;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS09 an escape's hex digits in upper case refused",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "    if (c >= 'A' && c <= 'F') return c - 'A' + 10;\n",
+      "new": ""
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS10 a surrogate pair's low half a unit short",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);",
+      "new": "cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC01);"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS11 two high surrogates joined as a pair",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (lo >= 0xDC00 && lo <= 0xDFFF) {",
+      "new": "if (lo >= 0xD800 && lo <= 0xDFFF) {"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS12 a key twice taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (!seen.insert(key(c)).second) bad(\"duplicate\");",
+      "new": "if (!seen.insert(key(c)).second && false) bad(\"duplicate\");"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS13 a two-member object's repeated key taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (!f.obj || nodes[f.node].count < 2) return;",
+      "new": "if (!f.obj || nodes[f.node].count < 3) return;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS14 a container one deeper than the bound taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (st.size() >= BCIR_CS_MAX_DEPTH) bad(\"json\");",
+      "new": "if (st.size() > BCIR_CS_MAX_DEPTH) bad(\"json\");"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS15 Infinity refused as grammar, not as non-finite",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if ((c == 'N' && word(\"NaN\")) || (c == 'I' && word(\"Infinity\"))) {",
+      "new": "if (c == 'N' && word(\"NaN\")) {"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS16 -Infinity refused as grammar, not as non-finite",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "p_[at_ + 1] == 'I' && word(\"-Infinity\")",
+      "new": "p_[at_ + 1] == 'J' && word(\"-Infinity\")"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS17 a leading zero's digits taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "      if (p_[at_] == '0') at_++;\n      else\n        while",
+      "new": "      if (false) at_++;\n      else\n        while"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS18 an integer of exactly Python's limit refused",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (digits > BCIR_CS_MAX_DIGITS) bad(\"digits\");",
+      "new": "if (digits >= BCIR_CS_MAX_DIGITS) bad(\"digits\");"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS19 a negative integer's sign counted as a digit",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "size_t digits = int_end - start - (neg ? 1 : 0);",
+      "new": "size_t digits = int_end - start;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS20 INT64_MAX past every range",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": ": mag > static_cast<uint64_t>(INT64_MAX)))",
+      "new": ": mag >= static_cast<uint64_t>(INT64_MAX)))"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS21 extra data after the document taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (at_ != n_) bad(\"json\");  // extra data",
+      "new": "if (at_ > n_) bad(\"json\");  // extra data"
+    },
+    {
+      "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
+      "label": "CS22 a document of exactly 16 MiB refused",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (len > BCIR_CS_MAX_BYTES) refuse(d, BCIR_CS_ERR_SIZE",
+      "new": "if (len >= BCIR_CS_MAX_BYTES) refuse(d, BCIR_CS_ERR_SIZE"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS23 a manifest's schema unchecked",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (!str_is(j, member(j, root, \"schema\"), kManifestSchema))",
+      "new": "if (!str_is(j, member(j, root, \"schema\"), kManifestSchema) && false)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS24 a unit separator taken as no control character",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "control = control || c < 0x20;",
+      "new": "control = control || c < 0x1f;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS25 a name one octet past 4096 taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (octets > BCIR_CS_MAX_NAME || control)",
+      "new": "if (octets > BCIR_CS_MAX_NAME + 1 || control)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS26 a name's bound counted in code points",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "for (char32_t c : s) octets += utf8_len(c);",
+      "new": "for (char32_t c : s) octets += 1 + 0 * utf8_len(c);"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS27 a run of lone surrogates reported as one",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "while (e < s.size() && surrogate(s[e])) e++;",
+      "new": "e = i + 1;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS28 the kinds' list written out of order",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "\"['bcirq8', 'execution-plan', 'lora', 'q8-table', 'weight-delta']\"",
+      "new": "\"['bcirq8', 'lora', 'execution-plan', 'q8-table', 'weight-delta']\""
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS29 an empty digest taken where none is allowed",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (empty && j.nodes[v].kind == K_STR && j.nodes[v].s_len == 0) {",
+      "new": "if (j.nodes[v].kind == K_STR && j.nodes[v].s_len == 0) {"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS30 a digest in upper case taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "ok = (s[i] >= U'0' && s[i] <= U'9') || (s[i] >= U'a' && s[i] <= U'f');",
+      "new": "ok = (s[i] >= U'0' && s[i] <= U'9') || (s[i] >= U'a' && s[i] <= U'f') || (s[i] >= U'A' && s[i] <= U'F');"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS31 an integer's upper bound exclusive",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "j.nodes[v].i < minimum || j.nodes[v].i > maximum)",
+      "new": "j.nodes[v].i < minimum || j.nodes[v].i >= maximum)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS32 a weight delta's format taken as a stream pack",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": ": kind == \"lora\" || kind == \"weight-delta\" ? \"safetensors\"",
+      "new": ": kind == \"lora\" ? \"safetensors\""
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS33 a LoRA shard of rank 0 taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if ((kind == \"lora\") != (m.lora_rank > 0))",
+      "new": "if (kind != \"lora\" && m.lora_rank > 0)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS34 an approximate BCIRQ8 shard taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (kind == \"bcirq8\" && cls != \"quantized\")",
+      "new": "if (kind == \"bcirq8\" && cls == \"exact\")"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS35 the payload digest judged after the base model's",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "  digest(d, pre, j, member(j, root, \"payload_sha256\"), \"context shard payload_sha256\", m.payload_sha256);\n  digest(d, pre, j, member(j, root, \"base_model_sha256\"), \"context shard base_model_sha256\", m.base_model_sha256);\n",
+      "new": "  digest(d, pre, j, member(j, root, \"base_model_sha256\"), \"context shard base_model_sha256\", m.base_model_sha256);\n  digest(d, pre, j, member(j, root, \"payload_sha256\"), \"context shard payload_sha256\", m.payload_sha256);\n"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS36 the canonical order's priority ascending",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (a.priority != b.priority) return a.priority > b.priority ? -1 : 1;",
+      "new": "if (a.priority != b.priority) return a.priority < b.priority ? -1 : 1;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS37 the last pair's order unchecked",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "for (size_t i = 0; i + 1 < k; i++)\n    if (order(entries[i], entries[i + 1]) > 0)",
+      "new": "for (size_t i = 0; i + 2 < k; i++)\n    if (order(entries[i], entries[i + 1]) > 0)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS38 a duplicate judged by the selector alone",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (!pairs.insert(std::string_view(keys.data() + 128 * i, 128)).second)",
+      "new": "if (!pairs.insert(std::string_view(keys.data() + 128 * i, 64)).second)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS39 an entry's default priority 1",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "e.priority = pri ? static_cast<int32_t>(integer(d, pre, j, pri, \"context entry priority\", 0, 255)) : 0;",
+      "new": "e.priority = pri ? static_cast<int32_t>(integer(d, pre, j, pri, \"context entry priority\", 0, 255)) : 1;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS40 an entry that is no object a law's refusal, not a TypeError",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "refuse(d, BCIR_CS_ERR_ENTRY, Msg() << pre << \"ContextShardEntry() argument after ** must be a mapping\");",
+      "new": "refuse(d, BCIR_CS_ERR_INVALID, Msg() << pre << \"ContextShardEntry() argument after ** must be a mapping\");"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS41 an entry's unknown field taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "      if (!known)\n        refuse(d, BCIR_CS_ERR_ENTRY",
+      "new": "      if (!known && false)\n        refuse(d, BCIR_CS_ERR_ENTRY"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS42 a catalog of 65536 entries refused",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "j.nodes[ev].count > BCIR_CS_MAX_ENTRIES)",
+      "new": "j.nodes[ev].count >= BCIR_CS_MAX_ENTRIES)"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS43 an empty inventory taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "j.nodes[ev].kind != K_ARR || j.nodes[ev].count == 0 ||",
+      "new": "j.nodes[ev].kind != K_ARR ||"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS44 the catalog's schema judged before its entries",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "  size_t k = 0;\n  for (uint32_t row = j.nodes[ev].first;",
+      "new": "  if (!str_is(j, member(j, root, \"schema\"), kCatalogSchema))\n    refuse(d, BCIR_CS_ERR_INVALID, Msg() << pre << \"unsupported context-shard catalog schema\");\n  size_t k = 0;\n  for (uint32_t row = j.nodes[ev].first;"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS45 an activation's empty previous shard refused",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "a.previous_shard_sha256, true);",
+      "new": "a.previous_shard_sha256, false);"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS46 resolve answering the last entry for a selector",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "  for (size_t k = 0; k < c.n_entries; k++)\n    if (std::strcmp(c.entries[k].selector_sha256, selector) == 0) return k;",
+      "new": "  for (size_t k = c.n_entries; k-- > 0;)\n    if (std::strcmp(c.entries[k].selector_sha256, selector) == 0) return k;"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS47 any non-zero quiescence taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (quiescent != 1)\n",
+      "new": "if (quiescent == 0)\n"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS48 an activation at the catalog's own generation taken",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (activation_generation - 1 < c->generation)",
+      "new": "if (activation_generation < c->generation)"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS49 a shard bound by its model alone",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "std::strcmp(m->base_model_sha256, c->base_model_sha256) != 0 ||\n        std::strcmp(m->target_hardware_sha256, c->target_hardware_sha256) != 0)",
+      "new": "std::strcmp(m->base_model_sha256, c->base_model_sha256) != 0)"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS50 a shard authored at the catalog's generation refused",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (m->generation > c->generation)",
+      "new": "if (m->generation >= c->generation)"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS51 the generation judged before the current shard",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "    digest_text(d, \"\", cur, \"current context shard\", true);\n    if (activation_generation < 1)\n      refuse(d, BCIR_CS_ERR_INVALID,\n             Msg() << \"activation generation must be an integer in [1, \" << kMaxInt << \"]\");\n",
+      "new": "    if (activation_generation < 1)\n      refuse(d, BCIR_CS_ERR_INVALID,\n             Msg() << \"activation generation must be an integer in [1, \" << kMaxInt << \"]\");\n    digest_text(d, \"\", cur, \"current context shard\", true);\n"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS52 a selection matched by its shard alone",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": " ||\n        std::strcmp(c->entries[k].selector_sha256, m->selector_sha256) != 0)",
+      "new": ")"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS53 the rollback token's next and previous swapped",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "    field(t, \"next\", false); put_str(t, shard);\n    field(t, \"previous\", false); put_str(t, cur);",
+      "new": "    field(t, \"next\", false); put_str(t, cur);\n    field(t, \"previous\", false); put_str(t, shard);"
+    },
+    {
+      "expects": "test_the_cpp_resolves_and_certifies_as_the_oracle",
+      "label": "CS54 the activation's previous shard dropped",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "std::memcpy(a.previous_shard_sha256, cur, std::strlen(cur) + 1);",
+      "new": "std::memcpy(a.previous_shard_sha256, \"\", 1);"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS55 DEL written as itself",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (cp >= 0x20 && cp <= 0x7E) t.push_back(static_cast<char>(cp));",
+      "new": "if (cp >= 0x20 && cp <= 0x7F) t.push_back(static_cast<char>(cp));"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS56 an escape's hex written in upper case",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "  static constexpr char hexd[] = \"0123456789abcdef\";\n  char b[6]",
+      "new": "  static constexpr char hexd[] = \"0123456789ABCDEF\";\n  char b[6]"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS57 a code point past the BMP one escape",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "else if (cp < 0x10000) put_u4(t, cp);",
+      "new": "else if (cp < 0x110000) put_u4(t, cp);"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS58 the manifest's payload digest written before its bytes",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "  field(t, \"payload_bytes\", false); put_int(t, m.payload_bytes);\n  field(t, \"payload_sha256\", false); put_str(t, m.payload_sha256);\n",
+      "new": "  field(t, \"payload_sha256\", false); put_str(t, m.payload_sha256);\n  field(t, \"payload_bytes\", false); put_int(t, m.payload_bytes);\n"
+    },
+    {
+      "expects": "test_the_cpp_reads_and_writes_the_documents_as_the_oracle",
+      "label": "CS59 an entry's priority written in seven bits",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "field(t, \"priority\", true); put_int(t, c.entries[k].priority);",
+      "new": "field(t, \"priority\", true); put_int(t, c.entries[k].priority & 0x7f);"
+    },
+    {
+      "expects": "test_the_cpp_verifies_the_payload_as_the_oracle",
+      "label": "CS60 a payload larger than its manifest not stopped",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (count > static_cast<uint64_t>(m->payload_bytes)) {",
+      "new": "if (count > static_cast<uint64_t>(m->payload_bytes) && false) {"
+    },
+    {
+      "expects": "test_the_cpp_verifies_the_payload_as_the_oracle",
+      "label": "CS61 a directory's refusal without its path",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (unreadable == EISDIR && count == 0)",
+      "new": "if (unreadable == EISDIR && count == 1)"
+    },
+    {
+      "expects": "test_the_cpp_verifies_the_payload_as_the_oracle",
+      "label": "CS62 a payload's size not compared",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (count != static_cast<uint64_t>(m->payload_bytes) || std::strcmp(hex, m->payload_sha256) != 0)",
+      "new": "if (std::strcmp(hex, m->payload_sha256) != 0)"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS63 a refused catalog's entries left live",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "if (s != BCIR_CS_OK && entries) bcir_host_deallocate(a, entries);",
+      "new": "if (s != BCIR_CS_OK && entries && false) bcir_host_deallocate(a, entries);"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS64 a refused allocation reported as INVALID",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "  } catch (const std::bad_alloc &) {\n    return BCIR_CS_ERR_NOMEM;",
+      "new": "  } catch (const std::bad_alloc &) {\n    return BCIR_CS_ERR_INVALID;"
+    },
+    {
+      "expects": "test_the_cpp_contracts_hold",
+      "label": "CS65 a refused manifest's out-parameter half-written",
+      "path": "runtime/cpp/bcir_context_shard.cpp",
+      "old": "                                     bcir_cs_manifest *out, char *diag, size_t diag_cap) {\n  if (!out || (!text && len)) return BCIR_CS_ERR_ARG;\n  std::memset(out, 0, sizeof *out);",
+      "new": "                                     bcir_cs_manifest *out, char *diag, size_t diag_cap) {\n  if (!out || (!text && len)) return BCIR_CS_ERR_ARG;"
+    }
+  ]
+}
