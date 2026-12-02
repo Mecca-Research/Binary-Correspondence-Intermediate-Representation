@@ -492,7 +492,7 @@ caught in `gp-global` and `wedge-next`):
 - Lee et al., *LittleBit-2: Joint Iterative Quantization for Sub-1-Bit Latent Factorization* (ICML 2026, v2): https://arxiv.org/abs/2603.00042
 - Archived BCIR model-training evidence (`gp-global`, `wedge-next`, `wedge-integrated`, `wedge-query-qware`, `wedge-pr818`, `BCIR-50M-Study`): https://github.com/Mecca-Research/Modular-AI
 - Pinned LittleBit / LittleBit-2 bare-metal C experiment bundle (`littlebit-sub1bit-study`, commit `c83cc78e4396d7690ff518faec82f57ed321bc72`, PR #227): https://github.com/Mecca-Research/Modular-AI/tree/c83cc78e4396d7690ff518faec82f57ed321bc72/BCIR%20Model%20Training/littlebit-sub1bit-study
-- Bare-metal C11 400M (`405.055M`) `BCIR-FP`, OCP MX v1.0, `MPAT` & `AEDACI` empirical study (`bcir-fp-400m-precision-study`, commit `0b5c9e26fb7bdec38ac5ddb9c5f47302e127d135`, PR #234): https://github.com/Mecca-Research/Modular-AI/pull/234 and [BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md](BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md)
+- Bare-metal C11 400M (`405.055M`) `BCIR-FP`, OCP MX v1.0, `MPAT` & `AEDACI` empirical study (`bcir-fp-400m-precision-study`, commit `c6a9058887868143c865d877913d9f02404c16a9`, PR #234): https://github.com/Mecca-Research/Modular-AI/pull/234 and [BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md](BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md)
 
 ---
 
@@ -513,14 +513,14 @@ establishes a seventh structural law governing 400M-class deployment and memory 
      persistent (`AdaBF16` + layer checkpointing). With exact reverse-mode mixer AD verified to
      `cos = 0.9999995`, `Arch7d-400M` beats `GQA_Full-400M` (`4.9267` vs `5.1240` CE) on matched
      400M batches.
-   - *Isolated Per-Role Precision Sensitivity at 405.055M:* Compressing one role at a time (all
-     non-selected roles kept `FP32`) shows `Embed_and_Head` (`0.19%` of params) is **`112.4×`**
+   - *Isolated Per-Role Precision Sensitivity at 405.055M:* Compressing 100% of one role at a time
+     (all non-selected roles kept `FP32`) shows `Embed_and_Head` (`0.19%` of params) is **`112.4×`**
      (`MXFP4` `KL/M`) and **`475.1×`** (`COMP-1` `|ΔCE|/M`, `144×` `KL/M`) more sensitive per
-     parameter than `MLP_SwiGLU_20L`. On AVX2+F16C CPUs, stateful latent-cache hardware `FP16_RNE`
-     accelerates 400M decode `1.33×` (`Arch7d`) / `1.28×` (`GQA`) at `KL = 3.39e-6` (`71×` tighter
-     than `BF16`), `BCIRQ8_v1` (`8.50 bpw`, `410.4 MiB`) runs at `0.93×–0.97×` FP32 speed, and
-     `MXFP6_E2M3` (`6.25 bpw`) beats `MXFP8_E4M3` in `KL_f64` (`1.18e-2` vs `1.45e-2`) at `24%`
-     fewer bytes.
+     parameter than `MLP_SwiGLU_20L`. On AVX2+F16C CPUs with 100% packed weights, stateful
+     latent-cache hardware `FP16_RNE` accelerates 400M decode `1.36×` (`Arch7d`) / `1.30×` (`GQA`)
+     at `KL = 3.51e-6` (`67×` tighter than `BF16`), `BCIRQ8_v1` (`8.50 bpw`, `410.4 MiB`) runs at
+     `0.80×–0.81×` FP32 speed, and `MXFP6_E2M3` (`6.25 bpw`) beats `MXFP8_E4M3` in `KL_f64`
+     (`1.19e-2` vs `1.48e-2`) at `24%` fewer bytes.
    - *20L Uncalibrated `IWI5` Honesty Gate:* Applying blind data-free `IWI5` (`mean_gamma = 1.1514`)
      across 60 uncalibrated SwiGLU matrices on a lightly trained 12-step 20L 400M checkpoint
      over-sharpens noisy logits (`+0.11455` nats worse, `5.1407 → 5.2552`); `IWI5` at 20L depth
@@ -529,4 +529,4 @@ establishes a seventh structural law governing 400M-class deployment and memory 
      [`optimize_precision_pareto`](../../bcir/kbcir/precision_contracts.py) to the complete-layer
      20L `405.055M` empirical-probe sensitivity DAG (unclipped measured amplification) cuts planned
      weight storage **`11.9%–16.7%`** below conservative equal-share propagation and **up to
-     `27.4%`** below uniform formats in `32–252 ms`.
+     `27.4%`** below uniform formats in `34–262 ms`.

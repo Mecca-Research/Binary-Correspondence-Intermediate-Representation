@@ -140,7 +140,7 @@ The 50M study in Modular-AI PR #228 and the bare-metal 400M (`405.055M`) study i
 [BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md](BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md)
 (archived in `Mecca-Research/Modular-AI`
 [PR #234](https://github.com/Mecca-Research/Modular-AI/pull/234), commit
-`0b5c9e26fb7bdec38ac5ddb9c5f47302e127d135`) supply empirical precision frontiers across 17
+`c6a9058887868143c865d877913d9f02404c16a9`) supply empirical precision frontiers across 17
 formats, multi-seed trajectories, `NEC-Net` OOD stress, `AEDACI` guards, `MPAT CGD` swamping,
 and a 20-layer whole-layer 405M DAG benchmark. Empirical model-quality gates are **never**
 converted into analytic per-operation error certificates by this module.
@@ -162,7 +162,7 @@ converted into analytic per-operation error certificates by this module.
   and independent forward recurrence verification. On the real 20-layer whole-layer `405.055M`
   empirical-probe sensitivity DAG (unclipped measured layer amplification), it cuts planned weight
   storage by `11.9%–16.7%` vs `propagate_precision` and up to `27.4%` vs uniform formats in
-  `32–252 ms` while rejecting `100%` of stochastic and predicted distractors.
+  `34–262 ms` while rejecting `100%` of stochastic and predicted distractors.
 - **Phase NC-4 (contract implemented; native lowering opt-in):** synchronous, replayable AEDACI
   escalation contract (`FallbackGuardContract`) rejecting asynchronous/hot-patch fallback and
   uncertified fallback targets. Remaining NC-4 follow-up: selectively lower qualified C/MLIR

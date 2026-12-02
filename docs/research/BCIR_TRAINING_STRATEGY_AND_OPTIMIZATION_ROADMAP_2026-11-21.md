@@ -468,7 +468,7 @@ change:
 Bare-metal ISO C11 evaluation at `405.055M` (`BCIR-Arch7d-400M`) and multi-seed `10M`
 ([BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md](BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md),
 `Mecca-Research/Modular-AI` [PR #234](https://github.com/Mecca-Research/Modular-AI/pull/234),
-commit `0b5c9e26fb7bdec38ac5ddb9c5f47302e127d135`) pins five operational training/precision rules
+commit `c6a9058887868143c865d877913d9f02404c16a9`) pins five operational training/precision rules
 under `P1–P6`:
 
 1. **`MPAT CGD` Kahan Master Updates Dominate `Philox-SR` on CPU:** Across 2-seed cosine-scheduled
@@ -480,30 +480,33 @@ under `P1–P6`:
    even with exact forward/backward counter replay, `MXFP4_E2M1_PhiloxSR` degrades equal-token CE
    by `+0.0333` nats vs `MXFP4_E2M1_RNE` (`3.1269` vs `3.0937`). On live 400M training with exact
    mixer AD, **`RoleHetero_BCIR_FP` achieves the #1 best test CE (`4.8530`, `-0.0737` vs FP32)**.
-2. **Co-Gate `KL_f64` & Top-1 Agreement Alongside `ΔCE` (`P4`):** On lightly trained `405.055M`
-   weights, norm-shrinking `MXFP4_E2M1` lowers raw `ΔCE` (`-0.3496`) while causing
-   `KL_f64 = 0.222` and `22.9%` top-1 flips; `P4` gates MUST check logit KL and argmax agreement
-   against `FP64`/`FP32`. Likewise, blind data-free `IWI5` on uncalibrated 20L `COMP-1` worsens CE
-   (`+0.1146` nats) and requires validation/QAT gating.
-3. **OCP MX v1.0 & Hardware-Qualified Lowering (`P1`):** Hardware `F16C` `FP16_RNE` speeds up
-   stateful latent-cache packed 400M decode `1.33×` (`Arch7d`) / `1.28×` (`GQA`, `KL = 3.39e-6`),
-   and `BCIRQ8_v1` (`8.50 bpw`, `410.4 MiB`) runs at `0.93×–0.97×` FP32 speed, whereas
-   software-emulated `FP8`/`MXFP8`/`MXFP4` run `3.1×–15.2×` slower without native silicon support.
-   In 6-bit OCP MX, `MXFP6_E2M3` (`1.18e-2` `KL_f64`, `91.7%` top-1) beats `MXFP8_E4M3` (`1.45e-2`)
-   at `24%` fewer bytes and beats `MXFP6_E3M2` (`6.05e-2`) by `5.1×`, proving mantissa beats
-   exponent inside `E8M0` blocks.
+2. **Co-Gate `KL_f64` & Top-1 Agreement Alongside `|ΔCE|` (`P4`):** On lightly trained `405.055M`
+   weights (100% of parameters quantized per role), norm-shrinking `MXFP4_E2M1` lowers raw `ΔCE`
+   (`-0.3464`) while causing `KL_f64 = 0.234` and `22.9%` top-1 flips (`MXFP4_E2M1_SR`:
+   `KL_f64 = 0.608`, `31.2%` top-1 flips); co-gated `P4` (`|ΔCE| ≤ 0.04`, `KL_f64 ≤ 0.01`,
+   `top-1 ≥ 90%`, `0` nonfinites) passes exactly `8/22` faithful configs (`FP64`/`FP32`/`FP16*`/
+   `BF16*`/`MXINT8`/`BCIRQ8_v1`) and blocks all logit-damped distortion. Likewise, blind data-free
+   `IWI5` on uncalibrated 20L `COMP-1` worsens CE (`+0.1146` nats) and requires validation/QAT
+   gating.
+3. **OCP MX v1.0 & Hardware-Qualified Lowering (`P1`):** With 100% packed weights, hardware `F16C`
+   `FP16_RNE` speeds up stateful latent-cache 400M decode `1.36×` (`Arch7d`) / `1.30×` (`GQA`,
+   `KL = 3.51e-6`), and `BCIRQ8_v1` (`8.50 bpw`, `410.4 MiB`) runs at `0.80×–0.81×` FP32 speed,
+   whereas software-emulated `FP8`/`MXFP8`/`MXFP4` run `2.4×–11.7×` slower without native silicon
+   support. In 6-bit OCP MX, `MXFP6_E2M3` (`1.19e-2` `KL_f64`, `91.7%` top-1) beats `MXFP8_E4M3`
+   (`1.48e-2`) at `24%` fewer bytes and beats `MXFP6_E3M2` (`5.90e-2`) by `5.0×`, proving mantissa
+   beats exponent inside `E8M0` blocks.
 4. **Reject Learned `NEC-Net` from the Proof Path; Gate Offline Selectors (`Exp A & D`):** Learned
    `NEC-Net` cuts in-dist `400M` `MXFP4`/`COMP1_DualSVID` error `2.30×–2.40×` (`0.1153 → 0.0500` /
    `0.3643 → 0.1520`) but degrades worse than raw quantization under Laplace heavy tails
    (`+42%–84%` MXFP4; `+28%–50%` `COMP1_DualSVID`) and `20×` outliers; `Det-SVD` and `IWI5` stay
    strictly improving and scale-equivariant. On 100 held-out full contiguous 400M matrices with
-   intact MX32 blocks, unverified ML selection leaks `11/100` (`Tight_MX8`) / `7/100` (`Mid_MX6`)
-   / `2/100` (`OOD_12x`) violations, while BCIR's deterministic full-matrix verifier gate enforces
-   **`0/100` independent violations** while saving **`-22.5%` storage** at the MX6 boundary
-   (`151.4` vs `195.3 MiB`).
+   intact MX32 blocks and live OOD feature re-extraction, unverified ML selection leaks `11/100`
+   (`Tight_MX8`) / `7/100` (`Mid_MX6`) / `1/100` (`OOD_12x`) violations, while BCIR's deterministic
+   full-matrix verifier gate enforces **`0/100` independent violations** while saving **`-22.5%`
+   storage** at the MX6 boundary (`151.4` vs `195.3 MiB`).
 5. **Hardware-Grounded `AEDACI` Escalation Boundary (`Exp C1/C2`):** Neumaier, Ozaki-2 EFT, and
    `AEDACI` guards eliminate `4,640%` naive FP32 dot error at `κ = 10^8` (`0.00` error), and
    `AEDACI` cuts 2D wedge residuals `8,500×–470,000×`. Because scalar x86-64 `Always-FP64`
-   (`3.5–3.9 ns/op`) is faster than per-op conditional branching (`6.0–17.6 ns/op`), scalar wedge
+   (`3.4–4.1 ns/op`) is faster than per-op conditional branching (`6.2–17.4 ns/op`), scalar wedge
    and Gram reductions should execute directly in `FP64`, reserving [`FallbackGuardContract`](../../bcir/kbcir/precision_contracts.py)
    for tile-amortized SIMD/GPU/NPU kernels where `FP64` carries a `2×–64×` cost penalty.
