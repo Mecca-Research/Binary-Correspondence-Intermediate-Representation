@@ -293,3 +293,469 @@ def propagate_precision(
         output_bounds=outputs,
         total_cost=sum(option.cost for option in selected.values()),
     )
+
+
+# --- Phase NC-2: Separate Error Ledger, Format Registry, Rational Bounds & Cancellation ---
+
+
+@dataclass(frozen=True)
+class ErrorLedger:
+    """Six-slot typed error ledger (BCIR-FP): never sum incommensurate error units."""
+
+    representation: ErrorBound | None = None
+    roundoff: ErrorBound | None = None
+    algorithm: ErrorBound | None = None
+    model: ErrorBound | None = None
+    data: ErrorBound | None = None
+    transport: ErrorBound | None = None
+
+    def __post_init__(self) -> None:
+        for slot in (
+            self.representation,
+            self.roundoff,
+            self.algorithm,
+            self.model,
+            self.data,
+            self.transport,
+        ):
+            if slot is not None and not isinstance(slot, ErrorBound):
+                raise PrecisionContractError("every ErrorLedger slot must be an ErrorBound or None")
+
+    def slots_in_unit(self, unit: str) -> dict[str, ErrorBound]:
+        if not isinstance(unit, str) or not unit.strip():
+            raise PrecisionContractError("unit must be a nonempty string")
+        pairs = (
+            ("representation", self.representation),
+            ("roundoff", self.roundoff),
+            ("algorithm", self.algorithm),
+            ("model", self.model),
+            ("data", self.data),
+            ("transport", self.transport),
+        )
+        return {k: v for k, v in pairs if v is not None and v.unit == unit}
+
+    def total_in_unit(self, unit: str) -> ErrorBound:
+        """Sum ONLY ledger entries sharing the exact requested unit."""
+        matched = self.slots_in_unit(unit)
+        return ErrorBound(sum((b.amount for b in matched.values()), Fraction(0)), unit)
+
+
+@dataclass(frozen=True)
+class FloatFormat:
+    """Exact rational specification of a floating-point or OCP MX v1.0 format."""
+
+    name: str
+    exponent_bits: int
+    significand_bits: int  # including implicit leading bit for IEEE/OCP floats
+    max_finite: Fraction
+    bits_per_element: Fraction
+    block_size: int | None = None
+    scale_format: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise PrecisionContractError("format name is required")
+        if any(type(x) is not int or x < 1 for x in (self.exponent_bits, self.significand_bits)):
+            raise PrecisionContractError("exponent and significand bit counts must be >= 1")
+        max_f = _rational(self.max_finite, "max_finite")
+        bpw = _rational(self.bits_per_element, "bits_per_element")
+        if max_f <= 0 or bpw <= 0:
+            raise PrecisionContractError("max_finite and bits_per_element must be positive")
+        object.__setattr__(self, "max_finite", max_f)
+        object.__setattr__(self, "bits_per_element", bpw)
+
+    @property
+    def unit_roundoff(self) -> Fraction:
+        """Exact IEEE round-to-nearest unit roundoff u = 2^(-significand_bits)."""
+        return Fraction(1, 1 << self.significand_bits)
+
+
+FLOAT_FORMATS: dict[str, FloatFormat] = {
+    "FP64": FloatFormat(
+        "FP64", 11, 53, Fraction((1 << 53) - 1, 1 << 52) * (Fraction(2) ** 1023), Fraction(64)
+    ),
+    "FP32": FloatFormat(
+        "FP32", 8, 24, Fraction((1 << 24) - 1, 1 << 23) * (Fraction(2) ** 127), Fraction(32)
+    ),
+    "BF16": FloatFormat("BF16", 8, 8, Fraction(255, 128) * (Fraction(2) ** 127), Fraction(16)),
+    "FP16": FloatFormat("FP16", 5, 11, Fraction(65504), Fraction(16)),
+    "FP8_E4M3": FloatFormat("FP8_E4M3", 4, 4, Fraction(448), Fraction(8)),
+    "FP8_E5M2": FloatFormat("FP8_E5M2", 5, 3, Fraction(57344), Fraction(8)),
+    "MXFP8_E4M3": FloatFormat("MXFP8_E4M3", 4, 4, Fraction(448), Fraction(33, 4), 32, "E8M0"),
+    "MXFP8_E5M2": FloatFormat("MXFP8_E5M2", 5, 3, Fraction(57344), Fraction(33, 4), 32, "E8M0"),
+    "MXFP6_E3M2": FloatFormat("MXFP6_E3M2", 3, 3, Fraction(28), Fraction(25, 4), 32, "E8M0"),
+    "MXFP6_E2M3": FloatFormat("MXFP6_E2M3", 2, 4, Fraction(15, 2), Fraction(25, 4), 32, "E8M0"),
+    "MXFP4_E2M1": FloatFormat("MXFP4_E2M1", 2, 2, Fraction(6), Fraction(17, 4), 32, "E8M0"),
+    "MXINT8": FloatFormat("MXINT8", 1, 7, Fraction(127, 64), Fraction(33, 4), 32, "E8M0"),
+    "BCIRQ8": FloatFormat("BCIRQ8", 1, 7, Fraction(127), Fraction(17, 2), 32, "POW2_I16"),
+}
+
+
+def multiply_error_bound(
+    abs_a: int | Fraction,
+    abs_b: int | Fraction,
+    err_a: ErrorBound,
+    err_b: ErrorBound,
+    local_roundoff: ErrorBound | None = None,
+) -> ErrorBound:
+    """Exact absolute product bound: |b||da| + |a||db| + |da||db| + e_round (BCIR-FP §2B)."""
+    a_mag = _rational(abs_a, "abs_a")
+    b_mag = _rational(abs_b, "abs_b")
+    if a_mag < 0 or b_mag < 0:
+        raise PrecisionContractError("operand magnitudes must be nonnegative")
+    if not isinstance(err_a, ErrorBound) or not isinstance(err_b, ErrorBound):
+        raise PrecisionContractError("operand errors must be ErrorBound values")
+    if err_a.unit != err_b.unit:
+        raise PrecisionContractError("operand error units must match")
+    round_amt = Fraction(0)
+    if local_roundoff is not None:
+        if not isinstance(local_roundoff, ErrorBound) or local_roundoff.unit != err_a.unit:
+            raise PrecisionContractError("local roundoff must match operand error unit")
+        round_amt = local_roundoff.amount
+    total = b_mag * err_a.amount + a_mag * err_b.amount + err_a.amount * err_b.amount + round_amt
+    return ErrorBound(total, err_a.unit)
+
+
+def higham_dot_gamma(count: int, unit_roundoff: Fraction) -> Fraction:
+    """Exact rational Higham factor gamma_n = (n * u) / (1 - n * u), refusing n * u >= 1."""
+    if type(count) is not int or count < 1:
+        raise PrecisionContractError("count must be a positive integer")
+    u = _rational(unit_roundoff, "unit_roundoff")
+    if u < 0:
+        raise PrecisionContractError("unit_roundoff cannot be negative")
+    nu = count * u
+    if nu >= 1:
+        raise PrecisionContractError("n * u >= 1: Higham gamma_n bound is vacuous/divergent")
+    return nu / (1 - nu)
+
+
+def compensated_sum_bound(
+    count: int,
+    unit_roundoff: Fraction,
+    sum_abs: int | Fraction,
+    *,
+    unit: str = "real",
+) -> ErrorBound:
+    """Conservative rational Kahan/Neumaier compensated summation error bound (2u + n*u^2)*sum|x_i|."""
+    if type(count) is not int or count < 1:
+        raise PrecisionContractError("count must be a positive integer")
+    u = _rational(unit_roundoff, "unit_roundoff")
+    sa = _rational(sum_abs, "sum_abs")
+    if u < 0 or sa < 0:
+        raise PrecisionContractError("unit_roundoff and sum_abs must be nonnegative")
+    if count * u >= 1:
+        raise PrecisionContractError("n * u >= 1 exceeds compensated bound domain")
+    factor = 2 * u + count * u * u
+    return ErrorBound(factor * sa, unit)
+
+
+def required_decimal_digits(
+    condition_number: int | Fraction,
+    algo_factor: int | Fraction,
+    rel_tolerance: int | Fraction,
+    *,
+    guard_digits: int = 2,
+) -> int:
+    """Exact integer ceiling planning heuristic p_min = ceil(log10(kappa * C_N / tau)) + g (BCIR-FP §4)."""
+    kappa = _rational(condition_number, "condition_number")
+    cn = _rational(algo_factor, "algo_factor")
+    tau = _rational(rel_tolerance, "rel_tolerance")
+    if kappa < 1 or cn <= 0 or tau <= 0:
+        raise PrecisionContractError("require kappa >= 1, algo_factor > 0, rel_tolerance > 0")
+    if type(guard_digits) is not int or guard_digits < 0:
+        raise PrecisionContractError("guard_digits must be a nonnegative integer")
+    ratio = (kappa * cn) / tau
+    if ratio <= 1:
+        return guard_digits
+    # Exact ceiling of log10(ratio) without float rounding
+    p = 0
+    pow10 = Fraction(1)
+    while pow10 < ratio:
+        pow10 *= 10
+        p += 1
+    return p + guard_digits
+
+
+@dataclass(frozen=True)
+class RationalInterval:
+    """Exact rational enclosure [lo, hi] for MPAT interval/cancellation analysis."""
+
+    lo: Fraction
+    hi: Fraction
+
+    def __post_init__(self) -> None:
+        lo = _rational(self.lo, "lo")
+        hi = _rational(self.hi, "hi")
+        if lo > hi:
+            raise PrecisionContractError("interval lo must be <= hi")
+        object.__setattr__(self, "lo", lo)
+        object.__setattr__(self, "hi", hi)
+
+    @property
+    def width(self) -> Fraction:
+        return self.hi - self.lo
+
+    @property
+    def max_abs(self) -> Fraction:
+        return max(abs(self.lo), abs(self.hi))
+
+
+@dataclass(frozen=True)
+class CancellationDiagnostic:
+    """Explicit separation between interval overlap sensitivity and verified error (BCIR-FP §5)."""
+
+    overlaps: bool
+    overlap_ratio: Fraction
+    diff_interval: RationalInterval
+    zero_in_diff: bool
+
+
+def detect_interval_cancellation(
+    left: RationalInterval, right: RationalInterval
+) -> CancellationDiagnostic:
+    """MPAT §6.3 exact rational interval overlap & subtraction cancellation diagnostic."""
+    if not isinstance(left, RationalInterval) or not isinstance(right, RationalInterval):
+        raise PrecisionContractError("left and right must be RationalInterval values")
+    diff = RationalInterval(left.lo - right.hi, left.hi - right.lo)
+    ov_lo = max(left.lo, right.lo)
+    ov_hi = min(left.hi, right.hi)
+    overlaps = ov_lo <= ov_hi
+    if not overlaps:
+        ratio = Fraction(0)
+    else:
+        union_w = max(left.hi, right.hi) - min(left.lo, right.lo)
+        ratio = Fraction(1) if union_w == 0 else (ov_hi - ov_lo) / union_w
+    zero_in_diff = diff.lo <= 0 <= diff.hi
+    return CancellationDiagnostic(
+        overlaps=overlaps,
+        overlap_ratio=ratio,
+        diff_interval=diff,
+        zero_in_diff=zero_in_diff,
+    )
+
+
+# --- Phase NC-4: AEDACI Safe-Boundary Conditional Fallback Contract ---
+
+_FORBIDDEN_BOUNDARIES = {"async", "asynchronous", "hot_patch", "hot-patch", "kernel_daemon"}
+
+
+@dataclass(frozen=True)
+class FallbackGuardContract:
+    """AEDACI conditional precision escalation bound to a synchronous, replayable boundary."""
+
+    name: str
+    primary: PrecisionOption
+    fallback: PrecisionOption
+    condition_threshold: Fraction
+    boundary: str
+    residual_threshold: ErrorBound | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise PrecisionContractError("guard name is required")
+        if not isinstance(self.primary, PrecisionOption) or not isinstance(
+            self.fallback, PrecisionOption
+        ):
+            raise PrecisionContractError("primary and fallback must be PrecisionOption values")
+        if not self.fallback.certifiable:
+            raise PrecisionContractError("AEDACI fallback must be deterministic and certifiable")
+        thresh = _rational(self.condition_threshold, "condition_threshold")
+        if thresh < 1:
+            raise PrecisionContractError("condition_threshold must be >= 1")
+        if not isinstance(self.boundary, str) or not self.boundary.strip():
+            raise PrecisionContractError("guard requires an explicit synchronous boundary name")
+        if self.boundary.strip().lower() in _FORBIDDEN_BOUNDARIES:
+            raise PrecisionContractError(
+                "asynchronous or hot-patch numerical fallback is forbidden"
+            )
+        if self.primary.local_error is not None and self.fallback.local_error is not None:
+            if self.primary.local_error.unit != self.fallback.local_error.unit:
+                raise PrecisionContractError("primary and fallback error units must match")
+            if self.fallback.local_error.amount > self.primary.local_error.amount:
+                raise PrecisionContractError("fallback error bound cannot be worse than primary")
+        if self.residual_threshold is not None:
+            if not isinstance(self.residual_threshold, ErrorBound):
+                raise PrecisionContractError("residual_threshold must be an ErrorBound")
+            if (
+                self.fallback.local_error is not None
+                and self.residual_threshold.unit != self.fallback.local_error.unit
+            ):
+                raise PrecisionContractError(
+                    "residual_threshold unit must match fallback error unit"
+                )
+        object.__setattr__(self, "condition_threshold", thresh)
+
+    def effective_bound(self) -> ErrorBound:
+        """Proven worst-case error bound under the guard (when primary is certified or residual-gated)."""
+        assert self.fallback.local_error is not None
+        if self.primary.certifiable and self.primary.local_error is not None:
+            return ErrorBound(
+                max(self.primary.local_error.amount, self.fallback.local_error.amount),
+                self.fallback.local_error.unit,
+            )
+        if self.residual_threshold is not None:
+            return ErrorBound(
+                max(self.residual_threshold.amount, self.fallback.local_error.amount),
+                self.fallback.local_error.unit,
+            )
+        raise PrecisionContractError(
+            "uncertified primary without residual_threshold cannot yield a deterministic effective_bound"
+        )
+
+
+# --- Phase NC-3: Exact Constrained Global Minimum-Cost Pareto DAG Solver ---
+
+
+def optimize_precision_pareto(
+    nodes: Sequence[PrecisionNode],
+    output_tolerances: Mapping[str, ErrorBound],
+    *,
+    max_states: int = 100_000,
+) -> PrecisionPlan:
+    """Exact constrained minimum-cost certifiable DAG assignment (BCIR-FP §8/NC-3).
+
+    Because the forward recurrence E(v) = e(v) + sum_u L(v,u) * E(u) is exact and
+    linear in local errors e(v), every requested output y satisfies
+    E(y) = sum_v A(y, v) * e(v) where A(y, v) sums all DAG paths from v to y.
+    This solver finds the provably globally minimum-cost certifiable assignment
+    subject to E(y) <= tau_y for all outputs y, using exact Fraction Pareto-dominance
+    pruning, then independently recomputes the forward recurrence before accepting.
+    """
+    if not nodes or not output_tolerances:
+        raise PrecisionContractError("graph and output tolerances must be nonempty")
+    if type(max_states) is not int or max_states < 1:
+        raise PrecisionContractError("max_states must be a positive integer")
+    by_name: dict[str, PrecisionNode] = {}
+    for node in nodes:
+        if not isinstance(node, PrecisionNode) or node.name in by_name:
+            raise PrecisionContractError("duplicate or invalid precision node")
+        for upstream in node.inputs:
+            if upstream not in by_name:
+                raise PrecisionContractError("nodes must be in DAG topological order")
+        by_name[node.name] = node
+    if any(not isinstance(bound, ErrorBound) for bound in output_tolerances.values()):
+        raise PrecisionContractError("output tolerances must be explicit ErrorBound values")
+    if any(out not in by_name for out in output_tolerances):
+        raise PrecisionContractError("output name not present in graph")
+    units = {bound.unit for bound in output_tolerances.values()}
+    if len(units) != 1:
+        raise PrecisionContractError("this planner needs one common absolute-error unit")
+    unit = next(iter(units))
+
+    out_names = tuple(output_tolerances.keys())
+    tols = tuple(output_tolerances[k].amount for k in out_names)
+    n_out = len(out_names)
+
+    # Exact path-sum adjoint A[out_idx][node_name]
+    adjoints: list[dict[str, Fraction]] = []
+    for out in out_names:
+        adj = {name: Fraction(0) for name in by_name}
+        adj[out] = Fraction(1)
+        for node in reversed(nodes):
+            for upstream, gain in zip(node.inputs, node.gains):
+                adj[upstream] += adj[node.name] * gain
+        adjoints.append(adj)
+
+    # Filter certifiable options per node and prune strictly dominated options per node
+    node_opts: list[list[PrecisionOption]] = []
+    for node in nodes:
+        cands = [
+            opt
+            for opt in node.options
+            if opt.certifiable and opt.local_error is not None and opt.local_error.unit == unit
+        ]
+        if not cands:
+            raise PrecisionContractError(f"no qualified precision option for {node.name!r}")
+        # Sort by (cost, local_error, name) and keep Pareto non-dominated (strictly decreasing error as cost rises)
+        cands.sort(key=lambda o: (o.cost, o.local_error.amount, o.name))
+        pruned: list[PrecisionOption] = []
+        best_err: Fraction | None = None
+        for opt in cands:
+            assert opt.local_error is not None
+            if best_err is None or opt.local_error.amount < best_err:
+                pruned.append(opt)
+                best_err = opt.local_error.amount
+        node_opts.append(pruned)
+
+    # Compute exact suffix minimum achievable error contribution per output for feasibility pruning
+    n_nodes = len(nodes)
+    suffix_min_err = [[Fraction(0)] * n_out for _ in range(n_nodes + 1)]
+    for i in range(n_nodes - 1, -1, -1):
+        name = nodes[i].name
+        min_e = min(opt.local_error.amount for opt in node_opts[i] if opt.local_error is not None)
+        for j in range(n_out):
+            suffix_min_err[i][j] = suffix_min_err[i + 1][j] + adjoints[j][name] * min_e
+
+    # Pareto frontier DP: map exact error_tuple -> (min_cost, choice_tuple)
+    frontier: dict[tuple[Fraction, ...], tuple[int, tuple[int, ...]]] = {
+        (Fraction(0),) * n_out: (0, ())
+    }
+    for i, node in enumerate(nodes):
+        name = node.name
+        next_front: dict[tuple[Fraction, ...], tuple[int, tuple[int, ...]]] = {}
+        rem_min = suffix_min_err[i + 1]
+        for err_vec, (cur_cost, choices) in frontier.items():
+            for opt_idx, opt in enumerate(node_opts[i]):
+                assert opt.local_error is not None
+                e_loc = opt.local_error.amount
+                new_err = tuple(err_vec[j] + adjoints[j][name] * e_loc for j in range(n_out))
+                if any(new_err[j] + rem_min[j] > tols[j] for j in range(n_out)):
+                    continue
+                new_cost = cur_cost + opt.cost
+                new_choices = choices + (opt_idx,)
+                prev = next_front.get(new_err)
+                if prev is None or (new_cost, new_choices) < prev:
+                    next_front[new_err] = (new_cost, new_choices)
+        if not next_front:
+            raise PrecisionContractError(
+                "no feasible certified precision assignment within tolerances"
+            )
+        # Pareto-prune dominated states: for 1 output (common case) O(S log S); general O(S^2) bounded by max_states
+        items = sorted(next_front.items(), key=lambda kv: (kv[1][0], kv[0], kv[1][1]))
+        if n_out == 1:
+            kept: dict[tuple[Fraction, ...], tuple[int, tuple[int, ...]]] = {}
+            best_e: Fraction | None = None
+            for ev, val in items:
+                if best_e is None or ev[0] < best_e:
+                    kept[ev] = val
+                    best_e = ev[0]
+            frontier = kept
+        else:
+            kept_list: list[tuple[tuple[Fraction, ...], tuple[int, tuple[int, ...]]]] = []
+            for ev, val in items:
+                c_cur = val[0]
+                dominated = False
+                for kev, kval in kept_list:
+                    if kval[0] <= c_cur and all(kev[j] <= ev[j] for j in range(n_out)):
+                        dominated = True
+                        break
+                if not dominated:
+                    kept_list.append((ev, val))
+            frontier = dict(kept_list)
+        if len(frontier) > max_states:
+            raise PrecisionContractError("Pareto state frontier exceeded max_states")
+
+    _, (best_cost, best_choices) = min(frontier.items(), key=lambda kv: (kv[1][0], kv[0], kv[1][1]))
+
+    selected = {nodes[i].name: node_opts[i][best_choices[i]] for i in range(n_nodes)}
+    # Independent forward verification pass
+    forward: dict[str, Fraction] = {}
+    for node in nodes:
+        opt = selected[node.name]
+        assert opt.local_error is not None
+        forward[node.name] = opt.local_error.amount + sum(
+            gain * forward[upstream] for upstream, gain in zip(node.inputs, node.gains)
+        )
+    outputs = {name: ErrorBound(forward[name], unit) for name in output_tolerances}
+    if any(outputs[name].amount > bound.amount for name, bound in output_tolerances.items()):
+        raise PrecisionContractError("forward error certificate exceeds output tolerance")
+
+    local_budgets: dict[str, ErrorBound | None] = {
+        node.name: selected[node.name].local_error for node in nodes
+    }
+    return PrecisionPlan(
+        selected=selected,
+        local_budgets=local_budgets,
+        output_bounds=outputs,
+        total_cost=best_cost,
+    )

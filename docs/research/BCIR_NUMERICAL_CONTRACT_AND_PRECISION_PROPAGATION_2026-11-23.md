@@ -136,23 +136,40 @@ https://pmc.ncbi.nlm.nih.gov/articles/PMC8905452/
    boundary and only to a pre-qualified implementation. No asynchronous
    patching of arithmetic and no kernel-wide numerical monitor.
 
-The 50M study in BCIR PR #833 and Modular-AI PR #228 supplies preliminary
-empirical comparisons. BF16/FP8/MXFP4 model-quality gates are **not**
+The 50M study in Modular-AI PR #228 and the bare-metal 400M (`405.055M`) study in
+[BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md](BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md)
+(archived in `Mecca-Research/Modular-AI`
+[PR #234](https://github.com/Mecca-Research/Modular-AI/pull/234), commit
+`0b5c9e26fb7bdec38ac5ddb9c5f47302e127d135`) supply empirical precision frontiers across 17
+formats, multi-seed trajectories, `NEC-Net` OOD stress, `AEDACI` guards, `MPAT CGD` swamping,
+and a 20-layer whole-layer 405M DAG benchmark. Empirical model-quality gates are **never**
 converted into analytic per-operation error certificates by this module.
 
 ## Adoption sequence
 
-- **Phase NC-1 (this patch):** pure Python typed contracts; no implicit
-  lowering or change to legacy K_BCIR scores; conservative graph propagation;
-  quantizer unit-conversion and accumulator-width helpers; explicit refusals.
-- **Phase NC-2:** bind proof IDs to verifier-checked artifacts and use exact
-  interval/affine or specialized FP error analysis to derive local bounds.
-  Add support for heterogeneous physical units by typed sensitivity.
-- **Phase NC-3:** supply measured hardware cost candidates and use Pareto or
-  constrained global optimization, not the equal-budget heuristic.
-- **Phase NC-4:** qualify native C kernels and selectively lower graph regions
-  to BF16, FP8, OCP MX or a guarded FP64 fallback; add validated seeded SR
-  as a separate experiment, not a silently enabled default.
+- **Phase NC-1 (implemented):** pure Python typed contracts; no implicit lowering or change to
+  legacy K_BCIR scores; conservative graph propagation (`propagate_precision`); quantizer
+  unit-conversion and accumulator-width helpers; explicit refusals.
+- **Phase NC-2 (implemented in `precision_contracts.py`):** six-slot typed `ErrorLedger`
+  preventing cross-unit summation; exact rational `FloatFormat` / `FLOAT_FORMATS` registry
+  (`FP64` through OCP MX v1.0 `MXFP4_E2M1` and `BCIRQ8` with `"POW2_I16"` group-32 exponents);
+  exact `multiply_error_bound`, `higham_dot_gamma`, `compensated_sum_bound`,
+  `required_decimal_digits`, and MPAT `RationalInterval` / `detect_interval_cancellation`.
+  Remaining NC-2 follow-up: bind `evidence_id` handles to independently signed artifact digests
+  and add typed cross-unit sensitivity maps.
+- **Phase NC-3 (implemented in `precision_contracts.py`):** exact constrained global minimum-cost
+  Pareto DAG solver (`optimize_precision_pareto`) using exact `Fraction` Pareto-dominance pruning
+  and independent forward recurrence verification. On the real 20-layer whole-layer `405.055M`
+  empirical-probe sensitivity DAG (unclipped measured layer amplification), it cuts planned weight
+  storage by `11.9%–16.7%` vs `propagate_precision` and up to `27.4%` vs uniform formats in
+  `32–252 ms` while rejecting `100%` of stochastic and predicted distractors.
+- **Phase NC-4 (contract implemented; native lowering opt-in):** synchronous, replayable AEDACI
+  escalation contract (`FallbackGuardContract`) rejecting asynchronous/hot-patch fallback and
+  uncertified fallback targets. Remaining NC-4 follow-up: selectively lower qualified C/MLIR
+  regions to hardware-backed `FP16`/`BCIRQ8`/`MXINT8`/`BF16`/`FP8`/`MXFP6_E2M3` or tile-amortized
+  guarded `FP64` fallback (using `Always-FP64` directly for scalar x86-64 wedge/Gram kernels where
+  branching overhead exceeds `FP64` cost).
 
-No benchmark or broad CI result is claimed by this document; new regression
-tests verify reference-planner behavior and explicit refusal contracts.
+Pure-Python regression tests (`bcir/tests/test_precision_contracts.py`, 19 tests registered in
+`bcir/tests/run_all.py`) verify exact rational bounds, Pareto optimality, AEDACI contracts, and
+all refusal boundaries.
