@@ -493,6 +493,7 @@ caught in `gp-global` and `wedge-next`):
 - Archived BCIR model-training evidence (`gp-global`, `wedge-next`, `wedge-integrated`, `wedge-query-qware`, `wedge-pr818`, `BCIR-50M-Study`): https://github.com/Mecca-Research/Modular-AI
 - Pinned LittleBit / LittleBit-2 bare-metal C experiment bundle (`littlebit-sub1bit-study`, commit `c83cc78e4396d7690ff518faec82f57ed321bc72`, PR #227): https://github.com/Mecca-Research/Modular-AI/tree/c83cc78e4396d7690ff518faec82f57ed321bc72/BCIR%20Model%20Training/littlebit-sub1bit-study
 - Bare-metal C11 400M (`405.055M`) `BCIR-FP`, OCP MX v1.0, `MPAT` & `AEDACI` empirical study (`bcir-fp-400m-precision-study`, commit `c6a9058887868143c865d877913d9f02404c16a9`, PR #234): https://github.com/Mecca-Research/Modular-AI/pull/234 and [BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md](BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md)
+- 600M (`604.9M` / `608.4M`) native C11/C++23 (`PR #827–#829`) + ASN.1 (`PR #814`) vs PyTorch `tokens/second` comparative study (`bcir-600m-opt-asn1-pytorch-study`, commit `ca748acd0ab1496eb81d8772672dfcc4eeb91a52`, PR #235): https://github.com/Mecca-Research/Modular-AI/pull/235 and [BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md)
 
 ---
 
@@ -530,3 +531,44 @@ establishes a seventh structural law governing 400M-class deployment and memory 
      20L `405.055M` empirical-probe sensitivity DAG (unclipped measured amplification) cuts planned
      weight storage **`11.9%–16.7%`** below conservative equal-share propagation and **up to
      `27.4%`** below uniform formats in `34–262 ms`.
+
+---
+
+## 7. 2026-12-02 600M Native C/C++23 & ASN.1 Architecture Update (`Arch7d-MoE-600M`)
+
+Scaling BCIR to **`604.888M` parameters** (`24L [18 GDN-2 + 6 RoPE-MLA]`, `d = 1024`, `h = 16`,
+`d_c = 256`, `d_r = 32`, `1` shared `ff = 640` + `16` routed `ff = 384, k = 2` SwiGLU MoE,
+native `bcir_bpe.c` `V = 4,096`) and directly linking **19 PR #827–#829 C11/C++23 units** plus
+verbatim `cgen.py` ASN.1 COER/UPER codecs
+([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
+`Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235), commit
+`ca748acd0ab1496eb81d8772672dfcc4eeb91a52`) establishes an eighth structural law:
+
+8. **Sparse `Arch7d-MoE` + single-pass Flash-MLA + ASN.1-structural compression (`ECN` bit-plane
+   `MXFP6_E2M3` & `COER OPTIONAL` dynamic-K) multiply 600M decode throughput `5.45×–22.5×` over
+   dense PyTorch while fitting `128K` context in `801.5 MiB`.**
+   - *Clean Speedup Attribution (`T = 64–256`, 2-core AVX2):* Pure C11 runtime + role-heterogeneous
+     quantization lifts identical `608.4M` dense GQA from `7.31` (`PyTorch-600M FP32 MKL`) → `9.30`
+     (`BCIR-Dense FP32`, `1.27×`) → `15.48 tok/s` (`BCIR-Dense Hetero`, `2.12×`); switching to
+     `3:1 GDN-2 + Absorbed MLA + 1S/16R MoE` (`BCIR-Opt-600M`) reaches **`35.49 tok/s`** (`4.85×`,
+     `39.17 tok/s` trained); adding X.692 ECN bit-plane `MXFP6_E2M3` (4-row branchless AVX2,
+     `25 B / 32 weights`, bit-identical to scalar) and COER `OPTIONAL` presence-bitmap dynamic-K
+     (`64.1%–70.6%` `k=1` skips) pushes **`BCIR-ASN1-600M`** to **`39.87 tok/s`** (**`5.45×`** vs
+     `PyTorch-600M`, **`4.49×`** vs `PyTorch Dyn QINT8` `8.88 tok/s`, **`2.61×`** vs
+     `PyTorch-MoE-600M` `15.29 tok/s`, **`+12.3%`** over `BCIR-Opt-600M`).
+   - *Bitwise-Deterministic 2-Thread Flash-MLA (`128K` Context):* Processing 8 MLA heads per
+     single streaming latent-cache pass (`1T == 2T = 0` bit diffs, FP32 absorbed vs batched eval
+     max diff `4.77e-7`) yields **`19.81 tok/s` @ `4K`** (`15.01×` vs `PyTorch-600M` `1.32 tok/s`),
+     **`7.65 tok/s` @ `16K`** (`22.5×` vs `PyTorch-600M` `0.34 tok/s`), and live **`1.14 tok/s` @
+     `131,072` (`128K`)** in **`801.5 MiB` total** (`10.56×` smaller than `PyTorch-600M`'s `8,465 MiB`
+     analytical requirement, which exceeds `7.8 GiB` host RAM).
+   - *ASN.1 `TokenDFA` & Co-Gated `P4` Win:* On trained 600M weights, `ASN1_CHOICE_StaticK2`
+     (`364.7 MiB`) clears full co-gated `P4` at **`36.69 tok/s` (`KL_f64 = 3.55e-4`, `top1 = 1`)**,
+     PR #829 `bcir_serve.c` `TokenDFA` enforces **`100.0%` valid printable UTF-8/ASCII** at
+     **`40.06 tok/s`** (preventing the invalid-UTF-8 failure seen on unconstrained `BCIR-Opt` and
+     `PyTorch-600M`), and PR #834 24L exact Pareto-DAG cuts planned storage **`-28.0%` to `-32.0%`**
+     vs `propagate_precision` (`-21.7%` to `-33.9%` vs uniform).
+   - *Open Prefill Target (Honest Constraint):* Serial token-wise `GDN-2` recurrence caps C11
+     prefill at `128.2 tok/s` (`50.7 GF/s`) vs `PyTorch-MoE-600M` (`195.6–201.8 tok/s`, `68.7–70.9
+     GF/s`), establishing chunkwise WY blocked `GDN-2` GEMM on `bcir_tensor_mm_kblock_pool` as the
+     next prefill priority.

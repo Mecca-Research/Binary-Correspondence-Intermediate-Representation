@@ -510,3 +510,46 @@ under `P1–P6`:
    (`3.4–4.1 ns/op`) is faster than per-op conditional branching (`6.2–17.4 ns/op`), scalar wedge
    and Gram reductions should execute directly in `FP64`, reserving [`FallbackGuardContract`](../../bcir/kbcir/precision_contracts.py)
    for tile-amortized SIMD/GPU/NPU kernels where `FP64` carries a `2×–64×` cost penalty.
+
+---
+
+## 2026-12-02 600M Tokens/Second Optimization Ladder (`BCIR-Opt` vs `BCIR-ASN1` vs `PyTorch`)
+
+Scaling live training and inference to **`604.9M` / `608.4M` parameters** on a `10.49M`-token
+native `bcir_bpe.c` corpus (`V = 4,096`, `2.555` UTF-8 B/tok,
+[BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
+`Mecca-Research/Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
+commit `ca748acd0ab1496eb81d8772672dfcc4eeb91a52`) locks in five operational `tokens/second` rules:
+
+1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 256` Peak):** Across
+   `T ∈ {128, 256, 512, 1024}`, `T = 256` maximizes BCIR 600M fwd+bwd speed (`22.9 tok/s`
+   `BCIR-Opt`, **`23.7 tok/s`** `BCIR-ASN1` vs `14.0 tok/s` `PyTorch-600M` at `T = 256`). Because
+   PyTorch `AdamW` requires `9,283 MiB` persistent state (`> 7.8 GiB` host RAM), `PyTorch-600M`
+   must drop to `Adafactor` (whose relative RMS scaling shrinks effective step size `~40×` at
+   `lr = 3e-4`, yielding only `-0.0079` nats in 180s), whereas BCIR's `AdaBF16 + Kahan-CGD`
+   (`3,473 MiB` persistent, `4,411 MiB` peak RSS on `ASN1` vs `6,677 MiB` on `PyTorch`) runs full
+   per-parameter Adam moments cleanly inside `7.8 GiB`, dropping held-out Val CE **`-1.2113` nats**
+   (`8.3302 → 7.1189`, `BCIR-Opt`) and **`-1.1831` nats** (`8.3374 → 7.1543`, `BCIR-ASN1`).
+2. **Next Training Kernel Target — Sparse Active-Expert `AdaBF16` Updates:** Scanning all `604.9M`
+   parameters in `AdaBF16` adds `~4.6 s/step` (`22.9 → 15.8 tok/s` on `BCIR-Opt`; `23.7 → 16.3`
+   on `BCIR-ASN1`). Restricting optimizer updates to touched MoE experts (plus lazy weight-decay
+   timestamping) recovers `+35%–45%` training `tok/s` with zero math change.
+3. **Next Prefill Kernel Target — Chunkwise WY Blocked `GDN-2` GEMM:** On prefill, `BCIR-ASN1`
+   (`128.2 / 104.3 tok/s` @ `T = 256 / 512`) and `BCIR-Opt` (`124.1 / 98.7 tok/s`) beat dense
+   `PyTorch-600M` (`82.7 / 84.9 tok/s`), but `PyTorch-MoE-600M` (`195.6 / 201.8 tok/s`) exposes
+   serial token-wise `GDN-2` recurrence (`50.7 GF/s`) as the primary prefill bottleneck; casting
+   `GDN-2` into chunkwise WY `bcir_tensor_mm_kblock_pool` GEMMs (`91–103 GF/s`) closes this gap.
+4. **Bit-Plane SIMD `MXFP6_E2M3` + Single-Pass 2-Thread Flash-MLA Multiply Decode `tok/s`:**
+   Replacing scalar 4-in-3B `MXFP6_E2M3` unpacking (`16.04 tok/s`) with a 4-row unrolled branchless
+   AVX2 X.692 ECN bit-plane kernel (`1 B E8M0 + 16 B lo4 + 4 B hi_exp + 4 B sign = 25 B / 32 w`,
+   bit-identical to scalar) lifted `BCIR-ASN1-600M` **`2.49×` to `39.87 tok/s`** (`5.45×` vs
+   `PyTorch-600M` `7.31 tok/s`, `4.49×` vs `PyTorch Dyn QINT8` `8.88 tok/s`, `+12.3%` over
+   `BCIR-Opt-600M` `35.49 tok/s`). Replacing 32-pass per-head MLA attention with bitwise-
+   deterministic (`1T == 2T = 0` bit diffs) 2-thread 8-head-tiled Flash-MLA lifted 16K–32K decode
+   `2.15×–2.45×` (`22.5×` faster than `PyTorch-600M` at `16K`, sustaining `128K` in `801.5 MiB`).
+5. **Grouped `UPER-12` Shards & Hardware `PCLMULQDQ` CRC-32 Remove Data-Pipeline Overhead:**
+   Directly realizing PR #814's recommendations, grouped `UPER-12` decodes `10.49M` `V=4,096`
+   tokens at **`2,440.7 Mtok/s`** (`4.62×` faster than `cgen.py` UPER, `-25.0%` disk bytes vs
+   `BTKS raw16`), and PR #829 `bcir_digest_hw.c` (`PCLMULQDQ`) checksums StreamPack/shard payloads
+   at **`15,738.9 MB/s`** (`10.70×` faster than `CRC-SLICE` slicing-by-8), scoped per
+   [`BCIR_INTERFACE_PHASE_ROADMAP.md §4.3`](../BCIR_INTERFACE_PHASE_ROADMAP.md).
