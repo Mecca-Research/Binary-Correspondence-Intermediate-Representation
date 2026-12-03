@@ -534,45 +534,67 @@ establishes a seventh structural law governing 400M-class deployment and memory 
 
 ---
 
-## 7. 2026-12-02 600M Native C/C++23 & ASN.1 Architecture Update (`Arch7d-MoE-600M`)
+## 7. 2026-12-02 600M Native C/C++23, ASN.1, WY `GDN-2` & 3-Tier `BCIR-HAM` Architecture Update (`Arch7d-MoE-600M`)
 
 Scaling BCIR to **`604.888M` parameters** (`24L [18 GDN-2 + 6 RoPE-MLA]`, `d = 1024`, `h = 16`,
 `d_c = 256`, `d_r = 32`, `1` shared `ff = 640` + `16` routed `ff = 384, k = 2` SwiGLU MoE,
-native `bcir_bpe.c` `V = 4,096`) and directly linking **19 PR #827–#829 C11/C++23 units** plus
-verbatim `cgen.py` ASN.1 COER/UPER codecs
+native `bcir_bpe.c` `V = 4,096`) and directly linking **21 PR #827–#829 C11/C++23 units** (including
+`bcir_shard_manifest.c` and `bcir_control_plane.c`) plus verbatim `cgen.py` ASN.1 COER/UPER codecs
 ([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235), commit
-`3494701fad53b6065d8a342631feda174aaf6c1c`) establishes an eighth structural law:
+`e01eebcbac62a0ea9a4defafd4798f8d17b2df87`) establishes two structural laws:
 
-8. **Sparse `Arch7d-MoE` + single-pass Flash-MLA + ASN.1-structural compression (`ECN` bit-plane
-   `MXFP6_E2M3` & `COER OPTIONAL` dynamic-K) multiply 600M decode throughput `5.36×–24.6×` over
-   dense PyTorch while fitting `128K` context in `801.5 MiB`.**
-   - *Clean Speedup Attribution (`T = 64–256`, 2-core AVX2):* Pure C11 runtime + role-heterogeneous
-     quantization lifts identical `608.4M` dense GQA from `7.26` (`PyTorch-600M FP32 MKL`) → `9.12`
-     (`BCIR-Dense FP32`, `1.26×`) → `16.53 tok/s` (`BCIR-Dense Hetero`, `2.28×`); switching to
-     `3:1 GDN-2 + Absorbed MLA + 1S/16R MoE` (`BCIR-Opt-600M`) reaches **`38.13 tok/s`** (`5.25×`);
-     adding X.692 ECN bit-plane `MXFP6_E2M3` (4-row branchless AVX2, `25 B / 32 weights`, directly
-     verified `0` bit diffs / `0.00e+00` max abs diff vs an independent scalar bit-plane reference
-     across all 64 codepoints and a `67 × 128` matvec) and COER `OPTIONAL` presence-bitmap
-     dynamic-K (`64.8%` init / `76.3%` trained `k=1` skips) pushes **`BCIR-ASN1-600M`** to
-     **`38.89 tok/s` init / `40.86 tok/s` trained** (**`5.36×`–`5.63×`** vs `PyTorch-600M`,
-     **`2.90×`–`3.04×`** vs `PyTorch Dyn QINT8` `13.42 tok/s`, **`2.50×`–`2.63×`** vs
-     `PyTorch-MoE-600M` `15.53 tok/s`).
-   - *Bitwise-Deterministic 2-Thread Flash-MLA (`128K` Context):* Processing 8 MLA heads per
-     single streaming latent-cache pass (`1T == 2T = 0` bit diffs, FP32 absorbed vs batched eval
-     max diff `4.77e-7`) yields **`19.62 tok/s` @ `4K`** (`15.21×` vs `PyTorch-600M` `1.29 tok/s`),
-     **`7.88 tok/s` @ `16K`** (`24.6×` vs `PyTorch-600M` `0.32 tok/s`), and live **`1.19 tok/s` @
-     `131,072` (`128K`)** in **`801.5 MiB` total** (`10.56×` smaller than `PyTorch-600M`'s `8,465 MiB`
-     analytical requirement, which exceeds `7.8 GiB` host RAM).
-   - *ASN.1 `TokenDFA` & Full 4-Way Co-Gated `P4` Win:* On trained 600M weights (32-token held-out
-     slice requiring `|ΔCE| ≤ 0.04`, `KL_f64 ≤ 0.01`, `top1_agree ≥ 90%`, `0` nonfinites), **both**
-     `ASN1_CHOICE_StaticK2` (`36.66 tok/s`, `ΔCE = +0.0062`, `KL = 2.27e-4`, `100.0%` top-1) and
-     **`ASN1_CHOICE_DynK_m003`** (`40.86 tok/s`, `ΔCE = -0.0054`, `KL = 6.45e-4`, `100.0%` top-1)
-     cleared all four `P4` gates; PR #829 `bcir_serve.c` `TokenDFA` enforced **`3/3` (`100.0%`)
-     valid printable UTF-8/ASCII** at **`38.35 tok/s`** (vs `0/3` strict UTF-8 on unconstrained
-     `BCIR-Opt` and `2/3` on `PyTorch-600M`), and PR #834 24L exact Pareto-DAG cut planned storage
-     **`-19.7%` to `-33.4%`** vs `propagate_precision` (`-22.6%` to `-33.9%` vs uniform).
-   - *Open Prefill Target (Honest Constraint):* Serial token-wise `GDN-2` recurrence caps C11
-     prefill at `128.7 tok/s` (`52.6 GF/s`) vs `PyTorch-MoE-600M` (`209.1–220.2 tok/s`, `73.4–77.3
-     GF/s`), establishing chunkwise WY blocked `GDN-2` GEMM on `bcir_tensor_mm_kblock_pool` as the
-     next prefill priority.
+8. **Sparse `Arch7d-MoE` + single-pass Flash-MLA + Chunkwise WY `GDN-2` + ASN.1-structural
+   compression (`ECN` bit-plane `MXFP6_E2M3` & `COER OPTIONAL` dynamic-K) multiply 600M decode
+   `5.71×–26.66×` and prefill `2.36×–2.48×` over dense PyTorch while fitting `128K` context in
+   `801.5 MiB`.**
+   - *Clean Decode Attribution (`B = 1`, `T = 64–256`, confirmed 2-core Haswell-EP `AVX2/FMA/F16C/PCLMULQDQ`, NO AVX-512/AMX):*
+     Pure C11 runtime + role-heterogeneous quantization lifts identical `608.4M` dense GQA from `7.26`
+     (`PyTorch-600M FP32 MKL`) → `9.41` (`BCIR-Dense FP32`, `1.30×`) → `15.81 tok/s` (`BCIR-Dense
+     Hetero`, `2.18×`); switching to `3:1 GDN-2 + Absorbed MLA + 1S/16R MoE` (`BCIR-Opt-600M`)
+     reaches **`38.86 tok/s`** (`5.35×`); adding X.692 ECN bit-plane `MXFP6_E2M3` (`64/64`
+     codepoints and `67 × 128` matvec `0` bit diffs vs scalar) and COER `OPTIONAL` presence-bitmap
+     dynamic-K (`64.3%` init / `73.4%` trained `k=1` skips) pushes **`BCIR-ASN1-600M`** to
+     **`41.46 tok/s` init / `40.81 tok/s` trained** (**`5.71×` / `5.62×`** vs `PyTorch-600M`,
+     **`3.09×`** vs `PyTorch Dyn QINT8` `13.42 tok/s`, **`2.67×`** vs `PyTorch-MoE-600M` `15.53`).
+   - *Chunkwise WY Blocked `GDN-2` (`C = 32`) + Tiled GEMM Attention + 1-Barrier Parallel MoE (LANDED):*
+     Casting `GDN-2` into 7 `bcir_tensor_mm_kblock` GEMMs per chunk (`wy_max = 2.68e-7`, `1T == 2T =
+     0` bit diffs; real 600M `T = 128` logit parity `6.42e-6`) lifted `BCIR-ASN1-600M` prefill
+     **`1.61×–1.94×` to `187.1–196.4 tok/s` (`80.3 GF/s`) @ `T = 512`** and **`195.0 tok/s` @
+     `T = 1024`** (**exceeding `PyTorch-MoE-600M` MKL's `77.3 GF/s` with zero BLAS**; `2.36×–2.48×`
+     faster than `PyTorch-600M` Dense `83.2 / 78.5 tok/s`), and lifted `BCIR-Dense-600M` `1.47×` to
+     `75.5 tok/s` (`95%` of `PyTorch-600M` MKL `79.3 tok/s`).
+   - *Bitwise-Deterministic 2-Thread Flash-MLA (`128K` Context) & 4-Way Co-Gated `P4`:*
+     `21.08 tok/s` @ `4K` (`16.34×` vs `PyTorch-600M` `1.29`), **`8.53 tok/s` @ `16K` (`26.66×`)**,
+     and live **`1.27 tok/s` @ `131,072` (`128K`)** in **`801.5 MiB`** (`10.56×` smaller than
+     `PyTorch-600M`'s `8,465 MiB`). On trained weights, **`ASN1_CHOICE_DynK_m003`** (`40.81 tok/s`,
+     `ΔCE = +0.0281`, `KL = 1.40e-3`, `100%` top-1), `ASN1_CHOICE_StaticK2` (`38.39 tok/s`, `100%`),
+     and `BCIR-Opt BCIRQ8_I8` (`34.51 tok/s`, `ΔCE = -0.0001`, `93.8%`) all passed 4-way `P4`;
+     `TokenDFA` guaranteed `100%` grammar-valid ASCII generation at **`40.78 tok/s`** (`5.16×`
+     `PyTorch-600M`), and PR #834 24L exact Pareto-DAG saved `-22.8%` to `-27.3%` vs `propagate_precision`.
+
+9. **3-Tier `BCIR-HAM` (`Tier 3 Disk → Tier 2 Bounded RAM Cache → Tier 1 L3–L1 Hotpath`) shrinks
+   resident MoE expert RAM `6.0×` at zero throughput loss (`0` bit diffs) and scales decode to
+   `53.95 tok/s` inside a `45 MiB` L3 cache (`TMSAO-1/2/4` verified; `TMSAO-3` explicitly refused
+   per `G7`).**
+   - *Live 3-Tier HAM Sharded Decode (`BCIR-ASN1-600M`, `384` `UPER-Q4` experts = `243.0 MiB` on
+     Tier 3 disk with `SHA-256` + `PCLMULQDQ CRC-32` + `POSIX_FADV_DONTNEED`, `0` bit diffs & `R11`
+     `data_gen` coherency verified across all 19 configs):* At `32` slots (`20.2 MiB` = `8.3%` of
+     disk pool, `< L × k_avg`), `HAM_LRU` suffers cyclical scan thrashing (`0.0%` hit, `10.65 tok/s`),
+     whereas scan-resistant **`HAM_LFU_HotPin`** hits `71.5%` / **`22.42 tok/s` (`2.11×` vs LRU)**.
+     At `64` slots (`40.5 MiB < 45 MiB L3`), **`HAM_LRU` hits `99.4%` and matches `All_In_RAM`
+     (`40.98` vs `40.66 tok/s`, `6.0×` less expert RAM)**; uniform routing control (`10.1%–40.5%`
+     hit, `12.5–13.9 tok/s`) honestly bounds HAM gains to domain-local/Zipfian workloads.
+   - *Tier 1 `L3–L1` Hotpath Batch Decode (`B = 1..8`, `0` bit diffs vs `B = 1`):* Amortizing
+     quantized weight reads across `B = 8` tokens cuts effective DRAM traffic `144 → 18.0 MiB/tok`
+     (fitting inside `45 MiB` L3), lifting `BCIR-ASN1-600M` to **`53.95 tok/s`** (**`7.43×`
+     `PyTorch-600M`**) and shifting the 5-level `bcir_io_roofline` bottleneck from `DRAM_18GBs`
+     (`136.3 tok/s`) to `Compute_AVX2_FMA` (`191.2 tok/s`).
+   - *HAM Compiler, `BSHM` v0 & Concrete BCIR Upgrades (`HAM-UPG-1..5`):* Lowered a 24-layer 600M
+     `HAMWorkload` via `bcir.kbcir.ham.lower_ham_workload()` (`359` verified actions, `0` errors,
+     `75,401 B` StreamPack v4), cut/reassembled byte-identically into `4` `BSHM` v0 shards
+     (`bcir_shard_manifest.c`, 1-bit tamper refused), and specified five concrete BCIR upgrades:
+     (1) explicit `Domain.SRAM` in `bcir.model.Domain`, (2) `BSHM` v0 expert-shard directory + `R11`
+     invalidation, (3) zero-thread `io_uring`/DMA prefetch rings (avoiding the measured 2-vCPU
+     3rd-pthread contention), (4) native 5-level `L1..NVM` `bcir_io_roofline`, and (5) register-
+     blocked `B = 2..8` batch GEMV in `bcir_decode.c`.

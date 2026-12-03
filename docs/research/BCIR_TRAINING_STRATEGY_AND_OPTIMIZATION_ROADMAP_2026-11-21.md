@@ -513,57 +513,72 @@ under `P1–P6`:
 
 ---
 
-## 2026-12-02 600M Tokens/Second Optimization Ladder (`BCIR-Opt` vs `BCIR-ASN1` vs `PyTorch`)
+## 2026-12-02 600M Tokens/Second Optimization Ladder (`BCIR-Opt` vs `BCIR-ASN1` vs `PyTorch` + Targets 1–3)
 
 Scaling live training and inference to **`604.9M` / `608.4M` parameters** on a `10.51M`-token
 native `bcir_bpe.c` corpus (`V = 4,096`, `2.554` UTF-8 B/tok,
 [BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Mecca-Research/Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-commit `3494701fad53b6065d8a342631feda174aaf6c1c`) locks in five operational `tokens/second` rules:
+commit `e01eebcbac62a0ea9a4defafd4798f8d17b2df87`) locks in six operational `tokens/second` rules:
 
-1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 256` Peak):** Across
-   `T ∈ {128, 256, 512, 1024}`, `T = 256` maximizes BCIR 600M fwd+bwd speed (`22.9 tok/s`
-   `BCIR-Opt`, **`24.1 tok/s`** `BCIR-ASN1` vs `13.1 tok/s` `PyTorch-600M` at `T = 256`). Because
-   PyTorch `AdamW` requires `9,283 MiB` persistent state (`> 7.8 GiB` host RAM), `PyTorch-600M`
-   must drop to `Adafactor` (whose relative RMS scaling shrinks effective step size `~40×` at
-   `lr = 3e-4`, yielding only `-0.0122` nats in 180s), whereas BCIR's `AdaBF16 + Kahan-CGD`
-   (`3,473 MiB` persistent, `4,405 MiB` peak RSS on `ASN1` vs `6,773 MiB` across the PyTorch
-   runner) runs full per-parameter Adam moments cleanly inside `7.8 GiB`, dropping held-out Val CE
-   **`-1.5112` nats** (`8.3304 → 6.8192`, `BCIR-Opt`) and **`-1.4870` nats** (`8.3252 → 6.8382`,
-   `BCIR-ASN1`).
-2. **Next Training Kernel Target — Sparse Active-Expert `AdaBF16` Updates (Algorithmic Change):**
-   Scanning all `604.9M` parameters in `AdaBF16` adds `~4.6 s/step` (`22.9 → 15.8 tok/s` on
-   `BCIR-Opt`; `24.1 → 16.3` on `BCIR-ASN1`). Restricting optimizer updates to touched MoE experts
-   with lazy weight-decay timestamping can recover `+35%–45%` training `tok/s`, **but is an
-   algorithmic optimizer change rather than a math-preserving rewrite**: when an inactive expert
-   holds nonzero accumulated moments `(m_t, v_t)`, dense Adam/AdamW continues decaying moments and
-   stepping weights through residual momentum even when `g_t = 0`. Any future sparse-expert
-   `AdaBF16` landing MUST either (a) pass a multi-seed `P5` trajectory witness explicitly covering
-   inactive experts and optimizer state, or (b) implement closed-form lazy-Adam momentum catch-up
-   verified against dense `AdaBF16`.
-3. **Next Prefill Kernel Target — Chunkwise WY Blocked `GDN-2` GEMM:** On prefill, `BCIR-ASN1`
-   (`128.7 / 101.4 tok/s` @ `T = 256 / 512`) and `BCIR-Opt` (`126.8 / 98.3 tok/s`) beat dense
-   `PyTorch-600M` (`79.3 / 83.2 tok/s`), but `PyTorch-MoE-600M` (`209.1 / 220.2 tok/s`) exposes
-   serial token-wise `GDN-2` recurrence (`52.6 GF/s`) as the primary prefill bottleneck; casting
-   `GDN-2` into chunkwise WY `bcir_tensor_mm_kblock_pool` GEMMs (`91–103 GF/s`) closes this gap.
-4. **Bit-Plane SIMD `MXFP6_E2M3` + Single-Pass 2-Thread Flash-MLA Multiply Decode `tok/s`:**
-   Replacing scalar 4-in-3B `MXFP6_E2M3` unpacking (`16.04 tok/s`) with a 4-row unrolled branchless
-   AVX2 X.692 ECN bit-plane kernel (`1 B E8M0 + 16 B lo4 + 4 B hi_exp + 4 B sign = 25 B / 32 w`,
-   verified `0` bit diffs / `0.00e+00` max abs diff vs scalar across all 64 codepoints and a
-   `67 × 128` matvec in Stage 0) lifted `BCIR-ASN1-600M` **`2.42×` to `38.89 tok/s` init /
-   `40.86 tok/s` trained** (`5.36×`–`5.63×` vs `PyTorch-600M` `7.26 tok/s`, `2.90×`–`3.04×` vs
-   `PyTorch Dyn QINT8` `13.42 tok/s`, passing full 4-way 32-token co-gated `P4` with `ΔCE = -0.0054`,
-   `KL = 6.45e-4`, `100%` top-1). Replacing 32-pass per-head MLA attention with bitwise-
-   deterministic (`1T == 2T = 0` bit diffs) 2-thread 8-head-tiled Flash-MLA lifted 16K decode to
-   `7.88 tok/s` (`24.6×` faster than `PyTorch-600M` `0.32 tok/s`), sustaining `128K` at `1.19 tok/s`
-   in `801.5 MiB`.
+1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 512` Peak Post-WY):** Across
+   `T ∈ {128, 256, 512, 1024}`, Chunkwise WY + 2T AVX2 `AdaBF16` lifts optimal training context to
+   **`T = 512`** (**`36.6 tok/s`** `BCIR-ASN1`, `35.9 tok/s` `BCIR-Opt` vs `17.3 tok/s`
+   `PyTorch-600M`, **`2.12×`**) while sustaining **`35.0 tok/s` @ `T = 1024`**. Because PyTorch
+   `AdamW` requires `9,283 MiB` persistent state (`> 7.8 GiB` host RAM), `PyTorch-600M` must drop
+   to `Adafactor` (relative RMS scaling `~0.025 × lr`, `-0.0122` nats in 180s), whereas BCIR's
+   `AdaBF16 + Kahan-CGD` (`3,473 MiB` persistent, `4,422 MiB` peak RSS on `ASN1` vs `6,773 MiB` on
+   the PyTorch runner) executes **`24` steps / `6,144` tokens (`35.6 tok/s`, `BCIR-ASN1`)** and
+   **`23` steps / `5,888` tokens (`33.9 tok/s`, `BCIR-Opt`)** in `180 s` (`3.0×` more steps than
+   `PyTorch-600M`'s `8` steps / `12.8 tok/s`), dropping held-out Val CE `-1.360` / `-1.370` nats.
+2. **Training Kernel Target (2) LANDED — `P5`-Witnessed Sparse Active-Expert `AdaBF16` & Closed-Form
+   Lazy-AdamW Momentum Catch-Up:** Fixing legacy column-major cache thrashing + 605M scalar `sqrt()`
+   calls via fused 2-thread row-major AVX2+FMA `AdaBF16` with precomputed `inv_sqrt_vc` and exact
+   on-demand waking-expert lazy catch-up cut optimizer wall time **`11.8×–12.7×` (`6,660–6,759 ms →
+   527–570 ms`)**, lifting live 600M `T = 256` training **`+93.3%` (`17.29 → 33.43 tok/s`,
+   `BCIR-Opt`)** and **`+105.8%` (`17.34 → 35.68 tok/s`, `BCIR-ASN1`)** (`+196.5%` / `+204.5%` at
+   `T = 64`), exceeding `PyTorch-600M` (`12.8 tok/s`) by **`2.79×`** and `PyTorch-MoE-600M`
+   (`22.3 tok/s`) by **`1.60×`**. Formally witnessed by **`P5-A`** (12-step 16-expert Sparse vs
+   Dense `AdaBF16`, `45.8%` skipped: `max_weight_diff = 5.96e-8` [1 FP32 ULP], **`max_loss_diff =
+   0.00e+00`**, `1T == 2T = 0` bit diffs) and **`P5-B`** (20-step full `AdamW` `(m_t, v_t)` closed-
+   form geometric-series momentum catch-up: **`1.19e-7`** vs naive skip **`3.55e-3`**, `30,000×`
+   tighter).
+3. **Prefill Kernel Target (1) LANDED — Chunkwise WY Blocked `GDN-2` (`C = 32`) + Tiled GEMM
+   Attention + 1-Barrier Parallel MoE:** Casting `GDN-2` into 7 `bcir_tensor_mm_kblock` GEMMs per
+   chunk across 16 head tasks (`wy_max = 2.68e-7`, `1T == 2T = 0` bit diffs; real 600M `T = 128`
+   logit parity `6.42e-6`) plus tiled causal attention and 1-barrier parallel MoE (`48 → 1`
+   barriers/layer) lifted `BCIR-ASN1-600M` prefill **`1.61×–1.94×` to `187.1–196.4 tok/s` (`80.3
+   GF/s`) @ `T = 512`** and **`195.0 tok/s` @ `T = 1024`** (**exceeding `PyTorch-MoE-600M` MKL's
+   `77.3 GF/s` with zero BLAS**), `BCIR-Opt-600M` to `183.7 tok/s` (`75.1 GF/s`), and
+   `BCIR-Dense-600M` `1.47×` to `75.5 tok/s` (`95%` of `PyTorch-600M` MKL `79.3 tok/s`).
+4. **Bit-Plane SIMD `MXFP6_E2M3` + Single-Pass 2-Thread Flash-MLA + Tier 1 `L3–L1` Batch Decode:**
+   4-row branchless AVX2 X.692 ECN bit-plane `MXFP6_E2M3` (`64/64` codepoints & `67 × 128` matvec
+   `0` bit diffs vs scalar) + COER `OPTIONAL` dynamic-K lifts `B = 1` decode to **`41.46 tok/s`
+   init / `40.81 tok/s` trained `P4`-passing** (`5.71×` vs `PyTorch-600M` `7.26 tok/s`, `3.09×` vs
+   `PyTorch Dyn QINT8` `13.42 tok/s`), with 2-thread Flash-MLA sustaining `21.08 tok/s` @ `4K`
+   (`16.34×`), `8.53 tok/s` @ `16K` (`26.66×`), and `1.27 tok/s` @ `128K` in `801.5 MiB`. Tier 1
+   `L3–L1` register-reused batch decode (`B = 8`, raw `0` bit diffs vs `B = 1`) reaches **`53.95
+   tok/s`** (`7.43×` `PyTorch-600M`) by cutting effective weight reads `144 → 18.0 MiB/tok` (`< 45
+   MiB` L3).
 5. **Hardware `PCLMULQDQ` CRC-32 (`bcir_digest_hw.c`) & §4.3 Discipline on Codec Claims:**
-   Directly closing PR #814 §1's open hardware-CRC recommendation on the same IEEE CRC-32 wire
-   format, PR #829 `bcir_digest_hw.c` (`PCLMULQDQ`) checksums StreamPack/shard payloads at
-   **`15,588.8 MB/s`** (`10.00×` faster than portable `CRC-SLICE` slicing-by-8 at `1,558.8 MB/s`,
-   bit-exact parity). Single-host x86-64 codec-call observations for grouped `UPER-12` vs `BTKS
-   raw16` remain strictly inside the dated measurement report
-   ([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) §2)
+   Directly closing PR #814 §1's open hardware-CRC recommendation, `bcir_digest_hw.c` (`PCLMULQDQ`)
+   checksums StreamPack and HAM Tier 3 shard payloads at **`15,999 MB/s`** (`9.96×` faster than
+   portable slicing-by-8 at `1,606 MB/s`, bit-exact parity). Single-host x86-64 codec-call
+   observations for grouped `UPER-12` vs `BTKS raw16` remain strictly inside the dated measurement
+   report ([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) §2)
    and are **not** promoted into a cross-architecture roadmap rule until paired `x86-64` +
    `aarch64` whole-process comparisons satisfy
    [`BCIR_INTERFACE_PHASE_ROADMAP.md §4.3`](../BCIR_INTERFACE_PHASE_ROADMAP.md).
+6. **Target (3) — 3-Tier `BCIR-HAM` Sharding/Caching & Small-Host `TMSAO` Rules (`HAM-UPG-1..5`):**
+   On the confirmed 2-vCPU Haswell-EP host (`AVX2/FMA/F16C/PCLMULQDQ`, NO AVX-512/AMX, `45 MiB` L3,
+   `7.77 GiB` RAM, `585.5 MB/s` cold disk), serving `BCIR-ASN1-600M`'s `384` `UPER-Q4` experts
+   (`243.0 MiB`) from Tier 3 disk proved: (a) below the active working set (`32` slots = `20.2 MiB`),
+   `HAM_LFU_HotPin` (`71.5%` hit, `22.42 tok/s`) beats scan-thrashing `HAM_LRU` (`0.0%` hit,
+   `10.65 tok/s`) by **`2.11×`**; (b) at `64` slots (`40.5 MiB < 45 MiB L3`), `HAM_LRU` hits `99.4%`
+   and matches `All_In_RAM` (**`40.98` vs `40.66 tok/s`, `6.0×` less expert RAM**, `0` bit diffs &
+   `R11 data_gen` invalidation verified); (c) on 2-vCPU hosts, a 3rd userspace prefetcher thread
+   contends with the 2 AVX2 workers (`comp` `24.5 → 34–36 ms`), motivating zero-thread `io_uring`/DMA
+   completion rings (`HAM-UPG-3`), explicit `Domain.SRAM` (`HAM-UPG-1`), `BSHM` v0 expert-shard
+   directories (`HAM-UPG-2`), native 5-level `L1..NVM` `bcir_io_roofline` (`HAM-UPG-4`), and
+   `B = 2..8` batch GEMV (`HAM-UPG-5`). `TMSAO-1/2/4` are verified; `TMSAO-3` is explicitly refused
+   under BCIR `G7` / Stage 6.
