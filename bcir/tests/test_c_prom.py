@@ -9,6 +9,9 @@ sensitivity ranking and the integrity witness (frame counters zero and not):
 
 - **The exposition** is `to_prometheus`'s text, octet for octet -- integer and float values (N13's float series), the
   T3 derived rows (FieldMetrics and mappings, figures absent, integer and float) among them.
+- **The OTLP push payload** (`bcir_prom_otlp`) is `otlp_to_json`'s bytes for the same snapshot, derived rows,
+  sensitivity and witness: counters as cumulative sums with their definitions' temporality, gauges, `asInt` and
+  `asDouble` (NaN and the infinities as json.dumps spells them), every string in json.dumps's ASCII escapes.
 - **Floats** are `repr(float)`, octet for octet, over random bit patterns, every binade's edges, powers of ten,
   subnormals, halfway ties, the zeros, the infinities and NaN.
 - **The T3 figures** are `derive_field_metrics`', over batches of every size to 4,096 values across int64 -- the
@@ -38,7 +41,7 @@ from bcir.signal_registry import (
 )
 from bcir.kbcir.telemetry_metrics import derive_field_metrics
 from bcir.telemetry import TelemetryIntegrity
-from bcir.telemetry_export import to_prometheus
+from bcir.telemetry_export import otlp_to_json, to_prometheus
 from bcir.toolchain import host_c_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -116,11 +119,14 @@ def _snapshot(r: random.Random) -> dict:
             snap["zz." + _name(r)] = None  # absent, no definition
         else:
             name = _name(r)
-            snap[name] = Reading(_definition(r, name), _value(r), r.choice(sorted(Provenance.ALL)))
+            # now and then a definition named apart from its key: Prometheus names the series by the key, OTLP by
+            # the definition
+            dname = name if r.random() < 0.8 else name + ".def"
+            snap[name] = Reading(_definition(r, dname), _value(r), r.choice(sorted(Provenance.ALL)))
     return {k: snap[k] for k in sorted(snap)}
 
 
-def _line(snap: dict, channel: str, sens, witness, derived=None) -> str:
+def _line(snap: dict, channel: str, sens, witness, derived=None, otlp: bool = False) -> str:
     parts = [_hex(channel), str(len(snap))]
     for name, reading in snap.items():
         if reading is not None:
@@ -147,10 +153,16 @@ def _line(snap: dict, channel: str, sens, witness, derived=None) -> str:
             _hex(unit),
             _num(reading.value if reading is not None else 0),
         ]
+        if otlp:
+            parts += [
+                _hex(str(d.temporality) if d is not None else ""),
+                str(int(bool(d.monotonic) if d else 0)),
+            ]
     parts.append(str(len(sens or ())))
     for row in sens or ():
         parts += [_hex(row.signal), _num(row.abs_delta)]
-    if derived is not None:
+    if derived is not None or otlp:
+        derived = derived or {}
         parts.append(str(len(derived)))
         for fld in sorted(derived):
             fm = derived[fld]
@@ -182,7 +194,8 @@ def _line(snap: dict, channel: str, sens, witness, derived=None) -> str:
                 "frames_duplicated",
             )
         ]
-    return ("promt3 " if derived is not None else "prom ") + " ".join(parts)
+    verb = "otlp " if otlp else "promt3 " if derived is not None else "prom "
+    return verb + " ".join(parts)
 
 
 def requests(seed: int = 53, count: int = 600):
@@ -239,6 +252,12 @@ def requests(seed: int = 53, count: int = 600):
             snap, channel=channel, derived=derived, sensitivity=sens, witness=witness
         )
         want.append("ok " + text.encode().hex())
+        # the same snapshot pushed: N13's OTLP payload
+        lines.append(_line(snap, channel, sens, witness, derived, otlp=True))
+        body = otlp_to_json(
+            snap, channel=channel, derived=derived, sensitivity=sens, witness=witness
+        )
+        want.append("ok " + body.hex())
     # repr(float) over the double's families, and derive_field_metrics over batches
     for bits in _float_bits(r):
         lines.append(f"float {bits:016x}")
@@ -337,6 +356,7 @@ def check_driver(exe: str) -> dict:
         "octets": 0,
     }
     seen["floats"] = sum(line.startswith("float ") for line in lines)
+    seen["otlp"] = sum(line.startswith("otlp ") for line in lines)
     seen["derived_batches"] = sum(line.startswith("derive ") for line in lines)
     for w in (w for line, w in zip(lines, want) if line.startswith("prom")):
         text = bytes.fromhex(w[3:]).decode()

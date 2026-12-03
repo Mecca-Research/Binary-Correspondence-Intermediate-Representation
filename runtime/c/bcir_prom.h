@@ -14,6 +14,8 @@
  * `sanitize_metric_name` maps them, one `_` a code point outside it; label values escape a backslash, a quote
  * and a newline.
  *
+ * bcir_prom_otlp writes the same snapshot as the OTLP push payload, `otlp_to_json`'s bytes.
+ *
  * A value is an integer, written as `str(int)` writes it, or a double, written as Python's `repr(float)` writes it
  * (bcir_prom_float: the shortest digits that read back, Gay's mode 0, the oracle's layout). bcir_prom_write_t3 adds
  * the T3 derived gauges (`derived`, one row a DataDNA field, its figures of merit) between the values and the
@@ -58,6 +60,8 @@ typedef struct bcir_prom_series {
   int64_t value;
   int is_float;  /* the reading's value is a float: fvalue, written as repr writes it */
   double fvalue;
+  bcir_prom_text temporality; /* OTLP: a counter's definition's temporality ("cumulative", "delta", ...) */
+  int monotonic;              /* OTLP: a counter's definition's monotonicity */
 } bcir_prom_series;
 
 typedef struct bcir_prom_sensitivity {
@@ -102,6 +106,15 @@ int bcir_prom_write_t3(const bcir_prom_series *series, size_t n, bcir_prom_text 
                        const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sensitivity,
                        size_t n_sensitivity, const bcir_prom_witness *witness, uint8_t *out, size_t cap,
                        size_t *len);
+
+/* The OTLP push payload (`otlp_to_json` of `to_otlp`): the same snapshot, derived rows, sensitivity and witness as
+ * one compact JSON document -- the availability gauge, a metric per reading (a counter a cumulative sum carrying its
+ * definition's temporality and monotonicity, anything else a gauge), the derived and sensitivity gauges and the
+ * witness's sums and gauges -- each string with json.dumps's ASCII escapes, an integer `asInt` as a string, a float
+ * `asDouble` as repr writes it (NaN, Infinity and -Infinity as json.dumps writes them). The same refusals as below. */
+int bcir_prom_otlp(const bcir_prom_series *series, size_t n, bcir_prom_text channel, const bcir_prom_derived *derived,
+                   size_t n_derived, const bcir_prom_sensitivity *sensitivity, size_t n_sensitivity,
+                   const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len);
 
 /* The exposition of series[0 .. n) for `channel`, with the sensitivity rows and the witness (either may be
  * absent: n_sensitivity 0, witness NULL), into out[0 .. cap); its length in *len. */

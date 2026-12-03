@@ -7,6 +7,8 @@
  *                        `prom CHANNEL N SERIES... K SENS... WITNESS`   -> `ok HEX` | `ERR CODE`
  *                        `promt3 CHANNEL N SERIES... K SENS... D DERIVED... WITNESS`   -> the same, with the T3
  *                                                derived rows (`FIELD PRESENT FLOATS V V V V V`, `-` an absent one)
+ *                        `otlp CHANNEL N SERIES... K SENS... D DERIVED... WITNESS`   -> the OTLP payload, as
+ *                                                promt3 with each SERIES ending `TEMPORALITY MONOTONIC`
  *                        `float HEX`             -> repr of the double whose bits HEX spells
  *                        `derive N V...`         -> `derive PRESENT V V V V V` (derive_field_metrics)
  *                      a VALUE (and an ABS, a derived V) is a decimal integer or `f:HEX`, a double's 64 bits.
@@ -189,7 +191,7 @@ static bcir_prom_sensitivity sens[1024];
 static bcir_prom_derived derived[64];
 static uint8_t out[1 << 22];
 
-static int request(char *p, int t3) {
+static int request(char *p, int t3, int otlp) {
   bcir_prom_text channel;
   long long n, k, v, nd = 0;
   if (!unhex(&p, &channel) || !num(&p, &n) || n < 0 || n > 4096) return 0;
@@ -204,6 +206,10 @@ static int request(char *p, int t3) {
     s->has_definition = (int)h;
     s->counter = (int)c;
     s->value = (int64_t)v;
+    long long mono = 0;
+    s->temporality.p = NULL, s->temporality.n = 0, s->monotonic = 0;
+    if (otlp && (!unhex(&p, &s->temporality) || !num(&p, &mono))) return 0;
+    s->monotonic = (int)mono;
   }
   if (!num(&p, &k) || k < 0 || k > 1024) return 0;
   for (long long i = 0; i < k; i++)
@@ -240,7 +246,9 @@ static int request(char *p, int t3) {
     w = &wit;
   }
   size_t len = 0;
-  int r = t3 ? bcir_prom_write_t3(series, (size_t)n, channel, derived, (size_t)nd, sens, (size_t)k, w, out, sizeof out,
+  int r = otlp ? bcir_prom_otlp(series, (size_t)n, channel, derived, (size_t)nd, sens, (size_t)k, w, out, sizeof out,
+                                &len)
+         : t3 ? bcir_prom_write_t3(series, (size_t)n, channel, derived, (size_t)nd, sens, (size_t)k, w, out, sizeof out,
                                   &len)
              : bcir_prom_write(series, (size_t)n, channel, sens, (size_t)k, w, out, sizeof out, &len);
   if (r) {
@@ -293,8 +301,9 @@ static int drive(const char *path) {
       }
       continue;
     }
-    int t3 = !strncmp(line, "promt3 ", 7);
-    if ((!t3 && strncmp(line, "prom ", 5)) || !request(line + (t3 ? 7 : 5), t3)) {
+    int t3 = !strncmp(line, "promt3 ", 7), otlp = !strncmp(line, "otlp ", 5);
+    if ((!t3 && !otlp && strncmp(line, "prom ", 5)) ||
+        !request(line + (t3 ? 7 : 5), t3 || otlp, otlp)) {
       rc = 2;
       break;
     }

@@ -322,6 +322,76 @@
    "path": "runtime/c/bcir_prom.c",
    "old": "    if (f > 10 || (root << f) > (uint64_t)INT64_MAX) return BCIR_PROM_ERR_RANGE;",
    "new": "    if (f > 10) return BCIR_PROM_ERR_RANGE;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR46 OTLP: DEL written raw in a JSON string",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    } else if (cp >= 0x20u && cp < 0x7Fu) {",
+   "new": "    } else if (cp >= 0x20u && cp <= 0x7Fu) {"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR47 OTLP: a code point past the BMP one escape",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      if (cp > 0xFFFFu) units[0] = 0xD800u",
+   "new": "      if (cp > 0x10FFFFu) units[0] = 0xD800u"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR48 OTLP: NaN spelled as repr spells it",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    lit(w, (pun.u & ((UINT64_C(1) << 52) - 1u)) ? \"NaN\" : (pun.u >> 63) ? \"-Infinity\" : \"Infinity\");",
+   "new": "    lit(w, (pun.u & ((UINT64_C(1) << 52) - 1u)) ? \"nan\" : (pun.u >> 63) ? \"-Infinity\" : \"Infinity\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR49 OTLP: an integer value unquoted",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    lit(w, \"\\\"asInt\\\":\\\"\");\n    int64(w, v);\n    lit(w, \"\\\"\");",
+   "new": "    lit(w, \"\\\"asInt\\\":\");\n    int64(w, v);\n    lit(w, \"\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR50 OTLP: a counter's monotonicity inverted",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      lit(w, s->monotonic ? \",\\\"isMonotonic\\\":true\" : \",\\\"isMonotonic\\\":false\");",
+   "new": "      lit(w, s->monotonic ? \",\\\"isMonotonic\\\":false\" : \",\\\"isMonotonic\\\":true\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR51 OTLP: a gauge carrying a temporality",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (s->counter) {\n      lit(w, \",\\\"aggregationTemporality\\\":\");",
+   "new": "    if (1) {\n      lit(w, \",\\\"aggregationTemporality\\\":\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR52 OTLP: a metric named by its snapshot key, not its definition",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    jhead(w, &first, \"bcir_\", s->definition_name, 1,",
+   "new": "    jhead(w, &first, \"bcir_\", s->name, 1,"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR53 OTLP: a missing description's fallback the snapshot key, not the definition's name",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "          s->description.n ? s->description : s->definition_name, NULL, s->counter);",
+   "new": "          s->description.n ? s->description : s->name, NULL, s->counter);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR54 OTLP: a derived field with no figure written",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (!(d->present & 31u)) continue;\n    jhead(",
+   "new": "    if (0) continue;\n    jhead("
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR55 OTLP: the frame-order gauge without frame evidence",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (frames) {\n      jwitness_sum(w, &first, \"frames_accepted\"",
+   "new": "    if (1) {\n      jwitness_sum(w, &first, \"frames_accepted\""
   }
  ]
 }

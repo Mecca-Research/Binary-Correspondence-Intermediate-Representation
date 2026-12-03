@@ -655,6 +655,219 @@ static void render(writer *w, const bcir_prom_series *series, size_t n, bcir_pro
   lit(w, wit->accepted == 0 ? "\"} 1\n" : "\"} 0\n");
 }
 
+/* ---- the OTLP push payload ---------------------------------------------------------------------------------------- */
+
+/* a JSON string's text as json.dumps escapes it with ensure_ascii: the text is valid UTF-8 (checked before) */
+static void jtext(writer *w, bcir_prom_text t) {
+  static const char hex[] = "0123456789abcdef";
+  for (size_t k = 0; k < t.n;) {
+    uint32_t cp = 0;
+    size_t step = utf8_next(t.p, t.n, k, &cp);
+    k += step ? step : 1u;
+    const char *short_ = cp == '"' ? "\\\"" : cp == '\\' ? "\\\\" : cp == '\n' ? "\\n" : cp == '\r' ? "\\r"
+                         : cp == '\t' ? "\\t" : cp == '\b' ? "\\b" : cp == '\f' ? "\\f" : 0;
+    if (short_) {
+      lit(w, short_);
+    } else if (cp >= 0x20u && cp < 0x7Fu) {
+      uint8_t c = (uint8_t)cp;
+      raw(w, &c, 1);
+    } else {
+      uint32_t units[2] = {cp, 0};
+      int nu = 1;
+      if (cp > 0xFFFFu) units[0] = 0xD800u + ((cp - 0x10000u) >> 10), units[1] = 0xDC00u + ((cp - 0x10000u) & 0x3FFu), nu = 2;
+      for (int u = 0; u < nu; u++) {
+        uint8_t e[6] = {'\\', 'u', (uint8_t)hex[(units[u] >> 12) & 15u], (uint8_t)hex[(units[u] >> 8) & 15u],
+                        (uint8_t)hex[(units[u] >> 4) & 15u], (uint8_t)hex[units[u] & 15u]};
+        raw(w, e, 6);
+      }
+    }
+  }
+}
+
+static void jstr(writer *w, bcir_prom_text t) {
+  lit(w, "\"");
+  jtext(w, t);
+  lit(w, "\"");
+}
+
+static void jlit(writer *w, const char *s) { jstr(w, t_of(s)); }
+
+/* _otlp_number: {"asInt": "N"} or {"asDouble": F}, F json.dumps's float */
+static void jnumber(writer *w, int is_float, int64_t v, double f) {
+  if (!is_float) {
+    lit(w, "\"asInt\":\"");
+    int64(w, v);
+    lit(w, "\"");
+    return;
+  }
+  lit(w, "\"asDouble\":");
+  union {
+    double d;
+    uint64_t u;
+  } pun;
+  pun.d = f;
+  if (((pun.u >> 52) & 0x7FFu) == 0x7FFu) {
+    lit(w, (pun.u & ((UINT64_C(1) << 52) - 1u)) ? "NaN" : (pun.u >> 63) ? "-Infinity" : "Infinity");
+    return;
+  }
+  uint8_t buf[BCIR_PROM_FLOAT_MAX];
+  raw(w, buf, bcir_prom_float(f, buf));
+}
+
+/* one attribute {"key": K, "value": {"stringValue": V}} */
+static void jattr(writer *w, const char *key, bcir_prom_text value) {
+  lit(w, "{\"key\":");
+  jlit(w, key);
+  lit(w, ",\"value\":{\"stringValue\":");
+  jstr(w, value);
+  lit(w, "}}");
+}
+
+/* a metric's head: {"name": N, "unit": U, "description": D, "<kind>": {"dataPoints": [. N is `prefix` and then
+ * `name` mapped as sanitize_metric_name maps it (with its leading-digit rule when `digit_rule`); the description is
+ * desc_prefix, `desc` escaped, desc_suffix. */
+static void jhead(writer *w, int *first, const char *prefix, bcir_prom_text name, int digit_rule, bcir_prom_text unit,
+                  const char *desc_prefix, bcir_prom_text desc, const char *desc_suffix, int sum) {
+  lit(w, *first ? "{\"name\":\"" : ",{\"name\":\"");
+  *first = 0;
+  lit(w, prefix);
+  if (digit_rule && name.n && name.p[0] >= '0' && name.p[0] <= '9') lit(w, "_");
+  for (size_t i = 0; i < name.n;) {
+    uint32_t cp = 0;
+    size_t step = utf8_next(name.p, name.n, i, &cp);
+    if (name_char(cp)) raw(w, name.p + i, 1);
+    else lit(w, "_");
+    i += step;
+  }
+  lit(w, "\",\"unit\":");
+  jstr(w, unit);
+  lit(w, ",\"description\":\"");
+  if (desc_prefix) lit(w, desc_prefix);
+  jtext(w, desc);
+  if (desc_suffix) lit(w, desc_suffix);
+  lit(w, sum ? "\",\"sum\":{\"dataPoints\":[" : "\",\"gauge\":{\"dataPoints\":[");
+}
+
+/* the labels of a series as attributes: channel, and with a definition cost_dim ("none" when empty), provenance and
+ * unit -- _labels_for's order */
+static void jlabels(writer *w, const bcir_prom_series *s, bcir_prom_text channel) {
+  lit(w, "{\"attributes\":[");
+  jattr(w, "channel", channel);
+  if (s->has_definition) {
+    lit(w, ",");
+    jattr(w, "cost_dim", s->cost_dim.n ? s->cost_dim : t_of("none"));
+    lit(w, ",");
+    jattr(w, "provenance", s->provenance);
+    lit(w, ",");
+    jattr(w, "unit", s->unit);
+  }
+  lit(w, "],");
+}
+
+static void jwitness_sum(writer *w, int *first, const char *attr, uint64_t v, bcir_prom_text channel) {
+  jhead(w, first, "bcir_telemetry_", t_of(attr), 0, t_of("count"), "Telemetry integrity counter: ", t_of(attr), ".", 1);
+  lit(w, "{\"attributes\":[");
+  jattr(w, "channel", channel);
+  lit(w, "],\"asInt\":\"");
+  decimal(w, v, 0);
+  lit(w, "\"}],\"aggregationTemporality\":\"cumulative\",\"isMonotonic\":true}}");
+}
+
+static void jwitness_gauge(writer *w, int *first, const char *name, const char *desc, int v, bcir_prom_text channel) {
+  jhead(w, first, name, t_of(""), 0, t_of("count"), desc, t_of(""), NULL, 0);
+  lit(w, "{\"attributes\":[");
+  jattr(w, "channel", channel);
+  lit(w, v ? "],\"asInt\":\"1\"}]}}" : "],\"asInt\":\"0\"}]}}");
+}
+
+static void render_otlp(writer *w, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
+                        const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
+                        size_t n_sens, const bcir_prom_witness *wit) {
+  lit(w, "{\"resourceMetrics\":[{\"resource\":{\"attributes\":[");
+  jattr(w, "service.name", t_of("bcir.telemetry"));
+  lit(w, ",");
+  jattr(w, "bcir.channel", channel);
+  lit(w, "]},\"scopeMetrics\":[{\"scope\":{\"name\":\"bcir.telemetry_export\",\"version\":\"t4\"},\"metrics\":[");
+  int first = 1;
+  /* availability: one gauge, a point a signal */
+  jhead(w, &first, "bcir_signal_up", t_of(""), 0, t_of("count"),
+        "1 if the telemetry source is available on this host, else 0.", t_of(""), NULL, 0);
+  for (size_t k = 0; k < n; k++) {
+    if (k) lit(w, ",");
+    jlabels(w, &series[k], channel);
+    lit(w, series[k].available ? "\"asInt\":\"1\"}" : "\"asInt\":\"0\"}");
+  }
+  lit(w, "]}}");
+  /* a metric a reading */
+  for (size_t k = 0; k < n; k++) {
+    const bcir_prom_series *s = &series[k];
+    if (!s->available) continue;
+    jhead(w, &first, "bcir_", s->definition_name, 1, s->unit, NULL,
+          s->description.n ? s->description : s->definition_name, NULL, s->counter);
+    jlabels(w, s, channel);
+    jnumber(w, s->is_float, s->value, s->fvalue);
+    lit(w, "}]");
+    if (s->counter) {
+      lit(w, ",\"aggregationTemporality\":");
+      jstr(w, s->temporality);
+      lit(w, s->monotonic ? ",\"isMonotonic\":true" : ",\"isMonotonic\":false");
+    }
+    lit(w, "}}");
+  }
+  /* the derived gauges: a metric a field with a figure */
+  for (size_t k = 0; k < n_derived; k++) {
+    const bcir_prom_derived *d = &derived[k];
+    if (!(d->present & 31u)) continue;
+    jhead(w, &first, "bcir_derived_", d->field, 0, t_of("none"), "T3 derived .MEASURE figures-of-merit for DataDNA field ",
+          d->field, ".", 0);
+    int pf = 1;
+    for (unsigned s = 0; s < 5u; s++) {
+      if (!((d->present >> s) & 1u)) continue;
+      lit(w, pf ? "{\"attributes\":[" : ",{\"attributes\":[");
+      pf = 0;
+      jattr(w, "field", d->field);
+      lit(w, ",");
+      jattr(w, "stat", t_of(kStats[s]));
+      lit(w, "],");
+      jnumber(w, (int)((d->floats >> s) & 1u), d->value[s], d->fvalue[s]);
+      lit(w, "}");
+    }
+    lit(w, "]}}");
+  }
+  if (n_sens) {
+    jhead(w, &first, "bcir_signal_sensitivity", t_of(""), 0, t_of("none"),
+          "T3 .SENS |Delta score| per signal on the optimized plan cost.", t_of(""), NULL, 0);
+    for (size_t k = 0; k < n_sens; k++) {
+      lit(w, k ? ",{\"attributes\":[" : "{\"attributes\":[");
+      jattr(w, "signal", sens[k].signal);
+      lit(w, "],");
+      jnumber(w, sens[k].is_float, sens[k].abs_delta, sens[k].fvalue);
+      lit(w, "}");
+    }
+    lit(w, "]}}");
+  }
+  if (wit) {
+    jwitness_sum(w, &first, "accepted", wit->accepted, channel);
+    jwitness_sum(w, &first, "rejected", wit->rejected, channel);
+    jwitness_sum(w, &first, "dropped", wit->dropped, channel);
+    int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||
+                 wit->frames_duplicated;
+    if (frames) {
+      jwitness_sum(w, &first, "frames_accepted", wit->frames_accepted, channel);
+      jwitness_sum(w, &first, "frames_rejected", wit->frames_rejected, channel);
+      jwitness_sum(w, &first, "frames_missing", wit->frames_missing, channel);
+      jwitness_sum(w, &first, "frames_reordered", wit->frames_reordered, channel);
+      jwitness_sum(w, &first, "frames_duplicated", wit->frames_duplicated, channel);
+      jwitness_gauge(w, &first, "bcir_telemetry_frame_monotonic",
+                     "1 if recovered frame order has no duplicate/reorder, else 0.",
+                     wit->frames_reordered == 0 && wit->frames_duplicated == 0, channel);
+    }
+    jwitness_gauge(w, &first, "bcir_telemetry_blind", "1 if no valid telemetry survived (suppression), else 0.",
+                   wit->accepted == 0, channel);
+  }
+  lit(w, "]}]}]}");
+}
+
 static int bytes_lt(bcir_prom_text a, bcir_prom_text b) {
   size_t n = a.n < b.n ? a.n : b.n;
   for (size_t k = 0; k < n; k++)
@@ -670,9 +883,25 @@ int bcir_prom_write(const bcir_prom_series *series, size_t n, bcir_prom_text cha
   return bcir_prom_write_t3(series, n, channel, NULL, 0, sens, n_sens, witness, out, cap, len);
 }
 
+static int write_any(int otlp, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
+                     const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
+                     size_t n_sens, const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len);
+
 int bcir_prom_write_t3(const bcir_prom_series *series, size_t n, bcir_prom_text channel,
                        const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
                        size_t n_sens, const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len) {
+  return write_any(0, series, n, channel, derived, n_derived, sens, n_sens, witness, out, cap, len);
+}
+
+int bcir_prom_otlp(const bcir_prom_series *series, size_t n, bcir_prom_text channel, const bcir_prom_derived *derived,
+                   size_t n_derived, const bcir_prom_sensitivity *sens, size_t n_sens,
+                   const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len) {
+  return write_any(1, series, n, channel, derived, n_derived, sens, n_sens, witness, out, cap, len);
+}
+
+static int write_any(int otlp, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
+                     const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
+                     size_t n_sens, const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len) {
   if (len) *len = 0;
   if (!len || (!series && n) || (!sens && n_sens) || (!derived && n_derived) || (!out && cap))
     return BCIR_PROM_ERR_ARG;
@@ -692,17 +921,20 @@ int bcir_prom_write_t3(const bcir_prom_series *series, size_t n, bcir_prom_text 
     utf8 = utf8 && text_ok(s->name);
     if (s->has_definition)
       utf8 = utf8 && text_ok(s->definition_name) && text_ok(s->description) && text_ok(s->cost_dim) &&
-             text_ok(s->provenance) && text_ok(s->unit);
+             text_ok(s->provenance) && text_ok(s->unit) && (!s->counter || text_ok(s->temporality));
   }
   for (size_t k = 0; k < n_sens; k++) utf8 = utf8 && text_ok(sens[k].signal);
   for (size_t k = 0; k < n_derived; k++) utf8 = utf8 && text_ok(derived[k].field);
   if (!utf8) return BCIR_PROM_ERR_UTF8;
   writer w = {0, 0};
-  render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
-  *len = w.len;
-  if (w.len > cap) return BCIR_PROM_ERR_SPACE;
-  w.out = out;
-  w.len = 0;
-  render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
+  for (int pass = 0; pass < 2; pass++) { /* measured, then written when it fits */
+    if (otlp) render_otlp(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
+    else render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
+    if (pass) break;
+    *len = w.len;
+    if (w.len > cap) return BCIR_PROM_ERR_SPACE;
+    w.out = out;
+    w.len = 0;
+  }
   return BCIR_PROM_OK;
 }
