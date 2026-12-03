@@ -285,7 +285,10 @@ Current work is maintenance and bounded completion, not another breadth sprint:
   - CSUB-3, `<stdbit.h>`, `<stdckdint.h>` and one `bcir_bytes.h` (landed);
   - CSUB-4, `<stdatomic.h>`'s explicit-order calls (landed);
   - CSUB-5, a hosted profile (its `<string.h>` reads, hosted headers, the tools' next forms and `atomic_flag` landed);
-  - CSUB-6, AI numerics at the source level.
+  - CSUB-6, AI numerics at the source level (landed);
+  - CSUB-7 and CSUB-8, every follow-on the earlier rungs recorded (landed 2026-12-01; 67 of the 68 units compile
+    clean, the C front end's own unit outside the ladder: `research/BCIR_C_SUBSET_AUDIT_2026-11-10.md` §4.9, with
+    the forms that stay refused alike).
 
   The ratchet fails a unit that stops compiling clean, and fails a promotion until it is
   recorded.

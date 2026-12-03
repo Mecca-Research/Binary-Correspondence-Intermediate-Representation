@@ -144,6 +144,8 @@ itself forbids, and RED before GREEN.
 | **CSUB-3** C23 bits and checked arithmetic (**landed 2026-11-27**: `<stdckdint.h>`, `<stdbit.h>` and the one `bcir_bytes.h`, §4.4) | `<stdbit.h>` (endian queries, bit width, leading and trailing zeros, population count) and `<stdckdint.h>` (`ckd_add`, `ckd_sub`, `ckd_mul`), each with its exact C23 semantics. The master roadmap lists both as near-term gaps (§4.1). One shared `bcir_bytes.h` built on them replaces the nine copies of the endian helpers, byte-identical. | Varints, bitmaps, length fields and every bounds check of the L3 kind ("bounds live where the resource commits") written as checked arithmetic rather than hand-rolled comparisons. |
 | **CSUB-4** The atomics API (**landed 2026-11-27**, §4.6) | `<stdatomic.h>`'s explicit-order calls: `atomic_load_explicit`, `atomic_store_explicit`, `atomic_fetch_add_explicit` and `atomic_compare_exchange_*_explicit`, with `memory_order`. They map onto the memory model the oracle already states (`lower.memory_model`) and the law rail's atomic orderings. | `bcir_ring.c` and the lock-free single-producer, single-consumer structures the AI system's services run on (`BCIR_AI_SYSTEM_ROADMAP.md` §5.2). |
 | **CSUB-5** A hosted profile (**four slices landed**: the `<string.h>` reads 2026-11-20, the hosted headers 2026-11-27, the tools' next forms and `atomic_flag` 2026-11-28, §4.3; 61 of the 68 units compile clean) | A declared hosted class, not part of the freestanding subset: `<stdio.h>` streams and file I/O under the injected-allocator memory class (`../languages/C_MEMORY_DISCIPLINE.md`). Memory mapping goes through a declared host interface. The `<string.h>` reads -- `memcmp`, `strcmp`, `strncmp`, `memchr`, `strchr`, `strrchr`, `strstr` and `strlen`, freestanding since C23 -- landed first: `bcir_decoder_gem.c`, `bcir_decoder_pack.c`, `bcir_verify.c`, `bcir_spm.c`, `bcir_bpe.c` and `bcir_diag.c` stopped at one. | The loaders `bcir_q8_model.c` and `bcir_llama.c`, and the quarantine's recovery |
+| **CSUB-7** Values of assignments, steps and device storage (**landed 2026-12-01**, §4.9) | A pointer member, element or `*pp` stepped or compound-assigned as a value is its sum, stored. An assignment, compound assignment or narrowing prefix step of device storage used as a value -- a volatile object or member, a member of a struct holding volatile storage, an element of a volatile array; by name, through a pointer, a loaded pointer, `(*qq)->m` or a cast -- gives the value stored, converted to the object's type, and never reads the object again (C11 6.5.16p3 and its footnote: the read is allowed and not required, and Clang makes none). A device bit-field steps, and a pointer member of device storage steps by its pointee. | The follow-ons CSUB-2e and CSUB-5 recorded (§4.2, §4.3): the register idioms a driver writes, `r = (dev->ctrl = v)` and `while (--dev->count)`, with the one access the program makes. |
+| **CSUB-8** The other recorded follow-ons (**landed 2026-12-01**, §4.9) | A checked-arithmetic result through a pointer to volatile storage is a device store (CSUB-3's follow-on). An atomic memory order read at run time lowers alike (CSUB-4's), and the claim graph's LLVM lowering reads an explicit-order claim's own orders (`lower.memory_model.claim_orderings`). A store, compound store, value and step through the pointer a call returns (`h()->n = k`); `typeof` of a call and of a `?:`; `sizeof` of a call to a declared routine. | The follow-ons CSUB-3, CSUB-4 and CSUB-5's splits recorded (§4.4, §4.6), each closed on both rails or refused alike in one set of words. |
 | **CSUB-6** AI numerics, at the source level | A bf16 storage type and `_Float16` with declared conversion semantics. `#pragma STDC FP_CONTRACT OFF`, so a kernel's no-contraction contract (M17) is stated in its source as well as its flags. C23 `unreachable()` and an assume form feeding verifier facts (the master roadmap's "verifier-fed assume"). A call of more than 16 arguments: the claim graph's bound on a claim's reads (`BCIR_CALL_MAX_ARGS`, CF-CALLARGS), which an attention kernel's workspace call passes with 18 (`bcir_decoder_train.c`). (Landed as CSUB-6a, §4.8: 24 arguments on both rails.) (Landed as CSUB-6b, §4.8: `#pragma STDC` on both rails, the decode and train kernels stating it.) (Landed as CSUB-6c, §4.8: `unreachable()` and `__builtin_assume` as facts on both rails.) (Landed as CSUB-6d, §4.8: `_Float16` and `__bf16` stored and converted on both rails; the rung is complete.) | The scalar halves of the AI kernels. Threads, vector types and ISA intrinsics stay outside the subset under the fallback contract. The tensor pool and the AVX-512/AMX kernels are measured, parity-held runtime services, not verified-subset code. |
 
 **Two things should not change:**
@@ -460,7 +462,7 @@ The count is **32 of 58**: `bcir_kplan.c` compiles clean.
   - a function-pointer member, which the oracle alone had refused.
 - **What stays the oracle's follow-on is refused for its reason on both rails**: a pointer's compound assignment as a
   value (a member, an element, `*pp`), and an assignment into device storage as a value, whose reload would be a
-  second access. The twin had refused the first in its own words (`)`). It lowered the second with a volatile
+  second access. (Both closed by CSUB-7, §4.9.) The twin had refused the first in its own words (`)`). It lowered the second with a volatile
   reload, an access the program does not make: `(t->n = 1)` through a `volatile struct t *`, of a volatile struct
   local, or of a struct holding volatile storage.
 - **CF-STEP: a for-step is a statement on the twin**, as the oracle's `_for_step` lowers it. Probing the refusals
@@ -758,7 +760,7 @@ on both rails and compiled as C11 strictly, along with the refusals, the R18 uni
 - **What stays refused**, alike and as Clang refuses it: a `bool` operand or result, a floating operand, a pointer
   operand, a result that is no pointer to an integer, a call of any other arity. A result through a pointer to
   `_Atomic` storage is refused, as Clang refuses it. One through a pointer to volatile storage is refused too, though
-  Clang takes it: it is a device access, a follow-on. C23's further constraints on `ckd_*` -- no plain `char`, no
+  Clang takes it: it is a device access, a follow-on. (Closed by CSUB-8, §4.9: a device store now.) C23's further constraints on `ckd_*` -- no plain `char`, no
   enumeration, no bit-precise integer -- are not the builtins' constraints, and neither rail adds them.
 
 The count stays 38 of 58: no unit's first refusal was a checked operation.
@@ -864,7 +866,7 @@ event transducer, compiles clean (39 of 60), and `bcir_etl_tool.c`, a hosted CLI
   `atomic_exchange_explicit`, the three fetch-ops' and both compare-exchanges'. Each is emitted as the explicit call,
   each order spelled by name. An order is a constant read as the fence's is: a name, a parenthesized or `+` name,
   `__ATOMIC_*`, an integer, an enumeration constant. A variable order, a local named as one and an expression of one
-  are refused as a follow-on.
+  are refused as a follow-on. (Closed by CSUB-8, §4.9: an order read at run time.)
 - **An order the operation does not take is refused alike** (C11 7.17.7): a load's release or acq_rel, a store's
   consume, acquire or acq_rel, a compare-exchange's failure release or acq_rel, a value past seq_cst. Clang only
   warns of those (`-Watomic-memory-ordering`); their behaviour is undefined.
@@ -876,7 +878,7 @@ event transducer, compiles clean (39 of 60), and `bcir_etl_tool.c`, a hosted CLI
 
 `bcir_ring.c` compiles with R1-R18 clean, to one digest on both rails: the count is 47 of 68. The claim graph's LLVM
 lowering still orders an atomic claim by its hazard (`lower.memory_model`); reading the claim's own orders there is a
-follow-on.
+follow-on. (Closed by CSUB-8, §4.9: `claim_orderings`.)
 
 ### 4.7 Outside the ladder: the units that recurse (O1, 2026-11-28)
 
@@ -1035,6 +1037,90 @@ on both rails. Under the verified compiler each is its serial scalar build:
 **CSUB-6 is complete.** Every item of its row has landed. Threads, vector types and ISA intrinsics stay outside the
 subset under the fallback contract, as the row says.
 
+### 4.9 CSUB-7 and CSUB-8: the recorded follow-ons (2026-12-01)
+
+Every construct the earlier rungs left as "a follow-on" now lowers on both rails, or is refused alike in one set of
+words. Each lands with Clang-equivalence witnesses on both rails, a strict C11 build of each emit, the same count of
+volatile accesses on each rail, and a fault table swept RED.
+
+**CSUB-7a: a pointer stepped or compound-assigned as a value is its sum.**
+- A pointer member (`(s.p += k)`, `(t->p -= 1)`), an element of an array of pointers (`(v[1] += 2)`) and a
+  dereferenced `T **` (`(*pp -= 2)`) give the pointer stored. They had been refused on both rails.
+
+**CSUB-7b: device storage assigned as a value gives the value stored.**
+- **The forms.** A volatile object or member, a member of a struct holding volatile storage, an element of a
+  volatile array or of a volatile member array. Each is reached by name, through a pointer or a loaded pointer, through
+  `(*qq)->m` or through a cast.
+- **The value.** An assignment, compound assignment or narrowing prefix step used as a value gives the value stored,
+  converted to the object's type. It never reads the object again. C11 6.5.16p3 and its footnote allow that read and
+  do not require it, and Clang makes none. The rails had either refused the form or reloaded the object, a second
+  device access the program does not make.
+- **The same accesses as the statement.** A plain store's value form lowers to the digest of its spelled statements:
+  the store, then the value converted. A compound assignment, a bit-field store or a step makes its statement's device
+  reads and volatile accesses, and no more.
+
+**CSUB-7c: device bit-fields and pointer members.**
+- A device bit-field steps.
+- A pointer member of device storage steps by its pointee.
+
+**Found on the way** (each now a gate):
+- CF-VOLPTRARR: the twin failed R3 on an array of pointers to volatile storage initialized with device stores.
+- CF-VOLBFINIT: the twin read a volatile bit-field's unit plainly in an initializer.
+- CF-VOLARRSTORE: the oracle's emit spelled an array name, stored into a volatile pointer slot, as an integer.
+- The twin stored through a pointer rvalue to volatile storage with a byte copy, so the store made no volatile access.
+
+**Witnesses.** `test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails`
+holds the forms on both rails, its spelled and one-access pairs, and the refusals. `cfront_csub7_values.c` runs as the
+original on each rail's emit and as each rail's linkable C11 artifact. Faults: `cfront-csub7.json`, 25, each caught.
+- CS7-16 was first an equivalent mutant: every pointer element is eight bytes wide, so the guard it dropped never
+  changed the value. It now drops the guard's purpose and re-reads the element.
+- CS7-22 found the corpus had no struct with a volatile bit-field member initialized. Two rows now initialize one.
+
+**CSUB-8a: checked arithmetic into a device, and orders read at run time.**
+- **Checked arithmetic.** A `ckd_*` result through a pointer to volatile storage is a device store (MMIO, volatile,
+  ordered), as Clang takes it. It had been refused.
+- **Orders read at run time.** An explicit-order atomic whose order is read at run time -- a variable, a parameter, an
+  expression -- lowers alike. The order's operand is a read of the claim, and its immediate is `ORDER_RUNTIME` (6).
+  Each rail spells the order in its emit as the source holds it.
+- **`memory_order`.** `<stdatomic.h>` declares the type on both preprocessors.
+- **The LLVM orderings.** `lower.memory_model.claim_orderings` reads an explicit-order claim's own orders: one LLVM
+  ordering an immediate, a compare-exchange's success and failure each, and an order read at run time as seq_cst, the
+  strongest, never under-synchronizing. Every other claim keeps the ordering its hazard implies.
+
+**CSUB-8b: the recorded splits close alike on both rails.**
+- **The pointer a call returns.** A store, compound store, assignment value and step through it (`h()->n = k`,
+  `row()[i] += k`). The oracle lowered each and the twin refused each. The twin now takes a call's result as a base,
+  with one shared description of a pointer base (`ptr_base_field`).
+- **`typeof`.** Of a call, it is the callee's declared return, and of a `?:` the arms' common type, on the oracle. The
+  twin's `typeof` of a direct call reads the declaration; it had typed an `int8_t` or `bool` return as `int`.
+  `typeof` of a function designator is refused alike: the twin had lowered it to a pointer its own verifier refused.
+- **`sizeof` of a call.** To a `<string.h>` or `<ctype.h>` routine, it measures the declared result on both rails.
+  An unknown callee is refused in one set of words.
+
+**Witnesses.** The CSUB-8 tests; `test_memory_model.py`'s two for `claim_orderings`; faults `cfront-csub8.json` (14),
+each caught. The earlier rungs' tables re-anchored on the changed code were swept again, every fault caught:
+`cfront-csub2`, `-csub5g`, `-gaps`, `-splits`, `-ptrvalue`, `-loaded`, `-ckd` and `-atomics-explicit`.
+
+**The count is 67 of 68.** The one unit left is `bcir_cfront.c`, the C front end's own C rail. It is outside the
+ladder: its frontend input passes the bound, and it recurses (R18).
+
+**What stays refused, alike on both rails and recorded:**
+- **Bit-fields of an array of structs.** A bit-field member of an array element, `s[i].bf`. Its lvalue is an aos
+  element's non-scalar field.
+- **Pointer members of an array element.** A pointer member of an array element stepped, `t[i].p++`. Its
+  load-and-store pair has no base the claim graph spells once.
+- **Pointers to rows.** A pointer-to-row step and a local pointer to an array. CSUB-2 admits pointers to arrays as
+  members and parameters.
+- **Nested address-of and indirection.** Addresses of indirections taken twice, `(&**q)->m` and `(&*&*p)->m`.
+- **`js[i].pa[k][j]`.** A two-dimensional member array of an array element.
+- **`sizeof` in an integer constant expression.** `sizeof` of a block object there (an enumerator, a case label, a
+  `_Static_assert`). Neither rail folds a block object's layout before lowering.
+- **Unknown calls.** `sizeof` of `malloc` or any other undeclared call. `typeof` of a function designator.
+- **A volatile-qualified pointer object** (`int *volatile p`). The pointer itself is device storage; the subset types
+  the pointee only.
+- **C23's further `ckd_*` constraints** (no plain `char`, enumeration or bit-precise operand). Clang and GCC's
+  builtins do not enforce them, and neither rail adds them.
+
 ## 5. Subsystems
 
 **Built.** Every native subsystem the build has today:
@@ -1082,4 +1168,5 @@ subset under the fallback contract, as the row says.
 | CSUB-2 and CSUB-3 | With the interface phase's stage A, which is when generated codecs start passing through the verified compiler |
 | CSUB-4 | Before the AI system's AIS-6, which runs services on SPSC rings |
 | CSUB-5, CSUB-6 | When a hosted loader or a kernel's scalar half is wanted under the verifier |
+| CSUB-7, CSUB-8 | Landed 2026-12-01: every follow-on the earlier rungs recorded, §4.9 |
 | The RNG, the data loader, the hardware digests | Alongside PORT-2; the RNG first, because the loader's shuffle uses it |

@@ -289,6 +289,44 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
+  - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails
+    (`research/BCIR_C_SUBSET_AUDIT_2026-11-10.md` §4.9):
+    - a pointer stepped as a value is its sum;
+    - device storage assigned as a value gives the value stored, never a second access (C11 6.5.16p3), and so
+      does a narrowing step of it;
+    - a `ckd_*` result through a pointer to volatile storage is a device store;
+    - an atomic order read at run time lowers alike, and `claim_orderings` gives an explicit-order claim its own
+      LLVM orderings;
+    - the splits CSUB-5 recorded close: the pointer a call returns, `typeof` of a call, `sizeof` of a declared
+      routine.
+    Found on the way: CF-VOLPTRARR, CF-VOLBFINIT, CF-VOLARRSTORE and a byte-copy store to device storage. The ratchet
+    stands at 67 of 68; the C front end's own unit is outside the ladder. The forms still refused alike are recorded.
+  - **PORT-8's second slice.** `kbcir.context_shard` runs in the hosted C++ library as `bcir_context_shard.cpp`.
+    That covers the manifest, catalog and activation readers, `strict_json_loads`' JSON layer with its four kinds, the
+    canonical JSON and digests, `resolve`, the quiescent certification with its rollback token, and the payload
+    check. Its parity test, contracts, fuzzer and 65 faults are all in.
+  - **N14 is complete**: `pareto_plans` is `bcir_kp_pareto`, plan for plan over the planner corpus.
+  - **N11 is complete**: the move pricing (`bcir_devman_move_cost`, `_move_op`) and `check_bank_moves`
+    (`bcir_kp_check_bank_moves`) are native.
+  - **N12's pricing**: `dma_cost` is `bcir_devman_dma_cost`.
+  - **N13 but the Redfish reader.** The freestanding exporter now writes:
+    - `repr(float)`, Burger and Dybvig's shortest digits over exact integers. Held to `repr` over 1.8M doubles while
+      it was built; its first draft broke 72 halfway ties upward, where dtoa takes the even digit;
+    - float series and the T3 derived gauges, with `derive_field_metrics` itself (a correctly rounded quotient and
+      root);
+    - the OTLP push payload and the Redfish MetricReport.
+  - **Sweeps.** Every new or re-anchored fault table was swept RED. Four first-pass survivors were
+    corpus gaps, now closed: a struct with a volatile bit-field initialized, distances past 2**32, a ring one
+    descriptor long and an extra descriptor. Three were spelling faults, now respelled: an equivalent mutant
+    (CS7-16), a guard that could not fire (DV55's first form) and an inverted condition (DV53).
+  - **Left**:
+    - N10's session modules, certificates and manifests: a native planner-input encoder first;
+    - N12's transfer module and event laws: no native record carries an event phase;
+    - the Redfish reader: its number grammar is Python's;
+    - IF-1, IF-2 and PORT-9, as the interface roadmap orders them;
+    - PORT-7 and PORT-10 stay STOP.
+
 - **2026-11-27 — CSUB-2's close-out: a pointer element subscripted, and `(*q)->m` on the twin.**
   - The last form a unit's first refusal named for the rung: `j->pa[k][i] = v` of a member array of pointers
     (`bcir_tensor.c`), which both rails refused. One subscript past the array's dimensions now indexes the pointer
