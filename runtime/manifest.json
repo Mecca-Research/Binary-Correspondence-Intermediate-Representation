@@ -93,7 +93,7 @@
     "bcir_serve": {
       "class": "freestanding_core",
       "sources": ["bcir_serve.c"],
-      "libraries": ["bcir_dma"]
+      "libraries": ["bcir_dma", "bcir_plane", "bcir_base"]
     },
     "bcir_devman": {
       "class": "freestanding_core",
@@ -228,7 +228,7 @@
     "test_digest_hw": {"sources": ["test_digest_hw.c"], "libraries": ["bcir_digest", "bcir_base"]},
     "test_tokload": {"sources": ["test_tokload.c"], "libraries": ["bcir_tokload", "bcir_digest", "bcir_rng", "bcir_base"]},
     "test_dma": {"sources": ["test_dma.c"], "libraries": ["bcir_dma"]},
-    "test_serve": {"sources": ["test_serve.c"], "libraries": ["bcir_serve", "bcir_dma"]},
+    "test_serve": {"sources": ["test_serve.c"], "libraries": ["bcir_serve", "bcir_dma", "bcir_plane", "bcir_base"]},
     "test_devman": {"sources": ["test_devman.c"], "libraries": ["bcir_devman", "bcir_asn1", "bcir_dma", "bcir_base"]},
     "test_prom": {"sources": ["test_prom.c"], "libraries": ["bcir_prom"]},
     "test_train": {"sources": ["test_train.c"], "libraries": ["bcir_streampack", "bcir_base"], "link": ["m"]},

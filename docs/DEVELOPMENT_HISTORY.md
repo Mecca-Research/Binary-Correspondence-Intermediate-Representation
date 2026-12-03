@@ -289,6 +289,19 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-03 — N10's generation session, as the planner reads it.**
+  - `bcir_serve.c` writes `decode_session_module`'s module as the BKPI record `planner_abi.encode_input` writes
+    (`bcir_session_input`), byte for byte: both prefill arms, the resources in first-reference order (a session
+    with no decode claim never names LOGITS), the ops sorted, and the measured entries the session's claims read.
+    The writer holds its own output to the planner's decoder, as the oracle's encoder does.
+  - `bcir_session_certify` is `certify_session`: both arms planned by `bcir_kplan.c`, the prefill claims' costs
+    summed, `admitted` alike. The oracle prices the module without a record, so the certificate is defined over the
+    record's domain, and refused where a plan's value passes 63 bits, as the realization record refuses it.
+  - The session is the C rail's only module, so a general Module encoder has no C caller; `encode_input`'s
+    resolution of RIDs and ops stays the oracle's. A generation's R13 manifest stays `generate()`'s.
+  - Held by `check_session_driver` (290 records, 145 certificates), the harness's contracts (a short record or
+    scratch, every NULL, the oracle's certificate pinned) and 20 new `serve.json` faults.
+
 - **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
   - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails
     (`research/BCIR_C_SUBSET_AUDIT_2026-11-10.md` §4.9):

@@ -5,7 +5,8 @@
   "--require",
   "bcir.tests.test_c_serve:_CC",
   "bcir.tests.test_c_serve:test_the_c_twin_holds_its_contracts",
-  "bcir.tests.test_c_serve:test_the_c_twin_pages_and_constrains_as_the_oracle_does"
+  "bcir.tests.test_c_serve:test_the_c_twin_pages_and_constrains_as_the_oracle_does",
+  "bcir.tests.test_c_serve:test_the_c_twin_writes_and_certifies_the_session_as_the_oracle"
  ],
  "faults": [
   {
@@ -245,6 +246,146 @@
    "path": "runtime/c/bcir_serve.c",
    "old": "  *next = d->next[best];",
    "new": "  *next = d->next[lo];"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV35 a prefill count past 32 bits written",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  if (batched && rows > 0xFFFFFFFFull) {",
+   "new": "  if (batched && rows > 0x1FFFFFFFFull) {"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV36 the context bound one short",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "      max_new > BCIR_KV_MAX_CONTEXT - prompt_len)",
+   "new": "      max_new >= BCIR_KV_MAX_CONTEXT - prompt_len)"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV37 LOGITS named without a decode claim",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  sh->n_resources = sh->has_decode ? 4u : 3u;",
+   "new": "  sh->n_resources = 4u;"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV38 the ops not in sorted order",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  sh->prefill_index = sh->has_decode ? 1u : 0u;",
+   "new": "  sh->prefill_index = 0u;"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV39 a 100-token prompt's ids from 1",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  sh->first_id = prompt_len < BCIR_SESSION_DECODE_BASE ? 1u",
+   "new": "  sh->first_id = prompt_len <= BCIR_SESSION_DECODE_BASE ? 1u"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV40 a decode entry at another count kept",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  return sh->has_decode && e->count == n_layers;",
+   "new": "  return sh->has_decode && e->count >= n_layers;"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV41 a measured record left at version 0",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  ss_put(&w, sh.n_measured ? BCIR_KP_VERSION_MEASURED : BCIR_KP_VERSION, 2);",
+   "new": "  ss_put(&w, BCIR_KP_VERSION, 2);"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV42 no phase depends on the one before",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    ss_put(&w, p ? 1u : 0u, 4);",
+   "new": "    ss_put(&w, 0u, 4);"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV43 a decode claim writing two resources",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  ss_put(w, decode ? 3u : 1u, 2); /* writes */",
+   "new": "  ss_put(w, decode ? 2u : 1u, 2); /* writes */"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV44 the record not held to the decoder",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  bcir_kp_input in;\n  bcir_status ds = bcir_kp_decode_input(out, w.n, &in);",
+   "new": "  bcir_status ds = BCIR_OK;"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV45 the decode claims counted in the prefill",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    if (id - lo >= n) continue; /* not a prefill claim */",
+   "new": "    if (id < lo) continue; /* not a prefill claim */"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV46 a step's base read for its cost",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    for (unsigned k = 0; k < 8u; k++) c |= (uint64_t)step[16u + k] << (8u * k);",
+   "new": "    for (unsigned k = 0; k < 8u; k++) c |= (uint64_t)step[24u + k] << (8u * k);"
+  },
+  {
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "label": "SV47 a tie not admitted",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  return cert && cert->prefill_batched > 0u && cert->prefill_batched <= cert->prefill_sequential;",
+   "new": "  return cert && cert->prefill_batched > 0u && cert->prefill_batched < cert->prefill_sequential;"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV48 a 100-token prompt's prefill priced from id 1",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  uint32_t lo = batched ? BCIR_SESSION_PREFILL_ID : (prompt_len < BCIR_SESSION_DECODE_BASE ? 1u",
+   "new": "  uint32_t lo = batched ? BCIR_SESSION_PREFILL_ID : (prompt_len <= BCIR_SESSION_DECODE_BASE ? 1u"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV49 the scratch asked for one record at a time",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    *need = rec > floor ? rec : floor;",
+   "new": "    *need = rec;"
+  },
+  {
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "label": "SV50 a refused record left in the output",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    ss_zero(out, cap);\n    *why = ds;",
+   "new": "    *why = ds;"
+  },
+  {
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "label": "SV51 a measured entry naming neither op taken",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    if (measured[k].op != BCIR_SESSION_OP_DECODE && measured[k].op != BCIR_SESSION_OP_PREFILL)",
+   "new": "    if (measured[k].op > BCIR_SESSION_OP_PREFILL + 1u)"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV52 the prefill count without its layers",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  uint64_t rows = (uint64_t)prompt_len * n_layers; /* max(1, rows * n_layers): both at least 1 */",
+   "new": "  uint64_t rows = (uint64_t)prompt_len; /* max(1, rows * n_layers): both at least 1 */"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV53 a session of no layers",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "  if (n_layers < 1u || prompt_len < 1u || prompt_len > BCIR_KV_MAX_CONTEXT ||",
+   "new": "  if (prompt_len < 1u || prompt_len > BCIR_KV_MAX_CONTEXT ||"
+  },
+  {
+   "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
+   "label": "SV54 the sequential arm's prefill claims prefill-shaped",
+   "path": "runtime/c/bcir_serve.c",
+   "old": "    for (uint32_t i = 0; i < prompt_len; i++) ss_claim(&w, sh.first_id + i, n_layers, sh.decode_index, 1);",
+   "new": "    for (uint32_t i = 0; i < prompt_len; i++) ss_claim(&w, sh.first_id + i, n_layers, sh.decode_index, 0);"
   }
  ]
 }
