@@ -375,10 +375,10 @@
   },
   {
    "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
-   "label": "DV53 a descriptor of no bytes taken",
+   "label": "DV53 a descriptor of no bytes after the first taken",
    "path": "runtime/c/bcir_devman.c",
    "old": "    if (descs[i].nbytes < 1u) { /* \"invalid DMA descriptor i\" */",
-   "new": "    if (descs[i].nbytes < 1u && i > 0u) { /* \"invalid DMA descriptor i\" */"
+   "new": "    if (descs[i].nbytes < 1u && i == 0u) { /* \"invalid DMA descriptor i\" */"
   },
   {
    "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
@@ -389,10 +389,10 @@
   },
   {
    "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",
-   "label": "DV55 a ring cut short priced",
+   "label": "DV55 a ring with a descriptor more than the views' own priced as their ring",
    "path": "runtime/c/bcir_devman.c",
    "old": "  if (count != n) return BCIR_DEVMAN_ERR_PROGRAM;",
-   "new": "  if (count < n) return BCIR_DEVMAN_ERR_PROGRAM;"
+   "new": "  if (count != n) n = count;"
   },
   {
    "expects": "test_the_c_twin_binds_manifests_as_the_oracle_loads_them",

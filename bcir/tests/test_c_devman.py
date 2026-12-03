@@ -138,7 +138,19 @@ def _manifest(r: random.Random) -> DeviceManifest:
     d = [[0] * n for _ in range(n)]
     for i in range(n):
         for j in range(i + 1, n):
-            d[i][j] = d[j][i] = r.choice((1, 128, 256, 512, 10**6))
+            d[i][j] = d[j][i] = (
+                r.choice(  # past 2**32 too: a move's 128-bit product carries between its words
+                    (
+                        1,
+                        128,
+                        256,
+                        512,
+                        10**6,
+                        r.randrange(1 << 32, 1 << 40),
+                        r.randrange(1 << 40, 10**18),  # the reader takes 18 digits
+                    )
+                )
+            )
     return DeviceManifest(
         device=r.choice(("cpu", "npu-7", 'dé"vice', "x" * 300)),
         banks=banks,
@@ -462,10 +474,26 @@ def requests(tmp: str, seed: int = 47, manifests: int = 40):
                 ]
             lines.append("probe " + " ".join(parts))
             want.append(f"probe {bits} {len(msgs)}")
-        for _ in range(6):  # N11: a move's price and its op, against the manifest just loaded
-            src, dst = r.randrange(len(loaded.banks)), r.randrange(len(loaded.banks))
+        nb = len(loaded.banks)
+        widest = max(
+            ((i, j) for i in range(nb) for j in range(nb)),
+            key=lambda p: loaded.distance[p[0]][p[1]],
+        )
+        for k in range(10):  # N11: a move's price and its op, against the manifest just loaded
+            # half over the widest pair: a distance past 2**32 makes the 128-bit product carry between its words
+            src, dst = widest if k % 2 else (r.randrange(nb), r.randrange(nb))
             nbytes = r.choice(
-                (0, 1, 255, 256, 4096, r.randrange(1 << 40), (1 << 64) - 1, r.randrange(1 << 64))
+                (
+                    0,
+                    1,
+                    255,
+                    256,
+                    4096,
+                    r.randrange(1 << 32),
+                    r.randrange(1 << 40),
+                    (1 << 64) - 1,
+                    r.randrange(1 << 64),
+                )
             )
             cost = move_cost(loaded, loaded.banks[src].name, loaded.banks[dst].name, nbytes)
             if cost >= 1 << 64:  # the oracle's integers are unbounded; a u64 is not
@@ -511,6 +539,8 @@ def requests(tmp: str, seed: int = 47, manifests: int = 40):
                 descs = descs + [Descriptor(0, 0, 0)]
             elif pick < 0.3:
                 descs = descs[:-1]
+            elif pick < 0.35:
+                descs = descs + [Descriptor(0, 0, 8)]  # one descriptor more than the views' ring
             setup = r.choice((16, 16, 0, 1, r.randrange(1 << 20), (1 << 64) - 1))
             lines.append(
                 f"cost {setup} {len(descs)} "
