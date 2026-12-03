@@ -1,13 +1,18 @@
 """N13 in C: the telemetry export's Prometheus text exposition, octet for octet the oracle's.
 
-`runtime/c/bcir_prom.c` is the C twin of `bcir.telemetry_export.to_prometheus` for integer-valued snapshots: the
-body a native telemetry or ledger service returns to `GET /metrics`. Held here, over generated snapshots -- names
+`runtime/c/bcir_prom.c` is the C twin of `bcir.telemetry_export.to_prometheus`: the body a native telemetry or ledger
+service returns to `GET /metrics`. Held here, over generated snapshots -- names
 with dots, digits first, non-ASCII and astral code points; descriptions with newlines and Python's whitespace at
 both ends; label values with quotes, backslashes and newlines; counters and gauges; signals that read and signals
 that do not, with a known definition and without; values across int64, negative and zero -- with and without the
 sensitivity ranking and the integrity witness (frame counters zero and not):
 
-- **The exposition** is `to_prometheus`'s text, octet for octet.
+- **The exposition** is `to_prometheus`'s text, octet for octet -- integer and float values (N13's float series), the
+  T3 derived rows (FieldMetrics and mappings, figures absent, integer and float) among them.
+- **Floats** are `repr(float)`, octet for octet, over random bit patterns, every binade's edges, powers of ten,
+  subnormals, halfway ties, the zeros, the infinities and NaN.
+- **The T3 figures** are `derive_field_metrics`', over batches of every size to 4,096 values across int64 -- the
+  half-up mean and the RMS through Python's correctly rounded division and square root.
 - **The contracts** the oracle cannot state run in `test_prom` itself: a short output, names out of order or not
   UTF-8, a reading without its definition, every NULL, a known snapshot's text, counters past 2**63.
 """
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import os
 import random
+import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -30,6 +36,7 @@ from bcir.signal_registry import (
     Unit,
     default_registry,
 )
+from bcir.kbcir.telemetry_metrics import derive_field_metrics
 from bcir.telemetry import TelemetryIntegrity
 from bcir.telemetry_export import to_prometheus
 from bcir.toolchain import host_c_compiler
@@ -68,8 +75,31 @@ def _definition(r: random.Random, name: str) -> MetricDefinition:
     )
 
 
-def _value(r: random.Random) -> int:
+def _value(r: random.Random):
+    if r.random() < 0.3:  # a float reading (N13's float series)
+        return r.choice(
+            (
+                0.0,
+                -0.0,
+                0.1,
+                1e16,
+                1e-5,
+                2.5,
+                1.7976931348623157e308,
+                5e-324,
+                float("inf"),
+                float("nan"),
+            )
+            + (r.uniform(-1e6, 1e6), r.random() * 10 ** r.randrange(-30, 30))
+        )
     return r.choice((0, 1, -1, 42, -(2**63), 2**63 - 1, r.randrange(-(10**12), 10**12)))
+
+
+def _num(value) -> str:
+    """A value in the driver's words: a decimal integer, or `f:` and a double's bits."""
+    if isinstance(value, float):
+        return "f:" + struct.pack("<d", value)[::-1].hex()
+    return str(int(value))
 
 
 def _hex(text: str) -> str:
@@ -90,7 +120,7 @@ def _snapshot(r: random.Random) -> dict:
     return {k: snap[k] for k in sorted(snap)}
 
 
-def _line(snap: dict, channel: str, sens, witness) -> str:
+def _line(snap: dict, channel: str, sens, witness, derived=None) -> str:
     parts = [_hex(channel), str(len(snap))]
     for name, reading in snap.items():
         if reading is not None:
@@ -115,11 +145,27 @@ def _line(snap: dict, channel: str, sens, witness) -> str:
             _hex(cost),
             _hex(prov),
             _hex(unit),
-            str(reading.value if reading is not None else 0),
+            _num(reading.value if reading is not None else 0),
         ]
     parts.append(str(len(sens or ())))
     for row in sens or ():
-        parts += [_hex(row.signal), str(row.abs_delta)]
+        parts += [_hex(row.signal), _num(row.abs_delta)]
+    if derived is not None:
+        parts.append(str(len(derived)))
+        for fld in sorted(derived):
+            fm = derived[fld]
+            stats = fm.as_dict() if hasattr(fm, "as_dict") else dict(fm)
+            present = floats = 0
+            values = []
+            for i, stat in enumerate(("count", "min", "max", "avg", "rms")):
+                v = stats.get(stat)
+                if v is None:
+                    values.append("-")
+                    continue
+                present |= 1 << i
+                floats |= int(isinstance(v, float)) << i
+                values.append(_num(v))
+            parts += [_hex(fld), str(present), str(floats), *values]
     if witness is None:
         parts.append("-")
     else:
@@ -136,7 +182,7 @@ def _line(snap: dict, channel: str, sens, witness) -> str:
                 "frames_duplicated",
             )
         ]
-    return "prom " + " ".join(parts)
+    return ("promt3 " if derived is not None else "prom ") + " ".join(parts)
 
 
 def requests(seed: int = 53, count: int = 600):
@@ -149,9 +195,31 @@ def requests(seed: int = 53, count: int = 600):
         sens = None
         if r.random() < 0.4:
             sens = [
-                SimpleNamespace(signal=_name(r), abs_delta=r.randrange(0, 10**9))
+                SimpleNamespace(
+                    signal=_name(r),
+                    abs_delta=r.randrange(0, 10**9) if r.random() < 0.8 else r.random() * 100,
+                )
                 for _ in range(r.randrange(1, 4))
             ]
+        derived = None
+        if (
+            r.random() < 0.5
+        ):  # the T3 derived rows: FieldMetrics as derive_field_metrics makes them, and mappings
+            derived = {}
+            for _ in range(r.randrange(0, 4)):
+                fld = _name(r)
+                if r.random() < 0.6:
+                    vals = [
+                        r.randrange(0, 10 ** r.randrange(1, 12)) for _ in range(r.randrange(0, 6))
+                    ]
+                    rec = [SimpleNamespace(cycles=v) for v in vals]
+                    derived[fld] = _derive(rec)
+                else:
+                    derived[fld] = {
+                        s: r.choice((None, r.randrange(-50, 50), r.random() * 1e3, True))
+                        for s in ("count", "min", "max", "avg", "rms")
+                        if r.random() < 0.8
+                    }
         witness = None
         if r.random() < 0.5:
             frames = {k: 0 for k in _FRAME_FIELDS}
@@ -166,10 +234,75 @@ def requests(seed: int = 53, count: int = 600):
                 dropped=r.randrange(0, 5),
                 **frames,
             )
-        lines.append(_line(snap, channel, sens, witness))
-        text = to_prometheus(snap, channel=channel, sensitivity=sens, witness=witness)
+        lines.append(_line(snap, channel, sens, witness, derived))
+        text = to_prometheus(
+            snap, channel=channel, derived=derived, sensitivity=sens, witness=witness
+        )
         want.append("ok " + text.encode().hex())
+    # repr(float) over the double's families, and derive_field_metrics over batches
+    for bits in _float_bits(r):
+        lines.append(f"float {bits:016x}")
+        want.append(repr(struct.unpack("<d", struct.pack("<Q", bits))[0]))
+    # the RMS's halfway ties (sqrt 0.5, 1.5, 2.5: round half to even), then random batches across int64
+    batches = [[1, 0, 0, 0], [3, 0, 0, 0], [5, 0, 0, 0], [2**63 - 1], [2**63 - 1] * 3]
+    for _ in range(400):
+        top = r.choice((1, 100, 10**6, 2**31, 2**62, 2**63 - 1))
+        vals = [r.randrange(0, top + 1) for _ in range(r.choice((0, 1, 2, 3, 7, 64, 1000, 4096)))]
+        if vals and r.random() < 0.2:
+            vals = [top] * len(vals)
+        batches.append(vals)
+    for vals in batches:
+        fm = _derive([SimpleNamespace(cycles=v) for v in vals])
+        stats = fm.as_dict()
+        present = sum(
+            1 << i
+            for i, s in enumerate(("count", "min", "max", "avg", "rms"))
+            if stats[s] is not None
+        )
+        lines.append("derive " + " ".join(map(str, [len(vals), *vals])))
+        if (
+            stats["rms"] is not None and stats["rms"] > 2**63 - 1
+        ):  # an RMS rounded up past int64: C refuses it
+            want.append("derive ERR 5")
+            continue
+        want.append(
+            f"derive {present} "
+            + " ".join(
+                "-" if stats[s] is None else str(stats[s])
+                for s in ("count", "min", "max", "avg", "rms")
+            )
+        )
     return lines, want
+
+
+def _derive(records):
+    return derive_field_metrics(records, "cycles")
+
+
+def _float_bits(r: random.Random) -> list:
+    out = [r.getrandbits(64) for _ in range(20000)]
+    for e in range(-1080, 1030, 3):
+        for m in (1.0, 1.5, 0.1, 9.999999999999999, 1.25):
+            try:
+                out.append(struct.unpack("<Q", struct.pack("<d", m * 2.0**e))[0])
+            except OverflowError:
+                pass
+    for k in range(-330, 310, 2):
+        for d in ("1", "5", "17976931348623157", "25"):
+            try:
+                out.append(struct.unpack("<Q", struct.pack("<d", float(f"{d}e{k}")))[0])
+            except OverflowError:
+                pass
+    out += list(range(0, 64)) + [
+        1 << 63,
+        0x7FF0000000000000,
+        0xFFF0000000000000,
+        0x7FF8000000000001,
+    ]
+    out += [
+        struct.unpack("<Q", struct.pack("<d", 1801514316094494.25))[0]
+    ]  # a halfway tie: the even digit
+    return out
 
 
 def check_driver(exe: str) -> dict:
@@ -189,6 +322,8 @@ def check_driver(exe: str) -> dict:
     assert len(got) == len(want) == len(lines), (len(got), len(want), len(lines))
     for line, w, g in zip(lines, want, got):
         if g != w:
+            if not line.startswith("prom"):
+                raise AssertionError((line[:300], w, g))
             wt = bytes.fromhex(w[3:]).decode() if w.startswith("ok ") else w
             gt = bytes.fromhex(g[3:]).decode() if g.startswith("ok ") else g
             raise AssertionError((line[:300], wt[:2000], gt[:2000]))
@@ -201,7 +336,9 @@ def check_driver(exe: str) -> dict:
         "frames": 0,
         "octets": 0,
     }
-    for w in want:
+    seen["floats"] = sum(line.startswith("float ") for line in lines)
+    seen["derived_batches"] = sum(line.startswith("derive ") for line in lines)
+    for w in (w for line, w in zip(lines, want) if line.startswith("prom")):
         text = bytes.fromhex(w[3:]).decode()
         seen["octets"] += len(text)
         seen["series"] += text.count("\nbcir_signal_up{")

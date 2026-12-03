@@ -26,7 +26,7 @@ import sys
 from bcir.tests.test_c_prom import check_driver
 seen = check_driver(sys.argv[1])
 print(f"{seen['snapshots']} snapshots, {seen['series']} series ({seen['absent']} not reading), {seen['witnesses']} witnesses, "
-      f"{seen['octets']} octets")
+      f"{seen['octets']} octets; {seen['floats']} floats == repr, {seen['derived_batches']} batches == derive_field_metrics")
 PY
 )" || { echo "  FAIL: test_prom != the oracle"; echo "${out}" | tail -20; exit 1; }
 echo "  PASS test_prom == the oracle: ${out}"

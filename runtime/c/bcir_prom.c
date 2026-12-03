@@ -32,6 +32,368 @@ static void decimal(writer *w, uint64_t u, int negative) {
   raw(w, buf + n, sizeof buf - n);
 }
 
+/* ---- repr(float): Python's shortest round-trip spelling -----------------------------------------------------------
+ *
+ * The digits are Burger and Dybvig's free-format algorithm ("Printing Floating-Point Numbers Quickly and Accurately",
+ * PLDI 1996) over exact integers: v = r / s, its rounding interval's half-gaps m+ / s and m- / s, the endpoints taken
+ * when the mantissa is even (a reader rounds half to even), and the last digit the one nearer v, the even one when v
+ * is midway -- the shortest digits that read back as v, as David Gay's dtoa in mode 0 gives them to Python's `repr`. The integers are
+ * fixed-size: v's scaled numerator and denominator stay under 2^1200 for every double. */
+
+#define FB_WORDS 40 /* 1280 bits */
+
+typedef struct fbig {
+  uint32_t w[FB_WORDS]; /* little-endian 32-bit limbs */
+  int n;                /* limbs in use: w[n - 1] != 0, or n == 0 for zero */
+} fbig;
+
+/* dst = src, limb by limb (a struct assignment of this size is a memcpy call under GCC, and this file calls no
+ * library function) */
+static void fb_copy(fbig *dst, const fbig *src) {
+  for (int k = 0; k < FB_WORDS; k++) dst->w[k] = k < src->n ? src->w[k] : 0u;
+  dst->n = src->n;
+}
+
+static void fb_trim(fbig *a) {
+  while (a->n && !a->w[a->n - 1]) a->n--;
+}
+
+static void fb_set(fbig *a, uint64_t v) {
+  for (int k = 0; k < FB_WORDS; k++) a->w[k] = 0;
+  a->w[0] = (uint32_t)v;
+  a->w[1] = (uint32_t)(v >> 32);
+  a->n = 2;
+  fb_trim(a);
+}
+
+static void fb_shl(fbig *a, unsigned bits) {
+  unsigned words = bits / 32u, sh = bits % 32u;
+  if (!a->n) return;
+  for (int k = a->n - 1 + (int)words + 1; k >= 0; k--) {
+    uint64_t hi = k - (int)words >= 0 && k - (int)words < a->n ? a->w[k - (int)words] : 0u;
+    uint64_t lo = k - (int)words - 1 >= 0 && k - (int)words - 1 < a->n ? a->w[k - (int)words - 1] : 0u;
+    if (k < FB_WORDS) a->w[k] = (uint32_t)(((hi << sh) | (sh ? lo >> (32u - sh) : 0u)) & 0xFFFFFFFFu);
+  }
+  a->n = a->n + (int)words + 1 > FB_WORDS ? FB_WORDS : a->n + (int)words + 1;
+  fb_trim(a);
+}
+
+static void fb_mul_small(fbig *a, uint32_t m) {
+  uint64_t carry = 0;
+  for (int k = 0; k < a->n; k++) {
+    uint64_t p = (uint64_t)a->w[k] * m + carry;
+    a->w[k] = (uint32_t)p;
+    carry = p >> 32;
+  }
+  if (carry && a->n < FB_WORDS) a->w[a->n++] = (uint32_t)carry;
+}
+
+static void fb_mul_pow10(fbig *a, unsigned k) {
+  for (; k >= 9u; k -= 9u) fb_mul_small(a, 1000000000u);
+  static const uint32_t small[9] = {1u, 10u, 100u, 1000u, 10000u, 100000u, 1000000u, 10000000u, 100000000u};
+  if (k) fb_mul_small(a, small[k]);
+}
+
+static int fb_cmp(const fbig *a, const fbig *b) {
+  if (a->n != b->n) return a->n < b->n ? -1 : 1;
+  for (int k = a->n - 1; k >= 0; k--)
+    if (a->w[k] != b->w[k]) return a->w[k] < b->w[k] ? -1 : 1;
+  return 0;
+}
+
+static void fb_add(fbig *out, const fbig *a, const fbig *b) { /* out may be neither a nor b */
+  int n = a->n > b->n ? a->n : b->n;
+  uint64_t carry = 0;
+  for (int k = 0; k < FB_WORDS; k++) out->w[k] = 0;
+  for (int k = 0; k < n; k++) {
+    uint64_t s = (uint64_t)(k < a->n ? a->w[k] : 0u) + (k < b->n ? b->w[k] : 0u) + carry;
+    out->w[k] = (uint32_t)s;
+    carry = s >> 32;
+  }
+  out->n = n;
+  if (carry && n < FB_WORDS) out->w[out->n++] = (uint32_t)carry;
+}
+
+static void fb_add_to(fbig *a, const fbig *b) { /* a += b */
+  int n = a->n > b->n ? a->n : b->n;
+  uint64_t carry = 0;
+  for (int k = 0; k < n; k++) {
+    uint64_t s = (uint64_t)(k < a->n ? a->w[k] : 0u) + (k < b->n ? b->w[k] : 0u) + carry;
+    a->w[k] = (uint32_t)s;
+    carry = s >> 32;
+  }
+  a->n = n;
+  if (carry && n < FB_WORDS) a->w[a->n++] = (uint32_t)carry;
+}
+
+static void fb_sub(fbig *a, const fbig *b) { /* a -= b, a >= b */
+  int64_t borrow = 0;
+  for (int k = 0; k < a->n; k++) {
+    int64_t d = (int64_t)a->w[k] - (k < b->n ? b->w[k] : 0u) - borrow;
+    borrow = d < 0;
+    a->w[k] = (uint32_t)(d + (borrow ? ((int64_t)1 << 32) : 0));
+  }
+  fb_trim(a);
+}
+
+/* r + m+ against s: whether the high end of the interval reaches s (`inclusive`: also when it equals s) */
+static int fb_high(const fbig *r, const fbig *mp, const fbig *s, int inclusive) {
+  fbig t;
+  fb_add(&t, r, mp);
+  int c = fb_cmp(&t, s);
+  return inclusive ? c >= 0 : c > 0;
+}
+
+size_t bcir_prom_float(double v, uint8_t out[BCIR_PROM_FLOAT_MAX]) {
+  union {
+    double d;
+    uint64_t u;
+  } pun;
+  pun.d = v;
+  uint64_t bits = pun.u, mant = bits & ((UINT64_C(1) << 52) - 1u);
+  unsigned bexp = (unsigned)((bits >> 52) & 0x7FFu);
+  int neg = (int)(bits >> 63);
+  size_t n = 0;
+  if (bexp == 0x7FFu) { /* repr: 'nan' whatever its sign, 'inf' and '-inf' */
+    const char *t = mant ? "nan" : neg ? "-inf" : "inf";
+    while (*t) out[n++] = (uint8_t)*t++;
+    return n;
+  }
+  if (neg) out[n++] = '-';
+  if (!bexp && !mant) {
+    out[n++] = '0', out[n++] = '.', out[n++] = '0';
+    return n;
+  }
+  uint64_t f = bexp ? mant | (UINT64_C(1) << 52) : mant;
+  int e = bexp ? (int)bexp - 1075 : -1074;
+  int even = !(f & 1u);
+  fbig r, s, mp, mm;
+  if (e >= 0) {
+    int edge = f == (UINT64_C(1) << 52);
+    fb_set(&r, f), fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);
+    fb_set(&s, edge ? 4u : 2u);
+    fb_set(&mp, 1u), fb_shl(&mp, (unsigned)e + (unsigned)edge);
+    fb_set(&mm, 1u), fb_shl(&mm, (unsigned)e);
+  } else {
+    int edge = bexp > 1u && f == (UINT64_C(1) << 52);
+    fb_set(&r, f), fb_shl(&r, 1u + (unsigned)edge);
+    fb_set(&s, 1u), fb_shl(&s, (unsigned)(1 - e) + (unsigned)edge);
+    fb_set(&mp, edge ? 2u : 1u);
+    fb_set(&mm, 1u);
+  }
+  /* k, the decimal exponent: v = 0.d1d2... x 10^k. Estimated low from floor(log2 v), then raised until the high end
+   * of the interval is under 10^k. */
+  int lg = e;
+  for (uint64_t t = f; t > 1u; t >>= 1) lg++;
+  int k = lg >= 0 ? (int)(((int64_t)lg * 78913) >> 18) - 1 : -(int)((((int64_t)-lg * 78914) + 262143) >> 18) - 1;
+  if (k >= 0) fb_mul_pow10(&s, (unsigned)k);
+  else fb_mul_pow10(&r, (unsigned)-k), fb_mul_pow10(&mp, (unsigned)-k), fb_mul_pow10(&mm, (unsigned)-k);
+  while (fb_high(&r, &mp, &s, even)) fb_mul_small(&s, 10u), k++;
+  uint8_t digits[24];
+  int nd = 0;
+  for (;;) {
+    fb_mul_small(&r, 10u), fb_mul_small(&mp, 10u), fb_mul_small(&mm, 10u);
+    unsigned d = 0;
+    while (fb_cmp(&r, &s) >= 0) fb_sub(&r, &s), d++;
+    int c = fb_cmp(&r, &mm);
+    int low = even ? c <= 0 : c < 0, high = fb_high(&r, &mp, &s, even);
+    if (!low && !high) {
+      digits[nd++] = (uint8_t)d;
+      continue;
+    }
+    if (low && high) { /* both ends reach: the digit nearer v, the even one on a tie (dtoa's half-even) */
+      fbig twice;
+      fb_copy(&twice, &r);
+      fb_shl(&twice, 1u);
+      int c2 = fb_cmp(&twice, &s);
+      if (c2 > 0 || (c2 == 0 && (d & 1u))) d++;
+    } else if (high) {
+      d++;
+    }
+    digits[nd++] = (uint8_t)d;
+    break;
+  }
+  /* Python's layout (format_float_short, 'r'): the exponent form when the point would sit 4 or more places left of
+   * the first digit or past the 16th, at least two exponent digits; else fixed, with '.0' when there is no point */
+  if (k <= -4 || k > 16) {
+    out[n++] = (uint8_t)('0' + digits[0]);
+    if (nd > 1) {
+      out[n++] = '.';
+      for (int i = 1; i < nd; i++) out[n++] = (uint8_t)('0' + digits[i]);
+    }
+    int x = k - 1;
+    out[n++] = 'e';
+    out[n++] = x < 0 ? '-' : '+';
+    if (x < 0) x = -x;
+    if (x >= 100) out[n++] = (uint8_t)('0' + x / 100);
+    out[n++] = (uint8_t)('0' + x / 10 % 10);
+    out[n++] = (uint8_t)('0' + x % 10);
+  } else if (k <= 0) {
+    out[n++] = '0', out[n++] = '.';
+    for (int i = 0; i < -k; i++) out[n++] = '0';
+    for (int i = 0; i < nd; i++) out[n++] = (uint8_t)('0' + digits[i]);
+  } else if (k >= nd) {
+    for (int i = 0; i < nd; i++) out[n++] = (uint8_t)('0' + digits[i]);
+    for (int i = nd; i < k; i++) out[n++] = '0';
+    out[n++] = '.', out[n++] = '0';
+  } else {
+    for (int i = 0; i < nd; i++) {
+      if (i == k) out[n++] = '.';
+      out[n++] = (uint8_t)('0' + digits[i]);
+    }
+  }
+  return n;
+}
+
+/* ---- T3's derive_field_metrics ------------------------------------------------------------------------------------ */
+
+static int fb_bitlen(const fbig *a) {
+  if (!a->n) return 0;
+  int b = 32 * (a->n - 1);
+  for (uint32_t t = a->w[a->n - 1]; t; t >>= 1) b++;
+  return b;
+}
+
+static int fb_bit(const fbig *a, int i) { return i / 32 < a->n ? (int)((a->w[i / 32] >> (i % 32)) & 1u) : 0; }
+
+static void fb_shr(fbig *a, unsigned bits) {
+  unsigned words = bits / 32u, sh = bits % 32u;
+  for (int k = 0; k < a->n; k++) {
+    uint64_t lo = k + (int)words < a->n ? a->w[k + (int)words] : 0u;
+    uint64_t hi = k + (int)words + 1 < a->n ? a->w[k + (int)words + 1] : 0u;
+    a->w[k] = (uint32_t)(((lo >> sh) | (sh ? hi << (32u - sh) : 0u)) & 0xFFFFFFFFu);
+  }
+  fb_trim(a);
+}
+
+/* q = a / b, r = a % b (b nonzero), by shift and subtract */
+static void fb_divmod(const fbig *a, const fbig *b, fbig *q, fbig *r) {
+  fb_set(q, 0u), fb_set(r, 0u);
+  for (int i = fb_bitlen(a) - 1; i >= 0; i--) {
+    fb_shl(r, 1u);
+    if (fb_bit(a, i)) {
+      if (!r->n) r->n = 1;
+      r->w[0] |= 1u;
+    }
+    if (fb_cmp(r, b) >= 0) {
+      fb_sub(r, b);
+      if (q->n <= i / 32) q->n = i / 32 + 1;
+      q->w[i / 32] |= 1u << (i % 32);
+    }
+  }
+  fb_trim(q);
+}
+
+/* y = floor(sqrt(a)), *exact when y * y == a */
+static void fb_isqrt(const fbig *a, fbig *y, int *exact) {
+  fbig x, bit, t;
+  fb_copy(&x, a);
+  fb_set(y, 0u);
+  int top = fb_bitlen(a) - 1;
+  fb_set(&bit, 1u);
+  if (top > 0) fb_shl(&bit, (unsigned)(top & ~1));
+  while (bit.n) {
+    fb_add(&t, y, &bit);
+    if (fb_cmp(&x, &t) >= 0) {
+      fb_sub(&x, &t);
+      fb_shr(y, 1u);
+      fb_add(&t, y, &bit);
+      fb_copy(y, &t);
+    } else {
+      fb_shr(y, 1u);
+    }
+    fb_shr(&bit, 2u);
+  }
+  *exact = !x.n;
+}
+
+/* the 53-bit mantissa of a (bitlen >= 54), rounded half to even with `sticky` the bits below a; *drop the bits shed */
+static uint64_t fb_round53(const fbig *a, int sticky, int *drop) {
+  int len = fb_bitlen(a), d = len - 53;
+  fbig m;
+  fb_copy(&m, a);
+  fb_shr(&m, (unsigned)d);
+  uint64_t mant = (uint64_t)m.w[0] | ((uint64_t)(m.n > 1 ? m.w[1] : 0u) << 32);
+  int half = fb_bit(a, d - 1), below = sticky;
+  for (int i = 0; !below && i < d - 1; i++) below = fb_bit(a, i);
+  if (half && (below || (mant & 1u))) mant++;
+  if (mant >> 53) mant >>= 1, d++;
+  *drop = d;
+  return mant;
+}
+
+int bcir_prom_derive(const int64_t *values, size_t n, bcir_prom_derived *out) {
+  if (!out || (!values && n)) return BCIR_PROM_ERR_ARG;
+  for (size_t k = 0; k < n; k++)
+    if (values[k] < 0) return BCIR_PROM_ERR_ARG;
+  bcir_prom_text field = out->field;
+  for (size_t k = 0; k < sizeof *out; k++) ((uint8_t *)out)[k] = 0;
+  out->field = field;
+  out->present = 1u << BCIR_PROM_COUNT;
+  out->value[BCIR_PROM_COUNT] = (int64_t)n;
+  if (!n) return BCIR_PROM_OK; /* empty_metrics: count 0, nothing else */
+  int64_t lo = values[0], hi = values[0];
+  fbig sum, sq, t, x;
+  fb_set(&sum, 0u), fb_set(&sq, 0u);
+  for (size_t k = 0; k < n; k++) {
+    uint64_t v = (uint64_t)values[k];
+    if (values[k] < lo) lo = values[k];
+    if (values[k] > hi) hi = values[k];
+    fb_set(&x, v);
+    fb_add_to(&sum, &x);
+    fbig vv, up; /* v * v, by its 32-bit halves */
+    fb_copy(&vv, &x);
+    fb_mul_small(&vv, (uint32_t)v);
+    fb_copy(&up, &x);
+    fb_mul_small(&up, (uint32_t)(v >> 32));
+    fb_shl(&up, 32u);
+    fb_add_to(&vv, &up);
+    fb_add_to(&sq, &vv);
+  }
+  fbig nn, q, r;
+  fb_set(&nn, (uint64_t)n);
+  fb_set(&x, (uint64_t)(n / 2u)); /* avg = (sum + n // 2) // n */
+  fb_add(&t, &sum, &x);
+  fb_divmod(&t, &nn, &q, &r);
+  out->value[BCIR_PROM_MIN] = lo;
+  out->value[BCIR_PROM_MAX] = hi;
+  out->value[BCIR_PROM_AVG] = (int64_t)((uint64_t)q.w[0] | ((uint64_t)(q.n > 1 ? q.w[1] : 0u) << 32));
+  out->present |= (1u << BCIR_PROM_MIN) | (1u << BCIR_PROM_MAX) | (1u << BCIR_PROM_AVG) | (1u << BCIR_PROM_RMS);
+  if (!sq.n) return BCIR_PROM_OK; /* round(sqrt(0.0)) */
+  /* sum_x2 / n correctly rounded: (sum_x2 << 128) // n has 65 bits at least, its remainder the sticky bits */
+  fb_shl(&sq, 128u);
+  fb_divmod(&sq, &nn, &q, &r);
+  int drop = 0;
+  uint64_t m = fb_round53(&q, r.n != 0, &drop);
+  int e = drop - 128; /* the quotient is m * 2^e */
+  /* its square root correctly rounded: m * 2^e with e even, scaled by 2^60 so the root has 56 bits and more */
+  if (e & 1) m <<= 1, e--;
+  fb_set(&x, m);
+  fb_shl(&x, 60u);
+  int exact = 0;
+  fb_isqrt(&x, &q, &exact);
+  int drop2 = 0;
+  uint64_t root = fb_round53(&q, !exact, &drop2);
+  int f = (e - 60) / 2 + drop2; /* the root is root * 2^f */
+  /* round() of it: the nearest integer, half to even */
+  uint64_t whole;
+  if (f >= 0) {
+    if (f > 10 || (root << f) > (uint64_t)INT64_MAX) return BCIR_PROM_ERR_RANGE;
+    whole = root << f;
+  } else {
+    int s = -f;
+    if (s > 63) {
+      whole = 0;
+    } else {
+      whole = root >> s;
+      uint64_t rem = root & ((UINT64_C(1) << s) - 1u), half = UINT64_C(1) << (s - 1);
+      if (rem > half || (rem == half && (whole & 1u))) whole++;
+    }
+  }
+  out->value[BCIR_PROM_RMS] = (int64_t)whole; /* below 2^53 when it was rounded, checked above when shifted */
+  return BCIR_PROM_OK;
+}
+
 /* str(int) */
 static void int64(writer *w, int64_t v) { decimal(w, v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v, v < 0); }
 
@@ -175,8 +537,58 @@ static void counter(writer *w, const char *suffix, const char *help, uint64_t v,
   lit(w, "\n");
 }
 
+/* _fmt_value: str(int), or repr(float) */
+static void value_of(writer *w, int is_float, int64_t v, double f) {
+  if (!is_float) {
+    int64(w, v);
+    return;
+  }
+  uint8_t buf[BCIR_PROM_FLOAT_MAX];
+  raw(w, buf, bcir_prom_float(f, buf));
+}
+
+static const char *const kStats[5] = {"count", "min", "max", "avg", "rms"};
+
+/* the T3 derived gauges: per field (ascending), per present figure, `bcir_derived_<field>_<stat>` */
+static void derived_rows(writer *w, const bcir_prom_derived *rows, size_t n) {
+  for (size_t k = 0; k < n; k++) {
+    const bcir_prom_derived *d = &rows[k];
+    for (unsigned s = 0; s < 5u; s++) {
+      if (!((d->present >> s) & 1u)) continue;
+      for (int pass = 0; pass < 3; pass++) { /* the metric's name: in the HELP line, the TYPE line and the series */
+        lit(w, pass == 0 ? "# HELP " : pass == 1 ? "# TYPE " : "");
+        lit(w, "bcir_derived_"); /* sanitize_metric_name("derived.<field>.<stat>") */
+        for (size_t i = 0; i < d->field.n;) {
+          uint32_t cp = 0;
+          size_t step = utf8_next(d->field.p, d->field.n, i, &cp);
+          if (name_char(cp)) raw(w, d->field.p + i, 1);
+          else lit(w, "_");
+          i += step;
+        }
+        lit(w, "_");
+        lit(w, kStats[s]);
+        if (pass == 0) {
+          lit(w, " T3 derived .MEASURE ");
+          lit(w, kStats[s]);
+          lit(w, " of DataDNA field ");
+          raw(w, d->field.p, d->field.n);
+          lit(w, ".\n");
+        } else if (pass == 1) {
+          lit(w, " gauge\n");
+        }
+      }
+      lit(w, "{field=\"");
+      label_value(w, d->field);
+      lit(w, "\"} ");
+      value_of(w, (int)((d->floats >> s) & 1u), d->value[s], d->fvalue[s]);
+      lit(w, "\n");
+    }
+  }
+}
+
 static void render(writer *w, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
-                   const bcir_prom_sensitivity *sens, size_t n_sens, const bcir_prom_witness *wit) {
+                   const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
+                   size_t n_sens, const bcir_prom_witness *wit) {
   lit(w, "# HELP bcir_signal_up 1 if the telemetry source is available on this host, else 0 (honest "
          "real/unavailable split).\n# TYPE bcir_signal_up gauge\n");
   for (size_t k = 0; k < n; k++) {
@@ -197,9 +609,10 @@ static void render(writer *w, const bcir_prom_series *series, size_t n, bcir_pro
     metric_name(w, s->name);
     labels(w, s, channel);
     lit(w, " ");
-    int64(w, s->value);
+    value_of(w, s->is_float, s->value, s->fvalue);
     lit(w, "\n");
   }
+  derived_rows(w, derived, n_derived);
   if (n_sens) {
     lit(w, "# HELP bcir_signal_sensitivity T3 .SENS |Delta score| of a telemetry signal on the optimized plan cost "
            "(sampling-budget rank).\n# TYPE bcir_signal_sensitivity gauge\n");
@@ -207,7 +620,7 @@ static void render(writer *w, const bcir_prom_series *series, size_t n, bcir_pro
       lit(w, "bcir_signal_sensitivity{signal=\"");
       label_value(w, sens[k].signal);
       lit(w, "\"} ");
-      int64(w, sens[k].abs_delta);
+      value_of(w, sens[k].is_float, sens[k].abs_delta, sens[k].fvalue);
       lit(w, "\n");
     }
   }
@@ -254,8 +667,19 @@ static int text_ok(bcir_prom_text t) { return (t.p || !t.n) && utf8_ok(t); }
 int bcir_prom_write(const bcir_prom_series *series, size_t n, bcir_prom_text channel,
                     const bcir_prom_sensitivity *sens, size_t n_sens, const bcir_prom_witness *witness,
                     uint8_t *out, size_t cap, size_t *len) {
+  return bcir_prom_write_t3(series, n, channel, NULL, 0, sens, n_sens, witness, out, cap, len);
+}
+
+int bcir_prom_write_t3(const bcir_prom_series *series, size_t n, bcir_prom_text channel,
+                       const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
+                       size_t n_sens, const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len) {
   if (len) *len = 0;
-  if (!len || (!series && n) || (!sens && n_sens) || (!out && cap)) return BCIR_PROM_ERR_ARG;
+  if (!len || (!series && n) || (!sens && n_sens) || (!derived && n_derived) || (!out && cap))
+    return BCIR_PROM_ERR_ARG;
+  for (size_t k = 0; k < n_derived; k++) {
+    if (!derived[k].field.p && derived[k].field.n) return BCIR_PROM_ERR_ARG;
+    if (k && !bytes_lt(derived[k - 1u].field, derived[k].field)) return BCIR_PROM_ERR_ORDER;
+  }
   int utf8 = text_ok(channel);
   for (size_t k = 0; k < n; k++) {
     const bcir_prom_series *s = &series[k];
@@ -271,13 +695,14 @@ int bcir_prom_write(const bcir_prom_series *series, size_t n, bcir_prom_text cha
              text_ok(s->provenance) && text_ok(s->unit);
   }
   for (size_t k = 0; k < n_sens; k++) utf8 = utf8 && text_ok(sens[k].signal);
+  for (size_t k = 0; k < n_derived; k++) utf8 = utf8 && text_ok(derived[k].field);
   if (!utf8) return BCIR_PROM_ERR_UTF8;
   writer w = {0, 0};
-  render(&w, series, n, channel, sens, n_sens, witness);
+  render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
   *len = w.len;
   if (w.len > cap) return BCIR_PROM_ERR_SPACE;
   w.out = out;
   w.len = 0;
-  render(&w, series, n, channel, sens, n_sens, witness);
+  render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
   return BCIR_PROM_OK;
 }

@@ -14,11 +14,12 @@
  * `sanitize_metric_name` maps them, one `_` a code point outside it; label values escape a backslash, a quote
  * and a newline.
  *
- * Integers only. A native exporter carries what native sources measure -- counters, levels, Q-free ratios in
- * milli-units -- and the oracle's integer rendering is `str(int)`; a float's rendering is Python's shortest
- * round-trip `repr`, which this file does not reimplement, so a float series, and the T3 derived metrics, stay
- * the oracle's. The signals come in the oracle's order: names strictly ascending by octet (code point order),
- * each valid UTF-8; anything else is refused (C only).
+ * A value is an integer, written as `str(int)` writes it, or a double, written as Python's `repr(float)` writes it
+ * (bcir_prom_float: the shortest digits that read back, Gay's mode 0, the oracle's layout). bcir_prom_write_t3 adds
+ * the T3 derived gauges (`derived`, one row a DataDNA field, its figures of merit) between the values and the
+ * sensitivity ranking, as the oracle does; bcir_prom_derive computes a row from a batch's values as
+ * `derive_field_metrics` does. The signals and the derived fields come in the oracle's order: names strictly
+ * ascending by octet (code point order), each valid UTF-8; anything else is refused (C only).
  *
  * Freestanding: <stddef.h> and <stdint.h>, no heap, no libc, no recursion. The caller owns the output; a short one
  * says how long the text is and writes nothing.
@@ -38,7 +39,8 @@ enum {
   BCIR_PROM_ERR_ARG = 1,   /* a NULL, a reading without its definition */
   BCIR_PROM_ERR_ORDER = 2, /* the signals' names not strictly ascending (C only) */
   BCIR_PROM_ERR_UTF8 = 3,  /* a text that is not UTF-8 (C only) */
-  BCIR_PROM_ERR_SPACE = 4  /* the output is short: *len is the text's length, nothing written */
+  BCIR_PROM_ERR_SPACE = 4, /* the output is short: *len is the text's length, nothing written */
+  BCIR_PROM_ERR_RANGE = 5  /* bcir_prom_derive: a figure past int64 (an RMS rounded up to 2^63; C only) */
 };
 
 typedef struct bcir_prom_text {
@@ -54,18 +56,52 @@ typedef struct bcir_prom_series {
   int counter;        /* metric_kind == counter */
   bcir_prom_text definition_name, description, cost_dim, provenance, unit; /* cost_dim empty: "none" */
   int64_t value;
+  int is_float;  /* the reading's value is a float: fvalue, written as repr writes it */
+  double fvalue;
 } bcir_prom_series;
 
 typedef struct bcir_prom_sensitivity {
   bcir_prom_text signal;
   int64_t abs_delta;
+  int is_float; /* abs_delta a float: fvalue */
+  double fvalue;
 } bcir_prom_sensitivity;
+
+/* One DataDNA field's T3 figures of merit (`FieldMetrics.as_dict()`), in the oracle's order: count, min, max, avg,
+ * rms. A figure is present when its bit (1 << index) is set in `present` -- None is absent, and writes nothing --
+ * and a float when its bit is set in `floats`. */
+enum { BCIR_PROM_COUNT = 0, BCIR_PROM_MIN = 1, BCIR_PROM_MAX = 2, BCIR_PROM_AVG = 3, BCIR_PROM_RMS = 4 };
+typedef struct bcir_prom_derived {
+  bcir_prom_text field;
+  unsigned present, floats;
+  int64_t value[5];
+  double fvalue[5];
+} bcir_prom_derived;
 
 /* The integrity witness's counters; frame order and blindness follow from them, as the oracle derives them. */
 typedef struct bcir_prom_witness {
   uint64_t accepted, rejected, dropped;
   uint64_t frames_accepted, frames_rejected, frames_missing, frames_reordered, frames_duplicated;
 } bcir_prom_witness;
+
+/* Python's repr of a double: its shortest round-trip digits, laid out as `repr(float)` lays them out ('0.1', '1e+16',
+ * '1.5e-05', '-0.0', 'inf', 'nan'), into out; its length returned. */
+#define BCIR_PROM_FLOAT_MAX 32u
+size_t bcir_prom_float(double v, uint8_t out[BCIR_PROM_FLOAT_MAX]);
+
+/* derive_field_metrics over a batch's values of one field: count, min, max, the half-up integer mean
+ * `(sum + n // 2) // n` and `round(sqrt(sum_x2 / n))` -- the quotient and the root each correctly rounded to a double,
+ * as Python's true division and math.sqrt are, then rounded half to even -- into *out (its field the caller's). An
+ * empty batch is the oracle's empty metrics: count 0, nothing else present. The values are the RT3-sanitized
+ * records' (non-negative; a negative one is refused, BCIR_PROM_ERR_ARG, C only); an RMS that rounds past int64 is
+ * BCIR_PROM_ERR_RANGE (C only). Exact: the sums are integers of 1,280 bits, no float until the two roundings. */
+int bcir_prom_derive(const int64_t *values, size_t n, bcir_prom_derived *out);
+
+/* The exposition with the T3 derived rows derived[0 .. n_derived) (fields strictly ascending), as below. */
+int bcir_prom_write_t3(const bcir_prom_series *series, size_t n, bcir_prom_text channel,
+                       const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sensitivity,
+                       size_t n_sensitivity, const bcir_prom_witness *witness, uint8_t *out, size_t cap,
+                       size_t *len);
 
 /* The exposition of series[0 .. n) for `channel`, with the sensitivity rows and the witness (either may be
  * absent: n_sensitivity 0, witness NULL), into out[0 .. cap); its length in *len. */

@@ -210,6 +210,118 @@
    "path": "runtime/c/bcir_prom.c",
    "old": "    if (!s->name.p && s->name.n) return BCIR_PROM_ERR_ARG;\n",
    "new": ""
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR30 repr's tie broken upward, not to the even digit",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      if (c2 > 0 || (c2 == 0 && (d & 1u))) d++;",
+   "new": "      if (c2 >= 0) d++;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR31 repr's interval endpoints taken for an odd mantissa",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  int even = !(f & 1u);",
+   "new": "  int even = 1;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR32 repr's narrower lower gap at a binade's edge ignored",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    int edge = f == (UINT64_C(1) << 52);\n    fb_set(&r, f), fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);",
+   "new": "    int edge = 0;\n    fb_set(&r, f), fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR33 repr's exponent form from the 16th place",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  if (k <= -4 || k > 16) {",
+   "new": "  if (k <= -4 || k > 15) {"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR34 repr's exponent written with one digit",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    out[n++] = (uint8_t)('0' + x / 10 % 10);\n",
+   "new": "    if (x >= 10) out[n++] = (uint8_t)('0' + x / 10 % 10);\n"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR35 repr's '.0' dropped from a whole number",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    for (int i = nd; i < k; i++) out[n++] = '0';\n    out[n++] = '.', out[n++] = '0';",
+   "new": "    for (int i = nd; i < k; i++) out[n++] = '0';"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR36 NaN written with its sign",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    const char *t = mant ? \"nan\" : neg ? \"-inf\" : \"inf\";",
+   "new": "    const char *t = mant ? (neg ? \"-nan\" : \"nan\") : neg ? \"-inf\" : \"inf\";"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR37 a float reading written as an integer",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  if (!is_float) {\n    int64(w, v);",
+   "new": "  if (!is_float || 1) {\n    int64(w, v);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR38 the derived gauges' figures in the wrong order",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "static const char *const kStats[5] = {\"count\", \"min\", \"max\", \"avg\", \"rms\"};",
+   "new": "static const char *const kStats[5] = {\"count\", \"max\", \"min\", \"avg\", \"rms\"};"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR39 a derived field's name unsanitized",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "          if (name_char(cp)) raw(w, d->field.p + i, 1);\n          else lit(w, \"_\");\n          i += step;\n        }\n        lit(w, \"_\");",
+   "new": "          raw(w, d->field.p + i, step);\n          i += step;\n        }\n        lit(w, \"_\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR40 a derived field's label value unescaped",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      lit(w, \"{field=\\\"\");\n      label_value(w, d->field);",
+   "new": "      lit(w, \"{field=\\\"\");\n      raw(w, d->field.p, d->field.n);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR41 the mean rounded down, not half up",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  fb_set(&x, (uint64_t)(n / 2u)); /* avg = (sum + n // 2) // n */",
+   "new": "  fb_set(&x, 0u); /* avg = (sum + n // 2) // n */"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR42 the mean of squares truncated, not correctly rounded",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  uint64_t m = fb_round53(&q, r.n != 0, &drop);",
+   "new": "  uint64_t m = fb_round53(&q, 0, &drop);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR43 the root's rounding ignoring an inexact remainder",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  uint64_t root = fb_round53(&q, !exact, &drop2);",
+   "new": "  uint64_t root = fb_round53(&q, 0 * !exact, &drop2);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR44 the RMS rounded half up, not half to even",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      if (rem > half || (rem == half && (whole & 1u))) whole++;",
+   "new": "      if (rem >= half) whole++;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR45 an RMS past int64 wrapped",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (f > 10 || (root << f) > (uint64_t)INT64_MAX) return BCIR_PROM_ERR_RANGE;",
+   "new": "    if (f > 10) return BCIR_PROM_ERR_RANGE;"
   }
  ]
 }
