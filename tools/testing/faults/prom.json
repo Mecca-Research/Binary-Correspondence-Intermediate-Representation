@@ -392,6 +392,34 @@
    "path": "runtime/c/bcir_prom.c",
    "old": "    if (frames) {\n      jwitness_sum(w, &first, \"frames_accepted\"",
    "new": "    if (1) {\n      jwitness_sum(w, &first, \"frames_accepted\""
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR56 Redfish: a reading that does not read reported",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (!s->available) continue;\n    lit(w, first ? \"{\\\"MetricId\\\":\\\"\" : \",{\\\"MetricId\\\":\\\"\");",
+   "new": "    lit(w, first ? \"{\\\"MetricId\\\":\\\"\" : \",{\\\"MetricId\\\":\\\"\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR57 Redfish: the metric's property its key, not its definition's name",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    lit(w, \"\\\",\\\"MetricProperty\\\":\");\n    jstr(w, s->definition_name);",
+   "new": "    lit(w, \"\\\",\\\"MetricProperty\\\":\");\n    jstr(w, s->name);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR58 Redfish: an empty cost dimension written empty, not none",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    jstr(w, s->cost_dim.n ? s->cost_dim : t_of(\"none\"));\n    lit(w, \",\\\"Unit\\\":\");",
+   "new": "    jstr(w, s->cost_dim);\n    lit(w, \",\\\"Unit\\\":\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR59 Redfish: the report id in the path unescaped",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "         \"MetricReports/\");\n  jtext(w, id);",
+   "new": "         \"MetricReports/\");\n  raw(w, id.p, id.n);"
   }
  ]
 }

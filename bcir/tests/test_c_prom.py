@@ -12,6 +12,8 @@ sensitivity ranking and the integrity witness (frame counters zero and not):
 - **The OTLP push payload** (`bcir_prom_otlp`) is `otlp_to_json`'s bytes for the same snapshot, derived rows,
   sensitivity and witness: counters as cumulative sums with their definitions' temporality, gauges, `asInt` and
   `asDouble` (NaN and the infinities as json.dumps spells them), every string in json.dumps's ASCII escapes.
+- **The Redfish MetricReport** (`bcir_prom_redfish`) is `to_redfish_metric_report`'s, serialized compactly, under the
+  oracle's defaults and the caller's report id and timestamp.
 - **Floats** are `repr(float)`, octet for octet, over random bit patterns, every binade's edges, powers of ten,
   subnormals, halfway ties, the zeros, the infinities and NaN.
 - **The T3 figures** are `derive_field_metrics`', over batches of every size to 4,096 values across int64 -- the
@@ -22,6 +24,7 @@ sensitivity ranking and the integrity witness (frame counters zero and not):
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import struct
@@ -41,7 +44,7 @@ from bcir.signal_registry import (
 )
 from bcir.kbcir.telemetry_metrics import derive_field_metrics
 from bcir.telemetry import TelemetryIntegrity
-from bcir.telemetry_export import otlp_to_json, to_prometheus
+from bcir.telemetry_export import otlp_to_json, to_prometheus, to_redfish_metric_report
 from bcir.toolchain import host_c_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -252,6 +255,16 @@ def requests(seed: int = 53, count: int = 600):
             snap, channel=channel, derived=derived, sensitivity=sens, witness=witness
         )
         want.append("ok " + text.encode().hex())
+        # the same snapshot as a Redfish MetricReport (N13), under the oracle's defaults or the caller's words
+        rid, ts = r.choice(
+            (("BCIRTelemetry", None), ("r\u00e9port/1", "2026-12-01T00:00:00Z"), ('q"\\', "t"))
+        )
+        lines.append(
+            f"redfish {_hex(rid)} {_hex(ts or '1970-01-01T00:00:00Z')} "
+            + _line(snap, channel, None, None)
+        )
+        report = to_redfish_metric_report(snap, report_id=rid, timestamp=ts)
+        want.append("ok " + json.dumps(report, separators=(",", ":")).encode().hex())
         # the same snapshot pushed: N13's OTLP payload
         lines.append(_line(snap, channel, sens, witness, derived, otlp=True))
         body = otlp_to_json(
@@ -347,7 +360,7 @@ def check_driver(exe: str) -> dict:
             gt = bytes.fromhex(g[3:]).decode() if g.startswith("ok ") else g
             raise AssertionError((line[:300], wt[:2000], gt[:2000]))
     seen = {
-        "snapshots": len(want),
+        "snapshots": sum(line.startswith("prom") for line in lines),
         "series": 0,
         "absent": 0,
         "counters": 0,
@@ -357,6 +370,7 @@ def check_driver(exe: str) -> dict:
     }
     seen["floats"] = sum(line.startswith("float ") for line in lines)
     seen["otlp"] = sum(line.startswith("otlp ") for line in lines)
+    seen["redfish"] = sum(line.startswith("redfish ") for line in lines)
     seen["derived_batches"] = sum(line.startswith("derive ") for line in lines)
     for w in (w for line, w in zip(lines, want) if line.startswith("prom")):
         text = bytes.fromhex(w[3:]).decode()

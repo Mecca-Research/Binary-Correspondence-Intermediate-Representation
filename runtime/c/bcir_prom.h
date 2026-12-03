@@ -116,6 +116,13 @@ int bcir_prom_otlp(const bcir_prom_series *series, size_t n, bcir_prom_text chan
                    size_t n_derived, const bcir_prom_sensitivity *sensitivity, size_t n_sensitivity,
                    const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len);
 
+/* The Redfish MetricReport (`to_redfish_metric_report`) of the snapshot as compact JSON (json.dumps with the compact
+ * separators, ASCII escapes), its keys in the oracle's order: a MetricValues entry per reading, its value a string as
+ * the exposition writes it, the provenance, cost dimension and unit under Oem.BCIR. `report_id` and `timestamp` are
+ * the caller's (the oracle's defaults: "BCIRTelemetry" and "1970-01-01T00:00:00Z"). */
+int bcir_prom_redfish(const bcir_prom_series *series, size_t n, bcir_prom_text report_id, bcir_prom_text timestamp,
+                      uint8_t *out, size_t cap, size_t *len);
+
 /* The exposition of series[0 .. n) for `channel`, with the sensitivity rows and the witness (either may be
  * absent: n_sensitivity 0, witness NULL), into out[0 .. cap); its length in *len. */
 int bcir_prom_write(const bcir_prom_series *series, size_t n, bcir_prom_text channel,

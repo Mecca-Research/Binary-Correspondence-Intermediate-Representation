@@ -9,6 +9,8 @@
  *                                                derived rows (`FIELD PRESENT FLOATS V V V V V`, `-` an absent one)
  *                        `otlp CHANNEL N SERIES... K SENS... D DERIVED... WITNESS`   -> the OTLP payload, as
  *                                                promt3 with each SERIES ending `TEMPORALITY MONOTONIC`
+ *                        `redfish ID TS` and then a `prom` request's words  -> the Redfish MetricReport of its
+ *                                                series (ID and TS in hexadecimal)
  *                        `float HEX`             -> repr of the double whose bits HEX spells
  *                        `derive N V...`         -> `derive PRESENT V V V V V` (derive_field_metrics)
  *                      a VALUE (and an ABS, a derived V) is a decimal integer or `f:HEX`, a double's 64 bits.
@@ -191,6 +193,9 @@ static bcir_prom_sensitivity sens[1024];
 static bcir_prom_derived derived[64];
 static uint8_t out[1 << 22];
 
+static int redfish_mode;
+static bcir_prom_text redfish_id, redfish_ts;
+
 static int request(char *p, int t3, int otlp) {
   bcir_prom_text channel;
   long long n, k, v, nd = 0;
@@ -246,7 +251,8 @@ static int request(char *p, int t3, int otlp) {
     w = &wit;
   }
   size_t len = 0;
-  int r = otlp ? bcir_prom_otlp(series, (size_t)n, channel, derived, (size_t)nd, sens, (size_t)k, w, out, sizeof out,
+  int r = redfish_mode ? bcir_prom_redfish(series, (size_t)n, redfish_id, redfish_ts, out, sizeof out, &len)
+         : otlp ? bcir_prom_otlp(series, (size_t)n, channel, derived, (size_t)nd, sens, (size_t)k, w, out, sizeof out,
                                 &len)
          : t3 ? bcir_prom_write_t3(series, (size_t)n, channel, derived, (size_t)nd, sens, (size_t)k, w, out, sizeof out,
                                   &len)
@@ -299,6 +305,15 @@ static int drive(const char *path) {
           else printf(" -");
         printf("\n");
       }
+      continue;
+    }
+    redfish_mode = 0;
+    if (!strncmp(line, "redfish ", 8)) {
+      char *p = line + 8;
+      if (!unhex(&p, &redfish_id) || !unhex(&p, &redfish_ts)) { rc = 2; break; }
+      while (*p == ' ') p++;
+      redfish_mode = 1;
+      if (strncmp(p, "prom ", 5) || !request(p + 5, 0, 0)) { rc = 2; break; }
       continue;
     }
     int t3 = !strncmp(line, "promt3 ", 7), otlp = !strncmp(line, "otlp ", 5);

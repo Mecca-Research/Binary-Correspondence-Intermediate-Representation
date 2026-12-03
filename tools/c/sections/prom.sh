@@ -26,7 +26,8 @@ import sys
 from bcir.tests.test_c_prom import check_driver
 seen = check_driver(sys.argv[1])
 print(f"{seen['snapshots']} snapshots, {seen['series']} series ({seen['absent']} not reading), {seen['witnesses']} witnesses, "
-      f"{seen['octets']} octets; {seen['otlp']} OTLP payloads == otlp_to_json, {seen['floats']} floats == repr, "
+      f"{seen['octets']} octets; {seen['otlp']} OTLP payloads == otlp_to_json, {seen['redfish']} Redfish reports, "
+      f"{seen['floats']} floats == repr, "
       f"{seen['derived_batches']} batches == derive_field_metrics")
 PY
 )" || { echo "  FAIL: test_prom != the oracle"; echo "${out}" | tail -20; exit 1; }

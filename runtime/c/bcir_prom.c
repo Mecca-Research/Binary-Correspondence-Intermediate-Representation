@@ -938,3 +938,67 @@ static int write_any(int otlp, const bcir_prom_series *series, size_t n, bcir_pr
   }
   return BCIR_PROM_OK;
 }
+
+/* ---- the Redfish MetricReport ------------------------------------------------------------------------------------- */
+
+static void render_redfish(writer *w, const bcir_prom_series *series, size_t n, bcir_prom_text id, bcir_prom_text ts) {
+  lit(w, "{\"@odata.type\":\"#MetricReport.v1_4_0.MetricReport\",\"@odata.id\":\"/redfish/v1/TelemetryService/"
+         "MetricReports/");
+  jtext(w, id);
+  lit(w, "\",\"Id\":");
+  jstr(w, id);
+  lit(w, ",\"Name\":\"BCIR Telemetry Metric Report\",\"MetricReportDefinition\":{\"@odata.id\":\"/redfish/v1/"
+         "TelemetryService/MetricReportDefinitions/");
+  jtext(w, id);
+  lit(w, "\"},\"Timestamp\":");
+  jstr(w, ts);
+  lit(w, ",\"MetricValues\":[");
+  int first = 1;
+  for (size_t k = 0; k < n; k++) {
+    const bcir_prom_series *s = &series[k];
+    if (!s->available) continue;
+    lit(w, first ? "{\"MetricId\":\"" : ",{\"MetricId\":\"");
+    first = 0;
+    metric_name(w, s->name); /* sanitize_metric_name of the key: its characters are already JSON-safe */
+    lit(w, "\",\"MetricProperty\":");
+    jstr(w, s->definition_name);
+    lit(w, ",\"MetricValue\":\"");
+    value_of(w, s->is_float, s->value, s->fvalue); /* _fmt_value: digits, a sign, '.', 'e', inf, nan */
+    lit(w, "\",\"Timestamp\":");
+    jstr(w, ts);
+    lit(w, ",\"Oem\":{\"BCIR\":{\"Provenance\":");
+    jstr(w, s->provenance);
+    lit(w, ",\"CostDim\":");
+    jstr(w, s->cost_dim.n ? s->cost_dim : t_of("none"));
+    lit(w, ",\"Unit\":");
+    jstr(w, s->unit);
+    lit(w, "}}}");
+  }
+  lit(w, "]}");
+}
+
+int bcir_prom_redfish(const bcir_prom_series *series, size_t n, bcir_prom_text report_id, bcir_prom_text timestamp,
+                      uint8_t *out, size_t cap, size_t *len) {
+  if (len) *len = 0;
+  if (!len || (!series && n) || (!out && cap) || (!report_id.p && report_id.n) || (!timestamp.p && timestamp.n))
+    return BCIR_PROM_ERR_ARG;
+  int utf8 = text_ok(report_id) && text_ok(timestamp);
+  for (size_t k = 0; k < n; k++) {
+    const bcir_prom_series *s = &series[k];
+    if (s->available && !s->has_definition) return BCIR_PROM_ERR_ARG;
+    if (!s->name.p && s->name.n) return BCIR_PROM_ERR_ARG;
+    if (k && !bytes_lt(series[k - 1u].name, s->name)) return BCIR_PROM_ERR_ORDER;
+    utf8 = utf8 && text_ok(s->name);
+    if (s->available)
+      utf8 = utf8 && text_ok(s->definition_name) && text_ok(s->cost_dim) && text_ok(s->provenance) && text_ok(s->unit);
+  }
+  if (!utf8) return BCIR_PROM_ERR_UTF8;
+  writer w = {0, 0};
+  render_redfish(&w, series, n, report_id, timestamp);
+  *len = w.len;
+  if (w.len > cap) return BCIR_PROM_ERR_SPACE;
+  w.out = out;
+  w.len = 0;
+  render_redfish(&w, series, n, report_id, timestamp);
+  return BCIR_PROM_OK;
+}
