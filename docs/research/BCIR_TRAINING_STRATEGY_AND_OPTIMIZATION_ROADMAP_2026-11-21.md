@@ -519,7 +519,7 @@ Scaling live training and inference to **`604.9M` / `608.4M` parameters** on a `
 native `bcir_bpe.c` corpus (`V = 4,096`, `2.554` UTF-8 B/tok,
 [BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Mecca-Research/Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-commit `e01eebcbac62a0ea9a4defafd4798f8d17b2df87`) locks in six operational `tokens/second` rules:
+commit `ce815e21894c0c25a1633626465ea9ff992f883a`) locks in six operational `tokens/second` rules:
 
 1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 512` Peak Post-WY):** Across
    `T ∈ {128, 256, 512, 1024}`, Chunkwise WY + 2T AVX2 `AdaBF16` lifts optimal training context to
@@ -557,9 +557,10 @@ commit `e01eebcbac62a0ea9a4defafd4798f8d17b2df87`) locks in six operational `tok
    init / `40.81 tok/s` trained `P4`-passing** (`5.71×` vs `PyTorch-600M` `7.26 tok/s`, `3.09×` vs
    `PyTorch Dyn QINT8` `13.42 tok/s`), with 2-thread Flash-MLA sustaining `21.08 tok/s` @ `4K`
    (`16.34×`), `8.53 tok/s` @ `16K` (`26.66×`), and `1.27 tok/s` @ `128K` in `801.5 MiB`. Tier 1
-   `L3–L1` register-reused batch decode (`B = 8`, raw `0` bit diffs vs `B = 1`) reaches **`53.95
-   tok/s`** (`7.43×` `PyTorch-600M`) by cutting effective weight reads `144 → 18.0 MiB/tok` (`< 45
-   MiB` L3).
+   `L3–L1` register-reused batch decode (`B = 4..8`, raw `0` bit diffs vs `B = 1`) reaches
+   **`55.46 tok/s` (`BCIR-ASN1`, `B = 4`, `7.64×` `PyTorch-600M`)** / **`55.71 tok/s` (`BCIR-Opt`,
+   `B = 8`, `7.67×` `PyTorch-600M`)** by cutting exact shared + distinct-expert weight traffic
+   `136.9 → 33.4 MiB/tok` (`BCIR-ASN1`) and `164.3 → 39.5 MiB/tok` (`BCIR-Opt`, both `< 45 MiB` L3).
 5. **Hardware `PCLMULQDQ` CRC-32 (`bcir_digest_hw.c`) & §4.3 Discipline on Codec Claims:**
    Directly closing PR #814 §1's open hardware-CRC recommendation, `bcir_digest_hw.c` (`PCLMULQDQ`)
    checksums StreamPack and HAM Tier 3 shard payloads at **`15,999 MB/s`** (`9.96×` faster than
@@ -571,13 +572,15 @@ commit `e01eebcbac62a0ea9a4defafd4798f8d17b2df87`) locks in six operational `tok
    [`BCIR_INTERFACE_PHASE_ROADMAP.md §4.3`](../BCIR_INTERFACE_PHASE_ROADMAP.md).
 6. **Target (3) — 3-Tier `BCIR-HAM` Sharding/Caching & Small-Host `TMSAO` Rules (`HAM-UPG-1..5`):**
    On the confirmed 2-vCPU Haswell-EP host (`AVX2/FMA/F16C/PCLMULQDQ`, NO AVX-512/AMX, `45 MiB` L3,
-   `7.77 GiB` RAM, `585.5 MB/s` cold disk), serving `BCIR-ASN1-600M`'s `384` `UPER-Q4` experts
-   (`243.0 MiB`) from Tier 3 disk proved: (a) below the active working set (`32` slots = `20.2 MiB`),
-   `HAM_LFU_HotPin` (`71.5%` hit, `22.42 tok/s`) beats scan-thrashing `HAM_LRU` (`0.0%` hit,
-   `10.65 tok/s`) by **`2.11×`**; (b) at `64` slots (`40.5 MiB < 45 MiB L3`), `HAM_LRU` hits `99.4%`
-   and matches `All_In_RAM` (**`40.98` vs `40.66 tok/s`, `6.0×` less expert RAM**, `0` bit diffs &
-   `R11 data_gen` invalidation verified); (c) on 2-vCPU hosts, a 3rd userspace prefetcher thread
-   contends with the 2 AVX2 workers (`comp` `24.5 → 34–36 ms`), motivating zero-thread `io_uring`/DMA
+   `7.77 GiB` RAM, `661.2 MB/s` cold disk), serving `BCIR-ASN1-600M`'s `384` `UPER-Q4` experts
+   (`243.0 MiB` physically freed from heap before bounded/disk timing) from Tier 3 disk proved:
+   (a) below the active working set (`32` slots = `20.25 MiB`), `HAM_LFU_HotPin` (`71.6%` hit,
+   `20.43 tok/s`) beats scan-thrashing `HAM_LRU` (`0.0%` hit, `10.32 tok/s`) by **`1.98×`**;
+   (b) at `64` slots (`40.5 MiB < 45 MiB L3`), `HAM_LRU` hits `99.5%` and reaches **`97.9%` of
+   `All_In_RAM` (`40.40` vs `41.26 tok/s`, `6.0×` less expert RAM, projected standalone packed
+   serving `162.2` vs `364.7 MiB`**, `0` bit diffs & `R11 data_gen` invalidation verified);
+   (c) on 2-vCPU hosts, a 3rd userspace prefetcher thread contends with the 2 AVX2 workers (`comp`
+   `24.2 → 33.7–35.8 ms`, `28.28 tok/s` at `64` slots), motivating zero-thread `io_uring`/DMA
    completion rings (`HAM-UPG-3`), explicit `Domain.SRAM` (`HAM-UPG-1`), `BSHM` v0 expert-shard
    directories (`HAM-UPG-2`), native 5-level `L1..NVM` `bcir_io_roofline` (`HAM-UPG-4`), and
    `B = 2..8` batch GEMV (`HAM-UPG-5`). `TMSAO-1/2/4` are verified; `TMSAO-3` is explicitly refused

@@ -542,7 +542,7 @@ native `bcir_bpe.c` `V = 4,096`) and directly linking **21 PR #827–#829 C11/C+
 `bcir_shard_manifest.c` and `bcir_control_plane.c`) plus verbatim `cgen.py` ASN.1 COER/UPER codecs
 ([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235), commit
-`e01eebcbac62a0ea9a4defafd4798f8d17b2df87`) establishes two structural laws:
+`ce815e21894c0c25a1633626465ea9ff992f883a`) establishes two structural laws:
 
 8. **Sparse `Arch7d-MoE` + single-pass Flash-MLA + Chunkwise WY `GDN-2` + ASN.1-structural
    compression (`ECN` bit-plane `MXFP6_E2M3` & `COER OPTIONAL` dynamic-K) multiply 600M decode
@@ -574,22 +574,28 @@ native `bcir_bpe.c` `V = 4,096`) and directly linking **21 PR #827–#829 C11/C+
      `PyTorch-600M`), and PR #834 24L exact Pareto-DAG saved `-22.8%` to `-27.3%` vs `propagate_precision`.
 
 9. **3-Tier `BCIR-HAM` (`Tier 3 Disk → Tier 2 Bounded RAM Cache → Tier 1 L3–L1 Hotpath`) shrinks
-   resident MoE expert RAM `6.0×` at zero throughput loss (`0` bit diffs) and scales decode to
-   `53.95 tok/s` inside a `45 MiB` L3 cache (`TMSAO-1/2/4` verified; `TMSAO-3` explicitly refused
-   per `G7`).**
+   resident MoE expert RAM `6.0×` at near-RAM throughput (`0` bit diffs) and scales decode to
+   `55.46–55.71 tok/s` inside a `45 MiB` L3 cache (`TMSAO-1/2/4` verified; `TMSAO-3` explicitly
+   refused per `G7`).**
    - *Live 3-Tier HAM Sharded Decode (`BCIR-ASN1-600M`, `384` `UPER-Q4` experts = `243.0 MiB` on
-     Tier 3 disk with `SHA-256` + `PCLMULQDQ CRC-32` + `POSIX_FADV_DONTNEED`, `0` bit diffs & `R11`
-     `data_gen` coherency verified across all 19 configs):* At `32` slots (`20.2 MiB` = `8.3%` of
-     disk pool, `< L × k_avg`), `HAM_LRU` suffers cyclical scan thrashing (`0.0%` hit, `10.65 tok/s`),
-     whereas scan-resistant **`HAM_LFU_HotPin`** hits `71.5%` / **`22.42 tok/s` (`2.11×` vs LRU)**.
-     At `64` slots (`40.5 MiB < 45 MiB L3`), **`HAM_LRU` hits `99.4%` and matches `All_In_RAM`
-     (`40.98` vs `40.66 tok/s`, `6.0×` less expert RAM)**; uniform routing control (`10.1%–40.5%`
-     hit, `12.5–13.9 tok/s`) honestly bounds HAM gains to domain-local/Zipfian workloads.
-   - *Tier 1 `L3–L1` Hotpath Batch Decode (`B = 1..8`, `0` bit diffs vs `B = 1`):* Amortizing
-     quantized weight reads across `B = 8` tokens cuts effective DRAM traffic `144 → 18.0 MiB/tok`
-     (fitting inside `45 MiB` L3), lifting `BCIR-ASN1-600M` to **`53.95 tok/s`** (**`7.43×`
-     `PyTorch-600M`**) and shifting the 5-level `bcir_io_roofline` bottleneck from `DRAM_18GBs`
-     (`136.3 tok/s`) to `Compute_AVX2_FMA` (`191.2 tok/s`).
+     Tier 3 disk with `SHA-256` + `PCLMULQDQ CRC-32` + `POSIX_FADV_DONTNEED`, all `243.0 MiB`
+     packed expert payloads physically freed from heap before bounded/disk timing, `0` bit diffs &
+     `R11 data_gen` coherency verified across all 19 configs):* At `32` slots (`20.25 MiB` = `8.3%`
+     of disk pool, `< L × k_avg`), `HAM_LRU` suffers cyclical scan thrashing (`0.0%` hit, `10.32
+     tok/s`), whereas scan-resistant **`HAM_LFU_HotPin`** hits `71.6%` / **`20.43 tok/s` (`1.98×`
+     vs LRU, `1.84×` vs cold disk)**. At `64` slots (`40.5 MiB < 45 MiB L3`, projected standalone
+     packed serving `162.2 MiB` vs `364.7 MiB` `All_In_RAM`), **`HAM_LRU` hits `99.5%` and reaches
+     `97.9%` of `All_In_RAM` (`40.40` vs `41.26 tok/s`, `6.0×` less expert RAM)**; uniform routing
+     control (`10.1%–40.5%` hit, `11.2–14.3 tok/s`) honestly bounds HAM gains to domain-local/Zipfian
+     workloads.
+   - *Tier 1 `L3–L1` Hotpath Batch Decode (`B = 1..8`, `0` bit diffs vs `B = 1`):* Amortizing shared
+     quantized weights across `B` tokens while accounting for per-token MLA `wkv_b` and every
+     distinct routed expert per batch cuts effective weight traffic `136.9 → 33.4 MiB/tok`
+     (`BCIR-ASN1`, `< 45 MiB` L3) and `164.3 → 39.5 MiB/tok` (`BCIR-Opt`), lifting `BCIR-ASN1-600M`
+     to **`55.46 tok/s` (`B = 4`, `7.64×` `PyTorch-600M`)** / `54.71 tok/s` (`B = 8`) and
+     `BCIR-Opt-600M` to **`55.71 tok/s` (`B = 8`, `7.67×` `PyTorch-600M`)**, shifting the 5-level
+     `bcir_io_roofline` bottleneck from `DRAM_18GBs` (`136.7 tok/s`) to `Compute_AVX2_FMA`
+     (`191.2 tok/s`).
    - *HAM Compiler, `BSHM` v0 & Concrete BCIR Upgrades (`HAM-UPG-1..5`):* Lowered a 24-layer 600M
      `HAMWorkload` via `bcir.kbcir.ham.lower_ham_workload()` (`359` verified actions, `0` errors,
      `75,401 B` StreamPack v4), cut/reassembled byte-identically into `4` `BSHM` v0 shards
