@@ -201,9 +201,10 @@ typedef struct bcir_session_certificate {
 } bcir_session_certificate;
 
 /* certify_session: both arms written into scratch[0 .. scratch_len) (any alignment), planned and priced. On
- * BCIR_SESSION_ERR_SPACE *need is what the arm that did not fit takes -- the larger arm's record when even its own
- * did not fit -- so a caller calling again with *need bytes settles within four calls (the records, the batched
- * arm's plan, the sequential arm's). *cert is zeroed on a refusal. */
+ * BCIR_SESSION_ERR_SPACE *need is what the arm that did not fit takes -- its record alone when even that did not
+ * fit, and once one fits never less than the larger arm's record -- so a caller calling again with *need bytes
+ * settles within four calls (the batched record, its plan, the sequential arm's plan). *cert is zeroed on a
+ * refusal. */
 int bcir_session_certify(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, const bcir_session_scope *scope,
                          const bcir_session_measured *measured, size_t n_measured, void *scratch,
                          size_t scratch_len, size_t *need, bcir_session_certificate *cert, bcir_status *why);

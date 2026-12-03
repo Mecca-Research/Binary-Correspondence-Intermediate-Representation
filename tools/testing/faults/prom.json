@@ -297,13 +297,6 @@
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
-   "label": "PR42 the mean of squares truncated, not correctly rounded",
-   "path": "runtime/c/bcir_prom.c",
-   "old": "  uint64_t m = fb_round53(&q, r.n != 0, &drop);",
-   "new": "  uint64_t m = fb_round53(&q, 0, &drop);"
-  },
-  {
-   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR43 the root's rounding ignoring an inexact remainder",
    "path": "runtime/c/bcir_prom.c",
    "old": "  uint64_t root = fb_round53(&q, !exact, &drop2);",
@@ -320,8 +313,8 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR45 an RMS past int64 wrapped",
    "path": "runtime/c/bcir_prom.c",
-   "old": "    if (f > 10 || (root << f) > (uint64_t)INT64_MAX) return BCIR_PROM_ERR_RANGE;",
-   "new": "    if (f > 10) return BCIR_PROM_ERR_RANGE;"
+   "old": "    if (f > 10) return BCIR_PROM_ERR_RANGE; /* root < 2^53, so f <= 10 keeps root << f under 2^63 */",
+   "new": "    if (f > 11) return BCIR_PROM_ERR_RANGE; /* root < 2^53, so f <= 10 keeps root << f under 2^63 */"
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",

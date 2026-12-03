@@ -300,7 +300,17 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - The session is the C rail's only module, so a general Module encoder has no C caller; `encode_input`'s
     resolution of RIDs and ops stays the oracle's. A generation's R13 manifest stays `generate()`'s.
   - Held by `check_session_driver` (290 records, 145 certificates), the harness's contracts (a short record or
-    scratch, every NULL, the oracle's certificate pinned) and 20 new `serve.json` faults.
+    scratch, every NULL, the oracle's certificate pinned) and 20 new `serve.json` faults, each swept RED. SV49's
+    first spelling was an equivalent mutant: the floor on a record's own refusal repeats the planner step's.
+  - **The 2026-12-01 tables swept.** `cpp-context-shard.json`, 65, and `prom.json`'s PR30-PR59, each swept RED
+    after these fixes:
+    - Four first-pass survivors were corpus gaps, now closed: a LoRA shard of rank 0, a BCIRQ8 shard classified
+      approximate, a derived field whose name a label value escapes, and DEL in an OTLP string.
+    - Two were equivalent mutants, now respelled: CS01's lead octet, which the overlong check already refuses (now
+      that check for three and four octets, with U+07FF and U+FFFF overlong in the corpus), and PR45's int64 bound,
+      which `f > 10` already implies for a 53-bit root (the dead clause removed).
+    - PR42 is retired as equivalent. The mean of squares' sticky bit is implied: a nonzero remainder below
+      n < 2^64 always leaves a 1 among the 74 and more bits under the half bit.
 
 - **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
   - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails
@@ -329,7 +339,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     - float series and the T3 derived gauges, with `derive_field_metrics` itself (a correctly rounded quotient and
       root);
     - the OTLP push payload and the Redfish MetricReport.
-  - **Sweeps.** Every new or re-anchored fault table was swept RED. Four first-pass survivors were
+  - **Sweeps.** Every new or re-anchored fault table was swept RED (`cpp-context-shard.json` and `prom.json`'s
+    PR30-PR59 on 2026-12-03, recorded there). Four first-pass survivors were
     corpus gaps, now closed: a struct with a volatile bit-field initialized, distances past 2**32, a ring one
     descriptor long and an extra descriptor. Three were spelling faults, now respelled: an equivalent mutant
     (CS7-16), a guard that could not fire (DV55's first form) and an inverted condition (DV53).

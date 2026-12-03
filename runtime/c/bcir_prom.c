@@ -360,7 +360,8 @@ int bcir_prom_derive(const int64_t *values, size_t n, bcir_prom_derived *out) {
   out->value[BCIR_PROM_AVG] = (int64_t)((uint64_t)q.w[0] | ((uint64_t)(q.n > 1 ? q.w[1] : 0u) << 32));
   out->present |= (1u << BCIR_PROM_MIN) | (1u << BCIR_PROM_MAX) | (1u << BCIR_PROM_AVG) | (1u << BCIR_PROM_RMS);
   if (!sq.n) return BCIR_PROM_OK; /* round(sqrt(0.0)) */
-  /* sum_x2 / n correctly rounded: (sum_x2 << 128) // n has 65 bits at least, its remainder the sticky bits */
+  /* sum_x2 / n correctly rounded: (sum_x2 << 128) // n has 65 bits at least, its remainder the sticky bits (which
+   * the 74 and more bits under the half bit already carry: a nonzero remainder below n < 2^64 leaves a 1 there) */
   fb_shl(&sq, 128u);
   fb_divmod(&sq, &nn, &q, &r);
   int drop = 0;
@@ -378,7 +379,7 @@ int bcir_prom_derive(const int64_t *values, size_t n, bcir_prom_derived *out) {
   /* round() of it: the nearest integer, half to even */
   uint64_t whole;
   if (f >= 0) {
-    if (f > 10 || (root << f) > (uint64_t)INT64_MAX) return BCIR_PROM_ERR_RANGE;
+    if (f > 10) return BCIR_PROM_ERR_RANGE; /* root < 2^53, so f <= 10 keeps root << f under 2^63 */
     whole = root << f;
   } else {
     int s = -f;

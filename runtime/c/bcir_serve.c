@@ -370,8 +370,8 @@ int bcir_session_input(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new,
   return BCIR_SESSION_OK;
 }
 
-/* One arm: its record, plan and prefill cost; *need what it takes when the scratch is short -- never less than
- * `floor`, the larger record, so a caller's second call holds either arm's record. */
+/* One arm: its record, plan and prefill cost; *need what it takes when the scratch is short -- once a record fits,
+ * never less than `floor`, the larger record, so the call after holds either arm's record. */
 static int ss_arm(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, int batched,
                   const bcir_session_scope *scope, const bcir_session_measured *measured, size_t n_measured,
                   uint8_t *scratch, size_t scratch_len, size_t floor, size_t *need, uint64_t *cost,
@@ -380,7 +380,7 @@ static int ss_arm(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, int 
   int st = bcir_session_input(n_layers, prompt_len, max_new, batched, scope, measured, n_measured, scratch,
                               scratch_len, &rec, why);
   if (st == BCIR_SESSION_ERR_SPACE) {
-    *need = rec > floor ? rec : floor;
+    *need = rec;
     return st;
   }
   if (st != BCIR_SESSION_OK) return st;

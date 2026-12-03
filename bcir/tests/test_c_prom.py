@@ -271,6 +271,19 @@ def requests(seed: int = 53, count: int = 600):
             snap, channel=channel, derived=derived, sensitivity=sens, witness=witness
         )
         want.append("ok " + body.hex())
+    # derived fields whose names a label value escapes, and DEL, which JSON's ASCII escaping writes as \u007f (a
+    # draw of its own, so the corpus above and below stays as it was)
+    rr = random.Random(seed + 1)
+    for fld, channel in (('f"x', "d\x7fl"), ("b\\s", "host"), ("n\nl", "\x7f"), ("d\x7fl", "a\\b")):
+        snap = _snapshot(rr)
+        derived = {
+            fld: _derive([SimpleNamespace(cycles=v) for v in (1, 2, 30)]),
+            "plain": {"count": 1},
+        }
+        lines.append(_line(snap, channel, None, None, derived))
+        want.append("ok " + to_prometheus(snap, channel=channel, derived=derived).encode().hex())
+        lines.append(_line(snap, channel, None, None, derived, otlp=True))
+        want.append("ok " + otlp_to_json(snap, channel=channel, derived=derived).hex())
     # repr(float) over the double's families, and derive_field_metrics over batches
     for bits in _float_bits(r):
         lines.append(f"float {bits:016x}")

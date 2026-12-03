@@ -602,6 +602,14 @@ def _document_cases(rng: random.Random, tmp: str) -> list:
         doc = _activation(rng)
         cases.append(_doc_case("A", _doc(doc, rng), tmp))
         cases.append(_doc_case("A", _doc(_fault_activation(doc, rng), rng), tmp))
+    # every kind under every classification, with and without a rank: the laws joining the three fields
+    for kind in _KIND_FORMAT:
+        for cls in _CLASSES:
+            for rank in (0, 1):
+                doc = dict(_manifest(rng), shard_kind=kind, tensor_format=_KIND_FORMAT[kind])
+                cases.append(
+                    _doc_case("M", _doc(dict(doc, classification=cls, lora_rank=rank), rng), tmp)
+                )
     for root in ([], "x", 1, None, True, [_manifest(rng)]):  # a root that is no object
         for op in "MCA":
             cases.append(_doc_case(op, _doc(root, rng), tmp))
@@ -619,6 +627,20 @@ def _document_cases(rng: random.Random, tmp: str) -> list:
 # --- the JSON layer -------------------------------------------------------------------------------------------------
 
 _INSERT = b'{}[]",:0123456789-+.eE \t\n\\/ntfalsrueu\x80\xc0\xff\x00\x1f'
+# octets no UTF-8 decoder takes: a surrogate, overlong forms (both two-octet leads that are never valid, U+07FF in
+# three octets, U+FFFF in four), past U+10FFFF, a continuation missing or cut off
+_BAD_UTF8 = (
+    b"\xed\xa0\x80",
+    b"\xc0\xaf",
+    b"\xc1\xbf",
+    b"\xf4\x90\x80\x80",
+    b"\xe0\x80",
+    b"\xe0\x9f\xbf",
+    b"\xf0\x8f\xbf\xbf",
+    b"\xc3(",
+    b"\xe2\x82(",
+    b"\xf0\x9f\x98",
+)
 
 
 def _mutate(octets: bytes, rng: random.Random) -> bytes:
@@ -675,17 +697,14 @@ def _json_cases(rng: random.Random, tmp: str) -> list:
         else:
             octets = _doc(doc, rng)
             at = rng.randrange(len(octets) + 1)
-            spliced = (
-                b"\xed\xa0\x80",
-                b"\xc0\xaf",
-                b"\xf4\x90\x80\x80",
-                b"\xe0\x80",
-                b"\xc3(",
-                b"\xe2\x82(",
-                b"\xf0\x9f\x98",
-            )
-            octets = octets[:at] + rng.choice(spliced) + octets[at:]
+            octets = octets[:at] + rng.choice(_BAD_UTF8) + octets[at:]
         cases.append(_doc_case(op, octets, tmp))
+    # each malformed form once at least, inside a string and between tokens
+    for bad in _BAD_UTF8:
+        text = json.dumps(dict(_manifest(rng), source_revision="r"), separators=(",", ":")).encode()
+        assert text.count(b'"r"') == 1, text
+        cases.append(_doc_case("M", text.replace(b'"r"', b'"r' + bad + b'"', 1), tmp))
+        cases.append(_doc_case("M", text.replace(b"{", b"{" + bad, 1), tmp))
     return cases
 
 

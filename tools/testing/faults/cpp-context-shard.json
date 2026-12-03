@@ -15,10 +15,10 @@
   "faults": [
     {
       "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",
-      "label": "CS01 an overlong two-octet form taken as UTF-8",
+      "label": "CS01 an overlong form of three or four octets taken as UTF-8",
       "path": "runtime/cpp/bcir_context_shard.cpp",
-      "old": "if (b >= 0xC2 && b <= 0xDF) { need = 2;",
-      "new": "if (b >= 0xC0 && b <= 0xDF) { need = 2;"
+      "old": "if (cp < low ||",
+      "new": "if (cp < 0x80u ||"
     },
     {
       "expects": "test_the_cpp_json_layer_refuses_as_the_oracle",

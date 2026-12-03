@@ -347,10 +347,10 @@
   },
   {
    "expects": "test_the_c_twin_writes_and_certifies_the_session_as_the_oracle",
-   "label": "SV49 the scratch asked for one record at a time",
+   "label": "SV49 the scratch asked for one arm at a time",
    "path": "runtime/c/bcir_serve.c",
-   "old": "    *need = rec > floor ? rec : floor;",
-   "new": "    *need = rec;"
+   "old": "    *need = rec + plan_bytes + real_bytes > floor ? rec + plan_bytes + real_bytes : floor;",
+   "new": "    *need = rec + plan_bytes + real_bytes;"
   },
   {
    "expects": "test_the_c_twin_holds_its_contracts",
