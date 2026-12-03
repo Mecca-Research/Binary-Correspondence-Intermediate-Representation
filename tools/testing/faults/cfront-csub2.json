@@ -1268,7 +1268,7 @@
    "label": "CS2V10 twin: `c[k]++` of a pointer to volatile storage, or of a volatile array, refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  if(isk(c,T_ID) && ((v->type.kind==0 && v->sidx<0) || ptr_elem_lv_x(c,v,1))   /* volatile too (CSUB-2e) */",
-   "new": "  if(isk(c,T_ID) && ((v->type.kind==0 && !v->type.is_volatile && v->sidx<0) || ptr_elem_lv(c,v))   /* volatile too (CSUB-2e) */"
+   "new": "  if(isk(c,T_ID) && ((v->type.kind==0 && !v->type.is_volatile && v->sidx<0) || ptr_elem_lv_x(c,v,0))   /* volatile too (CSUB-2e) */"
   },
   {
    "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",

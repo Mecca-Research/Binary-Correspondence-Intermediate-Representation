@@ -116,10 +116,10 @@
   },
   {
    "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
-   "label": "CS7-16 twin: a pointer element stepped as a value taken for a narrowing slot",
+   "label": "CS7-16 twin: a pointer element stepped as a value re-read, not its sum",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    if(parr || !((int)v->type.size < (int)(trr?trr->elem_bytes:4))){ *out=tmp; return 1; }",
-   "new": "    if(!((int)v->type.size < (int)(trr?trr->elem_bytes:4))){ *out=tmp; return 1; }"
+   "new": "    if(!parr && !((int)v->type.size < (int)(trr?trr->elem_bytes:4))){ *out=tmp; return 1; }"
   },
   {
    "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",

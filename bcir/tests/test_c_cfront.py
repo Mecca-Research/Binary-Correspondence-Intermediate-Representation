@@ -15928,6 +15928,7 @@ _CSUB7_HDR = (
     "struct o { uint32_t a; struct t in; };\n"
     "struct h { volatile struct t *q; };\n"
     "struct m { volatile uint8_t a[4]; uint32_t n; };\n"
+    "struct vb { uint32_t n; volatile unsigned bf : 3; unsigned lo : 2; };\n"
     "static uint32_t buf[4] = {1, 2, 3, 4};\n"
 )
 _CSUB7_LOWERED = tuple(
@@ -15968,6 +15969,9 @@ _CSUB7_LOWERED = tuple(
         "struct t s0 = {0}; volatile struct t *t = &s0; uint32_t a = t->bf++; return a + ++t->bf + --t->c;",
         "struct t s0 = {buf + 1}; volatile struct t *t = &s0; uint32_t *r = t->p++; return *r + *++t->p + k;",
         "struct t s0 = {buf}; struct h hh = {&s0}; uint32_t a = ++hh.q->c; uint32_t *r = hh.q->p++; return a + *r;",
+        # a volatile bit-field initialized: its unit read as the device sees it, a volatile access (CF-VOLBFINIT)
+        "struct vb s = {k, k & 7u, 1u}; return s.n + s.bf + s.lo;",
+        "struct vb s = {.bf = k & 7u, .lo = 2u}; uint32_t r = s.bf; return r + s.lo;",
     )
 )
 # ... each value form's device accesses are its statement's: a plain store's value is the value stored, converted -- the
