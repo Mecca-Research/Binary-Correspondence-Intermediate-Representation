@@ -5,7 +5,8 @@
   "--require",
   "bcir.tests.test_c_cfront:_CC",
   "bcir.tests.test_c_cfront:test_the_recorded_splits_close_alike_on_both_rails",
-  "bcir.tests.test_memory_model:test_an_explicit_order_atomic_claim_is_ordered_by_its_own_orders"
+  "bcir.tests.test_memory_model:test_an_explicit_order_atomic_claim_is_ordered_by_its_own_orders",
+  "bcir.tests.test_c_cfront:test_a_for_step_store_is_a_statement_on_both_rails"
  ],
  "faults": [
   {
@@ -105,6 +106,13 @@
    "path": "bcir/lower/memory_model.py",
    "old": "else \"seq_cst\" for o in claim.imm",
    "new": "else \"monotonic\" for o in claim.imm"
+  },
+  {
+   "expects": "test_a_for_step_store_is_a_statement_on_both_rails",
+   "label": "CS8-15 a step's store through a call's result taken down the value path",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  if(!(tok_is(t0,\"*\") || call_base_len(c,c->i) || (t0->k==T_ID",
+   "new": "  if(!(tok_is(t0,\"*\") || (t0->k==T_ID"
   }
  ]
 }

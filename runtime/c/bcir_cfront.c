@@ -9804,13 +9804,15 @@ static int p_incdec(CC *c) {
 /* one simple expression WITHOUT a trailing `;` -- a for-loop step element (each comma-separated piece
  * of `i++, j--, acc += d`). Mirrors the scalar/pointer assignment forms p_stmt handles (plain `=`,
  * compound `OP=`, inc/dec) so a step matches the oracle whether it is one element or a comma list. */
-/* A for-step piece the statement grammar stores (CF-STEP): it starts at an object's name or a `*` (CF-PAREN's pass
- * has made `( E ) OP= v` `E OP= v`), and an `=` or an `OP=` stands at its own depth before its end -- a `,` at that
- * depth, or the step's `)`. Returns that end, or 0. The statement grammar reads it as it reads `piece;`. */
+/* A for-step piece the statement grammar stores (CF-STEP): it starts at an object's name, a `*` (CF-PAREN's pass
+ * has made `( E ) OP= v` `E OP= v`) or the pointer a call returns (`h()->n = 1u`, CSUB-8: the value path had stored
+ * it and reloaded it), and an `=` or an `OP=` stands at its own depth before its end -- a `,` at that depth, or the
+ * step's `)`. Returns that end, or 0. The statement grammar reads it as it reads `piece;`. */
 static int step_store_piece(CC *c){
   if(!c->step_end || c->i>=c->step_end) return 0;
   const tok *t0=&c->t[c->i];
-  if(!(tok_is(t0,"*") || (t0->k==T_ID && (lookup(c,t0) || find_global(c,t0->s,t0->n)>=0)))) return 0;
+  if(!(tok_is(t0,"*") || call_base_len(c,c->i) || (t0->k==T_ID && (lookup(c,t0) || find_global(c,t0->s,t0->n)>=0))))
+    return 0;
   int d=0, asg=0, k=c->i;
   for(; k<c->step_end; k++){ const tok *t=&c->t[k];
     if(tok_is(t,"(")||tok_is(t,"[")||tok_is(t,"{")) d++;

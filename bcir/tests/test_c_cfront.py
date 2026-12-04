@@ -18543,6 +18543,25 @@ _STEP_LOWERED = tuple(
     )
 )
 # ... and a step neither rail lowers is refused for one reason on both: never a part of it lowered, the rest dropped
+# A store through the pointer a call returns, in a step: a recorded split until CSUB-8, where the twin read the step
+# only in part and refused it. Both rails lower it now as a statement, alike -- the twin's step had taken it down the
+# value path, storing it and reloading it, until its piece test knew a call's base.
+_STEP_CALLED = tuple(
+    _STEP_HDR
+    + "static struct t gt;\nstatic struct t *h(void){ return &gt; }\nstatic uint32_t *row(void){ return buf; }\n"
+    + "uint32_t f(uint32_t k){ uint32_t r = 0, x = 0; gt.n = 5u; "
+    + step
+    + " return r + k + gt.n + buf[0] + gt.b; }\n"
+    for step in (
+        "for (; x < 2u; x++, h()->n = 1u) r++;",
+        "for (; x < 2u; x++, h()->n += 2u) r++;",
+        "for (; x < 2u; x++, h()->n++) r++;",
+        "for (; x < 2u; x++, ++h()->n) r++;",
+        "for (; x < 3u; row()[x] = 7u, x++) r++;",
+        "for (; x < 2u; h()->n -= 1u, x++) r++;",
+        "for (; x < 2u; x++, h()->b = 3u) r++;",
+    )
+)
 _STEP_REFUSED = (
     # the step of a pointer to a row, which neither rail steps by the row (CSUB-2d)
     (
@@ -18558,11 +18577,12 @@ def test_a_for_step_store_is_a_statement_on_both_rails():
     """CF-STEP. A for-step lowers as a statement on both rails: a store to a member, through a pointer member, a narrow
     or bit-field member, an element and an element of an array of pointers, `*p` and `*pp`, a volatile object's, a
     global's, a step of several pieces, an `( E ) OP= v` -- and an unbraced statement after a condition, `else` or
-    `do` is a statement start to CF-PAREN's pass. Each unit lowers alike, each rail's emit runs as Clang's build of
-    the source and compiles as C11 strictly; a step neither rail lowers is refused for one reason on both."""
+    `do` is a statement start to CF-PAREN's pass, and (since CSUB-8) a store through the pointer a call returns. Each
+    unit lowers alike, each rail's emit runs as Clang's build of the source and compiles as C11 strictly; a step
+    neither rail lowers is refused for one reason on both."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
-        for n, src in enumerate(_STEP_LOWERED):
+        for n, src in enumerate((*_STEP_LOWERED, *_STEP_CALLED)):
             assert _clang_c23_accepts(src) in (True, None), src
             summary, r, entry = _oracle(src)
             if exe is None:
@@ -18578,15 +18598,6 @@ def test_a_for_step_store_is_a_statement_on_both_rails():
             _emits_compile_strictly(d, src, {"oracle": oracle_emit, "twin": twin_emit})
     for src, why in _STEP_REFUSED:
         _refused_alike(exe, src, why, phase="PARSE")
-    # a step the twin reads only part of is refused, never lowered without the rest: a store through a call's result,
-    # `h()->n = 1u`, which the twin takes in no position (the oracle lowers it, a recorded split)
-    partial = _STEP_HDR + (
-        "struct t *h(void);\nuint32_t f(uint32_t k){ uint32_t r = 0, x = 0; for (; x < 2u; x++, h()->n = 1u) r++;"
-        " return r + k; }\n"
-    )
-    assert _oracle_refusal(partial) == "", partial
-    if exe is not None:
-        assert _twin_line(exe, partial) == (1, "PARSE-ERR )"), _twin_line(exe, partial)
 
 
 # CF-TYPEOFARR: `typeof` of an array object is the array it is, on both rails, each as Clang builds it. The twin had

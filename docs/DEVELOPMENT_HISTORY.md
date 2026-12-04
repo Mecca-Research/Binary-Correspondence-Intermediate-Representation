@@ -323,6 +323,11 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       twice or not at all. Each is one function now (`check_series`, `emit`, `frame_evidence`, `kp_walk_back`),
       and the re-anchored faults are swept RED.
     - **The secret scan.** The context-shard fuzzer's rollback document was named `token`; it is renamed.
+    - **CI's UBSan witnesses.** CF-STEP's old witness still expected the twin to refuse `x++, h()->n = 1u`, which
+      CSUB-8 had closed. Run alike, the closure did not hold in a step: the twin's step-piece test knew no call's base,
+      so it took the store down the value path, storing and reloading it (21 claims to the oracle's 20). The piece
+      test now knows a call's base. Seven call-base steps lower alike on both rails, as Clang builds them: a store, a
+      compound store, both steps, a subscript, a narrow member and a step listed first. CS8-15 holds it.
 
 - **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
   - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails
