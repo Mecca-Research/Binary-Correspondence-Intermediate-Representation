@@ -338,6 +338,11 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       past it and the prefix parsed, so an earlier violation in parse order is still the one raised, as the C++,
       which checks a duplicate key when its object closes, raises it. The context-shard readers pass 512. The parity
       corpus holds 511, 512, 2,000 and 100,000, and CS66 holds the bound.
+    - **`cfront-csub2.json`'s rows with unchanged anchors, re-swept** (169): 166 caught. The three survivors
+      predate this branch. CS2D16 was a corpus gap: no witness stored to a row (`p->w[k] = 0`, `+= 1`), which C
+      cannot, and without its guard the twin lowered both. Both are refused alike now. CS2D17 and CS2W22 are retired
+      as equivalent: CSUB-2's close-out (PE11, PE12) and CF-TYPEOFARR (TA3) added guards that refuse the same forms
+      first, in the same words, and each of those has its own fault.
 
 - **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
   - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails

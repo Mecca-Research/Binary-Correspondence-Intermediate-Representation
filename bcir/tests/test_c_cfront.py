@@ -11173,6 +11173,9 @@ _CSUB2R_REFUSED = (
         "static uint32_t g2[2][3];\nuint32_t f(uint32_t k) { g2[0][1] = k; uint32_t *r = *g2; return r[1]; }",
         ROW_VALUE,
     ),
+    # a store to the row itself, which C has no lvalue for (the twin's row guard in `ptr_member_sub`; CS2D16)
+    ("uint32_t f(struct fn *p, uint32_t k) { p->w[k] = 0; return k; }", ROW_VALUE),
+    ("uint32_t f(struct fn *p, uint32_t k) { p->w[k] += 1; return k; }", ROW_VALUE),
     # arithmetic on it, a step of it, a subscript of its element
     (
         "uint32_t f(struct fn *p) { return rowsum(p->w + 1, 0); }",
