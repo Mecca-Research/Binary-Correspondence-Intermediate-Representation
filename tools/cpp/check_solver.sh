@@ -79,6 +79,34 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "context_shard:bcir_cs_activation_digest bcir_cs_activation_json bcir_cs_activation_read bcir_cs_catalog_digest bcir_cs_catalog_free bcir_cs_catalog_json bcir_cs_catalog_read bcir_cs_certify bcir_cs_manifest_digest bcir_cs_manifest_json bcir_cs_manifest_read bcir_cs_resolve bcir_cs_verify_payload"
          "asn1_front:bcir_asn1_print_module")
 
+# Builds and runs go through a pool of at most BCIR_SOLVER_JOBS (default 2, the repository's worker cap) at once, each
+# one's output kept apart; every phase reports in the order below once its pool has drained, so the words and the
+# verdicts are the serial run's. Each library unit is compiled ONCE per configuration -- warning-clean per compiler,
+# then for ASan + UBSan, then for libFuzzer -- and every test and fuzz binary links those objects: compiled into each
+# binary's own command line, the library's units were rebuilt for every one of them: some 800 compiles of the same
+# objects, 84% of each C-runtime CI job (51.8 min of this gate locally, 5.6 min since, libFuzzer included).
+jobs="${BCIR_SOLVER_JOBS:-2}"
+case "${jobs}" in ''|*[!0-9]*|0) echo "FAIL: BCIR_SOLVER_JOBS must be a positive count, not '${jobs}'"; exit 1 ;; esac
+mkdir -p "${tmp}/pool"
+running=0
+pool_run() {  # pool_run ID CMD...: CMD in the background, its stdout, stderr and status in ${tmp}/pool/ID.{out,err,rc}
+  local id="$1"
+  shift
+  ( set +e; "$@" > "${tmp}/pool/${id}.out" 2> "${tmp}/pool/${id}.err"; echo "$?" > "${tmp}/pool/${id}.rc" ) &
+  running=$((running + 1))
+  if [ "${running}" -ge "${jobs}" ]; then
+    if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 3 ]; }; then
+      wait -n || true  # any one finished (its status is in its .rc file)
+      running=$((running - 1))
+    else
+      wait
+      running=0
+    fi
+  fi
+}
+pool_wait() { wait; running=0; }
+pool_rc() { cat "${tmp}/pool/$1.rc" 2>/dev/null || echo missing; }
+
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
 for other in g++ clang++; do
@@ -91,13 +119,25 @@ objects=()
 facade=""
 for entry in "${solvers[@]}"; do
   name="${entry%%:*}"; facade="${facade}${entry#*:} "
-  for cxx in "${compilers[@]}"; do
-    "${cxx}" "${strict[@]}" -fno-rtti -c "${CPP}/bcir_${name}.cpp" -o "${tmp}/bcir_${name}.o" 2>"${tmp}/build.err" \
-      || { echo "FAIL: bcir_${name}.cpp is not warning-clean under C++23 without RTTI (${cxx})"; cat "${tmp}/build.err"; exit 1; }
-    echo "  ok: bcir_${name}.cpp is warning-clean under C++23 -Wpedantic -fno-rtti (${cxx})"
+  k=0
+  for cxx in "${compilers[@]}"; do  # the first is CXX, whose object is the library's (the facade check reads it)
+    out="${tmp}/w${k}_bcir_${name}.o"
+    [ "${k}" -eq 0 ] && out="${tmp}/bcir_${name}.o"
+    pool_run "w${k}_${name}" "${cxx}" "${strict[@]}" -fno-rtti -c "${CPP}/bcir_${name}.cpp" -o "${out}"
+    k=$((k + 1))
   done
-  "${CXX}" "${strict[@]}" -fno-rtti -c "${CPP}/bcir_${name}.cpp" -o "${tmp}/bcir_${name}.o"
   objects+=("${tmp}/bcir_${name}.o")
+done
+pool_wait
+for entry in "${solvers[@]}"; do
+  name="${entry%%:*}"
+  k=0
+  for cxx in "${compilers[@]}"; do
+    [ "$(pool_rc "w${k}_${name}")" = 0 ] \
+      || { echo "FAIL: bcir_${name}.cpp is not warning-clean under C++23 without RTTI (${cxx})"; cat "${tmp}/pool/w${k}_${name}.err"; exit 1; }
+    echo "  ok: bcir_${name}.cpp is warning-clean under C++23 -Wpedantic -fno-rtti (${cxx})"
+    k=$((k + 1))
+  done
 done
 library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "${CPP}"/bcir_io_bounds.cpp
          "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp
@@ -142,13 +182,22 @@ else
 fi
 
 # 3. the contracts
+contract() {  # contract NAME: test_NAME built against the library's objects (status 10 if not) and run (11 if it fails)
+  "${CXX}" "${strict[@]}" "${CPP}/test_$1.cpp" "${objects[@]}" "${tmp}/support.o" -o "${tmp}/test_$1" || return 10
+  "${tmp}/test_$1" > "${tmp}/pool/c_$1.run" 2>&1 || return 11
+}
+for entry in "${solvers[@]}"; do
+  pool_run "c_${entry%%:*}" contract "${entry%%:*}"
+done
+pool_wait
 for entry in "${solvers[@]}"; do
   name="${entry%%:*}"
-  "${CXX}" "${strict[@]}" "${CPP}/test_${name}.cpp" "${objects[@]}" "${tmp}/support.o" -o "${tmp}/test_${name}" \
-    2>"${tmp}/build.err" \
-    || { echo "FAIL: test_${name} did not build"; cat "${tmp}/build.err"; exit 1; }
-  contracts="$("${tmp}/test_${name}" 2>&1)" \
-    || { echo "FAIL: test_${name}'s contracts"; echo "${contracts}" | tail -n 30; exit 1; }
+  case "$(pool_rc "c_${name}")" in
+    0) ;;
+    10) echo "FAIL: test_${name} did not build"; cat "${tmp}/pool/c_${name}.err"; exit 1 ;;
+    *) echo "FAIL: test_${name}'s contracts"; tail -n 30 "${tmp}/pool/c_${name}.run"; exit 1 ;;
+  esac
+  contracts="$(cat "${tmp}/pool/c_${name}.run")"
   [ "${contracts}" = "test_${name}: OK" ] || { echo "FAIL: test_${name} said '${contracts}'"; exit 1; }
   echo "  PASS test_${name}: refusals, budget stops, determinism, every allocation refused in turn"
 done
@@ -165,18 +214,41 @@ for cxx in "${compilers[@]}"; do
 done
 if [ -n "${SANCXX}" ]; then
   c_object "${SANCXX}" "${tmp}/support_san.o" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
+  mkdir -p "${tmp}/san"
+  san_objects=()
+  for src in "${library[@]}"; do  # the library under the sanitizers, once
+    unit="$(basename "${src}" .cpp)"
+    pool_run "s_${unit}" "${SANCXX}" "${san[@]}" -c "${src}" -o "${tmp}/san/${unit}.o"
+    san_objects+=("${tmp}/san/${unit}.o")
+  done
+  pool_wait
+  for src in "${library[@]}"; do
+    unit="$(basename "${src}" .cpp)"
+    [ "$(pool_rc "s_${unit}")" = 0 ] \
+      || { echo "FAIL: sanitized ${unit}.cpp did not build"; cat "${tmp}/pool/s_${unit}.err"; exit 1; }
+  done
+  sanitized() {  # sanitized NAME: test_NAME and fuzz_NAME built (10, 12) and run (11, 13) under the sanitizers
+    "${SANCXX}" "${san[@]}" "${CPP}/test_$1.cpp" "${san_objects[@]}" "${tmp}/support_san.o" \
+      -o "${tmp}/test_$1_san" || return 10
+    "${SANCXX}" "${san[@]}" "${CPP}/fuzz_$1.cpp" "${san_objects[@]}" "${tmp}/support_san.o" \
+      -o "${tmp}/fuzz_$1_san" 2> "${tmp}/pool/sf_$1.err" || return 12
+    "${tmp}/test_$1_san" > "${tmp}/pool/st_$1.run" 2>&1 || return 11
+    "${tmp}/fuzz_$1_san" > "${tmp}/pool/sr_$1.run" 2> "${tmp}/pool/sr_$1.err" || return 13
+  }
+  for entry in "${solvers[@]}"; do
+    pool_run "s_${entry%%:*}" sanitized "${entry%%:*}"
+  done
+  pool_wait
   for entry in "${solvers[@]}"; do
     name="${entry%%:*}"
-    "${SANCXX}" "${san[@]}" "${CPP}/test_${name}.cpp" "${library[@]}" "${tmp}/support_san.o" \
-      -o "${tmp}/test_${name}_san" 2>"${tmp}/build.err" \
-      || { echo "FAIL: sanitized test_${name} build"; cat "${tmp}/build.err"; exit 1; }
-    "${SANCXX}" "${san[@]}" "${CPP}/fuzz_${name}.cpp" "${library[@]}" "${tmp}/support_san.o" \
-      -o "${tmp}/fuzz_${name}_san" 2>"${tmp}/build.err" \
-      || { echo "FAIL: sanitized fuzz_${name} build"; cat "${tmp}/build.err"; exit 1; }
-    "${tmp}/test_${name}_san" > "${tmp}/san.out" 2>&1 \
-      || { echo "FAIL: test_${name} under ASan/UBSan"; tail -n 30 "${tmp}/san.out"; exit 1; }
-    replay="$("${tmp}/fuzz_${name}_san" 2>"${tmp}/san.err")" \
-      || { echo "FAIL: fuzz_${name}'s replay under ASan/UBSan: ${replay}"; tail -n 30 "${tmp}/san.err"; exit 1; }
+    replay="$(cat "${tmp}/pool/sr_${name}.run" 2>/dev/null || true)"
+    case "$(pool_rc "s_${name}")" in
+      0) ;;
+      10) echo "FAIL: sanitized test_${name} build"; cat "${tmp}/pool/s_${name}.err"; exit 1 ;;
+      12) echo "FAIL: sanitized fuzz_${name} build"; cat "${tmp}/pool/sf_${name}.err"; exit 1 ;;
+      11) echo "FAIL: test_${name} under ASan/UBSan"; tail -n 30 "${tmp}/pool/st_${name}.run"; exit 1 ;;
+      *) echo "FAIL: fuzz_${name}'s replay under ASan/UBSan: ${replay}"; tail -n 30 "${tmp}/pool/sr_${name}.err"; exit 1 ;;
+    esac
     echo "  PASS test_${name} and fuzz_${name}'s replay under ASan + UBSan, ${SANCXX} (${replay#fuzz_"${name}": })"
   done
 else
@@ -190,17 +262,40 @@ case "${runs}" in ''|*[!0-9]*|0) echo "FAIL: FUZZ_SOLVER_RUNS must be a positive
 if [ -n "${CLANGXX}" ] && printf 'extern "C" int LLVMFuzzerTestOneInput(const unsigned char*, unsigned long){return 0;}\n' \
      | "${CLANGXX}" -std=c++23 -fsanitize=fuzzer,address -x c++ - -o "${tmp}/fprobe" 2>/dev/null; then
   c_object "${CLANGXX}" "${tmp}/support_lf.o" -O1 -g -fsanitize=fuzzer-no-link,address,undefined
+  mkdir -p "${tmp}/lf"
+  lf_objects=()
+  for src in "${library[@]}"; do  # the library instrumented for libFuzzer, once (each target links it: fuzzer-no-link)
+    unit="$(basename "${src}" .cpp)"
+    pool_run "l_${unit}" "${CLANGXX}" -std=c++23 -O1 -g -fsanitize=fuzzer-no-link,address,undefined \
+      -fno-sanitize-recover=all -I "${C}" -I "${CPP}" -c "${src}" -o "${tmp}/lf/${unit}.o"
+    lf_objects+=("${tmp}/lf/${unit}.o")
+  done
+  pool_wait
+  for src in "${library[@]}"; do
+    unit="$(basename "${src}" .cpp)"
+    [ "$(pool_rc "l_${unit}")" = 0 ] \
+      || { echo "FAIL: ${unit}.cpp did not build for libFuzzer"; cat "${tmp}/pool/l_${unit}.err"; exit 1; }
+  done
+  fuzzed() {  # fuzzed NAME: fuzz_NAME's libFuzzer target built (10) and run bounded in a directory of its own (11)
+    "${CLANGXX}" -std=c++23 -O1 -g -DBCIR_LIBFUZZER -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+      -I "${C}" -I "${CPP}" "${CPP}/fuzz_$1.cpp" "${lf_objects[@]}" "${tmp}/support_lf.o" -o "${tmp}/fuzz_$1_lf" \
+      || return 10
+    rm -rf "${tmp:?}/lf_$1"; mkdir -p "${tmp}/lf_$1/corpus"
+    (cd "${tmp}/lf_$1" && "${tmp}/fuzz_$1_lf" -runs="${runs}" -max_len=512 -seed=1 corpus > fuzz.out 2>&1) || return 11
+  }
+  for entry in "${solvers[@]}"; do
+    pool_run "f_${entry%%:*}" fuzzed "${entry%%:*}"
+  done
+  pool_wait
   for entry in "${solvers[@]}"; do
     name="${entry%%:*}"
-    "${CLANGXX}" -std=c++23 -O1 -g -DBCIR_LIBFUZZER -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-      -I "${C}" -I "${CPP}" "${CPP}/fuzz_${name}.cpp" "${library[@]}" "${tmp}/support_lf.o" -o "${tmp}/fuzz_${name}_lf" \
-      2>"${tmp}/build.err" \
-      || { echo "FAIL: fuzz_${name}'s libFuzzer target did not build"; cat "${tmp}/build.err"; exit 1; }
-    rm -rf "${tmp:?}/corpus"; mkdir -p "${tmp}/corpus"
-    (cd "${tmp}" && "./fuzz_${name}_lf" -runs="${runs}" -max_len=512 -seed=1 corpus > "${tmp}/fuzz.out" 2>&1) \
-      || { echo "FAIL: libFuzzer found an input that breaks bcir_${name}'s facade"; tail -n 40 "${tmp}/fuzz.out"; exit 1; }
-    done_line="$(awk '/^Done / { line = $0 } END { print line }' "${tmp}/fuzz.out")"
-    [ -n "${done_line}" ] || { echo "FAIL: libFuzzer did not report its runs"; tail -n 20 "${tmp}/fuzz.out"; exit 1; }
+    case "$(pool_rc "f_${name}")" in
+      0) ;;
+      10) echo "FAIL: fuzz_${name}'s libFuzzer target did not build"; cat "${tmp}/pool/f_${name}.err"; exit 1 ;;
+      *) echo "FAIL: libFuzzer found an input that breaks bcir_${name}'s facade"; tail -n 40 "${tmp}/lf_${name}/fuzz.out" 2>/dev/null; exit 1 ;;
+    esac
+    done_line="$(awk '/^Done / { line = $0 } END { print line }' "${tmp}/lf_${name}/fuzz.out")"
+    [ -n "${done_line}" ] || { echo "FAIL: libFuzzer did not report its runs"; tail -n 20 "${tmp}/lf_${name}/fuzz.out"; exit 1; }
     echo "  PASS libFuzzer over bcir_${name}'s facade (${done_line})"
   done
 else

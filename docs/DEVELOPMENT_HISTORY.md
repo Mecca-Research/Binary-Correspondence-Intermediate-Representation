@@ -289,6 +289,24 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-04 — The C-runtime CI jobs, an hour shorter.** The three slowest jobs (C runtime: StreamPack
+  byte-identity, aarch64, C rails on Clang 23) took 50 to 75 minutes. Their step logs put 84% of it in one section of
+  `check_runtime.sh`: the C++ solver gate, 42 to 63 minutes.
+  - **The cause.** `tools/cpp/check_solver.sh` compiled the library's sources into each test's and fuzz target's
+    own command line. Its ASan + UBSan and libFuzzer steps therefore rebuilt every unit for every binary: some 800
+    compiles of the same objects, with the same flags.
+  - **The fix.** Each unit is now compiled once per configuration (warning-clean per compiler, the CI compiler's
+    object doubling as the facade check's; then ASan + UBSan; then `-fsanitize=fuzzer-no-link`), and every binary
+    links those objects. Since each source was always its own translation unit, the binaries are the same.
+    - Builds and runs go through a pool of `BCIR_SOLVER_JOBS` workers: 2 by default, AGENTS.md's cap, and the
+      runner's vCPUs in the three CI jobs.
+    - Each phase reports once its pool drains, in the old order and words, so the verdicts read as before.
+  - **Measured locally.** 51.8 minutes became 5.6, now with the libFuzzer step the old run skipped here; CPU time
+    fell from 49 to 9.3 minutes.
+  - **Proved to fail.** A warning, a failing contract, undefined behaviour only UBSan sees, a broken fuzz-replay
+    invariant, an invariant only libFuzzer's runs reach, and a worker count of 0 each fail the gate with their own
+    phase's words.
+
 - **2026-12-04 — PORT-9, first slice: the ASN.1 front end's lexer, parser and printer in C++.** N7 of the native port
   audit begins with the front half of `frontends.asn1`, the hosted C++23 library's `bcir_asn1_front.cpp` behind
   `bcir_asn1_front.h`:

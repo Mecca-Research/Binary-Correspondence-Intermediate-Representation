@@ -288,7 +288,9 @@ jobs:
         # check_runtime.sh prefers the highest versioned clang on PATH, so this is 23 by
         # construction; BCIR_REQUIRE_TSAN as in the clang-18 job.
         if: matrix.cell == 'runtime'
-        run: BCIR_SKIP_CFRONT_SANITIZE=1 BCIR_REQUIRE_TSAN=1 bash tools/c/check_runtime.sh
+        # BCIR_SOLVER_JOBS: the C++ solver gate's pool, the runner's vCPUs here (the gate's default is 2, AGENTS.md's
+        # cap for a workstation); nothing else runs beside that section.
+        run: BCIR_SKIP_CFRONT_SANITIZE=1 BCIR_REQUIRE_TSAN=1 BCIR_SOLVER_JOBS="$(nproc)" bash tools/c/check_runtime.sh
 
       - name: Allocator-failure and direct-channel sanitizer sweep on clang 23
         if: matrix.cell == 'runtime'
@@ -352,7 +354,9 @@ jobs:
         # .github/workflows/c-memory-deep-sweep.yml (SANITIZE_VG_SUBSET=30), not on the PR path.
         # This job installs libclang-rt (the TSan runtime), so the live ring's ThreadSanitizer leg is
         # required here: an unavailable TSan is a failure, not the skip it is on the aarch64 job (L2).
-        run: BCIR_SKIP_CFRONT_SANITIZE=1 BCIR_REQUIRE_TSAN=1 bash tools/c/check_runtime.sh
+        # BCIR_SOLVER_JOBS: the C++ solver gate's pool, the runner's vCPUs here (the gate's default is 2, AGENTS.md's
+        # cap for a workstation); nothing else runs beside that section.
+        run: BCIR_SKIP_CFRONT_SANITIZE=1 BCIR_REQUIRE_TSAN=1 BCIR_SOLVER_JOBS="$(nproc)" bash tools/c/check_runtime.sh
 
       - name: Cache the immutable TinyLlama source checkpoint
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1152,7 +1156,9 @@ jobs:
         run: test "$(uname -m)" = "aarch64" || { echo "expected aarch64, got $(uname -m)"; exit 1; }
 
       - name: Freestanding C StreamPack runtime on ARM (no-libc + ABI parity)
-        run: bash tools/c/check_runtime.sh
+        # BCIR_SOLVER_JOBS: the C++ solver gate's pool, the runner's vCPUs here (the gate's default is 2, AGENTS.md's
+        # cap for a workstation); nothing else runs beside that section.
+        run: BCIR_SOLVER_JOBS="$(nproc)" bash tools/c/check_runtime.sh
 
       - name: Native AI strict C and ownership gates on ARM
         run: CC=clang bash tools/c/check_memory_discipline.sh
