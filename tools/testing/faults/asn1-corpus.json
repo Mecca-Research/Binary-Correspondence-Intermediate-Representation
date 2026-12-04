@@ -1,0 +1,186 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_corpus:test_extraction_crosses_a_page_break_and_keeps_a_later_copy",
+  "bcir.tests.test_asn1_corpus:test_prose_naming_definitions_is_not_a_module",
+  "bcir.tests.test_asn1_corpus:test_the_vendored_header_carries_the_license_and_parses_as_comments",
+  "bcir.tests.test_asn1_corpus:test_every_vendored_module_is_pinned_and_licensed",
+  "bcir.tests.test_asn1_corpus:test_red_an_unpinned_file_is_refused",
+  "bcir.tests.test_asn1_corpus:test_red_a_changed_octet_is_refused",
+  "bcir.tests.test_asn1_corpus:test_red_a_missing_file_and_an_empty_pin_are_refused",
+  "bcir.tests.test_asn1_corpus:test_red_a_pin_is_lowercase_hex_of_sha256_length_only",
+  "bcir.tests.test_asn1_corpus:test_a_source_is_held_to_its_length_digest_module_set_and_module_digests",
+  "bcir.tests.test_asn1_corpus:test_the_vendored_census_is_the_committed_one",
+  "bcir.tests.test_asn1_corpus:test_every_refusal_names_a_construct_and_every_construct_names_a_refusal",
+  "bcir.tests.test_asn1_corpus:test_red_the_census_refuses_a_moved_row_and_an_unclassified_one",
+  "bcir.tests.test_asn1_corpus:test_each_construct_rule_names_its_own_witness",
+  "bcir.tests.test_asn1_corpus:test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
+  "bcir.tests.test_asn1_corpus:test_the_inventory_digest_separates_what_differs_and_ignores_order",
+  "bcir.tests.test_asn1_corpus:test_a_recursive_type_has_a_finite_inventory",
+  "bcir.tests.test_asn1_corpus:test_a_crash_is_a_row_never_an_exception"
+ ],
+ "faults": [
+  {
+   "label": "AC1 a pin of any spelling is believed",
+   "expects": "test_red_a_pin_is_lowercase_hex_of_sha256_length_only",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if not isinstance(sha256, str) or not re.fullmatch(r\"[0-9a-f]{64}\", sha256, re.ASCII):\n",
+   "new": "    if not isinstance(sha256, str):\n"
+  },
+  {
+   "label": "AC2 a file the manifest does not pin is read",
+   "expects": "test_red_an_unpinned_file_is_refused",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if name not in pinned:\n                raise CorpusError(f\"{source['id']}/{name}: not pinned in the manifest\")\n",
+   "new": "            if name not in pinned:\n                continue\n"
+  },
+  {
+   "label": "AC3 a vendored file is read without its digest",
+   "expects": "test_red_a_changed_octet_is_refused",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            require_digest(data, entry[\"sha256\"], f\"{source['id']}/{file}\")\n",
+   "new": ""
+  },
+  {
+   "label": "AC4 a pinned file that is missing is skipped",
+   "expects": "test_red_a_missing_file_and_an_empty_pin_are_refused",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                raise CorpusError(f\"{source['id']}/{file}: pinned but missing\")\n",
+   "new": "                continue\n"
+  },
+  {
+   "label": "AC5 a source's length is not held to its pin",
+   "expects": "test_a_source_is_held_to_its_length_digest_module_set_and_module_digests",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if len(data) != source[\"bytes\"]:\n",
+   "new": "    if len(data) > source[\"bytes\"] + 1:\n"
+  },
+  {
+   "label": "AC6 a source's extracted module set is not held to its pin",
+   "expects": "test_a_source_is_held_to_its_length_digest_module_set_and_module_digests",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if set(found) != set(pinned):\n",
+   "new": "    if not set(found) <= set(pinned):\n"
+  },
+  {
+   "label": "AC7 page footers stay in the extracted module",
+   "expects": "test_extraction_crosses_a_page_break_and_keeps_a_later_copy",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if not (\"\\f\" in line or _FOOTER.match(line) or _HEADER.match(line))\n",
+   "new": "        if not (\"\\f\" in line or _HEADER.match(line))\n"
+  },
+  {
+   "label": "AC8 the first copy of a module printed twice wins",
+   "expects": "test_extraction_crosses_a_page_break_and_keeps_a_later_copy",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        modules[reference.group(1)] = \"\\n\".join(lines[start : end + 1]).strip(\"\\n\") + \"\\n\"\n",
+   "new": "        modules.setdefault(reference.group(1), \"\\n\".join(lines[start : end + 1]).strip(\"\\n\") + \"\\n\")\n"
+  },
+  {
+   "label": "AC9 prose naming DEFINITIONS is taken for a module",
+   "expects": "test_prose_naming_definitions_is_not_a_module",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if not _HEAD_TAIL.match(code[found.end() :] + \"\\n\" + below):\n            continue  # prose naming DEFINITIONS, not a module header\n",
+   "new": ""
+  },
+  {
+   "label": "AC10 the license text leaves the vendored header",
+   "expects": "test_the_vendored_header_carries_the_license_and_parses_as_comments",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        \"-- pursuant to, and subject to the license terms contained in, the Simplified BSD License set forth\\n\"\n",
+   "new": "        \"-- pursuant to, and subject to the license terms contained in, the license set forth\\n\"\n"
+  },
+  {
+   "label": "AC11 a component's DEFAULT value leaves the inventory",
+   "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            flags += f\"D={_value(c.default)}\" if c.has_default else \"\"\n",
+   "new": "            flags += \"D\" if c.has_default else \"\"\n"
+  },
+  {
+   "label": "AC12 an inline component type enters the inventory by name only",
+   "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return f\"{label}#{memo[key]}\"\n",
+   "new": "        return label\n"
+  },
+  {
+   "label": "AC13 a constraint leaves the inventory",
+   "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\" + (\n        \"\" if constraint is None else f\"({constraint})\"\n    )\n",
+   "new": "    head = f\"{cls}[{_tag(getattr(kind, 'tags', ()))}]\"\n"
+  },
+  {
+   "label": "AC14 an enumeration's root enters the inventory in source order",
+   "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))\n",
+   "new": "            root = kind.enumeration\n"
+  },
+  {
+   "label": "AC15 a recursion not broken by a Reference is shaped forever",
+   "expects": "test_a_recursive_type_has_a_finite_inventory",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if key in active:\n            return f\"{label}#cycle\"\n",
+   "new": "        if key in active and False:\n            return f\"{label}#cycle\"\n"
+  },
+  {
+   "label": "AC16 an import cycle's own verdict is overwritten",
+   "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            # A cycle through this module was refused, naming the cycle, while building dep.\n            if key in rows:\n                return\n",
+   "new": ""
+  },
+  {
+   "label": "AC17 an import resolves to the earliest source, not the latest",
+   "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return next((f\"{s}/{name}\" for s in reversed(sources) if f\"{s}/{name}\" in by_key), None)\n",
+   "new": "        return next((f\"{s}/{name}\" for s in sources if f\"{s}/{name}\" in by_key), None)\n"
+  },
+  {
+   "label": "AC18 an import resolves past its own source",
+   "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if own in by_key:\n            return own\n",
+   "new": ""
+  },
+  {
+   "label": "AC19 an unclassified refusal passes the census",
+   "expects": "test_red_the_census_refuses_a_moved_row_and_an_unclassified_one",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if row.get(\"construct\") == \"unclassified\" or row.get(\"stage\") == \"crash\":\n",
+   "new": "            if row.get(\"stage\") == \"crash\":\n"
+  },
+  {
+   "label": "AC20 a DefinedValue import is no longer named",
+   "expects": "test_each_construct_rule_names_its_own_witness",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            _before(r\"FROM\\s+[A-Z][A-Za-z0-9-]*\\s+[a-z][A-Za-z0-9-]*\\s*,?\\s*$\"),\n",
+   "new": "            _before(r\"FROM\\s+[A-Z][A-Za-z0-9-]*\\s*,?\\s*$\"),\n"
+  },
+  {
+   "label": "AC21 a wrapped comment is no longer named",
+   "expects": "test_each_construct_rule_names_its_own_witness",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        _all(_before(r\"^\\s*$\"), _here(r\"^\\s*[a-z][a-z ,.;:()'-]*$\")),\n",
+   "new": "        _all(_before(r\"^\\s*$\"), _here(r\"^\\s*[a-z][a-z ]*$\")),\n"
+  },
+  {
+   "label": "AC22 the inventory is not taken under the census's guard",
+   "expects": "test_a_crash_is_a_row_never_an_exception",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            lowered[key] = lower(nodes[key], imports)\n            digest = inventory_digest(lowered[key])\n",
+   "new": "            lowered[key] = lower(nodes[key], imports)\n            digest = None\n"
+  },
+  {
+   "label": "AC23 a pinned file name that leaves its source's directory is followed",
+   "expects": "test_red_a_missing_file_and_an_empty_pin_are_refused",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if len(pinned) != len(files) or any(\n            os.path.basename(f) != f or not f.endswith(\".asn1\") for f in files\n        ):\n            raise CorpusError(\n                f\"{source['id']}: a module file pinned twice, or not a plain .asn1 name\"\n            )\n",
+   "new": ""
+  }
+ ]
+}

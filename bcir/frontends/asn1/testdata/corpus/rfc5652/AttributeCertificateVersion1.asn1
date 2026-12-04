@@ -1,0 +1,81 @@
+-- A Code Component extracted from RFC 5652 (https://www.rfc-editor.org/rfc/rfc5652.txt).
+-- Only the RFC's form feeds, page footers and page headers are removed
+-- (bcir.frontends.asn1.corpus.extract_rfc_modules); the module text is otherwise verbatim.
+--
+-- Copyright (c) 2009 IETF Trust and the persons identified as authors of the code.
+-- All rights reserved.
+--
+-- Redistribution and use in source and binary forms, with or without modification, is permitted
+-- pursuant to, and subject to the license terms contained in, the Simplified BSD License set forth
+-- in Section 4.c of the IETF Trust's Legal Provisions Relating to IETF Documents
+-- (http://trustee.ietf.org/license-info).
+
+   AttributeCertificateVersion1
+       { iso(1) member-body(2) us(840) rsadsi(113549)
+         pkcs(1) pkcs-9(9) smime(16) modules(0) v1AttrCert(15) }
+
+   DEFINITIONS EXPLICIT TAGS ::=
+   BEGIN
+
+   -- EXPORTS All
+
+   IMPORTS
+
+     -- Imports from RFC 5280 [PROFILE], Appendix A.1
+           AlgorithmIdentifier, Attribute, CertificateSerialNumber,
+           Extensions, UniqueIdentifier
+              FROM PKIX1Explicit88
+                   { iso(1) identified-organization(3) dod(6)
+                     internet(1) security(5) mechanisms(5) pkix(7)
+                     mod(0) pkix1-explicit(18) }
+
+     -- Imports from RFC 5280 [PROFILE], Appendix A.2
+           GeneralNames
+              FROM PKIX1Implicit88
+                   { iso(1) identified-organization(3) dod(6)
+                     internet(1) security(5) mechanisms(5) pkix(7)
+                     mod(0) pkix1-implicit(19) }
+
+     -- Imports from RFC 3281 [ACPROFILE], Appendix B
+           AttCertValidityPeriod, IssuerSerial
+              FROM PKIXAttributeCertificate
+                   { iso(1) identified-organization(3) dod(6)
+                     internet(1) security(5) mechanisms(5) pkix(7)
+                     mod(0) attribute-cert(12) } ;
+
+   -- Definition extracted from X.509-1997 [X.509-97], but
+   -- different type names are used to avoid collisions.
+
+   AttributeCertificateV1 ::= SEQUENCE {
+     acInfo AttributeCertificateInfoV1,
+     signatureAlgorithm AlgorithmIdentifier,
+     signature BIT STRING }
+
+
+
+
+
+
+
+
+
+
+
+   AttributeCertificateInfoV1 ::= SEQUENCE {
+     version AttCertVersionV1 DEFAULT v1,
+     subject CHOICE {
+       baseCertificateID [0] IssuerSerial,
+         -- associated with a Public Key Certificate
+       subjectName [1] GeneralNames },
+         -- associated with a name
+     issuer GeneralNames,
+     signature AlgorithmIdentifier,
+     serialNumber CertificateSerialNumber,
+     attCertValidityPeriod AttCertValidityPeriod,
+     attributes SEQUENCE OF Attribute,
+     issuerUniqueID UniqueIdentifier OPTIONAL,
+     extensions Extensions OPTIONAL }
+
+   AttCertVersionV1 ::= INTEGER { v1(0) }
+
+   END -- of AttributeCertificateVersion1

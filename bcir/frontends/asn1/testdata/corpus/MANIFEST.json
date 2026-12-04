@@ -1,0 +1,540 @@
+{
+ "schema": "bcir.asn1.corpus.manifest/1",
+ "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). Sources in chronological order, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
+ "sources": [
+  {
+   "id": "rfc1155",
+   "title": "Structure and Identification of Management Information for TCP/IP-based Internets (SNMP SMI)",
+   "url": "https://www.rfc-editor.org/rfc/rfc1155.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 39693,
+   "sha256": "f38eead109607f99301b3608e189a6dcf3e0fbdc77f55b6e282dda4264698717",
+   "modules": [
+    {
+     "name": "RFC1155-SMI",
+     "sha256": "155e5ba7f5086aadc9d02193cf58b2c506b303cbc9a331c4092eaf9a838ef013"
+    }
+   ]
+  },
+  {
+   "id": "rfc1157",
+   "title": "A Simple Network Management Protocol (SNMP)",
+   "url": "https://www.rfc-editor.org/rfc/rfc1157.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 72876,
+   "sha256": "2a4c8547229ec9cb2806c56edb90cbaffb5128b95f4f35a440876927b56caca7",
+   "modules": [
+    {
+     "name": "RFC1157-SNMP",
+     "sha256": "875137348378c50314566b06404b0f639b48bf77852e9e5bb614cbc794ba057f"
+    }
+   ]
+  },
+  {
+   "id": "rfc2578",
+   "title": "Structure of Management Information Version 2 (SMIv2)",
+   "url": "https://www.rfc-editor.org/rfc/rfc2578.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 89864,
+   "sha256": "77ff4095516641cd3cedac996380b8cf442f3a8727a1ea4b27f03f4871d9bdbf",
+   "modules": [
+    {
+     "name": "SNMPv2-SMI",
+     "sha256": "3692fbdb36b9ec0bc5a661fa4c6084c752f67d9d88cd3949078313e679ad9f7f"
+    },
+    {
+     "name": "FIZBIN-MIB",
+     "sha256": "b86474c2c871798204799545a78746680aefc8f5a097658fd315c8e33635ef8b"
+    }
+   ]
+  },
+  {
+   "id": "rfc2985",
+   "title": "PKCS #9: Selected Object Classes and Attribute Types Version 2.0",
+   "url": "https://www.rfc-editor.org/rfc/rfc2985.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 70703,
+   "sha256": "0a7a760f5becd036f11a17d5a4b4ba831ef76b29d6f74922c320139bead580f1",
+   "modules": [
+    {
+     "name": "PKCS-9",
+     "sha256": "44be1e8b757ee5ca44947b4354dacf0e44a0236ab96f15770047eaf15ca02115"
+    }
+   ]
+  },
+  {
+   "id": "rfc2986",
+   "title": "PKCS #10: Certification Request Syntax Specification Version 1.7",
+   "url": "https://www.rfc-editor.org/rfc/rfc2986.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 27794,
+   "sha256": "9f93627442b9fa03b24336646ffdfb3f33ed8cfd575e6b984fddab5fe88d03c0",
+   "modules": [
+    {
+     "name": "PKCS-10",
+     "sha256": "0cb35b23003e3b07bb503a68a51f2c1afdc448605dacdfc4ad66b80bad84f451"
+    }
+   ]
+  },
+  {
+   "id": "rfc3161",
+   "title": "Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP)",
+   "url": "https://www.rfc-editor.org/rfc/rfc3161.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 54585,
+   "sha256": "39fd17644ff2d654bc83814a78b1c5b5e7517f496741f34ead5064943eb98240",
+   "modules": [
+    {
+     "name": "PKIXTSP",
+     "sha256": "68c2a4d17fd784e5d8587a2f0d58a1bc5420fd209c507338b87f6f2d59147333"
+    }
+   ]
+  },
+  {
+   "id": "rfc3412",
+   "title": "Message Processing and Dispatching for the Simple Network Management Protocol (SNMP)",
+   "url": "https://www.rfc-editor.org/rfc/rfc3412.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 95710,
+   "sha256": "f424f12923974b94a49ad62343c2d18b1bf6134e3916097e75f14590f793002e",
+   "modules": [
+    {
+     "name": "SNMP-MPD-MIB",
+     "sha256": "4d9184eb3898d85beb7127f972f7e110be578e21e662cb182c3fdeadce2f5a55"
+    },
+    {
+     "name": "SNMPv3MessageSyntax",
+     "sha256": "17043e858278e24fa7300a844bc0a1c9362b516f77b72c2b89513c85b820c9a6"
+    }
+   ]
+  },
+  {
+   "id": "rfc3416",
+   "title": "Version 2 of the Protocol Operations for the Simple Network Management Protocol (SNMP)",
+   "url": "https://www.rfc-editor.org/rfc/rfc3416.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 70043,
+   "sha256": "e310ccf5a9cbbcb6c47d2fc0b50316889588d85447c7be0d40ddf74be70c8ac8",
+   "modules": [
+    {
+     "name": "SNMPv2-PDU",
+     "sha256": "63725e40c709c456a792d5e8ebdc99e2bd30cbd7fb945491fa2a0b6dff820923"
+    }
+   ]
+  },
+  {
+   "id": "rfc4120",
+   "title": "The Kerberos Network Authentication Service (V5)",
+   "url": "https://www.rfc-editor.org/rfc/rfc4120.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 340314,
+   "sha256": "368d3cd1a4248e361799e3ebb2dbd124ec4fb14651e2188b77b392b66463f75b",
+   "modules": [
+    {
+     "name": "KerberosV5Spec2",
+     "sha256": "3cb625af41863debe69d0237815300932beecc92e214a87fd6d8c4c60e09b83c"
+    }
+   ]
+  },
+  {
+   "id": "rfc4511",
+   "title": "Lightweight Directory Access Protocol (LDAP): The Protocol",
+   "url": "https://www.rfc-editor.org/rfc/rfc4511.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 150116,
+   "sha256": "49c6aab64bd9835420f7fc83e9cc53fe7aea46de882daa4f99fafe20273b06fd",
+   "modules": [
+    {
+     "name": "Lightweight-Directory-Access-Protocol-V3",
+     "sha256": "165b4441d5ef6e6df45876c157aa3412aa555c7edfef9d049a6798d4ed82741f"
+    }
+   ]
+  },
+  {
+   "id": "rfc5280",
+   "title": "Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile",
+   "url": "https://www.rfc-editor.org/rfc/rfc5280.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 352580,
+   "sha256": "a2f2628c0a83b873fc4786abd921f9b2c02395954b655d190bf16b831633345d",
+   "modules": [
+    {
+     "name": "PKIX1Explicit88",
+     "sha256": "b1165f634aaa0bba758f0d461d73bc49d0594369c2645abee506a235073c0671"
+    },
+    {
+     "name": "PKIX1Implicit88",
+     "sha256": "ebd67aeb4fcbe58ec759938b6f2bbcf936e94e5acad5f30f6fbc6ff19c8c5a48"
+    }
+   ]
+  },
+  {
+   "id": "rfc5652",
+   "title": "Cryptographic Message Syntax (CMS)",
+   "url": "https://www.rfc-editor.org/rfc/rfc5652.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 126813,
+   "sha256": "dbd209ae7844031f51722c4d9e2d1fa3fff3081319851d581f914f5f0147f918",
+   "modules": [
+    {
+     "name": "CryptographicMessageSyntax2004",
+     "sha256": "22d8c4b8888bc53b2ad47b772bd7f0261e70ba3696d2a6e09681077f233dcc5f",
+     "file": "CryptographicMessageSyntax2004.asn1"
+    },
+    {
+     "name": "AttributeCertificateVersion1",
+     "sha256": "f193d45ebf25a6a58477a13b07478bdd48fac607a00ef9f6c181ae9d0879e880",
+     "file": "AttributeCertificateVersion1.asn1"
+    }
+   ],
+   "year": 2009
+  },
+  {
+   "id": "rfc5911",
+   "title": "New ASN.1 Modules for Cryptographic Message Syntax (CMS) and S/MIME",
+   "url": "https://www.rfc-editor.org/rfc/rfc5911.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 101576,
+   "sha256": "8d2fe1f11e2b84edd252b8268ba3efc9223fa31a9c18e63c436fb90d09b04a7b",
+   "modules": [
+    {
+     "name": "AlgorithmInformation-2009",
+     "sha256": "6b10ea6d8301fb37ba728bd6e4fdd993886948c2230e106bfb333d22f42cfde8",
+     "file": "AlgorithmInformation-2009.asn1"
+    },
+    {
+     "name": "CryptographicMessageSyntaxAlgorithms-2009",
+     "sha256": "dd86a97775ea02c3f142b8e51dcbcd52215d7e36e34d7f7bd7549a5c43965f51",
+     "file": "CryptographicMessageSyntaxAlgorithms-2009.asn1"
+    },
+    {
+     "name": "CMSAesRsaesOaep-2009",
+     "sha256": "28e0f105bc235e202329b4584c361dbc605b48a80c23ad37642ca597f3bd7db1",
+     "file": "CMSAesRsaesOaep-2009.asn1"
+    },
+    {
+     "name": "SecureMimeMessageV3dot1-2009",
+     "sha256": "42e46837f8d39f7920ec4d2070a7847f728d22af4cb1cf12d3ea937743c81d54",
+     "file": "SecureMimeMessageV3dot1-2009.asn1"
+    },
+    {
+     "name": "CryptographicMessageSyntax-2009",
+     "sha256": "4656d32e0e4f3cdd1420d1fd4eee072f4692080ce437b9173869980a404e9874",
+     "file": "CryptographicMessageSyntax-2009.asn1"
+    },
+    {
+     "name": "CMSFirmwareWrapper-2009",
+     "sha256": "f8c7fb553c27f200b1ba57426d5f32f6f9be49d5c520e30ee907a6a493806491",
+     "file": "CMSFirmwareWrapper-2009.asn1"
+    },
+    {
+     "name": "ERS",
+     "sha256": "1e424217872d946722cd35a5b4b62e05c7a8de27656c94fd95f93ef0ad8d562d",
+     "file": "ERS.asn1"
+    },
+    {
+     "name": "ExtendedSecurityServices-2009",
+     "sha256": "fc8cd1164a556271bd83201787f27bcc5d977024005ff68e8b25f268697a649d",
+     "file": "ExtendedSecurityServices-2009.asn1"
+    },
+    {
+     "name": "CMS-AuthEnvelopedData-2009",
+     "sha256": "7d4518716fe77d84f84300a99aedd940ca1cf7a46f88877a7ed3cfd7097e7df0",
+     "file": "CMS-AuthEnvelopedData-2009.asn1"
+    },
+    {
+     "name": "CMS-AES-CCM-and-AES-GCM-2009",
+     "sha256": "1c3234116b397e1d7c3773780032cccab3e2176e525cef6e3cb4ada6562f5add",
+     "file": "CMS-AES-CCM-and-AES-GCM-2009.asn1"
+    },
+    {
+     "name": "SMIMESymmetricKeyDistribution-2009",
+     "sha256": "783ca6e1cc018b47cbdfb28452a53eebc97de7349a8893d641d49305b954c6bf",
+     "file": "SMIMESymmetricKeyDistribution-2009.asn1"
+    }
+   ],
+   "year": 2010
+  },
+  {
+   "id": "rfc5912",
+   "title": "New ASN.1 Modules for the Public Key Infrastructure Using X.509 (PKIX)",
+   "url": "https://www.rfc-editor.org/rfc/rfc5912.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 216154,
+   "sha256": "32d508e114363baf6df01a8085d7a6f0515c65776801b3cb728aeed0843b18fc",
+   "modules": [
+    {
+     "name": "PKIX-CommonTypes-2009",
+     "sha256": "b15028ad6e70257754de9739bb87e9cf07901a445a5f28a7937f5c596bca8860",
+     "file": "PKIX-CommonTypes-2009.asn1"
+    },
+    {
+     "name": "AlgorithmInformation-2009",
+     "sha256": "e9eaa510e2361ce2716ad7c4e0eba7f213beb269d1bbe1c880f160f714561751",
+     "file": "AlgorithmInformation-2009.asn1"
+    },
+    {
+     "name": "OCSP-2009",
+     "sha256": "d0c7d03e479b9e2843c60ff2fe37d5ab27a3190545862cea3f39863db2480068",
+     "file": "OCSP-2009.asn1"
+    },
+    {
+     "name": "PKCS-10",
+     "sha256": "b4b90a9e89dee5b5f2b0f46d722bd569a46fe5a50e82340c08030235b269499f",
+     "file": "PKCS-10.asn1"
+    },
+    {
+     "name": "PKIXAlgs-2009",
+     "sha256": "0902558bfd843fdc9807e0646bc7420148274fec5d684711495b1c84dc5a559d",
+     "file": "PKIXAlgs-2009.asn1"
+    },
+    {
+     "name": "AttributeCertificateVersion1-2009",
+     "sha256": "979a4a1052dbbd36b71b23ed0bf8f929e41ea8d94872d3ba91a5e2c16c0da12b",
+     "file": "AttributeCertificateVersion1-2009.asn1"
+    },
+    {
+     "name": "PKIX1-PSS-OAEP-Algorithms-2009",
+     "sha256": "28beef4bbdda5cd0b158e6527314158173ced1b0a27c1e3fd2fc2dac6aa97e97",
+     "file": "PKIX1-PSS-OAEP-Algorithms-2009.asn1"
+    },
+    {
+     "name": "PKIXCMP-2009",
+     "sha256": "d9930fe044e90bdaafb9bf0404be20d1c617960c59beadebc8bc3111e7ee9398",
+     "file": "PKIXCMP-2009.asn1"
+    },
+    {
+     "name": "PKIXCRMF-2009",
+     "sha256": "c6c338762fbcf402f30f1f6afd33553abc05660bfa987621d769780849deeae1",
+     "file": "PKIXCRMF-2009.asn1"
+    },
+    {
+     "name": "SCVP-2009",
+     "sha256": "44b5ff8d5e1f5a7ba9afca3a5c2f447e5168e13fb0023bcef9b92c729d8ab354",
+     "file": "SCVP-2009.asn1"
+    },
+    {
+     "name": "EnrollmentMessageSyntax-2009",
+     "sha256": "3128a9ec1b4e457013d455fec036d49fa6a810428c893a6e3e024ba3306696f8",
+     "file": "EnrollmentMessageSyntax-2009.asn1"
+    },
+    {
+     "name": "PKIXAttributeCertificate-2009",
+     "sha256": "6b52842edf459bd32c77c09f4d93d23eedd6f8aa71166949c621102f1612d890",
+     "file": "PKIXAttributeCertificate-2009.asn1"
+    },
+    {
+     "name": "PKIX1Explicit-2009",
+     "sha256": "894bd044eca112ad5f8013bb29436a26372f6a6a5b7c198c5b8fd49734dbe52e",
+     "file": "PKIX1Explicit-2009.asn1"
+    },
+    {
+     "name": "PKIX1Implicit-2009",
+     "sha256": "79762f9cc96c28106670f09f51047a5483f5a23ab138241f5aaadac707c1fe9c",
+     "file": "PKIX1Implicit-2009.asn1"
+    },
+    {
+     "name": "PKIX-X400Address-2009",
+     "sha256": "eccb94de6435f30de25e402862e188fdfc2fdcd28e4796fddb96f205de036ef2",
+     "file": "PKIX-X400Address-2009.asn1"
+    }
+   ],
+   "year": 2010
+  },
+  {
+   "id": "rfc5958",
+   "title": "Asymmetric Key Packages",
+   "url": "https://www.rfc-editor.org/rfc/rfc5958.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 26671,
+   "sha256": "82778b9ce7b34f02b5ae9777bfb9e42579744aebd2e1479f476513864525af67",
+   "modules": [
+    {
+     "name": "AsymmetricKeyPackageModuleV1",
+     "sha256": "29b6ef9dc4538a7c98b36f3324c69d725bebdf91d39d85e4bb08beb840c4717f",
+     "file": "AsymmetricKeyPackageModuleV1.asn1"
+    }
+   ],
+   "year": 2010
+  },
+  {
+   "id": "rfc6268",
+   "title": "Additional New ASN.1 Modules for the Cryptographic Message Syntax (CMS) and the Public Key Infrastructure Using X.509 (PKIX)",
+   "url": "https://www.rfc-editor.org/rfc/rfc6268.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 55693,
+   "sha256": "cd7f4a202cdd725fff969eb3aa1f6d9411a1e3ffe08c503594e5b2ab5d9a89cb",
+   "modules": [
+    {
+     "name": "CompressedDataContent-2010",
+     "sha256": "d10a4fc5f8a9444dd49a20b051fefd51df1c1644cf963866ffedc1f98633e5fb",
+     "file": "CompressedDataContent-2010.asn1"
+    },
+    {
+     "name": "IPAddrAndASCertExtn-2010",
+     "sha256": "a929d36a3080d0b632cf894821e9ae7ff7fb844123d06e4b1e796271d6c7f6af",
+     "file": "IPAddrAndASCertExtn-2010.asn1"
+    },
+    {
+     "name": "BinarySigningTimeModule-2010",
+     "sha256": "4a51d3f45dcc0edeecac2931261fe24dab277e2b15d06a8821b2e222601629a0",
+     "file": "BinarySigningTimeModule-2010.asn1"
+    },
+    {
+     "name": "ContentCollectionModule-2010",
+     "sha256": "1c799447b722295fa9542c09d8f8c0aaf6cfcd3bb383b864e463ca21037068ee",
+     "file": "ContentCollectionModule-2010.asn1"
+    },
+    {
+     "name": "HMAC-2010",
+     "sha256": "2ac49b46233031230f9160ac910a93241dc64e10881582e1337699f231198447",
+     "file": "HMAC-2010.asn1"
+    },
+    {
+     "name": "WLANCertExtn-2010",
+     "sha256": "bffd11ac19f436e6017a04344c7282c7cca3122042e7c64134f3eaf271b2007b",
+     "file": "WLANCertExtn-2010.asn1"
+    },
+    {
+     "name": "CMS-AuthEnvelopedData-2010",
+     "sha256": "f6774e4231f2d588f05301352d98bf27392616a493a46513d05fadcfe0f074b2",
+     "file": "CMS-AuthEnvelopedData-2010.asn1"
+    },
+    {
+     "name": "CryptographicMessageSyntax-2010",
+     "sha256": "5c9fd73c7538c2bbbedfb023dba04ffc734881bf261965190023697da8591711",
+     "file": "CryptographicMessageSyntax-2010.asn1"
+    },
+    {
+     "name": "MultipleSignatures-2010",
+     "sha256": "2bae2fa9b2e2a4b93086d50a4efce49f932aee7317e29159755230c921cd7ebc",
+     "file": "MultipleSignatures-2010.asn1"
+    },
+    {
+     "name": "ModuleNumbers",
+     "sha256": "46f4b7268a90799944758431a5f100d3533730e6a1173ea339f4a1fcd67fe407",
+     "file": "ModuleNumbers.asn1"
+    }
+   ],
+   "year": 2011
+  },
+  {
+   "id": "rfc6960",
+   "title": "X.509 Internet Public Key Infrastructure Online Certificate Status Protocol - OCSP",
+   "url": "https://www.rfc-editor.org/rfc/rfc6960.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 82037,
+   "sha256": "7e63ffa1ea2ce2737d9aaf895a63776e9105ddbdfc97b8ae4029e3e825b4cdea",
+   "modules": [
+    {
+     "name": "OCSP-2013-88",
+     "sha256": "0f30b96903b30c4179605da91fae36d86d02e5c7fe7a4a60fc5a988ebab7e8d3",
+     "file": "OCSP-2013-88.asn1"
+    },
+    {
+     "name": "OCSP-2013-08",
+     "sha256": "b404be05e79d6b8594101757660973362079defd1592c96faca757d18a69365b",
+     "file": "OCSP-2013-08.asn1"
+    }
+   ],
+   "year": 2013
+  },
+  {
+   "id": "rfc7292",
+   "title": "PKCS #12: Personal Information Exchange Syntax v1.1",
+   "url": "https://www.rfc-editor.org/rfc/rfc7292.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 58991,
+   "sha256": "168ce6749ac36f9a03c105e29b968ebe6f0d77cefce0200857f1d82d7de6cbad",
+   "modules": [
+    {
+     "name": "PKCS-12",
+     "sha256": "920a8fa0a60ff6af96b0eb97ac11b895548faedd7f9621a88712a38838c872aa",
+     "file": "PKCS-12.asn1"
+    }
+   ],
+   "year": 2014
+  },
+  {
+   "id": "rfc8017",
+   "title": "PKCS #1: RSA Cryptography Specifications Version 2.2",
+   "url": "https://www.rfc-editor.org/rfc/rfc8017.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 154696,
+   "sha256": "1e72dc473d18df3fc5598cdc12795a9f18f36f1aef15abc23a55eb0d58151d11",
+   "modules": [
+    {
+     "name": "PKCS-1",
+     "sha256": "4291d89fc775db55a45bd82b94fca140841e0116f9e1905437d352dc4f710bfc",
+     "file": "PKCS-1.asn1"
+    }
+   ],
+   "year": 2016
+  },
+  {
+   "id": "rfc8018",
+   "title": "PKCS #5: Password-Based Cryptography Specification Version 2.1",
+   "url": "https://www.rfc-editor.org/rfc/rfc8018.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Simplified BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 80887,
+   "sha256": "cf96b02e68216f618ea33b20b49d476edba9d70f2333597ec516629d22971cda",
+   "modules": [
+    {
+     "name": "PKCS5v2-1",
+     "sha256": "b8fd06561131b40f5259806623c53cb2244d95e0b70e22f7edc7946200a63446",
+     "file": "PKCS5v2-1.asn1"
+    }
+   ],
+   "year": 2017
+  }
+ ],
+ "pending": [
+  {
+   "id": "3gpp",
+   "what": "3GPP control-plane modules: RRC (TS 38.331, TS 36.331), NGAP (TS 38.413), S1AP (TS 36.413)",
+   "why": "the 3GPP specification host is not reachable from the environment the corpus was built in; the modules are extracted from the specifications' text, under 3GPP's copyright notice, so they would be fetched by pin, not vendored"
+  },
+  {
+   "id": "etsi-its",
+   "what": "ETSI ITS messages: ITS-Container (TS 102 894-2), CAM (EN 302 637-2), DENM (EN 302 637-3)",
+   "why": "the ETSI forge is not reachable from the environment the corpus was built in; license to be reviewed when it is"
+  },
+  {
+   "id": "asn1c",
+   "what": "asn1c's test grammars (BSD-2-Clause)",
+   "why": "many are deliberate negative cases, each needing its own expected verdict; a later IF-1 slice"
+  },
+  {
+   "id": "asn1scc",
+   "what": "asn1scc's test grammars",
+   "why": "license not yet reviewed"
+  }
+ ],
+ "dropped": [
+  {
+   "id": "ieee-1609.2",
+   "what": "IEEE 1609.2 secured messages (WAVE)",
+   "why": "out of scope for BCIR, at the owner's direction (2026-12); ETSI ITS stays"
+  }
+ ]
+}

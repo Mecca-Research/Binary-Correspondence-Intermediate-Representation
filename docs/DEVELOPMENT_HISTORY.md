@@ -289,6 +289,61 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-04 — IF-1: the real-world grammar corpus.**
+  - `bcir/frontends/asn1/testdata/corpus/` holds the ASN.1 modules of twenty RFCs: PKIX and CMS in both
+    syntaxes (RFC 5280, 5652, 5911, 5912, 6268), S/MIME, the PKCS series (RFC 2985, 2986, 5958, 7292, 8017,
+    8018), OCSP (RFC 6960), TSP (RFC 3161), Kerberos (RFC 4120), LDAP (RFC 4511) and SNMP (RFC 1155, 1157,
+    2578, 3412, 3416). `MANIFEST.json` pins each source by URL, length and SHA-256, and each module extracted
+    from it by its own SHA-256.
+  - **Licenses first.** The nine RFCs published under the IETF Trust's Legal Provisions (since November 2008)
+    license their code components under the Simplified BSD License (TLP 4.e). Their modules are vendored, each
+    file starting with that license text and the RFC's copyright year (`LICENSE-IETF.txt`). The older RFCs'
+    extracted modules have no clear redistribution terms. They are never vendored: `tools/asn1/corpus.py
+    --sources DIR --fetch --check` fetches each by pin and holds what it extracts to the module pins. The
+    vendored files must be octet for octet what re-extraction from the pinned RFCs yields.
+  - **The census** (`CENSUS.json`) records, per module, its type-inventory digest or the front end's first
+    refusal and the construct it stands on. There are two sections: the vendored modules alone, which every
+    run re-checks offline, and all modules together, checked when the fetched sources are present. An import
+    resolves in its own source first, then in the latest source that carries the module.
+    - The type inventory is built from explicit fields, never a repr. It covers each type's class, tags,
+      constraint and members; an inline type is included in full, and a cycle is cut by name.
+    - Building it found two defects of its own. ENUMERATED is a tuple of pairs, not a map, so the first draft
+      crashed on it, outside the census's guard. And an import cycle's own verdict was overwritten by the
+      dependency's.
+  - **What the census found.** Three modules compile: Kerberos, SNMPv3's message syntax and PKIX's X.400
+    address module. Most of the rest are refused on a construct found in several modules:
+    - X.681's `TYPE-IDENTIFIER`;
+    - SEQUENCE value notation;
+    - object-set fields of a class;
+    - `IMPORTS ... FROM Module definedValue` (X.680 13.15);
+    - the 1988 PKIX modules' universal type names.
+
+    Almost every other refusal is an import of a refused module. The census also names X.208's `MACRO` and
+    unnamed components, and three source defects in the RFCs themselves: two comments wrapped onto a line
+    without their `--`, and a sample module's `TAGS` with no tag default.
+  - Every refused row names a construct. `bcir.frontends.asn1.corpus.CONSTRUCTS` is IF-2's open list: a rule
+    no row uses any longer is retired with its construct, and each rule has a witness module of its own.
+  - `bcir/tests/test_asn1_corpus.py` holds:
+    - the pins, and *RED*: an unpinned file, a changed octet, a missing file, an empty pin, and a source's
+      length, module set and module digests;
+    - the extraction across page breaks;
+    - the license header;
+    - the census;
+    - the inventory, which separates a tag, a flag, a DEFAULT value, a constraint and an inline type, ignores
+      the order assignments and enumeration roots are written in, and stays finite on a cycle.
+
+    `tools/testing/faults/asn1-corpus.json`: 22 injected defects, each caught by its own check. Three were
+    caught at first only by the wrong check, and their witnesses were strengthened: prose naming
+    `DEFINITIONS`, an import resolved past its own source, and a cycle no `Reference` breaks.
+  - **Left**:
+    - the 3GPP modules (RRC, NGAP, S1AP) and ETSI ITS (CAM, DENM, ITS-Container), whose hosts the corpus could
+      not reach;
+    - asn1c's grammars, which need a verdict per deliberate negative case;
+    - asn1scc's grammars, license not yet reviewed.
+
+    IEEE 1609.2 is dropped from IF-1 at the owner's direction; ETSI ITS stays, and the IF-9 ITS row needs no
+    1609.2 comparator.
+
 - **2026-12-03 — N10's generation session, as the planner reads it.**
   - `bcir_serve.c` writes `decode_session_module`'s module as the BKPI record `planner_abi.encode_input` writes
     (`bcir_session_input`), byte for byte: both prefill arms, the resources in first-reference order (a session
