@@ -161,7 +161,9 @@ size_t bcir_prom_float(double v, uint8_t out[BCIR_PROM_FLOAT_MAX]) {
   }
   if (neg) out[n++] = '-';
   if (!bexp && !mant) {
-    out[n++] = '0', out[n++] = '.', out[n++] = '0';
+    out[n++] = '0';
+    out[n++] = '.';
+    out[n++] = '0';
     return n;
   }
   uint64_t f = bexp ? mant | (UINT64_C(1) << 52) : mant;
@@ -170,14 +172,19 @@ size_t bcir_prom_float(double v, uint8_t out[BCIR_PROM_FLOAT_MAX]) {
   fbig r, s, mp, mm;
   if (e >= 0) {
     int edge = f == (UINT64_C(1) << 52);
-    fb_set(&r, f), fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);
+    fb_set(&r, f);
+    fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);
     fb_set(&s, edge ? 4u : 2u);
-    fb_set(&mp, 1u), fb_shl(&mp, (unsigned)e + (unsigned)edge);
-    fb_set(&mm, 1u), fb_shl(&mm, (unsigned)e);
+    fb_set(&mp, 1u);
+    fb_shl(&mp, (unsigned)e + (unsigned)edge);
+    fb_set(&mm, 1u);
+    fb_shl(&mm, (unsigned)e);
   } else {
     int edge = bexp > 1u && f == (UINT64_C(1) << 52);
-    fb_set(&r, f), fb_shl(&r, 1u + (unsigned)edge);
-    fb_set(&s, 1u), fb_shl(&s, (unsigned)(1 - e) + (unsigned)edge);
+    fb_set(&r, f);
+    fb_shl(&r, 1u + (unsigned)edge);
+    fb_set(&s, 1u);
+    fb_shl(&s, (unsigned)(1 - e) + (unsigned)edge);
     fb_set(&mp, edge ? 2u : 1u);
     fb_set(&mm, 1u);
   }
@@ -186,15 +193,28 @@ size_t bcir_prom_float(double v, uint8_t out[BCIR_PROM_FLOAT_MAX]) {
   int lg = e;
   for (uint64_t t = f; t > 1u; t >>= 1) lg++;
   int k = lg >= 0 ? (int)(((int64_t)lg * 78913) >> 18) - 1 : -(int)((((int64_t)-lg * 78914) + 262143) >> 18) - 1;
-  if (k >= 0) fb_mul_pow10(&s, (unsigned)k);
-  else fb_mul_pow10(&r, (unsigned)-k), fb_mul_pow10(&mp, (unsigned)-k), fb_mul_pow10(&mm, (unsigned)-k);
-  while (fb_high(&r, &mp, &s, even)) fb_mul_small(&s, 10u), k++;
+  if (k >= 0) {
+    fb_mul_pow10(&s, (unsigned)k);
+  } else {
+    fb_mul_pow10(&r, (unsigned)-k);
+    fb_mul_pow10(&mp, (unsigned)-k);
+    fb_mul_pow10(&mm, (unsigned)-k);
+  }
+  while (fb_high(&r, &mp, &s, even)) {
+    fb_mul_small(&s, 10u);
+    k++;
+  }
   uint8_t digits[24];
   int nd = 0;
   for (;;) {
-    fb_mul_small(&r, 10u), fb_mul_small(&mp, 10u), fb_mul_small(&mm, 10u);
+    fb_mul_small(&r, 10u);
+    fb_mul_small(&mp, 10u);
+    fb_mul_small(&mm, 10u);
     unsigned d = 0;
-    while (fb_cmp(&r, &s) >= 0) fb_sub(&r, &s), d++;
+    while (fb_cmp(&r, &s) >= 0) {
+      fb_sub(&r, &s);
+      d++;
+    }
     int c = fb_cmp(&r, &mm);
     int low = even ? c <= 0 : c < 0, high = fb_high(&r, &mp, &s, even);
     if (!low && !high) {
@@ -229,13 +249,15 @@ size_t bcir_prom_float(double v, uint8_t out[BCIR_PROM_FLOAT_MAX]) {
     out[n++] = (uint8_t)('0' + x / 10 % 10);
     out[n++] = (uint8_t)('0' + x % 10);
   } else if (k <= 0) {
-    out[n++] = '0', out[n++] = '.';
+    out[n++] = '0';
+    out[n++] = '.';
     for (int i = 0; i < -k; i++) out[n++] = '0';
     for (int i = 0; i < nd; i++) out[n++] = (uint8_t)('0' + digits[i]);
   } else if (k >= nd) {
     for (int i = 0; i < nd; i++) out[n++] = (uint8_t)('0' + digits[i]);
     for (int i = nd; i < k; i++) out[n++] = '0';
-    out[n++] = '.', out[n++] = '0';
+    out[n++] = '.';
+    out[n++] = '0';
   } else {
     for (int i = 0; i < nd; i++) {
       if (i == k) out[n++] = '.';
@@ -254,7 +276,7 @@ static int fb_bitlen(const fbig *a) {
   return b;
 }
 
-static int fb_bit(const fbig *a, int i) { return i / 32 < a->n ? (int)((a->w[i / 32] >> (i % 32)) & 1u) : 0; }
+static int fb_bit(const fbig *a, int i) { return i >= 0 && i / 32 < a->n ? (int)((a->w[i / 32] >> (i % 32)) & 1u) : 0; }
 
 static void fb_shr(fbig *a, unsigned bits) {
   unsigned words = bits / 32u, sh = bits % 32u;
@@ -268,7 +290,8 @@ static void fb_shr(fbig *a, unsigned bits) {
 
 /* q = a / b, r = a % b (b nonzero), by shift and subtract */
 static void fb_divmod(const fbig *a, const fbig *b, fbig *q, fbig *r) {
-  fb_set(q, 0u), fb_set(r, 0u);
+  fb_set(q, 0u);
+  fb_set(r, 0u);
   for (int i = fb_bitlen(a) - 1; i >= 0; i--) {
     fb_shl(r, 1u);
     if (fb_bit(a, i)) {
@@ -310,6 +333,11 @@ static void fb_isqrt(const fbig *a, fbig *y, int *exact) {
 /* the 53-bit mantissa of a (bitlen >= 54), rounded half to even with `sticky` the bits below a; *drop the bits shed */
 static uint64_t fb_round53(const fbig *a, int sticky, int *drop) {
   int len = fb_bitlen(a), d = len - 53;
+  if (d <= 0) { /* 53 bits or fewer: exact. Both callers pass more (the quotient 65 bits and more, the root 56), so
+                 * the sticky bits, which would need the fraction's own, are never needed here; total all the same */
+    *drop = d;
+    return ((uint64_t)(a->n ? a->w[0] : 0u) | ((uint64_t)(a->n > 1 ? a->w[1] : 0u) << 32)) << -d;
+  }
   fbig m;
   fb_copy(&m, a);
   fb_shr(&m, (unsigned)d);
@@ -317,7 +345,10 @@ static uint64_t fb_round53(const fbig *a, int sticky, int *drop) {
   int half = fb_bit(a, d - 1), below = sticky;
   for (int i = 0; !below && i < d - 1; i++) below = fb_bit(a, i);
   if (half && (below || (mant & 1u))) mant++;
-  if (mant >> 53) mant >>= 1, d++;
+  if (mant >> 53) {
+    mant >>= 1;
+    d++;
+  }
   *drop = d;
   return mant;
 }
@@ -334,7 +365,8 @@ int bcir_prom_derive(const int64_t *values, size_t n, bcir_prom_derived *out) {
   if (!n) return BCIR_PROM_OK; /* empty_metrics: count 0, nothing else */
   int64_t lo = values[0], hi = values[0];
   fbig sum, sq, t, x;
-  fb_set(&sum, 0u), fb_set(&sq, 0u);
+  fb_set(&sum, 0u);
+  fb_set(&sq, 0u);
   for (size_t k = 0; k < n; k++) {
     uint64_t v = (uint64_t)values[k];
     if (values[k] < lo) lo = values[k];
@@ -368,7 +400,10 @@ int bcir_prom_derive(const int64_t *values, size_t n, bcir_prom_derived *out) {
   uint64_t m = fb_round53(&q, r.n != 0, &drop);
   int e = drop - 128; /* the quotient is m * 2^e */
   /* its square root correctly rounded: m * 2^e with e even, scaled by 2^60 so the root has 56 bits and more */
-  if (e & 1) m <<= 1, e--;
+  if (e & 1) {
+    m <<= 1;
+    e--;
+  }
   fb_set(&x, m);
   fb_shl(&x, 60u);
   int exact = 0;
@@ -587,6 +622,13 @@ static void derived_rows(writer *w, const bcir_prom_derived *rows, size_t n) {
   }
 }
 
+/* Whether the witness carries frame evidence: each frame counter is evidence by itself, so the frame counters and
+ * the frame-order gauge are written once any is nonzero (the exposition and the OTLP payload alike). */
+static int frame_evidence(const bcir_prom_witness *wit) {
+  return wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||
+         wit->frames_duplicated;
+}
+
 static void render(writer *w, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
                    const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
                    size_t n_sens, const bcir_prom_witness *wit) {
@@ -632,9 +674,7 @@ static void render(writer *w, const bcir_prom_series *series, size_t n, bcir_pro
           wit->rejected, channel);
   counter(w, "telemetry_dropped", "Telemetry records evicted upstream before read (ring overwrite / suppression).",
           wit->dropped, channel);
-  int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||
-               wit->frames_duplicated;
-  if (frames) {
+  if (frame_evidence(wit)) {
     counter(w, "telemetry_frames_accepted", "BTLM telemetry frames that passed flags/version/length/CRC validation.",
             wit->frames_accepted, channel);
     counter(w, "telemetry_frames_rejected",
@@ -675,7 +715,11 @@ static void jtext(writer *w, bcir_prom_text t) {
     } else {
       uint32_t units[2] = {cp, 0};
       int nu = 1;
-      if (cp > 0xFFFFu) units[0] = 0xD800u + ((cp - 0x10000u) >> 10), units[1] = 0xDC00u + ((cp - 0x10000u) & 0x3FFu), nu = 2;
+      if (cp > 0xFFFFu) { /* past the BMP: a surrogate pair */
+        units[0] = 0xD800u + ((cp - 0x10000u) >> 10);
+        units[1] = 0xDC00u + ((cp - 0x10000u) & 0x3FFu);
+        nu = 2;
+      }
       for (int u = 0; u < nu; u++) {
         uint8_t e[6] = {'\\', 'u', (uint8_t)hex[(units[u] >> 12) & 15u], (uint8_t)hex[(units[u] >> 8) & 15u],
                         (uint8_t)hex[(units[u] >> 4) & 15u], (uint8_t)hex[units[u] & 15u]};
@@ -851,9 +895,7 @@ static void render_otlp(writer *w, const bcir_prom_series *series, size_t n, bci
     jwitness_sum(w, &first, "accepted", wit->accepted, channel);
     jwitness_sum(w, &first, "rejected", wit->rejected, channel);
     jwitness_sum(w, &first, "dropped", wit->dropped, channel);
-    int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||
-                 wit->frames_duplicated;
-    if (frames) {
+    if (frame_evidence(wit)) {
       jwitness_sum(w, &first, "frames_accepted", wit->frames_accepted, channel);
       jwitness_sum(w, &first, "frames_rejected", wit->frames_rejected, channel);
       jwitness_sum(w, &first, "frames_missing", wit->frames_missing, channel);
@@ -900,6 +942,43 @@ int bcir_prom_otlp(const bcir_prom_series *series, size_t n, bcir_prom_text chan
   return write_any(1, series, n, channel, derived, n_derived, sens, n_sens, witness, out, cap, len);
 }
 
+/* The series' own laws, every writer's, in the oracle's order: a reading carries its definition; a NULL name of a
+ * nonzero length is a NULL argument, refused before its bytes are ordered (every name before it passed this test, so
+ * the comparison reads none it does not hold; an invalid UTF-8 name is bytes, ordered as any, and refused after);
+ * the names strictly ascending. */
+static int check_series(const bcir_prom_series *series, size_t n) {
+  for (size_t k = 0; k < n; k++) {
+    const bcir_prom_series *s = &series[k];
+    if (s->available && !s->has_definition) return BCIR_PROM_ERR_ARG;
+    if (!s->name.p && s->name.n) return BCIR_PROM_ERR_ARG;
+    if (k && !bytes_lt(series[k - 1u].name, s->name)) return BCIR_PROM_ERR_ORDER;
+  }
+  return BCIR_PROM_OK;
+}
+
+enum { MODE_PROM = 0, MODE_OTLP = 1, MODE_REDFISH = 2 };
+
+static void render_redfish(writer *w, const bcir_prom_series *series, size_t n, bcir_prom_text id, bcir_prom_text ts);
+
+/* Every writer's two passes: the text measured, then written when it fits (*len its length either way). */
+static int emit(int mode, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
+                const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens, size_t n_sens,
+                const bcir_prom_witness *witness, bcir_prom_text id, bcir_prom_text ts, uint8_t *out, size_t cap,
+                size_t *len) {
+  writer w = {0, 0};
+  for (int pass = 0; pass < 2; pass++) {
+    if (mode == MODE_REDFISH) render_redfish(&w, series, n, id, ts);
+    else if (mode == MODE_OTLP) render_otlp(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
+    else render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
+    if (pass) break;
+    *len = w.len;
+    if (w.len > cap) return BCIR_PROM_ERR_SPACE;
+    w.out = out;
+    w.len = 0;
+  }
+  return BCIR_PROM_OK;
+}
+
 static int write_any(int otlp, const bcir_prom_series *series, size_t n, bcir_prom_text channel,
                      const bcir_prom_derived *derived, size_t n_derived, const bcir_prom_sensitivity *sens,
                      size_t n_sens, const bcir_prom_witness *witness, uint8_t *out, size_t cap, size_t *len) {
@@ -910,15 +989,11 @@ static int write_any(int otlp, const bcir_prom_series *series, size_t n, bcir_pr
     if (!derived[k].field.p && derived[k].field.n) return BCIR_PROM_ERR_ARG;
     if (k && !bytes_lt(derived[k - 1u].field, derived[k].field)) return BCIR_PROM_ERR_ORDER;
   }
+  int st = check_series(series, n);
+  if (st != BCIR_PROM_OK) return st;
   int utf8 = text_ok(channel);
   for (size_t k = 0; k < n; k++) {
     const bcir_prom_series *s = &series[k];
-    if (s->available && !s->has_definition) return BCIR_PROM_ERR_ARG;
-    /* a NULL name of a nonzero length is a NULL argument, refused before its bytes are ordered: every name before it
-     * passed this test, so the comparison reads none it does not hold (an invalid UTF-8 name is bytes, ordered as
-     * any, and refused below) */
-    if (!s->name.p && s->name.n) return BCIR_PROM_ERR_ARG;
-    if (k && !bytes_lt(series[k - 1u].name, s->name)) return BCIR_PROM_ERR_ORDER;
     utf8 = utf8 && text_ok(s->name);
     if (s->has_definition)
       utf8 = utf8 && text_ok(s->definition_name) && text_ok(s->description) && text_ok(s->cost_dim) &&
@@ -927,17 +1002,8 @@ static int write_any(int otlp, const bcir_prom_series *series, size_t n, bcir_pr
   for (size_t k = 0; k < n_sens; k++) utf8 = utf8 && text_ok(sens[k].signal);
   for (size_t k = 0; k < n_derived; k++) utf8 = utf8 && text_ok(derived[k].field);
   if (!utf8) return BCIR_PROM_ERR_UTF8;
-  writer w = {0, 0};
-  for (int pass = 0; pass < 2; pass++) { /* measured, then written when it fits */
-    if (otlp) render_otlp(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
-    else render(&w, series, n, channel, derived, n_derived, sens, n_sens, witness);
-    if (pass) break;
-    *len = w.len;
-    if (w.len > cap) return BCIR_PROM_ERR_SPACE;
-    w.out = out;
-    w.len = 0;
-  }
-  return BCIR_PROM_OK;
+  return emit(otlp ? MODE_OTLP : MODE_PROM, series, n, channel, derived, n_derived, sens, n_sens, witness, t_of(""),
+              t_of(""), out, cap, len);
 }
 
 /* ---- the Redfish MetricReport ------------------------------------------------------------------------------------- */
@@ -983,23 +1049,15 @@ int bcir_prom_redfish(const bcir_prom_series *series, size_t n, bcir_prom_text r
   if (len) *len = 0;
   if (!len || (!series && n) || (!out && cap) || (!report_id.p && report_id.n) || (!timestamp.p && timestamp.n))
     return BCIR_PROM_ERR_ARG;
+  int st = check_series(series, n);
+  if (st != BCIR_PROM_OK) return st;
   int utf8 = text_ok(report_id) && text_ok(timestamp);
   for (size_t k = 0; k < n; k++) {
     const bcir_prom_series *s = &series[k];
-    if (s->available && !s->has_definition) return BCIR_PROM_ERR_ARG;
-    if (!s->name.p && s->name.n) return BCIR_PROM_ERR_ARG;
-    if (k && !bytes_lt(series[k - 1u].name, s->name)) return BCIR_PROM_ERR_ORDER;
     utf8 = utf8 && text_ok(s->name);
     if (s->available)
       utf8 = utf8 && text_ok(s->definition_name) && text_ok(s->cost_dim) && text_ok(s->provenance) && text_ok(s->unit);
   }
   if (!utf8) return BCIR_PROM_ERR_UTF8;
-  writer w = {0, 0};
-  render_redfish(&w, series, n, report_id, timestamp);
-  *len = w.len;
-  if (w.len > cap) return BCIR_PROM_ERR_SPACE;
-  w.out = out;
-  w.len = 0;
-  render_redfish(&w, series, n, report_id, timestamp);
-  return BCIR_PROM_OK;
+  return emit(MODE_REDFISH, series, n, t_of(""), NULL, 0, NULL, 0, NULL, report_id, timestamp, out, cap, len);
 }

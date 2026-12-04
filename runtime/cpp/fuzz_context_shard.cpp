@@ -495,9 +495,9 @@ void certify(Cursor &c, const bcir_host_allocator *al, bool failing) {
   bcir_cs_catalog_free(nullptr, &cat2);
   HOLD(sha_hex(ctext) == a.catalog_sha256 && std::string(a.shard_sha256) == mdig);
   HOLD(std::string(a.selector_sha256) == selector && std::string(a.previous_shard_sha256) == cur);
-  std::string token = "{\"catalog\":\"" + sha_hex(ctext) + "\",\"generation\":" + std::to_string(act) +
+  std::string rollback = "{\"catalog\":\"" + sha_hex(ctext) + "\",\"generation\":" + std::to_string(act) +
                       ",\"next\":\"" + mdig + "\",\"previous\":\"" + cur + "\",\"selector\":\"" + selector + "\"}";
-  HOLD(sha_hex(token) == a.rollback_token_sha256 && a.activation_generation == act);
+  HOLD(sha_hex(rollback) == a.rollback_token_sha256 && a.activation_generation == act);
   std::string atext = json_text(activation_json, &a);
   bcir_cs_activation back;
   HOLD(bcir_cs_activation_read(u8(atext), atext.size(), nullptr, &back, diag, sizeof diag) == BCIR_CS_OK);

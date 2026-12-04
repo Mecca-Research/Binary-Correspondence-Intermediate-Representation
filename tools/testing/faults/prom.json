@@ -131,15 +131,15 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR18 the frame counters always written",
    "path": "runtime/c/bcir_prom.c",
-   "old": "  if (frames) {\n    counter(w, \"telemetry_frames_accepted\"",
+   "old": "  if (frame_evidence(wit)) {\n    counter(w, \"telemetry_frames_accepted\"",
    "new": "  if (1) {\n    counter(w, \"telemetry_frames_accepted\""
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR19 a missing frame not frame evidence",
    "path": "runtime/c/bcir_prom.c",
-   "old": "  int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||",
-   "new": "  int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_reordered ||"
+   "old": "  return wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||",
+   "new": "  return wit->frames_accepted || wit->frames_rejected || wit->frames_reordered ||"
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
@@ -229,8 +229,8 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR32 repr's narrower lower gap at a binade's edge ignored",
    "path": "runtime/c/bcir_prom.c",
-   "old": "    int edge = f == (UINT64_C(1) << 52);\n    fb_set(&r, f), fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);",
-   "new": "    int edge = 0;\n    fb_set(&r, f), fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);"
+   "old": "    int edge = f == (UINT64_C(1) << 52);\n    fb_set(&r, f);\n    fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);",
+   "new": "    int edge = 0;\n    fb_set(&r, f);\n    fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);"
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
@@ -250,7 +250,7 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR35 repr's '.0' dropped from a whole number",
    "path": "runtime/c/bcir_prom.c",
-   "old": "    for (int i = nd; i < k; i++) out[n++] = '0';\n    out[n++] = '.', out[n++] = '0';",
+   "old": "    for (int i = nd; i < k; i++) out[n++] = '0';\n    out[n++] = '.';\n    out[n++] = '0';",
    "new": "    for (int i = nd; i < k; i++) out[n++] = '0';"
   },
   {
@@ -327,8 +327,8 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR47 OTLP: a code point past the BMP one escape",
    "path": "runtime/c/bcir_prom.c",
-   "old": "      if (cp > 0xFFFFu) units[0] = 0xD800u",
-   "new": "      if (cp > 0x10FFFFu) units[0] = 0xD800u"
+   "old": "      if (cp > 0xFFFFu) { /* past the BMP: a surrogate pair */",
+   "new": "      if (cp > 0x10FFFFu) { /* past the BMP: a surrogate pair */"
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
@@ -383,7 +383,7 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR55 OTLP: the frame-order gauge without frame evidence",
    "path": "runtime/c/bcir_prom.c",
-   "old": "    if (frames) {\n      jwitness_sum(w, &first, \"frames_accepted\"",
+   "old": "    if (frame_evidence(wit)) {\n      jwitness_sum(w, &first, \"frames_accepted\"",
    "new": "    if (1) {\n      jwitness_sum(w, &first, \"frames_accepted\""
   },
   {
