@@ -34,8 +34,8 @@
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
    "label": "RC4 a label at the cap cut",
    "path": "runtime/c/bcir_kplan.c",
-   "old": "        if (kp_lt(B->cap[t], nw[2u + t])) over = 1; /* R(pi) would exceed B: cut */",
-   "new": "        if (!kp_lt(nw[2u + t], B->cap[t])) over = 1; /* R(pi) would exceed B: cut */"
+   "old": "        if (!B->uncapped && kp_lt(B->cap[t], nw[2u + t])) over = 1; /* R(pi) would exceed B: cut */",
+   "new": "        if (!B->uncapped && !kp_lt(nw[2u + t], B->cap[t])) over = 1; /* R(pi) would exceed B: cut */"
   },
   {
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
@@ -76,8 +76,8 @@
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
    "label": "RC10 the plan's rows read off the wrong label",
    "path": "runtime/c/bcir_kplan.c",
-   "old": "      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);",
-   "new": "      x->s[x->L.chosen + j] = (uint8_t)(kp_lab(B, best)[1].lo >> 32);"
+   "old": "    uint64_t meta = kp_lab(B, e)[1].lo;",
+   "new": "    uint64_t meta = kp_lab(B, start)[1].lo;"
   },
   {
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
@@ -139,8 +139,8 @@
    "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
    "label": "RC19 the front's ties kept last",
    "path": "runtime/c/bcir_kplan.c",
-   "old": "  return a < b;\n}\n\n/* bcir_kp_pareto's answer",
-   "new": "  return a > b;\n}\n\n/* bcir_kp_pareto's answer"
+   "old": "  return a < b;\n}\n\n/* The plan a label of the last column names",
+   "new": "  return a > b;\n}\n\n/* The plan a label of the last column names"
   },
   {
    "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
@@ -174,8 +174,8 @@
    "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
    "label": "RC24 a front plan's path read off the wrong label",
    "path": "runtime/c/bcir_kplan.c",
-   "old": "      uint64_t meta = kp_lab(B, e)[1].lo;\n      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);\n      e = (size_t)(uint32_t)meta;\n    }\n    bcir_status st = kp_write(x, in, kp_lab(B, next)[0]",
-   "new": "      uint64_t meta = kp_lab(B, e == next ? B->prev_lo : e)[1].lo;\n      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);\n      e = (size_t)(uint32_t)meta;\n    }\n    bcir_status st = kp_write(x, in, kp_lab(B, next)[0]"
+   "old": "    kp_walk_back(x, in, B, next);",
+   "new": "    kp_walk_back(x, in, B, B->prev_lo);"
   }
  ]
 }

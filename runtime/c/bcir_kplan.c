@@ -1176,6 +1176,17 @@ static int kp_before(const kp_budget *B, size_t a, size_t b) {
   return a < b;
 }
 
+/* The plan a label of the last column names: each claim's row, read back through the labels' parents (a label's
+ * low meta word is its row << 32 | its parent's index). The budgeted plan's and every plan of the front's. */
+static void kp_walk_back(kp_ctx *x, const bcir_kp_input *in, const kp_budget *B, size_t start) {
+  size_t e = start;
+  for (uint32_t j = in->n_claims; j-- > 0;) {
+    uint64_t meta = kp_lab(B, e)[1].lo;
+    x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);
+    e = (size_t)(uint32_t)meta;
+  }
+}
+
 /* bcir_kp_pareto's answer, rcsp.pareto_plans' front: the last column's labels in the stable (score, resources)
  * order, each kept unless one before it in that order dominates it (`_insert` over the sorted labels never
  * removes one it kept: a label after another dominates it only when the two are equal), one realization each,
@@ -1212,12 +1223,7 @@ static bcir_status kp_front(kp_ctx *x, const bcir_kp_input *in, kp_budget *B, ui
       if (kp_lab(B, e)[1].hi && (last == SIZE_MAX || kp_before(B, last, e)) &&
           (next == SIZE_MAX || kp_before(B, e, next)))
         next = e;
-    size_t e = next;
-    for (uint32_t j = in->n_claims; j-- > 0;) {
-      uint64_t meta = kp_lab(B, e)[1].lo;
-      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);
-      e = (size_t)(uint32_t)meta;
-    }
+    kp_walk_back(x, in, B, next);
     bcir_status st = kp_write(x, in, kp_lab(B, next)[0], out + k * need, need);
     if (st != BCIR_OK) {
       kp_zero(out, cap);
@@ -1433,13 +1439,7 @@ static bcir_status kp_run(const bcir_kp_input *in, kp_budget *B, void *scratch, 
       if (kp_lex_lt(B, kp_lab(B, e), kp_lab(B, best))) best = e;
     const kp_u128 *won = kp_lab(B, best);
     score = won[0];
-    size_t e = best;
-    for (uint32_t j = in->n_claims; j-- > 0;) {
-      const kp_u128 *lab = kp_lab(B, e);
-      uint64_t meta = lab[1].lo;
-      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);
-      e = (size_t)(uint32_t)meta;
-    }
+    kp_walk_back(x, in, B, best);
   } else if (in->n_claims) {
     unsigned b = 0;
     for (unsigned i = 1; i < prev_rows; i++)
