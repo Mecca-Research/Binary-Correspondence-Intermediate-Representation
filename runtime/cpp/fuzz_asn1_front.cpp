@@ -42,16 +42,11 @@ void *operator new(std::size_t n) {
   if (void *p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc();
 }
-void *operator new(std::size_t n, std::align_val_t a) {
-  if (g_watching) g_global_news++;
-  std::size_t al = static_cast<std::size_t>(a);
-  if (void *p = std::aligned_alloc(al, (n + al - 1) / al * al)) return p;
-  throw std::bad_alloc();
-}
+// The aligned forms are the runtime's own, left paired with its aligned delete (MinGW's frees with _aligned_free);
+// the default memory resource, which is where an aligned request from a polymorphic allocator goes, is watched
+// beside them.
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete(void *p, std::size_t) noexcept { std::free(p); }
-void operator delete(void *p, std::align_val_t) noexcept { std::free(p); }
-void operator delete(void *p, std::size_t, std::align_val_t) noexcept { std::free(p); }
 #endif
 
 namespace {

@@ -318,8 +318,10 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     which is the global heap. So `S name = take().text;`, a string returned by copy, a `?:` with a copy on one side, or
     a class record copied whole put the parse's longer strings outside the caller's allocator. The
     every-allocation-refused contract could not see that.
-    - The witness: the contracts replace `operator new` and count it around each call, over modules whose names pass
-      any inline buffer. It counted 10 to 3,010 per call.
+    - The witness: the contracts count, around each call, every plain `operator new` and every use of the default
+      memory resource, over modules whose names pass any inline buffer. It counted 10 to 3,010 per call. The
+      runtime's aligned `operator new` is left in place, since MinGW pairs it with `_aligned_free`. Windows CI found
+      that, when MinGW's runtime turned out to have no `std::aligned_alloc`.
     - The fix: the port's string and vector types now delete their copy constructors, so every copy names its arena.
       The compiler then named the last three sites itself.
     - The fuzz target watches the global heap too: the default resource under libFuzzer, whose runtime allocates

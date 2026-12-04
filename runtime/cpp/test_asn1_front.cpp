@@ -9,19 +9,22 @@
 // is one line, `STATUS LENGTH OUT`: the facade's status, `*out_len`, and the octets it wrote, in hex (`-` for none).
 // bcir/tests/test_cpp_asn1_front.py writes the cases and holds the answers to `print_module(parse_module(...))`.
 //===----------------------------------------------------------------------===//
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory_resource>
 #include <new>
 #include <string>
 #include <vector>
 
 #include "bcir_asn1_front.h"
 
-// The global heap, watched: while `g_watching`, every operator new counts. The facade allocates from its caller's
-// allocator alone (and libc's, for a NULL one), so a call watched counts none -- not a string copied with the default
-// memory resource (a polymorphic allocator copied by a copy constructor is the default one), nor a std::string.
+// The global heap, watched: while `g_watching`, every operator new counts, and so does every use of the default
+// memory resource (`Watched` below). The facade allocates from its caller's allocator alone (and libc's, for a NULL
+// one), so a call watched counts none -- not a string copied with the default memory resource (a polymorphic
+// allocator copied by a copy constructor is the default one), nor a std::string.
 static std::size_t g_global_news = 0;
 static bool g_watching = false;
 void *operator new(std::size_t n) {
@@ -29,18 +32,24 @@ void *operator new(std::size_t n) {
   if (void *p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc();
 }
-void *operator new(std::size_t n, std::align_val_t a) {
-  if (g_watching) g_global_news++;
-  std::size_t al = static_cast<std::size_t>(a);
-  if (void *p = std::aligned_alloc(al, (n + al - 1) / al * al)) return p;
-  throw std::bad_alloc();
-}
+// The aligned forms are the runtime's own, left paired with its aligned delete (MinGW's frees with _aligned_free);
+// the default memory resource, which is where an aligned request from a polymorphic allocator goes, is watched
+// beside them.
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete(void *p, std::size_t) noexcept { std::free(p); }
-void operator delete(void *p, std::align_val_t) noexcept { std::free(p); }
-void operator delete(void *p, std::size_t, std::align_val_t) noexcept { std::free(p); }
 
 namespace {
+
+struct Watched final : std::pmr::memory_resource {
+  void *do_allocate(std::size_t n, std::size_t a) override {
+    if (g_watching) g_global_news++;
+    return std::pmr::new_delete_resource()->allocate(n, a);
+  }
+  void do_deallocate(void *p, std::size_t n, std::size_t a) override {
+    std::pmr::new_delete_resource()->deallocate(p, n, a);
+  }
+  bool do_is_equal(const std::pmr::memory_resource &other) const noexcept override { return this == &other; }
+};
 
 int failures = 0;
 #define CHECK(cond)                                                       \
@@ -389,11 +398,14 @@ void test_no_allocation_outside_the_callers() {
     for (const bcir_host_allocator *a : {static_cast<const bcir_host_allocator *>(nullptr),
                                          static_cast<const bcir_host_allocator *>(&al)}) {
       std::size_t len = 0;
+      static Watched watched;
+      std::pmr::memory_resource *was = std::pmr::set_default_resource(&watched);
       g_global_news = 0;
       g_watching = true;
       bcir_af_status s = bcir_asn1_print_module(text.data(), text.size(), "a-long-source-name.asn1", a, out.data(),
                                                 out.size(), &len);
       g_watching = false;
+      std::pmr::set_default_resource(was);
       CHECK(s == (text == refused || text == texts[4] ? BCIR_AF_ERR_SYNTAX : BCIR_AF_OK));
       CHECK(g_global_news == 0);
       if (g_global_news) std::printf("  %zu global allocations reading %.40s\n", g_global_news, text.c_str());
@@ -412,7 +424,10 @@ int main(int argc, char **argv) {
       return 2;
     }
     std::string line;
-    while (std::getline(in, line)) std::printf("%s\n", answer(line).c_str());
+    while (std::getline(in, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();  // a case file written with CRLF line ends
+      std::printf("%s\n", answer(line).c_str());
+    }
     return 0;
   }
   test_the_oracles_text();

@@ -117,7 +117,8 @@ def _unescaped(words: str) -> str:
 
 def _answers(exe: str, tmp: str, cases: list[tuple[str, str]]) -> list[tuple[int, str]]:
     path = os.path.join(tmp, "cases.txt")
-    with open(path, "w", encoding="ascii") as fh:
+    # LF on every host: the driver reads octets, and a text-mode write on Windows ends each line CRLF
+    with open(path, "w", encoding="ascii", newline="\n") as fh:
         for source, text in cases:
             fh.write(
                 source.encode("utf-8").hex() + " " + (text.encode("utf-8").hex() or "-") + "\n"
