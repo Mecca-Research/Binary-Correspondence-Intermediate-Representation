@@ -37,7 +37,9 @@
 static std::size_t g_global_news = 0;
 static bool g_watching = false;
 #ifndef BCIR_LIBFUZZER
-void *operator new(std::size_t n) {
+// Never inlined: GCC 15 and later, seeing this free() at a call site whose block came from operator new, call the
+// pair mismatched (-Wmismatched-new-delete); out of line, each call site is the matched new and delete it is.
+[[gnu::noinline]] void *operator new(std::size_t n) {
   if (g_watching) g_global_news++;
   if (void *p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc();
@@ -45,8 +47,8 @@ void *operator new(std::size_t n) {
 // The aligned forms are the runtime's own, left paired with its aligned delete (MinGW's frees with _aligned_free);
 // the default memory resource, which is where an aligned request from a polymorphic allocator goes, is watched
 // beside them.
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete(void *p) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete(void *p, std::size_t) noexcept { std::free(p); }
 #endif
 
 namespace {
