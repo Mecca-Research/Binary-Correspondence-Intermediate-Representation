@@ -96,6 +96,18 @@ def _is_alnum(ch: str) -> bool:
     return ch.isascii() and ch.isalnum()
 
 
+#: X.680 12.1.6: the white-space characters, and the only ones. `str.split()` and `isspace` also
+#: take the ASCII separators U+001C-U+001F and every Unicode space, none of which X.680 names.
+WHITESPACE = " \t\n\v\f\r"
+
+
+def _is_digit(ch: str) -> bool:
+    """X.680 12.8: a number's digits are 0-9. `str.isdigit` also takes every other script's
+    digits (and superscripts), which no ASN.1 number is: the host's notion of a digit is not the
+    notation's, so one predicate decides it, here and in the C++ front end alike."""
+    return "0" <= ch <= "9"
+
+
 class Lexer:
     def __init__(self, text: str, source: str = "<asn1>"):
         self.text, self.source = text, source
@@ -119,7 +131,7 @@ class Lexer:
         """Whitespace and both comment forms, until real text or end of input."""
         while self.pos < len(self.text):
             ch = self.text[self.pos]
-            if ch in " \t\r\n\v\f":
+            if ch in WHITESPACE:
                 self._advance()
             elif self.text.startswith("--", self.pos):
                 self._skip_line_comment()
@@ -182,7 +194,7 @@ class Lexer:
     def _number(self) -> Token:
         """§12.8: `0`, or a non-zero digit followed by digits. No leading zeros."""
         line, col, start = self.line, self.col, self.pos
-        while self.pos < len(self.text) and self.text[self.pos].isdigit():
+        while self.pos < len(self.text) and _is_digit(self.text[self.pos]):
             self._advance()
         text = self.text[start : self.pos]
         if len(text) > 1 and text[0] == "0":
@@ -216,7 +228,7 @@ class Lexer:
             return Token("cstring", body, line, col)
         # A `'...'` literal is bstring or hstring depending on the letter that follows.
         suffix = self.text[self.pos : self.pos + 1].upper()
-        stripped = "".join(body.split())
+        stripped = "".join(c for c in body if c not in WHITESPACE)  # X.680 12.10, 12.12
         if suffix == "B":
             self._advance()
             if any(c not in "01" for c in stripped):
@@ -245,7 +257,7 @@ class Lexer:
             ch = self.text[self.pos]
             if ch.isascii() and ch.isalpha():
                 out.append(self._word())
-            elif ch.isdigit():
+            elif _is_digit(ch):
                 out.append(self._number())
             elif ch in "\"'":
                 out.append(self._quoted())
@@ -259,7 +271,11 @@ class Lexer:
                 self._advance()
                 word = (
                     self._word()
-                    if (self.pos < len(self.text) and self.text[self.pos].isalpha())
+                    if (
+                        self.pos < len(self.text)
+                        and self.text[self.pos].isascii()
+                        and self.text[self.pos].isalpha()
+                    )
                     else None
                 )
                 out.append(Token("fieldreference", "&" + (word.text if word else ""), line, col))

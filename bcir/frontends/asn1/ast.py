@@ -224,6 +224,10 @@ class ClassField:
     kind: str = ""
     #: The class an object or object set field holds (X.681 9.10, 9.11).
     governor: str | None = None
+    #: The type field whose setting is this value (set) field's type (X.681 9.8, 9.9: `&value
+    #: &Type`). The printer writes it: without it the field printed `&value` alone, which X.681
+    #: has no FieldSpec for.
+    type_field: str | None = None
 
 
 @dataclass(frozen=True)

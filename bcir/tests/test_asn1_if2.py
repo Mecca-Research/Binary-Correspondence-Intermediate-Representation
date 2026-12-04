@@ -468,3 +468,194 @@ def test_mutual_imports_re_exports_and_cross_module_dummy_governors():
     lowered_e = lower_modules({"E": e}, {"C": lowered_c})["E"]
     lowered_d = lower_modules({"D": d}, {"E": lowered_e})["D"]
     assert lowered_d.module.types["T"].components[0].type.name == "PrintableString"
+
+
+def test_a_set_spec_of_size_and_from_parts_prints_and_reparses():
+    # A part of a union, an intersection or an extensible spec loses exactly its own enclosing
+    # parentheses when printed: `(SIZE (1..2))` is `SIZE (1..2)` inside `( ... | ... )`.
+    for spec in (
+        "OCTET STRING (SIZE (1..2) | SIZE (5))",
+        'IA5String (FROM ("a".."z") | SIZE (1), ..., SIZE (2) ^ FROM ("("))',
+        "INTEGER ((1..2) ^ (2..5), ...)",
+    ):
+        _round_trips(f"M DEFINITIONS ::= BEGIN\nS ::= {spec}\nEND\n")
+    printed = print_module(
+        parse_module("M DEFINITIONS ::= BEGIN S ::= OCTET STRING (SIZE (1..2) | SIZE (5)) END", "M")
+    )
+    assert "S ::= OCTET STRING (SIZE (1..2) | SIZE (5))" in printed
+
+
+def test_the_lexer_takes_only_x680_digits_and_letters():
+    # X.680 12.8: a number is 0-9. Another script's digits, a superscript, a letter outside ASCII
+    # after `&` are no lexical item of the notation (the host's isdigit/isalpha would take them).
+    for text in ("x INTEGER ::= ٣", "x INTEGER ::= 1²", "C ::= CLASS { &é }"):
+        _refused(
+            lambda text=text: parse_module(f"M DEFINITIONS ::= BEGIN {text} END", "M"),
+            "unexpected character",
+        )
+
+
+def test_an_extensible_enumeration_prints_its_additions():
+    text = "M DEFINITIONS ::= BEGIN\nT ::= ENUMERATED { a, ..., b, c(7) }\nEND\n"
+    _round_trips(text)
+    assert "T ::= ENUMERATED { a(0), ..., b(1), c(7) }" in print_module(parse_module(text, "M"))
+
+
+def test_a_bit_or_hex_string_admits_only_x680_white_space():
+    from bcir.frontends.asn1 import tokenize
+
+    assert tokenize("v BIT STRING ::= '01 \t\n0'B", "m")[4].text == "010"
+    for space in ("\x1c", "\u2003", "\xa0"):  # a separator and two Unicode spaces: no X.680 space
+        _refused(
+            lambda space=space: tokenize(f"v BIT STRING ::= '01{space}0'B", "m"), "only 0 and 1"
+        )
+        _refused(
+            lambda space=space: tokenize(f"v OCTET STRING ::= 'A{space}B'H", "m"), "hexadecimal"
+        )
+
+
+def test_a_bstring_is_left_aligned_and_keeps_its_length():
+    for written, printed, data in (
+        ("'101'B", "'101'B", b"\xa0"),
+        ("'1'B", "'1'B", b"\x80"),
+        ("'0110'B", "'6'H", b"\x60"),
+        ("'ABC'H", "'ABC'H", b"\xab\xc0"),
+    ):
+        text = f"M DEFINITIONS ::= BEGIN\nv BIT STRING ::= {written}\nEND\n"
+        node = parse_module(text, "M")
+        assert node.assignments[0].value.data == data, written
+        assert f"v BIT STRING ::= {printed}" in print_module(node), written
+        _round_trips(text)
+    lowered = _module("T ::= SEQUENCE { b BIT STRING DEFAULT '101'B, n INTEGER }")
+    assert lowered.module.types["T"].components[0].default == BitString(b"\xa0", 5)  # three bits
+
+
+# --- the round-trip law where PORT-9's analysis found it failing ------------------------------------
+# Each printed module below re-read as another module, or not at all. The C++ front end
+# (`runtime/cpp/bcir_asn1_front.cpp`) prints as the oracle does, so each fix is on both rails.
+
+
+def _printed(text: str) -> str:
+    return print_module(parse_module(text, "M"))
+
+
+def test_a_set_spec_part_keeps_the_parentheses_that_bind_it():
+    # X.680 46.1: `^` binds tighter than `|`, and an extensible spec is a whole ElementSetSpecs,
+    # so a part of either kind under a tighter operator keeps its parentheses
+    for written, printed in (
+        ("((1 | 2) ^ 3)", "((1 | 2) ^ 3)"),
+        ("((1, ...) | 2)", "((1, ...) | 2)"),
+        ("(3 ^ (1, ..., 2))", "(3 ^ (1, ..., 2))"),
+        ("((1, ...), ...)", "((1, ...), ...)"),
+        ("(1, ..., (2, ...))", "(1, ..., (2, ...))"),
+        ("(1 ^ 2 | 3)", "(1 ^ 2 | 3)"),
+        ("((1 ^ 2) | (3 ^ 4), ..., (5 | 6))", "(1 ^ 2 | 3 ^ 4, ..., 5 | 6)"),
+    ):
+        text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
+        assert f"T ::= INTEGER {printed}\n" in _printed(text), (written, _printed(text))
+        _round_trips(text)
+
+
+def test_min_or_max_alone_is_no_constraint():
+    # X.680 51.4.4: MIN and MAX are range endpoints, never a single value; alone the element is
+    # outside this model, so the type is unconstrained -- not `(None)`, which re-reads as a type
+    for written in ("(MIN)", "(MAX)", "(MIN | 1)", "(1 ^ MIN)", "(MIN<)"):
+        text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
+        assert "T ::= INTEGER\n" in _printed(text), (written, _printed(text))
+
+
+def test_a_set_spec_element_outside_the_model_ends_at_its_brace():
+    # X.680 16.7: a value set's spec is braced; an element this model skips (ALL EXCEPT, PATTERN, WITH
+    # COMPONENTS) ends at the brace closing it, and braces inside the element nest
+    text = (
+        'M DEFINITIONS ::= BEGIN\nVU INTEGER ::= { ALL EXCEPT 1 }\nVP IA5String ::= { PATTERN "a*" }\n'
+        "T ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\nEND\n"
+    )
+    printed = _printed(text)
+    for line in ("VU ::= INTEGER\n", "VP ::= IA5String\n", "T ::= SEQUENCE {\n"):
+        assert line in printed, (line, printed)
+    assert _printed(printed) == printed
+
+
+def test_a_value_of_an_open_type_may_name_a_tagged_type():
+    # X.681 14.6: `Type : Value` takes any type; INSTANCE OF's associated type prints tagged
+    for value in ("[0] INTEGER : 5", "[APPLICATION 2] IMPLICIT BOOLEAN : TRUE"):
+        text = f"M DEFINITIONS ::= BEGIN\nv Values ::= {value}\nEND\n"
+        assert f"v Values ::= {value}\n" in _printed(text), _printed(text)
+        _round_trips(text)
+    text = "M DEFINITIONS ::= BEGIN\nv Values ::= INSTANCE OF TYPE-IDENTIFIER : x : 1\nEND\n"
+    printed = _printed(text)
+    assert "v Values ::= [UNIVERSAL 8] IMPLICIT SEQUENCE {" in printed, printed
+    assert _printed(printed) == printed
+    _refused(
+        lambda: parse_module("M DEFINITIONS ::= BEGIN\nv Values ::= [0] 5\nEND\n", "M"),
+        "expected a value, found '['",
+    )
+
+
+def test_a_user_defined_constraint_of_no_parameters_prints_as_it_rereads():
+    for written in ("(CONSTRAINED BY {})", "(CONSTRAINED BY { })", "(CONSTRAINED)"):
+        text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
+        assert "T ::= INTEGER (CONSTRAINED BY { })\n" in _printed(text), (written, _printed(text))
+        assert _printed(_printed(text)) == _printed(text)
+
+
+def test_any_names_a_type_where_a_class_would_be_read():
+    # X.208's open type: `x ANY ::= {...}` is a value, never an object of a class named ANY
+    text = "M DEFINITIONS ::= BEGIN\nx ANY ::= { a 1 }\nX ANY ::= { 1 | 2 }\nEND\n"
+    node = parse_module(text, "M")
+    assert [type(a).__name__ for a in node.assignments] == ["ValueAssignment", "TypeAssignment"]
+    _round_trips(text)
+
+
+def test_red_a_with_syntax_list_is_braced():
+    _refused(
+        lambda: parse_module(
+            "M DEFINITIONS ::= BEGIN C ::= CLASS { &id INTEGER } WITH SYNTAX SYNTAX { ID &id }\nEND",
+            "M",
+        ),
+        "expected '{', found 'SYNTAX'",
+    )
+
+
+def test_a_variable_type_value_field_keeps_its_type_field():
+    # X.681 9.8, 9.9: `&value &Type` -- printed `&value` alone, a FieldSpec X.681 has none of
+    text = (
+        "M DEFINITIONS ::= BEGIN\n"
+        "C ::= CLASS { &Type, &value &Type, &Values &Type OPTIONAL } WITH SYNTAX { &Type &value }\n"
+        "END\n"
+    )
+    assert "C ::= CLASS { &Type, &value &Type, &Values &Type OPTIONAL }" in _printed(text)
+    fields = parse_module(text, "M").assignments[0].fields
+    assert [f.type_field for f in fields] == [None, "&Type", "&Type"]
+    _round_trips(text)
+
+
+def test_the_printed_module_is_a_fixed_point_of_every_case():
+    """The round-trip law over the cases PORT-9's parity runs on: whatever the oracle reads, it
+    prints as text it reads back to the same text -- the corpus, the named constructs, generated
+    modules, their token mutants and character-level texts (`asn1_front_fixtures`)."""
+    import random
+
+    from bcir.tests import asn1_front_fixtures as fx
+
+    rng = random.Random(31)
+    generated = fx.generated(800, seed=31)
+    cases = fx.corpus() + list(fx.CONSTRUCTS) + generated + fx.lexical(3000, seed=32)
+    cases += [
+        m
+        for source, text in list(fx.CONSTRUCTS) + generated[:100]
+        for m in fx.mutants(source, text, rng, 8)
+    ]
+    read = 0
+    for source, text in cases:
+        try:
+            printed = print_module(parse_module(text, source))
+        except Asn1SyntaxError:
+            continue
+        read += 1
+        assert _printed(printed) == printed, (source, printed[:2000])
+    assert read >= len(generated) // 2 + len(fx.corpus()) // 2, (
+        read,
+        len(cases),
+    )  # read, not only refused

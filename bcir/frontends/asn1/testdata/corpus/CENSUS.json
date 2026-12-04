@@ -124,7 +124,7 @@
   "rfc5912/SCVP-2009": {
    "status": "compiled",
    "types": 49,
-   "digest": "9181b1cd06d970a0be249f63003bccf405f25576ae7a2905b34adea4918058bd"
+   "digest": "62360975232c497141097e07ecaeb66f934e7545a2704de9ce86a76915b193f1"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
    "status": "compiled",
@@ -360,7 +360,7 @@
   "rfc5912/SCVP-2009": {
    "status": "compiled",
    "types": 49,
-   "digest": "9181b1cd06d970a0be249f63003bccf405f25576ae7a2905b34adea4918058bd"
+   "digest": "62360975232c497141097e07ecaeb66f934e7545a2704de9ce86a76915b193f1"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
    "status": "compiled",

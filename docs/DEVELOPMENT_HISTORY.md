@@ -289,6 +289,73 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-04 — PORT-9, first slice: the ASN.1 front end's lexer, parser and printer in C++.** N7 of the native port
+  audit begins with the front half of `frontends.asn1`, the hosted C++23 library's `bcir_asn1_front.cpp` behind
+  `bcir_asn1_front.h`:
+  - **What it is.** `bcir_asn1_print_module` is `print_module(parse_module(text, source))`: the printed module is the
+    round-trip law's form of the tree, so equal text is an equal parse. Each parser function is the oracle's of the
+    same name, backtracking where the oracle catches `Asn1SyntaxError`, because which reading succeeds decides what is
+    printed. A refusal is the oracle's message, word for word, at its position. One boundary is declared: words that
+    quote non-ASCII keep it as UTF-8 where Python's `repr` escapes it by its interpreter's Unicode database.
+  - **The depth bound.** `BCIR_AF_MAX_DEPTH` (160 nested readings) is the ABI's own, below the oracle's: Python's stack,
+    which reads 197 nested SEQUENCEs on 3.11 and 198 on 3.15.
+  - **Parity.** Every answer is the oracle's over 8,741 cases (`bcir/tests/test_cpp_asn1_front.py`):
+    - IF-1's vendored corpus and the repository's modules (and the fetched corpus given `BCIR_ASN1_SOURCES`);
+    - 61 named constructs and 600 generated modules;
+    - 4,016 token mutants of them, each cut short, a token dropped, doubled or replaced;
+    - 4,000 character-level texts.
+
+    Before the suite was written, a scratch differential agreed over the 575 texts the oracle's own ASN.1 tests hand the
+    parser, the fetched corpus, and 30,000 lexer texts. Line coverage left only code unreachable by construction. `fuzz_asn1_front` checks,
+    with code of its own, the statuses, the UTF-8 refusal, a refusal's position, the printed module as a fixed point,
+    capacity, every allocation refused and determinism. It runs under ASan, UBSan and libFuzzer in the `cpp-solver`
+    gate. Within seconds, libFuzzer with no length limit (Clang 23) found the port's one defect: a tree node reserves
+    its slot in the parser's list before it is allocated, so the list owns the node even if a later growth is
+    refused. When the node's own allocation was refused, the empty slot was destroyed. The contracts had missed it
+    because their modules never needed a fresh chunk from the caller's allocator mid-tree. Now a 12,000-component
+    module is refused every allocation in turn, and a 300,000-run campaign since is clean.
+  - **The caller's allocator, alone.** A polymorphic allocator copied by a copy constructor is the default resource,
+    which is the global heap. So `S name = take().text;`, a string returned by copy, a `?:` with a copy on one side, or
+    a class record copied whole put the parse's longer strings outside the caller's allocator. The
+    every-allocation-refused contract could not see that.
+    - The witness: the contracts replace `operator new` and count it around each call, over modules whose names pass
+      any inline buffer. It counted 10 to 3,010 per call.
+    - The fix: the port's string and vector types now delete their copy constructors, so every copy names its arena.
+      The compiler then named the last three sites itself.
+    - The fuzz target watches the global heap too: the default resource under libFuzzer, whose runtime allocates
+      through its own `operator new`.
+  - **Fourteen oracle defects, fixed on both rails.**
+    - Read by the porting analysis:
+      - the lexer took Unicode's digits and letters where X.680 names ASCII, and Unicode's spaces inside a bstring;
+      - a set spec's part lost every parenthesis at its ends;
+      - an extensible ENUMERATED printed without its additions;
+      - a bstring was right-aligned, and a BIT STRING value lost its length;
+      - `(MIN)` printed `(None)`.
+    - Found by holding the oracle's printed module to a fixed point over the generated cases, where 34 of 3,842 texts
+      the oracle read were not one:
+      - a part that binds more loosely than its operator (an extensible spec, a union under an intersection) lost its
+        parentheses, so the module re-read as another module or not at all;
+      - `Type : Value` was not tried for a tagged type, which INSTANCE OF's associated type prints as;
+      - an absent `CONSTRAINED BY` list printed `{}` and re-read as `{ }`;
+      - `ANY` was taken for a class;
+      - a `WITH SYNTAX` list was read without its brace;
+      - a variable-type value field (`&value &Type`) printed without its type field.
+    - Found by the fault sweep, through the named constructs: an element skipped as outside the model (`ALL
+      EXCEPT`, `PATTERN`, `WITH COMPONENTS`) counted only parentheses, so in a value set (`{ ALL EXCEPT 1 }`) it ran
+      past the closing brace to the end of the module. Braces now nest and close it too.
+
+    `test_asn1_if2` now holds that fixed point over every case. The constraint fix moved one census row: RFC 5912's
+    SCVP-2009, whose inventory now writes `((a | b, ...) | (c, ...), ...)` where it wrote an ambiguous text.
+  - **Fault injection.** `cpp-asn1-front.json` holds 73 faults over the ABI, the lexer, the parser and the
+    printer, and `asn1-if2.json` gains 17 for the oracle's fixes. Each is caught by its own check. The first sweep
+    caught 57 of 72: nine by another check than the one each named, and six by none.
+    - Five of the six were constructs the list never reached, or reached inside a module refused for another reason;
+      the list now reads 35 of its 61 constructs and refuses the other 26 on purpose.
+    - The sixth was equivalent, because its caller restores the position. It is respelled.
+  - **Deferred, at the owner's direction.** The ITU-T and 3GPP corpus build-out is too large to weigh inside one port.
+    It is recorded as the interface roadmap's IF-1S. The port needs none of it.
+  - Lowering, the schema model, is PORT-9's next slice.
+
 - **2026-12-04 — IF-2: the front-end refusals IF-1's census found, closed.** 45 of the corpus's 62 modules compile,
   against 3 before. Each construct lands where X.680–X.683 put it and lowers to schema-IR forms R24 and the parity gates
   already hold:

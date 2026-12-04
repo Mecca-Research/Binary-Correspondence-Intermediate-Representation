@@ -1672,6 +1672,12 @@ class Lowerer:
 
             return NULL
         if isinstance(node, ast.BitsValue):
+            if isinstance(built, Primitive) and built.universal == int(Universal.BIT_STRING):
+                # A BIT STRING value keeps its length in bits (X.680 22): `'101'B` is three bits,
+                # not the octet that holds them.
+                from bcir.asn1.values import BitString
+
+                return BitString(node.data, len(node.data) * 8 - node.bits)
             return node.data
         if isinstance(node, ast.OidValue):
             from bcir.asn1.codec import Oid

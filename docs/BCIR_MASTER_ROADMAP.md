@@ -588,7 +588,8 @@ History explains past decisions but does not reopen superseded sequencing.
 1. **Start here: the interface phase, §3.4's slices in order.** IF-1, the real-world ASN.1 grammar
    corpus, and IF-2, which closed the refusals its census found, have landed
    ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); **IF-3**, schema-driven
-   random values, is next, and PORT-9 (the ASN.1 host compiler in C++) is unblocked. Each slice is one PR with its slice id in the title and
+   random values, is next. PORT-9 (the ASN.1 host compiler in C++) has landed its first slice, the lexer, parser and printer;
+   its lowering follows. The ITU-T and 3GPP corpus waits as IF-1S, deferred. Each slice is one PR with its slice id in the title and
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).

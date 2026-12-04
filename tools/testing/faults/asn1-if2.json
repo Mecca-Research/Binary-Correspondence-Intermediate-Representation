@@ -17,7 +17,20 @@
   "bcir.tests.test_asn1_if2:test_red_components_of_refusals",
   "bcir.tests.test_asn1_if2:test_selection_types_are_the_alternative_as_written",
   "bcir.tests.test_asn1_if2:test_sequence_choice_open_type_and_object_values",
-  "bcir.tests.test_asn1_if2:test_type_identifier_is_x681_annex_a_class_as_written"
+  "bcir.tests.test_asn1_if2:test_type_identifier_is_x681_annex_a_class_as_written",
+  "bcir.tests.test_asn1_if2:test_a_bit_or_hex_string_admits_only_x680_white_space",
+  "bcir.tests.test_asn1_if2:test_a_bstring_is_left_aligned_and_keeps_its_length",
+  "bcir.tests.test_asn1_if2:test_a_set_spec_of_size_and_from_parts_prints_and_reparses",
+  "bcir.tests.test_asn1_if2:test_a_set_spec_part_keeps_the_parentheses_that_bind_it",
+  "bcir.tests.test_asn1_if2:test_a_user_defined_constraint_of_no_parameters_prints_as_it_rereads",
+  "bcir.tests.test_asn1_if2:test_a_value_of_an_open_type_may_name_a_tagged_type",
+  "bcir.tests.test_asn1_if2:test_a_variable_type_value_field_keeps_its_type_field",
+  "bcir.tests.test_asn1_if2:test_an_extensible_enumeration_prints_its_additions",
+  "bcir.tests.test_asn1_if2:test_any_names_a_type_where_a_class_would_be_read",
+  "bcir.tests.test_asn1_if2:test_min_or_max_alone_is_no_constraint",
+  "bcir.tests.test_asn1_if2:test_red_a_with_syntax_list_is_braced",
+  "bcir.tests.test_asn1_if2:test_the_lexer_takes_only_x680_digits_and_letters",
+  "bcir.tests.test_asn1_if2:test_a_set_spec_element_outside_the_model_ends_at_its_brace"
  ],
  "faults": [
   {
@@ -222,6 +235,125 @@
    "path": "bcir/frontends/asn1/printer.py",
    "old": "        lines.append(\"IMPORTS \" + \"\\n    \".join(groups) + \";\")\n",
    "new": "        lines.append(\"\\n\".join(\"IMPORTS \" + g + \";\" for g in groups))\n"
+  },
+  {
+   "label": "I2-30 white space by Unicode's isspace",
+   "expects": "test_a_bit_or_hex_string_admits_only_x680_white_space",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "        stripped = \"\".join(c for c in body if c not in WHITESPACE)  # X.680 12.10, 12.12",
+   "new": "        stripped = \"\".join(body.split())"
+  },
+  {
+   "label": "I2-31 a digit by Unicode's isdigit",
+   "expects": "test_the_lexer_takes_only_x680_digits_and_letters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "    return \"0\" <= ch <= \"9\"",
+   "new": "    return ch.isdigit()"
+  },
+  {
+   "label": "I2-32 a field reference of any letter",
+   "expects": "test_the_lexer_takes_only_x680_digits_and_letters",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "                        and self.text[self.pos].isascii()\n",
+   "new": ""
+  },
+  {
+   "label": "I2-33 every parenthesis stripped from a set spec part",
+   "expects": "test_a_set_spec_of_size_and_from_parts_prints_and_reparses",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return text[1:-1] if text.startswith(\"(\") and text.endswith(\")\") else text",
+   "new": "    return text.strip(\"()\")"
+  },
+  {
+   "label": "I2-34 a part that binds loosely unparenthesized",
+   "expects": "test_a_set_spec_part_keeps_the_parentheses_that_bind_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(constraint, keep):\n        return text\n",
+   "new": ""
+  },
+  {
+   "label": "I2-35 an intersection's union part unparenthesized",
+   "expects": "test_a_set_spec_part_keeps_the_parentheses_that_bind_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return \"(\" + \" ^ \".join(_inner(p, (Union, Extensible)) for p in self.parts) + \")\"",
+   "new": "        return \"(\" + \" ^ \".join(_inner(p, (Extensible,)) for p in self.parts) + \")\""
+  },
+  {
+   "label": "I2-36 an enumeration's additions dropped in print",
+   "expects": "test_an_extensible_enumeration_prints_its_additions",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "        parts.extend(f\"{n.name}({n.number})\" for n in additions)\n",
+   "new": ""
+  },
+  {
+   "label": "I2-37 a bstring right-aligned",
+   "expects": "test_a_bstring_is_left_aligned_and_keeps_its_length",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            data = int(tok.text.ljust(size * 8, \"0\"), 2).to_bytes(size, \"big\") if tok.text else b\"\"",
+   "new": "            data = int(tok.text, 2).to_bytes(size, \"big\") if tok.text else b\"\""
+  },
+  {
+   "label": "I2-38 a BIT STRING value's length its octets'",
+   "expects": "test_a_bstring_is_left_aligned_and_keeps_its_length",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return BitString(node.data, len(node.data) * 8 - node.bits)",
+   "new": "                return node.data"
+  },
+  {
+   "label": "I2-39 MIN alone a value",
+   "expects": "test_min_or_max_alone_is_no_constraint",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if lower_open or low is None:  # `v <` with no range, or MIN alone, is no form",
+   "new": "            if lower_open:"
+  },
+  {
+   "label": "I2-40 a tagged type no open type's",
+   "expects": "test_a_value_of_an_open_type_may_name_a_tagged_type",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            or self.at_punct(\"[\")\n        ):",
+   "new": "        ):"
+  },
+  {
+   "label": "I2-41 an absent brace list printed {}",
+   "expects": "test_a_user_defined_constraint_of_no_parameters_prints_as_it_rereads",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "        return f\"(CONSTRAINED BY {node.raw or '{ }'})\"",
+   "new": "        return f\"(CONSTRAINED BY {node.raw or '{}'})\""
+  },
+  {
+   "label": "I2-42 ANY a class",
+   "expects": "test_any_names_a_type_where_a_class_would_be_read",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if name in self.types_seen or name == \"ANY\":",
+   "new": "        if name in self.types_seen:"
+  },
+  {
+   "label": "I2-43 the syntax list unbraced",
+   "expects": "test_red_a_with_syntax_list_is_braced",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if not self.at_punct(\"{\"):\n                # X.681 10.1: the SyntaxList is braced. Read from another token, the list took\n                # that token for its `{` and kept the real one, and printed unbalanced.\n                self.expect_punct(\"{\")\n",
+   "new": ""
+  },
+  {
+   "label": "I2-44 a variable-type field's type field not kept",
+   "expects": "test_a_variable_type_value_field_keeps_its_type_field",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                    type_field = self.take().text",
+   "new": "                    self.take()"
+  },
+  {
+   "label": "I2-45 a variable-type field's type field not printed",
+   "expects": "test_a_variable_type_value_field_keeps_its_type_field",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.9)\n            piece += f\" {field.type_field}\"\n",
+   "new": ""
+  },
+  {
+   "label": "I2-46 a skipped element runs past its brace",
+   "expects": "test_a_set_spec_element_outside_the_model_ends_at_its_brace",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            elif self.at_punct(\")\") or self.at_punct(\"}\"):",
+   "new": "            elif self.at_punct(\")\"):"
   }
  ]
 }

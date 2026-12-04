@@ -84,13 +84,57 @@ roadmap's design rules and SI tests apply unchanged.
 
 | Slice | What | Gate |
 |---|---|---|
-| **IF-1** | **The real-world grammar corpus.** *Landed 2026-12-04.* Public protocol modules become front-end conformance input:<br>• the IETF's 2002/2008-syntax PKIX and CMS modules (RFC 5911, RFC 5912, RFC 6268);<br>• the PKCS modules (RFC 2985, 2986, 7292, 8017, 8018, 5958);<br>• LDAP (RFC 4511); SNMP (RFC 1155, 1157, 2578, 3412, 3416); Kerberos (RFC 4120); OCSP and TSP (RFC 6960, 3161); the 1988 PKIX, CMS, attribute-certificate, CRMF and CMP modules (RFC 5280, 5652, 3281, 3370, 4211, 4210);<br>• still to fetch: ITU-T's X.500-series modules (which PKCS #9, #10 and #12 import), the 3GPP control-plane modules (RRC, NGAP, S1AP) and ETSI ITS (CAM, DENM, ITS-Container), whose hosts the corpus could not reach, and asn1c's and asn1scc's test grammars (`MANIFEST.json`'s `pending`). IEEE 1609.2 is out of scope, at the owner's direction.<br>Each source is reviewed for its license first. RFCs carrying the IETF Trust's Code Component license (TLP 4.e) are vendored with that license text in every file. An older RFC, whose extracted modules' redistribution is unclear, is fetched at check time by pinned URL, length and SHA-256 (`tools/asn1/corpus.py --sources DIR --fetch --check`), the way UC-1 fetches the UCD. | Every module either compiles to a stable type-inventory digest or is refused naming the construct. The refusal census is recorded and becomes IF-2's list. *RED:* an unpinned or digest-mismatched module is refused. Held by `bcir/tests/test_asn1_corpus.py` and `tools/testing/faults/asn1-corpus.json`. |
+| **IF-1** | **The real-world grammar corpus.** *Landed 2026-12-04.* Public protocol modules become front-end conformance input:<br>• the IETF's 2002/2008-syntax PKIX and CMS modules (RFC 5911, RFC 5912, RFC 6268);<br>• the PKCS modules (RFC 2985, 2986, 7292, 8017, 8018, 5958);<br>• LDAP (RFC 4511); SNMP (RFC 1155, 1157, 2578, 3412, 3416); Kerberos (RFC 4120); OCSP and TSP (RFC 6960, 3161); the 1988 PKIX, CMS, attribute-certificate, CRMF and CMP modules (RFC 5280, 5652, 3281, 3370, 4211, 4210);<br>• still to fetch: ITU-T's X.500-series modules (which PKCS #9, #10 and #12 import), the 3GPP control-plane modules (RRC, NGAP, S1AP) and ETSI ITS (CAM, DENM, ITS-Container), whose hosts the corpus could not reach, and asn1c's and asn1scc's test grammars (`MANIFEST.json`'s `pending`). The ITU-T and 3GPP sources are the deferred objective **IF-1S** below. IEEE 1609.2 is out of scope, at the owner's direction.<br>Each source is reviewed for its license first. RFCs carrying the IETF Trust's Code Component license (TLP 4.e) are vendored with that license text in every file. An older RFC, whose extracted modules' redistribution is unclear, is fetched at check time by pinned URL, length and SHA-256 (`tools/asn1/corpus.py --sources DIR --fetch --check`), the way UC-1 fetches the UCD. | Every module either compiles to a stable type-inventory digest or is refused naming the construct. The refusal census is recorded and becomes IF-2's list. *RED:* an unpinned or digest-mismatched module is refused. Held by `bcir/tests/test_asn1_corpus.py` and `tools/testing/faults/asn1-corpus.json`. |
 | **IF-2** | **Close the front-end refusals.** *Landed 2026-12-04.* `COMPONENTS OF` (X.680 25.4: the referenced type's extension root, automatic tagging decided on the list as written), selection types (X.680 30) and `WITH SUCCESSORS`/`WITH DESCENDANTS`, plus every construct IF-1's census found in more than one module:<br>• X.681's useful classes `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, class aliases, and `INSTANCE OF` (Annex C);<br>• every X.681 FieldSpec kind (object, object set and value set fields) and DefinedSyntax's nested optional groups;<br>• SEQUENCE, SET and CHOICE value notation, open-type values (`Type : value`) and values from objects (`obj.&field`), with BIT STRING named-bit values, an INTEGER's named numbers in its constraint and an object identifier component that names a value;<br>• `IMPORTS … FROM Module definedValue`, an import resolved by its object identifier, re-exports, and modules that import one another;<br>• the 1988 PKIX modules' restatements of universal types, read only as X.680 states them.<br>X.208's `MACRO` notation and unnamed components, withdrawn from X.680, stay refused by name, and so do the RFCs' own source defects. Every construct lowers to schema-IR forms R24 and the parity gates already hold. | Every IF-1 module that failed only on these now compiles: 45 of the 62. Each construct's expansion equals the hand-expanded module, in its AST, its type inventory and its DER octets (`bcir/tests/test_asn1_if2.py`, `tools/testing/faults/asn1-if2.json`). *RED:* inline `COMPONENTS OF` without its extension-marker rules. |
 | **IF-3** | **Schema-driven random values.** `random_value(type, seed)` produces only values the schema admits, covering every constructed and constrained type. It feeds an encode → decode → compare differential across the oracle, the C twins and cgen, and seeds the fuzz harnesses. | Every generated value is admitted by the constraint checker; every rule round-trips it on every rail. *RED:* a generator that ignores a size constraint is caught by the checker. |
 | **IF-4** | **The backend's constructs.** cgen gains:<br>• `DEFAULT`;<br>• extension additions, with the canonical rules for each encoding;<br>• `SET`;<br>• the restricted character string types (UTF8String validated by the one UTF-8 rail);<br>• `OBJECT IDENTIFIER` and `RELATIVE-OID`, `BIT STRING`, `SET OF`, `REAL` and the time types (`UTCTime`, `GeneralizedTime` and X.680's `TIME` family where IF-1's modules use them);<br>• open types resolved through table constraints;<br>• unaligned-PER fragmentation. | Octet parity with the oracle over IF-3's values for every construct, and every canonicality refusal the oracle makes; the ASan/UBSan differential and a libFuzzer campaign per new construct. *RED:* a decoder that accepts a non-minimal length. |
 | **IF-5** | **The backend's rules.** DER out and BER in; aligned PER (the ITS study's next step: octet-aligned key and signature runs); and **ECN-defined encodings**, so an X.692 encoding-definition module compiles to C. Nothing executes an ECN encoding natively today, and IF-24's packet codecs are ECN modules ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md) N3). The October assessment's decode work also lands here:<br>• grouped fixed-width integer decode;<br>• decode into a typed sink;<br>• bounds checks hoisted where schema-derived bounds prove every access safe. | Parity as IF-4. For ECN, octet parity with `ecn_user`/`ecn_encode` over the ECN corpus, including `BCIR-FrameHeader.ecn`. The hoisted checks are refused wherever the proof is missing; truncation, padding and range refusals are unchanged. |
 | **IF-6** | **The backend in the artifact path.** A generated codec becomes a candidate K_BCIR's encoding selection (phase H) can choose. Its source and object digests are bound into the selection certificate. The plan interpreters (`bcir_oer.c`, `bcir_per_plan.c`, `bcir_emit.c`) stay the reference it is differentialed against. | For every corpus module and rule, generated and interpreted codecs agree byte for byte. A certificate naming a generated codec replays. |
 | **IF-7** | **Tooling:**<br>• `tools/asn1` with `transcode`, `validate` and `layout`;<br>• the bit-layout report, emitted as part of the selection certificate (asn1scc's interface control document in intent);<br>• the security-regression corpus `runtime/c/security-regression/<case>/`, back-filled with the four defects the earlier sweep fixed;<br>• ACN's checksum construct (`post-encoding-function` with `save-position`) as a BCIR ECN extension in its own namespace, outside the X.692 conformance claim and refused unless enabled. | The CLI transcodes every built rule pair over the corpus. Each regression case fails on its pre-fix code. The ECN checker refuses the extension by default. |
+
+#### IF-1S — the standards bodies' corpus (deferred objective)
+
+*Deferred 2026-12-04, at the owner's direction:* too many documents to weigh inside one port, so this
+gets a session of its own. PORT-9 needs none of it, since its parity target is the oracle. The objective is
+to take IF-1's corpus from the IETF's modules to the ITU-T's and 3GPP's, one source per PR, under IF-1's
+rules unchanged.
+
+- **What it closes first.** Three census rows fail only because an import has no source:
+  `rfc2985/PKCS-9`, `rfc2986/PKCS-10` and `rfc7292/PKCS-12` import X.501's `UsefulDefinitions`.
+  Through it they reach the X.500 family: `InformationFramework`, `AuthenticationFramework` (X.509),
+  `CertificateExtensions`, `SelectedAttributeTypes` (X.520) and their imports, from one edition.
+- **The ITU-T candidates**, each weighed before it is taken:
+  - the X.500 directory (X.501, X.509, X.511, X.518, X.519, X.520, X.521);
+  - the OSI upper layers (X.227's ACSE, X.226's presentation, X.880's remote operations);
+  - X.400 messaging;
+  - CMIP and GDMO (X.711, X.721);
+  - the H-series multimedia control modules (H.225.0, H.245, H.235, H.450), a large aligned-PER
+    corpus IF-5's rules can be measured on.
+
+  The G-series transport and access Recommendations (G.992, G.989, G.9804, G.959.1 and their
+  kin) are hardware interfaces, outside this corpus.
+- **The 3GPP candidates.** The control-plane protocols are:
+  - RRC (TS 36.331, 38.331);
+  - S1AP (36.413), X2AP (36.423), NGAP (38.413), XnAP (38.423), F1AP (38.473), E1AP (37.483);
+  - LPP (37.355), NRPPa (38.455).
+
+  Charging (32.298) is BER. Their ASN.1 sits between `-- ASN1START` and `-- ASN1STOP` in the
+  specification text, so the extraction is a reader of its own beside `extract_rfc_modules`. The
+  28-series (telecom management) is YANG, JSON and XML rather than ASN.1. It belongs to a later
+  peer-notation slice, not this corpus.
+- **Licensing.** ITU-T Recommendations and their module files are reference only and are never
+  vendored. Every one is fetched at check time by pinned URL, length and SHA-256, like the pre-TLP
+  RFCs. 3GPP sources follow the same rule unless a review of their terms says otherwise, and each
+  source's `license` field records the review.
+- **Access.** The cloud environment's proxy refuses `www.itu.int` and the 3GPP hosts. Either the
+  exact hosts are allowed for the session that does this work, or the owner supplies the files.
+- **Gate.** Unchanged from IF-1:
+  - `tools/asn1/corpus.py --sources DIR --fetch --update`, and `--check` holds;
+  - every new module compiles to a pinned type-inventory digest or is refused by a census rule.
+
+  A front-end refusal the new sources reveal is an IF-2-style slice. It lands on the oracle and on
+  its C++ twin (`runtime/cpp/bcir_asn1_front.cpp`) together, held to parity by
+  `bcir/tests/test_cpp_asn1_front.py`.
 
 ### Stage B — qualification: what ASN.1 may claim
 
@@ -232,6 +276,7 @@ then adapters around it.
 3. **Then the driver order** (driver roadmap §5.6), alternating one slice at a time with the
    deferred work:
    - the deferred UDSI rows;
+   - IF-1S, the standards bodies' corpus;
    - PKCS #12;
    - QUIC and HTTP/2 and /3;
    - UC-9 to UC-11 and SLM-8 to SLM-13;

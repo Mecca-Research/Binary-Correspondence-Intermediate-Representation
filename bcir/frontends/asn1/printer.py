@@ -81,14 +81,20 @@ def _constraint(node) -> str:
             parts.append(f"ENCODED BY {_value(node.encoded_by)}")
         return "(" + " ".join(parts) + ")"
     if isinstance(node, ast.UserDefinedConstraintNode):  # X.682 9.1, kept as its tokens
-        return f"(CONSTRAINED BY {node.raw or '{}'})"
+        # no brace list at all prints as the one it re-reads as: `{}`'s tokens render `{ }`
+        return f"(CONSTRAINED BY {node.raw or '{ }'})"
     return str(node)
 
 
-def _named_numbers(named: tuple[ast.NamedNumber, ...], extensible: bool = False) -> str:
+def _named_numbers(
+    named: tuple[ast.NamedNumber, ...], extensible: bool = False, additions: tuple = ()
+) -> str:
+    """`{ a(0), ..., b(1) }`: the root, the marker, and the additions after it (X.680 20.1), which
+    a printer that stopped at the marker dropped from every extensible ENUMERATED."""
     parts = [f"{n.name}({n.number})" for n in named]
     if extensible:
         parts.append("...")
+        parts.extend(f"{n.name}({n.number})" for n in additions)
     return " { " + ", ".join(parts) + " }"
 
 
@@ -100,7 +106,7 @@ def _type(node, depth: int) -> str:
 
     if isinstance(node, ast.Builtin):
         if node.named or node.extensible:
-            return node.name + _named_numbers(node.named, node.extensible)
+            return node.name + _named_numbers(node.named, node.extensible, node.extension_named)
         return node.name
 
     if isinstance(node, ast.Tagged):
@@ -248,6 +254,8 @@ def _class_fields(assignment: ast.ClassAssignment) -> str:
             piece += f" {field.governor}"
         elif field.type is not None:
             piece += f" {_type(field.type, 1)}"
+        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.9)
+            piece += f" {field.type_field}"
         if field.unique:
             piece += " UNIQUE"
         if field.optional:

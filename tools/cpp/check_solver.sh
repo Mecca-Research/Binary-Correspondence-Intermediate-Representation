@@ -8,8 +8,9 @@
 # (bcir_joint.cpp, bcir_joint.h), its typed objective registry (bcir_objectives.cpp, bcir_objectives.h,
 # bcir_objectives.hpp), the execution scope a certificate is about (bcir_scope.cpp, bcir_scope.h), the typed
 # regions over the claim DAG with their depth-two nest model (bcir_regions.cpp, bcir_regions.h), data movement as a
-# checked transformation (bcir_movement.cpp, bcir_movement.h) and PORT-8's context-shard manifests and quiescent
-# activation (bcir_context_shard.cpp, bcir_context_shard.h) -- over the
+# checked transformation (bcir_movement.cpp, bcir_movement.h), PORT-8's context-shard manifests and quiescent
+# activation (bcir_context_shard.cpp, bcir_context_shard.h) and PORT-9's ASN.1 front end, its lexer, parser and
+# printer (bcir_asn1_front.cpp, bcir_asn1_front.h) -- over the
 # library's shared memory and errors (bcir_solver.hpp), and the runtime's one SHA-256 (runtime/c/bcir_sha256.c,
 # bcir_base's), which the library links and never copies.
 #
@@ -32,8 +33,8 @@
 # The PARITY with the oracle is not here: bcir/tests/test_cpp_exact.py, test_cpp_csp.py, test_cpp_diff.py,
 # test_cpp_io_bounds.py, test_cpp_dataflow.py, test_cpp_expectation.py, test_cpp_dispatch.py,
 # test_cpp_static_memory.py, test_cpp_joint.py, test_cpp_objectives.py, test_cpp_scope.py, test_cpp_regions.py,
-# test_cpp_movement.py and test_cpp_context_shard.py hold each solver's text driver to the oracle over its generated
-# corpus, and check every answer with code that shares nothing with it.
+# test_cpp_movement.py, test_cpp_context_shard.py and test_cpp_asn1_front.py hold each solver's text driver to the
+# oracle over its generated corpus, and check every answer with code that shares nothing with it.
 #
 # Self-skips (exit 0) when no C++23 compiler is present, like the other C++ gates; a sanitizer or libFuzzer runtime
 # the host lacks is a SKIP line naming it, never a pass.
@@ -75,7 +76,8 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "scope:bcir_sc_canonical bcir_sc_class bcir_sc_component_digest bcir_sc_diff bcir_sc_digest bcir_sc_gap bcir_sc_undeclared"
          "regions:bcir_rg_floors bcir_rg_graph_of bcir_rg_verify"
          "movement:bcir_mv_fit bcir_mv_plan bcir_mv_route bcir_mv_spec_digest bcir_mv_transform_of bcir_mv_verify"
-         "context_shard:bcir_cs_activation_digest bcir_cs_activation_json bcir_cs_activation_read bcir_cs_catalog_digest bcir_cs_catalog_free bcir_cs_catalog_json bcir_cs_catalog_read bcir_cs_certify bcir_cs_manifest_digest bcir_cs_manifest_json bcir_cs_manifest_read bcir_cs_resolve bcir_cs_verify_payload")
+         "context_shard:bcir_cs_activation_digest bcir_cs_activation_json bcir_cs_activation_read bcir_cs_catalog_digest bcir_cs_catalog_free bcir_cs_catalog_json bcir_cs_catalog_read bcir_cs_certify bcir_cs_manifest_digest bcir_cs_manifest_json bcir_cs_manifest_read bcir_cs_resolve bcir_cs_verify_payload"
+         "asn1_front:bcir_asn1_print_module")
 
 # 1. warning-clean under C++23 and without RTTI, on every C++ compiler present
 compilers=("${CXX}")
@@ -100,7 +102,8 @@ done
 library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "${CPP}"/bcir_io_bounds.cpp
          "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp
          "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp "${CPP}"/bcir_scope.cpp
-         "${CPP}"/bcir_regions.cpp "${CPP}"/bcir_movement.cpp "${CPP}"/bcir_context_shard.cpp)
+         "${CPP}"/bcir_regions.cpp "${CPP}"/bcir_movement.cpp "${CPP}"/bcir_context_shard.cpp
+         "${CPP}"/bcir_asn1_front.cpp)
 
 # The library's one C dependency, the runtime's SHA-256 (bcir_base), built by the C compiler of each C++ one here
 # and linked beside the library's objects (the facade check below reads the library's alone).

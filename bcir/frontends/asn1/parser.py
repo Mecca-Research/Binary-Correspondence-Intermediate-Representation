@@ -358,8 +358,8 @@ class Parser:
         object set, and `v Type ::= 7` a value rather than an object."""
         if name in self.classes_seen:
             return True
-        if name in self.types_seen:
-            return False
+        if name in self.types_seen or name == "ANY":
+            return False  # ANY: X.208's open type, which X.680 no longer reserves (a typereference)
         return not any(c.islower() for c in name)
 
     def _universal_restatement(self) -> ast.TypeAssignment:
@@ -539,7 +539,7 @@ class Parser:
             if len(field_name) < 2:
                 raise self.error("a field reference needs a name after '&'", token)
             upper = field_name[1].isupper()
-            kind, declared, governor = ("type" if upper else "value"), None, None
+            kind, declared, governor, type_field = ("type" if upper else "value"), None, None, None
             if not (
                 self.at_punct(",")
                 or self.at_punct("}")
@@ -558,7 +558,7 @@ class Parser:
                     governor = self.take().text
                     kind = "object-set" if upper else "object"
                 elif self.current.kind == "fieldreference":
-                    self.take()
+                    type_field = self.take().text
                     kind = "value-set" if upper else "value"
                 else:
                     declared = self.parse_type()
@@ -570,7 +570,14 @@ class Parser:
                 self._skip_setting(kind)
             fields.append(
                 ast.ClassField(
-                    field_name, kind == "type", declared, optional, unique, kind, governor
+                    field_name,
+                    kind == "type",
+                    declared,
+                    optional,
+                    unique,
+                    kind,
+                    governor,
+                    type_field,
                 )
             )
             if not self.accept("punct", ","):
@@ -581,6 +588,10 @@ class Parser:
             self.take()
             self.expect("reserved", "SYNTAX")
             start = self.index
+            if not self.at_punct("{"):
+                # X.681 10.1: the SyntaxList is braced. Read from another token, the list took
+                # that token for its `{` and kept the real one, and printed unbalanced.
+                self.expect_punct("{")
             self._skip_balanced("{", "}")
             # Everything between the braces except the braces themselves. `[` and `]` mark
             # an OPTIONAL group (§10.5); they are kept so the object reader can tell an
@@ -1267,9 +1278,14 @@ class Parser:
 
     def parse_value(self):
         tok = self.current
-        if tok.kind == "typereference" or (tok.kind == "reserved" and tok.text not in _VALUE_WORDS):
+        if (
+            tok.kind == "typereference"
+            or (tok.kind == "reserved" and tok.text not in _VALUE_WORDS)
+            or self.at_punct("[")
+        ):
             # X.681 14.6: `Type : Value`, a value of an open type. Nothing else in a value
-            # position starts with a type (a valuereference starts lower-case).
+            # position starts with a type (a valuereference starts lower-case), and no value
+            # starts with `[`: a tagged type, which INSTANCE OF's associated type prints as.
             save = self.index
             try:
                 open_type = self.parse_type()
@@ -1285,7 +1301,11 @@ class Parser:
             return ast.StrValue(self.take().text)
         if tok.kind == "bstring":
             self.take()
-            data = int(tok.text, 2).to_bytes((len(tok.text) + 7) // 8, "big") if tok.text else b""
+            # X.680 22.9: the first bit is the leading bit of the first octet, so the bits are
+            # padded on the RIGHT to whole octets, as an hstring's digits are. Read as a number,
+            # `'101'B` came out right-aligned as 0x05 and printed back as `'000'B`.
+            size = (len(tok.text) + 7) // 8
+            data = int(tok.text.ljust(size * 8, "0"), 2).to_bytes(size, "big") if tok.text else b""
             return ast.BitsValue(data, len(tok.text))
         if tok.kind == "hstring":
             self.take()
@@ -1591,7 +1611,7 @@ class Parser:
             return None
         lower_open = bool(self.accept("punct", "<"))
         if not self.at_punct(".."):
-            if lower_open:  # `v <` with no range is not a form
+            if lower_open or low is None:  # `v <` with no range, or MIN alone, is no form
                 return None
             return constraints.SingleValue(low)
         self.take()
@@ -1625,12 +1645,15 @@ class Parser:
         return _UNREPRESENTABLE
 
     def _skip_element(self) -> None:
-        """Consume one element of a set spec whose form this model does not represent."""
+        """Consume one element of a set spec whose form this model does not represent: to the `|`,
+        `^` or `,` that ends it, or the `)` or `}` that closes the spec around it, past whatever
+        nests inside it. A value set's spec is braced (X.680 16.7), and counting parentheses alone
+        ran `{ ALL EXCEPT 1 }` past its brace to the end of the module."""
         depth = 0
         while self.current.kind != "end":
-            if self.at_punct("("):
+            if self.at_punct("(") or self.at_punct("{"):
                 depth += 1
-            elif self.at_punct(")"):
+            elif self.at_punct(")") or self.at_punct("}"):
                 if depth == 0:
                     return
                 depth -= 1
