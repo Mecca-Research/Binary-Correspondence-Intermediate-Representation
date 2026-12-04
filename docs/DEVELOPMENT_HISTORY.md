@@ -311,6 +311,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       which `f > 10` already implies for a 53-bit root (the dead clause removed).
     - PR42 is retired as equivalent. The mean of squares' sticky bit is implied: a nonzero remainder below
       n < 2^64 always leaves a 1 among the 74 and more bits under the half bit.
+  - **What the gates found in the 2026-12-01 slices**, each fixed at its root:
+    - **The ratchet.** `bcir-cc` refused `bcir_prom.c` (`parse error: ;`). The N13 slices wrote comma expressions
+      as statements, which the verified subset refuses. Each is now its own statement, and the unit lowers clean
+      again.
+    - **The analyzer (Clang 18 and 23).** `fb_bit` shifted by a negative index when `fb_round53` met a value of 53
+      bits or fewer. Both are total now.
+    - **One predicate per repeated defect.** Three things were spelled twice or three times across the
+      exposition, OTLP and Redfish writers: the series' laws, the two-pass writer and the frame-evidence predicate.
+      The front had also copied the budgeted plan's label walk. So the red-sweep table test found anchors matching
+      twice or not at all. Each is one function now (`check_series`, `emit`, `frame_evidence`, `kp_walk_back`),
+      and the re-anchored faults are swept RED.
+    - **The secret scan.** The context-shard fuzzer's rollback document was named `token`; it is renamed.
 
 - **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
   - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails
