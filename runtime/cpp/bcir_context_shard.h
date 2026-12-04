@@ -45,7 +45,7 @@ extern "C" {
 #define BCIR_CS_MAX_NAME 4096                     /* a name's UTF-8 octets (`_name`) */
 #define BCIR_CS_MAX_ENTRIES 65536                 /* a catalog's entries */
 #define BCIR_CS_MAX_DEPTH 512                     /* a document's nesting: deeper is refused as `json` (the oracle's
-                                                   * RecursionError comes at its interpreter's limit) */
+                                                   * strict_json_loads(max_depth=512), the same on every host) */
 #define BCIR_CS_MAX_DIGITS 4300                   /* Python's `int` conversion limit (`sys.int_info`) */
 
 typedef enum bcir_cs_status {

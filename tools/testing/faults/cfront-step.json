@@ -18,8 +18,8 @@
    "expects": "test_a_for_step_store_is_a_statement_on_both_rails",
    "label": "ST2 a for-step piece starting at `*` is read as a value",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "  if(!(tok_is(t0,\"*\") || (t0->k==T_ID &&",
-   "new": "  if(!((t0->k==T_ID &&"
+   "old": "  if(!(tok_is(t0,\"*\") || call_base_len(c,c->i) ||",
+   "new": "  if(!(call_base_len(c,c->i) ||"
   },
   {
    "expects": "test_a_for_step_store_is_a_statement_on_both_rails",

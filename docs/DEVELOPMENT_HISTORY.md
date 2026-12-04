@@ -327,7 +327,17 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       CSUB-8 had closed. Run alike, the closure did not hold in a step: the twin's step-piece test knew no call's base,
       so it took the store down the value path, storing and reloading it (21 claims to the oracle's 20). The piece
       test now knows a call's base. Seven call-base steps lower alike on both rails, as Clang builds them: a store, a
-      compound store, both steps, a subscript, a narrow member and a step listed first. CS8-15 holds it.
+      compound store, both steps, a subscript, a narrow member and a step listed first. CS8-15 holds it, and
+      `cfront-step.json`'s ST2 is re-anchored on the widened test. A CF-TYPEOFARR witness that still expected the twin
+      to type `typeof` of a function designator now holds CSUB-8's refusal alike.
+    - **A verdict the host's stack decided.** On CI's Python 3.15 the oracle parsed a manifest nested 100,000 arrays
+      deep and refused one of its fields, where the C++ refused it as `json`. Python 3.14 and later bound recursion by
+      the C stack, not a count, so before this the oracle's verdict on a deep document was the host's. It also left
+      depths 513 to the interpreter's limit split between the rails (the C++ refuses past 512).
+      `strict_json_loads(max_depth=...)` makes the bound the oracle's own: the text is cut at the first container
+      past it and the prefix parsed, so an earlier violation in parse order is still the one raised, as the C++,
+      which checks a duplicate key when its object closes, raises it. The context-shard readers pass 512. The parity
+      corpus holds 511, 512, 2,000 and 100,000, and CS66 holds the bound.
 
 - **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
   - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails

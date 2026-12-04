@@ -18819,17 +18819,20 @@ def test_typeof_of_an_array_object_is_the_array_on_both_rails():
     for src, why in _TYPEOF_REFUSED:
         assert _clang_c23_accepts(src) in (True, None), src
         _refused_alike(exe, src, why, phase="PARSE")
-    # an operand `sizeof`'s walk refuses -- a function designator, a call of an undeclared function -- keeps the twin's
-    # own typing, as before: never refused in `sizeof`'s words. (Both are a split the guide records: the oracle refuses
-    # `typeof` of a call or a function designator as not yet supported.)
+    # an operand `sizeof`'s walk refuses is never refused in `sizeof`'s words. A function designator is refused alike,
+    # in CSUB-8's words (the twin had lowered it to a pointer its own verifier refused); a call of an undeclared
+    # function keeps the twin's own typing, a split the guide records (the oracle refuses `typeof` of that call).
+    _refused_alike(
+        exe,
+        _TYPEOF_H + "static uint32_t g(uint32_t x){ return x + 1u; }\n"
+        "uint32_t f(uint32_t k){ __typeof__(g) *fp = g; return fp(k); }\n",
+        TYPEOF_FN,
+        phase="PARSE",
+    )
     if exe is not None:
-        for body in (
-            "static uint32_t g(uint32_t x){ return x + 1u; }\n"
-            "uint32_t f(uint32_t k){ __typeof__(g) *fp = g; return fp(k); }\n",
-            "uint32_t f(uint32_t k){ __typeof__(nofn(k)) v = 3; return v + k; }\n",
-        ):
-            _rc, line = _twin_line(exe, _TYPEOF_H + body)
-            assert line.startswith("funcs=") and "sizeof" not in line, (body, line)
+        body = "uint32_t f(uint32_t k){ __typeof__(nofn(k)) v = 3; return v + k; }\n"
+        _rc, line = _twin_line(exe, _TYPEOF_H + body)
+        assert line.startswith("funcs=") and "sizeof" not in line, (body, line)
 
 
 # CF-GARRAY: file-scope arrays and character tables pass through cfront as local ones do. Each function writes the

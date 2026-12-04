@@ -10,7 +10,8 @@
     "bcir.tests.test_cpp_context_shard:test_the_cpp_json_layer_refuses_as_the_oracle",
     "bcir.tests.test_cpp_context_shard:test_the_cpp_resolves_and_certifies_as_the_oracle",
     "bcir.tests.test_cpp_context_shard:test_the_cpp_verifies_the_payload_as_the_oracle",
-    "bcir.tests.test_cpp_context_shard:test_the_cpp_contracts_hold"
+    "bcir.tests.test_cpp_context_shard:test_the_cpp_contracts_hold",
+    "bcir.tests.test_cpp_context_shard:test_the_oracle_bounds_nesting_alike_on_every_host"
   ],
   "faults": [
     {
@@ -467,6 +468,13 @@
       "path": "runtime/cpp/bcir_context_shard.cpp",
       "old": "                                     bcir_cs_manifest *out, char *diag, size_t diag_cap) {\n  if (!out || (!text && len)) return BCIR_CS_ERR_ARG;\n  std::memset(out, 0, sizeof *out);",
       "new": "                                     bcir_cs_manifest *out, char *diag, size_t diag_cap) {\n  if (!out || (!text && len)) return BCIR_CS_ERR_ARG;"
+    },
+    {
+      "expects": "test_the_oracle_bounds_nesting_alike_on_every_host",
+      "label": "CS66 the oracle's nesting bound one container late",
+      "path": "bcir/_artifact_json.py",
+      "old": "            if depth > max_depth:\n",
+      "new": "            if depth > max_depth + 1:\n"
     }
   ]
 }

@@ -686,7 +686,7 @@ def _json_cases(rng: random.Random, tmp: str) -> list:
             )
             doc[key] = _Raw(rng.choice(("", "-")) + number + rng.choice(("", "", ".5", "e3")))
             octets = _doc(doc, rng)
-        elif r < 0.8:  # nesting within the bound, and far past it (the oracle's RecursionError)
+        elif r < 0.8:  # nesting within the bound, and far past it (the oracle's `max_depth` law)
             depth = rng.choice((1, 50, _MAX_DEPTH - 1, 100_000))
             doc[key] = _Raw("[" * depth + "]" * depth)
             octets = _doc(doc, rng)
@@ -699,6 +699,12 @@ def _json_cases(rng: random.Random, tmp: str) -> list:
             at = rng.randrange(len(octets) + 1)
             octets = octets[:at] + rng.choice(_BAD_UTF8) + octets[at:]
         cases.append(_doc_case(op, octets, tmp))
+    # the nesting bound on both sides of it, the same on every host: a value 511 and 512 arrays deep in the manifest's
+    # object (512 and 513 containers), and far past it -- Python 3.14's recursion bound follows the C stack, so before
+    # the oracle's own law a deep document's verdict was the host's
+    for depth in (511, 512, 2000, 100_000):
+        doc = dict(_manifest(rng), source_revision=_Raw("[" * depth + "]" * depth))
+        cases.append(_doc_case("M", _doc(doc, rng), tmp))
     # each malformed form once at least, inside a string and between tokens
     for bad in _BAD_UTF8:
         text = json.dumps(dict(_manifest(rng), source_revision="r"), separators=(",", ":")).encode()
@@ -947,6 +953,32 @@ def test_the_cpp_reads_and_writes_the_documents_as_the_oracle():
             "bounded, control-free",
         ):
             assert any(words in m for m in messages), words
+
+
+def test_the_oracle_bounds_nesting_alike_on_every_host():
+    """The oracle's JSON layer refuses a container past 512 deep as `json`, as the C++ does, whatever the host's stack
+    (Python 3.14 and later bound recursion by the C stack, which differs between hosts); and a violation earlier in
+    parse order -- a constant, an over-long integer, a closed object's duplicate key -- is still the one refused."""
+    from bcir.kbcir.context_shard import ContextShardManifest
+
+    def refusal(text: str) -> str:
+        try:
+            ContextShardManifest.from_json(text)
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    def deep(n: int, before: str = "") -> str:
+        return '{"schema":"x",' + before + '"lora_rank":' + "[" * n + "]" * n + "}"
+
+    assert "nested deeper than 512" not in refusal(deep(511))
+    for n in (512, 4096, 1_000_000):
+        assert refusal(deep(n)).endswith("JSON: nested deeper than 512 containers"), n
+    assert refusal(deep(600, '"a":NaN,')).startswith("non-finite JSON constant")
+    assert refusal(deep(600, '"a":' + "9" * 4301 + ",")).startswith("Exceeds the limit (")
+    assert refusal(deep(600, '"a":{"k":1,"k":2},')).startswith("duplicate JSON key")
+    # a bracket inside a string opens nothing
+    assert "nested" not in refusal('{"schema":"' + "[" * 600 + '"}')
 
 
 def test_the_cpp_json_layer_refuses_as_the_oracle():

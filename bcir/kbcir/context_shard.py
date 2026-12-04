@@ -21,6 +21,7 @@ from ..gem.control import is_stale
 from .ham import HAMResource
 
 _MAX_JSON = 16 * 1024 * 1024
+_MAX_DEPTH = 512  # a document's nesting: deeper is refused as invalid JSON on every host
 _MAX_PAYLOAD_BYTES = 1 << 50
 _MANIFEST_SCHEMA = "bcir.context_shard.v1"
 _CATALOG_SCHEMA = "bcir.context_shard_catalog.v1"
@@ -167,7 +168,9 @@ class ContextShardManifest:
 
     @classmethod
     def from_json(cls, text: str) -> "ContextShardManifest":
-        doc = strict_json_loads(text, "context-shard manifest", max_bytes=_MAX_JSON)
+        doc = strict_json_loads(
+            text, "context-shard manifest", max_bytes=_MAX_JSON, max_depth=_MAX_DEPTH
+        )
         fields = {
             "schema",
             "shard_kind",
@@ -258,7 +261,9 @@ class ContextShardCatalog:
 
     @classmethod
     def from_json(cls, text: str) -> "ContextShardCatalog":
-        doc = strict_json_loads(text, "context-shard catalog", max_bytes=_MAX_JSON)
+        doc = strict_json_loads(
+            text, "context-shard catalog", max_bytes=_MAX_JSON, max_depth=_MAX_DEPTH
+        )
         fields = {"schema", "base_model_sha256", "target_hardware_sha256", "generation", "entries"}
         if (
             not isinstance(doc, dict)
@@ -309,7 +314,9 @@ class ContextShardActivation:
 
     @classmethod
     def from_json(cls, text: str) -> "ContextShardActivation":
-        doc = strict_json_loads(text, "context-shard activation", max_bytes=_MAX_JSON)
+        doc = strict_json_loads(
+            text, "context-shard activation", max_bytes=_MAX_JSON, max_depth=_MAX_DEPTH
+        )
         fields = {
             "schema",
             "catalog_sha256",
