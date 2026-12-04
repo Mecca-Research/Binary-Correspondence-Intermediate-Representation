@@ -9,17 +9,18 @@ its CMake cells took 12–19 min in the last runs, against 28–48 before (#825)
 **The phase now open is the interface phase** (`docs/BCIR_INTERFACE_PHASE_ROADMAP.md`, master
 §3.4), by the owner's direction: finish the compiler backend before the database, Unicode and
 laboratory work. It runs IF-1–IF-25 in six stages:
-- A: the ASN.1 compiler (grammar corpus, the three X.680 refusals, random values, `cgen` to
-  production, tooling);
+- A: the ASN.1 compiler (grammar corpus and the refusals it found -- both landed -- then random
+  values, `cgen` to production, tooling);
 - B: qualification against independent comparators;
 - C: the minimal compiled JSON investigation;
 - D: notations and formats (ABNF, CSN.1, XDR, CBOR, Protobuf, XML, SDXF, MessagePack);
 - E: cryptographic standards (providers, PKIX, CMS/PKCS, S/MIME, TLS 1.3);
 - F: networking over hosted transports.
 
-**The next slice is IF-1**: the real-world grammar corpus. ASN.1's encoding rules and ECN are
-complete. What the phase finishes:
-- the front end's three refusals (`COMPONENTS OF`, selection types, `WITH SUCCESSORS`);
+**IF-1 and IF-2 have landed; the next slice is IF-3**, schema-driven random values. ASN.1's
+encoding rules and ECN are complete, and the front end compiles 45 of the 62 real-world modules of
+IF-1's corpus (the rest stop on withdrawn X.208 notation, RFC source defects, or ITU-T modules no
+reachable source carries). What the phase finishes:
 - the study-scale `cgen`, which has only canonical OER, unaligned PER and the ITS binary rule;
 - every peer format, every cryptographic standard beyond SHA-256, HMAC and Ed25519, and every
   network protocol.
@@ -316,7 +317,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 ### STATUS.md counts (generated source of truth)
 | Metric | Value |
 |---|---|
-| Static Python `test_*` function inventory | **5078** across 366 files |
+| Static Python `test_*` function inventory | **5098** across 367 files |
 | Static MLIR ODS op-definition inventory (`mlir/include/BCIR/*.td`) | **134** |
 | Static registered-pass inventory | **37** |
 | Static MLIR fixture inventory (`mlir/test/`) | **134** files; 421 `expected-error` markers |
@@ -341,7 +342,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 ### docs/ heading map
 - **docs/BCIR_AI_SYSTEM_ROADMAP.md** (375L): 1. The answer in brief · 2. What already exists, and where the seams are · 3. The unified system · 4. K_BCIR and GEM+ in the system: what changes, and the new · 5. The OS processes, on the kernel's IPC · 6. The slices · 7. Order, relative to everything else · 8. What this roadmap does not claim
 - **docs/BCIR_ASN1_BUILDOUT_ROADMAP.md** (1582L): 0. The thesis: encoding rules are a realization choice · 1. Standards inventory (verified 2026-07-26) · 2. What is built (baseline taken at PR #670; §4 records the · 3. Dependency order · 4. The phases · 5. Sequencing recommendation after PR #670 · 5.1 Access limits on the remaining phases · 6. Stop conditions and decision boundaries · 7. Risk register · 8. What this is not · 9. Encoding-rule coverage, and the rules deliberately not bu · 10. Information objects beyond X.681, and the ASN.1 bindings
-- **docs/BCIR_ASN1_COMPILER_COMPARISON.md** (294L): 1. What each one is · 2. Transfer syntaxes · 3. Schema language coverage · 4. What BCIR has that none of the other three do · 5. What the other three do that BCIR does not · 6. What to import, ranked · 7. What not to import
+- **docs/BCIR_ASN1_COMPILER_COMPARISON.md** (296L): 1. What each one is · 2. Transfer syntaxes · 3. Schema language coverage · 4. What BCIR has that none of the other three do · 5. What the other three do that BCIR does not · 6. What to import, ranked · 7. What not to import
 - **docs/BCIR_ASN1_JSON_ROADMAP.md** (1269L): 1. Decision · 2. Source-backed baseline (taken at PR #670; §7 tracks what · 3. Standards and terminology · 4. Trust and ownership contract · 5. Compiled schema and lowering contract · 6. K_BCIR selection and artifacts · 7. Delivery phases · 8. Validation and performance method · 9. Driver and kernel boundary · 10. Risk register · 11. References
 - **docs/BCIR_ASN1_X690_ABI.md** (565L): 1. The stance: DER out, BER in · 2. Coverage · 3. The BCIR-StreamPack module · 3a. The DER → native fast path · 3b. The BCIR-ExecutionPlan module · 3c. The BCIR-ControlPlane module · 4. The BCIR-ArtifactBundle module · 5. The laws · 6. The law rail (R24) · 7. Trust boundary · 8. Transfer syntax identity · 9. Validation
 - **docs/BCIR_BUILD_ROADMAP.md** (487L): 1. Why: the shell build, measured · 2. Principles · 3. Target layout (BUILD-1) · 4. CTest mapping · 5. Dependencies and submodules · 6. Platform and compiler policy · 7. What stays in shell · 8. The BCIR Make file and the smart task runner (BUILD-6..8) · 9. The ladder · 10. State (BUILD-1's own runs, 2026-10-04)
@@ -349,14 +350,14 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/BCIR_JSON_PROGRAM_REPRESENTATION.md** (377L): 1. The proposal, restated precisely · 2. Prior art, because none of the core ideas are new — and t · 3. Three claims in the proposal that must be corrected befor · 4. The three deficiencies, and the mechanisms that answer th · 5. Control flow as a cost problem — the technically stronges · 6. Self-modification: the staged model · 7. Phase ladder · 8. What this changes in the existing roadmaps · 9. Risk register · 10. References
 - **docs/BCIR_LANGREF.md** (1540L): 0. Stance · 1. The multi-level IR · 2. Central equation · 3–9. Laws (summary) · 10. Verifier laws (R1–R25) · 11. Rewrite laws (the building-blocks engine) · 12. Lowering contracts · 13. Learning placement (normative policy) · 14. The two-truth separation (MOPC) · 15. The enriched-operad memory interface (the higher intelli · 16. BCIRQ8 v1 decoder-artifact contract · 17. ASN.1 in BCIR · 18. Conformance profiles and external-contract boundary
 - **docs/BCIR_MACHINE_CODE_HAL_ISA_AUDIT.md** (219L): 0. Executive verdicts · 1. The machine model as built (the "BCIR ISA") · 2. The toolchain as built · 3. What the research docs add to the frame · 4. HAL/ABI as built · 5. The ABI ledger (what is frozen today) · 6. The gap register — the MC-track (code-backed) · 7. Standing positions this audit confirms (no change needed)
-- **docs/BCIR_MASTER_ROADMAP.md** (625L): 1. Mission and non-negotiable invariants · 2. Architecture and current baseline · 3. Dependency order · 4. Active workstreams · 5. Program milestones · 6. Release policy · 7. Validation and publication gate · 8. Decision boundaries · 9. Risk register · 10. Document ownership · 11. Immediate priority queue
+- **docs/BCIR_MASTER_ROADMAP.md** (626L): 1. Mission and non-negotiable invariants · 2. Architecture and current baseline · 3. Dependency order · 4. Active workstreams · 5. Program milestones · 6. Release policy · 7. Validation and publication gate · 8. Decision boundaries · 9. Risk register · 10. Document ownership · 11. Immediate priority queue
 - **docs/BCIR_NATIVE_OBJECT_GATE.md** (152L): 1. The decision · 2. The warranted slice (done): real native objects end-to-en · 3. GO criteria — what would warrant BCIR-native isel · 4. STOP criteria — if a native-isel experiment is taken · 5. Current verdict and evidence boundary
 - **docs/BCIR_ORACLE_INVENTORY.md** (197L): Summary · Hot paths · C twins · C++ twins · MLIR twins · Python-only, by package
 - **docs/BCIR_QUALIFICATION.md** (299L): The model: BCIR-Docs-860K · The pipeline and its checks · Results · Reproduce · What is not claimed
 - **docs/BCIR_Repo_Structure.md** (236L): 1. Top-level ownership · 2. Oracle package (`bcir/`) · 3. Law rail (`mlir/`) · 4. C and C++ runtime classes · 5. Contract ownership · 6. Documentation taxonomy · 7. Build and validation entry points · 8. Change-placement rules
 - **docs/BCIR_TARGET_ACCESS.md** (133L): 1. Privilege is not capability · 2. What the two available hosts actually provide · 3. What each open phase needs · 4. The bare-metal targets that would unblock it · 5. How to record a new host
 - **docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md** (489L): 1. Reuse the implemented foundation · 2. Four compatibility contracts · 3. Interface description and registry design · 4. Provider and frontend portfolio · 5. IPC: the service contract above the selected transport · 6. ABNF and internet protocol interfaces · 7. Cryptographic syntax and provider integration · 8. Compiler, ML and TMSAO integration · 9. Gateable implementation order · 10. Conformance and performance qualification · Source ledger
-- **docs/DEVELOPMENT_HISTORY.md** (12085L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
+- **docs/DEVELOPMENT_HISTORY.md** (12122L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
 - **docs/ONBOARDING_DEEP_DIVE.md** (320L): 1. Read this first · 2. The three implementation rails · 3. From source to execution · 4. Core semantic and optimizer packages · 5. Frontends, lowering, and machine boundary · 6. Runtime memory and ownership · 7. Models, training, and BCIRQ8 · 8. Drivers, kernel, telemetry, and IPC · 9. Current evidence boundary · 10. Validation workflow · 11. Reading and change-placement map
 - **docs/PARITY.md** (549L): Enum value parity (normative) · Concept parity · Python ↔ C artifact and runtime parity · Python ↔ C frontend twin (`runtime/c/`) · Worked-example parity · Generated, adversarial parity (the proof, not the hope) · How parity is enforced today
 - **docs/PERFORMANCE_AUDIT.md** (149L): 1. Gate and evidence contract · 2. Defects and bottlenecks found · 3. Local before/after evidence · 4. What remains hardware- and workload-gated

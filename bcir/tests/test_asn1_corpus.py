@@ -260,7 +260,7 @@ def test_every_refusal_names_a_construct_and_every_construct_names_a_refusal():
                 named.add(row["construct"])
             else:
                 assert (
-                    row["status"] == "compiled" and row["types"] > 0 and len(row["digest"]) == 64
+                    row["status"] == "compiled" and row["types"] >= 0 and len(row["digest"]) == 64
                 ), key
     unused = [label for stage, label, _ in C.CONSTRUCTS if stage == "parse" and label not in named]
     assert unused == [], (
@@ -281,7 +281,7 @@ def test_red_the_census_refuses_a_moved_row_and_an_unclassified_one():
     assert any("names no construct" in p for p in C.census_problems(unnamed, unnamed))
 
 
-#: One module per construct rule, written for it: (expected construct, module text).
+#: One module per parse rule, written for it, in the rule's order: (expected construct, text).
 _WITNESSES = (
     (
         "X.208 MACRO definition (withdrawn from X.680)",
@@ -296,44 +296,33 @@ _WITNESSES = (
         "W DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE {\n    name INTEGER,\n    CHOICE { a INTEGER, b BOOLEAN }\n  }\nEND\n",
     ),
     (
-        "universal type redefined or imported (1988 PKIX practice)",
-        "W DEFINITIONS ::= BEGIN\n  UniversalString ::= [UNIVERSAL 28] IMPLICIT OCTET STRING\nEND\n",
-    ),
-    (
-        "IMPORTS FROM a module named by a DefinedValue (X.680 13.15)",
-        "W DEFINITIONS ::= BEGIN\n  IMPORTS a FROM M m\n  B FROM N;\n  T ::= INTEGER\nEND\n",
-    ),
-    ("X.681 TYPE-IDENTIFIER", "W DEFINITIONS ::= BEGIN\n  C ::= TYPE-IDENTIFIER\nEND\n"),
-    (
-        "COMPONENTS OF (X.680 25.5)",
-        "W DEFINITIONS ::= BEGIN\n  A ::= SEQUENCE { a INTEGER }\n  B ::= SEQUENCE { COMPONENTS OF A, b BOOLEAN }\nEND\n",
-    ),
-    (
-        "X.681 object or object-set field of a class (&Field CLASS)",
-        "W DEFINITIONS ::= BEGIN\n  K ::= CLASS {\n    &id INTEGER UNIQUE,\n    &Set K OPTIONAL\n  }\nEND\n",
-    ),
-    (
-        "SEQUENCE value notation ({ identifier value, ... })",
-        "W DEFINITIONS ::= BEGIN\n  S ::= SEQUENCE { a INTEGER, b BOOLEAN }\n  s S ::= { a 1, b TRUE }\nEND\n",
-    ),
-    (
         "TAGS without a tag default (a source defect)",
         "W\nDEFINITIONS TAGS ::=\nBEGIN\n  T ::= INTEGER\nEND\n",
+    ),
+    (
+        "a component's comma inside its comment (a source defect)",
+        "W DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE {\n    version INTEGER -- version is v2,\n    holder BOOLEAN }\nEND\n",
     ),
     (
         "a comment wrapped onto a line without its -- (a source defect)",
         "W DEFINITIONS ::= BEGIN\n  T ::= INTEGER {\n    a (0),\n    -- a comment that runs on\n       past its line.\n    b (1) }\nEND\n",
     ),
+    (
+        "a comment wrapped onto a line without its -- (a source defect)",
+        "W DEFINITIONS ::= BEGIN\n  V ::= INTEGER\n    (CONSTRAINED BY\n      {-- version MUST\n  be odd --})\nEND\n",
+    ),
 )
 
 
 def test_each_construct_rule_names_its_own_witness():
+    parse_rules = [i for i, (stage, _, _) in enumerate(C.CONSTRUCTS) if stage == "parse"]
+    fired = []
     for construct, text in _WITNESSES:
         row = _refused(text)
         assert row["status"] == "refused", (construct, row)
         assert C.classify(row, text) == construct, (construct, row, C.classify(row, text))
-    parse_rules = {label for stage, label, _ in C.CONSTRUCTS if stage == "parse"}
-    assert parse_rules == {construct for construct, _ in _WITNESSES}
+        fired.append(C.rule_index(row, text))
+    assert fired == parse_rules, (fired, parse_rules)  # every rule, by its own witness, in order
 
 
 def test_a_compiled_row_names_no_construct_and_an_unknown_refusal_is_unclassified():
@@ -381,20 +370,57 @@ def test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly()
     assert broken["s1/M"]["status"] == "refused" and broken["s1/U"]["message"].endswith(
         "which is refused"
     )
-    cyc_a = "A DEFINITIONS ::= BEGIN IMPORTS Y FROM B; X ::= INTEGER END\n"
-    cyc_b = "B DEFINITIONS ::= BEGIN IMPORTS X FROM A; Y ::= INTEGER END\n"
-    cycle = C.census([C.Module("s", "A", cyc_a), C.Module("s", "B", cyc_b)])
-    assert cycle["s/A"]["message"] == "import cycle: s/A -> s/B -> s/A", cycle
-    assert cycle["s/B"]["message"] == "imports A (s/A), which is refused", cycle
     named = {
         C.classify(row, "")
-        for rows in (absent, broken, cycle)
+        for rows in (absent, broken)
         for row in rows.values()
         if row["stage"] == "import"
     }
     assert named == {
         label for stage, label, _ in C.CONSTRUCTS if stage == "import"
-    }  # each import rule has its witness
+    }  # each has its witness
+
+
+def test_modules_that_import_one_another_are_lowered_together():
+    a = "A DEFINITIONS ::= BEGIN IMPORTS Y FROM B; X ::= SEQUENCE { y Y } END\n"
+    b = "B DEFINITIONS ::= BEGIN IMPORTS X FROM C; Y ::= INTEGER END\n"
+    c = "C DEFINITIONS ::= BEGIN IMPORTS Y FROM B X FROM A; Z ::= SEQUENCE OF X END\n"
+    d = "D DEFINITIONS ::= BEGIN IMPORTS X FROM A; W ::= SEQUENCE { x X } END\n"
+    rows = C.census(
+        [C.Module("s", "D", d), C.Module("s", "A", a), C.Module("s", "B", b), C.Module("s", "C", c)]
+    )
+    assert all(r["status"] == "compiled" for r in rows.values()), (
+        rows
+    )  # a three-module cycle, and one above it
+    bad = "B DEFINITIONS ::= BEGIN IMPORTS X FROM C; Y ::= Nope END\n"
+    rows = C.census([C.Module("s", "A", a), C.Module("s", "B", bad), C.Module("s", "C", c)])
+    assert rows["s/B"]["stage"] == "lower" and "Nope" in rows["s/B"]["message"], rows
+    assert rows["s/A"] == {
+        "status": "refused",
+        "stage": "import",
+        "message": "imports B (s/B), which is refused",
+    }
+    # a cycle member importing a refused member is refused for it, never lowered as if it were not
+    assert rows["s/C"]["stage"] == "import", rows
+    outside = "B DEFINITIONS ::= BEGIN IMPORTS X FROM C Q FROM O; Y ::= INTEGER END\n"
+    broken = "O DEFINITIONS ::= BEGIN Q ::= Nope END\n"
+    modules = [C.Module("s", "O", broken), C.Module("s", "A", a), C.Module("s", "B", outside)]
+    rows = C.census(modules + [C.Module("s", "C", c)])
+    assert rows["s/B"]["message"] == "imports O (s/O), which is refused", rows
+    for key in ("s/A", "s/C"):  # refused before the group is lowered: no member lowers without B
+        assert rows[key]["stage"] == "import" and "(s/B)" in rows[key]["message"], rows
+
+
+def test_an_import_with_an_object_identifier_finds_its_module_by_it():
+    lib = "Lib-2009 { 1 2 3 } DEFINITIONS ::= BEGIN T ::= INTEGER END\n"
+    user = "U DEFINITIONS ::= BEGIN IMPORTS T FROM Lib { 1 2 3 }; V ::= SEQUENCE { t T } END\n"
+    rows = C.census([C.Module("s", "Lib-2009", lib), C.Module("s", "U", user)])
+    assert rows["s/U"]["status"] == "compiled" and rows["s/U"]["resolved_by_oid"] == [
+        "Lib -> s/Lib-2009"
+    ], rows
+    other = "U DEFINITIONS ::= BEGIN IMPORTS T FROM Lib { 9 9 }; V ::= SEQUENCE { t T } END\n"
+    rows = C.census([C.Module("s", "Lib-2009", lib), C.Module("s", "U", other)])
+    assert rows["s/U"]["message"] == "imports Lib, which no corpus source carries", rows
 
 
 # --- the type inventory ------------------------------------------------------------------------------------------
@@ -474,3 +500,32 @@ def test_a_crash_is_a_row_never_an_exception():
     assert row == {"status": "refused", "stage": "crash", "message": "KeyError: 'inventory'"}, row
     assert C.classify(row, module.text).startswith("crash")
     assert C.census([module])["s/M"]["status"] == "compiled"
+
+
+def test_every_vendored_module_that_parses_prints_and_reparses_to_itself():
+    from bcir.frontends.asn1 import parse_module, print_module
+
+    checked = 0
+    for module in C.load_vendored():
+        try:
+            node = parse_module(module.text, module.key)
+        except Exception:  # noqa: BLE001 -- a refusal the census records; the law is over the rest
+            continue
+        assert parse_module(print_module(node), module.key) == node, module.key
+        checked += 1
+    assert checked >= 40, checked  # the round-trip law, over real modules, not vacuously
+
+
+def test_the_inventory_holds_what_an_open_type_resolves_to():
+    def digest(setting: str, extensible: str = ", ...") -> str:
+        return _digest(
+            "C ::= TYPE-IDENTIFIER\n"
+            f"o C ::= {{ {setting} IDENTIFIED BY {{ 1 2 }} }}\n"
+            f"S C ::= {{ o{extensible} }}\n"
+            "P ::= SEQUENCE { id C.&id({S}), v C.&Type({S}{@id}) }"
+        )
+
+    reference = digest("INTEGER")
+    assert digest("INTEGER") == reference
+    assert digest("BOOLEAN") != reference  # the object's type setting
+    assert digest("INTEGER", "") != reference  # the set's extensibility

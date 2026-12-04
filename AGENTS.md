@@ -40,8 +40,8 @@ whether the IR builds or how it verifies. Its conventions live in `CONTRIBUTING.
 
 **The next build phase starts at the master roadmap's §11, item 1**
 ([`docs/BCIR_MASTER_ROADMAP.md`](docs/BCIR_MASTER_ROADMAP.md)): the interface phase that §3.4
-sizes. IF-1, the real-world ASN.1 grammar corpus, has landed; IF-2, next, closes what its census
-refuses. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+sizes. IF-1 (the real-world ASN.1 grammar corpus) and IF-2 (the front-end refusals its census found)
+have landed; IF-3 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.

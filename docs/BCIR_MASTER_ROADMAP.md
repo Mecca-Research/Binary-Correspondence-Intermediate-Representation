@@ -454,7 +454,7 @@ protobuf, gRPC, BMC, or UART delivery. Normative details live in
 | C/runtime memory discipline | Landed baseline | Strict hosted/freestanding builds, allocation-failure campaign, sanitizers, idempotent teardown |
 | Pre-driver machine edge | Partial landed | Ordinary x86 edge and MC1/MC2 baselines; paranoid/reset and hardware binding remain explicit |
 | UART direct package | Partial landed | U0 on every rail, U1 on the oracle, U2's polled driver against the simulated 16550 linked from both rails' emit; U1's law-rail half and the event-driven slices remain for D0–D2's cancellation, saturation and replay |
-| Interface phase | Open, first: before the foundation phase; sized in §3.4 (ASN.1 encoding rules and ECN landed; IF-1's grammar corpus landed; `cgen` study-scale; no peer format, CMS/PKCS/S/MIME/TLS or networking) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
+| Interface phase | Open, first: before the foundation phase; sized in §3.4 (ASN.1 encoding rules and ECN landed; IF-1's grammar corpus and IF-2's closures landed; `cgen` study-scale; no peer format, CMS/PKCS/S/MIME/TLS or networking) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
 | Foundation phase | Open, after the interface phase and before deep driver work; sized in §3.1 (database S1–S19 landed; Unicode and the SLM's own slices not started) | The fifteen slices of §3.1, each at its own roadmap's gates: UC-1–UC-8 (UC-3 the database's second table), SLM-2–SLM-5 (the rest of the database), SLM-1, SLM-6, SLM-7 (the initial lessons) |
 | UART Linux adapter | Open | D3 direct/adapter behavioral parity and unload/restart safety |
 | virtio queue proof | Open | Character/event plus block/DMA lifecycle, reset and saturation evidence |
@@ -586,8 +586,9 @@ History explains past decisions but does not reopen superseded sequencing.
 ## 11. Immediate priority queue
 
 1. **Start here: the interface phase, §3.4's slices in order.** IF-1, the real-world ASN.1 grammar
-   corpus, has landed ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); its
-   census tells **IF-2**, next, which constructs to close. Each slice is one PR with its slice id in the title and
+   corpus, and IF-2, which closed the refusals its census found, have landed
+   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); **IF-3**, schema-driven
+   random values, is next, and PORT-9 (the ASN.1 host compiler in C++) is unblocked. Each slice is one PR with its slice id in the title and
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).

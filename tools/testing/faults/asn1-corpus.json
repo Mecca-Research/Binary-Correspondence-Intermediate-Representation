@@ -18,7 +18,11 @@
   "bcir.tests.test_asn1_corpus:test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
   "bcir.tests.test_asn1_corpus:test_the_inventory_digest_separates_what_differs_and_ignores_order",
   "bcir.tests.test_asn1_corpus:test_a_recursive_type_has_a_finite_inventory",
-  "bcir.tests.test_asn1_corpus:test_a_crash_is_a_row_never_an_exception"
+  "bcir.tests.test_asn1_corpus:test_a_crash_is_a_row_never_an_exception",
+  "bcir.tests.test_asn1_corpus:test_modules_that_import_one_another_are_lowered_together",
+  "bcir.tests.test_asn1_corpus:test_an_import_with_an_object_identifier_finds_its_module_by_it",
+  "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_an_open_type_resolves_to",
+  "bcir.tests.test_asn1_corpus:test_every_vendored_module_that_parses_prints_and_reparses_to_itself"
  ],
  "faults": [
   {
@@ -127,11 +131,11 @@
    "new": "        if key in active and False:\n            return f\"{label}#cycle\"\n"
   },
   {
-   "label": "AC16 an import cycle's own verdict is overwritten",
-   "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
+   "label": "AC16 a cycle member importing a refused member is lowered anyway",
+   "expects": "test_modules_that_import_one_another_are_lowered_together",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            # A cycle through this module was refused, naming the cycle, while building dep.\n            if key in rows:\n                return\n",
-   "new": ""
+   "old": "        refuse_importers_of_refused(group, members)\n        live = [key for key in group if key not in rows]\n",
+   "new": "        live = [key for key in group if key not in rows]\n"
   },
   {
    "label": "AC17 an import resolves to the earliest source, not the latest",
@@ -155,11 +159,11 @@
    "new": "            if row.get(\"stage\") == \"crash\":\n"
   },
   {
-   "label": "AC20 a DefinedValue import is no longer named",
+   "label": "AC20 a comma inside a comment is no longer named",
    "expects": "test_each_construct_rule_names_its_own_witness",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            _before(r\"FROM\\s+[A-Z][A-Za-z0-9-]*\\s+[a-z][A-Za-z0-9-]*\\s*,?\\s*$\"),\n",
-   "new": "            _before(r\"FROM\\s+[A-Z][A-Za-z0-9-]*\\s*,?\\s*$\"),\n"
+   "old": "        _all(_message(r\"expected '\\}', found '[a-z]\"), _before_raw(r\"--[^\\n]*,\\s*$\")),\n",
+   "new": "        _all(_message(r\"expected '\\}', found '[a-z]\"), _before_raw(r\"--[^\\n]*;\\s*$\")),\n"
   },
   {
    "label": "AC21 a wrapped comment is no longer named",
@@ -172,8 +176,8 @@
    "label": "AC22 the inventory is not taken under the census's guard",
    "expects": "test_a_crash_is_a_row_never_an_exception",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            lowered[key] = lower(nodes[key], imports)\n            digest = inventory_digest(lowered[key])\n",
-   "new": "            lowered[key] = lower(nodes[key], imports)\n            digest = None\n"
+   "old": "            digest = inventory_digest(lowered[key])\n",
+   "new": "            digest = None\n"
   },
   {
    "label": "AC23 a pinned file name that leaves its source's directory is followed",
@@ -181,6 +185,34 @@
    "path": "bcir/frontends/asn1/corpus.py",
    "old": "        if len(pinned) != len(files) or any(\n            os.path.basename(f) != f or not f.endswith(\".asn1\") for f in files\n        ):\n            raise CorpusError(\n                f\"{source['id']}: a module file pinned twice, or not a plain .asn1 name\"\n            )\n",
    "new": ""
+  },
+  {
+   "label": "AC24 a sibling's refusal is blamed on the module importing it",
+   "expects": "test_modules_that_import_one_another_are_lowered_together",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        except SiblingRefused as exc:  # the refusal is the sibling's: this module imports it\n",
+   "new": "        except ImportError as exc:  # the refusal is the sibling's: this module imports it\n"
+  },
+  {
+   "label": "AC25 an import's object identifier does not find its module",
+   "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if arcs is not None and arcs in by_oid:\n",
+   "new": "        if False and arcs is not None and arcs in by_oid:\n"
+  },
+  {
+   "label": "AC26 a module found by object identifier under another name goes unrecorded",
+   "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if nodes[found].name != item.module:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "AC27 an open type's table leaves the inventory",
+   "expects": "test_the_inventory_holds_what_an_open_type_resolves_to",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if isinstance(kind, s.OpenType):\n",
+   "new": "    if False:\n"
   }
  ]
 }

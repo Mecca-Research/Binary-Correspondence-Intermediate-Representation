@@ -90,6 +90,42 @@ class BracedValue:
     items: tuple[object, ...] | None = ()
     #: The object-identifier reading, or None when the text cannot be one.
     arcs: tuple[OidArc, ...] | None = ()
+    #: The SEQUENCE / SET value reading, `{ identifier Value, ... }` (X.680 25.18, 27.?), or
+    #: None when the text cannot be one. `{ a 1 }` is that AND a two-arc object identifier.
+    named: "tuple[NamedValue, ...] | None" = None
+
+
+@dataclass(frozen=True)
+class NamedValue:
+    """`identifier Value`, one component of a SEQUENCE or SET value (X.680 25.18)."""
+
+    name: str
+    value: object
+
+
+@dataclass(frozen=True)
+class ChoiceValue:
+    """`identifier : Value`, a CHOICE value (X.680 29.11)."""
+
+    name: str
+    value: object
+
+
+@dataclass(frozen=True)
+class OpenTypeValue:
+    """`Type : Value`, a value of an open type (X.681 14.6): the type it is, and the value."""
+
+    type: object
+    value: object
+
+
+@dataclass(frozen=True)
+class FieldValue:
+    """`object.&field`, or `object.&obj.&field` through an object field: a value from an
+    information object (X.681 15, ValueFromObject)."""
+
+    object: str
+    fields: tuple[str, ...]
 
 
 # --- types (X.680 clauses 16-31) ------------------------------------------------------
@@ -182,6 +218,12 @@ class ClassField:
     type: object | None = None  # the declared type of a value field
     optional: bool = False
     unique: bool = False
+    #: X.681 9.4's FieldSpec kind: "type", "value", "value-set", "object" or "object-set".
+    #: An upper-case field is a type field, a value set field (`&Set Type`) or an object set
+    #: field (`&Set CLASS`); a lower-case one a value field or an object field (`&obj CLASS`).
+    kind: str = ""
+    #: The class an object or object set field holds (X.681 9.10, 9.11).
+    governor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -197,6 +239,10 @@ class ClassAssignment:
     #: puts two words between the settings, and an object body that is matched positionally
     #: against fields alone stops at the first literal it did not expect.
     with_syntax: tuple[str, ...] = ()
+    #: `NAME ::= OTHER` (X.681 9.1, ObjectClass ::= DefinedObjectClass): the class this one
+    #: names. Its fields and syntax are copied when the parser has seen OTHER; an imported
+    #: OTHER is resolved by lowering, which sees the module's imports.
+    alias: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +256,16 @@ class FieldSetting:
 
     name: str  # including the leading `&`
     value: object
+
+
+@dataclass(frozen=True)
+class ObjectsSetting:
+    """The setting of an object or object set field, or of a value set field (X.681 11.7): an
+    object, a set of them, or a value set. Recorded, not lowered: a table's columns are its
+    type and value fields, the ones a table constraint selects by (X.682 10)."""
+
+    kind: str  # "object", "object-set" or "value-set"
+    raw: str
 
 
 @dataclass(frozen=True)
@@ -384,6 +440,24 @@ class ComponentNode:
 
 
 @dataclass(frozen=True)
+class SelectionType:
+    """`identifier < Type` (X.680 30): the type of the alternative `identifier` of the CHOICE
+    `Type`, as that alternative is written -- with any tag written on it."""
+
+    name: str
+    type: object
+
+
+@dataclass(frozen=True)
+class ComponentsOf:
+    """`COMPONENTS OF Type` in a SEQUENCE or SET (X.680 25.4, 27.?): the referenced type's
+    extension-root components, included at this point of the list. Expanded by lowering, which
+    can see the referenced type wherever it is assigned."""
+
+    type: object
+
+
+@dataclass(frozen=True)
 class ExtensionMarker:
     """`...` in a component list (§25.1): the extension root ends here.
 
@@ -441,6 +515,12 @@ class SymbolsFromModule:
     symbols: tuple[str, ...]
     module: str
     oid: OidValue | None = None
+    #: X.680 13.? AssignedIdentifier as a DefinedValue: `FROM UpperBounds upperBounds`, the
+    #: module named by a value assigned its object identifier.
+    defined_value: str | None = None
+    #: `WITH SUCCESSORS` or `WITH DESCENDANTS` (X.680 13.?): the module, or a later version or
+    #: a descendant of it. Recorded; this front end resolves an import by the module's name.
+    selection: str | None = None
 
 
 @dataclass
@@ -462,6 +542,13 @@ class ModuleNode:
 
 
 __all__ = [
+    "ChoiceValue",
+    "ComponentsOf",
+    "FieldValue",
+    "NamedValue",
+    "ObjectsSetting",
+    "OpenTypeValue",
+    "SelectionType",
     "BitsValue",
     "BoolValue",
     "BracedActual",

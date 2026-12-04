@@ -289,38 +289,75 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-04 — IF-2: the front-end refusals IF-1's census found, closed.** 45 of the corpus's 62 modules compile,
+  against 3 before. Each construct lands where X.680–X.683 put it and lowers to schema-IR forms R24 and the parity gates
+  already hold:
+  - **X.681**: the useful classes `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, read by the parser from Annex A and B's own
+    text; class aliases, of an imported class too; `INSTANCE OF` as Annex C's sequence; every FieldSpec kind (object,
+    object set and value set fields); and DefinedSyntax's optional groups, nested ones included (`[PARAMS [TYPE
+    &Params] ARE &paramPresence]`, where `]]` closes two groups).
+  - **Values**: SEQUENCE, SET and CHOICE values, open-type values (`Type : value`, the contained value's encoding),
+    values from objects through object fields (`kwa.&smimeCaps.&id`), BIT STRING named bits, an INTEGER's named
+    numbers in its own constraint, and an object identifier component that names a value (`{ id-pkix 1 }`).
+  - **X.680**: `COMPONENTS OF` as the referenced type's extension root, with automatic tagging decided on the list as
+    written; selection types; `IMPORTS … FROM M definedValue`; `WITH SUCCESSORS`/`WITH DESCENDANTS`; and the 1988 PKIX
+    modules' restatements of universal types, read only as X.680 states them.
+  - **Modules**: modules that import one another, lowered together (`lower_modules`, RFC 5912's PKIX1Explicit-2009
+    and PKIX1Implicit-2009); re-exported types, classes, templates and object sets; a dummy governing another dummy
+    across modules (X.683 8.3, RFC 5912's `AlgorithmIdentifier{DIGEST-ALGORITHM, {HashAlgs}}`); and an import found by
+    its object identifier. RFC 5911 names two modules differently from the ones its identifiers name, and the census
+    records each such import (`resolved_by_oid`).
+  - **Defects the corpus found**, beyond the constructs:
+    - An object of an imported class kept only its text, and its table row came out empty, silently. That was the
+      case in every RFC 5912 table. It is now read where its class is visible, and the type inventory holds an open
+      type's table, so a row read wrong moves the digest.
+    - A sibling's refusal was blamed on the modules importing it.
+    - Two printer gaps broke the round-trip law on real modules: a version bracket, and X.682's contents and user-defined
+      constraints (printed as a repr). The printer also split IMPORTS into one statement per group and dropped an object
+      field's class. The law now holds over every corpus module that parses.
+  - X.208's `MACRO` notation and unnamed components stay refused by name, and so do the RFCs' own defects. Each defect is
+    classified by name: two comments wrapped onto a line without their `--` (RFC 1157, 3161), a third that swallows a
+    closing brace (RFC 8017), a component's comma inside its comment (RFC 3281) and a sample module's bare `TAGS`
+    (RFC 6268). Three modules wait on ITU-T's X.500 modules.
+  - Witnesses: `bcir/tests/test_asn1_if2.py` holds each construct's AST, inventory and DER octets equal to its hand
+    expansion, and `tools/testing/faults/asn1-if2.json` injects 29 defects, each caught by its own check. Three were
+    first caught by no check at all, because a later lowering path repaired them, and their witnesses moved to the
+    parser's output and a re-export chain.
+
 - **2026-12-04 — IF-1: the real-world grammar corpus.**
-  - `bcir/frontends/asn1/testdata/corpus/` holds the ASN.1 modules of twenty RFCs: PKIX and CMS in both
-    syntaxes (RFC 5280, 5652, 5911, 5912, 6268), S/MIME, the PKCS series (RFC 2985, 2986, 5958, 7292, 8017,
-    8018), OCSP (RFC 6960), TSP (RFC 3161), Kerberos (RFC 4120), LDAP (RFC 4511) and SNMP (RFC 1155, 1157,
-    2578, 3412, 3416). `MANIFEST.json` pins each source by URL, length and SHA-256, and each module extracted
-    from it by its own SHA-256.
+  - `bcir/frontends/asn1/testdata/corpus/` holds the ASN.1 modules of twenty-four RFCs: PKIX and CMS in both
+    syntaxes (RFC 5280, 5652, 5911, 5912, 6268), attribute certificates, CRMF and CMP (RFC 3281, 4211, 4210), S/MIME
+    and CMS algorithms (RFC 3370), the PKCS series (RFC 2985, 2986, 5958, 7292, 8017, 8018), OCSP (RFC 6960), TSP
+    (RFC 3161), Kerberos (RFC 4120), LDAP (RFC 4511) and SNMP (RFC 1155, 1157, 2578, 3412, 3416).
+    `MANIFEST.json` pins each source by URL, length and SHA-256, and each module extracted from it by its own
+    SHA-256.
   - **Licenses first.** The nine RFCs published under the IETF Trust's Legal Provisions (since November 2008)
     license their code components under the Simplified BSD License (TLP 4.e). Their modules are vendored, each
-    file starting with that license text and the RFC's copyright year (`LICENSE-IETF.txt`). The older RFCs'
-    extracted modules have no clear redistribution terms. They are never vendored: `tools/asn1/corpus.py
+    file starting with that license text and the RFC's copyright year (`LICENSE-IETF.txt`). The fifteen older
+    RFCs' extracted modules have no clear redistribution terms. They are never vendored: `tools/asn1/corpus.py
     --sources DIR --fetch --check` fetches each by pin and holds what it extracts to the module pins. The
     vendored files must be octet for octet what re-extraction from the pinned RFCs yields.
   - **The census** (`CENSUS.json`) records, per module, its type-inventory digest or the front end's first
     refusal and the construct it stands on. There are two sections: the vendored modules alone, which every
     run re-checks offline, and all modules together, checked when the fetched sources are present. An import
-    resolves in its own source first, then in the latest source that carries the module.
+    resolves by its object identifier where it gives one, else in its own source first, then in the latest
+    source that carries the module.
     - The type inventory is built from explicit fields, never a repr. It covers each type's class, tags,
       constraint and members; an inline type is included in full, and a cycle is cut by name.
     - Building it found two defects of its own. ENUMERATED is a tuple of pairs, not a map, so the first draft
       crashed on it, outside the census's guard. And an import cycle's own verdict was overwritten by the
       dependency's.
-  - **What the census found.** Three modules compile: Kerberos, SNMPv3's message syntax and PKIX's X.400
-    address module. Most of the rest are refused on a construct found in several modules:
+  - **What the first census found** (over the first twenty RFCs' 58 modules). Three compiled: Kerberos, SNMPv3's
+    message syntax and PKIX's X.400 address module. Most of the rest were refused on a construct found in several
+    modules, which IF-2 closed:
     - X.681's `TYPE-IDENTIFIER`;
     - SEQUENCE value notation;
     - object-set fields of a class;
     - `IMPORTS ... FROM Module definedValue` (X.680 13.15);
     - the 1988 PKIX modules' universal type names.
 
-    Almost every other refusal is an import of a refused module. The census also names X.208's `MACRO` and
-    unnamed components, and three source defects in the RFCs themselves: two comments wrapped onto a line
-    without their `--`, and a sample module's `TAGS` with no tag default.
+    Almost every other refusal was an import of a refused module. The census also names X.208's `MACRO` and
+    unnamed components, and the RFCs' own source defects.
   - Every refused row names a construct. `bcir.frontends.asn1.corpus.CONSTRUCTS` is IF-2's open list: a rule
     no row uses any longer is retired with its construct, and each rule has a witness module of its own.
   - `bcir/tests/test_asn1_corpus.py` holds:

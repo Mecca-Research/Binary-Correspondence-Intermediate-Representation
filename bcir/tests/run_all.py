@@ -428,6 +428,7 @@ _MODULES = [
     "bcir.tests.test_asn1_law_parity",
     "bcir.tests.test_asn1_frontend",
     "bcir.tests.test_asn1_corpus",
+    "bcir.tests.test_asn1_if2",
     "bcir.tests.test_c_asn1_streampack",
     "bcir.tests.test_asn1_oer",
     "bcir.tests.test_asn1_cgen",

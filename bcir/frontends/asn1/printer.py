@@ -50,16 +50,39 @@ def _value(node) -> str:
     if isinstance(node, ast.OidValue):
         return _oid(node)
     if isinstance(node, ast.BracedValue):
-        # Print whichever reading the text supported; when both did, the value-list
-        # spelling re-parses into the same pair of readings, so the law still holds.
+        # Print whichever reading the text supported; when more than one did, each spelling
+        # re-parses into the same readings, so the law still holds.
         if node.items is not None:
             if not node.items:
                 return "{}"
             return "{ " + ", ".join(_value(v) for v in node.items) + " }"
-        return _oid(ast.OidValue(node.arcs or ()))
+        if node.arcs is not None:
+            return _oid(ast.OidValue(node.arcs))
+        return "{ " + ", ".join(f"{n.name} {_value(n.value)}" for n in node.named or ()) + " }"
     if isinstance(node, ast.RefValue):
         return node.name
+    if isinstance(node, ast.ChoiceValue):
+        return f"{node.name} : {_value(node.value)}"
+    if isinstance(node, ast.OpenTypeValue):
+        return f"{_type(node.type, 0)} : {_value(node.value)}"
+    if isinstance(node, ast.FieldValue):
+        return node.object + "".join(f".{f}" for f in node.fields)
     raise TypeError(f"cannot print value {type(node).__name__}")
+
+
+def _constraint(node) -> str:
+    """A constraint as written: the X.680 element-set forms render themselves; X.682's contents
+    constraint is an AST node, printed here (a repr would not re-read)."""
+    if isinstance(node, ast.ContentsConstraintNode):
+        parts = []
+        if node.contained is not None:
+            parts.append(f"CONTAINING {_type(node.contained, 0)}")
+        if node.encoded_by is not None:
+            parts.append(f"ENCODED BY {_value(node.encoded_by)}")
+        return "(" + " ".join(parts) + ")"
+    if isinstance(node, ast.UserDefinedConstraintNode):  # X.682 9.1, kept as its tokens
+        return f"(CONSTRAINED BY {node.raw or '{}'})"
+    return str(node)
 
 
 def _named_numbers(named: tuple[ast.NamedNumber, ...], extensible: bool = False) -> str:
@@ -70,6 +93,8 @@ def _named_numbers(named: tuple[ast.NamedNumber, ...], extensible: bool = False)
 
 
 def _type(node, depth: int) -> str:
+    if isinstance(node, ast.SelectionType):
+        return f"{node.name} < {_type(node.type, depth)}"
     if isinstance(node, ast.TypeRef):
         return f"{node.module}.{node.name}" if node.module else node.name
 
@@ -87,7 +112,7 @@ def _type(node, depth: int) -> str:
         # A SIZE on a sequence-of belongs between the keyword and OF (§51.5), not after
         # the element type -- printing it in the trailing position would re-parse as a
         # constraint on the ELEMENT and change what the module means.
-        rendered = " ".join(str(c) for c in node.constraints)
+        rendered = " ".join(_constraint(c) for c in node.constraints)
         if isinstance(node.inner, (ast.SequenceOfType, ast.SetOfType)):
             keyword, rest = _type(node.inner, depth).split(" OF ", 1)
             return f"{keyword} {rendered} OF {rest}"
@@ -159,6 +184,8 @@ def _assignment(assignment, params: str = "") -> str:
         return f"{name} ::= {_type(assignment.type, 0)}"
     if isinstance(assignment, ast.ValueAssignment):
         return f"{name} {_type(assignment.type, 0)} ::= {_value(assignment.value)}"
+    if isinstance(assignment, ast.ClassAssignment) and assignment.alias is not None:
+        return f"{name} ::= {assignment.alias}"
     if isinstance(assignment, ast.ClassAssignment):
         syntax = ""
         if assignment.with_syntax:
@@ -190,13 +217,24 @@ def _components(items: tuple[object, ...], depth: int) -> str:
         if isinstance(item, ast.ExtensionMarker):
             rendered.append(pad + "...")
             continue
-        line = f"{pad}{item.name} {_type(item.type, depth + 1)}"
-        if item.optional:
-            line += " OPTIONAL"
-        elif item.has_default:
-            line += f" DEFAULT {_value(item.default)}"
-        rendered.append(line)
+        if isinstance(item, ast.ComponentsOf):
+            rendered.append(f"{pad}COMPONENTS OF {_type(item.type, depth + 1)}")
+            continue
+        if isinstance(item, ast.ExtensionGroup):  # a version bracket (X.680 25.1)
+            members = ", ".join(_component(m, depth + 1) for m in item.components)
+            rendered.append(f"{pad}[[ {members} ]]")
+            continue
+        rendered.append(pad + _component(item, depth))
     return "{\n" + ",\n".join(rendered) + "\n" + _INDENT * depth + "}"
+
+
+def _component(item, depth: int) -> str:
+    line = f"{item.name} {_type(item.type, depth + 1)}"
+    if item.optional:
+        line += " OPTIONAL"
+    elif item.has_default:
+        line += f" DEFAULT {_value(item.default)}"
+    return line
 
 
 def _class_fields(assignment: ast.ClassAssignment) -> str:
@@ -206,7 +244,9 @@ def _class_fields(assignment: ast.ClassAssignment) -> str:
     parts = []
     for field in assignment.fields:
         piece = field.name
-        if field.type is not None:
+        if field.governor is not None:  # an object or object set field (X.681 9.10, 9.11)
+            piece += f" {field.governor}"
+        elif field.type is not None:
             piece += f" {_type(field.type, 1)}"
         if field.unique:
             piece += " UNIQUE"
@@ -231,9 +271,14 @@ def print_module(node: ast.ModuleNode) -> str:
         lines.append("EXPORTS " + ", ".join(node.exports) + ";")
     elif node.imports:
         lines.append("EXPORTS ALL;")
-    for group in node.imports:
-        target = group.module + (f" {_oid(group.oid)}" if group.oid else "")
-        lines.append(f"IMPORTS {', '.join(group.symbols)} FROM {target};")
+    if node.imports:
+        groups = []
+        for group in node.imports:
+            target = group.module + (f" {_oid(group.oid)}" if group.oid else "")
+            target += f" {group.defined_value}" if group.defined_value else ""
+            target += f" WITH {group.selection}" if group.selection else ""
+            groups.append(f"{', '.join(group.symbols)} FROM {target}")
+        lines.append("IMPORTS " + "\n    ".join(groups) + ";")
     if node.exports is not None or node.imports:
         lines.append("")
 

@@ -52,6 +52,14 @@ __all__ = [
 ]
 
 CORPUS_DIR = os.path.join(os.path.dirname(__file__), "testdata", "corpus")
+#: X.660's arc names a module identifier may write without a number (`iso`, `joint-iso-itu-t`).
+_WELL_KNOWN_ARC_NUMBERS = {
+    "itu-t": 0,
+    "ccitt": 0,
+    "iso": 1,
+    "joint-iso-itu-t": 2,
+    "joint-iso-ccitt": 2,
+}
 MANIFEST = "MANIFEST.json"
 CENSUS = "CENSUS.json"
 MANIFEST_SCHEMA = "bcir.asn1.corpus.manifest/1"
@@ -234,6 +242,23 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
         return f"{head}U{int(kind.universal)}{enum}"
     if isinstance(kind, (s.SequenceOf, s.SetOf)):
         return f"{head}of({sub(kind.element)})"
+    if isinstance(kind, s.OpenType):
+        # What the open type resolves to is its table (X.682 10): the class, each row's cells
+        # (a type cell by its shape, a value cell by its value), the rows as a set, and which
+        # sibling selects the row. Without it, an object read wrong is invisible here.
+        table = kind.table
+        rows = ""
+        if table is not None:
+            cells = sorted(
+                ";".join(
+                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
+                    for f, v in sorted(row.items())
+                )
+                for row in table.rows
+            )
+            rows = f"{table.object_class}{'+' if table.extensible else ''}{{{'|'.join(cells)}}}"
+        paths = ",".join(".".join(p) for p in kind.governing)
+        return f"{head}{kind.field or ''}<{paths}:{','.join(kind.governing_fields)}>{rows}"
     members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
     if members is not None:
         rows = []
@@ -343,80 +368,134 @@ def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
 
 
 def census(modules: list[Module], order: list[str] | None = None) -> dict[str, dict]:
-    """Each module compiled against the modules it imports, in import order: a module whose import
-    resolves to no corpus module, or to a refused one, is refused for that. An import resolves to
-    the module of that name in the same source first, then in the latest source of `order` (the
-    manifest's order) that has one. Returns, per `source/name`: `{"status": "compiled", "types": N,
-    "digest": ...}` or `{"status": "refused", "stage": ..., "message": ...}`."""
+    """Each module compiled against the modules it imports: a module whose import resolves to
+    no corpus module, or to a refused one, is refused for that. An import resolves to the
+    module of that name in the same source first, then in the latest source of `order` (the
+    manifest's order) that has one. Modules that import one another, directly or around a
+    longer cycle, are lowered together (`sibling_lowerers`), as X.680 allows them to be.
+    Returns, per `source/name`: `{"status": "compiled", "types": N, "digest": ...}` or
+    `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1)."""
     from .lexer import Asn1SyntaxError
-    from .lower import Asn1SemanticError, lower
+    from .lower import Asn1SemanticError, SiblingRefused, lower, sibling_lowerers
     from .parser import parse_module
 
     by_key = {m.key: m for m in modules}
     sources = order or sorted({m.source for m in modules})
     nodes, rows, lowered = {}, {}, {}
+
+    def crash(exc: BaseException) -> dict:
+        return {"status": "refused", "stage": "crash", "message": f"{type(exc).__name__}: {exc}"}
+
     for m in modules:
         try:
             nodes[m.key] = parse_module(m.text, m.key)
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
             rows[m.key] = {"status": "refused", "stage": "parse", "message": str(exc)}
-        except Exception as exc:  # noqa: BLE001 -- as above
-            rows[m.key] = {
-                "status": "refused",
-                "stage": "crash",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+        except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
+            rows[m.key] = crash(exc)
 
-    def resolve(key: str, name: str) -> str | None:
+    def numeric(oid) -> tuple | None:
+        """A module identifier's arcs as numbers, where each is written with one (X.680 32.3)."""
+        if oid is None:
+            return None
+        arcs = []
+        for arc in oid.arcs:
+            number = arc.number if arc.number is not None else _WELL_KNOWN_ARC_NUMBERS.get(arc.name)
+            if number is None:
+                return None
+            arcs.append(number)
+        return tuple(arcs)
+
+    by_oid: dict[tuple, str] = {}
+    for key, node in nodes.items():
+        arcs = numeric(node.oid)
+        if arcs is not None:
+            by_oid.setdefault(arcs, key)
+    renamed: dict[str, list[str]] = {}
+
+    def resolve(key: str, item) -> str | None:
+        """X.680 13.?: an import's object identifier, where it gives one, identifies the module;
+        its name decides otherwise -- in the importing module's own source first, then in the
+        latest source that carries a module of that name."""
+        arcs = numeric(item.oid)
+        if arcs is not None and arcs in by_oid:
+            found = by_oid[arcs]
+            if nodes[found].name != item.module:
+                renamed.setdefault(key, []).append(f"{item.module} -> {found}")
+            return found
+        name = item.module
         own = f"{key.split('/', 1)[0]}/{name}"
         if own in by_key:
             return own
         return next((f"{s}/{name}" for s in reversed(sources) if f"{s}/{name}" in by_key), None)
 
-    def build(key: str, stack: tuple = ()) -> None:
-        if key in rows:
-            return
-        if key in stack:
+    deps = {
+        key: [(item.module, resolve(key, item)) for item in node.imports]
+        for key, node in nodes.items()
+    }
+
+    def components() -> list[list[str]]:
+        """Tarjan's strongly connected components of the import graph, each listed after the
+        ones it imports from; iterative, so a long import chain cannot exhaust the stack."""
+        index: dict[str, int] = {}
+        low: dict[str, int] = {}
+        on: set[str] = set()
+        stack: list[str] = []
+        out: list[list[str]] = []
+
+        def visit(key: str) -> tuple:
+            index[key] = low[key] = len(index)
+            stack.append(key)
+            on.add(key)
+            return key, iter([dep for _, dep in deps[key] if dep in nodes])
+
+        for root in nodes:
+            if root in index:
+                continue
+            work = [visit(root)]
+            while work:
+                key, successors = work[-1]
+                nxt = next(successors, None)
+                if nxt is not None:
+                    if nxt not in index:
+                        work.append(visit(nxt))
+                    elif nxt in on:
+                        low[key] = min(low[key], index[nxt])
+                    continue
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[key])
+                if low[key] == index[key]:
+                    group = []
+                    while True:
+                        member = stack.pop()
+                        on.discard(member)
+                        group.append(member)
+                        if member == key:
+                            break
+                    out.append(group)
+        return out
+
+    def run(key: str, lowerer=None, siblings: dict | None = None) -> None:
+        try:
+            lowered[key] = (
+                lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
+            )
+            digest = inventory_digest(lowered[key])
+        except SiblingRefused as exc:  # the refusal is the sibling's: this module imports it
+            dep = (siblings or {}).get(exc.module, exc.module)
             rows[key] = {
                 "status": "refused",
                 "stage": "import",
-                "message": "import cycle: " + " -> ".join(stack + (key,)),
+                "message": f"imports {exc.module} ({dep}), which is refused",
             }
             return
-        imports = {}
-        for item in nodes[key].imports:
-            dep = resolve(key, item.module)
-            if dep is None:
-                rows[key] = {
-                    "status": "refused",
-                    "stage": "import",
-                    "message": f"imports {item.module}, which no corpus source carries",
-                }
-                return
-            build(dep, stack + (key,))
-            # A cycle through this module was refused, naming the cycle, while building dep.
-            if key in rows:
-                return
-            if rows[dep]["status"] != "compiled":
-                rows[key] = {
-                    "status": "refused",
-                    "stage": "import",
-                    "message": f"imports {item.module} ({dep}), which is refused",
-                }
-                return
-            imports[item.module] = lowered[dep]
-        try:
-            lowered[key] = lower(nodes[key], imports)
-            digest = inventory_digest(lowered[key])
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
             rows[key] = {"status": "refused", "stage": "lower", "message": str(exc)}
             return
         except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
-            rows[key] = {
-                "status": "refused",
-                "stage": "crash",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            rows[key] = crash(exc)
             return
         rows[key] = {
             "status": "compiled",
@@ -424,19 +503,69 @@ def census(modules: list[Module], order: list[str] | None = None) -> dict[str, d
             "digest": digest,
         }
 
-    for m in modules:
-        build(m.key)
+    def imports_of(key: str, within: frozenset = frozenset()) -> dict:
+        return {name: lowered[dep] for name, dep in deps[key] if dep not in within}
+
+    def refuse_importers_of_refused(group: list[str], members: set[str]) -> None:
+        """A module of the group importing a refused member is refused for it, before the group
+        is lowered (so no module is lowered without a module it imports) and after."""
+        changed = True
+        while changed:
+            changed = False
+            for key in group:
+                if key in rows and rows[key]["status"] != "compiled":
+                    continue
+                for name, dep in deps[key]:
+                    if dep in members and dep in rows and rows[dep]["status"] != "compiled":
+                        rows[key] = {
+                            "status": "refused",
+                            "stage": "import",
+                            "message": f"imports {name} ({dep}), which is refused",
+                        }
+                        changed = True
+                        break
+
+    for group in components():
+        members = set(group)
+        for key in group:  # an import no corpus module carries, or a refused one outside the group
+            for name, dep in deps[key]:
+                if dep is None:
+                    rows[key] = {
+                        "status": "refused",
+                        "stage": "import",
+                        "message": f"imports {name}, which no corpus source carries",
+                    }
+                    break
+                if dep not in members and rows.get(dep, {}).get("status") != "compiled":
+                    rows[key] = {
+                        "status": "refused",
+                        "stage": "import",
+                        "message": f"imports {name} ({dep}), which is refused",
+                    }
+                    break
+        refuse_importers_of_refused(group, members)
+        live = [key for key in group if key not in rows]
+        if len(group) == 1 and live and all(dep != live[0] for _, dep in deps[live[0]]):
+            run(live[0])
+            continue
+        if live:
+            lowerers = sibling_lowerers(
+                {nodes[k].name: nodes[k] for k in live},
+                {name: lowered[dep] for k in live for name, dep in deps[k] if dep not in members},
+            )
+            siblings = {nodes[k].name: k for k in live}
+            for key in live:
+                run(key, lowerers[nodes[key].name], siblings)
+        refuse_importers_of_refused(group, members)
+
+    for key, notes in renamed.items():  # an import whose name is not its module's, recorded
+        rows[key] = {**rows[key], "resolved_by_oid": sorted(set(notes))}
     return {m.key: rows[m.key] for m in modules}
 
 
 # --- naming the construct a refusal stands on ----------------------------------------------------------------------
 
 _SITE = re.compile(r":(\d+):(\d+): ")
-_UNIVERSAL_NAMES = (
-    "BMPString|GeneralString|GraphicString|IA5String|ISO646String|NumericString|PrintableString|"
-    "T61String|TeletexString|UniversalString|UTF8String|VideotexString|VisibleString|"
-    "GeneralizedTime|UTCTime|ObjectDescriptor"
-)
 
 
 def _site_lines(row: dict, text: str) -> tuple[str, str]:
@@ -465,9 +594,19 @@ def _before(pattern: str):
     return lambda row, text, here, before: bool(rx.search(_COMMENT.sub(" ", before)))
 
 
+def _before_raw(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(before))
+
+
 def _here(pattern: str):
     rx = re.compile(pattern)
     return lambda row, text, here, before: bool(rx.search(here))
+
+
+def _text(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(text))
 
 
 def _macro_above(row, text, here, before) -> bool:
@@ -486,7 +625,6 @@ CONSTRUCTS = (
         _message(r"which no corpus source carries"),
     ),
     ("import", "import: the imported module is refused", _message(r"which is refused$")),
-    ("import", "import: an import cycle", _message(r"^import cycle")),
     ("parse", "X.208 MACRO definition (withdrawn from X.680)", _macro_above),
     (
         "parse",
@@ -500,43 +638,41 @@ CONSTRUCTS = (
     ),
     (
         "parse",
-        "universal type redefined or imported (1988 PKIX practice)",
-        _message(f"found '({_UNIVERSAL_NAMES})'"),
-    ),
-    (
-        "parse",
-        "IMPORTS FROM a module named by a DefinedValue (X.680 13.15)",
-        _all(
-            _message(r"expected 'FROM', found"),
-            _before(r"FROM\s+[A-Z][A-Za-z0-9-]*\s+[a-z][A-Za-z0-9-]*\s*,?\s*$"),
-        ),
-    ),
-    ("parse", "X.681 TYPE-IDENTIFIER", _message(r"TYPE-IDENTIFIER")),
-    ("parse", "COMPONENTS OF (X.680 25.5)", _message(r"COMPONENTS OF")),
-    (
-        "parse",
-        "X.681 object or object-set field of a class (&Field CLASS)",
-        _all(
-            _message(r"expected '\}', found '[A-Z][A-Z0-9]*(-[A-Z0-9]+)*'"),
-            _here(r"&[A-Za-z][A-Za-z0-9-]*\s+[A-Z][A-Z0-9]*(-[A-Z0-9]+)*\b"),
-        ),
-    ),
-    (
-        "parse",
-        "SEQUENCE value notation ({ identifier value, ... })",
-        _message(r"brace content is neither a value list nor an object identifier"),
-    ),
-    (
-        "parse",
         "TAGS without a tag default (a source defect)",
         _message(r"expected '::=', found 'TAGS'"),
+    ),
+    (
+        # `version AttCertVersion -- version is v2,` (RFC 3281): the comma ends the comment's
+        # text, so the next component follows with no separator.
+        "parse",
+        "a component's comma inside its comment (a source defect)",
+        _all(_message(r"expected '\}', found '[a-z]"), _before_raw(r"--[^\n]*,\s*$")),
     ),
     (
         "parse",
         "a comment wrapped onto a line without its -- (a source defect)",
         _all(_before(r"^\s*$"), _here(r"^\s*[a-z][a-z ,.;:()'-]*$")),
     ),
+    (
+        # The wrapped line ends in `--`, which opens a comment that swallows the braces after
+        # it, so the parser meets the module's END inside a brace (RFC 8017's CONSTRAINED BY).
+        "parse",
+        "a comment wrapped onto a line without its -- (a source defect)",
+        _all(
+            _message(r"unterminated \{"),
+            _text(r"--[^\n]*\n[ \t]*[a-z][A-Za-z ,.;:()']*--"),
+        ),
+    ),
 )
+
+
+def rule_index(row: dict, text: str) -> int | None:
+    """The index of the first `CONSTRUCTS` rule that recognises a refused row, or None."""
+    here, before = _site_lines(row, text)
+    for index, (stage, _construct, rule) in enumerate(CONSTRUCTS):
+        if stage == row.get("stage") and rule(row, text, here, before):
+            return index
+    return None
 
 
 def classify(row: dict, text: str) -> str:
@@ -546,11 +682,8 @@ def classify(row: dict, text: str) -> str:
         return ""
     if row.get("stage") == "crash":
         return "crash: the front end raised instead of refusing"
-    here, before = _site_lines(row, text)
-    for stage, construct, rule in CONSTRUCTS:
-        if stage == row.get("stage") and rule(row, text, here, before):
-            return construct
-    return "unclassified"
+    index = rule_index(row, text)
+    return "unclassified" if index is None else CONSTRUCTS[index][1]
 
 
 def census_document(vendored: list[Module], fetched: list[Module] | None, order: list[str]) -> dict:

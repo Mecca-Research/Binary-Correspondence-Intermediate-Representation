@@ -14,219 +14,192 @@
    "construct": "import: no corpus source carries the module"
   },
   "rfc5911/AlgorithmInformation-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/AlgorithmInformation-2009:125:21: expected '}', found 'DIGEST-ALGORITHM'",
-   "construct": "X.681 object or object-set field of a class (&Field CLASS)"
+   "status": "compiled",
+   "types": 1,
+   "digest": "418078287f8a6e814f4643c985a19ff781fb3a0cc16f3cc8b17f519e8fdebefd"
   },
   "rfc5911/CryptographicMessageSyntaxAlgorithms-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/CryptographicMessageSyntaxAlgorithms-2009:177:8: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 9,
+   "digest": "ea73e37a8fc05c70cb61791d0b991c3d59bf495d469810789d1a8b8df99cfd44"
   },
   "rfc5911/CMSAesRsaesOaep-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5911/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 1,
+   "digest": "ee2773f7694b7e62e5ae3f28c48f1335b52123bc2664d600ca3dc714ee100f49"
   },
   "rfc5911/SecureMimeMessageV3dot1-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5911/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "0b67f70bc04a49835e0a35b7d24907f3e54f74660678646c980991f11e2705f0"
   },
   "rfc5911/CryptographicMessageSyntax-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/CryptographicMessageSyntax-2009:68:20: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 61,
+   "digest": "1d8799aefb5d793de620f3a6d95ee79f2b512d7f9a824f76c89fda6ace498276"
   },
   "rfc5911/CMSFirmwareWrapper-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX1Implicit-2009 (rfc5912/PKIX1Implicit-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 23,
+   "digest": "579d6b9a53f718e09d72a64b1621f42488993304e9be9a00091d463f7214d48f"
   },
   "rfc5911/ERS": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/ERS:91:21: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 8,
+   "digest": "5c847e47b426a0e9b2cbd80c5bd2f6462b00eaaa36dbf86cdb91fe49ad570819",
+   "resolved_by_oid": [
+    "CryptographicMessageSyntax2004 -> rfc5911/CryptographicMessageSyntax-2009",
+    "PKIX-CommonTypes -> rfc5912/PKIX-CommonTypes-2009"
+   ]
   },
   "rfc5911/ExtendedSecurityServices-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/ExtendedSecurityServices-2009:287:35: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 26,
+   "digest": "459889bd8d07158c7604a5960db25d71edcefc20da46c039de8d0e5bca65fdf5"
   },
   "rfc5911/CMS-AuthEnvelopedData-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2009 (rfc5911/CryptographicMessageSyntax-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 1,
+   "digest": "45058baa722a9c21252cc3849870b32b681d7bf8770da6f74a7df9dc83d6c99b"
   },
   "rfc5911/CMS-AES-CCM-and-AES-GCM-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5911/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 4,
+   "digest": "f1330c63a20db9aaa5d2f8363d2b8a2367e6884c447f24ca920d9fc875826816"
   },
   "rfc5911/SMIMESymmetricKeyDistribution-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/SMIMESymmetricKeyDistribution-2009:125:7: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 23,
+   "digest": "02f5500e8a4c97764a673c6a78b1f342c32f0b52c9574b46ec2532b0698e3d3c",
+   "resolved_by_oid": [
+    "CryptographicMessageSyntaxAlgorithms -> rfc5911/CryptographicMessageSyntaxAlgorithms-2009",
+    "EnrollmentMessageSyntax -> rfc5912/EnrollmentMessageSyntax-2009"
+   ]
   },
   "rfc5912/PKIX-CommonTypes-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIX-CommonTypes-2009:64:28: expected '}', found 'MATCHING-RULE'",
-   "construct": "X.681 object or object-set field of a class (&Field CLASS)"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "rfc5912/AlgorithmInformation-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/AlgorithmInformation-2009:123:21: expected '}', found 'DIGEST-ALGORITHM'",
-   "construct": "X.681 object or object-set field of a class (&Field CLASS)"
+   "status": "compiled",
+   "types": 1,
+   "digest": "418078287f8a6e814f4643c985a19ff781fb3a0cc16f3cc8b17f519e8fdebefd"
   },
   "rfc5912/OCSP-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/OCSP-2009:103:16: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 22,
+   "digest": "b2db1d23e500957ab06c9ec3ef3df84e3be8afb1f3d5ee89aa9116065e87769d"
   },
   "rfc5912/PKCS-10": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "b22388f9433f05c0cb9aa7be1fc4b4c4db6befdabd41040616ffd3f9aae4e440"
   },
   "rfc5912/PKIXAlgs-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 11,
+   "digest": "c18672b895f6bc5fffbdcc564181f5cd14ef3c3937cdf750cb666819574aab7f"
   },
   "rfc5912/AttributeCertificateVersion1-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "da697402dfb3985c8298c0899731adbc304c35bbd75fd648d0fdc2dfdad27f92"
   },
   "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009:267:37: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 6,
+   "digest": "63358dc08a0928daa34350c3b883b9742c3f8c6877a21524510bb4c7baaba5b5"
   },
   "rfc5912/PKIXCMP-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIXCMP-2009:447:26: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 40,
+   "digest": "016a122d05afd26ad27f2aae583301fd68fe44afd224c0daef4fd864ca106a21"
   },
   "rfc5912/PKIXCRMF-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 29,
+   "digest": "7542ff252e50a4862f395f89f93798d321492971a531d5dbd3984f6e2d4fb08e"
   },
   "rfc5912/SCVP-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/SCVP-2009:165:34: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 49,
+   "digest": "9181b1cd06d970a0be249f63003bccf405f25576ae7a2905b34adea4918058bd"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/EnrollmentMessageSyntax-2009:132:21: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 36,
+   "digest": "381ebbe3c4b5996179079714d98cd2bbb9d32e046c27821f73dd70c812affc8b"
   },
   "rfc5912/PKIXAttributeCertificate-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 22,
+   "digest": "d4654d1d55a72d5260fb28b4d9ba06757b04a15e0b4beb04b4efa86b33106be1"
   },
   "rfc5912/PKIX1Explicit-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 21,
+   "digest": "ef4ebe93f11efd891d51cd77ff579dc2fdf8d9f3e53a6a05b28131d7380fb1f7"
   },
   "rfc5912/PKIX1Implicit-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIX1Implicit-2009:143:30: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 36,
+   "digest": "108fb9ecb5a10b325f713984644167feb06bd32f813569791ccccd46d8e4bb05"
   },
   "rfc5912/PKIX-X400Address-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "bd2ddeccf72b1a12e703d3025d39be68ca18038ddfff14baa834106854699b11"
+   "digest": "6e388da715ebafa7ac4ebe20602f685142c46dd1705e466698ece0edd6ec9ee7"
   },
   "rfc5958/AsymmetricKeyPackageModuleV1": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2009 (rfc5911/CryptographicMessageSyntax-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 11,
+   "digest": "532c42c0551178b6a2f35f32a7f4748cb42d68fbf201130cd2d4c20e519bc7ee"
   },
   "rfc6268/CompressedDataContent-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2010 (rfc6268/CryptographicMessageSyntax-2010), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "71db101ed4d9cde5c5d8f067efd7c8de49c04944d9dc4ce19f8474b6bd071a43"
   },
   "rfc6268/IPAddrAndASCertExtn-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX1Explicit-2009 (rfc5912/PKIX1Explicit-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 11,
+   "digest": "184c32e2dc7df049a5b6345f48a41e05944cbc9b26b0394a403d51ccb00df815"
   },
   "rfc6268/BinarySigningTimeModule-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "9de991ea4b81db97c285e205d1f69585b15fd5a9cb56a55cbb8cff89a7e6ef5f"
   },
   "rfc6268/ContentCollectionModule-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2010 (rfc6268/CryptographicMessageSyntax-2010), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "d525053fbfdcbeb8a6c46d9f9fbf9ccef37d22d4cba24e222fc14d171c34b50c"
   },
   "rfc6268/HMAC-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "rfc6268/WLANCertExtn-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "1ff88d64a2ca882ec388ff73fd68ef23f1328b85951f6bb7dbce273ff55f1047"
   },
   "rfc6268/CMS-AuthEnvelopedData-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2010 (rfc6268/CryptographicMessageSyntax-2010), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 5,
+   "digest": "bfe0754a85ce588156065a03c828748bdf11561ade55c7390749f26ecae37429"
   },
   "rfc6268/CryptographicMessageSyntax-2010": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc6268/CryptographicMessageSyntax-2010:270:24: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 61,
+   "digest": "3e492ea571412ab898d2f1dcb228893d05064dfa47fd0a58bdb0c6dae9c45983"
   },
   "rfc6268/MultipleSignatures-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "b339101e2fbd0aba055d6446f92efb6d59d761eff8d07071f5b165b569f439ac"
   },
   "rfc6268/ModuleNumbers": {
    "status": "refused",
@@ -241,257 +214,228 @@
    "construct": "import: no corpus source carries the module"
   },
   "rfc6960/OCSP-2013-08": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc6960/OCSP-2013-08:111:14: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 23,
+   "digest": "894f29e73e0d09e79fd53264614935995d3a8cbd97fc4a8a7ae785ee18112d08"
   },
   "rfc7292/PKCS-12": {
    "status": "refused",
-   "stage": "parse",
-   "message": "rfc7292/PKCS-12:40:2: expected 'FROM', found 'ContentInfo'",
-   "construct": "IMPORTS FROM a module named by a DefinedValue (X.680 13.15)"
+   "stage": "import",
+   "message": "imports UsefulDefinitions, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
   },
   "rfc8017/PKCS-1": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc8017/PKCS-1:205:30: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "message": "rfc8017/PKCS-1:420:1: unterminated {",
+   "construct": "a comment wrapped onto a line without its -- (a source defect)"
   },
   "rfc8018/PKCS5v2-1": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc8018/PKCS5v2-1:45:29: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 6,
+   "digest": "57f832e387a8f2c8b2ee213f6145663ed23ba25c64af5a093e70a9511aeb4141"
   }
  },
  "all": {
   "rfc5652/CryptographicMessageSyntax2004": {
    "status": "refused",
    "stage": "import",
-   "message": "imports PKIX1Explicit88 (rfc5280/PKIX1Explicit88), which is refused",
+   "message": "imports PKIXAttributeCertificate (rfc3281/PKIXAttributeCertificate), which is refused",
    "construct": "import: the imported module is refused"
   },
   "rfc5652/AttributeCertificateVersion1": {
    "status": "refused",
    "stage": "import",
-   "message": "imports PKIX1Explicit88 (rfc5280/PKIX1Explicit88), which is refused",
+   "message": "imports PKIXAttributeCertificate (rfc3281/PKIXAttributeCertificate), which is refused",
    "construct": "import: the imported module is refused"
   },
   "rfc5911/AlgorithmInformation-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/AlgorithmInformation-2009:125:21: expected '}', found 'DIGEST-ALGORITHM'",
-   "construct": "X.681 object or object-set field of a class (&Field CLASS)"
+   "status": "compiled",
+   "types": 1,
+   "digest": "418078287f8a6e814f4643c985a19ff781fb3a0cc16f3cc8b17f519e8fdebefd"
   },
   "rfc5911/CryptographicMessageSyntaxAlgorithms-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/CryptographicMessageSyntaxAlgorithms-2009:177:8: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 9,
+   "digest": "ea73e37a8fc05c70cb61791d0b991c3d59bf495d469810789d1a8b8df99cfd44"
   },
   "rfc5911/CMSAesRsaesOaep-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5911/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 1,
+   "digest": "ee2773f7694b7e62e5ae3f28c48f1335b52123bc2664d600ca3dc714ee100f49"
   },
   "rfc5911/SecureMimeMessageV3dot1-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5911/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "0b67f70bc04a49835e0a35b7d24907f3e54f74660678646c980991f11e2705f0"
   },
   "rfc5911/CryptographicMessageSyntax-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/CryptographicMessageSyntax-2009:68:20: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 61,
+   "digest": "1d8799aefb5d793de620f3a6d95ee79f2b512d7f9a824f76c89fda6ace498276"
   },
   "rfc5911/CMSFirmwareWrapper-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX1Implicit-2009 (rfc5912/PKIX1Implicit-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 23,
+   "digest": "579d6b9a53f718e09d72a64b1621f42488993304e9be9a00091d463f7214d48f"
   },
   "rfc5911/ERS": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/ERS:91:21: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 8,
+   "digest": "5c847e47b426a0e9b2cbd80c5bd2f6462b00eaaa36dbf86cdb91fe49ad570819",
+   "resolved_by_oid": [
+    "CryptographicMessageSyntax2004 -> rfc5911/CryptographicMessageSyntax-2009",
+    "PKIX-CommonTypes -> rfc5912/PKIX-CommonTypes-2009"
+   ]
   },
   "rfc5911/ExtendedSecurityServices-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/ExtendedSecurityServices-2009:287:35: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 26,
+   "digest": "459889bd8d07158c7604a5960db25d71edcefc20da46c039de8d0e5bca65fdf5"
   },
   "rfc5911/CMS-AuthEnvelopedData-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2009 (rfc5911/CryptographicMessageSyntax-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 1,
+   "digest": "45058baa722a9c21252cc3849870b32b681d7bf8770da6f74a7df9dc83d6c99b"
   },
   "rfc5911/CMS-AES-CCM-and-AES-GCM-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5911/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 4,
+   "digest": "f1330c63a20db9aaa5d2f8363d2b8a2367e6884c447f24ca920d9fc875826816"
   },
   "rfc5911/SMIMESymmetricKeyDistribution-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5911/SMIMESymmetricKeyDistribution-2009:125:7: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 23,
+   "digest": "02f5500e8a4c97764a673c6a78b1f342c32f0b52c9574b46ec2532b0698e3d3c",
+   "resolved_by_oid": [
+    "CryptographicMessageSyntaxAlgorithms -> rfc5911/CryptographicMessageSyntaxAlgorithms-2009",
+    "EnrollmentMessageSyntax -> rfc5912/EnrollmentMessageSyntax-2009"
+   ]
   },
   "rfc5912/PKIX-CommonTypes-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIX-CommonTypes-2009:64:28: expected '}', found 'MATCHING-RULE'",
-   "construct": "X.681 object or object-set field of a class (&Field CLASS)"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "rfc5912/AlgorithmInformation-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/AlgorithmInformation-2009:123:21: expected '}', found 'DIGEST-ALGORITHM'",
-   "construct": "X.681 object or object-set field of a class (&Field CLASS)"
+   "status": "compiled",
+   "types": 1,
+   "digest": "418078287f8a6e814f4643c985a19ff781fb3a0cc16f3cc8b17f519e8fdebefd"
   },
   "rfc5912/OCSP-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/OCSP-2009:103:16: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 22,
+   "digest": "b2db1d23e500957ab06c9ec3ef3df84e3be8afb1f3d5ee89aa9116065e87769d"
   },
   "rfc5912/PKCS-10": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "b22388f9433f05c0cb9aa7be1fc4b4c4db6befdabd41040616ffd3f9aae4e440"
   },
   "rfc5912/PKIXAlgs-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 11,
+   "digest": "c18672b895f6bc5fffbdcc564181f5cd14ef3c3937cdf750cb666819574aab7f"
   },
   "rfc5912/AttributeCertificateVersion1-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "da697402dfb3985c8298c0899731adbc304c35bbd75fd648d0fdc2dfdad27f92"
   },
   "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009:267:37: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 6,
+   "digest": "63358dc08a0928daa34350c3b883b9742c3f8c6877a21524510bb4c7baaba5b5"
   },
   "rfc5912/PKIXCMP-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIXCMP-2009:447:26: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 40,
+   "digest": "016a122d05afd26ad27f2aae583301fd68fe44afd224c0daef4fd864ca106a21"
   },
   "rfc5912/PKIXCRMF-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 29,
+   "digest": "7542ff252e50a4862f395f89f93798d321492971a531d5dbd3984f6e2d4fb08e"
   },
   "rfc5912/SCVP-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/SCVP-2009:165:34: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "status": "compiled",
+   "types": 49,
+   "digest": "9181b1cd06d970a0be249f63003bccf405f25576ae7a2905b34adea4918058bd"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/EnrollmentMessageSyntax-2009:132:21: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 36,
+   "digest": "381ebbe3c4b5996179079714d98cd2bbb9d32e046c27821f73dd70c812affc8b"
   },
   "rfc5912/PKIXAttributeCertificate-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 22,
+   "digest": "d4654d1d55a72d5260fb28b4d9ba06757b04a15e0b4beb04b4efa86b33106be1"
   },
   "rfc5912/PKIX1Explicit-2009": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 21,
+   "digest": "ef4ebe93f11efd891d51cd77ff579dc2fdf8d9f3e53a6a05b28131d7380fb1f7"
   },
   "rfc5912/PKIX1Implicit-2009": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5912/PKIX1Implicit-2009:143:30: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 36,
+   "digest": "108fb9ecb5a10b325f713984644167feb06bd32f813569791ccccd46d8e4bb05"
   },
   "rfc5912/PKIX-X400Address-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "bd2ddeccf72b1a12e703d3025d39be68ca18038ddfff14baa834106854699b11"
+   "digest": "6e388da715ebafa7ac4ebe20602f685142c46dd1705e466698ece0edd6ec9ee7"
   },
   "rfc5958/AsymmetricKeyPackageModuleV1": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2009 (rfc5911/CryptographicMessageSyntax-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 11,
+   "digest": "532c42c0551178b6a2f35f32a7f4748cb42d68fbf201130cd2d4c20e519bc7ee"
   },
   "rfc6268/CompressedDataContent-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2010 (rfc6268/CryptographicMessageSyntax-2010), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "71db101ed4d9cde5c5d8f067efd7c8de49c04944d9dc4ce19f8474b6bd071a43"
   },
   "rfc6268/IPAddrAndASCertExtn-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX1Explicit-2009 (rfc5912/PKIX1Explicit-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 11,
+   "digest": "184c32e2dc7df049a5b6345f48a41e05944cbc9b26b0394a403d51ccb00df815"
   },
   "rfc6268/BinarySigningTimeModule-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "9de991ea4b81db97c285e205d1f69585b15fd5a9cb56a55cbb8cff89a7e6ef5f"
   },
   "rfc6268/ContentCollectionModule-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2010 (rfc6268/CryptographicMessageSyntax-2010), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "d525053fbfdcbeb8a6c46d9f9fbf9ccef37d22d4cba24e222fc14d171c34b50c"
   },
   "rfc6268/HMAC-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports AlgorithmInformation-2009 (rfc5912/AlgorithmInformation-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "rfc6268/WLANCertExtn-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "1ff88d64a2ca882ec388ff73fd68ef23f1328b85951f6bb7dbce273ff55f1047"
   },
   "rfc6268/CMS-AuthEnvelopedData-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax-2010 (rfc6268/CryptographicMessageSyntax-2010), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 5,
+   "digest": "bfe0754a85ce588156065a03c828748bdf11561ade55c7390749f26ecae37429"
   },
   "rfc6268/CryptographicMessageSyntax-2010": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc6268/CryptographicMessageSyntax-2010:270:24: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 61,
+   "digest": "3e492ea571412ab898d2f1dcb228893d05064dfa47fd0a58bdb0c6dae9c45983"
   },
   "rfc6268/MultipleSignatures-2010": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX-CommonTypes-2009 (rfc5912/PKIX-CommonTypes-2009), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 2,
+   "digest": "b339101e2fbd0aba055d6446f92efb6d59d761eff8d07071f5b165b569f439ac"
   },
   "rfc6268/ModuleNumbers": {
    "status": "refused",
@@ -500,34 +444,31 @@
    "construct": "TAGS without a tag default (a source defect)"
   },
   "rfc6960/OCSP-2013-88": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIX1Implicit88 (rfc5280/PKIX1Implicit88), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 23,
+   "digest": "fcaf4bcf30fc917dde3e2a47ecbdb19cfe13d464bded71f72aac5b695d4b222a"
   },
   "rfc6960/OCSP-2013-08": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc6960/OCSP-2013-08:111:14: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 23,
+   "digest": "894f29e73e0d09e79fd53264614935995d3a8cbd97fc4a8a7ae785ee18112d08"
   },
   "rfc7292/PKCS-12": {
    "status": "refused",
-   "stage": "parse",
-   "message": "rfc7292/PKCS-12:40:2: expected 'FROM', found 'ContentInfo'",
-   "construct": "IMPORTS FROM a module named by a DefinedValue (X.680 13.15)"
+   "stage": "import",
+   "message": "imports UsefulDefinitions, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
   },
   "rfc8017/PKCS-1": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc8017/PKCS-1:205:30: brace content is neither a value list nor an object identifier",
-   "construct": "SEQUENCE value notation ({ identifier value, ... })"
+   "message": "rfc8017/PKCS-1:420:1: unterminated {",
+   "construct": "a comment wrapped onto a line without its -- (a source defect)"
   },
   "rfc8018/PKCS5v2-1": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc8018/PKCS5v2-1:45:29: X.681 the TYPE-IDENTIFIER class are not supported",
-   "construct": "X.681 TYPE-IDENTIFIER"
+   "status": "compiled",
+   "types": 6,
+   "digest": "57f832e387a8f2c8b2ee213f6145663ed23ba25c64af5a093e70a9511aeb4141"
   },
   "rfc1155/RFC1155-SMI": {
    "status": "refused",
@@ -555,21 +496,32 @@
   },
   "rfc2985/PKCS-9": {
    "status": "refused",
-   "stage": "parse",
-   "message": "rfc2985/PKCS-9:22:4: expected 'FROM', found 'OBJECT-CLASS'",
-   "construct": "IMPORTS FROM a module named by a DefinedValue (X.680 13.15)"
+   "stage": "import",
+   "message": "imports UsefulDefinitions, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
   },
   "rfc2986/PKCS-10": {
    "status": "refused",
-   "stage": "parse",
-   "message": "rfc2986/PKCS-10:22:4: expected 'FROM', found 'ALGORITHM'",
-   "construct": "IMPORTS FROM a module named by a DefinedValue (X.680 13.15)"
+   "stage": "import",
+   "message": "imports UsefulDefinitions, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
   },
   "rfc3161/PKIXTSP": {
    "status": "refused",
    "stage": "parse",
    "message": "rfc3161/PKIXTSP:81:17: expected '(', found ','",
    "construct": "a comment wrapped onto a line without its -- (a source defect)"
+  },
+  "rfc3281/PKIXAttributeCertificate": {
+   "status": "refused",
+   "stage": "parse",
+   "message": "rfc3281/PKIXAttributeCertificate:62:17: expected '}', found 'holder'",
+   "construct": "a component's comma inside its comment (a source defect)"
+  },
+  "rfc3370/CryptographicMessageSyntaxAlgorithms": {
+   "status": "compiled",
+   "types": 14,
+   "digest": "275a6fd8740e4c46d26cd5aa917cbab94b65ac631f5a53e58c05ee91adec7756"
   },
   "rfc3412/SNMP-MPD-MIB": {
    "status": "refused",
@@ -580,7 +532,7 @@
   "rfc3412/SNMPv3MessageSyntax": {
    "status": "compiled",
    "types": 4,
-   "digest": "8ba1a392c33473f3da3902dcf282d615f04b73607df368ac04eaa6fcd627cdd9"
+   "digest": "c7667aef6042453ddeb17bccbfe82568a2b656a9ce234efa91aba53d237041e4"
   },
   "rfc3416/SNMPv2-PDU": {
    "status": "refused",
@@ -593,23 +545,32 @@
    "types": 56,
    "digest": "97ffe26756dbf032d5d86cfe209b273e1f4acbf8fed311fa3c4292cbc54a969d"
   },
-  "rfc4511/Lightweight-Directory-Access-Protocol-V3": {
+  "rfc4210/PKIXCMP": {
    "status": "refused",
-   "stage": "parse",
-   "message": "rfc4511/Lightweight-Directory-Access-Protocol-V3:172:14: COMPONENTS OF requires component-list inlining, which this front-end does not implement (X.680 25.1)",
-   "construct": "COMPONENTS OF (X.680 25.5)"
+   "stage": "import",
+   "message": "imports PKIXCRMF-2005 (rfc4211/PKIXCRMF-2005), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "rfc4211/PKIXCRMF-2005": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports CryptographicMessageSyntax2004 (rfc5652/CryptographicMessageSyntax2004), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "rfc4511/Lightweight-Directory-Access-Protocol-V3": {
+   "status": "compiled",
+   "types": 47,
+   "digest": "972a3f8ff7488aff88569d396cc66ac0f53a0d29586ab4cd97ac863f6883e2be"
   },
   "rfc5280/PKIX1Explicit88": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5280/PKIX1Explicit88:15:1: expected an assignment, found 'UniversalString'",
-   "construct": "universal type redefined or imported (1988 PKIX practice)"
+   "status": "compiled",
+   "types": 82,
+   "digest": "3d4a50620762a6885111562ac150fda5a008a7449ba86826ee75923b9864f0e4"
   },
   "rfc5280/PKIX1Implicit88": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc5280/PKIX1Implicit88:13:7: expected 'FROM', found 'BMPString'",
-   "construct": "universal type redefined or imported (1988 PKIX practice)"
+   "status": "compiled",
+   "types": 47,
+   "digest": "db9e09d19e57c3774be80ff325ac83234f4392ddc432ba911db225b125ad8b98"
   }
  }
 }

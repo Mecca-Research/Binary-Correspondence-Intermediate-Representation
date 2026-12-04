@@ -37,7 +37,7 @@ Vendored sources:
   RFC  8017 (2016):  1 modules -- PKCS #1: RSA Cryptography Specifications Version 2.2
   RFC  8018 (2017):  1 modules -- PKCS #5: Password-Based Cryptography Specification Version 2.1
 
-The older sources in MANIFEST.json (SNMP, LDAP, Kerberos, RFC 5280's 1988 PKIX modules, PKCS #9
-and #10, TSP) predate those provisions. Their extracted modules' redistribution terms are unclear,
+The older sources in MANIFEST.json (SNMP, LDAP, Kerberos, RFC 5280's 1988 PKIX modules, attribute
+certificates, CMS algorithms, CRMF, CMP, PKCS #9 and #10, TSP) predate those provisions. Their extracted modules' redistribution terms are unclear,
 so they are never vendored: tools/asn1/corpus.py fetches each by its pinned URL and SHA-256 and
 holds every module extracted from it to its own pinned SHA-256.

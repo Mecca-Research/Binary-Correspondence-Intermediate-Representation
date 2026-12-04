@@ -97,6 +97,36 @@
    ]
   },
   {
+   "id": "rfc3281",
+   "title": "An Internet Attribute Certificate Profile for Authorization",
+   "url": "https://www.rfc-editor.org/rfc/rfc3281.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 90580,
+   "sha256": "200530c3811fdd1aaef31e5dbfaac916bb9b3ccef4710b9c92a34204f7ff06e4",
+   "modules": [
+    {
+     "name": "PKIXAttributeCertificate",
+     "sha256": "43dadb427b5bf9547074e04ab6ae23d6ce6e9a011daf1a85f46a23e14334ff91"
+    }
+   ]
+  },
+  {
+   "id": "rfc3370",
+   "title": "Cryptographic Message Syntax (CMS) Algorithms",
+   "url": "https://www.rfc-editor.org/rfc/rfc3370.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 51001,
+   "sha256": "702c366b9360e01d207c220960b538db18685880add3afefbd401a85b136a825",
+   "modules": [
+    {
+     "name": "CryptographicMessageSyntaxAlgorithms",
+     "sha256": "71f21884d32ad01129bf87c43d169effe2560dec027e6ccfc7edd8fbb1cea568"
+    }
+   ]
+  },
+  {
    "id": "rfc3412",
    "title": "Message Processing and Dispatching for the Simple Network Management Protocol (SNMP)",
    "url": "https://www.rfc-editor.org/rfc/rfc3412.txt",
@@ -142,6 +172,36 @@
     {
      "name": "KerberosV5Spec2",
      "sha256": "3cb625af41863debe69d0237815300932beecc92e214a87fd6d8c4c60e09b83c"
+    }
+   ]
+  },
+  {
+   "id": "rfc4210",
+   "title": "Internet X.509 Public Key Infrastructure Certificate Management Protocol (CMP)",
+   "url": "https://www.rfc-editor.org/rfc/rfc4210.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 212013,
+   "sha256": "64210d97dd49cf49aef3b46155afec8144d3e92c231cf7cc3afbd29f1d62501d",
+   "modules": [
+    {
+     "name": "PKIXCMP",
+     "sha256": "1b93cf02b9fbdfc750dad5d6bc6f0873f18f373bbee92e1597d0b5c06fc493eb"
+    }
+   ]
+  },
+  {
+   "id": "rfc4211",
+   "title": "Internet X.509 Public Key Infrastructure Certificate Request Message Format (CRMF)",
+   "url": "https://www.rfc-editor.org/rfc/rfc4211.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted modules' redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 86136,
+   "sha256": "efd9f0f7cd22bba1f6ba2d3e7bed0897c950ac055bf80c974d546c29823b6f74",
+   "modules": [
+    {
+     "name": "PKIXCRMF-2005",
+     "sha256": "4dd43ab66eb79a39ed4c3c23337a05091e1709a1d8d9ebb9df902d800f15f775"
     }
    ]
   },
@@ -509,6 +569,11 @@
   }
  ],
  "pending": [
+  {
+   "id": "itu-x500",
+   "what": "ITU-T's X.500-series modules (X.501 UsefulDefinitions and InformationFramework, X.509 AuthenticationFramework, X.520 SelectedAttributeTypes and UpperBounds), which PKCS #9, #10 and #12 import",
+   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored"
+  },
   {
    "id": "3gpp",
    "what": "3GPP control-plane modules: RRC (TS 38.331, TS 36.331), NGAP (TS 38.413), S1AP (TS 36.413)",
