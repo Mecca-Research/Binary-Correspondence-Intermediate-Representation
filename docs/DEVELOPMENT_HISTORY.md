@@ -289,6 +289,436 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-05 — N3 and N13 complete: ECN-defined encodings as generated C, and the Redfish report read natively.**
+  The native port audit's last two rows that need no hardware and no measured STOP.
+  - **N3: ECN's executable codecs, generated.** `bcir/asn1/cgen_ecn.py` is cgen's ECN backend. It compiles an X.692
+    encoding object set to C:
+    - one function per encoding object the PDU's class reaches;
+    - the structure as control flow: a concatenation's transmission order with replacement structures and head-end
+      fields laid out and `ORDER tag` sorted, alternatives by name, presence, repetition loops with their reference
+      scopes, and containment under the object set 22.11.2 chooses;
+    - every property as a constant.
+
+    What the value decides runs over `runtime/c/bcir_ecn.c`, a freestanding runtime: the oracle's `BitWriter`
+    (auxiliary fields reserved and patched once, start positions, recorded values, containers and the claims on their
+    ends), the value model, clause 24's transforms and the leaf encoders, each in 23.3.3.1's order. The oracle has no
+    ECN decoder (`ecn_user` only writes), so there is no decoder to port.
+    - **A refusal is where the oracle's is.** An object with no `write`, an `IntSelector` none of whose conditions
+      hold, a handle value set that cannot apply: the oracle raises these only when `write` reaches them. So they are
+      generated as a refusal at that point, never as a failure to generate. An absent optional never reaches them,
+      and encodes on both rails.
+    - **Parity** (`bcir/tests/test_cgen_ecn.py`). The generated encoders give the oracle's octets, or refuse where it
+      raises, over two corpora:
+      - every encoding the oracle's ECN suite pins, 101 of them, each on the value its test gave and on twelve values
+        varied from it: 1,612 values, 752 encoded and 860 refused alike;
+      - 250 encodings `bcir/tests/ecn_fixtures.py` generates from every object and property, eight values each.
+
+      `BCIR-FrameHeader.ecn` compiles to 0xAA 0x00. Under the thorough tier the generated encoders run under ASan and
+      UBSan too. `test_ecn` holds the runtime's own contracts in the C gate's `ecn` section.
+    - **Three boundaries, declared.**
+      - Integers are 64-bit: BCIR_ECN_RANGE past them.
+      - Objects nest at most 64 deep, below Python's stack.
+      - A value of a Python type its clause does not name is refused.
+    - **Fault injection.** `cgen-ecn.json` holds 46 faults over the runtime and the generator. The first sweep caught
+      31, and every miss was a hole in what the tests reached, not in the port:
+      - the generated encodings never had a `#BOOL` pattern wider than its space, alternatives numbered by tag, a
+        container's trailer, or padding named by a boolean, and the generator now writes each;
+      - nothing held the runtime's reading of a Python value (a Composite's truth, a dict iterated by its keys, an
+        alternatives dict of two entries, COMPOSITE-BITS-TO-OCTETS's unit), a two's-complement determinant one past
+        its width, or a handle read at a nonzero start, and `test_ecn` now holds each;
+      - EC1 was equivalent: a pattern that cannot fill is generated with no bits, so the length test refused it
+        anyway. It is respelled as a pattern read from its second bit.
+
+      Five expectations named a check other than the one that fired and were corrected. All 46 are caught since,
+      each by its own check, swept again on the final code.
+  - **N13: the Redfish report read back.** The audit kept `parse_redfish_metric_report` on the oracle. It read a BMC's
+    `MetricValue` strings with Python's `int()` and `float()`: underscores, other scripts' digits, a leading plus or
+    zero, Unicode spaces. That is a host's grammar, which laws.md forbids on wire input. The fix came first:
+    - **The oracle.** A value string is now a number by ECMA-404's grammar between JSON white space. The report is
+      read through the bounded reader both rails share (`jer_bounded.scan` under `REDFISH_LIMITS`) before strict
+      JSON.
+    - **The twin.** `bcir_prom_redfish_read` (`runtime/c/bcir_redfish.c`, freestanding, over `bcir_jer`) keeps and
+      skips each reading as the oracle does: Python's truth for MetricProperty, the 1,024-octet name bound, and
+      Oem.BCIR's provenance, unit and dimension. A double is read correctly rounded, half to even, subnormals included,
+      over exact integers.
+    - **Parity.** Every reading and every refusal is the oracle's over 4,800 generated reports, under ASan and UBSan
+      (674 refused alike, 5,663 readings, 4,413 doubles bit for bit). The `prom` section runs 500 of them on every C
+      gate.
+    - **Fault injection.** `prom.json` gains 15 faults, over the reader and the oracle's new grammar. The red sweep
+      catches all 15, each by the check written for it: a duplicate member, MetricProperty's truth, a value string's
+      white space, int64's bound, truncation, the tie to even, subnormals, the name bound, provenance and unit, the
+      reader's depth and digit limits, and the oracle's grammar and bounded scan.
+  - **Both units in the verified C subset.** The quick tier's ratchet test found `bcir_ecn.c` and `bcir_redfish.c`
+    unrecorded, and `bcir-cc` refused each for a comma expression written as a statement, as it had refused the
+    first N13 slices. Each is its own statement now. Both compile R1–R18 clean and are recorded clean (69 of 70
+    units), and both join Clang's analyzer list, clean on Clang 18 and 23.
+  - **What stays the oracle's, and why.**
+    - HAM's route planning (N9) waits on a native `HardwareEnvelope` producer, HMF-D0: driver evidence.
+    - A generation's flight recorder and R13 manifest (N10) is the native serving session, which the AI system's
+      AIS-n slices sequence after the foundation phase.
+    - N12's transfer module and event laws have no native consumer, and a native record carrying an event phase
+      would be an ABI change.
+    - N6 and N8 are measured STOPs.
+
+- **2026-12-05 — PORT-9, second slice: the ASN.1 lowering and IF-1's census in C++.** N7 of the native port audit
+  is complete. The back half of `frontends.asn1` is the hosted C++23 library's `bcir_asn1_lower.cpp` behind
+  `bcir_asn1_lower.h`. The schema model it lowers onto is `bcir_asn1_model.hpp`. The first slice's parser moved into
+  `bcir_asn1_parse.hpp`, so both slices read one parser.
+  - **What it is.** `bcir_asn1_census` is `corpus.census(modules, order)`. Each module is compiled against what it
+    imports: by object identifier, from its own source, or from the latest source that has the name. A group of
+    modules that import one another is lowered together, with one lowerer each sharing an environment. Every module
+    gets one row:
+    - compiled, with its type count and its type-inventory digest;
+    - or refused, with the stage and the oracle's words.
+
+    The inventory is every type's class, tags, constraint, members, DEFAULT values and tables, so an equal digest is
+    an equal lowering. `bcir_asn1_ast_key` is `lower._key`, the tree the lowering keys its instances by. Each function
+    is `lower.py`'s of the same name, and that covers:
+    - tags under the tag default and X.680 31.2.7, automatic tagging decided on the list as written, and
+      extensibility;
+    - constraints resolved and checked;
+    - COMPONENTS OF, selection types, and DEFAULT values;
+    - X.681's classes, objects and object sets as tables, and X.682's table and contents constraints;
+    - X.683's templates, including another module's instantiated in its own environment;
+    - open type values as their DER, so the port carries a DER encoder and reader of its own.
+  - **Two boundaries, declared.**
+    - Words and inventory lines that quote non-ASCII are the oracle's with Python's escapes undone (the first slice's
+      boundary).
+    - `BCIR_AL_MAX_LOWER_DEPTH` (640 types or values lowered within one another) is the ABI's own. It lies past the
+      oracle's, which is Python's stack: a chain of named types ends at 197 on 3.11 and 3.15, as a crash row.
+  - **Parity.** Every row and every compiled module's inventory, line for line, is the oracle's over 1,683 censuses of
+    2,776 module rows (`bcir/tests/test_cpp_asn1_lower.py`):
+    - IF-1's corpus censused whole, the repository's modules, and the 61 named constructs;
+    - 600 generated modules: 400 from `asn1_lower_fixtures`, built from the lowering's own decisions (tags,
+      constraints with named bounds, DEFAULT values of every kind, COMPONENTS OF, selection types, recursion,
+      templates, objects and tables, open type values), and 200 from the first slice's generator;
+    - 150 sets of two to four modules that import one another, in order, around cycles, through a module that only
+      re-exports, and by object identifier under another name;
+    - 862 token mutants, a corpus module's censused with the modules it imports.
+
+    The AST key agrees over 623 texts. Before the suite was written, a scratch differential agreed over the fetched
+    corpus (62 modules, 45 compiled), several thousand generated modules across seeds, 1,360 modules in import sets,
+    and some 8,900 mutant rows.
+  - **Checked by its own code.** `fuzz_asn1_lower` builds one to three modules from whole assignments and the
+    tokens between them. Its checks include:
+    - every row in input order, each compiled row's digest its own inventory's SHA-256, and the rows the same with and
+      without inventories;
+    - a parse refusal is exactly where `bcir_asn1_ast_key` refuses, in its words;
+    - capacity, every allocation refused, the global heap untouched, and determinism.
+
+    It runs under ASan, UBSan and libFuzzer in the `cpp-solver` gate. 60,000 libFuzzer runs under Clang 23 found
+    nothing.
+  - **Eight oracle defects, fixed on both rails.** The port's generated modules found them, each a crash row or a
+    disagreement between two readings of one module:
+    - four definitions the lowering followed without end, each a RecursionError where X.680 refuses the module: a
+      dummy governed by itself (X.683 8.3), COMPONENTS OF a type inside one of its own components, a selection type
+      that selects itself (X.680 30), and a type defined only as a reference to itself read as COMPONENTS OF's body;
+    - a schema-level refusal met while lowering (a constraint no value satisfies, a CHOICE whose alternatives share a
+      tag) reached the census as a crash rather than the module's refusal (`_SchemaRefusal`);
+    - an object identifier component that names a value took any value whose items `int()` accepts, a SEQUENCE OF
+      INTEGER or a string of digits, as arcs (X.680 32.3);
+    - a value range bounded by a string outside a permitted alphabet crashed computing its bounds, and is now refused
+      (X.680 51.4.2);
+    - a value set actual the model cannot narrow read differently in its own module and in another.
+
+    `test_asn1_if2` holds each fix with a test of its own.
+  - **Fault injection.** `cpp-asn1-lower.json` holds 38 faults over the ABI, the census, tags and components, the
+    inventory, the bounds and constraints, and the DER for open type values. `asn1-if2.json` gains 12 for the oracle's
+    fixes. Each is caught by its own check. The first sweep caught 21 of the 38, and every miss was a hole in the
+    corpus, not in the port, so the corpus grew:
+    - the generated sets used one source, so no import was ever resolved by preferring its own source or the latest
+      one in `order`: `asn1_lower_fixtures.source_sets` spreads censuses over sources, with names more than one
+      source carries, shared module identifiers and renamed imports;
+    - an open type value's DER never needed a sign octet, a long length, a tag number past 30 or a SET OF to sort,
+      and the generator now writes each;
+    - no constraint was a disjoint intersection, a union inside an intersection or an empty alphabet, and none of
+      the keys needed escaping;
+    - nothing asserted that a refused row carries no inventory, which the parity test now does.
+
+    All 38 are caught since, one (the sign octet) by the import-set test rather than the one named. The 12 faults
+    on the oracle's fixes are each caught by their own check.
+  - **Allocation discipline.** Every allocation a census makes comes from the caller's allocator, in one arena
+    released before the call returns. `std::stable_sort` borrowed its buffer from the global heap, and the contracts'
+    heap watch named it. The sorts now break ties by index.
+  - **Each installed header stands alone.** The install-consumer test (`build-install`) compiles every installed
+    header in a translation unit of its own, a `.hpp` as C++17 `-Wpedantic`. `bcir_asn1_model.hpp` named
+    `std::pmr::unordered_map` without including `<unordered_map>`, which the library's own units had included before
+    it. It includes it now, and builds alone under C++17 and C++23 on Clang 18, Clang 23 and GCC 13.
+
+- **2026-12-04 — The C-runtime CI jobs, an hour shorter.** The three slowest jobs (C runtime: StreamPack
+  byte-identity, aarch64, C rails on Clang 23) took 50 to 75 minutes. Their step logs put 84% of it in one section of
+  `check_runtime.sh`: the C++ solver gate, 42 to 63 minutes.
+  - **The cause.** `tools/cpp/check_solver.sh` compiled the library's sources into each test's and fuzz target's
+    own command line. Its ASan + UBSan and libFuzzer steps therefore rebuilt every unit for every binary: some 800
+    compiles of the same objects, with the same flags.
+  - **The fix.** Each unit is now compiled once per configuration (warning-clean per compiler, the CI compiler's
+    object doubling as the facade check's; then ASan + UBSan; then `-fsanitize=fuzzer-no-link`), and every binary
+    links those objects. Since each source was always its own translation unit, the binaries are the same.
+    - Builds and runs go through a pool of `BCIR_SOLVER_JOBS` workers: 2 by default, AGENTS.md's cap, and the
+      runner's vCPUs in the three CI jobs.
+    - Each phase reports once its pool drains, in the old order and words, so the verdicts read as before.
+  - **Measured locally.** 51.8 minutes became 5.6, now with the libFuzzer step the old run skipped here; CPU time
+    fell from 49 to 9.3 minutes.
+  - **Proved to fail.** A warning, a failing contract, undefined behaviour only UBSan sees, a broken fuzz-replay
+    invariant, an invariant only libFuzzer's runs reach, and a worker count of 0 each fail the gate with their own
+    phase's words.
+
+- **2026-12-04 — PORT-9, first slice: the ASN.1 front end's lexer, parser and printer in C++.** N7 of the native port
+  audit begins with the front half of `frontends.asn1`, the hosted C++23 library's `bcir_asn1_front.cpp` behind
+  `bcir_asn1_front.h`:
+  - **What it is.** `bcir_asn1_print_module` is `print_module(parse_module(text, source))`: the printed module is the
+    round-trip law's form of the tree, so equal text is an equal parse. Each parser function is the oracle's of the
+    same name, backtracking where the oracle catches `Asn1SyntaxError`, because which reading succeeds decides what is
+    printed. A refusal is the oracle's message, word for word, at its position. One boundary is declared: words that
+    quote non-ASCII keep it as UTF-8 where Python's `repr` escapes it by its interpreter's Unicode database.
+  - **The depth bound.** `BCIR_AF_MAX_DEPTH` (160 nested readings) is the ABI's own, below the oracle's: Python's stack,
+    which reads 197 nested SEQUENCEs on 3.11 and 198 on 3.15.
+  - **Parity.** Every answer is the oracle's over 8,741 cases (`bcir/tests/test_cpp_asn1_front.py`):
+    - IF-1's vendored corpus and the repository's modules (and the fetched corpus given `BCIR_ASN1_SOURCES`);
+    - 61 named constructs and 600 generated modules;
+    - 4,016 token mutants of them, each cut short, a token dropped, doubled or replaced;
+    - 4,000 character-level texts.
+
+    Before the suite was written, a scratch differential agreed over the 575 texts the oracle's own ASN.1 tests hand the
+    parser, the fetched corpus, and 30,000 lexer texts. Line coverage left only code unreachable by construction. `fuzz_asn1_front` checks,
+    with code of its own, the statuses, the UTF-8 refusal, a refusal's position, the printed module as a fixed point,
+    capacity, every allocation refused and determinism. It runs under ASan, UBSan and libFuzzer in the `cpp-solver`
+    gate. Within seconds, libFuzzer with no length limit (Clang 23) found the port's one defect: a tree node reserves
+    its slot in the parser's list before it is allocated, so the list owns the node even if a later growth is
+    refused. When the node's own allocation was refused, the empty slot was destroyed. The contracts had missed it
+    because their modules never needed a fresh chunk from the caller's allocator mid-tree. Now a 12,000-component
+    module is refused every allocation in turn, and a 300,000-run campaign since is clean.
+  - **The caller's allocator, alone.** A polymorphic allocator copied by a copy constructor is the default resource,
+    which is the global heap. So `S name = take().text;`, a string returned by copy, a `?:` with a copy on one side, or
+    a class record copied whole put the parse's longer strings outside the caller's allocator. The
+    every-allocation-refused contract could not see that.
+    - The witness: the contracts count, around each call, every plain `operator new` and every use of the default
+      memory resource, over modules whose names pass any inline buffer. It counted 10 to 3,010 per call. The
+      runtime's aligned `operator new` is left in place, since MinGW pairs it with `_aligned_free`. Windows CI found
+      that, when MinGW's runtime turned out to have no `std::aligned_alloc`. MinGW's GCC 15 then called the
+      watch's inlined `free` a mismatched delete, so the replacements are kept out of line.
+    - The fix: the port's string and vector types now delete their copy constructors, so every copy names its arena.
+      The compiler then named the last three sites itself.
+    - The fuzz target watches the global heap too: the default resource under libFuzzer, whose runtime allocates
+      through its own `operator new`.
+  - **Fourteen oracle defects, fixed on both rails.**
+    - Read by the porting analysis:
+      - the lexer took Unicode's digits and letters where X.680 names ASCII, and Unicode's spaces inside a bstring;
+      - a set spec's part lost every parenthesis at its ends;
+      - an extensible ENUMERATED printed without its additions;
+      - a bstring was right-aligned, and a BIT STRING value lost its length;
+      - `(MIN)` printed `(None)`.
+    - Found by holding the oracle's printed module to a fixed point over the generated cases, where 34 of 3,842 texts
+      the oracle read were not one:
+      - a part that binds more loosely than its operator (an extensible spec, a union under an intersection) lost its
+        parentheses, so the module re-read as another module or not at all;
+      - `Type : Value` was not tried for a tagged type, which INSTANCE OF's associated type prints as;
+      - an absent `CONSTRAINED BY` list printed `{}` and re-read as `{ }`;
+      - `ANY` was taken for a class;
+      - a `WITH SYNTAX` list was read without its brace;
+      - a variable-type value field (`&value &Type`) printed without its type field.
+    - Found by the fault sweep, through the named constructs: an element skipped as outside the model (`ALL
+      EXCEPT`, `PATTERN`, `WITH COMPONENTS`) counted only parentheses, so in a value set (`{ ALL EXCEPT 1 }`) it ran
+      past the closing brace to the end of the module. Braces now nest and close it too.
+
+    `test_asn1_if2` now holds that fixed point over every case. The constraint fix moved one census row: RFC 5912's
+    SCVP-2009, whose inventory now writes `((a | b, ...) | (c, ...), ...)` where it wrote an ambiguous text.
+  - **Fault injection.** `cpp-asn1-front.json` holds 73 faults over the ABI, the lexer, the parser and the
+    printer, and `asn1-if2.json` gains 17 for the oracle's fixes. Each is caught by its own check. The first sweep
+    caught 57 of 72: nine by another check than the one each named, and six by none.
+    - Five of the six were constructs the list never reached, or reached inside a module refused for another reason;
+      the list now reads 35 of its 61 constructs and refuses the other 26 on purpose.
+    - The sixth was equivalent, because its caller restores the position. It is respelled.
+  - **Deferred, at the owner's direction.** The ITU-T and 3GPP corpus build-out is too large to weigh inside one port.
+    It is recorded as the interface roadmap's IF-1S. The port needs none of it.
+  - Lowering, the schema model, was PORT-9's next slice (2026-12-05, above).
+
+- **2026-12-04 — IF-2: the front-end refusals IF-1's census found, closed.** 45 of the corpus's 62 modules compile,
+  against 3 before. Each construct lands where X.680–X.683 put it and lowers to schema-IR forms R24 and the parity gates
+  already hold:
+  - **X.681**: the useful classes `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, read by the parser from Annex A and B's own
+    text; class aliases, of an imported class too; `INSTANCE OF` as Annex C's sequence; every FieldSpec kind (object,
+    object set and value set fields); and DefinedSyntax's optional groups, nested ones included (`[PARAMS [TYPE
+    &Params] ARE &paramPresence]`, where `]]` closes two groups).
+  - **Values**: SEQUENCE, SET and CHOICE values, open-type values (`Type : value`, the contained value's encoding),
+    values from objects through object fields (`kwa.&smimeCaps.&id`), BIT STRING named bits, an INTEGER's named
+    numbers in its own constraint, and an object identifier component that names a value (`{ id-pkix 1 }`).
+  - **X.680**: `COMPONENTS OF` as the referenced type's extension root, with automatic tagging decided on the list as
+    written; selection types; `IMPORTS … FROM M definedValue`; `WITH SUCCESSORS`/`WITH DESCENDANTS`; and the 1988 PKIX
+    modules' restatements of universal types, read only as X.680 states them.
+  - **Modules**: modules that import one another, lowered together (`lower_modules`, RFC 5912's PKIX1Explicit-2009
+    and PKIX1Implicit-2009); re-exported types, classes, templates and object sets; a dummy governing another dummy
+    across modules (X.683 8.3, RFC 5912's `AlgorithmIdentifier{DIGEST-ALGORITHM, {HashAlgs}}`); and an import found by
+    its object identifier. RFC 5911 names two modules differently from the ones its identifiers name, and the census
+    records each such import (`resolved_by_oid`).
+  - **Defects the corpus found**, beyond the constructs:
+    - An object of an imported class kept only its text, and its table row came out empty, silently. That was the
+      case in every RFC 5912 table. It is now read where its class is visible, and the type inventory holds an open
+      type's table, so a row read wrong moves the digest.
+    - A sibling's refusal was blamed on the modules importing it.
+    - Two printer gaps broke the round-trip law on real modules: a version bracket, and X.682's contents and user-defined
+      constraints (printed as a repr). The printer also split IMPORTS into one statement per group and dropped an object
+      field's class. The law now holds over every corpus module that parses.
+  - X.208's `MACRO` notation and unnamed components stay refused by name, and so do the RFCs' own defects. Each defect is
+    classified by name: two comments wrapped onto a line without their `--` (RFC 1157, 3161), a third that swallows a
+    closing brace (RFC 8017), a component's comma inside its comment (RFC 3281) and a sample module's bare `TAGS`
+    (RFC 6268). Three modules wait on ITU-T's X.500 modules.
+  - Witnesses: `bcir/tests/test_asn1_if2.py` holds each construct's AST, inventory and DER octets equal to its hand
+    expansion, and `tools/testing/faults/asn1-if2.json` injects 29 defects, each caught by its own check. Three were
+    first caught by no check at all, because a later lowering path repaired them, and their witnesses moved to the
+    parser's output and a re-export chain.
+
+- **2026-12-04 — IF-1: the real-world grammar corpus.**
+  - `bcir/frontends/asn1/testdata/corpus/` holds the ASN.1 modules of twenty-four RFCs: PKIX and CMS in both
+    syntaxes (RFC 5280, 5652, 5911, 5912, 6268), attribute certificates, CRMF and CMP (RFC 3281, 4211, 4210), S/MIME
+    and CMS algorithms (RFC 3370), the PKCS series (RFC 2985, 2986, 5958, 7292, 8017, 8018), OCSP (RFC 6960), TSP
+    (RFC 3161), Kerberos (RFC 4120), LDAP (RFC 4511) and SNMP (RFC 1155, 1157, 2578, 3412, 3416).
+    `MANIFEST.json` pins each source by URL, length and SHA-256, and each module extracted from it by its own
+    SHA-256.
+  - **Licenses first.** The nine RFCs published under the IETF Trust's Legal Provisions (since November 2008)
+    license their code components under the Simplified BSD License (TLP 4.e). Their modules are vendored, each
+    file starting with that license text and the RFC's copyright year (`LICENSE-IETF.txt`). The fifteen older
+    RFCs' extracted modules have no clear redistribution terms. They are never vendored: `tools/asn1/corpus.py
+    --sources DIR --fetch --check` fetches each by pin and holds what it extracts to the module pins. The
+    vendored files must be octet for octet what re-extraction from the pinned RFCs yields.
+  - **The census** (`CENSUS.json`) records, per module, its type-inventory digest or the front end's first
+    refusal and the construct it stands on. There are two sections: the vendored modules alone, which every
+    run re-checks offline, and all modules together, checked when the fetched sources are present. An import
+    resolves by its object identifier where it gives one, else in its own source first, then in the latest
+    source that carries the module.
+    - The type inventory is built from explicit fields, never a repr. It covers each type's class, tags,
+      constraint and members; an inline type is included in full, and a cycle is cut by name.
+    - Building it found two defects of its own. ENUMERATED is a tuple of pairs, not a map, so the first draft
+      crashed on it, outside the census's guard. And an import cycle's own verdict was overwritten by the
+      dependency's.
+  - **What the first census found** (over the first twenty RFCs' 58 modules). Three compiled: Kerberos, SNMPv3's
+    message syntax and PKIX's X.400 address module. Most of the rest were refused on a construct found in several
+    modules, which IF-2 closed:
+    - X.681's `TYPE-IDENTIFIER`;
+    - SEQUENCE value notation;
+    - object-set fields of a class;
+    - `IMPORTS ... FROM Module definedValue` (X.680 13.15);
+    - the 1988 PKIX modules' universal type names.
+
+    Almost every other refusal was an import of a refused module. The census also names X.208's `MACRO` and
+    unnamed components, and the RFCs' own source defects.
+  - Every refused row names a construct. `bcir.frontends.asn1.corpus.CONSTRUCTS` is IF-2's open list: a rule
+    no row uses any longer is retired with its construct, and each rule has a witness module of its own.
+  - `bcir/tests/test_asn1_corpus.py` holds:
+    - the pins, and *RED*: an unpinned file, a changed octet, a missing file, an empty pin, and a source's
+      length, module set and module digests;
+    - the extraction across page breaks;
+    - the license header;
+    - the census;
+    - the inventory, which separates a tag, a flag, a DEFAULT value, a constraint and an inline type, ignores
+      the order assignments and enumeration roots are written in, and stays finite on a cycle.
+
+    `tools/testing/faults/asn1-corpus.json`: 22 injected defects, each caught by its own check. Three were
+    caught at first only by the wrong check, and their witnesses were strengthened: prose naming
+    `DEFINITIONS`, an import resolved past its own source, and a cycle no `Reference` breaks.
+  - **Left**:
+    - the 3GPP modules (RRC, NGAP, S1AP) and ETSI ITS (CAM, DENM, ITS-Container), whose hosts the corpus could
+      not reach;
+    - asn1c's grammars, which need a verdict per deliberate negative case;
+    - asn1scc's grammars, license not yet reviewed.
+
+    IEEE 1609.2 is dropped from IF-1 at the owner's direction; ETSI ITS stays, and the IF-9 ITS row needs no
+    1609.2 comparator.
+
+- **2026-12-03 — N10's generation session, as the planner reads it.**
+  - `bcir_serve.c` writes `decode_session_module`'s module as the BKPI record `planner_abi.encode_input` writes
+    (`bcir_session_input`), byte for byte: both prefill arms, the resources in first-reference order (a session
+    with no decode claim never names LOGITS), the ops sorted, and the measured entries the session's claims read.
+    The writer holds its own output to the planner's decoder, as the oracle's encoder does.
+  - `bcir_session_certify` is `certify_session`: both arms planned by `bcir_kplan.c`, the prefill claims' costs
+    summed, `admitted` alike. The oracle prices the module without a record, so the certificate is defined over the
+    record's domain, and refused where a plan's value passes 63 bits, as the realization record refuses it.
+  - The session is the C rail's only module, so a general Module encoder has no C caller; `encode_input`'s
+    resolution of RIDs and ops stays the oracle's. A generation's R13 manifest stays `generate()`'s.
+  - Held by `check_session_driver` (290 records, 145 certificates), the harness's contracts (a short record or
+    scratch, every NULL, the oracle's certificate pinned) and 20 new `serve.json` faults, each swept RED. SV49's
+    first spelling was an equivalent mutant: the floor on a record's own refusal repeats the planner step's.
+  - **The 2026-12-01 tables swept.** `cpp-context-shard.json`, 65, and `prom.json`'s PR30-PR59, each swept RED
+    after these fixes:
+    - Four first-pass survivors were corpus gaps, now closed: a LoRA shard of rank 0, a BCIRQ8 shard classified
+      approximate, a derived field whose name a label value escapes, and DEL in an OTLP string.
+    - Two were equivalent mutants, now respelled: CS01's lead octet, which the overlong check already refuses (now
+      that check for three and four octets, with U+07FF and U+FFFF overlong in the corpus), and PR45's int64 bound,
+      which `f > 10` already implies for a 53-bit root (the dead clause removed).
+    - PR42 is retired as equivalent. The mean of squares' sticky bit is implied: a nonzero remainder below
+      n < 2^64 always leaves a 1 among the 74 and more bits under the half bit.
+  - **What the gates found in the 2026-12-01 slices**, each fixed at its root:
+    - **The ratchet.** `bcir-cc` refused `bcir_prom.c` (`parse error: ;`). The N13 slices wrote comma expressions
+      as statements, which the verified subset refuses. Each is now its own statement, and the unit lowers clean
+      again.
+    - **The analyzer (Clang 18 and 23).** `fb_bit` shifted by a negative index when `fb_round53` met a value of 53
+      bits or fewer. Both are total now.
+    - **One predicate per repeated defect.** Three things were spelled twice or three times across the
+      exposition, OTLP and Redfish writers: the series' laws, the two-pass writer and the frame-evidence predicate.
+      The front had also copied the budgeted plan's label walk. So the red-sweep table test found anchors matching
+      twice or not at all. Each is one function now (`check_series`, `emit`, `frame_evidence`, `kp_walk_back`),
+      and the re-anchored faults are swept RED.
+    - **The secret scan.** The context-shard fuzzer's rollback document was named `token`; it is renamed.
+    - **CI's UBSan witnesses.** CF-STEP's old witness still expected the twin to refuse `x++, h()->n = 1u`, which
+      CSUB-8 had closed. Run alike, the closure did not hold in a step: the twin's step-piece test knew no call's base,
+      so it took the store down the value path, storing and reloading it (21 claims to the oracle's 20). The piece
+      test now knows a call's base. Seven call-base steps lower alike on both rails, as Clang builds them: a store, a
+      compound store, both steps, a subscript, a narrow member and a step listed first. CS8-15 holds it, and
+      `cfront-step.json`'s ST2 is re-anchored on the widened test. A CF-TYPEOFARR witness that still expected the twin
+      to type `typeof` of a function designator now holds CSUB-8's refusal alike.
+    - **A verdict the host's stack decided.** On CI's Python 3.15 the oracle parsed a manifest nested 100,000 arrays
+      deep and refused one of its fields, where the C++ refused it as `json`. Python 3.14 and later bound recursion by
+      the C stack, not a count, so before this the oracle's verdict on a deep document was the host's. It also left
+      depths 513 to the interpreter's limit split between the rails (the C++ refuses past 512).
+      `strict_json_loads(max_depth=...)` makes the bound the oracle's own: the text is cut at the first container
+      past it and the prefix parsed, so an earlier violation in parse order is still the one raised, as the C++,
+      which checks a duplicate key when its object closes, raises it. The context-shard readers pass 512. The parity
+      corpus holds 511, 512, 2,000 and 100,000, and CS66 holds the bound.
+    - **`cfront-csub2.json`'s rows with unchanged anchors, re-swept** (169): 166 caught. The three survivors
+      predate this branch. CS2D16 was a corpus gap: no witness stored to a row (`p->w[k] = 0`, `+= 1`), which C
+      cannot, and without its guard the twin lowered both. Both are refused alike now. CS2D17 and CS2W22 are retired
+      as equivalent: CSUB-2's close-out (PE11, PE12) and CF-TYPEOFARR (TA3) added guards that refuse the same forms
+      first, in the same words, and each of those has its own fault.
+
+- **2026-12-01 — CSUB-7 and CSUB-8, PORT-8's context shards, and Tier 3's remainders that need no hardware.**
+  - **CSUB-7 and CSUB-8** close every follow-on the earlier rungs recorded, on both rails
+    (`research/BCIR_C_SUBSET_AUDIT_2026-11-10.md` §4.9):
+    - a pointer stepped as a value is its sum;
+    - device storage assigned as a value gives the value stored, never a second access (C11 6.5.16p3), and so
+      does a narrowing step of it;
+    - a `ckd_*` result through a pointer to volatile storage is a device store;
+    - an atomic order read at run time lowers alike, and `claim_orderings` gives an explicit-order claim its own
+      LLVM orderings;
+    - the splits CSUB-5 recorded close: the pointer a call returns, `typeof` of a call, `sizeof` of a declared
+      routine.
+    Found on the way: CF-VOLPTRARR, CF-VOLBFINIT, CF-VOLARRSTORE and a byte-copy store to device storage. The ratchet
+    stands at 67 of 68; the C front end's own unit is outside the ladder. The forms still refused alike are recorded.
+  - **PORT-8's second slice.** `kbcir.context_shard` runs in the hosted C++ library as `bcir_context_shard.cpp`.
+    That covers the manifest, catalog and activation readers, `strict_json_loads`' JSON layer with its four kinds, the
+    canonical JSON and digests, `resolve`, the quiescent certification with its rollback token, and the payload
+    check. Its parity test, contracts, fuzzer and 65 faults are all in.
+  - **N14 is complete**: `pareto_plans` is `bcir_kp_pareto`, plan for plan over the planner corpus.
+  - **N11 is complete**: the move pricing (`bcir_devman_move_cost`, `_move_op`) and `check_bank_moves`
+    (`bcir_kp_check_bank_moves`) are native.
+  - **N12's pricing**: `dma_cost` is `bcir_devman_dma_cost`.
+  - **N13 but the Redfish reader.** The freestanding exporter now writes:
+    - `repr(float)`, Burger and Dybvig's shortest digits over exact integers. Held to `repr` over 1.8M doubles while
+      it was built; its first draft broke 72 halfway ties upward, where dtoa takes the even digit;
+    - float series and the T3 derived gauges, with `derive_field_metrics` itself (a correctly rounded quotient and
+      root);
+    - the OTLP push payload and the Redfish MetricReport.
+  - **Sweeps.** Every new or re-anchored fault table was swept RED (`cpp-context-shard.json` and `prom.json`'s
+    PR30-PR59 on 2026-12-03, recorded there). Four first-pass survivors were
+    corpus gaps, now closed: a struct with a volatile bit-field initialized, distances past 2**32, a ring one
+    descriptor long and an extra descriptor. Three were spelling faults, now respelled: an equivalent mutant
+    (CS7-16), a guard that could not fire (DV55's first form) and an inverted condition (DV53).
+  - **Left**:
+    - N10's session modules, certificates and manifests: a native planner-input encoder first;
+    - N12's transfer module and event laws: no native record carries an event phase;
+    - the Redfish reader: its number grammar is Python's;
+    - IF-1, IF-2 and PORT-9, as the interface roadmap orders them;
+    - PORT-7 and PORT-10 stay STOP.
+
 - **2026-11-27 — CSUB-2's close-out: a pointer element subscripted, and `(*q)->m` on the twin.**
   - The last form a unit's first refusal named for the rung: `j->pa[k][i] = v` of a member array of pointers
     (`bcir_tensor.c`), which both rails refused. One subscript past the array's dimensions now indexes the pointer

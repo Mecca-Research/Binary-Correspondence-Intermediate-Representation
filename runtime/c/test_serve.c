@@ -11,6 +11,10 @@
  *                         `state`                                      -> `pos N RID:MAP:DATA:LIVE ...`
  *                         `dfa VOCAB START N K T:S ... K T:S ...`      -> `check BITS`
  *                         `step STATE L0 L1 ...`                       -> `ok TOKEN NEXT` | `ERR C`
+ *                         `scope T*8 TIER*14 THETA*8 POLICY*12 NW W...` the session scope (no output)
+ *                         `measured N OP:COUNT:CODE:Q8 ...`            the measured table (no output)
+ *                         `session NL PL MN BATCHED`                   -> `ok HEX` | `ERR C WHY`
+ *                         `certify NL PL MN`                           -> `ok BATCHED SEQUENTIAL ADMITTED` | `ERR C WHY`
  *                       decimal, the logits as C99 strtof reads them (hexadecimal, nan, inf).
  *===----------------------------------------------------------------------===*/
 #include <math.h>
@@ -112,6 +116,107 @@ static void contracts(void) {
   CHECK(bcir_dfa_step(NULL, 0, logits, 16, &token, &next) == BCIR_DFA_ERR_ARG);
 }
 
+/* x86_avx2 under Theta.cool() and PERF: the oracle's certificate of a 3-layer session, 2 prompt tokens and 2 new,
+ * is (64, 154) */
+static void avx2_scope(bcir_session_scope *sc) {
+  static const uint32_t target[8] = {64, 4, 32, 1, 4, 64, 64, 1};
+  static const uint32_t tiers[7][2] = {{16, 16}, {32, 48}, {96, 96}, {256, 256}, {64, 192}, {384, 512}, {1024, 4096}};
+  static const uint32_t policy[12] = {2, 2, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1};
+  memset(sc, 0, sizeof *sc);
+  memcpy(sc->target, target, sizeof target);
+  memcpy(sc->tiers, tiers, sizeof tiers);
+  memcpy(sc->policy, policy, sizeof policy);
+  sc->n_widths = 2;
+  sc->widths[0] = 1;
+  sc->widths[1] = 8;
+}
+
+static int all_zero(const uint8_t *p, size_t n) {
+  for (size_t k = 0; k < n; k++)
+    if (p[k]) return 0;
+  return 1;
+}
+
+static void session_contracts(void) {
+  bcir_session_scope sc;
+  avx2_scope(&sc);
+  static uint8_t buf[1u << 16];
+  bcir_status why = BCIR_OK;
+  size_t len = 0;
+  /* every NULL, and a measured entry naming neither op */
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, NULL, 0, buf, sizeof buf, NULL, &why) == BCIR_SESSION_ERR_ARG);
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, NULL, 0, buf, sizeof buf, &len, NULL) == BCIR_SESSION_ERR_ARG);
+  CHECK(bcir_session_input(3, 2, 2, 1, NULL, NULL, 0, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_ARG);
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, NULL, 1, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_ARG);
+  const bcir_session_measured neither = {2u, 3u, 1u, 128u};
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, &neither, 1, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_ARG);
+  /* the session's shape: decode_session_module's ValueError */
+  CHECK(bcir_session_input(0, 2, 2, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_SHAPE);
+  CHECK(bcir_session_input(3, 0, 2, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_SHAPE);
+  CHECK(bcir_session_input(3, BCIR_KV_MAX_CONTEXT, 1, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) ==
+        BCIR_SESSION_ERR_SHAPE);
+  CHECK(bcir_session_input(3, BCIR_KV_MAX_CONTEXT + 1u, 0, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) ==
+        BCIR_SESSION_ERR_SHAPE);
+  CHECK(bcir_session_input(3, BCIR_KV_MAX_CONTEXT, 0, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) ==
+        BCIR_SESSION_OK && why == BCIR_OK);
+  /* the size first, then a cap one short writes nothing, then the record */
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, NULL, 0, NULL, 0, &len, &why) == BCIR_SESSION_ERR_SPACE);
+  size_t size = len;
+  CHECK(size == 64u + 168u + 8u + 36u + 8u + 144u + 60u + 16u + 4u + 26u + 4u);
+  memset(buf, 0xAB, sizeof buf);
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, NULL, 0, buf, size - 1u, &len, &why) == BCIR_SESSION_ERR_SPACE &&
+        len == size && all_zero(buf, size - 1u) && buf[size - 1u] == 0xAB);
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, NULL, 0, buf, size, &len, &why) == BCIR_SESSION_OK && len == size);
+  bcir_kp_input in;
+  CHECK(bcir_kp_decode_input(buf, len, &in) == BCIR_OK && in.n_claims == 3u && in.n_resources == 4u && in.n_ops == 2u);
+  /* a claim count no record holds, a constant past the domain, more widths than the record holds: refused as the
+   * oracle's encoder refuses them, the output zeroed */
+  memset(buf, 0xAB, sizeof buf);
+  CHECK(bcir_session_input(4096, BCIR_KV_MAX_CONTEXT, 0, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) ==
+        BCIR_SESSION_ERR_RECORD && why == BCIR_ERR_PLANNER && len == 0 && all_zero(buf, sizeof buf));
+  CHECK(bcir_session_input(4095, BCIR_KV_MAX_CONTEXT, 0, 1, &sc, NULL, 0, buf, sizeof buf, &len, &why) ==
+        BCIR_SESSION_OK);
+  bcir_session_scope wide = sc;
+  wide.target[0] = BCIR_KP_PARAM_MAX + 1u;
+  memset(buf, 0xAB, sizeof buf);
+  CHECK(bcir_session_input(3, 2, 2, 1, &wide, NULL, 0, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_RECORD &&
+        why == BCIR_ERR_PLANNER && len == 0 && all_zero(buf, sizeof buf));
+  wide = sc;
+  wide.n_widths = BCIR_KP_WIDTHS_MAX + 1u;
+  CHECK(bcir_session_input(3, 2, 2, 1, &wide, NULL, 0, buf, sizeof buf, &len, &why) == BCIR_SESSION_ERR_RECORD &&
+        why == BCIR_ERR_PLANNER);
+  /* a measured entry the session reads makes version 1; one it does not read is left out */
+  const bcir_session_measured read = {BCIR_SESSION_OP_DECODE, 3u, 1u, 128u}, unread = {BCIR_SESSION_OP_DECODE, 4u, 1u, 128u};
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, &read, 1, buf, sizeof buf, &len, &why) == BCIR_SESSION_OK &&
+        len == size + 12u && buf[4] == 1u);
+  CHECK(bcir_session_input(3, 2, 2, 1, &sc, &unread, 1, buf, sizeof buf, &len, &why) == BCIR_SESSION_OK &&
+        len == size && buf[4] == 0u);
+  /* the certificate: the oracle's, its scratch settling within four calls */
+  bcir_session_certificate cert;
+  size_t need = 0;
+  int calls = 0, r = BCIR_SESSION_ERR_SPACE;
+  size_t have = 0;
+  while (r == BCIR_SESSION_ERR_SPACE && calls++ < 4) {
+    CHECK(need <= sizeof buf);
+    have = need;
+    r = bcir_session_certify(3, 2, 2, &sc, NULL, 0, have ? buf : NULL, have, &need, &cert, &why);
+  }
+  CHECK(r == BCIR_SESSION_OK && cert.prefill_batched == 64u && cert.prefill_sequential == 154u &&
+        bcir_session_admitted(&cert));
+  CHECK(bcir_session_certify(3, 2, 2, &sc, NULL, 0, buf, have - 1u, &need, &cert, &why) == BCIR_SESSION_ERR_SPACE &&
+        cert.prefill_batched == 0u && cert.prefill_sequential == 0u);
+  CHECK(bcir_session_certify(3, 2, 2, &sc, NULL, 0, NULL, 8, &need, &cert, &why) == BCIR_SESSION_ERR_ARG);
+  CHECK(bcir_session_certify(3, 2, 2, &sc, NULL, 0, buf, sizeof buf, NULL, &cert, &why) == BCIR_SESSION_ERR_ARG);
+  CHECK(bcir_session_certify(0, 2, 2, &sc, NULL, 0, buf, sizeof buf, &need, &cert, &why) == BCIR_SESSION_ERR_SHAPE);
+  wide = sc;
+  wide.theta[0] = BCIR_KP_THETA_MAX + 1u;
+  CHECK(bcir_session_certify(3, 2, 2, &wide, NULL, 0, buf, sizeof buf, &need, &cert, &why) ==
+        BCIR_SESSION_ERR_RECORD && why == BCIR_ERR_PLANNER);
+  const bcir_session_certificate lose = {155u, 154u}, tie = {154u, 154u}, free_ = {0u, 154u};
+  CHECK(!bcir_session_admitted(&lose) && bcir_session_admitted(&tie) && !bcir_session_admitted(&free_) &&
+        !bcir_session_admitted(NULL));
+}
+
 #define MAX_STATES 256u
 #define MAX_ENTRIES 4096u
 #define MAX_VOCAB 4096u
@@ -131,6 +236,66 @@ static int read_u64(char **p, unsigned long long *v) {
   if (end == *p) return 0;
   *p = end;
   return 1;
+}
+
+#define MAX_MEASURED 64u
+static bcir_session_scope scope;
+static bcir_session_measured measured[MAX_MEASURED];
+static size_t n_measured;
+
+static int read_u32s(char **p, uint32_t *v, size_t n) {
+  unsigned long long x;
+  for (size_t k = 0; k < n; k++) {
+    if (!read_u64(p, &x) || x > UINT32_MAX) return 0;
+    v[k] = (uint32_t)x;
+  }
+  return 1;
+}
+
+/* certify with a scratch grown to what each refusal says it needs */
+static int certify_line(uint32_t nl, uint32_t pl, uint32_t mn) {
+  bcir_session_certificate cert;
+  bcir_status why = BCIR_OK;
+  size_t need = 0, len = 0;
+  void *scratch = NULL;
+  int r = BCIR_SESSION_ERR_SPACE, calls = 0;
+  while (r == BCIR_SESSION_ERR_SPACE && calls++ < 4) {
+    if (need > len) {
+      free(scratch);
+      scratch = malloc(need);
+      if (!scratch) { printf("TOOL out of memory\n"); return 2; }
+      len = need;
+    }
+    r = bcir_session_certify(nl, pl, mn, &scope, measured, n_measured, scratch, len, &need, &cert, &why);
+  }
+  free(scratch);
+  if (r == BCIR_SESSION_ERR_SPACE) { printf("TOOL the scratch did not settle\n"); return 2; }
+  if (r) printf("ERR %d %d\n", r, (int)why);
+  else
+    printf("ok %llu %llu %d\n", (unsigned long long)cert.prefill_batched,
+           (unsigned long long)cert.prefill_sequential, bcir_session_admitted(&cert));
+  return 0;
+}
+
+static int session_line(uint32_t nl, uint32_t pl, uint32_t mn, int batched) {
+  bcir_status why = BCIR_OK;
+  size_t len = 0;
+  int r = bcir_session_input(nl, pl, mn, batched, &scope, measured, n_measured, NULL, 0, &len, &why);
+  uint8_t *out = NULL;
+  if (r == BCIR_SESSION_ERR_SPACE) {
+    out = malloc(len ? len : 1u);
+    if (!out) { printf("TOOL out of memory\n"); return 2; }
+    size_t cap = len;
+    r = bcir_session_input(nl, pl, mn, batched, &scope, measured, n_measured, out, cap, &len, &why);
+  }
+  if (r) printf("ERR %d %d\n", r, (int)why);
+  else {
+    printf("ok ");
+    for (size_t k = 0; k < len; k++) printf("%02x", out[k]);
+    printf("\n");
+  }
+  free(out);
+  return 0;
 }
 
 static int drive(const char *path) {
@@ -235,6 +400,48 @@ static int drive(const char *path) {
       int r = bcir_dfa_step(&dfa, (uint32_t)a[0], logits, vocab, &token, &next);
       if (r) printf("ERR %d\n", r);
       else printf("ok %u %u\n", token, next);
+    } else if (!strncmp(line, "scope ", 6)) {
+      p += 6;
+      uint32_t flat[42];
+      if (!read_u32s(&p, flat, 42) || !read_u32s(&p, &scope.n_widths, 1) || scope.n_widths > BCIR_KP_WIDTHS_MAX ||
+          !read_u32s(&p, scope.widths, scope.n_widths)) {
+        rc = 2;
+        break;
+      }
+      for (unsigned k = 0; k < 8u; k++) scope.target[k] = flat[k];
+      for (unsigned k = 0; k < 7u; k++) {
+        scope.tiers[k][0] = flat[8u + 2u * k];
+        scope.tiers[k][1] = flat[9u + 2u * k];
+      }
+      for (unsigned k = 0; k < 8u; k++) scope.theta[k] = flat[22u + k];
+      for (unsigned k = 0; k < 12u; k++) scope.policy[k] = flat[30u + k];
+    } else if (!strncmp(line, "measured ", 9)) {
+      p += 9;
+      if (!read_u64(&p, &a[0]) || a[0] > MAX_MEASURED) { rc = 2; break; }
+      n_measured = (size_t)a[0];
+      for (size_t k = 0; k < n_measured && !rc; k++) {
+        for (unsigned f = 0; f < 4u; f++) {
+          if (!read_u64(&p, &a[f]) || (f < 3u && *p != ':')) { rc = 2; break; }
+          if (f < 3u) p++;
+        }
+        if (rc) break;
+        if (a[0] > UINT32_MAX || a[1] > UINT32_MAX || a[2] > 0xFFFFu || a[3] > 0xFFFFu) { rc = 2; break; }
+        measured[k].op = (uint32_t)a[0];
+        measured[k].count = (uint32_t)a[1];
+        measured[k].code = (uint16_t)a[2];
+        measured[k].q8 = (uint16_t)a[3];
+      }
+      if (rc) break;
+    } else if (!strncmp(line, "session ", 8)) {
+      p += 8;
+      uint32_t v[4];
+      if (!read_u32s(&p, v, 4) || v[3] > 1u) { rc = 2; break; }
+      if ((rc = session_line(v[0], v[1], v[2], (int)v[3]))) break;
+    } else if (!strncmp(line, "certify ", 8)) {
+      p += 8;
+      uint32_t v[3];
+      if (!read_u32s(&p, v, 3)) { rc = 2; break; }
+      if ((rc = certify_line(v[0], v[1], v[2]))) break;
     } else {
       rc = 2;
       break;
@@ -248,6 +455,7 @@ static int drive(const char *path) {
 int main(int argc, char **argv) {
   if (argc == 2) return drive(argv[1]);
   contracts();
+  session_contracts();
   if (failures) { printf("test_serve: %d FAILED\n", failures); return 1; }
   printf("test_serve: OK\n");
   return 0;

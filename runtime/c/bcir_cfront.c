@@ -362,6 +362,7 @@ typedef struct {
   char err[256]; int failed;
   int plv_row;                    /* plv_chain stopped at a row of a pointer-to-array member, `p->m[k]` (CSUB-2d) */
   int plv_ptr_leaf;               /* a step's chain: a pointer member is its object, `o.pj->p++` (CSUB-5g) */
+  uint32_t last_unit;             /* the unit a bit-field store last wrote: a device store's value (CSUB-7b) */
   int ptr_elem;                   /* member_arr_index stops at the subscript of a pointer element (`load_member_ptr`) */
   uint32_t row_rid;               /* the last row's value `row_value` and `member_row_value` made (CSUB-2d) */
   int typeof_row;                 /* p_typeof_expr's operand was that row */
@@ -1076,6 +1077,8 @@ static int p_type(CC *c, bcir_ctype *ty, int *sidx);          /* fwd: typeof(typ
 static int p_cast_type(CC *c, bcir_ctype *ty, int *si);       /* fwd: a type name, a function pointer's too (CF-RTFP) */
 static int fp_name_dims(CC *c, bcir_ctype *ty, long long *dims, int *n, int cap);   /* fwd: its dimensions (CF-RTFP) */
 static venv *lookup(CC *c, const tok *t);                     /* fwd: typeof(variable) resolves its type */
+static const bcir_ctype *declared_ret(CC *c, const tok *name);  /* fwd: typeof of a call, of a function (CSUB-8) */
+static int group_end(CC *c, int k);                             /* fwd: past a balanced group */
 static int p_typeof_expr(CC *c, bcir_ctype *ty, int *sidx);   /* fwd: typeof(expression) -- speculative lower */
 static int typeof_array(CC *c, bcir_ctype *ty, int *sidx);    /* fwd: typeof of an array object -- the array */
 static int res_sig(CC *c, uint32_t rid);   /* fwd: the function type a function-pointer value points at */
@@ -1152,6 +1155,8 @@ static int td_ptr_qual(CC *c, bcir_ctype *ty, int cst, int vol){
 /* `typeof` of an array whose size is no constant: a VLA, or `extern T a[];` -- its type has no size an object could
  * take, and neither rail can spell the VLA it would declare (the oracle's `TYPEOF_UNSIZED`) */
 #define CC_TYPEOF_UNSIZED "typeof of an array of unknown or variable length is not supported"
+#define CC_TYPEOF_FN "typeof of a function designator is not supported"   /* the oracle's TYPEOF_FN (CSUB-8) */
+#define CC_SIZEOF_CALL_UNKNOWN "sizeof of a call to a function whose return type is unknown"   /* SIZEOF_CALL_UNKNOWN */
 /* a pointer to the array a `typeof` names (`typeof(a) *p`, `(typeof(a) *)q`): a pointer to an array, which no
  * declaration the value model writes can spell -- as a typedef'd array's (`a pointer to a typedef'd array`) */
 #define CC_TYPEOF_ARR_PTR "a pointer to a typeof'd array is not supported"
@@ -1257,6 +1262,11 @@ static int p_type_base(CC *c, bcir_ctype *ty, int *sidx) {
         if(arr<0) return 1;
         if(!arr){
         venv *v = (isk(c,T_ID) && tok_is(tat(c,c->i+1),")")) ? lookup(c,pk(c)) : NULL;
+        { int k=c->i+(tok_is(pk(c),"&")?1:0);                           /* `typeof(f)`, `typeof(&f)` of a function:
+                                                       * refused in the oracle's words, not mistyped (CSUB-8) */
+          const tok *fn=tat(c,k);
+          if(!v && fn->k==T_ID && tok_is(tat(c,k+1),")") && !lookup(c,fn) && find_global(c,fn->s,fn->n)<0
+             && declared_ret(c,fn)){ fail(c,CC_TYPEOF_FN); return 1; } }
         if(v){ c->i++; *ty=v->type; *sidx=v->sidx; }                    /* a bare in-scope variable -- exact type */
         else { if(p_typeof_expr(c,ty,sidx)) return 1;                    /* any other operand -- speculative lower */
           if(c->typeof_row){ fail(c,CC_ROW_VALUE); return 1; } } } }     /* of a row: the array it is, which the
@@ -3056,6 +3066,15 @@ static void spec_end(CC *c, const spec_mark *m){
   }
 }
 static int p_typeof_expr(CC *c, bcir_ctype *ty, int *sidx){
+  /* `typeof(f(...))`, a direct call of a declared function: its declared return, read off the declaration and nothing
+   * lowered -- the operand is unevaluated -- as the oracle's `_call_ret` reads it (CSUB-8). The call's value temp had
+   * typed it, which an `int8_t` or a `bool` return does not keep. */
+  { const tok *t0=pk(c);
+    if(t0->k==T_ID && tok_is(tat(c,c->i+1),"(") && !lookup(c,t0) && find_global(c,t0->s,t0->n)<0){
+      int j=group_end(c,c->i+1); const bcir_ctype *rt=j && tok_is(tat(c,j),")") ? declared_ret(c,t0) : NULL;
+      if(rt){ *ty=*rt; ty->nadims=0;
+        *sidx = rt->kind==1 || rt->ptr_to_struct ? find_struct(c,rt->tag,(int)strlen(rt->tag)) : -1;
+        c->typeof_row=0; c->i=j; return c->failed; } } }
   spec_mark m; spec_begin(c,&m);
   c->row_rid=0;
   uint32_t v=p_expr(c);                                  /* parse + speculatively lower the operand */
@@ -4670,6 +4689,16 @@ static int chain_end(CC *c, int j){
       while(tat(c,j)->k!=T_END && d){ char k0=tat(c,j)->s[0]; if(k0=='[')d++; else if(k0==']')d--; j++; } continue; }
     return j; }
 }
+/* The pointer member a base pointer `r` stands for -- what `plv_chain` and the store walk take -- described from the
+ * resource: its pointee's width, sign, class, qualifiers, depth and struct. One description for every base: `(*q)`, a
+ * cast's value, a call's result (CSUB-8). */
+static void ptr_base_field(CC *c, const bcir_resource *r, field *pf){
+  memset(pf,0,sizeof *pf); pf->sidx=-1; pf->elem_sidx=-1;
+  pf->is_ptr=1; pf->size=cc_abi(c)->pointer_size; pf->access_bytes=pf->size;
+  pf->ptee_size=r->elem_bytes?(int)r->elem_bytes:4; pf->signd=r->is_signed; pf->ptee_float=r->is_float;
+  pf->ptee_volatile=r->is_volatile; pf->ptee_atomic=r->is_atomic; pf->ptee_plain_char=r->is_plain_char;
+  pf->ptee_depth=r->ptr_depth?r->ptr_depth:1; pf->ptee_sidx=agg_sidx(c,r->agg);
+}
 static int paren_deref_base(CC *c, uint32_t *ptr, field *pf){
   int len=paren_base_len(c,c->i); if(!len) return 0;
   uint32_t p;
@@ -4685,11 +4714,29 @@ static int paren_deref_base(CC *c, uint32_t *ptr, field *pf){
     if(!cr || cr->kind!=BCIR_RK_POINTER || cr->is_funcptr){ fail(c,"unsupported base expression Cast"); return 0; }
     if(cr->row_n){ fail(c,CC_ROW_CAST_INDEX); return 0; } }   /* `((T (*)[N])p)[k]`: a row, no element (CSUB-2f) */
   const bcir_resource *r=res_of(c->fn,p); if(!r){ fail(c,CC_DEREF_NOT); return 0; }
-  memset(pf,0,sizeof *pf); pf->sidx=-1; pf->elem_sidx=-1;
-  pf->is_ptr=1; pf->size=cc_abi(c)->pointer_size; pf->access_bytes=pf->size;
-  pf->ptee_size=r->elem_bytes?(int)r->elem_bytes:4; pf->signd=r->is_signed; pf->ptee_float=r->is_float;
-  pf->ptee_volatile=r->is_volatile; pf->ptee_atomic=r->is_atomic; pf->ptee_plain_char=r->is_plain_char;
-  pf->ptee_depth=r->ptr_depth?r->ptr_depth:1; pf->ptee_sidx=agg_sidx(c,r->agg);
+  ptr_base_field(c,r,pf);
+  *ptr=p; return 1;
+}
+/* `f(...)->m`, `f(...)[i]` at `k`: a direct call of a declared function returning a pointer, followed by `->` or `[` --
+ * the tokens through the call's `)`, or 0. A store's, an assignment value's or a step's base, as the oracle's `_addr`
+ * takes a call's value (CSUB-8: the oracle lowered `h()->n = 1u` and the twin had refused it in every position). An
+ * object of the name -- a function pointer, a table -- is no direct call. Nothing is consumed or lowered. */
+static int call_base_len(CC *c, int k){
+  const tok *t=tat(c,k); if(t->k!=T_ID || !tok_is(tat(c,k+1),"(")) return 0;
+  if(lookup(c,t) || find_global(c,t->s,t->n)>=0) return 0;
+  const bcir_ctype *rt=declared_ret(c,t); if(!rt || rt->kind!=2) return 0;
+  int j=group_end(c,k+1); if(!j || (!tok_is(tat(c,j),"->") && !tok_is(tat(c,j),"["))) return 0;
+  return j-k;
+}
+static uint32_t p_call(CC *c, const tok *name);   /* fwd: a direct call, the cursor at its `(` */
+/* ... its call lowered, and the pointer it returns described as `paren_deref_base` describes a base's. */
+static int call_ptr_base(CC *c, uint32_t *ptr, field *pf){
+  if(!call_base_len(c,c->i)) return 0;
+  tok id=*pk(c); c->i++;
+  uint32_t p=p_call(c,&id); if(c->failed) return 0;
+  const bcir_resource *r=res_of(c->fn,p);
+  if(!r || r->kind!=BCIR_RK_POINTER || r->is_funcptr){ fail(c,CC_DEREF_NOT); return 0; }
+  ptr_base_field(c,r,pf);
   *ptr=p; return 1;
 }
 /* An object reached through a loaded pointer (plv_chain, below): its kind, the base, the member and the index. */
@@ -4891,11 +4938,10 @@ static int plv_chain(CC *c, uint32_t ptr, int psidx, field pfld, plv *o){
  * oracle's `_mmio` of the lvalue's base): an extra access on a re-read, so both rails leave the form to the
  * statement paths. */
 static int plv_volatile(CC *c, const plv *lv);
-/* plv_chain for a step: a pointer member is an object too, of plain storage -- of a volatile or a device's object it
- * is left to the fallback, as the oracle's `_incdec_value` leaves it (CSUB-5g). */
+/* plv_chain for a step: a pointer member is an object too (CSUB-5g), of a volatile or a device's object as well --
+ * one read, the sum, one write, no re-read (CSUB-7c). */
 static int plv_step_chain(CC *c, uint32_t ptr, int psidx, field pfld, plv *o){
   c->plv_ptr_leaf=1; int ok=plv_chain(c,ptr,psidx,pfld,o); c->plv_ptr_leaf=0;
-  if(ok && o->kind==1 && o->f.is_ptr && plv_volatile(c,o)) return 0;
   return ok;
 }
 static int plv_volatile(CC *c, const plv *lv){
@@ -5268,9 +5314,9 @@ void bcir_cfront_link_flags(const bcir_unit *u, char *buf, size_t cap) {
 /* The overflow builtins -- <stdckdint.h>'s `ckd_add`, `ckd_sub` and `ckd_mul` (C23 7.20), as Clang and GCC define them --
  * emitted verbatim (no bcir_ twin, opaque to R18): a `bool`, true when the mathematical result of the two integer
  * operands does not fit `*r`, which takes it wrapped (CSUB-3). The oracle's `_BUILTIN_CKD`, refused for its
- * `CKD_OPERANDS` and `CKD_RESULT_FO`. */
+ * `CKD_OPERANDS` and `CKD_RESULT_ATOMIC`. */
 #define CC_CKD_OPERANDS "an overflow builtin takes two integers and a pointer to an integer, none of them a bool"
-#define CC_CKD_RESULT_FO "an overflow builtin's result through a pointer to volatile or atomic storage is a follow-on"
+#define CC_CKD_RESULT_ATOMIC "an overflow builtin's result through a pointer to atomic storage is refused, as Clang refuses it"
 static int ckd_builtin(const char *s, int n) {
   static const char *M[]={"__builtin_add_overflow","__builtin_sub_overflow","__builtin_mul_overflow",0};
   for(int i=0;M[i];i++) if((int)strlen(M[i])==n && !strncmp(M[i],s,(size_t)n)) return 1;
@@ -5398,11 +5444,13 @@ static uint32_t p_call(CC *c, const tok *name) {
                         *rr=na==3?res_of(c->fn,args[2]):NULL;
     if(!ckd_int(ra) || ra->kind==BCIR_RK_POINTER || !ckd_int(rb) || rb->kind==BCIR_RK_POINTER || !ckd_int(rr)
        || rr->kind!=BCIR_RK_POINTER || (rr->ptr_depth?rr->ptr_depth:1)!=1){ fail(c,CC_CKD_OPERANDS); return 0; }
-    if(rr->is_volatile || rr->is_atomic || rr->domain==BCIR_DOM_MMIO){ fail(c,CC_CKD_RESULT_FO); return 0; }
+    if(rr->is_atomic){ fail(c,CC_CKD_RESULT_ATOMIC); return 0; }   /* as Clang refuses it */
+    int rvol=rr->is_volatile, dev=rvol || rr->domain==BCIR_DOM_MMIO;   /* a device store (CSUB-8) */
     uint32_t t=tempi(c,1,0); if(c->fn->n_res) c->fn->res[c->fn->n_res-1].is_bool=1;   /* a `bool` */
     char op[BCIR_CIR_OP]; fits(c,op,sizeof op,"c.call.builtin:%.*s",name->n-10,name->s+10);   /* drop `__builtin_` */
     bcir_claim *cl=new_claim(c,op,BCIR_OP_GEM_DISPATCH);
-    if(cl){cl->n_rd=3;for(int k=0;k<3;k++)cl->rd[k]=args[k];cl->n_wr=1;cl->wr[0]=t;}
+    if(cl){cl->n_rd=3;for(int k=0;k<3;k++)cl->rd[k]=args[k];cl->n_wr=1;cl->wr[0]=t;
+      if(dev){ cl->domain=BCIR_DOM_MMIO; cl->lane=BCIR_LANE_H; cl->hazard=BCIR_HZ_BARRIERED; cl->is_volatile=(uint8_t)rvol; }}
     return t;                          /* not added to fn->calls (opaque to R18) */
   }
   int bz = builtin_result(name->s,name->n);
@@ -5734,8 +5782,10 @@ static int c11_arity(const tok *t){
      tok_is(t,"atomic_fetch_sub") || tok_is(t,"atomic_fetch_xor")) return 2;
   return 0;
 }
-#define CC_ORDER_CONST "an atomic operation's memory order is a constant: a variable order is a follow-on"
 #define CC_ORDER_INVALID "a memory order this atomic operation does not take"
+/* ... and an order read at run time, which Clang honours as it finds it: its immediate, and its value a read of the
+ * claim after its operands (the oracle's ORDER_RUNTIME, CSUB-8) */
+#define ORDER_RUNTIME 6
 /* Whether order `o` is one the operation `op` takes as its order `j` (C11 7.17.7; the oracle's `_ORDERS_REFUSED`):
  * a load no release or acq_rel, a store no consume, acquire or acq_rel, a compare-exchange's failure order no release
  * or acq_rel, a read-modify-write any. */
@@ -5788,7 +5838,8 @@ static uint32_t p_atomic(CC *c,const char *op,bcir_opcode oc,int kind,int ordere
   return t;
 }
 /* A C11 generic's explicit-order form (CSUB-4): its object and `n-1` operands, then `k` memory orders, each a constant
- * (`order_peek`) the operation takes (`order_ok`), as the claim's immediates; the rest is its implicit form's claim.
+ * (`order_peek`) the operation takes (`order_ok`), or one read at run time (ORDER_RUNTIME, its value read after the
+ * operands, CSUB-8), as the claim's immediates; the rest is its implicit form's claim.
  * The orders are lowered as every argument is, the oracle's `_call_args` -- read off their tokens, whose starts are
  * found first. The oracle's `_c11_explicit`. */
 static uint32_t p_atomic_explicit(CC *c,const char *op,bcir_opcode oc,int kind,int n,int k){
@@ -5802,9 +5853,9 @@ static uint32_t p_atomic_explicit(CC *c,const char *op,bcir_opcode oc,int kind,i
   uint32_t args[BCIR_CALL_MAX_ARGS]; int na=0;
   if(!p_call_args(c,args,&na)) return 0;
   if(na!=n+k || ns<n+k){ fail(c,na<n+k?CC_ARGC_FEW:CC_ARGC_MANY); return 0; }   /* (CF-ARGC) */
-  long long ord[2]={0,0};
-  for(int j=0;j<k;j++) if(!order_peek(c,starts[n+j],&ord[j])){ fail(c,CC_ORDER_CONST); return 0; }
-  for(int j=0;j<k;j++) if(!order_ok(op,j,ord[j])){ fail(c,CC_ORDER_INVALID); return 0; }
+  long long ord[2]={0,0}; uint32_t rt[2]; int nrt=0, isrt[2]={0,0};
+  for(int j=0;j<k;j++) if(!order_peek(c,starts[n+j],&ord[j])){ ord[j]=ORDER_RUNTIME; isrt[j]=1; rt[nrt++]=args[n+j]; }
+  for(int j=0;j<k;j++) if(!isrt[j] && !order_ok(op,j,ord[j])){ fail(c,CC_ORDER_INVALID); return 0; }   /* a constant 6 too */
   uint32_t t = kind==AK_RMW || kind==AK_LOAD ? atomic_value_temp(c,args[0]) : temp(c,4);
   if((kind==AK_CAS || kind==AK_FLAG_TAS) && c->fn->n_res) c->fn->res[c->fn->n_res-1].is_bool=1;   /* compare_exchange,
                                                             * test_and_set -> _Bool */
@@ -5819,6 +5870,7 @@ static uint32_t p_atomic_explicit(CC *c,const char *op,bcir_opcode oc,int kind,i
   else if(kind==AK_FLAG_TAS){ cl->n_rd=1; cl->n_wr=1; cl->wr[0]=t; }   /* the flag: read, and whether it was set */
   else if(kind==AK_FLAG_CLEAR) cl->n_rd=1;                             /* ... cleared */
   else { cl->n_wr=1; cl->wr[0]=t; cl->n_rd=2; cl->rd[1]=args[1]; }
+  for(int j=0;j<nrt;j++) cl->rd[cl->n_rd++]=rt[j];          /* an order read at run time (CSUB-8) */
   for(int j=0;j<k;j++) cl->imm[j]=ord[j];
   cl->n_imm=(uint8_t)k;
   return t;
@@ -6101,6 +6153,22 @@ static int szt_elem(szt *t){
   if(e->ptr_to_struct){ e->ptr_to_struct=0; e->kind=1; } else e->kind=0;
   return 1;
 }
+/* The declared result of a libc routine both rails call by name -- a <string.h> routine (`string_read`,
+ * `is_string_mem`) or a <ctype.h> one (`ctype_call`) -- a unit's own definition aside: what `sizeof` of a call to it
+ * measures (CSUB-8: both rails had refused it, in different words). The oracle's `_libc_ret`. 0 for any other. */
+static int libc_ret(CC *c, const tok *id, bcir_ctype *rt){
+  if(unit_defines(c,id)) return 0;
+  int sr=string_read(id->s,id->n);
+  if(!sr && ctype_call(id->s,id->n)) sr=1;
+  if(!sr && is_string_mem(id->s,id->n)) sr=2;
+  if(!sr) return 0;
+  memset(rt,0,sizeof *rt);
+  if(sr==1){ rt->size=4; rt->signd=1; }                              /* an `int` */
+  else if(sr==3) rt->size=cc_abi(c)->pointer_size;                  /* `strlen`'s `size_t` */
+  else { rt->kind=2; rt->ptr_depth=1;                                /* a `void *`, a `char *` */
+    if(sr==4){ rt->size=1; rt->signd=1; rt->is_plain_char=1; } }
+  return 1;
+}
 /* A name: a local or a parameter (its env entry and resource: an array's dimensions, a VLA's runtime size), or
  * a file-scope object (its declaration, every dimension). An enumerator, a constant or an undeclared name is
  * lowered; a function designator is refused (C11 6.5.3.4p1). */
@@ -6119,8 +6187,8 @@ static int sz_name(CC *c, szt *t){
     } else if(oty) return 0;                         /* a call of an object that is no function: lowered (and refused) */
     else {
       const bcir_ctype *cr=declared_ret(c,&id);     /* a prototype declares it as a definition does */
-      if(!cr){ fail(c,"sizeof of a call to a function whose return type is unknown"); return -1; }
-      rt=*cr;
+      if(cr) rt=*cr;
+      else if(!libc_ret(c,&id,&rt)){ fail(c,CC_SIZEOF_CALL_UNKNOWN); return -1; }   /* a libc routine's (CSUB-8) */
     }
     memset(t,0,sizeof *t); t->ty=rt; t->si=-1;
     if(rt.kind==1 || rt.ptr_to_struct) t->si=find_struct(c,rt.tag,(int)strlen(rt.tag));
@@ -7845,11 +7913,26 @@ static uint32_t store_member_bf(CC *c, venv *base, const field *f, uint32_t val)
   uint32_t nu=temp(c,absz);
   bcir_claim *bs=new_claim(c,"c.bf.set",BCIR_OP_ADD);
   if(bs){bs->n_rd=2;bs->rd[0]=unit;bs->rd[1]=val;bs->n_wr=1;bs->wr[0]=nu;bs->n_imm=2;bs->imm[0]=f->bit_off;bs->imm[1]=f->bit_w;}
+  c->last_unit=nu;
   bcir_claim *cl=new_claim(c,"c.store",BCIR_OP_STORE);
   if(cl){cl->n_rd=2;cl->rd[0]=base->rid;cl->rd[1]=nu;cl->n_imm=3;cl->imm[0]=f->byte_off;cl->imm[1]=f->access_bytes;cl->imm[2]=2;
     cl->bounds=BCIR_BND_ASSUMED;                                      /* a bitfield UNIT store: `_v` takes the unit's full type */
     mark_access(c,cl,f->is_volatile||base->type.is_volatile);}
   return val;
+}
+/* The value of an assignment to device storage (CSUB-7b): the value stored, converted to the object's type, with no
+ * second access. C allows a re-read and does not require one (C11 6.5.16p3 and its footnote); Clang makes none. A
+ * bit-field's is extracted, as a read extracts it, from the unit its store wrote; a pointer stored is already the
+ * object's type. The oracle's `_stored_value`. */
+static uint32_t device_value(CC *c, uint32_t stored, const bcir_ctype *slot, const field *bf){
+  if(bf && bf->bit_w){
+    uint32_t t = (bf->bit_width>0 && bf->bit_w>32) ? tempbi(c,bf->bit_width,bf->signd)
+               : tempi(c,bf->bit_w>32?bf->size:4,(bf->signd||bf->bit_w<32)?1:0);
+    bcir_claim *g=new_claim(c,"c.bf.get",BCIR_OP_ADD); if(!g) return t;
+    g->n_rd=1;g->rd[0]=c->last_unit;g->n_wr=1;g->wr[0]=t;g->n_imm=3;g->imm[0]=bf->bit_off;g->imm[1]=bf->bit_w;g->imm[2]=bf->signd;
+    return t; }
+  if(slot->kind==2 || slot->kind==3) return stored;
+  return atomic_assign_value(c,stored,slot);
 }
 static uint32_t p_assign(CC *c);   /* fwd: the rhs of an assignment-as-value is itself an assign (right-assoc) */
 static uint32_t plv_write(CC *c, plv *lv, uint32_t val){     /* the value as stored */
@@ -7867,10 +7950,12 @@ static uint32_t plv_write(CC *c, plv *lv, uint32_t val){     /* the value as sto
 static uint32_t plv_assign_value(CC *c, plv *lv){
   const tok *op=&c->t[c->i];
   int at=plv_atomic(c,lv); bcir_ctype slot=plv_slot(lv);
+  int dev=plv_volatile(c,lv);                       /* device storage: the value stored, no second access (CSUB-7b) */
+  const field *bf = lv->kind==1 && lv->f.bit_w ? &lv->f : NULL;
   if(op->k==T_PUN && op->n==1 && op->s[0]=='='){
     c->i++; uint32_t rhs=p_assign(c);
     uint32_t st=plv_write(c,lv,rhs);
-    return at ? atomic_assign_value(c,st,&slot) : plv_read(c,lv);
+    return at ? atomic_assign_value(c,st,&slot) : dev ? device_value(c,st,&slot,bf) : plv_read(c,lv);
   }
   char ch=op->s[0]; c->i++;
   const char *suf; bcir_opcode oc; compound_binop(ch,&suf,&oc);
@@ -7886,7 +7971,8 @@ static uint32_t plv_assign_value(CC *c, plv *lv){
   uint32_t tmp=binop_result(c,suf,cur,rhs); char o[BCIR_CIR_OP]; fits(c,o,sizeof o,"c.bin.%s",suf);
   bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=rhs;b->n_wr=1;b->wr[0]=tmp;}
   tmp=plv_write(c,lv,tmp);
-  return plv_narrow(c,lv,tmp) ? plv_read(c,lv) : tmp;
+  if(!plv_narrow(c,lv,tmp)) return tmp;
+  return dev ? device_value(c,tmp,&slot,bf) : plv_read(c,lv);
 }
 /* `p[i]` of a POINTER variable (`T *p`, a local, parameter or global) to non-volatile scalar storage, subscripted
  * once, the cursor at the name (CF-SPLIT2): an element the scalar array paths read and write as they do an
@@ -7897,7 +7983,6 @@ static int ptr_elem_lv_x(CC *c, const venv *v, int vol_ok){
      || (v->type.ptr_depth?v->type.ptr_depth:1)!=1 || ptr_array(c,v)) return 0;
   return tok_is(tat(c,c->i+1),"[") && sub_group_count(c,c->i+1)==1;
 }
-static int ptr_elem_lv(CC *c, const venv *v){ return ptr_elem_lv_x(c,v,0); }
 /* A MEMORY-lvalue assignment used as a VALUE (the C twin of the oracle's generalized _is_scalar_member_lv
  * value path, #lvassignexpr): an ARRAY ELEMENT `a[i]`, a pointer DEREF `*p` / `*(p+i)`, or a NESTED struct
  * member `o.in.x` -- as a sub-expression `(a[i]=v)+1`, `(*p=v)*2`, `(o.in.x=v)+3`, and chains `a[0]=b[0]=v`.
@@ -7918,15 +8003,19 @@ static uint32_t member_elem_assign_value(CC *c, venv *v, const field *fp, uint32
   const field *sf = soa ? &sub : &f;                 /* the stored slot: the element FIELD, or the array element */
   const tok *aop=&c->t[c->i];
   int a_eq = aop->k==T_PUN && aop->n==1 && aop->s[0]=='=';
+  const bcir_resource *vr=res_of(c->fn,v->rid);     /* volatile storage: the value stored, never a second access */
+  int dev=f.is_volatile || sf->is_volatile || v->type.is_volatile || (vr && vr->domain==BCIR_DOM_MMIO);   /* (CSUB-7b) */
+  bcir_ctype ft=field_slot(sf);
   if(a_eq){                                          /* plain: store rhs, then RELOAD the same strided slot */
     c->i++; uint32_t rhs=p_assign(c);
     uint32_t st=store_member_index(c,v,&f,idx,soa,sf,rhs);
-    if(sf->is_atomic){ bcir_ctype ft=field_slot(sf); return atomic_assign_value(c,st,&ft); }
+    if(sf->is_atomic) return atomic_assign_value(c,st,&ft);
+    if(dev) return device_value(c,st,&ft,NULL);
     return soa ? emit_member_index_field(c,v,&f,idx,&sub) : emit_member_index(c,v,&f,idx);
   }
   char ach=aop->s[0]; c->i++;                         /* compound: read cur, binop, store, value = stored */
   if(sf->is_atomic){                                  /* an `_Atomic` element/field: one atomic read-modify-write */
-    uint32_t rhs=p_assign(c); bcir_ctype ft=field_slot(sf);
+    uint32_t rhs=p_assign(c);
     const char *suf; bcir_opcode oc; compound_binop(ach,&suf,&oc); (void)oc;
     return emit_rmw(c,suf,&ft,v->rid,1,idx,1,rhs,soa?f.byte_off+sub.byte_off:f.byte_off,sf->size,soa?f.size:0,
                     sf->is_volatile||f.is_volatile,BCIR_BND_ASSUMED);
@@ -7940,8 +8029,9 @@ static uint32_t member_elem_assign_value(CC *c, venv *v, const field *fp, uint32
   /* a sub-int element/field truncates on store -> RE-READ the same strided slot (#narrowcompound); a
    * full-width element/field needs no re-read (oracle: lv.ct.size < rt.size). */
   const bcir_resource *trr=res_of(c->fn,tmp);
-  return ((int)sf->size < (int)(trr?trr->elem_bytes:4))
-         ? (soa ? emit_member_index_field(c,v,&f,idx,&sub) : emit_member_index(c,v,&f,idx)) : tmp;
+  if(!((int)sf->size < (int)(trr?trr->elem_bytes:4))) return tmp;
+  if(dev) return device_value(c,tmp,&ft,NULL);
+  return soa ? emit_member_index_field(c,v,&f,idx,&sub) : emit_member_index(c,v,&f,idx);
 }
 /* `x = (*(<expr>) = v)`, `(**pp OP= v)`, `(*&g = v)` as a VALUE: the store through a pointer RVALUE the statement's
  * general deref-store makes, then the value the named-pointer path gives -- the slot re-read (`=`), the operation's
@@ -7955,22 +8045,21 @@ static BCIR_NOINLINE int deref_rvalue_assign_value(CC *c, uint32_t *out){
   const bcir_resource *br=c->failed?NULL:res_of(c->fn,base);
   const tok *op=pk(c);
   int is_eq=op->k==T_PUN && op->n==1 && op->s[0]=='=';
-  if(br && br->kind==BCIR_RK_POINTER && (br->is_volatile || br->domain==BCIR_DOM_MMIO) && (is_eq || is_compound_op(op))){
-    fail(c,is_eq?CC_ASSIGN_VALUE_FO:CC_COMPOUND_VALUE_FO); return 0; }   /* through a pointer to volatile storage:
-                                                       * its value would re-read it, the oracle's reason (CSUB-2e) */
   if(!br || br->kind!=BCIR_RK_POINTER || (br->ptr_depth?br->ptr_depth:1)!=1 || br->agg[0] || br->is_voidptr
-     || br->is_funcptr || br->is_volatile || br->domain==BCIR_DOM_MMIO || !(is_eq || is_compound_op(op))){
+     || br->is_funcptr || !(is_eq || is_compound_op(op))){
     if(c->failed) return 0;
     spec_end(c,&m); c->i=save; return 0; }
   int sz=br->elem_bytes?(int)br->elem_bytes:4;
   bcir_ctype pst=res_pointee_slot(br); int at=br->is_atomic;   /* read before new resources move res[] */
+  int bvol=br->is_volatile, dev=bvol || br->domain==BCIR_DOM_MMIO;   /* through a pointer to volatile storage: a
+                                                       * device store, its value the one stored (CSUB-7b) */
   if(is_eq){                                         /* rhs FIRST, then the store, then the RELOAD */
     c->i++; uint32_t rhs=store_conv(c,p_assign(c),&pst);
     bcir_claim *cl=new_claim(c,"c.store",BCIR_OP_STORE);
     if(cl){ cl->n_rd=2; cl->rd[0]=base; cl->rd[1]=rhs; cl->n_imm=2; cl->imm[0]=0; cl->imm[1]=sz;
       if(pst.kind==0 && pst.is_bool){ cl->imm[2]=1; cl->n_imm=3; }   /* a _Bool pointee normalizes */
-      cl->bounds=BCIR_BND_ASSUMED; mark_atomic(cl,at); }
-    *out = at ? atomic_assign_value(c,rhs,&pst) : emit_deref_rid(c,base);
+      cl->bounds=BCIR_BND_ASSUMED; if(dev) mark_access(c,cl,bvol); mark_atomic(cl,at); }
+    *out = at ? atomic_assign_value(c,rhs,&pst) : dev ? device_value(c,rhs,&pst,NULL) : emit_deref_rid(c,base);
     return 1;
   }
   char ch=op->s[0]; c->i++;                          /* compound: read cur, binop, store, value = stored */
@@ -7983,13 +8072,23 @@ static BCIR_NOINLINE int deref_rvalue_assign_value(CC *c, uint32_t *out){
   bcir_claim *cl=new_claim(c,"c.store",BCIR_OP_STORE);
   if(cl){ cl->n_rd=2; cl->rd[0]=base; cl->rd[1]=tmp; cl->n_imm=2; cl->imm[0]=0; cl->imm[1]=sz;
     if(pst.kind==0 && pst.is_bool){ cl->imm[2]=1; cl->n_imm=3; }
-    cl->bounds=BCIR_BND_ASSUMED; }
+    cl->bounds=BCIR_BND_ASSUMED; if(dev) mark_access(c,cl,bvol); }
   const bcir_resource *trr=res_of(c->fn,tmp);         /* a narrowing slot: RE-READ (#narrowcompound) */
-  *out = (sz < (int)(trr?trr->elem_bytes:4)) ? emit_deref_rid(c,base) : tmp;
+  *out = !(sz < (int)(trr?trr->elem_bytes:4)) ? tmp : dev ? device_value(c,tmp,&pst,NULL) : emit_deref_rid(c,base);
   return 1;
 }
 static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_assign's frame (BCIR_NOINLINE) */
   int save=c->i;
+  if(call_base_len(c,c->i)){                          /* `x = (h()->n = v)`: through the pointer a call returns (CSUB-8) */
+    const tok *aop=tat(c,chain_end(c,c->i+call_base_len(c,c->i)));
+    if(tok_is(aop,"=") || is_compound_op(aop)){
+      uint32_t dp; field df; plv lv;
+      if(!call_ptr_base(c,&dp,&df)) return 0;
+      int ok=plv_chain(c,dp,df.ptee_sidx,df,&lv);
+      if(c->failed) return 0;
+      const tok *op=pk(c);
+      if(!ok || !(tok_is(op,"=") || is_compound_op(op))){ fail(c,"unsupported store through a call's result"); return 0; }
+      *out=plv_assign_value(c,&lv); return 1; } }
   if(paren_base_len(c,c->i)){                         /* `x = ((*q)->m = v)` of a `T **` (CSUB-2e, A6), and a cast
                                                        * base's, `((T *)p)[i] = v` (CSUB-5c) */
     const tok *aop=tat(c,chain_end(c,c->i+paren_base_len(c,c->i)));
@@ -8000,8 +8099,7 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
       int ok=plv_chain(c,dp,df.ptee_sidx,df,&lv);
       if(c->failed) return 0;
       const tok *op=pk(c);
-      if(!ok || plv_volatile(c,&lv) || !(tok_is(op,"=") || is_compound_op(op))){
-        if(ok && plv_volatile(c,&lv)){ fail(c,tok_is(op,"=")?CC_ASSIGN_VALUE_FO:CC_COMPOUND_VALUE_FO); return 0; }
+      if(!ok || !(tok_is(op,"=") || is_compound_op(op))){   /* device storage too: its value, never a reload (CSUB-7b) */
         c->fn->n_res=m_res;c->fn->n_claims=m_cl;c->rid=m_rid;c->cid=m_cid;c->cl_ctr=m_clc; c->i=save; return 0; }
       *out=plv_assign_value(c,&lv); return 1; } }
   /* --- a deref `*p = rhs` / `*(p + i) = rhs` / their `OP=` as a VALUE --- */
@@ -8025,13 +8123,15 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
       else if(assign_tok_at(c,c->i+1) && deref_lvalue_refused(c,pvp,&pid)) return 0; }   /* `x = (*fp = v)` (CF-FPTAB) */
     const tok *op=&c->t[c->i];
     int is_eq = op->k==T_PUN && op->n==1 && op->s[0]=='=';
-    int pdeep = ok && pv && pv->type.ptr_depth==2 && is_eq;    /* `*pp = q`: a pointer pointee assigned, stored as the
-                                                                 * statement stores it, then reloaded (CSUB-2e) */
-    if(ok && pv && pv->type.kind==2 && !pv->type.is_volatile && pv->type.ptr_depth==2 && !has_idx
-       && is_compound_op(op)){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }   /* `(*pp += 2)`: the oracle's reason */
-    if(ok && pv && pv->type.kind==2 && !pv->type.is_volatile      /* a non-volatile pointer to a scalar pointee */
+    int pdeep = ok && pv && pv->type.ptr_depth==2       /* `*pp = q`: a pointer pointee assigned, stored as the */
+                && (is_eq || (is_compound_op(op) && !has_idx));   /* statement stores it, then reloaded (CSUB-2e); `(*pp
+                                                                 * += 2)` stepped, its sum (CSUB-7a) */
+    if(ok && pv && pv->type.kind==2                              /* a pointer to a scalar pointee */
        && (!pv->type.ptr_to_struct || pdeep)                       /* (a struct's is the oracle's follow-on too) */
        && (pv->type.ptr_depth<=1 || pdeep) && (is_eq || is_compound_op(op))){
+      const bcir_resource *pvr=res_of(c->fn,pv->rid);   /* through a pointer to volatile storage: the value stored,
+                                                       * never a second access (CSUB-7b) */
+      int dev=index_elem_vol(c,pv) || (pvr && pvr->domain==BCIR_DOM_MMIO);
       int sz = pdeep ? cc_abi(c)->pointer_size : (pv->type.size?pv->type.size:4);
       bcir_ctype pst=pointee_slot(&pv->type);           /* `*p` stores a byte copy: C's conversion first */
       int at=index_elem_atomic(c,pv);                   /* an `_Atomic` pointee: atomic accesses (CF-ATOMIC) */
@@ -8042,9 +8142,10 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
         if(cl){ if(has_idx){cl->n_rd=3;cl->rd[0]=pv->rid;cl->rd[1]=idx;cl->rd[2]=rhs;}
           else {cl->n_rd=2;cl->rd[0]=pv->rid;cl->rd[1]=rhs;cl->n_imm=2;cl->imm[0]=0;cl->imm[1]=sz;
                 if(pst.kind==0 && pst.is_bool){cl->imm[2]=1;cl->n_imm=3;}}   /* a _Bool pointee normalizes */
-          cl->bounds=BCIR_BND_ASSUMED; mark_atomic(cl,at); }
+          cl->bounds=BCIR_BND_ASSUMED; mark_access(c,cl,index_elem_vol(c,pv)); mark_atomic(cl,at); }
         if(at){ *out=atomic_assign_value(c,rhs,&pst); return 1; }   /* the value stored: no second atomic read */
-        *out = has_idx ? emit_index(c,pv,idx) : emit_deref(c,pv);   /* reload the SAME resolved lvalue */
+        *out = dev ? device_value(c,rhs,&pst,NULL)
+             : has_idx ? emit_index(c,pv,idx) : emit_deref(c,pv);   /* reload the SAME resolved lvalue */
         return 1;
       }
       char ch=op->s[0]; c->i++;                         /* compound: read cur, binop, store, value = stored */
@@ -8065,12 +8166,13 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
       if(cl){ if(has_idx){cl->n_rd=3;cl->rd[0]=pv->rid;cl->rd[1]=idx;cl->rd[2]=tmp;}
         else {cl->n_rd=2;cl->rd[0]=pv->rid;cl->rd[1]=tmp;cl->n_imm=2;cl->imm[0]=0;cl->imm[1]=sz;
               if(pst.kind==0 && pst.is_bool){cl->imm[2]=1;cl->n_imm=3;}}     /* a _Bool pointee normalizes */
-        cl->bounds=BCIR_BND_ASSUMED; }
+        cl->bounds=BCIR_BND_ASSUMED; mark_access(c,cl,index_elem_vol(c,pv)); }
       /* the value of a compound is the STORED (narrowed) value: a sub-int target (`unsigned char *p;
        * (*p += v)`) truncates on store, so RE-READ (#narrowcompound); a full-width target needs no
        * re-read (tmp == the stored value), so `res` byte-unchanged (oracle: lv.ct.size < rt.size). */
       const bcir_resource *trr=res_of(c->fn,tmp);
-      *out = (sz < (int)(trr?trr->elem_bytes:4)) ? (has_idx ? emit_index(c,pv,idx) : emit_deref(c,pv)) : tmp;
+      *out = !(!pdeep && sz < (int)(trr?trr->elem_bytes:4)) ? tmp
+           : dev ? device_value(c,tmp,&pst,NULL) : has_idx ? emit_index(c,pv,idx) : emit_deref(c,pv);
       return 1;
     }
     c->i=save; spec_end(c,&m);   /* not an eligible deref-assignment value: rewind, and the index lowering with
@@ -8086,8 +8188,10 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
    * INTO that array dangles afterward. The store/emit helpers only READ the venv (by-value identical). */
   venv vsnap=*vp; venv *v=&vsnap;
   /* --- a DIRECT ARRAY-OF-STRUCTS element FIELD `a[i].f = rhs` / `a[i].f OP= rhs` as a VALUE (strided) --- */
-  if(v->sidx>=0 && !v->type.is_volatile && tat(c,c->i+1)->k==T_PUN && tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='['){
+  if(v->sidx>=0 && tat(c,c->i+1)->k==T_PUN && tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='['){
     size_t s_res=c->fn->n_res,s_cl=c->fn->n_claims; uint32_t s_rid=c->rid,s_cid=c->cid,s_clc=c->cl_ctr;
+    const bcir_resource *avr=res_of(c->fn,v->rid);
+    int adev=v->type.is_volatile || (avr && avr->domain==BCIR_DOM_MMIO);   /* volatile storage (CSUB-7b) */
     int istart=c->i; c->i++;                         /* resolve the index ONCE (Horner-flattened) -- and through */
     uint32_t idx=index_chain(c,v);                   /* an element that is a pointer, `pp[i][j].f`, which a flat
                                                       * index read as `pp[i*1+j]` (CF-IDXARROW) */
@@ -8113,11 +8217,13 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
     }
     if(sub.sidx>=0){ fail(c,is_eq?CC_ASSIGN_VALUE_FO:CC_COMPOUND_VALUE_FO); return 0; }   /* `(a[i].in = v)` of a
                                                        * struct member: the oracle's reasons (CSUB-2c) */
+    bcir_ctype sslot=field_slot(&sub); int sdev=adev || sub.is_volatile;
     if(is_eq){                                         /* plain: store rhs, then RELOAD the same strided slot */
       c->i++; uint32_t rhs=p_assign(c);
       uint32_t st=store_index_field(c,v,idx,&sub,rhs);
-      if(sub.is_atomic){ bcir_ctype ft=field_slot(&sub); *out=atomic_assign_value(c,st,&ft); return 1; }
-      *out=emit_index_field(c,v,idx,&sub);             /* reload reuses idx + field offset + element stride */
+      if(sub.is_atomic){ *out=atomic_assign_value(c,st,&sslot); return 1; }
+      *out = sdev ? device_value(c,st,&sslot,NULL)     /* a volatile field: the value stored (CSUB-7b) */
+                  : emit_index_field(c,v,idx,&sub);    /* reload reuses idx + field offset + element stride */
       return 1;
     }
     char ch=op->s[0]; c->i++;                           /* compound: read cur, binop, store, value = stored */
@@ -8135,7 +8241,8 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
     /* a sub-int element FIELD (`unsigned char c; (a[i].c += v)`) truncates on store, so RE-READ the same
      * strided slot (#narrowcompound, the fixture's aos_narrow); a full-width field needs no re-read. */
     const bcir_resource *trr=res_of(c->fn,tmp);
-    *out = ((int)sub.size < (int)(trr?trr->elem_bytes:4)) ? emit_index_field(c,v,idx,&sub) : tmp;
+    *out = !((int)sub.size < (int)(trr?trr->elem_bytes:4)) ? tmp
+         : sdev ? device_value(c,tmp,&sslot,NULL) : emit_index_field(c,v,idx,&sub);
     return 1;
   }
   /* --- an ARRAY ELEMENT `a[i] = rhs` / `a[i] OP= rhs` as a VALUE --- */
@@ -8143,12 +8250,16 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
     /* eligible only for a plain SCALAR-element array (kind 0, non-volatile) indexed directly to an `=`/OP=
      * -- NOT an array-of-structs `a[i].f`, NOT a member-array (those are reached as a Member, not here). */
     const bcir_resource *pr=res_of(c->fn,v->rid);
-    int parr = !v->type.is_volatile                    /* `(a[1] = q)` of an element that is a pointer: its plain
+    int parr = (!v->type.is_volatile || (v->type.kind==2 && ptr_array(c,v)))   /* (a pointer to volatile storage is
+                                                       * no volatile element) */
+               /* `(a[1] = q)` of an element that is a pointer: its plain
                                                        * `=` stored and reloaded (CSUB-2e) -- of an array of pointers,
                                                        * of one of function pointers, or through a `T **` */
                && ((v->type.kind==2 && (ptr_array(c,v) || (v->type.ptr_depth==2 && sub_group_count(c,c->i+1)==1)))
                    || (v->type.kind==3 && pr && pr->is_array && sub_group_count(c,c->i+1)==1));
-    if((v->type.kind!=0 || v->type.is_volatile) && !ptr_elem_lv(c,v) && !parr){ c->i=save; return 0; }
+    if(v->type.kind!=0 && !ptr_elem_lv_x(c,v,1) && !parr){ c->i=save; return 0; }
+    int dev=index_elem_vol(c,v) || (!parr && pr && pr->domain==BCIR_DOM_MMIO);   /* a volatile element: the value stored, never
+                                                       * a second access (CSUB-7b) */
     size_t s_res=c->fn->n_res,s_cl=c->fn->n_claims; uint32_t s_rid=c->rid,s_cid=c->cid,s_clc=c->cl_ctr;
     { field gf; c->i++;                               /* `g[i][j] =`/OP= of a multi-dimensional global: the whole
                                                        * object's element at offset 0, as it is read (CF-SMALL) */
@@ -8163,8 +8274,6 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
     int istart=c->i; c->i++; uint32_t idx=array_index(c,v);   /* resolve the index ONCE (Horner-flattened) */
     const tok *op=&c->t[c->i];
     int is_eq = op->k==T_PUN && op->n==1 && op->s[0]=='=';
-    if(parr && is_compound_op(op)){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }   /* `(v[1] += 2)` of a pointer
-                                                       * element: the oracle's reason (CSUB-2e) */
     if(!(is_eq || is_compound_op(op))){                /* `a[i]` not followed by `=`/OP= -> a plain value */
       c->fn->n_res=s_res;c->fn->n_claims=s_cl;c->rid=s_rid;c->cid=s_cid;c->cl_ctr=s_clc;
       c->i=istart-1; c->i=save; return 0;
@@ -8177,10 +8286,11 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
         if(et.kind==2 && !ptr_array(c,v) && et.ptr_depth==2) et.ptr_depth=1;
         rhs=null_pointer(c,rhs,&et); }
       bcir_claim *cl=new_claim(c,"c.store",BCIR_OP_STORE);
-      if(cl){cl->n_rd=3;cl->rd[0]=v->rid;cl->rd[1]=idx;cl->rd[2]=rhs;cl->bounds=access_bnd(c,v->rid);mark_atomic(cl,at);}
-      if(at){ bcir_ctype et=index_elem_ctype(v); *out=atomic_assign_value(c,rhs,&et); return 1; }   /* the value
-                                                        * stored, never a re-read */
-      *out=emit_index(c,v,idx);                         /* reload reuses idx */
+      if(cl){cl->n_rd=3;cl->rd[0]=v->rid;cl->rd[1]=idx;cl->rd[2]=rhs;cl->bounds=access_bnd(c,v->rid);
+        mark_access(c,cl,index_elem_vol(c,v)); mark_atomic(cl,at);}
+      bcir_ctype et=index_elem_ctype(v);
+      if(at){ *out=atomic_assign_value(c,rhs,&et); return 1; }   /* the value stored, never a re-read */
+      *out = dev ? device_value(c,rhs,&et,NULL) : emit_index(c,v,idx);   /* reload reuses idx */
       return 1;
     }
     char ch=op->s[0]; c->i++;                           /* compound: read cur, binop, store, value = stored */
@@ -8196,12 +8306,16 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
     uint32_t tmp=binop_result(c,suf,cur,rhs); char o[BCIR_CIR_OP]; fits(c,o,sizeof o,"c.bin.%s",suf);
     bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=rhs;b->n_wr=1;b->wr[0]=tmp;}
     bcir_claim *cl=new_claim(c,"c.store",BCIR_OP_STORE);
-    if(cl){cl->n_rd=3;cl->rd[0]=v->rid;cl->rd[1]=idx;cl->rd[2]=tmp;cl->bounds=access_bnd(c,v->rid);}
+    if(cl){cl->n_rd=3;cl->rd[0]=v->rid;cl->rd[1]=idx;cl->rd[2]=tmp;cl->bounds=access_bnd(c,v->rid);
+      mark_access(c,cl,index_elem_vol(c,v));}
     /* the value is the STORED (narrowed) value: a sub-int element (`unsigned short a[]; (a[i] += v)`)
      * truncates on store, so RE-READ the same index (#narrowcompound); a full-width element needs no
-     * re-read (oracle: lv.ct.size < rt.size), so `res` stays byte-identical (the #lvassignexpr cases). */
+     * re-read (oracle: lv.ct.size < rt.size), so `res` stays byte-identical (the #lvassignexpr cases). A pointer
+     * element stepped, `(v[1] += 2)`, is its sum (CSUB-7a); a volatile one's the value stored (CSUB-7b). */
     const bcir_resource *trr=res_of(c->fn,tmp);
-    *out = ((int)v->type.size < (int)(trr?trr->elem_bytes:4)) ? emit_index(c,v,idx) : tmp;
+    if(parr || !((int)v->type.size < (int)(trr?trr->elem_bytes:4))){ *out=tmp; return 1; }
+    bcir_ctype et=index_elem_ctype(v);
+    *out = dev ? device_value(c,tmp,&et,NULL) : emit_index(c,v,idx);
     return 1;
   }
   /* --- a NESTED struct member `o.in.x = rhs` / `s->a.b OP= rhs` as a VALUE --- */
@@ -8225,10 +8339,7 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
                                                                  * object, the oracle's reasons (CSUB-2c, CSUB-2e) */
         if(is_compound_op(aop)){ fail(c,CC_COMPOUND_VALUE_FO); return 0; }
         if(aop->k==T_PUN && aop->n==1 && aop->s[0]=='='){ fail(c,CC_ASSIGN_VALUE_FO); return 0; } }
-      if(ok && plv_volatile(c,&lv) && (tok_is(aop,"=") || is_compound_op(aop))){   /* `x = (p->q->m = v)` of device
-                                                       * storage: its reload a second access, the oracle's reason */
-        fail(c,tok_is(aop,"=")?CC_ASSIGN_VALUE_FO:CC_COMPOUND_VALUE_FO); return 0; }
-      if(!ok || plv_volatile(c,&lv) || !((aop->k==T_PUN && aop->n==1 && aop->s[0]=='=') || is_compound_op(aop))){
+      if(!ok || !((aop->k==T_PUN && aop->n==1 && aop->s[0]=='=') || is_compound_op(aop))){
         c->fn->n_res=m_res;c->fn->n_claims=m_cl;c->rid=m_rid;c->cid=m_cid;c->cl_ctr=m_clc;   /* a read: undo */
         c->i=save; return 0; }
       *out=plv_assign_value(c,&lv);
@@ -8236,7 +8347,7 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
     }
     /* --- a MEMBER-ARRAY element `s.arr[i] = rhs` (and member array-of-structs `s.arr[i].f = rhs`) as a
      * VALUE: a STRIDED store at member_off (+ field_off) + idx*element-size, resolved ONCE, then re-read. --- */
-    if(farr(&f) && !v->type.is_volatile && is(c,"[")){
+    if(farr(&f) && is(c,"[")){
       size_t m_res=c->fn->n_res,m_cl=c->fn->n_claims; uint32_t m_rid=c->rid,m_cid=c->cid,m_clc=c->cl_ctr;
       uint32_t idx=member_arr_index(c,&f);             /* the row-major flattened element index, resolved once */
       field sub; int soa = (is(c,".")||is(c,"->")) && elem_field(c,&f,&sub);   /* arr[i].field on AOS */
@@ -8259,19 +8370,22 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
      * (a pointer field reaching `->` / an array `[` would not land here; a struct leaf with no `=` is a
      * value), and the base must not be a volatile/MMIO struct (a bitfield re-read there would be an extra
      * access -- it stays a fallback, matching the single-level member path + the oracle's gate). */
-    if((is_eq || is_compound_op(op)) && !farr(&f) && f.sidx<0 && !(f.fp_sig && is_eq)
-       && ((f.is_ptr && !is_eq) || member_value_device(c,v,&f))){   /* `(t->p += 1)` of a pointer leaf, or a leaf of
-                                                       * device storage, whose reload is a second access: the
-                                                       * oracle's reasons (CSUB-2e) */
-      fail(c,is_eq?CC_ASSIGN_VALUE_FO:CC_COMPOUND_VALUE_FO); return 0; }
-    if(!(is_eq || is_compound_op(op)) || (f.is_ptr && (!is_eq || f.fp_sig)) || farr(&f) || f.sidx>=0
-       || v->type.is_volatile){ c->i=save; return 0; }   /* a pointer leaf assigned: stored, then reloaded (CSUB-2e) */
+    if(is_compound_op(op) && !farr(&f) && f.sidx<0 && f.is_ptr && f.fp_sig){   /* a function pointer takes no
+                                                       * arithmetic: the oracle's reason */
+      fail(c,CC_COMPOUND_VALUE_FO); return 0; }
+    if(!(is_eq || is_compound_op(op)) || (f.is_ptr && f.fp_sig) || farr(&f) || f.sidx>=0
+       || (v->type.is_volatile && f.fp_sig)){ c->i=save; return 0; }   /* a pointer leaf assigned: stored, then
+                                                       * reloaded (CSUB-2e); stepped, its sum (CSUB-7a) */
+    int dev=member_value_device(c,v,&f);               /* a leaf of device storage: the value stored, never a second
+                                                       * access (CSUB-7b) */
+    bcir_ctype fslot=field_slot(&f);
     if(is_eq){                                         /* plain: store rhs, then RELOAD the same member */
-      c->i++; uint32_t rhs=p_assign(c);
-      if(f.bit_w) store_member_bf(c,v,&f,rhs);          /* a nested bitfield: bf.set */
-      else { uint32_t st=store_member(c,v,&f,rhs);
-        if(f.is_atomic){ bcir_ctype ft=field_slot(&f); *out=atomic_assign_value(c,st,&ft); return 1; } }
-      *out=emit_member(c,v,&f,0);                       /* reload: a bitfield re-reads via bf.get (#bfassignexpr) */
+      c->i++; uint32_t rhs=p_assign(c); uint32_t st;
+      if(f.bit_w) st=store_member_bf(c,v,&f,rhs);       /* a nested bitfield: bf.set */
+      else { st=store_member(c,v,&f,rhs);
+        if(f.is_atomic){ *out=atomic_assign_value(c,st,&fslot); return 1; } }
+      *out = dev ? device_value(c,st,&fslot,&f)
+                 : emit_member(c,v,&f,0);               /* reload: a bitfield re-reads via bf.get (#bfassignexpr) */
       return 1;
     }
     char ch=op->s[0]; c->i++;                           /* compound: read cur, binop, store, value = stored */
@@ -8291,7 +8405,8 @@ static BCIR_NOINLINE int lv_assign_value(CC *c, uint32_t *out){   /* out of p_as
      * member (#narrowcompound); a full-width leaf needs no re-read (oracle: lv.ct.size < rt.size). A BITFIELD
      * narrows to its BIT width (the byte-size test misses it) -- always RE-READ it. */
     const bcir_resource *trr=res_of(c->fn,tmp);
-    *out = (f.bit_w || (int)f.size < (int)(trr?trr->elem_bytes:4)) ? emit_member(c,v,&f,0) : tmp;
+    *out = !(f.bit_w || (!f.is_ptr && (int)f.size < (int)(trr?trr->elem_bytes:4))) ? tmp
+         : dev ? device_value(c,tmp,&fslot,&f) : emit_member(c,v,&f,0);
     return 1;
   }
   c->i=save; return 0;
@@ -8364,11 +8479,12 @@ static uint32_t member_elem_incdec(CC *c, venv *v, const field *fp, uint32_t idx
   uint32_t one=incdec_emit_const1(c);
   uint32_t nw=binop_result(c,suf,cur,one); char o[BCIR_CIR_OP]; fits(c,o,sizeof o,"c.bin.%s",suf);
   bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=one;b->n_wr=1;b->wr[0]=nw;}
-  store_member_index(c,v,&f,idx,soa,sf,nw);
+  uint32_t st=store_member_index(c,v,&f,idx,soa,sf,nw);
   if(!prefix) return cur;
   const bcir_resource *nr=res_of(c->fn,nw);
   if((int)sf->size < (int)(nr?nr->elem_bytes:4)){
-    if(step_dev(c,v,sf) || f.is_volatile){ fail(c,"inc/dec of this lvalue form is a follow-on"); return nw; }   /* re-read: a second access (CSUB-2e) */
+    if(step_dev(c,v,sf) || f.is_volatile){ bcir_ctype ft=field_slot(sf); return device_value(c,st,&ft,NULL); }   /* the
+                                                         * value stored: a re-read would be a second access (CSUB-7b) */
     return soa ? emit_member_index_field(c,v,&f,idx,&sub) : emit_member_index(c,v,&f,idx); }
   return nw;
 }
@@ -8390,11 +8506,12 @@ static uint32_t plv_incdec(CC *c, plv *lv, int prefix, char ch){
   uint32_t one=incdec_emit_const1(c);
   uint32_t nw=binop_result(c,suf,cur,one); char o[BCIR_CIR_OP]; fits(c,o,sizeof o,"c.bin.%s",suf);
   bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=one;b->n_wr=1;b->wr[0]=nw;}
-  (void)plv_write(c,lv,nw);
+  uint32_t st=plv_write(c,lv,nw);
   if(!prefix) return cur;
   if(!plv_narrow(c,lv,nw)) return nw;
-  if(plv_volatile(c,lv)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return nw; }   /* re-read: a second
-                                                         * access of a device's object (CSUB-2e) */
+  if(plv_volatile(c,lv)){ bcir_ctype slot=plv_slot(lv);   /* the value stored: a re-read would be a second access
+                                                         * of a device's object (CSUB-7b) */
+    return device_value(c,st,&slot,lv->kind==1 && lv->f.bit_w ? &lv->f : NULL); }
   return plv_read(c,lv);
 }
 /* `++*p`, `--*p`, `++(*p)`, `(*p)++`, `(*p)--` (CF-SPLIT2): a step of the pointee of a pointer to scalar storage,
@@ -8480,9 +8597,9 @@ static int deref_incdec(CC *c, uint32_t *out){
     if(!prefix){ *out=cur; return 1; }
     const bcir_resource *nr=res_of(c->fn,nw);
     if((int)pv.type.size < (int)(nr?nr->elem_bytes:4)){         /* narrows: the stored value re-read -- of a volatile
-                                                                * element a second access, the oracle's reason */
-      if(index_elem_vol(c,&pv)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }
-      *out=emit_index(c,&pv,idx); }
+                                                                * element the value stored (CSUB-7b) */
+      bcir_ctype et=index_elem_ctype(&pv);
+      *out = index_elem_vol(c,&pv) ? device_value(c,nw,&et,NULL) : emit_index(c,&pv,idx); }
     else *out=nw;
     return 1;
   }
@@ -8505,8 +8622,8 @@ static int deref_incdec(CC *c, uint32_t *out){
   const bcir_resource *nr=res_of(c->fn,nw);
   if(sz < (int)(nr?nr->elem_bytes:4)){                           /* narrows: re-read -- of a volatile pointee a second
                                                                 * access, the oracle's reason (CSUB-2e) */
-    if(vol){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }
-    *out = form==1 ? emit_deref(c,&pv) : emit_deref_rid(c,base); }
+    *out = vol ? device_value(c,nw,&pst,NULL)                   /* of a volatile pointee the value stored (CSUB-7b) */
+         : form==1 ? emit_deref(c,&pv) : emit_deref_rid(c,base); }
   else *out=nw;
   return 1;
 }
@@ -8528,6 +8645,20 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
         if(c->failed) return 0;
         if(!ok || !incdec_settle(c,pre,dsave)){
           c->fn->n_res=s_res;c->fn->n_claims=s_cl;c->rid=s_rid;c->cid=s_cid;c->cl_ctr=s_clc; c->i=dsave; return 0; }
+        *out=plv_incdec(c,&lv,pre,dch); return 1; } } }
+  { int pre=(is(c,"++")||is(c,"--")), at=c->i+pre, cb=call_base_len(c,at);   /* `h()->n++`, `++h()->n`: through the
+                                                          * pointer a call returns (CSUB-8) */
+    if(cb){
+      const tok *tj=tat(c,chain_end(c,at+cb));
+      int post=tj->k==T_PUN && tj->n==2 && (tj->s[0]=='+'||tj->s[0]=='-') && tj->s[1]==tj->s[0];
+      if(pre || post){
+        char dch=pre?pk(c)->s[0]:tj->s[0]; int dsave=c->i;
+        if(pre) c->i++;
+        uint32_t dp; field df; plv lv;
+        if(!call_ptr_base(c,&dp,&df)) return 0;
+        int ok=plv_step_chain(c,dp,df.ptee_sidx,df,&lv);
+        if(c->failed) return 0;
+        if(!ok || !incdec_settle(c,pre,dsave)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }
         *out=plv_incdec(c,&lv,pre,dch); return 1; } } }
   if(is(c,"++")||is(c,"--")){ prefix=1; ch=pk(c)->s[0]; }   /* a PREFIX `++`/`--` -- the operand follows */
   else if(isk(c,T_ID)){
@@ -8590,12 +8721,12 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
     uint32_t one=incdec_emit_const1(c);
     uint32_t nw=binop_result(c,suf,cur,one); char o[BCIR_CIR_OP]; fits(c,o,sizeof o,"c.bin.%s",suf);
     bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=one;b->n_wr=1;b->wr[0]=nw;}
-    store_index_field(c,v,idx,&sub,nw);
+    uint32_t st=store_index_field(c,v,idx,&sub,nw);
     if(!prefix){ *out=cur; return 1; }
     const bcir_resource *nr=res_of(c->fn,nw);
     if((int)sub.size < (int)(nr?nr->elem_bytes:4)){
-      if(step_dev(c,v,&sub)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }   /* re-read: a second access (CSUB-2e) */
-      *out=emit_index_field(c,v,idx,&sub); }
+      bcir_ctype ft=field_slot(&sub);                      /* of device storage the value stored (CSUB-7b) */
+      *out = step_dev(c,v,&sub) ? device_value(c,st,&ft,NULL) : emit_index_field(c,v,idx,&sub); }
     else *out=nw;
     return 1;
   }
@@ -8630,8 +8761,8 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
     if(!prefix){ *out=cur; return 1; }                     /* postfix: the OLD value */
     const bcir_resource *nr=res_of(c->fn,nw);              /* prefix: re-read if the element narrows on store */
     if((int)v->type.size < (int)(nr?nr->elem_bytes:4)){
-      if(index_elem_vol(c,v)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }   /* of a volatile element, a second access */
-      *out=emit_index(c,v,idx); }
+      bcir_ctype et=index_elem_ctype(v);                   /* of a volatile element the value stored (CSUB-7b) */
+      *out = index_elem_vol(c,v) ? device_value(c,nw,&et,NULL) : emit_index(c,v,idx); }
     else *out=nw;
     return 1;
   }
@@ -8646,8 +8777,9 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
     for(int i=0;i<S->nf;i++) if((int)strlen(S->f[i].name)==fld.n && !strncmp(S->f[i].name,fld.s,fld.n)) fi=i;
     if(fi<0){ c->i=save; return 0; }
     field f=member_descend(c,S->f[fi]);                   /* flatten `o.in.x` -> one offset; cursor past the chain */
-    if(v->type.is_volatile && (f.is_ptr || f.sidx>=0 || ptr_elem_form(c,&f))){   /* of a volatile struct, a scalar member or a member
-                                                           * array's element (CSUB-2e): the rest stay the fallback */
+    if(v->type.is_volatile && ((f.is_ptr && (is(c,"->")||is(c,".")||is(c,"["))) || f.sidx>=0 || ptr_elem_form(c,&f))){
+                                                          /* of a volatile struct, a scalar or pointer member or a member
+                                                           * array's element (CSUB-2e, CSUB-7c): the rest stay the fallback */
       c->fn->n_res=s_res;c->fn->n_claims=s_cl;c->rid=s_rid;c->cid=s_cid;c->cl_ctr=s_clc; c->i=save; return 0; }
     if((f.is_ptr && (is(c,"->")||is(c,".")||is(c,"["))) || ptr_elem_form(c,&f)){   /* on through the pointer it loads:
                                                            * `h.next->v++`, `--n->next->v`, `s->p[i]++` (CF-SPLIT2),
@@ -8678,14 +8810,14 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
       *out=member_elem_incdec(c,v,&f,idx,soa,&sub,prefix,ch);
       return 1;
     }
-    /* a pointer member steps by its pointee, as `j->p += 1` does: read, the sum, write -- of plain storage; of a volatile
-     * or a device's object it stays the fallback, as the oracle's `_incdec_value` keeps it (CSUB-5g) */
-    if((f.is_ptr && (f.fp_sig || f.row_n>0 || step_dev(c,v,&f))) || farr(&f) || f.sidx>=0){ c->i=save; return 0; }   /* a non-scalar
+    /* a pointer member steps by its pointee, as `j->p += 1` does: read, the sum, write (CSUB-5g) -- of a volatile or a
+     * device's object too (CSUB-7c) */
+    if((f.is_ptr && (f.fp_sig || f.row_n>0)) || farr(&f) || f.sidx>=0){ c->i=save; return 0; }   /* a non-scalar
                                                            * leaf -> fallback */
     if(!incdec_settle(c,prefix,save)){                    /* a deeper lvalue / not stepped -> roll back */
       c->fn->n_res=s_res;c->fn->n_claims=s_cl;c->rid=s_rid;c->cid=s_cid;c->cl_ctr=s_clc; c->i=save; return 0; }
-    if(f.bit_w && step_dev(c,v,&f)){ fail(c,"inc/dec of a volatile/MMIO bitfield is a follow-on"); return 0; }   /* the
-                                                           * oracle's reason: a unit's read-modify-write (CSUB-2e) */
+    /* a device bit-field steps as a compound assignment to it does: its unit read, the field stepped, the unit read and
+     * written back (CSUB-7c) */
     if(f.is_atomic){                                      /* an `_Atomic` member: one atomic read-modify-write */
       bcir_ctype ft=field_slot(&f);
       *out=emit_rmw(c,incdec_kind(prefix,ch),&ft,v->rid,0,0,0,0,f.byte_off,f.size,0,f.is_volatile,BCIR_BND_ASSUMED);
@@ -8695,13 +8827,13 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
     uint32_t one=incdec_emit_const1(c);
     uint32_t nw=binop_result(c,suf,cur,one); char o[BCIR_CIR_OP]; fits(c,o,sizeof o,"c.bin.%s",suf);
     bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=one;b->n_wr=1;b->wr[0]=nw;}
-    if(f.bit_w) store_member_bf(c,v,&f,nw); else store_member(c,v,&f,nw);
+    uint32_t st = f.bit_w ? store_member_bf(c,v,&f,nw) : store_member(c,v,&f,nw);
     if(!prefix){ *out=cur; return 1; }                    /* postfix: the OLD value */
     const bcir_resource *nr=res_of(c->fn,nw);             /* prefix: the STORED new value -- re-read if it */
-    if(f.bit_w || (int)f.size < (int)(nr?nr->elem_bytes:4)){   /* narrows -- of a device region a second access,
-                                                           * the oracle's reason (CSUB-2e) */
-      if(v->type.is_volatile || f.is_volatile || sdef_vol(c,v->sidx)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }
-      *out=emit_member(c,v,&f,0); }
+    if(f.bit_w || (int)f.size < (int)(nr?nr->elem_bytes:4)){   /* narrows -- of a device region the value stored, a
+                                                           * re-read a second access (CSUB-7b) */
+      bcir_ctype fs=field_slot(&f);
+      *out = step_dev(c,v,&f) ? device_value(c,st,&fs,&f) : emit_member(c,v,&f,0); }
     else *out=nw;
     return 1;
   }
@@ -8727,7 +8859,8 @@ static BCIR_NOINLINE int incdec_value(CC *c, uint32_t *out){   /* out of p_unary
     mark_access(c,cl,1);
     if(!prefix){ *out=cur; return 1; }
     const bcir_resource *nr=res_of(c->fn,nw);
-    if((int)sz < (int)(nr?nr->elem_bytes:4)){ fail(c,"inc/dec of this lvalue form is a follow-on"); return 0; }   /* re-read: a second access */
+    if((int)sz < (int)(nr?nr->elem_bytes:4)){ *out=atomic_assign_value(c,nw,&v->type); return 1; }   /* the value
+                                                            * stored, converted: a re-read is a second access (CSUB-7b) */
     *out=nw; return 1;
   }
   if(v->type.is_volatile){ c->i=save; return 0; }          /* a volatile/MMIO target stays a both-rails fallback */
@@ -8775,8 +8908,9 @@ static uint32_t p_assign(CC *c){
         bcir_claim *cl=new_claim(c,"c.copy",BCIR_OP_ADD); if(cl){cl->n_rd=1;cl->rd[0]=rhs;cl->n_wr=1;cl->wr[0]=v->rid;}
         mark_obj_write(c,cl,v);
         bind_extent(c,v->rid,res_of(c->fn,v->rid),&tnm,ist,ien);   /* §5.12: `p = malloc(N*…)` -> N */
-        if(v->type.is_atomic && v->type.kind==0)     /* an `_Atomic` object: the value stored, converted -- a */
-          return atomic_assign_value(c,rhs,&v->type);   /* re-read by name would be a second atomic access */
+        /* an `_Atomic` or volatile object: the value stored, converted -- a re-read by name would be a second
+         * access (CSUB-7b) */
+        if((v->type.is_atomic || v->type.is_volatile) && v->type.kind==0) return atomic_assign_value(c,rhs,&v->type);
         return v->rid;
       }
       char ch=op->s[0];                              /* name OP= rhs */
@@ -8799,6 +8933,7 @@ static uint32_t p_assign(CC *c){
       bcir_claim *b=new_claim(c,o,oc); if(b){b->n_rd=2;b->rd[0]=cur;b->rd[1]=rhs;b->n_wr=1;b->wr[0]=tmp;}
       bcir_claim *cp=new_claim(c,"c.copy",BCIR_OP_ADD); if(cp){cp->n_rd=1;cp->rd[0]=tmp;cp->n_wr=1;cp->wr[0]=v->rid;}
       mark_obj_write(c,cp,v);
+      if(v->type.is_volatile && v->type.kind==0) return atomic_assign_value(c,tmp,&v->type);   /* (CSUB-7b) */
       return v->rid;
     }
   }
@@ -8807,16 +8942,18 @@ static uint32_t p_assign(CC *c){
     /* SNAPSHOT the struct base env entry into a LOCAL before the RHS sub-parse below reallocs c->env[]
      * (store_member/emit_member read mbase->rid + mbase->type only -- a by-value copy is identical). */
     venv mbsnap=*mbp; venv *mbase=&mbsnap;
-    if(member_value_device(c,mbase,&mf)){           /* `(t->n = 1)` of device storage: the reload would be a second
-                                                     * access, so the oracle leaves it to the statement (CSUB-2e) */
-      fail(c,tok_is(tat(c,c->i+3),"=")?CC_ASSIGN_VALUE_FO:CC_COMPOUND_VALUE_FO); return 0; }
+    int dev=member_value_device(c,mbase,&mf);       /* `(t->n = 1)` of device storage: the value stored, never a
+                                                     * second access (CSUB-7b) */
+    bcir_ctype mslot=field_slot(&mf);
     c->i+=3;                                        /* consume `name . field` (or `name -> field`) */
     const tok *op=&c->t[c->i];
     if(op->n==1 && op->s[0]=='='){                  /* plain: store rhs, then RE-READ -> the converted value */
       c->i++; uint32_t rhs=p_assign(c);             /* right-associative: p->x = s.y = v */
-      if(mf.bit_w) store_member_bf(c,mbase,&mf,rhs);   /* a bitfield: bf.set */
-      else { uint32_t st=store_member(c,mbase,&mf,rhs);
-        if(mf.is_atomic){ bcir_ctype ft=field_slot(&mf); return atomic_assign_value(c,st,&ft); } }   /* no re-read */
+      uint32_t st;
+      if(mf.bit_w) st=store_member_bf(c,mbase,&mf,rhs);   /* a bitfield: bf.set */
+      else { st=store_member(c,mbase,&mf,rhs);
+        if(mf.is_atomic) return atomic_assign_value(c,st,&mslot); }   /* no re-read */
+      if(dev) return device_value(c,st,&mslot,&mf);
       return emit_member(c,mbase,&mf,0);            /* reload: a bitfield re-reads via bf.get (#bfassignexpr) */
     }
     char ch=op->s[0]; c->i++;                       /* compound `OP=`: read-once, binop, store, value = stored */
@@ -8840,7 +8977,8 @@ static uint32_t p_assign(CC *c){
      * the full underlying type, so the byte-size test misses it) -- always RE-READ it (oracle:
      * narrows = lv.bit_width or lv.ct.size < rt.size). */
     const bcir_resource *trr=res_of(c->fn,tmp);
-    return (mf.bit_w || (int)mf.size < (int)(trr?trr->elem_bytes:4)) ? emit_member(c,mbase,&mf,0) : tmp;
+    if(!(mf.bit_w || (int)mf.size < (int)(trr?trr->elem_bytes:4))) return tmp;
+    return dev ? device_value(c,tmp,&mslot,&mf) : emit_member(c,mbase,&mf,0);
   }
   { uint32_t v; if(lv_assign_value(c,&v)) return v; }   /* a[i]/ *p/o.in.x = rhs (store + reload) as a VALUE */
   return p_cond(c);
@@ -9183,7 +9321,9 @@ static void init_store(CC *c, iwalk *W, const iunit *u, uint32_t v, int indexed)
     int absz=u->abytes<=4?4:8;
     uint32_t unit=temp(c,absz);
     bcir_claim *ld=new_claim(c,"c.load",BCIR_OP_LOAD);
-    if(ld){ld->n_rd=1;ld->rd[0]=rid;ld->n_wr=1;ld->wr[0]=unit;ld->n_imm=2;ld->imm[0]=u->off;ld->imm[1]=u->abytes;ld->bounds=BCIR_BND_ASSUMED;}
+    if(ld){ld->n_rd=1;ld->rd[0]=rid;ld->n_wr=1;ld->wr[0]=unit;ld->n_imm=2;ld->imm[0]=u->off;ld->imm[1]=u->abytes;ld->bounds=BCIR_BND_ASSUMED;
+      mark_access(c,ld,u->vol);}                      /* a volatile bit-field's unit: read as the device sees it, as
+                                                       * the oracle's `_load_unit` reads it (CF-VOLBFINIT) */
     uint32_t nu=temp(c,absz);
     bcir_claim *bs=new_claim(c,"c.bf.set",BCIR_OP_ADD);
     if(bs){bs->n_rd=2;bs->rd[0]=unit;bs->rd[1]=v;bs->n_wr=1;bs->wr[0]=nu;bs->n_imm=2;bs->imm[0]=u->bit_off;bs->imm[1]=u->bit_w;}
@@ -9393,7 +9533,8 @@ static iunit iunit_array(const bcir_ctype *ty, int si, int es, const int *dims, 
   iunit u; memset(&u,0,sizeof u); u.k=IK_ARR; u.sidx=ty->kind==1?si:-1; u.nd=nd<1?1:nd;
   for(int d=0;d<3 && d<u.nd;d++) u.dims[d]=dims[d];
   u.es=es; u.slot=*ty; u.slot.nadims=0; u.is_bool=ty->is_bool; u.is_atomic=ty->is_atomic; u.ptee_char=ctype_ptee_char(ty);
-  u.vol=ty->is_volatile;
+  u.vol=ty->is_volatile && ty->kind!=2;   /* an array of pointers to volatile storage holds no volatile element: its
+                                           * stores are plain, as the oracle's are (CF-VOLPTRARR) */
   u.size=es; for(int d=0; d<u.nd; d++) u.size*=u.dims[d];
   return u;
 }
@@ -9663,13 +9804,15 @@ static int p_incdec(CC *c) {
 /* one simple expression WITHOUT a trailing `;` -- a for-loop step element (each comma-separated piece
  * of `i++, j--, acc += d`). Mirrors the scalar/pointer assignment forms p_stmt handles (plain `=`,
  * compound `OP=`, inc/dec) so a step matches the oracle whether it is one element or a comma list. */
-/* A for-step piece the statement grammar stores (CF-STEP): it starts at an object's name or a `*` (CF-PAREN's pass
- * has made `( E ) OP= v` `E OP= v`), and an `=` or an `OP=` stands at its own depth before its end -- a `,` at that
- * depth, or the step's `)`. Returns that end, or 0. The statement grammar reads it as it reads `piece;`. */
+/* A for-step piece the statement grammar stores (CF-STEP): it starts at an object's name, a `*` (CF-PAREN's pass
+ * has made `( E ) OP= v` `E OP= v`) or the pointer a call returns (`h()->n = 1u`, CSUB-8: the value path had stored
+ * it and reloaded it), and an `=` or an `OP=` stands at its own depth before its end -- a `,` at that depth, or the
+ * step's `)`. Returns that end, or 0. The statement grammar reads it as it reads `piece;`. */
 static int step_store_piece(CC *c){
   if(!c->step_end || c->i>=c->step_end) return 0;
   const tok *t0=&c->t[c->i];
-  if(!(tok_is(t0,"*") || (t0->k==T_ID && (lookup(c,t0) || find_global(c,t0->s,t0->n)>=0)))) return 0;
+  if(!(tok_is(t0,"*") || call_base_len(c,c->i) || (t0->k==T_ID && (lookup(c,t0) || find_global(c,t0->s,t0->n)>=0))))
+    return 0;
   int d=0, asg=0, k=c->i;
   for(; k<c->step_end; k++){ const tok *t=&c->t[k];
     if(tok_is(t,"(")||tok_is(t,"[")||tok_is(t,"{")) d++;
@@ -10328,6 +10471,10 @@ static void p_stmt_inner(CC *c) {
                                                        * `T **` (CSUB-2e, A6): the store through the pointer `*q` holds;
                                                        * `((char *)b)[len] = 0`, through a cast's value (CSUB-5c) */
     uint32_t dp; field df; if(!paren_deref_base(c,&dp,&df)) return;
+    store_through_ptr(c,dp,df.ptee_sidx,df); eat(c,";"); return; }
+  if(call_base_len(c,c->i) && member_is_store(c,c->i+call_base_len(c,c->i))){   /* `h()->n = v`, `h()[i] OP= v`: the
+                                                       * store through the pointer a call returns (CSUB-8) */
+    uint32_t dp; field df; if(!call_ptr_base(c,&dp,&df)) return;
     store_through_ptr(c,dp,df.ptee_sidx,df); eat(c,";"); return; }
   if(is(c,"*")){
     int save=c->i; c->i++;
@@ -11897,9 +12044,13 @@ static size_t emit_func(const bcir_func *f,char *o,size_t on){
       static const char *const memory_orders[]={"memory_order_relaxed","memory_order_consume","memory_order_acquire",
         "memory_order_release","memory_order_acq_rel","memory_order_seq_cst"};
       const char *sfx=cl->n_imm?"_explicit":"";
-      char mo[64]; mo[0]=0;
+      char mo[2*BCIR_EMIT_NAME+64]; mo[0]=0;
+      int nrt=0; for(int j=0;j<cl->n_imm && j<2;j++) nrt+=cl->imm[j]==ORDER_RUNTIME;
+      int rti=cl->n_rd-nrt;                      /* an order read at run time: the claim's read after its operands,
+                                                  * spelled as it was (CSUB-8) */
       for(int j=0;j<cl->n_imm && j<2;j++){ size_t ml=strlen(mo); long long ov=cl->imm[j];
-        snprintf(mo+ml,sizeof mo-ml,", %s",memory_orders[ov>=0&&ov<=5?ov:5]); }
+        if(ov==ORDER_RUNTIME && rti<cl->n_rd){ char rb[BCIR_EMIT_NAME]; snprintf(mo+ml,sizeof mo-ml,", %s",rname(f,cl->rd[rti++],rb)); }
+        else snprintf(mo+ml,sizeof mo-ml,", %s",memory_orders[ov>=0&&ov<=5?ov:5]); }
       if(!strcmp(fn,"load")) w+=snprintf(o+EO,on-EO,"%s %s = atomic_load%s(%s%s);\n",   /* typed by the pointee (CF-ATOMIC) */
                                          decl_ty(&type_scratch,f,cl->wr[0],tb,sizeof tb),rname(f,cl->wr[0],d),sfx,rname(f,cl->rd[0],a),mo);
       else if(!strcmp(fn,"store")) w+=snprintf(o+EO,on-EO,"atomic_store%s(%s, %s%s);\n",sfx,rname(f,cl->rd[0],a),rname(f,cl->rd[1],b),mo);

@@ -172,3 +172,284 @@ int bcir_dfa_step(const bcir_token_dfa *d, uint32_t state, const float *logits, 
   *next = d->next[best];
   return BCIR_DFA_OK;
 }
+
+/* ---- the generation session as the planner reads it (N10) ------------------------------------------------------ */
+
+#define SS_TOK 0u /* resource indices, first-reference order */
+#define SS_WTS 1u
+#define SS_KV 2u
+#define SS_LOGITS 3u
+
+static const uint8_t ss_decode_op[] = "gem.decode_step";
+static const uint8_t ss_prefill_op[] = "gem.prefill";
+#define SS_DECODE_LEN (sizeof ss_decode_op - 1u)
+#define SS_PREFILL_LEN (sizeof ss_prefill_op - 1u)
+
+/* The module's shape: which ops it holds, at which index and claim count, and its section counts. */
+typedef struct ss_shape {
+  uint32_t n_phases, n_claims, n_refs, n_resources, n_ops, op_bytes, n_measured;
+  uint32_t prefill_count;      /* the batched claim's count */
+  uint32_t first_id;           /* the sequential arm's first prefill id */
+  int has_prefill, has_decode; /* the ops present */
+  uint32_t decode_index, prefill_index;
+  uint64_t size;
+} ss_shape;
+
+static void ss_zero(void *p, size_t n) {
+  uint8_t *z = (uint8_t *)p;
+  for (size_t k = 0; k < n; k++) z[k] = 0;
+}
+
+/* the measured entry the module reads: its op present, at that op's claim count */
+static int ss_reads(const ss_shape *sh, uint32_t n_layers, const bcir_session_measured *e) {
+  if (e->op == BCIR_SESSION_OP_PREFILL) return sh->has_prefill && e->count == sh->prefill_count;
+  return sh->has_decode && e->count == n_layers;
+}
+
+/* decode_session_module's checks, then the shape; BCIR_SESSION_ERR_RECORD with *why for a count no record holds */
+static int ss_shape_of(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, int batched,
+                       const bcir_session_scope *scope, const bcir_session_measured *measured, size_t n_measured,
+                       ss_shape *sh, bcir_status *why) {
+  ss_zero(sh, sizeof *sh);
+  if (n_layers < 1u || prompt_len < 1u || prompt_len > BCIR_KV_MAX_CONTEXT ||
+      max_new > BCIR_KV_MAX_CONTEXT - prompt_len)
+    return BCIR_SESSION_ERR_SHAPE;
+  uint32_t n_prefill = batched ? 1u : prompt_len; /* the prefill phase's claims */
+  sh->n_phases = sh->n_claims = n_prefill + max_new;
+  sh->has_prefill = batched != 0;
+  sh->has_decode = !batched || max_new > 0u;
+  sh->n_refs = batched ? 3u + 6u * max_new : 6u * (prompt_len + max_new);
+  sh->n_resources = sh->has_decode ? 4u : 3u; /* LOGITS is named by a decode claim only */
+  sh->n_ops = (uint32_t)sh->has_prefill + (uint32_t)sh->has_decode;
+  sh->op_bytes = (sh->has_prefill ? (uint32_t)SS_PREFILL_LEN : 0u) + (sh->has_decode ? (uint32_t)SS_DECODE_LEN : 0u);
+  sh->decode_index = 0u;
+  sh->prefill_index = sh->has_decode ? 1u : 0u;
+  sh->first_id = prompt_len < BCIR_SESSION_DECODE_BASE ? 1u : BCIR_SESSION_DECODE_BASE + max_new;
+  uint64_t rows = (uint64_t)prompt_len * n_layers; /* max(1, rows * n_layers): both at least 1 */
+  if (batched && rows > 0xFFFFFFFFull) { /* _pack_input: "a claim count ... is outside 0..2**32-1" */
+    *why = BCIR_ERR_PLANNER;
+    return BCIR_SESSION_ERR_RECORD;
+  }
+  sh->prefill_count = batched ? (uint32_t)rows : 0u;
+  for (size_t k = 0; k < n_measured; k++) {
+    if (measured[k].op != BCIR_SESSION_OP_DECODE && measured[k].op != BCIR_SESSION_OP_PREFILL)
+      return BCIR_SESSION_ERR_ARG;
+    if (ss_reads(sh, n_layers, &measured[k])) sh->n_measured++;
+  }
+  uint32_t nw = scope->n_widths <= BCIR_KP_WIDTHS_MAX ? scope->n_widths : BCIR_KP_WIDTHS_MAX;
+  sh->size = (uint64_t)BCIR_KP_INPUT_HEADER_SIZE + BCIR_KP_SCOPE_SIZE + 4u * (uint64_t)nw +
+             12u * (uint64_t)sh->n_phases + 4u * (uint64_t)(sh->n_phases - 1u) +
+             (uint64_t)BCIR_KP_CLAIM_SIZE * sh->n_claims + 4u * (uint64_t)sh->n_refs +
+             (uint64_t)BCIR_KP_RESOURCE_SIZE * sh->n_resources + 2u * (uint64_t)sh->n_ops + sh->op_bytes +
+             (uint64_t)BCIR_KP_MEASURED_SIZE * sh->n_measured + BCIR_KP_CRC_SIZE;
+  return BCIR_SESSION_OK;
+}
+
+typedef struct ss_w {
+  uint8_t *p;
+  size_t n;
+} ss_w;
+
+static void ss_put(ss_w *w, uint64_t v, unsigned bytes) {
+  for (unsigned k = 0; k < bytes; k++) w->p[w->n++] = (uint8_t)(v >> (8u * k));
+}
+
+static void ss_claim(ss_w *w, uint32_t id, uint32_t count, uint32_t op, int decode) {
+  ss_put(w, id, 4);
+  ss_put(w, 15u, 1); /* Opcode.T_MACC */
+  ss_put(w, 2u, 1);  /* Lane.T */
+  ss_put(w, 4u, 1);  /* StrideClass.TILE */
+  ss_put(w, 0u, 1);  /* Domain.RAM */
+  ss_put(w, 0u, 1);  /* hazard: unique */
+  ss_put(w, 1u, 1);  /* verify: bounds */
+  ss_put(w, 0u, 2);  /* flags, flags2 */
+  ss_put(w, count, 4);
+  ss_put(w, op, 4);
+  ss_put(w, decode ? 3u : 2u, 2); /* reads */
+  ss_put(w, decode ? 3u : 1u, 2); /* writes */
+  ss_put(w, 1u, 8);               /* stride_k */
+  ss_put(w, 0u, 8);               /* offset */
+  ss_put(w, BCIR_KP_NO_RESOURCE, 4); /* it reads: no primary index */
+  ss_put(w, 0u, 4);
+}
+
+int bcir_session_input(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, int batched,
+                       const bcir_session_scope *scope, const bcir_session_measured *measured, size_t n_measured,
+                       uint8_t *out, size_t cap, size_t *len, bcir_status *why) {
+  if (!len || !why) return BCIR_SESSION_ERR_ARG;
+  *len = 0;
+  *why = BCIR_OK;
+  if (out) ss_zero(out, cap);
+  if (!scope || (n_measured && !measured)) return BCIR_SESSION_ERR_ARG;
+  ss_shape sh;
+  int st = ss_shape_of(n_layers, prompt_len, max_new, batched, scope, measured, n_measured, &sh, why);
+  if (st != BCIR_SESSION_OK) return st;
+  if (sh.size > (uint64_t)SIZE_MAX) { /* past a 32-bit address space */
+    *why = BCIR_ERR_OVERFLOW;
+    return BCIR_SESSION_ERR_RECORD;
+  }
+  if (!out || cap < (size_t)sh.size) {
+    *len = (size_t)sh.size;
+    return BCIR_SESSION_ERR_SPACE;
+  }
+  if (scope->n_widths > BCIR_KP_WIDTHS_MAX) { /* more widths than the record holds: the decoder's PLANNER */
+    *why = BCIR_ERR_PLANNER;
+    return BCIR_SESSION_ERR_RECORD;
+  }
+  ss_w w = {out, 0};
+  ss_put(&w, 0x49504B42u, 4); /* "BKPI" */
+  ss_put(&w, sh.n_measured ? BCIR_KP_VERSION_MEASURED : BCIR_KP_VERSION, 2);
+  ss_put(&w, 0u, 2);
+  ss_put(&w, sh.n_phases, 4);
+  ss_put(&w, sh.n_phases - 1u, 4); /* every phase but the first depends on the one before */
+  ss_put(&w, sh.n_claims, 4);
+  ss_put(&w, sh.n_refs, 4);
+  ss_put(&w, sh.n_resources, 4);
+  ss_put(&w, sh.n_ops, 4);
+  ss_put(&w, sh.op_bytes, 4);
+  ss_put(&w, scope->n_widths, 4);
+  ss_put(&w, sh.n_measured, 4); /* version 0: the reserved word, zero */
+  w.n += 20u;                   /* reserved, zeroed above */
+  for (unsigned k = 0; k < 8u; k++) ss_put(&w, scope->target[k], 4);
+  for (unsigned k = 0; k < 7u; k++) {
+    ss_put(&w, scope->tiers[k][0], 4);
+    ss_put(&w, scope->tiers[k][1], 4);
+  }
+  for (unsigned k = 0; k < 8u; k++) ss_put(&w, scope->theta[k], 4);
+  for (unsigned k = 0; k < 12u; k++) ss_put(&w, scope->policy[k], 4);
+  for (uint32_t k = 0; k < scope->n_widths; k++) ss_put(&w, scope->widths[k], 4);
+  for (uint32_t p = 0; p < sh.n_phases; p++) {
+    ss_put(&w, p, 4);
+    ss_put(&w, p ? 1u : 0u, 4);
+    ss_put(&w, 1u, 4);
+  }
+  for (uint32_t p = 1; p < sh.n_phases; p++) ss_put(&w, p - 1u, 4);
+  uint32_t n_prefill = batched ? 1u : prompt_len;
+  if (batched)
+    ss_claim(&w, BCIR_SESSION_PREFILL_ID, sh.prefill_count, sh.prefill_index, 0);
+  else
+    for (uint32_t i = 0; i < prompt_len; i++) ss_claim(&w, sh.first_id + i, n_layers, sh.decode_index, 1);
+  for (uint32_t t = 0; t < max_new; t++) ss_claim(&w, BCIR_SESSION_DECODE_BASE + t, n_layers, sh.decode_index, 1);
+  for (uint32_t c = 0; c < sh.n_claims; c++) {
+    if (batched && c < n_prefill) { /* reads TOK, WTS; writes KV */
+      ss_put(&w, SS_TOK, 4);
+      ss_put(&w, SS_WTS, 4);
+      ss_put(&w, SS_KV, 4);
+    } else { /* reads TOK, WTS, KV; writes KV, LOGITS, TOK */
+      ss_put(&w, SS_TOK, 4);
+      ss_put(&w, SS_WTS, 4);
+      ss_put(&w, SS_KV, 4);
+      ss_put(&w, SS_KV, 4);
+      ss_put(&w, SS_LOGITS, 4);
+      ss_put(&w, SS_TOK, 4);
+    }
+  }
+  for (uint32_t r = 0; r < sh.n_resources; r++) ss_put(&w, 1u, 4); /* declared, RAM, flat, 0 */
+  if (sh.has_decode) ss_put(&w, SS_DECODE_LEN, 2);
+  if (sh.has_prefill) ss_put(&w, SS_PREFILL_LEN, 2);
+  if (sh.has_decode)
+    for (size_t k = 0; k < SS_DECODE_LEN; k++) ss_put(&w, ss_decode_op[k], 1);
+  if (sh.has_prefill)
+    for (size_t k = 0; k < SS_PREFILL_LEN; k++) ss_put(&w, ss_prefill_op[k], 1);
+  for (size_t k = 0; k < n_measured; k++) {
+    if (!ss_reads(&sh, n_layers, &measured[k])) continue;
+    ss_put(&w, measured[k].op == BCIR_SESSION_OP_PREFILL ? sh.prefill_index : sh.decode_index, 4);
+    ss_put(&w, measured[k].count, 4);
+    ss_put(&w, measured[k].code, 2);
+    ss_put(&w, measured[k].q8, 2);
+  }
+  ss_put(&w, bcir_crc32(out, w.n), 4);
+  bcir_kp_input in;
+  bcir_status ds = bcir_kp_decode_input(out, w.n, &in); /* the encoder refuses what the decoder refuses */
+  if (ds != BCIR_OK) {
+    ss_zero(out, cap);
+    *why = ds;
+    return BCIR_SESSION_ERR_RECORD;
+  }
+  *len = w.n;
+  return BCIR_SESSION_OK;
+}
+
+/* One arm: its record, plan and prefill cost; *need what it takes when the scratch is short -- once a record fits,
+ * never less than `floor`, the larger record, so the call after holds either arm's record. */
+static int ss_arm(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, int batched,
+                  const bcir_session_scope *scope, const bcir_session_measured *measured, size_t n_measured,
+                  uint8_t *scratch, size_t scratch_len, size_t floor, size_t *need, uint64_t *cost,
+                  bcir_status *why) {
+  size_t rec = 0;
+  int st = bcir_session_input(n_layers, prompt_len, max_new, batched, scope, measured, n_measured, scratch,
+                              scratch_len, &rec, why);
+  if (st == BCIR_SESSION_ERR_SPACE) {
+    *need = rec;
+    return st;
+  }
+  if (st != BCIR_SESSION_OK) return st;
+  bcir_kp_input in;
+  bcir_status ps = bcir_kp_decode_input(scratch, rec, &in);
+  size_t plan_bytes = 0, real_bytes = 0;
+  if (ps == BCIR_OK) ps = bcir_kp_scratch_size(&in, &plan_bytes);
+  if (ps == BCIR_OK) ps = bcir_kp_realization_size(&in, &real_bytes);
+  if (ps == BCIR_OK && (plan_bytes > SIZE_MAX - rec || real_bytes > SIZE_MAX - rec - plan_bytes))
+    ps = BCIR_ERR_OVERFLOW;
+  if (ps != BCIR_OK) {
+    *why = ps;
+    return BCIR_SESSION_ERR_PLAN;
+  }
+  if (scratch_len - rec < plan_bytes + real_bytes) {
+    *need = rec + plan_bytes + real_bytes > floor ? rec + plan_bytes + real_bytes : floor;
+    return BCIR_SESSION_ERR_SPACE;
+  }
+  uint8_t *real = scratch + rec + plan_bytes;
+  size_t real_len = 0;
+  ps = bcir_kp_plan(&in, scratch + rec, plan_bytes, real, real_bytes, &real_len);
+  if (ps != BCIR_OK) {
+    *why = ps;
+    return BCIR_SESSION_ERR_PLAN;
+  }
+  uint32_t lo = batched ? BCIR_SESSION_PREFILL_ID : (prompt_len < BCIR_SESSION_DECODE_BASE ? 1u
+                                                     : BCIR_SESSION_DECODE_BASE + max_new);
+  uint32_t n = batched ? 1u : prompt_len;
+  uint64_t sum = 0; /* at most the score, which the planner holds under 2**63 */
+  for (uint32_t s = 0; s < in.n_claims; s++) {
+    const uint8_t *step = real + BCIR_KP_REALIZATION_HEADER_SIZE + (size_t)BCIR_KP_STEP_SIZE * s;
+    uint32_t id = (uint32_t)step[0] | (uint32_t)step[1] << 8 | (uint32_t)step[2] << 16 | (uint32_t)step[3] << 24;
+    if (id - lo >= n) continue; /* not a prefill claim */
+    uint64_t c = 0;
+    for (unsigned k = 0; k < 8u; k++) c |= (uint64_t)step[16u + k] << (8u * k);
+    sum += c;
+  }
+  *cost = sum;
+  return BCIR_SESSION_OK;
+}
+
+int bcir_session_certify(uint32_t n_layers, uint32_t prompt_len, uint32_t max_new, const bcir_session_scope *scope,
+                         const bcir_session_measured *measured, size_t n_measured, void *scratch,
+                         size_t scratch_len, size_t *need, bcir_session_certificate *cert, bcir_status *why) {
+  if (!cert || !need || !why) return BCIR_SESSION_ERR_ARG;
+  ss_zero(cert, sizeof *cert);
+  *need = 0;
+  *why = BCIR_OK;
+  if (!scope || (n_measured && !measured) || (scratch_len && !scratch)) return BCIR_SESSION_ERR_ARG;
+  /* the records' sizes first (a size query refuses only what the shape or a count refuses, batched first) */
+  size_t sizes[2] = {0, 0};
+  for (int arm = 0; arm < 2; arm++) {
+    int st = bcir_session_input(n_layers, prompt_len, max_new, arm == 0, scope, measured, n_measured, NULL, 0,
+                                &sizes[arm], why);
+    if (st != BCIR_SESSION_ERR_SPACE) return st;
+  }
+  size_t floor = sizes[0] > sizes[1] ? sizes[0] : sizes[1];
+  uint64_t batched = 0, sequential = 0;
+  int st = ss_arm(n_layers, prompt_len, max_new, 1, scope, measured, n_measured, (uint8_t *)scratch, scratch_len,
+                  floor, need, &batched, why);
+  if (st == BCIR_SESSION_OK)
+    st = ss_arm(n_layers, prompt_len, max_new, 0, scope, measured, n_measured, (uint8_t *)scratch, scratch_len,
+                floor, need, &sequential, why);
+  if (st != BCIR_SESSION_OK) return st;
+  cert->prefill_batched = batched;
+  cert->prefill_sequential = sequential;
+  return BCIR_SESSION_OK;
+}
+
+int bcir_session_admitted(const bcir_session_certificate *cert) {
+  return cert && cert->prefill_batched > 0u && cert->prefill_batched <= cert->prefill_sequential;
+}

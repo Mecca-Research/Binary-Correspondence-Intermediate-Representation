@@ -23,11 +23,11 @@
    "new": "op, oc, (ptr, *vals), (t,), lane=Lane.A, domain=dom, hazard=\"atomic\", imm=()"
   },
   {
-   "expects": "test_an_explicit_order_atomic_is_refused_alike_where_its_order_or_its_operands_are_wrong",
-   "label": "AX3 the oracle taking a variable order",
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX3 the oracle refusing a variable order again",
    "path": "bcir/frontends/cfront/lower.py",
-   "old": "        if any(o is None for o in orders):\n",
-   "new": "        if False:\n"
+   "old": "        runtime = tuple(actuals[n + j] for j, o in enumerate(orders) if o is None)\n",
+   "new": "        if any(o is None for o in orders):\n            raise CLowerError(ATOMIC_ORDER_INVALID)\n        runtime = ()\n"
   },
   {
    "expects": "test_an_explicit_order_atomic_is_refused_alike_where_its_order_or_its_operands_are_wrong",
@@ -68,8 +68,8 @@
    "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
    "label": "AX9 the oracle's emit naming the next order",
    "path": "bcir/frontends/cfront/emit.py",
-   "old": "mo = \"\".join(f\", {_MEMORY_ORDERS[o]}\" for o in c.imm)",
-   "new": "mo = \"\".join(f\", {_MEMORY_ORDERS[min(o + 1, 5)]}\" for o in c.imm)"
+   "old": "f\", {_MEMORY_ORDERS[o]}\" if o < len(_MEMORY_ORDERS) else f\", {ref(next(runtime))}\"",
+   "new": "f\", {_MEMORY_ORDERS[min(o + 1, 5)]}\" if o < len(_MEMORY_ORDERS) else f\", {ref(next(runtime))}\""
   },
   {
    "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
@@ -79,11 +79,11 @@
    "new": "    if(0 && c11_explicit(&id,&aop,&aoc,&akind,&an,&ak)) return"
   },
   {
-   "expects": "test_an_explicit_order_atomic_is_refused_alike_where_its_order_or_its_operands_are_wrong",
-   "label": "AX11 the twin taking a variable order",
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX11 the twin refusing a variable order again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "  for(int j=0;j<k;j++) if(!order_peek(c,starts[n+j],&ord[j])){ fail(c,CC_ORDER_CONST); return 0; }",
-   "new": "  for(int j=0;j<k;j++) if(0 && !order_peek(c,starts[n+j],&ord[j])){ fail(c,CC_ORDER_CONST); return 0; }"
+   "old": "ord[j]=ORDER_RUNTIME; isrt[j]=1; rt[nrt++]=args[n+j]; }",
+   "new": "fail(c,CC_ORDER_INVALID); return 0; }"
   },
   {
    "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
@@ -175,6 +175,48 @@
    "path": "runtime/c/bcir_cfront.c",
    "old": "    if(lookup(c,core) || find_global(c,core->s,core->n)>=0 || callee_ret(c,core)) return 0;\n    return memorder_value(core,v);",
    "new": "    return memorder_value(core,v);"
+  },
+  {
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX25 the oracle's emit spelling a run-time order as seq_cst",
+   "path": "bcir/frontends/cfront/emit.py",
+   "old": "if o < len(_MEMORY_ORDERS) else f\", {ref(next(runtime))}\"",
+   "new": "if o < len(_MEMORY_ORDERS) else f\", {_MEMORY_ORDERS[5]}\""
+  },
+  {
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX26 the twin's emit spelling a run-time order as seq_cst",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "if(ov==ORDER_RUNTIME && rti<cl->n_rd){",
+   "new": "if(0 && ov==ORDER_RUNTIME && rti<cl->n_rd){"
+  },
+  {
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX27 the oracle's run-time order not read by its claim",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        ptr, vals = actuals[0], (*actuals[1:n], *runtime)",
+   "new": "        ptr, vals = actuals[0], actuals[1:n]"
+  },
+  {
+   "expects": "test_an_explicit_order_atomic_is_refused_alike_where_its_order_or_its_operands_are_wrong",
+   "label": "AX28 the twin taking a constant order of 6 for one read at run time",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  for(int j=0;j<k;j++) if(!isrt[j] && !order_ok(op,j,ord[j]))",
+   "new": "  for(int j=0;j<k;j++) if(ord[j]!=ORDER_RUNTIME && !order_ok(op,j,ord[j]))"
+  },
+  {
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX29 the headers without the order's type",
+   "path": "bcir/frontends/cfront/stdheaders.py",
+   "old": "        \"__bcir_builtin typedef unsigned int memory_order;\",\n",
+   "new": ""
+  },
+  {
+   "expects": "test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build",
+   "label": "AX30 the twin's header without the order's type",
+   "path": "runtime/c/bcir_cpp.c",
+   "old": "  hput(b, \"__bcir_builtin typedef unsigned int memory_order;\");",
+   "new": "  /* none */"
   }
  ]
 }

@@ -5,7 +5,7 @@
     "--require",
     "bcir.tests.test_c_cfront:_CC",
     "bcir.tests.test_c_cfront:test_split_forms_lower_alike_and_run_as_the_original_on_both_rails",
-    "bcir.tests.test_c_cfront:test_split_forms_on_a_device_object_are_refused_on_both_rails"
+    "bcir.tests.test_c_cfront:test_split_forms_on_a_device_object_lower_alike_on_both_rails"
   ],
   "faults": [
     {
@@ -30,10 +30,10 @@
       "path": "bcir/frontends/cfront/lower.py"
     },
     {
-      "expects": "test_split_forms_on_a_device_object_are_refused_on_both_rails",
+      "expects": "test_split_forms_on_a_device_object_lower_alike_on_both_rails",
       "label": "S4 the oracle re-reads a device struct's member for a prefix step that narrows",
-      "new": "            if named_vol:",
-      "old": "            if named_vol or (lv.kind == \"mem\" and self._mmio(lv.rid)):",
+      "new": "            if named_vol:\n                return self._stored_value(lv, stored)",
+      "old": "            if named_vol or (lv.kind == \"mem\" and self._device(lv)):\n                return self._stored_value(lv, stored)",
       "path": "bcir/frontends/cfront/lower.py"
     },
     {
@@ -86,7 +86,7 @@
       "path": "runtime/c/bcir_cfront.c"
     },
     {
-      "expects": "test_split_forms_on_a_device_object_are_refused_on_both_rails",
+      "expects": "test_split_forms_on_a_device_object_lower_alike_on_both_rails",
       "label": "T8 the twin takes a device struct's member through a loaded pointer as plain storage (the loaded pointer's domain unread)",
       "new": "  (void)r;",
       "old": "  if(r && r->domain==BCIR_DOM_MMIO) return 1;",
@@ -102,8 +102,8 @@
     {
       "expects": "test_split_forms_lower_alike_and_run_as_the_original_on_both_rails",
       "label": "T10 the twin's postfix step through a loaded pointer yields the new value",
-      "new": "  (void)plv_write(c,lv,nw);\n  if(!prefix) return nw;",
-      "old": "  (void)plv_write(c,lv,nw);\n  if(!prefix) return cur;",
+      "new": "  uint32_t st=plv_write(c,lv,nw);\n  if(!prefix) return nw;",
+      "old": "  uint32_t st=plv_write(c,lv,nw);\n  if(!prefix) return cur;",
       "path": "runtime/c/bcir_cfront.c"
     },
     {

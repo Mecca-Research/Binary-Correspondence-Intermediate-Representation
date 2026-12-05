@@ -1,0 +1,188 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_c_cfront:_CC",
+  "bcir.tests.test_c_cfront:test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+  "bcir.tests.test_c_cfront:test_an_object_through_a_loaded_pointer_lowers_alike_on_both_rails",
+  "bcir.tests.test_c_cfront:test_split_forms_on_a_device_object_lower_alike_on_both_rails"
+ ],
+ "faults": [
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-1 oracle: a pointer stepped as a value refused again",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "    return lv.kind == \"mem\" and lv.ct.kind == \"pointer\" and not lv.bit_width\n",
+   "new": "    return False\n"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-2 oracle: device storage assigned as a value re-read, a second access",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        return self._stored_value(lv, stored) if self._device(lv) else self._read(lv)",
+   "new": "        return self._read(lv)"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-3 oracle: a compound assignment's narrowed value re-read from device storage",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "            return self._stored_value(lv, res) if self._device(lv) else self._read(lv)",
+   "new": "            return self._read(lv)"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-4 oracle: a struct holding volatile storage is no device to the value path",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        return lv.kind == \"mem\" and (lv.ct.volatile or self._mmio(lv.rid))",
+   "new": "        return lv.kind == \"mem\" and lv.ct.volatile"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-5 oracle: a device bit-field's value taken unmasked, not from the unit stored",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        if lv.bit_width:\n            unit = self._last_unit",
+   "new": "        if False:\n            unit = self._last_unit"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-6 oracle: a named volatile object assigned as a value re-read by name",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "            if _ct.volatile and _ct.kind == \"scalar\" and not stmt:",
+   "new": "            if False:"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-7 oracle: a pointer stored into device storage converted as an integer",
+   "path": "bcir/frontends/cfront/lower.py",
+   "old": "        if lv.ct.kind in (\"pointer\", \"funcptr\"):\n            return stored",
+   "new": "        if False:\n            return stored"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-8 oracle: an array name stored into a volatile pointer slot spelled as an integer",
+   "path": "bcir/frontends/cfront/emit.py",
+   "old": "    if vt is not None and vt.kind == \"array\" and vt.of is not None:\n        return _cname(pointer(unqualified(vt.of)))",
+   "new": "    if False:\n        return _cname(pointer(unqualified(vt.of)))"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-9 twin: a device store's value re-read through the member path",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    return dev ? device_value(c,tmp,&mslot,&mf) : emit_member(c,mbase,&mf,0);",
+   "new": "    return emit_member(c,mbase,&mf,0);"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-10 twin: a bit-field store keeps no unit for its value",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  c->last_unit=nu;\n",
+   "new": ""
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-11 twin: a device bit-field's value taken unmasked, not from the unit stored",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  if(bf && bf->bit_w){\n    uint32_t t = (bf->bit_width>0",
+   "new": "  if(0 && bf && bf->bit_w){\n    uint32_t t = (bf->bit_width>0"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-12 twin: a nested device leaf assigned as a value re-read",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      *out = dev ? device_value(c,st,&fslot,&f)\n",
+   "new": "      *out = 0 ? device_value(c,st,&fslot,&f)\n"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-13 twin: a store through a named pointer to volatile storage a byte copy",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "          cl->bounds=BCIR_BND_ASSUMED; mark_access(c,cl,index_elem_vol(c,pv)); mark_atomic(cl,at); }",
+   "new": "          cl->bounds=BCIR_BND_ASSUMED; mark_atomic(cl,at); }"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-14 twin: a volatile array element assigned as a value re-read",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      *out = dev ? device_value(c,rhs,&et,NULL) : emit_index(c,v,idx);   /* reload reuses idx */",
+   "new": "      *out = emit_index(c,v,idx);   /* reload reuses idx */"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-15 twin: a volatile array element's store no device access",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      if(cl){cl->n_rd=3;cl->rd[0]=v->rid;cl->rd[1]=idx;cl->rd[2]=rhs;cl->bounds=access_bnd(c,v->rid);\n        mark_access(c,cl,index_elem_vol(c,v)); mark_atomic(cl,at);}",
+   "new": "      if(cl){cl->n_rd=3;cl->rd[0]=v->rid;cl->rd[1]=idx;cl->rd[2]=rhs;cl->bounds=access_bnd(c,v->rid);\n        mark_atomic(cl,at);}"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-16 twin: a pointer element stepped as a value re-read, not its sum",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    if(parr || !((int)v->type.size < (int)(trr?trr->elem_bytes:4))){ *out=tmp; return 1; }",
+   "new": "    if(!parr && !((int)v->type.size < (int)(trr?trr->elem_bytes:4))){ *out=tmp; return 1; }"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-17 twin: a volatile field of an array of structs assigned as a value re-read",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      *out = sdev ? device_value(c,st,&sslot,NULL)     /* a volatile field: the value stored (CSUB-7b) */",
+   "new": "      *out = 0 ? device_value(c,st,&sslot,NULL)     /* a volatile field: the value stored (CSUB-7b) */"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-18 twin: a volatile member array's element assigned as a value re-read",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    if(dev) return device_value(c,st,&ft,NULL);\n    return soa ? emit_member_index_field(c,v,&f,idx,&sub) : emit_member_index(c,v,&f,idx);",
+   "new": "    return soa ? emit_member_index_field(c,v,&f,idx,&sub) : emit_member_index(c,v,&f,idx);"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-19 twin: a named volatile object assigned as a value re-read by name",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "        if((v->type.is_atomic || v->type.is_volatile) && v->type.kind==0) return atomic_assign_value(c,rhs,&v->type);",
+   "new": "        if(v->type.is_atomic && v->type.kind==0) return atomic_assign_value(c,rhs,&v->type);"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-20 twin: a named volatile object's compound assignment as a value re-read by name",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      if(v->type.is_volatile && v->type.kind==0) return atomic_assign_value(c,tmp,&v->type);   /* (CSUB-7b) */\n",
+   "new": ""
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-21 twin: an array of pointers to volatile storage initialized with device stores (CF-VOLPTRARR)",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  u.vol=ty->is_volatile && ty->kind!=2;",
+   "new": "  u.vol=ty->is_volatile;"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-22 twin: a volatile bit-field's unit read plainly in an initializer (CF-VOLBFINIT)",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      mark_access(c,ld,u->vol);}",
+   "new": "      }"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-23 twin: a volatile element stepped as a narrowing prefix gives the unconverted sum",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      *out = index_elem_vol(c,v) ? device_value(c,nw,&et,NULL) : emit_index(c,v,idx); }",
+   "new": "      *out = index_elem_vol(c,v) ? nw : emit_index(c,v,idx); }"
+  },
+  {
+   "expects": "test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails",
+   "label": "CS7-24 twin: a pointer member of device storage left to the fallback again",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "    if(v->type.is_volatile && ((f.is_ptr && (is(c,\"->\")||is(c,\".\")||is(c,\"[\"))) || f.sidx>=0 || ptr_elem_form(c,&f))){",
+   "new": "    if(v->type.is_volatile && (f.is_ptr || f.sidx>=0 || ptr_elem_form(c,&f))){"
+  },
+  {
+   "expects": "test_split_forms_on_a_device_object_lower_alike_on_both_rails",
+   "label": "CS7-25 twin: a device object through a loaded pointer stepped as a narrowing prefix re-reads it",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "  if(plv_volatile(c,lv)){ bcir_ctype slot=plv_slot(lv);   /* the value stored: a re-read would be a second access",
+   "new": "  if(0){ bcir_ctype slot=plv_slot(lv);   /* the value stored: a re-read would be a second access"
+  }
+ ]
+}

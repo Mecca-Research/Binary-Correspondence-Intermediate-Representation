@@ -45,10 +45,10 @@
   },
   {
    "expects": "test_checked_arithmetic_is_the_overflow_builtin_on_both_rails",
-   "label": "CK6 the oracle takes a volatile or atomic result",
+   "label": "CK6 the oracle takes an atomic result, or a volatile one as no device store",
    "path": "bcir/frontends/cfront/lower.py",
-   "old": "        if r.of.volatile or r.of.atomic:\n            raise CLowerError(CKD_RESULT_FO)\n",
-   "new": ""
+   "old": "        if r.of.atomic:\n            raise CLowerError(CKD_RESULT_ATOMIC)\n        dev = r.of.volatile or self._mmio(actuals[2])\n",
+   "new": "        dev = False\n"
   },
   {
    "expects": "test_checked_arithmetic_is_the_overflow_builtin_on_both_rails",
@@ -66,9 +66,9 @@
   },
   {
    "expects": "test_checked_arithmetic_is_the_overflow_builtin_on_both_rails",
-   "label": "CK9 the twin takes a volatile or atomic result",
+   "label": "CK9 the twin takes an atomic result",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(rr->is_volatile || rr->is_atomic || rr->domain==BCIR_DOM_MMIO){ fail(c,CC_CKD_RESULT_FO); return 0; }\n",
+   "old": "    if(rr->is_atomic){ fail(c,CC_CKD_RESULT_ATOMIC); return 0; }   /* as Clang refuses it */\n",
    "new": ""
   },
   {
@@ -84,6 +84,13 @@
    "path": "runtime/c/bcir_cfront.c",
    "old": "       || rr->kind!=BCIR_RK_POINTER || (rr->ptr_depth?rr->ptr_depth:1)!=1){ fail(c,CC_CKD_OPERANDS); return 0; }",
    "new": "       || rr->kind!=BCIR_RK_POINTER){ fail(c,CC_CKD_OPERANDS); return 0; }"
+  },
+  {
+   "expects": "test_checked_arithmetic_is_the_overflow_builtin_on_both_rails",
+   "label": "CK12 the twin's checked result through volatile storage no device store",
+   "path": "runtime/c/bcir_cfront.c",
+   "old": "      if(dev){ cl->domain=BCIR_DOM_MMIO; cl->lane=BCIR_LANE_H; cl->hazard=BCIR_HZ_BARRIERED; cl->is_volatile=(uint8_t)rvol; }}",
+   "new": "      }"
   }
  ]
 }

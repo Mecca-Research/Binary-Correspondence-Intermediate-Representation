@@ -40,16 +40,19 @@ whether the IR builds or how it verifies. Its conventions live in `CONTRIBUTING.
 
 **The next build phase starts at the master roadmap's §11, item 1**
 ([`docs/BCIR_MASTER_ROADMAP.md`](docs/BCIR_MASTER_ROADMAP.md)): the interface phase that §3.4
-sizes, beginning with IF-1, the real-world ASN.1 grammar corpus. The foundation phase that §3.1
-sizes follows it, beginning with Unicode UC-1, and then the driver order resumes. §3.2 says what
+sizes. IF-1 (the real-world ASN.1 grammar corpus) and IF-2 (the front-end refusals its census found)
+have landed; IF-3 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
 
 - Changing the IR semantics/optimizer → `bcir/` (with parity in `mlir/`).
 - Finishing the ASN.1 compiler backend, the peer notations and formats, the cryptographic
   standards or networking (IF-n) → [`docs/BCIR_INTERFACE_PHASE_ROADMAP.md`](docs/BCIR_INTERFACE_PHASE_ROADMAP.md)
-  §3. ASN.1 code is in `bcir/asn1/` (the generated-C backend is `cgen.py`), its C twins in
-  `runtime/c/`. Review each corpus, test suite or comparator's license before use, and fetch by
+  §3. ASN.1 code is in `bcir/asn1/` (the generated-C backend is `cgen.py`; ECN-defined encodings,
+  `cgen_ecn.py` over `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
+  (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
+  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. No claim that ASN.1 is faster or smaller than
   another format passes outside a measurement record unless that roadmap's §4.3 rule holds.
 - Building the Unicode 17.0 database (UC-n) → [`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)

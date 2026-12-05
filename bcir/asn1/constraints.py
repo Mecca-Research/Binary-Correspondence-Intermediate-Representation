@@ -232,7 +232,7 @@ class Union(Constraint):
         return any(part.permits(value) for part in self.parts)
 
     def __str__(self) -> str:
-        return "(" + " | ".join(str(p).strip("()") for p in self.parts) + ")"
+        return "(" + " | ".join(_inner(p, (Extensible,)) for p in self.parts) + ")"
 
 
 @dataclass(frozen=True)
@@ -274,7 +274,7 @@ class Intersection(Constraint):
         return all(part.permits(value) for part in self.parts)
 
     def __str__(self) -> str:
-        return "(" + " ^ ".join(str(p).strip("()") for p in self.parts) + ")"
+        return "(" + " ^ ".join(_inner(p, (Union, Extensible)) for p in self.parts) + ")"
 
 
 @dataclass(frozen=True)
@@ -326,10 +326,10 @@ class Extensible(Constraint):
         )
 
     def __str__(self) -> str:
-        root = str(self.root).strip("()")
+        root = _inner(self.root, (Extensible,))
         if self.additions is None:
             return f"({root}, ...)"
-        return f"({root}, ..., {str(self.additions).strip('()')})"
+        return f"({root}, ..., {_inner(self.additions, (Extensible,))})"
 
 
 def _root_bounds(constraint: Constraint, dimension: str) -> tuple[Bounds, bool]:
@@ -430,6 +430,22 @@ def root_alphabet(constraint: Constraint | None) -> frozenset[str] | None:
     if constraint is None:
         return None
     return constraint.alphabet()
+
+
+def _inner(constraint, keep: tuple = ()) -> str:
+    """A constraint's text without its one enclosing pair of parentheses, for a part of a set
+    spec. `str.strip("()")` removed every parenthesis at either end, so `(SIZE (1..2))` became
+    `SIZE (1..2` and a union of SIZE or FROM parts printed text that did not re-read.
+
+    A part of a kind in `keep` keeps its parentheses: the ones that bind more loosely than the
+    operator they sit under (X.680 46.1: `^` binds tighter than `|`, and an extensible spec is a
+    whole ElementSetSpecs, so only parentheses make it a part). Without them `((A | B) ^ C)`
+    printed `(A | B ^ C)`, another tree, and `((A, ...) | B)` printed `(A, ... | B)`, which does
+    not re-read at all: the printed module was not the module."""
+    text = str(constraint)
+    if isinstance(constraint, keep):
+        return text
+    return text[1:-1] if text.startswith("(") and text.endswith(")") else text
 
 
 def _render(value) -> str:
@@ -624,6 +640,34 @@ def resolve_references(constraint: Constraint | None, lookup, subtype=None) -> C
     return None if constraint is None else go(constraint, "value")
 
 
+def _misplaced_range(constraint, alphabet: bool = False):
+    """The first endpoint of a value range that is not an integer, outside a permitted alphabet (X.680 51.4.2: a
+    value range bounds an integer or a real type, or is a permitted alphabet's characters), as a one-element tuple;
+    None when every range is placed. A string range outside FROM had no bounds to compute and raised TypeError."""
+    if isinstance(constraint, ValueRange):
+        if not alphabet:
+            for end in (constraint.lower, constraint.upper):
+                if end is not None and (isinstance(end, bool) or not isinstance(end, int)):
+                    return (end,)
+        return None
+    if isinstance(constraint, PermittedAlphabet):
+        return _misplaced_range(constraint.inner, True)
+    if isinstance(constraint, Size):
+        return _misplaced_range(constraint.inner, False)
+    if isinstance(constraint, (Union, Intersection)):
+        return next(
+            (found for part in constraint.parts if (found := _misplaced_range(part, alphabet))),
+            None,
+        )
+    if isinstance(constraint, Extensible):
+        return _misplaced_range(constraint.root, alphabet) or (
+            _misplaced_range(constraint.additions, alphabet)
+            if constraint.additions is not None
+            else None
+        )
+    return None
+
+
 def require_satisfiable(constraint: Constraint | None, where: str) -> None:
     named = references(constraint)
     if named:
@@ -631,6 +675,13 @@ def require_satisfiable(constraint: Constraint | None, where: str) -> None:
             f"{where}: constraint {constraint} names {named[0]!r}, a value that was never "
             f"resolved; under PER and OER the constraint decides the octets, so it is "
             f"refused rather than dropped (X.680 51)"
+        )
+    misplaced = _misplaced_range(constraint)
+    if misplaced:
+        raise Asn1Error(
+            f"{where}: constraint {constraint} bounds a value range by {misplaced[0]!r}, not an "
+            f"integer; a value range constrains an integer or real type, or is a permitted "
+            f"alphabet's characters (X.680 51.4.2)"
         )
     if is_unsatisfiable(constraint):
         raise Asn1Error(

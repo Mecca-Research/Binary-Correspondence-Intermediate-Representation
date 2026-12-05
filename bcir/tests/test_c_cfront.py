@@ -24,10 +24,12 @@ from bcir.frontends.cfront import compile_unit
 from bcir.frontends.cfront.lower import (
     ARGC_FEW,
     ARGC_MANY,
-    ATOMIC_ORDER_CONST,
     ATOMIC_ORDER_INVALID,
     ATTR_VENDOR,
     GENERIC_NONE,
+    ORDER_RUNTIME,
+    SIZEOF_CALL_UNKNOWN,
+    TYPEOF_FN,
     ROW_ADDR,
     ROW_CAST_INDEX,
     ROW_PTR_ELEM,
@@ -358,6 +360,8 @@ _PTRVALUE = [
     #   compared, a cast table's types checked through a loaded pointer, stepped, chosen, sized (CSUB-2c)
     "cfront_csub2_volatile.c",  # volatile objects stepped and reached through a pointer sum -- the quarantine's counter
     #   and the device registers a driver steps -- one read, one write each (CSUB-2e)
+    "cfront_csub7_values.c",  # assignments and steps used as values: a pointer member, element or `*pp` stepped (its
+    #   sum), and device storage assigned or stepped (the value stored, one access) (CSUB-7)
 ]  # + <stdlib.h> malloc/calloc/realloc/free as external libc edges (#stdlibmem)   # + address-of an array-of-structs element field in a member (#addrofaos)   # + address-of a member-array element (#addrofarr): &s.arr[i] / &s.m[i][j]   # + general address-of `&` of an lvalue (#addrof): &s->m / &*p / &arr[i]   # + a pointer stored into / loaded from a struct field (#ptrfield):
 #   the member occupies pointer_size (8) bytes -- a correct layout (an adjacent field no longer overlaps
 #   the high half of the pointer) and an untruncated 8-byte store/load that carries the real `T *` type.
@@ -6126,9 +6130,8 @@ def test_lvalue_assignment_as_value_extended_forms():
     """§5.9 (#lvassignexpr): an assignment whose target is an ARRAY ELEMENT `a[i]`, a pointer DEREF `*p`, or a
     NESTED member `o.in.x` -- used as a VALUE (`(a[i]=v)+1`, `(*p=v)*2`, chained `a[0]=b[0]=v`) -- yields the
     stored/converted value (the once-resolved lvalue re-read). Extends the single-level-scalar-member case
-    (#memassignexpr). Behaviour-equivalent to Clang on both rails; a VOLATILE/MMIO lvalue stays a fallback
-    (the re-read would be an extra observable access), and a bitfield / array-of-structs target stays a
-    follow-on."""
+    (#memassignexpr). Behaviour-equivalent to Clang on both rails. A VOLATILE/MMIO lvalue, a fallback until CSUB-7,
+    gives the value stored with no second access (the re-read would be an extra observable access)."""
     from bcir.frontends.cfront import compile_unit
     from bcir.frontends.cfront.lower import CLowerError
 
@@ -6148,15 +6151,14 @@ def test_lvalue_assignment_as_value_extended_forms():
         ).equivalence
         == "match"
     )
-    # a VOLATILE lvalue as a value falls back (the re-read would be an extra MMIO access)
-    try:
-        compile_unit(
-            "struct R{volatile unsigned reg;}; unsigned f(volatile struct R *r, unsigned v){ return (r->reg=v)+1u; }",
-            check_clang=False,
-        )
-        assert False, "a volatile lvalue-as-value should fall back"
-    except CLowerError:
-        pass
+    # a VOLATILE lvalue as a value gives the value stored: one access, the store, and no re-read (CSUB-7)
+    r = compile_unit(
+        "struct R{volatile unsigned reg;}; unsigned f(volatile struct R *r, unsigned v){ return (r->reg=v)+1u; }",
+        check_clang=False,
+    )
+    claims = r.lowered.functions["f"].claims
+    store = max(i for i, c in enumerate(claims) if c.op == "c.store")
+    assert r.is_clean and not any(c.op == "c.load" for c in claims[store:]), [c.op for c in claims]
 
 
 @_requires_cc
@@ -11171,6 +11173,9 @@ _CSUB2R_REFUSED = (
         "static uint32_t g2[2][3];\nuint32_t f(uint32_t k) { g2[0][1] = k; uint32_t *r = *g2; return r[1]; }",
         ROW_VALUE,
     ),
+    # a store to the row itself, which C has no lvalue for (the twin's row guard in `ptr_member_sub`; CS2D16)
+    ("uint32_t f(struct fn *p, uint32_t k) { p->w[k] = 0; return k; }", ROW_VALUE),
+    ("uint32_t f(struct fn *p, uint32_t k) { p->w[k] += 1; return k; }", ROW_VALUE),
     # arithmetic on it, a step of it, a subscript of its element
     (
         "uint32_t f(struct fn *p) { return rowsum(p->w + 1, 0); }",
@@ -13794,10 +13799,10 @@ def test_split_forms_lower_alike_and_run_as_the_original_on_both_rails():
     _run_against_original(fx, src, (("twin", c_emit), ("oracle", oracle_emit)), _SPLITS_DRIVER)
 
 
-# The forms stay refused where the object is a device's and its value would re-read it -- the value of `=`/OP= and
-# a prefix step that narrows -- an extra device access, which the oracle's `_mmio` gate refuses and the twin's
-# `plv_volatile` refuses alike. A step of one, `h.d->v++` or `++h.d->r`, is one read and one write and lowers on both
-# rails since CSUB-2e (`_CSUB2V_LOWERED`).
+# The forms on a device's object -- the value of `=`/OP= and a prefix step that narrows -- had stayed refused alike, their
+# value a re-read of the object: the oracle's `_mmio` gate, the twin's `plv_volatile`. Since CSUB-7 their value is the
+# value stored, converted, and the object is accessed once, so they lower alike. A step of one, `h.d->v++` or
+# `++h.d->r`, is one read and one write and lowers on both rails since CSUB-2e (`_CSUB2V_LOWERED`).
 _SPLITS_DEVICE = (
     "struct dv {{ uint32_t v; volatile uint32_t r; uint8_t b; }};\nstruct dh {{ struct dv *d; }};\n"
     "uint32_t f(struct dh h, uint32_t s) {{ {body} }}\n"
@@ -13805,33 +13810,26 @@ _SPLITS_DEVICE = (
 _SPLITS_DEVICE_BODIES = (
     "return (h.d->v = s);",  # a plain member of a struct that holds volatile storage
     "return (h.d->r += s);",  # a volatile member
-    "return ++h.d->b;",  # a prefix step that narrows: its value re-reads the member
+    "return ++h.d->b;",  # a prefix step that narrows: its value the one stored
 )
 
 
-def test_split_forms_on_a_device_object_are_refused_on_both_rails():
-    """CF-SPLIT2: an assignment used as a value, or a prefix step that narrows, through a loaded pointer into a
-    struct that holds volatile storage is refused on both rails -- the oracle's device gate (`_mmio`), the twin's
-    `plv_volatile` reading the loaded pointer's device domain -- rather than lowered by one rail alone."""
-    from bcir.frontends.cfront.cparse import CParseError
-    from bcir.frontends.cfront.lower import CLowerError
-
+def test_split_forms_on_a_device_object_lower_alike_on_both_rails():
+    """CF-SPLIT2, CSUB-7: an assignment used as a value, or a prefix step that narrows, through a loaded pointer into a
+    struct that holds volatile storage lowers alike on both rails, its value the value stored -- the oracle's device
+    gate (`_device`), the twin's `plv_volatile` reading the loaded pointer's device domain -- never by one rail alone,
+    and with no read of the object after its store: the device loads are the statement's."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     for body in _SPLITS_DEVICE_BODIES:
         src = "#include <stdint.h>\n" + _SPLITS_DEVICE.format(body=body)
-        try:
-            compile_unit(src, check_clang=False)
-            raise AssertionError(f"the oracle lowered {body!r}")
-        except (CParseError, CLowerError):
-            pass
-        if exe is None:
-            continue
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "split_device.c")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(src)
-            run = subprocess.run([exe, path], capture_output=True, text=True)
-            assert run.returncode != 0 and run.stdout.startswith("PARSE-ERR"), (body, run.stdout)
+        summary = _lowers_alike(exe, src)
+        assert " ok=1 " in summary, (body, summary)
+        claims = compile_unit(src, check_clang=False).lowered.functions["f"].claims
+        last_store = max(i for i, c in enumerate(claims) if c.op == "c.store")
+        assert not any(c.op == "c.load" for c in claims[last_store:]), (
+            body,
+            [c.op for c in claims],
+        )
 
 
 _STRMEM_DRIVER = (
@@ -14651,56 +14649,28 @@ _CSUB2V_LOWERED = (
     "uint32_t f(volatile uint32_t *c, uint32_t k) { *(c + k - 1u) = 5u; return 0; }",
     "uint32_t f(volatile uint32_t *c, uint32_t k) { volatile uint32_t *q = c + k; *q = 2u; return *q; }",
 )
-# ... and the forms refused, for one reason each: a prefix step that narrows, whose value would re-read the object (a
-# second access), on every path; a bitfield of a device region; and an assignment or a compound one through a pointer
-# to volatile storage used as a value
-_CSUB2V_REFUSED = (
-    ("uint32_t f(volatile uint8_t *c) { return ++*c; }", _CSUB2V_FO),
-    ("uint32_t f(volatile uint8_t *c, uint32_t k) { return ++c[k]; }", _CSUB2V_FO),
-    ("volatile uint8_t m3[2][3]; uint32_t f(uint32_t k) { return ++m3[k & 1u][2]; }", _CSUB2V_FO),
-    ("struct s { uint8_t n; }; uint32_t f(volatile struct s *p) { return ++p->n; }", _CSUB2V_FO),
-    (
-        "struct s { volatile uint8_t n; uint8_t m; }; uint32_t f(struct s *p) { return ++p->m; }",
-        _CSUB2V_FO,
-    ),
-    (
-        "struct s { uint32_t n; uint8_t b; }; uint32_t f(volatile struct s *p, uint32_t k) { return ++p[k].b; }",
-        _CSUB2V_FO,
-    ),
-    (
-        "struct s { volatile uint32_t n; uint8_t b; }; uint32_t f(struct s *p, uint32_t k) { return ++p[k].b; }",
-        _CSUB2V_FO,
-    ),
-    ("uint32_t f(uint32_t k) { volatile uint8_t t = (uint8_t)k; return ++t; }", _CSUB2V_FO),
-    (
-        "struct dv { uint32_t v; volatile uint8_t r; }; struct e { uint32_t n; struct dv *p; };\n"
-        "uint32_t f(struct e *t, uint32_t i) { return ++t[i].p->r; }",
-        _CSUB2V_FO,
-    ),
-    (
-        "struct s { volatile uint32_t n; uint32_t b : 4; }; uint32_t f(struct s *p) { return p->b++; }",
-        "inc/dec of a volatile/MMIO bitfield is a follow-on",
-    ),
-    (
-        "uint32_t f(volatile uint32_t *c, uint32_t k) { uint32_t r = (*(c + k - 1u) = 5u); return r; }",
-        "this lvalue form's assignment as a value is a follow-on",
-    ),
-    (
-        "uint32_t f(volatile uint32_t *c, uint32_t k) { uint32_t r = (*c = k); return r; }",
-        "this lvalue form's assignment as a value is a follow-on",
-    ),
-    (
-        "uint32_t f(volatile uint32_t *c, uint32_t k) { return *(c + k) += 1u; }",
-        "this lvalue form's compound assignment as a value is a follow-on",
-    ),
-    (
-        "uint32_t f(volatile uint8_t *c, uint32_t k) { uint32_t r = (*(c + 1) |= (uint8_t)k); return r; }",
-        "this lvalue form's compound assignment as a value is a follow-on",
-    ),
+# ... and the forms both rails had refused until CSUB-7: a prefix step that narrows, whose value is now the value it
+# stored (no second access), on every path; a bitfield of a device region, stepped as a compound assignment to it is;
+# and an assignment or a compound one through a pointer to volatile storage used as a value, the value stored
+_CSUB2V_LOWERED += (
+    "uint32_t f(volatile uint8_t *c) { return ++*c; }",
+    "uint32_t f(volatile uint8_t *c, uint32_t k) { return ++c[k]; }",
+    "volatile uint8_t m3[2][3]; uint32_t f(uint32_t k) { return ++m3[k & 1u][2]; }",
+    "struct s { uint8_t n; }; uint32_t f(volatile struct s *p) { return ++p->n; }",
+    "struct s { volatile uint8_t n; uint8_t m; }; uint32_t f(struct s *p) { return ++p->m; }",
+    "struct s { uint32_t n; uint8_t b; }; uint32_t f(volatile struct s *p, uint32_t k) { return ++p[k].b; }",
+    "struct s { volatile uint32_t n; uint8_t b; }; uint32_t f(struct s *p, uint32_t k) { return ++p[k].b; }",
+    "uint32_t f(uint32_t k) { volatile uint8_t t = (uint8_t)k; return ++t; }",
+    "struct dv { uint32_t v; volatile uint8_t r; }; struct e { uint32_t n; struct dv *p; };\nuint32_t f(struct e *t, uint32_t i) { return ++t[i].p->r; }",
+    "struct s { volatile uint32_t n; uint32_t b : 4; }; uint32_t f(struct s *p) { return p->b++; }",
+    "uint32_t f(volatile uint32_t *c, uint32_t k) { uint32_t r = (*(c + k - 1u) = 5u); return r; }",
+    "uint32_t f(volatile uint32_t *c, uint32_t k) { uint32_t r = (*c = k); return r; }",
+    "uint32_t f(volatile uint32_t *c, uint32_t k) { return *(c + k) += 1u; }",
+    "uint32_t f(volatile uint8_t *c, uint32_t k) { uint32_t r = (*(c + 1) |= (uint8_t)k); return r; }",
 )
 
 
-def test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails():
+def test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails():
     """CSUB-2e. A step of a volatile scalar -- `bcir_quarantine.h`'s `return (*c)++;` of a `volatile unsigned long *`,
     the first refusal of both quarantine units -- is one read and one write on both rails, to one digest: through a
     pointer (`*c`, `c[k]`, `*(c + k)`, `**pp`), of a volatile array's element, a volatile member or a plain one of a
@@ -14708,9 +14678,10 @@ def test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_re
     statement or a value. The oracle had refused every one of them but the named object, whose postfix value it read
     twice; the twin lowered the members only, and `gv++;` without its device accesses. A pointer sum of a pointer to
     volatile storage is a `volatile T *` on the twin, which had typed it a `T *` -- every access through it lost. A
-    prefix step that narrows (its value a re-read), a bitfield of a device region, and an assignment through a pointer
-    to volatile storage used as a value stay refused alike. `cfront_csub2_volatile.c` runs as the original on each
-    rail's emit (`_ABI`), and each rail's linkable artifact of it, built as C11, returns what the original does."""
+    prefix step that narrows, a bitfield of a device region, and an assignment through a pointer to volatile storage
+    used as a value -- refused alike until CSUB-7 -- lower alike, the value the one stored. `cfront_csub2_volatile.c`
+    runs as the original on each rail's emit (`_ABI`), and each rail's linkable artifact of it, built as C11, returns
+    what the original does."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
         for n, body in enumerate(_CSUB2V_LOWERED):
@@ -14726,20 +14697,6 @@ def test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_re
             emits = {"oracle": "\n".join(r.emitted.values()), "twin": emit}
             _emits_compile_strictly(d, src, emits)
             _same_volatile_accesses(emits)
-        for n, (body, why) in enumerate(_CSUB2V_REFUSED):
-            src = _CSUB2V_HEAD + body + "\n"
-            assert why in _oracle_refusal(src), (body, _oracle_refusal(src))
-            if exe is None:
-                continue
-            path = os.path.join(d, f"no{n}.c")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(src)
-            run = subprocess.run([exe, path], capture_output=True, text=True)
-            assert run.returncode > 0 and why in run.stdout + run.stderr, (
-                body,
-                run.stdout[-300:],
-                run.stderr[-300:],
-            )
         if exe is not None:
             _linkable_c11_runs_as_the_original(d, "cfront_csub2_volatile.c", "csub2_volatile")
 
@@ -15842,63 +15799,15 @@ _PTRVALUE_SPELLED = tuple(
     )
 )
 
-# ... and what stays the oracle's follow-on is refused for its reason on both rails: a pointer's compound assignment as a
-# value (a member, an element, `*pp`), and an assignment into device storage as a value, whose reload would be a second
-# access -- a volatile struct's member through a pointer and of a local, a struct holding volatile storage, a volatile
-# bit-field. The twin had refused the first in its own words (`)`), and lowered the second with a reload.
-_ASSIGN_FO = "this lvalue form's assignment as a value is a follow-on"
-_COMPOUND_FO = "this lvalue form's compound assignment as a value is a follow-on"
-_PTRVALUE_REFUSED = tuple(
-    (
-        "#include <stdint.h>\nstruct t { uint32_t *p; uint32_t n; unsigned bf : 3; };\n"
-        "struct u { volatile uint32_t n; uint32_t m; };\nstatic uint32_t buf[4];\n" + body + "\n",
-        why,
-    )
-    for body, why in (
-        (
-            "uint32_t f(struct t *t){ uint32_t *r = (t->p += 1); return (uint32_t)(r - buf); }",
-            _COMPOUND_FO,
-        ),
-        (
-            "uint32_t f(uint32_t k){ struct t s = {buf}; uint32_t *r = (s.p -= 0); return (uint32_t)(r - buf) + k; }",
-            _COMPOUND_FO,
-        ),
-        (
-            "uint32_t f(uint32_t k){ uint32_t *v[2] = {buf, buf}; uint32_t *r = (v[1] += 2); return (uint32_t)(r - buf) + k; }",
-            _COMPOUND_FO,
-        ),
-        (
-            "uint32_t f(uint32_t **v){ uint32_t *r = (v[1] += 2); return (uint32_t)(r - buf); }",
-            _COMPOUND_FO,
-        ),
-        (
-            "uint32_t f(uint32_t **v){ uint32_t *r = (*v += 2); return (uint32_t)(r - buf); }",
-            _COMPOUND_FO,
-        ),
-        (
-            "uint32_t f(volatile struct t *t){ uint32_t *r = (t->p = buf); return r == buf; }",
-            _ASSIGN_FO,
-        ),
-        ("uint32_t f(volatile struct t *t){ uint32_t r = (t->n = 1u); return r; }", _ASSIGN_FO),
-        ("uint32_t f(volatile struct t *t){ uint32_t r = (t->n += 1u); return r; }", _COMPOUND_FO),
-        ("uint32_t f(volatile struct t *t){ uint32_t r = (t->bf = 1u); return r; }", _ASSIGN_FO),
-        ("uint32_t f(struct u *t){ uint32_t r = (t->m = 1u); return r; }", _ASSIGN_FO),
-        (
-            "uint32_t f(void){ volatile struct t s = {0}; uint32_t r = (s.n = 1u); return r; }",
-            _ASSIGN_FO,
-        ),
-    )
-)
-
 
 def test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails():
     """CSUB-2e. A pointer assigned as a value is stored, then reloaded, as a scalar one is, on both rails: a member,
     through a pointer and of a value; an element of an array of pointers, of function pointers and through a `T **`,
     a null pointer stored too; a dereferenced `T **` of a scalar or a struct pointee, in a chain (`*low = *high =
     &absent`); a function pointer member. Each unit lowers alike, each rail's emit runs as Clang's build of the source
-    and compiles as C11 strictly, and the value form has its spelled statements' summary. A compound assignment of a
-    pointer used as a value and an assignment into a device struct used as a value stay refused, as the oracle's
-    follow-ons."""
+    and compiles as C11 strictly, and the value form has its spelled statements' summary. A pointer's compound
+    assignment and an assignment into device storage, used as values, are CSUB-7's
+    (`test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails`)."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
         for n, src in enumerate(_PTRVALUE_LOWERED):
@@ -15917,8 +15826,326 @@ def test_a_pointer_assigned_as_a_value_is_stored_then_reloaded_on_both_rails():
             _emits_compile_strictly(d, src, {"oracle": oracle_emit, "twin": twin_emit})
     for value, spelled in _PTRVALUE_SPELLED:
         assert _lowers_alike(exe, value) == _lowers_alike(exe, spelled), (value, spelled)
-    for src, why in _PTRVALUE_REFUSED:
+
+
+# CSUB-8: the splits the C subset audit recorded, closed alike on both rails. A store, an assignment value or a step
+# through the pointer a call returns, `h()->n = 1u` (the oracle lowered it, the twin refused it in every position);
+# `typeof` of a call -- its callee's declared return -- and of a `?:` -- its arms' common type -- (the twin lowered each,
+# the oracle refused it, and the twin's `typeof` of a call returning `int8_t` or `bool` was an `int`); `sizeof` of a call
+# to a <string.h> or <ctype.h> routine, its declared result (both had refused it, in different words). What stays
+# refused is refused in one set of words: `typeof` of a function designator (the twin had lowered it to a pointer its
+# verifier refused), and `sizeof` of a call to a routine whose result neither rail knows.
+_CSUB8_HDR = (
+    "#include <stdint.h>\n#include <stdbool.h>\n#include <string.h>\n#include <ctype.h>\n#include <stdlib.h>\n"
+    "struct t { uint32_t n; uint32_t m; };\nstruct p2 { int32_t x; int32_t y; };\n"
+    "static struct t g0 = {1, 2};\nstatic uint32_t buf[4];\n"
+    "static struct t *h(void){ return &g0; }\nstatic uint32_t *row(void){ return buf; }\n"
+    "static int64_t w(uint32_t x){ return -(int64_t)x; }\nstatic int8_t n8(uint32_t x){ return (int8_t)x; }\n"
+    "static double d(uint32_t x){ return x * 0.5; }\nstatic bool b(uint32_t x){ return x & 1u; }\n"
+    "static struct p2 mk(uint32_t x){ struct p2 r = {(int32_t)x, -1}; return r; }\n"
+    "int32_t proto(int32_t);\nint32_t proto(int32_t v){ return v - 1; }\n"
+)
+_CSUB8_LOWERED = tuple(
+    _CSUB8_HDR + "uint32_t f(uint32_t k){ " + body + " }\n"
+    for body in (
+        # through the pointer a call returns: a store, a compound one, a value, a step
+        "g0.n = 0u; g0.m = 0u; h()->n = k; h()->m += k; return g0.n + g0.m;",
+        "g0.n = 1u; g0.m = 2u; uint32_t r = (h()->n += k) + (h()->m = 3u); return r + g0.n + g0.m;",
+        "g0.n = k; g0.m = 2u; h()->m++; uint32_t a = ++h()->n; uint32_t c = h()->m--; return a + c + g0.m + g0.n;",
+        "buf[0] = 0; row()[1] = k; row()[2] = 7u; row()[2] += k; ++row()[0];"
+        " return buf[0] + buf[1] + buf[2] + (row()[3] = 5u);",
+        # `typeof` of a call: the callee's declared return
+        "__typeof__(w(k)) r = w(k); return (uint32_t)(r >> 40) + (uint32_t)_Generic(r, int64_t: 1, default: 2);",
+        "__typeof__(n8(k)) r = n8(k); return (uint32_t)(r >> 1) + (uint32_t)_Generic(r, int8_t: 1, default: 2);",
+        "__typeof__(d(k)) r = d(k); return (uint32_t)(r * 2.0) + (uint32_t)sizeof r;",
+        "__typeof__(b(k)) r = b(k); return (uint32_t)r + (uint32_t)_Generic(r, bool: 1, default: 2);",
+        "__typeof__(mk(k)) r = mk(k); return (uint32_t)r.x + (uint32_t)r.y;",
+        "__typeof__(row()) p = row(); p[k & 3u] = k; return buf[k & 3u] + (uint32_t)sizeof p;",
+        "__typeof__(proto(1)) r = proto((int32_t)k); return (uint32_t)(r >> 1);",
+        # ... and of a `?:`: its arms' common type
+        "__typeof__(k ? k : 1u) r = k; return r + 1u;",
+        "uint8_t a = (uint8_t)k, c = 2; __typeof__(k & 1u ? a : c) r = a; return (uint32_t)_Generic(r, int: 1, default: 2) + (uint32_t)r;",
+        "int32_t s = -3; __typeof__(k ? s : -1) r = s; return (uint32_t)(r >> 1) + k;",
+        "__typeof__(k ? buf : row()) p = buf; return *p + k;",
+        "double x = 1.5; __typeof__(k ? x : 1) r = x; return (uint32_t)(r * 2.0) + k;",
+        # `sizeof` of a call to a libc routine: its declared result
+        'char s[8] = "abc"; return (uint32_t)sizeof(strlen(s)) + (uint32_t)sizeof strcmp(s, s) + k;',
+        "char s[8]; return (uint32_t)sizeof(memcpy(s, s, 1)) + (uint32_t)sizeof(strchr(s, 'a')) + (uint32_t)sizeof(*strchr(s, 'a')) + k;",
+        "return (uint32_t)sizeof(toupper((int)k)) + (uint32_t)sizeof(memchr(\"ab\", 'a', 2)) + k;",
+    )
+)
+_CSUB8_REFUSED = tuple(
+    (_CSUB8_HDR + "uint32_t f(uint32_t k){ " + body + " }\n", why)
+    for body, why in (
+        ("typeof(w) *fp = w; return (uint32_t)fp(k);", TYPEOF_FN),
+        ("typeof(&w) fp = &w; return (uint32_t)fp(k);", TYPEOF_FN),
+        ("typeof(proto) *fp = proto; return (uint32_t)fp((int32_t)k);", TYPEOF_FN),
+        ("return (uint32_t)sizeof(malloc(4)) + k;", SIZEOF_CALL_UNKNOWN),
+    )
+)
+
+
+def test_the_recorded_splits_close_alike_on_both_rails():
+    """CSUB-8. A store, a compound store, an assignment value and a step through the pointer a call returns --
+    `h()->n = k`, `row()[i] += k`, `(h()->m = 3u)`, `++h()->n` -- lower alike: the oracle lowered each, the twin refused
+    each. `typeof` of a call is its callee's declared return (an `int64_t`, an `int8_t`, a `double`, a `bool`, a struct,
+    a pointer, a prototype's) and of a `?:` its arms' common type, as the value path types the select: the oracle had
+    refused both, and the twin had typed a call returning `int8_t` or `bool` as an `int`. `sizeof` of a call to a
+    <string.h> or <ctype.h> routine measures its declared result: both rails had refused it, in different words. Each
+    unit lowers alike, each rail's emit runs as Clang's build of the source and compiles as C11 strictly. `typeof` of a
+    function designator, which the twin had lowered to a pointer its own verifier refused, and `sizeof` of a call whose
+    callee declares no result, stay refused alike, in one set of words."""
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    with tempfile.TemporaryDirectory() as d:
+        for n, src in enumerate(_CSUB8_LOWERED):
+            assert _clang_c23_accepts(src) in (True, None), src[-300:]
+            summary, r, entry = _oracle(src)
+            assert " ok=1 " in summary, (src[-300:], summary)
+            if exe is None:
+                continue
+            path = os.path.join(d, f"s{n}.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (src[-300:], twin_summary, summary)
+            emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
+            for rail, emit in emits.items():
+                assert _equiv(src, emit, entry) == "MATCH", (rail, src[-300:], emit[-600:])
+            _emits_compile_strictly(d, src, emits)
+    for src, why in _CSUB8_REFUSED:
+        assert _clang_c23_accepts(src) in (True, None), src[-300:]
         _refused_alike(exe, src, why, phase="PARSE")
+
+
+# CSUB-7: an assignment or a step used as a value. A pointer member, element or `*pp` stepped as a value is its sum, the
+# pointer stored (CSUB-7a). An assignment to device storage -- a volatile object, a member of one, storage a volatile
+# member shares a struct with; by name, through a pointer, a loaded pointer or a cast -- gives the value stored,
+# converted to the object's type, and accesses the object once: C allows a re-read and does not require one (C11
+# 6.5.16p3 and its footnote), and Clang makes none (CSUB-7b). A prefix step that narrows gives the value it stored the
+# same way, a device bit-field steps as a compound assignment to it does, and a pointer member of device storage steps
+# by its pointee (CSUB-7c). Both rails had refused each as a follow-on, and re-read a named volatile object.
+_CSUB7_HDR = (
+    "#include <stdint.h>\n"
+    "struct t { uint32_t *p; uint32_t n; unsigned bf : 3; uint8_t c; };\n"
+    "struct u { volatile uint32_t n; uint32_t m; };\n"
+    "struct o { uint32_t a; struct t in; };\n"
+    "struct h { volatile struct t *q; };\n"
+    "struct m { volatile uint8_t a[4]; uint32_t n; };\n"
+    "struct vb { uint32_t n; volatile unsigned bf : 3; unsigned lo : 2; };\n"
+    "static uint32_t buf[4] = {1, 2, 3, 4};\n"
+)
+_CSUB7_LOWERED = tuple(
+    _CSUB7_HDR + "uint32_t f(uint32_t k){ " + body + " }\n"
+    for body in (
+        # CSUB-7a: a pointer stepped as a value
+        "struct t s = {buf}; uint32_t *r = (s.p += (k & 1u)); return (uint32_t)(r - buf) + k;",
+        "struct t s0 = {buf + 2}; struct t *t = &s0; uint32_t *r = (t->p -= 1); return *r + k;",
+        "uint32_t *v[2] = {buf, buf}; uint32_t *r = (v[1] += 2); return *r + k;",
+        "uint32_t *v[2] = {buf + 3, buf}; uint32_t **pp = v; uint32_t *r = (*pp -= 2); return *r + *v[0] + k;",
+        "volatile struct t s = {buf}; uint32_t *r = (s.p += 1); return *r + k;",
+        # CSUB-7b: device storage assigned as a value
+        "volatile struct t s = {0}; uint32_t r = (s.n = k + 1u); return r;",
+        "struct t s0 = {0}; volatile struct t *t = &s0; uint32_t r = (t->n += k); return r + s0.n;",
+        "struct t s0 = {0}; volatile struct t *t = &s0; uint32_t r = (t->bf = k); return r + s0.bf;",
+        "struct t s0 = {0}; volatile struct t *t = &s0; uint32_t r = (t->bf += k); return r;",
+        "struct t s0 = {0}; volatile struct t *t = &s0; uint32_t r = (t->c = k + 300u); return r;",
+        "struct u s0 = {0, 0}; struct u *t = &s0; uint32_t r = (t->m = k); return r + s0.m;",
+        "struct t s0 = {buf}; volatile struct t *t = &s0; uint32_t *r = (t->p = buf + 1); return *r + k;",
+        "volatile struct o s = {0}; uint32_t r = (s.in.n = k) + (s.in.bf = k); return r;",
+        "struct t s0 = {0}; struct h hh = {&s0}; uint32_t r = (hh.q->n = k) + (hh.q->bf += k); return r;",
+        "struct t s0 = {0}; volatile struct t *q0 = &s0; volatile struct t **qq = &q0; uint32_t r = ((*qq)->n = k);"
+        " return r;",
+        "volatile uint8_t a[4] = {0}; uint32_t r = (a[1] = k + 300u) + (a[2] += k); return r + a[1];",
+        "uint8_t b[4] = {0}; volatile uint8_t *p = b; uint32_t r = (*p = k) + (p[2] += k) + (*(p + 3) = k);"
+        " return r + b[2];",
+        "uint32_t b[2] = {0}; uint32_t r = (*(volatile uint32_t *)b = k) + (*(volatile uint32_t *)b += k); return r;",
+        "struct m s = {{0}, 0}; uint32_t r = (s.a[2] = k + 255u) + (s.a[1] += k); return r;",
+        "volatile struct t arr[2] = {0}; uint32_t r = (arr[1].n = k) + (arr[0].c += k); return r;",
+        "volatile uint16_t x = 0; uint32_t r = (x = k) + (x += 0x8000u); return r;",
+        "volatile float x = 0; float r = (x = (float)k * 0.5f); return (uint32_t)r;",
+        "volatile uint32_t *v[2] = {buf, buf}; volatile uint32_t *r = (v[1] = buf + 1); return *r + k;",
+        "struct t s0 = {0}; volatile struct t *t = &s0; t->p = buf; uint32_t *r = (t->p += 1); return *r + k;",
+        # CSUB-7c: a device step used as a value
+        "volatile struct t s = {0, k, k & 7u}; uint32_t r = ++s.bf; return r + s.n;",
+        "uint8_t b[4] = {0}; volatile uint8_t *c = b; b[0] = (uint8_t)k; uint32_t r = ++*c; return r + --c[1] + b[0];",
+        "volatile uint16_t x = (uint16_t)k; uint32_t a = --x; return a + ++x;",
+        "struct t s0 = {0}; volatile struct t *t = &s0; uint32_t a = t->bf++; return a + ++t->bf + --t->c;",
+        "struct t s0 = {buf + 1}; volatile struct t *t = &s0; uint32_t *r = t->p++; return *r + *++t->p + k;",
+        "struct t s0 = {buf}; struct h hh = {&s0}; uint32_t a = ++hh.q->c; uint32_t *r = hh.q->p++; return a + *r;",
+        # a volatile bit-field initialized: its unit read as the device sees it, a volatile access (CF-VOLBFINIT)
+        "struct vb s = {k, k & 7u, 1u}; return s.n + s.bf + s.lo;",
+        "struct vb s = {.bf = k & 7u, .lo = 2u}; uint32_t r = s.bf; return r + s.lo;",
+    )
+)
+# ... each value form's device accesses are its statement's: a plain store's value is the value stored, converted -- the
+# spelled statements' digest -- and a compound assignment, a bit-field's store or a step reads and writes the object as
+# its statement does, no read more (the summary's `mmio` loads and the emits' volatile accesses)
+_CSUB7_SPELLED = tuple(
+    (
+        _CSUB7_HDR + "uint32_t f(uint32_t k){ " + value + " }\n",
+        _CSUB7_HDR + "uint32_t f(uint32_t k){ " + spelled + " }\n",
+    )
+    for value, spelled in (
+        (
+            "volatile struct t s = {0}; uint32_t r = (s.n = k); return r;",
+            "volatile struct t s = {0}; s.n = k; uint32_t r = (uint32_t)k; return r;",
+        ),
+        (
+            "volatile struct t s = {0}; uint32_t r = (s.c = k); return r;",
+            "volatile struct t s = {0}; s.c = k; uint32_t r = (uint8_t)k; return r;",
+        ),
+        (
+            "struct u s0 = {0, 0}; struct u *q = &s0; uint32_t r = (q->m = k); return r + s0.m;",
+            "struct u s0 = {0, 0}; struct u *q = &s0; q->m = k; uint32_t r = (uint32_t)k; return r + s0.m;",
+        ),
+        (
+            "volatile uint32_t a[4] = {0}; uint32_t r = (a[1] = k); return r;",
+            "volatile uint32_t a[4] = {0}; a[1] = k; uint32_t r = (uint32_t)k; return r;",
+        ),
+        (
+            "uint32_t b[4] = {0}; volatile uint32_t *p = b; uint32_t r = (*p = k); return r + b[0];",
+            "uint32_t b[4] = {0}; volatile uint32_t *p = b; *p = k; uint32_t r = (uint32_t)k; return r + b[0];",
+        ),
+        (
+            "uint32_t b[4] = {0}; volatile uint32_t *p = b; uint32_t r = (p[2] = k); return r + b[2];",
+            "uint32_t b[4] = {0}; volatile uint32_t *p = b; p[2] = k; uint32_t r = (uint32_t)k; return r + b[2];",
+        ),
+        (
+            "uint32_t b[2] = {0}; uint32_t r = (*(volatile uint32_t *)b = k); return r;",
+            "uint32_t b[2] = {0}; *(volatile uint32_t *)b = k; uint32_t r = (uint32_t)k; return r;",
+        ),
+        (
+            "volatile uint16_t x = 0; uint32_t r = (x = k); return r;",
+            "volatile uint16_t x = 0; x = k; uint32_t r = (uint16_t)k; return r;",
+        ),
+    )
+)
+_CSUB7_ONE_ACCESS = tuple(
+    (
+        _CSUB7_HDR + "uint32_t f(uint32_t k){ " + value + " }\n",
+        _CSUB7_HDR + "uint32_t f(uint32_t k){ " + statement + " }\n",
+    )
+    for value, statement in (
+        (
+            "volatile struct t s = {0}; uint32_t r = (s.n += k); return r;",
+            "volatile struct t s = {0}; s.n += k; return k;",
+        ),
+        (
+            "volatile struct t s = {0}; uint32_t r = (s.c += k); return r;",
+            "volatile struct t s = {0}; s.c += k; return k;",
+        ),
+        (
+            "volatile struct t s = {0}; uint32_t r = (s.bf = k); return r;",
+            "volatile struct t s = {0}; s.bf = k; return k;",
+        ),
+        (
+            "volatile struct t s = {0}; uint32_t r = (s.bf += k); return r;",
+            "volatile struct t s = {0}; s.bf += k; return k;",
+        ),
+        (
+            "volatile struct t s = {0}; uint32_t r = ++s.bf; return r;",
+            "volatile struct t s = {0}; ++s.bf; return k;",
+        ),
+        (
+            "volatile struct t s = {0}; uint32_t r = --s.c; return r;",
+            "volatile struct t s = {0}; --s.c; return k;",
+        ),
+        (
+            "struct t s0 = {0}; volatile struct t *q = &s0; uint32_t r = (q->bf = k); return r;",
+            "struct t s0 = {0}; volatile struct t *q = &s0; q->bf = k; return k;",
+        ),
+        (
+            "struct t s0 = {0}; volatile struct t *q = &s0; uint32_t r = ++q->c; return r;",
+            "struct t s0 = {0}; volatile struct t *q = &s0; ++q->c; return k;",
+        ),
+        (
+            "volatile uint8_t a[4] = {0}; uint32_t r = (a[1] += k); return r;",
+            "volatile uint8_t a[4] = {0}; a[1] += k; return k;",
+        ),
+        (
+            "uint8_t b[4] = {0}; volatile uint8_t *p = b; uint32_t r = (*p += k); return r;",
+            "uint8_t b[4] = {0}; volatile uint8_t *p = b; *p += k; return k;",
+        ),
+        (
+            "uint8_t b[4] = {0}; volatile uint8_t *p = b; uint32_t r = ++p[1]; return r;",
+            "uint8_t b[4] = {0}; volatile uint8_t *p = b; ++p[1]; return k;",
+        ),
+        (
+            "struct t s0 = {0}; struct h hh = {&s0}; uint32_t r = (hh.q->bf += k); return r;",
+            "struct t s0 = {0}; struct h hh = {&s0}; hh.q->bf += k; return k;",
+        ),
+    )
+)
+# ... and what stays refused alike: a pointer member of an array element stepped (`t[i].p++`, CSUB-2)
+_CSUB7_REFUSED = (
+    (
+        _CSUB7_HDR
+        + "uint32_t f(uint32_t k){ struct t a[2] = {{buf}, {buf}}; uint32_t *r = a[1].p++; return *r + k; }\n",
+        "inc/dec of this lvalue form is a follow-on",
+    ),
+)
+
+
+def _summary_field(summary: str, key: str) -> str:
+    return dict(kv.split("=", 1) for kv in summary.split())[key]
+
+
+def _volatile_accesses(emit: str) -> int:
+    """The volatile accesses an emit spells (`*(volatile T *)...`), its comment lines aside."""
+    return len(
+        _VOL_ACCESS.findall("\n".join(l for l in emit.splitlines() if not _EMIT_COMMENT.match(l)))
+    )
+
+
+def test_an_assignment_or_a_step_used_as_a_value_steps_a_pointer_and_accesses_a_device_once_on_both_rails():
+    """CSUB-7. A pointer member, element or `*pp` stepped as a value is its sum, stored (7a). An assignment to device
+    storage used as a value -- a volatile object or member, a member of a struct holding volatile storage, an element
+    of a volatile array; by name, through a pointer, a loaded pointer, `(*qq)->m` or a cast -- gives the value stored,
+    converted to the object's type, and never reads the object again (7b): C allows that read and does not require it
+    (C11 6.5.16p3 and its footnote), and Clang makes none. A narrowing prefix step of device storage gives the value it
+    stored the same way, a device bit-field steps, and a pointer member of device storage steps by its pointee (7c).
+    Each unit lowers alike, each rail's emit runs as Clang's build of the source, compiles as C11 strictly and spells as
+    many volatile accesses as the other's. A plain store's value form lowers to its spelled statements' digest, the
+    store and then the value converted; a compound assignment's, a bit-field store's or a step's makes its statement's
+    device reads and volatile accesses and no more. Both rails had refused every form as a follow-on; the twin, reached,
+    had stored through a pointer rvalue to volatile storage with a byte copy, no volatile access. A pointer member of
+    an array element stepped stays refused alike. `cfront_csub7_values.c` runs as the original on each rail's emit
+    (`_PTRVALUE`), and each rail's linkable artifact of it, built as C11, returns what the original does."""
+    exe = _build_frontend(_session_build_dir()) if _CC else None
+    with tempfile.TemporaryDirectory() as d:
+        for n, src in enumerate(_CSUB7_LOWERED):
+            assert _clang_c23_accepts(src) in (True, None), src
+            summary, r, entry = _oracle(src)
+            if exe is None:
+                continue
+            path = os.path.join(d, f"v{n}.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (src, twin_summary, summary)
+            emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
+            for rail, emit in emits.items():
+                assert _equiv(src, emit, entry) == "MATCH", (rail, src, emit)
+            _emits_compile_strictly(d, src, emits)
+            _same_volatile_accesses(emits)
+        for value, spelled in _CSUB7_SPELLED:
+            assert _lowers_alike(exe, value) == _lowers_alike(exe, spelled), (value, spelled)
+        for value, statement in _CSUB7_ONE_ACCESS:
+            got, want = _lowers_alike(exe, value), _lowers_alike(exe, statement)
+            assert _summary_field(got, "mmio") == _summary_field(want, "mmio"), (value, got, want)
+            emits = [_oracle(s)[1] for s in (value, statement)]
+            counts = [_volatile_accesses("\n".join(r.emitted.values())) for r in emits]
+            if exe is not None:
+                for n, s in enumerate((value, statement)):
+                    path = os.path.join(d, f"a{n}.c")
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(s)
+                    counts.append(_volatile_accesses(_c_run(exe, path)[1]))
+            assert counts[0] == counts[1] and counts[2:] in ([], counts[:2]), (value, counts)
+        for src, why in _CSUB7_REFUSED:
+            _refused_alike(exe, src, why, phase="PARSE")
+        if exe is not None:
+            _linkable_c11_runs_as_the_original(d, "cfront_csub7_values.c", "csub7_values")
 
 
 # CSUB-2e: an object through a loaded pointer on the twin, as the oracle lowers it -- the address of a member of the
@@ -15960,25 +16187,11 @@ _LOADED_LOWERED = tuple(
         "uint32_t r = 0; for (s->t->arr[1] = 0; s->t->arr[1] < 3u; s->t->arr[1]++) r += s->t->arr[1]; return r + k;",
         "struct dv dv = {0, {1u, 2u}}; struct ds d0 = {&dv}; struct ds *d = &d0; volatile uint32_t *r = &d->d->r; *r = k;"
         " d->d->arr[1] = 3u; return dv.r + dv.arr[1];",
-    )
-)
-# ... and what stays the oracle's follow-on is refused for its reason: an assignment as a value into device storage
-# through a loaded pointer, whose reload would be a second access
-_LOADED_REFUSED = tuple(
-    (_LOADED_HDR + "uint32_t f(struct ds *d){ " + body + " }\n", why)
-    for body, why in (
-        (
-            "uint32_t r = (d->d->r = 5u); return r;",
-            "this lvalue form's assignment as a value is a follow-on",
-        ),
-        (
-            "uint32_t r = (d->d->arr[1] = 5u); return r;",
-            "this lvalue form's assignment as a value is a follow-on",
-        ),
-        (
-            "uint32_t r = (d->d->arr[1] += 5u); return r;",
-            "this lvalue form's compound assignment as a value is a follow-on",
-        ),
+        # an assignment as a value into device storage through a loaded pointer: the value stored, one access (CSUB-7b)
+        "struct dv dv = {0, {1u, 2u}}; struct ds d0 = {&dv}; struct ds *d = &d0; uint32_t r = (d->d->r = k);"
+        " return r + dv.r;",
+        "struct dv dv = {0, {1u, 2u}}; struct ds d0 = {&dv}; struct ds *d = &d0; uint32_t r = (d->d->arr[1] = k);"
+        " uint32_t q = (d->d->arr[0] += k); return r + q + dv.arr[1];",
     )
 )
 
@@ -15987,8 +16200,8 @@ def test_an_object_through_a_loaded_pointer_lowers_alike_on_both_rails():
     """CSUB-2e. Through a loaded pointer, both rails take the address of a struct, scalar, nested, pointer and volatile
     member, of a member array's element (of two dimensions too) and of a pointer element, and store, compound-assign,
     assign as a value and step a member array's element -- an `_Atomic` one as one atomic step -- in a for-step too. Each unit lowers alike, each rail's emit
-    runs as Clang's build of the source and compiles as C11 strictly; an assignment as a value into device storage is
-    refused alike, in the oracle's words."""
+    runs as Clang's build of the source and compiles as C11 strictly. An assignment as a value into device storage
+    through one -- refused alike until CSUB-7 -- gives the value stored."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
         for n, src in enumerate(_LOADED_LOWERED):
@@ -16005,8 +16218,6 @@ def test_an_object_through_a_loaded_pointer_lowers_alike_on_both_rails():
             for rail, emit in (("oracle", oracle_emit), ("twin", twin_emit)):
                 assert _equiv(src, emit, entry) == "MATCH", (rail, src, emit)
             _emits_compile_strictly(d, src, {"oracle": oracle_emit, "twin": twin_emit})
-    for src, why in _LOADED_REFUSED:
-        _refused_alike(exe, src, why, phase="PARSE")
 
 
 # CSUB-2's close-out: `j->pa[k][i]` -- a subscript of the pointer an element of a member array of pointers holds
@@ -16465,13 +16676,18 @@ _CKD_LOWERED = tuple(
         "uint32_t r = 0, n = 0; for (uint32_t i = 0; i < 40u; i++) if (!ckd_mul(&r, k + 1u, i * 100000u)) n++;"
         " return n + r;",
         "int r; return __builtin_add_overflow((int)k, 1, &r) ? 0u : (uint32_t)r;",
+        # a result through a pointer to volatile storage: a device store, ordered as one (CSUB-8)
+        "volatile uint32_t r; bool o = ckd_add(&r, k, 4000000000u); return r + (uint32_t)o;",
+        "uint32_t b[2] = {0}; volatile uint32_t *p = b; bool o = ckd_mul(p, k, 7u); return b[0] + (uint32_t)o;",
+        "volatile uint8_t r; return ckd_add(&r, k, 200u) ? 1u + r : (uint32_t)r;",
+        "struct acc a = {0, 0}; volatile uint32_t *q = &a.total; bool o = ckd_mul(q, k, k); return a.total + (uint32_t)o;",
     )
 )
 _CKD_OPERANDS = (
     "an overflow builtin takes two integers and a pointer to an integer, none of them a bool"
 )
-# ... and what the builtins' constraints refuse is refused alike, as Clang refuses it -- but a result through a
-# pointer to volatile storage, which Clang takes and both rails leave to a follow-on (a device access)
+# ... and what the builtins' constraints refuse is refused alike, as Clang refuses it -- a result through a pointer to
+# `_Atomic` storage too
 _CKD_REFUSED = tuple(
     (_CKD_HDR + "uint32_t f(uint32_t k){ " + body + " }\n", why)
     for body, why in (
@@ -16484,11 +16700,7 @@ _CKD_REFUSED = tuple(
         ("uint32_t r; return ckd_add(r, k, 1u);", _CKD_OPERANDS),
         (
             "_Atomic uint32_t r; return ckd_add(&r, k, 1u);",
-            "an overflow builtin's result through a pointer to volatile or atomic storage is a follow-on",
-        ),
-        (
-            "volatile uint32_t r; return ckd_add(&r, k, 1u);",
-            "an overflow builtin's result through a pointer to volatile or atomic storage is a follow-on",
+            "an overflow builtin's result through a pointer to atomic storage is refused, as Clang refuses it",
         ),
     )
 )
@@ -16499,8 +16711,10 @@ def test_checked_arithmetic_is_the_overflow_builtin_on_both_rails():
     overflow builtins they are: of signed, unsigned, narrow and wide operands and results, of mixed types, into a
     local, a member, a member through a pointer and a global, in a condition and a loop, and the builtin by its own
     name. Each unit lowers alike and R18 clean, each rail's emit runs as Clang's build of the source -- the wrapped
-    result and the overflow flag -- and compiles as C11 strictly. What the builtins' constraints refuse is refused
-    alike, as Clang refuses it; a result through a pointer to volatile storage, which Clang takes, is a follow-on."""
+    result and the overflow flag -- and compiles as C11 strictly. A result through a pointer to volatile storage, which
+    Clang takes and both rails had left to a follow-on, is a device store, its claim ordered as one (CSUB-8). What the
+    builtins' constraints refuse is refused alike, as Clang refuses it, a result through a pointer to `_Atomic` storage
+    too."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
         for n, src in enumerate(_CKD_LOWERED):
@@ -16513,6 +16727,13 @@ def test_checked_arithmetic_is_the_overflow_builtin_on_both_rails():
                 src,
                 summary,
             )
+            ckd = [
+                cl
+                for fn in r.lowered.functions.values()
+                for cl in fn.claims
+                if cl.op.endswith("_overflow")
+            ]
+            assert all((cl.domain == Domain.MMIO) == ("volatile" in src) for cl in ckd), (src, ckd)
             if exe is None:
                 continue
             path = os.path.join(d, f"k{n}.c")
@@ -16525,7 +16746,7 @@ def test_checked_arithmetic_is_the_overflow_builtin_on_both_rails():
                 assert _equiv(src, emit, entry) == "MATCH", (rail, src, emit)
             _emits_compile_strictly(d, src, {"oracle": oracle_emit, "twin": twin_emit})
     for src, why in _CKD_REFUSED:
-        assert _clang_c23_accepts(src) in (False, None) or "volatile" in src, src
+        assert _clang_c23_accepts(src) in (False, None), src
         _refused_alike(exe, src, why, phase="PARSE")
 
 
@@ -16916,14 +17137,26 @@ _CAST64_LOWERED = (
     "uint64_t f(uint32_t k){ _Alignas(8) uint8_t buf[16] = {0}; *at(buf, 8u) = k; *at2(buf) = 3u;"
     " return *at(buf, 8u) + *at2(buf) + (uint64_t)*at3(buf); }\n",
 )
+# ... and an order read at run time -- a variable, a local named as an order, an expression of one -- which Clang honours
+# as it finds it: the claim's immediate is ORDER_RUNTIME and the value a read after its operands, the emit spelling it as
+# the source does (CSUB-8; both rails had refused it as a follow-on)
+_ATOMX_RUNTIME = tuple(
+    _ATOMX_HDR + "uint32_t f(uint32_t k){ _Atomic uint32_t a = k; uint32_t e = k; " + body + " }\n"
+    for body in (
+        "int mo = (int)(k & 1u) * 2; return atomic_load_explicit(&a, mo);",
+        "int memory_order_acquire = 2; return atomic_load_explicit(&a, memory_order_acquire);",
+        "return atomic_load_explicit(&a, memory_order_acquire | 0);",
+        "memory_order m = (k & 1u) ? memory_order_release : memory_order_relaxed; atomic_store_explicit(&a, 9u, m);"
+        " return atomic_fetch_add_explicit(&a, k, m) + a;",
+        "bool s = atomic_compare_exchange_strong_explicit(&a, &e, 1u, memory_order_seq_cst, (int)(k & 2u));"
+        " return (uint32_t)s + e + a;",
+        "memory_order f = memory_order_relaxed; memory_order g = memory_order_acq_rel;"
+        " bool w = atomic_compare_exchange_weak_explicit(&a, &e, 7u, g, f); return (uint32_t)w + a;",
+    )
+)
 _ATOMX_REFUSED = tuple(
     (_ATOMX_HDR + "uint32_t f(uint32_t k){ _Atomic uint32_t a = k; uint32_t e = k; " + body + " }\n", why)
     for body, why in (
-        ("int mo = (int)(k & 1u); return atomic_load_explicit(&a, mo);", ATOMIC_ORDER_CONST),
-        ("int memory_order_acquire = 2; return atomic_load_explicit(&a, memory_order_acquire);", ATOMIC_ORDER_CONST),
-        ("return atomic_load_explicit(&a, memory_order_acquire | 0);", ATOMIC_ORDER_CONST),
-        ("return atomic_compare_exchange_strong_explicit(&a, &e, 1u, memory_order_seq_cst, (int)k);",
-         ATOMIC_ORDER_CONST),
         ("return atomic_load_explicit(&a, memory_order_release);", ATOMIC_ORDER_INVALID),
         ("return atomic_load_explicit(&a, memory_order_acq_rel);", ATOMIC_ORDER_INVALID),
         ("atomic_store_explicit(&a, 1u, memory_order_acquire); return e;", ATOMIC_ORDER_INVALID),
@@ -16954,8 +17187,10 @@ def test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build():
     a name, a parenthesized or `+` name, `__ATOMIC_*` or an integer, through a pointer a function returns, beside the
     fences, as `bcir_ring.c` writes them. Each rail's emit runs as Clang's build of the source and compiles as C11
     strictly -- a cast to `word *`, a `unsigned long long *` or a `const long long *` among them, which the oracle's
-    emit had spelled `(uint64_t *)` beside a temp declared as the source names it. And `bcir_ring.c` itself lowers to
-    one digest on both rails, R18 clean."""
+    emit had spelled `(uint64_t *)` beside a temp declared as the source names it. An order read at run time -- a
+    variable, a local named as an order, an expression of one -- lowers alike too, its immediate ORDER_RUNTIME and its
+    value a read of the claim, spelled as the source does (CSUB-8; refused alike as a follow-on until then). And
+    `bcir_ring.c` itself lowers to one digest on both rails, R18 clean."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
         for n, src in enumerate(_ATOMX_LOWERED + _CAST64_LOWERED):
@@ -16991,6 +17226,41 @@ def test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build():
                 assert found == spelled, (rail, found, spelled)
                 assert _equiv(src, emit, entry) == "MATCH", (rail, src[-300:])
             _emits_compile_strictly(d, src, {"oracle": oracle_emit, "twin": twin_emit})
+        for n, src in enumerate(_ATOMX_RUNTIME):
+            assert _clang_c23_accepts(src) in (True, None), src
+            summary, r, entry = _oracle(src)
+            assert " ok=1 " in summary, (src[-300:], summary)
+            runtime = [
+                cl
+                for fn in r.lowered.functions.values()
+                for cl in fn.claims
+                if cl.op.startswith("c.c11atom.") and ORDER_RUNTIME in cl.imm
+            ]
+            assert runtime, src[-300:]
+            if exe is None:
+                continue
+            path = os.path.join(d, f"t{n}.c")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            twin_summary, twin_emit = _c_run(exe, path)
+            assert twin_summary == summary, (src[-300:], twin_summary, summary)
+            emits = {"oracle": "\n".join(r.emitted.values()), "twin": twin_emit}
+            # a run-time order is spelled as the source holds it, never as a named order: the explicit calls name the
+            # claims' constant orders and a local named as one, nothing more
+            spelled = sorted(
+                [_MEMORY_ORDERS[o] for cl in runtime for o in cl.imm if o != ORDER_RUNTIME]
+                + re.findall(r"int (memory_order_[a-z_]+) =", src)
+            )
+            for rail, emit in emits.items():
+                found = sorted(
+                    o
+                    for ln in emit.splitlines()
+                    if "_explicit(" in ln
+                    for o in re.findall(r"memory_order_[a-z_]+", ln)
+                )
+                assert found == spelled, (rail, found, spelled)
+                assert _equiv(src, emit, entry) == "MATCH", (rail, src[-300:], emit[-600:])
+            _emits_compile_strictly(d, src, emits)
     ring = open(os.path.join(_C, "bcir_ring.c"), encoding="utf-8").read()
     rsum = _summary_line(
         compile_unit(ring, check_clang=False, search_paths=[_C], filename="bcir_ring.c")
@@ -17008,8 +17278,7 @@ def test_the_explicit_order_atomics_lower_alike_and_run_as_clangs_build():
 
 
 def test_an_explicit_order_atomic_is_refused_alike_where_its_order_or_its_operands_are_wrong():
-    """CSUB-4. An explicit-order generic's memory order is a constant on both rails -- a variable, a local named as an
-    order and an expression of one are refused, a follow-on -- and one the operation takes (C11 7.17.7): a load no
+    """CSUB-4. An explicit-order generic's constant memory order is one the operation takes (C11 7.17.7): a load no
     release or acq_rel, a store no consume, acquire or acq_rel, a compare-exchange's failure order no release or
     acq_rel, no value past seq_cst. Clang only warns of those (`-Watomic-memory-ordering`); their behaviour is
     undefined. A generic of any other number of operands, explicit or implicit, is refused in CF-ARGC's words: the
@@ -17470,9 +17739,18 @@ _ATOMIC_FLAG_LOWERED = (
         "  return r + (uint32_t)first * 11u + (uint32_t)second * 17u + (uint32_t)sizeof(atomic_flag) * 13u\n"
         "         + (uint32_t)sizeof(struct ring) * 19u; }\n"
     ),
+    # an order read at run time, a variable's (CSUB-8; refused alike as a follow-on until then)
+    (
+        "#include <stdint.h>\n#include <stdbool.h>\n#include <stdatomic.h>\n"
+        "static atomic_flag lock = ATOMIC_FLAG_INIT;\n"
+        "uint32_t f(uint32_t k){ atomic_flag *l = &lock;\n"
+        "  memory_order o = (k & 1u) ? memory_order_release : memory_order_seq_cst;\n"
+        "  bool was = atomic_flag_test_and_set_explicit(l, (k & 2u) ? memory_order_acquire : memory_order_relaxed);\n"
+        "  atomic_flag_clear_explicit(l, o); return (uint32_t)was * 3u + k; }\n"
+    ),
 )
-# ... refused alike, in the oracle's words: an order a clear does not take, a variable order, and a call of either
-# operation with as many arguments as the other form has
+# ... refused alike, in the oracle's words: an order a clear does not take, and a call of either operation with as many
+# arguments as the other form has
 _ATOMIC_FLAG_REFUSED = tuple(
     (
         "#include <stdint.h>\n#include <stdatomic.h>\nstatic atomic_flag f = ATOMIC_FLAG_INIT;\n"
@@ -17482,7 +17760,6 @@ _ATOMIC_FLAG_REFUSED = tuple(
     for call, why in (
         ("atomic_flag_clear_explicit(&f, memory_order_acquire)", "a memory order this atomic operation does not take"),
         ("atomic_flag_clear_explicit(&f, memory_order_acq_rel)", "a memory order this atomic operation does not take"),
-        ("atomic_flag_clear_explicit(&f, o)", "an atomic operation's memory order is a constant"),
         ("atomic_flag_clear()", "too few arguments to function call"),
         ("atomic_flag_test_and_set_explicit(&f)", "too few arguments to function call"),
         ("atomic_flag_test_and_set(&f, memory_order_relaxed)", "too many arguments to function call"),
@@ -17733,22 +18010,13 @@ _CSUB5G_STEPS = tuple(
         "uint32_t f(uint32_t x){ struct J j = { text + 2, text + 8, 0u }; return (uint32_t)(j.p - text) + (x & 0u); }\n",
     )
 )
-#: ... and of a volatile or a device's object, a re-read: refused alike, as a scalar's narrowing step is
-_CSUB5G_STEP_REFUSED = (
-    (
-        _CSUB5G_HEAD + "uint32_t f(volatile struct J *j){ j->p++; return 0u; }\n",
-        "inc/dec of this lvalue form is a follow-on",
-    ),
-    (
-        _CSUB5G_HEAD
-        + "struct D { volatile struct J *pj; };\nuint32_t f(struct D *d){ d->pj->p++; return 0u; }\n",
-        "inc/dec of this lvalue form is a follow-on",
-    ),
-    (
-        _CSUB5G_HEAD
-        + "uint32_t f(uint32_t x){ volatile struct J j; j.p = text; j.p++; return x; }\n",
-        "inc/dec of this lvalue form is a follow-on",
-    ),
+#: ... and of a volatile or a device's object: one read, the sum, one write, its value needing no re-read -- refused alike
+#: until CSUB-7 (CSUB-7c)
+_CSUB5G_STEP_DEVICE = (
+    _CSUB5G_HEAD + "uint32_t f(volatile struct J *j){ j->p++; return 0u; }\n",
+    _CSUB5G_HEAD
+    + "struct D { volatile struct J *pj; };\nuint32_t f(struct D *d){ d->pj->p++; return 0u; }\n",
+    _CSUB5G_HEAD + "uint32_t f(uint32_t x){ volatile struct J j; j.p = text; j.p++; return x; }\n",
 )
 #: R18 over every function: recursion the entry never reaches, a self-call and a mutual pair, beside a unit of two
 #: roots that is sound and one calling a declared function the linker resolves (a typed external edge)
@@ -17774,8 +18042,8 @@ _CSUB5G_LIBC = (
 def test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails():
     """CSUB-5g. A step of a pointer member, `j->p++`, steps it by its pointee, as `j->p += 1` does: one read, the sum,
     one write, its value the old pointer or the new one. Both rails had refused it (`inc/dec of this lvalue form is a
-    follow-on`), and the build tool's JSON reader steps its cursor so. Of a volatile or a device's object it stays
-    refused alike. On the twin a `char *` member had loaded as an `int8_t *`, which no compiler compares with the
+    follow-on`), and the build tool's JSON reader steps its cursor so. Of a volatile or a device's object it lowers
+    alike too, since CSUB-7. On the twin a `char *` member had loaded as an `int8_t *`, which no compiler compares with the
     `char *` beside it. Each form lowers alike, runs as the host compiler's build on both rails and compiles as C11
     strictly. R18 now holds every function of a unit on the oracle as on the twin: the composite plan reached only
     what the entry calls, so recursion elsewhere lowered clean on the oracle alone. `strerror`, `realpath` and
@@ -17801,18 +18069,8 @@ def test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails():
             for rail, emit in (("oracle", oracle_emit), ("twin", twin_emit)):
                 assert _equiv(r.source, emit, entry) == "MATCH", (rail, src[-300:], emit[-500:])
             _emits_compile_strictly(d, r.source, {"oracle": oracle_emit, "twin": twin_emit})
-        for n, (src, why) in enumerate(_CSUB5G_STEP_REFUSED):
-            assert _oracle_refusal(src) == why, (src, _oracle_refusal(src))
-            if exe is None:
-                continue
-            path = os.path.join(d, f"r{n}.c")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(src)
-            run = subprocess.run([exe, path], capture_output=True, text=True)
-            assert run.returncode > 0 and why in run.stdout + run.stderr, (
-                src[-200:],
-                run.stdout[:300],
-            )
+        for src in _CSUB5G_STEP_DEVICE:
+            assert " ok=1 " in _lowers_alike(exe, src), src[-200:]
         cc = _build_bcir_cc(_session_build_dir()) if _CC else None
         for n, (src, ok) in enumerate(_CSUB5G_R18):
             summary = _summary_line(compile_unit(src, check_clang=False))
@@ -18288,6 +18546,25 @@ _STEP_LOWERED = tuple(
     )
 )
 # ... and a step neither rail lowers is refused for one reason on both: never a part of it lowered, the rest dropped
+# A store through the pointer a call returns, in a step: a recorded split until CSUB-8, where the twin read the step
+# only in part and refused it. Both rails lower it now as a statement, alike -- the twin's step had taken it down the
+# value path, storing it and reloading it, until its piece test knew a call's base.
+_STEP_CALLED = tuple(
+    _STEP_HDR
+    + "static struct t gt;\nstatic struct t *h(void){ return &gt; }\nstatic uint32_t *row(void){ return buf; }\n"
+    + "uint32_t f(uint32_t k){ uint32_t r = 0, x = 0; gt.n = 5u; "
+    + step
+    + " return r + k + gt.n + buf[0] + gt.b; }\n"
+    for step in (
+        "for (; x < 2u; x++, h()->n = 1u) r++;",
+        "for (; x < 2u; x++, h()->n += 2u) r++;",
+        "for (; x < 2u; x++, h()->n++) r++;",
+        "for (; x < 2u; x++, ++h()->n) r++;",
+        "for (; x < 3u; row()[x] = 7u, x++) r++;",
+        "for (; x < 2u; h()->n -= 1u, x++) r++;",
+        "for (; x < 2u; x++, h()->b = 3u) r++;",
+    )
+)
 _STEP_REFUSED = (
     # the step of a pointer to a row, which neither rail steps by the row (CSUB-2d)
     (
@@ -18303,11 +18580,12 @@ def test_a_for_step_store_is_a_statement_on_both_rails():
     """CF-STEP. A for-step lowers as a statement on both rails: a store to a member, through a pointer member, a narrow
     or bit-field member, an element and an element of an array of pointers, `*p` and `*pp`, a volatile object's, a
     global's, a step of several pieces, an `( E ) OP= v` -- and an unbraced statement after a condition, `else` or
-    `do` is a statement start to CF-PAREN's pass. Each unit lowers alike, each rail's emit runs as Clang's build of
-    the source and compiles as C11 strictly; a step neither rail lowers is refused for one reason on both."""
+    `do` is a statement start to CF-PAREN's pass, and (since CSUB-8) a store through the pointer a call returns. Each
+    unit lowers alike, each rail's emit runs as Clang's build of the source and compiles as C11 strictly; a step
+    neither rail lowers is refused for one reason on both."""
     exe = _build_frontend(_session_build_dir()) if _CC else None
     with tempfile.TemporaryDirectory() as d:
-        for n, src in enumerate(_STEP_LOWERED):
+        for n, src in enumerate((*_STEP_LOWERED, *_STEP_CALLED)):
             assert _clang_c23_accepts(src) in (True, None), src
             summary, r, entry = _oracle(src)
             if exe is None:
@@ -18323,15 +18601,6 @@ def test_a_for_step_store_is_a_statement_on_both_rails():
             _emits_compile_strictly(d, src, {"oracle": oracle_emit, "twin": twin_emit})
     for src, why in _STEP_REFUSED:
         _refused_alike(exe, src, why, phase="PARSE")
-    # a step the twin reads only part of is refused, never lowered without the rest: a store through a call's result,
-    # `h()->n = 1u`, which the twin takes in no position (the oracle lowers it, a recorded split)
-    partial = _STEP_HDR + (
-        "struct t *h(void);\nuint32_t f(uint32_t k){ uint32_t r = 0, x = 0; for (; x < 2u; x++, h()->n = 1u) r++;"
-        " return r + k; }\n"
-    )
-    assert _oracle_refusal(partial) == "", partial
-    if exe is not None:
-        assert _twin_line(exe, partial) == (1, "PARSE-ERR )"), _twin_line(exe, partial)
 
 
 # CF-TYPEOFARR: `typeof` of an array object is the array it is, on both rails, each as Clang builds it. The twin had
@@ -18553,17 +18822,20 @@ def test_typeof_of_an_array_object_is_the_array_on_both_rails():
     for src, why in _TYPEOF_REFUSED:
         assert _clang_c23_accepts(src) in (True, None), src
         _refused_alike(exe, src, why, phase="PARSE")
-    # an operand `sizeof`'s walk refuses -- a function designator, a call of an undeclared function -- keeps the twin's
-    # own typing, as before: never refused in `sizeof`'s words. (Both are a split the guide records: the oracle refuses
-    # `typeof` of a call or a function designator as not yet supported.)
+    # an operand `sizeof`'s walk refuses is never refused in `sizeof`'s words. A function designator is refused alike,
+    # in CSUB-8's words (the twin had lowered it to a pointer its own verifier refused); a call of an undeclared
+    # function keeps the twin's own typing, a split the guide records (the oracle refuses `typeof` of that call).
+    _refused_alike(
+        exe,
+        _TYPEOF_H + "static uint32_t g(uint32_t x){ return x + 1u; }\n"
+        "uint32_t f(uint32_t k){ __typeof__(g) *fp = g; return fp(k); }\n",
+        TYPEOF_FN,
+        phase="PARSE",
+    )
     if exe is not None:
-        for body in (
-            "static uint32_t g(uint32_t x){ return x + 1u; }\n"
-            "uint32_t f(uint32_t k){ __typeof__(g) *fp = g; return fp(k); }\n",
-            "uint32_t f(uint32_t k){ __typeof__(nofn(k)) v = 3; return v + k; }\n",
-        ):
-            _rc, line = _twin_line(exe, _TYPEOF_H + body)
-            assert line.startswith("funcs=") and "sizeof" not in line, (body, line)
+        body = "uint32_t f(uint32_t k){ __typeof__(nofn(k)) v = 3; return v + k; }\n"
+        _rc, line = _twin_line(exe, _TYPEOF_H + body)
+        assert line.startswith("funcs=") and "sizeof" not in line, (body, line)
 
 
 # CF-GARRAY: file-scope arrays and character tables pass through cfront as local ones do. Each function writes the

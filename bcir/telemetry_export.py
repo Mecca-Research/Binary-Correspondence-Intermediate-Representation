@@ -72,6 +72,24 @@ _MAX_REDFISH_VALUES = 1 << 16
 _MAX_REDFISH_NAME_BYTES = 1024
 _MAX_REDFISH_NUMBER_BYTES = 128
 
+#: The bounded reader's limits for a BMC's MetricReport: the one reader both rails read it through
+#: (`asn1.jer_bounded.scan`, and `bcir_jer` under `bcir_prom_redfish_read` in runtime/c/bcir_prom.c, which states
+#: the same figures). A report is shallow -- the report, MetricValues, an entry, Oem, BCIR -- so 16 levels leave a
+#: foreign BMC room; 2**16 elements is `_MAX_REDFISH_VALUES`, a number is at most `_MAX_REDFISH_NUMBER_BYTES` long
+#: and an integer at most 40 digits (so one past int64 is read, and skipped, rather than refusing the report).
+REDFISH_LIMITS = {
+    "input_bytes": _MAX_REDFISH_JSON_BYTES,
+    "depth": 16,
+    "nodes": 1 << 20,
+    "members": 4096,
+    "elements": _MAX_REDFISH_VALUES,
+    "string_bytes": 1 << 16,
+    "number_bytes": _MAX_REDFISH_NUMBER_BYTES,
+    "integer_digits": 40,
+    "exponent_magnitude": 4096,
+    "work": 1 << 26,
+}
+
 # The Prometheus metric-name charset: [a-zA-Z_:][a-zA-Z0-9_:]*  (label names: no ':').
 _PROM_NAME_RE = re.compile(r"[^a-zA-Z0-9_:]")
 _PROM_FIRST_RE = re.compile(r"^[^a-zA-Z_:]")
@@ -865,26 +883,44 @@ def parse_redfish_metric_report(report_json) -> list[Reading]:
 
 
 def _coerce_json(report_json):
-    """Accept a dict or bounded strict JSON text/bytes and return the parsed object."""
+    """Accept a dict, or JSON text or bytes read through the bounded reader both rails share (`REDFISH_LIMITS`:
+    depth, nodes, members, elements, string and number lengths, work, no escaped lone surrogate), then UTF-8, then
+    strict JSON (no duplicate key, no NaN or Infinity); return the parsed object."""
     if isinstance(report_json, str):
-        return strict_json_loads(
-            report_json, "Redfish MetricReport", max_bytes=_MAX_REDFISH_JSON_BYTES
-        )
-    if isinstance(report_json, (bytes, bytearray)):
-        if len(report_json) > _MAX_REDFISH_JSON_BYTES:
-            raise ValueError("Redfish MetricReport exceeds the JSON byte limit")
         try:
-            text = bytes(report_json).decode("utf-8")
+            raw = report_json.encode("utf-8")
         except UnicodeError as exc:
             raise ValueError("Redfish MetricReport is not UTF-8") from exc
-        return strict_json_loads(text, "Redfish MetricReport", max_bytes=_MAX_REDFISH_JSON_BYTES)
-    return report_json
+    elif isinstance(report_json, (bytes, bytearray)):
+        raw = bytes(report_json)
+    else:
+        return report_json
+    if len(raw) > _MAX_REDFISH_JSON_BYTES:
+        raise ValueError("Redfish MetricReport exceeds the JSON byte limit")
+    from .asn1.jer_bounded import JerLimits, scan  # lazy: the reader is a large import
+
+    scan(raw, JerLimits(**REDFISH_LIMITS))  # its refusal is an Asn1Error, a ValueError
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError as exc:
+        raise ValueError("Redfish MetricReport is not UTF-8") from exc
+    return strict_json_loads(text, "Redfish MetricReport", max_bytes=_MAX_REDFISH_JSON_BYTES)
+
+
+#: A `MetricValue` string's number: ECMA-404's grammar (section 8), ASCII, between JSON's white space. Python's
+#: `int()` and `float()` read a larger language -- `1_000`, digits of other scripts, `+5`, `007`, `infinity`, Unicode
+#: spaces -- so a BMC's string was a number by whatever the host's conversion accepted, which a native reader could
+#: only copy by copying the host (docs/security/laws.md: a wire format is never read by a host-language parser).
+_REDFISH_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", re.ASCII)
+_JSON_SPACE = " \t\r\n"
 
 
 def _parse_redfish_value(raw):
-    """Parse a Redfish ``MetricValue`` (a string) into an int or float, or ``None`` if it is
-    missing / non-numeric. Prefers int when the string is an integer literal (so a counter
-    round-trips as an int, not ``1.0``)."""
+    """Parse a Redfish ``MetricValue`` into an int or float, or ``None`` if it is missing / non-numeric. A string is
+    read by ECMA-404's number grammar between JSON white space (`_REDFISH_NUMBER`), no other spelling; an integer
+    literal (no fraction, no exponent) stays an int (so a counter round-trips as an int, not ``1.0``), within 64
+    bits, and any other is the double nearest it, finite. A JSON number the report carries is the same, as
+    `json.loads` gave it."""
     if raw is None:
         return None
     if isinstance(raw, bool):
@@ -895,16 +931,11 @@ def _parse_redfish_value(raw):
         return raw if math.isfinite(raw) else None
     if not isinstance(raw, str) or len(raw.encode("utf-8")) > _MAX_REDFISH_NUMBER_BYTES:
         return None
-    s = raw.strip()
-    if not s:
+    s = raw.strip(_JSON_SPACE)
+    if not _REDFISH_NUMBER.fullmatch(s):
         return None
-    try:
+    if not any(c in s for c in ".eE"):
         value = int(s)
         return value if -(1 << 63) <= value < (1 << 63) else None
-    except ValueError:
-        pass
-    try:
-        value = float(s)
-        return value if math.isfinite(value) else None
-    except ValueError:
-        return None
+    value = float(s)  # the grammar's text: float() is the correctly rounded reading of exactly it
+    return value if math.isfinite(value) else None

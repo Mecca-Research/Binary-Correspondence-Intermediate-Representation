@@ -393,6 +393,26 @@ def test_redfish_parse_empty_and_garbage_does_not_crash():
     assert parse_redfish_metric_report([1, 2, 3]) == []  # not a report dict
 
 
+def test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone():
+    """A `MetricValue` string is a number by ECMA-404's grammar between JSON white space, never by what Python's
+    `int()` or `float()` accept: an underscore, a digit of another script, a leading plus or zero, a word, a Unicode
+    space or a hexadecimal spelling is no number, and the reading is skipped as any non-numeric cell is."""
+    read = {
+        "42": 42, "-7": -7, "-0": 0, "0": 0, "2.5": 2.5, "1e3": 1000.0, "1E-2": 0.01, "-0.0": -0.0, " 12\t": 12,
+        "9223372036854775807": (1 << 63) - 1, "9223372036854775808": None, "1e309": None, "1_000": None,
+        "\u0663": None, "+5": None, "007": None, "0x10": None, "infinity": None, "NaN": None, "1.": None, ".5": None,
+        "\u00a012": None, "12\u2003": None, "1e": None, "": None, "-": None,
+    }  # fmt: skip
+    report = {
+        "MetricValues": [{"MetricId": f"m{k}", "MetricValue": text} for k, text in enumerate(read)]
+    }
+    got = {r.name: r.value for r in parse_redfish_metric_report(report)}
+    for k, (text, want) in enumerate(read.items()):
+        assert got.get(f"m{k}") == want, (text, got.get(f"m{k}"), want)
+        if want is not None:
+            assert type(got[f"m{k}"]) is type(want), text  # an integer literal stays an int
+
+
 def test_redfish_parser_rejects_ambiguous_or_unbounded_input_and_skips_poison():
     """The BMC boundary is strict JSON and bounded work; malformed OEM trees and
     non-finite/oversized values cannot poison a telemetry snapshot."""

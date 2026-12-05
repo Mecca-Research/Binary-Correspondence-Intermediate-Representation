@@ -11,7 +11,7 @@ of hand-transcribed into Python.
 """
 
 from .lexer import Asn1SyntaxError, tokenize
-from .lower import Asn1SemanticError, LoweredModule, compile_module, lower
+from .lower import Asn1SemanticError, LoweredModule, compile_module, lower, lower_modules
 from .parser import parse_module, parse_modules
 from .printer import print_module
 
@@ -21,6 +21,7 @@ __all__ = [
     "LoweredModule",
     "compile_module",
     "lower",
+    "lower_modules",
     "parse_module",
     "parse_modules",
     "print_module",

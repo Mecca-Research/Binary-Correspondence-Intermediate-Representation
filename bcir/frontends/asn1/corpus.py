@@ -1,0 +1,739 @@
+"""IF-1: the real-world grammar corpus -- public protocol modules as front-end conformance input.
+
+Every module either compiles to a stable type-inventory digest or is refused naming the construct
+(`docs/BCIR_INTERFACE_PHASE_ROADMAP.md`, IF-1). The corpus is pinned, never trusted:
+
+- `testdata/corpus/MANIFEST.json` names each source -- its URL, the SHA-256 of the octets fetched
+  from it, its license and the modules extracted from it. A source whose code components may be
+  redistributed (the IETF Trust's Simplified BSD License for code components, TLP section 4.e,
+  which every RFC since November 2008 carries) has its modules vendored under
+  `testdata/corpus/<source>/`, each pinned by its own SHA-256; an older source, whose
+  redistribution is unclear, is fetched at use time by its pinned URL and digest
+  (`tools/asn1/corpus.py --fetch`), never vendored.
+- `testdata/corpus/CENSUS.json` is the census: per module, the type-inventory digest it compiles
+  to, or the front end's first refusal and the construct it names. A change to the front end that
+  moves a row -- a refusal closed, a digest changed, a new refusal -- fails the census until the
+  census is regenerated (`--update`), which is the point: IF-2 works down the refused rows.
+
+An unpinned file, a file whose digest is not the manifest's, or a fetched source whose octets are
+not the pinned ones is refused (`CorpusError`), never read.
+
+Every refused row names its construct (`classify`, over `CONSTRUCTS`): the table is the open list
+IF-2 works down, and a rule no row uses any longer is retired with the construct it named.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass
+
+__all__ = [
+    "CONSTRUCTS",
+    "CorpusError",
+    "Module",
+    "census",
+    "census_document",
+    "census_problems",
+    "census_report",
+    "classify",
+    "extract_rfc_modules",
+    "extract_source",
+    "inventory_digest",
+    "load_census",
+    "load_manifest",
+    "load_vendored",
+    "require_digest",
+    "strip_rfc_pages",
+    "type_inventory",
+    "vendored_header",
+]
+
+CORPUS_DIR = os.path.join(os.path.dirname(__file__), "testdata", "corpus")
+#: X.660's arc names a module identifier may write without a number (`iso`, `joint-iso-itu-t`).
+_WELL_KNOWN_ARC_NUMBERS = {
+    "itu-t": 0,
+    "ccitt": 0,
+    "iso": 1,
+    "joint-iso-itu-t": 2,
+    "joint-iso-ccitt": 2,
+}
+MANIFEST = "MANIFEST.json"
+CENSUS = "CENSUS.json"
+MANIFEST_SCHEMA = "bcir.asn1.corpus.manifest/1"
+CENSUS_SCHEMA = "bcir.asn1.corpus.census/1"
+
+
+class CorpusError(ValueError):
+    """A corpus file that is not pinned, or whose octets are not the pinned ones."""
+
+
+@dataclass(frozen=True)
+class Module:
+    source: str  # the manifest's source id, e.g. "rfc5912"
+    name: str  # the module reference, e.g. "PKIX-CommonTypes-2009"
+    text: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}/{self.name}"
+
+
+def require_digest(data: bytes, sha256: str, what: str) -> None:
+    """Refuse `data` unless its SHA-256 is the pinned one: a corpus file is read only once pinned."""
+    if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256, re.ASCII):
+        raise CorpusError(f"{what}: no pinned SHA-256")
+    got = hashlib.sha256(data).hexdigest()
+    if got != sha256:
+        raise CorpusError(f"{what}: SHA-256 {got} is not the pinned {sha256}")
+
+
+def vendored_header(source: dict) -> str:
+    """The notice every vendored module file starts with: where the module was extracted from,
+    and the license text the IETF Trust Legal Provisions (section 4.e) require a Code Component to
+    carry, with the RFC's own copyright year. Each line is an ASN.1 comment that holds no doubled
+    hyphen after its opening one, so the module text after it parses exactly as extracted."""
+    return (
+        f"-- A Code Component extracted from RFC {source['id'][3:]} ({source['url']}).\n"
+        "-- Only the RFC's form feeds, page footers and page headers are removed\n"
+        "-- (bcir.frontends.asn1.corpus.extract_rfc_modules); the module text is otherwise verbatim.\n"
+        "--\n"
+        f"-- Copyright (c) {int(source['year'])} IETF Trust and the persons identified as authors of the code.\n"
+        "-- All rights reserved.\n"
+        "--\n"
+        "-- Redistribution and use in source and binary forms, with or without modification, is permitted\n"
+        "-- pursuant to, and subject to the license terms contained in, the Simplified BSD License set forth\n"
+        "-- in Section 4.c of the IETF Trust's Legal Provisions Relating to IETF Documents\n"
+        "-- (http://trustee.ietf.org/license-info).\n"
+        "\n"
+    )
+
+
+# --- extraction: the modules an RFC's text carries ---------------------------------------------------------------
+
+_FOOTER = re.compile(r"^\S.*\[Page \d+\]\s*$")  # "Hoffman & Schaad    Informational    [Page 24]"
+#: "RFC 5911    New ASN.1 for CMS and S/MIME    June 2010"
+_HEADER = re.compile(r"^RFC \d+\s{2,}.*\S\s*$")
+_DEFINITIONS = re.compile(r"\bDEFINITIONS\b")
+_HEAD_TAIL = re.compile(r"[\sA-Z]*::=\s*BEGIN\b")  # [tag default] [EXTENSIBILITY IMPLIED] ::= BEGIN
+_END = re.compile(r"^\s*END\s*(--.*)?$")
+_COMMENT = re.compile(r"--.*?(--|$)")
+_REFERENCE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*(\{[^{}]*\})?\s*$")
+#: How far a module reference may sit above its DEFINITIONS (past comments), and BEGIN below it.
+_HEAD_REACH, _BEGIN_REACH = 12, 20
+
+
+def strip_rfc_pages(text: str) -> list[str]:
+    """An RFC's lines without its pagination: the form feed, each page's footer and the next page's
+    header. A module's own lines are never either: a footer ends at `[Page N]`, a header starts
+    `RFC N` and is spaced to the margins."""
+    return [
+        line
+        for line in text.replace("\r\n", "\n").split("\n")
+        if not ("\f" in line or _FOOTER.match(line) or _HEADER.match(line))
+    ]
+
+
+def extract_rfc_modules(text: str) -> list[tuple[str, str]]:
+    """The ASN.1 modules an RFC's text carries, as (module reference, module text), in order. A
+    module runs from the line its reference starts on to the first `END` line after its BEGIN; the
+    reference may stand lines above DEFINITIONS, past comment lines (RFC 4511, RFC 7292), and BEGIN
+    lines below it (across a page break, RFC 5911). A module printed twice keeps its later copy (RFC
+    1157 prints its module in the text and again in full). An X.208 MACRO body's own `END` line
+    ends its module early; such a module is refused for the MACRO all the same."""
+    lines = strip_rfc_pages(text)
+    modules: dict[str, str] = {}
+    for k, line in enumerate(lines):
+        code = _COMMENT.sub(" ", line)
+        found = _DEFINITIONS.search(code)
+        if not found:
+            continue
+        below = "\n".join(_COMMENT.sub(" ", x) for x in lines[k + 1 : k + _BEGIN_REACH])
+        if not _HEAD_TAIL.match(code[found.end() :] + "\n" + below):
+            continue  # prose naming DEFINITIONS, not a module header
+        head, start, j = code[: found.start()], k, k
+        while (
+            not head.strip() or head.count("{") != head.count("}") or head.strip().startswith("{")
+        ):
+            j -= 1
+            if j < 0 or k - j > _HEAD_REACH:
+                break
+            prev = lines[j]
+            if not prev.strip() or prev.strip().startswith("--"):
+                continue
+            head = _COMMENT.sub(" ", prev) + "\n" + head
+            start = j
+        reference = _REFERENCE.search(head)
+        if not reference:
+            continue
+        end = next((e for e in range(k + 1, len(lines)) if _END.match(lines[e])), None)
+        if end is None:
+            continue
+        modules[reference.group(1)] = "\n".join(lines[start : end + 1]).strip("\n") + "\n"
+    return list(modules.items())
+
+
+# --- the type inventory: what a module compiles to --------------------------------------------------------------
+
+
+def _tag(tags) -> str:
+    return (
+        ";".join(f"{getattr(c, 'name', c)}:{n}:{'E' if e else 'I'}" for c, n, e in tags)
+        if tags
+        else "-"
+    )
+
+
+def _value(v) -> str:
+    """A DEFAULT value, by content: a scalar by its repr, a sequence item by item, an object by
+    its own rendering; never an object's default repr, which carries its address."""
+    if v is None or isinstance(v, (bool, int, float, str, bytes)):
+        return repr(v)
+    if isinstance(v, (tuple, list)):
+        return "(" + ",".join(_value(x) for x in v) + ")"
+    own = type(v).__str__ is not object.__str__ or type(v).__repr__ is not object.__repr__
+    return f"{type(v).__name__}:{v}" if own else type(v).__name__
+
+
+def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
+    """One type's shape: its class, its own tags and constraint, and what it is made of. A
+    component's or an element's type enters by its class, its name and a digest of its own shape,
+    so an inline type is in the inventory in full, a type shared by many components is shaped
+    once (`memo`, by object), and a recursive type -- whose back edge is a `Reference` by name, or
+    an object already being shaped (`active`) -- has a finite inventory. Built from explicit
+    fields, never from a repr (whose set and dict order, and object addresses, are no content
+    address)."""
+    from bcir.asn1 import schema as s
+
+    memo = {} if memo is None else memo
+    active = set() if active is None else active
+
+    def sub(t) -> str:
+        key = id(t)
+        label = f"{type(t).__name__}:{getattr(t, 'name', '?')}"
+        if key in active:
+            return f"{label}#cycle"
+        if key not in memo:
+            active.add(key)
+            try:
+                memo[key] = hashlib.sha256(_shape(t, memo, active).encode("utf-8")).hexdigest()[:16]
+            finally:
+                active.discard(key)
+        return f"{label}#{memo[key]}"
+
+    cls = type(kind).__name__
+    constraint = getattr(kind, "constraint", None)
+    head = f"{cls}[{_tag(getattr(kind, 'tags', ()))}]" + (
+        "" if constraint is None else f"({constraint})"
+    )
+    if isinstance(kind, s.Reference):
+        return f"{head}->{kind.target_name}"
+    if isinstance(kind, s.Primitive):
+        enum = ""
+        if (
+            kind.enumeration is not None
+        ):  # the root by value (X.691 14.1 numbers it so), then the additions
+            items = lambda pairs: ",".join(f"{k}={v}" for k, v in pairs or ())  # noqa: E731
+            root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
+            enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
+            enum += ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
+        return f"{head}U{int(kind.universal)}{enum}"
+    if isinstance(kind, (s.SequenceOf, s.SetOf)):
+        return f"{head}of({sub(kind.element)})"
+    if isinstance(kind, s.OpenType):
+        # What the open type resolves to is its table (X.682 10): the class, each row's cells
+        # (a type cell by its shape, a value cell by its value), the rows as a set, and which
+        # sibling selects the row. Without it, an object read wrong is invisible here.
+        table = kind.table
+        rows = ""
+        if table is not None:
+            cells = sorted(
+                ";".join(
+                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
+                    for f, v in sorted(row.items())
+                )
+                for row in table.rows
+            )
+            rows = f"{table.object_class}{'+' if table.extensible else ''}{{{'|'.join(cells)}}}"
+        paths = ",".join(".".join(p) for p in kind.governing)
+        return f"{head}{kind.field or ''}<{paths}:{','.join(kind.governing_fields)}>{rows}"
+    members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
+    if members is not None:
+        rows = []
+        for c in members:
+            flags = ("O" if c.optional else "") + ("X" if c.extension else "")
+            flags += f"D={_value(c.default)}" if c.has_default else ""
+            flags += f"G={','.join(g.name for g in c.group)}" if getattr(c, "group", None) else ""
+            tag = (
+                "-"
+                if c.tag is None
+                else f"{getattr(c.tag_class, 'name', c.tag_class)}:{c.tag}:{'E' if c.explicit else 'I'}"
+            )
+            rows.append(f"{c.name}:{sub(c.type)}:{tag}:{flags}")
+        return f"{head}{'+' if getattr(kind, 'extensible', False) else ''}({'|'.join(rows)})"
+    return head
+
+
+def type_inventory(lowered) -> tuple[str, ...]:
+    """The module's type assignments, one line each (`name = shape`), in name order."""
+    memo: dict = {}
+    return tuple(
+        f"{name} = {_shape(kind, memo)}" for name, kind in sorted(lowered.module.types.items())
+    )
+
+
+def inventory_digest(lowered) -> str:
+    return hashlib.sha256("\n".join(type_inventory(lowered)).encode("utf-8")).hexdigest()
+
+
+# --- the manifest, the sources and the vendored modules ---------------------------------------------------------
+
+
+def load_manifest(root: str = CORPUS_DIR) -> dict:
+    with open(os.path.join(root, MANIFEST), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    if manifest.get("schema") != MANIFEST_SCHEMA:
+        raise CorpusError(f"{MANIFEST}: schema {manifest.get('schema')!r} is not {MANIFEST_SCHEMA}")
+    return manifest
+
+
+def load_census(root: str = CORPUS_DIR) -> dict:
+    with open(os.path.join(root, CENSUS), encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if doc.get("schema") != CENSUS_SCHEMA:
+        raise CorpusError(f"{CENSUS}: schema {doc.get('schema')!r} is not {CENSUS_SCHEMA}")
+    return doc
+
+
+def extract_source(source: dict, data: bytes) -> list[Module]:
+    """A source's modules out of its fetched octets, every step held to the manifest: the octets'
+    length and SHA-256, the set of module names the extraction finds, and each module's own digest
+    (for a vendored source, of the file it is vendored as: `vendored_header` plus the module)."""
+    what = source["id"]
+    if len(data) != source["bytes"]:
+        raise CorpusError(f"{what}: {len(data)} octets, not the pinned {source['bytes']}")
+    require_digest(data, source["sha256"], what)
+    found = dict(extract_rfc_modules(data.decode("utf-8")))
+    pinned = {m["name"]: m for m in source["modules"]}
+    if set(found) != set(pinned):
+        raise CorpusError(
+            f"{what}: extracted modules {sorted(found)} are not the pinned {sorted(pinned)}"
+        )
+    header = vendored_header(source) if source.get("vendored") else ""
+    out = []
+    for entry in source["modules"]:
+        text = header + found[entry["name"]]
+        require_digest(text.encode("utf-8"), entry["sha256"], f"{what}/{entry['name']}")
+        out.append(Module(what, entry["name"], text))
+    return out
+
+
+def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
+    """Every vendored module, each held to its pinned SHA-256; a file under a source's directory
+    the manifest does not pin is refused, so nothing unpinned enters the census."""
+    manifest = load_manifest(root)
+    out: list[Module] = []
+    for source in manifest["sources"]:
+        if not source.get("vendored"):
+            continue
+        directory = os.path.join(root, source["id"])
+        pinned = {m["file"]: m for m in source["modules"]}
+        files = [m["file"] for m in source["modules"]]
+        if len(pinned) != len(files) or any(
+            os.path.basename(f) != f or not f.endswith(".asn1") for f in files
+        ):
+            raise CorpusError(
+                f"{source['id']}: a module file pinned twice, or not a plain .asn1 name"
+            )
+        if not os.path.isdir(directory):
+            raise CorpusError(f"{source['id']}: vendored, but its directory is missing")
+        present = sorted(f for f in os.listdir(directory) if not f.startswith("."))
+        for name in present:
+            if name not in pinned:
+                raise CorpusError(f"{source['id']}/{name}: not pinned in the manifest")
+        for file, entry in pinned.items():
+            path = os.path.join(directory, file)
+            if not os.path.isfile(path):
+                raise CorpusError(f"{source['id']}/{file}: pinned but missing")
+            with open(path, "rb") as fh:
+                data = fh.read()
+            require_digest(data, entry["sha256"], f"{source['id']}/{file}")
+            out.append(Module(source["id"], entry["name"], data.decode("utf-8")))
+    return out
+
+
+# --- the census ---------------------------------------------------------------------------------------------------
+
+
+def census(modules: list[Module], order: list[str] | None = None) -> dict[str, dict]:
+    """Each module compiled against the modules it imports: a module whose import resolves to
+    no corpus module, or to a refused one, is refused for that. An import resolves to the
+    module of that name in the same source first, then in the latest source of `order` (the
+    manifest's order) that has one. Modules that import one another, directly or around a
+    longer cycle, are lowered together (`sibling_lowerers`), as X.680 allows them to be.
+    Returns, per `source/name`: `{"status": "compiled", "types": N, "digest": ...}` or
+    `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1)."""
+    from .lexer import Asn1SyntaxError
+    from .lower import Asn1SemanticError, SiblingRefused, lower, sibling_lowerers
+    from .parser import parse_module
+
+    by_key = {m.key: m for m in modules}
+    sources = order or sorted({m.source for m in modules})
+    nodes, rows, lowered = {}, {}, {}
+
+    def crash(exc: BaseException) -> dict:
+        return {"status": "refused", "stage": "crash", "message": f"{type(exc).__name__}: {exc}"}
+
+    for m in modules:
+        try:
+            nodes[m.key] = parse_module(m.text, m.key)
+        except (Asn1SyntaxError, Asn1SemanticError) as exc:
+            rows[m.key] = {"status": "refused", "stage": "parse", "message": str(exc)}
+        except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
+            rows[m.key] = crash(exc)
+
+    def numeric(oid) -> tuple | None:
+        """A module identifier's arcs as numbers, where each is written with one (X.680 32.3)."""
+        if oid is None:
+            return None
+        arcs = []
+        for arc in oid.arcs:
+            number = arc.number if arc.number is not None else _WELL_KNOWN_ARC_NUMBERS.get(arc.name)
+            if number is None:
+                return None
+            arcs.append(number)
+        return tuple(arcs)
+
+    by_oid: dict[tuple, str] = {}
+    for key, node in nodes.items():
+        arcs = numeric(node.oid)
+        if arcs is not None:
+            by_oid.setdefault(arcs, key)
+    renamed: dict[str, list[str]] = {}
+
+    def resolve(key: str, item) -> str | None:
+        """X.680 13.?: an import's object identifier, where it gives one, identifies the module;
+        its name decides otherwise -- in the importing module's own source first, then in the
+        latest source that carries a module of that name."""
+        arcs = numeric(item.oid)
+        if arcs is not None and arcs in by_oid:
+            found = by_oid[arcs]
+            if nodes[found].name != item.module:
+                renamed.setdefault(key, []).append(f"{item.module} -> {found}")
+            return found
+        name = item.module
+        own = f"{key.split('/', 1)[0]}/{name}"
+        if own in by_key:
+            return own
+        return next((f"{s}/{name}" for s in reversed(sources) if f"{s}/{name}" in by_key), None)
+
+    deps = {
+        key: [(item.module, resolve(key, item)) for item in node.imports]
+        for key, node in nodes.items()
+    }
+
+    def components() -> list[list[str]]:
+        """Tarjan's strongly connected components of the import graph, each listed after the
+        ones it imports from; iterative, so a long import chain cannot exhaust the stack."""
+        index: dict[str, int] = {}
+        low: dict[str, int] = {}
+        on: set[str] = set()
+        stack: list[str] = []
+        out: list[list[str]] = []
+
+        def visit(key: str) -> tuple:
+            index[key] = low[key] = len(index)
+            stack.append(key)
+            on.add(key)
+            return key, iter([dep for _, dep in deps[key] if dep in nodes])
+
+        for root in nodes:
+            if root in index:
+                continue
+            work = [visit(root)]
+            while work:
+                key, successors = work[-1]
+                nxt = next(successors, None)
+                if nxt is not None:
+                    if nxt not in index:
+                        work.append(visit(nxt))
+                    elif nxt in on:
+                        low[key] = min(low[key], index[nxt])
+                    continue
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[key])
+                if low[key] == index[key]:
+                    group = []
+                    while True:
+                        member = stack.pop()
+                        on.discard(member)
+                        group.append(member)
+                        if member == key:
+                            break
+                    out.append(group)
+        return out
+
+    def run(key: str, lowerer=None, siblings: dict | None = None) -> None:
+        try:
+            lowered[key] = (
+                lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
+            )
+            digest = inventory_digest(lowered[key])
+        except SiblingRefused as exc:  # the refusal is the sibling's: this module imports it
+            dep = (siblings or {}).get(exc.module, exc.module)
+            rows[key] = {
+                "status": "refused",
+                "stage": "import",
+                "message": f"imports {exc.module} ({dep}), which is refused",
+            }
+            return
+        except (Asn1SyntaxError, Asn1SemanticError) as exc:
+            rows[key] = {"status": "refused", "stage": "lower", "message": str(exc)}
+            return
+        except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
+            rows[key] = crash(exc)
+            return
+        rows[key] = {
+            "status": "compiled",
+            "types": len(lowered[key].module.types),
+            "digest": digest,
+        }
+
+    def imports_of(key: str, within: frozenset = frozenset()) -> dict:
+        return {name: lowered[dep] for name, dep in deps[key] if dep not in within}
+
+    def refuse_importers_of_refused(group: list[str], members: set[str]) -> None:
+        """A module of the group importing a refused member is refused for it, before the group
+        is lowered (so no module is lowered without a module it imports) and after."""
+        changed = True
+        while changed:
+            changed = False
+            for key in group:
+                if key in rows and rows[key]["status"] != "compiled":
+                    continue
+                for name, dep in deps[key]:
+                    if dep in members and dep in rows and rows[dep]["status"] != "compiled":
+                        rows[key] = {
+                            "status": "refused",
+                            "stage": "import",
+                            "message": f"imports {name} ({dep}), which is refused",
+                        }
+                        changed = True
+                        break
+
+    for group in components():
+        members = set(group)
+        for key in group:  # an import no corpus module carries, or a refused one outside the group
+            for name, dep in deps[key]:
+                if dep is None:
+                    rows[key] = {
+                        "status": "refused",
+                        "stage": "import",
+                        "message": f"imports {name}, which no corpus source carries",
+                    }
+                    break
+                if dep not in members and rows.get(dep, {}).get("status") != "compiled":
+                    rows[key] = {
+                        "status": "refused",
+                        "stage": "import",
+                        "message": f"imports {name} ({dep}), which is refused",
+                    }
+                    break
+        refuse_importers_of_refused(group, members)
+        live = [key for key in group if key not in rows]
+        if len(group) == 1 and live and all(dep != live[0] for _, dep in deps[live[0]]):
+            run(live[0])
+            continue
+        if live:
+            lowerers = sibling_lowerers(
+                {nodes[k].name: nodes[k] for k in live},
+                {name: lowered[dep] for k in live for name, dep in deps[k] if dep not in members},
+            )
+            siblings = {nodes[k].name: k for k in live}
+            for key in live:
+                run(key, lowerers[nodes[key].name], siblings)
+        refuse_importers_of_refused(group, members)
+
+    for key, notes in renamed.items():  # an import whose name is not its module's, recorded
+        rows[key] = {**rows[key], "resolved_by_oid": sorted(set(notes))}
+    return {m.key: rows[m.key] for m in modules}
+
+
+# --- naming the construct a refusal stands on ----------------------------------------------------------------------
+
+_SITE = re.compile(r":(\d+):(\d+): ")
+
+
+def _site_lines(row: dict, text: str) -> tuple[str, str]:
+    """The source line a refusal names (`source:line:col: ...`) and the code line before it."""
+    found = _SITE.search(row.get("message", ""))
+    if not found:
+        return "", ""
+    lines = text.split("\n")
+    k = int(found.group(1)) - 1
+    here = lines[k] if 0 <= k < len(lines) else ""
+    before = next((lines[j] for j in range(k - 1, -1, -1) if lines[j].strip()), "") if k > 0 else ""
+    return here, before
+
+
+def _message(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(row.get("message", "")))
+
+
+def _all(*rules):
+    return lambda row, text, here, before: all(r(row, text, here, before) for r in rules)
+
+
+def _before(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(_COMMENT.sub(" ", before)))
+
+
+def _before_raw(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(before))
+
+
+def _here(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(here))
+
+
+def _text(pattern: str):
+    rx = re.compile(pattern)
+    return lambda row, text, here, before: bool(rx.search(text))
+
+
+def _macro_above(row, text, here, before) -> bool:
+    found = _SITE.search(row.get("message", ""))
+    head = "\n".join(text.split("\n")[: int(found.group(1))]) if found else ""
+    return bool(re.search(r"\bMACRO\s*::=", _COMMENT.sub(" ", head)))
+
+
+#: (stage, construct, rule), first match wins. The construct names what the front end refused, in
+#: the standard's words where it has them; the rule recognises it from the refusal and the source
+#: line it names. A refused row no rule names is "unclassified", which the census test refuses.
+CONSTRUCTS = (
+    (
+        "import",
+        "import: no corpus source carries the module",
+        _message(r"which no corpus source carries"),
+    ),
+    ("import", "import: the imported module is refused", _message(r"which is refused$")),
+    ("parse", "X.208 MACRO definition (withdrawn from X.680)", _macro_above),
+    (
+        "parse",
+        "X.208 macro value notation (an SMI macro instance)",
+        _message(r"expected '::=', found '[A-Z][A-Z0-9]*(-[A-Z0-9]+)+'"),
+    ),
+    (
+        "parse",
+        "X.208 unnamed component (X.680 requires an identifier)",
+        _message(r"expected identifier, found '(CHOICE|SEQUENCE|SET)'"),
+    ),
+    (
+        "parse",
+        "TAGS without a tag default (a source defect)",
+        _message(r"expected '::=', found 'TAGS'"),
+    ),
+    (
+        # `version AttCertVersion -- version is v2,` (RFC 3281): the comma ends the comment's
+        # text, so the next component follows with no separator.
+        "parse",
+        "a component's comma inside its comment (a source defect)",
+        _all(_message(r"expected '\}', found '[a-z]"), _before_raw(r"--[^\n]*,\s*$")),
+    ),
+    (
+        "parse",
+        "a comment wrapped onto a line without its -- (a source defect)",
+        _all(_before(r"^\s*$"), _here(r"^\s*[a-z][a-z ,.;:()'-]*$")),
+    ),
+    (
+        # The wrapped line ends in `--`, which opens a comment that swallows the braces after
+        # it, so the parser meets the module's END inside a brace (RFC 8017's CONSTRAINED BY).
+        "parse",
+        "a comment wrapped onto a line without its -- (a source defect)",
+        _all(
+            _message(r"unterminated \{"),
+            _text(r"--[^\n]*\n[ \t]*[a-z][A-Za-z ,.;:()']*--"),
+        ),
+    ),
+)
+
+
+def rule_index(row: dict, text: str) -> int | None:
+    """The index of the first `CONSTRUCTS` rule that recognises a refused row, or None."""
+    here, before = _site_lines(row, text)
+    for index, (stage, _construct, rule) in enumerate(CONSTRUCTS):
+        if stage == row.get("stage") and rule(row, text, here, before):
+            return index
+    return None
+
+
+def classify(row: dict, text: str) -> str:
+    """The construct a refused row stands on, by the first `CONSTRUCTS` rule that recognises it;
+    "unclassified" when none does. A compiled row names none."""
+    if row.get("status") != "refused":
+        return ""
+    if row.get("stage") == "crash":
+        return "crash: the front end raised instead of refusing"
+    index = rule_index(row, text)
+    return "unclassified" if index is None else CONSTRUCTS[index][1]
+
+
+def census_document(vendored: list[Module], fetched: list[Module] | None, order: list[str]) -> dict:
+    """The census file: the vendored modules on their own (what every run re-checks offline) and,
+    when the fetched sources are at hand, every module together. Each refused row carries its
+    construct."""
+
+    def rows(modules: list[Module]) -> dict:
+        out = census(modules, order)
+        text = {m.key: m.text for m in modules}
+        for key, row in out.items():
+            if row["status"] == "refused":
+                row["construct"] = classify(row, text[key])
+        return out
+
+    doc = {"schema": CENSUS_SCHEMA, "vendored": rows(vendored)}
+    if fetched is not None:
+        doc["all"] = rows(vendored + fetched)
+    return doc
+
+
+def census_problems(doc: dict, committed: dict) -> list[str]:
+    """Every difference between a census computed now and the committed one, and every refused
+    row that names no construct. Empty is the census holding."""
+    problems = []
+    for section in ("vendored", "all"):
+        if section not in doc:
+            continue
+        want, got = committed.get(section, {}), doc[section]
+        for key in sorted(set(want) | set(got)):
+            if want.get(key) != got.get(key):
+                problems.append(f"{section} {key}: committed {want.get(key)} != now {got.get(key)}")
+        for key, row in got.items():
+            if row.get("construct") == "unclassified" or row.get("stage") == "crash":
+                problems.append(
+                    f"{section} {key}: the refusal names no construct: {row.get('message')}"
+                )
+    return problems
+
+
+def census_report(doc: dict) -> str:
+    """How many modules compile, then how many each refused construct stops, most first."""
+    from collections import Counter
+
+    rows = doc.get("all") or doc["vendored"]
+    compiled = sum(1 for r in rows.values() if r["status"] == "compiled")
+    tally = Counter(r["construct"] for r in rows.values() if r["status"] == "refused")
+    lines = [f"{compiled} of {len(rows)} modules compile"]
+    lines += [
+        f"{n:4d}  {construct}"
+        for construct, n in sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return "\n".join(lines)

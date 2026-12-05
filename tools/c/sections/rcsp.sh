@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# rcsp: budgeted planning (N14, bcir_kp_plan_budgeted in bcir_kplan.c): the budgeted planner's API laws, and its plans
-# under budgets == the oracle's (bcir/kbcir/rcsp.py's optimize_constrained), with no cap == bcir_kp_plan's
+# rcsp: budgeted planning (N14, bcir_kp_plan_budgeted and bcir_kp_pareto in bcir_kplan.c): the budgeted planner's API
+# laws, its plans under budgets == the oracle's (bcir/kbcir/rcsp.py's optimize_constrained), with no cap ==
+# bcir_kp_plan's, and its Pareto front == pareto_plans; and N11's D-R2 law over the same record
+# (bcir_kp_check_bank_moves) == kbcir.device_manifest's check_bank_moves
 #
 # One section of tools/c/check_runtime.sh, run against a binary built elsewhere: BCIR Make builds it from
 # runtime/manifest.json and runs this script as a task, whose verdict the gate shows; the CMake project builds it
@@ -41,3 +43,20 @@ print(f"{seen['runs']} budgeted plans: {seen['planned']} planned ({seen['binding
 PY
 )" || { echo "  FAIL: the budgeted planner != the oracle"; echo "${out}" | tail -20; exit 1; }
 echo "  PASS budgeted planner == the oracle: ${out}"
+out="$("${PYTHON}" - "${HARNESS}" <<'PY' 2>&1
+import sys
+from bcir.tests.test_c_rcsp import check_pareto
+seen = check_pareto(sys.argv[1])
+print(f"{seen['runs']} fronts asked: {seen['fronts']} found, {seen['plans']} plans, {seen['wide']} of more than one plan")
+PY
+)" || { echo "  FAIL: the Pareto front != the oracle's"; echo "${out}" | tail -20; exit 1; }
+echo "  PASS Pareto front (bcir_kp_pareto) == rcsp.pareto_plans: ${out}"
+out="$("${PYTHON}" - "${HARNESS}" <<'PY' 2>&1
+import sys
+from bcir.tests.test_c_devman import check_bank_moves_driver
+seen = check_bank_moves_driver(sys.argv[1])
+print(f"{seen['modules']} records under three exempt sets: {seen['flagged']} flagged, {seen['implicit']} implicit "
+      f"crossings, {seen['arity']} moves of another arity")
+PY
+)" || { echo "  FAIL: check_bank_moves over the planner's record != the oracle's"; echo "${out}" | tail -20; exit 1; }
+echo "  PASS D-R2 over the planner's record (bcir_kp_check_bank_moves) == check_bank_moves: ${out}"

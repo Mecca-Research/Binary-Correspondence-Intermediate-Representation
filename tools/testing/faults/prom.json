@@ -5,7 +5,9 @@
   "--require",
   "bcir.tests.test_c_prom:_CC",
   "bcir.tests.test_c_prom:test_the_c_twin_holds_its_contracts",
-  "bcir.tests.test_c_prom:test_the_c_twin_exposes_as_the_oracle_does"
+  "bcir.tests.test_c_prom:test_the_c_twin_exposes_as_the_oracle_does",
+  "bcir.tests.test_c_prom:test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+  "bcir.tests.test_telemetry_export:test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone"
  ],
  "faults": [
   {
@@ -131,15 +133,15 @@
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR18 the frame counters always written",
    "path": "runtime/c/bcir_prom.c",
-   "old": "  if (frames) {\n    counter(w, \"telemetry_frames_accepted\"",
+   "old": "  if (frame_evidence(wit)) {\n    counter(w, \"telemetry_frames_accepted\"",
    "new": "  if (1) {\n    counter(w, \"telemetry_frames_accepted\""
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
    "label": "PR19 a missing frame not frame evidence",
    "path": "runtime/c/bcir_prom.c",
-   "old": "  int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||",
-   "new": "  int frames = wit->frames_accepted || wit->frames_rejected || wit->frames_reordered ||"
+   "old": "  return wit->frames_accepted || wit->frames_rejected || wit->frames_missing || wit->frames_reordered ||",
+   "new": "  return wit->frames_accepted || wit->frames_rejected || wit->frames_reordered ||"
   },
   {
    "expects": "test_the_c_twin_exposes_as_the_oracle_does",
@@ -210,6 +212,314 @@
    "path": "runtime/c/bcir_prom.c",
    "old": "    if (!s->name.p && s->name.n) return BCIR_PROM_ERR_ARG;\n",
    "new": ""
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR30 repr's tie broken upward, not to the even digit",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      if (c2 > 0 || (c2 == 0 && (d & 1u))) d++;",
+   "new": "      if (c2 >= 0) d++;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR31 repr's interval endpoints taken for an odd mantissa",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  int even = !(f & 1u);",
+   "new": "  int even = 1;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR32 repr's narrower lower gap at a binade's edge ignored",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    int edge = f == (UINT64_C(1) << 52);\n    fb_set(&r, f);\n    fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);",
+   "new": "    int edge = 0;\n    fb_set(&r, f);\n    fb_shl(&r, (unsigned)e + 1u + (unsigned)edge);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR33 repr's exponent form from the 16th place",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  if (k <= -4 || k > 16) {",
+   "new": "  if (k <= -4 || k > 15) {"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR34 repr's exponent written with one digit",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    out[n++] = (uint8_t)('0' + x / 10 % 10);\n",
+   "new": "    if (x >= 10) out[n++] = (uint8_t)('0' + x / 10 % 10);\n"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR35 repr's '.0' dropped from a whole number",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    for (int i = nd; i < k; i++) out[n++] = '0';\n    out[n++] = '.';\n    out[n++] = '0';",
+   "new": "    for (int i = nd; i < k; i++) out[n++] = '0';"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR36 NaN written with its sign",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    const char *t = mant ? \"nan\" : neg ? \"-inf\" : \"inf\";",
+   "new": "    const char *t = mant ? (neg ? \"-nan\" : \"nan\") : neg ? \"-inf\" : \"inf\";"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR37 a float reading written as an integer",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  if (!is_float) {\n    int64(w, v);",
+   "new": "  if (!is_float || 1) {\n    int64(w, v);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR38 the derived gauges' figures in the wrong order",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "static const char *const kStats[5] = {\"count\", \"min\", \"max\", \"avg\", \"rms\"};",
+   "new": "static const char *const kStats[5] = {\"count\", \"max\", \"min\", \"avg\", \"rms\"};"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR39 a derived field's name unsanitized",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "          if (name_char(cp)) raw(w, d->field.p + i, 1);\n          else lit(w, \"_\");\n          i += step;\n        }\n        lit(w, \"_\");",
+   "new": "          raw(w, d->field.p + i, step);\n          i += step;\n        }\n        lit(w, \"_\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR40 a derived field's label value unescaped",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      lit(w, \"{field=\\\"\");\n      label_value(w, d->field);",
+   "new": "      lit(w, \"{field=\\\"\");\n      raw(w, d->field.p, d->field.n);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR41 the mean rounded down, not half up",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  fb_set(&x, (uint64_t)(n / 2u)); /* avg = (sum + n // 2) // n */",
+   "new": "  fb_set(&x, 0u); /* avg = (sum + n // 2) // n */"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR43 the root's rounding ignoring an inexact remainder",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "  uint64_t root = fb_round53(&q, !exact, &drop2);",
+   "new": "  uint64_t root = fb_round53(&q, 0 * !exact, &drop2);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR44 the RMS rounded half up, not half to even",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      if (rem > half || (rem == half && (whole & 1u))) whole++;",
+   "new": "      if (rem >= half) whole++;"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR45 an RMS past int64 wrapped",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (f > 10) return BCIR_PROM_ERR_RANGE; /* root < 2^53, so f <= 10 keeps root << f under 2^63 */",
+   "new": "    if (f > 11) return BCIR_PROM_ERR_RANGE; /* root < 2^53, so f <= 10 keeps root << f under 2^63 */"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR46 OTLP: DEL written raw in a JSON string",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    } else if (cp >= 0x20u && cp < 0x7Fu) {",
+   "new": "    } else if (cp >= 0x20u && cp <= 0x7Fu) {"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR47 OTLP: a code point past the BMP one escape",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      if (cp > 0xFFFFu) { /* past the BMP: a surrogate pair */",
+   "new": "      if (cp > 0x10FFFFu) { /* past the BMP: a surrogate pair */"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR48 OTLP: NaN spelled as repr spells it",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    lit(w, (pun.u & ((UINT64_C(1) << 52) - 1u)) ? \"NaN\" : (pun.u >> 63) ? \"-Infinity\" : \"Infinity\");",
+   "new": "    lit(w, (pun.u & ((UINT64_C(1) << 52) - 1u)) ? \"nan\" : (pun.u >> 63) ? \"-Infinity\" : \"Infinity\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR49 OTLP: an integer value unquoted",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    lit(w, \"\\\"asInt\\\":\\\"\");\n    int64(w, v);\n    lit(w, \"\\\"\");",
+   "new": "    lit(w, \"\\\"asInt\\\":\");\n    int64(w, v);\n    lit(w, \"\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR50 OTLP: a counter's monotonicity inverted",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "      lit(w, s->monotonic ? \",\\\"isMonotonic\\\":true\" : \",\\\"isMonotonic\\\":false\");",
+   "new": "      lit(w, s->monotonic ? \",\\\"isMonotonic\\\":false\" : \",\\\"isMonotonic\\\":true\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR51 OTLP: a gauge carrying a temporality",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (s->counter) {\n      lit(w, \",\\\"aggregationTemporality\\\":\");",
+   "new": "    if (1) {\n      lit(w, \",\\\"aggregationTemporality\\\":\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR52 OTLP: a metric named by its snapshot key, not its definition",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    jhead(w, &first, \"bcir_\", s->definition_name, 1,",
+   "new": "    jhead(w, &first, \"bcir_\", s->name, 1,"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR53 OTLP: a missing description's fallback the snapshot key, not the definition's name",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "          s->description.n ? s->description : s->definition_name, NULL, s->counter);",
+   "new": "          s->description.n ? s->description : s->name, NULL, s->counter);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR54 OTLP: a derived field with no figure written",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (!(d->present & 31u)) continue;\n    jhead(",
+   "new": "    if (0) continue;\n    jhead("
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR55 OTLP: the frame-order gauge without frame evidence",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (frame_evidence(wit)) {\n      jwitness_sum(w, &first, \"frames_accepted\"",
+   "new": "    if (1) {\n      jwitness_sum(w, &first, \"frames_accepted\""
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR56 Redfish: a reading that does not read reported",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    if (!s->available) continue;\n    lit(w, first ? \"{\\\"MetricId\\\":\\\"\" : \",{\\\"MetricId\\\":\\\"\");",
+   "new": "    lit(w, first ? \"{\\\"MetricId\\\":\\\"\" : \",{\\\"MetricId\\\":\\\"\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR57 Redfish: the metric's property its key, not its definition's name",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    lit(w, \"\\\",\\\"MetricProperty\\\":\");\n    jstr(w, s->definition_name);",
+   "new": "    lit(w, \"\\\",\\\"MetricProperty\\\":\");\n    jstr(w, s->name);"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR58 Redfish: an empty cost dimension written empty, not none",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "    jstr(w, s->cost_dim.n ? s->cost_dim : t_of(\"none\"));\n    lit(w, \",\\\"Unit\\\":\");",
+   "new": "    jstr(w, s->cost_dim);\n    lit(w, \",\\\"Unit\\\":\");"
+  },
+  {
+   "expects": "test_the_c_twin_exposes_as_the_oracle_does",
+   "label": "PR59 Redfish: the report id in the path unescaped",
+   "path": "runtime/c/bcir_prom.c",
+   "old": "         \"MetricReports/\");\n  jtext(w, id);",
+   "new": "         \"MetricReports/\");\n  raw(w, id.p, id.n);"
+  },
+  {
+   "label": "PR60 Redfish read: a member name twice in one object taken",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "          if (same(b->pool + b->nodes[m].off, b->nodes[m].len, b->pool + b->nodes[k].off, b->nodes[k].len))\n            return SINK_DUPLICATE;",
+   "new": "          (void)k;"
+  },
+  {
+   "label": "PR61 Redfish read: MetricProperty taken whatever its truth",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "      if (!truthy(&b, name)) name = member(&b, e, \"MetricId\");",
+   "new": "      if (name == RF_NONE) name = member(&b, e, \"MetricId\");"
+  },
+  {
+   "label": "PR62 Redfish read: a value string's JSON white space not stripped",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "  while (lo < hi && (s[lo] == ' ' || s[lo] == '\\t' || s[lo] == '\\r' || s[lo] == '\\n')) ++lo;\n",
+   "new": ""
+  },
+  {
+   "label": "PR63 Redfish read: an integer past int64 wrapped",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (negative ? mag > (uint64_t)1 << 63 : mag > (((uint64_t)1 << 63) - 1u)) return RF_V_NONE;\n",
+   "new": ""
+  },
+  {
+   "label": "PR64 Redfish read: a double truncated, not rounded",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (round && (sticky || (m & 1u))) ++m;",
+   "new": "    (void)round;"
+  },
+  {
+   "label": "PR65 Redfish read: a tie rounded up, not to even",
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (round && (sticky || (m & 1u))) ++m;",
+   "new": "    if (round) ++m;"
+  },
+  {
+   "label": "PR66 Redfish read: a subnormal flushed to zero",
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "  if (keep < 0) return from_bits(sign); /* below half the least subnormal */",
+   "new": "  if (keep < 53) return from_bits(sign);"
+  },
+  {
+   "label": "PR67 Redfish read: a name past 1,024 octets kept",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "      if (b.nodes[name].len > RF_NAME_BYTES) continue;\n",
+   "new": ""
+  },
+  {
+   "label": "PR68 Redfish read: an unknown provenance read as modeled",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (same(b->pool + b->nodes[x].off, b->nodes[x].len, (const uint8_t *)names[k], n)) return k;\n  }\n  return BCIR_PROM_MEASURED;",
+   "new": "    if (same(b->pool + b->nodes[x].off, b->nodes[x].len, (const uint8_t *)names[k], n)) return k;\n  }\n  return BCIR_PROM_MODELED;"
+  },
+  {
+   "label": "PR69 Redfish read: a unit that is no string the table's first",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "                      ? index_of(units, n_units, b.pool + b.nodes[unit].off, b.nodes[unit].len)\n                      : -1;",
+   "new": "                      ? index_of(units, n_units, b.pool + b.nodes[unit].off, b.nodes[unit].len)\n                      : 0;"
+  },
+  {
+   "label": "PR70 Redfish read: the reader's depth looser than the oracle's",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "#define RF_DEPTH 16u",
+   "new": "#define RF_DEPTH 32u"
+  },
+  {
+   "label": "PR71 Redfish read: the reader's integer digits looser than the oracle's",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "  out->integer_digits = 40u;",
+   "new": "  out->integer_digits = 64u;"
+  },
+  {
+   "label": "PR72 Redfish oracle: a value string read by int() and float() again",
+   "expects": "test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone",
+   "path": "bcir/telemetry_export.py",
+   "old": "    if not _REDFISH_NUMBER.fullmatch(s):\n        return None\n",
+   "new": "    if not s:\n        return None\n"
+  },
+  {
+   "label": "PR73 Redfish oracle: the bounded scan skipped",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "bcir/telemetry_export.py",
+   "old": "    scan(raw, JerLimits(**REDFISH_LIMITS))  # its refusal is an Asn1Error, a ValueError\n",
+   "new": ""
+  },
+  {
+   "label": "PR74 Redfish oracle: Unicode white space stripped",
+   "expects": "test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone",
+   "path": "bcir/telemetry_export.py",
+   "old": "    s = raw.strip(_JSON_SPACE)",
+   "new": "    s = raw.strip()"
   }
  ]
 }

@@ -1,0 +1,338 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cgen_ecn:_CC",
+  "bcir.tests.test_cgen_ecn:test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+  "bcir.tests.test_cgen_ecn:test_the_frame_header_module_compiles_to_its_octets",
+  "bcir.tests.test_cgen_ecn:test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+  "bcir.tests.test_cgen_ecn:test_a_refusal_that_depends_on_no_value_is_made_where_the_oracle_reaches_it",
+  "bcir.tests.test_cgen_ecn:test_the_runtime_refuses_what_it_cannot_hold",
+  "bcir.tests.test_cgen_ecn:test_the_runtime_contracts_hold"
+ ],
+ "faults": [
+  {
+   "label": "EC1 a padding pattern filled from its second bit",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    else if (pad->padding == BCIR_ECN_PAD_PATTERN) bit = pad->pattern.b[(uint64_t)k % pad->pattern.n];",
+   "new": "    else if (pad->padding == BCIR_ECN_PAD_PATTERN) bit = pad->pattern.b[((uint64_t)k + 1u) % pad->pattern.n];"
+  },
+  {
+   "label": "EC2 pre-alignment pads the remainder, not what completes the unit",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  return bcir_ecn_pad_bits(w, &pre->pad, rem ? (int64_t)(pre->unit - rem) : 0);",
+   "new": "  return bcir_ecn_pad_bits(w, &pre->pad, (int64_t)rem);"
+  },
+  {
+   "label": "EC3 an auxiliary field set twice",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (e->patched) return bcir_ecn_refuse(w, BCIR_ECN_WHY_SET_TWICE);\n",
+   "new": ""
+  },
+  {
+   "label": "EC4 a two's-complement determinant one past its width",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "      if (value < lo || value > hi) return bcir_ecn_refuse(w, BCIR_ECN_WHY_FIT);\n    }\n    encoded = width >= 64",
+   "new": "      if (value < lo || value > hi + 1) return bcir_ecn_refuse(w, BCIR_ECN_WHY_FIT);\n    }\n    encoded = width >= 64"
+  },
+  {
+   "label": "EC5 a positive determinant past its width",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    if (width && width < 64 && ((uint64_t)value >> width)) return bcir_ecn_refuse(w, BCIR_ECN_WHY_FIT);\n",
+   "new": ""
+  },
+  {
+   "label": "EC6 a Composite false",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    case BCIR_ECN_V_COMPOSITE: return 1; /* a dataclass: always true */",
+   "new": "    case BCIR_ECN_V_COMPOSITE: return 0;"
+  },
+  {
+   "label": "EC7 a dict's first entry for any name",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    if (str_equals(&v->keys[k], name)) return &v->items[k];",
+   "new": "    return &v->items[k];"
+  },
+  {
+   "label": "EC8 a dict iterated by its values",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "          out[k] = v->kind == BCIR_ECN_V_DICT ? v->keys[k] : v->items[k];",
+   "new": "          out[k] = v->items[k];"
+  },
+  {
+   "label": "EC9 an alternatives dict of two entries taken",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    if (v->n != 1) return bcir_ecn_refuse(w, BCIR_ECN_WHY_ALTERNATIVE);",
+   "new": "    if (v->n < 1) return bcir_ecn_refuse(w, BCIR_ECN_WHY_ALTERNATIVE);"
+  },
+  {
+   "label": "EC10 a two's-complement bitstring read positive",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (form == BCIR_ECN_FORM_TWOS && bcir_ecn_truthy(&items[0])) {",
+   "new": "  if (0) {"
+  },
+  {
+   "label": "EC11 a two's-complement bitstring filled with zeros",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  int fill = form == BCIR_ECN_FORM_POSITIVE ? 0 : lead;",
+   "new": "  int fill = 0;\n  (void)lead;"
+  },
+  {
+   "label": "EC12 divide:n rounding down, as Python's // does",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "          r = (x < 0 ? -x : x) / t->operand;\n          if (x < 0) r = -r;",
+   "new": "          r = x / t->operand - ((x % t->operand) < 0);"
+  },
+  {
+   "label": "EC13 modulo:n as Python's %",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "          r = x % t->operand; /* value - divide(value) * n, the division toward zero */",
+   "new": "          r = ((x % t->operand) + t->operand) % t->operand;"
+  },
+  {
+   "label": "EC14 divide:n reversible for any value",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "      *ok = v->i % t->operand == 0;",
+   "new": "      *ok = 1;"
+  },
+  {
+   "label": "EC15 INT-TO-CHARS's plus sign dropped",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "      int sign = v->i < 0 ? '-' : (t->flag ? '+' : 0);",
+   "new": "      int sign = v->i < 0 ? '-' : 0;"
+  },
+  {
+   "label": "EC16 a compact character's index one past",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "            if (t->chars[k] == v->str[0]) return int_to_bits(w, (int64_t)k, BCIR_ECN_FORM_POSITIVE, t->width, out);",
+   "new": "            if (t->chars[k] == v->str[0]) return int_to_bits(w, (int64_t)k + 1, BCIR_ECN_FORM_POSITIVE, t->width, out);"
+  },
+  {
+   "label": "EC17 BITS-TO-BITS giving its source",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "        if (bits_equal(items, n, &t->from[k])) return bits_value(w, &t->to[k], out);",
+   "new": "        if (bits_equal(items, n, &t->from[k])) return bits_value(w, &t->from[k], out);"
+  },
+  {
+   "label": "EC18 COMPOSITE-BITS-TO-OCTETS of any unit",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "      if (v->unit != 8) return bcir_ecn_refuse(w, BCIR_ECN_WHY_UNIT);\n",
+   "new": ""
+  },
+  {
+   "label": "EC19 a start pointer counted in bits whatever its unit",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  TRY(determinant_int(w, sp->enc, BCIR_ECN_V_INT, (int64_t)(offset / sp->unit), &v));",
+   "new": "  TRY(determinant_int(w, sp->enc, BCIR_ECN_V_INT, (int64_t)offset, &v));"
+  },
+  {
+   "label": "EC20 a field-to-be-used space never compared",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  TRY(recovered(w, d->ref, d->dec, &v));\n  return eq_int(v, count) ? BCIR_ECN_OK : bcir_ecn_refuse(w, BCIR_ECN_WHY_DISAGREES);",
+   "new": "  TRY(recovered(w, d->ref, d->dec, &v));\n  return BCIR_ECN_OK;"
+  },
+  {
+   "label": "EC21 a handle read from the encoding's start",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    size_t index = start + h->positions[k];",
+   "new": "    size_t index = h->positions[k];"
+  },
+  {
+   "label": "EC22 a container inside itself",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    if (w->containers[k].name == name) return bcir_ecn_refuse(w, BCIR_ECN_WHY_CONTAINER);\n  if (w->n_containers >= BCIR_ECN_MAX_DEPTH)",
+   "new": "    (void)name;\n  if (w->n_containers >= BCIR_ECN_MAX_DEPTH)"
+  },
+  {
+   "label": "EC23 a claim on a container's end never checked",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    if (claim->offset != w->len) return bcir_ecn_refuse(w, BCIR_ECN_WHY_CLAIM);\n  }\n  if (size)",
+   "new": "  }\n  if (size)"
+  },
+  {
+   "label": "EC24 the PDU's end claimed inside a container",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "      if (!w->containers[k].is_pdu) return bcir_ecn_refuse(w, BCIR_ECN_WHY_CLAIM);",
+   "new": "      (void)k;"
+  },
+  {
+   "label": "EC25 a scope popped with a field unset",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (unpatched(w)) return bcir_ecn_refuse(w, BCIR_ECN_WHY_UNPATCHED);\n  copy(w->names, saved",
+   "new": "  copy(w->names, saved"
+  },
+  {
+   "label": "EC26 presence written inverted",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    TRY(determinant_int(w, enc, BCIR_ECN_V_BOOL, present != 0, &v));",
+   "new": "    TRY(determinant_int(w, enc, BCIR_ECN_V_BOOL, present == 0, &v));"
+  },
+  {
+   "label": "EC27 a repetition space counted in bits whatever its unit",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    count = space_bits / unit;",
+   "new": "    count = space_bits;"
+  },
+  {
+   "label": "EC28 half units swapped as a whole unit reversed",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "      else if (r->kind == BCIR_ECN_REV_HALF_UNITS) from = k < unit - half ? k + half : k - (unit - half);",
+   "new": "      else if (r->kind == BCIR_ECN_REV_HALF_UNITS) from = unit - 1 - k;"
+  },
+  {
+   "label": "EC29 right justification placed left",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    size_t pre = vp->right ? b - vp->offset : vp->offset, post = b - pre;",
+   "new": "    size_t pre = vp->offset, post = b - pre;"
+  },
+  {
+   "label": "EC30 a #BOOL pattern wider than its space taken",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (pattern < 0 || (width < 64 && ((uint64_t)pattern >> width))) return bcir_ecn_refuse(w, BCIR_ECN_WHY_FIT);",
+   "new": "  if (pattern < 0) return bcir_ecn_refuse(w, BCIR_ECN_WHY_FIT);"
+  },
+  {
+   "label": "EC31 the encoding closed with an auxiliary field unset",
+   "expects": "test_the_runtime_contracts_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (unpatched(w)) return bcir_ecn_refuse(w, BCIR_ECN_WHY_UNPATCHED);\n  if (outer) {",
+   "new": "  if (outer) {"
+  },
+  {
+   "label": "EC32 #OUTER pads the remainder",
+   "expects": "test_the_frame_header_module_compiles_to_its_octets",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "    TRY(bcir_ecn_pad_bits(w, outer_pad, rem ? (int64_t)(boundary - rem) : 0));",
+   "new": "    TRY(bcir_ecn_pad_bits(w, outer_pad, (int64_t)rem));"
+  },
+  {
+   "label": "EC33 one level past the depth bound",
+   "expects": "test_the_runtime_refuses_what_it_cannot_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (w->depth >= BCIR_ECN_MAX_DEPTH) return BCIR_ECN_DEPTH;",
+   "new": "  if (w->depth > BCIR_ECN_MAX_DEPTH) return BCIR_ECN_DEPTH;"
+  },
+  {
+   "label": "EC34 an output one octet past its capacity",
+   "expects": "test_the_runtime_refuses_what_it_cannot_hold",
+   "path": "runtime/c/bcir_ecn.c",
+   "old": "  if (w->len >= w->cap_bits) return BCIR_ECN_CAPACITY;",
+   "new": "  if (w->len > w->cap_bits + 7u) return BCIR_ECN_CAPACITY;"
+  },
+  {
+   "label": "EG1 an aligned concatenation's fields never pre-aligned",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "            if aligned and spec.pre_alignment is not None:\n                inner.append",
+   "new": "            if False:\n                inner.append"
+  },
+  {
+   "label": "EG2 a padding field written with the value",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "                inner += self.call(field, objects, f\"&{self.prefix}_none\")\n            elif isinstance(field, OptionalSpec):",
+   "new": "                inner += self.call(field, objects, \"v\")\n            elif isinstance(field, OptionalSpec):"
+  },
+  {
+   "label": "EG3 an absent pointer-determined optional leaves its pointer unset",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "        if p.determination is OptionalityDetermination.POINTER:\n            absent.append",
+   "new": "        if False:\n            absent.append"
+  },
+  {
+   "label": "EG4 alternatives numbered in textual order",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "            order = spec.ordering()\n",
+   "new": "            order = tuple(spec._textual()[k][0] for k in range(len(spec._textual())))\n"
+  },
+  {
+   "label": "EG5 a flagged repetition's element written in its parent's scope",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "            lines += [\n                \"  bcir_ecn_name *saved_;\",\n                \"  BCIR_ECN_TRY(bcir_ecn_push_scope(w, &saved_));\",\n            ]",
+   "new": "            lines += [\n                \"  bcir_ecn_name *saved_ = w->names;\",\n            ]"
+  },
+  {
+   "label": "EG6 a string's value reversal ignored",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "        if spec.value_reversal:\n            lines.append(",
+   "new": "        if False:\n            lines.append("
+  },
+  {
+   "label": "EG7 a container's trailer omitted",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "        if spec.trailer is not None:\n            lines += self.call(spec.trailer",
+   "new": "        if False:\n            lines += self.call(spec.trailer"
+  },
+  {
+   "label": "EG8 an IntSelector's first object, whatever its conditions",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "            try:\n                chosen = spec.select()\n            except Exception:  # noqa: BLE001 -- 23.6.3.1",
+   "new": "            try:\n                chosen = spec.encodings[0].spec\n            except Exception:  # noqa: BLE001 -- 23.6.3.1"
+  },
+  {
+   "label": "EG9 a tag's handle not resolved by its number",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_generated_encodings",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "            handle = _exhibited(spec)\n",
+   "new": "            handle = spec.exhibits\n            if handle.value_set.kind.value == 'tag':\n                raise ValueError\n"
+  },
+  {
+   "label": "EG10 a concatenation's container never the PDU",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "        is_pdu = 1 if spec is self.root_spec else 0\n        if spec.container_name:",
+   "new": "        is_pdu = 0\n        if spec.container_name:"
+  },
+  {
+   "label": "EG11 a component's abstract value not recorded",
+   "expects": "test_the_generated_encoders_are_the_oracles_over_the_ecn_suite",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "                    f\"BCIR_ECN_TRY(bcir_ecn_record_value(w, {nid}u, f_));\",\n",
+   "new": ""
+  },
+  {
+   "label": "EG12 an object with no write generated as a no-op",
+   "expects": "test_a_refusal_that_depends_on_no_value_is_made_where_the_oracle_reaches_it",
+   "path": "bcir/asn1/cgen_ecn.py",
+   "old": "            return [\n                \"return bcir_ecn_refuse(w, BCIR_ECN_WHY_STATIC); /* an object with no `write` */\"\n            ]",
+   "new": "            return []"
+  }
+ ]
+}

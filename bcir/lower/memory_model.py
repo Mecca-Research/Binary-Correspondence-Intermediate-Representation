@@ -6,7 +6,8 @@ atomic memory orderings. This module is the normative mapping (mirrored by the
 
   - a claim's *hazard mode* implies the ordering its accesses need, and
   - an explicit *ordering* mnemonic maps 1:1 to an LLVM ordering, clamped to the
-    fence-legal set (>= acquire) when emitted as a `fence`.
+    fence-legal set (>= acquire) when emitted as a `fence`, and
+  - an explicit-order C11 atomic claim needs its own orders (`claim_orderings`, CSUB-8).
 """
 
 from __future__ import annotations
@@ -35,6 +36,31 @@ _FENCE_LEGAL = {"acquire", "release", "acq_rel", "seq_cst"}
 def hazard_to_ordering(hazard_mode: str) -> str:
     """The LLVM ordering implied by a BCIR hazard contract."""
     return HAZARD_ORDERING.get(hazard_mode, "seq_cst")
+
+
+# A C11 memory order by its value (C11 7.17.3: relaxed, consume, acquire, release, acq_rel, seq_cst) -> the LLVM
+# ordering it asks for. LLVM has no consume ordering: Clang and GCC strengthen it to acquire.
+C11_ORDER_LLVM = ("monotonic", "acquire", "acquire", "release", "acq_rel", "seq_cst")
+# The immediate of an order read at run time (the C front end's ORDER_RUNTIME, CSUB-8): its value is known only when
+# the access runs, so the claim graph orders it as seq_cst, the strongest -- never under-synchronizing.
+ORDER_RUNTIME = 6
+
+
+def claim_orderings(claim) -> tuple:
+    """The LLVM orderings a claim's accesses need, read off the claim (CSUB-8). An explicit-order C11 atomic --
+    `c.c11atom.*` with its orders as immediates, the C front end's lowering of `atomic_load_explicit` and its peers
+    (CSUB-4) -- needs its own orders, one per immediate (a compare-exchange's success and failure orders), an order
+    read at run time seq_cst. Every other claim needs the one its hazard contract implies (`hazard_to_ordering`), as
+    the implicit forms always did."""
+    if (
+        claim.op.startswith("c.c11atom.")
+        and not claim.op.startswith("c.c11atom.rmw:")
+        and claim.imm
+    ):
+        return tuple(
+            C11_ORDER_LLVM[o] if 0 <= o < len(C11_ORDER_LLVM) else "seq_cst" for o in claim.imm
+        )
+    return (hazard_to_ordering(claim.hazard),)
 
 
 def fence_ordering(ordering: str = "seq_cst") -> str:

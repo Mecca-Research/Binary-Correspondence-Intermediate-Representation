@@ -530,6 +530,78 @@ long bcir_devman_bank_index(const bcir_devman *m, const uint8_t *name, size_t na
   return -1;
 }
 
+int bcir_devman_move_cost(const bcir_devman *m, uint32_t src, uint32_t dst, uint64_t nbytes, uint64_t *cost) {
+  if (!m || !cost || src >= m->n_banks || dst >= m->n_banks) return BCIR_DEVMAN_ERR_ARG;
+  uint64_t d = (uint64_t)m->distance[m->row_off[src] + dst]; /* a loaded manifest's distances are >= 0 */
+  /* nbytes x d as 128 bits, from 32-bit halves (freestanding C11 has no wider integer) */
+  uint64_t a0 = nbytes & 0xFFFFFFFFu, a1 = nbytes >> 32, b0 = d & 0xFFFFFFFFu, b1 = d >> 32;
+  uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+  uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+  uint64_t lo = (p00 & 0xFFFFFFFFu) | (mid << 32);
+  uint64_t hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+  if (hi >> 8) return BCIR_DEVMAN_ERR_WIDTH; /* (hi:lo) >> 8 past 64 bits */
+  *cost = (hi << 56) | (lo >> 8);
+  return BCIR_DEVMAN_OK;
+}
+
+int bcir_devman_move_op(const bcir_devman *m, uint32_t src, uint32_t dst, char *buf, size_t cap, size_t *len,
+                        uint32_t *domain) {
+  if (!m || !len || !domain || (!buf && cap) || src >= m->n_banks || dst >= m->n_banks) return BCIR_DEVMAN_ERR_ARG;
+  const bcir_devman_bank *s = &m->banks[src], *t = &m->banks[dst];
+  const char *kind = s->domain == t->domain ? "mem.move.near:" : "mem.move.far:";
+  size_t k = 0;
+  while (kind[k]) k++;
+  size_t need = k + s->name_len + 2u + t->name_len;
+  *len = need;
+  *domain = t->domain;
+  if (need + 1u > cap) return BCIR_DEVMAN_ERR_SPACE;
+  size_t at = 0;
+  for (size_t i = 0; i < k; i++) buf[at++] = kind[i];
+  for (size_t i = 0; i < s->name_len; i++) buf[at++] = (char)s->name[i];
+  buf[at++] = '-';
+  buf[at++] = '>';
+  for (size_t i = 0; i < t->name_len; i++) buf[at++] = (char)t->name[i];
+  buf[at] = 0;
+  return BCIR_DEVMAN_OK;
+}
+
+int bcir_devman_dma_cost(const bcir_devman *m, const bcir_dma_bank *banks, const bcir_dma_view *src,
+                         const bcir_dma_view *dst, const bcir_dma_desc *descs, size_t n, uint64_t desc_setup,
+                         bcir_dma_desc *work, uint64_t *cost, uint32_t *where, int *dma_status) {
+  if (where) *where = 0;
+  if (dma_status) *dma_status = BCIR_DMA_OK;
+  if (!m || !banks || !src || !dst || !cost || (n && (!descs || !work))) return BCIR_DEVMAN_ERR_ARG;
+  for (size_t i = 0; i < n; i++)
+    if (descs[i].nbytes < 1u) { /* "invalid DMA descriptor i" */
+      if (where) *where = (uint32_t)i;
+      return BCIR_DEVMAN_ERR_DESCRIPTOR;
+    }
+  size_t count = 0;
+  unsigned bits = 0;
+  int r = bcir_dma_descriptors(src, dst, banks, m->n_banks, work, n, &count, &bits);
+  if (r == BCIR_DMA_ERR_SPACE) return BCIR_DEVMAN_ERR_PROGRAM; /* a longer ring than the one given */
+  if (r != BCIR_DMA_OK) {
+    if (dma_status) *dma_status = r;
+    return BCIR_DEVMAN_ERR_DMA;
+  }
+  if (count != n) return BCIR_DEVMAN_ERR_PROGRAM;
+  uint64_t total = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (work[i].src != descs[i].src || work[i].dst != descs[i].dst || work[i].nbytes != descs[i].nbytes)
+      return BCIR_DEVMAN_ERR_PROGRAM;
+    if (descs[i].nbytes > UINT64_MAX - total) return BCIR_DEVMAN_ERR_WIDTH;
+    total += descs[i].nbytes;
+  }
+  uint64_t moved = 0;
+  r = bcir_devman_move_cost(m, src->bank, dst->bank, total, &moved);
+  if (r) return r;
+  if (desc_setup && (uint64_t)n > UINT64_MAX / desc_setup) return BCIR_DEVMAN_ERR_WIDTH;
+  uint64_t setup = desc_setup * (uint64_t)n;
+  if (setup > UINT64_MAX - moved) return BCIR_DEVMAN_ERR_WIDTH;
+  *cost = moved + setup;
+  return BCIR_DEVMAN_OK;
+}
+
 int bcir_devman_dma_banks(const bcir_devman *m, bcir_dma_bank *out, size_t cap) {
   if (!m || (!out && cap)) return BCIR_DEVMAN_ERR_ARG;
   if (cap < m->n_banks) return BCIR_DEVMAN_ERR_SPACE;

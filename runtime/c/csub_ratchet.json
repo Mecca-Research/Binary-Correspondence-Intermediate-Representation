@@ -74,6 +74,9 @@
     "bcir_dma.c": {
       "verdict": "clean"
     },
+    "bcir_ecn.c": {
+      "verdict": "clean"
+    },
     "bcir_ed25519.c": {
       "verdict": "clean"
     },
@@ -153,6 +156,9 @@
       "verdict": "clean"
     },
     "bcir_quarantine_recover.c": {
+      "verdict": "clean"
+    },
+    "bcir_redfish.c": {
       "verdict": "clean"
     },
     "bcir_ring.c": {

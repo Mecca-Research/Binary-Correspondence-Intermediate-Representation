@@ -5,7 +5,8 @@
   "--require",
   "bcir.tests.planner_fixtures:compiler",
   "bcir.tests.test_c_rcsp:test_the_budgeted_planner_holds_its_api_laws",
-  "bcir.tests.test_c_rcsp:test_the_c_planner_plans_under_a_budget_as_the_oracle_does"
+  "bcir.tests.test_c_rcsp:test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
+  "bcir.tests.test_c_rcsp:test_the_c_planner_finds_the_oracles_pareto_front"
  ],
  "faults": [
   {
@@ -33,8 +34,8 @@
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
    "label": "RC4 a label at the cap cut",
    "path": "runtime/c/bcir_kplan.c",
-   "old": "        if (kp_lt(B->cap[t], nw[2u + t])) over = 1; /* R(pi) would exceed B: cut */",
-   "new": "        if (!kp_lt(nw[2u + t], B->cap[t])) over = 1; /* R(pi) would exceed B: cut */"
+   "old": "        if (!B->uncapped && kp_lt(B->cap[t], nw[2u + t])) over = 1; /* R(pi) would exceed B: cut */",
+   "new": "        if (!B->uncapped && !kp_lt(nw[2u + t], B->cap[t])) over = 1; /* R(pi) would exceed B: cut */"
   },
   {
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
@@ -75,8 +76,8 @@
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
    "label": "RC10 the plan's rows read off the wrong label",
    "path": "runtime/c/bcir_kplan.c",
-   "old": "      x->s[x->L.chosen + j] = (uint8_t)(meta >> 32);",
-   "new": "      x->s[x->L.chosen + j] = (uint8_t)(kp_lab(B, best)[1].lo >> 32);"
+   "old": "    uint64_t meta = kp_lab(B, e)[1].lo;",
+   "new": "    uint64_t meta = kp_lab(B, start)[1].lo;"
   },
   {
    "expects": "test_the_c_planner_plans_under_a_budget_as_the_oracle_does",
@@ -133,6 +134,48 @@
    "path": "runtime/c/bcir_kplan.c",
    "old": "        if (bst != BCIR_OK) {\n          kp_zero(out, cap);\n          return bst;",
    "new": "        if (bst != BCIR_OK) {\n          return bst;"
+  },
+  {
+   "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
+   "label": "RC19 the front's ties kept last",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "  return a < b;\n}\n\n/* The plan a label of the last column names",
+   "new": "  return a > b;\n}\n\n/* The plan a label of the last column names"
+  },
+  {
+   "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
+   "label": "RC20 a label equal to one before it judged dominated by it and dropped with it",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "      if (m != e && kp_before(B, m, e) && kp_dominates(B, kp_lab(B, m), kp_lab(B, e))) kept = 0;",
+   "new": "      if (m != e && kp_dominates(B, kp_lab(B, m), kp_lab(B, e))) kept = 0;"
+  },
+  {
+   "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
+   "label": "RC21 the front written by falling (score, resources)",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "          (next == SIZE_MAX || kp_before(B, e, next)))",
+   "new": "          (next == SIZE_MAX || kp_before(B, next, e)))"
+  },
+  {
+   "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
+   "label": "RC22 the front's dimensions capped at zero",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "        if (!B->uncapped && kp_lt(B->cap[t], nw[2u + t])) over = 1;",
+   "new": "        if (kp_lt(B->cap[t], nw[2u + t])) over = 1;"
+  },
+  {
+   "expects": "test_the_budgeted_planner_holds_its_api_laws",
+   "label": "RC23 a front dimension past cost.DIMS taken",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "    if (dims[t] >= (uint32_t)D_N) bad = 1;\n  if (bad) {\n    if (out && cap) kp_zero(out, cap);\n    return BCIR_ERR_PLANNER;\n  }\n  if (!n_plans",
+   "new": "    if (dims[t] > (uint32_t)D_N) bad = 1;\n  if (bad) {\n    if (out && cap) kp_zero(out, cap);\n    return BCIR_ERR_PLANNER;\n  }\n  if (!n_plans"
+  },
+  {
+   "expects": "test_the_c_planner_finds_the_oracles_pareto_front",
+   "label": "RC24 a front plan's path read off the wrong label",
+   "path": "runtime/c/bcir_kplan.c",
+   "old": "    kp_walk_back(x, in, B, next);",
+   "new": "    kp_walk_back(x, in, B, B->prev_lo);"
   }
  ]
 }

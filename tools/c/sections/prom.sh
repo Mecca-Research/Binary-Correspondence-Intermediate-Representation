@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # prom: the telemetry export's Prometheus exposition (bcir_prom.c, N13): test_prom's contracts, and its text ==
-# the oracle's octet for octet (bcir/telemetry_export.py's to_prometheus)
+# the oracle's octet for octet (bcir/telemetry_export.py's to_prometheus); and the out-of-band read
+# (bcir_redfish.c): a BMC's Redfish MetricReport read back as parse_redfish_metric_report reads it
 #
 # One section of tools/c/check_runtime.sh, run against a binary built elsewhere: BCIR Make builds it from
 # runtime/manifest.json and runs this script as a task, whose verdict the gate shows; the CMake project builds it
@@ -26,7 +27,18 @@ import sys
 from bcir.tests.test_c_prom import check_driver
 seen = check_driver(sys.argv[1])
 print(f"{seen['snapshots']} snapshots, {seen['series']} series ({seen['absent']} not reading), {seen['witnesses']} witnesses, "
-      f"{seen['octets']} octets")
+      f"{seen['octets']} octets; {seen['otlp']} OTLP payloads == otlp_to_json, {seen['redfish']} Redfish reports, "
+      f"{seen['floats']} floats == repr, "
+      f"{seen['derived_batches']} batches == derive_field_metrics")
 PY
 )" || { echo "  FAIL: test_prom != the oracle"; echo "${out}" | tail -20; exit 1; }
 echo "  PASS test_prom == the oracle: ${out}"
+out="$("${PYTHON}" - "${HARNESS}" <<'PY' 2>&1
+import sys
+from bcir.tests.test_c_prom import check_redfish_read
+seen = check_redfish_read(sys.argv[1])
+print(f"{seen['reports']} Redfish reports read == parse_redfish_metric_report ({seen['refused']} refused alike), "
+      f"{seen['readings']} readings, {seen['floats']} doubles bit for bit, {seen['known']} known definitions")
+PY
+)" || { echo "  FAIL: test_prom's Redfish read != the oracle"; echo "${out}" | tail -20; exit 1; }
+echo "  PASS test_prom's Redfish read == the oracle: ${out}"

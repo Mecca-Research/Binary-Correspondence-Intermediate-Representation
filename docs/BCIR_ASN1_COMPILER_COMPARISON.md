@@ -60,14 +60,16 @@ of the telecom corpus it is used on.
 | X.681 information object classes / object sets | yes | yes | yes | — |
 | X.682 table + component-relation constraints | yes | open types only | yes | — |
 | X.683 parameterization | yes | yes | yes | — |
-| `COMPONENTS OF` | **refused** | yes | yes (`pull_components_of`) | yes |
-| Selection type (`field < Type`) | **refused** | yes | yes | — |
-| `WITH SUCCESSORS` / `WITH DESCENDANTS` imports | **refused** | yes | yes | — |
+| `COMPONENTS OF` | yes (IF-2) | yes | yes (`pull_components_of`) | yes |
+| Selection type (`field < Type`) | yes (IF-2) | yes | yes | — |
+| `WITH SUCCESSORS` / `WITH DESCENDANTS` imports | yes (IF-2) | yes | yes | — |
 | `CONTAINING` honoured on decode | XER + JER | XER + JER + GSER (`-c`) | — | — |
 | X.208 `ANY` | — | yes | yes | — |
 
 The three refusals were confirmed by feeding each construct to `compile_module` and reading the
-diagnostic, not inferred from the source. `COMPONENTS OF` reports that it "requires
+diagnostic, not inferred from the source. IF-2 (2026-12-04) closed all three, with the constructs
+IF-1's corpus census found in several modules (X.681's useful classes, SEQUENCE value notation,
+object-set fields); what follows records what the front end said before it. `COMPONENTS OF` reports that it "requires
 component-list inlining, which this front-end does not implement"; the selection type parses as
 far as "expected a type, found 'a'"; `WITH SUCCESSORS` fails at "expected 'FROM', found 'WITH'".
 
@@ -98,8 +100,11 @@ Ordered by how much the absence actually costs.
 
 ### 5.1 A real-world grammar corpus (asn1c, asn1scc)
 
-BCIR's ASN.1 test corpus is two PKIX modules (`PKIX1Explicit88.asn1`, `PKIX1Implicit88.asn1`)
-plus BCIR's own two schemas. asn1c carries **165 compiler test grammars** and eleven real
+BCIR's ASN.1 test corpus was two PKIX modules (`PKIX1Explicit88.asn1`, `PKIX1Implicit88.asn1`)
+plus BCIR's own two schemas. Since IF-1 (2026-12-04) it also holds the IETF's PKIX, CMS, S/MIME,
+PKCS, OCSP, SNMP, LDAP, Kerberos and TSP modules, vendored or fetched by pin, with a census of
+which compile and which construct each refusal stands on (`bcir/frontends/asn1/testdata/corpus/`,
+`tools/asn1/corpus.py --report`). asn1c carries **165 compiler test grammars** and eleven real
 protocol modules — rfc3280, PKIX1, LTE-RRC, RRC, J2735, TAP3, MEGACO, LDAP3, 1609.2, ULP,
 MHEG5. asn1scc's `v4Tests` holds **803 ASN.1 grammars and 439 ACN files**, and the test run
 compiles, links, executes and coverage-checks generated code for all of them.
@@ -107,7 +112,9 @@ compiles, links, executes and coverage-checks generated code for all of them.
 This is the largest single gap, and it is architecture-independent: BCIR's front end can be
 pointed at those grammars today. Real protocol modules are where front ends break — deeply
 nested information object classes, tag conflicts across imports, constraint expressions nobody
-writes by hand. Two PKIX files do not exercise that.
+writes by hand. Two PKIX files did not exercise that. IF-1's census did: most of its refusals
+stood on X.681's `TYPE-IDENTIFIER`, SEQUENCE value notation and object-set fields, which IF-2
+closed; 45 of its 62 modules compile now. The 3GPP and ETSI ITS modules and asn1c's and asn1scc's grammars are still to come.
 
 ### 5.2 Random value generation (ffasn1, asn1c)
 

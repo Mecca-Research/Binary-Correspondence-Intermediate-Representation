@@ -71,7 +71,11 @@ enum {
   BCIR_DEVMAN_ERR_TAMPERED = 18,    /* the digest does not re-derive */
   BCIR_DEVMAN_ERR_INVALID = 19,     /* check_device_manifest refused it (*bits) */
   BCIR_DEVMAN_ERR_SPACE = 20,       /* the workspace or the bank table is short (C only) */
-  BCIR_DEVMAN_ERR_WIDTH = 21        /* a tile or alignment past 32 bits, which a bank table cannot hold (C only) */
+  BCIR_DEVMAN_ERR_WIDTH = 21,       /* a tile or alignment past 32 bits, which a bank table cannot hold, or a price
+                                     * no u64 holds (C only) */
+  BCIR_DEVMAN_ERR_DMA = 22,         /* dma_cost: the view pair refused (the bcir_dma status in *dma_status) */
+  BCIR_DEVMAN_ERR_DESCRIPTOR = 23,  /* dma_cost: a descriptor of no bytes (*where: its index) */
+  BCIR_DEVMAN_ERR_PROGRAM = 24      /* dma_cost: the descriptors are not the views' own ring */
 };
 
 /* check_device_manifest's refusals: "no banks" and the matrix's shape end the walk, the rest accumulate */
@@ -133,6 +137,26 @@ size_t bcir_devman_workspace_size(size_t len);
 int bcir_devman_load(const uint8_t *data, size_t len, const uint8_t *expect_target, size_t expect_target_len,
                      int has_expect_cal_gen, uint64_t expect_cal_gen, void *work, size_t work_len, bcir_devman *out,
                      uint32_t *where, unsigned *bits, bcir_jer_diag *diag);
+
+/* D-R3, move_cost: bytes x the Q8 distance from bank `src` to bank `dst`, >> 8, into *cost. ARG for a bank index
+ * past the manifest's (the oracle's KeyError on a name it does not have); WIDTH for a price no u64 holds (the
+ * oracle's integers are unbounded). */
+int bcir_devman_move_cost(const bcir_devman *man, uint32_t src, uint32_t dst, uint64_t nbytes, uint64_t *cost);
+
+/* D-R2's cast, move_claim: the move's op, `mem.move.near:SRC->DST` when the two banks share a domain and
+ * `mem.move.far:SRC->DST` on a crossing, its UTF-8 into buf[0 .. *len) (NUL-terminated when it fits; SPACE with
+ * *len the length it needs when it does not), and the claim's domain, the destination's, in *domain. */
+int bcir_devman_move_op(const bcir_devman *man, uint32_t src, uint32_t dst, char *buf, size_t cap, size_t *len,
+                        uint32_t *domain);
+
+/* A2's pricing, dma_cost: the views' ring priced from the manifest -- move_cost over its bytes plus `desc_setup` per
+ * descriptor (the oracle's default is 16) -- in the oracle's order: a descriptor of no bytes (DESCRIPTOR, its index
+ * in *where), the view pair refused as dma_descriptors refuses it (DMA, bcir_dma's status in *dma_status), the
+ * descriptors other than that ring (PROGRAM), a price no u64 holds (WIDTH). `banks` is the table
+ * bcir_devman_dma_banks binds; `work` holds n descriptors, the ring re-derived to compare. */
+int bcir_devman_dma_cost(const bcir_devman *man, const bcir_dma_bank *banks, const bcir_dma_view *src,
+                         const bcir_dma_view *dst, const bcir_dma_desc *descs, size_t n, uint64_t desc_setup,
+                         bcir_dma_desc *work, uint64_t *cost, uint32_t *where, int *dma_status);
 
 /* The bank a name names, or -1. */
 long bcir_devman_bank_index(const bcir_devman *man, const uint8_t *name, size_t name_len);

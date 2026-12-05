@@ -14,7 +14,7 @@
   "bcir.tests.test_c_cfront:test_struct_returns_through_a_prototype_lower_and_refuse_alike_on_both_rails",
   "bcir.tests.test_c_cfront:test_rows_of_multi_dimensional_arrays_used_as_values_lower_and_refuse_alike_on_both_rails",
   "bcir.tests.test_c_cfront:test_array_members_of_array_elements_used_as_values_lower_and_refuse_alike_on_both_rails",
-  "bcir.tests.test_c_cfront:test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails"
+  "bcir.tests.test_c_cfront:test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails"
  ],
  "faults": [
   {
@@ -789,13 +789,6 @@
   },
   {
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
-   "label": "CS2D17 twin: a subscript of a row's element taken",
-   "path": "runtime/c/bcir_cfront.c",
-   "old": "  if(!c->failed && is(c,\"[\")) fail(c,\"a subscript of an element that is not a pointer\");\n  return lin;",
-   "new": "  return lin;"
-  },
-  {
-   "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "CS2D18 twin: a loaded row pointer unmarked, its arithmetic stepping by one element",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    t->row_n=(uint16_t)fld->row_n;                        /* `T (*m)[N]`: a pointer to a row (CSUB-2d) */\n",
@@ -1048,13 +1041,6 @@
   },
   {
    "expects": "test_rows_of_multi_dimensional_arrays_used_as_values_lower_and_refuse_alike_on_both_rails",
-   "label": "CS2W22 twin: `typeof` of a row typed as the pointer its value is",
-   "path": "runtime/c/bcir_cfront.c",
-   "old": "          if(c->typeof_row){ fail(c,CC_ROW_VALUE); return 1; } } }",
-   "new": "          if(0){ fail(c,CC_ROW_VALUE); return 1; } } }"
-  },
-  {
-   "expects": "test_rows_of_multi_dimensional_arrays_used_as_values_lower_and_refuse_alike_on_both_rails",
    "label": "CS2W23 twin: `&g[k]` of a two-dimensional global read as `&g[0][k]` again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "          if(gm && sub_group_count(c,c->i)<gm->nd){ fail(c,CC_ROW_ADDR); return 0; } }",
@@ -1201,231 +1187,231 @@
    "new": "  if(sub_group_count(c,j+2)!=nd-pad){"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V1 oracle: a step of a volatile object through a pointer, an element or a member refused again",
    "path": "bcir/frontends/cfront/lower.py",
    "old": "        if lv.kind != \"var\" and not _is_scalar_member_lv(node.operand, lv) and not ptr_member:\n",
    "new": "        if lv.kind != \"var\" and not (_is_scalar_member_lv(node.operand, lv) and not self._mmio(lv.rid)) and not ptr_member:\n"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V2 oracle: a named volatile object's postfix step read twice, its snapshot a second read",
    "path": "bcir/frontends/cfront/lower.py",
    "old": "        named_vol = lv.kind == \"var\" and lv.ct.volatile and lv.ct.kind == \"scalar\"\n",
    "new": "        named_vol = False\n"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V3 oracle: a narrowing prefix step of a volatile object re-reads it",
    "path": "bcir/frontends/cfront/lower.py",
-   "old": "            if named_vol or (lv.kind == \"mem\" and self._mmio(lv.rid)):",
+   "old": "            if named_vol or (lv.kind == \"mem\" and self._device(lv)):",
    "new": "            if False:"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V4 twin: a pointer sum of a pointer to volatile storage typed a `T *`",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    if(!parr && (snap.is_volatile || snap.domain==BCIR_DOM_MMIO)){",
    "new": "    if(0 && !parr && (snap.is_volatile || snap.domain==BCIR_DOM_MMIO)){"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
-   "label": "CS2V5 twin: an assignment through a pointer to volatile storage used as a value refused for no reason",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
+   "label": "CS2V5 twin: an assignment through a pointer rvalue to volatile storage used as a value stored as a byte copy, no volatile access",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "  if(br && br->kind==BCIR_RK_POINTER && (br->is_volatile || br->domain==BCIR_DOM_MMIO) && (is_eq || is_compound_op(op))){",
-   "new": "  if(0 && br && br->kind==BCIR_RK_POINTER && (br->is_volatile || br->domain==BCIR_DOM_MMIO) && (is_eq || is_compound_op(op))){"
+   "old": "      cl->bounds=BCIR_BND_ASSUMED; if(dev) mark_access(c,cl,bvol); mark_atomic(cl,at); }",
+   "new": "      cl->bounds=BCIR_BND_ASSUMED; mark_atomic(cl,at); }"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V6 twin: `(*c)++` of a named pointer to volatile storage refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  return v->type.kind==2 && !v->type.ptr_to_struct",
    "new": "  return v->type.kind==2 && !v->type.is_volatile && !v->type.ptr_to_struct"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V7 twin: a step through any other pointer to volatile storage, `(**pp)++`, refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    if(br && br->kind==BCIR_RK_POINTER && (br->ptr_depth?br->ptr_depth:1)==1 && !br->agg[0] && !br->is_voidptr)\n      form=3;",
    "new": "    if(br && br->kind==BCIR_RK_POINTER && (br->ptr_depth?br->ptr_depth:1)==1 && !br->agg[0] && !br->is_voidptr\n       && !br->is_volatile && br->domain!=BCIR_DOM_MMIO)\n      form=3;"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V8 twin: the store of a step through a pointer to volatile storage not a device access",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  mark_access(c,cl,vol);                                         /* a volatile pointee: the write a device sees */",
    "new": "  /* unmarked */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V9 twin: a narrowing prefix step through a pointer to volatile storage re-reads it",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(vol){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }",
-   "new": "    if(0){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }"
+   "old": "    *out = vol ? device_value(c,nw,&pst,NULL)",
+   "new": "    *out = 0 ? device_value(c,nw,&pst,NULL)"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V10 twin: `c[k]++` of a pointer to volatile storage, or of a volatile array, refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  if(isk(c,T_ID) && ((v->type.kind==0 && v->sidx<0) || ptr_elem_lv_x(c,v,1))   /* volatile too (CSUB-2e) */",
-   "new": "  if(isk(c,T_ID) && ((v->type.kind==0 && !v->type.is_volatile && v->sidx<0) || ptr_elem_lv(c,v))   /* volatile too (CSUB-2e) */"
+   "new": "  if(isk(c,T_ID) && ((v->type.kind==0 && !v->type.is_volatile && v->sidx<0) || ptr_elem_lv_x(c,v,0))   /* volatile too (CSUB-2e) */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V11 twin: a narrowing prefix step of a volatile element re-reads it",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "      if(index_elem_vol(c,v)){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }   /* of a volatile element, a second access */",
-   "new": "      /* re-read */"
+   "old": "      *out = index_elem_vol(c,v) ? device_value(c,nw,&et,NULL) : emit_index(c,v,idx); }",
+   "new": "      *out = 0 ? device_value(c,nw,&et,NULL) : emit_index(c,v,idx); }"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V12 twin: a member of a volatile struct stepped refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  if(isk(c,T_ID) && v->sidx>=0 && tat(c,c->i+1)->k==T_PUN\n     && ((tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='.')",
    "new": "  if(isk(c,T_ID) && v->sidx>=0 && !v->type.is_volatile && tat(c,c->i+1)->k==T_PUN\n     && ((tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='.')"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V13 twin: a narrowing prefix step of a device region's member re-reads it",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "      if(v->type.is_volatile || f.is_volatile || sdef_vol(c,v->sidx)){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }",
-   "new": "      if(v->type.is_volatile || f.is_volatile){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }"
+   "old": "      *out = step_dev(c,v,&f) ? device_value(c,st,&fs,&f) : emit_member(c,v,&f,0); }",
+   "new": "      *out = (v->type.is_volatile || f.is_volatile) ? device_value(c,st,&fs,&f) : emit_member(c,v,&f,0); }"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
-   "label": "CS2V14 twin: a bitfield of a device region stepped as one",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
+   "label": "CS2V14 twin: a bitfield of a device region refused as a step again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(f.bit_w && step_dev(c,v,&f)){ fail(c,\"inc/dec of a volatile/MMIO bitfield is a follow-on\"); return 0; }",
-   "new": "    if(0){ fail(c,\"inc/dec of a volatile/MMIO bitfield is a follow-on\"); return 0; }"
+   "old": "    /* a device bit-field steps as a compound assignment to it does: its unit read, the field stepped, the unit read and\n     * written back (CSUB-7c) */\n",
+   "new": "    if(f.bit_w && step_dev(c,v,&f)){ fail(c,\"inc/dec of a volatile/MMIO bitfield is a follow-on\"); return 0; }\n"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V15 twin: a narrowing prefix step of a volatile member array's element re-reads it",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if(step_dev(c,v,sf) || f.is_volatile){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return nw; }   /* re-read: a second access (CSUB-2e) */",
-   "new": "    /* re-read */"
+   "old": "    if(step_dev(c,v,sf) || f.is_volatile){ bcir_ctype ft=field_slot(sf); return device_value(c,st,&ft,NULL); }",
+   "new": "    if(0){ bcir_ctype ft=field_slot(sf); return device_value(c,st,&ft,NULL); }"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V16 twin: a narrowing prefix step of an element's field of a device region re-reads it",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "      if(step_dev(c,v,&sub)){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }   /* re-read: a second access (CSUB-2e) */",
-   "new": "      /* re-read */"
+   "old": "      *out = step_dev(c,v,&sub) ? device_value(c,st,&ft,NULL) : emit_index_field(c,v,idx,&sub); }",
+   "new": "      *out = 0 ? device_value(c,st,&ft,NULL) : emit_index_field(c,v,idx,&sub); }"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V17 twin: a field of a volatile struct array's element stepped refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  if(isk(c,T_ID) && v->sidx>=0\n     && tat(c,c->i+1)->k==T_PUN && tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='['){",
    "new": "  if(isk(c,T_ID) && v->sidx>=0 && !v->type.is_volatile\n     && tat(c,c->i+1)->k==T_PUN && tat(c,c->i+1)->n==1 && tat(c,c->i+1)->s[0]=='['){"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V18 twin: `gv++;` of a named volatile object read inside the add, not as its device read",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  uint32_t cur = v->type.kind!=2 && !(v->type.is_atomic && v->type.kind==0) ? named_read(c,v) : v->rid;",
    "new": "  uint32_t cur = v->rid;"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V19 twin: a named volatile object stepped as a value refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  if(obj_vol(c,v)){                                        /* a named volatile scalar: one read, one write -- the",
    "new": "  if(0 && obj_vol(c,v)){                                        /* a named volatile scalar: one read, one write -- the"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
-   "label": "CS2V20 twin: a narrowing prefix step of a named volatile object as a value taken",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
+   "label": "CS2V20 twin: a narrowing prefix step of a named volatile object gives the unconverted sum",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "    if((int)sz < (int)(nr?nr->elem_bytes:4)){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }   /* re-read: a second access */",
-   "new": "    if(0){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return 0; }   /* re-read: a second access */"
+   "old": "    if((int)sz < (int)(nr?nr->elem_bytes:4)){ *out=atomic_assign_value(c,nw,&v->type); return 1; }",
+   "new": "    if(0){ *out=atomic_assign_value(c,nw,&v->type); return 1; }"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V21 twin: a pointer member of a volatile struct's element loaded into an integer temp",
    "path": "runtime/c/bcir_cfront.c",
    "old": "            decl_ty(&type_scratch,f,cl->wr[0],tb,sizeof tb),rname(f,cl->wr[0],d),   /* a pointer member is `T *t` (CSUB-2e) */",
    "new": "            tty(&type_scratch,f,cl->wr[0]),rname(f,cl->wr[0],d),   /* a pointer member is `T *t` (CSUB-2e) */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V22 twin: a device region known by its struct's volatile member taken as plain storage at a narrowing step",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  return v->type.is_volatile || (f && f->is_volatile) || sdef_vol(c,v->sidx) || (r && r->domain==BCIR_DOM_MMIO);",
    "new": "  return v->type.is_volatile || (f && f->is_volatile);"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V23 twin: a step through a loaded pointer into a device struct refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "      if(!ok || !incdec_settle(c,prefix,save)){            /* a device's object too: one read, one write (CSUB-2e) */",
    "new": "      if(!ok || plv_volatile(c,&lv) || !incdec_settle(c,prefix,save)){            /* a device's object too: one read, one write (CSUB-2e) */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V24 twin: a step through an element's pointer member into a device struct refused again",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  if(!ok || !incdec_settle(c,prefix,save)) return 0;   /* a device's object too: one read, one write (CSUB-2e) */",
    "new": "  if(!ok || plv_volatile(c,&lv) || !incdec_settle(c,prefix,save)) return 0;   /* a device's object too: one read, one write (CSUB-2e) */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V25 twin: a narrowing prefix step through a loaded pointer into a device struct re-reads its member",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "  if(plv_volatile(c,lv)){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return nw; }   /* re-read: a second",
-   "new": "  if(0){ fail(c,\"inc/dec of this lvalue form is a follow-on\"); return nw; }   /* re-read: a second"
+   "old": "  if(plv_volatile(c,lv)){ bcir_ctype slot=plv_slot(lv);",
+   "new": "  if(0){ bcir_ctype slot=plv_slot(lv);"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V26 twin: the store of `gv++;` not a device access (the claim's volatile bit, which the canon now holds)",
    "path": "runtime/c/bcir_cfront.c",
    "old": "  bcir_claim *cp=new_claim(c,\"c.copy\",BCIR_OP_ADD); if(cp){cp->n_rd=1;cp->rd[0]=tmp;cp->n_wr=1;cp->wr[0]=v->rid;}\n  mark_obj_write(c,cp,v);\n",
    "new": "  bcir_claim *cp=new_claim(c,\"c.copy\",BCIR_OP_ADD); if(cp){cp->n_rd=1;cp->rd[0]=tmp;cp->n_wr=1;cp->wr[0]=v->rid;}\n"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V27 twin: the store of a step through a pointer sum to volatile storage not a device access",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    mark_access(c,cl,index_elem_vol(c,&pv));                     /* a volatile element: the write a device sees */",
    "new": "    /* unmarked */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V28 twin: the store of a volatile element's step not a device access",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    mark_access(c,cl,index_elem_vol(c,v));                 /* a volatile element: the write a device sees */",
    "new": "    /* unmarked */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V29 twin: a volatile array's initializer stores not device accesses",
    "path": "runtime/c/bcir_cfront.c",
    "old": "      mark_access(c,cl,u->k==IK_SCAL && u->vol);     /* a volatile element: its store is a volatile",
    "new": "      /* unmarked */ (void)0;     /* a volatile element: its store is a volatile"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V30 twin: a volatile member's initializer store not a device access",
    "path": "runtime/c/bcir_cfront.c",
    "old": "    mark_access(c,cl,u->k==IK_SCAL && u->vol);       /* a volatile slot (CSUB-2e) */",
    "new": "    /* unmarked */"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V31 oracle canon: a claim's volatile bit left out of the record",
    "path": "bcir/verify/__init__.py",
    "old": "                int(c.domain),\n                int(bool(c.volatile)),\n",
    "new": "                int(c.domain),\n                0,\n"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V32 twin canon: a claim's volatile bit left out of the record",
    "path": "runtime/c/bcir_cfront.c",
    "old": "int tl=snprintf(tail,sizeof tail,\"|%s|%d|%d\",imm,(int)cl->domain,cl->is_volatile?1:0);",
    "new": "int tl=snprintf(tail,sizeof tail,\"|%s|%d|%d\",imm,(int)cl->domain,0);"
   },
   {
-   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_and_refuse_alike_on_both_rails",
+   "expects": "test_volatile_objects_stepped_and_reached_through_a_pointer_sum_lower_alike_on_both_rails",
    "label": "CS2V33 oracle: a named volatile object's write not a volatile access",
    "path": "bcir/frontends/cfront/lower.py",
    "old": "        return {\"domain\": Domain.MMIO, \"lane\": Lane.H, \"hazard\": \"barriered\", \"volatile\": True}",

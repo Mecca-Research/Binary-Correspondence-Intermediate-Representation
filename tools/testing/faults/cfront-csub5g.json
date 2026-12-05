@@ -27,15 +27,15 @@
    "expects": "test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails",
    "label": "PM4 the twin refuses a pointer member's step again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "if((f.is_ptr && (f.fp_sig || f.row_n>0 || step_dev(c,v,&f))) || farr(&f) || f.sidx>=0){",
+   "old": "if((f.is_ptr && (f.fp_sig || f.row_n>0)) || farr(&f) || f.sidx>=0){",
    "new": "if(f.is_ptr || farr(&f) || f.sidx>=0){"
   },
   {
    "expects": "test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails",
-   "label": "PM5 the twin steps a pointer member of a device's object through a loaded pointer",
+   "label": "PM5 the twin leaves a pointer member of a device's object through a loaded pointer to the fallback again",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "  if(ok && o->kind==1 && o->f.is_ptr && plv_volatile(c,o)) return 0;\n",
-   "new": ""
+   "old": "  c->plv_ptr_leaf=1; int ok=plv_chain(c,ptr,psidx,pfld,o); c->plv_ptr_leaf=0;\n  return ok;",
+   "new": "  c->plv_ptr_leaf=1; int ok=plv_chain(c,ptr,psidx,pfld,o); c->plv_ptr_leaf=0;\n  if(ok && o->kind==1 && o->f.is_ptr && plv_volatile(c,o)) return 0;\n  return ok;"
   },
   {
    "expects": "test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails",
@@ -111,8 +111,8 @@
    "expects": "test_pointer_to_array_members_lower_and_refuse_alike_on_both_rails",
    "label": "PM17 the twin steps a pointer to a row",
    "path": "runtime/c/bcir_cfront.c",
-   "old": "(f.fp_sig || f.row_n>0 || step_dev(c,v,&f))",
-   "new": "(f.fp_sig || step_dev(c,v,&f))"
+   "old": "(f.is_ptr && (f.fp_sig || f.row_n>0))",
+   "new": "(f.is_ptr && (f.fp_sig))"
   },
   {
    "expects": "test_a_pointer_member_steps_and_the_build_tool_lowers_alike_on_both_rails",

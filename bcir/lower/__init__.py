@@ -55,6 +55,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mlir": ("to_mlir", "plan_view", "PlanView", "ClaimView", "PathView"),
     "memory_model": (
         "barrier_fence_ir",
+        "claim_orderings",
         "fence_ordering",
         "hazard_to_ordering",
         "c_memory_order",

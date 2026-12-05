@@ -10,8 +10,13 @@ the deadlock). The numerics stay the decoder's. Held here, over generated decode
 - **The schema** is check_token_dfa's verdict message for message (each kind one bit of `bcir_dfa_check`'s), and
   each constrained step the oracle's token and successor, or its deadlock, over logits with ties, infinities and
   NaNs.
+- **The session** (2026-12-03) is `decode_session_module`'s module as `planner_abi.encode_input` writes it, byte for
+  byte -- both prefill arms, with and without a measured table, at the claim-id boundary of 100 prompt tokens, and
+  refused where the oracle's encoder refuses (a claim count past 32 bits, a constant past the domain) -- and its
+  certificate `certify_session`'s, both arms planned by the native planner, refused exactly where a plan's value
+  passes what the realization record carries.
 - **The contracts** the oracle cannot state run in `test_serve` itself: too few page records, page arithmetic past
-  64 bits, the schema's layout and order, the transition bound, every NULL.
+  64 bits, the schema's layout and order, the transition bound, every NULL, a short record or scratch.
 """
 
 from __future__ import annotations
@@ -39,6 +44,8 @@ _CC = host_c_compiler()  # None in the quick tier, which hides the host's compil
 KV_CAPACITY, KV_PAGE_SIZE, KV_RID, KV_BANK, KV_PAGES, KV_RID_RANGE = 2, 3, 4, 5, 6, 7
 KV_VIEW, KV_FULL, KV_FREED, KV_POS, KV_NO_PAGE, KV_LIVE, KV_EVICTED = 9, 10, 11, 12, 13, 14, 15
 DFA_DEADLOCK = 2
+SESSION_SHAPE, SESSION_RECORD, SESSION_PLAN = 2, 4, 5
+_SESSION_OPS = {"gem.decode_step": 0, "gem.prefill": 1}  # BCIR_SESSION_OP_*
 _DFA_BITS = (
     ("vocab_size must be", 0x001),
     ("needs at least one state", 0x002),
@@ -312,6 +319,200 @@ def check_driver(exe: str) -> dict:
     return seen
 
 
+# --- the session as the planner reads it --------------------------------------------------------------------------
+
+
+def _status_code(name: str) -> int:
+    from bcir.tests.planner_fixtures import status_name
+
+    codes = {status_name(k): k for k in range(64)}
+    return codes[name]
+
+
+def _scope_line(h, theta, policy) -> str:
+    from bcir.abi import planner_abi as pa
+    from bcir.kbcir.cost import MemTier
+
+    target = (h.cacheline, h.elem_bytes, h.gather_penalty, h.mem_unit, h.base_overhead, h.thermal_density,
+              h.power_density, h.per_op_heat)  # fmt: skip
+    tiers = [
+        f
+        for t in MemTier
+        for f in (h.mem.by_name(t.name).bw_factor, h.mem.by_name(t.name).lat_factor)
+    ]
+    fields = [
+        *target,
+        *tiers,
+        *pa._theta_fields(theta),
+        *policy.base,
+        len(h.lane_widths),
+        *h.lane_widths,
+    ]
+    return "scope " + " ".join(str(x) for x in fields)
+
+
+def _measured_line(h) -> str:
+    from bcir.abi import planner_abi as pa
+
+    table = getattr(h, "measured", None)
+    rows = []
+    for e in table.entries if table is not None else ():
+        if (
+            e.op in _SESSION_OPS
+        ):  # another op's entry: no session claim reads it, so the oracle drops it too
+            rows.append(f"{_SESSION_OPS[e.op]}:{e.count}:{pa.measured_code(e.alternative)}:{e.q8}")
+    return f"measured {len(rows)} " + " ".join(rows)
+
+
+def _spec_of(n_layers: int):
+    return DecoderSpec(vocab_size=8, d_model=4, n_heads=1, n_layers=n_layers, d_ff=4)
+
+
+def _expect_session(nl: int, pl: int, mn: int, batched: bool, h, theta, policy) -> str:
+    from bcir.abi import planner_abi as pa
+
+    try:
+        m = serve.decode_session_module(_spec_of(nl), pl, mn, batched_prefill=batched)
+    except ValueError:
+        return f"ERR {SESSION_SHAPE} 0"
+    try:
+        return "ok " + pa.encode_input(m, h, theta, policy).hex()
+    except pa.PlannerAbiError as exc:
+        return f"ERR {SESSION_RECORD} {_status_code(exc.status)}"
+
+
+def _expect_certify(nl: int, pl: int, mn: int, h, theta, policy) -> str:
+    from bcir.abi import planner_abi as pa
+    from bcir.kbcir.realize import optimize
+
+    try:
+        spec = _spec_of(nl)
+        arms = [serve.decode_session_module(spec, pl, mn, batched_prefill=b) for b in (True, False)]
+    except ValueError:
+        return f"ERR {SESSION_SHAPE} 0"
+    for m in arms:  # the C rail's order: an arm's record, then its plan, batched first
+        try:
+            pa.encode_input(m, h, theta, policy)
+        except pa.PlannerAbiError as exc:
+            return f"ERR {SESSION_RECORD} {_status_code(exc.status)}"
+        try:
+            pa.encode_realization(optimize(m, h, theta, policy))
+        except pa.PlannerAbiError as exc:
+            return f"ERR {SESSION_PLAN} {_status_code(exc.status)}"
+    cert = serve.certify_session(spec, pl, mn, h, theta, policy)
+    return f"ok {cert.prefill_batched} {cert.prefill_sequential} {int(cert.admitted)}"
+
+
+def _session_table(nl: int, pl: int, mn: int, r: random.Random):
+    """A measured table over the session's ops: entries the session reads (the prefill at its count, the decode step
+    at n_layers), entries at counts it does not, and another op's -- sorted as a table is."""
+    from bcir.kbcir.cost import MeasuredEntry, MeasuredPrices, measured_alternative_key
+    from bcir.tests.planner_fixtures import MEASURED_DRAW
+
+    keys = [("gem.prefill", max(1, pl * nl)), ("gem.decode_step", nl), ("gem.decode_step", nl + 1),
+            ("gem.prefill", nl), ("aaa.other", nl), ("zzz.other", 1)]  # fmt: skip
+    entries = []
+    for op, count in dict.fromkeys(keys):  # a one-token prompt's prefill count is n_layers too
+        if r.random() < 0.35:
+            continue
+        for alternative in r.sample(MEASURED_DRAW, r.randint(1, 3)):
+            entries.append(MeasuredEntry(op, count, alternative, r.randint(1, 255)))
+    if not entries:
+        return None
+    entries.sort(key=lambda e: (e.op, e.count, measured_alternative_key(e.alternative)))
+    return MeasuredPrices(1, tuple(entries))
+
+
+def session_requests(seed: int = 47, cases: int = 150):
+    """`scope`/`measured`/`session`/`certify` lines and the oracle's answers: every target under a drawn Theta and
+    policy, the edge scopes, a constant and a Theta past the domain, and shapes across the claim-id boundary."""
+    from bcir.kbcir.cost import TargetProfile, Theta
+    from bcir.kbcir.differential import THETAS
+    from bcir.kbcir.weights import PERF, POLICIES
+    from bcir.tests.planner_fixtures import custom_scopes, targets
+
+    r = random.Random(seed)
+    scopes = [
+        (h, th, pol)
+        for h in targets().values()
+        for th in THETAS.values()
+        for pol in POLICIES.values()
+    ]
+    scopes += [(h, th, pol) for _, h, th, pol in custom_scopes()]
+    over = TargetProfile(name="over", triple="x86_64-over", gather_penalty=(1 << 16) + 1)
+    scopes += [(over, Theta.cool(), PERF), (TargetProfile.x86_avx2(), Theta(thermal=101), PERF)]
+    lines: list[str] = []
+    want: list[str] = []
+    for k in range(cases):
+        h, th, pol = (
+            scopes[k % len(scopes)] if k < len(scopes) else scopes[r.randrange(len(scopes))]
+        )
+        nl = r.choice((1, 1, 2, 3, 4, 5, 8))
+        pl = r.choice((1, 2, 3, 7, 12, 99, 100, 101, 117))
+        mn = r.choice((0, 0, 1, 2, 3, 5, 9, 17))
+        if r.random() < 0.4:
+            table = _session_table(nl, pl, mn, r)
+            if table is not None:
+                h = h.with_measured(table)
+        lines += [_scope_line(h, th, pol), _measured_line(h)]
+        for batched in (True, False):
+            lines.append(f"session {nl} {pl} {mn} {int(batched)}")
+            want.append(_expect_session(nl, pl, mn, batched, h, th, pol))
+        lines.append(f"certify {nl} {pl} {mn}")
+        want.append(_expect_certify(nl, pl, mn, h, th, pol))
+    # the shape's edges and a claim count past 32 bits, on one scope
+    h, th, pol = TargetProfile.x86_avx2(), Theta.cool(), PERF
+    lines += [_scope_line(h, th, pol), "measured 0 "]
+    for nl, pl, mn, batched in ((0, 1, 1, 1), (1, 0, 1, 1), (1, 1 << 20, 1, 1), (1, (1 << 20) + 1, 0, 0),
+                                (1, 1 << 20, 0, 1), (4095, 1 << 20, 0, 1), (4096, 1 << 20, 0, 1),
+                                (1 << 20, 4096, 0, 1), (1 << 20, 4097, 0, 1)):  # fmt: skip
+        lines.append(f"session {nl} {pl} {mn} {batched}")
+        want.append(_expect_session(nl, pl, mn, bool(batched), h, th, pol))
+    for nl, pl, mn in ((0, 2, 2), (3, 0, 2), (3, 1 << 20, 1)):
+        lines.append(f"certify {nl} {pl} {mn}")
+        want.append(_expect_certify(nl, pl, mn, h, th, pol))
+    # the widest scope: a plan that fits 63 bits, then plans past it (the realization record's refusal)
+    h, th, pol = next((h, th, pol) for name, h, th, pol in custom_scopes() if name == "extreme")
+    lines += [_scope_line(h, th, pol), "measured 0 "]
+    for nl in (1 << 24, 1 << 28, (1 << 32) - 1):
+        lines.append(f"certify {nl} 1 1")
+        want.append(_expect_certify(nl, 1, 1, h, th, pol))
+    return lines, want
+
+
+def check_session_driver(exe: str) -> dict:
+    """`test_serve FILE` over the session requests == the oracle; what the corpus reached."""
+    lines, want = session_requests()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "sessions")
+        with open(path, "w", encoding="ascii") as f:
+            f.write("".join(line + "\n" for line in lines))
+        try:
+            ran = subprocess.run([exe, path], capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise AssertionError(f"test_serve did not run: {exc}") from exc
+    assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr[-2000:]
+    got = ran.stdout.splitlines()
+    asked = [line for line in lines if line.startswith(("session", "certify"))]
+    assert len(got) == len(want) == len(asked), (len(got), len(want), len(asked))
+    seen: dict = {"records": 0, "measured": 0, "certificates": 0, "admitted": 0}
+    for line, w, g in zip(asked, want, got):
+        assert g == w, (line, w[:200], g[:200])
+        verb = line.split()[0]
+        if w.startswith("ERR"):
+            key = f"{verb}.err{w.split()[1]}.{w.split()[2]}"
+            seen[key] = seen.get(key, 0) + 1
+        elif verb == "session":
+            seen["records"] += 1
+            seen["measured"] += (
+                bytes.fromhex(w[3:])[4] == 1
+            )  # version 1: a measured entry the session reads
+        else:
+            seen["certificates"] += 1
+            seen["admitted"] += w.endswith(" 1")
+    return seen
+
+
 def _build(tmp: str) -> str | None:
     from bcir.tests.run_all import _is_source_checkout
 
@@ -319,7 +520,7 @@ def _build(tmp: str) -> str | None:
         return None
     exe = os.path.join(tmp, "test_serve" + (".exe" if os.name == "nt" else ""))
     argv = [_CC, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", _C]
-    sources = ("test_serve.c", "bcir_serve.c", "bcir_dma.c")
+    sources = ("test_serve.c", "bcir_serve.c", "bcir_dma.c", "bcir_kplan.c", "bcir_runtime.c")
     argv += [os.path.join(_C, s) for s in sources] + ["-o", exe]
     try:
         built = subprocess.run(argv, capture_output=True, text=True, timeout=300)
@@ -348,6 +549,25 @@ def test_the_c_twin_pages_and_constrains_as_the_oracle_does():
         for _, bit in _DFA_BITS[:2] + _DFA_BITS[3:4] + _DFA_BITS[5:]:
             assert seen.get(f"bit{bit}", 0) > 2, (bit, seen)
         assert seen.get(f"step.err{DFA_DEADLOCK}", 0) > 3, seen
+
+
+def test_the_c_twin_writes_and_certifies_the_session_as_the_oracle():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build(tmp)
+        if exe is None:
+            return
+        seen = check_session_driver(exe)
+        # not vacuous: records with and without a measured entry, certificates admitted and not, every refusal
+        assert seen["records"] > 200 and seen["measured"] > 20, seen
+        assert seen["certificates"] > 100 and 0 < seen["admitted"] < seen["certificates"], seen
+        planner = _status_code("BCIR_ERR_PLANNER")
+        assert seen.get(f"session.err{SESSION_SHAPE}.0", 0) >= 4, seen
+        assert seen.get(f"session.err{SESSION_RECORD}.{planner}", 0) > 4, seen
+        assert seen.get(f"certify.err{SESSION_SHAPE}.0", 0) >= 3, seen
+        assert seen.get(f"certify.err{SESSION_RECORD}.{planner}", 0) >= 2, seen
+        assert seen.get(f"certify.err{SESSION_PLAN}.{_status_code('BCIR_ERR_OVERFLOW')}", 0) >= 2, (
+            seen
+        )
 
 
 def test_the_c_twin_holds_its_contracts():

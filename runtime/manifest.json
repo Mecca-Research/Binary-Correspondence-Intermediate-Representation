@@ -93,16 +93,21 @@
     "bcir_serve": {
       "class": "freestanding_core",
       "sources": ["bcir_serve.c"],
-      "libraries": ["bcir_dma"]
+      "libraries": ["bcir_dma", "bcir_plane", "bcir_base"]
     },
     "bcir_devman": {
       "class": "freestanding_core",
       "sources": ["bcir_devman.c"],
       "libraries": ["bcir_asn1", "bcir_dma", "bcir_base"]
     },
+    "bcir_ecn": {
+      "class": "freestanding_core",
+      "sources": ["bcir_ecn.c"]
+    },
     "bcir_prom": {
       "class": "freestanding_core",
-      "sources": ["bcir_prom.c"]
+      "sources": ["bcir_prom.c", "bcir_redfish.c"],
+      "libraries": ["bcir_asn1", "bcir_base"]
     },
     "bcir_asn1": {
       "class": "freestanding_core",
@@ -228,9 +233,10 @@
     "test_digest_hw": {"sources": ["test_digest_hw.c"], "libraries": ["bcir_digest", "bcir_base"]},
     "test_tokload": {"sources": ["test_tokload.c"], "libraries": ["bcir_tokload", "bcir_digest", "bcir_rng", "bcir_base"]},
     "test_dma": {"sources": ["test_dma.c"], "libraries": ["bcir_dma"]},
-    "test_serve": {"sources": ["test_serve.c"], "libraries": ["bcir_serve", "bcir_dma"]},
+    "test_serve": {"sources": ["test_serve.c"], "libraries": ["bcir_serve", "bcir_dma", "bcir_plane", "bcir_base"]},
     "test_devman": {"sources": ["test_devman.c"], "libraries": ["bcir_devman", "bcir_asn1", "bcir_dma", "bcir_base"]},
     "test_prom": {"sources": ["test_prom.c"], "libraries": ["bcir_prom"]},
+    "test_ecn": {"sources": ["test_ecn.c"], "libraries": ["bcir_ecn"]},
     "test_train": {"sources": ["test_train.c"], "libraries": ["bcir_streampack", "bcir_base"], "link": ["m"]},
     "test_train_stream": {"sources": ["test_train_stream.c"], "libraries": ["bcir_streampack", "bcir_base"], "link": ["m"]},
     "test_telemetry_frame": {"sources": ["test_telemetry_frame.c"], "libraries": ["bcir_streampack", "bcir_base"]},
@@ -311,7 +317,7 @@
       "sources": ["bcir_jer_index.cpp", "bcir_jer_simd.cpp"],
       "libraries": ["bcir_asn1", "bcir_base"]
     },
-    "bcir_solver": {"sources": ["bcir_exact.cpp", "bcir_csp.cpp", "bcir_diff.cpp", "bcir_io_bounds.cpp", "bcir_dataflow.cpp", "bcir_expectation.cpp", "bcir_dispatch.cpp", "bcir_static_memory.cpp", "bcir_joint.cpp", "bcir_objectives.cpp", "bcir_scope.cpp", "bcir_regions.cpp", "bcir_movement.cpp"], "libraries": ["bcir_base"], "cxx_standard": 23}
+    "bcir_solver": {"sources": ["bcir_exact.cpp", "bcir_csp.cpp", "bcir_diff.cpp", "bcir_io_bounds.cpp", "bcir_dataflow.cpp", "bcir_expectation.cpp", "bcir_dispatch.cpp", "bcir_static_memory.cpp", "bcir_joint.cpp", "bcir_objectives.cpp", "bcir_scope.cpp", "bcir_regions.cpp", "bcir_movement.cpp", "bcir_context_shard.cpp", "bcir_asn1_front.cpp", "bcir_asn1_lower.cpp"], "libraries": ["bcir_base"], "cxx_standard": 23}
   },
   "seam_tests": {
     "test_orchestrator": {"sources": ["test_orchestrator.cpp"], "libraries": ["bcir_seam"]},
@@ -344,7 +350,13 @@
     "test_regions": {"sources": ["test_regions.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
     "fuzz_regions": {"sources": ["fuzz_regions.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
     "test_movement": {"sources": ["test_movement.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
-    "fuzz_movement": {"sources": ["fuzz_movement.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23}
+    "fuzz_movement": {"sources": ["fuzz_movement.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "test_context_shard": {"sources": ["test_context_shard.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "fuzz_context_shard": {"sources": ["fuzz_context_shard.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "test_asn1_front": {"sources": ["test_asn1_front.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "fuzz_asn1_front": {"sources": ["fuzz_asn1_front.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "test_asn1_lower": {"sources": ["test_asn1_lower.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23},
+    "fuzz_asn1_lower": {"sources": ["fuzz_asn1_lower.cpp"], "libraries": ["bcir_solver"], "cxx_standard": 23}
   },
   "variants": {
     "test_decoder_train_c11": {"of": "test_decoder_train", "standard": 11},
@@ -434,6 +446,7 @@
     "serve": {"script": "tools/c/sections/serve.sh", "harnesses": ["test_serve"]},
     "devman": {"script": "tools/c/sections/devman.sh", "harnesses": ["test_devman"]},
     "prom": {"script": "tools/c/sections/prom.sh", "harnesses": ["test_prom"]},
+    "ecn": {"script": "tools/c/sections/ecn.sh", "harnesses": ["test_ecn"]},
     "rcsp": {"script": "tools/c/sections/rcsp.sh", "harnesses": ["test_kplan"]},
     "executor": {"script": "tools/c/sections/executor.sh", "harnesses": ["test_exec"]},
     "encoder": {"script": "tools/c/sections/encoder.sh", "harnesses": ["test_encode"]},
@@ -564,6 +577,6 @@
     "bcir_asn1_streampack.c", "bcir_per.c", "bcir_per_plan.c", "bcir_oer.c", "bcir_xer.c", "bcir_jer.c",
     "bcir_emit.c", "bcir_sp_listing.c", "bcir_ab_listing.c", "bcir_etl.c", "bcir_rng.c",
     "bcir_digest_hw.c", "bcir_tokload.c", "bcir_dma.c", "bcir_serve.c",
-    "bcir_devman.c", "bcir_prom.c"
+    "bcir_devman.c", "bcir_prom.c", "bcir_redfish.c", "bcir_ecn.c"
   ]
 }

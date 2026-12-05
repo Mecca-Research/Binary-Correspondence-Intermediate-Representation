@@ -191,7 +191,7 @@
       "label": "AD3 an extensible constraint prints without its additions",
       "expects": "test_an_extensible_constraint_keeps_its_additional_set",
       "path": "bcir/asn1/constraints.py",
-      "old": "        return f\"({root}, ..., {str(self.additions).strip('()')})\"\n",
+      "old": "        return f\"({root}, ..., {_inner(self.additions, (Extensible,))})\"\n",
       "new": "        return f\"({root}, ...)\"\n"
     },
     {

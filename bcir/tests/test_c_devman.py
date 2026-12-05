@@ -13,6 +13,14 @@ human might (other key orders and spacing), and over mutations reaching every re
 - **The binding** is the oracle's admission: each generated view against the bank table the loaded manifest binds
   gets `check_strided_view`'s verdict bit for bit (N12's admission, now over a manifest read natively).
 - **The probe** is `probe_agree`'s veto: its kinds and its message count for every observation.
+- **The move** (N11's remainder) is `move_cost`'s price and `move_claim`'s op and domain for every bank pair and
+  byte count -- the price refused where no u64 holds it.
+- **The DMA price** (N12's remainder) is `dma_cost` for generated view pairs and descriptor programs -- the views'
+  own ring, one descriptor nudged, a descriptor of no bytes, the ring cut short -- under every setup charge: its
+  price, or its refusal in its order (the descriptor, the views, the program), the price refused past a u64.
+- **D-R2 over a planner record**: `bcir_kp_check_bank_moves` over the planner corpus's modules with their
+  resources moved between every domain, ops renamed to `mem.move.*` and operands no module declares, under three
+  exempt sets, is `check_bank_moves`: its findings, written in the oracle's words, are its messages in its order.
 - **The contracts** the oracle cannot state run in `test_devman` itself: a short workspace or bank table, a tile
   past 32 bits, the digest of a known envelope, every NULL.
 """
@@ -30,12 +38,17 @@ from bcir.kbcir.device_manifest import (
     MemoryBank,
     StridedView,
     check_device_manifest,
+    check_bank_moves,
     load_device_manifest,
+    move_claim,
+    move_cost,
     probe_agree,
     save_device_manifest,
 )
 from bcir.model import Domain
-from bcir.tests.test_c_dma import refusal_bits
+from bcir.kbcir.dma import Descriptor, dma_cost, dma_descriptors
+from bcir.tests.test_c_dma import _random_view, refusal_bits
+from bcir.tests.test_c_dma import _text as _dma_view_text
 from bcir.toolchain import host_c_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -46,6 +59,9 @@ _CC = host_c_compiler()  # None in the quick tier, which hides the host's compil
 SIZE, READ, ROOT, KIND, SCHEMA_TYPE, SCHEMA_NEWER, SCHEMA = 2, 3, 4, 5, 6, 7, 8
 FIELDS, TARGET, STALE, TYPES, BANK_SHAPE, BANK_TYPES, DOMAIN = 9, 10, 11, 12, 13, 14, 15
 DISTANCE, DIGEST_FORM, TAMPERED, INVALID = 16, 17, 18, 19
+_ERR_WIDTH = 21  # a price no u64 holds
+_ERR_DMA, _ERR_DESCRIPTOR, _ERR_PROGRAM = 22, 23, 24
+_DMA_SRC, _DMA_DST, _DMA_SHAPE, _DMA_WIDTH, _DMA_OVERLAP = 2, 3, 4, 5, 6
 _REFUSALS = (  # the oracle's messages, most specific first
     ("exceeds the 16 MiB", SIZE),
     ("malformed device manifest", READ),
@@ -122,7 +138,19 @@ def _manifest(r: random.Random) -> DeviceManifest:
     d = [[0] * n for _ in range(n)]
     for i in range(n):
         for j in range(i + 1, n):
-            d[i][j] = d[j][i] = r.choice((1, 128, 256, 512, 10**6))
+            d[i][j] = d[j][i] = (
+                r.choice(  # past 2**32 too: a move's 128-bit product carries between its words
+                    (
+                        1,
+                        128,
+                        256,
+                        512,
+                        10**6,
+                        r.randrange(1 << 32, 1 << 40),
+                        r.randrange(1 << 40, 10**18),  # the reader takes 18 digits
+                    )
+                )
+            )
     return DeviceManifest(
         device=r.choice(("cpu", "npu-7", 'dé"vice', "x" * 300)),
         banks=banks,
@@ -298,6 +326,74 @@ def _expected_load(path: str, target: str, cal_gen) -> str:
     return f"ok {man.digest} {len(man.banks)} {banks} rows {len(man.distance)}"
 
 
+def _admitted_view(r: random.Random, bank, shape, elem, strides, room: int) -> StridedView:
+    """A view of `shape` on `bank` at an aligned offset its bytes fit after (None when no offset fits)."""
+    last = sum((d - 1) * s for d, s in zip(shape, strides)) * elem + elem
+    start = -(-room // bank.align) * bank.align  # the first aligned offset at or past `room`
+    slots = (bank.capacity_bytes - last - start) // bank.align
+    if slots < 0:
+        return None
+    return StridedView(
+        bank.name, start + bank.align * r.randrange(0, min(slots, 64) + 1), shape, strides, elem
+    )
+
+
+def _admitted_pair(r: random.Random, man: DeviceManifest):
+    """A view pair of one shape and width that both banks admit -- dense, gapped or scattered -- on two banks, or on
+    one bank apart; a pair a bank refuses falls back to a random pair."""
+    a, b = r.choice(man.banks), r.choice(man.banks)
+    tile = a.native_tile * b.native_tile
+    shape = (
+        (tile * r.choice((1, 2)), tile * r.choice((1, 2, 3)))
+        if r.random() < 0.6
+        else (tile * r.choice((1, 4)),)
+    )
+    elem = r.choice((1, 2, 4, 8))
+
+    def strides_of():
+        dense = (shape[-1], 1) if len(shape) == 2 else (1,)
+        style = r.randrange(3)
+        if style == 1 and len(shape) == 2:
+            return (shape[-1] * r.choice((2, 3)), 1)
+        if style == 2:
+            return tuple(s * 2 for s in dense)
+        return dense
+
+    src = _admitted_view(r, a, shape, elem, strides_of(), 0)
+    dst_strides = strides_of()
+    room = 0
+    if a.name == b.name and src is not None:  # apart on one bank: past the source's last byte
+        room = src.offset_bytes + sum((d - 1) * s for d, s in zip(shape, src.strides)) * elem + elem
+    dst = _admitted_view(r, b, shape, elem, dst_strides, room)
+    if src is None or dst is None:
+        names = [x.name for x in man.banks]
+        return _random_view(r, man, names), _random_view(r, man, names)
+    return src, dst
+
+
+def _expected_cost(man, src, dst, descs, setup) -> str:
+    """`dma_cost`'s answer in the driver's words: the price, or the refusal's code, index and DMA status."""
+    try:
+        price = dma_cost(man, src, dst, descs, desc_setup=setup)
+    except ValueError as exc:
+        text = str(exc)
+        if text.startswith("invalid DMA descriptor "):
+            return f"cost ERR {_ERR_DESCRIPTOR} {int(text.split()[3].rstrip(':'))} 0"
+        if text.startswith("DMA descriptor program does not exactly lower"):
+            return f"cost ERR {_ERR_PROGRAM} 0 0"
+        for prefix, code in (
+            ("dma src view refused", _DMA_SRC),
+            ("dma dst view refused", _DMA_DST),
+            ("dma shape mismatch", _DMA_SHAPE),
+            ("dma element width mismatch", _DMA_WIDTH),
+            ("dma overlap", _DMA_OVERLAP),
+        ):
+            if text.startswith(prefix):
+                return f"cost ERR {_ERR_DMA} 0 {code}"
+        raise
+    return f"cost ERR {_ERR_WIDTH} 0 0" if price >= 1 << 64 else f"cost {price}"
+
+
 def _view_text(view: StridedView, man: DeviceManifest) -> str:
     bank = [b.name for b in man.banks].index(view.bank)
     shape, strides = list(view.shape), list(view.strides)
@@ -378,6 +474,36 @@ def requests(tmp: str, seed: int = 47, manifests: int = 40):
                 ]
             lines.append("probe " + " ".join(parts))
             want.append(f"probe {bits} {len(msgs)}")
+        nb = len(loaded.banks)
+        widest = max(
+            ((i, j) for i in range(nb) for j in range(nb)),
+            key=lambda p: loaded.distance[p[0]][p[1]],
+        )
+        for k in range(10):  # N11: a move's price and its op, against the manifest just loaded
+            # half over the widest pair: a distance past 2**32 makes the 128-bit product carry between its words
+            src, dst = widest if k % 2 else (r.randrange(nb), r.randrange(nb))
+            nbytes = r.choice(
+                (
+                    0,
+                    1,
+                    255,
+                    256,
+                    4096,
+                    r.randrange(1 << 32),
+                    r.randrange(1 << 40),
+                    (1 << 64) - 1,
+                    r.randrange(1 << 64),
+                )
+            )
+            cost = move_cost(loaded, loaded.banks[src].name, loaded.banks[dst].name, nbytes)
+            if cost >= 1 << 64:  # the oracle's integers are unbounded; a u64 is not
+                want.append(f"move ERR {_ERR_WIDTH}")
+            else:
+                claim = move_claim(
+                    loaded, loaded.banks[src].name, loaded.banks[dst].name, 0, 1, 1, 0
+                )
+                want.append(f"move {cost} {claim.op.encode().hex()} {int(claim.domain)}")
+            lines.append(f"move {src} {dst} {nbytes}")
         for _ in range(6):  # views against the bound table: N12's admission over the native load
             b = r.choice(loaded.banks)
             rows = r.choice((1, 2, 4, 15, 16))
@@ -390,6 +516,41 @@ def requests(tmp: str, seed: int = 47, manifests: int = 40):
             )
             lines.append("admit " + _view_text(view, loaded))
             want.append(str(refusal_bits(view, loaded)))
+        names = [b.name for b in loaded.banks]
+        for _ in range(8):  # N12: the DMA price, against the manifest just loaded
+            if r.random() < 0.7:  # a pair both banks admit, so the price itself is reached
+                src, dst = _admitted_pair(r, loaded)
+            else:
+                src, dst = _random_view(r, loaded, names), _random_view(r, loaded, names)
+            try:
+                descs = dma_descriptors(src, dst, loaded)
+            except ValueError:
+                descs = [Descriptor(0, 0, 8)]
+            pick = r.random()
+            if pick < 0.15 and descs:
+                k = r.randrange(len(descs))
+                d = descs[k]
+                descs = (
+                    descs[:k]
+                    + [Descriptor(d.src_off, d.dst_off + r.choice((1, 8)), d.nbytes)]
+                    + descs[k + 1 :]
+                )
+            elif pick < 0.25:
+                descs = descs + [Descriptor(0, 0, 0)]
+            elif pick < 0.3:
+                descs = descs[:-1]
+            elif pick < 0.35:
+                descs = descs + [Descriptor(0, 0, 8)]  # one descriptor more than the views' ring
+            setup = r.choice((16, 16, 0, 1, r.randrange(1 << 20), (1 << 64) - 1))
+            lines.append(
+                f"cost {setup} {len(descs)} "
+                + " ".join(f"{d.src_off} {d.dst_off} {d.nbytes}" for d in descs)
+                + (" " if descs else "")
+                + _dma_view_text(src, names)
+                + " "
+                + _dma_view_text(dst, names)
+            )
+            want.append(_expected_cost(loaded, src, dst, descs, setup))
         for octets, _label in _mutations(r, man):
             p = envelope(octets)
             target, cal = (man.target, man.cal_gen) if r.random() < 0.3 else ("", None)
@@ -536,3 +697,117 @@ def test_the_oracle_reads_through_the_bounded_reader():
                 assert needle in str(exc), (needle, str(exc))
         save_device_manifest(path, man)
         assert load_device_manifest(path, expect_cal_gen=3) == man
+
+
+# --- N11's remainder: D-R2 over a planner record ---------------------------------------------------------------------
+
+_IMPLICIT, _ARITY = 1, 2  # BCIR_KP_MOVE_IMPLICIT, BCIR_KP_MOVE_ARITY
+_EXEMPTS = (
+    frozenset((Domain.MMIO,)),  # the oracle's default
+    frozenset((Domain.MMIO, Domain.VRAM)),
+    frozenset(),
+)
+
+
+def _bank_move_modules(seed: int = 71, count: int = 300):
+    """Planner-corpus modules with their resources moved between every domain, some claims' ops renamed to
+    `mem.move.*`, and now and then an operand the module does not declare -- each with its BKPI record."""
+    import dataclasses
+
+    from bcir.abi import planner_abi as pa
+    from bcir.tests import planner_fixtures as pf
+
+    r = random.Random(seed)
+    out = []
+    for case in r.sample(pf.corpus_cases(), count):
+        m = case.module
+        domains = list(Domain)
+        resources = {
+            rid: dataclasses.replace(res, domain=r.choice(domains)) if r.random() < 0.4 else res
+            for rid, res in m.resources.items()
+        }
+        phases = []
+        for ph in m.phases:
+            claims = []
+            for c in ph.claims:
+                op = c.op
+                if r.random() < 0.3:
+                    op = r.choice(
+                        ("mem.move.near:a->b", "mem.move.far:ram->vram", "mem.move.", "mem.movex")
+                    )
+                rd = c.rd
+                if r.random() < 0.05:
+                    rd = rd + (max(m.resources) + 1000,)  # an operand the module does not declare
+                claims.append(dataclasses.replace(c, op=op, rd=rd))
+            phases.append(dataclasses.replace(ph, claims=claims))
+        mod = dataclasses.replace(m, resources=resources, phases=phases)
+        try:
+            bkpi = pa.encode_input(mod, case.h, case.theta, case.policy)
+        except pa.PlannerAbiError:
+            continue
+        out.append((mod, bkpi))
+    return out
+
+
+def _bank_move_message(module, claim_index: int, kind: int, tiers: int) -> str:
+    """A finding in the oracle's words: the claim the record index names, the tiers its domain bits name."""
+    claims = [c for ph in module.phases for c in ph.claims]
+    c = claims[claim_index]
+    names = sorted(d.name for d in Domain if tiers >> int(d) & 1)
+    if kind == _IMPLICIT:
+        return (
+            f"claim {c.id} ({c.op}): operands span memory tiers {names} without an explicit "
+            f"mem.move (D-R2: banks are types; crossing needs a cast)"
+        )
+    assert kind == _ARITY, kind
+    return (
+        f"claim {c.id} ({c.op}): a mem.move must have exactly one "
+        f"source and one destination; got rd={c.rd} wr={c.wr}"
+    )
+
+
+def check_bank_moves_driver(exe: str) -> dict:
+    """`test_kplan --batch-bank-moves` == `check_bank_moves` over every (module, exempt set); what it reached."""
+    import struct
+
+    cases = [(mod, bkpi, exempt) for mod, bkpi in _bank_move_modules() for exempt in _EXEMPTS]
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = os.path.join(tmp, "moves.in"), os.path.join(tmp, "moves.out")
+        with open(src, "wb") as f:
+            for _mod, bkpi, exempt in cases:
+                mask = sum(1 << int(d) for d in exempt)
+                f.write(struct.pack("<I", len(bkpi)) + bkpi + struct.pack("<I", mask))
+        ran = subprocess.run(
+            [exe, "--batch-bank-moves", src, dst], capture_output=True, text=True, timeout=600
+        )
+        assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr[-2000:]
+        with open(dst, "rb") as f:
+            blob = f.read()
+    pos = 0
+    seen = {"modules": len(cases), "flagged": 0, "implicit": 0, "arity": 0}
+    for mod, _bkpi, exempt in cases:
+        status, n = struct.unpack_from("<II", blob, pos)
+        pos += 8
+        assert status == 0, status
+        got = []
+        for _ in range(n):
+            claim, cid, kind, tiers = struct.unpack_from("<IIII", blob, pos)
+            pos += 16
+            got.append(_bank_move_message(mod, claim, kind, tiers))
+            seen["implicit" if kind == _IMPLICIT else "arity"] += 1
+        want = check_bank_moves(mod, exempt=exempt)
+        assert got == want, (want[:3], got[:3])
+        seen["flagged"] += bool(want)
+    assert pos == len(blob)
+    return seen
+
+
+def test_the_c_planner_checks_bank_moves_as_the_oracle():
+    from bcir.tests import planner_fixtures as pf
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = pf.build_harness(tmp)
+        if exe is None:
+            return
+        seen = check_bank_moves_driver(exe)
+        assert seen["flagged"] > 100 and seen["implicit"] > 100 and seen["arity"] > 20, seen
