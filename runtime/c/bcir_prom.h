@@ -23,6 +23,8 @@
  * `derive_field_metrics` does. The signals and the derived fields come in the oracle's order: names strictly
  * ascending by octet (code point order), each valid UTF-8; anything else is refused (C only).
  *
+ * bcir_prom_redfish_read (runtime/c/bcir_redfish.c) is the other direction: a BMC's Redfish MetricReport read back into
+ * readings as `parse_redfish_metric_report` reads it, through the bounded JSON reader both rails share (bcir_jer).
  * Freestanding: <stddef.h> and <stdint.h>, no heap, no libc, no recursion. The caller owns the output; a short one
  * says how long the text is and writes nothing.
  *===----------------------------------------------------------------------===*/
@@ -42,7 +44,10 @@ enum {
   BCIR_PROM_ERR_ORDER = 2, /* the signals' names not strictly ascending (C only) */
   BCIR_PROM_ERR_UTF8 = 3,  /* a text that is not UTF-8 (C only) */
   BCIR_PROM_ERR_SPACE = 4, /* the output is short: *len is the text's length, nothing written */
-  BCIR_PROM_ERR_RANGE = 5  /* bcir_prom_derive: a figure past int64 (an RMS rounded up to 2^63; C only) */
+  BCIR_PROM_ERR_RANGE = 5, /* bcir_prom_derive: a figure past int64 (an RMS rounded up to 2^63; C only) */
+  BCIR_PROM_ERR_JSON = 6,  /* bcir_prom_redfish_read: the oracle's ValueError -- the bounded reader's refusal, not
+                              UTF-8, not ECMA-404, a member name twice in one object */
+  BCIR_PROM_ERR_WORKSPACE = 7 /* bcir_prom_redfish_read: the workspace is short (C only) */
 };
 
 typedef struct bcir_prom_text {
@@ -122,6 +127,44 @@ int bcir_prom_otlp(const bcir_prom_series *series, size_t n, bcir_prom_text chan
  * the caller's (the oracle's defaults: "BCIRTelemetry" and "1970-01-01T00:00:00Z"). */
 int bcir_prom_redfish(const bcir_prom_series *series, size_t n, bcir_prom_text report_id, bcir_prom_text timestamp,
                       uint8_t *out, size_t cap, size_t *len);
+
+/* ---- the out-of-band read: a BMC's Redfish MetricReport back into readings (`parse_redfish_metric_report`) ---- */
+
+#define BCIR_PROM_REDFISH_MAX_BYTES (4u * 1024u * 1024u) /* the oracle's _MAX_REDFISH_JSON_BYTES */
+
+enum { BCIR_PROM_MEASURED = 0, BCIR_PROM_MODELED = 1, BCIR_PROM_SIMULATED = 2 };
+
+/* One reading of the report, in MetricValues order. `name` points into the caller's workspace. `known` is the
+ * name's index in the caller's table of definitions it knows (`_definition_only_labels`, the default registry's),
+ * or -1, when the reading's definition is the one the oracle synthesizes from Oem.BCIR: `unit` an index into the
+ * caller's units (Unit.ALL) or -1 for `none`, `cost_dim` an index into its dimensions (DIMS) or -1 for None. The
+ * provenance is the reading's and, when synthesized, the definition's. */
+typedef struct bcir_prom_reading {
+  bcir_prom_text name;
+  int is_float;
+  int64_t value;
+  double fvalue;
+  unsigned provenance; /* BCIR_PROM_MEASURED, _MODELED or _SIMULATED */
+  long known, unit, cost_dim;
+} bcir_prom_reading;
+
+/* The bounded reader's limits for a report: the oracle's REDFISH_LIMITS, figure for figure. */
+struct bcir_jer_limits;
+void bcir_prom_redfish_limits(struct bcir_jer_limits *out);
+
+/* The workspace a report of `len` octets needs (0 past BCIR_PROM_REDFISH_MAX_BYTES). */
+size_t bcir_prom_redfish_workspace(size_t len);
+
+/* `parse_redfish_metric_report(data)` (runtime/c/bcir_redfish.c): the report read through the bounded reader both
+ * rails share (bcir_jer: the scan, UTF-8, ECMA-404) and held to strict JSON, then each MetricValues entry kept as the
+ * oracle keeps it: a value (a string by ECMA-404's number grammar between JSON white space, or a number token; an
+ * integer literal within int64, any other the double nearest it and finite), a name (MetricProperty when Python
+ * finds it true, else MetricId; a nonempty string of at most 1,024 octets), and Oem.BCIR's provenance, unit and cost
+ * dimension. A report that is no object, or whose MetricValues is no array, has no readings. *n is how many there
+ * are; a short `out` is BCIR_PROM_ERR_SPACE with *n the count and nothing written. */
+int bcir_prom_redfish_read(const uint8_t *data, size_t len, const bcir_prom_text *known, size_t n_known,
+                           const bcir_prom_text *units, size_t n_units, const bcir_prom_text *dims, size_t n_dims,
+                           void *workspace, size_t workspace_cap, bcir_prom_reading *out, size_t cap, size_t *n);
 
 /* The exposition of series[0 .. n) for `channel`, with the sensitivity rows and the witness (either may be
  * absent: n_sensitivity 0, witness NULL), into out[0 .. cap); its length in *len. */

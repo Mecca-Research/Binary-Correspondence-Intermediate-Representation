@@ -289,6 +289,162 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-05 — N3 and N13 complete: ECN-defined encodings as generated C, and the Redfish report read natively.**
+  The native port audit's last two rows that need no hardware and no measured STOP.
+  - **N3: ECN's executable codecs, generated.** `bcir/asn1/cgen_ecn.py` is cgen's ECN backend. It compiles an X.692
+    encoding object set to C:
+    - one function per encoding object the PDU's class reaches;
+    - the structure as control flow: a concatenation's transmission order with replacement structures and head-end
+      fields laid out and `ORDER tag` sorted, alternatives by name, presence, repetition loops with their reference
+      scopes, and containment under the object set 22.11.2 chooses;
+    - every property as a constant.
+
+    What the value decides runs over `runtime/c/bcir_ecn.c`, a freestanding runtime: the oracle's `BitWriter`
+    (auxiliary fields reserved and patched once, start positions, recorded values, containers and the claims on their
+    ends), the value model, clause 24's transforms and the leaf encoders, each in 23.3.3.1's order. The oracle has no
+    ECN decoder (`ecn_user` only writes), so there is no decoder to port.
+    - **A refusal is where the oracle's is.** An object with no `write`, an `IntSelector` none of whose conditions
+      hold, a handle value set that cannot apply: the oracle raises these only when `write` reaches them. So they are
+      generated as a refusal at that point, never as a failure to generate. An absent optional never reaches them,
+      and encodes on both rails.
+    - **Parity** (`bcir/tests/test_cgen_ecn.py`). The generated encoders give the oracle's octets, or refuse where it
+      raises, over two corpora:
+      - every encoding the oracle's ECN suite pins, 101 of them, each on the value its test gave and on twelve values
+        varied from it: 1,612 values, 752 encoded and 860 refused alike;
+      - 250 encodings `bcir/tests/ecn_fixtures.py` generates from every object and property, eight values each.
+
+      `BCIR-FrameHeader.ecn` compiles to 0xAA 0x00. Under the thorough tier the generated encoders run under ASan and
+      UBSan too. `test_ecn` holds the runtime's own contracts in the C gate's `ecn` section.
+    - **Three boundaries, declared.**
+      - Integers are 64-bit: BCIR_ECN_RANGE past them.
+      - Objects nest at most 64 deep, below Python's stack.
+      - A value of a Python type its clause does not name is refused.
+    - **Fault injection.** `cgen-ecn.json` holds 46 faults over the runtime and the generator. The first sweep caught
+      31, and every miss was a hole in what the tests reached, not in the port:
+      - the generated encodings never had a `#BOOL` pattern wider than its space, alternatives numbered by tag, a
+        container's trailer, or padding named by a boolean, and the generator now writes each;
+      - nothing held the runtime's reading of a Python value (a Composite's truth, a dict iterated by its keys, an
+        alternatives dict of two entries, COMPOSITE-BITS-TO-OCTETS's unit), a two's-complement determinant one past
+        its width, or a handle read at a nonzero start, and `test_ecn` now holds each;
+      - EC1 was equivalent: a pattern that cannot fill is generated with no bits, so the length test refused it
+        anyway. It is respelled as a pattern read from its second bit.
+
+      Five expectations named a check other than the one that fired and were corrected. All 46 are caught since,
+      each by its own check, swept again on the final code.
+  - **N13: the Redfish report read back.** The audit kept `parse_redfish_metric_report` on the oracle. It read a BMC's
+    `MetricValue` strings with Python's `int()` and `float()`: underscores, other scripts' digits, a leading plus or
+    zero, Unicode spaces. That is a host's grammar, which laws.md forbids on wire input. The fix came first:
+    - **The oracle.** A value string is now a number by ECMA-404's grammar between JSON white space. The report is
+      read through the bounded reader both rails share (`jer_bounded.scan` under `REDFISH_LIMITS`) before strict
+      JSON.
+    - **The twin.** `bcir_prom_redfish_read` (`runtime/c/bcir_redfish.c`, freestanding, over `bcir_jer`) keeps and
+      skips each reading as the oracle does: Python's truth for MetricProperty, the 1,024-octet name bound, and
+      Oem.BCIR's provenance, unit and dimension. A double is read correctly rounded, half to even, subnormals included,
+      over exact integers.
+    - **Parity.** Every reading and every refusal is the oracle's over 4,800 generated reports, under ASan and UBSan
+      (674 refused alike, 5,663 readings, 4,413 doubles bit for bit). The `prom` section runs 500 of them on every C
+      gate.
+    - **Fault injection.** `prom.json` gains 15 faults, over the reader and the oracle's new grammar. The red sweep
+      catches all 15, each by the check written for it: a duplicate member, MetricProperty's truth, a value string's
+      white space, int64's bound, truncation, the tie to even, subnormals, the name bound, provenance and unit, the
+      reader's depth and digit limits, and the oracle's grammar and bounded scan.
+  - **Both units in the verified C subset.** The quick tier's ratchet test found `bcir_ecn.c` and `bcir_redfish.c`
+    unrecorded, and `bcir-cc` refused each for a comma expression written as a statement, as it had refused the
+    first N13 slices. Each is its own statement now. Both compile R1–R18 clean and are recorded clean (69 of 70
+    units), and both join Clang's analyzer list, clean on Clang 18 and 23.
+  - **What stays the oracle's, and why.**
+    - HAM's route planning (N9) waits on a native `HardwareEnvelope` producer, HMF-D0: driver evidence.
+    - A generation's flight recorder and R13 manifest (N10) is the native serving session, which the AI system's
+      AIS-n slices sequence after the foundation phase.
+    - N12's transfer module and event laws have no native consumer, and a native record carrying an event phase
+      would be an ABI change.
+    - N6 and N8 are measured STOPs.
+
+- **2026-12-05 — PORT-9, second slice: the ASN.1 lowering and IF-1's census in C++.** N7 of the native port audit
+  is complete. The back half of `frontends.asn1` is the hosted C++23 library's `bcir_asn1_lower.cpp` behind
+  `bcir_asn1_lower.h`. The schema model it lowers onto is `bcir_asn1_model.hpp`. The first slice's parser moved into
+  `bcir_asn1_parse.hpp`, so both slices read one parser.
+  - **What it is.** `bcir_asn1_census` is `corpus.census(modules, order)`. Each module is compiled against what it
+    imports: by object identifier, from its own source, or from the latest source that has the name. A group of
+    modules that import one another is lowered together, with one lowerer each sharing an environment. Every module
+    gets one row:
+    - compiled, with its type count and its type-inventory digest;
+    - or refused, with the stage and the oracle's words.
+
+    The inventory is every type's class, tags, constraint, members, DEFAULT values and tables, so an equal digest is
+    an equal lowering. `bcir_asn1_ast_key` is `lower._key`, the tree the lowering keys its instances by. Each function
+    is `lower.py`'s of the same name, and that covers:
+    - tags under the tag default and X.680 31.2.7, automatic tagging decided on the list as written, and
+      extensibility;
+    - constraints resolved and checked;
+    - COMPONENTS OF, selection types, and DEFAULT values;
+    - X.681's classes, objects and object sets as tables, and X.682's table and contents constraints;
+    - X.683's templates, including another module's instantiated in its own environment;
+    - open type values as their DER, so the port carries a DER encoder and reader of its own.
+  - **Two boundaries, declared.**
+    - Words and inventory lines that quote non-ASCII are the oracle's with Python's escapes undone (the first slice's
+      boundary).
+    - `BCIR_AL_MAX_LOWER_DEPTH` (640 types or values lowered within one another) is the ABI's own. It lies past the
+      oracle's, which is Python's stack: a chain of named types ends at 197 on 3.11 and 3.15, as a crash row.
+  - **Parity.** Every row and every compiled module's inventory, line for line, is the oracle's over 1,683 censuses of
+    2,776 module rows (`bcir/tests/test_cpp_asn1_lower.py`):
+    - IF-1's corpus censused whole, the repository's modules, and the 61 named constructs;
+    - 600 generated modules: 400 from `asn1_lower_fixtures`, built from the lowering's own decisions (tags,
+      constraints with named bounds, DEFAULT values of every kind, COMPONENTS OF, selection types, recursion,
+      templates, objects and tables, open type values), and 200 from the first slice's generator;
+    - 150 sets of two to four modules that import one another, in order, around cycles, through a module that only
+      re-exports, and by object identifier under another name;
+    - 862 token mutants, a corpus module's censused with the modules it imports.
+
+    The AST key agrees over 623 texts. Before the suite was written, a scratch differential agreed over the fetched
+    corpus (62 modules, 45 compiled), several thousand generated modules across seeds, 1,360 modules in import sets,
+    and some 8,900 mutant rows.
+  - **Checked by its own code.** `fuzz_asn1_lower` builds one to three modules from whole assignments and the
+    tokens between them. Its checks include:
+    - every row in input order, each compiled row's digest its own inventory's SHA-256, and the rows the same with and
+      without inventories;
+    - a parse refusal is exactly where `bcir_asn1_ast_key` refuses, in its words;
+    - capacity, every allocation refused, the global heap untouched, and determinism.
+
+    It runs under ASan, UBSan and libFuzzer in the `cpp-solver` gate. 60,000 libFuzzer runs under Clang 23 found
+    nothing.
+  - **Eight oracle defects, fixed on both rails.** The port's generated modules found them, each a crash row or a
+    disagreement between two readings of one module:
+    - four definitions the lowering followed without end, each a RecursionError where X.680 refuses the module: a
+      dummy governed by itself (X.683 8.3), COMPONENTS OF a type inside one of its own components, a selection type
+      that selects itself (X.680 30), and a type defined only as a reference to itself read as COMPONENTS OF's body;
+    - a schema-level refusal met while lowering (a constraint no value satisfies, a CHOICE whose alternatives share a
+      tag) reached the census as a crash rather than the module's refusal (`_SchemaRefusal`);
+    - an object identifier component that names a value took any value whose items `int()` accepts, a SEQUENCE OF
+      INTEGER or a string of digits, as arcs (X.680 32.3);
+    - a value range bounded by a string outside a permitted alphabet crashed computing its bounds, and is now refused
+      (X.680 51.4.2);
+    - a value set actual the model cannot narrow read differently in its own module and in another.
+
+    `test_asn1_if2` holds each fix with a test of its own.
+  - **Fault injection.** `cpp-asn1-lower.json` holds 38 faults over the ABI, the census, tags and components, the
+    inventory, the bounds and constraints, and the DER for open type values. `asn1-if2.json` gains 12 for the oracle's
+    fixes. Each is caught by its own check. The first sweep caught 21 of the 38, and every miss was a hole in the
+    corpus, not in the port, so the corpus grew:
+    - the generated sets used one source, so no import was ever resolved by preferring its own source or the latest
+      one in `order`: `asn1_lower_fixtures.source_sets` spreads censuses over sources, with names more than one
+      source carries, shared module identifiers and renamed imports;
+    - an open type value's DER never needed a sign octet, a long length, a tag number past 30 or a SET OF to sort,
+      and the generator now writes each;
+    - no constraint was a disjoint intersection, a union inside an intersection or an empty alphabet, and none of
+      the keys needed escaping;
+    - nothing asserted that a refused row carries no inventory, which the parity test now does.
+
+    All 38 are caught since, one (the sign octet) by the import-set test rather than the one named. The 12 faults
+    on the oracle's fixes are each caught by their own check.
+  - **Allocation discipline.** Every allocation a census makes comes from the caller's allocator, in one arena
+    released before the call returns. `std::stable_sort` borrowed its buffer from the global heap, and the contracts'
+    heap watch named it. The sorts now break ties by index.
+  - **Each installed header stands alone.** The install-consumer test (`build-install`) compiles every installed
+    header in a translation unit of its own, a `.hpp` as C++17 `-Wpedantic`. `bcir_asn1_model.hpp` named
+    `std::pmr::unordered_map` without including `<unordered_map>`, which the library's own units had included before
+    it. It includes it now, and builds alone under C++17 and C++23 on Clang 18, Clang 23 and GCC 13.
+
 - **2026-12-04 — The C-runtime CI jobs, an hour shorter.** The three slowest jobs (C runtime: StreamPack
   byte-identity, aarch64, C rails on Clang 23) took 50 to 75 minutes. Their step logs put 84% of it in one section of
   `check_runtime.sh`: the C++ solver gate, 42 to 63 minutes.
@@ -375,7 +531,7 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     - The sixth was equivalent, because its caller restores the position. It is respelled.
   - **Deferred, at the owner's direction.** The ITU-T and 3GPP corpus build-out is too large to weigh inside one port.
     It is recorded as the interface roadmap's IF-1S. The port needs none of it.
-  - Lowering, the schema model, is PORT-9's next slice.
+  - Lowering, the schema model, was PORT-9's next slice (2026-12-05, above).
 
 - **2026-12-04 — IF-2: the front-end refusals IF-1's census found, closed.** 45 of the corpus's 62 modules compile,
   against 3 before. Each construct lands where X.680–X.683 put it and lowers to schema-IR forms R24 and the parity gates

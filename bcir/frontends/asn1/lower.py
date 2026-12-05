@@ -100,6 +100,23 @@ class Asn1SemanticError(Exception):
     """A module that parses but does not describe a usable type."""
 
 
+class _SchemaRefusal(Asn1SemanticError, Asn1Error):
+    """A schema-level refusal (`Asn1Error`) met while lowering: a CHOICE whose alternatives share a tag, a constraint
+    no value satisfies, a reference that names only itself. It is the module's refusal, in the words the schema
+    model gave it, so the census reads it as one (`corpus.census`'s "lower" stage) rather than as the front end
+    raising instead of refusing; it stays an `Asn1Error` for a caller that catches the schema's errors."""
+
+
+def _refusing(build):
+    """`build()`, a schema-level refusal it raises made the module's (`_SchemaRefusal`)."""
+    try:
+        return build()
+    except Asn1SemanticError:
+        raise
+    except Asn1Error as exc:
+        raise _SchemaRefusal(str(exc)) from None
+
+
 class _Forward(Reference):
     """A forward reference to a type still being built (a recursive definition).
 
@@ -203,6 +220,14 @@ class Lowerer:
         #: What each template's dummies stand for, by (template, position): it depends on the
         #: template alone, so it is decided once rather than at every instantiation.
         self._dummy_kinds: dict[tuple[str, int], str] = {}
+        #: The dummies whose kind is being decided: one governed by itself is refused, not followed.
+        self._classifying: set[tuple[str, int]] = set()
+        #: The COMPONENTS OF expansions whose components are being lowered, as (id(owner), id(body)), since
+        #: the last named type entered: `S ::= SEQUENCE { c SEQUENCE { COMPONENTS OF S } }` would include
+        #: S's components inside one of them again at every level, a type with no end.
+        self._including: list[tuple[int, str]] = []
+        #: The selection types being built, as (id(owner), CHOICE, alternative): `a < C` naming itself.
+        self._selecting: set[tuple[int, str, str]] = set()
 
     # --- entry point ------------------------------------------------------------------
 
@@ -250,7 +275,7 @@ class Lowerer:
                     f"type"
                 ) from None
         for reference, decided in (d for lowerer in lowerers for d in lowerer._decided_early):
-            if _needs_explicit_tag(reference) != decided:
+            if _refusing(lambda reference=reference: _needs_explicit_tag(reference)) != decided:
                 raise Asn1SemanticError(
                     f"module {module}: a tag over {reference.name} was decided "
                     f"{'EXPLICIT' if decided else 'IMPLICIT'} before {reference.name} was "
@@ -277,13 +302,16 @@ class Lowerer:
             if arc.number is None:
                 defined = self._defined_value(arc.name)
                 if defined is not _MISSING:
-                    try:
-                        arcs.extend(int(a) for a in defined)
-                    except (TypeError, ValueError):
+                    from bcir.asn1.codec import Oid, RelativeOid
+
+                    # X.680 32.3: an OBJECT IDENTIFIER value first, a RELATIVE-OID value after. `int(a)` over
+                    # whatever the name denoted took a SEQUENCE OF INTEGER value, or a string of digits, as arcs.
+                    if not isinstance(defined, (Oid, RelativeOid)):
                         raise Asn1SemanticError(
                             f"module {self.node.name}: object identifier component "
                             f"{arc.name!r} is a value, but not an object identifier (X.680 32.3)"
-                        ) from None
+                        )
+                    arcs.extend(defined)
                     continue
                 number = _WELL_KNOWN_ARCS.get(arc.name)
                 if number is None:
@@ -314,11 +342,14 @@ class Lowerer:
             )
         self._in_progress.add(name)
         self._building.append((name, name))
+        # a named type: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it
+        including, self._including = self._including, []
         try:
             built = self._type(self.assignments[name], name)
         finally:
             self._in_progress.discard(name)
             self._building.pop()
+            self._including = including
         self.types[name] = built
         return built
 
@@ -418,7 +449,7 @@ class Lowerer:
 
         if isinstance(node, ast.ChoiceType):
             alts, ext = self._components(node.alternatives, label, choice=True)
-            built = Choice(alts, label, ext)
+            built = _refusing(lambda: Choice(alts, label, ext))
             if not built.tags_checked:  # a recursive alternative: decided once the module is
                 self._deferred_choices.append(built)
             return built
@@ -486,7 +517,7 @@ class Lowerer:
             from bcir.asn1.constraints import without_extension
 
             combined = Intersection((without_extension(inner), combined))
-        require_satisfiable(combined, label)
+        _refusing(lambda: require_satisfiable(combined, label))
         if isinstance(built, (Primitive, SequenceOf, SetOf)):
             return replace(built, constraint=combined)
         return built
@@ -541,7 +572,7 @@ class Lowerer:
                 raise Asn1SemanticError(
                     f"{label}: {name} is used as a contained subtype of itself (X.680 51.3)"
                 )
-            target = resolve(target)
+            target = _refusing(lambda: resolve(target))
         if (
             context == "value"
             and isinstance(built, Primitive)
@@ -692,7 +723,15 @@ class Lowerer:
         key = (template.name, index)
         kind = self._dummy_kinds.get(key)
         if kind is None:
-            kind = self._dummy_kinds[key] = self._classify_dummy(template, index)
+            if key in self._classifying:
+                raise Asn1SemanticError(
+                    f"{template.name}: dummy {template.params[index]} is governed by itself (X.683 8.3)"
+                )
+            self._classifying.add(key)
+            try:
+                kind = self._dummy_kinds[key] = self._classify_dummy(template, index)
+            finally:
+                self._classifying.discard(key)
         return kind
 
     def _classify_dummy(self, template, index: int) -> str:
@@ -892,6 +931,8 @@ class Lowerer:
                 element = _constraints.TypeReference(
                     actual if isinstance(actual, str) else actual.name
                 )
+            if element is None:  # as `_binding`: the model cannot narrow it
+                element = _constraints.ValueRange(None, None)
             element = self._resolve_constraint(element, owner._type(governor, label), label)
             return ast.PreLowered(_VALUE_SET, element, key=f"{here}:{_key(element)}")
         if kind == _CLASS:
@@ -943,12 +984,15 @@ class Lowerer:
         self._instances_in_progress.add(key)
         self._instance_bodies[key] = substituted
         self._building.append((key, f"{template.name}{{...}}"))
+        # an instance: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it
+        including, self._including = self._including, []
         try:
             built = self._type(substituted, f"{label}[{template.name}]")
         finally:
             self._instances_in_progress.discard(key)
             del self._instance_bodies[key]
             self._building.pop()
+            self._including = including
         self._instances[key] = built
         return built
 
@@ -1242,8 +1286,19 @@ class Lowerer:
         # before the COMPONENTS OF transformation (25.4) puts the referenced type's in place.
         written = [n for n in nodes if isinstance(n, ast.ComponentNode)]
         automatic = self._use_automatic_tags(written)
+        included: list[tuple[int, str]] = []
         if any(isinstance(n, ast.ComponentsOf) for n in nodes):
-            nodes = self._components_of(nodes, of or ast.SequenceType, label, automatic, ())
+            nodes = self._components_of(
+                nodes, of or ast.SequenceType, label, automatic, tuple(self._including), included
+            )
+        self._including.extend(included)
+        try:
+            return self._component_entries(nodes, label, choice, automatic)
+        finally:
+            del self._including[len(self._including) - len(included) :]
+
+    def _component_entries(self, nodes, label: str, choice: bool, automatic: bool):
+        """`_components` once COMPONENTS OF is expanded: the entries, lowered in order."""
         entries, markers, extension_of, groups = [], 0, {}, {}
         for node in nodes:
             if isinstance(node, ast.ExtensionMarker):
@@ -1364,7 +1419,9 @@ class Lowerer:
             out.append(comp)
         return tuple(out)
 
-    def _components_of(self, nodes, of, label: str, automatic: bool, via: tuple) -> tuple:
+    def _components_of(
+        self, nodes, of, label: str, automatic: bool, via: tuple, included: list | None = None
+    ) -> tuple:
         """X.680 25.4: each `COMPONENTS OF Type` replaced by the referenced type's extension
         ROOT -- its components before the first `...` and after the second, never an extension
         addition, a version bracket or a marker -- in order, nested inclusions expanded in the
@@ -1382,17 +1439,21 @@ class Lowerer:
                 raise Asn1SemanticError(
                     f"{label}: COMPONENTS OF {name} needs a {kind} type (X.680 25.4)"
                 )
-            key = (id(owner), name)
+            key = (id(owner), id(body))  # the body, not the name: two inline types are two types
             if key in via:
                 raise Asn1SemanticError(f"{label}: COMPONENTS OF {name} includes itself")
+            if included is not None:
+                included.append(key)
             root, markers = [], 0
             for item in body.components:
                 if isinstance(item, ast.ExtensionMarker):
                     markers += 1
                 elif markers != 1 and isinstance(item, (ast.ComponentNode, ast.ComponentsOf)):
                     root.append(item)
-            included = owner._components_of(tuple(root), of, f"{label}.{name}", False, via + (key,))
-            for item in included:
+            spliced = owner._components_of(
+                tuple(root), of, f"{label}.{name}", False, via + (key,), included
+            )
+            for item in spliced:
                 if owner is not self and isinstance(item, ast.ComponentNode):
                     item = owner._pre_lowered_component(item, f"{label}.{name}")
                 if automatic and _peel_tag(item.type)[1] is not None:
@@ -1414,6 +1475,9 @@ class Lowerer:
             raise Asn1SemanticError(
                 f"{label}: {node.name} < {name} needs a CHOICE type (X.680 30.2)"
             )
+        key = (id(owner), name, node.name)
+        if key in self._selecting:
+            raise Asn1SemanticError(f"{label}: {node.name} < {name} selects itself (X.680 30)")
         alternatives = []
         for item in body.alternatives:
             if isinstance(item, ast.ExtensionGroup):
@@ -1422,10 +1486,14 @@ class Lowerer:
                 alternatives.append(item)
         for item in alternatives:
             if isinstance(item, ast.ComponentNode) and item.name == node.name:
-                return owner._type(item.type, f"{label} ({node.name} < {name})")
+                self._selecting.add(key)
+                try:
+                    return owner._type(item.type, f"{label} ({node.name} < {name})")
+                finally:
+                    self._selecting.discard(key)
         raise Asn1SemanticError(f"{label}: {name} has no alternative {node.name!r} (X.680 30.2)")
 
-    def _referenced_body(self, node, label: str, what: str = "a SEQUENCE or SET"):
+    def _referenced_body(self, node, label: str, what: str = "a SEQUENCE or SET", seen: tuple = ()):
         """The SEQUENCE or SET a COMPONENTS OF names, as written, with the lowerer of the module
         that wrote it: an inline type, a type of this module, or one an import brings."""
         while isinstance(node, (ast.Tagged, ast.Constrained)):
@@ -1452,7 +1520,12 @@ class Lowerer:
         while isinstance(body, (ast.Tagged, ast.Constrained)):
             body = body.inner
         if isinstance(body, ast.TypeRef):  # `B ::= A`: follow it, in the module that wrote it
-            return owner._referenced_body(body, label, what)
+            key = (id(owner), name)
+            if key in seen:
+                raise Asn1SemanticError(
+                    f"{label}: {name} is defined only as a reference to itself, so it is not {what} type"
+                )
+            return owner._referenced_body(body, label, what, seen + (key,))
         return body, owner, name
 
     def _imported_type_assignment(self, name: str, via: tuple = ()):
@@ -1624,7 +1697,7 @@ class Lowerer:
             )
             self._forwards.append(forward)
             return forward
-        tagged = replace(built, tags=tags)
+        tagged = _refusing(lambda: replace(built, tags=tags))
         if isinstance(tagged, Choice) and not tagged.tags_checked:
             self._deferred_choices.append(tagged)
         return tagged

@@ -30,7 +30,15 @@
   "bcir.tests.test_asn1_if2:test_min_or_max_alone_is_no_constraint",
   "bcir.tests.test_asn1_if2:test_red_a_with_syntax_list_is_braced",
   "bcir.tests.test_asn1_if2:test_the_lexer_takes_only_x680_digits_and_letters",
-  "bcir.tests.test_asn1_if2:test_a_set_spec_element_outside_the_model_ends_at_its_brace"
+  "bcir.tests.test_asn1_if2:test_a_set_spec_element_outside_the_model_ends_at_its_brace",
+  "bcir.tests.test_asn1_if2:test_components_of_a_type_inside_its_own_component_is_refused",
+  "bcir.tests.test_asn1_if2:test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read",
+  "bcir.tests.test_asn1_if2:test_a_selection_type_that_selects_itself_is_refused",
+  "bcir.tests.test_asn1_if2:test_a_dummy_governed_by_itself_is_refused",
+  "bcir.tests.test_asn1_if2:test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
+  "bcir.tests.test_asn1_if2:test_an_object_identifier_component_names_an_object_identifier_value",
+  "bcir.tests.test_asn1_if2:test_a_schema_refusal_met_while_lowering_is_the_modules",
+  "bcir.tests.test_asn1_if2:test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module"
  ],
  "faults": [
   {
@@ -354,6 +362,90 @@
    "path": "bcir/frontends/asn1/parser.py",
    "old": "            elif self.at_punct(\")\") or self.at_punct(\"}\"):",
    "new": "            elif self.at_punct(\")\"):"
+  },
+  {
+   "label": "I2-47 a value range bounded by a string outside FROM taken",
+   "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    misplaced = _misplaced_range(constraint)\n",
+   "new": "    misplaced = None\n"
+  },
+  {
+   "label": "I2-48 a permitted alphabet's character range refused",
+   "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if not alphabet:\n            for end in",
+   "new": "        if True:\n            for end in"
+  },
+  {
+   "label": "I2-49 an object identifier component taking any value",
+   "expects": "test_an_object_identifier_component_names_an_object_identifier_value",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    if not isinstance(defined, (Oid, RelativeOid)):",
+   "new": "                    if False:"
+  },
+  {
+   "label": "I2-50 a dummy governed by itself followed",
+   "expects": "test_a_dummy_governed_by_itself_is_refused",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if key in self._classifying:",
+   "new": "            if False:"
+  },
+  {
+   "label": "I2-51 COMPONENTS OF's expansions not marked while lowered",
+   "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._including.extend(included)\n",
+   "new": ""
+  },
+  {
+   "label": "I2-52 COMPONENTS OF's marks kept across a named type",
+   "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        # a named type: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it\n        including, self._including = self._including, []\n",
+   "new": "        # a named type: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it\n        including = self._including\n"
+  },
+  {
+   "label": "I2-53 an inclusion keyed by the name, not the body",
+   "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            key = (id(owner), id(body))  # the body, not the name: two inline types are two types",
+   "new": "            key = (id(owner), name)  # the body, not the name: two inline types are two types"
+  },
+  {
+   "label": "I2-54 a selection type selecting itself followed",
+   "expects": "test_a_selection_type_that_selects_itself_is_refused",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if key in self._selecting:",
+   "new": "        if False:"
+  },
+  {
+   "label": "I2-55 a reference to itself followed",
+   "expects": "test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if key in seen:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only",
+   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only"
+  },
+  {
+   "label": "I2-56 an unsatisfiable constraint met while lowering a crash",
+   "expects": "test_a_schema_refusal_met_while_lowering_is_the_modules",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        _refusing(lambda: require_satisfiable(combined, label))",
+   "new": "        require_satisfiable(combined, label)"
+  },
+  {
+   "label": "I2-57 a CHOICE of shared tags met while lowering a crash",
+   "expects": "test_a_schema_refusal_met_while_lowering_is_the_modules",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            built = _refusing(lambda: Choice(alts, label, ext))",
+   "new": "            built = Choice(alts, label, ext)"
+  },
+  {
+   "label": "I2-58 a value set the model cannot narrow left unnarrowed",
+   "expects": "test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if element is None:  # as `_binding`: the model cannot narrow it\n                element = _constraints.ValueRange(None, None)\n",
+   "new": ""
   }
  ]
 }

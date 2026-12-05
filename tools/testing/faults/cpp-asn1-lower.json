@@ -1,0 +1,285 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cpp_asn1_lower:_CXX",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_the_corpus",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_construct",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_generated_modules",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_mutants",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_tree_is_the_oracles",
+  "bcir.tests.test_cpp_asn1_lower:test_the_depth_bound_is_declared_where_it_falls",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_contracts_hold"
+ ],
+ "faults": [
+  {
+   "label": "AL1 an incomplete allocator taken",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (allocator && !bcir_host_allocator_valid(allocator)) return BCIR_AF_ERR_ARG;\n  if (flags",
+   "new": "  if (flags"
+  },
+  {
+   "label": "AL2 a NULL out_len taken",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if ((!modules && count) || (!order && order_len) || !out_len || (!out && cap)) return BCIR_AF_ERR_ARG;",
+   "new": "  if ((!modules && count) || (!order && order_len) || (!out && cap)) return BCIR_AF_ERR_ARG;"
+  },
+  {
+   "label": "AL3 an unknown flag taken",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (flags & ~static_cast<unsigned>(BCIR_AL_INVENTORY)) return BCIR_AF_ERR_ARG;\n",
+   "new": ""
+  },
+  {
+   "label": "AL4 more modules than the bound taken",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (count > BCIR_AL_MAX_MODULES) return BCIR_AF_ERR_SIZE;",
+   "new": "  if (count > 2 * BCIR_AL_MAX_MODULES) return BCIR_AF_ERR_SIZE;"
+  },
+  {
+   "label": "AL5 the inventory never written",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (inventory && r->compiled)\n",
+   "new": "      if (false && inventory && r->compiled)\n"
+  },
+  {
+   "label": "AL6 the inventory written under a refused row",
+   "expects": "test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (inventory && r->compiled)\n",
+   "new": "      if (inventory)\n"
+  },
+  {
+   "label": "AL7 the lowering's depth bound gone",
+   "expects": "test_the_depth_bound_is_declared_where_it_falls",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (++d_ > kMaxLowerDepth) throw TooDeep{};",
+   "new": "      ++d_;"
+  },
+  {
+   "label": "AL8 a module's own source not preferred for an import",
+   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          if (by_key.has(own)) {",
+   "new": "          if (false && by_key.has(own)) {"
+  },
+  {
+   "label": "AL9 an import resolved to the earliest source, not the latest",
+   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "            for (std::size_t s = sources.size(); s-- > 0;) {",
+   "new": "            for (std::size_t s = 0; s < sources.size(); ++s) {"
+  },
+  {
+   "label": "AL10 an import by object identifier not resolved",
+   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (numeric(item->c1, arcs) && by_oid.has(arcs)) {",
+   "new": "        if (false && numeric(item->c1, arcs) && by_oid.has(arcs)) {"
+  },
+  {
+   "label": "AL11 an import resolved under another name not noted",
+   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          if ((*nodes_.find(dep))->s != item->s) {",
+   "new": "          if (false) {"
+  },
+  {
+   "label": "AL12 the first module of an object identifier not kept",
+   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (numeric(nodes_.val(k)->c1, arcs) && !by_oid.has(arcs)) by_oid.set(arcs, S(nodes_.key(k), m));",
+   "new": "      if (numeric(nodes_.val(k)->c1, arcs)) by_oid.set(arcs, S(nodes_.key(k), m));"
+  },
+  {
+   "label": "AL13 a refused module's importers not refused",
+   "expects": "test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "            refuse_row(key, \"import\", cat(m_, {\"imports \", d->names[i], \" (\", dep, \"), which is refused\"}));\n            changed = true;",
+   "new": "            changed = false;"
+  },
+  {
+   "label": "AL14 a cycle's low link not lowered",
+   "expects": "test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "            lk = std::min(lk, *index.find(nxt));",
+   "new": "            (void)lk;"
+  },
+  {
+   "label": "AL15 a parse refusal's trailing tokens taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_mutants",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (h->parser.cur().kind != K::End) {\n          S msg(\"unexpected \", m);",
+   "new": "        if (false) {\n          S msg(\"unexpected \", m);"
+  },
+  {
+   "label": "AL16 automatic tagging numbered from one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        p.number = big_of(position, m_);\n        p.mode = 0;",
+   "new": "        p.number = big_of(position + 1, m_);\n        p.mode = 0;"
+  },
+  {
+   "label": "AL17 automatic tagging over a list already tagged",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (peel_tag(item->c1, run_.pool).tagged) return false;\n    return true;",
+   "new": "      (void)item;\n    return true;"
+  },
+  {
+   "label": "AL18 a CHOICE tagged by default not made explicit",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (needs_explicit_tag(built)) return true;\n    return node->s2 == \"EXPLICIT\";",
+   "new": "    return node->s2 == \"EXPLICIT\";"
+  },
+  {
+   "label": "AL19 an IMPLICIT tag on a CHOICE taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (needs_explicit_tag(built))\n        refuse(S(\"IMPLICIT cannot tag",
+   "new": "      if (false)\n        refuse(S(\"IMPLICIT cannot tag"
+  },
+  {
+   "label": "AL20 a component after the second marker an extension",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        extension_of[n] = markers == 1;",
+   "new": "        extension_of[n] = markers >= 1;"
+  },
+  {
+   "label": "AL21 a CHOICE's bracketed alternatives not extensions",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "            Comp *c = copy_comp(members[i], run_.pool);\n            c->extension = true;",
+   "new": "            Comp *c = copy_comp(members[i], run_.pool);"
+  },
+  {
+   "label": "AL22 a DEFAULT component optional",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      c->optional = item->f1;",
+   "new": "      c->optional = item->f1 || item->f2;"
+  },
+  {
+   "label": "AL23 a selection type takes the first alternative",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (item && item->k == A::ComponentNode && item->s == x->s) {",
+   "new": "      if (item && item->k == A::ComponentNode) {"
+  },
+  {
+   "label": "AL24 a self-selection not refused",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (k.owner == r.owner && k.choice == r.name && k.alt == x->s)\n        refuse(",
+   "new": "      if (false)\n        refuse("
+  },
+  {
+   "label": "AL25 an enumeration's root kept as written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      int c = big_cmp(a->number, b->number);\n      return c != 0 ? c < 0 : a->name < b->name;",
+   "new": "      (void)a, (void)b;\n      return false;"
+  },
+  {
+   "label": "AL26 an extensible enumeration's marker not shown",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (t->enum_extensible) out += \"|...\";",
+   "new": ""
+  },
+  {
+   "label": "AL27 the inventory's lines in written order",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  std::sort(names.begin(), names.end());\n  Inventory inv(m);",
+   "new": "  Inventory inv(m);"
+  },
+  {
+   "label": "AL28 a table's governing path keeps its dots",
+   "expects": "test_the_cpp_census_is_the_oracles_over_the_corpus",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      while (!body.empty() && body[0] == '.') body.remove_prefix(1);\n",
+   "new": ""
+  },
+  {
+   "label": "AL29 an intersection's lower bound the looser",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (part.lo.has && (!acc.lo.has || big_cmp(part.lo.v, acc.lo.v) > 0)) acc.lo.v = S(part.lo.v, m), acc.lo.has = true;",
+   "new": "  if (part.lo.has && !acc.lo.has) acc.lo.v = S(part.lo.v, m), acc.lo.has = true;"
+  },
+  {
+   "label": "AL30 a union's span the first part's",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  else if (big_cmp(part.hi.v, acc.hi.v) > 0) acc.hi.v = S(part.hi.v, m);\n}",
+   "new": "}"
+  },
+  {
+   "label": "AL31 an empty value range satisfiable",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (b.lo.has && b.hi.has && big_cmp(b.lo.v, b.hi.v) > 0) return true;\n  }\n  {",
+   "new": "  }\n  {"
+  },
+  {
+   "label": "AL32 a negative size satisfiable",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (c->k == CK::Size && b.lo.has && big_neg(b.lo.v)) return true;\n",
+   "new": ""
+  },
+  {
+   "label": "AL33 an empty alphabet satisfiable",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (a.has && a.iv.empty()) return true;\n",
+   "new": ""
+  },
+  {
+   "label": "AL34 json.dumps writing a control character raw",
+   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    else if (c >= 0x20 && c <= 0x7E) out.push_back(static_cast<char>(c));",
+   "new": "    else if (c <= 0x7E) out.push_back(static_cast<char>(c));"
+  },
+  {
+   "label": "AL35 a positive integer's sign octet dropped",
+   "expects": "test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (static_cast<unsigned char>(b[0]) & 0x80) b.insert(b.begin(), '\\0');\n",
+   "new": ""
+  },
+  {
+   "label": "AL36 a long length written short",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (len <= 127) {\n      out.push_back(static_cast<char>(len));",
+   "new": "    if (len <= 255) {\n      out.push_back(static_cast<char>(len));"
+  },
+  {
+   "label": "AL37 a high tag number in the first octet",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (big_i64(e.tag.number, n) && n <= 30) {",
+   "new": "    if (big_i64(e.tag.number, n) && n <= 31) {"
+  },
+  {
+   "label": "AL38 a SET OF's elements unsorted",
+   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (t->k == TK::SetOf) sort_set_of(children);",
+   "new": "        (void)0;"
+  }
+ ]
+}

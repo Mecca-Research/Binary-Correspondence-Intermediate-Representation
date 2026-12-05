@@ -57,6 +57,7 @@ _OK, _SYNTAX, _DEPTH = 0, 1, 4
 _BUILT: dict[str, str] = {}
 _INPUTS = (
     os.path.join(_CPP, "bcir_asn1_front.h"),
+    os.path.join(_CPP, "bcir_asn1_parse.hpp"),
     os.path.join(_CPP, "bcir_solver.hpp"),
     os.path.join(_C, "bcir_host_alloc.h"),
 )

@@ -1102,7 +1102,8 @@ each caught. The earlier rungs' tables re-anchored on the changed code were swep
 `cfront-csub2`, `-csub5g`, `-gaps`, `-splits`, `-ptrvalue`, `-loaded`, `-ckd` and `-atomics-explicit`.
 
 **The count is 67 of 68.** The one unit left is `bcir_cfront.c`, the C front end's own C rail. It is outside the
-ladder: its frontend input passes the bound, and it recurses (R18).
+ladder: its frontend input passes the bound, and it recurses (R18). Since then the native ports N3 and N13 added two
+freestanding units, `bcir_ecn.c` and `bcir_redfish.c` (2026-12-05), each recorded clean: **69 of 70**.
 
 **What stays refused, alike on both rails and recorded:**
 - **Bit-fields of an array of structs.** A bit-field member of an array element, `s[i].bf`. Its lvalue is an aos

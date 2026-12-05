@@ -5,7 +5,9 @@
   "--require",
   "bcir.tests.test_c_prom:_CC",
   "bcir.tests.test_c_prom:test_the_c_twin_holds_its_contracts",
-  "bcir.tests.test_c_prom:test_the_c_twin_exposes_as_the_oracle_does"
+  "bcir.tests.test_c_prom:test_the_c_twin_exposes_as_the_oracle_does",
+  "bcir.tests.test_c_prom:test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+  "bcir.tests.test_telemetry_export:test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone"
  ],
  "faults": [
   {
@@ -413,6 +415,111 @@
    "path": "runtime/c/bcir_prom.c",
    "old": "         \"MetricReports/\");\n  jtext(w, id);",
    "new": "         \"MetricReports/\");\n  raw(w, id.p, id.n);"
+  },
+  {
+   "label": "PR60 Redfish read: a member name twice in one object taken",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "          if (same(b->pool + b->nodes[m].off, b->nodes[m].len, b->pool + b->nodes[k].off, b->nodes[k].len))\n            return SINK_DUPLICATE;",
+   "new": "          (void)k;"
+  },
+  {
+   "label": "PR61 Redfish read: MetricProperty taken whatever its truth",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "      if (!truthy(&b, name)) name = member(&b, e, \"MetricId\");",
+   "new": "      if (name == RF_NONE) name = member(&b, e, \"MetricId\");"
+  },
+  {
+   "label": "PR62 Redfish read: a value string's JSON white space not stripped",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "  while (lo < hi && (s[lo] == ' ' || s[lo] == '\\t' || s[lo] == '\\r' || s[lo] == '\\n')) ++lo;\n",
+   "new": ""
+  },
+  {
+   "label": "PR63 Redfish read: an integer past int64 wrapped",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (negative ? mag > (uint64_t)1 << 63 : mag > (((uint64_t)1 << 63) - 1u)) return RF_V_NONE;\n",
+   "new": ""
+  },
+  {
+   "label": "PR64 Redfish read: a double truncated, not rounded",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (round && (sticky || (m & 1u))) ++m;",
+   "new": "    (void)round;"
+  },
+  {
+   "label": "PR65 Redfish read: a tie rounded up, not to even",
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (round && (sticky || (m & 1u))) ++m;",
+   "new": "    if (round) ++m;"
+  },
+  {
+   "label": "PR66 Redfish read: a subnormal flushed to zero",
+   "expects": "test_the_c_twin_holds_its_contracts",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "  if (keep < 0) return from_bits(sign); /* below half the least subnormal */",
+   "new": "  if (keep < 53) return from_bits(sign);"
+  },
+  {
+   "label": "PR67 Redfish read: a name past 1,024 octets kept",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "      if (b.nodes[name].len > RF_NAME_BYTES) continue;\n",
+   "new": ""
+  },
+  {
+   "label": "PR68 Redfish read: an unknown provenance read as modeled",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "    if (same(b->pool + b->nodes[x].off, b->nodes[x].len, (const uint8_t *)names[k], n)) return k;\n  }\n  return BCIR_PROM_MEASURED;",
+   "new": "    if (same(b->pool + b->nodes[x].off, b->nodes[x].len, (const uint8_t *)names[k], n)) return k;\n  }\n  return BCIR_PROM_MODELED;"
+  },
+  {
+   "label": "PR69 Redfish read: a unit that is no string the table's first",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "                      ? index_of(units, n_units, b.pool + b.nodes[unit].off, b.nodes[unit].len)\n                      : -1;",
+   "new": "                      ? index_of(units, n_units, b.pool + b.nodes[unit].off, b.nodes[unit].len)\n                      : 0;"
+  },
+  {
+   "label": "PR70 Redfish read: the reader's depth looser than the oracle's",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "#define RF_DEPTH 16u",
+   "new": "#define RF_DEPTH 32u"
+  },
+  {
+   "label": "PR71 Redfish read: the reader's integer digits looser than the oracle's",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "runtime/c/bcir_redfish.c",
+   "old": "  out->integer_digits = 40u;",
+   "new": "  out->integer_digits = 64u;"
+  },
+  {
+   "label": "PR72 Redfish oracle: a value string read by int() and float() again",
+   "expects": "test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone",
+   "path": "bcir/telemetry_export.py",
+   "old": "    if not _REDFISH_NUMBER.fullmatch(s):\n        return None\n",
+   "new": "    if not s:\n        return None\n"
+  },
+  {
+   "label": "PR73 Redfish oracle: the bounded scan skipped",
+   "expects": "test_the_c_twin_reads_a_redfish_report_as_the_oracle_does",
+   "path": "bcir/telemetry_export.py",
+   "old": "    scan(raw, JerLimits(**REDFISH_LIMITS))  # its refusal is an Asn1Error, a ValueError\n",
+   "new": ""
+  },
+  {
+   "label": "PR74 Redfish oracle: Unicode white space stripped",
+   "expects": "test_a_redfish_value_string_is_read_by_the_json_number_grammar_alone",
+   "path": "bcir/telemetry_export.py",
+   "old": "    s = raw.strip(_JSON_SPACE)",
+   "new": "    s = raw.strip()"
   }
  ]
 }

@@ -659,3 +659,131 @@ def test_the_printed_module_is_a_fixed_point_of_every_case():
         read,
         len(cases),
     )  # read, not only refused
+
+
+# --- PORT-9's lowering slice: what holding a C++ lowering to the oracle found in the oracle -----------------------------
+
+
+def _refusal(body: str, tags: str = "EXPLICIT") -> str:
+    try:
+        _module(body, tags)
+    except Asn1SemanticError as exc:
+        return str(exc)
+    raise AssertionError(f"the module was lowered: {body}")
+
+
+def test_components_of_a_type_inside_its_own_component_is_refused():
+    """X.680 25.4 splices the referenced type's components in place: `S ::= SEQUENCE { c SEQUENCE { COMPONENTS
+    OF S } }` puts S's components, `c` among them, inside `c`, at every level -- a type with no end. The oracle
+    recursed until Python's stack ran out (a crash row); it is a named refusal. A type that includes another
+    whose components name it BY NAME is a recursive type, held by a reference, and still lowers."""
+    words = _refusal("S ::= SEQUENCE { a INTEGER, c SEQUENCE { COMPONENTS OF S, z BOOLEAN } }")
+    assert "COMPONENTS OF S includes itself" in words, words
+    lowered = _module(
+        "C ::= SEQUENCE { COMPONENTS OF A }\nA ::= SEQUENCE { x INTEGER, y SEQUENCE OF B }\n"
+        "B ::= SEQUENCE { COMPONENTS OF A }"
+    )
+    assert sorted(lowered.module.types) == ["A", "B", "C"]
+    # two inline types are two types, whatever name a refusal gives them
+    _module(
+        "T ::= SEQUENCE { COMPONENTS OF SEQUENCE { a INTEGER }, x SEQUENCE { COMPONENTS OF SEQUENCE { b INTEGER } } }"
+    )
+
+
+def test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read():
+    """`R ::= R` is no type; COMPONENTS OF R and a selection from it followed the reference forever."""
+    words = _refusal("R ::= R\nS ::= SEQUENCE { COMPONENTS OF R }")
+    assert (
+        "R is defined only as a reference to itself, so it is not a SEQUENCE or SET type" in words
+    ), words
+    words = _refusal("A ::= B\nB ::= A\nS ::= x < A")
+    assert "is defined only as a reference to itself, so it is not a CHOICE type" in words, words
+
+
+def test_a_selection_type_that_selects_itself_is_refused():
+    words = _refusal("C ::= CHOICE { a b < C, b a < C }")
+    assert "selects itself (X.680 30)" in words, words
+    assert (
+        _module("C ::= CHOICE { a INTEGER, b BOOLEAN }\nS ::= a < C").module.types["S"].name
+        == "INTEGER"
+    )
+
+
+def test_a_dummy_governed_by_itself_is_refused():
+    """X.683 8.3: a DummyGovernor is another dummy; `{X : X}` governs X by X, which the oracle asked about itself
+    until the stack ran out."""
+    words = _refusal("P {X : X} ::= SEQUENCE { a INTEGER }\nQ ::= P {1}")
+    assert "dummy X is governed by itself (X.683 8.3)" in words, words
+
+
+def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():
+    """X.680 51.4.2: a value range applies to integer and real types, and to a permitted alphabet's characters.
+    A string range outside FROM had no bounds to compute and raised TypeError (a crash row), and a BOOLEAN bound
+    was read as 1."""
+    for body, bound in (
+        ('T ::= IA5String ("a".."z")', "'a'"),
+        ("T ::= INTEGER (TRUE..5)", "True"),
+        ('T ::= IA5String (SIZE ("a".."b"))', "'a'"),
+        ('T ::= INTEGER (1..5 | "a".."z")', "'a'"),
+    ):
+        words = _refusal(body)
+        assert (
+            f"bounds a value range by {bound}, not an integer" in words
+            and "(X.680 51.4.2)" in words
+        ), words
+    _module(
+        'T ::= IA5String (FROM ("a".."z"))\nU ::= INTEGER (1..5)\nV ::= IA5String (FROM ("a".."z") ^ SIZE (1..4))'
+    )
+
+
+def test_an_object_identifier_component_names_an_object_identifier_value():
+    """X.680 32.3: a defined value in an OBJECT IDENTIFIER is an OBJECT IDENTIFIER value (first) or a RELATIVE-OID
+    value. `int(a) for a in value` took a SEQUENCE OF INTEGER value, or a string of digits, as arcs."""
+    for value in ("x SEQUENCE OF INTEGER ::= { 1, 2 }", 'x IA5String ::= "12"'):
+        words = _refusal(f"{value}\nT ::= SEQUENCE {{ a OBJECT IDENTIFIER DEFAULT {{ x 3 }} }}")
+        assert "'x' is a value, but not an object identifier (X.680 32.3)" in words, words
+    lowered = _module(
+        "base OBJECT IDENTIFIER ::= { 1 2 }\nrel RELATIVE-OID ::= { 7 8 }\n"
+        "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { base rel 9 } }"
+    )
+    assert lowered.module.types["T"].components[0].default == Oid((1, 2, 7, 8, 9))
+
+
+def test_a_schema_refusal_met_while_lowering_is_the_modules():
+    """A CHOICE whose alternatives share a tag and a constraint no value meets are the module's refusals: the census
+    reads them as lowering refusals, not as the front end raising instead of refusing (its crash rows), in the
+    words the schema model gave them -- and a caller catching the schema's `Asn1Error` still catches them."""
+    from bcir.asn1.tags import Asn1Error
+    from bcir.frontends.asn1.corpus import Module, census
+
+    for body, words in (
+        ("C ::= CHOICE { a INTEGER, b INTEGER }", "alternatives share tag ['INTEGER']"),
+        ("T ::= INTEGER (10..1)", "permits no value at all"),
+        ('T ::= IA5String ("a".."z")', "bounds a value range by 'a'"),
+    ):
+        row = census([Module("s", "M", f"M DEFINITIONS ::= BEGIN\n{body}\nEND\n")])["s/M"]
+        assert row["stage"] == "lower" and words in row["message"], row
+        try:
+            _module(body)
+            raise AssertionError(body)
+        except Asn1Error as exc:
+            assert isinstance(exc, Asn1SemanticError) and words in str(exc), exc
+
+
+def test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module():
+    """X.683 9.8: a value set written as an actual of another module's template is lowered where it is written.
+    One the model cannot narrow (`{ ALL EXCEPT 1 }`) stands for MIN..MAX in the template's own module; across
+    modules it was None, a constraint of nothing, and the two inventories differed."""
+    template = "T {INTEGER : VS} ::= SEQUENCE { x INTEGER (VS) }"
+    same = _module(f"{template}\nU ::= T {{ {{ ALL EXCEPT 1 }} }}")
+    nodes = {
+        "A": parse_module(f"A DEFINITIONS ::= BEGIN\n{template}\nEND\n", "A"),
+        "B": parse_module(
+            "B DEFINITIONS ::= BEGIN\nIMPORTS T FROM A;\nU ::= T { { ALL EXCEPT 1 } }\nEND\n", "B"
+        ),
+    }
+    across = lower_modules(nodes)["B"]
+    assert [line.split("#")[0] for line in type_inventory(same) if line.startswith("U ")] == [
+        line.split("#")[0] for line in type_inventory(across) if line.startswith("U ")
+    ]
+    assert str(across.module.types["U"].components[0].type.constraint) == "(MIN..MAX)"

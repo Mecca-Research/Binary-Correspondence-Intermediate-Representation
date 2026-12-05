@@ -77,8 +77,72 @@ static void contracts_t3(void) {
   CHECK(bcir_prom_write_t3(NULL, 0, T("h"), NULL, 1, NULL, 0, NULL, out, sizeof out, &len) == BCIR_PROM_ERR_ARG);
 }
 
+/* The Redfish read: a report the writer wrote reads back to its readings; the oracle's refusals and the C ones. */
+static void contracts_redfish_read(void) {
+  static uint8_t workspace[1 << 20];
+  bcir_prom_reading got[4];
+  size_t n = 0;
+  const bcir_prom_text units[] = {T("millicelsius"), T("percent")}, dims[] = {T("thermal"), T("energy")};
+  const bcir_prom_text known[] = {T("thermal.die")};
+  const char *report = "{\"MetricValues\":[{\"MetricId\":\"a\",\"MetricValue\":\"2.5\",\"Oem\":{\"BCIR\":{\"Provenance\":"
+                       "\"modeled\",\"Unit\":\"percent\",\"CostDim\":\"energy\"}}},{\"MetricProperty\":\"thermal.die\","
+                       "\"MetricId\":\"x\",\"MetricValue\":\" -5 \"},{\"MetricId\":\"skip\",\"MetricValue\":\"1_0\"},"
+                       "{\"MetricProperty\":0,\"MetricId\":\"b\",\"MetricValue\":1e2}]}";
+  size_t len = strlen(report);
+  CHECK(bcir_prom_redfish_read((const uint8_t *)report, len, known, 1, units, 2, dims, 2, workspace, sizeof workspace,
+                               got, 4, &n) == BCIR_PROM_OK);
+  CHECK(n == 3);
+  CHECK(got[0].name.n == 1 && got[0].is_float && got[0].fvalue == 2.5 && got[0].provenance == BCIR_PROM_MODELED &&
+        got[0].known == -1 && got[0].unit == 1 && got[0].cost_dim == 1);
+  CHECK(got[1].name.n == 11 && !got[1].is_float && got[1].value == -5 && got[1].known == 0 &&
+        got[1].provenance == BCIR_PROM_MEASURED);
+  CHECK(got[2].name.n == 1 && got[2].name.p[0] == 'b' && got[2].is_float && got[2].fvalue == 100.0);
+  /* a short output: the count, nothing written; a short workspace; a member twice; not JSON; every NULL */
+  got[0].value = 77;
+  CHECK(bcir_prom_redfish_read((const uint8_t *)report, len, known, 1, units, 2, dims, 2, workspace, sizeof workspace,
+                               got, 2, &n) == BCIR_PROM_ERR_SPACE && n == 3 && got[0].value == 77);
+  CHECK(bcir_prom_redfish_read((const uint8_t *)report, len, known, 1, units, 2, dims, 2, workspace, 64, got, 4, &n) ==
+        BCIR_PROM_ERR_WORKSPACE);
+  CHECK(bcir_prom_redfish_workspace(len) > 64 && bcir_prom_redfish_workspace(BCIR_PROM_REDFISH_MAX_BYTES + 1u) == 0);
+  const char *twice = "{\"MetricValues\":[],\"MetricValues\":[]}";
+  CHECK(bcir_prom_redfish_read((const uint8_t *)twice, strlen(twice), NULL, 0, NULL, 0, NULL, 0, workspace,
+                               sizeof workspace, got, 4, &n) == BCIR_PROM_ERR_JSON);
+  const char *nan = "{\"MetricValues\":[{\"MetricId\":\"x\",\"MetricValue\":NaN}]}";
+  CHECK(bcir_prom_redfish_read((const uint8_t *)nan, strlen(nan), NULL, 0, NULL, 0, NULL, 0, workspace, sizeof workspace,
+                               got, 4, &n) == BCIR_PROM_ERR_JSON);
+  const char *list = "[1, 2]"; /* no report: no readings */
+  CHECK(bcir_prom_redfish_read((const uint8_t *)list, strlen(list), NULL, 0, NULL, 0, NULL, 0, workspace,
+                               sizeof workspace, got, 4, &n) == BCIR_PROM_OK && n == 0);
+  CHECK(bcir_prom_redfish_read(NULL, 4, NULL, 0, NULL, 0, NULL, 0, workspace, sizeof workspace, got, 4, &n) ==
+        BCIR_PROM_ERR_ARG);
+  CHECK(bcir_prom_redfish_read((const uint8_t *)list, strlen(list), NULL, 0, NULL, 0, NULL, 0, workspace,
+                               sizeof workspace, got, 4, NULL) == BCIR_PROM_ERR_ARG);
+  /* the doubles a correctly rounded reading gives: the least subnormal, the greatest double, past it, a tie to even */
+  const struct {
+    const char *text;
+    uint64_t bits;
+  } doubles[] = {{"\"5e-324\"", 1u}, {"\"2.4703282292062328e-324\"", 1u}, {"\"2.4703282292062327e-324\"", 0u},
+                 {"\"1.7976931348623157e308\"", 0x7FEFFFFFFFFFFFFFull}, {"\"9007199254740993\"", 0},
+                 {"\"9007199254740993.0\"", 0x4340000000000000ull}, {"\"0.1\"", 0x3FB999999999999Aull},
+                 {"\"2.2250738585072011e-308\"", 0x000FFFFFFFFFFFFFull}};
+  for (size_t k = 0; k < sizeof doubles / sizeof doubles[0]; ++k) {
+    char doc[256];
+    snprintf(doc, sizeof doc, "{\"MetricValues\":[{\"MetricId\":\"v\",\"MetricValue\":%s}]}", doubles[k].text);
+    CHECK(bcir_prom_redfish_read((const uint8_t *)doc, strlen(doc), NULL, 0, NULL, 0, NULL, 0, workspace,
+                                 sizeof workspace, got, 4, &n) == BCIR_PROM_OK && n == 1);
+    if (n == 1 && got[0].is_float) {
+      uint64_t bits;
+      memcpy(&bits, &got[0].fvalue, sizeof bits);
+      CHECK(bits == doubles[k].bits);
+    } else {
+      CHECK(k == 4 && !got[0].is_float && got[0].value == 9007199254740993ll); /* an integer literal stays an int */
+    }
+  }
+}
+
 static void contracts(void) {
   contracts_t3();
+  contracts_redfish_read();
   bcir_prom_series s[2];
   memset(s, 0, sizeof s);
   s[0].name = T("thermal.die");
@@ -267,6 +331,59 @@ static int request(char *p, int t3, int otlp) {
   return 1;
 }
 
+/* The Redfish read's tables (`redtable K|U|D hex...`: the known definitions' names, Unit.ALL, DIMS), kept across
+ * lines, and its answer for one report (`redread hex`): `redread <n>` and each reading as
+ * `<name hex>,<i decimal | f double bits hex>,<provenance>,<known>,<unit>,<cost_dim>`, or `redread ERR <status>`. */
+static uint8_t table_bytes[1 << 16];
+static size_t table_used;
+static bcir_prom_text tables[3][512];
+static size_t table_n[3];
+
+static int redtable(char *p) {
+  int which = *p == 'K' ? 0 : *p == 'U' ? 1 : *p == 'D' ? 2 : -1;
+  if (which < 0) return 0;
+  ++p;
+  table_n[which] = 0;
+  for (;;) {
+    while (*p == ' ') p++;
+    if (!*p || *p == '\n') return 1;
+    bcir_prom_text t;
+    if (!unhex(&p, &t) || table_n[which] >= 512 || table_used + t.n > sizeof table_bytes) return 0;
+    memcpy(table_bytes + table_used, t.p, t.n);
+    tables[which][table_n[which]].p = table_bytes + table_used;
+    tables[which][table_n[which]++].n = t.n;
+    table_used += t.n;
+    pool_used = 0;
+  }
+}
+
+static void redread(const bcir_prom_text *json) {
+  static uint8_t workspace[1 << 26];
+  static bcir_prom_reading readings[1 << 16];
+  size_t n = 0;
+  int r = bcir_prom_redfish_read(json->p, json->n, tables[0], table_n[0], tables[1], table_n[1], tables[2], table_n[2],
+                                 workspace, sizeof workspace, readings, sizeof readings / sizeof readings[0], &n);
+  if (r) {
+    printf("redread ERR %d\n", r);
+    return;
+  }
+  printf("redread %lu", (unsigned long)n);
+  for (size_t k = 0; k < n; ++k) {
+    const bcir_prom_reading *x = &readings[k];
+    printf(" ");
+    for (size_t j = 0; j < x->name.n; ++j) printf("%02x", x->name.p[j]);
+    if (x->is_float) {
+      unsigned long long bits;
+      memcpy(&bits, &x->fvalue, sizeof bits);
+      printf(",f%016llx", bits);
+    } else {
+      printf(",i%lld", (long long)x->value);
+    }
+    printf(",%u,%ld,%ld,%ld", x->provenance, x->known, x->unit, x->cost_dim);
+  }
+  printf("\n");
+}
+
 static int drive(const char *path) {
   FILE *f = fopen(path, "r");
   if (!f) { printf("TOOL cannot read the file\n"); return 2; }
@@ -305,6 +422,17 @@ static int drive(const char *path) {
           else printf(" -");
         printf("\n");
       }
+      continue;
+    }
+    if (!strncmp(line, "redtable ", 9)) {
+      if (!redtable(line + 9)) { rc = 2; break; }
+      continue;
+    }
+    if (!strncmp(line, "redread ", 8)) {
+      char *p = line + 8;
+      bcir_prom_text json;
+      if (!unhex(&p, &json)) { rc = 2; break; }
+      redread(&json);
       continue;
     }
     redfish_mode = 0;

@@ -64,6 +64,9 @@ The rules:
   defines -- a one-octet type code before every CHOICE, an IntX length before every
   variable-length vector, everything else fixed-width big-endian. `its_security.V111_RULE`
   is V1.1.1's.
+
+An encoding X.692 defines rather than names -- an ECN encoding object set -- is compiled by
+this module's ECN backend, `cgen_ecn.py`, over `runtime/c/bcir_ecn.c`.
 """
 
 from __future__ import annotations

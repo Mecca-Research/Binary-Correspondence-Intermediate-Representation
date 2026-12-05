@@ -44,7 +44,14 @@ from bcir.signal_registry import (
 )
 from bcir.kbcir.telemetry_metrics import derive_field_metrics
 from bcir.telemetry import TelemetryIntegrity
-from bcir.telemetry_export import otlp_to_json, to_prometheus, to_redfish_metric_report
+from bcir.telemetry_export import (
+    REDFISH_LIMITS,
+    _definition_only_labels,
+    otlp_to_json,
+    parse_redfish_metric_report,
+    to_prometheus,
+    to_redfish_metric_report,
+)
 from bcir.toolchain import host_c_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -402,6 +409,235 @@ def check_driver(exe: str) -> dict:
     return seen
 
 
+# --- the out-of-band read: `parse_redfish_metric_report` over JSON octets ----------------------------------------
+
+_PROVENANCES = ("measured", "modeled", "simulated")
+
+
+def _redfish_tables() -> tuple[list[str], list[str], list[str]]:
+    """The read's tables: the default registry's definitions by name, Unit.ALL but `none` (-1 is none), DIMS."""
+    known = sorted(p.definition.name for p in default_registry().providers())
+    units = sorted(Unit.ALL - {Unit.NONE})
+    return known, units, list(DIMS)
+
+
+def _redfish_numbers(rng: random.Random) -> str:
+    """A MetricValue: a JSON number token or a string, of every shape the grammar admits and many it does not."""
+    shapes = [
+        lambda: str(rng.randint(-(1 << 70), 1 << 70)),
+        lambda: str(rng.randint(-999, 999)),
+        lambda: f"{rng.choice(['', '-'])}{rng.randint(0, 9999)}.{rng.randint(0, 999999):06d}",
+        lambda: f"{rng.randint(1, 9)}.{rng.randint(0, 10**15)}e{rng.randint(-340, 320)}",
+        lambda: f"{rng.randint(1, 99999)}e{rng.choice(['', '+', '-'])}{rng.randint(0, 400)}",
+        lambda: repr(rng.uniform(-1e6, 1e6)),
+        lambda: repr(struct.unpack("<d", struct.pack("<Q", rng.getrandbits(64)))[0]),
+        lambda: rng.choice(
+            [
+                "0",
+                "-0",
+                "-0.0",
+                "0e0",
+                "1e-400",
+                "2.4703282292062328e-324",
+                "4.9406564584124654e-324",
+                "1.7976931348623157e308",
+                "1.7976931348623159e308",
+                "9007199254740993",
+                "9007199254740993.0",
+                "9223372036854775807",
+                "9223372036854775808",
+                "-9223372036854775808",
+                "0.1",
+                "1E2",
+            ]
+        ),
+    ]
+    text = rng.choice(shapes)()
+    if rng.random() < 0.55:  # a string: sometimes padded, sometimes spelled no number at all
+        if rng.random() < 0.3:
+            text = rng.choice(
+                [
+                    "1_000",
+                    "\u0663",
+                    "+5",
+                    "007",
+                    "0x10",
+                    "infinity",
+                    "NaN",
+                    "1.",
+                    ".5",
+                    "\u00a012",
+                    "1e",
+                    "",
+                    "-",
+                    " ",
+                    "inf",
+                    "12 34",
+                    "1.0e+",
+                    "--1",
+                ]
+            )
+        pad = rng.choice(["", "", " ", "\t", "\n ", "\r"])
+        return json.dumps(pad + text + pad[::-1])
+    if (
+        not text
+        or not (text[0].isdigit() or text[0] == "-")
+        or text in ("inf", "-inf", "nan")
+        or "n" in text
+    ):
+        return "0"
+    return text
+
+
+def redfish_reports(seed: int = 61, count: int = 500) -> list[bytes]:
+    """Reports to read: entries of every value, name and Oem shape, among documents the reader refuses."""
+    rng = random.Random(seed)
+    known, units, _ = _redfish_tables()
+
+    def anything(depth=0):
+        r = rng.random()
+        if depth < 2 and r < 0.15:
+            return "[" + ",".join(anything(depth + 1) for _ in range(rng.randint(0, 2))) + "]"
+        if depth < 2 and r < 0.25:
+            return (
+                "{"
+                + ",".join(f'"k{j}":{anything(depth + 1)}' for j in range(rng.randint(0, 2)))
+                + "}"
+            )
+        return rng.choice(
+            ["null", "true", "false", "0", "0.0", "1", '""', '"x"', "1e-400", "-0", "[]", "{}"]
+        )
+
+    def name():
+        r = rng.random()
+        if r < 0.3:
+            return json.dumps(rng.choice(known))
+        if r < 0.45:
+            return json.dumps("n\u00e9\u263a" + str(rng.randint(0, 9)))  # non-ASCII, escaped
+        if r < 0.5:
+            return json.dumps("x" * rng.choice([1024, 1025, 1023]))
+        if r < 0.55:
+            return '"esc\\n\\"q\\u00e9"'
+        if r < 0.7:
+            return anything()
+        return json.dumps(f"m.{rng.randint(0, 50)}")
+
+    def entry():
+        members = []
+        if rng.random() < 0.95:
+            members.append(
+                f'"MetricValue":{_redfish_numbers(rng) if rng.random() < 0.85 else anything()}'
+            )
+        if rng.random() < 0.6:
+            members.append(f'"MetricProperty":{name()}')
+        if rng.random() < 0.8:
+            members.append(f'"MetricId":{name()}')
+        if rng.random() < 0.6:
+            bcir = []
+            provenances = [json.dumps(p) for p in _PROVENANCES] + ['"bogus"', "1", "null"]
+            unit_texts = [json.dumps(u) for u in units] + ['"none"', '"furlongs"', "2"]
+            dim_texts = [json.dumps(d) for d in DIMS] + ['"nope"', "[]"]
+            if rng.random() < 0.7:
+                bcir.append('"Provenance":' + rng.choice(provenances))
+            if rng.random() < 0.7:
+                bcir.append('"Unit":' + rng.choice(unit_texts))
+            if rng.random() < 0.7:
+                bcir.append('"CostDim":' + rng.choice(dim_texts))
+            inner = "{" + ",".join(bcir) + "}" if rng.random() < 0.9 else anything()
+            members.append(
+                f'"Oem":{{"BCIR":{inner}}}' if rng.random() < 0.9 else f'"Oem":{anything()}'
+            )
+        if rng.random() < 0.2:
+            members.append(f'"Extra":{anything()}')
+        rng.shuffle(members)
+        return "{" + ",".join(members) + "}" if rng.random() < 0.95 else anything()
+
+    out = []
+    for _ in range(count):
+        entries = ",".join(entry() for _ in range(rng.randint(0, 6)))
+        doc = f'{{"@odata.type":"#MetricReport.v1_4_2.MetricReport","Id":"r","MetricValues":[{entries}]}}'
+        r = rng.random()
+        if r < 0.04:
+            doc = doc[:-1] + ',"MetricValues":[]}'  # a member twice
+        elif r < 0.07:
+            doc = doc.replace('"Id":"r"', '"Id":' + "[" * 17 + "]" * 17)  # past the reader's depth
+        elif r < 0.09:
+            doc = doc.replace('"Id":"r"', '"Id":"\\ud800"')  # an escaped lone surrogate
+        elif r < 0.11:
+            doc = doc.replace('"Id":"r"', '"Id":NaN')
+        elif r < 0.13:
+            doc = rng.choice(
+                ['[{"MetricValues":[]}]', '"MetricValues"', "17", "null", '{"MetricValues":{}}']
+            )
+        elif r < 0.15:
+            doc = doc.replace('"Id":"r"', '"Id":' + "1" * 41)  # past the reader's integer digits
+        raw = doc.encode("utf-8")
+        if r > 0.985:
+            raw = raw.replace(b'"r"', b'"\xff"')  # not UTF-8
+        out.append(raw)
+    return out
+
+
+def _redfish_want(raw: bytes) -> str:
+    """The driver's answer for `raw`, from the oracle."""
+    known, units, dims = _redfish_tables()
+    try:
+        readings = parse_redfish_metric_report(raw)
+    except ValueError:
+        return "redread ERR 6"
+    parts = []
+    for r in readings:
+        if isinstance(r.value, float):
+            value = "f" + struct.pack(">d", r.value).hex()
+        else:
+            value = f"i{r.value}"
+        k = known.index(r.name) if _definition_only_labels(r.name) is not None else -1
+        unit = units.index(r.definition.unit) if k < 0 and r.definition.unit != Unit.NONE else -1
+        dim = (
+            dims.index(r.definition.cost_dim) if k < 0 and r.definition.cost_dim is not None else -1
+        )
+        parts.append(
+            f"{r.name.encode('utf-8').hex()},{value},{_PROVENANCES.index(r.provenance)},{k},{unit},{dim}"
+        )
+    return f"redread {len(readings)}" + "".join(" " + p for p in parts)
+
+
+def check_redfish_read(exe: str, seed: int = 61, count: int = 500) -> dict:
+    """`test_prom FILE`'s Redfish read == `parse_redfish_metric_report` over `redfish_reports`."""
+    known, units, dims = _redfish_tables()
+    tables = [f"redtable {tag}" + "".join(" " + t.encode().hex() for t in table) for tag, table in
+              (("K", known), ("U", units), ("D", dims))]  # fmt: skip
+    reports = redfish_reports(seed, count)
+    lines = tables + [f"redread {raw.hex() or '-'}" for raw in reports]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "requests")
+        with open(path, "w", encoding="ascii") as f:
+            f.write("".join(line + "\n" for line in lines))
+        ran = subprocess.run([exe, path], capture_output=True, text=True, timeout=600)
+    assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr[-2000:]
+    got = ran.stdout.splitlines()
+    assert len(got) == len(reports), (len(got), len(reports))
+    seen = {"reports": len(reports), "refused": 0, "readings": 0, "floats": 0, "known": 0}
+    for raw, g in zip(reports, got):
+        w = _redfish_want(raw)
+        if g != w:
+            # compare reading by reading where the known definition makes Oem's unit and dimension moot
+            gw, ww = g.split(" "), w.split(" ")
+            same = len(gw) == len(ww) and gw[:2] == ww[:2]
+            for a, b in zip(gw[2:], ww[2:]):
+                fa, fb = a.split(","), b.split(",")
+                same = same and fa[:4] == fb[:4] and (fa[3] != "-1" or fa[4:] == fb[4:])
+            assert same, (raw[:600], w[:600], g[:600])
+        if w.startswith("redread ERR"):
+            seen["refused"] += 1
+            continue
+        fields = w.split(" ")[2:]
+        seen["readings"] += len(fields)
+        seen["floats"] += sum(",f" in f for f in fields)
+        seen["known"] += sum(f.split(",")[3] != "-1" for f in fields)
+    return seen
+
+
 def _build(tmp: str) -> str | None:
     from bcir.tests.run_all import _is_source_checkout
 
@@ -409,7 +645,8 @@ def _build(tmp: str) -> str | None:
         return None
     exe = os.path.join(tmp, "test_prom" + (".exe" if os.name == "nt" else ""))
     argv = [_CC, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", _C]
-    argv += [os.path.join(_C, s) for s in ("test_prom.c", "bcir_prom.c")] + ["-o", exe]
+    sources = ("test_prom.c", "bcir_prom.c", "bcir_redfish.c", "bcir_jer.c", "bcir_runtime.c")
+    argv += [os.path.join(_C, s) for s in sources] + ["-o", exe]
     try:
         built = subprocess.run(argv, capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -427,6 +664,23 @@ def test_the_c_twin_exposes_as_the_oracle_does():
         # not vacuous: series that read and that did not, counters, the witness with and without frames
         assert seen["series"] > 1000 and seen["absent"] > 200 and seen["counters"] > 300, seen
         assert seen["witnesses"] > 100 and 50 < seen["frames"] < seen["witnesses"], seen
+
+
+def test_the_c_twin_reads_a_redfish_report_as_the_oracle_does():
+    """`bcir_prom_redfish_read` == `parse_redfish_metric_report`: the readings kept and skipped, each value an int
+    or the same double bit for bit, the name, the provenance and the definition known or synthesized from Oem.BCIR,
+    and every document refused alike -- through the one bounded reader both rails share."""
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build(tmp)
+        if exe is None:
+            return
+        seen = check_redfish_read(exe)
+        assert (
+            seen["refused"] >= 40
+            and seen["readings"] >= 500
+            and seen["floats"] >= 150
+            and seen["known"] >= 60
+        ), seen
 
 
 def test_the_c_twin_holds_its_contracts():

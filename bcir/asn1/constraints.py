@@ -640,6 +640,34 @@ def resolve_references(constraint: Constraint | None, lookup, subtype=None) -> C
     return None if constraint is None else go(constraint, "value")
 
 
+def _misplaced_range(constraint, alphabet: bool = False):
+    """The first endpoint of a value range that is not an integer, outside a permitted alphabet (X.680 51.4.2: a
+    value range bounds an integer or a real type, or is a permitted alphabet's characters), as a one-element tuple;
+    None when every range is placed. A string range outside FROM had no bounds to compute and raised TypeError."""
+    if isinstance(constraint, ValueRange):
+        if not alphabet:
+            for end in (constraint.lower, constraint.upper):
+                if end is not None and (isinstance(end, bool) or not isinstance(end, int)):
+                    return (end,)
+        return None
+    if isinstance(constraint, PermittedAlphabet):
+        return _misplaced_range(constraint.inner, True)
+    if isinstance(constraint, Size):
+        return _misplaced_range(constraint.inner, False)
+    if isinstance(constraint, (Union, Intersection)):
+        return next(
+            (found for part in constraint.parts if (found := _misplaced_range(part, alphabet))),
+            None,
+        )
+    if isinstance(constraint, Extensible):
+        return _misplaced_range(constraint.root, alphabet) or (
+            _misplaced_range(constraint.additions, alphabet)
+            if constraint.additions is not None
+            else None
+        )
+    return None
+
+
 def require_satisfiable(constraint: Constraint | None, where: str) -> None:
     named = references(constraint)
     if named:
@@ -647,6 +675,13 @@ def require_satisfiable(constraint: Constraint | None, where: str) -> None:
             f"{where}: constraint {constraint} names {named[0]!r}, a value that was never "
             f"resolved; under PER and OER the constraint decides the octets, so it is "
             f"refused rather than dropped (X.680 51)"
+        )
+    misplaced = _misplaced_range(constraint)
+    if misplaced:
+        raise Asn1Error(
+            f"{where}: constraint {constraint} bounds a value range by {misplaced[0]!r}, not an "
+            f"integer; a value range constrains an integer or real type, or is a permitted "
+            f"alphabet's characters (X.680 51.4.2)"
         )
     if is_unsatisfiable(constraint):
         raise Asn1Error(

@@ -286,8 +286,8 @@ Current work is maintenance and bounded completion, not another breadth sprint:
   - CSUB-4, `<stdatomic.h>`'s explicit-order calls (landed);
   - CSUB-5, a hosted profile (its `<string.h>` reads, hosted headers, the tools' next forms and `atomic_flag` landed);
   - CSUB-6, AI numerics at the source level (landed);
-  - CSUB-7 and CSUB-8, every follow-on the earlier rungs recorded (landed 2026-12-01; 67 of the 68 units compile
-    clean, the C front end's own unit outside the ladder: `research/BCIR_C_SUBSET_AUDIT_2026-11-10.md` §4.9, with
+  - CSUB-7 and CSUB-8, every follow-on the earlier rungs recorded (landed 2026-12-01; 69 of the 70 units compile
+    clean since N3 and N13 added two, the C front end's own unit outside the ladder: `research/BCIR_C_SUBSET_AUDIT_2026-11-10.md` §4.9, with
     the forms that stay refused alike).
 
   The ratchet fails a unit that stops compiling clean, and fails a promotion until it is
@@ -588,8 +588,8 @@ History explains past decisions but does not reopen superseded sequencing.
 1. **Start here: the interface phase, §3.4's slices in order.** IF-1, the real-world ASN.1 grammar
    corpus, and IF-2, which closed the refusals its census found, have landed
    ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); **IF-3**, schema-driven
-   random values, is next. PORT-9 (the ASN.1 host compiler in C++) has landed its first slice, the lexer, parser and printer;
-   its lowering follows. The ITU-T and 3GPP corpus waits as IF-1S, deferred. Each slice is one PR with its slice id in the title and
+   random values, is next. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
+   lowering and IF-1's census. The ITU-T and 3GPP corpus waits as IF-1S, deferred. Each slice is one PR with its slice id in the title and
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).
