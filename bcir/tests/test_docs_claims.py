@@ -33,12 +33,12 @@ def _run(cwd: str) -> subprocess.CompletedProcess:
 def _worktree(tmp: str) -> str:
     """A copy holding only what the checker reads: the docs, the sources it asks about."""
     root = os.path.join(tmp, "tree")
-    for part in ("docs", "tools", "bcir/asn1", "mlir/include/BCIR", "runtime/c"):
+    for part in ("docs", "tools", "bcir/asn1", "bcir/gen", "mlir/include/BCIR", "runtime/c"):
         src = os.path.join(_ROOT, part)
         dst = os.path.join(root, part)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build"))
-    # `bcir.asn1` is imported by a predicate, so the package roots have to exist.
+    # `bcir.asn1` and `bcir.gen` are imported by predicates, so the package roots have to exist.
     for pkg in ("bcir", os.path.join("bcir", "asn1")):
         init = os.path.join(root, pkg, "__init__.py")
         if not os.path.exists(init):
@@ -115,6 +115,26 @@ def test_a_marker_naming_no_predicate_is_caught() -> None:
         done = _run(root)
         assert done.returncode == 1, "an unknown claim name must fail the check"
         assert "has no predicate" in done.stderr
+
+
+def test_a_predicate_that_cannot_run_is_a_finding_not_a_traceback() -> None:
+    """Every exit is a verdict (docs/security/laws.md L1). A predicate whose code is gone -- here
+    the grammar compiler two claims ask about -- must fail the check naming each claim it could
+    not decide, and still report every other claim, rather than end the run in a traceback that
+    hides them."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = _worktree(tmp)
+        shutil.rmtree(os.path.join(root, "bcir", "gen"))
+        done = _run(root)
+        assert done.returncode == 1, "a claim nobody could decide must fail the check"
+        assert "Traceback" not in done.stderr, done.stderr
+        for name in ("gen-ll1-has-no-c-emitter", "gen-unicode-profiles-refused"):
+            assert (
+                f"claim {name!r} is NO LONGER TRUE -- its predicate could not run" in done.stderr
+            ), done.stderr
+        assert "ModuleNotFoundError" in done.stderr
+        # the claims that could be decided were decided, and pass: no other claim is reported
+        assert done.stderr.count("NO LONGER TRUE") == 2, done.stderr
 
 
 def test_the_twin_table_claim_reads_the_document_rather_than_a_hardcoded_list() -> None:

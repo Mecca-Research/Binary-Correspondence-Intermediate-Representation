@@ -54,6 +54,7 @@ bcir-registry = "bcir.registry_tool:main"
 bcir-model-assess = "bcir.frontends.models.assess_tool:main"
 bcir-asn1c = "bcir.frontends.asn1.__main__:main"
 bcir-make = "bcir.make.__main__:main"
+bcir-gen = "bcir.gen.__main__:main"
 bcir-ham-plan = "bcir.kbcir.ham_tool:main"
 bcir-performance-audit = "bcir.performance_audit:main"
 bcir-tmsao-audit = "bcir.performance_audit:main_compat"   # alias; prints that it is not a TMSAO certificate
@@ -82,6 +83,9 @@ include = ["bcir*"]
 # The UART device model's golden headers, one per placement: its tests read them through the
 # package (`uart_model.read_fixture`), so a wheel without them fails the drift test it registers.
 "bcir.frontends.devices" = ["fixtures/*.h"]
+# BCIR-GEN's packaged grammars are what `compiler.builtin` and `bcir-gen builtin:NAME` read, and
+# what its tests compile: a wheel without them refuses its own grammars.
+"bcir.gen" = ["grammars/*.bgr"]
 
 # --- ruff ---------------------------------------------------------------------------
 # Calibrated to be GREEN on the existing tree so the gate catches *regressions*, not the

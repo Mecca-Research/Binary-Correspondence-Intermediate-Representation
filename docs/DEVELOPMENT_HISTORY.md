@@ -289,6 +289,67 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-05 — GEN-0 to GEN-5: BCIR-GEN, the grammar compiler's first milestone, with the parser rungs.**
+  One grammar compiler in place of Yacc/Bison, re2c, Ragel and ANTLR4. Its laws are decided before
+  cost. The program is [`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md),
+  owned by the interface phase as its Stage G.
+  - **The grammar (GEN-0, GEN-1).**
+    - The `.bgr` notation ([`languages/BCIR_GRAMMAR_LANGREF.md`](languages/BCIR_GRAMMAR_LANGREF.md))
+      is read by a bounded, total parser into the canonical Grammar IR, G = (Σ, T, N, P, S, A, M, C, Ω).
+    - Identities follow declaration order.
+    - `Grammar.digest` is invariant under spelling and moved by every semantic change: precedence,
+      priority, actions and budgets included.
+    - The GL1–GL16 registry is a candidate, separate from R1–R25. GEN-0 also wrote the threat model
+      and the compatibility inventory.
+  - **The lexer (GEN-2 to GEN-5).**
+    - A regular-expression core with one normal form and no backtracking construct.
+    - The coarsest octet partition; the Thompson NFA, subset construction and Moore minimization
+      from a partition by token kind; exact DFA equivalence by product walk.
+    - The backup bound, computed exact and tight. An unbounded one is refused under `backup =
+      bounded` (GL10); shadowed rules are refused (GL3); the generator has budgets of its own (GL16).
+    - A resumable scanner over caller-lent windows: absolute offsets, a monotone `retain_from`,
+      generations (`STALE`), sticky terminal statuses, modes with a bounded stack, and four budgets
+      that never change a tokenization (`LIMIT`, never `SYNTAX`).
+  - **The parser (GEN-7, GEN-9, GEN-12; GEN-8, GEN-10 and GEN-11 in part).**
+    - FIRST/FOLLOW/nullable fixpoints; LL(1) with conflict evidence; canonical LR(1); LALR(1) by
+      lookahead propagation.
+    - Yacc's precedence rules, with every resolution recorded. Unresolved shift/reduce and every
+      reduce/reduce conflict are refused (GL5). There are no default reductions.
+    - A bounded push parser builds trees from typed, linear actions (GL12). `parse_bytes` is the
+      fused pipeline.
+    - Generated LL(1) C (GEN-8b) and IELR(1) (GEN-10b) are recorded decisions to defer.
+  - **The C rail (GEN-4, GEN-12).** `bcir.gen.cemit` emits one freestanding unit per grammar
+    ([`languages/BCIR_GRAMMAR_ABI.md`](languages/BCIR_GRAMMAR_ABI.md), ABI version 1, its statuses
+    frozen). The unit:
+    - includes `<stddef.h>` and `<stdint.h>` only, has no allocation and no global mutable state;
+    - has table or switch dispatch, an LR push parser and a caller-owned arena;
+    - is strict C11 and C2x on GCC and Clang, deterministic, and content-addressed.
+  - **Evidence.**
+    - The C rail equals the Python rail on every token, status, offset, tree and retained length:
+      six grammars, both layouts, three chunk schedules, every budget at four arena capacities, and
+      the IF-1 ASN.1 corpus.
+    - Both rails are held to an independent restatement of the scanning rules by
+      regular-expression derivatives (`bcir/tests/gen_oracles.py`).
+    - The arithmetic grammar is held to Python's `Fraction` arithmetic, and the JSON grammar to
+      `json.loads` on mutated documents (M0, M3's scalar half).
+    - X.680's lexical items are held to the hand-written front-end lexer over every corpus module,
+      in any split (M4).
+    - The thorough tier runs an ASan/UBSan differential with exactly-sized window copies and a
+      libFuzzer target for chunk independence (GL11).
+    - The fault tables `tools/testing/faults/gen.json` and `gen-c.json` (the C table under
+      `--require`) are all RED.
+  - **Found by the work.**
+    - A writable `static` table that `-O2` placed in read-only storage. The object's symbols could
+      not show it, so the gate now reads the emitted source and builds at `-O0` too.
+    - A parser-stack witness the lexer's own mode budget had masked; right recursion now drives the
+      C parser to `stack_depth`.
+    - A GL16 witness that the lexer-wide check after the subset construction satisfied; the
+      refusal must come from inside the construction.
+  - **Not claimed.** No speed or size comparison with any other tool was measured. No production
+    front end uses generated code yet; the hand-written ASN.1 lexer is still the front end's. No
+    Unicode profile is admitted (GL13, waiting on UC-n). The MLIR projection onto the existing
+    `bcir.parse.*` and `bcir.fsm.*` ops is deferred.
+
 - **2026-12-05 — N3 and N13 complete: ECN-defined encodings as generated C, and the Redfish report read natively.**
   The native port audit's last two rows that need no hardware and no measured STOP.
   - **N3: ECN's executable codecs, generated.** `bcir/asn1/cgen_ecn.py` is cgen's ECN backend. It compiles an X.692
