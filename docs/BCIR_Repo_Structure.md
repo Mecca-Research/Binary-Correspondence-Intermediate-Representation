@@ -137,6 +137,8 @@ The kernels have a C ABI usable from C++; this does not expand `runtime/cpp/` ow
 | RuntimeChannel and future UAPI | [`BCIR_DRIVER_KERNEL_ROADMAP.md`](kernel/BCIR_DRIVER_KERNEL_ROADMAP.md) | direct C hook table today; Linux/native adapters later |
 | HAM routes and context shards | [`BCIR_HAM_MEMORY_FABRIC.md`](kernel/BCIR_HAM_MEMORY_FABRIC.md) | `bcir/kbcir/ham.py`, `context_shard.py`, `optimization_memory.py`, and deterministic tests |
 | Hosted allocation | [`C_MEMORY_DISCIPLINE.md`](languages/C_MEMORY_DISCIPLINE.md) | hosted allocator implementation and fault-injection tests |
+| The grammar notation and its semantics (BCIR-GEN) | [`BCIR_GRAMMAR_LANGREF.md`](languages/BCIR_GRAMMAR_LANGREF.md) | `bcir/gen/` (the reference), `bcir/tests/gen_oracles.py` (the independent oracle) |
+| The generated-parser C ABI, version 1 | [`BCIR_GRAMMAR_ABI.md`](languages/BCIR_GRAMMAR_ABI.md) | `bcir/gen/cemit.py` (emits it; no hand-written runtime), `bcir/tests/test_gen_c.py` (C held to Python); no BCAB kind |
 
 When prose, generated inventory, and implementation disagree, resolve them in this
 order: normative wire/language contract, executable parity tests, then descriptive
@@ -166,8 +168,8 @@ Subdirectories have one clear subject:
   hardware validation, heterogeneous channels, and SYCL interoperability.
 - `docs/machine-learning/` — ML/model architecture, training/inference, language
   placement, third-party model provenance, and product-integration research.
-- `docs/languages/` — C-front usage, C memory discipline, C++ handoff, and future
-  language-frontend/backend plans.
+- `docs/languages/` — C-front usage, C memory discipline, C++ handoff, the grammar compiler
+  (BCIR-GEN: its roadmap, LangRef and ABI), and future language-frontend/backend plans.
 - `docs/research/` — comparative or feasibility studies whose accepted decisions are
   linked from canonical roadmaps.
 

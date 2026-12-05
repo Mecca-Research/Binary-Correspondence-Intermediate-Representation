@@ -55,6 +55,17 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. No claim that ASN.1 is faster or smaller than
   another format passes outside a measurement record unless that roadmap's §4.3 rule holds.
+- Building the grammar compiler, BCIR-GEN (GEN-n, migration rungs M0–M10) → [`docs/languages/BCIR_GENERATOR_ROADMAP.md`](docs/languages/BCIR_GENERATOR_ROADMAP.md)
+  §4. The language is [`docs/languages/BCIR_GRAMMAR_LANGREF.md`](docs/languages/BCIR_GRAMMAR_LANGREF.md),
+  the generated C's contract [`docs/languages/BCIR_GRAMMAR_ABI.md`](docs/languages/BCIR_GRAMMAR_ABI.md).
+  - The Python reference is `bcir/gen/`, and its packaged grammars are `bcir/gen/grammars/*.bgr`
+    (package data).
+  - The C is emitted by `cemit.py`, never hand-written, and is held to the Python rail by
+    `bcir/tests/test_gen_c.py`.
+  - The independent oracle is `bcir/tests/gen_oracles.py`.
+  - Faults: `tools/testing/faults/gen.json` and `gen-c.json`.
+  - GL1–GL16 are candidate laws, not R-laws.
+  - A Unicode profile waits for UC-n (GL13).
 - Building the Unicode 17.0 database (UC-n) → [`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)
   §10. Its paths are fixed in §5.5:
   - the rail under `training/tools/unicode/`;
