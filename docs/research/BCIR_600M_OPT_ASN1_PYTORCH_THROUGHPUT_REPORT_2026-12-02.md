@@ -15,9 +15,9 @@
 > KV-cache to `128K`, small-batch training collapse + live OOC `AdaBF16`, and roofline gap breakdown).
 >
 > Reproducible experiment bundle, schemas, C/C++23/PyTorch sources, raw JSON/CSV telemetry,
-> 8 figures, and SHA-256 manifest (`49` verified files, `5,773,682 B`) archived in
+> 8 figures, and SHA-256 manifest (`49` verified files, `5,775,049 B`) archived in
 > `Mecca-Research/Modular-AI` ([PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-> pinned commit `140bd99763a12cce1a59bc488ebae8a9a69cae80`, directory
+> pinned commit `894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`, directory
 > `BCIR Model Training/bcir-600m-opt-asn1-pytorch-study/`).
 >
 > Companion BCIR documents:
@@ -359,31 +359,34 @@ KVM virtio storage, `0` bit diffs across every determinism check):
      cache (`189.2 MiB` projected standalone serving RAM — **`4.3×` and `8.6×` smaller than disk**)
      reaches **`95.8%` hit**, **`75.2` / `73.9 tok/s` MoE stage (`39.5` / `39.2 tok/s` est. full
      model with `+12 ms` pinned backbone — `4.2×–4.4×` faster than `NoCache`'s `9.4` / `8.9 tok/s`)**.
-2. **2-Core Cache Coherency & False Sharing (`stage4_cache_coherency.csv`, `0` bit diffs across all modes):**
-   - Keeping activation vector `x` read-only (`MESI-S`) while interleaving output rows across 2 cores
-     (`Interleaved_FalseSharing`) triggers heavy cross-core cache-line invalidations: **`2.70×`
-     slowdown** on `4096×1024 FP16` (`571.4 → 211.3 µs`, `14.7 → 39.8 GB/s`), **`3.09×`** on
-     odd-row `390×1024 FP16` (`51.34 → 16.63 µs`), and **`-23%` (`41.78 → 34.04 tok/s`)** on full
-     600M decode.
-   - Both `Static_2Core_64B_Aligned` (`W_{0..mid64}`, `W_{mid64..N}`) and prior `Dynamic_Chunk64`
-     (`64` floats = `256 B = 4` cache lines) eliminate false sharing identically (`211.31` vs
-     `211.41 µs`, beating `Unaligned_HalfSplit` `245.36 µs` by `+16.1%`); on virtualized 2-vCPU KVM
-     full-600M decode, `Dynamic_Chunk64` leads slightly (`41.78` vs `40.71 tok/s`) because dynamic
-     64-row chunks absorb vCPU preemption skew without introducing cross-core write sharing.
+2. **2-Core Cache Coherency & False Sharing (`stage4_cache_coherency.csv`, matched 4-row AVX2 GEMV microkernel, `0` bit diffs across all modes):**
+   - Keeping activation vector `x` read-only (`MESI-S`) while interleaving **matched 4-row (`16 B`
+     = 1/4 of a 64-byte cache line)** output blocks across 2 cores (`Interleaved_FalseSharing`)
+     isolates true cross-core cache-line ownership effects without confounding 1-row vs 4-row
+     activation-vector reuse: `Static_2Core_64B_Aligned` (`W_{0..mid64}`, `W_{mid64..N}`) beats
+     interleaved false sharing by **`+14%` (`1.14×`, `88.22 → 77.36 µs`)** on `1024×1024 UPER-Q4`,
+     **`+13%` (`1.13×`, `19.70 → 17.49 µs`)** on odd-row `390×1024 FP16`, and **`+4.9%` (`1.05×`,
+     `39.17 → 41.10 tok/s` median)** on full 600M decode (`Unaligned_HalfSplit` `40.44 tok/s`,
+     `Dynamic_Chunk64` `37.99 tok/s`).
+   - Because each 4-row `K = 1024` GEMV executes `4,096` read-only MACs before writing 16 bytes
+     once at the end of the inner loop, isolated output-vector false sharing accounts for `5%–14%`
+     (while 4-row register blocking of `x` accounts for `~2.4×`), and `Static_2Core_64B_Aligned`
+     leads full 600M decode cleanly with zero dynamic-queue overhead.
 3. **Haswell AVX2 In-Register Dequantization vs Pre-Unpacked Hot Weights Crossover (`stage4_dequant_vs_preunpack.csv`):**
    - *L3-Resident Hot Matrix (`2048×1024`, fits inside `45 MiB` L3):* Without `AVX-512 VNNI`/`AMX`,
      pre-unpacked **`FP16 F16C` (`4.00 MiB`, hardware `vcvtph2ps`) wins decisively at `B = 1`
-     (`9,588 op/s`, `40.2 GF/s`) and `B = 4` (`10,934 op/s`, `45.9 GF/s`)** — **`+48.6%` faster than
-     `UPER_Q4` (`6,451 op/s`), `+104.4%` faster than `MXFP6` (`4,690 op/s`), and `+38.8%` faster than
-     `BCIR_Q8` (`6,909 op/s`)** (`PreUnpack_FP32` wins `B = 8` at `10,243 op/s`).
+     (`9,350 op/s`, `39.2 GF/s`)** — **`+45.7%` faster than `UPER_Q4` (`6,419 op/s`), `+93.0%`
+     faster than `MXFP6` (`4,846 op/s`), `+37.3%` faster than `BCIR_Q8` (`6,809 op/s`), and
+     `+77.8%` faster than `FP32` (`5,258 op/s`)** (`PreUnpack_FP32` wins `B = 8` at `10,345 op/s`,
+     `43.4 GF/s`).
    - *Full 600M DRAM-Streaming Decode (`ws = 133–764 MiB >> 45 MiB` L3):* The regime flips! At
-     `B = 1`, `PreUnpack_AllFP16` (`356 MiB` read) drops to `35.86 tok/s`, behind both
-     `PreUnpack_AllQ8` (`39.99 tok/s`, `196 MiB`) and `ASN1_InReg_Q4_MXFP6` (`38.48 tok/s`,
-     `133 MiB`). At `B = 4`, `FP16 F16C` peaks (`60.28` vs `51.37 tok/s`), while at `B = 8`,
-     **`ASN1_InReg_Q4_MXFP6` retakes the lead at `61.47 tok/s`** (`+6.3%` vs `FP16` `57.81`, `+7.5%`
-     vs `Q8` `57.17`) at **`2.96×` smaller footprint (`365` vs `1,154 MiB`)**. Optimal Haswell HAM
-     policy (`HAM-UPG-6`): keep cold/streaming RAM & disk tiers tightly quantized (`UPER-Q4`/`MXFP6`/
-     `Q8`), and pre-unpack only the `<= 24–32 MiB` L3-hot working slice into `FP16` (`F16C`).
+     `B = 1`, `PreUnpack_AllFP16` (`356 MiB` read) drops to `36.05 tok/s`, behind
+     `PreUnpack_AllQ8` (`40.06 tok/s`, `196 MiB`). At `B = 4`, `FP16 F16C` peaks (`58.09` vs
+     `55.65 tok/s`), while at `B = 8`, **`ASN1_InReg_Q4_MXFP6` leads at `60.78 tok/s`** (`+3.5%`
+     vs `FP16` `58.70`, `+4.7%` vs `Q8` `58.04`) at **`2.96×` smaller footprint (`365` vs `1,154
+     MiB`)**. Optimal Haswell HAM policy (`HAM-UPG-6`): keep cold/streaming RAM & disk tiers tightly
+     quantized (`UPER-Q4`/`MXFP6`/`Q8`), and pre-unpack only the `<= 24–32 MiB` L3-hot working slice
+     into `FP16` (`F16C`).
 4. **Tiered L3-Pinned Sinks (`S = 4`) + Sliding Window (`W = 512`) + Cold `Q8`/`Q4` MLA KV-Cache (`4K → 128K`, `stage4_kv_tiered_scaling.csv`, `1T == 2T = 0` bit diffs):**
    - Pinning `S = 4` attention sinks + `W = 512` recent tokens in FP32 inside shared L3 (`3.4 MiB`
      across all 6 MLA layers) while streaming blockwise (`blk = 32`) cold `Q8`/`Q4` latent KV from
@@ -423,9 +426,9 @@ KVM virtio storage, `0` bit diffs across every determinism check):
 
 ## 6. Verification & Reproducibility Gate
 
-All **`49`** study artifacts (`5,773,682 B`, including `8` figures and `7` Stage 4 CSVs) are SHA-256
+All **`49`** study artifacts (`5,775,049 B`, including `8` figures and `7` Stage 4 CSVs) are SHA-256
 verified in `Modular-AI` PR #235 (`results/MANIFEST.json`, commit
-`140bd99763a12cce1a59bc488ebae8a9a69cae80`):
-- **Clang `23.1.6` ASan+LSan+UBSan:** `CLANG23_ASAN_LSAN_UBSAN_PASS` (`0` errors, `0` leaks, `0` UB across all **22** linked BCIR C/C++23 units + `m600codec.c` + Stages 0–4: WY GDN-2, `P5-A/B`, 3-tier HAM with physically freed packed experts and race-free joined async prefetcher, batch decode, revised 5-level roofline, coherency modes, dequant micro, tiered L3+Cold Q8/Q4 KV, batched cold-disk HAM, OOC MoE, GA training, and OOC `AdaBF16`; compiler discovery supports `BCIR_CLANG`/`BCIR_CLANGXX` overrides and `PATH` probing across `clang-23..18`).
+`894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`):
+- **Clang `23.1.6` ASan+LSan+UBSan:** `CLANG23_ASAN_LSAN_UBSAN_PASS` (`0` errors, `0` leaks, `0` UB across all **22** linked BCIR C/C++23 units + `m600codec.c` + Stages 0–4: WY GDN-2, `P5-A/B`, 3-tier HAM with physically freed packed experts and race-free joined async prefetcher, batch decode, revised 5-level roofline, matched 4-row coherency modes, dequant micro, tiered L3+Cold Q8/Q4 KV, batched cold-disk HAM, fail-closed OOC MoE, GA training, and OOC `AdaBF16`; compiler discovery supports `BCIR_CLANG`/`BCIR_CLANGXX` overrides and `PATH` probing across `clang-23..18`).
 - **GCC `13.3` Strict Build:** `-Wall -Wextra -Wpedantic -Werror` clean across all **22** linked BCIR C/C++23 units (`bcir_kplan.c` added for BCIR `main >= 65945118`).
-- **Exact AD & Determinism:** `11,003,944` native BPE tokens (`26.64 MiB`, `42,984` SHA-256-verified BTKS windows); `Arch7d_MoE_Mini cos = 0.9999968`, `GQA_Mini cos = 0.9999994`, `train == eval = 0.0`, **`1T == 2T = 0` bit diffs** across training, all 5 decode modes, WY GDN-2, Tiled Attn, Parallel MoE, Sparse `AdaBF16`, and Tiered L3+Cold Q8/Q4 KV; `MXFP6_E2M3` `64/64` codepoints & `67 × 128` matvec `0` bit diffs; `P5-A` `5.96e-8` / `0.00e+00` loss diff; `P5-B` `1.19e-7` vs naive `3.55e-3`; `HAM` & batched cold-disk HAM `0` bit diffs & `R11 data_gen` PASS; `B = 1..8` batch decode `0` bit diffs; OOC `1.67B`/`3.18B` MoE & OOC `AdaBF16` `0` bit diffs; `BSHM` v0 byte-identical & tamper-refused; PR #836 `ContextShard` quiescent activation PASS & non-quiescent refused; PyTorch cached causal mask `<= 5.01e-7`.
+- **Exact AD & Determinism:** `11,005,737` native BPE tokens (`26.66 MiB`, `42,991` SHA-256-verified BTKS windows); `Arch7d_MoE_Mini cos = 0.9999968`, `GQA_Mini cos = 0.9999994`, `train == eval = 0.0`, **`1T == 2T = 0` bit diffs** across training, all 5 decode modes, WY GDN-2, Tiled Attn, Parallel MoE, Sparse `AdaBF16`, and Tiered L3+Cold Q8/Q4 KV; `MXFP6_E2M3` `64/64` codepoints & `67 × 128` matvec `0` bit diffs; `P5-A` `5.96e-8` / `0.00e+00` loss diff; `P5-B` `1.19e-7` vs naive `3.55e-3`; `HAM` & batched cold-disk HAM `0` bit diffs & `R11 data_gen` PASS; `B = 1..8` batch decode `0` bit diffs; OOC `1.67B`/`3.18B` MoE (with fail-closed shard-load error propagation) & OOC `AdaBF16` `0` bit diffs; `BSHM` v0 byte-identical & tamper-refused; PR #836 `ContextShard` quiescent activation PASS & non-quiescent refused; PyTorch cached causal mask `<= 5.01e-7`.

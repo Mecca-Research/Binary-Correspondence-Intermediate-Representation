@@ -542,7 +542,7 @@ native `bcir_bpe.c` `V = 4,096`) and directly linking **22 PR #827–#829/#836 C
 `bcir_shard_manifest.c`, `bcir_control_plane.c`, and `bcir_kplan.c`) plus verbatim `cgen.py` ASN.1 COER/UPER codecs
 ([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235), commit
-`140bd99763a12cce1a59bc488ebae8a9a69cae80`) establishes two structural laws:
+`894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`) establishes two structural laws:
 
 8. **Sparse `Arch7d-MoE` + single-pass Flash-MLA + Chunkwise WY `GDN-2` + ASN.1-structural
    compression (`ECN` bit-plane `MXFP6_E2M3` & `COER OPTIONAL` dynamic-K) multiply 600M decode
@@ -580,7 +580,7 @@ native `bcir_bpe.c` `V = 4,096`) and directly linking **22 PR #827–#829/#836 C
 
 9. **3-Tier `BCIR-HAM` (`Tier 3 Disk → Tier 2 Bounded RAM Cache → Tier 1 L3–L1 Hotpath`) scales
    sharded MoE serving from `600M` to live `3.18B` inside `7.8 GiB` RAM (`0` bit diffs) and lifts
-   600M batch decode to `55.46–61.47 tok/s` (`TMSAO-1/2/4` verified; `TMSAO-3` explicitly refused
+   600M batch decode to `55.46–60.78 tok/s` (`TMSAO-1/2/4` verified; `TMSAO-3` explicitly refused
    per `G7`).**
    - *Live 3-Tier HAM Sharded Decode (`600M` + Out-of-Core `1.67B` / `3.18B` MoE, `0` bit diffs & `R11 data_gen` verified):*
      On 600M (`243.0 MiB` packed experts physically freed before timing), `HAM_LRU` scan-thrashes at
@@ -601,14 +601,15 @@ native `bcir_bpe.c` `V = 4,096`) and directly linking **22 PR #827–#829/#836 C
      91.9 → 222.5 MiB`, `dram = 7.32 → 1.87 ms/tok`) and `164.3 → 39.5 MiB/tok` (`BCIR-Opt`, WS
      `316.3 MiB`), shifting the 5-level roofline from `DRAM_18GBs` (`136.7 tok/s`) to
      `Compute_AVX2_FMA` (`191.2 tok/s`) and lifting measured decode (`0` bit diffs vs `B = 1`) to
-     **`55.46–61.47 tok/s` (`BCIR-ASN1`)** and **`55.71 tok/s` (`BCIR-Opt`, `7.67×` `PyTorch-600M`)**.
-     Stage 4 microarchitecture tests lock in two Haswell-EP AVX2 laws: (a) output-row partitioning
-     must avoid cross-core false sharing (`2.70×–3.09×` micro penalty, `-23%` on 600M), with
-     `Dynamic_Chunk64` (`256 B`-aligned) and `Static_2Core_64B` both eliminating invalidations (`0`
-     bit diffs); and (b) **hybrid tier-matched formats (`HAM-UPG-6`)**: pre-unpacked `FP16 F16C`
-     beats in-register `UPER-Q4`/`MXFP6`/`Q8` by **`+39%–+104%` on L3-resident matrices (`9,588` vs
-     `4,690–6,909 op/s`)**, whereas quantized `ASN1 Q4/MXFP6` beats `All-FP16` on DRAM-streaming
-     600M decode (`61.47` vs `57.81 tok/s` at `B = 8` in `2.96×` less RAM).
+     **`55.46–60.78 tok/s` (`BCIR-ASN1`)** and **`55.71 tok/s` (`BCIR-Opt`, `7.67×` `PyTorch-600M`)**.
+     Stage 4 microarchitecture tests lock in two Haswell-EP AVX2 laws: (a) under matched 4-row
+     register-blocked GEMV microkernels, isolated output-vector false sharing accounts for `5%–14%`
+     (`Static_2Core_64B_Aligned` leads full 600M decode at `41.10` vs `39.17 tok/s` matched 4-row
+     interleaved false sharing, `+14%` on `1024×1024 Q4`, `+13%` on `390×1024 FP16`, `0` bit diffs);
+     and (b) **hybrid tier-matched formats (`HAM-UPG-6`)**: pre-unpacked `FP16 F16C` beats in-register
+     `UPER-Q4`/`MXFP6`/`Q8` by **`+37%–+93%` on L3-resident matrices (`9,350` vs `4,846–6,809 op/s`)**,
+     whereas quantized `ASN1 Q4/MXFP6` beats `All-FP16` on DRAM-streaming 600M decode (`60.78` vs
+     `58.70 tok/s` at `B = 8` in `2.96×` less RAM).
    - *HAM Compiler, `BSHM` v0 & Concrete BCIR Upgrades (`HAM-UPG-1..8`):* Lowered a 24-layer 600M
      `HAMWorkload` via `bcir.kbcir.ham.lower_ham_workload()` (`359` verified actions, `0` errors,
      `75,401 B` StreamPack v4), cut/reassembled byte-identically into `4` `BSHM` v0 shards

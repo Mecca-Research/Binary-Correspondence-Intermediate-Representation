@@ -519,7 +519,7 @@ Scaling live training and inference to **`604.9M` / `608.4M` parameters** on a `
 native `bcir_bpe.c` corpus (`V = 4,096`, `2.554` UTF-8 B/tok,
 [BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Mecca-Research/Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-commit `140bd99763a12cce1a59bc488ebae8a9a69cae80`) locks in seven operational `tokens/second` rules:
+commit `894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`) locks in seven operational `tokens/second` rules:
 
 1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 512` Peak Post-WY):** Across
    `T ∈ {128, 256, 512, 1024}`, Chunkwise WY + 2T AVX2 `AdaBF16` lifts optimal training context to
@@ -559,12 +559,12 @@ commit `140bd99763a12cce1a59bc488ebae8a9a69cae80`) locks in seven operational `t
    tok/s` @ `4K` (`16.34×`), `8.53 tok/s` @ `16K` (`26.66×`), and tiered L3 Sink+Window (`S = 4`,
    `W = 512 = 3.4 MiB`) + Cold `Q4` KV fitting `128K` in **`489.1 MiB`** (`124.4 MiB` KV, `1.22
    tok/s`, `1T == 2T = 0` bit diffs; `ColdQ8` `232.0 MiB`, `KL = 5.61e-4`, `top1 = 1`).
-   Register-reused batch decode (`B = 4..8`, raw `0` bit diffs vs `B = 1`) reaches **`55.46–61.47
-   tok/s` (`BCIR-ASN1`, `7.64×–8.47×` `PyTorch-600M`)** / **`55.71 tok/s` (`BCIR-Opt`, `B = 8`,
+   Register-reused batch decode (`B = 4..8`, raw `0` bit diffs vs `B = 1`) reaches **`55.46–60.78
+   tok/s` (`BCIR-ASN1`, `7.64×–8.37×` `PyTorch-600M`)** / **`55.71 tok/s` (`BCIR-Opt`, `B = 8`,
    `7.67×` `PyTorch-600M`)** by amortizing DRAM traffic from `136.9 → 33.4 MiB/tok` (`BCIR-ASN1`,
    distinct batch working set `267.5 MiB > 45 MiB` L3, `dram = 7.32 → 1.87 ms/tok`) and `164.3 →
    39.5 MiB/tok` (`BCIR-Opt`, distinct WS `316.3 MiB`); on Haswell AVX2, keep cold/streaming weights
-   quantized and pre-unpack only the `<= 24–32 MiB` L3-hot slice into `FP16` (`F16C`, `+39%–+104%`
+   quantized and pre-unpack only the `<= 24–32 MiB` L3-hot slice into `FP16` (`F16C`, `+37%–+93%`
    faster when L3-resident).
 5. **Hardware `PCLMULQDQ` CRC-32 (`bcir_digest_hw.c`) & §4.3 Discipline on Codec Claims:**
    Directly closing PR #814 §1's open hardware-CRC recommendation, `bcir_digest_hw.c` (`PCLMULQDQ`)
