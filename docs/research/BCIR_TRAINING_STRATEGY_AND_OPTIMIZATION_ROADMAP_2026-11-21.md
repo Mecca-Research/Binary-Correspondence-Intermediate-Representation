@@ -519,7 +519,7 @@ Scaling live training and inference to **`604.9M` / `608.4M` parameters** on a `
 native `bcir_bpe.c` corpus (`V = 4,096`, `2.554` UTF-8 B/tok,
 [BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Mecca-Research/Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-commit `894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`) locks in seven operational `tokens/second` rules:
+commit `8b01d70901dec853e18f2406e5db9a8a23b776e3`) locks in seven operational `tokens/second` rules:
 
 1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 512` Peak Post-WY):** Across
    `T ∈ {128, 256, 512, 1024}`, Chunkwise WY + 2T AVX2 `AdaBF16` lifts optimal training context to
@@ -595,13 +595,16 @@ commit `894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`) locks in seven operational `t
    is explicitly refused under BCIR `G7` / Stage 6.
 7. **Small-Batch Training Amortization (`GA >= 4`) & Out-of-Core `AdaBF16` Optimizer Offloading
    (`Stage 4`):** Running unaccumulated short sequences (`T = 32, GA = 1`) collapses arithmetic
-   intensity to `5.6 FLOPs/Byte` (`opt = 16.0%`, `11.00 tok/s`, `3.33×` below peak) and inflates
-   gradient-norm `CV` (`48.15%` at `T = 64, GA = 1`). Gradient accumulation (`GA = 4`) cuts
-   optimizer share `3.0×–3.6×` at constant activation memory — lifting `T = 256, GA = 4` (`eff =
-   1,024`) to **`36.64 tok/s` (`AI = 87.5 F/B`, `opt = 2.1%`, outrunning `T = 512, GA = 1` at half
-   the activation RAM)** and reducing `T = 64` gradient `CV` to `37.76%` (matching native `T = 256`
-   at `40.08%`). Pairing `eff_tokens >= 2,048–4,096` with live layer-streamed out-of-core `AdaBF16`
-   cuts persistent 604.9M optimizer RAM **`98.6%` (`2,347.5 → 32.1 MiB`, saving `2,315.5 MiB`)**
-   with **`0` bit diffs vs in-RAM**, amortizing disk I/O (`7,810 ms/step`) down to **`3.81 ms/tok`
-   (`eff = 2,048`) / `1.91 ms/tok` (`eff = 4,096`)** (`< 7%` overhead on host `661 MB/s` virtio,
-   `< 0.7%` on modelled `7 GB/s` Gen4 NVMe) — unlocking `1.5B–3.0B` training inside `7.8 GiB` RAM.
+   intensity to `5.6 FLOPs/Byte` (`opt = 15.1%`, `10.73 tok/s`, `3.48×` below peak) and inflates
+   gradient-norm `CV` (`48.88%` at `T = 64, GA = 1`). Gradient accumulation (`GA = 4`, verified by
+   a `GA = 2` vs `GA = 1` identical-microbatch gradient-norm equality check in Stage 0) cuts
+   optimizer share `3.2×–3.3×` at constant activation memory — lifting `T = 256, GA = 4` (`eff =
+   1,024`) to **`37.39 tok/s` (`AI = 87.5 F/B`, `opt = 2.1%`, outrunning `T = 512, GA = 1`
+   `35.59 tok/s` at half the activation RAM)** and reducing `T = 64` gradient `CV` to `38.44%`
+   (matching native `T = 256` at `40.97%`). Pairing `eff_tokens >= 2,048–4,096` with layer-streamed
+   out-of-core `AdaBF16` (`32.1 MiB` staging buffers vs `2,347.5 MiB` in-RAM state = **`2,315.5 MiB`
+   [`98.6%`] projected standalone persistent optimizer-RAM reduction**, certified at **`0` bit diffs**
+   against retained in-RAM reference weights across all `604.9M` parameters) amortizes cold host
+   virtio I/O (`14,652 ms/step`) down to **`7.15 ms/tok` (`eff = 2,048`) / `3.58 ms/tok` (`eff =
+   4,096`)** (`~0.68 ms/tok` projected on `7 GB/s` Gen4 NVMe) — unlocking `1.5B–3.0B` training
+   inside `7.8 GiB` RAM.

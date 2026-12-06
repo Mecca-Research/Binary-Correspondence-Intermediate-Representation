@@ -542,7 +542,7 @@ native `bcir_bpe.c` `V = 4,096`) and directly linking **22 PR #827–#829/#836 C
 `bcir_shard_manifest.c`, `bcir_control_plane.c`, and `bcir_kplan.c`) plus verbatim `cgen.py` ASN.1 COER/UPER codecs
 ([BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235), commit
-`894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`) establishes two structural laws:
+`8b01d70901dec853e18f2406e5db9a8a23b776e3`) establishes two structural laws:
 
 8. **Sparse `Arch7d-MoE` + single-pass Flash-MLA + Chunkwise WY `GDN-2` + ASN.1-structural
    compression (`ECN` bit-plane `MXFP6_E2M3` & `COER OPTIONAL` dynamic-K) multiply 600M decode

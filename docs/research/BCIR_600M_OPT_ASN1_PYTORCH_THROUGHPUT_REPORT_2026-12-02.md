@@ -15,9 +15,9 @@
 > KV-cache to `128K`, small-batch training collapse + live OOC `AdaBF16`, and roofline gap breakdown).
 >
 > Reproducible experiment bundle, schemas, C/C++23/PyTorch sources, raw JSON/CSV telemetry,
-> 8 figures, and SHA-256 manifest (`49` verified files, `5,775,049 B`) archived in
+> 8 figures, and SHA-256 manifest (`49` verified files, `5,777,965 B`) archived in
 > `Mecca-Research/Modular-AI` ([PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-> pinned commit `894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`, directory
+> pinned commit `8b01d70901dec853e18f2406e5db9a8a23b776e3`, directory
 > `BCIR Model Training/bcir-600m-opt-asn1-pytorch-study/`).
 >
 > Companion BCIR documents:
@@ -401,19 +401,23 @@ KVM virtio storage, `0` bit diffs across every determinism check):
      ColdQ4` KV shard (`126,877,696 B` `HAMResource`), certifying quiescent activation
      (`quiescent_activation_ok = True`) and verifying fail-closed refusal when `quiescent = False`
      (`non_quiescent_refused = True`).
-5. **Small-Batch Training Disadvantage Audit, GA Amortization & Live Out-of-Core `AdaBF16` (`stage4_train_batch_ga.csv`):**
-   - `T = 32, GA = 1` suffers severe arithmetic intensity collapse (`5.6 FLOPs/Byte`, `opt = 16.0%`),
-     stalling at **`11.00 tok/s`** (`3.33×` below peak). Raising `GA = 1 → 4` amortizes optimizer
-     sweeps `3.0×–3.6×` at constant activation memory: `T = 64` lifts `18.14 → 21.37 tok/s`
-     (`opt 15.3% → 5.0%`), `T = 128` lifts `25.45 → 30.17 tok/s`, and **`T = 256, GA = 4` (`eff =
-     1,024`) reaches `36.64 tok/s` (`AI = 87.5 F/B`, `opt = 2.1%`)**, exceeding `T = 512, GA = 1`
-     (`35.43 tok/s`) at half the activation memory. Controlled 4-step gradient-norm `CV` falls from
-     **`48.15%` (`T64·GA1`) → `37.76%` (`T64·GA4`)**, matching native `T256·GA1` (`40.08%`).
-   - *Live Out-of-Core Layer-Streamed `AdaBF16` (`604.9M`, `0` bit diffs vs in-RAM):* Shrinks
-     persistent optimizer RAM **`98.6%` (`2,347.5 → 32.1 MiB`, saving `2,315.5 MiB`)** with `io =
-     7,810 ms/step` (`30.51 ms/tok` unamortized at `256` tok, dropping to **`3.81 ms/tok` at `eff =
-     2,048` and `1.91 ms/tok` at `eff = 4,096`** — `< 7%` overhead on host `661 MB/s` disk, `< 0.7%`
-     on modelled `7 GB/s` Gen4 NVMe).
+5. **Small-Batch Training Disadvantage Audit, GA Amortization & Out-of-Core `AdaBF16` (`stage4_train_batch_ga.csv`):**
+   - `T = 32, GA = 1` suffers severe arithmetic intensity collapse (`5.6 FLOPs/Byte`, `opt = 15.1%`),
+     stalling at **`10.73 tok/s`** (`3.48×` below peak). Raising `GA = 1 → 4` (with per-microbatch
+     `dg_fn` reset verified by a `GA = 2` vs `GA = 1` identical-microbatch gradient-norm equality
+     check in Stage 0) amortizes optimizer sweeps `3.2×–3.3×` at constant activation memory:
+     `T = 64` lifts `18.45 → 22.33 tok/s` (`opt 15.9% → 4.8%`), `T = 128` lifts `26.61 → 31.16
+     tok/s`, and **`T = 256, GA = 4` (`eff = 1,024`) reaches `37.39 tok/s` (`AI = 87.5 F/B`, `opt =
+     2.1%`)**, exceeding `T = 512, GA = 1` (`35.59 tok/s`) at half the activation memory. Controlled
+     4-step gradient-norm `CV` falls from **`48.88%` (`T64·GA1`) → `38.44%` (`T64·GA4`)**, matching
+     native `T256·GA1` (`40.97%`).
+   - *Out-of-Core Layer-Streamed `AdaBF16` (`604.9M`, `0` bit diffs vs in-RAM):* Streams
+     single-group `32.1 MiB` staging buffers against a `2,307.5 MiB` disk state (`2,347.5 MiB`
+     in-RAM state → **`2,315.5 MiB` [`98.6%`] projected standalone persistent optimizer-RAM
+     reduction**, while the verification harness retains the caller FP32 model and `w_ref` solely to
+     certify `0` bit diffs across all `604.9M` parameters). Cold host virtio I/O (`14,652 ms/step`)
+     amortizes to **`7.15 ms/tok` at `eff = 2,048` and `3.58 ms/tok` at `eff = 4,096`** (`~0.68
+     ms/tok` projected on modelled `7 GB/s` Gen4 NVMe).
 6. **`6.625 MiB` Static Activation Scratch & Roofline Gap Decomposition (`41.5 → 136.7 tok/s`):**
    The exact `G26` `6.625 MiB` activation scratch exceeds per-core `L1d` (`32 KiB`) / `L2` (`256
    KiB`) and sits in shared `45 MiB` L3 (`14.7%` of L3, NOT DRAM); `64 KiB` Det-SVD rank-16 factors
@@ -426,9 +430,9 @@ KVM virtio storage, `0` bit diffs across every determinism check):
 
 ## 6. Verification & Reproducibility Gate
 
-All **`49`** study artifacts (`5,775,049 B`, including `8` figures and `7` Stage 4 CSVs) are SHA-256
+All **`49`** study artifacts (`5,777,965 B`, including `8` figures and `7` Stage 4 CSVs) are SHA-256
 verified in `Modular-AI` PR #235 (`results/MANIFEST.json`, commit
-`894f9edca9ca4c31f3400087eaa3ba8c3a268ce2`):
-- **Clang `23.1.6` ASan+LSan+UBSan:** `CLANG23_ASAN_LSAN_UBSAN_PASS` (`0` errors, `0` leaks, `0` UB across all **22** linked BCIR C/C++23 units + `m600codec.c` + Stages 0–4: WY GDN-2, `P5-A/B`, 3-tier HAM with physically freed packed experts and race-free joined async prefetcher, batch decode, revised 5-level roofline, matched 4-row coherency modes, dequant micro, tiered L3+Cold Q8/Q4 KV, batched cold-disk HAM, fail-closed OOC MoE, GA training, and OOC `AdaBF16`; compiler discovery supports `BCIR_CLANG`/`BCIR_CLANGXX` overrides and `PATH` probing across `clang-23..18`).
+`8b01d70901dec853e18f2406e5db9a8a23b776e3`):
+- **Clang `23.1.6` ASan+LSan+UBSan:** `CLANG23_ASAN_LSAN_UBSAN_PASS` (`0` errors, `0` leaks, `0` UB across all **22** linked BCIR C/C++23 units + `m600codec.c` + Stages 0–4: WY GDN-2, `P5-A/B`, 3-tier HAM with physically freed packed experts and race-free joined async prefetcher, batch decode, revised 5-level roofline, matched 4-row coherency modes, dequant micro, tiered L3+Cold Q8/Q4 KV, batched cold-disk HAM, fail-closed OOC MoE, GA training with `GA = 2` vs `1` gradient parity, and OOC `AdaBF16`; compiler discovery supports `BCIR_CLANG`/`BCIR_CLANGXX` overrides and `PATH` probing across `clang-23..18`).
 - **GCC `13.3` Strict Build:** `-Wall -Wextra -Wpedantic -Werror` clean across all **22** linked BCIR C/C++23 units (`bcir_kplan.c` added for BCIR `main >= 65945118`).
-- **Exact AD & Determinism:** `11,005,737` native BPE tokens (`26.66 MiB`, `42,991` SHA-256-verified BTKS windows); `Arch7d_MoE_Mini cos = 0.9999968`, `GQA_Mini cos = 0.9999994`, `train == eval = 0.0`, **`1T == 2T = 0` bit diffs** across training, all 5 decode modes, WY GDN-2, Tiled Attn, Parallel MoE, Sparse `AdaBF16`, and Tiered L3+Cold Q8/Q4 KV; `MXFP6_E2M3` `64/64` codepoints & `67 × 128` matvec `0` bit diffs; `P5-A` `5.96e-8` / `0.00e+00` loss diff; `P5-B` `1.19e-7` vs naive `3.55e-3`; `HAM` & batched cold-disk HAM `0` bit diffs & `R11 data_gen` PASS; `B = 1..8` batch decode `0` bit diffs; OOC `1.67B`/`3.18B` MoE (with fail-closed shard-load error propagation) & OOC `AdaBF16` `0` bit diffs; `BSHM` v0 byte-identical & tamper-refused; PR #836 `ContextShard` quiescent activation PASS & non-quiescent refused; PyTorch cached causal mask `<= 5.01e-7`.
+- **Exact AD & Determinism:** `11,005,822` native BPE tokens (`26.66 MiB`, `42,991` SHA-256-verified BTKS windows); `Arch7d_MoE_Mini cos = 0.9999968`, `GQA_Mini cos = 0.9999994`, `train == eval = 0.0`, **`1T == 2T = 0` bit diffs** across training, all 5 decode modes, WY GDN-2, Tiled Attn, Parallel MoE, Sparse `AdaBF16`, and Tiered L3+Cold Q8/Q4 KV; `MXFP6_E2M3` `64/64` codepoints & `67 × 128` matvec `0` bit diffs; `P5-A` `5.96e-8` / `0.00e+00` loss diff; `P5-B` `1.19e-7` vs naive `3.55e-3`; `HAM` & batched cold-disk HAM `0` bit diffs & `R11 data_gen` PASS; `B = 1..8` batch decode `0` bit diffs; `GA = 2` vs `GA = 1` identical-microbatch gradient-norm equality verified; OOC `1.67B`/`3.18B` MoE (with fail-closed shard-load error propagation) & OOC `AdaBF16` `0` bit diffs; `BSHM` v0 byte-identical & tamper-refused; PR #836 `ContextShard` quiescent activation PASS & non-quiescent refused; PyTorch cached causal mask `<= 5.01e-7`.
