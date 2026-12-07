@@ -156,6 +156,24 @@ def test_star_evolutionary_synthesis_and_streampack_lowering():
     assert len(plan.encoded_bytes) > 64
     assert plan.digest == lower_arch_genome(front_a[0].genome).digest
 
+    # Regression 1: exact HIGGS DP feasibility when cost_quantum > 1 does not divide option costs
+    tight_opts = [[HiggsLayerOption("h45", 45, 1, 1.0)], [HiggsLayerOption("h45", 45, 1, 1.0)]]
+    tight_alloc = allocate_higgs_bitwidths_dp(tight_opts, budget_avg_bits=4.5, cost_quantum=10)
+    assert tight_alloc.total_bit_cost == 90
+    assert abs(tight_alloc.avg_bits - 4.5) < 1e-9
+
+    # Regression 2: STAR crossover with heterogeneous (n_experts, top_k) preserves top_k <= n_experts
+    mixed_seeds = (StarGenome(4, 16, 1, 1, 32), StarGenome(4, 16, 16, 16, 32))
+    mixed_front = synthesize_star_pareto(mixed_seeds, generations=1, population_size=12, seed=42)
+    assert len(mixed_front) >= 1
+    assert all(ev.genome.top_k <= ev.genome.n_experts for ev in mixed_front)
+
+    # Regression 3: lower_arch_genome scales lowered work & realization score with model depth
+    plan_shallow = lower_arch_genome(StarGenome(4, 64, 4, 2, 128))
+    plan_deep = lower_arch_genome(StarGenome(24, 64, 4, 2, 128))
+    assert plan_deep.module_hash != plan_shallow.module_hash
+    assert plan_deep.realization.score > plan_shallow.realization.score
+
 
 def test_c_twin_differential_parity():
     compiler = _compiler()

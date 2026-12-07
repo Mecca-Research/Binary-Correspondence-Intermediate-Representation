@@ -633,14 +633,22 @@ def allocate_higgs_bitwidths_dp(
         if any(o.param_units != p0 for o in opts):
             raise ValueError("all options for a layer must share param_units")
         total_params += p0
-    budget_units = int(math.floor(total_params * budget_avg_bits * 10.0 + 1e-9)) // cost_quantum
+    exact_budget = int(math.floor(total_params * budget_avg_bits * 10.0 + 1e-9))
+    # Restrict the quantum to a common divisor of every option cost and the exact budget
+    # so rounding never inflates option costs past a feasible exact allocation.
+    common = exact_budget
+    for opts in layer_options:
+        for opt in opts:
+            common = math.gcd(common, opt.bit_cost)
+    eff_quantum = max(1, math.gcd(cost_quantum, common))
+    budget_units = exact_budget // eff_quantum
     # Pareto-pruned DP map: scaled_cost -> (min_mse, choice_tuple)
     dp: dict[int, tuple[float, tuple[HiggsLayerOption, ...]]] = {0: (0.0, ())}
     for opts in layer_options:
         nxt: dict[int, tuple[float, tuple[HiggsLayerOption, ...]]] = {}
         for used_q, (mse_so_far, path) in dp.items():
             for opt in opts:
-                q_cost = (opt.bit_cost + cost_quantum - 1) // cost_quantum
+                q_cost = opt.bit_cost // eff_quantum
                 new_q = used_q + q_cost
                 if new_q > budget_units:
                     continue
@@ -901,6 +909,8 @@ def synthesize_star_pareto(
         da = asdict(a)
         db = asdict(b)
         child = {k: (da[k] if rng.random() < 0.5 else db[k]) for k in da}
+        if child["top_k"] > child["n_experts"]:
+            child["top_k"] = child["n_experts"]
         return StarGenome(**child)
 
     for _ in range(generations):
@@ -953,6 +963,9 @@ def lower_arch_genome(
     """Lower a STAR genome to a verified, hydrated, canonical StreamPack plan."""
     ev = evaluate_star_genome(genome)
     d = genome.d_model
+    nl = genome.n_layers
+    n_attn = max(1, nl // 4)
+    n_rec = max(1, nl - n_attn)
     weight_bytes = max(64, int(ev.serving_mib * 1024.0 * 1024.0))
     kv_bytes = max(64, int(ev.kv_128k_mib * 1024.0 * 1024.0))
     has_lm2 = genome.memory in {"lm2"}
@@ -999,36 +1012,36 @@ def lower_arch_genome(
         )
         module.add_phase(Phase(phase_id, (phase_id - 1,) if phase_id > 1 else (), [claim]))
 
-    # 1. Mixer (GDN-2 / LinOSS-IM / hybrid) + LAuReL residual
+    # 1. Mixer (GDN-2 / LinOSS-IM / hybrid) + LAuReL residual across n_rec recurrent layers
     emit(
         Opcode.T_MACC,
         Lane.T,
         StrideClass.TILE,
-        count=max(1, 4 * d * d),
+        count=max(1, n_rec * 4 * d * d),
         reads=(1, 4),
         writes=(4,),
         op=f"arch.mixer.{genome.mixer}",
         cost_class="compute",
     )
-    # 2. Attention (MLA + SSMax / MTA) + optional LM2 persistent memory bank
+    # 2. Attention (MLA + SSMax / MTA) + optional LM2 persistent memory bank across n_attn layers
     attn_reads = (1, 2, 3, 4) if has_lm2 else (1, 2, 4)
     attn_writes = (2, 3, 4) if has_lm2 else (2, 4)
     emit(
         Opcode.T_MACC,
         Lane.T,
         StrideClass.TILE,
-        count=max(1, 4 * d * d),
+        count=max(1, n_attn * 4 * d * d),
         reads=attn_reads,
         writes=attn_writes,
         op=f"arch.attn.{genome.attention}",
         cost_class="compute",
     )
-    # 3. FFN / MoE / AoE (+ HIGGS-4 / SVDQuant dequant matvec)
+    # 3. FFN / MoE / AoE (+ HIGGS-4 / SVDQuant dequant matvec) across all nl layers
     emit(
         Opcode.T_MACC,
         Lane.T,
         StrideClass.TILE,
-        count=max(1, 6 * d * d),
+        count=max(1, nl * 6 * d * d),
         reads=(1, 4),
         writes=(4,),
         op=f"arch.ffn.{genome.ffn}.{genome.quant}",
