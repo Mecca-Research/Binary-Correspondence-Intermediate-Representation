@@ -155,6 +155,12 @@
       "sources": ["bcir_decoder_pack.c"],
       "libraries": ["bcir_decoder_training", "bcir_streampack", "bcir_base"]
     },
+    "bcir_arch_ops": {
+      "class": "hosted_tool",
+      "sources": ["bcir_arch_ops.c"],
+      "link": ["m"],
+      "options": ["-ffp-contract=off"]
+    },
     "bcir_channel": {
       "class": "hosted_tool",
       "sources": ["bcir_channel.c"]
@@ -219,6 +225,7 @@
   },
   "harnesses": {
     "test_decoder_train": {"sources": ["test_decoder_train.c"], "libraries": ["bcir_decoder_training"], "options": ["-ffp-contract=off"]},
+    "test_arch_ops": {"sources": ["test_arch_ops.c"], "libraries": ["bcir_arch_ops"], "link": ["m"], "options": ["-ffp-contract=off"]},
     "test_runtime": {"sources": ["test_runtime.c"], "libraries": ["bcir_base"]},
     "test_sha256": {"sources": ["test_sha256.c"], "libraries": ["bcir_base"]},
     "test_execution_plan": {"sources": ["test_execution_plan.c"], "libraries": ["bcir_base"]},
@@ -431,6 +438,7 @@
   "sections": {
     "decoder_train": {"script": "tools/c/sections/decoder_train.sh", "harnesses": ["test_decoder_train_c11", "test_decoder_train", "test_decoder_train_portable", "test_decoder_train_avx2"]},
     "decoder_train_tsan": {"script": "tools/c/sections/decoder_train_tsan.sh", "harnesses": ["test_decoder_train_tsan", "test_decoder_train_race"]},
+    "arch_ops": {"script": "tools/c/sections/arch_ops.sh", "harnesses": ["test_arch_ops"]},
     "freestanding": {"script": "tools/c/sections/freestanding.sh", "harnesses": [], "compiler_only": true},
     "x86_interrupt": {"script": "tools/c/sections/x86_interrupt.sh", "harnesses": ["test_x86_interrupt_c11", "test_x86_interrupt"]},
     "runtime": {"script": "tools/c/sections/runtime.sh", "harnesses": ["test_runtime"]},

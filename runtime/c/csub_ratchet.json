@@ -11,6 +11,9 @@
     "bcir_ai_microbench.c": {
       "verdict": "clean"
     },
+    "bcir_arch_ops.c": {
+      "verdict": "clean"
+    },
     "bcir_artifact_bundle.c": {
       "verdict": "clean"
     },

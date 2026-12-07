@@ -30,12 +30,12 @@ below.
 | `bcir.frontends` | 51 | 13 | 3 | 0 | 16 | 1 |
 | `bcir.gem` | 18 | 5 | 4 | 5 | 13 | 6 |
 | `bcir.hosted` | 29 | 3 | 0 | 0 | 3 | 0 |
-| `bcir.kbcir` | 95 | 10 | 10 | 15 | 34 | 3 |
+| `bcir.kbcir` | 96 | 11 | 10 | 15 | 35 | 3 |
 | `bcir.lower` | 19 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **319** | **65** | **19** | **21** | **101** | **13** |
+| **all** | **320** | **66** | **19** | **21** | **102** | **13** |
 
 ## Hot paths
 
@@ -68,6 +68,7 @@ modules on each rail.
 |---|---|---|---|
 | `bcir_ab_listing.c` | `bcir.abi.artifact_tool` | bundle_listing, sp_listing | fuzz_artifact_bundle, fuzz_sp_listing |
 | `bcir_ai_kernels.c` | `bcir.kbcir.quantize` | — | fuzz_decoder_gem, fuzz_q8_model |
+| `bcir_arch_ops.c` | `bcir.kbcir.arch_ops` | arch_ops | — |
 | `bcir_artifact_bundle.c` | `bcir.abi.artifact_bundle` | artifact_bundle, bundle_listing, sp_listing | fuzz_artifact_bundle, fuzz_sp_listing |
 | `bcir_asn1.c` | `bcir.asn1` | artifact_bundle, asn1_emit, asn1bench, asn1fast, devman, jer, oer, per, per_plan, tokenizer, xer | fuzz_asn1, fuzz_asn1_streampack, fuzz_bpe, fuzz_devman, fuzz_emit, fuzz_jer, fuzz_oer, fuzz_per, fuzz_per_plan, fuzz_spm, fuzz_xer |
 | `bcir_asn1_streampack.c` | `bcir.abi.streampack_abi`, `bcir.asn1.streampack` | artifact_bundle, asn1_emit, asn1bench, asn1fast, devman, jer, oer, per, per_plan, tokenizer, xer | fuzz_asn1, fuzz_asn1_streampack, fuzz_bpe, fuzz_devman, fuzz_emit, fuzz_jer, fuzz_oer, fuzz_per, fuzz_per_plan, fuzz_spm, fuzz_xer |

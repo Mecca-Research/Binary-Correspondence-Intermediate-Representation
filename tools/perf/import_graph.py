@@ -52,6 +52,7 @@ _COLD_KBCIR = (
     "static_memory",
     "native_ai",
     "adaptive_transformer",
+    "arch_ops",
     "byte_latent",
     "sequence_interfaces",
 )
