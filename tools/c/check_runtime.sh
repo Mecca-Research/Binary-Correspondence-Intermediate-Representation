@@ -171,6 +171,9 @@ show_section rcsp || exit 1
 echo "[c-runtime] complete native decoder training: C11/C23 gradients, bounds and AdamW"
 show_section decoder_train || exit 1
 
+echo "[c-runtime] optimized model architecture kernels (bcir_arch_ops): SSMax, LAuReL, LinOSS, MTA, AoE, LM2, HIGGS4+SVDQuant, NAMM, SGG, MTP, SoE"
+show_section arch_ops || exit 1
+
 echo "[c-runtime] StreamPack executor: Python->C parity"
 show_section executor || exit 1
 
