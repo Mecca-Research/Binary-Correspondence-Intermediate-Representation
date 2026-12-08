@@ -809,24 +809,38 @@ def farey_separation(a: int, b: int, c: int, d: int, *, unit: str = "real") -> F
 
 
 def ieee_ulp_spacing(magnitude: int | Fraction, fmt_name: str) -> Fraction:
-    """Exact binary ULP spacing at a nonzero finite magnitude for a registered IEEE format.
+    """Exact binary ULP spacing at a nonzero finite magnitude for an unblocked IEEE format.
 
-    For |x| in [2^k, 2^(k+1)), IEEE binary spacing is 2^(k - (p - 1)), where p is
-    significand_bits (including implicit bit: p=24 for FP32, p=53 for FP64, p=8 for BF16).
+    Accounts for both the format's subnormal grid floor and its finite upper limit:
+      - |x| > max_finite: raises PrecisionContractError (overflow)
+      - 0 < |x| < 2^e_min: clamped to the subnormal spacing 2^(e_min - (p - 1))
+      - 2^e_min <= |x| <= max_finite: 2^(floor(log2(|x|)) - (p - 1))
+    where e_min = 1 - ((1 << (exponent_bits - 1)) - 1) and p = significand_bits.
     Used by reformulate-before-widening contracts (e.g., 6,400,000 m in FP32 => 0.5 m).
     """
     if fmt_name not in FLOAT_FORMATS:
         raise PrecisionContractError(f"unknown format {fmt_name!r}")
+    fmt = FLOAT_FORMATS[fmt_name]
+    if fmt.block_size is not None:
+        raise PrecisionContractError(
+            f"format {fmt_name!r} is block-scaled; ieee_ulp_spacing requires an unblocked IEEE format"
+        )
     mag = abs(_rational(magnitude, "magnitude"))
     if mag == 0:
-        raise PrecisionContractError("magnitude must be nonzero for normal binary ULP spacing")
-    fmt = FLOAT_FORMATS[fmt_name]
+        raise PrecisionContractError("magnitude must be nonzero for IEEE binary ULP spacing")
+    if mag > fmt.max_finite:
+        raise PrecisionContractError(
+            f"magnitude {mag} overflows {fmt_name} max_finite ({fmt.max_finite})"
+        )
     # Exact floor(log2(mag)) for positive rational num/den
     num, den = mag.numerator, mag.denominator
     k = num.bit_length() - den.bit_length()
     if (num << max(0, -k)) < (den << max(0, k)):
         k -= 1
-    exp = k - (fmt.significand_bits - 1)
+    bias = (1 << (fmt.exponent_bits - 1)) - 1
+    e_min = 1 - bias
+    eff_k = max(k, e_min)
+    exp = eff_k - (fmt.significand_bits - 1)
     return Fraction(2) ** exp
 
 
@@ -883,8 +897,8 @@ class TimestampRepresentationDecision:
 
     epoch_seconds: Fraction
     required_step: Fraction
-    fp32_spacing: Fraction
-    fp64_spacing: Fraction
+    fp32_spacing: Fraction | None
+    fp64_spacing: Fraction | None
     fp32_sufficient: bool
     fp64_sufficient: bool
     recommended_representation: str
@@ -899,11 +913,24 @@ def timestamp_resolution_contract(
     req = _rational(required_step_seconds, "required_step_seconds")
     if ep <= 0 or req <= 0:
         raise PrecisionContractError("epoch_seconds and required_step_seconds must be positive")
-    u32 = ieee_ulp_spacing(ep, "FP32")
-    u64 = ieee_ulp_spacing(ep, "FP64")
-    ok32 = u32 <= req
-    ok64 = u64 <= req
-    rec = "FP32" if ok32 else ("FP64" if ok64 else "int64_epoch_plus_relative_offset")
+    if ep <= FLOAT_FORMATS["FP32"].max_finite:
+        u32: Fraction | None = ieee_ulp_spacing(ep, "FP32")
+        ok32 = u32 <= req
+    else:
+        u32 = None
+        ok32 = False
+    if ep <= FLOAT_FORMATS["FP64"].max_finite:
+        u64: Fraction | None = ieee_ulp_spacing(ep, "FP64")
+        ok64 = u64 <= req
+    else:
+        u64 = None
+        ok64 = False
+    fallback_rec = (
+        "int64_epoch_plus_relative_offset"
+        if ep <= (1 << 63) - 1
+        else "bigint_epoch_plus_relative_offset"
+    )
+    rec = "FP32" if ok32 else ("FP64" if ok64 else fallback_rec)
     return TimestampRepresentationDecision(
         epoch_seconds=ep,
         required_step=req,
@@ -921,6 +948,9 @@ class ModularDiscriminantRewrite:
 
     Compares the cancellation-prone Eisenstein difference (E4(q)^3 - E6(q)^2) / 1728
     against the cancellation-free factored Dedekind product q * prod_{n>=1}(1 - q^n)^24.
+    Each FP32 evaluation's rounding error is measured against its own exact truncated
+    expression, while truncation discrepancy against the common infinite series Delta_inf(q)
+    is bounded separately before certifying a rewrite.
     """
 
     q: Fraction
@@ -932,6 +962,9 @@ class ModularDiscriminantRewrite:
     fp32_cancellation: CancellationDiagnostic
     naive_fp32_rel_err: float
     dedekind_fp32_rel_err: float
+    truncation_gap_rel: Fraction
+    dedekind_tail_rel_bound: Fraction
+    truncation_certified: bool
     rewrite_recommended: bool
 
 
@@ -950,7 +983,10 @@ def _round_fp32(val: float) -> float:
 
 
 def modular_discriminant_cancellation_rewrite(
-    q: int | Fraction, *, terms: int = 8
+    q: int | Fraction,
+    *,
+    terms: int = 8,
+    max_truncation_rel: Fraction = Fraction(1, 10_000),
 ) -> ModularDiscriminantRewrite:
     """Detect Eisenstein cancellation on Delta(q) = (E4^3 - E6^2)/1728 and certify Dedekind rewrite."""
     qv = _rational(q, "q")
@@ -958,6 +994,9 @@ def modular_discriminant_cancellation_rewrite(
         raise PrecisionContractError("q must be a positive rational strictly less than 1/2")
     if type(terms) is not int or not 2 <= terms <= 24:
         raise PrecisionContractError("terms must be an integer in [2, 24]")
+    max_trunc = _rational(max_truncation_rel, "max_truncation_rel")
+    if max_trunc <= 0:
+        raise PrecisionContractError("max_truncation_rel must be positive")
 
     # Exact truncated q-series for E4(q) and E6(q)
     e4 = Fraction(1)
@@ -978,6 +1017,14 @@ def modular_discriminant_cancellation_rewrite(
         qp *= qv
         prod *= (Fraction(1) - qp) ** 24
     delta_dedekind_exact = qv * prod
+
+    # Separate truncation bounds against the common infinite-series target Delta_inf(q):
+    # For 0 < q < 1/2, prod_{n>N}(1 - q^n)^24 >= 1 - 24 * q^(N+1) / (1 - q).
+    dedekind_tail_rel_bound = min(
+        Fraction(1), Fraction(24) * (qv ** (terms + 1)) / (Fraction(1) - qv)
+    )
+    truncation_gap_rel = abs(delta_naive_exact - delta_dedekind_exact) / abs(delta_dedekind_exact)
+    truncation_certified = truncation_gap_rel <= max_trunc and dedekind_tail_rel_bound <= max_trunc
 
     # Interval enclosure of FP32 rounding around E4^3 and E6^2
     u32 = FLOAT_FORMATS["FP32"].unit_roundoff
@@ -1015,9 +1062,12 @@ def modular_discriminant_cancellation_rewrite(
         prodf = _round_fp32(prodf * t24)
     delta_ded_f32 = _round_fp32(qf * prodf)
 
-    ref = float(delta_dedekind_exact)
-    naive_rel = abs(delta_naive_f32 - ref) / abs(ref) if ref != 0.0 else 0.0
-    ded_rel = abs(delta_ded_f32 - ref) / abs(ref) if ref != 0.0 else 0.0
+    # Measure each FP32 evaluation's rounding/cancellation error against its OWN exact expression
+    ref_naive = float(delta_naive_exact)
+    ref_ded = float(delta_dedekind_exact)
+    naive_rel = abs(delta_naive_f32 - ref_naive) / abs(ref_naive) if ref_naive != 0.0 else 0.0
+    ded_rel = abs(delta_ded_f32 - ref_ded) / abs(ref_ded) if ref_ded != 0.0 else 0.0
+    cancellation_advantage = diag.overlaps or (naive_rel > 10.0 * max(ded_rel, 1e-7))
     return ModularDiscriminantRewrite(
         q=qv,
         terms=terms,
@@ -1028,7 +1078,10 @@ def modular_discriminant_cancellation_rewrite(
         fp32_cancellation=diag,
         naive_fp32_rel_err=naive_rel,
         dedekind_fp32_rel_err=ded_rel,
-        rewrite_recommended=diag.overlaps or (naive_rel > 10.0 * max(ded_rel, 1e-7)),
+        truncation_gap_rel=truncation_gap_rel,
+        dedekind_tail_rel_bound=dedekind_tail_rel_bound,
+        truncation_certified=truncation_certified,
+        rewrite_recommended=truncation_certified and cancellation_advantage,
     )
 
 

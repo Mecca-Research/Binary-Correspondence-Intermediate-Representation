@@ -80,6 +80,15 @@ def test_g1_random_apollonian_and_matched_budget_dags():
         assert all(u < v for u, v in dg.edges)
         assert dg.exact_diameter() > 0
 
+    # Expander expansion witness at N=512, E=3*512-6=1530: O(log N) diameter & Omega(1) half-cut conductance
+    exp512 = generate_matched_budget_dag("expander", 512, 3 * 512 - 6, seed=42)
+    assert len(exp512.edges) == 1530
+    assert exp512.exact_diameter() <= 8
+    half_cross = sum(1 for u, v in exp512.edges if (u < 256) != (v < 256))
+    half_vol = sum(1 for u, v in exp512.edges for x in (u, v) if x < 256)
+    assert half_cross >= 400
+    assert half_cross / half_vol >= 0.25
+
 
 def test_g1_ford_circles_and_farey_mediants():
     f5 = generate_farey_ford_sequence(5)
@@ -194,9 +203,17 @@ def test_g4_vietoris_rips_persistent_homology_and_hyperbolicity():
     ph_disk = compute_vietoris_rips_persistence(dist_disk)
     assert ph_disk.h1_max_persistence < 0.6
 
-    # Effective rank: uniform spectrum [1,1,1,1] -> 4.0; rank-1 [1,0,0,0] -> 1.0
+    # Effective rank: uniform spectrum [1,1,1,1] -> 4.0; rank-1 [1,0,0,0] -> 1.0;
+    # extreme magnitudes and dynamic range must not overflow or raise math domain errors.
     assert abs(effective_rank_from_singular_values([1.0, 1.0, 1.0, 1.0]) - 4.0) < 1e-9
     assert abs(effective_rank_from_singular_values([5.0, 0.0, 0.0]) - 1.0) < 1e-9
+    assert abs(effective_rank_from_singular_values([1e308, 1e308]) - 2.0) < 1e-9
+    assert abs(effective_rank_from_singular_values([1e30, 1e-300]) - 1.0) < 1e-9
+    assert effective_rank_from_singular_values([0.0, 0.0]) == 0.0
+    with _raises(GeometricGrowthError, match="finite and non-negative"):
+        effective_rank_from_singular_values([1.0, -0.5])
+    with _raises(GeometricGrowthError, match="finite and non-negative"):
+        effective_rank_from_singular_values([1.0, float("inf")])
 
     # Gromov delta-hyperbolicity: exact star tree = 0.0; unit square > 0.0
     star_d = [

@@ -399,6 +399,32 @@ def test_reformulate_before_widening_timestamps_vs_integer_epoch():
     assert dec_ms.fp64_sufficient is True
     assert dec_ms.recommended_representation == "FP64"
 
+    # Subnormal floor: FP32 smallest positive spacing is 2^-149, so 2^-160 step at 2^-150 fails FP32
+    assert ieee_ulp_spacing(Fraction(2) ** -150, "FP32") == Fraction(2) ** -149
+    assert ieee_ulp_spacing(Fraction(2) ** -126, "FP32") == Fraction(2) ** -149
+    assert ieee_ulp_spacing(Fraction(2) ** -1080, "FP64") == Fraction(2) ** -1074
+    dec_sub = timestamp_resolution_contract(Fraction(2) ** -150, Fraction(2) ** -160)
+    assert dec_sub.fp32_spacing == Fraction(2) ** -149
+    assert dec_sub.fp32_sufficient is False
+    assert dec_sub.fp64_sufficient is True
+    assert dec_sub.recommended_representation == "FP64"
+
+    # Overflow above max_finite: 2^200 overflows FP32 and must not certify FP32
+    with _raises(PrecisionContractError, match="overflows FP32"):
+        ieee_ulp_spacing(1 << 200, "FP32")
+    with _raises(PrecisionContractError, match="block-scaled"):
+        ieee_ulp_spacing(1, "MXFP4_E2M1")
+    dec_ovf = timestamp_resolution_contract(1 << 200, 1 << 180)
+    assert dec_ovf.fp32_spacing is None
+    assert dec_ovf.fp32_sufficient is False
+    assert dec_ovf.fp64_sufficient is True
+    assert dec_ovf.recommended_representation == "FP64"
+
+    dec_huge = timestamp_resolution_contract(1 << 2000, 1 << 1900)
+    assert dec_huge.fp32_spacing is None and dec_huge.fp64_spacing is None
+    assert dec_huge.fp32_sufficient is False and dec_huge.fp64_sufficient is False
+    assert dec_huge.recommended_representation == "bigint_epoch_plus_relative_offset"
+
 
 def test_uncertainty_dominated_cutoff_gps_and_pi_digits():
     # BCIR-FP Exp A: 1.0 m GPS receiver uncertainty vs 1.1 mm (8 decimal places) grid error
@@ -428,14 +454,22 @@ def test_uncertainty_dominated_cutoff_gps_and_pi_digits():
 def test_modular_discriminant_cancellation_rewrite_fixture():
     # Exact algebraic equivalence at moderate q=1/100 (up to O(q^(terms+1)))
     rw_mod = modular_discriminant_cancellation_rewrite(Fraction(1, 100), terms=8)
-    rel_exact = abs(rw_mod.delta_naive_exact - rw_mod.delta_dedekind_exact) / abs(
-        rw_mod.delta_dedekind_exact
-    )
-    assert rel_exact < Fraction(1, 10**10)
+    assert rw_mod.truncation_gap_rel < Fraction(1, 10**10)
+    assert rw_mod.dedekind_tail_rel_bound < Fraction(1, 10**15)
+    assert rw_mod.truncation_certified is True
+
+    # Low-order truncation (q=1/100, terms=2): the 8.94% gap between finite truncations is
+    # truncation error, NOT FP32 cancellation! FP32 evaluates the naive expression accurately.
+    rw_trunc = modular_discriminant_cancellation_rewrite(Fraction(1, 100), terms=2)
+    assert rw_trunc.truncation_gap_rel > Fraction(8, 100)
+    assert rw_trunc.truncation_certified is False
+    assert rw_trunc.naive_fp32_rel_err < 1e-5
+    assert rw_trunc.rewrite_recommended is False
 
     # At small q=10^-9, Eisenstein E4^3 - E6^2 loses >3.4% in FP32 while the
     # Dedekind product q * prod(1 - q^n)^24 stays < 1e-7 without widening!
     rw_small = modular_discriminant_cancellation_rewrite(Fraction(1, 10**9), terms=4)
+    assert rw_small.truncation_certified is True
     assert rw_small.rewrite_recommended is True
     assert rw_small.naive_fp32_rel_err > 1e-2
     assert rw_small.dedekind_fp32_rel_err < 1e-6
@@ -443,6 +477,7 @@ def test_modular_discriminant_cancellation_rewrite_fixture():
     # At q=10^-11, interval overlap flags total cancellation and naive FP32 collapses to 0
     # (100% error), while Dedekind stays < 1e-6 in plain FP32!
     rw_tiny = modular_discriminant_cancellation_rewrite(Fraction(1, 10**11), terms=4)
+    assert rw_tiny.truncation_certified is True
     assert rw_tiny.fp32_cancellation.overlaps is True
     assert rw_tiny.fp32_cancellation.zero_in_diff is True
     assert rw_tiny.naive_fp32_rel_err > 0.99

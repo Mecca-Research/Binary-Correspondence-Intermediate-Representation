@@ -254,18 +254,25 @@ def generate_matched_budget_dag(
                     added += 1
                 tries += 1
     elif kind == "expander":
-        # Combine coprime modular jumps + seeded random long-range chords for strong spectral gap
-        jumps = [p for p in (3, 5, 7, 11, 13, 17, 19, 23, 29, 31) if p < num_nodes]
-        for jp in jumps:
-            for i in range(num_nodes):
-                if len(edges) >= target_edges:
-                    break
-                j = (i + jp) % num_nodes
-                if i != j:
-                    u, v = (i, j) if i < j else (j, i)
-                    edges.add((u, v))
+        # Union of deterministic seeded random Hamiltonian cycles (multi-permutation expander):
+        # preserves near-uniform degree, O(log N) diameter, and Omega(1) cut conductance.
+        max_rounds = max(8, (target_edges // num_nodes) * 4 + 4)
+        for _ in range(max_rounds):
             if len(edges) >= target_edges:
                 break
+            perm = list(range(num_nodes))
+            for k in range(num_nodes - 1, 0, -1):
+                rng = _lcg_next(rng)
+                j = (rng >> 16) % (k + 1)
+                perm[k], perm[j] = perm[j], perm[k]
+            for k in range(num_nodes):
+                if len(edges) >= target_edges:
+                    break
+                a = perm[k]
+                b = perm[(k + 1) % num_nodes]
+                if a != b:
+                    u, v = (a, b) if a < b else (b, a)
+                    edges.add((u, v))
     else:
         raise GeometricGrowthError(f"unsupported matched-budget graph kind {kind!r}")
 
@@ -538,15 +545,28 @@ def compute_vietoris_rips_persistence(
 
 def effective_rank_from_singular_values(singular_values: Sequence[float]) -> float:
     """Roy-Vetterli spectral effective rank exp(H(p)) for singular value spectrum."""
-    pos = [float(s) for s in singular_values if float(s) > 0.0]
-    tot = sum(pos)
+    pos: list[float] = []
+    for raw in singular_values:
+        val = float(raw)
+        if not math.isfinite(val) or val < 0.0:
+            raise GeometricGrowthError(
+                f"singular values must be finite and non-negative, got {raw!r}"
+            )
+        if val > 0.0:
+            pos.append(val)
+    if not pos:
+        return 0.0
+    s_max = max(pos)
+    scaled = [s / s_max for s in pos]
+    tot = math.fsum(scaled)
     if tot <= 0.0:
         return 0.0
-    ent = 0.0
-    for s in pos:
+    terms: list[float] = []
+    for s in scaled:
         p = s / tot
-        ent -= p * math.log(p)
-    return math.exp(ent)
+        if p > 0.0:
+            terms.append(-p * math.log(p))
+    return math.exp(math.fsum(terms))
 
 
 def gromov_delta_hyperbolicity(dist_matrix: Sequence[Sequence[float]]) -> float:

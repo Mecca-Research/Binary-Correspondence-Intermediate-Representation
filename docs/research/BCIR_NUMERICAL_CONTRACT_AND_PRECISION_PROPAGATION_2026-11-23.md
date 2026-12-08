@@ -184,7 +184,7 @@ converted into analytic per-operation error certificates by this module.
   [BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md](BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md)
   (archived in `Mecca-Research/Modular-AI`
   [PR #238](https://github.com/Mecca-Research/Modular-AI/pull/238), commit
-  `72e57b09c846410fe41dae5aed0059a8cf6c2230`).
+  `305ca30bbca2401d3b52298bf6ad545c95389578`).
 
 Pure-Python regression tests (`bcir/tests/test_precision_contracts.py`, 26 tests; and
 `bcir/tests/test_geometric_growth.py`, 5 tests — both registered in `bcir/tests/run_all.py`)
