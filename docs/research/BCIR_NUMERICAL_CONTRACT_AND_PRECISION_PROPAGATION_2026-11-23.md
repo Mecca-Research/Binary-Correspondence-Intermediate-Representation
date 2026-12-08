@@ -170,6 +170,23 @@ converted into analytic per-operation error certificates by this module.
   guarded `FP64` fallback (using `Always-FP64` directly for scalar x86-64 wedge/Gram kernels where
   branching overhead exceeds `FP64` cost).
 
-Pure-Python regression tests (`bcir/tests/test_precision_contracts.py`, 19 tests registered in
-`bcir/tests/run_all.py`) verify exact rational bounds, Pareto optimality, AEDACI contracts, and
-all refusal boundaries.
+- **Phase NC-5 (implemented in `precision_contracts.py` and `geometric_growth.py`):** exact
+  rational Farey/Ford ordering cap (`farey_separation`, `2*eps < 1/(b*d)`), binary ULP spacing
+  (`ieee_ulp_spacing`), timestamp epoch+offset contract (`timestamp_resolution_contract`),
+  dominant input-uncertainty cutoff (`uncertainty_dominated_cutoff`), modular discriminant
+  cancellation rewrite witness (`modular_discriminant_cancellation_rewrite`), exact-int
+  midpoint-radius ball arithmetic (`MidRadBall`, `ball_add`/`ball_sub`/`ball_mul`/`ball_dot`),
+  checked fixed-width signed integer intervals (`FixedWidthInterval`,
+  `fixed_width_dot_overflow_check`), and stateful error-feedback contract
+  (`ErrorFeedbackContract`), plus opt-in geometric growth & persistent-homology instruments
+  (`bcir/kbcir/geometric_growth.py`). Empirical G5 graph-precision, N1–N6 numerical-contract,
+  and G1–G4 geometric-growth results are reported in
+  [BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md](BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md)
+  (archived in `Mecca-Research/Modular-AI`
+  [PR #238](https://github.com/Mecca-Research/Modular-AI/pull/238), commit
+  `72e57b09c846410fe41dae5aed0059a8cf6c2230`).
+
+Pure-Python regression tests (`bcir/tests/test_precision_contracts.py`, 26 tests; and
+`bcir/tests/test_geometric_growth.py`, 5 tests — both registered in `bcir/tests/run_all.py`)
+verify exact rational bounds, Pareto optimality, AEDACI contracts, Phase NC-5 fixtures,
+geometric-growth invariants, and all refusal boundaries.

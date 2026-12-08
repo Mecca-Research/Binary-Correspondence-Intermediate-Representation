@@ -759,3 +759,532 @@ def optimize_precision_pareto(
         output_bounds=outputs,
         total_cost=best_cost,
     )
+
+
+# --- Phase NC-5: Ford/Farey Separation, Reformulation Contracts, Ball & Fixed-Width ---
+
+
+@dataclass(frozen=True)
+class FareySeparation:
+    """Exact arithmetic separation between neighboring reduced fractions a/b and c/d."""
+
+    left: Fraction
+    right: Fraction
+    mediant: Fraction
+    determinant: int
+    separation: Fraction
+    ordering_error_cap: ErrorBound
+
+
+def farey_separation(a: int, b: int, c: int, d: int, *, unit: str = "real") -> FareySeparation:
+    """Verify Farey adjacency |a*d - b*c| == 1 and derive the strict ordering cap 2*eps < 1/(b*d).
+
+    If two Farey neighbors a/b and c/d are independently approximated with absolute
+    error <= eps, then 2*eps < 1/(b*d) is sufficient to preserve strict ordering.
+    We return eps_strict_half = 1/(2*b*d) as the exact upper boundary (any certified
+    error strictly below this boundary guarantees preserved order).
+    """
+    if any(type(x) is not int for x in (a, b, c, d)):
+        raise PrecisionContractError("Farey numerator/denominator inputs must be exact integers")
+    if b <= 0 or d <= 0:
+        raise PrecisionContractError("Farey denominators must be positive integers")
+    from math import gcd
+
+    if gcd(abs(a), b) != 1 or gcd(abs(c), d) != 1:
+        raise PrecisionContractError("Farey inputs must be reduced fractions (coprime)")
+    det = abs(a * d - b * c)
+    if det != 1:
+        raise PrecisionContractError(
+            f"fractions {a}/{b} and {c}/{d} are not Farey neighbors (|ad-bc|={det} != 1)"
+        )
+    sep = Fraction(1, b * d)
+    return FareySeparation(
+        left=Fraction(a, b),
+        right=Fraction(c, d),
+        mediant=Fraction(a + c, b + d),
+        determinant=det,
+        separation=sep,
+        ordering_error_cap=ErrorBound(sep / 2, unit),
+    )
+
+
+def ieee_ulp_spacing(magnitude: int | Fraction, fmt_name: str) -> Fraction:
+    """Exact binary ULP spacing at a nonzero finite magnitude for a registered IEEE format.
+
+    For |x| in [2^k, 2^(k+1)), IEEE binary spacing is 2^(k - (p - 1)), where p is
+    significand_bits (including implicit bit: p=24 for FP32, p=53 for FP64, p=8 for BF16).
+    Used by reformulate-before-widening contracts (e.g., 6,400,000 m in FP32 => 0.5 m).
+    """
+    if fmt_name not in FLOAT_FORMATS:
+        raise PrecisionContractError(f"unknown format {fmt_name!r}")
+    mag = abs(_rational(magnitude, "magnitude"))
+    if mag == 0:
+        raise PrecisionContractError("magnitude must be nonzero for normal binary ULP spacing")
+    fmt = FLOAT_FORMATS[fmt_name]
+    # Exact floor(log2(mag)) for positive rational num/den
+    num, den = mag.numerator, mag.denominator
+    k = num.bit_length() - den.bit_length()
+    if (num << max(0, -k)) < (den << max(0, k)):
+        k -= 1
+    exp = k - (fmt.significand_bits - 1)
+    return Fraction(2) ** exp
+
+
+@dataclass(frozen=True)
+class UncertaintyCutoffDecision:
+    """Formal decision on whether widening numerical digits reduces total error."""
+
+    stop_widening: bool
+    input_uncertainty: ErrorBound
+    numerical_error: ErrorBound
+    dominance_ratio: Fraction
+    achieved_ratio: Fraction | None
+
+
+def uncertainty_dominated_cutoff(
+    input_uncertainty: ErrorBound,
+    numerical_error: ErrorBound,
+    *,
+    dominance_ratio: int | Fraction = 10,
+) -> UncertaintyCutoffDecision:
+    """Decide whether numerical error is already dominated by input/model uncertainty.
+
+    When input_uncertainty >= dominance_ratio * numerical_error in the same unit,
+    adding extra numerical digits cannot materially reduce total error.
+    """
+    if not isinstance(input_uncertainty, ErrorBound) or not isinstance(numerical_error, ErrorBound):
+        raise PrecisionContractError("uncertainty and numerical_error must be ErrorBound values")
+    if input_uncertainty.unit != numerical_error.unit:
+        raise PrecisionContractError("input_uncertainty and numerical_error units must match")
+    dom = _rational(dominance_ratio, "dominance_ratio")
+    if dom < 1:
+        raise PrecisionContractError("dominance_ratio must be >= 1")
+    if numerical_error.amount == 0:
+        return UncertaintyCutoffDecision(
+            stop_widening=True,
+            input_uncertainty=input_uncertainty,
+            numerical_error=numerical_error,
+            dominance_ratio=dom,
+            achieved_ratio=None,
+        )
+    ratio = input_uncertainty.amount / numerical_error.amount
+    return UncertaintyCutoffDecision(
+        stop_widening=ratio >= dom,
+        input_uncertainty=input_uncertainty,
+        numerical_error=numerical_error,
+        dominance_ratio=dom,
+        achieved_ratio=ratio,
+    )
+
+
+@dataclass(frozen=True)
+class TimestampRepresentationDecision:
+    """Reformulate-before-widening check for absolute timestamps vs integer epoch + offset."""
+
+    epoch_seconds: Fraction
+    required_step: Fraction
+    fp32_spacing: Fraction
+    fp64_spacing: Fraction
+    fp32_sufficient: bool
+    fp64_sufficient: bool
+    recommended_representation: str
+
+
+def timestamp_resolution_contract(
+    epoch_seconds: int | Fraction,
+    required_step_seconds: int | Fraction,
+) -> TimestampRepresentationDecision:
+    """Prove whether absolute float timestamps resolve required_step or must split epoch+offset."""
+    ep = _rational(epoch_seconds, "epoch_seconds")
+    req = _rational(required_step_seconds, "required_step_seconds")
+    if ep <= 0 or req <= 0:
+        raise PrecisionContractError("epoch_seconds and required_step_seconds must be positive")
+    u32 = ieee_ulp_spacing(ep, "FP32")
+    u64 = ieee_ulp_spacing(ep, "FP64")
+    ok32 = u32 <= req
+    ok64 = u64 <= req
+    rec = "FP32" if ok32 else ("FP64" if ok64 else "int64_epoch_plus_relative_offset")
+    return TimestampRepresentationDecision(
+        epoch_seconds=ep,
+        required_step=req,
+        fp32_spacing=u32,
+        fp64_spacing=u64,
+        fp32_sufficient=ok32,
+        fp64_sufficient=ok64,
+        recommended_representation=rec,
+    )
+
+
+@dataclass(frozen=True)
+class ModularDiscriminantRewrite:
+    """BCIR algebraic rewrite witness for Ramanujan's modular discriminant Delta(q).
+
+    Compares the cancellation-prone Eisenstein difference (E4(q)^3 - E6(q)^2) / 1728
+    against the cancellation-free factored Dedekind product q * prod_{n>=1}(1 - q^n)^24.
+    """
+
+    q: Fraction
+    terms: int
+    e4_cubed_exact: Fraction
+    e6_squared_exact: Fraction
+    delta_naive_exact: Fraction
+    delta_dedekind_exact: Fraction
+    fp32_cancellation: CancellationDiagnostic
+    naive_fp32_rel_err: float
+    dedekind_fp32_rel_err: float
+    rewrite_recommended: bool
+
+
+def _sigma_k(n: int, k: int) -> int:
+    total = 0
+    for d in range(1, n + 1):
+        if n % d == 0:
+            total += d**k
+    return total
+
+
+def _round_fp32(val: float) -> float:
+    import struct
+
+    return struct.unpack("!f", struct.pack("!f", val))[0]
+
+
+def modular_discriminant_cancellation_rewrite(
+    q: int | Fraction, *, terms: int = 8
+) -> ModularDiscriminantRewrite:
+    """Detect Eisenstein cancellation on Delta(q) = (E4^3 - E6^2)/1728 and certify Dedekind rewrite."""
+    qv = _rational(q, "q")
+    if qv <= 0 or qv >= Fraction(1, 2):
+        raise PrecisionContractError("q must be a positive rational strictly less than 1/2")
+    if type(terms) is not int or not 2 <= terms <= 24:
+        raise PrecisionContractError("terms must be an integer in [2, 24]")
+
+    # Exact truncated q-series for E4(q) and E6(q)
+    e4 = Fraction(1)
+    e6 = Fraction(1)
+    qp = Fraction(1)
+    for n in range(1, terms + 1):
+        qp *= qv
+        e4 += 240 * _sigma_k(n, 3) * qp
+        e6 -= 504 * _sigma_k(n, 5) * qp
+    e4_3 = e4 * e4 * e4
+    e6_2 = e6 * e6
+    delta_naive_exact = (e4_3 - e6_2) / 1728
+
+    # Cancellation-free Dedekind product q * prod_{n=1..terms} (1 - q^n)^24
+    prod = Fraction(1)
+    qp = Fraction(1)
+    for n in range(1, terms + 1):
+        qp *= qv
+        prod *= (Fraction(1) - qp) ** 24
+    delta_dedekind_exact = qv * prod
+
+    # Interval enclosure of FP32 rounding around E4^3 and E6^2
+    u32 = FLOAT_FORMATS["FP32"].unit_roundoff
+    rad_e4 = 4 * u32 * abs(e4_3)
+    rad_e6 = 3 * u32 * abs(e6_2)
+    diag = detect_interval_cancellation(
+        RationalInterval(e4_3 - rad_e4, e4_3 + rad_e4),
+        RationalInterval(e6_2 - rad_e6, e6_2 + rad_e6),
+    )
+
+    # Simulate IEEE FP32 evaluation of naive difference vs Dedekind product
+    qf = _round_fp32(float(qv))
+    e4f = _round_fp32(1.0)
+    e6f = _round_fp32(1.0)
+    qpf = _round_fp32(1.0)
+    for n in range(1, terms + 1):
+        qpf = _round_fp32(qpf * qf)
+        e4f = _round_fp32(e4f + _round_fp32(_round_fp32(float(240 * _sigma_k(n, 3))) * qpf))
+        e6f = _round_fp32(e6f - _round_fp32(_round_fp32(float(504 * _sigma_k(n, 5))) * qpf))
+    e4_3f = _round_fp32(_round_fp32(e4f * e4f) * e4f)
+    e6_2f = _round_fp32(e6f * e6f)
+    delta_naive_f32 = _round_fp32(_round_fp32(e4_3f - e6_2f) / _round_fp32(1728.0))
+
+    prodf = _round_fp32(1.0)
+    qpf = _round_fp32(1.0)
+    for n in range(1, terms + 1):
+        qpf = _round_fp32(qpf * qf)
+        term = _round_fp32(_round_fp32(1.0) - qpf)
+        # (1 - q^n)^24 via squaring chain in FP32
+        t2 = _round_fp32(term * term)
+        t4 = _round_fp32(t2 * t2)
+        t8 = _round_fp32(t4 * t4)
+        t16 = _round_fp32(t8 * t8)
+        t24 = _round_fp32(t16 * t8)
+        prodf = _round_fp32(prodf * t24)
+    delta_ded_f32 = _round_fp32(qf * prodf)
+
+    ref = float(delta_dedekind_exact)
+    naive_rel = abs(delta_naive_f32 - ref) / abs(ref) if ref != 0.0 else 0.0
+    ded_rel = abs(delta_ded_f32 - ref) / abs(ref) if ref != 0.0 else 0.0
+    return ModularDiscriminantRewrite(
+        q=qv,
+        terms=terms,
+        e4_cubed_exact=e4_3,
+        e6_squared_exact=e6_2,
+        delta_naive_exact=delta_naive_exact,
+        delta_dedekind_exact=delta_dedekind_exact,
+        fp32_cancellation=diag,
+        naive_fp32_rel_err=naive_rel,
+        dedekind_fp32_rel_err=ded_rel,
+        rewrite_recommended=diag.overlaps or (naive_rel > 10.0 * max(ded_rel, 1e-7)),
+    )
+
+
+@dataclass(frozen=True)
+class MidRadBall:
+    """Exact-integer dyadic midpoint-radius ball [mid - rad, mid + rad] for reference checks.
+
+    Represented as mid = mid_m * 2**mid_e and rad = rad_m * 2**rad_e with exact Python ints,
+    using outward rounding at `prec_bits` so exact real values are provably contained.
+    """
+
+    mid_m: int
+    mid_e: int
+    rad_m: int
+    rad_e: int
+    prec_bits: int = 128
+
+    def __post_init__(self) -> None:
+        if any(
+            type(x) is not int
+            for x in (self.mid_m, self.mid_e, self.rad_m, self.rad_e, self.prec_bits)
+        ):
+            raise PrecisionContractError("MidRadBall components must be exact integers")
+        if self.rad_m < 0 or self.prec_bits < 8:
+            raise PrecisionContractError("radius must be nonnegative and prec_bits >= 8")
+
+    @staticmethod
+    def _round_mid_with_err(m: int, e: int, prec_bits: int) -> tuple[int, int, int, int]:
+        if m == 0:
+            return 0, 0, 0, 0
+        bl = abs(m).bit_length()
+        if bl <= prec_bits:
+            return m, e, 0, 0
+        shift = bl - prec_bits
+        # Round toward zero and add full remainder bound <= 2**shift to radius (strictly outward!)
+        sign = -1 if m < 0 else 1
+        am = abs(m)
+        q = am >> shift
+        rem = am - (q << shift)
+        if rem != 0:
+            return sign * q, e + shift, rem, e
+        return sign * q, e + shift, 0, 0
+
+    @staticmethod
+    def _ceil_rad(rm: int, re: int, rad_bits: int = 32) -> tuple[int, int]:
+        if rm == 0:
+            return 0, 0
+        bl = rm.bit_length()
+        if bl <= rad_bits:
+            return rm, re
+        shift = bl - rad_bits
+        q = (rm + ((1 << shift) - 1)) >> shift
+        return q, re + shift
+
+    @classmethod
+    def from_int(cls, value: int, *, prec_bits: int = 128) -> MidRadBall:
+        if type(value) is not int:
+            raise PrecisionContractError("value must be an exact int")
+        mm, me, rm, re = cls._round_mid_with_err(value, 0, prec_bits)
+        rm, re = cls._ceil_rad(rm, re)
+        return cls(mm, me, rm, re, prec_bits)
+
+    @classmethod
+    def from_fraction(cls, value: Fraction, *, prec_bits: int = 128) -> MidRadBall:
+        v = _rational(value, "value")
+        if v == 0:
+            return cls(0, 0, 0, 0, prec_bits)
+        num, den = v.numerator, v.denominator
+        sign = -1 if num < 0 else 1
+        anum = abs(num)
+        # Choose exponent e so floor(anum * 2^(-e) / den) has ~prec_bits bits
+        shift = (prec_bits + 2) + den.bit_length() - anum.bit_length()
+        if shift >= 0:
+            scaled = anum << shift
+            e = -shift
+        else:
+            scaled = anum >> (-shift)
+            e = -shift
+            # Account for dropped low bits if shift < 0
+            rem_lo = anum - (scaled << (-shift))
+            q, r = divmod(scaled, den)
+            rm = 1 if (r != 0 or rem_lo != 0) else 0
+            return cls(sign * q, e, rm, e, prec_bits)
+        q, r = divmod(scaled, den)
+        rm = 1 if r != 0 else 0
+        mm, me, em, ee = cls._round_mid_with_err(sign * q, e, prec_bits)
+        # Combine truncation error em*2^ee + rm*2^e conservatively
+        if rm == 0 and em == 0:
+            return cls(mm, me, 0, 0, prec_bits)
+        if rm == 0:
+            cm, ce = cls._ceil_rad(em, ee)
+            return cls(mm, me, cm, ce, prec_bits)
+        if em == 0:
+            cm, ce = cls._ceil_rad(rm, e)
+            return cls(mm, me, cm, ce, prec_bits)
+        emin = min(e, ee)
+        tot = (rm << (e - emin)) + (em << (ee - emin))
+        cm, ce = cls._ceil_rad(tot, emin)
+        return cls(mm, me, cm, ce, prec_bits)
+
+    def mid_fraction(self) -> Fraction:
+        return Fraction(self.mid_m) * (Fraction(2) ** self.mid_e)
+
+    def rad_fraction(self) -> Fraction:
+        return Fraction(self.rad_m) * (Fraction(2) ** self.rad_e)
+
+    def contains_fraction(self, value: int | Fraction) -> bool:
+        v = _rational(value, "value")
+        return abs(v - self.mid_fraction()) <= self.rad_fraction()
+
+    def sign_certified(self) -> int | None:
+        """Return +1, -1, or 0 ONLY if the entire ball has a certified sign; else None."""
+        mf = self.mid_fraction()
+        rf = self.rad_fraction()
+        if mf - rf > 0:
+            return 1
+        if mf + rf < 0:
+            return -1
+        if mf == 0 and rf == 0:
+            return 0
+        return None
+
+
+def _add_rads(r1m: int, r1e: int, r2m: int, r2e: int) -> tuple[int, int]:
+    if r1m == 0:
+        return MidRadBall._ceil_rad(r2m, r2e)
+    if r2m == 0:
+        return MidRadBall._ceil_rad(r1m, r1e)
+    emin = min(r1e, r2e)
+    tot = (r1m << (r1e - emin)) + (r2m << (r2e - emin))
+    return MidRadBall._ceil_rad(tot, emin)
+
+
+def ball_add(a: MidRadBall, b: MidRadBall) -> MidRadBall:
+    prec = min(a.prec_bits, b.prec_bits)
+    if a.mid_m == 0:
+        mm, me, em, ee = MidRadBall._round_mid_with_err(b.mid_m, b.mid_e, prec)
+    elif b.mid_m == 0:
+        mm, me, em, ee = MidRadBall._round_mid_with_err(a.mid_m, a.mid_e, prec)
+    else:
+        emin = min(a.mid_e, b.mid_e)
+        s = (a.mid_m << (a.mid_e - emin)) + (b.mid_m << (b.mid_e - emin))
+        mm, me, em, ee = MidRadBall._round_mid_with_err(s, emin, prec)
+    rm, re = _add_rads(a.rad_m, a.rad_e, b.rad_m, b.rad_e)
+    rm, re = _add_rads(rm, re, em, ee)
+    return MidRadBall(mm, me, rm, re, prec)
+
+
+def ball_sub(a: MidRadBall, b: MidRadBall) -> MidRadBall:
+    neg_b = MidRadBall(-b.mid_m, b.mid_e, b.rad_m, b.rad_e, b.prec_bits)
+    return ball_add(a, neg_b)
+
+
+def ball_mul(a: MidRadBall, b: MidRadBall) -> MidRadBall:
+    prec = min(a.prec_bits, b.prec_bits)
+    mm, me, em, ee = MidRadBall._round_mid_with_err(a.mid_m * b.mid_m, a.mid_e + b.mid_e, prec)
+    # |ma|*rb + |mb|*ra + ra*rb + em
+    t1m, t1e = abs(a.mid_m) * b.rad_m, a.mid_e + b.rad_e
+    t2m, t2e = abs(b.mid_m) * a.rad_m, b.mid_e + a.rad_e
+    t3m, t3e = a.rad_m * b.rad_m, a.rad_e + b.rad_e
+    rm, re = _add_rads(t1m, t1e, t2m, t2e)
+    rm, re = _add_rads(rm, re, t3m, t3e)
+    rm, re = _add_rads(rm, re, em, ee)
+    return MidRadBall(mm, me, rm, re, prec)
+
+
+def ball_dot(xs: Sequence[MidRadBall], ys: Sequence[MidRadBall]) -> MidRadBall:
+    if not xs or len(xs) != len(ys):
+        raise PrecisionContractError("ball_dot requires nonempty equal-length ball sequences")
+    acc = ball_mul(xs[0], ys[0])
+    for x, y in zip(xs[1:], ys[1:]):
+        acc = ball_add(acc, ball_mul(x, y))
+    return acc
+
+
+@dataclass(frozen=True)
+class FixedWidthInterval:
+    """Checked two's-complement N-bit signed integer interval with explicit overflow detection."""
+
+    lo: int
+    hi: int
+    bits: int
+
+    def __post_init__(self) -> None:
+        if any(type(x) is not int for x in (self.lo, self.hi, self.bits)):
+            raise PrecisionContractError("FixedWidthInterval bounds and bits must be exact ints")
+        if self.bits < 2 or self.lo > self.hi:
+            raise PrecisionContractError("require bits >= 2 and lo <= hi")
+        min_v = -(1 << (self.bits - 1))
+        max_v = (1 << (self.bits - 1)) - 1
+        if self.lo < min_v or self.hi > max_v:
+            raise PrecisionContractError(
+                f"interval [{self.lo}, {self.hi}] overflows signed {self.bits}-bit range "
+                f"[{min_v}, {max_v}]"
+            )
+
+    @property
+    def width(self) -> int:
+        return self.hi - self.lo
+
+
+def fixed_width_dot_overflow_check(
+    a_interval: FixedWidthInterval,
+    b_interval: FixedWidthInterval,
+    count: int,
+    accumulator_bits: int,
+) -> FixedWidthInterval:
+    """Prove signed accumulator_bits excludes wraparound/saturation for a length-count dot."""
+    if not isinstance(a_interval, FixedWidthInterval) or not isinstance(
+        b_interval, FixedWidthInterval
+    ):
+        raise PrecisionContractError("inputs must be FixedWidthInterval values")
+    if type(count) is not int or count < 1:
+        raise PrecisionContractError("count must be a positive integer")
+    if type(accumulator_bits) is not int or accumulator_bits < 2:
+        raise PrecisionContractError("accumulator_bits must be an integer >= 2")
+    prods = (
+        a_interval.lo * b_interval.lo,
+        a_interval.lo * b_interval.hi,
+        a_interval.hi * b_interval.lo,
+        a_interval.hi * b_interval.hi,
+    )
+    lo = count * min(prods)
+    hi = count * max(prods)
+    return FixedWidthInterval(lo, hi, accumulator_bits)
+
+
+@dataclass(frozen=True)
+class ErrorFeedbackContract:
+    """Stateful streaming error-feedback quantizer contract (BCIR-FP §2/§5).
+
+    Explicitly tracks residual state version, anti-windup clamp R_max, and replay
+    identity; never claims to recover information lost to input clipping/saturation.
+    """
+
+    name: str
+    quantizer_step: Fraction
+    residual_bits: int
+    max_residual: Fraction
+    state_version: int
+    clipping_loss_recoverable: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise PrecisionContractError("error-feedback contract requires a name")
+        step = _rational(self.quantizer_step, "quantizer_step")
+        rmax = _rational(self.max_residual, "max_residual")
+        if step <= 0 or rmax < 0:
+            raise PrecisionContractError("quantizer_step must be > 0 and max_residual >= 0")
+        if type(self.residual_bits) is not int or self.residual_bits < 4:
+            raise PrecisionContractError("residual_bits must be an integer >= 4")
+        if type(self.state_version) is not int or self.state_version < 1:
+            raise PrecisionContractError("state_version must be an integer >= 1")
+        if self.clipping_loss_recoverable is not False:
+            raise PrecisionContractError(
+                "error feedback cannot claim to recover information lost to saturation clipping"
+            )
+        object.__setattr__(self, "quantizer_step", step)
+        object.__setattr__(self, "max_residual", rmax)
