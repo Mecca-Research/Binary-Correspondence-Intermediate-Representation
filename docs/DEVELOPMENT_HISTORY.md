@@ -289,6 +289,31 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4f: cgen's long enumerators and fragmented lengths.**
+  - **ENUMERATED past 127.** cgen refused any enumerator outside 0..127; a type with one is
+    carried in `int64_t` now, and COER writes X.696 11.4's long form, a count octet and the number
+    signed in the fewest octets. The decoder reads as CANONICAL-OER reads: a long form for 0..127,
+    or in more octets than the number needs, is refused. The ITS byte rule, whose ENUMERATED is
+    one octet, refuses such a type by name.
+  - **Fragmentation.** A count of 16K units or more goes in fragments (X.691 11.9.3.8): 64K, 48K,
+    32K or 16K units after `C4`..`C1`, as many blocks as are left, then the rest after an
+    ordinary length, zero when none is left. cgen's UPER refused every such length; it writes the
+    oracle's octets now for an OCTET STRING, a BIT STRING, a SIZE past 64K and an extension's open
+    type, and reads them into one run of the arena (consecutive allocations of one octet's
+    alignment). An open type's encoding starts in the output's free tail past the most fragment
+    headers the space left could need. A SEQUENCE OF past 16K elements stays `P_E_LIMIT`: its
+    elements vary in size, so no count is known before the last fragment.
+  - **One spelling of a fragmented count.** 11.9.3.8.1 takes as many blocks as are left, up to
+    four, so a fragment of fewer leaves fewer than 16K units and only the final length may
+    follow it. The PER oracle read a second such fragment (two 16K fragments for 32K units); it
+    and cgen refuse it now.
+  - **Found by CI (the ARM runner's libFuzzer).** The ITS codecs' fuzz target held every
+    accepted input to re-encode to itself, and since IF-4f's extension additions an ITS
+    encoding carrying an addition another version added decodes -- the addition skipped, as
+    the oracle skips it -- and re-encodes in this version's spelling. The target holds such
+    an input to the fixed point now (`its_native._FUZZ`), as the IF-4 campaign does; a
+    million local runs found nothing.
+  - **Faults.** `if4.json` IF4-L1 to L4 and IF4-F1 to F4, RED.
 - **2026-12-11 — IF-4f: cgen's extension additions and extension alternatives.** cgen now
   compiles 578 of the 587 types; a NULL root (4) and an untagged CHOICE nested as an alternative
   (5) are what it refuses.

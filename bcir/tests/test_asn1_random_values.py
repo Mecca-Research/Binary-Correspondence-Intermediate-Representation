@@ -596,10 +596,7 @@ def _c_twin_limit(label: str, value) -> bool:
 
 #: What cgen refuses to generate over the corpus, by construct: IF-4's list for the compiled
 #: backend. Read from cgen's own refusals.
-CGEN_CENSUS = frozenset(
-    {"enumeration past 127",
-     "NULL element", "NULL root", "untagged CHOICE alternative"}
-)  # fmt: skip
+CGEN_CENSUS = frozenset({"NULL element", "NULL root", "untagged CHOICE alternative"})
 
 _CGEN_CONSTRUCTS = (
     ("SET/SET OF", r"is a SET/SET OF"),
@@ -607,7 +604,6 @@ _CGEN_CONSTRUCTS = (
     ("open type", r"(open type|OPEN TYPE|OpenType)"),
     ("extension addition", r"extension addition"),
     ("extension alternative", r"extension alternative"),
-    ("enumeration past 127", r"0\.\.127"),
     ("NULL element", r"SEQUENCE OF NULL"),
     ("NULL root", r"is a NULL, which has no C value to name a codec for"),
     # The oracle's own COER/BOER row: X.696 Cor.1 (2017) settles the nested spelling.

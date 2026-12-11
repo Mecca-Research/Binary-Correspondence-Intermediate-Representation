@@ -534,6 +534,7 @@ def _decode_length_and_payload(
 def _decode_unconstrained_count(reader: BitReader, consume) -> int:
     """§11.9.3.6-§11.9.3.8's unconstrained determinant, looping over any fragments."""
     total = 0
+    small = False  # the last fragment was fewer than four blocks
     while True:
         reader.align()
         first = reader.get_bits(8)
@@ -548,6 +549,16 @@ def _decode_unconstrained_count(reader: BitReader, consume) -> int:
         blocks = first & 0x3F
         if not 1 <= blocks <= 4:  # §11.9.3.8 restricts m to 1..4
             raise Asn1Error(f"PER: fragment block count {blocks} outside 1..4")
+        if small:
+            # §11.9.3.8.1 takes as many blocks as the units left allow, up to four: a fragment
+            # of fewer leaves fewer than 16K units, so only the final length may follow it.
+            # Another fragment here is a second spelling of the same count, which this decoder
+            # read and cgen's generated C refuses.
+            raise Asn1Error(
+                "PER 11.9.3.8.1: a fragment follows one of fewer than four blocks; the count "
+                "takes the largest fragments first"
+            )
+        small = blocks < 4
         chunk = blocks * _FRAG_UNIT
         consume(chunk)
         total += chunk

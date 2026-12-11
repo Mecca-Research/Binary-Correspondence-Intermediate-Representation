@@ -57,7 +57,6 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
         "is a NULL": "S ::= NULL",
         "REAL": "S ::= SEQUENCE { a REAL }",
         "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
-        "0..127": "S ::= SEQUENCE { e ENUMERATED { a(0), b(200) } }",
     }
     for name, body in cases.items():
         assert name in _refusal(head + body + "\nEND", "S"), name

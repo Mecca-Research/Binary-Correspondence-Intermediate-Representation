@@ -87,6 +87,12 @@ MAX_DEPTH = 8
 PER_FRAGMENT_UNIT = 16384
 
 
+def _enum_literal(k: "CType", n: int) -> str:
+    """An enumerator's number as a C literal of its type: unsigned in `uint32_t`, signed (and
+    INT64_MIN spelled as an expression) in the long form's `int64_t`."""
+    return _c_int(n) if k.ctype == "int64_t" else f"{n}u"
+
+
 def _bits_check(lv: str) -> str:
     """A BIT STRING value an encoder writes: octets behind any bit, and no padding bit set --
     values.padding_set, which every oracle encoder refuses."""
@@ -433,13 +439,17 @@ class CModel:
         if u == Universal.BOOLEAN:
             return CType("bool", kind, ctype="uint8_t")
         if u == Universal.ENUMERATED:
+            # A number outside 0..127 takes X.696 11.4's long form, a SIGNED number after a
+            # count: the C type is then int64_t, which every such number fits (the oracle's
+            # values are Python ints; one past int64_t is refused when it is written).
             numbers = [n for _name, n in kind.enumeration]
-            if any(n < 0 or n > 127 for n in numbers):
-                raise Asn1Error(
-                    f"cgen: {hint} has an enumerator outside 0..127; X.696 11.4's "
-                    f"long form is not built here"
-                )
-            return CType("enum", kind, ctype="uint32_t", extensible=bool(kind.enum_extensible))
+            wide = any(n < 0 or n > 127 for n in numbers)
+            return CType(
+                "enum",
+                kind,
+                ctype="int64_t" if wide else "uint32_t",
+                extensible=bool(kind.enum_extensible),
+            )
         if u == Universal.INTEGER:
             constraint = getattr(kind, "constraint", None)
             if isinstance(constraint, Extensible) or constraint is None:
@@ -1054,9 +1064,6 @@ static inline P_HOT unsigned P_bits_for(uint64_t range_minus_one) { /* ceil(log2
   while (b < 64u && (range_minus_one >> b) != 0u) b++;
   return b;
 }
-/* An open type is encoded on its own writer in the output's free tail, this far past the
- * cursor, and copied in after its length: the copy's eight-octet stores stay behind its reads. */
-#define P_OPEN_GAP 32u
 /* 11.1: `r` has consumed exactly one complete encoding -- its bits padded with zero bits to
  * an octet, one zero octet when it has none, and nothing after (per.py's _check_complete). */
 static int P_complete(const P_pr *r) {
@@ -1088,6 +1095,59 @@ static inline P_HOT int P_get_ulen(P_pr *r, size_t *n) {
   if (st != P_OK) return st;
   *n = (size_t)(((first & 0x3Fu) << 8) | second);
   if (*n < 128u) return P_E_MALFORMED;              /* the one-octet form was available */
+  return P_OK;
+}
+/* An open type is encoded on its own writer in the output's free tail and copied in after its
+ * length determinants. Each fragment header (11.9.3.8) moves the copy's writes an octet nearer
+ * its reads, so the tail starts past the most headers the space left could need, and eight
+ * octets more for the copy's eight-octet stores. */
+static size_t P_open_gap(const P_pw *w) { return 24u + (size_t)(w->end - w->p) / 16384u; }
+/* 11.9.3.8: a count of 16K units or more is fragmented -- blocks of 64K, 48K, 32K or 16K units,
+ * each after the octet 0xC0|m, as many as the units left allow (11.9.3.8.1), then the rest after
+ * an ordinary length, zero when none is left. The next header written, and `*chunk` units to
+ * follow it; the last has fewer than 16K. */
+static int P_put_frag(P_pw *w, size_t left, size_t *chunk) {
+  if (left >= 16384u) {
+    unsigned m = left >= 65536u ? 4u : (unsigned)(left / 16384u);
+    *chunk = (size_t)m * 16384u;
+    return P_put(w, 0xC0u | m, 8u);
+  }
+  *chunk = left;
+  return P_put_ulen(w, left);
+}
+/* The headers back. A fragment of fewer than four blocks leaves fewer than 64K units, so only
+ * the final length may follow it: another fragment is a second spelling of the count. */
+static int P_get_frag(P_pr *r, size_t *chunk, int *last, int *small) {
+  uint64_t first, second;
+  unsigned m;
+  int st = P_get(r, 8u, &first);
+  if (st != P_OK) return st;
+  if ((first & 0x80u) == 0u) { *chunk = (size_t)first; *last = 1; return P_OK; }
+  if ((first & 0x40u) == 0u) {
+    st = P_get(r, 8u, &second);
+    if (st != P_OK) return st;
+    *chunk = (size_t)(((first & 0x3Fu) << 8) | second);
+    if (*chunk < 128u) return P_E_MALFORMED;          /* the one-octet form was available */
+    *last = 1;
+    return P_OK;
+  }
+  m = (unsigned)(first & 0x3Fu);
+  if (m < 1u || m > 4u || *small) return P_E_MALFORMED;
+  *chunk = (size_t)m * 16384u;
+  *small = m < 4u;
+  *last = 0;
+  return P_OK;
+}
+/* An open type a newer version added: its fragments skipped, octet by octet count. */
+static int P_skip_frag(P_pr *r) {
+  size_t chunk;
+  int last = 0, small = 0, st;
+  while (!last) {
+    st = P_get_frag(r, &chunk, &last, &small);
+    if (st != P_OK) return st;
+    if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;
+    r->pos += 8u * chunk;
+  }
   return P_OK;
 }
 /* 11.7/11.8: semi-constrained and unconstrained whole numbers, as a length then octets. */
@@ -1600,6 +1660,43 @@ class _Emitter:
             out.append(f"if ({flags[i]}) {{\n" + _indent(self._open_enc(helper)) + "}\n")
         return "".join(out)
 
+    def _frag_put(self, total: str, put: str) -> str:
+        """X.691 11.9.3.8: `total` units after length determinants, fragmented from 16K units.
+        `put` writes units [{s}, {s} + {c}) and is formatted with the two locals' names."""
+        s, c = self.t(), self.t()
+        return (
+            f"  {{\n    size_t {s} = 0u, {c};\n    for (;;) {{\n"
+            f"      st = P_put_frag(w, {total} - {s}, &{c});\n      if (st != P_OK) return st;\n"
+            f"      if ({c}) {{\n        st = {put.format(s=s, c=c)};\n"
+            f"        if (st != P_OK) return st;\n      }}\n"
+            f"      {s} += {c};\n      if ({c} < 16384u) break;\n    }}\n  }}\n"
+        )
+
+    def _frag_get(self, lv_p: str, lv_n: str, bits: bool) -> str:
+        """The fragments `_frag_put` writes, read into consecutive arena pieces -- one run, as
+        the arena hands out consecutive allocations of one octet's alignment -- and the run and
+        its count of units put in `lv_p` and `lv_n`."""
+        s, c, last, small, base, piece, nb = (self.t() for _ in range(7))
+        unit = "1u" if bits else "8u"
+        get = f"P_get_bitrun(r, {piece}, {c})" if bits else f"P_get_octets(r, {piece}, {c})"
+        nbytes = f"({c} >> 3) + (({c} & 7u) != 0u)" if bits else c
+        done = f"({s} >> 3)" if bits else s
+        return (
+            f"  {{\n    size_t {s} = 0u, {c};\n    int {last} = 0, {small} = 0;\n"
+            f"    uint8_t *{base} = NULL;\n    while (!{last}) {{\n"
+            f"      st = P_get_frag(r, &{c}, &{last}, &{small});\n"
+            f"      if (st != P_OK) return st;\n"
+            f"      if ({c} > (r->len - r->pos) / {unit}) return P_E_TRUNC;\n"
+            f"      if ({c}) {{\n        size_t {nb} = {nbytes};\n"
+            f"        uint8_t *{piece} = (uint8_t *)P_alloc(a, {nb}, 1u, 1u);\n"
+            f"        if ({piece} == NULL) return P_E_LIMIT;\n"
+            f"        if ({base} == NULL) {base} = {piece};\n"
+            f"        else if ({piece} != {base} + {done}) return P_E_LIMIT; /* not one run */\n"
+            f"        st = {get};\n        if (st != P_OK) return st;\n      }}\n"
+            f"      if ({c} > SIZE_MAX - {s}) return P_E_LIMIT;\n      {s} += {c};\n    }}\n"
+            f"    {lv_p} = {base};\n    {lv_n} = {s};\n  }}\n"
+        )
+
     def _open_enc(self, helper: str) -> str:
         """`helper`'s encoding as an open type (X.696 30, X.691 11.2): under COER written in
         place and its length moved in front of it; under UPER a complete encoding of its own,
@@ -1611,19 +1708,19 @@ class _Emitter:
                 + self._sync_call(f"{helper}({{cur}}, v, depth)", "enc")
                 + f"st = P_oer_wrap(w, {t});\nif (st != P_OK) return st;\n"
             )
-        t = self.t()
+        t, g = self.t(), self.t()
         return (
-            f"{self.W} {t};\n"
-            f"if ((size_t)(w->end - w->p) < P_OPEN_GAP) return P_E_SPACE;\n"
-            f"{t}.start = {t}.p = w->p + P_OPEN_GAP; {t}.end = w->end; {t}.acc = 0u; {t}.n = 0u;\n"
+            f"{self.W} {t};\nsize_t {g} = P_open_gap(w);\n"
+            f"if ((size_t)(w->end - w->p) < {g}) return P_E_SPACE;\n"
+            f"{t}.start = {t}.p = w->p + {g}; {t}.end = w->end; {t}.acc = 0u; {t}.n = 0u;\n"
             f"st = {helper}(&{t}, v, depth);\nif (st != P_OK) return st;\n"
             f"st = P_pw_finish(&{t});\nif (st != P_OK) return st;\n"
-            f"st = P_put_ulen(w, (size_t)({t}.p - {t}.start));\nif (st != P_OK) return st;\n"
-            f"st = P_put_octets(w, {t}.start, (size_t)({t}.p - {t}.start));\n"
-            f"if (st != P_OK) return st;\n"
+            + self._frag_put(
+                f"(size_t)({t}.p - {t}.start)", f"P_put_octets(w, {t}.start + {{s}}, {{c}})"
+            )
         )
 
-    def _open_dec(self, helper: str, length: str) -> str:
+    def _open_dec(self, helper: str, length: str = "") -> str:
         """The open type `_open_enc` writes, `length` octets of it, decoded by `helper` on a
         cursor of its own and held to be exactly one complete encoding: no octet after it
         under COER, X.691 11.1's padding and nothing more under UPER (the oracle's
@@ -1635,13 +1732,11 @@ class _Emitter:
                 f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
                 f"if ({t}.p != {t}.end) return P_E_MALFORMED;\n"
             )
-        b = self.t()
+        b, n = self.t(), self.t()
         return (
-            f"uint8_t *{b} = (uint8_t *)P_alloc(a, {length} ? {length} : 1u, 1u, 1u);\n"
-            f"{self.R} {t};\n"
-            f"if ({b} == NULL) return P_E_LIMIT;\n"
-            f"st = P_get_octets(r, {b}, {length});\nif (st != P_OK) return st;\n"
-            f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {length}; {t}.nbytes = {length};\n"
+            f"const uint8_t *{b} = NULL;\nsize_t {n} = 0u;\n{self.R} {t};\n"
+            + self._frag_get(b, n, bits=False)
+            + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\n"
             f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
             f"st = P_complete(&{t});\nif (st != P_OK) return st;\n"
         )
@@ -1744,21 +1839,17 @@ class _Emitter:
                 "if (x_count > r->len - r->pos) return P_E_TRUNC;\n"
                 "x_map = r->pos;\nr->pos += x_count;\n"
                 "for (x_i = 0u; x_i < x_count; x_i++) {\n"
-                "  size_t x_ol;\n"
                 "  if (!P_bit_at(r, x_map + x_i)) continue;\n"
                 "  x_any = 1u;\n"
-                "  st = P_get_ulen(r, &x_ol);\n  if (st != P_OK) return st;\n"
-                "  if (x_ol > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
                 "  switch (x_i) {\n"
             )
             for i, helper in cases:
                 out.append(
-                    f"  case {i}u: {{\n"
-                    + _indent(_indent(self._open_dec(helper, "x_ol")))
-                    + "  } break;\n"
+                    f"  case {i}u: {{\n" + _indent(_indent(self._open_dec(helper))) + "  } break;\n"
                 )
             out.append(
-                "  default: r->pos += 8u * x_ol; break; /* a newer version's addition: skipped */\n"
+                "  default: /* a newer version's addition: skipped */\n"
+                "    st = P_skip_frag(r);\n    if (st != P_OK) return st;\n    break;\n"
                 "  }\n}\n"
             )
         out.append("if (!x_any) return P_E_MALFORMED;\n")
@@ -1920,11 +2011,7 @@ class _Emitter:
                     )
                     tail = f"r->p += {o};\n"
                 else:
-                    head = (
-                        f"size_t {o};\nst = P_get_ulen(r, &{o});\nif (st != P_OK) return st;\n"
-                        f"if ({o} > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
-                    )
-                    tail = ""
+                    head, tail, o = "", "", ""
                 out.append(
                     "    {\n"
                     + _indent(_indent(head + self._open_dec(helper, o) + tail))
@@ -2406,15 +2493,20 @@ class _Emitter:
         if k.kind == "bool":
             return f"  P_NEED(w, 1);\n  *w->p++ = {lv} ? 0xFFu : 0x00u;\n"
         if k.kind == "enum":
-            # 11.3: an enumerator's NUMBER, one octet for 0..127. An extensible type also
-            # carries a number its root does not name -- one a newer version added -- since the
-            # number itself is on the wire (unlike PER, whose extension index needs the list).
-            check = (
-                f"  if ({lv} > 127u) return P_E_VALUE;\n"
-                if k.extensible
-                else self._enum_check(k, lv)
+            # 11.3/11.4: an enumerator's NUMBER, one octet for 0..127, else a count octet (top
+            # bit set) and the number SIGNED in the fewest octets. An extensible type also carries
+            # a number its root does not name -- one a newer version added -- since the number
+            # itself is on the wire (unlike PER, whose extension index needs the list).
+            check = "" if k.extensible else self._enum_check(k, lv)
+            signed = k.ctype == "int64_t"
+            low = f"{lv} >= 0 && {lv} < 128" if signed else f"{lv} < 128u"
+            value = f"(int64_t){lv}"
+            return check + (
+                f"  if ({low}) {{\n    P_NEED(w, 1);\n    *w->p++ = (uint8_t){lv};\n  }} else {{\n"
+                f"    unsigned k = P_soctets({value});\n    P_NEED(w, 1u + k);\n"
+                f"    *w->p++ = (uint8_t)(0x80u | k);\n"
+                f"    P_store_be(w->p, (uint64_t){value}, k);\n    w->p += k;\n  }}\n"
             )
-            return check + f"  P_NEED(w, 1);\n  *w->p++ = (uint8_t){lv};\n"
         if k.kind == "octfix":
             return (
                 f"  P_NEED(w, {k.size});\n  memcpy(w->p, {lv}.b, {k.size});\n  w->p += {k.size};\n"
@@ -2506,12 +2598,27 @@ class _Emitter:
                 f"return P_E_MALFORMED;\n  {lv} = r->p[0] ? 1u : 0u;\n  r->p++;\n"
             )
         if k.kind == "enum":
-            # The long form (11.4) is refused: every enumerator here is 0..127 (checked at
-            # generation), and a value a newer version numbered above 127 is not carried.
+            # 11.3 and 11.4, as the oracle reads them: a short form, or a long one carrying a
+            # number the short form cannot (31: a long 0..127 is its second spelling) in the
+            # fewest octets; a number past this C type is past what this codec carries.
             check = "" if k.extensible else self._enum_check(k, lv, "P_E_MALFORMED")
+            signed = k.ctype == "int64_t"
+            fits = (
+                ""
+                if signed
+                else f"    if ({t} < 0 || {t} > (int64_t)UINT32_MAX) return P_E_LIMIT;\n"
+            )
             return (
-                f"  P_HAVE(r, 1);\n  if (r->p[0] & 0x80u) return P_E_LIMIT;\n"
-                f"  {lv} = r->p[0];\n  r->p++;\n" + check
+                f"  P_HAVE(r, 1);\n  if ((r->p[0] & 0x80u) == 0u) {{\n    {lv} = r->p[0];\n"
+                f"    r->p++;\n  }} else {{\n    unsigned k = r->p[0] & 0x7Fu;\n    int64_t {t};\n"
+                f"    if (k == 0u) return P_E_MALFORMED;\n    if (k > 8u) return P_E_LIMIT;\n"
+                f"    P_HAVE(r, 1u + k);\n"
+                f"    {t} = (int64_t)(P_load_be(r->p + 1, k) << (64u - 8u * k)) >> (64u - 8u * k);\n"
+                f"    if ({t} >= 0 && {t} < 128) return P_E_MALFORMED;\n"
+                f"    if (P_soctets({t}) != k) return P_E_MALFORMED;\n"
+                + fits
+                + f"    {lv} = ({k.ctype}){t};\n    r->p += 1u + k;\n  }}\n"
+                + check
             )
         if k.kind == "octfix":
             return (
@@ -2578,6 +2685,12 @@ class _Emitter:
             if high is not None and low == high:  # 16.8-16.10: no length; UNALIGNED never aligns
                 _uper_bare_bits(k, high)
                 out += f"  if ({lv}.n != {high}u) return P_E_VALUE;\n"
+            elif high is None or high >= 65536:  # 16.11 with 11.9.3.8: fragmented from 16K bits
+                return (
+                    out
+                    + self._size_check(k, lv, "P_E_VALUE")
+                    + self._frag_put(f"{lv}.n", f"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})")
+                )
             else:  # 16.11: a length counting bits
                 out += self._size_check(k, lv, "P_E_VALUE") + self._per_put_length(
                     f"{lv}.n", low, high
@@ -2606,7 +2719,7 @@ class _Emitter:
             numbers = sorted(n for _name, n in k.asn1.enumeration)
             width = (len(numbers) - 1).bit_length() if len(numbers) > 1 else 0
             out = [self._enum_check(k, lv)]
-            index = self._enum_index_expr(numbers, lv)
+            index = self._enum_index_expr(numbers, lv, k)
             total = width + (1 if k.extensible else 0)
             if total:
                 out.append(
@@ -2621,9 +2734,13 @@ class _Emitter:
             low, high, ext = _size_bounds(k.asn1)
             if ext:
                 raise Asn1Error("cgen: an extensible SIZE is not built for UPER")
+            out = self._size_check(k, lv, "P_E_VALUE") + (
+                f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
+            )
+            if high is None or high >= 65536:  # 17.8 with 11.9.3.8: fragmented from 16K
+                return out + self._frag_put(f"{lv}.n", f"P_put_octets(w, {lv}.p + {{s}}, {{c}})")
             return (
-                self._size_check(k, lv, "P_E_VALUE")
-                + f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
+                out
                 + self._per_put_length(f"{lv}.n", low, high)
                 + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
             )
@@ -2791,6 +2908,10 @@ class _Emitter:
                 _uper_bare_bits(k, high)
                 out = f"  {lv}.n = {high}u;\n"
                 check = ""
+            elif high is None or high >= 65536:  # 16.11 with 11.9.3.8: fragmented from 16K bits
+                return self._frag_get(f"{lv}.p", f"{lv}.n", bits=True) + self._size_check(
+                    k, lv, "P_E_MALFORMED"
+                )
             else:
                 out = self._per_get_length(f"{lv}.n", low, high)
                 check = self._size_check(k, lv, "P_E_MALFORMED")
@@ -2852,7 +2973,7 @@ class _Emitter:
             mask = (1 << width) - 1 if width else 0
             out.append(f"    {t} &= {mask}u;\n    switch ({t}) {{\n")
             for i, n in enumerate(numbers):
-                out.append(f"    case {i}u: {lv} = {n}u; break;\n")
+                out.append(f"    case {i}u: {lv} = {_enum_literal(k, n)}; break;\n")
             out.append("    default: return P_E_MALFORMED;\n    }\n  }\n")
             return "".join(out)
         if k.kind == "octfix":
@@ -2860,6 +2981,10 @@ class _Emitter:
             return f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
         if k.kind == "octvar":  # copied: an unaligned string has no octet slice to point at
             low, high, _ext = _size_bounds(k.asn1)
+            if high is None or high >= 65536:  # 17.8 with 11.9.3.8: fragmented from 16K
+                return self._frag_get(f"{lv}.p", f"{lv}.n", bits=False) + self._size_check(
+                    k, lv, "P_E_MALFORMED"
+                )
             return (
                 self._per_get_length(f"{lv}.n", low, high)
                 + f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
@@ -2934,6 +3059,11 @@ class _Emitter:
                 f"encoding; this compiler builds one for COER and UPER"
             )
         if k.kind == "enum":
+            if k.ctype == "int64_t":
+                raise Asn1Error(
+                    f"cgen: {self.rname} is a byte rule, whose ENUMERATED is one octet; "
+                    f"{k.asn1.name or 'this type'} has an enumerator outside 0..127"
+                )
             return self._enum_check(k, lv) + f"  P_NEED(w, 1);\n  *w->p++ = (uint8_t){lv};\n"
         if k.kind == "octfix":
             return (
@@ -3010,17 +3140,18 @@ class _Emitter:
 
     def _enum_check(self, k: CType, lv: str, status: str = "P_E_VALUE") -> str:
         numbers = sorted(n for _name, n in k.asn1.enumeration)
-        if numbers == list(range(len(numbers))):
+        if numbers == list(range(len(numbers))) and k.ctype != "int64_t":
             return f"  if ({lv} >= {len(numbers)}u) return {status};\n"
-        cases = " && ".join(f"{lv} != {n}u" for n in numbers)
+        cases = " && ".join(f"{lv} != {_enum_literal(k, n)}" for n in numbers)
         return f"  if ({cases}) return {status};\n"
 
-    def _enum_index_expr(self, numbers: list[int], lv: str) -> str:
-        if numbers == list(range(len(numbers))):
+    def _enum_index_expr(self, numbers: list[int], lv: str, k: CType | None = None) -> str:
+        if numbers == list(range(len(numbers))) and (k is None or k.ctype != "int64_t"):
             return lv
         expr = "0u"
         for i, n in reversed(list(enumerate(numbers))):
-            expr = f"({lv} == {n}u ? {i}u : {expr})"
+            literal = _enum_literal(k, n) if k is not None else f"{n}u"
+            expr = f"({lv} == {literal} ? {i}u : {expr})"
         return expr
 
     def _int_check(self, k: CType, lv: str, status: str = "P_E_VALUE") -> str:
@@ -3537,7 +3668,9 @@ class ValueWriter:
         if k.kind == "bool":
             return "1" if value else "0"
         if k.kind in ("int", "enum"):
-            return _c_int(int(value)) if k.kind == "int" else f"{int(value)}u"
+            return (
+                _c_int(int(value)) if k.kind == "int" or k.ctype == "int64_t" else f"{int(value)}u"
+            )
         raise Asn1Error(f"cgen: no initializer for {k.kind}")  # pragma: no cover
 
 

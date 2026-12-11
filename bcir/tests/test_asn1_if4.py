@@ -1607,3 +1607,179 @@ def test_cgens_extension_codecs_survive_a_sanitized_campaign():
         {"e": _EXT_ES[2], "c": ("v", {"q": False}), "l": [("w", b"x" * 30), ("x", 7)]},
     ]
     _campaign(_EXT_SRC, "S", values, runs=200000, tolerant=True)
+
+
+# --- IF-4f: cgen's fragmented lengths -------------------------------------------------------------
+
+_FRAG_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+S ::= SEQUENCE { o OCTET STRING, b BIT STRING, w OCTET STRING (SIZE (0..100000)), ...,
+  x OCTET STRING }
+END
+"""
+_FRAG_DRIVER = r"""#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "t_codec.h"
+@DECLS@
+static const t_S *const VALUES[] = {@REFS@};
+static _Alignas(64) uint8_t arena_mem[1 << 23];
+static uint8_t in[1 << 21], out[1 << 21], again[1 << 21];
+static void hex(const uint8_t *p, size_t n) {
+  size_t i;
+  for (i = 0; i < n; i++) printf("%02x", p[i]);
+  putchar(10);
+}
+int main(int argc, char **argv) {
+  size_t i, len, n;
+  int st;
+  for (i = 0; i < sizeof VALUES / sizeof VALUES[0]; i++) {
+    st = t_uper_encode_S(VALUES[i], out, sizeof out, &len);
+    if (st) printf("ERR %d\n", st); else hex(out, len);
+  }
+  for (i = 1; i < (size_t)argc; i++) {  /* each file: decoded, then re-encoded */
+    FILE *f = fopen(argv[i], "rb");
+    t_S v;
+    t_arena a;
+    if (!f) return 2;
+    n = fread(in, 1, sizeof in, f);
+    fclose(f);
+    a.base = arena_mem; a.cap = sizeof arena_mem; a.used = 0;
+    st = t_uper_decode_S(in, n, &v, &a);
+    if (st) { printf("ERR %d\n", st); continue; }
+    st = t_uper_encode_S(&v, again, sizeof again, &len);
+    printf("%s\n", st == 0 && len == n && memcmp(again, in, n) == 0 ? "SAME" : "DIFF");
+  }
+  return 0;
+}
+"""
+
+
+def test_cgen_fragments_a_length_past_16k_as_the_oracle_does():
+    """X.691 11.9.3.8: a count of 16K units or more goes in fragments -- 64K, 48K, 32K or 16K
+    units after the octet `C4`..`C1`, as many blocks as are left, up to four -- and then the rest
+    after an ordinary length, zero when none is left. cgen's UPER refused every such length
+    (`P_E_LIMIT`); it writes the oracle's octets now, for an OCTET STRING, a BIT STRING (16K
+    bits a block), a SIZE past 64K and an extension addition's open type, and reads them back
+    into one run of the arena. A fragment after one of fewer than four blocks is the second
+    spelling of a count, which the oracle read and both decoders refuse now."""
+    import subprocess
+    import tempfile
+
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.cgen import CModel, ValueWriter, generate
+    from bcir.asn1.values import BitString
+    from bcir.tests.test_asn1_cgen import _CC
+
+    types = compile_module(_FRAG_SRC, "t.asn1").module.types
+    kind = types["S"]
+    sizes = (0, 127, 128, 16383, 16384, 16385, 32768, 49152, 65536, 65537, 147456)
+    values = []
+    for i, n in enumerate(sizes):
+        data = bytes((j * 7 + i) & 0xFF for j in range(n))
+        bits = n * 3 // 2 + 1
+        raw = bytes((j * 13 + 1) & 0xFF for j in range((bits + 7) // 8))
+        unused = -bits % 8
+        if unused:
+            raw = raw[:-1] + bytes([raw[-1] & (0xFF << unused) & 0xFF])
+        value = {"o": data, "b": BitString(raw, unused), "w": data[: min(n, 100000)]}
+        if i % 2:
+            value["x"] = data[: n // 3]
+        values.append(value)
+    want = [per.encode_per(kind, v) for v in values]
+    # Two 16K fragments where one 32K block is the spelling, bit for bit as UPER lays it out
+    # (the length follows the extension bit, unaligned): the only fault in it is the second
+    # fragment, which the oracle reads with that rule taken away.
+    bits = per.BitWriter(U)
+    bits.put_bit(0)  # no addition
+    for _ in range(2):
+        bits.put_bits(0xC1, 8)
+        bits.put_octets(bytes(16384))
+    bits.put_bits(0, 8)  # o's final length
+    bits.put_bits(0, 8)  # b: no bits
+    bits.put_bits(0, 8)  # w: no octets
+    second = bits.to_bytes()
+    message = _refused(lambda: per.decode_per(second, kind), "two 16K fragments")
+    assert "11.9.3.8.1" in message, message
+    if _CC is None:
+        return
+    source = generate(types, ["S"], prefix="t_", rules=[CGEN_UPER])
+    model = CModel(types, ["S"], "t_")
+    writer = ValueWriter(model)
+    decls = ""
+    for i, value in enumerate(values):
+        decls = writer.define(f"t_value{i}", "S", value)
+    driver = _FRAG_DRIVER.replace("@DECLS@", decls).replace(
+        "@REFS@", ", ".join(f"&t_value{i}" for i in range(len(values)))
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in (("t_codec.h", source.header), ("t_codec.c", source.source),
+                           ("main.c", driver)):  # fmt: skip
+            with open(os.path.join(tmp, name), "w") as fh:
+                fh.write(text)
+        files = []
+        for i, octets in enumerate([*want, second]):
+            files.append(os.path.join(tmp, f"in{i}.bin"))
+            with open(files[-1], "wb") as fh:
+                fh.write(octets)
+        binary = os.path.join(tmp, "frag")
+        built = subprocess.run(
+            [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp,
+             os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"), "-o", binary],
+            capture_output=True, text=True, timeout=600,
+        )  # fmt: skip
+        assert built.returncode == 0, built.stderr[-2000:]
+        lines = subprocess.run(
+            [binary, *files], capture_output=True, text=True, timeout=600
+        ).stdout.splitlines()
+    encoded, decoded = lines[: len(values)], lines[len(values) :]
+    for n, got, octets in zip(sizes, encoded, want):
+        assert got == octets.hex(), (n, got[:40], octets.hex()[:40])
+    assert decoded == ["SAME"] * len(values) + ["ERR 3"], decoded
+
+
+_WIDE_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+W ::= ENUMERATED { neg(-200), small(5), big(300), huge(70000) }
+X ::= ENUMERATED { a(0), b(1), ... }
+S ::= SEQUENCE { w W, x X, l SEQUENCE (SIZE (0..3)) OF W }
+END
+"""
+
+
+def test_cgen_writes_an_enumerator_past_127_in_the_long_form():
+    """X.696 11.3-11.4: an enumerator's number, one octet for 0..127, else a count octet with its
+    top bit set and the number SIGNED in the fewest octets. cgen refused any enumerator outside
+    0..127; it carries one in `int64_t` now, writes the oracle's octets under COER and UPER (whose
+    index needs no long form), and reads as CANONICAL-OER reads: a long form for 0..127 or in
+    more octets than the number needs is refused, and an extensible type's number a newer version
+    added is carried."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    types = compile_module(_WIDE_SRC, "t.asn1").module.types
+    values = [{"w": -200, "x": 0, "l": [300, 70000, 5]}, {"w": 5, "x": 1, "l": []},
+              {"w": 70000, "x": 0, "l": [-200]}]  # fmt: skip
+    run = _schema_codec(_WIDE_SRC, "S", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values):
+        coer = oer.encode_oer(types["S"], value, rules=COER).hex()
+        uper = per.encode_per(types["S"], value).hex()
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    reached = set()
+    for name, octets in (("W", "05"), ("W", "8105"), ("W", "82012c"), ("W", "8300012c"),
+                         ("W", "82ff38"), ("W", "06"), ("X", "00"), ("X", "7f"),
+                         ("X", "82012c"), ("X", "8105")):  # fmt: skip
+        (got,) = _schema_codec(_WIDE_SRC, name, [CGEN_COER, CGEN_UPER])(
+            [f"dec coer {_ARENA} {octets}"]
+        )
+        try:
+            oer.decode_oer(types[name], bytes.fromhex(octets), rules=COER)
+            oracle = "OK"
+        except Asn1Error:
+            oracle = "ERR"
+        assert ("OK" if got.startswith("OK") else "ERR") == oracle, (name, octets, got)
+        reached.add(oracle)
+    assert reached == {"OK", "ERR"}

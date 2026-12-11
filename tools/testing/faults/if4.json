@@ -33,7 +33,9 @@
   "bcir.tests.test_asn1_if4:test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
   "bcir.tests.test_asn1_if4:test_cgen_writes_a_primitive_root_as_the_oracle_does",
   "bcir.tests.test_asn1_if4:test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-  "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets"
+  "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets",
+  "bcir.tests.test_asn1_if4:test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+  "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -721,6 +723,62 @@
    "path": "runtime/c/bcir_emit.c",
    "old": "      if (below ? k->value_low.present : k->value_high.present)\n        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n      return 1;\n",
    "new": "      (void)below;\n      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n"
+  },
+  {
+   "label": "IF4-L1 cgen's COER writing a wide enumerator in one octet",
+   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    unsigned k = P_soctets({value});\\n    P_NEED(w, 1u + k);\\n\"\n",
+   "new": "                f\"    unsigned k = 0u;\\n    P_NEED(w, 1u + k);\\n\"\n"
+  },
+  {
+   "label": "IF4-L2 cgen's COER reading a long form for 0..127",
+   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if ({t} >= 0 && {t} < 128) return P_E_MALFORMED;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "IF4-L3 cgen's COER reading a long form in too many octets",
+   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if (P_soctets({t}) != k) return P_E_MALFORMED;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "IF4-L4 cgen writing a negative enumerator as an unsigned literal",
+   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                _c_int(int(value)) if k.kind == \"int\" or k.ctype == \"int64_t\" else f\"{int(value)}u\"\n",
+   "new": "                _c_int(int(value)) if k.kind == \"int\" else f\"{int(value)}u\"\n"
+  },
+  {
+   "label": "IF4-F1 cgen's UPER writing a count past 16K in one length",
+   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (left >= 16384u) {\n",
+   "new": "  if (left >= 16384u && 0) {\n"
+  },
+  {
+   "label": "IF4-F2 cgen reading a fragment after one of fewer than four blocks",
+   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (m < 1u || m > 4u || *small) return P_E_MALFORMED;\n",
+   "new": "  if (m < 1u || m > 4u) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "IF4-F3 PER reading a fragment after one of fewer than four blocks",
+   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+   "path": "bcir/asn1/per.py",
+   "old": "        if small:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "IF4-F4 cgen's UPER taking a BIT STRING fragment's units as octets",
+   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})\")\n",
+   "new": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + {{s}}, {{c}})\")\n"
   }
  ]
 }
