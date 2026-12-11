@@ -1332,3 +1332,52 @@ def test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan
             assert reply.startswith("err 9 "), f"{label} / {name}: {reply}"  # UNSUPPORTED
         else:
             assert reply == "ok " + want.hex(), f"{label} / {name}: {reply}"
+
+
+def test_the_plan_emitters_hold_a_character_to_the_effective_alphabet():
+    """X.691 30.5.4: a character's code is its index in the effective alphabet when renumbered,
+    its natural value otherwise -- and a character outside the alphabet has neither. The Python
+    plan emitter looked a renumbered character up unguarded (KeyError for a NumericString `a`)
+    and spelled a natural one unchecked; the C twin refused an unlisted renumbered character but
+    wrote any natural one, so a PrintableString carried `!` and a VisibleString DEL. Both now
+    refuse what the oracle's `per.char_code` refuses, and write what it writes."""
+    from bcir.asn1.per import PerVariant, encode_per
+    from bcir.frontends.asn1 import compile_module
+
+    types = compile_module(
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP ::= SEQUENCE { s PrintableString }\n"
+        "N ::= SEQUENCE { s NumericString }\nV ::= SEQUENCE { s VisibleString }\n"
+        'F ::= SEQUENCE { s IA5String (FROM ("A".."Z")) }\nEND\n',
+        "t.asn1",
+    ).module.types
+    rows = (("cper-u", EmitRules.CANONICAL_PER_UNALIGNED, PerVariant.UNALIGNED),
+            ("cper-a", EmitRules.CANONICAL_PER_ALIGNED, PerVariant.ALIGNED))  # fmt: skip
+    lines: list[str] = []
+    expect: list[bytes | None] = []
+    for name, good, bad in (("P", "Hi, 42.", "AB!"), ("N", "12 34", "12a"),
+                            ("V", "a~ b", "a\x7f"), ("F", "ABC", "Ab")):  # fmt: skip
+        plan = compile_encode_plan(types[name], module="T", type_name=name)
+        lines.append("plan " + plan.serialize().hex())
+        for driver, rules, variant in rows:
+            want = emit(plan, flatten(plan, {"s": good}), rules=rules)
+            assert want == encode_per(types[name], {"s": good}, variant=variant), (name, driver)
+            lines.append(f"emit {driver} {flatten(plan, {'s': good}).hex()}")
+            expect.append(want)
+            stream = flatten(plan, {"s": bad})
+            try:
+                emit(plan, stream, rules=rules)
+            except Asn1Error as error:
+                assert "alphabet" in str(error) or "repertoire" in str(error), error
+            else:
+                raise AssertionError(f"{name} {driver}: {bad!r} written")
+            lines.append(f"emit {driver} {stream.hex()}")
+            expect.append(None)
+    if not _available():
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = [line for line in _drive(_build(tmp), lines) if line != "ok"]
+    assert len(replies) == len(expect), (len(replies), len(expect))
+    for want, reply in zip(expect, replies):
+        assert reply == ("ok " + want.hex() if want is not None else reply), reply
+        if want is None:
+            assert reply.startswith("err 9 "), reply  # UNSUPPORTED

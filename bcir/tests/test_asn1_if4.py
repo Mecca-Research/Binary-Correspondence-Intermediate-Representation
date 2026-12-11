@@ -859,3 +859,32 @@ def test_cgens_default_codecs_survive_a_sanitized_campaign():
          "h": {"algorithm": Oid((2, 16, 840, 1, 101, 3, 4, 2, 1)), "parameters": b"\x05\x00"}},
     ]  # fmt: skip
     _campaign(_DEFAULT_SRC, "S", values, runs=200000)
+
+
+def test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else():
+    """X.691 30.5.4 on the oracle's PER: the renumbered path looked a character up unguarded,
+    so a NumericString `a` raised KeyError writing, and an unused code (NumericString's 11..15 in
+    four bits, a FROM alphabet's) raised KeyError READING a peer's octets; the natural path held
+    a character only to the type's code range, so PrintableString -- spelled in 7-bit natural
+    codes -- carried `!` and `*` both ways. `per.char_code` and `per.char_of` hold every
+    character to the effective alphabet now, on both paths."""
+    types = compile_module(
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nP ::= PrintableString\nN ::= NumericString\n"
+        'F ::= IA5String (FROM ("A".."Z"))\nV ::= VisibleString\nEND\n',
+        "t.asn1",
+    ).module.types
+    for name, bad in (("N", "12a"), ("F", "Ab"), ("P", "AB!"), ("P", "a*b"), ("V", "a\x7f")):
+        message = _refused(lambda n=name, b=bad: per.encode_per(types[n], b), f"{name} {bad!r}")
+        assert "alphabet" in message or "repertoire" in message, message
+    for name, code, width in (("P", 33, 7), ("N", 15, 4), ("F", 30, 5)):
+        writer = per.BitWriter(U)
+        writer.put_bits(1, 8)
+        writer.put_bits(code, width)
+        message = _refused(
+            lambda n=name, w=writer: per.decode_per(w.to_bytes(), types[n]), f"{name} code {code}"
+        )
+        assert "alphabet" in message, message
+    for name, good in (("P", "Hello, World."), ("N", "12 34"), ("F", "ABC"), ("V", "a~ b")):
+        for variant in (U, A):
+            octets = per.encode_per(types[name], good, variant=variant)
+            assert per.decode_per(octets, types[name], variant=variant) == good

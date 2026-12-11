@@ -289,6 +289,20 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4e's first step: every PER string held to its effective alphabet.**
+  Building cgen's strings meant reading the oracle's X.691 §30.5.4 code path closely. It had
+  three defects:
+  - a renumbered alphabet looked a character up unguarded, so a NumericString carrying `a`
+    raised KeyError while encoding;
+  - an unused code (NumericString's 11..15 in four bits, a `FROM` alphabet's) raised KeyError
+    while decoding a peer's octets;
+  - the natural-code path held a character only to the type's code range, so PrintableString,
+    spelled in 7-bit natural codes, carried `!` and `*` both ways.
+
+  `per.char_code` and `per.char_of` hold every character to the effective alphabet now. The
+  plan emitter shared the unguarded lookup, and its C twin wrote any natural code (a
+  VisibleString DEL, a PrintableString `!`); both take the same check. `if4.json` IF4-A1 to A3
+  and `per-alphabet.json` PA1 to PA3, RED.
 - **2026-12-11 — IF-4d: cgen's DEFAULT.** cgen now compiles 190 of the 587 types.
   - **The model.** A DEFAULT member's C value is held always: no `has_` flag, and an absent
     component is its default.

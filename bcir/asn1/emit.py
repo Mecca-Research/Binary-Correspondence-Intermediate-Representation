@@ -964,7 +964,7 @@ def _per_octets(writer, node: EncodeNode, data: bytes) -> None:
 
 def _per_known_multiplier(writer, node: EncodeNode, text: str) -> None:
     """§30.5: one of the known-multiplier character types."""
-    from .per import _64K, _encode_length_and_payload, char_bits_for, default_alphabet
+    from .per import _64K, _encode_length_and_payload, char_bits_for, char_code, default_alphabet
 
     alphabet = node.constraint.alphabet if node.constraint else ""
     effective = alphabet or default_alphabet(node.universal)
@@ -980,7 +980,11 @@ def _per_known_multiplier(writer, node: EncodeNode, text: str) -> None:
         if upper is None or upper * bits > 16:
             writer.align()
         for character in text[start:stop]:
-            writer.put_bits(forward[character] if forward else ord(character), bits)
+            # §30.5.4: the one check every PER writer makes (per.char_code): an unlisted
+            # character raised KeyError here, and a natural code went unchecked
+            writer.put_bits(
+                char_code(node.universal, effective, forward, character, "string"), bits
+            )
 
     if upper is not None and lower == upper and upper < _64K:
         if count != upper:

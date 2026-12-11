@@ -619,6 +619,61 @@ def char_bits_for(
     return bits, forward, {v: k for k, v in forward.items()}
 
 
+def char_code(universal: int, alphabet: str | None, forward: dict, ch: str, what: str) -> int:
+    """§30.5.4: one character's code -- its index in the effective alphabet when renumbered, its
+    natural value otherwise -- or a refusal for a character the alphabet does not hold. The one
+    check every PER string writer makes (this rail and E1's plan emitter). A renumbered alphabet
+    looked the character up unguarded, so a NumericString carrying `a` raised KeyError; and the
+    natural path held a character only to the type's code RANGE, so PrintableString, whose 74
+    characters are spelled in their 7-bit natural codes, carried `!` and `*` (IF-4e)."""
+    if forward:
+        code = forward.get(ch)
+        if code is None:
+            raise Asn1Error(
+                f"{what}: character {ch!r} is outside the effective permitted alphabet "
+                f"(X.691 30.5.4)"
+            )
+        return code
+    code = ord(ch)
+    low, high = _KNOWN_MULTIPLIER[universal]
+    if not low <= code <= high:
+        raise Asn1Error(
+            f"{what}: character {ch!r} (code {code}) is outside the type's repertoire {low}..{high}"
+        )
+    if alphabet is not None and ch not in alphabet:
+        raise Asn1Error(
+            f"{what}: character {ch!r} is outside the effective permitted alphabet (X.691 30.5.4)"
+        )
+    return code
+
+
+def char_of(universal: int, alphabet: str | None, back: dict, raw: int, what: str) -> str:
+    """The decoding half of `char_code`: a code read off the wire as its character, or a
+    refusal. A renumbered alphabet's unused codes (NumericString's 11..15 in four bits) raised
+    KeyError on a peer's input, and natural codes inside the type's range but outside its
+    alphabet (`!` to a PrintableString) were read as characters the type does not hold."""
+    if back:
+        ch = back.get(raw)
+        if ch is None:
+            raise Asn1Error(
+                f"{what}: character code {raw} names no character of the effective permitted "
+                f"alphabet (X.691 30.5.4)"
+            )
+        return ch
+    low, high = _KNOWN_MULTIPLIER[universal]
+    if not low <= raw <= high:
+        raise Asn1Error(
+            f"{what}: character code {raw} is outside the type's repertoire {low}..{high}"
+        )
+    ch = chr(raw)
+    if alphabet is not None and ch not in alphabet:
+        raise Asn1Error(
+            f"{what}: character code {raw} is outside the effective permitted alphabet "
+            f"(X.691 30.5.4)"
+        )
+    return ch
+
+
 def default_alphabet(universal: int) -> str | None:
     """The repertoire X.680 §43 fixes for a type whose constraint restricts nothing.
 
@@ -825,7 +880,7 @@ def _decode_octets(reader: BitReader, kind) -> bytes:
 def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> None:
     """§30.5: one of the six known-multiplier types."""
     bits, forward, _ = _char_bits(kind, writer.variant)
-    _low, _high = _KNOWN_MULTIPLIER[kind.universal]
+    alphabet = _alphabet_of(kind)
     lower, upper, extensible = _size_bounds(kind)
     count = len(text)
     # §30.4: zero when the value is within the extension root, one otherwise. Outside, the
@@ -842,21 +897,10 @@ def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> N
         elif upper is None:
             writer.align()
         for ch in text[start:stop]:
-            if forward:
-                writer.put_bits(forward[ch], bits)
-                continue
-            # §30.5.4 a)'s NATURAL code path. `forward` is empty here, so nothing consulted
-            # the type's repertoire and the only test was whether the code fit `bits` -- which
-            # let an unconstrained VisibleString carry the control characters below space and
-            # DEL, though _KNOWN_MULTIPLIER states its range as 32..126. The permitted-alphabet
-            # path (b) never had the gap, because renumbering can only spell what it listed.
-            code = ord(ch)
-            if not _low <= code <= _high:
-                raise Asn1Error(
-                    f"{kind.name}: character {ch!r} (code {code}) is outside the type's "
-                    f"repertoire {_low}..{_high}"
-                )
-            writer.put_bits(code, bits)
+            # §30.5.4: renumbered or natural, the character is held to the effective alphabet
+            # (the natural path checked only the code range, so an unconstrained VisibleString
+            # carried the control characters below space, and PrintableString `!`).
+            writer.put_bits(char_code(kind.universal, alphabet, forward, ch, kind.name), bits)
 
     if upper is not None and lower == upper and upper < _64K:
         if count != upper:
@@ -869,7 +913,7 @@ def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> N
 
 def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
     bits, _, back = _char_bits(kind, reader.variant)
-    low, high = _KNOWN_MULTIPLIER[kind.universal]
+    alphabet = _alphabet_of(kind)
     lower, upper, extensible = _size_bounds(kind)
     extended = bool(extensible and reader.get_bit())
     if extended:
@@ -880,21 +924,10 @@ def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
         if upper is None or upper * bits > 16:
             reader.align()
         for _ in range(count):
+            # Checked here rather than after the fact, so the reader stops at the offending
+            # character: an unused code, or one outside the effective alphabet.
             raw = reader.get_bits(bits)
-            if back:
-                out.append(back[raw])
-                continue
-            # The decoding half of the same §30.5.4 a) gap: the natural-code path built a
-            # character from any code the bit-field could hold, so a peer could send 0x7f to
-            # an unconstrained VisibleString and get DEL back out of a type whose repertoire
-            # stops at 126. Checked here rather than after the fact so the reader stops at
-            # the offending character.
-            if not low <= raw <= high:
-                raise Asn1Error(
-                    f"{kind.name}: character code {raw} is outside the type's repertoire "
-                    f"{low}..{high}"
-                )
-            out.append(chr(raw))
+            out.append(char_of(kind.universal, alphabet, back, raw, kind.name))
 
     if upper is not None and lower == upper and upper < _64K:
         if upper:

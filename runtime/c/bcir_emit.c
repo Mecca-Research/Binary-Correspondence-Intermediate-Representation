@@ -2374,6 +2374,12 @@ typedef struct per_payload {
   unsigned char_bits;       /* 30.5's bits per character */
   const uint8_t *char_map;  /* 30.5.4 b)'s renumbering, or null for the natural code */
   unsigned char_map_len;
+  /* The natural code's check: the type's range, then the effective alphabet when there is one
+   * (a PrintableString's 74 characters, a FROM constraint's) -- per.py's `char_code`. The
+   * natural path checked neither, so a VisibleString carried DEL and a PrintableString `!`. */
+  unsigned char_low, char_high;
+  const uint8_t *alphabet;
+  unsigned alphabet_len;
   int align_chars;          /* 30.5.6/30.5.7's alignment decision, made by the caller */
 } per_payload;
 
@@ -2395,6 +2401,14 @@ static int per_emit_payload(emit_ctx *c, const per_payload *pay, uint64_t start,
         if (pay->char_map[k] == pay->data[i]) { found = k; break; }
       if (found == pay->char_map_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       value = found;
+    } else {
+      if (value < pay->char_low || value > pay->char_high) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      if (pay->alphabet) {
+        unsigned k;
+        for (k = 0; k < pay->alphabet_len; k++)
+          if (pay->alphabet[k] == pay->data[i]) break;
+        if (k == pay->alphabet_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      }
     }
     if (!put_bits(c, (uint64_t)value, pay->char_bits)) return 0;
   }
@@ -2465,11 +2479,12 @@ static int per_known_multiplier(uint32_t universal, unsigned *low, unsigned *hig
  * a) keeps the natural code value when it fits in `b` bits; b) renumbers the permitted
  * characters 0..N-1 in canonical order. Doing the fit test explicitly is what makes
  * IA5String cost 7 bits unaligned while a FROM("0".."9") alphabet costs 4. */
-static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, unsigned *bits,
-                          const uint8_t **map, unsigned *map_len) {
+static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, per_payload *pay) {
   unsigned low = 0, high = 0, count, widest = 0, i;
   const char *alphabet = 0;
   unsigned alphabet_len = 0;
+  unsigned *bits = &pay->char_bits, *map_len = &pay->char_map_len;
+  const uint8_t **map = &pay->char_map;
 
   *map = 0;
   *map_len = 0;
@@ -2485,6 +2500,10 @@ static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, unsigne
     alphabet_len = (unsigned)(sizeof(per_printable_alphabet) - 1u);
   }
 
+  pay->char_low = low;
+  pay->char_high = high;
+  pay->alphabet = (const uint8_t *)alphabet;
+  pay->alphabet_len = alphabet_len;
   count = alphabet ? alphabet_len : (high - low + 1u);
   *bits = bits_for_range((uint64_t)count);
   if (c->per_aligned && *bits) {
@@ -2648,6 +2667,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           pay.kind = PER_PAY_OCTETS;
           pay.data = data;
           pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
           { if (!per_length_and_payload(c, count, lower, has_upper, upper, &pay)) return 0; break; }   /* 17.8 */
         }
         case BCIR_EMIT_STRING: {
@@ -2662,6 +2682,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
             pay.kind = PER_PAY_OCTETS;
             pay.data = data;
             pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
             { if (!per_length_and_payload(c, count, 0, 0, 0, &pay)) return 0; break; }
           }
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
@@ -2670,7 +2691,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;
           pay.kind = PER_PAY_CHARS;
           pay.data = data;
-          per_char_bits(c, node_p, &pay.char_bits, &pay.char_map, &pay.char_map_len);
+          per_char_bits(c, node_p, &pay);
           /* 30.5.6/30.5.7: align only when the whole field could exceed 16 bits. */
           pay.align_chars = (!has_upper) || (upper * pay.char_bits > 16u);
           if (has_upper && lower == upper && upper < PER_64K) {
@@ -2703,6 +2724,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
             pay.kind = PER_PAY_OCTETS;
             pay.data = body;
             pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
             { if (!per_length_and_payload(c, (uint64_t)size, 0, 0, 0, &pay)) return 0; break; }
           }
         }

@@ -21,6 +21,7 @@
   "bcir.tests.test_asn1_if4:test_cgens_set_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_if4:test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
   "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
+  "bcir.tests.test_asn1_if4:test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
  ],
  "faults": [
@@ -310,6 +311,27 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        return f\"(({lv}) != 0u) == (({m.default_sym}) != 0u)\"\n",
    "new": "        return f\"({lv}) == ({m.default_sym}) + 1u\"\n"
+  },
+  {
+   "label": "IF4-A1 PER spelling a natural code outside the effective alphabet",
+   "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+   "path": "bcir/asn1/per.py",
+   "old": "    if alphabet is not None and ch not in alphabet:\n        raise Asn1Error(\n            f\"{what}: character {ch!r} is outside the effective permitted alphabet (X.691 30.5.4)\"\n        )\n    return code\n",
+   "new": "    return code\n"
+  },
+  {
+   "label": "IF4-A2 PER reading an unused renumbered code unguarded",
+   "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+   "path": "bcir/asn1/per.py",
+   "old": "        ch = back.get(raw)\n",
+   "new": "        ch = back[raw]\n"
+  },
+  {
+   "label": "IF4-A3 PER reading a natural code outside the effective alphabet",
+   "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+   "path": "bcir/asn1/per.py",
+   "old": "    ch = chr(raw)\n    if alphabet is not None and ch not in alphabet:\n",
+   "new": "    ch = chr(raw)\n    if False:\n"
   }
  ]
 }
