@@ -418,6 +418,11 @@ boot add deployment/ownership obligations; they do not wait for every format or 
 framework performance victory. Broader formats may move earlier when a real client requires
 them and their entry gates pass.
 
+The proposed [language and systems roadmap](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) (2026-12-11)
+builds on this program without reordering it. Its BENCH-n slices add a format coverage matrix and
+whole-workload experiments on SI-06's frontier rules, and its FMEM-4 applies query pushdown to
+encoded inactive memory. None of it adds a codec or a claim here.
+
 ## 10. Conformance and performance qualification
 
 All SI experiments below are **planned**. This update runs no new codec, IPC, cryptographic

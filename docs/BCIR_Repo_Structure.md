@@ -159,6 +159,7 @@ The root of `docs/` is intentionally small and cross-cutting:
 | `BCIR_MACHINE_CODE_HAL_ISA_AUDIT.md` | Cross-cutting MC1–MC15 backend/HAL gap register |
 | `BCIR_NATIVE_OBJECT_GATE.md` | GO/STOP decision for any native instruction selector |
 | `RELEASE_NOTES_0.3b.md` | Unreleased draft; not a current-version declaration |
+| `BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md` | Proposed companion roadmap: program transformation, reflection, networking layers, federated memory, virtual environments, benchmarks |
 
 Subdirectories have one clear subject:
 
