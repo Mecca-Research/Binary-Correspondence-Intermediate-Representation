@@ -289,6 +289,22 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — The PER plan rail holds a SIZE past 64K.** X.691 §11.9.3.3's constrained
+  length is for an upper bound below 64K. At or past it (§11.9.1) the unconstrained form applies,
+  and the count is still held to the SIZE.
+  - **The encoders.** Both plan emitters, `emit.py` and its C twin `bcir_emit.c`, passed every
+    upper bound to the constrained form. So `SIZE (0..65536)` wrote a 17-bit length where the
+    oracle writes `03`, for an OCTET STRING, a known-multiplier string and a SEQUENCE OF alike.
+    The C twin also held no count below a lower bound on the unconstrained path. One step,
+    `_per_size_hold` and `per_size_hold`, now holds the count to the SIZE's own root, writes the
+    extension bit and makes the length's range one §11.9 can use.
+  - **The decoder.** The plan-driven decoder (`bcir_per_plan.c`) read a VAR_OCTETS field's `lb`
+    only for the constrained form. Its builder (`native_bench.per_fields_for`) wrote `lb` as zero
+    and no `ub` wherever the upper bound was absent or past 64K, so three octets read as a `SIZE
+    (5..MAX)` string the oracle refuses. The builder writes the SIZE whole now (`lb`, and `ub`
+    under `BCIR_PER_B_CONSTRAINED`), and the decoder holds it on every form.
+  - **Verification.** Witnesses in `test_c_emit` and `test_c_per_plan`; `per-plan-size.json`, 7
+    faults, RED; 300,000 libFuzzer runs on each of the two targets under ASan and UBSan.
 - **2026-12-11 — IF-4c's first step: one SET OF order for every canonical rail.** A SET OF
   is unordered, so a canonical encoding fixes the order: each element's own encoding, ascending,
   the shorter zero-padded (X.690 §11.6, X.696 §31.8, CANONICAL-PER). Every encoder sorted, and

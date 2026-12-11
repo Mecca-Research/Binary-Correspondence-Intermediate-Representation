@@ -28,7 +28,7 @@ from bcir.asn1.codec import NULL, Oid
 from bcir.asn1.emit import EmitRules, emit, flatten
 from bcir.asn1.encode_plan import PLAN_VERSION, compile_encode_plan
 from bcir.asn1.schema import Choice, Component, Primitive, Sequence, SequenceOf
-from bcir.asn1.tags import Universal
+from bcir.asn1.tags import Asn1Error, Universal
 from bcir.toolchain import BuildFailed
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -1262,3 +1262,73 @@ def test_the_walks_carry_their_state_alike_through_every_rule():
             assert bytes.fromhex(reply[3:]) == want, label
         else:
             assert reply == want, f"{label}: {reply!r}"
+
+
+def test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan_rails():
+    """X.691 §11.9.3.3's constrained length is for an upper bound BELOW 64K; at or past it
+    (§11.9.1) the unconstrained form applies, though the count is still held to the SIZE. Both
+    plan rails passed every upper bound to the constrained form, so `SIZE (0..65536)` wrote a
+    17-bit length where the oracle writes `03`, for an OCTET STRING, a known-multiplier string
+    and a SEQUENCE OF alike; and the C twin held no count below a lower bound on the
+    unconstrained path. Here 65535, 65536 and 70000: the Python rail against the oracle on all
+    four PER rows, the twin against the Python rail, and a count outside the SIZE refused by
+    both."""
+    from bcir.asn1.per import PerRules, PerVariant, encode_per
+    from bcir.frontends.asn1 import compile_module
+
+    rows = {
+        "cper-a": (PerVariant.ALIGNED, PerRules.CANONICAL),
+        "cper-u": (PerVariant.UNALIGNED, PerRules.CANONICAL),
+        "bper-a": (PerVariant.ALIGNED, PerRules.BASIC),
+        "bper-u": (PerVariant.UNALIGNED, PerRules.BASIC),
+    }
+    lines: list[str] = []
+    expect: list[tuple[str, str, bytes | None]] = []
+    for ub in (65535, 65536, 70000):
+        types = compile_module(
+            f"W DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE {{ o OCTET STRING (SIZE "
+            f"(0..{ub})), l SEQUENCE (SIZE (0..{ub})) OF BOOLEAN, v VisibleString (SIZE "
+            f"(0..{ub})) }}\nLow ::= SEQUENCE {{ o OCTET STRING (SIZE (5..{ub})) }}\nEND\n",
+            "w.asn1",
+        ).module.types
+        value = {"o": b"abc", "l": [True], "v": "hi"}
+        plan = compile_encode_plan(types["S"], module="W", type_name="S")
+        stream = flatten(plan, value)
+        lines.append("plan " + plan.serialize().hex())
+        for rules, name in _RULES:
+            if name not in rows:
+                continue
+            variant, per_rules = rows[name]
+            want = emit(plan, stream, rules=rules)
+            oracle = encode_per(types["S"], value, variant=variant, rules=per_rules)
+            assert want == oracle, (ub, name, want.hex(), oracle.hex())
+            lines.append(f"emit {name} {stream.hex()}")
+            expect.append((f"S {ub}", name, want))
+        # three octets under `SIZE (5..ub)`: outside the type on every row and both rails
+        low = compile_encode_plan(types["Low"], module="W", type_name="Low")
+        free = compile_encode_plan(
+            _seq(Component("o", Primitive(Universal.OCTET_STRING, "O"))), module="W", type_name="F"
+        )
+        short = flatten(free, {"o": b"abc"})
+        lines.append("plan " + low.serialize().hex())
+        for rules, name in _RULES:
+            if name not in rows:
+                continue
+            try:
+                emit(low, short, rules=rules)
+            except Asn1Error as error:
+                assert "11.9" in str(error), error
+            else:
+                raise AssertionError(f"{ub} {name}: three octets written under SIZE (5..{ub})")
+            lines.append(f"emit {name} {short.hex()}")
+            expect.append((f"Low {ub}", name, None))
+    if not _available():
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = [line for line in _drive(_build(tmp), lines) if line != "ok"]
+    assert len(replies) == len(expect), f"{len(replies)} replies for {len(expect)} cases"
+    for (label, name, want), reply in zip(expect, replies):
+        if want is None:
+            assert reply.startswith("err 9 "), f"{label} / {name}: {reply}"  # UNSUPPORTED
+        else:
+            assert reply == "ok " + want.hex(), f"{label} / {name}: {reply}"

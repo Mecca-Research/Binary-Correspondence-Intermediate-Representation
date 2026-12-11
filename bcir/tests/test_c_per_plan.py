@@ -438,3 +438,61 @@ def test_sixteen_six_short_strings_decode_in_both_variants() -> None:
             _endbit, values = _parse(line)
             _p, _i, _offset, length, bit_offset = values[1]
             assert _bits(raw, bit_offset, length) == b"hi", variant.value
+
+
+def test_a_size_holds_on_every_length_form_with_the_builders_own_fields() -> None:
+    """X.691 §11.9's constrained length carries a SIZE only below 64K; the SIZE holds at every
+    length all the same. The plan decoder read `lb` only for the constrained form, and the plan
+    builder (`native_bench.per_fields_for`) wrote `lb` as zero and no `ub` wherever the upper
+    bound was absent or at least 64K -- so three octets read as a `SIZE (5..MAX)` or
+    `SIZE (5..70000)` string the oracle refuses. The builder writes the SIZE whole now (`lb`,
+    and `ub` under BCIR_PER_B_CONSTRAINED) and the decoder holds it on every form; here through
+    the builder's own fields, against the oracle's verdict."""
+    from bcir.asn1 import native_bench
+    from bcir.asn1.encode_plan import compile_encode_plan
+    from bcir.asn1.per import decode_per
+    from bcir.asn1.values import Asn1Error
+    from bcir.frontends.asn1 import compile_module
+
+    types = compile_module(
+        "W DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+        "A ::= SEQUENCE { o OCTET STRING (SIZE (5..MAX)) }\n"
+        "B ::= SEQUENCE { o OCTET STRING (SIZE (5..70000)) }\n"
+        "C ::= SEQUENCE { o OCTET STRING (SIZE (2..10)) }\n"
+        "Free ::= SEQUENCE { o OCTET STRING }\nEND\n",
+        "w.asn1",
+    ).module.types
+    fields = {
+        n: native_bench.per_fields_for(compile_encode_plan(types[n], module="W", type_name=n))
+        for n in "ABC"
+    }
+    assert fields["A"] == _field(_VAR_OCTETS, lb=5)  # no upper bound: the unconstrained form
+    assert fields["B"] == _field(_VAR_OCTETS, bounds=_CONSTRAINED, lb=5, ub=70000)
+    assert fields["C"] == _field(_VAR_OCTETS, bounds=_CONSTRAINED, lb=2, ub=10, fixed=10)
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = _build(tmp)
+        if binary is None:
+            return  # no C compiler on this host
+        lines, verdicts = [], []
+        for variant, aligned in ((PerVariant.UNALIGNED, 0), (PerVariant.ALIGNED, 1)):
+            for name in "AB":
+                for payload in (b"abc", b"abcde", b"abcdefgh"):
+                    # the unconstrained form, which both types take: a count and the octets
+                    raw = encode_per(types["Free"], {"o": payload}, variant=variant)
+                    try:
+                        decode_per(raw, types[name], variant=variant)
+                        verdicts.append("OK")
+                    except Asn1Error:
+                        verdicts.append("ERR 2")  # BCIR_PER_RANGE: outside the type
+                    lines.append(f"sequence {raw.hex()} {aligned} 0 {fields[name]}")
+        replies = _run(binary, lines)
+        assert [r.split()[0] if r.startswith("OK") else r for r in replies] == verdicts, (
+            replies,
+            verdicts,
+        )
+        assert verdicts.count("ERR 2") == 4, verdicts  # `abc` under A and B, both variants
+        # The SIZE's own upper bound, held where 11.9's range is not: a hand-built field whose
+        # constrained length is off (`fixed` 0) still refuses four octets past `ub` 3.
+        raw = encode_per(types["Free"], {"o": b"abcd"}, variant=PerVariant.UNALIGNED)
+        field = _field(_VAR_OCTETS, bounds=_CONSTRAINED, lb=0, ub=3)
+        assert _run(binary, [f"sequence {raw.hex()} 0 0 {field}"]) == ["ERR 2"]

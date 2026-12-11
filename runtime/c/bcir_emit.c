@@ -2264,6 +2264,25 @@ static void per_size_bounds(const emit_ctx *c, const bcir_emit_node *node, uint6
   *extensible = k->size_extensible;
 }
 
+/* 11.9.1 with 16.6, 17.3, 20.4 and 30.4, per.py's `_size_extension_bit` and emit.py's `_per_size_hold`: the count held
+ * to the SIZE's own root -- an extensible SIZE writes its bit, zero inside the root and one outside it, and then reads
+ * as unconstrained; a count outside a SIZE with no marker is refused -- and then the length's range made one 11.9 can
+ * use: an upper bound at or past 64K is none (11.9.3.3's constrained form is for one below it). This passed every
+ * upper bound to the constrained form, so `SIZE (0..65536)` wrote a 17-bit length where the oracle writes the
+ * unconstrained one; and it held no count below the lower bound on the unconstrained path. */
+static int per_size_hold(emit_ctx *c, uint64_t count, uint64_t *lower, int *has_upper, uint64_t *upper,
+                         int extensible) {
+  int inside = count >= *lower && (!*has_upper || count <= *upper);
+  if (extensible) {
+    put_bit(c, inside ? 0 : 1);
+    if (!inside) { *lower = 0; *has_upper = 0; }
+  } else if (!inside) {
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  if (*has_upper && *upper >= PER_64K) *has_upper = 0;
+  return 1;
+}
+
 /* 23.2's sort key for one CHOICE alternative: its outer tag, class first. An untagged alternative uses its type's own
  * tag, and 23.3 gives an untagged nested CHOICE the smallest tag among ITS alternatives -- the smallest key of the
  * alternatives it reaches, so the walk takes the least of every tagged or non-CHOICE alternative it meets below one,
@@ -2619,11 +2638,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           per_payload pay;
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);                      /* 17.3 */
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;   /* 17.3, 11.9.1 */
           if (has_upper && lower == upper) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
             if (upper == 0) break;                        /* 17.5 */
@@ -2650,14 +2665,9 @@ static int per_node(emit_ctx *c, uint32_t root) {
             { if (!per_length_and_payload(c, count, 0, 0, 0, &pay)) return 0; break; }
           }
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            /* 30.4. The permitted ALPHABET still applies outside the root: 10.3.11 makes an
-             * extensible alphabet not PER-visible at all, and a non-extensible one is
-             * unaffected by a SIZE marker. */
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          /* 30.4. The permitted ALPHABET still applies outside the root: 10.3.11 makes an extensible alphabet not
+           * PER-visible at all, and a non-extensible one is unaffected by a SIZE marker. */
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;
           pay.kind = PER_PAY_CHARS;
           pay.data = data;
           per_char_bits(c, node_p, &pay.char_bits, &pay.char_map, &pay.char_map_len);
@@ -2727,11 +2737,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           if (node_p->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
           if (!bound_elements(c, (uint32_t)node_p->element, count)) return 0;
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);                      /* 20.4 */
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;   /* 20.4, 11.9.1 */
           if (has_upper && lower == upper && upper < PER_64K) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);   /* 20.5: no determinant */
             stop = count;

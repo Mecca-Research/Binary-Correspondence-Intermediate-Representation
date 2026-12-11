@@ -740,6 +740,28 @@ def _per_size_bounds(node: EncodeNode) -> tuple[int, int | None, bool]:
     return low, high, constraint.size_extensible
 
 
+def _per_size_hold(writer, node: EncodeNode, count: int) -> tuple[int, int | None]:
+    """The count held to the SIZE's own root and the length's range §11.9 can use, as per.py's
+    `_size_extension_bit` holds them: an extensible SIZE takes its bit (§16.6, §17.3, §20.4,
+    §30.4), zero inside the root and one outside it, and then reads as unconstrained; a count
+    outside a SIZE with no marker is refused; and an upper bound at or past 64K is no range for
+    a length (§11.9.1, §11.9.3.3's constrained form is for one below it), though the count was
+    held to it first. The plan rail passed that bound to the constrained form, so `SIZE
+    (0..65536)` wrote a 17-bit length where the oracle writes the unconstrained one, and the C
+    twin (`per_size_hold`) did the same."""
+    from .per import _64K
+
+    lower, upper, extensible = _per_size_bounds(node)
+    inside = count >= lower and (upper is None or count <= upper)
+    if extensible:
+        writer.put_bit(0 if inside else 1)
+        if not inside:
+            return 0, None
+    elif not inside:
+        raise Asn1Error(f"PER 11.9: {count} unit(s) is outside the SIZE ({lower}..{upper})")
+    return lower, (upper if upper is not None and upper < _64K else None)
+
+
 def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
     """One node's field-list. `writer` is `per.BitWriter`, whose variant carries the padding rule."""
     # §11.9.3.4's normally small LENGTH is deliberately absent: it spells §19.8's extension
@@ -847,12 +869,7 @@ def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
         return
     if kind == "sequence-of":
         count = reader.u32()
-        lower, upper, extensible = _per_size_bounds(node)
-        if extensible:
-            inside = count >= lower and (upper is None or count <= upper)
-            writer.put_bit(0 if inside else 1)  # §20.4
-            if not inside:
-                lower, upper = 0, None
+        lower, upper = _per_size_hold(writer, node, count)  # §20.4, §11.9.1
         if upper is not None and lower == upper and upper < _64K:
             if count != upper:
                 raise Asn1Error(f"expected exactly {upper} components (X.691 §20.5)")
@@ -922,13 +939,8 @@ def _per_octets(writer, node: EncodeNode, data: bytes) -> None:
     """§17: octet strings. A fixed short length stays unaligned; the rest take a length."""
     from .per import _64K, _encode_length_and_payload
 
-    lower, upper, extensible = _per_size_bounds(node)
     count = len(data)
-    if extensible:
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)  # §17.3
-        if not inside:
-            lower, upper = 0, None
+    lower, upper = _per_size_hold(writer, node, count)  # §17.3, §11.9.1
     if upper is not None and lower == upper:
         if count != upper:
             raise Asn1Error(f"octet string is {count} octets, fixed size is {upper}")
@@ -957,16 +969,11 @@ def _per_known_multiplier(writer, node: EncodeNode, text: str) -> None:
     alphabet = node.constraint.alphabet if node.constraint else ""
     effective = alphabet or default_alphabet(node.universal)
     bits, forward, _ = char_bits_for(node.universal, effective, writer.variant)
-    lower, upper, extensible = _per_size_bounds(node)
     count = len(text)
-    if extensible:
-        # §30.4. The permitted ALPHABET still applies outside the root: §10.3.11 makes an
-        # extensible alphabet not PER-visible at all, and a non-extensible one is unaffected
-        # by a SIZE marker.
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §30.4. The permitted ALPHABET still applies outside the root: §10.3.11 makes an
+    # extensible alphabet not PER-visible at all, and a non-extensible one is unaffected by a
+    # SIZE marker.
+    lower, upper = _per_size_hold(writer, node, count)
 
     def emit_range(start: int, stop: int) -> None:
         # §30.5.6/§30.5.7: align only when the whole field could exceed 16 bits.
