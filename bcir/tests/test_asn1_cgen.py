@@ -512,7 +512,7 @@ def _schema_codec(text: str, root: str, rules, values=()):
     types = _types(text)
     out = generate(types, [root], prefix="t_", rules=list(rules))
     model = CModel(types, [root], "t_")
-    cname = model.ctype_of(types[root], root).cname
+    cname = model.root_type(root).cname
     writer = ValueWriter(model)
     decls = ""
     for i, value in enumerate(values):

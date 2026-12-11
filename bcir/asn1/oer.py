@@ -264,6 +264,35 @@ def _integer_form(kind) -> tuple[int | None, bool]:
     return None, True  # §10.4 e)
 
 
+def _value_violation(kind, value: int) -> str | None:
+    """Why `value` is outside the constraint its OER encoding is shaped by, or None: an
+    INTEGER's effective value constraint (X.696 10, extensible ones excluded as 10.1 has them)
+    and a non-extensible ENUMERATED's enumerators (11). OER's encoder wrote 21 as `INTEGER
+    (10..20)` and its decoders read 1001 as `INTEGER (0..1000)` -- values PER refuses on both
+    sides, and octets no OER encoder of a value of the type writes."""
+    if kind.universal == Universal.INTEGER:
+        low, high = effective_value_constraint(getattr(kind, "constraint", None))
+        if (low is not None and value < low) or (high is not None and value > high):
+            return (
+                f"{kind.name}: {value} is outside {low}..{high}, the constraint its OER "
+                f"encoding is shaped by (X.696 10.3/10.4)"
+            )
+    elif kind.universal == Universal.ENUMERATED and not getattr(kind, "enum_extensible", False):
+        # X.680 requires an enumerator; a model with none listed (a bare ENUMERATED) names no
+        # set to hold the value to.
+        if kind.enumeration and value not in {number for _name, number in kind.enumeration}:
+            return f"{kind.name}: {value} names none of its enumerators (X.696 11)"
+    return None
+
+
+def _held(kind, value: int, offset: int) -> int:
+    """A decoded INTEGER or ENUMERATED, held to `_value_violation` as the encoder holds it."""
+    problem = _value_violation(kind, value)
+    if problem:
+        raise Asn1Error(problem, offset)
+    return value
+
+
 def _fixed_size(kind) -> int | None:
     """The single length a SIZE constraint fixes, or None when it does not fix one.
 
@@ -295,6 +324,9 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     if universal == Universal.INTEGER:  # §10
         if isinstance(value, bool) or not isinstance(value, int):
             raise Asn1Error(f"{kind.name}: expected int, got {type(value).__name__}")
+        problem = _value_violation(kind, value)
+        if problem:
+            raise Asn1Error(problem)
         width, signed = _integer_form(kind)
         if width is None:  # §10.3 e) / §10.4 e)
             octets = _encode_var_signed(value) if signed else _encode_var_unsigned(value)
@@ -311,6 +343,9 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     if universal == Universal.ENUMERATED:  # §11
         if isinstance(value, bool) or not isinstance(value, int):
             raise Asn1Error(f"{kind.name}: expected int, got {type(value).__name__}")
+        problem = _value_violation(kind, value)
+        if problem:
+            raise Asn1Error(problem)
         if 0 <= value < 0x80:  # §11.3 / §31.5 short form
             return bytes([value])
         octets = _encode_var_signed(value)  # §11.4 long form: SIGNED
@@ -457,21 +492,21 @@ def _decode_primitive(
             end = offset + width
             if end > len(data):
                 raise Asn1Error("truncated fixed-width INTEGER", offset)
-            return int.from_bytes(data[offset:end], "big", signed=signed), end
+            return _held(kind, int.from_bytes(data[offset:end], "big", signed=signed), offset), end
         length, cursor = decode_length(data, offset, rules)
         end = cursor + length
         if length == 0 or end > len(data):
             raise Asn1Error("truncated INTEGER", offset)
         if rules is OerRules.CANONICAL:
             _require_fewest(data, cursor, end, signed, "a variable-size INTEGER")
-        return int.from_bytes(data[cursor:end], "big", signed=signed), end
+        return _held(kind, int.from_bytes(data[cursor:end], "big", signed=signed), offset), end
 
     if universal == Universal.ENUMERATED:  # §11
         if offset >= len(data):
             raise Asn1Error("truncated ENUMERATED", offset)
         first = data[offset]
         if not first & 0x80:  # §11.3 short form
-            return first, offset + 1
+            return _held(kind, first, offset), offset + 1
         count = first & 0x7F
         end = offset + 1 + count
         if count == 0 or end > len(data):
@@ -487,7 +522,7 @@ def _decode_primitive(
                     offset,
                 )
             _require_fewest(data, offset + 1, end, True, "an ENUMERATED long form")
-        return value, end
+        return _held(kind, value, offset), end
 
     if universal == Universal.NULL:  # §15
         return NULL, offset

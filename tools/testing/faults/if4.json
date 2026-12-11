@@ -29,7 +29,9 @@
   "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
   "bcir.tests.test_asn1_if4:test_a_bit_strings_padding_is_no_value_on_any_rail",
   "bcir.tests.test_asn1_if4:test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler"
+  "bcir.tests.test_asn1_if4:test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
+  "bcir.tests.test_asn1_if4:test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+  "bcir.tests.test_asn1_if4:test_cgen_writes_a_primitive_root_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -583,6 +585,55 @@
    "expects": "test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
    "path": "bcir/asn1/cgen.py",
    "old": "                if nb == 0:  # SIZE (0): no octets at all\n                    return out + f\"  if ({lv}.n != 0u) return P_E_VALUE;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "IF4-V1 OER holding an INTEGER to no constraint",
+   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if (low is not None and value < low) or (high is not None and value > high):\n            return (\n",
+   "new": "        if False:\n            return (\n"
+  },
+  {
+   "label": "IF4-V2 OER's decoders reading a value its encoder refuses",
+   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+   "path": "bcir/asn1/oer.py",
+   "old": "    problem = _value_violation(kind, value)\n    if problem:\n        raise Asn1Error(problem, offset)\n    return value\n",
+   "new": "    return value\n"
+  },
+  {
+   "label": "IF4-V3 OER writing a number no enumerator names",
+   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if kind.enumeration and value not in {number for _name, number in kind.enumeration}:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "IF4-V4 the plan rail's OER holding nothing",
+   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+   "path": "bcir/asn1/emit.py",
+   "old": "    if node.kind == \"enumerated\":\n        numbers = {n for _name, n in node.enumeration}\n",
+   "new": "    return\n    if node.kind == \"enumerated\":\n        numbers = {n for _name, n in node.enumeration}\n"
+  },
+  {
+   "label": "IF4-V5 the C plan twin's OER holding nothing",
+   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "          if (!oer_hold(c, node_p, data, byte)) return 0;\n          oer_integer_form(c, node_p, &width, &is_signed);\n",
+   "new": "          oer_integer_form(c, node_p, &width, &is_signed);\n"
+  },
+  {
+   "label": "IF4-V6 the C plan twin reading -2^64 as 0",
+   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "    if (value == 0u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+   "new": ""
+  },
+  {
+   "label": "IF4-W1 cgen defining a primitive root's value bare",
+   "expects": "test_cgen_writes_a_primitive_root_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if c.wrapper:  # a primitive root: its value is the one member's\n            value = {\"value\": value}\n",
    "new": ""
   }
  ]

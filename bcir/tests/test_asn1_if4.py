@@ -1357,3 +1357,135 @@ def test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler
                     capture_output=True, text=True, timeout=120,
                 )  # fmt: skip
                 assert proc.returncode == 0, (cc, index, proc.stderr[-1500:])
+
+
+# --- IF-4f: cgen's primitive roots -----------------------------------------------------------------
+
+_ROOTS = (
+    ("INTEGER (0..1000)", [7, 1000], ["", "0000", "03e9", "ffff"]),
+    ("INTEGER (5..5)", [5], ["", "00", "80", "0000"]),
+    ("INTEGER", [0, -(2**63), 2**63 - 1], ["", "0180", "020001"]),
+    ("BOOLEAN", [True, False], ["", "01", "7f"]),
+    ("ENUMERATED { a(0), b(9) }", [9], ["", "05", "09"]),
+    ("OCTET STRING (SIZE (4))", [b"\x00\x01\x02\x03"], ["", "000102", "0001020304"]),
+    ("UTF8String", ["é\U0001f600"], ["", "02c080"]),
+    ("OBJECT IDENTIFIER", [(1, 2, 840)], ["", "03", "032a8648", "032a8680"]),
+)  # fmt: skip
+
+
+def test_cgen_writes_a_primitive_root_as_the_oracle_does():
+    """A primitive root (`CMSVersion ::= INTEGER`, `Digest ::= OCTET STRING`) takes a struct of
+    one member, `value`, whose encoding is the primitive's own: a SEQUENCE of one mandatory
+    component has no preamble (X.696 16.2, X.691 19.2). Its octets are the oracle's under COER
+    and UPER -- a single-value INTEGER's UPER encoding is no bits, so one zero octet (X.691
+    11.1) -- and each decoder's verdict on damaged octets is the oracle's."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.codec import Oid
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    reached = set()
+    for body, values, damaged in _ROOTS:
+        src = f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nR ::= {body}\nEND\n"
+        kind = compile_module(src, "t.asn1").module.types["R"]
+        if "OBJECT" in body:
+            values = [Oid(v) for v in values]
+        run = _schema_codec(src, "R", [CGEN_COER, CGEN_UPER], values)
+        if run is None:
+            return  # no C compiler on this host
+        for index, value in enumerate(values):
+            coer = oer.encode_oer(kind, value, rules=COER).hex()
+            uper = per.encode_per(kind, value).hex()
+            assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+            decoded = run([f"dec coer {_ARENA} {coer or '-'}", f"dec uper {_ARENA} {uper}"])
+            assert [d.split()[2] if len(d.split()) > 2 else "" for d in decoded] == [coer, uper]
+        for octets in damaged:
+            for rule, decode in (
+                ("coer", lambda b, k=kind: oer.decode_oer(k, b, rules=COER)),
+                ("uper", lambda b, k=kind: per.decode_per(b, k)),
+            ):
+                (got,) = run([f"dec {rule} {_ARENA} {octets or '-'}"])
+                try:
+                    decode(bytes.fromhex(octets))
+                    oracle = "OK"
+                except Asn1Error:
+                    oracle = "ERR"
+                assert ("OK" if got.startswith("OK") else "ERR") == oracle, (
+                    body,
+                    rule,
+                    octets,
+                    got,
+                )
+                reached.add(oracle)
+    assert reached == {"OK", "ERR"}, reached
+
+
+_HELD_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+R ::= INTEGER (10..20)
+W ::= INTEGER (0..1000)
+N ::= INTEGER (-5..5)
+X ::= INTEGER (0..1000, ...)
+E ::= ENUMERATED { a(0), b(1), c(2) }
+F ::= ENUMERATED { a(0), b(1), ..., c(2) }
+S ::= SEQUENCE { r R, n N, e E, x X, f F }
+END
+"""
+
+
+def test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it():
+    """X.696 10 and 11: an INTEGER's effective constraint picks its OER form, and an ENUMERATED
+    names one of its enumerators. OER's encoder wrote 21 as `INTEGER (10..20)` and 3 as a
+    three-item ENUMERATED, and its decoders read them back (and 1001 as `INTEGER (0..1000)`),
+    where PER refuses all of them and cgen's C refused the octets -- a primitive-root witness
+    found it. The plan rail and its C twin wrote the same octets. One rule for every OER rail
+    now (oer.py's `_value_violation`, emit.py's and bcir_emit.c's `oer_hold`); an extensible
+    constraint still reads and writes what lies past its root. The C twin's PER path also read
+    -2^64 as 0, so `INTEGER (-5..5)` wrote the offset of 0 for it."""
+    import tempfile
+
+    from bcir.asn1.emit import EmitRules, emit, flatten
+    from bcir.asn1.encode_plan import compile_encode_plan
+    from bcir.tests.test_asn1_cgen import _CC
+    from bcir.tests.test_c_emit import _build, _drive
+
+    types = compile_module(_HELD_SRC, "t.asn1").module.types
+    outside = [("R", 21, "15"), ("R", 9, "09"), ("W", 1001, "03e9"), ("N", 6, "06"),
+               ("N", -6, "fa"), ("E", 3, "03")]  # fmt: skip
+    for name, value, octets in outside:
+        for rules in (COER, BOER):
+            _refused(lambda n=name, v=value, r=rules: oer.encode_oer(types[n], v, rules=r), name)
+            _refused(
+                lambda n=name, o=octets, r=rules: oer.decode_oer(
+                    types[n], bytes.fromhex(o), rules=r
+                ),
+                f"{name} reading {octets}",
+            )
+        _refused(lambda n=name, v=value: per.encode_per(types[n], v), f"PER {name} {value}")
+    assert oer.decode_oer(types["X"], bytes.fromhex("0203e9"), rules=COER) == 1001
+    assert oer.decode_oer(types["F"], bytes.fromhex("05"), rules=COER) == 5
+    kind = types["S"]
+    plan = compile_encode_plan(kind, module="t", type_name="S")
+    good = {"r": 20, "n": -5, "e": 2, "x": 1001, "f": 7}
+    bad = [{**good, "r": 21}, {**good, "n": -6}, {**good, "e": 3}]
+    for value in bad:
+        _refused(lambda v=value: emit(plan, flatten(plan, v), rules=EmitRules.COER), str(value))
+    assert emit(plan, flatten(plan, good), rules=EmitRules.COER) == oer.encode_oer(
+        kind, good, rules=COER
+    )
+    if _CC is None:
+        return
+    # PER's control: every field inside its root, so only `n` differs between the two lines.
+    inside = {"r": 20, "n": -5, "e": 2, "x": 5, "f": 1}
+    wide = {**inside, "n": -(2**64)}
+    lines = ["plan " + plan.serialize().hex()]
+    lines += [f"emit coer {flatten(plan, v).hex()}" for v in [good, *bad]]
+    lines += [f"emit cper-u {flatten(plan, v).hex()}" for v in (inside, wide)]
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = [r for r in _drive(_build(tmp), lines) if r != "ok"]
+    assert replies[0] == "ok " + oer.encode_oer(kind, good, rules=COER).hex(), replies[0]
+    assert all(r.startswith("err") for r in replies[1 : 1 + len(bad)]), replies
+    assert replies[-2] == "ok " + per.encode_per(kind, inside).hex(), replies[-2]
+    assert replies[-1].startswith("err"), replies[-1]  # -2^64 is not 0
+    _refused(
+        lambda: emit(plan, flatten(plan, wide), rules=EmitRules.CANONICAL_PER_UNALIGNED), "-2^64"
+    )

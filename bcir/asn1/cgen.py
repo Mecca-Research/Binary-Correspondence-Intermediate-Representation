@@ -195,6 +195,8 @@ class CType:
     extensible: bool = False
     setof: bool = False  # seqof: a SET OF, whose canonical encodings order the elements
     is_set: bool = False  # seq: a SET, its members in X.680 8.6's canonical tag order
+    #: seq: a primitive root's codec type, the one member `value` (CModel.root_type).
+    wrapper: bool = False
 
     @property
     def is_struct(self) -> bool:
@@ -230,11 +232,33 @@ class CModel:
         self.order: list[CType] = []  # struct types, each after everything it holds by value
         self._fixed: dict[int, CType] = {}
         self._defaults: list[CMember] = []  # every DEFAULT member, its constant numbered by place
+        self._wrappers: dict[int, CType] = {}  # a primitive root's codec type, by its C type
         for name in self.roots:
             if name not in types:
                 raise Asn1Error(f"cgen: no type {name!r} in the module")
-            self.ctype_of(types[name], name)
+            self.root_type(name)
         self._order_structs()
+
+    def root_type(self, name: str) -> CType:
+        """The C type root `name`'s codec takes: its own when it is constructed. A primitive root
+        (`CMSVersion ::= INTEGER`, `Digest ::= OCTET STRING`) takes a struct of one member,
+        `value`: a SEQUENCE of one mandatory component and no extension marker has no preamble
+        (X.696 16.2, X.691 19.2), so its encoding under COER and UPER is the primitive's own,
+        and the root reuses every struct path the constructed roots take. A NULL root has no
+        member to hold and is refused (an empty struct is not C)."""
+        c = self.ctype_of(self.types[name], name)
+        if c.kind in ("seq", "choice", "seqof"):
+            return c
+        if c.kind == "null":
+            raise Asn1Error(
+                f"cgen: root {name} is a NULL, which has no C value to name a codec for"
+            )
+        wrapper = self._wrappers.get(id(c))
+        if wrapper is None:
+            wrapper = CType("seq", None, cname=self._fresh(name), wrapper=True)
+            wrapper.members.append(CMember("value", c))
+            self._wrappers[id(c)] = wrapper
+        return wrapper
 
     def codec_roots(self) -> list[tuple[str, "CType"]]:
         """(root name, C type) once per distinct C type: two roots that name one type
@@ -243,7 +267,7 @@ class CModel:
         reachable (IF-4c's cgen differential found it)."""
         out, seen = [], set()
         for name in self.roots:
-            c = self.ctype_of(self.types[name], name)
+            c = self.root_type(name)
             if id(c) not in seen:
                 seen.add(id(c))
                 out.append((name, c))
@@ -471,7 +495,7 @@ class CModel:
                 ordered.append(c)
 
         for name in self.roots:
-            later.append(self.ctype_of(self.types[name], name))
+            later.append(self.root_type(name))
         while later:
             visit(later.pop(0), ())
         self.order = ordered
@@ -3060,7 +3084,9 @@ class ValueWriter:
         return f"{self.m.prefix}d{self._n}"
 
     def define(self, name: str, root: str, value) -> str:
-        c = self.m.ctype_of(self.m.types[root], root)
+        c = self.m.root_type(root)
+        if c.wrapper:  # a primitive root: its value is the one member's
+            value = {"value": value}
         init = self._init(CMember("root", c), value)
         self.decls.append(f"static const {self.m.prefix}{c.cname} {name} = {init};\n")
         return "".join(self.decls)
@@ -3153,18 +3179,10 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     if len(set(names)) != len(names):
         raise Asn1Error(f"cgen: two rules share a name: {names}")
 
-    for name in model.roots:
-        # A codec's entry points are named for, and take, the root's C type, and call the
-        # per-type helpers a constructed type's emitter writes. A primitive root (`CMSVersion
-        # ::= INTEGER`, `Digest ::= OCTET STRING`) generated `int prefix_coer_encode_(const
-        # prefix_ *v, ...)`, and a fixed-size OCTET STRING root called a helper nothing wrote --
-        # C that does not compile, from a generator that reported success (IF-3's cgen
-        # differential found 82 such roots in the corpus). Refused by name, at generation.
-        if model.ctype_of(types[name], name).kind not in ("seq", "choice", "seqof"):
-            raise Asn1Error(
-                f"cgen: root {name} is a primitive type, and this compiler names a codec for a "
-                f"constructed root (SEQUENCE, CHOICE, SEQUENCE OF)"
-            )
+    # A codec's entry points are named for, and take, the root's C type: a primitive root
+    # (`CMSVersion ::= INTEGER`) generated `int prefix_coer_encode_(const prefix_ *v, ...)`,
+    # C that does not compile (IF-3's cgen differential found 82 such roots). Each takes its
+    # one-member struct now (`CModel.root_type`, IF-4f); a NULL root is refused there.
     entry = []
     proto = []
     for e in emitters:

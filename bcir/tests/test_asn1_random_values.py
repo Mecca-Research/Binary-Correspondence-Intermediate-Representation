@@ -598,7 +598,7 @@ def _c_twin_limit(label: str, value) -> bool:
 #: backend. Read from cgen's own refusals.
 CGEN_CENSUS = frozenset(
     {"extension addition", "extension alternative", "enumeration past 127",
-     "NULL element", "primitive root", "untagged CHOICE alternative"}
+     "NULL element", "NULL root", "untagged CHOICE alternative"}
 )  # fmt: skip
 
 _CGEN_CONSTRUCTS = (
@@ -609,7 +609,7 @@ _CGEN_CONSTRUCTS = (
     ("extension alternative", r"extension alternative"),
     ("enumeration past 127", r"0\.\.127"),
     ("NULL element", r"SEQUENCE OF NULL"),
-    ("primitive root", r"is a primitive type, and this compiler names a codec"),
+    ("NULL root", r"is a NULL, which has no C value to name a codec for"),
     # The oracle's own COER/BOER row: X.696 Cor.1 (2017) settles the nested spelling.
     ("untagged CHOICE alternative", r"is an untagged CHOICE alternative; OER"),
 )
@@ -688,7 +688,7 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
         model = CModel(types, roots, prefix)
         writer = ValueWriter(model)
         for root in roots:
-            cname = model.ctype_of(types[root], root).cname
+            cname = model.root_type(root).cname
             for seed in range(_SEEDS):
                 value = random_value(types[root], seed)
                 if not _fits(model, root, value):
@@ -999,19 +999,23 @@ def test_jer_carries_the_der_octets_of_a_teletex_string_as_text():
     assert jer.decode_jer(b'"E974E9"', kind) == "été"
 
 
-def test_cgen_refuses_a_primitive_root_by_name():
+def test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one():
     """A primitive root had no C type to name its entry points after, and a fixed-size OCTET
     STRING root called a helper nothing wrote: both generated C that does not compile, and the
-    generator reported success."""
+    generator reported success. A primitive root's codec takes its one-member struct now
+    (IF-4f, `CModel.root_type`); a NULL root has no C value and is refused by name."""
     from bcir.asn1.cgen import COER, generate
 
-    for text in ("T ::= INTEGER (0..7)", "T ::= NULL", "T ::= OCTET STRING (SIZE (16))"):
-        try:
-            generate({"T": _type(text)}, ["T"], prefix="t_", rules=[COER])
-        except Asn1Error as exc:
-            assert "is a primitive type" in str(exc), exc
-            continue
-        raise AssertionError(f"{text} was generated")
+    for text in ("T ::= INTEGER (0..7)", "T ::= OCTET STRING (SIZE (16))"):
+        out = generate({"T": _type(text)}, ["T"], prefix="t_", rules=[COER])
+        assert "int t_coer_encode_T(const t_T *v," in out.header, text
+        assert "struct t_T {" in out.header + out.source, text
+    try:
+        generate({"T": _type("T ::= NULL")}, ["T"], prefix="t_", rules=[COER])
+    except Asn1Error as exc:
+        assert "is a NULL" in str(exc), exc
+    else:
+        raise AssertionError("a NULL root was generated")
 
 
 def test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit():

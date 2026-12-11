@@ -538,6 +538,25 @@ def _oer_fixed_size(node: EncodeNode) -> int | None:
     return constraint.size_low if constraint.size_low == constraint.size_high else None
 
 
+def _oer_hold(node: EncodeNode, value: int) -> None:
+    """X.696 10 and 11: an INTEGER inside the effective value bounds its OER encoding is
+    shaped by, and a non-extensible ENUMERATED one of its enumerators -- oer.py's
+    `_value_violation`, which the C twin's `oer_hold` spells. This wrote 21 as `INTEGER
+    (10..20)` and 3 as a three-item ENUMERATED, octets the oracle's OER decoder refuses."""
+    if node.kind == "enumerated":
+        numbers = {n for _name, n in node.enumeration}
+        if not node.extensible and numbers and value not in numbers:
+            raise Asn1Error(f"{value} names none of this ENUMERATED's enumerators (X.696 §11)")
+        return
+    constraint = node.constraint
+    low = None if constraint is None else constraint.value_low
+    high = None if constraint is None else constraint.value_high
+    if (low is not None and value < low) or (high is not None and value > high):
+        raise Asn1Error(
+            f"{value} is outside {low}..{high}, the bounds OER reads (X.696 §10.3/§10.4)"
+        )
+
+
 def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
     kind = node.kind
     if kind == "boolean":
@@ -545,6 +564,7 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         return b"\xff" if reader.u8() else b"\x00"
     if kind == "integer":
         octets = reader.take(reader.u8())
+        _oer_hold(node, int.from_bytes(octets, "big", signed=True))
         width, signed = _oer_integer_form(node)
         if width is None:
             # §10.3 e) / §10.4 e): length-prefixed. The stream carries the minimal *signed*
@@ -567,6 +587,7 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         # 128, else a long form whose count octet has the top bit set. It is NOT §10's
         # integer, which is why this no longer shares a branch with it.
         value = int.from_bytes(reader.take(reader.u8()), "big", signed=True)
+        _oer_hold(node, value)
         if 0 <= value < 0x80:
             return bytes((value,))  # §11.3
         octets = _int_octets(value)  # §11.4 long form: SIGNED

@@ -289,6 +289,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4f: cgen's primitive roots; OER holds a value to the constraint that shapes
+  it.** cgen now compiles 475 of the 587 types.
+  - **Primitive roots.** `CMSVersion ::= INTEGER` and `Digest ::= OCTET STRING` take a struct of
+    one member, `value` (`CModel.root_type`): a SEQUENCE of one mandatory component and no
+    extension marker has no preamble (X.696 16.2, X.691 19.2), so its encoding is the
+    primitive's own, and the root reuses every struct path. A NULL root has no C value and is
+    refused by name.
+  - **OER's value holds.** The primitive-root witness found that OER's encoder wrote 21 as
+    `INTEGER (10..20)` and 3 as a three-item ENUMERATED, and its decoders read them (and 1001
+    as `INTEGER (0..1000)`), where PER refuses all of them and cgen's C refused the octets. The
+    plan rail and its C twin wrote the same octets. Every OER rail holds an INTEGER to the
+    effective bounds its form is chosen by, and a non-extensible ENUMERATED to its enumerators
+    (`oer._value_violation`, `emit._oer_hold`, `bcir_emit.c`'s `oer_hold`). An extensible
+    constraint still reads and writes what lies past its root, and a bare ENUMERATED with no
+    enumerators listed holds nothing.
+  - **The C plan twin read -2^64 as 0.** `per_int_magnitude` wrapped its magnitude, one past
+    `uint64_t`, to zero, so `INTEGER (-5..5)` wrote the offset of 0 for it.
+  - **Faults.** `if4.json` IF4-V1 to V6 and IF4-W1, RED; `if3.json` IF3-P3 now injects a root
+    named for its primitive rather than its struct.
 - **2026-12-11 — IF-4e: cgen's BIT STRING; a padding bit is no value on any rail.** cgen now
   compiles 358 of the 587 types.
   - **The oracle first.** A BIT STRING value with a bit past its last set was two values to

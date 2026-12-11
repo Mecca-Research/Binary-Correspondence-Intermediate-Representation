@@ -1858,6 +1858,45 @@ typedef struct oer_frame {
 
 /* One pass on an explicit stack, where it had recursed per constructed value (R18): a frame per open SEQUENCE or
  * SEQUENCE OF, one per depth; a CHOICE's alternative takes the CHOICE's place. A 0 from anywhere is the pass's 0. */
+static int per_int_magnitude(emit_ctx *c, const uint8_t *data, size_t len, int *negative,
+                             uint64_t *magnitude);
+static int per_compare(int a_neg, uint64_t a_mag, int b_neg, uint64_t b_mag);
+
+/* X.696 10 and 11: the value an OER encoding is shaped by -- an INTEGER inside its effective
+ * value bounds (the extensible ones excluded, as `value_low`/`value_high` record them), a
+ * non-extensible ENUMERATED one of its enumerators -- emit.py's `_oer_hold`, as oer.py's
+ * `_value_violation`. This wrote 21 as `INTEGER (10..20)` and 3 as a three-item ENUMERATED,
+ * octets the oracle's OER decoder refuses. */
+static int oer_hold(emit_ctx *c, const bcir_emit_node *node, const uint8_t *data, size_t len) {
+  int negative = 0;
+  uint64_t magnitude = 0;
+  if (node->kind == BCIR_EMIT_ENUMERATED) {
+    uint32_t k;
+    int64_t value;
+    if (node->extensible || node->enum_count == 0) return 1; /* none listed: no set to hold */
+    if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
+    if (magnitude > (negative ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX))
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    value = negative ? (int64_t)(0u - magnitude) : (int64_t)magnitude;
+    for (k = 0; k < node->enum_count; k++)
+      if (c->plan->enums[node->first_enum + k].number == value) return 1;
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  if (node->constraint < 0) return 1;
+  {
+    const bcir_emit_constraint *k = &c->plan->constraints[node->constraint];
+    if (!k->value_low.present && !k->value_high.present) return 1;
+    if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
+    if (k->value_low.present &&
+        per_compare(negative, magnitude, k->value_low.negative, k->value_low.magnitude) < 0)
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    if (k->value_high.present &&
+        per_compare(negative, magnitude, k->value_high.negative, k->value_high.magnitude) > 0)
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  return 1;
+}
+
 static int oer_node(emit_ctx *c, uint32_t root) {
   oer_frame f[EMIT_FRAMES];
   uint32_t n = 0, node = root, depth = 0;
@@ -1885,6 +1924,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           unsigned width = 0;
           int is_signed = 1;
           if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          if (!oer_hold(c, node_p, data, byte)) return 0;
           oer_integer_form(c, node_p, &width, &is_signed);
           if (width != 0) {
             if (!oer_fixed_word(c, data, byte, width, is_signed)) return 0;
@@ -1911,6 +1951,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
            * enumerated ever encoded through this plan. */
           if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
           if (byte == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+          if (!oer_hold(c, node_p, data, byte)) return 0;
           if (byte == 1 && data[0] < 0x80u) { put(c, data[0]); break; }      /* 11.3 */
           if (byte > 0x7Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);       /* 11.4 */
           put(c, (uint8_t)(0x80u | byte));
@@ -2194,6 +2235,10 @@ static int per_int_magnitude(emit_ctx *c, const uint8_t *data, size_t len, int *
     /* Two's complement to magnitude, within the width the octets actually occupy. */
     uint64_t mask = (len >= 8) ? 0xFFFFFFFFFFFFFFFFull : ((1ull << (8u * len)) - 1u);
     value = ((~value) & mask) + 1u;
+    /* -2^64 (`FF` and eight zero octets) has a magnitude one past uint64_t, which wrapped to
+     * 0: a constrained PER integer then wrote the offset of 0 for it, where the Python rail
+     * refuses the value. */
+    if (value == 0u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
   }
   *magnitude = value;
   return 1;

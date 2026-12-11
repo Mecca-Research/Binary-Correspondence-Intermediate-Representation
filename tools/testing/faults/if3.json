@@ -10,7 +10,7 @@
   "bcir.tests.test_asn1_random_values:test_an_object_field_of_an_object_is_an_element_of_a_set",
   "bcir.tests.test_asn1_random_values:test_an_open_type_behind_containing_is_bound_to_its_sibling",
   "bcir.tests.test_asn1_random_values:test_an_open_type_holds_the_type_its_row_selects",
-  "bcir.tests.test_asn1_random_values:test_cgen_refuses_a_primitive_root_by_name",
+  "bcir.tests.test_asn1_random_values:test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one",
   "bcir.tests.test_asn1_random_values:test_every_corpus_type_generates_values_the_checker_admits",
   "bcir.tests.test_asn1_random_values:test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
   "bcir.tests.test_asn1_random_values:test_every_rule_round_trips_every_value_on_the_oracle",
@@ -141,11 +141,11 @@
    "new": "    if kind == \"octetstring\":\n        if False:\n"
   },
   {
-   "label": "IF3-P3 cgen generates a primitive root",
-   "expects": "test_cgen_refuses_a_primitive_root_by_name",
+   "label": "IF3-P3 cgen naming a primitive root's codec for the primitive, not its struct",
+   "expects": "test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one",
    "path": "bcir/asn1/cgen.py",
-   "old": "        if model.ctype_of(types[name], name).kind not in (\"seq\", \"choice\", \"seqof\"):\n",
-   "new": "        if False:\n"
+   "old": "        if c.kind in (\"seq\", \"choice\", \"seqof\"):\n            return c\n        if c.kind == \"null\":\n",
+   "new": "        if True:\n            return c\n        if c.kind == \"null\":\n"
   },
   {
    "label": "IF3-F5 an external set's extension marker not inherited",
