@@ -289,6 +289,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4e: cgen's BIT STRING; a padding bit is no value on any rail.** cgen now
+  compiles 358 of the 587 types.
+  - **The oracle first.** A BIT STRING value with a bit past its last set was two values to
+    the rails: DER and PER cleared the bit, OER and the constraint checker refused the value,
+    JER wrote the bit into its hex (`"81"` of 4 bits), CANONICAL-JER read that back as a
+    second spelling, and BER handed the bit back set, a value no encoder then wrote.
+    `values.padding_set` is the one predicate: every encoder and the checker refuse such a
+    value, the canonical decoders refuse the octets, and the others clear the bit.
+  - **The model.** `P_bits`: the octets and `n`, the number of bits. COER writes a fixed size
+    as its bits padded to an octet and any other as a length, the unused-bit count and the
+    bits (X.696 13); UPER writes the bits and never the padding, bare for a fixed size below
+    64K and otherwise after a length counting bits (X.691 16). The UPER decoder copies into
+    the arena, since an unaligned run has no octet slice to point at.
+  - **Waiting.** cgen's REAL: no IF-1 type reaches one, and reading the DER decimal form into
+    the oracle's nearest binary64 needs a correctly rounded decimal reader in C.
+  - **GCC saw what Clang did not.** A `SIZE (0)` BIT STRING emitted `P_NEED(w, 0u)`, a
+    comparison `-Wtype-limits` calls always false; the IF-4e codecs now compile warning-clean
+    under every C compiler the host has.
+  - **Faults.** `if4.json` IF4-B1 to B11, RED.
 - **2026-12-11 — One DER spelling of a REAL, on the decoder and both checkers.** Sizing cgen's
   REAL meant reading the oracle's DER REAL path closely. It had three defects:
   - the DER decoder read X.690 §11.3.2.5 backwards. It asked for a digit after FULL STOP, so

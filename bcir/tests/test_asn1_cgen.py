@@ -56,7 +56,7 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
     cases = {
         "extension addition": "S ::= SEQUENCE { a INTEGER (0..7), ..., b INTEGER (0..7) }",
         "extension alternative": "S ::= CHOICE { a INTEGER (0..7), ..., b NULL }",
-        "BIT STRING": "S ::= SEQUENCE { a BIT STRING }",
+        "REAL": "S ::= SEQUENCE { a REAL }",
         "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
         "0..127": "S ::= SEQUENCE { e ENUMERATED { a(0), b(200) } }",
     }

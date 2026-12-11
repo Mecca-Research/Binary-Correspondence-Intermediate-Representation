@@ -1193,3 +1193,167 @@ def test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal():
             _nodes, validate, der = _c_view(exe, tmp, tlv)
             assert validate == "ok", (content, validate)
             assert (der == "ok") == good, (content, der)
+
+
+def test_a_bit_strings_padding_is_no_value_on_any_rail():
+    """X.690 11.2.1, X.696 13 and X.697 24 write the bits after a BIT STRING's last as zero. A
+    value with one set was two values to the rails: DER and PER cleared it, OER and the
+    constraint checker refused it, JER wrote it into its hex (`"81"` of 4 bits, a second
+    spelling under CANONICAL-JER, which read it back), and the BER decoder handed it back set,
+    a value no encoder then wrote. One predicate (`values.padding_set`): every encoder and the
+    checker refuse it, every canonical decoder refuses the octets, every other clears it."""
+    from bcir.asn1 import admit, jer, xer
+    from bcir.asn1.codec import encode_tlv
+    from bcir.asn1.schema import Primitive
+    from bcir.asn1.tags import Universal
+    from bcir.asn1.values import BitString
+
+    kind = Primitive(Universal.BIT_STRING, "B")
+    set_bit, clear = BitString(b"\x81", 4), BitString(b"\x80", 4)
+    encoders = {
+        "DER": lambda v: encode_tlv(kind.encode(v)),
+        "COER": lambda v: oer.encode_oer(kind, v, rules=COER),
+        "BOER": lambda v: oer.encode_oer(kind, v, rules=BOER),
+        "UPER": lambda v: per.encode_per(kind, v),
+        "BASIC-UPER": lambda v: per.encode_per(kind, v, rules=per.PerRules.BASIC),
+        "XER": lambda v: xer.encode_xer(kind, v, rules=xer.XerRules.BASIC),
+        "CXER": lambda v: xer.encode_xer(kind, v),
+        "JER": lambda v: jer.encode_jer(kind, v, rules=jer.JerRules.BASIC),
+        "CJER": lambda v: jer.encode_jer(kind, v),
+    }
+    for rule, encode in encoders.items():
+        _refused(lambda e=encode: e(set_bit), f"{rule} writing a set padding bit")
+        encode(clear)
+    assert not admit.admits(kind, set_bit) and admit.admits(kind, clear)
+    hexed = b'{"value":"81","length":4}'
+    for rule, read in (
+        ("DER", lambda: from_tlv(decode_one(bytes.fromhex("03020481")), strictness=Strictness.DER)),
+        ("COER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=COER)),
+        ("CJER", lambda: jer.decode_jer(hexed, kind)),
+    ):
+        _refused(read, f"{rule} reading a set padding bit")
+    for rule, read in (
+        ("BER", lambda: from_tlv(decode_one(bytes.fromhex("03020481")), strictness=Strictness.BER)),
+        ("BOER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=BOER)),
+        ("JER", lambda: jer.decode_jer(hexed, kind, rules=jer.JerRules.BASIC)),
+    ):
+        assert read() == clear, rule
+
+
+_BITS_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+S ::= SEQUENCE {
+  f4 BIT STRING (SIZE (4)), f20 BIT STRING (SIZE (20)), f0 BIT STRING (SIZE (0)),
+  v BIT STRING, c BIT STRING (SIZE (0..100)), r BIT STRING (SIZE (1..8)),
+  l SEQUENCE (SIZE (0..3)) OF BIT STRING, d BIT STRING DEFAULT '101'B }
+END
+"""
+
+
+def test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other():
+    """X.696 13: a fixed size is its bits padded to an octet; any other a length, the count of
+    unused bits and the bits. X.691 16: the bits and never the padding, bare for a fixed size
+    below 64K (unaligned at every size under UPER) and otherwise after a length counting bits.
+    cgen's C holds a BIT STRING as `P_bits` (`n` in bits), writes the oracle's octets, refuses a
+    value with a padding bit set as every oracle encoder does, and gives the oracle's verdict on
+    damaged octets: a set padding bit, a count past seven, unused bits of an empty string, a
+    size outside the constraint."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.values import BitString
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    kind = compile_module(_BITS_SRC, "t.asn1").module.types["S"]
+    full = {
+        "f4": BitString(b"\xa0", 4), "f20": BitString(b"\xde\xad\xb0", 4),
+        "f0": BitString(b"", 0), "v": BitString(b"\x01\x02\x03\x80", 1),
+        "c": BitString(b"\xff" * 12 + b"\xf0", 4), "r": BitString(b"\x80", 7),
+        "l": [BitString(b"", 0), BitString(b"\x40", 6)], "d": BitString(b"\xc0", 6),
+    }  # fmt: skip
+    values = [
+        full,
+        {**full, "d": BitString(b"\xa0", 5), "l": []},  # `d` at its default: absent
+        {**full, "v": BitString(b"\x81", 4)},  # a padding bit set: no value
+    ]
+    run = _schema_codec(_BITS_SRC, "S", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values[:2]):
+        coer = oer.encode_oer(kind, value, rules=COER).hex()
+        uper = per.encode_per(kind, value).hex()
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    _refused(lambda: oer.encode_oer(kind, values[2], rules=COER), "the oracle, a padding bit")
+    assert run(["enc coer 2", "enc uper 2"]) == ["ERR 4", "ERR 4"]
+    # Damaged octets, one field at a time: each decoder's verdict is the oracle's.
+    reached = set()
+    for body, coer_cases, uper_cases in (
+        ("BIT STRING", ["020481", "020480", "0103", "020800", "00", "0100", "03040000"], ["0100"]),
+        ("BIT STRING (SIZE (4))", ["81", "80", "f0"], []),
+        ("BIT STRING (SIZE (1..8))", ["0307ff80", "0300ffff", "020780", "0100"], ["e0ff", "00"]),
+        ("BIT STRING (SIZE (0..100))", ["0e04" + "ff" * 12 + "f0"], ["ca", "fe"]),
+    ):
+        src = f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE {{ x {body} }}\nEND\n"
+        one = compile_module(src, "t.asn1").module.types["S"]
+        drive = _schema_codec(src, "S", [CGEN_COER, CGEN_UPER])
+        for rule, octets in [("coer", c) for c in coer_cases] + [("uper", u) for u in uper_cases]:
+            (got,) = drive([f"dec {rule} {_ARENA} {octets}"])
+            try:
+                if rule == "coer":
+                    oer.decode_oer(one, bytes.fromhex(octets), rules=COER)
+                else:
+                    per.decode_per(bytes.fromhex(octets), one)
+                oracle = "OK"
+            except Asn1Error:
+                oracle = "ERR 3"
+            verdict = "OK" if got.startswith("OK") else got
+            assert verdict == oracle, (body, rule, octets, got, oracle)
+            if oracle == "OK":
+                assert got.split()[2] == octets, (body, rule, got, octets)
+            reached.add(oracle)
+    assert reached == {"OK", "ERR 3"}, reached
+
+
+def test_cgens_bit_string_codecs_survive_a_sanitized_campaign():
+    from bcir.asn1.values import BitString
+
+    values = [
+        {"f4": BitString(b"\x50", 4), "f20": BitString(b"\x12\x34\x50", 4),
+         "f0": BitString(b"", 0), "v": BitString(b"\xff" * 9 + b"\xe0", 3),
+         "c": BitString(b"\x0f", 0), "r": BitString(b"\x01", 0),
+         "l": [BitString(b"\x80", 7)], "d": BitString(b"\x00", 6)},
+    ]  # fmt: skip
+    _campaign(_BITS_SRC, "S", values, runs=200000)
+
+
+def test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler():
+    """GCC's -Wextra saw what Clang's did not: a `SIZE (0)` BIT STRING emitted `P_NEED(w, 0u)`,
+    a comparison `-Wtype-limits` calls always false. The IF-4e codecs compile with warnings as
+    errors under every C compiler the host has, not only the one the differentials pick."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.cgen import generate
+
+    compilers = sorted({c for c in (shutil.which("gcc"), shutil.which("clang")) if c})
+    if not compilers:
+        return  # no C compiler on this host
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, text in enumerate((_BITS_SRC, _STR_SRC)):
+            types = compile_module(text, "t.asn1").module.types
+            out = generate(types, ["S"], prefix="t_", rules=[CGEN_COER, CGEN_UPER])
+            with open(os.path.join(tmp, out.header_name), "w") as f:
+                f.write(out.header)
+            path = os.path.join(tmp, f"t{index}.c")
+            with open(path, "w") as f:
+                f.write(out.source)
+            for cc in compilers:
+                proc = subprocess.run(
+                    [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fsyntax-only",
+                     "-I", tmp, path],
+                    capture_output=True, text=True, timeout=120,
+                )  # fmt: skip
+                assert proc.returncode == 0, (cc, index, proc.stderr[-1500:])

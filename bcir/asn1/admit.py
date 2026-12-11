@@ -65,7 +65,7 @@ from .schema import (
 )
 from .tags import Asn1Error, Universal
 from .tlv import decode_one
-from .values import BitString, time_violation
+from .values import BitString, padding_set, time_violation
 
 #: X.680 §41.4 Table 10, restated rather than imported: the checker is an independent reading
 #: of the standard, so an encoder's repertoire table cannot vouch for itself through it.
@@ -279,7 +279,7 @@ class _Walk:
                     path, f"{name}: a BIT STRING value is a BitString, not {type(value).__name__}"
                 )
                 return
-            if value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1):
+            if padding_set(value):
                 self.fail(
                     path, f"{name}: a padding bit is set; the value has {value.bit_length} bits"
                 )

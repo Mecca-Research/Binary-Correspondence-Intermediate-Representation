@@ -100,7 +100,7 @@ from .schema import bracket_violation
 from .schema import flat_components as _flatten
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import decode_one, encode_tlv
-from .values import BitString, is_ascii_digits, is_number_form, time_violation
+from .values import BitString, is_ascii_digits, is_number_form, padding_set, time_violation
 
 #: §40.2 — the object identifiers that name these encoding rules.
 BASIC_XER_OID: tuple[int, ...] = (2, 1, 5, 0)
@@ -700,6 +700,8 @@ def _bitstring_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
         return _contained_typed(kind, bytes(value.octets), rules, names)
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    if padding_set(value):
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.690 11.2.1)")
     # X.680 §12.11's `xmlbstring`, with no white-space (§9.1.2/§9.3.1).
     return "".join(str(value[index]) for index in range(value.bit_length))
 

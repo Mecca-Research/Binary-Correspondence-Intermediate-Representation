@@ -87,6 +87,27 @@ MAX_DEPTH = 8
 PER_FRAGMENT_UNIT = 16384
 
 
+def _bits_check(lv: str) -> str:
+    """A BIT STRING value an encoder writes: octets behind any bit, and no padding bit set --
+    values.padding_set, which every oracle encoder refuses."""
+    return (
+        f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
+        f"  if (!P_pad_clear({lv}.p, {lv}.n)) return P_E_VALUE;\n"
+    )
+
+
+def _uper_bare_bits(k, size: int) -> None:
+    """X.691 16.8-16.10 write a SIZE-fixed BIT STRING bare below 64K bits; at 64K or more 16.11
+    gives it a length determinant, which at that size is fragmented (11.9.3.8)."""
+    from .per import _64K
+
+    if size >= _64K:
+        raise Asn1Error(
+            f"cgen: a SIZE ({size}) BIT STRING takes a fragmented length determinant under "
+            f"UPER (X.691 16.11, 11.9.3.8), which this compiler does not build"
+        )
+
+
 def _uper_bare_size(k) -> None:
     """X.691 §17.5-§17.7 write a SIZE-fixed OCTET STRING bare only below 64K octets; at 64K or
     more §17.8 gives it a length determinant like any other, and at that size the determinant
@@ -394,6 +415,11 @@ class CModel:
             # values.encode_string's spelling: 1, 2 or 4 octets a character, or UTF-8): what
             # OER sends after its length (X.696 27), and what UPER's characters map to and from.
             return CType("str", kind)
+        if u == Universal.BIT_STRING:
+            # The bits as `P_bits` -- the octets holding them and their number, `n` in BITS --
+            # with the bits past the last zero: a value with one set is no value
+            # (values.padding_set), and every encoder refuses it.
+            return CType("bits", kind)
         if u in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
             # X.680 46.1 and 47.1: VisibleString underneath, held to DER's spelling (X.690
             # 11.7, 11.8) on the canonical rules every codec here writes.
@@ -406,9 +432,9 @@ class CModel:
             return CType("oid", kind)
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
-            f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, OCTET STRING, "
-            f"OBJECT IDENTIFIER, RELATIVE-OID, the restricted character string and the useful "
-            f"time primitives"
+            f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, BIT STRING, OCTET "
+            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, the restricted character string and the "
+            f"useful time primitives"
         )
 
     # -- ordering -------------------------------------------------------------------------------
@@ -945,6 +971,26 @@ static inline P_HOT int P_get_octets(P_pr *r, uint8_t *dst, size_t n) {
   /* n octets at bit offset s touch n + 1 input octets, so src[i + 8] exists below. */
   for (; n - i >= 8u; i += 8u) P_put_be64(dst + i, (P_be64(src + i) << s) | (src[i + 8u] >> (8u - s)));
   for (; i < n; i++) dst[i] = (uint8_t)((src[i] << s) | (src[i + 1u] >> (8u - s)));
+  return P_OK;
+}
+/* X.690 11.2.1, X.696 13, X.691 16: the bits after a BIT STRING's last are no part of its value;
+ * one set is no value at all (values.py's padding_set), which every encoder refuses. */
+static int P_pad_clear(const uint8_t *p, size_t n) {
+  return (n & 7u) == 0u || (p[n >> 3] & (0xFFu >> (n & 7u))) == 0u;
+}
+/* A BIT STRING's n bits, MSB first, and never its padding (X.691 16). */
+static inline P_HOT int P_put_bitrun(P_pw *w, const uint8_t *p, size_t n) {
+  int st = P_put_octets(w, p, n >> 3);
+  if (st != P_OK || (n & 7u) == 0u) return st;
+  return P_put(w, (uint64_t)(p[n >> 3] >> (8u - (n & 7u))), (unsigned)(n & 7u));
+}
+static inline P_HOT int P_get_bitrun(P_pr *r, uint8_t *dst, size_t n) {
+  uint64_t v;
+  int st = P_get_octets(r, dst, n >> 3);
+  if (st != P_OK || (n & 7u) == 0u) return st;
+  st = P_get(r, (unsigned)(n & 7u), &v);
+  if (st != P_OK) return st;
+  dst[n >> 3] = (uint8_t)(v << (8u - (n & 7u)));
   return P_OK;
 }
 static inline P_HOT unsigned P_bits_for(uint64_t range_minus_one) { /* ceil(log2(range)) */
@@ -1779,6 +1825,13 @@ class _Emitter:
             if k.extensible or any(x.optional or x.default for x in k.members):
                 return 1 if self.rule == UPER else 8  # the preamble
             return sum(self._min_bits(x) for x in k.members if not x.optional)
+        if k.kind == "bits":
+            from .oer import _fixed_size
+
+            fixed = _fixed_size(k.asn1)
+            if fixed is not None:
+                return fixed if self.rule == UPER else 8 * ((fixed + 7) // 8)
+            return 1 if self.rule == UPER else 8  # a length determinant
         if k.kind == "str":
             width, fixed, bits, _table, _renumbered = _str_shape(k)
             if fixed is not None and (self.rule != UPER or fixed < 65536):
@@ -1837,6 +1890,8 @@ class _Emitter:
             return f"{self.P}{k.cname}"
         if k.kind in ("octvar", "oid", "str", "time"):
             return f"{self.P}octets"
+        if k.kind == "bits":
+            return f"{self.P}bits"
         if k.kind == "null":
             return "uint8_t"
         return k.ctype
@@ -1887,10 +1942,28 @@ class _Emitter:
     # primitives: COER -------------------------------------------------------------------------
 
     def _enc_prim_coer(self, k: CType, lv: str) -> str:
-        from .oer import _integer_form
+        from .oer import _fixed_size, _integer_form
 
         if k.kind == "null":
             return ""
+        if k.kind == "bits":  # X.696 13
+            out = self._size_check(k, lv, "P_E_VALUE") + _bits_check(lv)
+            fixed = _fixed_size(k.asn1)
+            if fixed is not None:  # 13.1: the bits padded to an octet, nothing else
+                nb = (fixed + 7) // 8
+                if nb == 0:  # SIZE (0): no octets at all
+                    return out + f"  if ({lv}.n != 0u) return P_E_VALUE;\n"
+                return out + (
+                    f"  if ({lv}.n != {fixed}u) return P_E_VALUE;\n  P_NEED(w, {nb}u);\n"
+                    f"  if ({nb}u) memcpy(w->p, {lv}.p, {nb}u);\n  w->p += {nb}u;\n"
+                )
+            t = self.t()
+            return out + (  # 13.2: a length, the unused-bit count, the bits
+                f"  {{\n    size_t {t} = ({lv}.n >> 3) + (({lv}.n & 7u) != 0u);\n"
+                f"    st = P_oer_put_len(w, {t} + 1u);\n    if (st != P_OK) return st;\n"
+                f"    P_NEED(w, {t} + 1u);\n    *w->p++ = (uint8_t)((8u - ({lv}.n & 7u)) & 7u);\n"
+                f"    if ({t}) memcpy(w->p, {lv}.p, {t});\n    w->p += {t};\n  }}\n"
+            )
         if k.kind in ("str", "time"):  # X.696 27 (and 25 via VisibleString for the times)
             check = (
                 _str_check(k, lv, "P_E_VALUE")
@@ -1960,11 +2033,37 @@ class _Emitter:
         raise Asn1Error(f"cgen: no COER encoding for {k.kind}")  # pragma: no cover
 
     def _dec_prim_coer(self, k: CType, lv: str) -> str:
-        from .oer import _integer_form
+        from .oer import _fixed_size, _integer_form
 
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind == "bits":  # zero copy; CANONICAL-OER reads no set padding bit (X.696 13)
+            fixed = _fixed_size(k.asn1)
+            if fixed is not None:
+                nb, unused = (fixed + 7) // 8, -fixed % 8
+                if nb == 0:  # SIZE (0): no octets at all
+                    return f"  {lv}.p = r->p;\n  {lv}.n = 0u;\n"
+                pad = (
+                    f"  if (r->p[{nb - 1}] & {(1 << unused) - 1}u) return P_E_MALFORMED;\n"
+                    if unused
+                    else ""
+                )
+                return (
+                    f"  P_HAVE(r, {nb}u);\n"
+                    + pad
+                    + f"  {lv}.p = r->p;\n  {lv}.n = {fixed}u;\n  r->p += {nb}u;\n"
+                )
+            return (
+                f"  {{\n    size_t {t};\n    st = P_oer_get_len(r, &{t});\n"
+                f"    if (st != P_OK) return st;\n    P_HAVE(r, {t});\n"
+                f"    if ({t} == 0u || r->p[0] > 7u || ({t} == 1u && r->p[0] != 0u))\n"
+                f"      return P_E_MALFORMED;\n"
+                f"    if (r->p[{t} - 1u] & ((1u << r->p[0]) - 1u)) return P_E_MALFORMED;\n"
+                f"    if ({t} - 1u > (SIZE_MAX - 7u) / 8u) return P_E_LIMIT;\n"
+                f"    {lv}.n = ({t} - 1u) * 8u - r->p[0];\n    {lv}.p = r->p + 1;\n"
+                f"    r->p += {t};\n  }}\n" + self._size_check(k, lv, "P_E_MALFORMED")
+            )
         if k.kind in ("str", "time"):  # zero copy, checked as the oracle's decode_string reads it
             check = (
                 _str_check(k, lv, "P_E_MALFORMED")
@@ -2058,6 +2157,19 @@ class _Emitter:
 
         if k.kind == "null":
             return ""
+        if k.kind == "bits":  # X.691 16: the bits and never the padding
+            low, high, ext = _size_bounds(k.asn1)
+            if ext:
+                raise Asn1Error("cgen: an extensible SIZE is not built for UPER")
+            out = _bits_check(lv)
+            if high is not None and low == high:  # 16.8-16.10: no length; UNALIGNED never aligns
+                _uper_bare_bits(k, high)
+                out += f"  if ({lv}.n != {high}u) return P_E_VALUE;\n"
+            else:  # 16.11: a length counting bits
+                out += self._size_check(k, lv, "P_E_VALUE") + self._per_put_length(
+                    f"{lv}.n", low, high
+                )
+            return out + f"  st = P_put_bitrun(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
         if k.kind == "str":
             return self._enc_str_uper(k, lv)
         if k.kind == "time":  # a VisibleString: an unconstrained length, then 7-bit characters
@@ -2260,6 +2372,26 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind == "bits":  # copied: an unaligned run has no octet slice to point at
+            low, high, _ext = _size_bounds(k.asn1)
+            if high is not None and low == high:
+                _uper_bare_bits(k, high)
+                out = f"  {lv}.n = {high}u;\n"
+                check = ""
+            else:
+                out = self._per_get_length(f"{lv}.n", low, high)
+                check = self._size_check(k, lv, "P_E_MALFORMED")
+            return (
+                out
+                + f"  if ({lv}.n > r->len - r->pos) return P_E_TRUNC;\n"
+                + f"  {{\n    uint8_t *{t} = NULL;\n    size_t nb = ({lv}.n >> 3) + (({lv}.n & 7u) != 0u);\n"
+                + "    if (nb) {\n"
+                + f"      {t} = (uint8_t *)P_alloc(a, nb, 1u, 1u);\n"
+                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+                + f"    st = P_get_bitrun(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
+                + f"    {lv}.p = {t};\n  }}\n"
+                + check
+            )
         if k.kind == "str":
             return self._dec_str_uper(k, lv)
         if k.kind == "time":
@@ -2383,7 +2515,7 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time"):
+        if k.kind in ("oid", "str", "time", "bits"):
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -2419,7 +2551,7 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time"):
+        if k.kind in ("oid", "str", "time", "bits"):
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -2726,6 +2858,7 @@ def _type_decls(model: CModel) -> str:
     P = model.prefix
     out = [
         f"typedef struct {{ const uint8_t *p; size_t n; }} {P}octets;\n",
+        f"typedef struct {{ const uint8_t *p; size_t n; }} {P}bits; /* n: bits */\n",
         f"typedef struct {{ uint8_t *base; size_t cap; size_t used; }} {P}arena;\n",
     ]
     for c in model.structs():
@@ -2745,6 +2878,8 @@ def _member_decl(model: CModel, m: CMember) -> str:
         return f"{P}{k.cname} {star}{m.field};"
     if k.kind in ("octvar", "oid", "str", "time"):
         return f"{P}octets {m.field};"
+    if k.kind == "bits":
+        return f"{P}bits {m.field};"
     return f"{k.ctype} {m.field};"
 
 
@@ -2759,6 +2894,8 @@ def _struct_def(model: CModel, c: CType) -> str:
             et = f"{P}{k.cname}"
         elif k.kind in ("octvar", "oid", "str", "time"):
             et = f"{P}octets"
+        elif k.kind == "bits":
+            et = f"{P}bits"
         elif k.kind == "null":
             raise Asn1Error(f"cgen: {c.cname} is a SEQUENCE OF NULL")
         else:
@@ -2840,6 +2977,8 @@ def _member_ctype(model: CModel, m: CMember) -> str:
         return f"{model.prefix}{k.cname}"
     if k.kind in ("octvar", "oid", "str", "time"):
         return f"{model.prefix}octets"
+    if k.kind == "bits":
+        return f"{model.prefix}bits"
     if k.kind == "null":
         return "uint8_t"
     return k.ctype
@@ -2892,6 +3031,11 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
     if k.kind in ("octvar", "oid", "str", "time"):
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
+    if k.kind == "bits":
+        return (
+            f"{a}.n == {b}.n && ({a}.n == 0u || "
+            f"memcmp({a}.p, {b}.p, ({a}.n >> 3) + (({a}.n & 7u) != 0u)) == 0)"
+        )
     if k.kind in ("seq", "choice", "seqof"):
         if m.pointer:
             return f"{a} != NULL && {b} != NULL && {P}eq_{k.cname}({a}, {b})"
@@ -2957,6 +3101,15 @@ class ValueWriter:
         if k.kind == "octfix":
             data = bytes(value)
             return "{{" + ", ".join(f"0x{b:02x}" for b in data) + "}}"
+        if k.kind == "bits":
+            data = bytes(value.octets)
+            if not data:
+                return "{NULL, 0u}"
+            sym = self._sym()
+            self.decls.append(
+                f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
+            )
+            return f"{{{sym}, {value.bit_length}u}}"
         if k.kind in ("octvar", "oid", "str", "time"):
             data = _value_octets(k, value)
             if not data:

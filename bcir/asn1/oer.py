@@ -396,12 +396,12 @@ def _encode_bitstring(kind: Primitive, value) -> bytes:
     padded with zero bits to an octet boundary and nothing else (§13.1); any other is a
     length determinant counting the octets that follow, an initial octet holding the number
     of unused bits (0..7), and the bits (§13.2), as X.690 §8.6.2 lays them out."""
-    from .values import BitString
+    from .values import BitString, padding_set
 
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     octets = bytes(value.octets)
-    if value.unused and octets[-1] & ((1 << value.unused) - 1):
+    if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.1, X.690 11.2.1)")
     fixed = _fixed_size(kind)
     if fixed is not None:

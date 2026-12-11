@@ -970,10 +970,12 @@ def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
     variant and fragmented in 16K-bit blocks (§16.11, §11.9). The type model carries no
     NamedBitList, so the trailing-zero rules for one have no list to consult -- as X.690
     §11.2.2 has none on the DER rail."""
-    from .values import BitString
+    from .values import BitString, padding_set
 
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    if padding_set(value):  # one predicate: every encoder refuses it, none clears it
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.691 16, X.690 11.2.1)")
     count = value.bit_length
     lower, upper, extensible = _size_bounds(kind)
     if _size_extension_bit(writer, kind, count, extensible):

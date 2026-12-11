@@ -17,6 +17,7 @@ import os
 import random
 
 from bcir.asn1.codec import NULL, BitString
+from bcir.asn1.values import clear_padding
 from bcir.asn1.jer import encode_jer
 from bcir.asn1.schema import Choice, Primitive, Reference, Sequence, SequenceOf, Set, SetOf
 from bcir.asn1.tags import Universal
@@ -243,7 +244,10 @@ def _sample_primitive(kind: Primitive, r: random.Random):
     if u == Universal.BIT_STRING:
         bits = n
         octets = (bits + 7) // 8
-        return BitString(bytes(r.randrange(256) for _ in range(octets)), 8 * octets - bits)
+        unused = 8 * octets - bits  # the padding clear: a set padding bit is no value
+        return BitString(
+            clear_padding(bytes(r.randrange(256) for _ in range(octets)), unused), unused
+        )
     if u in (Universal.IA5_STRING, Universal.VISIBLE_STRING, Universal.PRINTABLE_STRING,
              Universal.NUMERIC_STRING, Universal.UTF8_STRING, Universal.BMP_STRING,
              Universal.UNIVERSAL_STRING):  # fmt: skip

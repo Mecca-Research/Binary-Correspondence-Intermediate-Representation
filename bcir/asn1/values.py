@@ -457,6 +457,22 @@ class BitString:
         return (self.octets[index // 8] >> (7 - index % 8)) & 1
 
 
+def padding_set(value: BitString) -> bool:
+    """Whether a bit past `value`'s last is set. No value has one: X.690 11.2.1, X.696 13 and
+    X.697 24 write those bits zero, and a value carrying one is two values to the rails --
+    DER and PER cleared it, OER and the constraint checker refused it, and JER wrote it into
+    its hex. Every encoder and the checker refuse it now (one predicate, laws.md L14); every
+    decoder hands back the bits with it clear, or, on a canonical rule, refuses the octets."""
+    return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))
+
+
+def clear_padding(octets: bytes, unused: int) -> bytes:
+    """`octets` with the last one's `unused` low bits clear: the value a BASIC decoder reads."""
+    if not unused or not octets:
+        return bytes(octets)
+    return bytes(octets[:-1]) + bytes([octets[-1] & (0xFF << unused) & 0xFF])
+
+
 def set_of_order_break(encodings) -> int | None:
     """Where a SET OF's element encodings leave the canonical order, or None: ascending as octet
     strings, the shorter padded at its trailing end with zeros -- X.690 §11.6's order, which
@@ -475,13 +491,13 @@ def set_of_order_break(encodings) -> int | None:
 
 
 def encode_bitstring(value: BitString) -> bytes:
-    """§8.6.2 + §11.2.1: the initial unused-bit octet, with unused bits set to zero."""
+    """§8.6.2 + §11.2.1: the initial unused-bit octet, then the bits; a value with a padding
+    bit set is no value (`padding_set`), and is refused rather than cleared."""
     if not value.octets:
         return b"\x00"  # §8.6.2.3
-    body = bytearray(value.octets)
-    if value.unused:  # §11.2.1
-        body[-1] &= (0xFF << value.unused) & 0xFF
-    return bytes([value.unused]) + bytes(body)
+    if padding_set(value):
+        raise Asn1Error("a BIT STRING value has a padding bit set (X.690 11.2.1)")
+    return bytes([value.unused]) + bytes(value.octets)
 
 
 def decode_bitstring(tlv: Tlv, *, der: bool = False) -> BitString:
@@ -534,7 +550,7 @@ def decode_bitstring(tlv: Tlv, *, der: bool = False) -> BitString:
         raise Asn1Error(
             "DER requires each unused bit in the final octet to be zero (X.690 11.2.1)", tlv.offset
         )
-    return BitString(body, unused)
+    return BitString(clear_padding(body, unused), unused)  # BER: the bits, padding clear
 
 
 # --- 8.7 octetstring, 8.8 null -----------------------------------------------------

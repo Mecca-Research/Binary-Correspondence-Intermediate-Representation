@@ -597,7 +597,7 @@ def _c_twin_limit(label: str, value) -> bool:
 #: What cgen refuses to generate over the corpus, by construct: IF-4's list for the compiled
 #: backend. Read from cgen's own refusals.
 CGEN_CENSUS = frozenset(
-    {"BIT STRING", "extension addition", "extension alternative", "enumeration past 127",
+    {"extension addition", "extension alternative", "enumeration past 127",
      "NULL element", "primitive root", "untagged CHOICE alternative"}
 )  # fmt: skip
 

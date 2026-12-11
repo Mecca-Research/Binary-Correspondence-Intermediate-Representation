@@ -101,7 +101,7 @@ from .schema import bracket_violation
 from .schema import flat_components as _flatten
 from .tags import Asn1Error, Universal
 from .tlv import decode_one, encode_tlv
-from .values import BitString, is_number_form, time_violation
+from .values import BitString, clear_padding, is_number_form, padding_set, time_violation
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
 JER_OID: tuple[int, ...] = (2, 1, 7)
@@ -706,6 +706,8 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", context: dict | Non
         )
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    if padding_set(value):  # it wrote the bit into its hex: a second spelling under CJER
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24, X.690 11.2.1)")
     low, high = _bitstring_size(kind)
     if low is not None and low == high:  # §24.1 a) -> §24.2
         if value.bit_length != low:
@@ -1232,7 +1234,7 @@ def _decode_bitstring(
                 f'{kind.name}: "length" of {bits} bits does not match '
                 f'{len(octets)} octet(s) of "value" (24.3)'
             )
-        return BitString(octets, len(octets) * 8 - bits)
+        return _jer_bits(octets, len(octets) * 8 - bits, kind, opts)
     text = _want(node, str, kind, "a JSON string", "24.2")  # §24.2
     if low is None or low != high:
         raise Asn1Error(
@@ -1245,7 +1247,20 @@ def _decode_bitstring(
             f"{kind.name}: the effective size constraint fixes the length at {low} bits, "
             f"which {len(octets)} octet(s) cannot carry (24.2)"
         )
-    return BitString(octets, len(octets) * 8 - low)
+    return _jer_bits(octets, len(octets) * 8 - low, kind, opts)
+
+
+def _jer_bits(octets: bytes, unused: int, kind, opts: "_Opts") -> BitString:
+    """§24's octets as a value: CANONICAL-JER refuses a set padding bit, the second spelling of
+    the value without it (it read `"81"` of 4 bits as a value no encoder writes); BASIC reads
+    the bits with it clear."""
+    if unused and octets and octets[-1] & ((1 << unused) - 1):
+        if opts.rules is JerRules.CANONICAL:
+            raise Asn1Error(
+                f"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)"
+            )
+        octets = clear_padding(octets, unused)
+    return BitString(octets, unused)
 
 
 def _decode_components(node, kind, opts: "_Opts") -> dict:

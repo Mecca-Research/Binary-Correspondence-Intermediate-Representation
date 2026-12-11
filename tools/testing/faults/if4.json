@@ -26,7 +26,10 @@
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
   "bcir.tests.test_asn1_if4:test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
   "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar",
-  "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal"
+  "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+  "bcir.tests.test_asn1_if4:test_a_bit_strings_padding_is_no_value_on_any_rail",
+  "bcir.tests.test_asn1_if4:test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+  "bcir.tests.test_asn1_if4:test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler"
  ],
  "faults": [
   {
@@ -503,6 +506,83 @@
    "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
    "path": "runtime/c/bcir_asn1.c",
    "old": "  if (p[i] == '0') return 0;                     /* the mantissa's last digit */\n",
+   "new": ""
+  },
+  {
+   "label": "IF4-B1 every encoder writing a set padding bit",
+   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+   "path": "bcir/asn1/values.py",
+   "old": "    return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))\n",
+   "new": "    return False\n"
+  },
+  {
+   "label": "IF4-B2 BER handing back a set padding bit",
+   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+   "path": "bcir/asn1/values.py",
+   "old": "    return BitString(clear_padding(body, unused), unused)  # BER: the bits, padding clear\n",
+   "new": "    return BitString(body, unused)\n"
+  },
+  {
+   "label": "IF4-B3 CANONICAL-JER clearing a set padding bit rather than refusing it",
+   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if opts.rules is JerRules.CANONICAL:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n",
+   "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n"
+  },
+  {
+   "label": "IF4-B4 BASIC-JER handing back a set padding bit",
+   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+   "path": "bcir/asn1/jer.py",
+   "old": "        octets = clear_padding(octets, unused)\n    return BitString(octets, unused)\n",
+   "new": "    return BitString(octets, unused)\n"
+  },
+  {
+   "label": "IF4-B5 cgen writing a value with a set padding bit",
+   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return (n & 7u) == 0u || (p[n >> 3] & (0xFFu >> (n & 7u))) == 0u;\n",
+   "new": "  (void)p;\n  (void)n;\n  return 1;\n"
+  },
+  {
+   "label": "IF4-B6 cgen's COER reading a set padding bit",
+   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if (r->p[{t} - 1u] & ((1u << r->p[0]) - 1u)) return P_E_MALFORMED;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "IF4-B7 cgen's COER reading a set padding bit of a fixed size",
+   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    f\"  if (r->p[{nb - 1}] & {(1 << unused) - 1}u) return P_E_MALFORMED;\\n\"\n",
+   "new": "                    f\"\"\n"
+  },
+  {
+   "label": "IF4-B8 cgen's COER reading an unused-bit count past seven",
+   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if ({t} == 0u || r->p[0] > 7u || ({t} == 1u && r->p[0] != 0u))\\n\"\n",
+   "new": "                f\"    if ({t} == 0u || ({t} == 1u && r->p[0] != 0u))\\n\"\n"
+  },
+  {
+   "label": "IF4-B9 cgen's UPER writing a BIT STRING's padding",
+   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  int st = P_put_octets(w, p, n >> 3);\n  if (st != P_OK || (n & 7u) == 0u) return st;\n  return P_put(w, (uint64_t)(p[n >> 3] >> (8u - (n & 7u))), (unsigned)(n & 7u));\n",
+   "new": "  return P_put_octets(w, p, (n >> 3) + ((n & 7u) != 0u));\n"
+  },
+  {
+   "label": "IF4-B10 cgen's COER counting eight unused bits of a whole octet",
+   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "*w->p++ = (uint8_t)((8u - ({lv}.n & 7u)) & 7u);",
+   "new": "*w->p++ = (uint8_t)(8u - ({lv}.n & 7u));"
+  },
+  {
+   "label": "IF4-B11 cgen sizing a SIZE (0) BIT STRING's octets with P_NEED(w, 0u)",
+   "expects": "test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if nb == 0:  # SIZE (0): no octets at all\n                    return out + f\"  if ({lv}.n != 0u) return P_E_VALUE;\\n\"\n",
    "new": ""
   }
  ]
