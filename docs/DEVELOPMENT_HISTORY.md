@@ -313,7 +313,12 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       imported class's DefinedSyntax, fell back to an empty, inextensible table (RFC 5911's
       `DigestAlgorithmSet` and `SMimeCaps`, RFC 5912's `HashAlgorithms`); an open type behind
       CONTAINING was left unbound (every X.509 `extnValue`). The census statuses held (45 of 62);
-      the digests moved.
+      the digests moved. The C++ twin (PORT-9) reads and lowers the same three set elements and
+      binds the same open types; its census against the oracle is the gate that holds the two
+      together. That parity first missed the binding: the census inventory wrote no contents
+      constraint, so `OCTET STRING (CONTAINING T)` and a bare `OCTET STRING` had one inventory. It
+      now writes `CONTAINING` and `ENCODED BY` (X.682 §11) on both rails, and 34 modules' digests
+      moved.
     - Plan rail: negative powers of two one octet too long; a CONTAINING octet string's JER written
       as hex (plan version 7 marks it, and the JER emitter refuses it); the C twin wrapped an OID's
       first subidentifier at 32 bits and refused COER's unsigned top bit.

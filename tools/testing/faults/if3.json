@@ -17,7 +17,8 @@
   "bcir.tests.test_asn1_random_values:test_jer_carries_the_der_octets_of_a_teletex_string_as_text",
   "bcir.tests.test_asn1_random_values:test_the_checker_admits_this_versions_value_set_and_no_more",
   "bcir.tests.test_asn1_random_values:test_the_plan_rail_writes_the_oracles_octets",
-  "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused"
+  "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused",
+  "bcir.tests.test_cpp_asn1_lower:test_if3s_set_elements_lower_on_the_oracle_as_x681_says"
  ],
  "faults": [
   {
@@ -145,6 +146,34 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        if model.ctype_of(types[name], name).kind not in (\"seq\", \"choice\", \"seqof\"):\n",
    "new": "        if False:\n"
+  },
+  {
+   "label": "IF3-F5 an external set's extension marker not inherited",
+   "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                inner_rows, inner_ext = self._external_set_element(element, label)\n",
+   "new": "                inner_rows, inner_ext = self._external_set_element(element, label)\n                inner_ext = False\n"
+  },
+  {
+   "label": "IF3-F6 an object set field of an object contributes no row",
+   "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    ),\n                )\n                table = owner._object_set_table(name, label)\n                return table.rows, table.extensible\n",
+   "new": "                    ),\n                )\n                table = owner._object_set_table(name, label)\n                return (), table.extensible\n"
+  },
+  {
+   "label": "IF3-F7 one object field through another contributes no row",
+   "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                obj, owner = owner._object_named(raw, label)\n            if last:\n",
+   "new": "                return (), False\n            if last:\n"
+  },
+  {
+   "label": "IF3-F8 an open type in a SEQUENCE OF left unbound",
+   "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                element = bind(kind.element)\n",
+   "new": "                element = kind.element\n"
   }
  ]
 }

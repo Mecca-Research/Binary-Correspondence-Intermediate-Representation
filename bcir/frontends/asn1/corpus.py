@@ -239,7 +239,12 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
             root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
             enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
             enum += ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
-        return f"{head}U{int(kind.universal)}{enum}"
+        # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
+        # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
+        # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
+        contains = "" if kind.contains is None else f"<{sub(kind.contains)}>"
+        encoded = "" if kind.encoded_by is None else "/" + ".".join(map(str, kind.encoded_by))
+        return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
     if isinstance(kind, (s.SequenceOf, s.SetOf)):
         return f"{head}of({sub(kind.element)})"
     if isinstance(kind, s.OpenType):
