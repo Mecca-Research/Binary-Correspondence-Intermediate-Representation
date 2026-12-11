@@ -550,18 +550,21 @@ def _campaign(text: str, root: str, values: list, runs: int) -> str | None:
                 assert f"Done {runs} runs" in done.stderr, done.stderr[-500:]
                 return "libfuzzer"
             assert "fuzzer" in built.stderr, built.stderr[-2000:]  # no runtime: replay below
-        cc = host_c_compiler()
-        if cc is None:
-            return None
+        # The first compiler that builds the target with ASan and UBSan: a clang without its
+        # compiler-rt (an LLVM that ships none) fails at the link, and gcc may carry them.
         binary = os.path.join(tmp, "replay")
-        built = subprocess.run(
-            [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *sanitize, "-I", tmp, *sources,
-             "-o", binary],
-            capture_output=True, text=True, timeout=600,
-        )  # fmt: skip
-        if built.returncode != 0 and "sanitize" in built.stderr:
-            return None  # this compiler has no sanitizer runtime
-        assert built.returncode == 0, built.stderr[-3000:]
+        for cc in dict.fromkeys(c for c in (host_c_compiler(), shutil.which("gcc")) if c):
+            built = subprocess.run(
+                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *sanitize, "-I", tmp, *sources,
+                 "-o", binary],
+                capture_output=True, text=True, timeout=600,
+            )  # fmt: skip
+            if built.returncode == 0:
+                break
+            runtime = ("asan", "ubsan", "sanitize", "libclang_rt")
+            assert any(word in built.stderr for word in runtime), built.stderr[-3000:]
+        else:
+            return None  # no compiler here (or none with a sanitizer runtime)
         done = subprocess.run(
             [binary, str(runs)],
             input="".join(seed.hex() + "\n" for seed in seeds),
@@ -645,3 +648,45 @@ def test_cgens_open_type_codecs_survive_a_sanitized_campaign():
         {"algorithm": Oid((1, 2, 840, 10045, 2, 1)), "parameters": b"\x06\x03\x2b\x81\x04" * 30},
     ]
     _campaign(_OPEN_SRC, "AI", values, runs=200000)
+
+
+# --- IF-4c: one SET OF order for every canonical rail ------------------------------------------
+
+
+def test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes():
+    """A SET OF is unordered, so a canonical encoding fixes the order: each element's own
+    encoding, ascending, the shorter zero-padded (X.690 §11.6, X.696 §31.8, CANONICAL-PER). The
+    encoders all sorted; CANONICAL-OER's decoder refused another order and CANONICAL-PER's read
+    `02 02 01` as `[2, 1]`, a second spelling of the `02 01 02` it writes. One comparison,
+    `values.set_of_order_break`, holds both decoders now; the BASIC rules still read any order."""
+    from bcir.asn1.values import set_of_order_break
+
+    types = compile_module(
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SET OF INTEGER (0..255)\n"
+        "F ::= SET SIZE (2) OF INTEGER (0..255)\nV ::= SET OF OCTET STRING\nEND\n",
+        "t.asn1",
+    ).module.types
+    # `[b"\x01\x00", b"\x02"]`: its own encodings are `02 01 00` and `01 02`, the length first
+    for name, value in (("S", [2, 1]), ("F", [2, 1]), ("V", [b"\x01\x00", b"\x02"])):
+        kind = types[name]
+        for variant in (U, A):
+            unsorted = per.encode_per(kind, value, variant=variant, rules=per.PerRules.BASIC)
+            assert "orders a SET OF" in _refused(
+                lambda b=unsorted, v=variant, k=kind: per.decode_per(b, k, variant=v),
+                f"CANONICAL-PER reading {name} unsorted",
+            )
+            assert (
+                per.decode_per(unsorted, kind, variant=variant, rules=per.PerRules.BASIC) == value
+            )
+            canonical = per.encode_per(kind, value, variant=variant)
+            assert per.decode_per(canonical, kind, variant=variant) == sorted(
+                value, key=lambda x: per.encode_per(kind.element, x, variant=variant)
+            )
+        unsorted = oer.encode_oer(kind, value, rules=BOER)
+        assert "orders a SET OF" in _refused(
+            lambda b=unsorted, k=kind: oer.decode_oer(k, b, rules=COER), f"COER reading {name}"
+        )
+    # the comparison itself: the shorter zero-padded, equal encodings in order
+    assert set_of_order_break([b"\x01", b"\x01\x00", b"\x02"]) is None
+    assert set_of_order_break([b"\x01\x01", b"\x01"]) == 1
+    assert set_of_order_break([b"\x00", b""]) is None and set_of_order_break([b"\x05"] * 3) is None

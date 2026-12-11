@@ -289,6 +289,14 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4c's first step: one SET OF order for every canonical rail.** A SET OF
+  is unordered, so a canonical encoding fixes the order: each element's own encoding, ascending,
+  the shorter zero-padded (X.690 §11.6, X.696 §31.8, CANONICAL-PER). Every encoder sorted, and
+  CANONICAL-OER's decoder refused another order. CANONICAL-PER's decoder held none, so it read
+  `02 02 01` as `[2, 1]`, a second spelling of the `02 01 02` it writes. `values.set_of_order_break`
+  is the one comparison both decoders use now; the BASIC rules still read any order. `if4.json`
+  gains IF4-S5 and S6, RED. IF-4b's sanitized campaign now builds with the first compiler that
+  carries ASan and UBSan, where a clang without compiler-rt had failed it at the link.
 - **2026-12-11 — IF-4b: cgen's OBJECT IDENTIFIER, RELATIVE-OID and open types.** OBJECT IDENTIFIER was the
   first refusal for 254 of the 587 compiled IF-1 types. cgen's C carries one as its X.690 contents
   octets, a slice the decoder checks (zero copy under COER) and the encoder checks again. The slice

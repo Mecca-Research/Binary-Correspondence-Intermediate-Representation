@@ -56,6 +56,7 @@ from .schema import (
     holds_default,
 )
 from .tags import Tag, Universal
+from .values import set_of_order_break
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
 # and aligned(0)/unaligned(1). Same shape as the OER pair in `oer.py`.
@@ -1521,6 +1522,7 @@ def _decode_sequence_of(reader: BitReader, kind, rules: PerRules) -> list:
     if upper is not None and lower == upper and upper < _64K:
         for _ in range(upper):
             out.append(_decode(reader, kind.element, rules))
+        _require_set_of_order(kind, out, reader.variant, rules)
         return out
 
     def consume(count: int) -> None:
@@ -1529,7 +1531,27 @@ def _decode_sequence_of(reader: BitReader, kind, rules: PerRules) -> list:
 
     _decode_length_and_payload(reader, lower, upper, consume)
     _size_verdict(kind, len(out), extended, "component(s)")
+    _require_set_of_order(kind, out, reader.variant, rules)
     return out
+
+
+def _require_set_of_order(kind, items: list, variant: PerVariant, rules: PerRules) -> None:
+    """CANONICAL-PER's SET OF is in the order `_canonical_set_of_order` writes, each element's own
+    complete encoding ascending; any other order is a second spelling of one SET OF value, which
+    the decoder read as a different list (X.696 §31.8's rule, held on OER already)."""
+    if not isinstance(kind, SetOf) or rules is not PerRules.CANONICAL or len(items) < 2:
+        return
+    encodings = []
+    for item in items:
+        one = BitWriter(variant)
+        _encode(one, kind.element, item, rules)
+        encodings.append(one.to_bytes())
+    index = set_of_order_break(encodings)
+    if index is not None:
+        raise Asn1Error(
+            f"{kind.name}: CANONICAL-PER orders a SET OF's elements by their own encodings; "
+            f"element {index} sorts below the one before it"
+        )
 
 
 def _choice_parts(kind, value) -> tuple[str, object]:

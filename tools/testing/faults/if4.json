@@ -15,6 +15,7 @@
   "bcir.tests.test_asn1_if4:test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_if4:test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
   "bcir.tests.test_asn1_if4:test_cgens_open_type_codecs_survive_a_sanitized_campaign",
+  "bcir.tests.test_asn1_if4:test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
  ],
  "faults": [
@@ -220,6 +221,20 @@
    "path": "bcir/asn1/cgen.py",
    "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
    "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"oid\", kind)\n"
+  },
+  {
+   "label": "IF4-S5 CANONICAL-PER reading a SET OF in any order",
+   "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
+   "path": "bcir/asn1/per.py",
+   "old": "    _require_set_of_order(kind, out, reader.variant, rules)\n    return out\n\n\ndef _require_set_of_order",
+   "new": "    return out\n\n\ndef _require_set_of_order"
+  },
+  {
+   "label": "IF4-S6 the SET OF order compared unpadded",
+   "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
+   "path": "bcir/asn1/values.py",
+   "old": "            if octets.ljust(pad, b\"\\x00\") < previous.ljust(pad, b\"\\x00\"):\n                return index\n",
+   "new": "            if octets < previous:\n                return index\n"
   }
  ]
 }

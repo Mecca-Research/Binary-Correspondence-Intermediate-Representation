@@ -423,6 +423,23 @@ class BitString:
         return (self.octets[index // 8] >> (7 - index % 8)) & 1
 
 
+def set_of_order_break(encodings) -> int | None:
+    """Where a SET OF's element encodings leave the canonical order, or None: ascending as octet
+    strings, the shorter padded at its trailing end with zeros -- X.690 §11.6's order, which
+    X.696 §31.8 and CANONICAL-PER take too. The index returned is the first element that sorts
+    below the one before it. One comparison for every canonical rail's decoder: OER held a SET
+    OF to it and PER held none, so CANONICAL-PER read `[2, 1]` as a second spelling of the
+    `[1, 2]` it writes (IF-4c)."""
+    previous = None
+    for index, octets in enumerate(encodings):
+        if previous is not None:
+            pad = max(len(previous), len(octets))
+            if octets.ljust(pad, b"\x00") < previous.ljust(pad, b"\x00"):
+                return index
+        previous = octets
+    return None
+
+
 def encode_bitstring(value: BitString) -> bytes:
     """§8.6.2 + §11.2.1: the initial unused-bit octet, with unused bits set to zero."""
     if not value.octets:

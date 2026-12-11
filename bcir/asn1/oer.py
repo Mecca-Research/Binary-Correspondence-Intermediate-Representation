@@ -56,6 +56,7 @@ from .schema import (
     holds_default,
 )
 from .tags import Asn1Error, Tag, TagClass, Universal
+from .values import set_of_order_break
 
 #: X.696 §32.2 — the object identifiers that name these encoding rules.
 BASIC_OER_OID: tuple[int, ...] = (2, 1, 6, 0)
@@ -956,14 +957,12 @@ def decode_value(
                 # §31.8: the encoder sorts a SET OF's encodings, the shorter zero-padded for
                 # the comparison, so any other order is a second spelling of one SET OF value.
                 octets = data[start:cursor]
-                if previous is not None:
-                    pad = max(len(previous), len(octets))
-                    if octets.ljust(pad, b"\x00") < previous.ljust(pad, b"\x00"):
-                        raise Asn1Error(
-                            f"{kind.name}: CANONICAL-OER orders a SET OF's elements by their "
-                            f"encodings (X.696 31.8)",
-                            start,
-                        )
+                if previous is not None and set_of_order_break((previous, octets)) is not None:
+                    raise Asn1Error(
+                        f"{kind.name}: CANONICAL-OER orders a SET OF's elements by their "
+                        f"encodings (X.696 31.8)",
+                        start,
+                    )
                 previous = octets
             items.append(item)
         return items, cursor
