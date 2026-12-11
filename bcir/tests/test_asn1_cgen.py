@@ -52,7 +52,6 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
     values that use it, and the parity test would report an unexplained byte."""
     head = "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
     cases = {
-        "DEFAULT": "S ::= SEQUENCE { a INTEGER (0..7) DEFAULT 3 }",
         "extension addition": "S ::= SEQUENCE { a INTEGER (0..7), ..., b INTEGER (0..7) }",
         "extension alternative": "S ::= CHOICE { a INTEGER (0..7), ..., b NULL }",
         "UTF8String": "S ::= SEQUENCE { a UTF8String }",

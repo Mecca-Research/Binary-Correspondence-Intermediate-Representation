@@ -147,6 +147,11 @@ class CMember:
     #: recursion, and the depth bound must count it.
     recursive: bool = False
     comp: object = None  # the schema Component, for the CHOICE tag
+    #: A DEFAULT component: always held (no `has_` flag), absent from the encoding exactly when
+    #: it equals `default_value`, whose C constant is `default_sym` (X.696 31.9, X.691 19.5).
+    default: bool = False
+    default_value: object = None
+    default_sym: str = ""
 
     @property
     def field(self) -> str:
@@ -203,6 +208,7 @@ class CModel:
         self._names: set[str] = set()
         self.order: list[CType] = []  # struct types, each after everything it holds by value
         self._fixed: dict[int, CType] = {}
+        self._defaults: list[CMember] = []  # every DEFAULT member, its constant numbered by place
         for name in self.roots:
             if name not in types:
                 raise Asn1Error(f"cgen: no type {name!r} in the module")
@@ -277,12 +283,10 @@ class CModel:
                         f"cgen: {hint}.{comp.name} is an extension addition, which "
                         f"this compiler does not build (X.691 19.7, X.696 16.4)"
                     )
+                m = self._member(comp, f"{c.cname}_{comp.name}")
                 if comp.has_default:
-                    raise Asn1Error(
-                        f"cgen: {hint}.{comp.name} has a DEFAULT, which this "
-                        f"compiler does not build (X.691 19.5, X.696 31.9)"
-                    )
-                c.members.append(self._member(comp, f"{c.cname}_{comp.name}"))
+                    self._default(m, comp, f"{hint}.{comp.name}")
+                c.members.append(m)
             return c
         if isinstance(kind, Choice):
             c = CType("choice", kind, cname=self._fresh(hint), extensible=bool(kind.extensible))
@@ -323,6 +327,25 @@ class CModel:
         raise Asn1Error(
             f"cgen: {hint} is a {type(kind).__name__}, which this compiler does not translate"
         )
+
+    def _default(self, m: CMember, comp, where: str) -> None:
+        """A DEFAULT member: held always, its default a C constant the encoder compares with
+        (absent when equal, X.696 31.9 and X.691 19.5's canonical rule) and the decoder fills
+        in (and refuses as a second spelling when present and equal)."""
+        if m.pointer or m.kind.kind == "null":
+            raise Asn1Error(
+                f"cgen: {where} has a DEFAULT of a {'recursive' if m.pointer else 'NULL'} type, "
+                f"which this compiler does not build"
+            )
+        if _holds_set_of(m.kind):
+            raise Asn1Error(
+                f"cgen: {where} has a DEFAULT of a type holding a SET OF, whose C equality "
+                f"would depend on the order its elements are held in; this compiler refuses it"
+            )
+        m.default = True
+        m.default_value = comp.default
+        m.default_sym = f"{self.prefix}dflt_{len(self._defaults)}"
+        self._defaults.append(m)
 
     def _member(self, comp, hint: str) -> CMember:
         m = self._member_of_type(comp.type, hint, comp.name)
@@ -1127,6 +1150,8 @@ class _Emitter:
         for m in c.members:
             if m.optional:
                 bits.append(f"(v->has_{m.field} ? 1u : 0u)")
+            elif m.default:
+                bits.append(f"({_default_eq(self.m, m, f'v->{m.field}')} ? 0u : 1u)")
         return bits
 
     def _enc_seq(self, c: CType) -> str:
@@ -1161,6 +1186,9 @@ class _Emitter:
             code = self._enc_member(m, f"v->{m.field}")
             if m.optional:
                 out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
+            elif m.default:
+                eq = _default_eq(self.m, m, f"v->{m.field}")
+                out.append(f"  if (!({eq})) {{\n{_indent(code)}  }}\n")
             else:
                 out.append(code)
         return "".join(out)
@@ -1171,8 +1199,10 @@ class _Emitter:
         if c.extensible:
             bits.append(None)
         for m in c.members:
-            if m.optional:
+            if m.optional or m.default:
                 bits.append(m)
+        # A DEFAULT member's presence is a local, not a field: the struct holds its value always.
+        out += [f"  uint8_t d_{m.field} = 0u;\n" for m in c.members if m.default]
         if bits and isinstance(self.rule, ByteRule):
             raise Asn1Error(
                 f"cgen: {c.cname} has OPTIONAL components or an extension marker, "
@@ -1187,7 +1217,8 @@ class _Emitter:
                     if m is None:
                         out.append(f"  if ({test}) return P_E_LIMIT; /* additions: not built */\n")
                     else:
-                        out.append(f"  v->has_{m.field} = (uint8_t)({test});\n")
+                        flag = f"d_{m.field}" if m.default else f"v->has_{m.field}"
+                        out.append(f"  {flag} = (uint8_t)({test});\n")
                 pad = n * 8 - len(bits)
                 if pad:  # 16.2.4 (31): the padding bits are zero
                     out.append(f"  if (r->p[{n - 1}] & {(1 << pad) - 1}u) return P_E_MALFORMED;\n")
@@ -1206,12 +1237,22 @@ class _Emitter:
                                 f"    if ({test}) return P_E_LIMIT; /* additions: not built */\n"
                             )
                         else:
-                            out.append(f"    v->has_{m.field} = (uint8_t)({test});\n")
+                            flag = f"d_{m.field}" if m.default else f"v->has_{m.field}"
+                            out.append(f"    {flag} = (uint8_t)({test});\n")
                     out.append("  }\n")
         for m in c.members:
             code = self._dec_member(m, f"v->{m.field}")
             if m.optional:
                 out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
+            elif m.default:
+                # Present and equal is the second spelling a canonical encoding never writes
+                # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.
+                eq = _default_eq(self.m, m, f"v->{m.field}")
+                out.append(
+                    f"  if (d_{m.field}) {{\n{_indent(code)}"
+                    f"    if ({eq}) return P_E_MALFORMED;\n"
+                    f"  }} else {{\n    v->{m.field} = {m.default_sym};\n  }}\n"
+                )
             else:
                 out.append(code)
         return "".join(out)
@@ -2194,6 +2235,24 @@ class _Emitter:
         return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
 
 
+def _holds_set_of(k: CType, seen=None) -> bool:
+    """Whether C type `k` is, or holds by value, a SET OF."""
+    seen = set() if seen is None else seen
+    if id(k) in seen:
+        return False
+    seen.add(id(k))
+    if k.kind == "seqof":
+        return k.setof or _holds_set_of(k.element.kind, seen)
+    return any(_holds_set_of(m.kind, seen) for m in k.members)
+
+
+def _default_eq(model: "CModel", m: CMember, lv: str) -> str:
+    """The C condition that member `lv` equals its DEFAULT: by value, a BOOLEAN by its truth."""
+    if m.kind.kind == "bool":
+        return f"(({lv}) != 0u) == (({m.default_sym}) != 0u)"
+    return _eq_member(model, m, lv, m.default_sym)
+
+
 def _oid_check(k: CType, lv: str, status: str) -> str:
     """The contents octets held to X.690 8.19.2/8.20.2 as the oracle reads them (`P_oid_ok`)."""
     relative = 1 if k.asn1.universal == Universal.RELATIVE_OID else 0
@@ -2362,16 +2421,16 @@ def _struct_def(model: CModel, c: CType) -> str:
 # --- equality (for differential tests) --------------------------------------------------------
 
 
-def _eq_functions(model: CModel) -> str:
+def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
+    """`P_eq_<type>` for every struct (`only` names a subset): public for a differential test,
+    or static where a constructed DEFAULT needs its type's equality and the file exports none."""
     P = model.prefix
     out = []
-    for c in model.structs():
-        if c.kind == "octfix":
-            continue
-        out.append(f"int {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y);\n")
-    for c in model.structs():
-        if c.kind == "octfix":
-            continue
+    structs = [c for c in model.structs() if c.kind != "octfix" and (only is None or id(c) in only)]
+    lead = "static int" if static else "int"
+    for c in structs:
+        out.append(f"{lead} {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y);\n")
+    for c in structs:
         body = []
         if c.kind == "seq":
             for m in c.members:
@@ -2395,10 +2454,60 @@ def _eq_functions(model: CModel) -> str:
                 f"  for (i = 0; i < x->n; i++) if (!({cond or '1'})) return 0;\n"
             )
         out.append(
-            f"int {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y) "
+            f"{lead} {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y) "
             f"{{\n" + "".join(body) + "  return 1;\n}\n"
         )
     return "".join(out)
+
+
+def _member_ctype(model: CModel, m: CMember) -> str:
+    """Member `m`'s C type as a declaration spells it (the emitter's `_ctype_decl`)."""
+    k = m.kind
+    if k.kind in ("seq", "choice", "seqof", "octfix"):
+        return f"{model.prefix}{k.cname}"
+    if k.kind in ("octvar", "oid"):
+        return f"{model.prefix}octets"
+    if k.kind == "null":
+        return "uint8_t"
+    return k.ctype
+
+
+def _struct_closure(k: CType, out: dict) -> None:
+    """Every struct `k` is or holds by value or by pointer: the equality functions one needs."""
+    if id(k) in out or k.kind not in ("seq", "choice", "seqof"):
+        return
+    out[id(k)] = k
+    for m in k.members:
+        _struct_closure(m.kind, out)
+    if k.element is not None:
+        _struct_closure(k.element.kind, out)
+
+
+def _default_constants(model: CModel, equality: bool) -> str:
+    """Each DEFAULT's value as a static constant, and -- when the file exports no equality -- the
+    static equality functions a constructed default is compared with."""
+    if not model._defaults:
+        return ""
+
+    class _Writer(ValueWriter):
+        def _sym(self) -> str:
+            self._n += 1
+            return f"{self.m.prefix}dfl{self._n}"
+
+    writer = _Writer(model)
+    consts = []
+    for m in model._defaults:
+        init = writer._init(m, m.default_value)
+        consts.append(f"static const {_member_ctype(model, m)} {m.default_sym} = {init};\n")
+    # The nested data keeps the writer's spelling: an element array behind a struct's non-const
+    # pointer cannot itself be const without a cast.
+    text = "".join(writer.decls) + "".join(consts)
+    needs: dict = {}
+    for m in model._defaults:
+        _struct_closure(m.kind, needs)
+    if needs and not equality:
+        text += _eq_functions(model, only=needs, static=True)
+    return text
 
 
 def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
@@ -2452,8 +2561,9 @@ class ValueWriter:
             for mm in k.members:
                 if mm.optional:
                     parts.append(f".has_{mm.field} = {1 if mm.name in value else 0}")
-                if mm.name in value and mm.kind.kind != "null":
-                    parts.append(f".{mm.field} = {self._init(mm, value[mm.name])}")
+                held = value[mm.name] if mm.name in value else mm.default_value
+                if (mm.name in value or mm.default) and mm.kind.kind != "null":
+                    parts.append(f".{mm.field} = {self._init(mm, held)}")
             return "{" + ", ".join(parts) + "}" if parts else "{0}"
         if k.kind == "choice":
             name, inner = value
@@ -2578,7 +2688,7 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     for e in emitters:
         body += e.bodies()
         body += e.entry_points()
-    code = "\n".join(body)
+    code = _default_constants(model, equality) + "\n".join(body)
     if equality:
         code += _eq_functions(model)
     text = _used_helpers(library, code) + code

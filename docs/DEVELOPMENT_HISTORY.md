@@ -289,6 +289,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4d: cgen's DEFAULT.** cgen now compiles 190 of the 587 types.
+  - **The model.** A DEFAULT member's C value is held always: no `has_` flag, and an absent
+    component is its default.
+  - **The encoder** compares the value with a generated constant and omits it when equal (X.696
+    §31.9, X.691 §19.5's canonical rule): a BOOLEAN by its truth, a SEQUENCE default (an
+    AlgorithmIdentifier, as RSASSA-PSS's) through static equality functions generated for the
+    types it reaches.
+  - **The decoder** fills the constant in when the component is absent, and refuses one present
+    and equal, the second spelling the canonical decoders refuse.
+  - **Refused.** A DEFAULT of a type holding a SET OF, whose C equality would depend on the order
+    its elements are held in.
+  - **Faults.** `if4.json` IF4-D1 to D5, RED.
 - **2026-12-11 — IF-4c: cgen's SET and SET OF.** SET and SET OF were the first refusal for
   114 types; cgen now compiles 170 of the 587.
   - **SET** encodes as the SEQUENCE of its components in X.680 §8.6's canonical tag order

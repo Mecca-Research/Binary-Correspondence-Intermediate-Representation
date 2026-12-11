@@ -19,6 +19,8 @@
   "bcir.tests.test_asn1_if4:test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
   "bcir.tests.test_asn1_if4:test_two_roots_that_name_one_type_share_one_codec",
   "bcir.tests.test_asn1_if4:test_cgens_set_codecs_survive_a_sanitized_campaign",
+  "bcir.tests.test_asn1_if4:test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+  "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
  ],
  "faults": [
@@ -273,6 +275,41 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        for _name, c in self.m.codec_roots():\n",
    "new": "        for c in [self.m.ctype_of(self.m.types[n], n) for n in self.m.roots]:\n"
+  },
+  {
+   "label": "IF4-D1 cgen reading a DEFAULT's second spelling",
+   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n",
+   "new": "                    f\"    (void)0;\\n\"\n"
+  },
+  {
+   "label": "IF4-D2 cgen writing a DEFAULT equal to its default",
+   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                bits.append(f\"({_default_eq(self.m, m, f'v->{m.field}')} ? 0u : 1u)\")\n",
+   "new": "                bits.append(\"1u\")\n"
+  },
+  {
+   "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
+   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n",
+   "new": "                    f\"  }} else {{\\n    (void){m.default_sym};\\n  }}\\n\"\n"
+  },
+  {
+   "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
+   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if (mm.name in value or mm.default) and mm.kind.kind != \"null\":\n",
+   "new": "                if mm.name in value and mm.kind.kind != \"null\":\n"
+  },
+  {
+   "label": "IF4-D5 cgen comparing a BOOLEAN DEFAULT as a number",
+   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return f\"(({lv}) != 0u) == (({m.default_sym}) != 0u)\"\n",
+   "new": "        return f\"({lv}) == ({m.default_sym}) + 1u\"\n"
   }
  ]
 }

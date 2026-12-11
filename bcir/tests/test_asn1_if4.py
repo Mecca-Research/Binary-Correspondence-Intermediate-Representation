@@ -795,3 +795,67 @@ def test_cgens_set_codecs_survive_a_sanitized_campaign():
         }
     ]
     _campaign(_SET_SRC, "R", values, runs=200000)
+
+
+# --- IF-4d: cgen's DEFAULT ---------------------------------------------------------------------------
+
+_DEFAULT_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+ALG ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }
+Algs ALG ::= { { ID { 1 3 14 3 2 26 } TYPE NULL } | { ID { 2 16 840 1 101 3 4 2 1 } TYPE NULL }, ... }
+AI ::= SEQUENCE { algorithm ALG.&id({Algs}), parameters ALG.&Type({Algs}{@algorithm}) OPTIONAL }
+sha1 AI ::= { algorithm { 1 3 14 3 2 26 } }
+S ::= SEQUENCE { a INTEGER (0..7) DEFAULT 3, b BOOLEAN DEFAULT FALSE, c OCTET STRING DEFAULT 'AB'H,
+  l SEQUENCE OF INTEGER (0..7) DEFAULT {}, h AI DEFAULT sha1, z BOOLEAN }
+END
+"""
+
+
+def test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does():
+    """X.696 31.9 and X.691 19.5's canonical rule: a component equal to its DEFAULT is absent,
+    and present-and-equal is a second spelling the canonical decoders refuse. cgen's C holds a
+    DEFAULT member's value always: the encoder compares it with a generated constant (a SEQUENCE
+    default -- an AlgorithmIdentifier, as RSASSA-PSS's -- through generated equality), and the
+    decoder fills the constant in when the component is absent."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.codec import Oid
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    kind = compile_module(_DEFAULT_SRC, "t.asn1").module.types["S"]
+    sha256 = {"algorithm": Oid((2, 16, 840, 1, 101, 3, 4, 2, 1)), "parameters": b"\x05\x00"}
+    values = [
+        {"z": True},  # every DEFAULT absent
+        {"a": 3, "b": False, "c": b"\xab", "l": [], "h": {"algorithm": Oid((1, 3, 14, 3, 2, 26))},
+         "z": False},  # every DEFAULT given its default value: still absent
+        {"a": 5, "b": True, "c": b"", "l": [1, 2], "h": sha256, "z": True},  # every one present
+    ]  # fmt: skip
+    run = _schema_codec(_DEFAULT_SRC, "S", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    encodings = []
+    for index, value in enumerate(values):
+        coer = oer.encode_oer(kind, value, rules=COER).hex()
+        uper = per.encode_per(kind, value).hex()
+        encodings.append((coer, uper))
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    assert encodings[1][0] == encodings[0][0].replace("ff", "00", 1)  # only `z` differs
+    # Present and equal: the BASIC rule's spelling of value 1, which writes what it is given.
+    spelled = per.encode_per(kind, values[1], rules=per.PerRules.BASIC).hex()
+    (got,) = run([f"dec uper {_ARENA} {spelled}"])
+    _refused(lambda: per.decode_per(bytes.fromhex(spelled), kind), "the oracle, present and equal")
+    assert got == "ERR 3", got
+    # The same octets with each DEFAULT present but different are read, by both.
+    assert per.decode_per(bytes.fromhex(encodings[2][1]), kind)["a"] == 5
+
+
+def test_cgens_default_codecs_survive_a_sanitized_campaign():
+    from bcir.asn1.codec import Oid
+
+    values = [
+        {"z": True},
+        {"a": 6, "b": True, "c": b"xyz", "l": [7], "z": False,
+         "h": {"algorithm": Oid((2, 16, 840, 1, 101, 3, 4, 2, 1)), "parameters": b"\x05\x00"}},
+    ]  # fmt: skip
+    _campaign(_DEFAULT_SRC, "S", values, runs=200000)
