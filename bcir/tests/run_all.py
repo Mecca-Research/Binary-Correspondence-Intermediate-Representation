@@ -352,6 +352,7 @@ _MODULES = [
     "bcir.tests.test_transformer",
     "bcir.tests.test_transformer_grads",
     "bcir.tests.test_adaptive_transformer",
+    "bcir.tests.test_arch_ops",
     "bcir.tests.test_byte_latent",
     "bcir.tests.test_sequence_interfaces",
     "bcir.tests.test_shape_dtype_laws",
@@ -617,6 +618,7 @@ _REPO_ONLY_TREES = ("tools",)
 # text, or run entirely inside the installed tree.
 _REPO_ONLY_MODULES = frozenset(
     {
+        "bcir.tests.test_arch_ops",
         "bcir.tests.test_artifact_bundle",
         "bcir.tests.test_execution_plan",
         "bcir.tests.test_c_plan_sign",

@@ -519,7 +519,7 @@ Scaling live training and inference to **`604.9M` / `608.4M` parameters** on a `
 native `bcir_bpe.c` corpus (`V = 4,096`, `2.554` UTF-8 B/tok,
 [BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md](BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md),
 `Mecca-Research/Modular-AI` [PR #235](https://github.com/Mecca-Research/Modular-AI/pull/235),
-commit `ce815e21894c0c25a1633626465ea9ff992f883a`) locks in six operational `tokens/second` rules:
+commit `db1951452ca41800b62b3b5799852fb01db67cdf`) locks in seven operational `tokens/second` rules:
 
 1. **Optimal Training Context Window & `AdaBF16` RAM Advantage (`T = 512` Peak Post-WY):** Across
    `T ∈ {128, 256, 512, 1024}`, Chunkwise WY + 2T AVX2 `AdaBF16` lifts optimal training context to
@@ -551,16 +551,22 @@ commit `ce815e21894c0c25a1633626465ea9ff992f883a`) locks in six operational `tok
    GF/s`) @ `T = 512`** and **`195.0 tok/s` @ `T = 1024`** (**exceeding `PyTorch-MoE-600M` MKL's
    `77.3 GF/s` with zero BLAS**), `BCIR-Opt-600M` to `183.7 tok/s` (`75.1 GF/s`), and
    `BCIR-Dense-600M` `1.47×` to `75.5 tok/s` (`95%` of `PyTorch-600M` MKL `79.3 tok/s`).
-4. **Bit-Plane SIMD `MXFP6_E2M3` + Single-Pass 2-Thread Flash-MLA + Tier 1 `L3–L1` Batch Decode:**
-   4-row branchless AVX2 X.692 ECN bit-plane `MXFP6_E2M3` (`64/64` codepoints & `67 × 128` matvec
-   `0` bit diffs vs scalar) + COER `OPTIONAL` dynamic-K lifts `B = 1` decode to **`41.46 tok/s`
-   init / `40.81 tok/s` trained `P4`-passing** (`5.71×` vs `PyTorch-600M` `7.26 tok/s`, `3.09×` vs
-   `PyTorch Dyn QINT8` `13.42 tok/s`), with 2-thread Flash-MLA sustaining `21.08 tok/s` @ `4K`
-   (`16.34×`), `8.53 tok/s` @ `16K` (`26.66×`), and `1.27 tok/s` @ `128K` in `801.5 MiB`. Tier 1
-   `L3–L1` register-reused batch decode (`B = 4..8`, raw `0` bit diffs vs `B = 1`) reaches
-   **`55.46 tok/s` (`BCIR-ASN1`, `B = 4`, `7.64×` `PyTorch-600M`)** / **`55.71 tok/s` (`BCIR-Opt`,
-   `B = 8`, `7.67×` `PyTorch-600M`)** by cutting exact shared + distinct-expert weight traffic
-   `136.9 → 33.4 MiB/tok` (`BCIR-ASN1`) and `164.3 → 39.5 MiB/tok` (`BCIR-Opt`, both `< 45 MiB` L3).
+4. **Bit-Plane SIMD `MXFP6_E2M3` + Tiered Flash-MLA + Multi-Token Batch Decode & Haswell Format
+   Discipline:** 4-row branchless AVX2 X.692 ECN bit-plane `MXFP6_E2M3` (`64/64` codepoints &
+   `67 × 128` matvec `0` bit diffs vs scalar) + COER `OPTIONAL` dynamic-K lifts `B = 1` decode to
+   **`41.46 tok/s` init / `40.81 tok/s` trained `P4`-passing** (`5.71×` vs `PyTorch-600M` `7.26
+   tok/s`, `3.09×` vs `PyTorch Dyn QINT8` `13.42 tok/s`), with 2-thread Flash-MLA sustaining `21.08
+   tok/s` @ `4K` (`16.34×`), `8.53 tok/s` @ `16K` (`26.66×`), and tiered L3 Sink+Window (`S = 4`,
+   `W = 512 = 3.4 MiB`) + Cold `Q4` KV fitting `128K` in **`489.1 MiB`** (`124.4 MiB` KV, `1.19
+   tok/s`, `1T == 2T = 0` bit diffs, `top1 = 1` where uniform `FP16` drops `top1 = 0`; `ColdQ8`
+   `232.0 MiB`, `1.21 tok/s`, `KL = 1.12e-3`, `top1 = 1`).
+   Register-reused batch decode (`B = 4..8`, raw `0` bit diffs vs `B = 1`) reaches **`55.46–60.60
+   tok/s` (`BCIR-ASN1`, `7.64×–8.35×` `PyTorch-600M`)** / **`55.71 tok/s` (`BCIR-Opt`, `B = 8`,
+   `7.67×` `PyTorch-600M`)** by amortizing DRAM traffic from `136.9 → 33.4 MiB/tok` (`BCIR-ASN1`,
+   distinct batch working set `267.5 MiB > 45 MiB` L3, `dram = 7.32 → 1.87 ms/tok`) and `164.3 →
+   39.5 MiB/tok` (`BCIR-Opt`, distinct WS `316.3 MiB`); on Haswell AVX2, keep cold/streaming weights
+   quantized and pre-unpack only the `<= 24–32 MiB` L3-hot slice into `FP16` (`F16C`, `+21%–+87%`
+   faster when L3-resident at `B = 1`).
 5. **Hardware `PCLMULQDQ` CRC-32 (`bcir_digest_hw.c`) & §4.3 Discipline on Codec Claims:**
    Directly closing PR #814 §1's open hardware-CRC recommendation, `bcir_digest_hw.c` (`PCLMULQDQ`)
    checksums StreamPack and HAM Tier 3 shard payloads at **`15,999 MB/s`** (`9.96×` faster than
@@ -570,7 +576,7 @@ commit `ce815e21894c0c25a1633626465ea9ff992f883a`) locks in six operational `tok
    and are **not** promoted into a cross-architecture roadmap rule until paired `x86-64` +
    `aarch64` whole-process comparisons satisfy
    [`BCIR_INTERFACE_PHASE_ROADMAP.md §4.3`](../BCIR_INTERFACE_PHASE_ROADMAP.md).
-6. **Target (3) — 3-Tier `BCIR-HAM` Sharding/Caching & Small-Host `TMSAO` Rules (`HAM-UPG-1..5`):**
+6. **Target (3) — 3-Tier `BCIR-HAM` Sharding/Caching, Out-of-Core `1.67B`/`3.18B` MoE & Small-Host `TMSAO` Rules (`HAM-UPG-1..8`):**
    On the confirmed 2-vCPU Haswell-EP host (`AVX2/FMA/F16C/PCLMULQDQ`, NO AVX-512/AMX, `45 MiB` L3,
    `7.77 GiB` RAM, `661.2 MB/s` cold disk), serving `BCIR-ASN1-600M`'s `384` `UPER-Q4` experts
    (`243.0 MiB` physically freed from heap before bounded/disk timing) from Tier 3 disk proved:
@@ -578,10 +584,31 @@ commit `ce815e21894c0c25a1633626465ea9ff992f883a`) locks in six operational `tok
    `20.43 tok/s`) beats scan-thrashing `HAM_LRU` (`0.0%` hit, `10.32 tok/s`) by **`1.98×`**;
    (b) at `64` slots (`40.5 MiB < 45 MiB L3`), `HAM_LRU` hits `99.5%` and reaches **`97.9%` of
    `All_In_RAM` (`40.40` vs `41.26 tok/s`, `6.0×` less expert RAM, projected standalone packed
-   serving `162.2` vs `364.7 MiB`**, `0` bit diffs & `R11 data_gen` invalidation verified);
-   (c) on 2-vCPU hosts, a 3rd userspace prefetcher thread contends with the 2 AVX2 workers (`comp`
+   serving `162.2` vs `364.7 MiB`, `0` bit diffs & `R11 data_gen` invalidation verified)**;
+   (c) multi-stream cold-disk batching (`NoCache_ColdDisk`, `0` RAM slots) shrinks disk reads
+   `6.04×` (`22.94 → 3.80 MiB/tok`) and jumps `3.11×` (`6.09 → 18.93 tok/s` at `B = 8`;
+   `32`-slot `HAM_LFU_HotPin` reaches `20.89 tok/s` @ `B = 1` [`77.2%` hit] and `23.85 tok/s` @
+   `B = 8`), while live out-of-core **`1.67B` (`810 MiB` disk)** and **`3.18B` (`1,620 MiB` disk)**
+   MoE pools streamed through `64`-slot `HAM_LFU_HotPin` (`189.2 MiB` projected RAM, `95.8%` hit,
+   `0` bit diffs, fail-closed on shard errors) reach **`62.0` / `71.7 tok/s` MoE stage (`35.6` /
+   `38.5 tok/s` est. full model — `4.38×–4.88×` faster than `NoCache`)**;
+   (d) on 2-vCPU hosts, a 3rd userspace prefetcher thread contends with the 2 AVX2 workers (`comp`
    `24.2 → 33.7–35.8 ms`, `28.28 tok/s` at `64` slots), motivating zero-thread `io_uring`/DMA
-   completion rings (`HAM-UPG-3`), explicit `Domain.SRAM` (`HAM-UPG-1`), `BSHM` v0 expert-shard
-   directories (`HAM-UPG-2`), native 5-level `L1..NVM` `bcir_io_roofline` (`HAM-UPG-4`), and
-   `B = 2..8` batch GEMV (`HAM-UPG-5`). `TMSAO-1/2/4` are verified; `TMSAO-3` is explicitly refused
-   under BCIR `G7` / Stage 6.
+   completion rings (`HAM-UPG-3`) alongside `HAM-UPG-1..8`. `TMSAO-1/2/4` are verified; `TMSAO-3`
+   is explicitly refused under BCIR `G7` / Stage 6.
+7. **Small-Batch Training Amortization (`GA >= 4`) & Out-of-Core `AdaBF16` Optimizer Offloading
+   (`Stage 4`, verified Stage 0 BPE corpus):** Running unaccumulated short sequences (`T = 32, GA =
+   1`) collapses arithmetic intensity to `5.6 FLOPs/Byte` (`opt = 16.3%`, `11.61 tok/s`, `3.24×`
+   below peak) and inflates gradient-norm `CV` (`33.79%` at `T = 64, GA = 1`, `11.21 ± 3.79`).
+   Gradient accumulation (`GA = 4`, verified by a `GA = 2` vs `GA = 1` identical-microbatch
+   gradient-norm equality check in Stage 0) cuts optimizer share `3.1×–3.4×` at constant activation
+   memory — lifting `T = 256, GA = 4` (`eff = 1,024`) to **`37.66 tok/s` (`AI = 87.5 F/B`, `opt =
+   2.2%`, outrunning `T = 512, GA = 1` `35.74 tok/s` at half the activation RAM)** and reducing
+   `T = 64` gradient-norm `CV` to `28.79%` (`-35%` std at identical RAM), while native longer
+   context `T = 256, GA = 1` drops `CV` further to **`18.49%` (`1.83×` lower than `T64·GA1`)**.
+   Pairing `eff_tokens >= 2,048–4,096` with layer-streamed out-of-core `AdaBF16` (`32.1 MiB` staging
+   buffers vs `2,347.5 MiB` in-RAM state = **`2,315.5 MiB` [`98.6%`] projected standalone persistent
+   optimizer-RAM reduction**, certified at **`0` bit diffs** against retained in-RAM reference
+   weights across all `604.9M` parameters) amortizes host disk I/O (`4,210 ms/step`) down to
+   **`2.06 ms/tok` (`eff = 2,048`) / `1.03 ms/tok` (`eff = 4,096`)** (`~0.68 ms/tok` projected on
+   `7 GB/s` Gen4 NVMe) — unlocking `1.5B–3.0B` training inside `7.8 GiB` RAM.

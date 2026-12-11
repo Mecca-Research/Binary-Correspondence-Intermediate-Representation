@@ -629,9 +629,8 @@ jobs:
         # PYSEC-2026-3447 (CVE-2026-59890) open (2026-09-04 audit F12). Installed before torch,
         # from PyPI, so the PyTorch index never gets to choose it. filelock (torch's unbounded
         # `filelock`) the same way since 2026-10-23, when the audit found the PyTorch index's
-        # 3.32.3 with CVE-2026-112940 open and setuptools 84.0.0 with GHSA-xmj3-9gf7-h52w.
-        # filelock moved from 4.2.4 to 4.3.3 on 2026-12-05, when 30 advisories were published
-        # against 4.2.4 (CVE-2026-144333 to -144405; fixed in 4.3.0, one already in 4.2.12).
+        # 3.32.3 with CVE-2026-112940 open and setuptools 84.0.0 with GHSA-xmj3-9gf7-h52w; bumped
+        # to 4.3.3 on 2026-12-05 when CVE-2026-144333..144405 (fixed in 4.3.0) opened on 4.2.4.
         run: |
           python -m pip install --disable-pip-version-check --no-input pip==26.2.1 setuptools==84.2.1 filelock==4.3.3
           python -m pip install --disable-pip-version-check --no-input --index-url https://download.pytorch.org/whl/cpu torch==2.13.0
