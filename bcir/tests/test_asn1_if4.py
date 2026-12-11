@@ -437,24 +437,46 @@ _TARGET = r"""#include <stddef.h>
 #include "t_codec.h"
 static _Alignas(64) uint8_t arena_mem[1 << 16];
 static uint8_t out[1 << 16];
+typedef int (*dec_fn)(const uint8_t *, size_t, t_@ROOT@ *, t_arena *);
+typedef int (*enc_fn)(const t_@ROOT@ *, uint8_t *, size_t, size_t *);
+#ifdef BCIR_VERSION_TOLERANT
+static _Alignas(64) uint8_t arena2_mem[1 << 16];
+static uint8_t out2[1 << 16];
+/* What a codec wrote it reads back, and writes again to the same octets. */
+static void fixed_point(dec_fn dec, enc_fn enc, size_t len) {
+  t_@ROOT@ w;
+  t_arena b;
+  size_t len2 = 0;
+  memset(&w, 0, sizeof w);
+  b.base = arena2_mem; b.cap = sizeof arena2_mem; b.used = 0;
+  if (dec(out, len, &w, &b) != 0) abort();
+  if (enc(&w, out2, sizeof out2, &len2) != 0) abort();
+  if (len2 != len || (len && memcmp(out2, out, len) != 0)) abort();
+}
+#endif
 /* Each input under both rules: refused, or accepted and re-encoded to exactly itself -- a second
- * spelling of one value aborts exactly like a crash. */
-static void check(const uint8_t *data, size_t size) {
+ * spelling of one value aborts exactly like a crash. An extensible type's decoders also read
+ * other versions' encodings (a bitmap of fewer additions, an addition a newer version added,
+ * skipped), which its encoders write in this version's spelling: built BCIR_VERSION_TOLERANT,
+ * such an input is held to the fixed point instead. */
+static void check_one(dec_fn dec, enc_fn enc, const uint8_t *data, size_t size) {
   t_@ROOT@ v;
   t_arena a;
   size_t len = 0;
   memset(&v, 0, sizeof v);
   a.base = arena_mem; a.cap = sizeof arena_mem; a.used = 0;
-  if (t_coer_decode_@ROOT@(data, size, &v, &a) == 0) {
-    if (t_coer_encode_@ROOT@(&v, out, sizeof out, &len) != 0) abort();
-    if (len != size || (size && memcmp(out, data, size) != 0)) abort();
-  }
-  memset(&v, 0, sizeof v);
-  a.used = 0;
-  if (t_uper_decode_@ROOT@(data, size, &v, &a) == 0) {
-    if (t_uper_encode_@ROOT@(&v, out, sizeof out, &len) != 0) abort();
-    if (len != size || (size && memcmp(out, data, size) != 0)) abort();
-  }
+  if (dec(data, size, &v, &a) != 0) return;
+  if (enc(&v, out, sizeof out, &len) != 0) abort();
+  if (len == size && (size == 0 || memcmp(out, data, size) == 0)) return;
+#ifdef BCIR_VERSION_TOLERANT
+  fixed_point(dec, enc, len);
+#else
+  abort();
+#endif
+}
+static void check(const uint8_t *data, size_t size) {
+  check_one(t_coer_decode_@ROOT@, t_coer_encode_@ROOT@, data, size);
+  check_one(t_uper_decode_@ROOT@, t_uper_encode_@ROOT@, data, size);
 }
 #ifdef BCIR_LIBFUZZER
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) { check(data, size); return 0; }
@@ -498,7 +520,7 @@ int main(int argc, char **argv) {
 """
 
 
-def _campaign(text: str, root: str, values: list, runs: int) -> str | None:
+def _campaign(text: str, root: str, values: list, runs: int, tolerant: bool = False) -> str | None:
     """`root`'s COER and UPER codecs from cgen, each input decoded under both and an accepted one
     held to re-encode to itself. A libFuzzer campaign on the thorough tier where clang carries the
     fuzzer runtime; otherwise the same target under ASan and UBSan over deterministic mutations of
@@ -519,6 +541,8 @@ def _campaign(text: str, root: str, values: list, runs: int) -> str | None:
         seeds.append(oer.encode_oer(types[root], value, rules=COER))
         seeds.append(per.encode_per(types[root], value))
     sanitize = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g", "-O1"]
+    if tolerant:  # an extensible type: other versions' encodings held to the fixed point
+        sanitize.append("-DBCIR_VERSION_TOLERANT")
     with tempfile.TemporaryDirectory() as tmp:
         for name, body in (
             (source.header_name, source.header),
@@ -1489,3 +1513,97 @@ def test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it
     _refused(
         lambda: emit(plan, flatten(plan, wide), rules=EmitRules.CANONICAL_PER_UNALIGNED), "-2^64"
     )
+
+
+# --- IF-4f: cgen's extension additions and alternatives ----------------------------------------------
+
+_EXT_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+E ::= SEQUENCE { a INTEGER (0..255), ..., b BOOLEAN, c OCTET STRING OPTIONAL,
+  [[ d INTEGER (0..7), e UTF8String OPTIONAL, f INTEGER (0..9) DEFAULT 4 ]],
+  g INTEGER (0..100) DEFAULT 7, ..., z BOOLEAN }
+E2 ::= SEQUENCE { q BOOLEAN }
+C ::= CHOICE { x INTEGER (0..7), y BOOLEAN, ..., w OCTET STRING, v E2 }
+S ::= SEQUENCE { e E, c C, l SEQUENCE (SIZE (0..2)) OF C }
+END
+"""
+_EXT_ES = (
+    {"a": 1, "z": True}, {"a": 1, "b": True, "z": False},
+    {"a": 1, "b": True, "c": b"xy", "d": 3, "e": "é", "f": 4, "g": 7, "z": True},
+    {"a": 1, "d": 5, "z": True}, {"a": 2, "g": 99, "f": 9, "d": 0, "z": True},
+)  # fmt: skip
+_EXT_CS = (("x", 3), ("w", b"ab"), ("v", {"q": True}), ("y", False))
+
+#: G's damaged octets, (rule, hex): G ::= SEQUENCE { a BOOLEAN, ..., b INTEGER (0..7) DEFAULT 2,
+#: [[ p INTEGER (0..7) OPTIONAL, q INTEGER (0..7) DEFAULT 1 ]] }; H a CHOICE with additions.
+_EXT_DAMAGE = (
+    ("G", "coer", "00ff"), ("G", "coer", "80ff020600"), ("G", "coer", "80ff0206800102"),
+    ("G", "coer", "80ff0206400100"), ("G", "coer", "80ff0205200105"),
+    ("G", "coer", "80ff020680020300"), ("G", "coer", "80ff0206810103"),
+    ("G", "coer", "80ff0208800103"), ("G", "coer", "80ff0206800103"),
+    ("G", "uper", "c080"), ("G", "uper", "c0c02c00"),
+    ("H", "coer", "8201ff"), ("H", "coer", "820101"), ("H", "coer", "82020100"),
+    ("H", "coer", "8501ff"), ("H", "uper", "8101a0"), ("H", "uper", "800180"),
+    ("H", "uper", "820100"), ("H", "uper", "c040406800"), ("H", "uper", "8101a1"),
+    ("G", "uper", "e0500b00"),
+)  # fmt: skip
+_EXT_DAMAGE_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+G ::= SEQUENCE { a BOOLEAN, ..., b INTEGER (0..7) DEFAULT 2,
+  [[ p INTEGER (0..7) OPTIONAL, q INTEGER (0..7) DEFAULT 1 ]] }
+H ::= CHOICE { x BOOLEAN, ..., y BOOLEAN, z INTEGER (0..7) }
+END
+"""
+
+
+def test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does():
+    """X.696 16.4-16.5 and X.691 19.7-19.9: after a SEQUENCE's root, a presence bitmap of one
+    bit per addition the type has, then each present addition as an open type -- a version
+    bracket one addition, encoded as the SEQUENCE of its members, which sit flat in the
+    struct. X.696 20.2 and X.691 23.8: an extension alternative's value is an open type after
+    its tag, or after the extension bit and a normally small index. cgen's C writes the
+    oracle's octets, and its decoders give the oracle's verdicts: an addition a newer version
+    added is skipped; a set extension bit over a bitmap naming none, a DEFAULT addition present
+    and equal, a bracket with every member absent or at its default, octets after an open
+    type's value, a bitmap's set unused bits and a long index a short one spells are refused.
+    The PER oracle read the empty bitmap, where CANONICAL-OER refused it."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    kind = compile_module(_EXT_SRC, "t.asn1").module.types["S"]
+    values = [
+        {"e": e, "c": _EXT_CS[i % 4], "l": [_EXT_CS[(i + 1) % 4]]} for i, e in enumerate(_EXT_ES)
+    ]
+    run = _schema_codec(_EXT_SRC, "S", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values):
+        coer = oer.encode_oer(kind, value, rules=COER).hex()
+        uper = per.encode_per(kind, value).hex()
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    types = compile_module(_EXT_DAMAGE_SRC, "t.asn1").module.types
+    drives = {name: _schema_codec(_EXT_DAMAGE_SRC, name, [CGEN_COER, CGEN_UPER]) for name in "GH"}
+    reached = set()
+    for name, rule, octets in _EXT_DAMAGE:
+        (got,) = drives[name]([f"dec {rule} {_ARENA} {octets}"])
+        try:
+            if rule == "coer":
+                oer.decode_oer(types[name], bytes.fromhex(octets), rules=COER)
+            else:
+                per.decode_per(bytes.fromhex(octets), types[name])
+            oracle = "OK"
+        except Asn1Error:
+            oracle = "ERR"
+        assert ("OK" if got.startswith("OK") else "ERR") == oracle, (name, rule, octets, got)
+        reached.add((oracle, rule))
+    assert reached == {("OK", "coer"), ("ERR", "coer"), ("OK", "uper"), ("ERR", "uper")}
+    # The PER oracle's own half: the empty bitmap BASIC-PER reads and CANONICAL-PER refuses.
+    _refused(lambda: per.decode_per(bytes.fromhex("c080"), types["G"]), "an empty bitmap")
+
+
+def test_cgens_extension_codecs_survive_a_sanitized_campaign():
+    values = [
+        {"e": _EXT_ES[2], "c": ("v", {"q": False}), "l": [("w", b"x" * 30), ("x", 7)]},
+    ]
+    _campaign(_EXT_SRC, "S", values, runs=200000, tolerant=True)

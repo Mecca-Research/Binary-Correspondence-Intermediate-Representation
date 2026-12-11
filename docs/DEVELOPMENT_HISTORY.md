@@ -289,6 +289,37 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4f: cgen's extension additions and extension alternatives.** cgen now
+  compiles 578 of the 587 types; a NULL root (4) and an untagged CHOICE nested as an alternative
+  (5) are what it refuses.
+  - **Additions.** After a SEQUENCE's root, a presence bitmap of one bit per addition the type
+    has, then each present addition as an open type (X.696 16.4-16.5, X.691 19.7-19.9). A
+    version bracket is one addition, encoded as the SEQUENCE of its members; its members sit
+    flat in the struct, as in the oracle's value, each held as OPTIONAL is (`has_`) or, a
+    DEFAULT, as a root DEFAULT is. Each addition's encoding is a static function of its own,
+    so it runs on its open type's cursor: under COER written in place and its length moved in
+    front of it (`P_oer_wrap`); under UPER a complete encoding of its own in the output's free
+    tail, copied in after its length.
+  - **Alternatives.** An extension alternative's value is an open type after its tag (X.696
+    20.2) or after the extension bit and a normally small index (X.691 23.8). The UPER root
+    index now counts only the root alternatives.
+  - **The decoders read as the oracle reads.** An addition a newer version added is skipped;
+    a set extension bit over a bitmap naming none, a DEFAULT addition present and equal, a
+    bracket with every member absent or at its default, octets after an open type's value, a
+    pad bit set inside one, and an index or bitmap count spelled long where the short form
+    applies are refused. CANONICAL-PER read the empty bitmap, which CANONICAL-OER refused; one
+    rule holds both now.
+  - **Campaigns.** An extensible type's decoders read other versions' encodings (a bitmap of
+    fewer additions, an addition a newer version added), which its encoders write in this
+    version's spelling, so the first campaign over them aborted on an encoding of an older
+    version. Built `BCIR_VERSION_TOLERANT`, the campaign holds such a type's codecs to a fixed
+    point instead: what they write they read back to the same octets. Non-extensible types keep
+    the strict check.
+  - **Found by CI.** The C plan twin's new OER hold asked for a value's 64-bit magnitude, so
+    it refused `INTEGER (0..MAX)` values past 64 bits the Python rail writes (IF-3's plan
+    differential, which the quick tier skips for want of a compiler); a value past 64 bits is
+    past every bound the plan records on its own side only, and is held so now.
+  - **Faults.** `if4.json` IF4-X1 to X11 and IF4-V7, RED; IF4-D1 to D3 re-anchored.
 - **2026-12-11 — IF-4f: cgen's primitive roots; OER holds a value to the constraint that shapes
   it.** cgen now compiles 475 of the 587 types.
   - **Primitive roots.** `CMSVersion ::= INTEGER` and `Digest ::= OCTET STRING` take a struct of

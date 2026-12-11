@@ -173,6 +173,15 @@ class CMember:
     default: bool = False
     default_value: object = None
     default_sym: str = ""
+    #: A SEQUENCE's extension addition: its slot in the presence bitmap (X.696 16.4, X.691 19.7).
+    #: A version bracket's members share one slot and sit flat in the struct, as in the oracle's
+    #: value; each is held as OPTIONAL is (`has_`), its DEFAULT as a root DEFAULT is.
+    addition: int | None = None
+    in_group: bool = False
+    group_mandatory: bool = False  # a bracket member neither OPTIONAL nor DEFAULT inside it
+    #: A CHOICE's extension alternative: an open type after its tag or extension index (X.696
+    #: 20.2, X.691 23.8).
+    ext_alt: bool = False
 
     @property
     def field(self) -> str:
@@ -197,6 +206,7 @@ class CType:
     is_set: bool = False  # seq: a SET, its members in X.680 8.6's canonical tag order
     #: seq: a primitive root's codec type, the one member `value` (CModel.root_type).
     wrapper: bool = False
+    additions: int = 0  # seq: the extension additions' slots, a version bracket one slot
 
     @property
     def is_struct(self) -> bool:
@@ -324,10 +334,22 @@ class CModel:
             self._by_id[id(kind)] = c
             for comp in _ordered(kind):
                 if comp.extension:
-                    raise Asn1Error(
-                        f"cgen: {hint}.{comp.name} is an extension addition, which "
-                        f"this compiler does not build (X.691 19.7, X.696 16.4)"
-                    )
+                    # X.696 16.4-16.5 and X.691 19.7-19.9: after the root, a presence bitmap
+                    # of one bit per slot, then each present slot as an open type. A version
+                    # bracket is one slot, encoded as the SEQUENCE of its members.
+                    group = comp.group
+                    for g in group if group is not None else (comp,):
+                        m = self._member(g, f"{c.cname}_{g.name}")
+                        m.addition = c.additions
+                        m.in_group = group is not None
+                        m.group_mandatory = group is not None and not (g.optional or g.has_default)
+                        if g.has_default:
+                            self._default(m, g, f"{hint}.{g.name}")
+                        else:
+                            m.optional = True  # an older version's encoding leaves it out
+                        c.members.append(m)
+                    c.additions += 1
+                    continue
                 m = self._member(comp, f"{c.cname}_{comp.name}")
                 if comp.has_default:
                     self._default(m, comp, f"{hint}.{comp.name}")
@@ -337,12 +359,9 @@ class CModel:
             c = CType("choice", kind, cname=self._fresh(hint), extensible=bool(kind.extensible))
             self._by_id[id(kind)] = c
             for alt in kind.alternatives:
-                if alt.extension:
-                    raise Asn1Error(
-                        f"cgen: {hint}.{alt.name} is an extension alternative, "
-                        f"which this compiler does not build (X.691 23.8, X.696 20.2)"
-                    )
-                c.members.append(self._member(alt, f"{c.cname}_{alt.name}"))
+                m = self._member(alt, f"{c.cname}_{alt.name}")
+                m.ext_alt = bool(alt.extension)  # X.696 20.2, X.691 23.8: an open type
+                c.members.append(m)
             return c
         if isinstance(kind, (SequenceOf, SetOf)):
             c = CType("seqof", kind, cname=self._fresh(hint), setof=isinstance(kind, SetOf))
@@ -760,6 +779,19 @@ static inline P_HOT int P_oer_put_len(P_bw *w, size_t n) { /* 8.6: short form be
   }
   return P_OK;
 }
+/* 30: the octets from `start` to the cursor become an open type -- its length determinant moved
+ * in front of them (X.696 16.5, 20.2). */
+static int P_oer_wrap(P_bw *w, uint8_t *start) {
+  size_t n = (size_t)(w->p - start);
+  size_t k = n < 128u ? 1u : 1u + P_uoctets((uint64_t)n);
+  P_bw h;
+  if ((size_t)(w->end - w->p) < k) return P_E_SPACE;
+  memmove(start + k, start, n);
+  h.p = start;
+  h.end = start + k;
+  w->p += k;
+  return P_oer_put_len(&h, n);
+}
 static inline P_HOT int P_oer_get_len(P_br *r, size_t *n) { /* 31.2: only the canonical spelling */
   unsigned k;
   uint64_t v;
@@ -1022,6 +1054,24 @@ static inline P_HOT unsigned P_bits_for(uint64_t range_minus_one) { /* ceil(log2
   while (b < 64u && (range_minus_one >> b) != 0u) b++;
   return b;
 }
+/* An open type is encoded on its own writer in the output's free tail, this far past the
+ * cursor, and copied in after its length: the copy's eight-octet stores stay behind its reads. */
+#define P_OPEN_GAP 32u
+/* 11.1: `r` has consumed exactly one complete encoding -- its bits padded with zero bits to
+ * an octet, one zero octet when it has none, and nothing after (per.py's _check_complete). */
+static int P_complete(const P_pr *r) {
+  size_t used = r->pos == 0u ? 8u : (r->pos + 7u) & ~(size_t)7u;
+  if (used != r->len) return P_E_MALFORMED;
+  if (r->pos & 7u) {
+    if ((uint8_t)(r->base[r->nbytes - 1u] << (r->pos & 7u)) != 0u) return P_E_MALFORMED;
+  } else if (r->pos == 0u && r->base[0] != 0u) {
+    return P_E_MALFORMED;
+  }
+  return P_OK;
+}
+static int P_bit_at(const P_pr *r, size_t pos) { /* the bit at `pos`, which is inside the input */
+  return (r->base[pos >> 3] >> (7u - (pos & 7u))) & 1u;
+}
 /* 11.9.3.6/11.9.3.7: an unconstrained length below 16K; longer is fragmentation (refused). */
 static inline P_HOT int P_put_ulen(P_pw *w, size_t n) {
   if (n < 128u) return P_put(w, n, 8u);
@@ -1133,6 +1183,8 @@ class _Emitter:
         self.W = "P_bw" if self.byte else "P_pw"
         self.R = "P_br" if self.byte else "P_pr"
         self._tmp = 0
+        #: (prototype, body) of each addition slot's and extension alternative's function.
+        self._xhelpers: list[tuple[str, str]] = []
 
     def fn(self, verb: str, c: CType) -> str:
         return f"{self.P}{self.rname}_{verb}_{c.cname}"
@@ -1209,6 +1261,7 @@ class _Emitter:
                 f"static int {self.fn('dec', c)}({self.R} *r, {self.P}{c.cname} *v, "
                 f"{self.P}arena *a, unsigned depth);"
             )
+        out += [sig for sig, _ in self._xhelpers]  # bodies() runs first and fills them in
         return out
 
     def bodies(self) -> list[str]:
@@ -1218,6 +1271,7 @@ class _Emitter:
                 continue
             out.append(self._enc_fn(c))
             out.append(self._dec_fn(c))
+        out += [body for _, body in self._xhelpers]
         return out
 
     def entry_points(self) -> list[str]:
@@ -1323,103 +1377,304 @@ class _Emitter:
 
     # SEQUENCE ---------------------------------------------------------------------------------
 
-    def _preamble_bits(self, c: CType) -> list[str]:
-        """The C expressions of the preamble's bits, in order (extension bit first)."""
-        bits = ["0"] if c.extensible else []
+    def _present(self, m: CMember, base: str = "v->") -> str:
+        """The C test that member `m` is in the encoding: OPTIONAL by its flag, DEFAULT when
+        it differs from its default (X.696 31.9, X.691 19.5), any other always."""
+        if m.default:
+            return f"!({_default_eq(self.m, m, f'{base}{m.field}')})"
+        if m.optional:
+            return f"{base}has_{m.field}"
+        return "1"
+
+    def _slots(self, c: CType) -> list[list[CMember]]:
+        """The extension additions' slots, in bitmap order: a version bracket's members share
+        one."""
+        slots: list[list[CMember]] = [[] for _ in range(c.additions)]
         for m in c.members:
-            if m.optional:
-                bits.append(f"(v->has_{m.field} ? 1u : 0u)")
+            if m.addition is not None:
+                slots[m.addition].append(m)
+        return slots
+
+    def _put_bits(self, bits: list[str]) -> str:
+        """`bits` (C expressions, each 0 or 1) written as a COER preamble -- MSB first, padded
+        with zero bits to octets (X.696 16.2) -- or as UPER bits (X.691 19.2)."""
+        out = []
+        if self.rule == COER:
+            n = (len(bits) + 7) // 8
+            out.append(f"  P_NEED(w, {n});\n")
+            for k in range(n):
+                parts = [f"({b} << {7 - (i % 8)})" for i, b in enumerate(bits) if i // 8 == k]
+                out.append(f"  w->p[{k}] = (uint8_t)({' | '.join(parts)});\n")
+            out.append(f"  w->p += {n};\n")
+        else:
+            # In pieces P_put can carry: a type with more OPTIONAL components than that has a
+            # preamble wider than one call's 57 bits.
+            for chunk in _bit_chunks(bits):
+                expr = " | ".join(
+                    f"((uint64_t){b} << {len(chunk) - 1 - i})" for i, b in enumerate(chunk)
+                )
+                out.append(
+                    f"  st = P_put(w, {expr}, {len(chunk)}u);\n  if (st != P_OK) return st;\n"
+                )
+        return "".join(out)
+
+    def _get_bits(self, targets: list[str]) -> str:
+        """The preamble `_put_bits` writes, read into `targets` (C lvalues, each set to 0 or
+        1); COER's padding bits held to zero (X.696 16.2.4, 31)."""
+        out = []
+        if self.rule == COER:
+            n = (len(targets) + 7) // 8
+            out.append(f"  P_HAVE(r, {n});\n")
+            for i, target in enumerate(targets):
+                out.append(f"  {target} = (uint8_t)((r->p[{i // 8}] >> {7 - (i % 8)}) & 1u);\n")
+            pad = n * 8 - len(targets)
+            if pad:
+                out.append(f"  if (r->p[{n - 1}] & {(1 << pad) - 1}u) return P_E_MALFORMED;\n")
+            out.append(f"  r->p += {n};\n")
+        else:
+            for chunk in _bit_chunks(targets):  # as the encoder writes it: 57 at a time
+                t = self.t()
+                out.append(
+                    f"  {{\n    uint64_t {t};\n    st = P_get(r, {len(chunk)}u, &{t});\n"
+                    f"    if (st != P_OK) return st;\n"
+                )
+                for i, target in enumerate(chunk):
+                    out.append(f"    {target} = (uint8_t)(({t} >> {len(chunk) - 1 - i}) & 1u);\n")
+                out.append("  }\n")
+        return "".join(out)
+
+    def _helper(self, direction: str, c: CType, tag: str, body: str) -> str:
+        """A static function of its own holding `body` -- one addition slot's or extension
+        alternative's encoding, which goes inside an open type -- over the parent's struct `v`,
+        so it can run on a cursor of its own (the open type's), and its name."""
+        name = f"{self.fn(direction, c)}_{tag}"
+        T = f"{self.P}{c.cname}"
+        if direction == "enc":
+            sig = f"static int {name}({self.W} *win, const {T} *v, unsigned depth)"
+            fn = (
+                sig
+                + f" {{\n  int st = P_OK;\n  {self.W} ws = *win;\n  {self.W} *w = &ws;\n"
+                + "  (void)depth;\n"
+                + _unused("w", body)
+                + body
+                + "".join(f"  win->{f} = ws.{f};\n" for f in self._mutable("enc"))
+                + "  return st;\n}\n"
+            )
+        else:
+            sig = f"static int {name}({self.R} *rin, {T} *v, {self.P}arena *a, unsigned depth)"
+            fn = (
+                sig
+                + f" {{\n  int st = P_OK;\n  {self.R} rs = *rin;\n  {self.R} *r = &rs;\n"
+                + "  (void)a; (void)depth;\n"
+                + _unused("r", body)
+                + body
+                + "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
+                + "  return st;\n}\n"
+            )
+        self._xhelpers.append((sig + ";", fn))
+        return name
+
+    def _enc_slot(self, c: CType, slot: list[CMember]) -> str:
+        """One addition slot's encoding: the member's own, or a version bracket's as the
+        SEQUENCE of its members (X.696 16.5, X.691 19.9) -- a preamble bit per member that is
+        OPTIONAL or DEFAULT inside the bracket, then the members, a mandatory one required."""
+        if not slot[0].in_group:
+            return self._enc_member(slot[0], f"v->{slot[0].field}")
+        out = []
+        bits = [f"({self._present(m)} ? 1u : 0u)" for m in slot if not m.group_mandatory]
+        if bits:
+            out.append(self._put_bits(bits))
+        for m in slot:
+            code = self._enc_member(m, f"v->{m.field}")
+            if m.group_mandatory:
+                out.append(f"  if (!v->has_{m.field}) return P_E_VALUE;\n" + code)
+            else:
+                out.append(f"  if ({self._present(m)}) {{\n{_indent(code)}  }}\n")
+        return "".join(out)
+
+    def _dec_slot(self, c: CType, slot: list[CMember]) -> str:
+        """`_enc_slot` read back, held to the canonical rules as the oracle holds it: a DEFAULT
+        present and equal, and a bracket with every member absent or at its default, are the
+        second spellings of the value without them (X.696 16.5, 31.9, X.691 19.5, 19.9)."""
+        out = []
+        if not slot[0].in_group:
+            m = slot[0]
+            out.append(self._dec_member(m, f"v->{m.field}"))
+            if m.default:
+                out.append(
+                    f"  if ({_default_eq(self.m, m, f'v->{m.field}')}) return P_E_MALFORMED;\n"
+                )
+            else:
+                out.append(f"  v->has_{m.field} = 1u;\n")
+            return "".join(out)
+        out += [f"  uint8_t d_{m.field} = 0u;\n" for m in slot if m.default]
+        targets = [
+            f"d_{m.field}" if m.default else f"v->has_{m.field}"
+            for m in slot
+            if not m.group_mandatory
+        ]
+        if targets:
+            out.append(self._get_bits(targets))
+        for m in slot:
+            code = self._dec_member(m, f"v->{m.field}")
+            if m.group_mandatory:
+                out.append(code + f"  v->has_{m.field} = 1u;\n")
             elif m.default:
-                bits.append(f"({_default_eq(self.m, m, f'v->{m.field}')} ? 0u : 1u)")
-        return bits
+                eq = _default_eq(self.m, m, f"v->{m.field}")
+                out.append(
+                    f"  if (d_{m.field}) {{\n{_indent(code)}"
+                    f"    if ({eq}) return P_E_MALFORMED;\n"
+                    f"  }} else {{\n    v->{m.field} = {m.default_sym};\n  }}\n"
+                )
+            else:
+                out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
+        supplied = " || ".join(f"({self._present(m)})" for m in slot)
+        out.append(f"  if (!({supplied})) return P_E_MALFORMED;\n")
+        return "".join(out)
 
     def _enc_seq(self, c: CType) -> str:
         out = []
         if c.is_set and isinstance(self.rule, ByteRule):
             raise Asn1Error(f"cgen: {c.cname} is a SET, which {self.rname} has no order for")
-        bits = self._preamble_bits(c)
+        root = [m for m in c.members if m.addition is None]
+        slots = self._slots(c)
+        flags = []
+        for i, slot in enumerate(slots):  # each slot's presence, once: the bitmap's bits
+            f = f"x_s{i}"
+            flags.append(f)
+            out.append(
+                f"  const unsigned {f} = ({' || '.join(f'({self._present(m)})' for m in slot)})"
+                f" ? 1u : 0u;\n"
+            )
+        if slots:
+            out.append(f"  const unsigned x_any = {' | '.join(flags)};\n")
+        bits = (["x_any" if slots else "0"] if c.extensible else []) + [
+            f"({self._present(m)} ? 1u : 0u)" for m in root if m.optional or m.default
+        ]
         if bits and isinstance(self.rule, ByteRule):
             raise Asn1Error(
                 f"cgen: {c.cname} has OPTIONAL components or an extension marker, "
                 f"which {self.rname} has no way to spell"
             )
         if bits:
-            if self.rule == COER:  # X.696 16.2: the bits, MSB first, zero-padded to octets
-                n = (len(bits) + 7) // 8
-                out.append(f"  P_NEED(w, {n});\n")
-                for k in range(n):
-                    parts = [f"({b} << {7 - (i % 8)})" for i, b in enumerate(bits) if i // 8 == k]
-                    out.append(f"  w->p[{k}] = (uint8_t)({' | '.join(parts)});\n")
-                out.append(f"  w->p += {n};\n")
-            else:  # X.691 19.1-19.2: the extension bit, then one bit per OPTIONAL
-                # In pieces P_put can carry: a type with more OPTIONAL components than that has
-                # a preamble wider than one call's 57 bits.
-                for chunk in _bit_chunks(bits):
-                    expr = " | ".join(
-                        f"((uint64_t){b} << {len(chunk) - 1 - i})" for i, b in enumerate(chunk)
-                    )
-                    out.append(
-                        f"  st = P_put(w, {expr}, {len(chunk)}u);\n  if (st != P_OK) return st;\n"
-                    )
-        for m in c.members:
+            out.append(self._put_bits(bits))
+        for m in root:
             code = self._enc_member(m, f"v->{m.field}")
-            if m.optional:
-                out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
-            elif m.default:
-                eq = _default_eq(self.m, m, f"v->{m.field}")
-                out.append(f"  if (!({eq})) {{\n{_indent(code)}  }}\n")
+            if m.optional or m.default:
+                out.append(f"  if ({self._present(m)}) {{\n{_indent(code)}  }}\n")
             else:
                 out.append(code)
+        if slots:
+            out.append("  if (x_any) {\n" + _indent(self._enc_additions(c, slots, flags)) + "  }\n")
         return "".join(out)
+
+    def _enc_additions(self, c: CType, slots, flags) -> str:
+        """X.696 16.4-16.5 / X.691 19.7-19.9: the presence bitmap, one bit per slot of the
+        type, then each present slot as an open type."""
+        out = []
+        n = len(slots)
+        if self.rule == COER:  # 16.4: a variable-size BIT STRING -- length, unused bits, bits
+            nb = (n + 7) // 8
+            out.append(
+                f"st = P_oer_put_len(w, {1 + nb}u);\nif (st != P_OK) return st;\n"
+                f"P_NEED(w, {1 + nb});\n*w->p++ = {-n % 8}u;\n"
+            )
+            for k in range(nb):
+                parts = [f"({f} << {7 - (i % 8)})" for i, f in enumerate(flags) if i // 8 == k]
+                out.append(f"*w->p++ = (uint8_t)({' | '.join(parts)});\n")
+        else:  # 19.8: a normally small length, then the bits
+            if n <= 64:
+                out.append(f"st = P_put(w, {n - 1}u, 7u);\nif (st != P_OK) return st;\n")
+            else:
+                out.append(
+                    "st = P_put(w, 1u, 1u);\nif (st != P_OK) return st;\n"
+                    f"st = P_put_ulen(w, {n}u);\nif (st != P_OK) return st;\n"
+                )
+            for chunk in _bit_chunks(flags):
+                expr = " | ".join(
+                    f"((uint64_t){f} << {len(chunk) - 1 - i})" for i, f in enumerate(chunk)
+                )
+                out.append(f"st = P_put(w, {expr}, {len(chunk)}u);\nif (st != P_OK) return st;\n")
+        for i, slot in enumerate(slots):
+            helper = self._helper("enc", c, f"x{i}", self._enc_slot(c, slot))
+            out.append(f"if ({flags[i]}) {{\n" + _indent(self._open_enc(helper)) + "}\n")
+        return "".join(out)
+
+    def _open_enc(self, helper: str) -> str:
+        """`helper`'s encoding as an open type (X.696 30, X.691 11.2): under COER written in
+        place and its length moved in front of it; under UPER a complete encoding of its own,
+        written in the output's free tail and copied in after its length."""
+        if self.rule == COER:
+            t = self.t()
+            return (
+                f"uint8_t *{t} = w->p;\n"
+                + self._sync_call(f"{helper}({{cur}}, v, depth)", "enc")
+                + f"st = P_oer_wrap(w, {t});\nif (st != P_OK) return st;\n"
+            )
+        t = self.t()
+        return (
+            f"{self.W} {t};\n"
+            f"if ((size_t)(w->end - w->p) < P_OPEN_GAP) return P_E_SPACE;\n"
+            f"{t}.start = {t}.p = w->p + P_OPEN_GAP; {t}.end = w->end; {t}.acc = 0u; {t}.n = 0u;\n"
+            f"st = {helper}(&{t}, v, depth);\nif (st != P_OK) return st;\n"
+            f"st = P_pw_finish(&{t});\nif (st != P_OK) return st;\n"
+            f"st = P_put_ulen(w, (size_t)({t}.p - {t}.start));\nif (st != P_OK) return st;\n"
+            f"st = P_put_octets(w, {t}.start, (size_t)({t}.p - {t}.start));\n"
+            f"if (st != P_OK) return st;\n"
+        )
+
+    def _open_dec(self, helper: str, length: str) -> str:
+        """The open type `_open_enc` writes, `length` octets of it, decoded by `helper` on a
+        cursor of its own and held to be exactly one complete encoding: no octet after it
+        under COER, X.691 11.1's padding and nothing more under UPER (the oracle's
+        `_check_complete`)."""
+        t = self.t()
+        if self.rule == COER:
+            return (
+                f"{self.R} {t};\n{t}.p = r->p; {t}.end = r->p + {length};\n"
+                f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
+                f"if ({t}.p != {t}.end) return P_E_MALFORMED;\n"
+            )
+        b = self.t()
+        return (
+            f"uint8_t *{b} = (uint8_t *)P_alloc(a, {length} ? {length} : 1u, 1u, 1u);\n"
+            f"{self.R} {t};\n"
+            f"if ({b} == NULL) return P_E_LIMIT;\n"
+            f"st = P_get_octets(r, {b}, {length});\nif (st != P_OK) return st;\n"
+            f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {length}; {t}.nbytes = {length};\n"
+            f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
+            f"st = P_complete(&{t});\nif (st != P_OK) return st;\n"
+        )
 
     def _dec_seq(self, c: CType) -> str:
         out = []
-        bits = []
-        if c.extensible:
-            bits.append(None)
-        for m in c.members:
-            if m.optional or m.default:
-                bits.append(m)
+        root = [m for m in c.members if m.addition is None]
+        slots = self._slots(c)
         # A DEFAULT member's presence is a local, not a field: the struct holds its value always.
-        out += [f"  uint8_t d_{m.field} = 0u;\n" for m in c.members if m.default]
-        if bits and isinstance(self.rule, ByteRule):
+        out += [f"  uint8_t d_{m.field} = 0u;\n" for m in root if m.default]
+        if c.extensible:
+            out.append("  uint8_t x_ext = 0u;\n")
+        targets = (["x_ext"] if c.extensible else []) + [
+            f"d_{m.field}" if m.default else f"v->has_{m.field}"
+            for m in root
+            if m.optional or m.default
+        ]
+        if targets and isinstance(self.rule, ByteRule):
             raise Asn1Error(
                 f"cgen: {c.cname} has OPTIONAL components or an extension marker, "
                 f"which {self.rname} has no way to spell"
             )
-        if bits:
-            if self.rule == COER:
-                n = (len(bits) + 7) // 8
-                out.append(f"  P_HAVE(r, {n});\n")
-                for i, m in enumerate(bits):
-                    test = f"(r->p[{i // 8}] >> {7 - (i % 8)}) & 1u"
-                    if m is None:
-                        out.append(f"  if ({test}) return P_E_LIMIT; /* additions: not built */\n")
-                    else:
-                        flag = f"d_{m.field}" if m.default else f"v->has_{m.field}"
-                        out.append(f"  {flag} = (uint8_t)({test});\n")
-                pad = n * 8 - len(bits)
-                if pad:  # 16.2.4 (31): the padding bits are zero
-                    out.append(f"  if (r->p[{n - 1}] & {(1 << pad) - 1}u) return P_E_MALFORMED;\n")
-                out.append(f"  r->p += {n};\n")
-            else:
-                for chunk in _bit_chunks(bits):  # as the encoder writes it: P_get's 57 at a time
-                    t = self.t()
-                    out.append(
-                        f"  {{\n    uint64_t {t};\n    st = P_get(r, {len(chunk)}u, &{t});\n"
-                        f"    if (st != P_OK) return st;\n"
-                    )
-                    for i, m in enumerate(chunk):
-                        test = f"({t} >> {len(chunk) - 1 - i}) & 1u"
-                        if m is None:
-                            out.append(
-                                f"    if ({test}) return P_E_LIMIT; /* additions: not built */\n"
-                            )
-                        else:
-                            flag = f"d_{m.field}" if m.default else f"v->has_{m.field}"
-                            out.append(f"    {flag} = (uint8_t)({test});\n")
-                    out.append("  }\n")
-        for m in c.members:
+        # An addition an older version's encoding leaves out is absent, or its DEFAULT.
+        for slot in slots:
+            for m in slot:
+                out.append(
+                    f"  v->{m.field} = {m.default_sym};\n"
+                    if m.default
+                    else f"  v->has_{m.field} = 0u;\n"
+                )
+        if targets:
+            out.append(self._get_bits(targets))
+        for m in root:
             code = self._dec_member(m, f"v->{m.field}")
             if m.optional:
                 out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
@@ -1434,6 +1689,79 @@ class _Emitter:
                 )
             else:
                 out.append(code)
+        if c.extensible:
+            out.append("  if (x_ext) {\n" + _indent(self._dec_additions(c, slots)) + "  }\n")
+        return "".join(out)
+
+    def _dec_additions(self, c: CType, slots) -> str:
+        """`_enc_additions` read back, as the oracle reads it: a bit past this version's slots
+        names an addition a newer version added, whose open type is skipped; a known one is
+        decoded and must be exactly its open type; the bitmap's unused bits are zero, and a
+        set extension bit over a bitmap naming nothing is the second spelling of no additions
+        (X.696 16.2.2, 16.4; X.691 19.7-19.9)."""
+        out = ["size_t x_count, x_i;\nunsigned x_any = 0u;\n"]
+        cases = []
+        for i, slot in enumerate(slots):
+            helper = self._helper("dec", c, f"x{i}", self._dec_slot(c, slot))
+            cases.append((i, helper))
+        if self.rule == COER:
+            out.append(
+                "size_t x_bl;\nconst uint8_t *x_map;\n"
+                "st = P_oer_get_len(r, &x_bl);\nif (st != P_OK) return st;\n"
+                "P_HAVE(r, x_bl);\n"
+                "if (x_bl == 0u || r->p[0] > 7u || (x_bl == 1u && r->p[0] != 0u)) "
+                "return P_E_MALFORMED;\n"
+                "if (r->p[x_bl - 1u] & ((1u << r->p[0]) - 1u)) return P_E_MALFORMED;\n"
+                "if (x_bl - 1u > (SIZE_MAX - 7u) / 8u) return P_E_LIMIT;\n"
+                "x_count = (x_bl - 1u) * 8u - r->p[0];\n"
+                "x_map = r->p + 1;\nr->p += x_bl;\n"
+                "for (x_i = 0u; x_i < x_count; x_i++) {\n"
+                "  size_t x_ol;\n"
+                "  if (!((x_map[x_i >> 3] >> (7u - (x_i & 7u))) & 1u)) continue;\n"
+                "  x_any = 1u;\n"
+                "  st = P_oer_get_len(r, &x_ol);\n  if (st != P_OK) return st;\n"
+                "  P_HAVE(r, x_ol);\n"
+                "  switch (x_i) {\n"
+            )
+            for i, helper in cases:
+                out.append(
+                    f"  case {i}u: {{\n"
+                    + _indent(_indent(self._open_dec(helper, "x_ol")))
+                    + "  } break;\n"
+                )
+            out.append(
+                "  default: break; /* an addition a newer version added: skipped */\n  }\n"
+                "  r->p += x_ol;\n}\n"
+            )
+        else:
+            out.append(
+                "uint64_t x_b;\nsize_t x_map;\n"
+                "st = P_get(r, 1u, &x_b);\nif (st != P_OK) return st;\n"
+                "if (x_b == 0u) {\n  st = P_get(r, 6u, &x_b);\n  if (st != P_OK) return st;\n"
+                "  x_count = (size_t)x_b + 1u;\n} else {\n"
+                "  st = P_get_ulen(r, &x_count);\n  if (st != P_OK) return st;\n"
+                "  if (x_count <= 64u) return P_E_MALFORMED; /* 11.9.3.4's 6-bit form */\n}\n"
+                "if (x_count > r->len - r->pos) return P_E_TRUNC;\n"
+                "x_map = r->pos;\nr->pos += x_count;\n"
+                "for (x_i = 0u; x_i < x_count; x_i++) {\n"
+                "  size_t x_ol;\n"
+                "  if (!P_bit_at(r, x_map + x_i)) continue;\n"
+                "  x_any = 1u;\n"
+                "  st = P_get_ulen(r, &x_ol);\n  if (st != P_OK) return st;\n"
+                "  if (x_ol > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
+                "  switch (x_i) {\n"
+            )
+            for i, helper in cases:
+                out.append(
+                    f"  case {i}u: {{\n"
+                    + _indent(_indent(self._open_dec(helper, "x_ol")))
+                    + "  } break;\n"
+                )
+            out.append(
+                "  default: r->pos += 8u * x_ol; break; /* a newer version's addition: skipped */\n"
+                "  }\n}\n"
+            )
+        out.append("if (!x_any) return P_E_MALFORMED;\n")
         return "".join(out)
 
     # CHOICE -----------------------------------------------------------------------------------
@@ -1456,46 +1784,75 @@ class _Emitter:
             raise Asn1Error(f"cgen: {c.cname}.{m.name}'s tag needs X.696 8.7.2.3's long form")
         return (int(tag.cls) << 6) | tag.number
 
-    def _per_index(self, c: CType) -> dict:
-        """X.691 23.2: an alternative's index is its place in the CANONICAL tag order."""
-        from .per import _ordered_alternatives
+    def _per_index(self, c: CType) -> tuple[dict, dict]:
+        """X.691 23.2 and 23.8: a root alternative's index is its place among the ROOT ones in
+        the canonical tag order, an extension alternative's its place among the extension
+        ones -- per.py's `_split_root`, which the oracle encodes by."""
+        from .per import _split_root
 
-        order = [comp.name for comp in _ordered_alternatives(c.asn1)]
-        return {m.name: order.index(m.name) for m in c.members}
+        root, ext = _split_root(c.asn1)
+        return {comp.name: i for i, comp in enumerate(root)}, {
+            comp.name: i for i, comp in enumerate(ext)
+        }
 
     def _enc_choice(self, c: CType) -> str:
         out = ["  switch (v->tag) {\n"]
-        n = len(c.members)
-        index = self._per_index(c) if self.rule == UPER else {}
+        root_index, ext_index = self._per_index(c) if self.rule == UPER else ({}, {})
+        n_root = sum(1 for m in c.members if not m.ext_alt)
         for i, m in enumerate(c.members):
             out.append(f"  case {i}u:\n")
+            code = self._enc_member(m, f"v->u.{m.field}") if m.kind.kind != "null" else ""
             if self.rule == COER:  # 20.1: the alternative's tag
                 out.append(f"    P_NEED(w, 1);\n    *w->p++ = 0x{self._oer_tag(c, m):02x}u;\n")
-            elif self.rule == UPER:  # 23.5-23.7: the extension bit and the index
-                width = (n - 1).bit_length() if n > 1 else 0
+                if m.ext_alt:  # 20.2: an extension alternative's value is an open type
+                    t = self.t()
+                    out.append(
+                        f"    {{\n      uint8_t *{t} = w->p;\n"
+                        + _indent(_indent(code))
+                        + f"      st = P_oer_wrap(w, {t});\n      if (st != P_OK) return st;\n"
+                        "    }\n    break;\n"
+                    )
+                    continue
+            elif self.rule == UPER:
+                if m.ext_alt:  # 23.8: the bit, a normally small index, an open type
+                    k = ext_index[m.name]
+                    index = (
+                        f"    st = P_put(w, {k}u, 7u);\n    if (st != P_OK) return st;\n"
+                        if k <= 63
+                        else "    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n"
+                        f"    st = P_put_uvar(w, {k}u);\n    if (st != P_OK) return st;\n"
+                    )
+                    helper = self._helper("enc", c, f"a{i}", code)
+                    out.append(
+                        "    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n"
+                        + index
+                        + "    {\n"
+                        + _indent(_indent(self._open_enc(helper)))
+                        + "    }\n    break;\n"
+                    )
+                    continue
+                width = (n_root - 1).bit_length() if n_root > 1 else 0  # 23.5-23.7
                 total = width + (1 if c.extensible else 0)
                 if total:
                     out.append(
-                        f"    st = P_put(w, {index[m.name]}u, {total}u);\n"
+                        f"    st = P_put(w, {root_index[m.name]}u, {total}u);\n"
                         f"    if (st != P_OK) return st;\n"
                     )
             else:
                 codes = self._codes(c)
-                if m.name not in codes:
+                if m.name not in codes or m.ext_alt:
                     out.append("    return P_E_VALUE; /* no type code */\n")
                     continue
                 out.append(f"    P_NEED(w, 1);\n    *w->p++ = {codes[m.name]}u;\n")
-            out.append(
-                _indent(self._enc_member(m, f"v->u.{m.field}")) if m.kind.kind != "null" else ""
-            )
+            out.append(_indent(code))
             out.append("    break;\n")
         out.append("  default:\n    return P_E_VALUE;\n  }\n")
         return "".join(out)
 
     def _dec_choice(self, c: CType) -> str:
         out = []
-        n = len(c.members)
         t = self.t()
+        n_root = sum(1 for m in c.members if not m.ext_alt)
         if self.rule == COER:
             out.append(
                 f"  {{\n    unsigned {t};\n    P_HAVE(r, 1);\n    {t} = *r->p++;\n"
@@ -1508,26 +1865,37 @@ class _Emitter:
             unknown = "P_E_LIMIT" if c.extensible else "P_E_MALFORMED"
             out.append(f"    default: return {unknown};\n    }}\n  }}\n")
         elif self.rule == UPER:
-            width = (n - 1).bit_length() if n > 1 else 0
-            total = width + (1 if c.extensible else 0)
-            index = self._per_index(c)
-            if total:
+            width = (n_root - 1).bit_length() if n_root > 1 else 0
+            root_index, ext_index = self._per_index(c)
+            out.append(f"  {{\n    uint64_t {t} = 0u;\n")
+            if c.extensible:
+                out.append(f"    st = P_get(r, 1u, &{t});\n    if (st != P_OK) return st;\n")
+                out.append(f"    if ({t}) {{\n")
                 out.append(
-                    f"  {{\n    uint64_t {t};\n    st = P_get(r, {total}u, &{t});\n"
-                    f"    if (st != P_OK) return st;\n"
+                    f"      st = P_get(r, 1u, &{t});\n      if (st != P_OK) return st;\n"
+                    f"      if ({t} == 0u) {{\n        st = P_get(r, 6u, &{t});\n"
+                    f"        if (st != P_OK) return st;\n      }} else {{\n"
+                    f"        st = P_get_uvar(r, &{t});\n        if (st != P_OK) return st;\n"
+                    f"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\n"
+                    f"      }}\n      switch ({t}) {{\n"
                 )
-                if c.extensible:
-                    out.append(
-                        f"    if (({t} >> {width}) & 1u) return P_E_LIMIT; "
-                        f"/* an extension alternative: not built */\n"
-                    )
-                mask = (1 << width) - 1 if width else 0
-                out.append(f"    switch ({t} & {mask}u) {{\n")
                 for i, m in enumerate(c.members):
-                    out.append(f"    case {index[m.name]}u: v->tag = {i}u; break;\n")
-                out.append("    default: return P_E_MALFORMED;\n    }\n  }\n")
-            else:
-                out.append("  v->tag = 0u;\n")
+                    if m.ext_alt:
+                        out.append(f"      case {ext_index[m.name]}u: v->tag = {i}u; break;\n")
+                out.append(
+                    "      default: return P_E_LIMIT; /* an alternative a newer version added */\n"
+                    "      }\n    } else {\n"
+                )
+            if width:
+                out.append(f"    st = P_get(r, {width}u, &{t});\n    if (st != P_OK) return st;\n")
+            out.append(f"    switch ({t}) {{\n")
+            for i, m in enumerate(c.members):
+                if not m.ext_alt:
+                    out.append(f"    case {root_index[m.name]}u: v->tag = {i}u; break;\n")
+            out.append("    default: return P_E_MALFORMED;\n    }\n")
+            if c.extensible:
+                out.append("    }\n")
+            out.append("  }\n")
         else:
             codes = self._codes(c)
             out.append(
@@ -1535,14 +1903,35 @@ class _Emitter:
                 f"    switch ({t}) {{\n"
             )
             for i, m in enumerate(c.members):
-                if m.name in codes:
+                if m.name in codes and not m.ext_alt:
                     out.append(f"    case {codes[m.name]}u: v->tag = {i}u; break;\n")
             out.append("    default: return P_E_MALFORMED;\n    }\n  }\n")
         out.append("  switch (v->tag) {\n")
         for i, m in enumerate(c.members):
             out.append(f"  case {i}u:\n")
-            if m.kind.kind != "null":
-                out.append(_indent(self._dec_member(m, f"v->u.{m.field}")))
+            code = self._dec_member(m, f"v->u.{m.field}") if m.kind.kind != "null" else ""
+            if m.ext_alt and self.rule in (COER, UPER):
+                helper = self._helper("dec", c, f"a{i}", code)
+                o = self.t()
+                if self.rule == COER:
+                    head = (
+                        f"size_t {o};\nst = P_oer_get_len(r, &{o});\nif (st != P_OK) return st;\n"
+                        f"P_HAVE(r, {o});\n"
+                    )
+                    tail = f"r->p += {o};\n"
+                else:
+                    head = (
+                        f"size_t {o};\nst = P_get_ulen(r, &{o});\nif (st != P_OK) return st;\n"
+                        f"if ({o} > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
+                    )
+                    tail = ""
+                out.append(
+                    "    {\n"
+                    + _indent(_indent(head + self._open_dec(helper, o) + tail))
+                    + "    }\n    break;\n"
+                )
+                continue
+            out.append(_indent(code))
             out.append("    break;\n")
         out.append("  default:\n    return P_E_MALFORMED;\n  }\n")
         return "".join(out)

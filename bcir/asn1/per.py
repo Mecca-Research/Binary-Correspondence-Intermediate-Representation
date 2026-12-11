@@ -1431,6 +1431,14 @@ def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) 
     wrapper, decoded into `out` (a bracket's members flat)."""
     count = _decode_normally_small_length(reader)
     flags = [bool(reader.get_bit()) for _ in range(count)]
+    if rules is PerRules.CANONICAL and not any(flags):
+        # §19.6 sets the extension bit only when an addition is present: a set bit over a
+        # bitmap naming none is the second spelling of "no additions" -- what CANONICAL-OER
+        # already refused (X.696 16.2.2), and what cgen's generated decoders refuse.
+        raise Asn1Error(
+            "CANONICAL-PER: the extension bit is set but the addition bitmap names no "
+            "addition (X.691 19.6)"
+        )
     for index, flag in enumerate(flags):
         if not flag:
             continue

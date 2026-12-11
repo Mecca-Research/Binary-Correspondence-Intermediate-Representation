@@ -1886,6 +1886,17 @@ static int oer_hold(emit_ctx *c, const bcir_emit_node *node, const uint8_t *data
   {
     const bcir_emit_constraint *k = &c->plan->constraints[node->constraint];
     if (!k->value_low.present && !k->value_high.present) return 1;
+    if (len == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+    /* A value past 64 bits is past every bound the plan can record, on its own side only:
+     * `INTEGER (0..MAX)` holds 2^70 (IF-3's differential found it refused). */
+    if (len > 9 || (len == 9 && data[0] != ((data[0] & 0x80u) ? 0xFFu : 0x00u)) ||
+        (len == 9 && data[0] == 0xFFu && data[1] == 0x00u && (data[2] | data[3] | data[4] |
+         data[5] | data[6] | data[7] | data[8]) == 0u)) {
+      int below = (data[0] & 0x80u) != 0u;
+      if (below ? k->value_low.present : k->value_high.present)
+        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      return 1;
+    }
     if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
     if (k->value_low.present &&
         per_compare(negative, magnitude, k->value_low.negative, k->value_low.magnitude) < 0)

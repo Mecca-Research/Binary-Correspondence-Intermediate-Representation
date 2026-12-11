@@ -31,7 +31,9 @@
   "bcir.tests.test_asn1_if4:test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
   "bcir.tests.test_asn1_if4:test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
   "bcir.tests.test_asn1_if4:test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_a_primitive_root_as_the_oracle_does"
+  "bcir.tests.test_asn1_if4:test_cgen_writes_a_primitive_root_as_the_oracle_does",
+  "bcir.tests.test_asn1_if4:test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+  "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets"
  ],
  "faults": [
   {
@@ -290,22 +292,22 @@
    "label": "IF4-D1 cgen reading a DEFAULT's second spelling",
    "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
    "path": "bcir/asn1/cgen.py",
-   "old": "                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n",
-   "new": "                    f\"    (void)0;\\n\"\n"
+   "old": "                # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.\n                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                out.append(\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n",
+   "new": "                # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.\n                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                out.append(\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    (void)0;\\n\"\n"
   },
   {
    "label": "IF4-D2 cgen writing a DEFAULT equal to its default",
    "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
    "path": "bcir/asn1/cgen.py",
-   "old": "                bits.append(f\"({_default_eq(self.m, m, f'v->{m.field}')} ? 0u : 1u)\")\n",
-   "new": "                bits.append(\"1u\")\n"
+   "old": "            return f\"!({_default_eq(self.m, m, f'{base}{m.field}')})\"\n",
+   "new": "            return \"1\"\n"
   },
   {
    "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
    "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
    "path": "bcir/asn1/cgen.py",
-   "old": "                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n",
-   "new": "                    f\"  }} else {{\\n    (void){m.default_sym};\\n  }}\\n\"\n"
+   "old": "                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            else:\n                out.append(code)\n        if c.extensible:\n",
+   "new": "                    f\"  }} else {{\\n    (void){m.default_sym};\\n  }}\\n\"\n                )\n            else:\n                out.append(code)\n        if c.extensible:\n"
   },
   {
    "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
@@ -635,6 +637,90 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        if c.wrapper:  # a primitive root: its value is the one member's\n            value = {\"value\": value}\n",
    "new": ""
+  },
+  {
+   "label": "IF4-X1 cgen writing the extension bit as zero over present additions",
+   "old": "        bits = ([\"x_any\" if slots else \"0\"] if c.extensible else []) + [\n",
+   "new": "        bits = ([\"0\"] if c.extensible else []) + [\n",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X2 cgen reading a set extension bit over an empty bitmap",
+   "old": "        out.append(\"if (!x_any) return P_E_MALFORMED;\\n\")\n",
+   "new": "        out.append(\"(void)x_any;\\n\")\n",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X3 cgen reading a DEFAULT addition present and equal",
+   "old": "                    f\"  if ({_default_eq(self.m, m, f'v->{m.field}')}) return P_E_MALFORMED;\\n\"\n",
+   "new": "                    \"\"\n",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X4 cgen reading a version bracket at its defaults",
+   "old": "        out.append(f\"  if (!({supplied})) return P_E_MALFORMED;\\n\")\n",
+   "new": "",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X5 cgen refusing an addition a newer version added",
+   "old": "                \"  default: break; /* an addition a newer version added: skipped */\\n  }\\n\"\n",
+   "new": "                \"  default: return P_E_MALFORMED;\\n  }\\n\"\n",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X6 cgen reading octets after an open type's value",
+   "old": "                f\"if ({t}.p != {t}.end) return P_E_MALFORMED;\\n\"\n",
+   "new": "",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X7 cgen reading a long extension index a short one spells",
+   "old": "                    f\"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\\n\"\n",
+   "new": "",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X8 cgen counting extension alternatives in the root index's width",
+   "old": "        n_root = sum(1 for m in c.members if not m.ext_alt)\n        for i, m in enumerate(c.members):\n            out.append(f\"  case {i}u:\\n\")\n            code = self._enc_member(",
+   "new": "        n_root = len(c.members)\n        for i, m in enumerate(c.members):\n            out.append(f\"  case {i}u:\\n\")\n            code = self._enc_member(",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X9 cgen reading a set pad bit inside a UPER open type",
+   "old": "    if ((uint8_t)(r->base[r->nbytes - 1u] << (r->pos & 7u)) != 0u) return P_E_MALFORMED;\n",
+   "new": "",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X10 cgen reading a bitmap count 11.9.3.4 spells short",
+   "old": "                \"  if (x_count <= 64u) return P_E_MALFORMED; /* 11.9.3.4's 6-bit form */\\n}\\n\"\n",
+   "new": "                \"}\\n\"\n",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "IF4-X11 CANONICAL-PER reading a set extension bit over an empty bitmap",
+   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+   "path": "bcir/asn1/per.py",
+   "old": "    if rules is PerRules.CANONICAL and not any(flags):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "IF4-V7 the C plan twin refusing a value past 64 bits on its open side",
+   "expects": "test_the_plan_emitters_c_twin_writes_the_same_octets",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "      if (below ? k->value_low.present : k->value_high.present)\n        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n      return 1;\n",
+   "new": "      (void)below;\n      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n"
   }
  ]
 }
