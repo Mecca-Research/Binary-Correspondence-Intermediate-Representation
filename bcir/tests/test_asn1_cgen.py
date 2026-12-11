@@ -55,7 +55,6 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
         "DEFAULT": "S ::= SEQUENCE { a INTEGER (0..7) DEFAULT 3 }",
         "extension addition": "S ::= SEQUENCE { a INTEGER (0..7), ..., b INTEGER (0..7) }",
         "extension alternative": "S ::= CHOICE { a INTEGER (0..7), ..., b NULL }",
-        "SET": "S ::= SET { a INTEGER (0..7) }",
         "UTF8String": "S ::= SEQUENCE { a UTF8String }",
         "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
         "0..127": "S ::= SEQUENCE { e ENUMERATED { a(0), b(200) } }",

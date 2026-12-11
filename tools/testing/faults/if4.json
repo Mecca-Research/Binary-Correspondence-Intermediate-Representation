@@ -16,6 +16,9 @@
   "bcir.tests.test_asn1_if4:test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
   "bcir.tests.test_asn1_if4:test_cgens_open_type_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_if4:test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
+  "bcir.tests.test_asn1_if4:test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+  "bcir.tests.test_asn1_if4:test_two_roots_that_name_one_type_share_one_codec",
+  "bcir.tests.test_asn1_if4:test_cgens_set_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
  ],
  "faults": [
@@ -235,6 +238,41 @@
    "path": "bcir/asn1/values.py",
    "old": "            if octets.ljust(pad, b\"\\x00\") < previous.ljust(pad, b\"\\x00\"):\n                return index\n",
    "new": "            if octets < previous:\n                return index\n"
+  },
+  {
+   "label": "IF4-T1 cgen's SET OF selection keeping the later of two equal encodings",
+   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            \"          if (cmp >= 0) continue;\\n\"\n",
+   "new": "            \"          if (cmp > 0) continue;\\n\"\n"
+  },
+  {
+   "label": "IF4-T2 cgen's SET OF decoder reading any order",
+   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"      if (i > 0u && {cmp} < 0) return P_E_MALFORMED;\\n\"\n",
+   "new": "            f\"      (void)prev_len;\\n\"\n"
+  },
+  {
+   "label": "IF4-T3 cgen's SET OF order compared length first",
+   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  size_t i, n = la > lb ? la : lb;\n  for (i = 0; i < n; i++) {\n    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;\n",
+   "new": "  size_t i, n = la > lb ? la : lb;\n  if (la != lb) return la < lb ? -1 : 1;\n  for (i = 0; i < n; i++) {\n    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;\n"
+  },
+  {
+   "label": "IF4-T4 cgen encoding a SET's components in textual order",
+   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            for comp in _ordered(kind):\n",
+   "new": "            for comp in kind.components:\n"
+  },
+  {
+   "label": "IF4-T5 cgen defining a codec once per root, not per type",
+   "expects": "test_two_roots_that_name_one_type_share_one_codec",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        for _name, c in self.m.codec_roots():\n",
+   "new": "        for c in [self.m.ctype_of(self.m.types[n], n) for n in self.m.roots]:\n"
   }
  ]
 }

@@ -289,6 +289,19 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4c: cgen's SET and SET OF.** SET and SET OF were the first refusal for
+  114 types; cgen now compiles 170 of the 587.
+  - **SET** encodes as the SEQUENCE of its components in X.680 §8.6's canonical tag order
+    (`oer._ordered`, which PER takes too).
+  - **SET OF, encoding.** A canonical SET OF is ascending by each element's own encoding,
+    zero-padded (X.696 §31.8, CANONICAL-PER). The encoders allocate nothing, so they sort by
+    selection, comparing encodings in the output's free tail: each round emits the least
+    (encoding, index) above the one emitted last, the oracle's stable sort.
+  - **SET OF, decoding.** The decoders refuse any other order, as the oracle does.
+  - **A defect it exposed.** Two roots naming one type (`DistinguishedName ::= RDNSequence`)
+    defined their codec's entry points twice, C that did not compile; `CModel.codec_roots`
+    gives one codec per type.
+  - **Faults.** `if4.json` IF4-T1 to T5, RED.
 - **2026-12-11 — The PER plan rail holds a SIZE past 64K.** X.691 §11.9.3.3's constrained
   length is for an upper bound below 64K. At or past it (§11.9.1) the unconstrained form applies,
   and the count is still held to the SIZE.

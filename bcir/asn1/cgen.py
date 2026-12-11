@@ -167,6 +167,8 @@ class CType:
     ctype: str = ""  # int: the C scalar type
     signed: bool = False
     extensible: bool = False
+    setof: bool = False  # seqof: a SET OF, whose canonical encodings order the elements
+    is_set: bool = False  # seq: a SET, its members in X.680 8.6's canonical tag order
 
     @property
     def is_struct(self) -> bool:
@@ -207,6 +209,19 @@ class CModel:
             self.ctype_of(types[name], name)
         self._order_structs()
 
+    def codec_roots(self) -> list[tuple[str, "CType"]]:
+        """(root name, C type) once per distinct C type: two roots that name one type
+        (`DistinguishedName ::= RDNSequence`) share one codec, where each used to define its
+        entry points again -- C that does not compile, once a SET OF made X.509's names
+        reachable (IF-4c's cgen differential found it)."""
+        out, seen = [], set()
+        for name in self.roots:
+            c = self.ctype_of(self.types[name], name)
+            if id(c) not in seen:
+                seen.add(id(c))
+                out.append((name, c))
+        return out
+
     # -- naming ------------------------------------------------------------------------------
 
     def _named(self, kind) -> str | None:
@@ -242,15 +257,21 @@ class CModel:
         if id(kind) in self._by_id:
             return self._by_id[id(kind)]
         hint = self._named(kind) or hint
-        if isinstance(kind, (Set, SetOf)):
-            raise Asn1Error(
-                f"cgen: {hint} is a SET/SET OF; X.691/X.696 order SETs by tag and "
-                f"this compiler does not build that ordering"
+        if isinstance(kind, (Sequence, Set)):
+            from .oer import _ordered
+
+            # X.691 21 and X.696 18.2: a SET encodes as the SEQUENCE of its components in X.680
+            # 8.6's canonical tag order (`oer._ordered`, which PER takes too), so its members
+            # are kept in that order -- the struct's, the preamble's and the encoding's.
+            c = CType(
+                "seq",
+                kind,
+                cname=self._fresh(hint),
+                extensible=bool(kind.extensible),
+                is_set=isinstance(kind, Set),
             )
-        if isinstance(kind, Sequence):
-            c = CType("seq", kind, cname=self._fresh(hint), extensible=bool(kind.extensible))
             self._by_id[id(kind)] = c
-            for comp in kind.components:
+            for comp in _ordered(kind):
                 if comp.extension:
                     raise Asn1Error(
                         f"cgen: {hint}.{comp.name} is an extension addition, which "
@@ -274,8 +295,8 @@ class CModel:
                     )
                 c.members.append(self._member(alt, f"{c.cname}_{alt.name}"))
             return c
-        if isinstance(kind, SequenceOf):
-            c = CType("seqof", kind, cname=self._fresh(hint))
+        if isinstance(kind, (SequenceOf, SetOf)):
+            c = CType("seqof", kind, cname=self._fresh(hint), setof=isinstance(kind, SetOf))
             self._by_id[id(kind)] = c
             element = self._member_of_type(kind.element, f"{c.cname}_item", "item")
             element.recursive, element.pointer = element.pointer, False
@@ -447,6 +468,30 @@ static void *P_alloc(P_arena *a, size_t count, size_t size, size_t align) {
   if (at < a->used || at > a->cap || bytes > a->cap - at) return NULL;
   a->used = at + bytes;
   return a->base + at;
+}
+
+/* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as
+ * octet strings, the shorter padded at its trailing end with zeros. <0, 0 or >0. */
+static int P_cmp_padded(const uint8_t *a, size_t la, const uint8_t *b, size_t lb) {
+  size_t i, n = la > lb ? la : lb;
+  for (i = 0; i < n; i++) {
+    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;
+    if (x != y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/* The same order over two runs of bits in one buffer, each zero-extended: an unaligned field's
+ * own complete encoding is its bits padded with zeros to an octet (one zero octet when it has
+ * none), so comparing the runs zero-extended compares those encodings. */
+static int P_cmp_bits(const uint8_t *base, size_t a, size_t la, size_t b, size_t lb) {
+  size_t i, n = la > lb ? la : lb;
+  for (i = 0; i < n; i++) {
+    unsigned x = i < la ? (base[(a + i) >> 3] >> (7u - ((a + i) & 7u))) & 1u : 0u;
+    unsigned y = i < lb ? (base[(b + i) >> 3] >> (7u - ((b + i) & 7u))) & 1u : 0u;
+    if (x != y) return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 /* X.690 8.19.2 and 8.20.2: an OBJECT IDENTIFIER's (relative: a RELATIVE-OID's) contents octets
@@ -909,8 +954,48 @@ class _Emitter:
 
     # -- prototypes and bodies -----------------------------------------------------------------
 
+    def _sorted_sets(self) -> list[CType]:
+        """The SET OFs this rule's encoder sorts: each gets an own-encoding helper."""
+        if self.rule not in (COER, UPER):
+            return []
+        return [c for c in self.m.structs() if c.kind == "seqof" and c.setof]
+
+    def _own(self, c: CType) -> str:
+        return f"{self.P}{self.rname}_own_{c.cname}"
+
+    def _own_fn(self, c: CType) -> str:
+        """One element of SET OF `c` as its own complete encoding into [at, end): the string a
+        canonical SET OF is ordered by (X.690 11.6 via X.696 31.8, CANONICAL-PER)."""
+        elem = self._ctype_decl(c.element)
+        body = self._enc_member(c.element, "(*e)")
+        if self.rule == COER:
+            start = "  wo.p = at; wo.end = end;\n"
+            finish = ""
+        else:
+            start = "  wo.p = at; wo.end = end; wo.start = at; wo.acc = 0; wo.n = 0;\n"
+            finish = "  st = P_pw_finish(win);\n  if (st != P_OK) return st;\n"
+        return (
+            f"static int {self._own(c)}(const {elem} *e, uint8_t *at, uint8_t *end, size_t *len, "
+            f"unsigned depth) {{\n"
+            f"  int st = P_OK;\n  {self.W} wo;\n  {self.W} *win = &wo;\n  {self.W} ws;\n"
+            f"  {self.W} *w = &ws;\n  (void)depth;\n"
+            + start
+            + "  ws = *win;\n"
+            + _unused("w", body)
+            + body
+            + "".join(f"  win->{f} = ws.{f};\n" for f in self._mutable("enc"))
+            + finish
+            + "  *len = (size_t)(wo.p - at);\n  return st;\n}\n"
+        )
+
     def prototypes(self) -> list[str]:
         out = []
+        for c in self._sorted_sets():
+            elem = self._ctype_decl(c.element)
+            out.append(
+                f"static int {self._own(c)}(const {elem} *e, uint8_t *at, uint8_t *end, "
+                f"size_t *len, unsigned depth);"
+            )
         for c in self.m.structs():
             if c.kind == "octfix":
                 continue
@@ -925,7 +1010,7 @@ class _Emitter:
         return out
 
     def bodies(self) -> list[str]:
-        out = []
+        out = [self._own_fn(c) for c in self._sorted_sets()]
         for c in self.m.structs():
             if c.kind == "octfix":
                 continue
@@ -935,8 +1020,7 @@ class _Emitter:
 
     def entry_points(self) -> list[str]:
         out = []
-        for name in self.m.roots:
-            c = self.m.ctype_of(self.m.types[name], name)
+        for _name, c in self.m.codec_roots():
             enc, dec = self.fn("enc", c), self.fn("dec", c)
             pub_e = f"{self.P}{self.rname}_encode_{c.cname}"
             pub_d = f"{self.P}{self.rname}_decode_{c.cname}"
@@ -1047,6 +1131,8 @@ class _Emitter:
 
     def _enc_seq(self, c: CType) -> str:
         out = []
+        if c.is_set and isinstance(self.rule, ByteRule):
+            raise Asn1Error(f"cgen: {c.cname} is a SET, which {self.rname} has no order for")
         bits = self._preamble_bits(c)
         if bits and isinstance(self.rule, ByteRule):
             raise Asn1Error(
@@ -1275,6 +1361,10 @@ class _Emitter:
         elif self.rule == UPER:  # 20.6 via 11.9
             out.append(self._per_put_length("v->n", low, high))
         else:  # the byte rule: the body's length in octets, as an IntX, BEFORE the body
+            if c.setof:
+                raise Asn1Error(
+                    f"cgen: {c.cname} is a SET OF, which {self.rname} has no canonical order for"
+                )
             out.append(
                 "  {\n    uint8_t *len_at, *body;\n    size_t body_len;\n    unsigned k;\n"
                 "    P_NEED(w, 1);\n    len_at = w->p++;\n    body = w->p;\n"
@@ -1294,10 +1384,56 @@ class _Emitter:
                 "      if (st != P_OK) return st;\n    }\n  }\n"
             )
             return "".join(out)
+        if c.setof:
+            out.append(self._enc_sorted(c))
+            return "".join(out)
         out.append("  for (i = 0; i < v->n; i++) {\n")
         out.append(_indent(self._enc_member(c.element, "v->v[i]")))
         out.append("  }\n")
         return "".join(out)
+
+    def _enc_sorted(self, c: CType) -> str:
+        """A SET OF's elements in the canonical order (X.690 11.6, X.696 31.8, CANONICAL-PER):
+        ascending by each one's own complete encoding, the shorter zero-padded, equal ones in
+        the order given -- the oracle's stable sort. An encoder allocates nothing, so this is
+        a selection: each round emits the least (encoding, index) above the one emitted last,
+        its encodings compared in the output's free tail. The tail must hold two elements'
+        encodings beyond what is written; short of that the encode answers P_E_SPACE."""
+        own = self._own(c)
+        return (
+            "  {\n"
+            "    size_t done, best, last = (size_t)-1, len0, len1, len2 = 0;\n"
+            "    uint8_t *base;\n"
+            "    for (done = 0; done < v->n; done++) {\n"
+            "      base = w->p;\n"
+            "      len0 = 0;\n      len1 = 0;\n"
+            "      if (last != (size_t)-1) {\n"
+            f"        st = {own}(&v->v[last], base, w->end, &len0, depth);\n"
+            "        if (st != P_OK) return st;\n"
+            "      }\n"
+            "      best = (size_t)-1;\n"
+            "      for (i = 0; i < v->n; i++) {\n"
+            "        int cmp;\n"
+            f"        st = {own}(&v->v[i], base + len0 + len1, w->end, &len2, depth);\n"
+            "        if (st != P_OK) return st;\n"
+            "        if (last != (size_t)-1) {\n"
+            "          cmp = P_cmp_padded(base + len0 + len1, len2, base, len0);\n"
+            "          if (cmp < 0 || (cmp == 0 && i <= last)) continue;\n"
+            "        }\n"
+            "        if (best != (size_t)-1) {\n"
+            "          cmp = P_cmp_padded(base + len0 + len1, len2, base + len0, len1);\n"
+            "          if (cmp >= 0) continue;\n"
+            "        }\n"
+            "        memmove(base + len0, base + len0 + len1, len2);\n"
+            "        len1 = len2;\n"
+            "        best = i;\n"
+            "      }\n"
+            "      if (best == (size_t)-1) return P_E_VALUE;\n"
+            + _indent(_indent(_indent(self._enc_member(c.element, "v->v[best]"))))
+            + "      last = best;\n"
+            "    }\n"
+            "  }\n"
+        )
 
     def _dec_seqof(self, c: CType) -> str:
         low, high, _ext = self._count_bounds(c)
@@ -1421,8 +1557,30 @@ class _Emitter:
             f"    if (v->v == NULL) return P_E_LIMIT;\n  }}\n"
             f"  for (i = 0; i < v->n; i++) {{\n"
         )
-        out.append(_indent(self._dec_member(c.element, "v->v[i]")))
-        out.append("  }\n")
+        if not c.setof:
+            out.append(_indent(self._dec_member(c.element, "v->v[i]")))
+            out.append("  }\n")
+            return "".join(out)
+        # A canonical SET OF is in one order (X.696 31.8, CANONICAL-PER): an element sorting
+        # below the one before it is a second spelling of the set, refused as the oracle does.
+        if self.rule == COER:
+            at, after, cmp = "r->p", "(size_t)(r->p - at)", "P_cmp_padded(at, here, prev, prev_len)"
+            kind = "const uint8_t *"
+        else:
+            at, after, cmp = (
+                "r->pos",
+                "r->pos - at",
+                "P_cmp_bits(r->base, at, here, prev, prev_len)",
+            )
+            kind = "size_t "
+        out.insert(0, f"  {kind}prev = 0;\n  size_t prev_len = 0;\n")
+        out.append(f"    {{\n      {kind}at = {at};\n      size_t here;\n")
+        out.append(_indent(_indent(_indent(self._dec_member(c.element, "v->v[i]")))))
+        out.append(
+            f"      here = {after};\n"
+            f"      if (i > 0u && {cmp} < 0) return P_E_MALFORMED;\n"
+            "      prev = at;\n      prev_len = here;\n    }\n  }\n"
+        )
         return "".join(out)
 
     def _in_sub_member(self, m: CMember, lv: str) -> str:
@@ -2371,8 +2529,7 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     entry = []
     proto = []
     for e in emitters:
-        for name in model.roots:
-            c = model.ctype_of(types[name], name)
+        for _name, c in model.codec_roots():
             T = f"{prefix}{c.cname}"
             entry += [f"{prefix}{e.rname}_encode_{c.cname}", f"{prefix}{e.rname}_decode_{c.cname}"]
             proto.append(

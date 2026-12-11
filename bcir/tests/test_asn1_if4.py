@@ -690,3 +690,108 @@ def test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes():
     assert set_of_order_break([b"\x01", b"\x01\x00", b"\x02"]) is None
     assert set_of_order_break([b"\x01\x01", b"\x01"]) == 1
     assert set_of_order_break([b"\x00", b""]) is None and set_of_order_break([b"\x05"] * 3) is None
+
+
+# --- IF-4c: cgen's SET and SET OF ------------------------------------------------------------------
+
+_SET_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+I ::= SET OF INTEGER (0..255)
+E ::= SET OF SEQUENCE { a INTEGER (0..255) OPTIONAL, b OCTET STRING OPTIONAL }
+S ::= SET { b [1] BOOLEAN, a [0] INTEGER (0..7), c [APPLICATION 3] NULL OPTIONAL }
+R ::= SEQUENCE { i I, e E, s S }
+END
+"""
+
+
+def test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other():
+    """X.696 31.8 and CANONICAL-PER: a SET OF's elements ascending by each one's own encoding,
+    the shorter zero-padded, equal ones kept. cgen's encoders sort by selection in the output's
+    free tail (they allocate nothing); its decoders refuse any other order, as the oracle does.
+    `E`'s elements are the case a length-first comparison gets wrong: `{b ''AABB''H}` encodes
+    `40 02 AA BB` under COER and sorts before `{a 5}`'s shorter `80 05`. A SET encodes its
+    components in X.680 8.6's tag order: `c` (APPLICATION) before `a` [0] before `b` [1]."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.codec import NULL
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    types = compile_module(_SET_SRC, "t.asn1").module.types
+    kind = types["R"]
+    values = [
+        {
+            "i": [3, 1, 2, 1],
+            "e": [{"a": 5}, {"b": b"\xaa\xbb"}, {}],
+            "s": {"b": True, "a": 5, "c": NULL},
+        },
+        {"i": [], "e": [{}, {}], "s": {"b": False, "a": 2}},
+    ]
+    run = _schema_codec(_SET_SRC, "R", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values):
+        coer = oer.encode_oer(kind, value, rules=COER).hex()
+        uper = per.encode_per(kind, value).hex()
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    # The oracle's own vectors for the parts: the sort and the tag order, pinned.
+    assert oer.encode_oer(types["E"], values[0]["e"], rules=COER).hex() == "0103004002aabb8005"
+    assert oer.encode_oer(types["S"], values[0]["s"], rules=COER).hex() == "8005ff"
+    assert per.encode_per(types["S"], values[0]["s"]).hex() == "d8"
+    # Out of order: each decoder's verdict is the oracle's, a refusal; in order, an acceptance.
+    for value in (values[0], values[1]):
+        for rule, enc, dec_oracle in (
+            (
+                "coer",
+                lambda v: oer.encode_oer(kind, v, rules=BOER),
+                lambda b: oer.decode_oer(kind, b, rules=COER),
+            ),
+            (
+                "uper",
+                lambda v: per.encode_per(kind, v, rules=per.PerRules.BASIC),
+                lambda b: per.decode_per(b, kind),
+            ),
+        ):
+            unsorted = enc(value).hex()  # BASIC keeps the order it is given
+            (got,) = run([f"dec {rule} {_ARENA} {unsorted}"])
+            try:
+                dec_oracle(bytes.fromhex(unsorted))
+                oracle = "OK"
+            except Asn1Error:
+                oracle = "ERR 3"
+            assert (got.split()[0] if got.startswith("OK") else got) == oracle, (rule, got)
+    # `[3, 1, 2, 1]` is out of order, `[]` and `[{}, {}]` are not: both verdicts were reached
+    assert oer.encode_oer(kind, values[0], rules=BOER) != oer.encode_oer(kind, values[0])
+
+
+def test_two_roots_that_name_one_type_share_one_codec():
+    """`DistinguishedName ::= RDNSequence`: two roots, one C type. Each root defined the
+    codec's entry points again -- C that does not compile, once SET OF made X.509's names
+    reachable (IF-4c's cgen differential found it)."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.cgen import generate
+
+    types = compile_module(
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nA ::= SEQUENCE { x INTEGER (0..7) }\nB ::= A\n"
+        "C ::= SEQUENCE OF A\nEND\n",
+        "t.asn1",
+    ).module.types
+    source = generate(types, ["A", "B", "C"], prefix="t_", rules=[CGEN_COER, CGEN_UPER])
+    for name in ("coer_encode_A", "coer_decode_A", "uper_encode_A", "uper_decode_A"):
+        assert source.source.count(f"int t_{name}(") == 1, name
+        assert source.header.count(f"int t_{name}(") == 1, name
+    assert len(source.entry_points) == len(set(source.entry_points)) == 8, source.entry_points
+
+
+def test_cgens_set_codecs_survive_a_sanitized_campaign():
+    from bcir.asn1.codec import NULL
+
+    values = [
+        {
+            "i": [9, 3, 3, 250],
+            "e": [{"a": 5, "b": b"x" * 20}, {"b": b"\xaa\xbb"}, {}, {"a": 0}],
+            "s": {"b": True, "a": 7, "c": NULL},
+        }
+    ]
+    _campaign(_SET_SRC, "R", values, runs=200000)
