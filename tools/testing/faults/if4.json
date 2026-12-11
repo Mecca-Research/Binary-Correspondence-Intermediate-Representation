@@ -25,7 +25,8 @@
   "bcir.tests.test_asn1_if4:test_every_rail_holds_a_string_to_one_repertoire",
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
   "bcir.tests.test_asn1_if4:test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar"
+  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar",
+  "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal"
  ],
  "faults": [
   {
@@ -447,6 +448,62 @@
    "path": "bcir/asn1/values.py",
    "old": "        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way\n",
    "new": "        year = 1900 + int(yy)\n"
+  },
+  {
+   "label": "IF4-N1 DER reading a fractional mantissa digit before E",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "bcir/asn1/values.py",
+   "old": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n",
+   "new": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.[0-9]*E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n"
+  },
+  {
+   "label": "IF4-N2 DER reading a COMMA for FULL STOP",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "bcir/asn1/values.py",
+   "old": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n",
+   "new": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?[.,]E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n"
+  },
+  {
+   "label": "IF4-N3 the DER checker asking the decoder, binary64's limits and all",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "bcir/asn1/der.py",
+   "old": "        problem = real_der_violation(tlv.content)\n",
+   "new": "        from .values import decode_real\n\n        try:\n            decode_real(tlv.content, der=True)\n            problem = None\n        except Asn1Error as exc:\n            problem = str(exc)\n"
+  },
+  {
+   "label": "IF4-N4 the C DER checker holding a REAL to no clause-11 rule",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed)\n",
+   "new": "  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed && 0)\n"
+  },
+  {
+   "label": "IF4-N5 the C DER checker taking an even mantissa",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "    return (p[n - 1u] & 1u) != 0u;               /* the mantissa odd */\n",
+   "new": "    return 1;\n"
+  },
+  {
+   "label": "IF4-N6 the C DER checker taking an exponent in too many octets",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "    if (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||\n",
+   "new": "    if (count > 9u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||\n"
+  },
+  {
+   "label": "IF4-N7 the C DER checker taking any exponent after PLUS SIGN",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "  if (i < n && p[i] == '+') return n - i == 2u && p[i + 1u] == '0';\n",
+   "new": "  if (i < n && p[i] == '+') i++;\n"
+  },
+  {
+   "label": "IF4-N8 the C DER checker taking a trailing mantissa zero",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "  if (p[i] == '0') return 0;                     /* the mantissa's last digit */\n",
+   "new": ""
   }
  ]
 }

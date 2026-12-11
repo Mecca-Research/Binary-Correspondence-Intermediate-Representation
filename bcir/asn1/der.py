@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import Tlv
-from .values import decode_generalizedtime, decode_real, decode_utctime
+from .values import decode_generalizedtime, decode_utctime, real_der_violation
 
 
 @dataclass(frozen=True)
@@ -170,14 +170,14 @@ def _walk_universal(tlv: Tlv, out: list[Violation]) -> None:
 
     # 11.3 — the canonical REAL. Clause 8.5 grants a sender three bases, a scaling factor,
     # a choice of mantissa normalization and three ISO 6093 forms; 11.3 removes all of it.
-    # Checked through the value decoder for the same reason the times are: the restrictions
-    # are stated over the *decoded* fields, and re-implementing them here would give the
-    # checker and the decoder two chances to disagree.
+    # Checked through the predicate the value decoder holds itself to, for the same reason the
+    # times are: re-implementing the restrictions here would give the checker and the decoder
+    # two chances to disagree. The predicate answers about the spelling, not about whether
+    # this model's binary64 holds the value: 2^2000's one spelling is DER.
     if number == Universal.REAL and not tlv.constructed:
-        try:
-            decode_real(tlv.content, der=True)
-        except Asn1Error as exc:
-            out.append(Violation("11.3", str(exc), tlv.offset))
+        problem = real_der_violation(tlv.content)
+        if problem:
+            out.append(Violation("11.3", problem, tlv.offset))
 
 
 def _reencode(tlv: Tlv) -> bytes:

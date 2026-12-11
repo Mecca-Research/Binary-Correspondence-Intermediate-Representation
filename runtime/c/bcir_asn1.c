@@ -340,6 +340,54 @@ static int calendar_ok(unsigned year, const uint8_t *p) {
   return two_digits(p + 4) <= 23u && two_digits(p + 6) <= 59u && two_digits(p + 8) <= 59u;
 }
 
+static int is_digit(uint8_t c) { return c >= '0' && c <= '9'; }
+
+/* 11.3: the one spelling of a REAL -- values.py's real_der_violation, the predicate the
+ * Python DER decoder and checker share. Plus zero has no contents octets (8.5.2). A binary
+ * encoding is base 2 with F = 0 (11.3.1), its exponent in the fewest octets, and its
+ * mantissa odd, non-zero and in the fewest octets. A SpecialRealValue is one of four single
+ * octets (8.5.9). A decimal one is NR3 (11.3.2.1) spelt -?M.E-?X: no SPACE, the mantissa's
+ * first and last digits not 0, FULL STOP and E after it, and an exponent with no PLUS SIGN
+ * or leading zero unless it is +0 (11.3.2.2 - 11.3.2.6). The spelling only: a value past
+ * binary64 is still DER, as the Python checker answers. */
+static int canonical_real(const uint8_t *p, size_t n) {
+  size_t pos, count, i;
+  if (n == 0u) return 1;
+  if (p[0] & 0x80u) {
+    if (p[0] & 0x3Cu) return 0;                  /* base 2, F = 0 */
+    if ((p[0] & 3u) == 3u) {                     /* 8.5.7.4 d) */
+      if (n < 2u || p[1] == 0u) return 0;
+      count = p[1];
+      pos = 2u;
+    } else {
+      count = (size_t)(p[0] & 3u) + 1u;
+      pos = 1u;
+    }
+    if (count > n - pos) return 0;               /* truncated exponent */
+    if (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||
+                       (p[pos] == 0xFFu && (p[pos + 1u] & 0x80u))))
+      return 0;                                  /* exponent not in the fewest octets */
+    pos += count;
+    if (pos == n || p[pos] == 0x00u) return 0;   /* zero, or a leading zero octet */
+    return (p[n - 1u] & 1u) != 0u;               /* the mantissa odd */
+  }
+  if (p[0] & 0x40u) return n == 1u && p[0] <= 0x43u;
+  if (p[0] != 0x03u) return 0;                   /* NR3 */
+  i = 1u;
+  if (i < n && p[i] == '-') i++;
+  if (i >= n || p[i] < '1' || p[i] > '9') return 0;
+  while (i + 1u < n && is_digit(p[i + 1u])) i++;
+  if (p[i] == '0') return 0;                     /* the mantissa's last digit */
+  if (n - i < 3u || p[i + 1u] != '.' || p[i + 2u] != 'E') return 0;
+  i += 3u;
+  if (i < n && p[i] == '+') return n - i == 2u && p[i + 1u] == '0';
+  if (i < n && p[i] == '-') i++;
+  if (i >= n || p[i] < '1' || p[i] > '9') return 0;
+  for (i++; i < n; i++)
+    if (!is_digit(p[i])) return 0;
+  return 1;
+}
+
 /* 11.8: "YYMMDDHHMMSSZ" -- seconds always present (11.8.2), always "Z" (11.8.1); a
  * YY is 1950..2049 (the leap years agree with any century but 1900 and 2100). */
 static int canonical_utctime(const uint8_t *p, size_t n) {
@@ -417,6 +465,10 @@ bcir_asn1_status bcir_asn1_check_der_node(const bcir_asn1_tlv *tlv) {
       if (tlv->content[tlv->content_len - 1u] & mask) return BCIR_ASN1_ERR_NOT_DER;
     }
   }
+  /* 11.3: the canonical REAL. */
+  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed)
+    return canonical_real(tlv->content, tlv->content_len)
+        ? BCIR_ASN1_OK : BCIR_ASN1_ERR_NOT_DER;
   /* 11.7 / 11.8: the canonical time spellings. A non-canonical GeneralizedTime is
    * still a legal BER GeneralizedTime, so this is a clause-11 restriction and not a
    * value fault -- which is why it lives here and not in a value decoder. */

@@ -1130,3 +1130,66 @@ def test_every_rail_holds_a_time_to_one_calendar():
             _nodes, validate, der = _c_view(exe, tmp, raw)
             assert validate == "ok", (text, validate)  # a BER time: no calendar in clause 8
             assert (der == "ok") == ((name, text) in _AN_INSTANT), (text, der)
+
+
+#: REAL contents, each X.690 §11.3's one spelling (True) or not (False).
+_DER_REALS = (
+    ("", True), ("800001", True), ("c00001", True), ("808001", True), ("8107d001", True),
+    ("40", True), ("41", True), ("42", True), ("43", True),
+    ("80ff02", False), ("800000", False), ("8000", False), ("81000101", False),
+    ("81ff8001", False), ("900101", False), ("840001", False), ("8300", False), ("8200", False),
+    ("44", False), ("4000", False), ("0331", False), ("02312e35", False),
+)  # fmt: skip
+_DER_DECIMALS = (
+    ("1.E1", True), ("15.E-1", True), ("123.E+0", True), ("-25.E-1", True), ("5.E-324", True),
+    ("1.5E-1", False), ("15,E-1", False), ("15.e-1", False), ("150.E-2", False),
+    ("+15.E-1", False), ("1.E0", False), ("1.E-0", False), ("1.E01", False), (" 15.E-1", False),
+    ("15.E-1 ", False), ("1.E+00", False), ("01.E1", False), ("1.", False), ("1.E", False),
+    ("1.E-", False), ("-.E1", False),
+)  # fmt: skip
+
+
+def test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal():
+    """X.690 §11.3.2.5: the mantissa's last digit, then FULL STOP, then E -- `15.E-1` is 1.5.
+    The DER decoder asked for a digit after the point: it refused `1.E+1`, what
+    `encode_real_decimal` writes, and read `1.5E-1` and `15,E-1`, which are not DER. The DER
+    checker asked the decoder, and so called 2^2000's one spelling not DER because binary64
+    cannot hold it; the C checker held a REAL to no clause-11 rule at all. One predicate,
+    `values.real_der_violation`, decides the spelling for the decoder and both checkers."""
+    import random
+    import tempfile
+
+    from bcir.asn1.der import is_der
+    from bcir.asn1.values import encode_real_decimal, real_der_violation
+
+    cases = [(bytes.fromhex(h), good) for h, good in _DER_REALS]
+    cases += [(b"\x03" + text.encode(), good) for text, good in _DER_DECIMALS]
+    for content, good in cases:
+        tlv = bytes([0x09, len(content)]) + content
+        assert (real_der_violation(content) is None) == good, content
+        assert is_der(decode_one(tlv)) == good, content
+        if not good:
+            _refused(lambda c=content: decode_real(c, der=True), content.hex())
+    # The decoder still refuses what binary64 cannot hold, after the spelling passes.
+    assert "binary64" in _refused(
+        lambda: decode_real(bytes.fromhex("8107d001"), der=True), "2^2000"
+    )
+    rng = random.Random(11)
+    floats = [10.0, 1.5, 0.1, 123.0, -2.5, 1e300, 5e-324, 2.0**-1074, 1.7976931348623157e308]
+    floats += [rng.uniform(-1e6, 1e6) for _ in range(200)] + [rng.random() * 10.0 ** rng.randint(-300, 300) for _ in range(200)]  # fmt: skip
+    for value in floats:
+        for octets in (encode_real(value), encode_real_decimal(value)):
+            assert real_der_violation(octets) is None, (value, octets)
+            assert decode_real(octets, der=True) == value, (value, octets)
+    from bcir.tests.test_c_asn1 import _build, _c_view
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build(tmp)
+        if exe is None:
+            return  # no C compiler on this host
+        extra = [(encode_real_decimal(v), True) for v in floats[:40]]
+        for content, good in cases + extra:
+            tlv = bytes([0x09, len(content)]) + content
+            _nodes, validate, der = _c_view(exe, tmp, tlv)
+            assert validate == "ok", (content, validate)
+            assert (der == "ok") == good, (content, der)

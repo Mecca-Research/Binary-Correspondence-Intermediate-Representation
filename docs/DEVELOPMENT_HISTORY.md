@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — One DER spelling of a REAL, on the decoder and both checkers.** Sizing cgen's
+  REAL meant reading the oracle's DER REAL path closely. It had three defects:
+  - the DER decoder read X.690 §11.3.2.5 backwards. It asked for a digit after FULL STOP, so
+    it refused `1.E+1`, the spelling `encode_real_decimal` writes, and read `1.5E-1` and
+    `15,E-1`, which are not DER. `_DER_NR3` is the clause's grammar now: the mantissa's digits,
+    neither the first nor the last a 0, then FULL STOP and E, then an exponent with no PLUS
+    SIGN or leading zero unless it is `+0`;
+  - `der.is_der` asked the value decoder, and so called 2^2000's one spelling not DER because
+    binary64 cannot hold the value: a model limit reported as a clause-11 violation;
+  - the C DER checker (`bcir_asn1_check_der_node`) held a REAL to no clause-11 rule, so it
+    called `80 FF 02` (1.0 with an even mantissa) DER where the Python checker did not.
+
+  `values.real_der_violation` decides the spelling, and only the spelling, for the decoder
+  and both checkers; `bcir_asn1.c`'s `canonical_real` spells the same. `if4.json` IF4-N1 to
+  N8, RED.
 - **2026-12-11 — IF-4e: cgen's restricted strings and times; one calendar on every rail.** cgen
   now compiles 301 of the 587 types.
   - **The model.** A restricted string is its contents octets in C (UTF-8 for UTF8String and the

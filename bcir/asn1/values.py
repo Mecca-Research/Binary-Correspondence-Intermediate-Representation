@@ -137,14 +137,48 @@ def decode_real(content: bytes, *, der: bool = False) -> float:
     keep accepting what §8.5 permits -- the point of checking is to say which clause an
     arriving encoding broke, not to refuse to read it.
     """
+    if der:
+        _require_der_real(content)
     if not content:
         return 0.0  # §8.5.2: plus zero
     first = content[0]
     if first & 0x80:
-        return _decode_real_binary(content, der=der)
+        return _decode_real_binary(content)
     if first & 0x40:
         return _decode_real_special(content)
-    return _decode_real_decimal(content, der=der)
+    return _decode_real_decimal(content)
+
+
+def real_der_violation(content: bytes) -> str | None:
+    """Why `content` is not X.690 §11.3's one spelling of a REAL, or None: the predicate the
+    DER decoder (`decode_real(der=True)`) and both DER checkers (`der.is_der`, and
+    `bcir_asn1_check_der_node` in `runtime/c/bcir_asn1.c`) share. It answers about the
+    spelling only. A value this model cannot hold, past binary64, is still DER; the decoder
+    refuses it on its own. `is_der` used to ask the decoder, and so called 2^2000's one
+    spelling not DER, while the C checker held a REAL to no clause-11 rule at all."""
+    try:
+        _require_der_real(content)
+    except Asn1Error as exc:
+        return str(exc)
+    return None
+
+
+def _require_der_real(content: bytes) -> None:
+    if not content:
+        return  # §8.5.2: plus zero
+    first = content[0]
+    if first & 0x80:
+        _require_der_binary(*_real_binary_fields(content))
+        return
+    if first & 0x40:
+        _decode_real_special(content)
+        return
+    form, raw = _real_decimal_field(content)
+    if raw != raw.strip(" "):  # §11.3.2.2 forbids SPACE outright; ISO 6093 permits it
+        raise Asn1Error(f"decimal real {raw!r} contains SPACE; DER forbids it (X.690 11.3.2.2)")
+    if not _NR_GRAMMAR[form].match(raw):
+        raise Asn1Error(f"{raw!r} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
+    _require_der_nr3(form, raw)
 
 
 def _decode_real_special(content: bytes) -> float:
@@ -163,14 +197,13 @@ def _decode_real_special(content: bytes) -> float:
     raise Asn1Error(f"0x{octet:02x} is reserved in the SpecialRealValue space (X.690 8.5.9)")
 
 
-def _decode_real_binary(content: bytes, *, der: bool = False) -> float:
-    """§8.5.7: sign, base, binary scaling factor F, and one of four exponent forms."""
+def _real_binary_fields(content: bytes) -> tuple[int, int, bytes, bytes]:
+    """§8.5.7's fields of a binary encoding: the base bits, F, the exponent's octets and the
+    mantissa's."""
     first = content[0]
-    sign = -1.0 if first & 0x40 else 1.0
     base_bits = (first >> 4) & 0b11
     if base_bits == 0b11:
         raise Asn1Error("real base bits 11 are reserved (X.690 8.5.7.2)")
-    base = (2, 8, 16)[base_bits]
     scale = (first >> 2) & 0b11  # §8.5.7.3
     form = first & 0b11  # §8.5.7.4
 
@@ -186,12 +219,15 @@ def _decode_real_binary(content: bytes, *, der: bool = False) -> float:
         count = form + 1
     if pos + count > len(content):
         raise Asn1Error("truncated real exponent octets (X.690 8.5.7.4)")
-    exp_octets = content[pos : pos + count]
-    man_octets = content[pos + count :]
+    return base_bits, scale, content[pos : pos + count], content[pos + count :]
+
+
+def _decode_real_binary(content: bytes) -> float:
+    """§8.5.7: sign, base, binary scaling factor F, and one of four exponent forms."""
+    sign = -1.0 if content[0] & 0x40 else 1.0
+    base_bits, scale, exp_octets, man_octets = _real_binary_fields(content)
     exponent = int.from_bytes(exp_octets, "big", signed=True)
     mantissa = int.from_bytes(man_octets, "big") if man_octets else 0
-    if der:
-        _require_der_binary(base_bits, scale, exp_octets, man_octets)
     # §8.5.7: M = S x N x 2^F, and the encoded value is M x B'^E -- with B' = 2^k, the value
     # N x 2^(F + kE), computed exactly and held to binary64 rather than through float powers,
     # which raised OverflowError past 2^1024 (a traceback on a BER peer's input) and rounded
@@ -284,14 +320,8 @@ _NR3 = re.compile(r"\A[+-]?(?:[0-9]+[.,][0-9]*|[0-9]*[.,][0-9]+)[Ee][+-]?[0-9]+\
 _NR_GRAMMAR = {0b000001: _NR1, 0b000010: _NR2, 0b000011: _NR3}
 
 
-def _decode_real_decimal(content: bytes, *, der: bool = False) -> float:
-    """§8.5.8: an ISO 6093 NR1/NR2/NR3 field in the octets after the first.
-
-    The declared form is enforced, not merely recorded. Reading the selector and then
-    handing the field to a general number parser meant `NR1` -- ISO 6093's *integer* form --
-    accepted `1.5e3`, so the selector carried no information and a peer had three spellings
-    where the clause gives one.
-    """
+def _real_decimal_field(content: bytes) -> tuple[int, str]:
+    """§8.5.8: the declared ISO 6093 form and its field, the octets after the first, as text."""
     form = content[0] & 0b111111
     if form not in _NR_FORMS:
         raise Asn1Error(
@@ -305,15 +335,21 @@ def _decode_real_decimal(content: bytes, *, der: bool = False) -> float:
         ) from exc
     if not raw:
         raise Asn1Error("decimal real has an empty ISO 6093 field (X.690 8.5.8)")
+    return form, raw
 
-    # §11.3.2.2 forbids SPACE outright; ISO 6093 permits leading SPACE otherwise.
-    text = raw if der else raw.lstrip(" ")
-    if der and raw != raw.strip(" "):
-        raise Asn1Error(f"decimal real {raw!r} contains SPACE; DER forbids it (X.690 11.3.2.2)")
+
+def _decode_real_decimal(content: bytes) -> float:
+    """§8.5.8: an ISO 6093 NR1/NR2/NR3 field in the octets after the first.
+
+    The declared form is enforced, not merely recorded. Reading the selector and then
+    handing the field to a general number parser meant `NR1` -- ISO 6093's *integer* form --
+    accepted `1.5e3`, so the selector carried no information and a peer had three spellings
+    where the clause gives one.
+    """
+    form, raw = _real_decimal_field(content)
+    text = raw.lstrip(" ")  # ISO 6093 permits leading SPACE; DER does not (§11.3.2.2)
     if not _NR_GRAMMAR[form].match(text):
         raise Asn1Error(f"{text!r} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
-    if der:
-        _require_der_nr3(form, text)
     value = float(text.replace(",", "."))  # ISO 6093 allows the comma
     # The nearest binary64 stands for a decimal value; one past its range does not. `1E999`
     # read as infinity and `1E-999` as zero, values §8.5.9 and §8.5.2 spell otherwise.
@@ -331,8 +367,19 @@ def _significand(text: str) -> str:
     return upper.split("E", 1)[0]
 
 
+#: X.690 §11.3.2's one decimal spelling: NR3 (11.3.2.1), no SPACE (11.3.2.2), a MINUS SIGN or
+#: a digit first (11.3.2.3), a mantissa of digits neither the first nor the last of which is 0
+#: (11.3.2.4), its last digit followed by FULL STOP and then the exponent mark E (11.3.2.5),
+#: and an exponent of no PLUS SIGN and no leading zero, or `+0` (11.3.2.6): `15.E-1` is 1.5.
+_DER_NR3 = re.compile(r"-?[1-9](?:[0-9]*[1-9])?\.E(?:\+0|-?[1-9][0-9]*)", re.ASCII)
+
+
 def _require_der_nr3(form: int, text: str) -> None:
-    """§11.3.2's five restrictions on the decimal form a DER encoder may write."""
+    """§11.3.2's restrictions on the decimal form a DER encoder may write. This read the
+    mantissa as digits, FULL STOP, digits, and asked for a fractional digit: it refused
+    `1.E+1`, the spelling `encode_real_decimal` writes and 11.3.2.5 asks for, and admitted
+    `1.5E-1`, whose last mantissa digit is followed by E, and a COMMA where 11.3.2.5 names
+    FULL STOP."""
     if form != 0b000011:
         raise Asn1Error(
             f"DER uses the ISO 6093 NR3 form; this encoding declares "
@@ -342,24 +389,11 @@ def _require_der_nr3(form: int, text: str) -> None:
         raise Asn1Error(
             "a non-negative decimal real begins with a digit, not PLUS SIGN (X.690 11.3.2.3)"
         )
-    mantissa, _, exponent = text.replace(",", ".").partition("E" if "E" in text else "e")
-    digits = mantissa.lstrip("-")
-    whole, _, frac = digits.partition(".")
-    if not whole or whole[0] == "0" or not frac or frac[-1] == "0":
+    if not _DER_NR3.fullmatch(text):
         raise Asn1Error(
-            f"neither the first nor the last digit of the mantissa may be 0, and the "
-            f"last mantissa digit is immediately followed by FULL STOP; got "
-            f"{mantissa!r} (X.690 11.3.2.4/11.3.2.5)"
-        )
-    if exponent == "+0":
-        return  # §11.3.2.6: the one legal "+0"
-    if exponent.startswith("+"):
-        raise Asn1Error(
-            f"a non-zero exponent does not use PLUS SIGN; got {exponent!r} (X.690 11.3.2.6)"
-        )
-    if exponent.lstrip("-")[0] == "0":
-        raise Asn1Error(
-            f"a non-zero exponent's first digit is not zero; got {exponent!r} (X.690 11.3.2.6)"
+            f"a DER decimal REAL is the mantissa's digits, neither the first nor the last a 0, "
+            f"then FULL STOP and E, then an exponent with no PLUS SIGN or leading zero unless "
+            f"it is +0; got {text!r} (X.690 11.3.2.4-11.3.2.6)"
         )
 
 
