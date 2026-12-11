@@ -303,6 +303,15 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   plan emitter shared the unguarded lookup, and its C twin wrote any natural code (a
   VisibleString DEL, a PrintableString `!`); both take the same check. `if4.json` IF4-A1 to A3
   and `per-alphabet.json` PA1 to PA3, RED.
+
+  The rails also disagreed on what a string type holds:
+  - the X.690 rail held VisibleString to 0..127 (so DER carried `\x01`, which PER refused), and
+    BMPString to whatever UTF-16 decodes (an astral character through a surrogate pair);
+  - PER read a lone surrogate into a BMPString or a UniversalString, and raised ValueError on a
+    UniversalString code past U+10FFFF.
+
+  `values.char_admitted` is the one repertoire predicate for DER, OER and PER now (IF-3's
+  independent checker already read X.680 this way). `if4.json` IF4-R5 to R8, RED.
 - **2026-12-11 — IF-4d: cgen's DEFAULT.** cgen now compiles 190 of the 587 types.
   - **The model.** A DEFAULT member's C value is held always: no `has_` flag, and an absent
     component is its default.

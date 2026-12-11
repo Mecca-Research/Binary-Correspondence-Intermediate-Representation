@@ -56,7 +56,7 @@ from .schema import (
     holds_default,
 )
 from .tags import Tag, Universal
-from .values import set_of_order_break
+from .values import char_admitted, set_of_order_break
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
 # and aligned(0)/unaligned(1). Same shape as the OER pair in `oer.py`.
@@ -640,6 +640,8 @@ def char_code(universal: int, alphabet: str | None, forward: dict, ch: str, what
         raise Asn1Error(
             f"{what}: character {ch!r} (code {code}) is outside the type's repertoire {low}..{high}"
         )
+    if not char_admitted(universal, code):
+        raise Asn1Error(f"{what}: character {ch!r} (code {code}) is outside the type's repertoire")
     if alphabet is not None and ch not in alphabet:
         raise Asn1Error(
             f"{what}: character {ch!r} is outside the effective permitted alphabet (X.691 30.5.4)"
@@ -665,6 +667,8 @@ def char_of(universal: int, alphabet: str | None, back: dict, raw: int, what: st
         raise Asn1Error(
             f"{what}: character code {raw} is outside the type's repertoire {low}..{high}"
         )
+    if not char_admitted(universal, raw):
+        raise Asn1Error(f"{what}: character code {raw} is outside the type's repertoire")
     ch = chr(raw)
     if alphabet is not None and ch not in alphabet:
         raise Asn1Error(

@@ -22,6 +22,7 @@
   "bcir.tests.test_asn1_if4:test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
   "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_if4:test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_string_to_one_repertoire",
   "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
  ],
  "faults": [
@@ -332,6 +333,34 @@
    "path": "bcir/asn1/per.py",
    "old": "    ch = chr(raw)\n    if alphabet is not None and ch not in alphabet:\n",
    "new": "    ch = chr(raw)\n    if False:\n"
+  },
+  {
+   "label": "IF4-R5 the X.690 rail holding VisibleString to 0..127",
+   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+   "path": "bcir/asn1/values.py",
+   "old": "        return 32 <= code <= 126\n",
+   "new": "        return 0 <= code <= 127\n"
+  },
+  {
+   "label": "IF4-R6 a BMPString carrying an astral character",
+   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+   "path": "bcir/asn1/values.py",
+   "old": "        return code <= 0xFFFF\n",
+   "new": "        return code <= 0x10FFFF\n"
+  },
+  {
+   "label": "IF4-R7 a surrogate taken for a character",
+   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+   "path": "bcir/asn1/values.py",
+   "old": "    if 0xD800 <= code <= 0xDFFF or code < 0:\n        return False\n",
+   "new": "    if code < 0:\n        return False\n"
+  },
+  {
+   "label": "IF4-R8 PER reading a code past the repertoire into chr()",
+   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+   "path": "bcir/asn1/per.py",
+   "old": "    if not char_admitted(universal, raw):\n        raise Asn1Error(f\"{what}: character code {raw} is outside the type's repertoire\")\n",
+   "new": ""
   }
  ]
 }

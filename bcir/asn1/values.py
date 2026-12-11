@@ -781,13 +781,49 @@ def _check_repertoire(number: int, value: str, offset: int = -1) -> None:
                 f"character(s) {bad!r} are outside the NumericString repertoire (X.680 41.2)",
                 offset,
             )
-    elif number in (Universal.IA5_STRING, Universal.VISIBLE_STRING):
-        limit = 128
-        bad = sorted({c for c in value if ord(c) >= limit})
+    elif number in _RANGED_REPERTOIRES:
+        bad = sorted({c for c in value if not char_admitted(number, ord(c))})
         if bad:
             raise Asn1Error(
                 f"character(s) {bad!r} are outside the {Universal(number).name} repertoire", offset
             )
+
+
+#: The restricted string types whose repertoire is a range of code points (X.680 41, Table 8).
+_RANGED_REPERTOIRES = frozenset(
+    {
+        Universal.IA5_STRING,
+        Universal.VISIBLE_STRING,
+        Universal.BMP_STRING,
+        Universal.UNIVERSAL_STRING,
+    }
+)
+
+
+def char_admitted(number: int, code: int) -> bool:
+    """Whether code point `code` is a character of restricted string type `number`, as every rail
+    reads it: IA5String 0..127; VisibleString 32..126, the ISO 646 graphics and SPACE; BMPString
+    U+0000..U+FFFF and UniversalString U+0000..U+10FFFF, never a surrogate (none is a
+    character); PrintableString and NumericString their X.680 sets. The X.690 rail held
+    VisibleString to 0..127 and BMPString to whatever UTF-16 decodes, so DER carried `\x01` and an
+    astral character through a surrogate pair that PER refused; PER read a lone surrogate into
+    either and raised ValueError on a UniversalString code past U+10FFFF (IF-4e). One predicate
+    for both now."""
+    if number == Universal.PRINTABLE_STRING:
+        return chr(code) in _PRINTABLE if 0 <= code < 128 else False
+    if number == Universal.NUMERIC_STRING:
+        return chr(code) in _NUMERIC if 0 <= code < 128 else False
+    if number == Universal.IA5_STRING:
+        return 0 <= code <= 127
+    if number == Universal.VISIBLE_STRING:
+        return 32 <= code <= 126
+    if 0xD800 <= code <= 0xDFFF or code < 0:
+        return False
+    if number == Universal.BMP_STRING:
+        return code <= 0xFFFF
+    if number == Universal.UNIVERSAL_STRING:
+        return code <= 0x10FFFF
+    return True
 
 
 # --- 8.25 useful types: UTCTime and GeneralizedTime --------------------------------

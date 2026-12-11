@@ -883,8 +883,52 @@ def test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_
         message = _refused(
             lambda n=name, w=writer: per.decode_per(w.to_bytes(), types[n]), f"{name} code {code}"
         )
-        assert "alphabet" in message, message
+        assert "alphabet" in message or "repertoire" in message, message
     for name, good in (("P", "Hello, World."), ("N", "12 34"), ("F", "ABC"), ("V", "a~ b")):
         for variant in (U, A):
             octets = per.encode_per(types[name], good, variant=variant)
             assert per.decode_per(octets, types[name], variant=variant) == good
+
+
+def test_every_rail_holds_a_string_to_one_repertoire():
+    """`values.char_admitted`, one predicate for DER, OER and PER: VisibleString is 32..126 (the
+    X.690 rail held it to 0..127, so DER carried `\\x01` PER refused); BMPString is U+0000..U+FFFF
+    (DER carried an astral character through a UTF-16 surrogate pair PER refused); no surrogate is
+    a character (PER read U+D800 into a BMPString and a UniversalString, values no other rail can
+    encode); and a UniversalString code past U+10FFFF is refused, where PER raised ValueError."""
+    from bcir.asn1.codec import Strictness, encode_tlv
+    from bcir.asn1.schema import Primitive
+    from bcir.asn1.tags import Universal
+    from bcir.asn1.tlv import decode_one
+
+    visible = Primitive(Universal.VISIBLE_STRING, "V")
+    bmp = Primitive(Universal.BMP_STRING, "B")
+    universal = Primitive(Universal.UNIVERSAL_STRING, "U")
+    for kind, bad, good in ((visible, "a\x01", "a~"), (bmp, "\U0001f600", "hé￿"),
+                            (universal, "\ud800", "\U0001f600")):  # fmt: skip
+        for rule, encode in (
+            ("DER", lambda k, v: encode_tlv(k.encode(v))),
+            ("COER", lambda k, v: oer.encode_oer(k, v, rules=COER)),
+            ("UPER", lambda k, v: per.encode_per(k, v)),
+        ):
+            _refused(lambda e=encode, k=kind, b=bad: e(k, b), f"{rule} {kind.name} {bad!r}")
+            encode(kind, good)
+    # DER's decoder holds the same set: an astral character in two BMP units, a control in Visible
+    for kind, octets in ((bmp, "1e04d83dde00"), (visible, "1a026101")):
+        _refused(
+            lambda k=kind, o=octets: k.decode(
+                decode_one(bytes.fromhex(o)), strictness=Strictness.BER
+            ),
+            f"BER {kind.name} {octets}",
+        )
+    for kind, code, width in (
+        (bmp, 0xD800, 16),
+        (universal, 0xD800, 32),
+        (universal, 0x110000, 32),
+    ):
+        writer = per.BitWriter(U)
+        writer.put_bits(1, 8)
+        writer.put_bits(code, width)
+        _refused(
+            lambda k=kind, w=writer: per.decode_per(w.to_bytes(), k), f"PER {kind.name} {code}"
+        )
