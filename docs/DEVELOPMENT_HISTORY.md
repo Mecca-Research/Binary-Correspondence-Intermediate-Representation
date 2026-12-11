@@ -289,6 +289,30 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4a: the oracle's own PER and OER for BIT STRING, REAL, RELATIVE-OID and the
+  time types.** IF-4's first half: the rails cgen's parity is defined against carry what IF-3's
+  census found them refusing, before cgen does.
+  - **The constructs.** BIT STRING (X.691 §16, X.696 §13: the bits and never a padding bit; PER's
+    fixed sizes unaligned to 16 bits and aligned below 64K, a length counting bits otherwise), REAL
+    (§15, §12: CER's contents octets after a length, on every rule), RELATIVE-OID on PER, and
+    UTCTime and GeneralizedTime as VisibleString, held to DER's spelling on the canonical rules.
+    Every vector agrees with asn1tools 0.167.0 where it follows the standard; where it does not
+    (an empty outermost encoding, REAL -0.0, a mantissa's leading zero octet, OER times not in
+    DER's spelling) the witness says so. IF-3's census rows for PER and OER emptied but one.
+  - **What it found, on rails that had shipped.** A sweep held each canonical decoder to the one
+    spelling its encoder writes. It found that the DER rail read `80 FF 02` as a REAL, 1.0 with an
+    even mantissa (`from_tlv` never passed `der`). `encode_real` wrote 2^-128's exponent as `FF 80`,
+    which DER then refused. `decode_real` raised OverflowError on a BER exponent past 2^1024 and
+    rounded one below 2^-1074 to zero; it now refuses a value no binary64 holds, by name. And every
+    PER decoder of an extensible SIZE or INTEGER read the extension bit set over a value inside the
+    root, a second spelling of every root value, which cgen's C already refused for INTEGER. §11.9's
+    length range, which forgets an upper bound at or past 64K, also wrote 80000 octets of `SIZE
+    (0..70000, ...)` with the bit clear, and read 80000 octets as a `SIZE (0..70000)` value. One
+    predicate (`per._size_verdict`) now holds every site. cgen's generated C read the same pair
+    for its value checks, so it let a count past `SIZE (0..70000)` through as well; it now
+    checks the SIZE's own bound.
+  - **Witnesses and faults.** `bcir/tests/test_asn1_if4.py`, and `tools/testing/faults/if4.json`
+    (19, all RED).
 - **2026-12-11 — IF-3: schema-driven random values, the constraint checker, and the every-rule,
   every-rail differential.** The interface phase's third slice
   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md)).

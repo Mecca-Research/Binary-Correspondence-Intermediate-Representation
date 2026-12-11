@@ -1199,6 +1199,15 @@ class _Emitter:
         low, high, ext = _size_bounds(c.asn1)
         return low, high, ext
 
+    @staticmethod
+    def _root_high(c: CType):
+        """The SIZE's own upper bound, for the checks a value is held to: §11.9's `ub` from
+        `_count_bounds` is None at or past 64K, where a length's range forgets it, and the
+        generated C then let a count past `SIZE (0..70000)` through (IF-4a)."""
+        from .per import _size_root
+
+        return _size_root(c.asn1)[1]
+
     def _enc_seqof(self, c: CType) -> str:
         low, high, ext = self._count_bounds(c)
         if ext:
@@ -1206,10 +1215,11 @@ class _Emitter:
                 f"cgen: {c.cname} has an extensible SIZE, which this compiler does not build"
             )
         out = ["  size_t i;\n  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n"]
+        root_high = self._root_high(c)
         if low:
             out.append(f"  if (v->n < {low}u) return P_E_VALUE;\n")
-        if high is not None:
-            out.append(f"  if (v->n > {high}u) return P_E_VALUE;\n")
+        if root_high is not None:
+            out.append(f"  if (v->n > {root_high}u) return P_E_VALUE;\n")
         if self.rule == COER:  # 19.1: the quantity
             out.append("  st = P_oer_put_uvar(w, (uint64_t)v->n);\n  if (st != P_OK) return st;\n")
         elif self.rule == UPER:  # 20.6 via 11.9
@@ -1241,6 +1251,7 @@ class _Emitter:
 
     def _dec_seqof(self, c: CType) -> str:
         low, high, _ext = self._count_bounds(c)
+        root_high = self._root_high(c)
         elem = self._ctype_decl(c.element)
         out = ["  size_t i;\n"]
         if isinstance(self.rule, ByteRule):
@@ -1281,8 +1292,8 @@ class _Emitter:
                 )
                 if low:  # the SIZE bounds, on the count, before anything is allocated for it
                     out.append(f"    if (n < {low}u) return P_E_MALFORMED;\n")
-                if high is not None:
-                    out.append(f"    if (n > {high}u) return P_E_MALFORMED;\n")
+                if root_high is not None:
+                    out.append(f"    if (n > {root_high}u) return P_E_MALFORMED;\n")
                 out.append(
                     "    v->n = n;\n    v->v = NULL;\n    if (n) {\n"
                     f"      v->v = ({elem} *)P_alloc(a, n, sizeof({elem}), _Alignof({elem}));\n"
@@ -1321,8 +1332,8 @@ class _Emitter:
             )
             if low:
                 out.append(f"  if (v->n < {low}u) return P_E_MALFORMED;\n")
-            if high is not None:
-                out.append(f"  if (v->n > {high}u) return P_E_MALFORMED;\n")
+            if root_high is not None:
+                out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
             out.append("  (void)i;\n")
             return "".join(out)
         t = self.t()
@@ -1337,8 +1348,8 @@ class _Emitter:
             out.append(self._per_get_length("v->n", low, high))
         if low:
             out.append(f"  if (v->n < {low}u) return P_E_MALFORMED;\n")
-        if high is not None:
-            out.append(f"  if (v->n > {high}u) return P_E_MALFORMED;\n")
+        if root_high is not None:
+            out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
         # A hostile count must not reserve arena memory the input cannot fill. An element of at
         # least one bit (UPER) or one octet (COER) bounds the count by the input left. One that
         # can encode in no bits bounds nothing -- ten empty elements are a valid encoding of a
@@ -1922,9 +1933,10 @@ class _Emitter:
     def _size_check(self, k: CType, lv: str, status: str) -> str:
         from .per import _size_bounds
 
-        low, high, ext = _size_bounds(k.asn1)
+        low, _high, ext = _size_bounds(k.asn1)
         if ext:
             return ""
+        high = self._root_high(k)  # the SIZE's own bound, not §11.9's (None at or past 64K)
         tests = []
         if low:
             tests.append(f"{lv}.n < {low}u")

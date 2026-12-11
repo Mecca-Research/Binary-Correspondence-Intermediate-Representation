@@ -344,10 +344,10 @@ _CONSTRUCTS = (
 #: A refusal outside its rule's row fails; so does a row entry no value reaches any more.
 ORACLE_CENSUS = {
     "DER": frozenset(),
-    "UPER": frozenset({"BIT STRING", "UTCTime", "GeneralizedTime"}),
-    "APER": frozenset({"BIT STRING", "UTCTime", "GeneralizedTime"}),
-    "COER": frozenset({"BIT STRING", "UTCTime", "GeneralizedTime", "untagged CHOICE alternative"}),
-    "BOER": frozenset({"BIT STRING", "UTCTime", "GeneralizedTime", "untagged CHOICE alternative"}),
+    "UPER": frozenset(),  # IF-4a: BIT STRING (X.691 16), UTCTime and GeneralizedTime (as VisibleString)
+    "APER": frozenset(),
+    "COER": frozenset({"untagged CHOICE alternative"}),  # IF-4a: BIT STRING (X.696 13), the times
+    "BOER": frozenset({"untagged CHOICE alternative"}),
     "CXER": frozenset({"open type element name", "unresolved open type"}),
     "XER": frozenset({"open type element name"}),
     "CJER": frozenset({"unresolved open type"}),

@@ -160,7 +160,9 @@ def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
     if number == Universal.ENUMERATED:
         return decode_integer(tlv.content)
     if number == Universal.REAL:
-        return decode_real(tlv.content)
+        # §11.3 under DER: one spelling per value. Decoded without `der`, the DER rail read
+        # `80 FF 02` (1.0 with an even mantissa) as DER though §11.3.1 spells it `80 00 01`.
+        return decode_real(tlv.content, der=der)
     if number == Universal.BIT_STRING:
         return decode_bitstring(tlv, der=der)
     if number == Universal.OCTET_STRING:

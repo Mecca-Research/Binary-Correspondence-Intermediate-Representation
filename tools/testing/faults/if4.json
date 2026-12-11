@@ -1,0 +1,150 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_if4:test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+  "bcir.tests.test_asn1_if4:test_generated_values_round_trip_on_every_rule",
+  "bcir.tests.test_asn1_if4:test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
+  "bcir.tests.test_asn1_if4:test_a_real_has_one_spelling_on_every_rule",
+  "bcir.tests.test_asn1_if4:test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
+  "bcir.tests.test_asn1_if4:test_the_extension_bit_is_one_only_outside_the_root",
+  "bcir.tests.test_asn1_if4:test_a_size_at_or_past_64k_is_held_on_both_sides",
+  "bcir.tests.test_asn1_if4:test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+  "bcir.tests.test_asn1_if4:test_cgens_codecs_hold_a_size_at_or_past_64k_too"
+ ],
+ "faults": [
+  {
+   "label": "IF4-P1 a PER BIT STRING fixed past 16 bits left unaligned",
+   "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+   "path": "bcir/asn1/per.py",
+   "old": "        if upper > 16:  # §16.10\n            writer.align()\n",
+   "new": "        if upper > 16:  # §16.10\n            pass\n"
+  },
+  {
+   "label": "IF4-P2 a PER BIT STRING's length counting octets",
+   "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+   "path": "bcir/asn1/per.py",
+   "old": "    _encode_length_and_payload(writer, count, lower, upper, emit)  # §16.11\n",
+   "new": "    _encode_length_and_payload(writer, (count + 7) // 8, lower, upper, emit)  # §16.11\n"
+  },
+  {
+   "label": "IF4-P3 CANONICAL-PER writing a time in a spelling DER does not",
+   "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
+   "path": "bcir/asn1/per.py",
+   "old": "    if rules is PerRules.CANONICAL:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n",
+   "new": "    if False:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n"
+  },
+  {
+   "label": "IF4-P4 PER reading a REAL's second spelling",
+   "expects": "test_a_real_has_one_spelling_on_every_rule",
+   "path": "bcir/asn1/per.py",
+   "old": "        return decode_real(_decode_octet_run(reader), der=True)\n",
+   "new": "        return decode_real(_decode_octet_run(reader), der=False)\n"
+  },
+  {
+   "label": "IF4-P5 a PER RELATIVE-OID's arcs written out of order",
+   "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+   "path": "bcir/asn1/per.py",
+   "old": "        octets = encode_relative_oid(value)\n",
+   "new": "        octets = encode_relative_oid(value[::-1])\n"
+  },
+  {
+   "label": "IF4-S1 PER reading an INTEGER's extension bit over a root value",
+   "expects": "test_the_extension_bit_is_one_only_outside_the_root",
+   "path": "bcir/asn1/per.py",
+   "old": "        if (low is None or value >= low) and (high is None or value <= high):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "IF4-S2 PER reading a SIZE's extension bit over a root value",
+   "expects": "test_the_extension_bit_is_one_only_outside_the_root",
+   "path": "bcir/asn1/per.py",
+   "old": "    if extended and inside:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "IF4-S3 PER reading a count past a SIZE bound at or past 64K",
+   "expects": "test_a_size_at_or_past_64k_is_held_on_both_sides",
+   "path": "bcir/asn1/per.py",
+   "old": "    if not extended and not inside:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "IF4-S4 PER writing a SIZE's extension bit from 11.9's pair, which forgets 64K",
+   "expects": "test_a_size_at_or_past_64k_is_held_on_both_sides",
+   "path": "bcir/asn1/per.py",
+   "old": "    inside = _size_inside(kind, count)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n",
+   "new": "    lower, upper, _ = _size_bounds(kind)\n    inside = count >= lower and (upper is None or count <= upper)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n"
+  },
+  {
+   "label": "IF4-O1 CANONICAL-OER reading a fixed BIT STRING's padding bit",
+   "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+   "path": "bcir/asn1/oer.py",
+   "old": "            if rules is OerRules.CANONICAL:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n",
+   "new": "            if False:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n"
+  },
+  {
+   "label": "IF4-O2 CANONICAL-OER reading a BIT STRING's unused bit set",
+   "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if rules is OerRules.CANONICAL:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n",
+   "new": "        if False:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n"
+  },
+  {
+   "label": "IF4-O3 CANONICAL-OER writing a time in a spelling DER does not",
+   "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if rules is OerRules.CANONICAL:\n        octets = encode_utctime(value) if utc else encode_generalizedtime(value)\n",
+   "new": "    if False:\n        octets = encode_utctime(value) if utc else encode_generalizedtime(value)\n"
+  },
+  {
+   "label": "IF4-O4 OER reading a REAL's second spelling",
+   "expects": "test_a_real_has_one_spelling_on_every_rule",
+   "path": "bcir/asn1/oer.py",
+   "old": "        return decode_real(data[cursor:end], der=True), end\n",
+   "new": "        return decode_real(data[cursor:end], der=rules is OerRules.CANONICAL), end\n"
+  },
+  {
+   "label": "IF4-R1 the DER rail reading a REAL's second spelling",
+   "expects": "test_a_real_has_one_spelling_on_every_rule",
+   "path": "bcir/asn1/codec.py",
+   "old": "        return decode_real(tlv.content, der=der)\n",
+   "new": "        return decode_real(tlv.content)\n"
+  },
+  {
+   "label": "IF4-R2 a REAL's exponent one octet too wide at -2^(8k)",
+   "expects": "test_a_real_has_one_spelling_on_every_rule",
+   "path": "bcir/asn1/values.py",
+   "old": "    exponent_octets = encode_integer(exponent)\n",
+   "new": "    exponent_octets = exponent.to_bytes((exponent.bit_length() // 8) + 1, \"big\", signed=True)\n"
+  },
+  {
+   "label": "IF4-R3 a binary REAL computed through float powers",
+   "expects": "test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
+   "path": "bcir/asn1/values.py",
+   "old": "    return _binary64(sign < 0, mantissa, scale + (1, 3, 4)[base_bits] * exponent)\n",
+   "new": "    return sign * mantissa * (2**scale) * (float(base) ** exponent)\n"
+  },
+  {
+   "label": "IF4-R4 a decimal REAL past binary64 read as infinity or zero",
+   "expects": "test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
+   "path": "bcir/asn1/values.py",
+   "old": "    if math.isinf(value) or (value == 0.0 and any(c in \"123456789\" for c in _significand(text))):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "IF4-C1 cgen's string checks reading 11.9's pair, which forgets 64K",
+   "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        high = self._root_high(k)  # the SIZE's own bound, not §11.9's (None at or past 64K)\n",
+   "new": "        high = _high  # the SIZE's own bound, not §11.9's (None at or past 64K)\n"
+  },
+  {
+   "label": "IF4-C2 cgen's list checks reading 11.9's pair, which forgets 64K",
+   "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return _size_root(c.asn1)[1]\n",
+   "new": "        return _size_root(c.asn1)[1] if False else None\n"
+  }
+ ]
+}

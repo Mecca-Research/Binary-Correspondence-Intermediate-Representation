@@ -366,10 +366,73 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
             return octets
         return encode_length(len(octets)) + octets  # §27.3
 
+    if universal == Universal.BIT_STRING:  # §13
+        return _encode_bitstring(kind, value)
+
+    if universal == Universal.REAL:  # §12: the CER contents octets after a length determinant
+        from .values import encode_real
+
+        if not isinstance(value, float):
+            raise Asn1Error(f"{kind.name}: expected float, got {type(value).__name__}")
+        octets = encode_real(value)
+        return encode_length(len(octets)) + octets
+
+    if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):  # §25 via the useful types
+        # X.680 §46.1/§47.1 define both as `[UNIVERSAL n] IMPLICIT VisibleString`, so OER
+        # carries the VisibleString octets after a length determinant; CANONICAL-OER holds
+        # them to X.690 §11.7/§11.8's spelling (X.696 §31's canonical rules), BASIC-OER to
+        # X.680's syntax.
+        return _encode_time(kind, value, rules)
+
     raise Asn1Error(
         f"{kind.name}: universal tag {universal} has no OER encoding here "
         f"(X.696 clauses 9-30 cover the types this model can express)"
     )
+
+
+def _encode_bitstring(kind: Primitive, value) -> bytes:
+    """X.696 §13. A fixed size (the effective size constraint a single value) is the bits
+    padded with zero bits to an octet boundary and nothing else (§13.1); any other is a
+    length determinant counting the octets that follow, an initial octet holding the number
+    of unused bits (0..7), and the bits (§13.2), as X.690 §8.6.2 lays them out."""
+    from .values import BitString
+
+    if not isinstance(value, BitString):
+        raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    octets = bytes(value.octets)
+    if value.unused and octets[-1] & ((1 << value.unused) - 1):
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.1, X.690 11.2.1)")
+    fixed = _fixed_size(kind)
+    if fixed is not None:
+        if value.bit_length != fixed:
+            raise Asn1Error(
+                f"{kind.name}: SIZE ({fixed}) requires exactly {fixed} bits, got "
+                f"{value.bit_length} (X.696 13.1)"
+            )
+        return octets
+    return encode_length(len(octets) + 1) + bytes([value.unused]) + octets
+
+
+def _encode_time(kind: Primitive, value, rules: OerRules) -> bytes:
+    from .values import (
+        decode_generalizedtime,
+        decode_utctime,
+        encode_generalizedtime,
+        encode_utctime,
+    )
+
+    if not isinstance(value, str):
+        raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+    utc = kind.universal == Universal.UTC_TIME
+    if rules is OerRules.CANONICAL:
+        octets = encode_utctime(value) if utc else encode_generalizedtime(value)
+    else:
+        try:
+            octets = value.encode("ascii")
+        except UnicodeEncodeError:
+            raise Asn1Error(f"{kind.name}: {value!r} is not ASCII") from None
+        (decode_utctime if utc else decode_generalizedtime)(octets)  # X.680 syntax
+    return encode_length(len(octets)) + octets
 
 
 def _decode_primitive(
@@ -476,7 +539,77 @@ def _decode_primitive(
             raise Asn1Error(f"truncated {kind.name}", offset)
         return decode_string(Tlv(Tag(TagClass.UNIVERSAL, universal), data[cursor:end])), end
 
+    if universal == Universal.BIT_STRING:  # §13
+        return _decode_bitstring(kind, data, offset, rules)
+
+    if universal == Universal.REAL:  # §12
+        from .values import decode_real
+
+        length, cursor = decode_length(data, offset, rules)
+        end = cursor + length
+        if end > len(data):
+            raise Asn1Error("truncated REAL", offset)
+        # §12 sends CER's contents octets on both rules, BASIC included: X.690 §11.3's one
+        # spelling of a value, so a second spelling is malformed rather than BASIC's choice.
+        return decode_real(data[cursor:end], der=True), end
+
+    if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
+        from .values import decode_generalizedtime, decode_utctime
+
+        length, cursor = decode_length(data, offset, rules)
+        end = cursor + length
+        if end > len(data):
+            raise Asn1Error(f"truncated {kind.name}", offset)
+        read = decode_utctime if universal == Universal.UTC_TIME else decode_generalizedtime
+        return read(data[cursor:end], der=rules is OerRules.CANONICAL), end
+
     raise Asn1Error(f"{kind.name}: universal tag {universal} has no OER decoding here")
+
+
+def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules):
+    """X.696 §13, the decoding counterpart. CANONICAL-OER holds the padding bits to zero (one
+    spelling per value); a length whose initial octet claims unused bits past an empty body,
+    or more than seven, is malformed on both rules."""
+    from .values import BitString
+
+    fixed = _fixed_size(kind)
+    if fixed is not None:
+        count = (fixed + 7) // 8
+        end = offset + count
+        if end > len(data):
+            raise Asn1Error("truncated fixed-size BIT STRING", offset)
+        octets = data[offset:end]
+        unused = count * 8 - fixed
+        if unused and octets[-1] & ((1 << unused) - 1):
+            if rules is OerRules.CANONICAL:
+                raise Asn1Error(
+                    "CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)", offset
+                )
+            octets = octets[:-1] + bytes([octets[-1] & (0xFF ^ ((1 << unused) - 1))])
+        return BitString(bytes(octets), unused), end
+    length, cursor = decode_length(data, offset, rules)
+    end = cursor + length
+    if length == 0 or end > len(data):
+        raise Asn1Error("truncated BIT STRING", offset)
+    unused = data[cursor]
+    body = data[cursor + 1 : end]
+    if unused > 7 or (not body and unused):
+        raise Asn1Error(
+            f"BIT STRING initial octet {unused} is not a count of unused bits (X.696 13.2)", offset
+        )
+    if unused and body[-1] & ((1 << unused) - 1):
+        if rules is OerRules.CANONICAL:
+            raise Asn1Error("CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)", offset)
+        body = body[:-1] + bytes([body[-1] & (0xFF ^ ((1 << unused) - 1))])
+    value = BitString(bytes(body), unused)
+    low, high = effective_size_constraint(getattr(kind, "constraint", None))
+    if (low is not None and value.bit_length < low) or (
+        high is not None and value.bit_length > high
+    ):
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits is outside its SIZE (X.696 13.2)", offset
+        )
+    return value, end
 
 
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------

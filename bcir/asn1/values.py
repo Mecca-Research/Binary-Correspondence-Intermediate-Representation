@@ -112,7 +112,9 @@ def encode_real(value: float) -> bytes:
         mantissa_int >>= 1
         exponent += 1
 
-    exponent_octets = exponent.to_bytes((exponent.bit_length() // 8) + 1, "big", signed=True)
+    # §11.3.1's fewest octets, by the one two's-complement predicate: `bit_length() // 8 + 1`
+    # gave -128 (2^-128's exponent) two octets, `FF 80`, which the DER decoder then refused.
+    exponent_octets = encode_integer(exponent)
     first = 0x80  # §8.5.6 a): binary encoding
     if math.copysign(1.0, value) < 0:
         first |= 0x40  # §8.5.7.1: S = -1
@@ -190,8 +192,39 @@ def _decode_real_binary(content: bytes, *, der: bool = False) -> float:
     mantissa = int.from_bytes(man_octets, "big") if man_octets else 0
     if der:
         _require_der_binary(base_bits, scale, exp_octets, man_octets)
-    # §8.5.7: M = S x N x 2^F, and the encoded value is M x B'^E.
-    return sign * mantissa * (2**scale) * (float(base) ** exponent)
+    # §8.5.7: M = S x N x 2^F, and the encoded value is M x B'^E -- with B' = 2^k, the value
+    # N x 2^(F + kE), computed exactly and held to binary64 rather than through float powers,
+    # which raised OverflowError past 2^1024 (a traceback on a BER peer's input) and rounded
+    # below 2^-1074 to a zero the encoder then spelled differently.
+    return _binary64(sign < 0, mantissa, scale + (1, 3, 4)[base_bits] * exponent)
+
+
+def _binary64(negative: bool, mantissa: int, exponent: int) -> float:
+    """The float that is exactly N x 2^E, or a refusal: this model carries a REAL as a binary64,
+    and a value with more than 53 significant bits or outside 2^-1074..2^1024 is not one. X.680
+    admits it; the oracle refuses it by name rather than reading a different value."""
+    if mantissa == 0:
+        return -0.0 if negative else 0.0
+    shift = (mantissa & -mantissa).bit_length() - 1  # N odd, so its bits are its precision
+    mantissa >>= shift
+    exponent += shift
+    width = mantissa.bit_length()
+    why = (
+        "a bit below 2^-1074"
+        if exponent < -1074
+        else "a bit at or past 2^1024"
+        if exponent + width - 1 > 1023
+        else f"{width} significant bits, past 53"
+        if width > 53
+        else ""
+    )
+    if why:
+        raise Asn1Error(
+            f"the REAL value is not a binary64 number ({why}); this model carries a REAL as "
+            f"one and refuses a value it would round"
+        )
+    value = math.ldexp(float(mantissa), exponent)
+    return -value if negative else value
 
 
 def _require_der_binary(base_bits: int, scale: int, exp_octets: bytes, man_octets: bytes) -> None:
@@ -281,7 +314,21 @@ def _decode_real_decimal(content: bytes, *, der: bool = False) -> float:
         raise Asn1Error(f"{text!r} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
     if der:
         _require_der_nr3(form, text)
-    return float(text.replace(",", "."))  # ISO 6093 allows the comma
+    value = float(text.replace(",", "."))  # ISO 6093 allows the comma
+    # The nearest binary64 stands for a decimal value; one past its range does not. `1E999`
+    # read as infinity and `1E-999` as zero, values §8.5.9 and §8.5.2 spell otherwise.
+    if math.isinf(value) or (value == 0.0 and any(c in "123456789" for c in _significand(text))):
+        raise Asn1Error(
+            f"the decimal REAL {text!r} is outside binary64's range; this model carries a REAL "
+            f"as one and refuses a value it would turn into infinity or zero"
+        )
+    return value
+
+
+def _significand(text: str) -> str:
+    """An ISO 6093 field's digits before its exponent."""
+    upper = text.upper()
+    return upper.split("E", 1)[0]
 
 
 def _require_der_nr3(form: int, text: str) -> None:

@@ -662,6 +662,53 @@ def _size_bounds(kind) -> tuple[int, int | None, bool]:
     return 0, None, False
 
 
+def _size_root(kind) -> tuple[int, int | None]:
+    """The SIZE extension root's own bounds, `ub` None where there is none. §11.9's pair from
+    `_size_bounds` forgets an upper bound at or past 64K, as a length's range has to: an
+    inside-the-root test read from it called 80000 octets inside `SIZE (0..70000, ...)`, and a
+    decoder held to it read 80000 octets as a `SIZE (0..70000)` value."""
+    from .constraints import Constraint
+
+    constraint = getattr(kind, "constraint", None)
+    if not isinstance(constraint, Constraint):
+        return 0, None
+    (low, high), _ = root_size_bounds(constraint)
+    return (0 if low is None else int(low)), (None if high is None else int(high))
+
+
+def _size_inside(kind, count: int) -> bool:
+    low, high = _size_root(kind)
+    return count >= low and (high is None or count <= high)
+
+
+def _size_verdict(kind, count: int, extended: bool, unit: str) -> None:
+    """The one check every PER size decode ends with (§16.6, §17.3, §20.4, §30.4). A count read
+    after the extension bit is OUTSIDE the root, since one inside takes the root form (accepting
+    the bit there gave every root value a second spelling); a count read without it is inside,
+    which §11.9's length range checks only below 64K. cgen's C holds INTEGER the same way."""
+    inside = _size_inside(kind, count)
+    if extended and inside:
+        raise Asn1Error(
+            f"PER: {count} {unit} is inside {kind.name}'s SIZE root, yet the extension bit is "
+            f"set; a value inside the root takes the root form"
+        )
+    if not extended and not inside:
+        raise Asn1Error(f"PER 11.9: {count} {unit} is outside {kind.name}'s SIZE root")
+
+
+def _size_extension_bit(writer: BitWriter, kind, count: int, extensible: bool) -> bool:
+    """§16.6, §17.3, §20.4, §30.4: the extension bit an extensible SIZE takes, zero inside the
+    root and one outside it, and whether the count is outside; a non-extensible SIZE refuses a
+    count outside it here, which §11.9's length range checks only below 64K."""
+    inside = _size_inside(kind, count)
+    if extensible:
+        writer.put_bit(0 if inside else 1)
+        return not inside
+    if not inside:
+        raise Asn1Error(f"PER 11.9: {count} unit(s) is outside {kind.name}'s SIZE")
+    return False
+
+
 def _encode_integer_root(writer: BitWriter, value: int, low, high) -> None:
     """§13.2: the three non-extensible cases, chosen by what the constraint pins down."""
     if low is not None and high is not None:
@@ -709,7 +756,15 @@ def _encode_integer(writer: BitWriter, kind: Primitive, value: int) -> None:
 def _decode_integer(reader: BitReader, kind: Primitive) -> int:
     (low, high), extensible = _value_bounds(kind)
     if extensible and reader.get_bit():
-        return _decode_unconstrained(reader)
+        value = _decode_unconstrained(reader)
+        # §13.1: the bit is one only outside the root; inside, a value takes the root form, and
+        # reading it here too gave every root value a second spelling (cgen's C refused it).
+        if (low is None or value >= low) and (high is None or value <= high):
+            raise Asn1Error(
+                f"PER 13.1: {value} is inside {kind.name}'s root, yet the extension bit is set; "
+                f"a value inside the root takes the root form"
+            )
+        return value
     return _decode_integer_root(reader, low, high)
 
 
@@ -717,13 +772,10 @@ def _encode_octets(writer: BitWriter, kind, data: bytes) -> None:
     """§17: octet strings. Fixed short lengths stay unaligned; the rest take a length."""
     lower, upper, extensible = _size_bounds(kind)
     count = len(data)
-    if extensible:
-        # §17.3: one bit, set when the LENGTH is outside the extension root. Outside, the
-        # length becomes a semi-constrained whole number and the size constraint is ignored.
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §17.3: one bit, set when the LENGTH is outside the extension root. Outside, the length
+    # becomes a semi-constrained whole number and the size constraint is ignored.
+    if _size_extension_bit(writer, kind, count, extensible):
+        lower, upper = 0, None
     if upper is not None and lower == upper:
         if count != upper:
             raise Asn1Error(f"PER: octet string is {count} octets, fixed size is {upper}")
@@ -746,7 +798,8 @@ def _encode_octets(writer: BitWriter, kind, data: bytes) -> None:
 
 def _decode_octets(reader: BitReader, kind) -> bytes:
     lower, upper, extensible = _size_bounds(kind)
-    if extensible and reader.get_bit():
+    extended = bool(extensible and reader.get_bit())
+    if extended:
         lower, upper = 0, None
     if upper is not None and lower == upper:
         if upper == 0:
@@ -763,7 +816,9 @@ def _decode_octets(reader: BitReader, kind) -> bytes:
         chunks.append(reader.get_octets(count))
 
     _decode_length_and_payload(reader, lower, upper, consume)
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    _size_verdict(kind, len(data), extended, "octet(s)")
+    return data
 
 
 def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> None:
@@ -772,15 +827,12 @@ def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> N
     _low, _high = _KNOWN_MULTIPLIER[kind.universal]
     lower, upper, extensible = _size_bounds(kind)
     count = len(text)
-    if extensible:
-        # §30.4: zero when the value is within the extension root, one otherwise. Outside,
-        # the encoding proceeds "as if there was no effective size constraint" -- the
-        # permitted ALPHABET still applies, since an extensible alphabet is not PER-visible
-        # at all (§10.3.11) and a non-extensible one is unaffected by the size marker.
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §30.4: zero when the value is within the extension root, one otherwise. Outside, the
+    # encoding proceeds "as if there was no effective size constraint" -- the permitted
+    # ALPHABET still applies, since an extensible alphabet is not PER-visible at all (§10.3.11)
+    # and a non-extensible one is unaffected by the size marker.
+    if _size_extension_bit(writer, kind, count, extensible):
+        lower, upper = 0, None
 
     def emit(start: int, stop: int) -> None:
         # §30.5.6/§30.5.7: align only when the whole field is wider than 16 bits.
@@ -818,7 +870,8 @@ def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
     bits, _, back = _char_bits(kind, reader.variant)
     low, high = _KNOWN_MULTIPLIER[kind.universal]
     lower, upper, extensible = _size_bounds(kind)
-    if extensible and reader.get_bit():
+    extended = bool(extensible and reader.get_bit())
+    if extended:
         lower, upper = 0, None
     out: list[str] = []
 
@@ -847,10 +900,118 @@ def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
             consume(upper)
         return "".join(out)
     _decode_length_and_payload(reader, lower, upper, consume)
+    _size_verdict(kind, len(out), extended, "character(s)")
     return "".join(out)
 
 
-def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
+def _put_bit_range(writer: BitWriter, value, start: int, stop: int) -> None:
+    """Bits [start, stop) of a `BitString`, and never one of its padding bits."""
+    width = stop - start
+    if width:
+        whole = int.from_bytes(value.octets, "big") >> (len(value.octets) * 8 - stop)
+        writer.put_bits(whole & ((1 << width) - 1), width)
+
+
+def _bits_value(raw: int, count: int):
+    """`count` bits read as one number, as the `BitString` the rest of the oracle carries:
+    the bits in the leading octets, the padding of the last one zero."""
+    from .values import BitString
+
+    if not count:
+        return BitString(b"", 0)
+    pad = (-count) % 8
+    return BitString((raw << pad).to_bytes((count + 7) // 8, "big"), pad)
+
+
+def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
+    """§16: a bitstring, its bits and never its padding. An extensible SIZE takes one bit, set
+    when the length is outside the root, and then encodes as if unconstrained (§16.6, as §17.3
+    for octets); a fixed size of zero is no bits at all, one of up to 16 bits is not
+    octet-aligned (§16.9) and one below 64K is octet-aligned in the ALIGNED variant (§16.10);
+    any other is a length determinant counting BITS, the bits octet-aligned in the ALIGNED
+    variant and fragmented in 16K-bit blocks (§16.11, §11.9). The type model carries no
+    NamedBitList, so the trailing-zero rules for one have no list to consult -- as X.690
+    §11.2.2 has none on the DER rail."""
+    from .values import BitString
+
+    if not isinstance(value, BitString):
+        raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    count = value.bit_length
+    lower, upper, extensible = _size_bounds(kind)
+    if _size_extension_bit(writer, kind, count, extensible):
+        lower, upper = 0, None
+    if upper is not None and lower == upper:
+        if count != upper:
+            raise Asn1Error(f"PER: bitstring is {count} bits, fixed size is {upper}")
+        if upper > 16:  # §16.10
+            writer.align()
+        _put_bit_range(writer, value, 0, count)  # §16.8, §16.9 (nothing when the size is 0)
+        return
+
+    def emit(start: int, stop: int) -> None:
+        writer.align()
+        _put_bit_range(writer, value, start, stop)
+
+    _encode_length_and_payload(writer, count, lower, upper, emit)  # §16.11
+
+
+def _decode_bits(reader: BitReader, kind: Primitive):
+    lower, upper, extensible = _size_bounds(kind)
+    extended = bool(extensible and reader.get_bit())
+    if extended:
+        lower, upper = 0, None
+    if upper is not None and lower == upper:
+        if upper > 16:
+            reader.align()
+        return _bits_value(reader.get_bits(upper), upper)
+    read = [0, 0]  # the bits so far as one number, and how many
+
+    def consume(count: int) -> None:
+        reader.align()
+        read[0] = (read[0] << count) | reader.get_bits(count)
+        read[1] += count
+
+    _decode_length_and_payload(reader, lower, upper, consume)
+    _size_verdict(kind, read[1], extended, "bit(s)")
+    return _bits_value(read[0], read[1])
+
+
+#: X.680 §46.1 and §47.1 define the two useful time types as `[UNIVERSAL n] IMPLICIT
+#: VisibleString`: PER encodes the VisibleString (§30's known-multiplier form, no PER-visible
+#: constraint), and CANONICAL-PER holds its spelling to DER's (X.690 §11.7, §11.8), the one
+#: spelling a value has.
+_TIME_STRINGS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+
+
+def _time_octets(kind: Primitive, value, rules: PerRules) -> bytes:
+    """A time value's octets: DER's spelling for CANONICAL-PER, X.680's syntax for BASIC."""
+    from .values import (
+        decode_generalizedtime,
+        decode_utctime,
+        encode_generalizedtime,
+        encode_utctime,
+    )
+
+    if not isinstance(value, str):
+        raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+    utc = kind.universal == Universal.UTC_TIME
+    if rules is PerRules.CANONICAL:
+        return encode_utctime(value) if utc else encode_generalizedtime(value)
+    try:
+        octets = value.encode("ascii")
+    except UnicodeEncodeError:
+        raise Asn1Error(f"{kind.name}: {value!r} is not a time X.680 spells") from None
+    (decode_utctime if utc else decode_generalizedtime)(octets)  # X.680 §47.3, §46.3
+    return octets
+
+
+def _visible(kind: Primitive) -> Primitive:
+    return Primitive(Universal.VISIBLE_STRING, kind.name)
+
+
+def _encode_primitive(
+    writer: BitWriter, kind: Primitive, value, rules: PerRules = PerRules.CANONICAL
+) -> None:
     universal = kind.universal
     if universal == Universal.BOOLEAN:  # §12
         if not isinstance(value, bool):
@@ -911,6 +1072,41 @@ def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
             lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
         )
         return
+    if universal == Universal.RELATIVE_OID:  # §25: as §24, its arcs not packed
+        from .codec import RelativeOid
+        from .values import encode_relative_oid
+
+        if not isinstance(value, RelativeOid):  # the value the DER rail takes, and no other
+            raise Asn1Error(f"{kind.name}: expected a RelativeOid, got {type(value).__name__}")
+        octets = encode_relative_oid(value)
+        _encode_length_and_payload(
+            writer,
+            len(octets),
+            0,
+            None,
+            lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
+        )
+        return
+    if universal == Universal.BIT_STRING:  # §16
+        _encode_bits(writer, kind, value)
+        return
+    if universal == Universal.REAL:  # §15: CER's contents octets (X.690 §11.3) and their count
+        from .values import encode_real
+
+        if not isinstance(value, float):
+            raise Asn1Error(f"{kind.name}: expected float, got {type(value).__name__}")
+        octets = encode_real(value)
+        _encode_length_and_payload(
+            writer,
+            len(octets),
+            0,
+            None,
+            lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
+        )
+        return
+    if universal in _TIME_STRINGS:
+        _encode_known_multiplier(writer, _visible(kind), _time_octets(kind, value, rules).decode())
+        return
     if universal in _KNOWN_MULTIPLIER:
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str")
@@ -933,7 +1129,19 @@ def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
     raise Asn1Error(f"PER: no encoding for universal type {universal}")
 
 
-def _decode_primitive(reader: BitReader, kind: Primitive):
+def _decode_octet_run(reader: BitReader) -> bytes:
+    """An unconstrained length determinant and the octets it counts (§11.9), fragments joined."""
+    chunks: list[bytes] = []
+
+    def consume(count: int) -> None:
+        reader.align()
+        chunks.append(reader.get_octets(count))
+
+    _decode_length_and_payload(reader, 0, None, consume)
+    return b"".join(chunks)
+
+
+def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerRules.CANONICAL):
     universal = kind.universal
     if universal == Universal.BOOLEAN:
         return bool(reader.get_bit())
@@ -972,6 +1180,24 @@ def _decode_primitive(reader: BitReader, kind: Primitive):
         from .codec import Oid
 
         return Oid(decode_oid(b"".join(chunks)))
+    if universal == Universal.RELATIVE_OID:
+        from .codec import RelativeOid
+        from .values import decode_relative_oid
+
+        return RelativeOid(decode_relative_oid(_decode_octet_run(reader)))
+    if universal == Universal.BIT_STRING:
+        return _decode_bits(reader, kind)
+    if universal == Universal.REAL:
+        from .values import decode_real
+
+        # §15 sends CER's contents octets on every PER, BASIC included: §11.3's one spelling
+        return decode_real(_decode_octet_run(reader), der=True)
+    if universal in _TIME_STRINGS:
+        from .values import decode_generalizedtime, decode_utctime
+
+        text = _decode_known_multiplier(reader, _visible(kind))
+        read = decode_utctime if universal == Universal.UTC_TIME else decode_generalizedtime
+        return read(text.encode("ascii"), der=rules is PerRules.CANONICAL)
     if universal in _KNOWN_MULTIPLIER:
         return _decode_known_multiplier(reader, kind)
     if universal in _OTHER_STRINGS:
@@ -1268,13 +1494,10 @@ def _encode_sequence_of(writer: BitWriter, kind, value, rules: PerRules) -> None
     if isinstance(kind, SetOf) and rules is PerRules.CANONICAL:
         items = _canonical_set_of_order(items, kind, writer.variant, rules)
     lower, upper, extensible = _size_bounds(kind)
-    if extensible:
-        # §20.4: one bit, set when the COUNT is outside the extension root; outside, the
-        # length determinant becomes a semi-constrained whole number.
-        inside = len(items) >= lower and (upper is None or len(items) <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §20.4: one bit, set when the COUNT is outside the extension root; outside, the length
+    # determinant becomes a semi-constrained whole number.
+    if _size_extension_bit(writer, kind, len(items), extensible):
+        lower, upper = 0, None
     if upper is not None and lower == upper and upper < _64K:
         if len(items) != upper:  # §20.5: no length determinant
             raise Asn1Error(f"{kind.name}: expected exactly {upper} components")
@@ -1291,7 +1514,8 @@ def _encode_sequence_of(writer: BitWriter, kind, value, rules: PerRules) -> None
 
 def _decode_sequence_of(reader: BitReader, kind, rules: PerRules) -> list:
     lower, upper, extensible = _size_bounds(kind)
-    if extensible and reader.get_bit():
+    extended = bool(extensible and reader.get_bit())
+    if extended:
         lower, upper = 0, None
     out: list = []
     if upper is not None and lower == upper and upper < _64K:
@@ -1304,6 +1528,7 @@ def _decode_sequence_of(reader: BitReader, kind, rules: PerRules) -> list:
             out.append(_decode(reader, kind.element, rules))
 
     _decode_length_and_payload(reader, lower, upper, consume)
+    _size_verdict(kind, len(out), extended, "component(s)")
     return out
 
 
@@ -1397,7 +1622,7 @@ def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
 
 def _encode(writer: BitWriter, kind: Asn1Type, value, rules: PerRules) -> None:
     if isinstance(kind, Primitive):
-        _encode_primitive(writer, kind, value)
+        _encode_primitive(writer, kind, value, rules)
     elif isinstance(kind, (Sequence, Set)):
         _encode_sequence(writer, kind, value, rules)
     elif isinstance(kind, (SequenceOf, SetOf)):
@@ -1426,7 +1651,7 @@ def _encode(writer: BitWriter, kind: Asn1Type, value, rules: PerRules) -> None:
 
 def _decode(reader: BitReader, kind: Asn1Type, rules: PerRules):
     if isinstance(kind, Primitive):
-        return _decode_primitive(reader, kind)
+        return _decode_primitive(reader, kind, rules)
     if isinstance(kind, (Sequence, Set)):
         return _decode_sequence(reader, kind, rules)
     if isinstance(kind, (SequenceOf, SetOf)):
