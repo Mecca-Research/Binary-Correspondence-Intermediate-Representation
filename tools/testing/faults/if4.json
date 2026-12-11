@@ -10,7 +10,12 @@
   "bcir.tests.test_asn1_if4:test_the_extension_bit_is_one_only_outside_the_root",
   "bcir.tests.test_asn1_if4:test_a_size_at_or_past_64k_is_held_on_both_sides",
   "bcir.tests.test_asn1_if4:test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_cgens_codecs_hold_a_size_at_or_past_64k_too"
+  "bcir.tests.test_asn1_if4:test_cgens_codecs_hold_a_size_at_or_past_64k_too",
+  "bcir.tests.test_asn1_if4:test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+  "bcir.tests.test_asn1_if4:test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
+  "bcir.tests.test_asn1_if4:test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
+  "bcir.tests.test_asn1_if4:test_cgens_open_type_codecs_survive_a_sanitized_campaign",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
  ],
  "faults": [
   {
@@ -145,6 +150,76 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        return _size_root(c.asn1)[1]\n",
    "new": "        return _size_root(c.asn1)[1] if False else None\n"
+  },
+  {
+   "label": "IF4-G1 cgen's OID check taking a leading 0x80 group",
+   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (p[i] == 0x80u) return 0;\n",
+   "new": "    if (0) return 0;\n"
+  },
+  {
+   "label": "IF4-G2 cgen's OID check taking an unclosed subidentifier",
+   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (i == n) return 0;\n    i++;\n",
+   "new": "    if (i == n) return 1;\n    i++;\n"
+  },
+  {
+   "label": "IF4-G3 cgen's OID check taking a twentieth group",
+   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (i - start > 19u) return 0;\n",
+   "new": "    if (i - start > 20u) return 0;\n"
+  },
+  {
+   "label": "IF4-G4 cgen's OID check refusing 2^128 itself",
+   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if ((p[start] & 0x7Fu) > 4u) return 0;\n",
+   "new": "      if ((p[start] & 0x7Fu) >= 4u) return 0;\n"
+  },
+  {
+   "label": "IF4-G5 cgen's OID check taking an empty OBJECT IDENTIFIER",
+   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n == 0u) return relative;\n",
+   "new": "  if (n == 0u) return 1;\n"
+  },
+  {
+   "label": "IF4-G6 cgen's COER OID decoder skipping the check",
+   "expects": "test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n                + _oid_check(k, lv, \"P_E_MALFORMED\")\n",
+   "new": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n"
+  },
+  {
+   "label": "IF4-G7 cgen writing a RELATIVE-OID packed as an OBJECT IDENTIFIER",
+   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_relative_oid(value)\n",
+   "new": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_oid(value)\n"
+  },
+  {
+   "label": "IF4-G8 cgen refusing OBJECT IDENTIFIER again",
+   "expects": "test_the_codecs_cgen_compiles_round_trip_generated_values",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            return CType(\"oid\", kind)\n",
+   "new": "            raise Asn1Error(f\"cgen: {hint} is a OBJECT IDENTIFIER; this compiler translates no more\")\n"
+  },
+  {
+   "label": "IF4-H1 cgen refusing an open type again",
+   "expects": "test_the_codecs_cgen_compiles_round_trip_generated_values",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
+   "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            raise Asn1Error(f\"cgen: {hint} is an open type, which this compiler does not build\")\n"
+  },
+  {
+   "label": "IF4-H2 cgen carrying an open type as an object identifier",
+   "expects": "test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
+   "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"oid\", kind)\n"
   }
  ]
 }

@@ -226,7 +226,17 @@ class CModel:
     # -- the mapping ---------------------------------------------------------------------------
 
     def ctype_of(self, kind, hint: str) -> CType:
-        from .schema import Choice, Primitive, Reference, Sequence, SequenceOf, Set, SetOf, resolve
+        from .schema import (
+            Choice,
+            OpenType,
+            Primitive,
+            Reference,
+            Sequence,
+            SequenceOf,
+            Set,
+            SetOf,
+            resolve,
+        )
 
         kind = resolve(kind) if isinstance(kind, Reference) else kind
         if id(kind) in self._by_id:
@@ -280,6 +290,15 @@ class CModel:
             c = self._primitive(kind, hint)
             self._by_id[id(kind)] = c
             return c
+        if isinstance(kind, OpenType):
+            # X.691 §11.2 and X.696 §30: the contained value's encoding, carried as an octet
+            # string under an unconstrained length. The oracle passes those octets through and
+            # resolves nothing while it encodes or decodes (the contained type is what a table
+            # constraint selects, after), so this carries them as a variable OCTET STRING with
+            # no SIZE: the C value is the octets, zero copy under COER.
+            c = CType("octvar", kind)
+            self._by_id[id(kind)] = c
+            return c
         raise Asn1Error(
             f"cgen: {hint} is a {type(kind).__name__}, which this compiler does not translate"
         )
@@ -326,10 +345,16 @@ class CModel:
                     self._fixed[size] = CType("octfix", None, cname=f"oct{size}", size=size)
                 return self._fixed[size]
             return CType("octvar", kind)
+        if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
+            # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
+            # after a length (X.696 §17 and §18, X.691 §24 and §25): a decoder hands back a
+            # slice it has checked, an encoder checks the slice it is given, and no arc is ever
+            # narrowed to a C integer -- the plan twin's OID wrapped at 32 bits (IF-3).
+            return CType("oid", kind)
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
-            f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL and OCTET "
-            f"STRING primitives"
+            f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, OCTET STRING, "
+            f"OBJECT IDENTIFIER and RELATIVE-OID primitives"
         )
 
     # -- ordering -------------------------------------------------------------------------------
@@ -422,6 +447,31 @@ static void *P_alloc(P_arena *a, size_t count, size_t size, size_t align) {
   if (at < a->used || at > a->cap || bytes > a->cap - at) return NULL;
   a->used = at + bytes;
   return a->base + at;
+}
+
+/* X.690 8.19.2 and 8.20.2: an OBJECT IDENTIFIER's (relative: a RELATIVE-OID's) contents octets
+ * as bcir.asn1.values reads them -- every subidentifier in the fewest octets (no leading 0x80)
+ * and closed (the last octet's bit 8 clear), none past 2^128 (the oracle's decode bound: 19
+ * groups, the first at most 4, and 4 only for 2^128 itself), and an OBJECT IDENTIFIER's not
+ * empty. Nonzero when they are; an encoder then answers P_E_VALUE, a decoder P_E_MALFORMED. */
+static int P_oid_ok(const uint8_t *p, size_t n, int relative) {
+  size_t i = 0;
+  if (n == 0u) return relative;
+  if (p == NULL) return 0;
+  while (i < n) {
+    size_t start = i, j;
+    if (p[i] == 0x80u) return 0;
+    while (i < n && (p[i] & 0x80u) != 0u) i++;
+    if (i == n) return 0;
+    i++;
+    if (i - start > 19u) return 0;
+    if (i - start == 19u && (p[start] & 0x7Fu) >= 4u) {
+      if ((p[start] & 0x7Fu) > 4u) return 0;
+      for (j = start + 1u; j < i; j++)
+        if ((p[j] & 0x7Fu) != 0u) return 0;
+    }
+  }
+  return 1;
 }
 """
 
@@ -1472,7 +1522,7 @@ class _Emitter:
         k = m.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             return f"{self.P}{k.cname}"
-        if k.kind == "octvar":
+        if k.kind in ("octvar", "oid"):
             return f"{self.P}octets"
         if k.kind == "null":
             return "uint8_t"
@@ -1528,6 +1578,13 @@ class _Emitter:
 
         if k.kind == "null":
             return ""
+        if k.kind == "oid":  # X.696 §17, §18: a length, then X.690's contents octets
+            return (
+                _oid_check(k, lv, "P_E_VALUE")
+                + f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                + f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
+                + f"  w->p += {lv}.n;\n"
+            )
         if k.kind == "bool":
             return f"  P_NEED(w, 1);\n  *w->p++ = {lv} ? 0xFFu : 0x00u;\n"
         if k.kind == "enum":
@@ -1576,6 +1633,12 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind == "oid":  # zero copy: the slice points into the input, once it is checked
+            return (
+                f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
+                + _oid_check(k, lv, "P_E_MALFORMED")
+            )
         if k.kind == "bool":
             return (
                 f"  P_HAVE(r, 1);\n  if (r->p[0] != 0x00u && r->p[0] != 0xFFu) "
@@ -1646,6 +1709,12 @@ class _Emitter:
 
         if k.kind == "null":
             return ""
+        if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
+            return (
+                _oid_check(k, lv, "P_E_VALUE")
+                + f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
+            )
         if k.kind == "bool":
             return f"  st = P_put(w, {lv} ? 1u : 0u, 1u);\n  if (st != P_OK) return st;\n"
         if k.kind == "enum":  # 14: the index among the root, sorted by number
@@ -1712,6 +1781,18 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind == "oid":  # copied: an unaligned field has no octet slice to point at
+            return (
+                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                + f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
+                + f"  {{\n    uint8_t *{t} = NULL;\n"
+                + f"    if ({lv}.n) {{\n"
+                + f"      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
+                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+                + f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
+                + f"    {lv}.p = {t};\n  }}\n"
+                + _oid_check(k, lv, "P_E_MALFORMED")
+            )
         if k.kind == "bool":
             return (
                 f"  {{\n    uint64_t {t};\n    st = P_get(r, 1u, &{t});\n"
@@ -1808,6 +1889,11 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
+        if k.kind == "oid":
+            raise Asn1Error(
+                f"cgen: {self.rname} is a byte rule, which has no OBJECT IDENTIFIER encoding; "
+                f"this compiler builds one for COER and UPER"
+            )
         if k.kind == "enum":
             return self._enum_check(k, lv) + f"  P_NEED(w, 1);\n  *w->p++ = (uint8_t){lv};\n"
         if k.kind == "octfix":
@@ -1839,6 +1925,11 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind == "oid":
+            raise Asn1Error(
+                f"cgen: {self.rname} is a byte rule, which has no OBJECT IDENTIFIER encoding; "
+                f"this compiler builds one for COER and UPER"
+            )
         if k.kind == "enum":
             return f"  P_HAVE(r, 1);\n  {lv} = r->p[0];\n  r->p++;\n" + self._enum_check(
                 k, lv, "P_E_MALFORMED"
@@ -1945,6 +2036,21 @@ class _Emitter:
         return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
 
 
+def _oid_check(k: CType, lv: str, status: str) -> str:
+    """The contents octets held to X.690 8.19.2/8.20.2 as the oracle reads them (`P_oid_ok`)."""
+    relative = 1 if k.asn1.universal == Universal.RELATIVE_OID else 0
+    return f"  if (!P_oid_ok({lv}.p, {lv}.n, {relative})) return {status};\n"
+
+
+def _oid_octets(k: CType, value) -> bytes:
+    """A Python OBJECT IDENTIFIER or RELATIVE-OID value as the contents octets cgen's C carries."""
+    from .values import encode_oid, encode_relative_oid
+
+    if k.asn1.universal == Universal.RELATIVE_OID:
+        return encode_relative_oid(value)
+    return encode_oid(value)
+
+
 def _byte_rule_width(k: CType):
     """The byte rule's fixed width for an INTEGER, or None for an IntX `(0..MAX)`."""
     constraint = getattr(k.asn1, "constraint", None)
@@ -2047,7 +2153,7 @@ def _member_decl(model: CModel, m: CMember) -> str:
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         star = "*" if m.pointer else ""
         return f"{P}{k.cname} {star}{m.field};"
-    if k.kind == "octvar":
+    if k.kind in ("octvar", "oid"):
         return f"{P}octets {m.field};"
     return f"{k.ctype} {m.field};"
 
@@ -2061,7 +2167,7 @@ def _struct_def(model: CModel, c: CType) -> str:
         k = elem.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             et = f"{P}{k.cname}"
-        elif k.kind == "octvar":
+        elif k.kind in ("octvar", "oid"):
             et = f"{P}octets"
         elif k.kind == "null":
             raise Asn1Error(f"cgen: {c.cname} is a SEQUENCE OF NULL")
@@ -2144,7 +2250,7 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return ""
     if k.kind == "octfix":
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
-    if k.kind == "octvar":
+    if k.kind in ("octvar", "oid"):
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
     if k.kind in ("seq", "choice", "seqof"):
         if m.pointer:
@@ -2210,8 +2316,8 @@ class ValueWriter:
         if k.kind == "octfix":
             data = bytes(value)
             return "{{" + ", ".join(f"0x{b:02x}" for b in data) + "}}"
-        if k.kind == "octvar":
-            data = bytes(value)
+        if k.kind in ("octvar", "oid"):
+            data = bytes(value) if k.kind == "octvar" else _oid_octets(k, value)
             if not data:
                 return "{NULL, 0u}"
             sym = self._sym()

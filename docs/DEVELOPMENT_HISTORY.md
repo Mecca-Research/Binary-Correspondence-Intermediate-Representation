@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4b: cgen's OBJECT IDENTIFIER, RELATIVE-OID and open types.** OBJECT IDENTIFIER was the
+  first refusal for 254 of the 587 compiled IF-1 types. cgen's C carries one as its X.690 contents
+  octets, a slice the decoder checks (zero copy under COER) and the encoder checks again. The slice
+  is held to what the oracle reads: every subidentifier in the fewest octets and closed, none past
+  2^128, an OBJECT IDENTIFIER's contents not empty. No arc is narrowed to a C integer, where IF-3
+  found the plan twin wrapping at 32 bits. That took cgen from 24 to 55 of the 587 types, and
+  left open types as the first refusal for 197 (every X.509 AlgorithmIdentifier). The oracle
+  passes an open type's octets through under an unconstrained length on both rules, resolving
+  nothing, so cgen carries one as a variable OCTET STRING with no SIZE. cgen now compiles 135,
+  each held to the oracle's octets over IF-3's values; SET and SET OF are the first refusal for
+  114.
+  `bcir/tests/test_asn1_if4.py` adds the witnesses and `_campaign`, a sanitized campaign any
+  construct can reuse: each input decoded under COER and UPER, and an accepted input held to
+  re-encode to itself, under ASan and UBSan everywhere and libFuzzer on the thorough tier.
+  `if4.json` gains IF4-G1 to G8 and H1 to H2, all RED.
 - **2026-12-11 — IF-4a: the oracle's own PER and OER for BIT STRING, REAL, RELATIVE-OID and the
   time types.** IF-4's first half: the rails cgen's parity is defined against carry what IF-3's
   census found them refusing, before cgen does.

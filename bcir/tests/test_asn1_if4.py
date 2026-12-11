@@ -37,6 +37,7 @@ What building them found, on rails that already shipped, each held here:
 from __future__ import annotations
 
 import functools
+import os
 
 from bcir.asn1 import oer, per
 from bcir.asn1.codec import Asn1Error, RelativeOid, Strictness, from_tlv
@@ -350,3 +351,297 @@ def test_cgens_codecs_hold_a_size_at_or_past_64k_too():
     assert len(checks) == 8, checks  # {COER, UPER} x {encode, decode} x {o, l}
     assert sum("T_E_VALUE" in c for c in checks) == 4, checks  # the encoders refuse the value
     assert sum("T_E_MALFORMED" in c for c in checks) == 4, checks  # the decoders the octets
+
+
+# --- IF-4b: cgen's OBJECT IDENTIFIER and RELATIVE-OID ---------------------------------------------
+
+_OID_SRC = "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE { id OBJECT IDENTIFIER, r RELATIVE-OID }\nEND\n"
+_TWO_128 = bytes([0x84] + [0x80] * 17 + [0x00])  # 2^128 itself: 4 x 128^18, 19 groups
+_OVER_128 = bytes([0x84] + [0x80] * 17 + [0x01])  # 2^128 + 1, past the oracle's decode bound
+_TWENTY = bytes([0x81] + [0x80] * 18 + [0x00])  # 20 groups
+
+
+def _coer_s(oid: bytes, rel: bytes) -> str:
+    return (bytes([len(oid)]) + oid + bytes([len(rel)]) + rel).hex()
+
+
+def test_cgen_carries_an_object_identifier_as_its_checked_contents_octets():
+    """X.696 §17/§18 and X.691 §24/§25 send an OBJECT IDENTIFIER's X.690 contents octets after a
+    length. cgen's C carries them as a slice -- no arc narrowed to a C integer, where the plan
+    twin wrapped at 32 bits -- writes the oracle's octets, and holds the slice to what the
+    oracle reads: subidentifiers in the fewest octets and closed, none past 2^128, an OBJECT
+    IDENTIFIER's not empty. Each verdict on damaged input is the oracle's."""
+    import bcir.asn1.cgen as cgen
+    from bcir.asn1.codec import Oid
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    kind = compile_module(_OID_SRC, "t.asn1").module.types["S"]
+    good = {"id": Oid((1, 2, 840, 113549)), "r": RelativeOid((5, 300))}
+    empty_rel = {"id": Oid((1, 2)), "r": RelativeOid(())}
+    # Raw contents for the encoder's own check: a C value no decoder hands back.
+    bad = [b"\x80\x01", b"\x2a\x86", b"", _OVER_128, _TWENTY]
+    real = cgen._oid_octets
+    cgen._oid_octets = lambda k, v: bytes(v) if isinstance(v, bytes) else real(k, v)
+    try:
+        values = [good, empty_rel, {"id": _TWO_128, "r": RelativeOid(())}]
+        values += [{"id": raw, "r": RelativeOid(())} for raw in bad]
+        run = _schema_codec(_OID_SRC, "S", [cgen.COER, cgen.UPER], values)
+    finally:
+        cgen._oid_octets = real
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values[:2]):
+        got = run([f"enc coer {index}", f"enc uper {index}"])
+        want = [
+            "OK " + oer.encode_oer(kind, value, rules=COER).hex(),
+            "OK " + per.encode_per(kind, value).hex(),
+        ]
+        assert got == want, (value, got, want)
+    assert run(["enc coer 2", "enc uper 2"])[0].startswith("OK")  # 2^128 itself is carried
+    for index in range(3, len(values)):
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == ["ERR 4", "ERR 4"], values[index]
+    # Decoding: each verdict the oracle's, on the oracle's octets and on damaged ones.
+    for oid, rel in (
+        (bytes.fromhex("2a864886f70d"), b"\x05\x82\x2c"),
+        (b"\x2a", b""),
+        (_TWO_128, b""),
+        (b"\x80\x01", b""),
+        (b"\x2a\x86", b""),
+        (b"", b""),
+        (_OVER_128, b""),
+        (_TWENTY, b""),
+        (b"\x2a", b"\x80\x05"),
+        (b"\x2a", b"\x05\x82"),
+    ):
+        octets = _coer_s(oid, rel)
+        (got,) = run([f"dec coer {_ARENA} {octets}"])
+        try:
+            oer.decode_oer(kind, bytes.fromhex(octets), rules=COER)
+            oracle = "OK"
+        except Asn1Error:
+            oracle = "ERR 3"
+        assert got.split()[0] + ("" if got.startswith("OK") else " " + got.split()[1]) == oracle, (
+            oid.hex(),
+            rel.hex(),
+            got,
+            oracle,
+        )
+        if oracle == "OK":
+            assert got.split()[2] == octets, (got, octets)  # read back, the same octets out
+
+
+_TARGET = r"""#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "t_codec.h"
+static _Alignas(64) uint8_t arena_mem[1 << 16];
+static uint8_t out[1 << 16];
+/* Each input under both rules: refused, or accepted and re-encoded to exactly itself -- a second
+ * spelling of one value aborts exactly like a crash. */
+static void check(const uint8_t *data, size_t size) {
+  t_@ROOT@ v;
+  t_arena a;
+  size_t len = 0;
+  memset(&v, 0, sizeof v);
+  a.base = arena_mem; a.cap = sizeof arena_mem; a.used = 0;
+  if (t_coer_decode_@ROOT@(data, size, &v, &a) == 0) {
+    if (t_coer_encode_@ROOT@(&v, out, sizeof out, &len) != 0) abort();
+    if (len != size || (size && memcmp(out, data, size) != 0)) abort();
+  }
+  memset(&v, 0, sizeof v);
+  a.used = 0;
+  if (t_uper_decode_@ROOT@(data, size, &v, &a) == 0) {
+    if (t_uper_encode_@ROOT@(&v, out, sizeof out, &len) != 0) abort();
+    if (len != size || (size && memcmp(out, data, size) != 0)) abort();
+  }
+}
+#ifdef BCIR_LIBFUZZER
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) { check(data, size); return 0; }
+#else
+/* Without libFuzzer: the seeds, then deterministic mutations of them (xorshift), under ASan and
+ * UBSan -- bit flips, truncations and insertions, the near misses a decoder has to refuse. */
+#include <stdio.h>
+static uint64_t s = 0x9e3779b97f4a7c15ULL;
+static uint64_t next(void) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
+int main(int argc, char **argv) {
+  static uint8_t seeds[64][256], buf[300];
+  size_t lens[64], count = 0, i;
+  long runs = argc > 1 ? atol(argv[1]) : 0;
+  char line[600];
+  while (count < 64 && fgets(line, sizeof line, stdin)) {
+    size_t n = 0, k;
+    for (k = 0; line[k] && line[k + 1] && line[k] != '\n' && n < 256; k += 2) {
+      unsigned byte;
+      if (sscanf(line + k, "%2x", &byte) != 1) break;
+      seeds[count][n++] = (uint8_t)byte;
+    }
+    lens[count++] = n;
+  }
+  for (i = 0; i < count; i++) check(seeds[i], lens[i]);
+  for (; runs > 0 && count; runs--) {
+    size_t pick = (size_t)(next() % count), n = lens[pick], m, edits = 1u + (size_t)(next() % 3u);
+    memcpy(buf, seeds[pick], n);
+    for (m = 0; m < edits; m++) {
+      unsigned op = (unsigned)(next() % 4u);
+      if (op == 0u && n) buf[next() % n] ^= (uint8_t)(1u << (next() % 8u));
+      else if (op == 1u && n) n = (size_t)(next() % n);
+      else if (op == 2u && n < sizeof buf) { buf[n++] = (uint8_t)next(); }
+      else if (n) buf[next() % n] = (uint8_t)next();
+    }
+    check(buf, n);
+  }
+  puts("OK");
+  return 0;
+}
+#endif
+"""
+
+
+def _campaign(text: str, root: str, values: list, runs: int) -> str | None:
+    """`root`'s COER and UPER codecs from cgen, each input decoded under both and an accepted one
+    held to re-encode to itself. A libFuzzer campaign on the thorough tier where clang carries the
+    fuzzer runtime; otherwise the same target under ASan and UBSan over deterministic mutations of
+    the oracle's octets for `values`. Returns the mode that ran, or None without a compiler."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.cgen import generate
+    from bcir.toolchain import host_c_compiler
+
+    types = compile_module(text, "c.asn1").module.types
+    source = generate(types, [root], prefix="t_", rules=[CGEN_COER, CGEN_UPER])
+    seeds = []
+    for value in values:
+        seeds.append(oer.encode_oer(types[root], value, rules=COER))
+        seeds.append(per.encode_per(types[root], value))
+    sanitize = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g", "-O1"]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in (
+            (source.header_name, source.header),
+            ("t_codec.c", source.source),
+            ("target.c", _TARGET.replace("@ROOT@", root)),
+        ):
+            with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(body)
+        sources = [os.path.join(tmp, "target.c"), os.path.join(tmp, "t_codec.c")]
+        clang = shutil.which("clang")
+        if os.environ.get("BCIR_THOROUGH") == "1" and clang:
+            binary = os.path.join(tmp, "fuzz")
+            built = subprocess.run(
+                [clang, "-std=c11", "-DBCIR_LIBFUZZER", "-fsanitize=fuzzer", *sanitize,
+                 "-I", tmp, *sources, "-o", binary],
+                capture_output=True, text=True, timeout=600,
+            )  # fmt: skip
+            if built.returncode == 0:
+                corpus = os.path.join(tmp, "corpus")
+                os.mkdir(corpus)
+                for i, seed in enumerate(seeds):
+                    with open(os.path.join(corpus, f"s{i}"), "wb") as fh:
+                        fh.write(seed)
+                done = subprocess.run(
+                    [binary, f"-runs={runs}", "-max_len=300", "-seed=1", corpus],
+                    capture_output=True, text=True, timeout=900,
+                )  # fmt: skip
+                assert done.returncode == 0, done.stderr[-3000:]
+                assert f"Done {runs} runs" in done.stderr, done.stderr[-500:]
+                return "libfuzzer"
+            assert "fuzzer" in built.stderr, built.stderr[-2000:]  # no runtime: replay below
+        cc = host_c_compiler()
+        if cc is None:
+            return None
+        binary = os.path.join(tmp, "replay")
+        built = subprocess.run(
+            [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *sanitize, "-I", tmp, *sources,
+             "-o", binary],
+            capture_output=True, text=True, timeout=600,
+        )  # fmt: skip
+        if built.returncode != 0 and "sanitize" in built.stderr:
+            return None  # this compiler has no sanitizer runtime
+        assert built.returncode == 0, built.stderr[-3000:]
+        done = subprocess.run(
+            [binary, str(runs)],
+            input="".join(seed.hex() + "\n" for seed in seeds),
+            capture_output=True, text=True, timeout=900,
+        )  # fmt: skip
+        assert done.returncode == 0 and done.stdout.strip() == "OK", done.stderr[-3000:]
+        return "replay"
+
+
+def test_cgens_object_identifier_codecs_survive_a_sanitized_campaign():
+    """IF-4's bar for a new construct: the generated decoders under ASan and UBSan (and libFuzzer
+    on the thorough tier) refuse or accept-and-reproduce every input, never crash."""
+    from bcir.asn1.codec import Oid
+
+    text = (
+        "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE { id OBJECT IDENTIFIER, "
+        "r RELATIVE-OID, l SEQUENCE (SIZE (0..4)) OF OBJECT IDENTIFIER, o OBJECT IDENTIFIER "
+        "OPTIONAL }\nEND\n"
+    )
+    values = [
+        {"id": Oid((1, 2, 840, 113549, 1, 1, 11)), "r": RelativeOid((5, 300)), "l": []},
+        {
+            "id": Oid((2, 999, 1 << 40)),
+            "r": RelativeOid(()),
+            "l": [Oid((0, 39)), Oid((1, 0, 0))],
+            "o": Oid((2, 5, 29, 15)),
+        },
+    ]
+    _campaign(text, "S", values, runs=200000)
+
+
+# --- IF-4b: cgen's open types ----------------------------------------------------------------------
+
+_OPEN_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+ALG ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }
+Algs ALG ::= { { ID { 1 2 840 113549 1 1 1 } TYPE NULL } | { ID { 1 2 840 10045 2 1 } TYPE OBJECT IDENTIFIER }, ... }
+AI ::= SEQUENCE { algorithm ALG.&id({Algs}), parameters ALG.&Type({Algs}{@algorithm}) OPTIONAL }
+END
+"""
+
+
+def test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through():
+    """X.691 §11.2 and X.696 §30: an open type is its contained value's octets under an
+    unconstrained length, and the oracle passes them through on both rules. Open types were the
+    first refusal for 197 corpus types once OBJECT IDENTIFIER was built (every X.509
+    AlgorithmIdentifier); cgen carries one as a variable OCTET STRING with no SIZE."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.asn1.codec import Oid
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    kind = compile_module(_OPEN_SRC, "t.asn1").module.types["AI"]
+    values = [
+        {"algorithm": Oid((1, 2, 840, 113549, 1, 1, 1)), "parameters": b"\x05\x00"},
+        {
+            "algorithm": Oid((1, 2, 840, 10045, 2, 1)),
+            "parameters": bytes.fromhex("06082a8648ce3d030107"),
+        },
+        {"algorithm": Oid((1, 2, 840, 10045, 2, 1))},
+    ]
+    run = _schema_codec(_OPEN_SRC, "AI", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values):
+        coer = oer.encode_oer(kind, value, rules=COER).hex()
+        uper = per.encode_per(kind, value).hex()
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    # a length past the input: refused, as the oracle refuses it
+    cut = oer.encode_oer(kind, values[0], rules=COER)[:-1].hex()
+    assert run([f"dec coer {_ARENA} {cut}"]) == ["ERR 2"]
+    _refused(lambda: oer.decode_oer(kind, bytes.fromhex(cut), rules=COER), "the oracle, cut")
+
+
+def test_cgens_open_type_codecs_survive_a_sanitized_campaign():
+    from bcir.asn1.codec import Oid
+
+    values = [
+        {"algorithm": Oid((1, 2, 840, 113549, 1, 1, 1)), "parameters": b"\x05\x00"},
+        {"algorithm": Oid((1, 2, 840, 10045, 2, 1)), "parameters": b"\x06\x03\x2b\x81\x04" * 30},
+    ]
+    _campaign(_OPEN_SRC, "AI", values, runs=200000)
