@@ -65,7 +65,7 @@ from .schema import (
 )
 from .tags import Asn1Error, Universal
 from .tlv import decode_one
-from .values import BitString
+from .values import BitString, time_violation
 
 #: X.680 §41.4 Table 10, restated rather than imported: the checker is an independent reading
 #: of the standard, so an encoder's repertoire table cannot vouch for itself through it.
@@ -117,92 +117,6 @@ _STRING_TYPES = frozenset(
         Universal.OBJECT_DESCRIPTOR,
     }
 )
-
-_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
-
-
-def _day_ok(year: int | None, month: int, day: int) -> bool:
-    if not 1 <= month <= 12 or day < 1:
-        return False
-    if month == 2 and day == 29 and year is not None:
-        return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
-    return day <= _DAYS[month - 1]
-
-
-_UTC = re.compile(r"(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?(Z|[+-]\d{4})", re.ASCII)
-_GENERALIZED = re.compile(
-    r"(\d{4})(\d\d)(\d\d)(\d\d)(?:(\d\d)(?:(\d\d))?)?(?:[.,](\d+))?(Z|[+-]\d{2}(?:\d{2})?)?",
-    re.ASCII,
-)
-_DATE = re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII)
-_TIME_OF_DAY = re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII)
-_DATE_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", re.ASCII)
-
-
-def _zone_ok(zone: str | None) -> bool:
-    if not zone or zone == "Z":
-        return True
-    hours = int(zone[1:3])
-    minutes = int(zone[3:5]) if len(zone) == 5 else 0
-    return hours <= 23 and minutes <= 59
-
-
-def _time_violation(universal: int, text: str) -> str | None:
-    """X.680 §46 (GeneralizedTime), §47 (UTCTime) and §38's DATE, TIME-OF-DAY and DATE-TIME:
-    the syntax, and the calendar the digits name. `re.ASCII` throughout: a Unicode digit is
-    not a time digit (laws.md, never a host-language parser on wire text)."""
-    if universal == Universal.UTC_TIME:
-        m = _UTC.fullmatch(text)
-        if m is None:
-            return f"{text!r} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)"
-        yy, mo, dd, hh, mi, ss, zone = m.groups()
-        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way
-        if not (
-            _day_ok(year, int(mo), int(dd))
-            and int(hh) <= 23
-            and int(mi) <= 59
-            and (ss is None or int(ss) <= 59)
-            and _zone_ok(zone)
-        ):
-            return f"{text!r} names no instant of the calendar (X.680 47.3)"
-        return None
-    if universal == Universal.GENERALIZED_TIME:
-        m = _GENERALIZED.fullmatch(text)
-        if m is None:
-            return f"{text!r} is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]"
-        yyyy, mo, dd, hh, mi, ss, _frac, zone = m.groups()
-        if not (
-            _day_ok(int(yyyy), int(mo), int(dd))
-            and int(hh) <= 23
-            and (mi is None or int(mi) <= 59)
-            and (ss is None or int(ss) <= 59)
-            and _zone_ok(zone)
-        ):
-            return f"{text!r} names no instant of the calendar (X.680 46.3)"
-        return None
-    if universal == Universal.DATE:
-        m = _DATE.fullmatch(text)
-        if m is None or not _day_ok(int(m[1]), int(m[2]), int(m[3])):
-            return f"{text!r} is not a DATE (X.680 38.4.1, YYYY-MM-DD)"
-        return None
-    if universal == Universal.TIME_OF_DAY:
-        m = _TIME_OF_DAY.fullmatch(text)
-        if m is None or int(m[1]) > 23 or int(m[2]) > 59 or int(m[3]) > 59:
-            return f"{text!r} is not a TIME-OF-DAY (X.680 38.4.2, hh:mm:ss)"
-        return None
-    if universal == Universal.DATE_TIME:
-        m = _DATE_TIME.fullmatch(text)
-        if (
-            m is None
-            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
-            or int(m[4]) > 23
-            or int(m[5]) > 59
-            or int(m[6]) > 59
-        ):
-            return f"{text!r} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)"
-        return None
-    return f"{Universal(universal).name}: no value model in this checker (X.680 38 settings)"
-
 
 # --- constraints -------------------------------------------------------------------------------
 
@@ -418,7 +332,7 @@ class _Walk:
             if not isinstance(value, str):
                 self.fail(path, f"{name}: a time value is a str, not {type(value).__name__}")
                 return
-            problem = _time_violation(u, value)
+            problem = time_violation(u, value)
             if problem:
                 self.fail(path, f"{name}: {problem}")
                 return

@@ -323,9 +323,30 @@ static int all_digits(const uint8_t *p, size_t n) {
   return 1;
 }
 
-/* 11.8: "YYMMDDHHMMSSZ" -- seconds always present (11.8.2), always "Z" (11.8.1). */
+static unsigned two_digits(const uint8_t *p) {
+  return (unsigned)(p[0] - '0') * 10u + (unsigned)(p[1] - '0');
+}
+
+/* X.680 46.3 / 47.3: the digits name an instant -- the oracle's one predicate,
+ * values.py's time_violation: month 1..12, the day within its month (29 February in a
+ * Gregorian leap year), hour 0..23, minute and second 0..59. `p` is MMDDHHMMSS. */
+static int calendar_ok(unsigned year, const uint8_t *p) {
+  static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  unsigned month = two_digits(p), day = two_digits(p + 2);
+  if (month < 1u || month > 12u || day < 1u || day > days[month - 1u]) return 0;
+  if (month == 2u && day == 29u &&
+      !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
+    return 0;
+  return two_digits(p + 4) <= 23u && two_digits(p + 6) <= 59u && two_digits(p + 8) <= 59u;
+}
+
+/* 11.8: "YYMMDDHHMMSSZ" -- seconds always present (11.8.2), always "Z" (11.8.1); a
+ * YY is 1950..2049 (the leap years agree with any century but 1900 and 2100). */
 static int canonical_utctime(const uint8_t *p, size_t n) {
-  return n == 13u && all_digits(p, 12u) && p[12] == 'Z';
+  unsigned yy;
+  if (!(n == 13u && all_digits(p, 12u) && p[12] == 'Z')) return 0;
+  yy = two_digits(p);
+  return calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2);
 }
 
 /* 11.7: "YYYYMMDDHHMMSS[.f]Z" -- seconds present (11.7.2), "Z" terminated (11.7.1),
@@ -335,6 +356,7 @@ static int canonical_generalizedtime(const uint8_t *p, size_t n) {
   size_t i;
   if (n < 15u || p[n - 1u] != 'Z') return 0;
   if (!all_digits(p, 14u)) return 0;
+  if (!calendar_ok(two_digits(p) * 100u + two_digits(p + 2), p + 4)) return 0;
   if (n == 15u) return 1;                       /* no fractional part */
   if (p[14] != '.') return 0;                   /* 11.7.4: the point option */
   if (n < 17u) return 0;                        /* 11.7.3: no bare decimal point */

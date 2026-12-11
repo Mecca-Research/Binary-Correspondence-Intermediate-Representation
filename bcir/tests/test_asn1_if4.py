@@ -528,6 +528,8 @@ def _campaign(text: str, root: str, values: list, runs: int) -> str | None:
             with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(body)
         sources = [os.path.join(tmp, "target.c"), os.path.join(tmp, "t_codec.c")]
+        root = os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c")
+        sources += [os.path.join(root, n) for n in source.links]  # the one UTF-8 rail
         clang = shutil.which("clang")
         if os.environ.get("BCIR_THOROUGH") == "1" and clang:
             binary = os.path.join(tmp, "fuzz")
@@ -932,3 +934,199 @@ def test_every_rail_holds_a_string_to_one_repertoire():
         _refused(
             lambda k=kind, w=writer: per.decode_per(w.to_bytes(), k), f"PER {kind.name} {code}"
         )
+
+
+# --- IF-4e: cgen's restricted strings and times ---------------------------------------------------
+
+_STR_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+S ::= SEQUENCE {
+  n NumericString (SIZE (1..8)), p PrintableString, i IA5String (SIZE (3)),
+  v VisibleString (FROM ("A".."F")), w VisibleString (SIZE (2)) (FROM ("A".."F")),
+  b BMPString (SIZE (0..4)), u UniversalString, t UTF8String, g GraphicString,
+  utc UTCTime, gen GeneralizedTime, l SEQUENCE (SIZE (0..2)) OF IA5String OPTIONAL }
+END
+"""
+
+#: One field each: (type, [(COER contents, UPER octets or None)], the oracle decides the verdict).
+_STR_DAMAGE = (
+    ("NumericString", [b"12 3", b"1a", b""], ["042314", "01f0"]),
+    ("PrintableString", [b"A b", b"A*", b"\x00"], ["012a"]),
+    ("IA5String", [b"\x7f", b"\x80"], ["0180"]),
+    ("VisibleString", [b" ~", b"\x1f", b"\x7f"], ["017f"]),
+    ("VisibleString (SIZE (1)) (FROM (\"A\"..\"F\"))", [b"F", b"G"], ["c0", "a0", "e0"]),
+    ("BMPString", [b"\x00\xe9", b"\xd8\x00", b"\x00", b"\xff\xff"], ["01d800"]),
+    ("UniversalString", [b"\x00\x01\xf6\x00", b"\x00\x11\x00\x00", b"\x00\x00\xdf\xff", b"\x00\x00\x00"], []),
+    ("UTF8String", [b"\xf0\x9f\x98\x80", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe2\x82"], []),
+    ("UTCTime", [b"991231235959Z", b"9912312359Z", b"991331235959Z", b"991231235960Z", b"991231235959+0100"], []),
+    ("GeneralizedTime", [b"20241231235959Z", b"20241231235959.1Z", b"20241231235959.10Z",
+                         b"20241231235959.Z", b"20240230000000Z", b"2024123123Z"], []),
+)  # fmt: skip
+
+
+def test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other():
+    """X.696 §27 sends a known-multiplier string's characters after a length (none when the SIZE
+    is fixed); X.691 §30 packs each one in the effective alphabet's bits -- an index into the
+    alphabet when its codes do not fit (`FROM ("A".."F")`: three bits, 'A' is 0). cgen's C carries
+    each string as its contents octets (UTF-8 for the UTF-8 types), writes the oracle's octets,
+    and holds what it reads to the oracle's one repertoire: no overlong or surrogate UTF-8, no
+    surrogate or code past U+10FFFF, no character outside the alphabet, no index past it, and a
+    time in DER's one spelling (X.690 11.7/11.8: seconds present, no trailing fraction zero, Z)."""
+    from bcir.asn1.cgen import COER as CGEN_COER
+    from bcir.asn1.cgen import UPER as CGEN_UPER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    kind = compile_module(_STR_SRC, "t.asn1").module.types["S"]
+    values = [
+        {"n": "0 9", "p": "Az09 '()+,-./:=?", "i": "abc", "v": "", "w": "FA", "b": "hé￿",
+         "u": "\U0001f600x", "t": "€\U0010ffff", "g": "", "utc": "991231235959Z",
+         "gen": "20241231235959.125Z", "l": ["", "\x00\x7f"]},
+        {"n": "1", "p": "", "i": "\x00\x01\x7f", "v": "ABCDEF" * 30, "w": "AA", "b": "",
+         "u": "", "t": "", "g": "x", "utc": "000101000000Z", "gen": "19700101000000Z"},
+    ]  # fmt: skip
+    run = _schema_codec(_STR_SRC, "S", [CGEN_COER, CGEN_UPER], values)
+    if run is None:
+        return  # no C compiler on this host
+    for index, value in enumerate(values):
+        coer = oer.encode_oer(kind, value, rules=COER).hex()
+        uper = per.encode_per(kind, value).hex()
+        assert run([f"enc coer {index}", f"enc uper {index}"]) == [f"OK {coer}", f"OK {uper}"]
+        decoded = run([f"dec coer {_ARENA} {coer}", f"dec uper {_ARENA} {uper}"])
+        assert [d.split()[2] for d in decoded] == [coer, uper], decoded
+    # The renumbered alphabet: `w` "FA" is indices 5 and 0, three bits each.
+    w_only = compile_module(
+        'T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nW ::= VisibleString (SIZE (2)) (FROM ("A".."F"))\nEND\n',
+        "t.asn1",
+    ).module.types["W"]
+    assert per.encode_per(w_only, "FA").hex() == "a0"
+    # Damaged input, one field at a time: each decoder's verdict is the oracle's.
+    reached = set()
+    for body, contents, uper_hex in _STR_DAMAGE:
+        src = f"T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nS ::= SEQUENCE {{ x {body} }}\nEND\n"
+        one = compile_module(src, "t.asn1").module.types["S"]
+        drive = _schema_codec(src, "S", [CGEN_COER, CGEN_UPER])
+        fixed = "SIZE (1)" in body
+        cases = [("coer", ((b"" if fixed else bytes([len(c)])) + c).hex()) for c in contents]
+        cases += [("uper", h) for h in uper_hex]
+        for rule, octets in cases:
+            (got,) = drive([f"dec {rule} {_ARENA} {octets}"])
+            try:
+                if rule == "coer":
+                    oer.decode_oer(one, bytes.fromhex(octets), rules=COER)
+                else:
+                    per.decode_per(bytes.fromhex(octets), one)
+                oracle = "OK"
+            except Asn1Error:
+                oracle = "ERR 3"
+            verdict = "OK" if got.startswith("OK") else got
+            assert verdict == oracle, (body, rule, octets, got, oracle)
+            if oracle == "OK":
+                assert got.split()[2] == octets, (body, rule, got, octets)
+            reached.add(oracle)
+    assert reached == {"OK", "ERR 3"}, reached
+
+
+def test_cgens_string_codecs_survive_a_sanitized_campaign():
+    values = [
+        {"n": "12345678", "p": "Hello World", "i": "a\x00z", "v": "FEED", "w": "BE", "b": "€€",
+         "u": "\U0001f600", "t": "ascii é \U0001f600", "g": "g", "utc": "491231235959Z",
+         "gen": "20241231235959.5Z", "l": ["x", "yz"]},
+    ]  # fmt: skip
+    _campaign(_STR_SRC, "S", values, runs=200000)
+
+
+#: Spelled as DER spells a time, naming no instant: month 13, 30 February, 29 February of a
+#: common year (2100 is one; 2000 is not), hour 24, minute 60, second 60.
+_NO_INSTANT = (
+    ("UTCTime", "991331235959Z"), ("UTCTime", "990230000000Z"), ("UTCTime", "990229000000Z"),
+    ("UTCTime", "991231240000Z"), ("UTCTime", "991231236000Z"), ("UTCTime", "991231235960Z"),
+    ("UTCTime", "990001000000Z"), ("UTCTime", "990100000000Z"),
+    ("GeneralizedTime", "20241301000000Z"), ("GeneralizedTime", "20240230000000Z"),
+    ("GeneralizedTime", "21000229000000Z"), ("GeneralizedTime", "20241231240000.5Z"),
+    ("GeneralizedTime", "20240431000000Z"),
+)  # fmt: skip
+_AN_INSTANT = (("UTCTime", "000229000000Z"), ("GeneralizedTime", "20000229235959.9Z"),
+               ("GeneralizedTime", "19991231235959Z"))  # fmt: skip
+
+
+def test_every_rail_holds_a_time_to_one_calendar():
+    """X.680 46.3 and 47.3: a GeneralizedTime or UTCTime is a calendar date and a time of day.
+    Every codec checked only the spelling -- `991331235959Z` (month 13) was written and read
+    by DER, PER, OER, XER and JER alike, and passed the C DER checker -- while the constraint
+    checker (`admit.py`) refused it: two predicates (L14). Now there is one,
+    `values.time_violation`, and the C twins (`bcir_asn1.c`, cgen's prelude) spell the same."""
+    import tempfile
+
+    from bcir.asn1 import admit, jer, xer
+    from bcir.asn1.codec import encode_tlv
+    from bcir.asn1.schema import Primitive
+    from bcir.asn1.tags import Universal
+    from bcir.asn1.tlv import decode_one
+    from bcir.asn1.der import is_der
+    from bcir.asn1.values import time_violation
+
+    kinds = {
+        "UTCTime": Primitive(Universal.UTC_TIME, "U"),
+        "GeneralizedTime": Primitive(Universal.GENERALIZED_TIME, "G"),
+    }
+    encoders = {
+        "DER": lambda k, v: encode_tlv(k.encode(v)),
+        "COER": lambda k, v: oer.encode_oer(k, v, rules=COER),
+        "UPER": lambda k, v: per.encode_per(k, v),
+        "APER": lambda k, v: per.encode_per(k, v, variant=per.PerVariant.ALIGNED),
+        "XER": lambda k, v: xer.encode_xer(k, v),
+        "CXER": lambda k, v: xer.encode_xer(k, v, rules=xer.XerRules.CANONICAL),
+        "JER": lambda k, v: jer.encode_jer(k, v),
+    }
+    decoders = {
+        "DER": lambda k, t: k.decode(decode_one(encode_tlv_time(k, t)), strictness=Strictness.DER),
+        "BER": lambda k, t: k.decode(decode_one(encode_tlv_time(k, t)), strictness=Strictness.BER),
+        "COER": lambda k, t: oer.decode_oer(k, bytes([len(t)]) + t.encode(), rules=COER),
+        "UPER": lambda k, t: per.decode_per(uper_time(t), k),
+        "XER": lambda k, t: xer.decode_xer(xer_time(k, t), k, rules=xer.XerRules.BASIC),
+        "CXER": lambda k, t: xer.decode_xer(xer_time(k, t), k),
+        "JER": lambda k, t: jer.decode_jer(f'"{t}"'.encode(), k),
+    }
+
+    def encode_tlv_time(k, text: str) -> bytes:
+        tag = 0x17 if k.universal == Universal.UTC_TIME else 0x18
+        return bytes([tag, len(text)]) + text.encode()
+
+    def xer_time(k, text: str) -> bytes:
+        name = xer.xml_type_name(k)
+        return f"<{name}>{text}</{name}>".encode()
+
+    def uper_time(text: str) -> bytes:
+        writer = per.BitWriter(U)
+        writer.put_bits(len(text), 8)
+        for ch in text:
+            writer.put_bits(ord(ch), 7)
+        return writer.to_bytes()
+
+    for name, text in _NO_INSTANT + _AN_INSTANT:
+        kind = kinds[name]
+        good = (name, text) in _AN_INSTANT
+        assert (time_violation(kind.universal, text) is None) == good, text
+        assert admit.admits(kind, text) == good, text
+        for rule, encode in encoders.items():
+            if good:
+                encode(kind, text)
+            else:
+                _refused(lambda e=encode, k=kind, t=text: e(k, t), f"{rule} encodes {text}")
+        for rule, decode in decoders.items():
+            if good:
+                assert decode(kind, text) == text, (rule, text)
+            else:
+                _refused(lambda d=decode, k=kind, t=text: d(k, t), f"{rule} decodes {text}")
+        assert is_der(decode_one(encode_tlv_time(kind, text))) == good, text
+    # The C DER checker gives the oracle's verdict, octet for octet.
+    from bcir.tests.test_c_asn1 import _build, _c_view
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build(tmp)
+        if exe is None:
+            return  # no C compiler on this host
+        for name, text in _NO_INSTANT + _AN_INSTANT:
+            raw = encode_tlv_time(kinds[name], text)
+            _nodes, validate, der = _c_view(exe, tmp, raw)
+            assert validate == "ok", (text, validate)  # a BER time: no calendar in clause 8
+            assert (der == "ok") == ((name, text) in _AN_INSTANT), (text, der)

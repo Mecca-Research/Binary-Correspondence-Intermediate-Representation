@@ -389,6 +389,15 @@ class CModel:
                     self._fixed[size] = CType("octfix", None, cname=f"oct{size}", size=size)
                 return self._fixed[size]
             return CType("octvar", kind)
+        if u in _CGEN_STRINGS:
+            # A restricted character string, carried as its X.690 contents octets (`P_octets`,
+            # values.encode_string's spelling: 1, 2 or 4 octets a character, or UTF-8): what
+            # OER sends after its length (X.696 27), and what UPER's characters map to and from.
+            return CType("str", kind)
+        if u in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
+            # X.680 46.1 and 47.1: VisibleString underneath, held to DER's spelling (X.690
+            # 11.7, 11.8) on the canonical rules every codec here writes.
+            return CType("time", kind)
         if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
             # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
             # after a length (X.696 §17 and §18, X.691 §24 and §25): a decoder hands back a
@@ -398,7 +407,8 @@ class CModel:
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
             f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, OCTET STRING, "
-            f"OBJECT IDENTIFIER and RELATIVE-OID primitives"
+            f"OBJECT IDENTIFIER, RELATIVE-OID, the restricted character string and the useful "
+            f"time primitives"
         )
 
     # -- ordering -------------------------------------------------------------------------------
@@ -491,6 +501,92 @@ static void *P_alloc(P_arena *a, size_t count, size_t size, size_t align) {
   if (at < a->used || at > a->cap || bytes > a->cap - at) return NULL;
   a->used = at + bytes;
   return a->base + at;
+}
+
+/* A known-multiplier string's code point at character `i` of its contents (`width` octets each). */
+static uint32_t P_cp_at(const uint8_t *p, size_t i, unsigned width) {
+  const uint8_t *q = p + i * width;
+  if (width == 1u) return q[0];
+  if (width == 2u) return ((uint32_t)q[0] << 8) | q[1];
+  return ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];
+}
+
+static void P_cp_put(uint8_t *p, size_t i, unsigned width, uint32_t cp) {
+  uint8_t *q = p + i * width;
+  if (width == 4u) { *q++ = (uint8_t)(cp >> 24); *q++ = (uint8_t)(cp >> 16); }
+  if (width >= 2u) *q++ = (uint8_t)(cp >> 8);
+  *q = (uint8_t)cp;
+}
+
+/* X.680 41's repertoires as values.char_admitted reads them: NumericString's digits and SPACE,
+ * PrintableString's 74, IA5String 0..127, VisibleString 32..126, BMPString to U+FFFF and
+ * UniversalString to U+10FFFF, never a surrogate. */
+static int P_char_admitted(unsigned universal, uint32_t cp) {
+  switch (universal) {
+    case 18u: return cp == 32u || (cp >= 48u && cp <= 57u);
+    case 19u:
+      return (cp >= 65u && cp <= 90u) || (cp >= 97u && cp <= 122u) || (cp >= 48u && cp <= 57u) ||
+             cp == 32u || cp == 39u || cp == 40u || cp == 41u || cp == 43u || cp == 44u ||
+             cp == 45u || cp == 46u || cp == 47u || cp == 58u || cp == 61u || cp == 63u;
+    case 22u: return cp <= 127u;
+    case 26u: return cp >= 32u && cp <= 126u;
+    case 30u: return cp <= 0xFFFFu && !(cp >= 0xD800u && cp <= 0xDFFFu);
+    case 28u: return cp <= 0x10FFFFu && !(cp >= 0xD800u && cp <= 0xDFFFu);
+    default: return 0;
+  }
+}
+
+/* A known-multiplier string's contents: whole characters, each in the type's repertoire. */
+static int P_str_ok(const uint8_t *p, size_t n, unsigned width, unsigned universal) {
+  size_t i;
+  if (n % width != 0u) return 0;
+  for (i = 0; i < n / width; i++)
+    if (!P_char_admitted(universal, P_cp_at(p, i, width))) return 0;
+  return 1;
+}
+
+/* An effective alphabet's index of `cp` (its table sorted ascending), or -1 (X.691 30.5.4). */
+static long P_alpha_index(const uint32_t *t, size_t n, uint32_t cp) {
+  size_t lo = 0, hi = n;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2u;
+    if (t[mid] == cp) return (long)mid;
+    if (t[mid] < cp) lo = mid + 1u; else hi = mid;
+  }
+  return -1;
+}
+
+/* X.690 11.8 / 11.7: DER's UTCTime is YYMMDDHHMMSSZ, its GeneralizedTime YYYYMMDDHHMMSS[.f]Z
+ * with no trailing fractional zero -- values.py's _UTCTIME_DER and _GENTIME_DER, ASCII digits --
+ * and its digits name an instant (values.py's time_violation): month 1..12, the day within its
+ * month (29 February in a Gregorian leap year; a UTCTime's YY is 1950..2049), hour 0..23,
+ * minute and second 0..59. */
+static int P_digits(const uint8_t *p, size_t n) {
+  size_t i;
+  for (i = 0; i < n; i++) if (p[i] < 48u || p[i] > 57u) return 0;
+  return 1;
+}
+static unsigned P_two(const uint8_t *p) {
+  return (unsigned)(p[0] - 48u) * 10u + (unsigned)(p[1] - 48u);
+}
+static int P_calendar_ok(unsigned year, const uint8_t *p) {
+  static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  unsigned mo = P_two(p), d = P_two(p + 2);
+  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;
+  if (mo == 2u && d == 29u && !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
+    return 0;
+  return P_two(p + 4) <= 23u && P_two(p + 6) <= 59u && P_two(p + 8) <= 59u;
+}
+static int P_utc_ok(const uint8_t *p, size_t n) {
+  if (n != 13u || !P_digits(p, 12u) || p[12] != 90u) return 0;
+  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2);
+}
+static int P_gen_ok(const uint8_t *p, size_t n) {
+  if (n < 15u || !P_digits(p, 14u) || p[n - 1u] != 90u) return 0;
+  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4)) return 0;
+  if (n == 15u) return 1;
+  if (p[14] != 46u || n < 17u) return 0;
+  return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;
 }
 
 /* X.690 11.6's order, which X.696 31.8 and CANONICAL-PER take for a SET OF: two encodings compared as
@@ -976,6 +1072,19 @@ class _Emitter:
         return f"t{self._tmp}"
 
     # -- prototypes and bodies -----------------------------------------------------------------
+
+    def _alpha_sym(self, table) -> str:
+        """The static table of an effective alphabet's code points, written once per file and rule."""
+        tables = self.__dict__.setdefault("_alphas", {})
+        if table not in tables:
+            tables[table] = f"{self.P}{self.rname}_alpha{len(tables)}"
+        return tables[table]
+
+    def _alpha_tables(self) -> list[str]:
+        return [
+            f"static const uint32_t {sym}[{len(t)}] = {{{', '.join(f'{c}u' for c in t)}}};"
+            for t, sym in self.__dict__.get("_alphas", {}).items()
+        ]
 
     def _sorted_sets(self) -> list[CType]:
         """The SET OFs this rule's encoder sorts: each gets an own-encoding helper."""
@@ -1667,9 +1776,14 @@ class _Emitter:
         if k.kind == "octfix":
             return 8 * k.size
         if k.kind == "seq":
-            if k.extensible or any(x.optional for x in k.members):
+            if k.extensible or any(x.optional or x.default for x in k.members):
                 return 1 if self.rule == UPER else 8  # the preamble
             return sum(self._min_bits(x) for x in k.members if not x.optional)
+        if k.kind == "str":
+            width, fixed, bits, _table, _renumbered = _str_shape(k)
+            if fixed is not None and (self.rule != UPER or fixed < 65536):
+                return 8 * fixed * width if self.rule != UPER else fixed * bits
+            return 1 if self.rule == UPER else 8  # a length determinant
         if self.rule != UPER:
             return 8  # octet-aligned: a tag, a type code, a length or the value's own octet
         if k.kind == "int":
@@ -1721,7 +1835,7 @@ class _Emitter:
         k = m.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             return f"{self.P}{k.cname}"
-        if k.kind in ("octvar", "oid"):
+        if k.kind in ("octvar", "oid", "str", "time"):
             return f"{self.P}octets"
         if k.kind == "null":
             return "uint8_t"
@@ -1777,6 +1891,25 @@ class _Emitter:
 
         if k.kind == "null":
             return ""
+        if k.kind in ("str", "time"):  # X.696 27 (and 25 via VisibleString for the times)
+            check = (
+                _str_check(k, lv, "P_E_VALUE")
+                if k.kind == "str"
+                else _time_check(k, lv, "P_E_VALUE")
+            )
+            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
+            out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + check
+            if fixed is not None:  # 27.2: a fixed known-multiplier string has no length
+                n = fixed * width
+                return out + (
+                    f"  if ({lv}.n != {n}u) return P_E_VALUE;\n  P_NEED(w, {n}u);\n"
+                    f"  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n  w->p += {lv}.n;\n"
+                )
+            return out + (
+                f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
+                f"  w->p += {lv}.n;\n"
+            )
         if k.kind == "oid":  # X.696 §17, §18: a length, then X.690's contents octets
             return (
                 _oid_check(k, lv, "P_E_VALUE")
@@ -1832,6 +1965,23 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind in ("str", "time"):  # zero copy, checked as the oracle's decode_string reads it
+            check = (
+                _str_check(k, lv, "P_E_MALFORMED")
+                if k.kind == "str"
+                else _time_check(k, lv, "P_E_MALFORMED")
+            )
+            width, fixed, *_ = _str_shape(k) if k.kind == "str" else (1, None)
+            if fixed is not None:
+                n = fixed * width
+                return (
+                    f"  P_HAVE(r, {n}u);\n  {lv}.p = r->p;\n  {lv}.n = {n}u;\n  r->p += {n}u;\n"
+                    + check
+                )
+            return (
+                f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n" + check
+            )
         if k.kind == "oid":  # zero copy: the slice points into the input, once it is checked
             return (
                 f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
@@ -1908,6 +2058,17 @@ class _Emitter:
 
         if k.kind == "null":
             return ""
+        if k.kind == "str":
+            return self._enc_str_uper(k, lv)
+        if k.kind == "time":  # a VisibleString: an unconstrained length, then 7-bit characters
+            return (
+                f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
+                + _time_check(k, lv, "P_E_VALUE")
+                + f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                + f"  {{\n    size_t c;\n    for (c = 0; c < {lv}.n; c++) {{\n"
+                + f"      st = P_put(w, {lv}.p[c], 7u);\n      if (st != P_OK) return st;\n"
+                + "    }\n  }\n"
+            )
         if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
             return (
                 _oid_check(k, lv, "P_E_VALUE")
@@ -1958,6 +2119,125 @@ class _Emitter:
             return self._int_check(k, lv) + self._per_int_root(lv, low, high)
         raise Asn1Error(f"cgen: no UPER encoding for {k.kind}")  # pragma: no cover
 
+    def _str_counts(self, k: CType):
+        """UPER's SIZE for a string's CHARACTERS (X.691 30.5.6/30.5.7, via 11.9): (lb, ub) for the
+        length, and the root's own upper bound the count is held to."""
+        from .per import _size_bounds, _size_root
+
+        low, high, ext = _size_bounds(k.asn1)
+        if ext:
+            raise Asn1Error("cgen: an extensible SIZE is not built for UPER")
+        return low, high, _size_root(k.asn1)[1]
+
+    def _enc_str_uper(self, k: CType, lv: str) -> str:
+        """X.691 30: a known-multiplier string's characters in `b` bits each -- renumbered into
+        the effective alphabet, or their natural codes held to it (per.char_code) -- after a
+        length counting characters; any other string its octets after an unconstrained length
+        (30.6)."""
+        width, _fixed, bits, table, renumbered = _str_shape(k)
+        u = int(k.asn1.universal)
+        out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + _str_check(
+            k, lv, "P_E_VALUE"
+        )
+        if width == 0:
+            return out + (
+                f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
+            )
+        low, high, root_high = self._str_counts(k)
+        count = f"({lv}.n / {width}u)"
+        tests = [f"{count} < {low}u"] if low else []
+        if root_high is not None:
+            tests.append(f"{count} > {root_high}u")
+        if tests:
+            out += f"  if ({' || '.join(tests)}) return P_E_VALUE;\n"
+        if not (high is not None and low == high):
+            out += self._per_put_length(count, low, high)
+        if table is not None:
+            sym = self._alpha_sym(table)
+        else:
+            sym = None
+        if renumbered:
+            code = (
+                f"      long ix = P_alpha_index({sym}, {len(table)}u, cp);\n"
+                f"      if (ix < 0) return P_E_VALUE;\n"
+                f"      st = P_put(w, (uint64_t)ix, {bits}u);\n"
+            )
+        else:
+            member = f" || P_alpha_index({sym}, {len(table)}u, cp) < 0" if sym else ""
+            code = (
+                f"      if (!P_char_admitted({u}u, cp){member}) return P_E_VALUE;\n"
+                f"      st = P_put(w, cp, {bits}u);\n"
+            )
+        if bits == 0:
+            return out  # one character in the alphabet: none of its bits are written
+        return out + (
+            f"  {{\n    size_t c;\n    for (c = 0; c < {count}; c++) {{\n"
+            f"      uint32_t cp = P_cp_at({lv}.p, c, {width}u);\n"
+            + code
+            + "      if (st != P_OK) return st;\n    }\n  }\n"
+        )
+
+    def _dec_str_uper(self, k: CType, lv: str) -> str:
+        width, _fixed, bits, table, renumbered = _str_shape(k)
+        u = int(k.asn1.universal)
+        t = self.t()
+        if width == 0:  # 30.6: copied, an unaligned field has no octet slice to point at
+            return (
+                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                + f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
+                + f"  {{\n    uint8_t *{t} = NULL;\n"
+                + f"    if ({lv}.n) {{\n      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
+                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+                + f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
+                + f"    {lv}.p = {t};\n  }}\n"
+                + _str_check(k, lv, "P_E_MALFORMED")
+            )
+        low, high, root_high = self._str_counts(k)
+        if bits == 0 and root_high is None:
+            raise Asn1Error(
+                f"cgen: {k.asn1.name}'s alphabet has one character, so its characters take no "
+                f"bits and a count is not bounded by the input; this compiler refuses it"
+            )
+        cnt = f"{t}n"
+        out = f"  {{\n    size_t {cnt} = 0, c;\n    uint8_t *{t} = NULL;\n"
+        if high is not None and low == high:
+            out += f"    {cnt} = {high}u;\n"
+        else:
+            out += _indent(_indent(self._per_get_length(cnt, low, high)))
+        tests = [f"{cnt} < {low}u"] if low else []
+        if root_high is not None:
+            tests.append(f"{cnt} > {root_high}u")
+        if tests:
+            out += f"    if ({' || '.join(tests)}) return P_E_MALFORMED;\n"
+        if bits:
+            out += f"    if ({cnt} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
+        out += (
+            f"    if ({cnt}) {{\n"
+            f"      {t} = (uint8_t *)P_alloc(a, {cnt}, {width}u, 1u);\n"
+            f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+        )
+        sym = self._alpha_sym(table) if table is not None else None
+        if renumbered:
+            decode = (
+                f"      if (raw >= {len(table)}u) return P_E_MALFORMED;\n      cp = {sym}[raw];\n"
+            )
+        else:
+            member = f" || P_alpha_index({sym}, {len(table)}u, (uint32_t)raw) < 0" if sym else ""
+            decode = (
+                f"      if (raw > 0xFFFFFFFFu || !P_char_admitted({u}u, (uint32_t)raw){member}) "
+                f"return P_E_MALFORMED;\n"
+                f"      cp = (uint32_t)raw;\n"
+            )
+        out += (
+            f"    for (c = 0; c < {cnt}; c++) {{\n      uint64_t raw = 0;\n      uint32_t cp;\n"
+            f"      st = P_get(r, {bits}u, &raw);\n      if (st != P_OK) return st;\n"
+            + decode
+            + f"      P_cp_put({t}, c, {width}u, cp);\n    }}\n"
+            f"    {lv}.p = {t};\n    {lv}.n = {cnt} * {width}u;\n  }}\n"
+        )
+        return out
+
     def _per_int_root(self, lv: str, low, high) -> str:
         if low is not None and high is not None:  # 13.2.6: a constrained whole number
             span = high - low
@@ -1980,6 +2260,21 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
+        if k.kind == "str":
+            return self._dec_str_uper(k, lv)
+        if k.kind == "time":
+            return (
+                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                + f"  if ({lv}.n > (r->len - r->pos) / 7u) return P_E_TRUNC;\n"
+                + f"  {{\n    uint8_t *{t} = NULL;\n    size_t c;\n"
+                + f"    if ({lv}.n) {{\n      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
+                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+                + f"    for (c = 0; c < {lv}.n; c++) {{\n      uint64_t ch;\n"
+                + "      st = P_get(r, 7u, &ch);\n      if (st != P_OK) return st;\n"
+                + "      if (!P_char_admitted(26u, (uint32_t)ch)) return P_E_MALFORMED;\n"
+                + f"      {t}[c] = (uint8_t)ch;\n    }}\n    {lv}.p = {t};\n  }}\n"
+                + _time_check(k, lv, "P_E_MALFORMED")
+            )
         if k.kind == "oid":  # copied: an unaligned field has no octet slice to point at
             return (
                 f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
@@ -2088,10 +2383,10 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
-        if k.kind == "oid":
+        if k.kind in ("oid", "str", "time"):
             raise Asn1Error(
-                f"cgen: {self.rname} is a byte rule, which has no OBJECT IDENTIFIER encoding; "
-                f"this compiler builds one for COER and UPER"
+                f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
+                f"encoding; this compiler builds one for COER and UPER"
             )
         if k.kind == "enum":
             return self._enum_check(k, lv) + f"  P_NEED(w, 1);\n  *w->p++ = (uint8_t){lv};\n"
@@ -2124,10 +2419,10 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
-        if k.kind == "oid":
+        if k.kind in ("oid", "str", "time"):
             raise Asn1Error(
-                f"cgen: {self.rname} is a byte rule, which has no OBJECT IDENTIFIER encoding; "
-                f"this compiler builds one for COER and UPER"
+                f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
+                f"encoding; this compiler builds one for COER and UPER"
             )
         if k.kind == "enum":
             return f"  P_HAVE(r, 1);\n  {lv} = r->p[0];\n  r->p++;\n" + self._enum_check(
@@ -2259,6 +2554,84 @@ def _oid_check(k: CType, lv: str, status: str) -> str:
     return f"  if (!P_oid_ok({lv}.p, {lv}.n, {relative})) return {status};\n"
 
 
+def _value_octets(k: CType, value) -> bytes:
+    """A Python value of a variable-octets kind as the octets its C value holds."""
+    from .values import encode_string
+
+    if k.kind == "octvar":
+        return bytes(value)
+    if k.kind == "oid":
+        return _oid_octets(k, value)
+    if k.kind == "str":
+        return encode_string(k.asn1.universal, value)
+    return value.encode("ascii")  # time: the VisibleString's octets
+
+
+#: The restricted character string types cgen carries (X.680 41), and their octets per character
+#: in the X.690 contents (0: variable, UTF-8 or latin-1).
+_CGEN_STRINGS = {
+    Universal.NUMERIC_STRING: 1,
+    Universal.PRINTABLE_STRING: 1,
+    Universal.IA5_STRING: 1,
+    Universal.VISIBLE_STRING: 1,
+    Universal.BMP_STRING: 2,
+    Universal.UNIVERSAL_STRING: 4,
+    Universal.UTF8_STRING: 0,
+    Universal.GRAPHIC_STRING: 0,
+    Universal.GENERAL_STRING: 0,
+    Universal.OBJECT_DESCRIPTOR: 0,
+    Universal.TELETEX_STRING: 0,
+    Universal.VIDEOTEX_STRING: 0,
+}
+_UTF8_STRINGS = frozenset(
+    {
+        Universal.UTF8_STRING,
+        Universal.GRAPHIC_STRING,
+        Universal.GENERAL_STRING,
+        Universal.OBJECT_DESCRIPTOR,
+    }
+)
+
+
+def _str_shape(k: CType):
+    """(octets a character in the C value -- 0 for UTF-8 and latin-1 types, the fixed character
+    count or None, UPER bits a character, the effective alphabet's code points or None, whether
+    UPER renumbers them): X.696 27.2's fixed form and X.691 30.5's arithmetic, read through the
+    oracle's own predicates (`oer._fixed_size`, `per._alphabet_of`, `per.char_bits_for`)."""
+    from .oer import _fixed_size
+    from .per import PerVariant, _alphabet_of, char_bits_for
+
+    u = int(k.asn1.universal)
+    width = _CGEN_STRINGS[u]
+    if width == 0:
+        return 0, None, 8, None, False
+    fixed = _fixed_size(k.asn1)
+    alphabet = _alphabet_of(k.asn1)
+    bits, forward, _back = char_bits_for(u, alphabet, PerVariant.UNALIGNED)
+    table = tuple(ord(c) for c in alphabet) if alphabet is not None else None
+    return width, fixed, bits, table, bool(forward)
+
+
+def _str_check(k: CType, lv: str, status: str) -> str:
+    """A string's contents octets held to its type, as values.decode_string_octets reads them:
+    UTF-8 by the one UTF-8 rail (runtime/c's `bcir_utf8_valid`), a known-multiplier type
+    character by character to values.char_admitted's repertoire, latin-1 types not at all."""
+    u = int(k.asn1.universal)
+    if u in _UTF8_STRINGS:
+        return f"  if ({lv}.n != 0u && !bcir_utf8_valid({lv}.p, {lv}.n)) return {status};\n"
+    width = _CGEN_STRINGS[u]
+    if width == 0:
+        return ""
+    return f"  if (!P_str_ok({lv}.p, {lv}.n, {width}u, {u}u)) return {status};\n"
+
+
+def _time_check(k: CType, lv: str, status: str) -> str:
+    """DER's spelling of a UTCTime or GeneralizedTime (X.690 11.8, 11.7): the one every
+    canonical rule writes, and so the only one a canonical decoder reads."""
+    fn = "P_utc_ok" if k.asn1.universal == Universal.UTC_TIME else "P_gen_ok"
+    return f"  if (!{fn}({lv}.p, {lv}.n)) return {status};\n"
+
+
 def _oid_octets(k: CType, value) -> bytes:
     """A Python OBJECT IDENTIFIER or RELATIVE-OID value as the contents octets cgen's C carries."""
     from .values import encode_oid, encode_relative_oid
@@ -2370,7 +2743,7 @@ def _member_decl(model: CModel, m: CMember) -> str:
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         star = "*" if m.pointer else ""
         return f"{P}{k.cname} {star}{m.field};"
-    if k.kind in ("octvar", "oid"):
+    if k.kind in ("octvar", "oid", "str", "time"):
         return f"{P}octets {m.field};"
     return f"{k.ctype} {m.field};"
 
@@ -2384,7 +2757,7 @@ def _struct_def(model: CModel, c: CType) -> str:
         k = elem.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             et = f"{P}{k.cname}"
-        elif k.kind in ("octvar", "oid"):
+        elif k.kind in ("octvar", "oid", "str", "time"):
             et = f"{P}octets"
         elif k.kind == "null":
             raise Asn1Error(f"cgen: {c.cname} is a SEQUENCE OF NULL")
@@ -2465,7 +2838,7 @@ def _member_ctype(model: CModel, m: CMember) -> str:
     k = m.kind
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         return f"{model.prefix}{k.cname}"
-    if k.kind in ("octvar", "oid"):
+    if k.kind in ("octvar", "oid", "str", "time"):
         return f"{model.prefix}octets"
     if k.kind == "null":
         return "uint8_t"
@@ -2517,7 +2890,7 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return ""
     if k.kind == "octfix":
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
-    if k.kind in ("octvar", "oid"):
+    if k.kind in ("octvar", "oid", "str", "time"):
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
     if k.kind in ("seq", "choice", "seqof"):
         if m.pointer:
@@ -2584,8 +2957,8 @@ class ValueWriter:
         if k.kind == "octfix":
             data = bytes(value)
             return "{{" + ", ".join(f"0x{b:02x}" for b in data) + "}}"
-        if k.kind in ("octvar", "oid"):
-            data = bytes(value) if k.kind == "octvar" else _oid_octets(k, value)
+        if k.kind in ("octvar", "oid", "str", "time"):
+            data = _value_octets(k, value)
             if not data:
                 return "{NULL, 0u}"
             sym = self._sym()
@@ -2612,6 +2985,9 @@ class CSource:
     source: str
     entry_points: tuple[str, ...]
     header_name: str = ""
+    #: The runtime/c sources a build links beside this one: `bcir_runtime.c` when a UTF-8 string
+    #: type is validated by the one UTF-8 rail (`bcir_utf8_valid`), and nothing otherwise.
+    links: tuple[str, ...] = ()
 
 
 def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) -> CSource:
@@ -2682,15 +3058,25 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
         if len({r.intx_max for r in byte_rules}) != 1:
             raise Asn1Error("cgen: byte rules in one file must share their IntX bound")
         library += f"#define P_INTX_MAX {byte_rules[0].intx_max}ULL\n" + _INTX_IO
+    bodies = []
+    for e in emitters:
+        bodies += e.bodies()
+        bodies += e.entry_points()
     body = []
     for e in emitters:
         body += e.prototypes()
     for e in emitters:
-        body += e.bodies()
-        body += e.entry_points()
+        body += e._alpha_tables()  # the alphabets the bodies named, before the bodies
+    body += bodies
     code = _default_constants(model, equality) + "\n".join(body)
     if equality:
         code += _eq_functions(model)
+    links: tuple[str, ...] = ()
+    if "bcir_utf8_valid(" in code:
+        # The one UTF-8 rail (runtime/c/bcir_runtime.c), declared rather than copied: AGENTS.md's
+        # rule against another copy of an algorithm that already has its C twin.
+        code = "int bcir_utf8_valid(const uint8_t *s, size_t n);\n" + code
+        links = ("bcir_runtime.c",)
     text = _used_helpers(library, code) + code
     # The runtime helpers are spelled with a `P_` stem; give them this file's prefix so two
     # generated files link together.
@@ -2703,7 +3089,13 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     text = _rename_helpers(text, prefix, up)
     header_name = f"{prefix}codec.h"
     source = f'/* Generated by bcir.asn1.cgen -- do not edit. */\n#include "{header_name}"\n' + text
-    return CSource(header=header, source=source, entry_points=tuple(entry), header_name=header_name)
+    return CSource(
+        header=header,
+        source=source,
+        entry_points=tuple(entry),
+        header_name=header_name,
+        links=links,
+    )
 
 
 def _used_helpers(library: str, code: str) -> str:

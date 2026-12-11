@@ -597,10 +597,8 @@ def _c_twin_limit(label: str, value) -> bool:
 #: What cgen refuses to generate over the corpus, by construct: IF-4's list for the compiled
 #: backend. Read from cgen's own refusals.
 CGEN_CENSUS = frozenset(
-    {"UTF8String", "PrintableString", "IA5String",
-     "TeletexString", "BMPString", "UniversalString", "VisibleString", "NumericString",
-     "UTCTime", "GeneralizedTime", "BIT STRING", "extension addition",
-     "extension alternative", "enumeration past 127", "NULL element", "primitive root"}
+    {"BIT STRING", "extension addition", "extension alternative", "enumeration past 127",
+     "NULL element", "primitive root", "untagged CHOICE alternative"}
 )  # fmt: skip
 
 _CGEN_CONSTRUCTS = (
@@ -612,6 +610,8 @@ _CGEN_CONSTRUCTS = (
     ("enumeration past 127", r"0\.\.127"),
     ("NULL element", r"SEQUENCE OF NULL"),
     ("primitive root", r"is a primitive type, and this compiler names a codec"),
+    # The oracle's own COER/BOER row: X.696 Cor.1 (2017) settles the nested spelling.
+    ("untagged CHOICE alternative", r"is an untagged CHOICE alternative; OER"),
 )
 
 
@@ -677,10 +677,12 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
     names = [_rule_name(r) for r in rules]
     oracle = {"coer": RULES["COER"][0], "uper": RULES["UPER"][0]}
     files, cases, decls, wrappers = {}, [], [], []
+    links: set = set()  # the runtime/c units a codec names (the one UTF-8 rail)
     for index, (key, roots) in enumerate(sorted(by_module.items())):
         types = _modules()[key].module.types
         prefix = f"m{index}_"
         source = generate(types, roots, prefix=prefix, rules=rules)
+        links.update(source.links)
         files[source.header_name] = source.header
         files[f"{prefix}codec.c"] = source.source
         model = CModel(types, roots, prefix)
@@ -732,6 +734,8 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
         sources = [os.path.join(tmp, n) for n in files if n.endswith(".c")] + [
             os.path.join(tmp, "main.c")
         ]
+        runtime = os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c")
+        sources += [os.path.join(runtime, n) for n in sorted(links)]
         built = subprocess.run(
             [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
              "-I", tmp, *sources, "-o", binary],

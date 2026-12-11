@@ -101,7 +101,7 @@ from .schema import bracket_violation
 from .schema import flat_components as _flatten
 from .tags import Asn1Error, Universal
 from .tlv import decode_one, encode_tlv
-from .values import BitString, is_number_form
+from .values import BitString, is_number_form, time_violation
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
 JER_OID: tuple[int, ...] = (2, 1, 7)
@@ -626,9 +626,19 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts", context: dict | Non
     if universal in _TIME_STRINGS:  # §40 with §7.4.5
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
-        return _string(value)
+        return _string(_hold_time(kind, universal, value))
 
     raise Asn1Error(f"JER: no encoding for UNIVERSAL {int(universal)} in this rail")
+
+
+def _hold_time(kind, universal: int, text: str) -> str:
+    """X.680 46.3/47.3: a UTCTime or GeneralizedTime names an instant of the calendar, on
+    this rail as on the octet rails (one predicate, `values.time_violation`)."""
+    if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
+        problem = time_violation(universal, text)
+        if problem:
+            raise Asn1Error(f"{kind.name}: {problem}")
+    return text
 
 
 def _enumeration_identifier(kind: Primitive, value) -> str:
@@ -1168,7 +1178,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts", context: dict | None
         )
 
     if universal in _TIME_STRINGS:  # §40
-        return _want(node, str, kind, "a JSON string", "40")
+        return _hold_time(kind, universal, _want(node, str, kind, "a JSON string", "40"))
 
     raise Asn1Error(f"JER: no decoding for UNIVERSAL {int(universal)} in this rail")
 

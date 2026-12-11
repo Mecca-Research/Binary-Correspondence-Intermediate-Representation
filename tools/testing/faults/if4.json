@@ -23,7 +23,9 @@
   "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
   "bcir.tests.test_asn1_if4:test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
   "bcir.tests.test_asn1_if4:test_every_rail_holds_a_string_to_one_repertoire",
-  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values"
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
+  "bcir.tests.test_asn1_if4:test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar"
  ],
  "faults": [
   {
@@ -361,6 +363,90 @@
    "path": "bcir/asn1/per.py",
    "old": "    if not char_admitted(universal, raw):\n        raise Asn1Error(f\"{what}: character code {raw} is outside the type's repertoire\")\n",
    "new": ""
+  },
+  {
+   "label": "IF4-E1 cgen holding a known-multiplier string to no repertoire",
+   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (!P_char_admitted(universal, P_cp_at(p, i, width))) return 0;\n",
+   "new": "    (void)universal;\n"
+  },
+  {
+   "label": "IF4-E2 cgen reading a UTF-8 type unchecked",
+   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return f\"  if ({lv}.n != 0u && !bcir_utf8_valid({lv}.p, {lv}.n)) return {status};\\n\"\n",
+   "new": "        return f\"  (void)bcir_utf8_valid;\\n\"\n"
+  },
+  {
+   "label": "IF4-E3 cgen reading an index past a renumbered alphabet",
+   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"      if (raw >= {len(table)}u) return P_E_MALFORMED;\\n      cp = {sym}[raw];\\n\"\n",
+   "new": "                f\"      cp = {sym}[raw % {len(table)}u];\\n\"\n"
+  },
+  {
+   "label": "IF4-E4 cgen writing a length before a fixed known-multiplier string",
+   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if fixed is not None:  # 27.2: a fixed known-multiplier string has no length\n",
+   "new": "            if fixed is not None and False:  # 27.2: a fixed known-multiplier string has no length\n"
+  },
+  {
+   "label": "IF4-E5 cgen admitting month 13",
+   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
+   "new": "  if (mo < 1u || mo > 13u || d < 1u || d > days[(mo - 1u) % 12u]) return 0;\n"
+  },
+  {
+   "label": "IF4-E6 cgen admitting a trailing fractional zero",
+   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;\n",
+   "new": "  return P_digits(p + 15, n - 16u);\n"
+  },
+  {
+   "label": "IF4-E7 the codecs holding a time to its spelling only",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "bcir/asn1/values.py",
+   "old": "    problem = time_violation(universal, value)\n    if problem:\n        raise Asn1Error(problem)\n",
+   "new": "    return\n"
+  },
+  {
+   "label": "IF4-E8 the C DER checker holding a time to its spelling only",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "  if (month < 1u || month > 12u || day < 1u || day > days[month - 1u]) return 0;\n",
+   "new": "  if (month < 1u || month > 12u || day < 1u) return 0;\n"
+  },
+  {
+   "label": "IF4-E9 the C DER checker admitting 29 February of any year",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "runtime/c/bcir_asn1.c",
+   "old": "      !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))\n",
+   "new": "      !(year % 4u == 0u))\n"
+  },
+  {
+   "label": "IF4-E10 XER reading a time unchecked",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return _hold_time(kind, universal, reader.read_plain_text(name))\n",
+   "new": "        return reader.read_plain_text(name)\n"
+  },
+  {
+   "label": "IF4-E11 JER reading a time unchecked",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return _hold_time(kind, universal, _want(node, str, kind, \"a JSON string\", \"40\"))\n",
+   "new": "        return _want(node, str, kind, \"a JSON string\", \"40\")\n"
+  },
+  {
+   "label": "IF4-E12 the constraint checker and the codecs on two calendars",
+   "expects": "test_every_rail_holds_a_time_to_one_calendar",
+   "path": "bcir/asn1/values.py",
+   "old": "        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way\n",
+   "new": "        year = 1900 + int(yy)\n"
   }
  ]
 }

@@ -100,7 +100,7 @@ from .schema import bracket_violation
 from .schema import flat_components as _flatten
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import decode_one, encode_tlv
-from .values import BitString, is_ascii_digits, is_number_form
+from .values import BitString, is_ascii_digits, is_number_form, time_violation
 
 #: §40.2 — the object identifiers that name these encoding rules.
 BASIC_XER_OID: tuple[int, ...] = (2, 1, 5, 0)
@@ -405,6 +405,15 @@ def canonical_realnumber(value: float) -> str:
     return ("-" + body) if value < 0 else body  # §9.2.5: no "+"
 
 
+def _hold_time(kind, universal: int, text: str) -> str:
+    """X.680 46.3/47.3: XER carries a time as its value notation, and held it to nothing on
+    either side -- `991331235959Z` was read and written, while the octet rails refused it."""
+    problem = time_violation(universal, text)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
+    return text
+
+
 def _canonical_time(text: str, universal: int) -> str:
     """§9.10/§9.11 — the canonical spelling of a GeneralizedTime or UTCTime.
 
@@ -612,6 +621,7 @@ def _primitive_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+        _hold_time(kind, universal, value)
         if rules is XerRules.CANONICAL:
             return _canonical_time(value, universal)
         return escape_xmlcstring(value)
@@ -1280,7 +1290,7 @@ def _decode_primitive(
         return (Oid if universal == Universal.OBJECT_IDENTIFIER else RelativeOid)(arcs)
 
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
-        return reader.read_plain_text(name)
+        return _hold_time(kind, universal, reader.read_plain_text(name))
 
     if universal in _TIME_UNIVERSALS:
         return reader.read_plain_text(name)

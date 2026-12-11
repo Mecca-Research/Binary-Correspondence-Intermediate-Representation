@@ -840,6 +840,102 @@ _UTCTIME_BER = re.compile(r"\d{10}(\d\d)?(Z|[+-]\d{4})", re.ASCII)
 _GENTIME_BER = re.compile(r"\d{10}(\d\d(\d\d)?)?([.,]\d+)?(Z|[+-]\d\d(\d\d)?)?", re.ASCII)
 
 
+_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _day_ok(year: int | None, month: int, day: int) -> bool:
+    if not 1 <= month <= 12 or day < 1:
+        return False
+    if month == 2 and day == 29 and year is not None:
+        return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    return day <= _DAYS[month - 1]
+
+
+_UTC = re.compile(r"(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?(Z|[+-]\d{4})", re.ASCII)
+_GENERALIZED = re.compile(
+    r"(\d{4})(\d\d)(\d\d)(\d\d)(?:(\d\d)(?:(\d\d))?)?(?:[.,](\d+))?(Z|[+-]\d{2}(?:\d{2})?)?",
+    re.ASCII,
+)
+_DATE = re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII)
+_TIME_OF_DAY = re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII)
+_DATE_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", re.ASCII)
+
+
+def _zone_ok(zone: str | None) -> bool:
+    if not zone or zone == "Z":
+        return True
+    hours = int(zone[1:3])
+    minutes = int(zone[3:5]) if len(zone) == 5 else 0
+    return hours <= 23 and minutes <= 59
+
+
+def time_violation(universal: int, text: str) -> str | None:
+    """The one calendar predicate every rail holds a time to (laws.md L14): the codecs' decoders
+    and encoders, XER and JER, and the constraint checker. X.680 §46 (GeneralizedTime), §47 (UTCTime) and §38's DATE, TIME-OF-DAY and DATE-TIME:
+    the syntax, and the calendar the digits name. `re.ASCII` throughout: a Unicode digit is
+    not a time digit (laws.md, never a host-language parser on wire text)."""
+    if universal == Universal.UTC_TIME:
+        m = _UTC.fullmatch(text)
+        if m is None:
+            return f"{text!r} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)"
+        yy, mo, dd, hh, mi, ss, zone = m.groups()
+        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way
+        if not (
+            _day_ok(year, int(mo), int(dd))
+            and int(hh) <= 23
+            and int(mi) <= 59
+            and (ss is None or int(ss) <= 59)
+            and _zone_ok(zone)
+        ):
+            return f"{text!r} names no instant of the calendar (X.680 47.3)"
+        return None
+    if universal == Universal.GENERALIZED_TIME:
+        m = _GENERALIZED.fullmatch(text)
+        if m is None:
+            return f"{text!r} is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]"
+        yyyy, mo, dd, hh, mi, ss, _frac, zone = m.groups()
+        if not (
+            _day_ok(int(yyyy), int(mo), int(dd))
+            and int(hh) <= 23
+            and (mi is None or int(mi) <= 59)
+            and (ss is None or int(ss) <= 59)
+            and _zone_ok(zone)
+        ):
+            return f"{text!r} names no instant of the calendar (X.680 46.3)"
+        return None
+    if universal == Universal.DATE:
+        m = _DATE.fullmatch(text)
+        if m is None or not _day_ok(int(m[1]), int(m[2]), int(m[3])):
+            return f"{text!r} is not a DATE (X.680 38.4.1, YYYY-MM-DD)"
+        return None
+    if universal == Universal.TIME_OF_DAY:
+        m = _TIME_OF_DAY.fullmatch(text)
+        if m is None or int(m[1]) > 23 or int(m[2]) > 59 or int(m[3]) > 59:
+            return f"{text!r} is not a TIME-OF-DAY (X.680 38.4.2, hh:mm:ss)"
+        return None
+    if universal == Universal.DATE_TIME:
+        m = _DATE_TIME.fullmatch(text)
+        if (
+            m is None
+            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
+            or int(m[4]) > 23
+            or int(m[5]) > 59
+            or int(m[6]) > 59
+        ):
+            return f"{text!r} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)"
+        return None
+    return f"{Universal(universal).name}: no value model in this checker (X.680 38 settings)"
+
+
+def _hold_calendar(universal: int, value: str) -> None:
+    """A time's digits name an instant, or the value is refused. Every codec checked only the
+    spelling: `991331235959Z` (month 13) and `20240230000000Z` (30 February) passed DER, PER,
+    OER, XER and JER, while the constraint checker refused them -- two predicates (L14)."""
+    problem = time_violation(universal, value)
+    if problem:
+        raise Asn1Error(problem)
+
+
 def encode_utctime(value: str) -> bytes:
     """§8.25 + §11.8: YYMMDDHHMMSSZ — seconds always present, always UTC."""
     if not isinstance(value, str) or not _UTCTIME_DER.fullmatch(value):
@@ -847,6 +943,7 @@ def encode_utctime(value: str) -> bytes:
             f"DER UTCTime must be YYMMDDHHMMSSZ with seconds present "
             f"(X.690 11.8.1-11.8.2), got {value!r}"
         )
+    _hold_calendar(Universal.UTC_TIME, value)
     return value.encode("ascii")
 
 
@@ -861,6 +958,7 @@ def decode_utctime(content: bytes, *, der: bool = False) -> str:
         raise Asn1Error(
             f"UTCTime contents are not X.680 47.3's YYMMDDhhmm[ss](Z|+-hhmm): {value!r}"
         )
+    _hold_calendar(Universal.UTC_TIME, value)
     return value
 
 
@@ -875,6 +973,7 @@ def encode_generalizedtime(value: str) -> bytes:
             f"DER GeneralizedTime omits trailing fractional zeros and the bare decimal "
             f"point (X.690 11.7.3), got {value!r}"
         )
+    _hold_calendar(Universal.GENERALIZED_TIME, value)
     return value.encode("ascii")
 
 
@@ -897,6 +996,7 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
             f"GeneralizedTime contents are not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]: "
             f"{value!r}"
         )
+    _hold_calendar(Universal.GENERALIZED_TIME, value)
     return value
 
 

@@ -30,6 +30,8 @@ _SEED = 20261009
 #: The host C compiler the compiled tests build with, or None: `tools/testing/faults/its.json`
 #: requires it, since without one those tests return before examining anything.
 _CC = __import__("bcir.toolchain", fromlist=["host_c_compiler"]).host_c_compiler()
+#: Where a codec's `links` (the one UTF-8 rail) live.
+_RUNTIME_C = os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c")
 
 
 def _types(text: str) -> dict:
@@ -54,7 +56,7 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
     cases = {
         "extension addition": "S ::= SEQUENCE { a INTEGER (0..7), ..., b INTEGER (0..7) }",
         "extension alternative": "S ::= CHOICE { a INTEGER (0..7), ..., b NULL }",
-        "UTF8String": "S ::= SEQUENCE { a UTF8String }",
+        "BIT STRING": "S ::= SEQUENCE { a BIT STRING }",
         "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
         "0..127": "S ::= SEQUENCE { e ENUMERATED { a(0), b(200) } }",
     }
@@ -607,7 +609,8 @@ int main(void) {{
     binary = os.path.join(tmp, "codec")
     proc = subprocess.run(
         [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp,
-         os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"), "-o", binary],
+         os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"),
+         *(os.path.join(_RUNTIME_C, n) for n in out.links), "-o", binary],
         capture_output=True, text=True, timeout=600,
     )  # fmt: skip
     assert proc.returncode == 0, proc.stderr[-3000:]

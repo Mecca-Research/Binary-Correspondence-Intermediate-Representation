@@ -289,6 +289,27 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4e: cgen's restricted strings and times; one calendar on every rail.** cgen
+  now compiles 301 of the 587 types.
+  - **The model.** A restricted string is its contents octets in C (UTF-8 for UTF8String and the
+    types X.680 does not fix a width for, big-endian code units for BMPString and
+    UniversalString), checked where it crosses the boundary: the UTF-8 types by the one UTF-8
+    rail, `bcir_utf8_valid` (`bcir_runtime.c`, which a codec now names in `CSource.links`), the
+    others by the repertoire `values.char_admitted` defines.
+  - **COER** sends the octets after a length, none for a fixed-size known-multiplier string
+    (X.696 §27.2). **UPER** packs each character in the effective alphabet's bits, an index
+    into a generated table when its codes do not fit (X.691 §30.5.4), and refuses an index past
+    it. A time is its DER spelling, sent as a VisibleString.
+  - **One calendar.** Every codec checked a time's spelling only: `991331235959Z` (month 13)
+    and `20240230000000Z` (30 February) were written and read by DER, PER, OER, XER and JER and
+    passed the C DER checker, while IF-3's constraint checker refused them. XER and JER held a
+    time to nothing at all. `values.time_violation`, moved out of `admit.py`, is the one
+    predicate now: month 1..12, the day within its month (Gregorian leap years; a UTCTime's YY
+    is 1950..2049), hour 0..23, minute and second 0..59. `bcir_asn1.c` and cgen's prelude spell
+    the same.
+  - **Refused.** An untagged CHOICE nested as an alternative, as the oracle's OER rail refuses
+    it: X.696's 2017 corrigendum settles the spelling, and the oracle takes it first.
+  - **Faults.** `if4.json` IF4-E1 to E12, RED.
 - **2026-12-11 — IF-4e's first step: every PER string held to its effective alphabet.**
   Building cgen's strings meant reading the oracle's X.691 §30.5.4 code path closely. It had
   three defects:
