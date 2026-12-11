@@ -50,6 +50,7 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
+    holds_default,
 )
 from .tags import Universal
 
@@ -181,7 +182,7 @@ def _components(kind, stack) -> tuple[int, dict] | None:
         if inner is None:
             return None
         octets, item = inner
-        if comp.has_default and item == comp.default:
+        if holds_default(comp, item):
             return None  # the longest value is the default, which the profile omits
         members.append(len(_quoted(comp.name).encode("utf-8")) + 1 + octets)
         value[comp.name] = item

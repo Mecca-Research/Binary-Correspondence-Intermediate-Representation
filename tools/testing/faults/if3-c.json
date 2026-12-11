@@ -1,0 +1,34 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_random_values:_CC",
+  "bcir.tests.test_asn1_random_values:test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
+  "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets"
+ ],
+ "faults": [
+  {
+   "label": "IF3-C1 the C twin wraps 40 * first + second at 32 bits",
+   "expects": "test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "        if ((first < 2u && arc > 39u) || arc > 0xFFFFFFFFu - 40u * first)\n",
+   "new": "        if (first < 2u && arc > 39u)\n"
+  },
+  {
+   "label": "IF3-C2 the C twin packs a first arc past 2",
+   "expects": "test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "      if (arc > 2u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+   "new": ""
+  },
+  {
+   "label": "IF3-C3 the C twin reads COER's unsigned top bit as a sign",
+   "expects": "test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "            if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n            while (byte > 1 && data[0] == 0x00) { data++; byte--; }\n",
+   "new": "            while (byte > 1 && data[0] == 0x00) { data++; byte--; }\n            if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n"
+  }
+ ]
+}

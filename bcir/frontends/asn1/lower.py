@@ -1152,11 +1152,22 @@ class Lowerer:
                 f"does not define (X.682 10.4)"
             )
         rows: list[dict] = []
-        extensible = assignment.extensible
+        elements, extensible = self._set_body(assignment, label)
         self._tables[name] = ObjectSetTable(assignment.object_class, (), extensible)
-        for element in assignment.elements:
+        for element in elements:
             if isinstance(element, ast.ParameterizedRef):
                 element = self._object_instance(element, label)
+            if isinstance(element, ast.ObjectFieldRef):
+                inner_rows, inner_ext = self._objects_from_object(element, label)
+                rows.extend(inner_rows)
+                extensible = extensible or inner_ext
+                continue
+            if isinstance(element, str) and "." in element:
+                # X.680 §14.6: `Module.Name`, an external reference (parser._object_reference).
+                inner_rows, inner_ext = self._external_set_element(element, label)
+                rows.extend(inner_rows)
+                extensible = extensible or inner_ext
+                continue
             if isinstance(element, str):
                 if element in self._prebuilt_rows:  # an object lowered in another module
                     rows.append(self._prebuilt_rows[element])
@@ -1200,6 +1211,101 @@ class Lowerer:
         table = ObjectSetTable(assignment.object_class, tuple(rows), extensible)
         self._tables[name] = table
         return table
+
+    def _set_body(self, assignment: ast.ObjectSetAssignment, label: str) -> tuple[tuple, bool]:
+        """An object set's elements and extension marker. The parser reads a set's body in its
+        class's syntax only when it has seen the class; a set of an imported class written in
+        that class's WITH SYNTAX (RFC 5912's `HashAlgorithms DIGEST-ALGORITHM ::= { { IDENTIFIER
+        id-sha1 PARAMS TYPE NULL ARE preferredPresent } | ... }`) is kept as its text and read
+        here, where the class is visible (X.681 12.1) -- as `_settings_of` reads one object --
+        never taken as an empty, inextensible set. That reading made every hash algorithm's
+        parameters admit no value (found by IF-3's value checker)."""
+        elements, extensible = tuple(assignment.elements), assignment.extensible
+        body = (assignment.raw or "").strip()
+        if elements or extensible or not body.startswith("{") or body.replace(" ", "") == "{}":
+            return elements, extensible
+        out, extensible = self._reparse(body, "object-set", label, assignment.object_class)
+        return tuple(out), extensible
+
+    def _objects_from_object(self, ref: ast.ObjectFieldRef, label: str) -> tuple[tuple, bool]:
+        """X.681 §15: the rows an object set gains from `obj.&field[.&field...]` -- the object or
+        object set an object field of `obj` holds, read in the class the field governs (X.681
+        9.10, 9.11). An OPTIONAL object field the object does not set contributes no row."""
+        obj, owner = self._object_named(ref.object, label)
+        for index, field_name in enumerate(ref.fields):
+            cls = owner._class(obj.object_class)
+            spec = next((f for f in getattr(cls, "fields", ()) if f.name == field_name), None)
+            if spec is None or spec.kind not in ("object", "object-set") or not spec.governor:
+                raise Asn1SemanticError(
+                    f"{label}: {ref.object}.{'.'.join(ref.fields)}: {field_name} is not an object "
+                    f"or object set field of {obj.object_class} (X.681 15.2)"
+                )
+            setting = next(
+                (s for s in owner._settings_of(obj, label) if s.name == field_name), None
+            )
+            if setting is None:
+                return (), False  # an OPTIONAL field left unset: the set it denotes is empty
+            raw = getattr(setting.value, "raw", "").strip()
+            last = index == len(ref.fields) - 1
+            if spec.kind == "object-set":
+                if not last:
+                    raise Asn1SemanticError(
+                        f"{label}: {ref.object}.{'.'.join(ref.fields)}: a field of an object set "
+                        f"is not an object (X.681 15.3)"
+                    )
+                elements, extensible = owner._reparse(raw, "object-set", label, spec.governor)
+                name = owner._synthetic("FromObject", _key((spec.governor, raw)))
+                owner.object_sets.setdefault(
+                    name,
+                    ast.ObjectSetAssignment(
+                        name, spec.governor, (), raw, tuple(elements), extensible
+                    ),
+                )
+                table = owner._object_set_table(name, label)
+                return table.rows, table.extensible
+            if raw.startswith("{"):
+                obj = ast.ObjectAssignment(
+                    f"{ref.object}.{field_name}",
+                    spec.governor,
+                    raw,
+                    tuple(owner._reparse(raw, "object", label, spec.governor)),
+                )
+            else:
+                obj, owner = owner._object_named(raw, label)
+            if last:
+                return (owner._row(owner._settings_of(obj, label), spec.governor, label),), False
+        return (), False
+
+    def _external_set_element(self, element: str, label: str) -> tuple[tuple, bool]:
+        """The rows and extension marker an object set gains from `Module.Name` (X.680 §14.6):
+        an object set of that module spliced in with its marker (X.681 §12.5), or one object's
+        row. The module must be this one or one this module imports from."""
+        module_name, name = element.split(".", 1)
+        if module_name == self.node.name:
+            owner = self
+            inner = self.node
+        else:
+            imported = self.imported.get(module_name)
+            inner = getattr(imported, "node", None)
+            if inner is None:
+                raise Asn1SemanticError(
+                    f"{label}: external reference {element} names a module this one does not "
+                    f"import (X.680 14.6)"
+                )
+            owner = self._child(module_name, imported)
+        for assignment in inner.assignments:
+            if getattr(assignment, "name", None) != name:
+                continue
+            if isinstance(assignment, ast.ObjectSetAssignment):
+                table = owner._object_set_table(name, label)
+                return table.rows, table.extensible
+            if isinstance(assignment, ast.ObjectAssignment):
+                settings = owner._settings_of(assignment, label)
+                return (owner._row(settings, assignment.object_class, label),), False
+        raise Asn1SemanticError(
+            f"{label}: external reference {element}: {module_name} assigns no object or object "
+            f"set {name!r} (X.680 14.6)"
+        )
 
     def _row(self, settings, class_name: str, label: str) -> dict:
         """One row of the associated table: a field name -> cell mapping (§13.4 a)).
@@ -1408,14 +1514,30 @@ class Lowerer:
                 node = node.inner
             if isinstance(node, ast.OpenTypeNode) and node.field:
                 fields[item.name] = node.field
+
+        def bind(kind):
+            """`kind` with each unbound open type it holds bound to its sibling's column: the
+            component itself, or held behind a CONTAINING constraint (`extnValue OCTET STRING
+            (CONTAINING EXTENSION.&ExtnType({ExtensionSet}{@extnID}))`, X.682 §11 over §10), or
+            as the element of a SEQUENCE OF or SET OF. Only the component itself was bound, so
+            every X.509 extension's value resolved to all of its table's rows at once and no
+            JER encoder could encode it (found by IF-3's differential)."""
+            if isinstance(kind, OpenType) and kind.governing and not kind.governing_fields:
+                columns = tuple(fields.get(path[-1], "") for path in kind.governing)
+                return replace(kind, governing_fields=columns) if all(columns) else kind
+            if isinstance(kind, Primitive) and kind.contains is not None:
+                contains = bind(kind.contains)
+                return kind if contains is kind.contains else replace(kind, contains=contains)
+            if isinstance(kind, (SequenceOf, SetOf)) and not isinstance(kind.element, Reference):
+                element = bind(kind.element)
+                return kind if element is kind.element else replace(kind, element=element)
+            return kind
+
         out = []
         for comp in built:
-            inner = comp.type
-            if isinstance(inner, OpenType) and inner.governing and not inner.governing_fields:
-                columns = tuple(fields.get(path[-1], "") for path in inner.governing)
-                if all(columns):
-                    inner = replace(inner, governing_fields=columns)
-                    comp = replace(comp, type=inner)
+            inner = bind(comp.type)
+            if inner is not comp.type:
+                comp = replace(comp, type=inner)
             out.append(comp)
         return tuple(out)
 

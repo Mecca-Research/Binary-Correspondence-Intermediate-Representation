@@ -2238,6 +2238,18 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     if len(set(names)) != len(names):
         raise Asn1Error(f"cgen: two rules share a name: {names}")
 
+    for name in model.roots:
+        # A codec's entry points are named for, and take, the root's C type, and call the
+        # per-type helpers a constructed type's emitter writes. A primitive root (`CMSVersion
+        # ::= INTEGER`, `Digest ::= OCTET STRING`) generated `int prefix_coer_encode_(const
+        # prefix_ *v, ...)`, and a fixed-size OCTET STRING root called a helper nothing wrote --
+        # C that does not compile, from a generator that reported success (IF-3's cgen
+        # differential found 82 such roots in the corpus). Refused by name, at generation.
+        if model.ctype_of(types[name], name).kind not in ("seq", "choice", "seqof"):
+            raise Asn1Error(
+                f"cgen: root {name} is a primitive type, and this compiler names a codec for a "
+                f"constructed root (SEQUENCE, CHOICE, SEQUENCE OF)"
+            )
     entry = []
     proto = []
     for e in emitters:

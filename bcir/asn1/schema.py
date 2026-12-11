@@ -258,10 +258,7 @@ def bracket_violation(kind_name: str, components: tuple[Component, ...], value) 
     for comp in components:
         if comp.group is None:
             continue
-        carried = any(
-            m.name in value and not (m.has_default and value[m.name] == m.default)
-            for m in comp.group
-        )
+        carried = any(m.name in value and not holds_default(m, value[m.name]) for m in comp.group)
         if not carried:
             continue
         for member in comp.group:
@@ -272,6 +269,60 @@ def bracket_violation(kind_name: str, components: tuple[Component, ...], value) 
                     f"mandatory component {member.name!r} (X.680 25.1, X.691 19.9)"
                 )
     return None
+
+
+#: The key a decoder adds beside a component whose octets it resolves -- an open type selected
+#: by its table, an octet string under CONTAINING (`_resolve_open_type`) -- holding the decoded
+#: contained value: `<name>.resolved`. An enrichment of a decoded value, not a component.
+RESOLVED_SUFFIX = ".resolved"
+
+
+def unknown_components(components, value: dict) -> list:
+    """The names in a SEQUENCE or SET `value` that are no component of the type, in a fixed
+    order: the one predicate every encoder refuses unknown components by (laws.md L14). A
+    component's `.resolved` enrichment is not unknown -- every decoder may add it, so every
+    encoder must take back what a decoder gave; only XER and JER did, and a value the DER, PER
+    or OER rail decoded with a resolvable open type in it was refused by that rail's own
+    encoder, and by JER's and XER's open-type decoders, which re-encode the contents through
+    DER (IF-3's differential found it). Only `<component>.resolved` is excused, not every key
+    that happens to end so."""
+    names = {c.name for c in components}
+    return sorted((k for k in value if k not in names and not _is_enrichment(k, names)), key=repr)
+
+
+def holds_default(comp: "Component", value) -> bool:
+    """Whether `value` is `comp`'s DEFAULT -- the question X.690 §11.5, X.691 §19.5 and the
+    canonical text rules each ask before omitting a component: the one predicate for it (laws.md
+    L14). Two values are one DEFAULT when they are equal once a decoder's `.resolved` enrichment
+    is set aside (a decoded `AlgorithmIdentifier` default carries one, and with it present the
+    DER encoder wrote the DEFAULT out explicitly -- non-canonical DER, found by IF-3), and a
+    BOOLEAN default is never mistaken for an INTEGER one (`True == 1`)."""
+    if not comp.has_default:
+        return False
+    default = comp.default
+    if isinstance(default, bool) != isinstance(value, bool):
+        return False
+    return _plain(value) == _plain(default)
+
+
+def _plain(value):
+    """`value` without the decoder enrichment `unknown_components` excuses."""
+    if isinstance(value, dict):
+        names = set(value)
+        return {k: _plain(v) for k, v in value.items() if not _is_enrichment(k, names)}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+        return (value[0], _plain(value[1]))
+    return value
+
+
+def _is_enrichment(key, names) -> bool:
+    return (
+        isinstance(key, str)
+        and key.endswith(RESOLVED_SUFFIX)
+        and key[: -len(RESOLVED_SUFFIX)] in names
+    )
 
 
 def addition_defaults(additions):
@@ -537,6 +588,12 @@ class Primitive(Asn1Type):
             tlv = Tlv(self.untagged_tag(), encode_string(self.universal, value))
             return _with_own_tags(self, tlv) if self.tags else tlv
 
+        if self.universal in _TIME_UNIVERSALS:
+            from .codec import encode_time_value
+
+            tlv = Tlv(self.untagged_tag(), encode_time_value(self.universal, value))
+            return _with_own_tags(self, tlv) if self.tags else tlv
+
         if self.universal == Universal.NULL:
             require_null(value, self.name)
         tlv = to_tlv(value)
@@ -561,6 +618,22 @@ class Primitive(Asn1Type):
         self.require_tag(tlv)
         return from_tlv(tlv, strictness=strictness)
 
+
+#: The time types (X.680 §38, §46, §47), each a `str` in its value notation on every rail: the
+#: schema-free value mapping sends a `str` to UTF8String, so only the schema can say a string is
+#: a time, and until it did the typed BER/DER rail refused every UTCTime and GeneralizedTime
+#: value (IF-3's generator found it: X.509 validity and CMS signing times were unencodable).
+_TIME_UNIVERSALS = frozenset(
+    {
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.TIME,
+        Universal.DURATION,
+    }
+)
 
 #: The restricted character string types of X.680 §41, which §8.23.3 unifies as
 #: implicitly-tagged octet strings and which therefore all accept a Python `str`.
@@ -765,9 +838,9 @@ class Sequence(Asn1Type):
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).
         components = flat_components(self.components)
-        unknown = set(value) - {c.name for c in components}
+        unknown = unknown_components(components, value)
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {sorted(unknown)}")
+            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
         violation = bracket_violation(self.name, self.components, value)
         if violation:
             raise Asn1Error(violation)
@@ -779,7 +852,7 @@ class Sequence(Asn1Type):
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
             item = value[comp.name]
             # §11.5: DER shall not encode a component equal to its DEFAULT.
-            if comp.has_default and item == comp.default:
+            if holds_default(comp, item):
                 continue
             children.append(_apply_tag(comp, comp.type.encode(item)))
         tlv = Tlv(self.untagged_tag(), b"", children)
@@ -891,9 +964,9 @@ class Set(Asn1Type):
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SET (X.690 §8.11.2).
         components = flat_components(self.components)
-        unknown = set(value) - {c.name for c in components}
+        unknown = unknown_components(components, value)
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {sorted(unknown)}")
+            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
         violation = bracket_violation(self.name, self.components, value)
         if violation:
             raise Asn1Error(violation)
@@ -904,7 +977,7 @@ class Set(Asn1Type):
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
             item = value[comp.name]
-            if comp.has_default and item == comp.default:  # §11.5
+            if holds_default(comp, item):  # §11.5
                 continue
             children.append(_apply_tag(comp, comp.type.encode(item)))
         tlv = Tlv(self.untagged_tag(), b"", _sorted_set_of(children))
@@ -1132,7 +1205,7 @@ def _refuse_present_default(
     """
     if strictness is not Strictness.DER or not comp.has_default:
         return
-    if value == comp.default:
+    if holds_default(comp, value):
         raise Asn1Error(
             f"{kind.name}: component {comp.name!r} is present and equal to its DEFAULT "
             f"{comp.default!r}; DER shall not encode it (X.690 11.5)",
@@ -1255,8 +1328,11 @@ __all__ = [
     "Reference",
     "Sequence",
     "SequenceOf",
+    "RESOLVED_SUFFIX",
     "Set",
     "SetOf",
     "resolve",
+    "holds_default",
     "through",
+    "unknown_components",
 ]

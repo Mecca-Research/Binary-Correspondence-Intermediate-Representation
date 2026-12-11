@@ -1,0 +1,150 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_random_values:test_a_default_is_omitted_whatever_a_decoder_enriched_it_with",
+  "bcir.tests.test_asn1_random_values:test_a_generator_that_ignores_a_size_is_caught_by_the_checker",
+  "bcir.tests.test_asn1_random_values:test_a_negative_power_of_two_is_minimal_on_the_plan_rail",
+  "bcir.tests.test_asn1_random_values:test_a_set_of_an_imported_class_is_read_in_that_classs_syntax",
+  "bcir.tests.test_asn1_random_values:test_an_external_object_set_reference_keeps_its_rows_and_its_marker",
+  "bcir.tests.test_asn1_random_values:test_an_object_field_of_an_object_is_an_element_of_a_set",
+  "bcir.tests.test_asn1_random_values:test_an_open_type_behind_containing_is_bound_to_its_sibling",
+  "bcir.tests.test_asn1_random_values:test_an_open_type_holds_the_type_its_row_selects",
+  "bcir.tests.test_asn1_random_values:test_cgen_refuses_a_primitive_root_by_name",
+  "bcir.tests.test_asn1_random_values:test_every_corpus_type_generates_values_the_checker_admits",
+  "bcir.tests.test_asn1_random_values:test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
+  "bcir.tests.test_asn1_random_values:test_every_rule_round_trips_every_value_on_the_oracle",
+  "bcir.tests.test_asn1_random_values:test_jer_carries_the_der_octets_of_a_teletex_string_as_text",
+  "bcir.tests.test_asn1_random_values:test_the_checker_admits_this_versions_value_set_and_no_more",
+  "bcir.tests.test_asn1_random_values:test_the_plan_rail_writes_the_oracles_octets",
+  "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused"
+ ],
+ "faults": [
+  {
+   "label": "IF3-G1 the generator ignores a SIZE",
+   "expects": "test_every_corpus_type_generates_values_the_checker_admits",
+   "path": "bcir/asn1/generate.py",
+   "old": "        (low, high), _ = _c.root_size_bounds(constraint)\n",
+   "new": "        (low, high) = (None, None)\n"
+  },
+  {
+   "label": "IF3-A1 the checker admits any SIZE",
+   "expects": "test_a_generator_that_ignores_a_size_is_caught_by_the_checker",
+   "path": "bcir/asn1/admit.py",
+   "old": "        return size is not None and _admits(constraint.inner, size)\n",
+   "new": "        return size is not None\n"
+  },
+  {
+   "label": "IF3-A2 the checker takes the relay's posture on an extensible constraint",
+   "expects": "test_the_checker_admits_this_versions_value_set_and_no_more",
+   "path": "bcir/asn1/admit.py",
+   "old": "        return _admits(constraint.root, value) or (\n            constraint.additions is not None and _admits(constraint.additions, value)\n        )\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "IF3-A3 the checker never decodes an open type as its row's type",
+   "expects": "test_an_open_type_holds_the_type_its_row_selects",
+   "path": "bcir/asn1/admit.py",
+   "old": "        try:\n            inner = contained.decode(tlv, strictness=_der())\n",
+   "new": "        return\n        try:\n            inner = contained.decode(tlv, strictness=_der())\n"
+  },
+  {
+   "label": "IF3-A4 a SET OF compared in order",
+   "expects": "test_every_rule_round_trips_every_value_on_the_oracle",
+   "path": "bcir/asn1/admit.py",
+   "old": "        return (\"SET OF\",) + tuple(\n            sorted((_canon(kind.element, i, depth) for i in value), key=repr)\n        )\n",
+   "new": "        return (\"SET OF\",) + tuple(_canon(kind.element, i, depth) for i in value)\n"
+  },
+  {
+   "label": "IF3-O1 PER decodes an OBJECT IDENTIFIER as a plain tuple",
+   "expects": "test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
+   "path": "bcir/asn1/per.py",
+   "old": "        return Oid(decode_oid(b\"\".join(chunks)))\n",
+   "new": "        return decode_oid(b\"\".join(chunks))\n"
+  },
+  {
+   "label": "IF3-O2 encoders refuse a decoder's .resolved enrichment",
+   "expects": "test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return sorted((k for k in value if k not in names and not _is_enrichment(k, names)), key=repr)\n",
+   "new": "    return sorted((k for k in value if k not in names), key=repr)\n"
+  },
+  {
+   "label": "IF3-O3 a DEFAULT compared with the enrichment present",
+   "expects": "test_a_default_is_omitted_whatever_a_decoder_enriched_it_with",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return _plain(value) == _plain(default)\n",
+   "new": "    return value == default\n"
+  },
+  {
+   "label": "IF3-O4 the time checks match a prefix",
+   "expects": "test_time_types_round_trip_and_a_second_spelling_is_refused",
+   "path": "bcir/asn1/values.py",
+   "old": "    if der and not _UTCTIME_DER.fullmatch(value):\n        raise Asn1Error(f\"DER UTCTime must be YYMMDDHHMMSSZ (X.690 11.8), got {value!r}\")\n    if not _UTCTIME_BER.fullmatch(value):\n",
+   "new": "    if der and not _UTCTIME_DER.match(value):\n        raise Asn1Error(f\"DER UTCTime must be YYMMDDHHMMSSZ (X.690 11.8), got {value!r}\")\n    if not _UTCTIME_BER.match(value):\n"
+  },
+  {
+   "label": "IF3-O5 JER writes a TeletexString's octets in UTF-8",
+   "expects": "test_jer_carries_the_der_octets_of_a_teletex_string_as_text",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return _string(_hex(encode_string(universal, value)))\n",
+   "new": "        return _string(_hex(value.encode(\"utf-8\")))\n"
+  },
+  {
+   "label": "IF3-O6 JER drops the siblings at a CONTAINING octet string",
+   "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
+   "path": "bcir/asn1/jer.py",
+   "old": "        inner = kind.contains.decode(decode_one(bytes(value)), strictness=Strictness.BER)\n        return (\n            \"{\" + _string(\"containing\") + \":\" + _encode(kind.contains, inner, opts, context) + \"}\"\n",
+   "new": "        inner = kind.contains.decode(decode_one(bytes(value)), strictness=Strictness.BER)\n        return (\n            \"{\" + _string(\"containing\") + \":\" + _encode(kind.contains, inner, opts) + \"}\"\n"
+  },
+  {
+   "label": "IF3-F1 an open type behind CONTAINING left unbound",
+   "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(kind, Primitive) and kind.contains is not None:\n                contains = bind(kind.contains)\n",
+   "new": "            if False:\n                contains = bind(kind.contains)\n"
+  },
+  {
+   "label": "IF3-F2 an external object set reference fails the set's body",
+   "expects": "test_an_external_object_set_reference_keeps_its_rows_and_its_marker",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at_punct(\".\") and (\n            self.at(\"typereference\", offset=1) or self.at(\"identifier\", offset=1)\n        ):\n",
+   "new": "        if False and self.at_punct(\".\") and (\n            self.at(\"typereference\", offset=1) or self.at(\"identifier\", offset=1)\n        ):\n"
+  },
+  {
+   "label": "IF3-F3 a set of an imported class is never re-read",
+   "expects": "test_a_set_of_an_imported_class_is_read_in_that_classs_syntax",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if elements or extensible or not body.startswith(\"{\") or body.replace(\" \", \"\") == \"{}\":\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "IF3-F4 an object field of an object contributes no row",
+   "expects": "test_an_object_field_of_an_object_is_an_element_of_a_set",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                inner_rows, inner_ext = self._objects_from_object(element, label)\n",
+   "new": "                inner_rows, inner_ext = (), False\n"
+  },
+  {
+   "label": "IF3-P1 the plan stream's negative powers of two one octet long",
+   "expects": "test_a_negative_power_of_two_is_minimal_on_the_plan_rail",
+   "path": "bcir/asn1/emit.py",
+   "old": "    length = max(1, ((value if value >= 0 else ~value).bit_length() + 8) // 8)\n",
+   "new": "    length = max(1, (value.bit_length() + 8) // 8)\n"
+  },
+  {
+   "label": "IF3-P2 the plan's JER writes a CONTAINING octet string as hex",
+   "expects": "test_the_plan_rail_writes_the_oracles_octets",
+   "path": "bcir/asn1/emit.py",
+   "old": "    if kind == \"octetstring\":\n        if node.contains:\n",
+   "new": "    if kind == \"octetstring\":\n        if False:\n"
+  },
+  {
+   "label": "IF3-P3 cgen generates a primitive root",
+   "expects": "test_cgen_refuses_a_primitive_root_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if model.ctype_of(types[name], name).kind not in (\"seq\", \"choice\", \"seqof\"):\n",
+   "new": "        if False:\n"
+  }
+ ]
+}

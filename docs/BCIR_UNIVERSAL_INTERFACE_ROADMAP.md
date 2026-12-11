@@ -308,6 +308,11 @@ over the admitted subset. Define incomplete versus invalid input, backpressure a
 limits. CSN.1 handles bit-string layouts in a separate frontend; ABNF is not a replacement for
 its semantics or an automatic ASN.1 schema converter.
 
+The interface phase owns the work order: IF-12 runs as ten slices, ABNF-0 to ABNF-9, with GSER
+(RFC 3641, RFC 3642) as the first standardized ASN.1-to-text bridge, RFC 4514 distinguished names
+as the second, a proposed `ABNFBindingV1` sidecar compiled into a bounded descriptor, and the
+A0-A4 interoperability levels ([interface roadmap §3.1](BCIR_INTERFACE_PHASE_ROADMAP.md)).
+
 ## 7. Cryptographic syntax and provider integration
 
 ASN.1 is important infrastructure for cryptographic objects. Parsing DER or an ITS security
@@ -452,6 +457,134 @@ require real available instrumentation; QEMU conformance is functional evidence.
 The useful first demonstration is one interface, two independently conforming representations,
 identical direct/transported behavior and a measured total-cost frontier. Broader portability
 and performance claims grow only with that support matrix.
+
+## 11. The 2026-12-11 blueprint: feature import, tiers and minimal runtimes
+
+*Owner's blueprint, recorded as proposals. Nothing in this section is implemented support, a
+build configuration, a measurement or a claim; each row earns a slice through the gates of §9 and
+§10. The interface phase's order (IF-3 to IF-7 first) stands.*
+
+### 11.1 Full-featured toolchain, minimal runtime
+
+**A full-featured toolchain is not a full-featured runtime.** BCIR may support dozens of formats,
+notations and protocols while one deployed program carries only the schema-specialized codec it
+uses: the complexity lives in the compiler, registry, verifier and optimizer, and the artifact
+holds only what its workload needs (universal capability + selective compilation + verified
+specialization = workload-specific efficiency). Five mechanisms carry it:
+
+- **build-time composition**: a target selects its providers, and an unused one is not linked;
+  `runtime/manifest.json` is already the single source list the C builds read, and a provider
+  manifest would extend it rather than start a second list;
+- **schema specialization**: a generated codec knows one message's structure (cgen, IF-4 to IF-6);
+- **dependency separation**: each provider declares its runtime operations, optional features,
+  memory and hardware needs, transitive dependencies, admitted resource bounds and
+  qualifications, and hosted XML, Parquet or RPC dependencies never enter a freestanding,
+  kernel or driver build;
+- **no unnecessary materialization**: streaming consumers, validated views, caller-owned memory
+  and typed sinks, with copying priced as an explicit cost;
+- **hardware-aware realizations** of one typed contract: a table-driven codec for a small core,
+  SIMD classification on a wide one, decode into a tensor arena beside an accelerator.
+
+Proposed deployment profiles (not existing build configurations): `bcir_embedded` (generated
+COER, PER and ECN codecs, bounded ABNF recognition, static buffers), `bcir_kernel`,
+`bcir_ai_compute`, `bcir_network`, `bcir_database`, `bcir_gateway`, and a development profile
+with every qualified provider that is never the mandatory deployment configuration.
+
+### 11.2 The information-representation hierarchy
+
+Logical responsibilities, not mandatory processing layers:
+
+| Level | Responsibility | Examples |
+|---|---|---|
+| L7 | Querying and analysis | SQL, graph queries, predicate pushdown, GEM |
+| L6 | Persistent organization | Parquet, Avro containers, immutable datasets |
+| L5 | Execution-ready memory | Arrow, FlatBuffers, Cap'n Proto, StreamPack |
+| L4 | IPC, RPC and messaging | D-Bus, Thrift, SOAP, CORBA, Cap'n Proto RPC |
+| L3 | Binary serialization | DER, COER, PER, XDR, CBOR, Protocol Buffers |
+| L2 | Textual serialization | JSON, XML, YAML, TOML, OGDL, S-expressions, GSER |
+| L1 | Schemas, grammars, interfaces | ASN.1, ABNF, ECN, CSN.1, IDLs |
+| L0 | Physical representation | bits, octets, alignment, endianness, memory |
+
+### 11.3 The feature registry and its tiers
+
+A feature can be adopted at three levels: as a design principle, as compatibility with an
+external representation, or as native integration the compiler, optimizer and runtime exploit.
+BCIR can import dictionary encoding (Smile, Parquet) or promise pipelining (Cap'n Proto RPC)
+without claiming either format. Proposed tiers, which do not widen the interface phase's exit:
+
+| Tier | Providers | Basis |
+|---|---|---|
+| 0 Foundation | ASN.1, ECN, JSON/JER, ABNF | Complete the backend, typed values, generated codecs, grammar bindings and verification |
+| 1 Core interoperability | CSN.1, XDR, CBOR/CDDL, Protocol Buffers, XML, SDXF, MessagePack | Already IF-13 to IF-18; that order stands |
+| 2 Computational integration | Arrow C Data, FlatBuffers, Cap'n Proto, Avro, TOML, S-expressions (RFC 9804's canonical forms) | Narrow providers driven by memory, configuration, database or AI workloads |
+| 3 Persistence and services | Parquet, Thrift, OGDL Binary, D-Bus, Cap'n Proto RPC | With HAM, the hybrid database, GEM and the IPC program |
+| 4 Extended and legacy | Fast Infoset (X.891, X.893), Fast Web Services (X.892), EXI, SOAP/WSDL, CORBA/CDR, restricted YAML, Smile, UBJSON | When interoperability demand or a measured benefit justifies the maintenance and security cost |
+
+Smile and UBJSON enter first as comparators in IF-10's compiled-JSON investigation; if CBOR,
+MessagePack or a schema-specialized ECN already cover what they offer, they need no native
+provider. XML comes first as IF-17, X.694 (XSD to ASN.1) after it, and Fast Infoset and EXI are
+separate investigations; SOAP interoperability needs SOAP's processing semantics, not an XML
+reader. YAML is an importer only, with no arbitrary object construction and no unbounded alias
+expansion. TOML suits build and deployment configuration; JSON stays the portable contract
+surface; ASN.1 stays the formal data schema.
+
+### 11.4 One backend, provider-specific plans
+
+A restricted codec-operation vocabulary (`READ_BITS`, `READ_FIXED`, `READ_VARINT`,
+`READ_LENGTH`, `READ_LITERAL`, `READ_OFFSET`, `READ_TAG`, `CHECK_RANGE`, `CHECK_ALIGNMENT`,
+`CHECK_CAPACITY`, `CHECK_REFERENCE`, `BEGIN_RECORD`, `BEGIN_SEQUENCE`, `SELECT_CHOICE`,
+`EMIT_FIELD`, `END_RECORD` and their write duals) is an **experimental lowering target** to be
+inventoried against the existing ASN.1 encode plans, JER read plans and ECN plans first. It
+replaces none of them: their identities and hashes name landed artifacts. Each provider keeps its
+own wire semantics and shares qualified lower-level primitives (checked decimal and hexadecimal
+conversion, the one UTF-8 rail, bounded cursors, capacity checks, typed field dispatch,
+transactional sinks, source-offset diagnostics) only where the policy each primitive serves is the
+provider's own: JSON escaping is not URI escaping, and a bit string is not a hexadecimal string.
+
+### 11.5 Selective access and query pushdown
+
+Serialized data → validated view → selective access → result, in place of reconstructing every
+object first. K_BCIR chooses among full reconstruction, selective decoding, a validated direct
+view, columnar batches, streaming predicate evaluation, indexed block skipping and
+decode-to-tensor, and the planner accounts for encodings without random access: a PER record can
+need every preceding field traversed before the one a query wants. Direct access does not remove
+validation: offsets, extents, alignment, lifetimes and ownership are still established first.
+(Illustrative only: two eight-octet fields of sixteen are 12.5% of a fixed-width record's payload,
+an 8× ratio before indexing, validation and cache effects.)
+
+### 11.6 Interprocess communication and distributed GEM
+
+Three topologies under one typed interface contract: a brokered bus (service discovery, events),
+authorized peer-to-peer links, and shared-memory channels for local throughput -- each with its own
+execution and resource semantics (shared memory needs ownership and lifetime enforcement; network
+IPC authenticated sessions; a bus routing, naming and access control). D-Bus contributes its
+service names, object paths, interface names, type signatures, method calls, replies and errors,
+signals, serials and descriptor passing as mechanisms to study, not a mandatory bus. Cap'n Proto's
+promise pipelining maps onto GEM's dependency edges across authorized channels: for n dependent
+remote calls the round trips can approach one instead of n (a simplified model that excludes
+transfer and execution cost), provided pipelining preserves authorization, failure propagation,
+cancellation and dependency semantics -- a predicted remote resource is not an acquired one.
+
+### 11.7 The interface contract and K_BCIR over the information lifecycle
+
+An interface I = (S, M, E, R, P, V): schemas, methods and messages, events and effects, resources
+and ownership, protocol and authorization policy, versions and compatibility, proposed as
+`InterfaceContractV1` under the registry of §3. A valid encoded request never authorizes its
+method: serialization establishes meaning, the control plane establishes authority. Over the
+lifecycle, a strategy π = (S, E, L, M, Q, T) -- schema mapping, encoding, layout, materialization,
+access, transport or storage -- is chosen by K_BCIR among the legal ones, with security a legality
+constraint and never a weighted cost; the amortized cost C_write + N·C_read + C_storage +
+C_transfer is the write-once/read-many choice between a compact sequential encoding and an indexed
+direct-access one. Both formulations map onto the existing K_BCIR cost vector; neither replaces it.
+
+### 11.8 Mapping outcomes
+
+Every cross-provider mapping records one outcome in the mapping ledger of §3.2: **exact** (all
+declared information preserved), **semantic** (abstract meaning preserved, wire representation
+changed), **opaque** (foreign content retained uninterpreted) or **refused**. XML's mixed content,
+a CBOR map with keys JSON cannot spell, a CHOICE's selected alternative and a graph's shared
+references are the cases a tree or a JSON object can lose; universality means governed
+correspondence, never the promise that every format represents every value.
 
 ## Source ledger
 

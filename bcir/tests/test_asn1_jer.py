@@ -344,7 +344,16 @@ def test_the_two_families_of_restricted_character_string():
     assert encode_jer(text, "héllo") == '"héllo"'.encode()
     assert decode_jer('"héllo"'.encode(), text) == "héllo"
     octets = Primitive(Universal.GRAPHIC_STRING, "GraphicString")
-    assert encode_jer(octets, b"\x41\x42") == b'"4142"'
+    assert encode_jer(octets, "AB") == b'"4142"'
+    assert decode_jer(b'"4142"', octets) == "AB"
+    # §38.2's octets are X.690 §8.23.5's -- the ones the DER rail writes, Latin-1 for a
+    # TeletexString -- and the value is a str on every rule. This rail wrote UTF-8 (`C3A9`)
+    # where DER writes `E9`, and read the hex back as bytes (IF-3's differential).
+    teletex = Primitive(Universal.TELETEX_STRING, "TeletexString")
+    assert encode_jer(teletex, "é") == b'"E9"'
+    assert teletex.encode("é").content == b"\xe9"
+    assert decode_jer(b'"E9"', teletex) == "é"
+    _refuses(lambda: encode_jer(octets, b"AB"), "expected str")
 
 
 def test_an_open_type_has_no_hexadecimal_fallback():

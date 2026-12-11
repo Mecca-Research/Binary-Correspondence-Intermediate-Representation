@@ -112,8 +112,14 @@ class _Reader:
 
 
 def _int_octets(value: int) -> bytes:
-    """The abstract integer as X.690 §8.3.2 minimal two's complement — never empty."""
-    length = max(1, (value.bit_length() + 8) // 8)
+    """The abstract integer as X.690 §8.3.2 minimal two's complement — never empty.
+
+    The width is that of `value` for a non-negative integer and of `~value` for a negative one:
+    `(-128).bit_length()` is 8, which made -128 two octets (`ff 80`) where §8.3.2 permits one
+    (`80`) -- every negative power of two was written one octet long, a non-minimal DER INTEGER
+    and a COER integer of a different width than the oracle's (IF-3's generator reaches the
+    powers of two; the plan rail's own corpus never held one)."""
+    length = max(1, ((value if value >= 0 else ~value).bit_length() + 8) // 8)
     return value.to_bytes(length, "big", signed=True)
 
 
@@ -151,6 +157,9 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
     elif kind == "string":
         writer.blob(str(value).encode("utf-8"))
     elif kind == "oid":
+        from .values import encode_oid
+
+        encode_oid(value)  # the oracle's predicate: a stream never carries an identifier it refuses
         writer.blob(".".join(str(arc) for arc in value).encode("ascii"))
     elif kind == "sequence":
         for member in node.members:
@@ -286,19 +295,15 @@ def _tlv(
 
 
 def _oid_octets(text: str) -> bytes:
-    arcs = [int(part) for part in text.split(".")]
-    if len(arcs) < 2:
-        raise Asn1Error("an OBJECT IDENTIFIER has at least two arcs (X.690 §8.19.3)")
-    # §8.19.4: the first two arcs are combined into one subidentifier.
-    body = bytearray()
-    for value in [40 * arcs[0] + arcs[1], *arcs[2:]]:
-        chunk = [value & 0x7F]
-        value >>= 7
-        while value:
-            chunk.append((value & 0x7F) | 0x80)
-            value >>= 7
-        body += bytes(reversed(chunk))
-    return bytes(body)
+    """§8.19's contents octets of the dotted arcs -- the oracle's own `values.encode_oid`, so the
+    plan rail refuses what the oracle refuses. Its own packing accepted a first arc past 2 and a
+    second past 39 under arc 0 or 1, and `40 * 3 + 1` reads back as 2.41: an encoding of
+    another identifier (IF-3's C differential found it in the twin, which shared the packing)."""
+    from .values import encode_oid
+
+    if not text or not all(part.isascii() and part.isdigit() for part in text.split(".")):
+        raise Asn1Error(f"{text!r} is not a dotted OBJECT IDENTIFIER")
+    return encode_oid([int(part) for part in text.split(".")])
 
 
 def _emit_x690(node: EncodeNode, reader: _Reader, *, indefinite: bool) -> bytes:
@@ -433,6 +438,12 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
     if kind == "null":
         return "null"
     if kind == "octetstring":
+        if node.contains:
+            raise Asn1Error(
+                "X.697 §25.4 writes a contents-constrained octet string as its contained value "
+                '(`{"containing": ...}`), which the value stream does not carry; the plan rail '
+                "refuses it rather than write the hex of a different JER value"
+            )
         # §21: an OCTET STRING is an upper-case hexadecimal string.
         return '"' + reader.blob().hex().upper() + '"'
     if kind == "string":

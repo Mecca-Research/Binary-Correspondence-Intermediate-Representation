@@ -52,6 +52,8 @@ from .schema import (
     addition_defaults,
     flat_components,
     through,
+    unknown_components,
+    holds_default,
 )
 from .tags import Asn1Error, Tag, TagClass, Universal
 
@@ -522,7 +524,7 @@ def _supplied(comp: Component, value: dict) -> bool:
         return any(_supplied(member, value) for member in comp.group)
     if comp.name not in value:
         return False
-    return not (comp.has_default and value[comp.name] == comp.default)
+    return not holds_default(comp, value[comp.name])
 
 
 def _bits_to_octets(bits: list[int]) -> bytes:
@@ -553,10 +555,9 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     PER rail had the bit all along (X.691 §19.1), which is what made the omission visible.
     """
     root, additions = _split_root(kind)
-    known = {c.name for c in flat_components(root + additions)}
-    unknown = set(value) - known
+    unknown = unknown_components(flat_components(root + additions), value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {sorted(unknown)}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
 
     present_additions = [c for c in additions if _supplied(c, value)]
     if present_additions and not kind.extensible:  # pragma: no cover - the lowering guards it
@@ -648,7 +649,7 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
             # encoding that admits two spellings of one value is not canonical, and BCIR
             # digests these octets. BASIC-OER keeps accepting it -- §31 is a clause-31
             # restriction, not a clause-16 one.
-            if rules is OerRules.CANONICAL and comp.has_default and out[comp.name] == comp.default:
+            if rules is OerRules.CANONICAL and holds_default(comp, out[comp.name]):
                 raise Asn1Error(
                     f"{kind.name}: component {comp.name!r} is present and equal to its "
                     f"DEFAULT {comp.default!r}; CANONICAL-OER encodes it as absent "

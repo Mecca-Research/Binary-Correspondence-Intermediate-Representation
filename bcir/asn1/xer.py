@@ -91,6 +91,8 @@ from .schema import (
     SetOf,
     _resolve_open_type,
     through,
+    unknown_components,
+    holds_default,
 )
 
 # X.680 §25.1: a version bracket's members are each their own XML element (`flat_components`).
@@ -722,10 +724,9 @@ def _components_value(kind, value, rules: XerRules, names: XerTypeNames | None) 
     if not isinstance(value, dict):
         raise Asn1Error(f"{kind.name}: expected a dict, got {type(value).__name__}")
     components = _ordered(kind, rules)
-    known = {comp.name for comp in components}
-    unknown = {name for name in value if name not in known and not name.endswith(".resolved")}
+    unknown = unknown_components(components, value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {sorted(unknown)}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
     violation = bracket_violation(kind.name, kind.components, value)
     if violation:
         raise Asn1Error(violation)
@@ -735,7 +736,7 @@ def _components_value(kind, value, rules: XerRules, names: XerTypeNames | None) 
             item = value[comp.name]
             # §9.5/§9.6.3 invert X.690 §11.5: a component holding its DEFAULT is present
             # under CXER, and omitted under BASIC exactly as DER omits it.
-            if comp.has_default and item == comp.default and rules is XerRules.BASIC:
+            if holds_default(comp, item) and rules is XerRules.BASIC:
                 continue
         elif comp.has_default:
             if rules is not XerRules.CANONICAL:
@@ -1272,7 +1273,11 @@ def _decode_primitive(
         return _parse_hex(reader, reader.read_plain_text(name))
 
     if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-        return _parse_oid(reader, reader.read_plain_text(name))
+        # An `Oid` or `RelativeOid`, the value model's on every rail (see per.py's decoder).
+        from .codec import Oid, RelativeOid
+
+        arcs = _parse_oid(reader, reader.read_plain_text(name))
+        return (Oid if universal == Universal.OBJECT_IDENTIFIER else RelativeOid)(arcs)
 
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
         return reader.read_plain_text(name)

@@ -1,7 +1,9 @@
 # BCIR interface phase: the ASN.1 compiler backend, peer notations and formats, cryptographic standards and networking
 
-> **Status: IF-1 and IF-2 landed (2026-12-04); IF-3 is next.** BCIR-GEN's first milestone, Stage
-> G's GEN-0 to GEN-5, landed beside them (2026-12-05). By the owner's direction this phase
+> **Status: IF-1 and IF-2 landed (2026-12-04); IF-3 landed (2026-12-11); IF-4 is next**, its
+> work list the census IF-3 pinned. BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
+> beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten slices with GSER as its
+> ASN.1 bridge (Stage D's IF-12 row and §3.1); production work on it waits for IF-4 to IF-7. By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
 > §3.1) and before the driver order resumes. The database, Unicode and laboratory work went ahead
 > of the compiler backend; this phase finishes the backend first.
@@ -92,8 +94,8 @@ roadmap's design rules and SI tests apply unchanged.
 |---|---|---|
 | **IF-1** | **The real-world grammar corpus.** *Landed 2026-12-04.* Public protocol modules become front-end conformance input:<br>• the IETF's 2002/2008-syntax PKIX and CMS modules (RFC 5911, RFC 5912, RFC 6268);<br>• the PKCS modules (RFC 2985, 2986, 7292, 8017, 8018, 5958);<br>• LDAP (RFC 4511); SNMP (RFC 1155, 1157, 2578, 3412, 3416); Kerberos (RFC 4120); OCSP and TSP (RFC 6960, 3161); the 1988 PKIX, CMS, attribute-certificate, CRMF and CMP modules (RFC 5280, 5652, 3281, 3370, 4211, 4210);<br>• still to fetch: ITU-T's X.500-series modules (which PKCS #9, #10 and #12 import), the 3GPP control-plane modules (RRC, NGAP, S1AP) and ETSI ITS (CAM, DENM, ITS-Container), whose hosts the corpus could not reach, and asn1c's and asn1scc's test grammars (`MANIFEST.json`'s `pending`). The ITU-T and 3GPP sources are the deferred objective **IF-1S** below. IEEE 1609.2 is out of scope, at the owner's direction.<br>Each source is reviewed for its license first. RFCs carrying the IETF Trust's Code Component license (TLP 4.e) are vendored with that license text in every file. An older RFC, whose extracted modules' redistribution is unclear, is fetched at check time by pinned URL, length and SHA-256 (`tools/asn1/corpus.py --sources DIR --fetch --check`), the way UC-1 fetches the UCD. | Every module either compiles to a stable type-inventory digest or is refused naming the construct. The refusal census is recorded and becomes IF-2's list. *RED:* an unpinned or digest-mismatched module is refused. Held by `bcir/tests/test_asn1_corpus.py` and `tools/testing/faults/asn1-corpus.json`. |
 | **IF-2** | **Close the front-end refusals.** *Landed 2026-12-04.* `COMPONENTS OF` (X.680 25.4: the referenced type's extension root, automatic tagging decided on the list as written), selection types (X.680 30) and `WITH SUCCESSORS`/`WITH DESCENDANTS`, plus every construct IF-1's census found in more than one module:<br>• X.681's useful classes `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX`, class aliases, and `INSTANCE OF` (Annex C);<br>• every X.681 FieldSpec kind (object, object set and value set fields) and DefinedSyntax's nested optional groups;<br>• SEQUENCE, SET and CHOICE value notation, open-type values (`Type : value`) and values from objects (`obj.&field`), with BIT STRING named-bit values, an INTEGER's named numbers in its constraint and an object identifier component that names a value;<br>• `IMPORTS … FROM Module definedValue`, an import resolved by its object identifier, re-exports, and modules that import one another;<br>• the 1988 PKIX modules' restatements of universal types, read only as X.680 states them.<br>X.208's `MACRO` notation and unnamed components, withdrawn from X.680, stay refused by name, and so do the RFCs' own source defects. Every construct lowers to schema-IR forms R24 and the parity gates already hold. | Every IF-1 module that failed only on these now compiles: 45 of the 62. Each construct's expansion equals the hand-expanded module, in its AST, its type inventory and its DER octets (`bcir/tests/test_asn1_if2.py`, `tools/testing/faults/asn1-if2.json`). *RED:* inline `COMPONENTS OF` without its extension-marker rules. |
-| **IF-3** | **Schema-driven random values.** `random_value(type, seed)` produces only values the schema admits, covering every constructed and constrained type. It feeds an encode → decode → compare differential across the oracle, the C twins and cgen, and seeds the fuzz harnesses. | Every generated value is admitted by the constraint checker; every rule round-trips it on every rail. *RED:* a generator that ignores a size constraint is caught by the checker. |
-| **IF-4** | **The backend's constructs.** cgen gains:<br>• `DEFAULT`;<br>• extension additions, with the canonical rules for each encoding;<br>• `SET`;<br>• the restricted character string types (UTF8String validated by the one UTF-8 rail);<br>• `OBJECT IDENTIFIER` and `RELATIVE-OID`, `BIT STRING`, `SET OF`, `REAL` and the time types (`UTCTime`, `GeneralizedTime` and X.680's `TIME` family where IF-1's modules use them);<br>• open types resolved through table constraints;<br>• unaligned-PER fragmentation. | Octet parity with the oracle over IF-3's values for every construct, and every canonicality refusal the oracle makes; the ASan/UBSan differential and a libFuzzer campaign per new construct. *RED:* a decoder that accepts a non-minimal length. |
+| **IF-3** | **Schema-driven random values.** *Landed 2026-12-11.* `bcir.asn1.generate.random_value(type, seed)` produces only values the schema admits -- boundary-biased, bounded by a `Budget`, deterministic, open types generated as the type their table's row selects -- and `bcir.asn1.admit.violations` is the constraint checker it is held to, an independent reading of X.680-X.683 that checks THIS version's value set (an extensible constraint's root and additions, never the relay's everything). Over every compiled IF-1 type the values feed an encode → decode → compare differential on nine oracle rules (DER, aligned and unaligned PER, canonical and basic OER, XER and JER), the plan rail and its C twin, and the codecs cgen compiles; they seed the X.690 libFuzzer target (`tools/asn1/seeds.py`). What it found, each fixed with its own witness: the typed BER/DER rail refused every time value and accepted a trailing newline as DER; the front end dropped `Module.Set` and `obj.&field` set elements and an imported class's DefinedSyntax sets (lowered as empty, inextensible tables) and left an open type behind CONTAINING unbound; PER, XER and JER decoded an OBJECT IDENTIFIER as a tuple; DER, PER and OER refused a decoder's `.resolved` enrichment and compared a DEFAULT with it present (non-canonical DER); JER wrote TeletexString in UTF-8 and lost the siblings at CONTAINING; the plan rail wrote negative powers of two one octet long and a CONTAINING octet string's JER as hex (plan version 7 now refuses it); the C twin wrapped an OID's first subidentifier at 32 bits and refused COER's unsigned top bit; cgen generated uncompilable C for every primitive root. | Every generated value is admitted by the constraint checker; every rule round-trips it on every rail, or refuses a construct its census names (`bcir/tests/test_asn1_random_values.py`: `ORACLE_CENSUS`, `PLAN_CENSUS`, `C_TWIN_CENSUS`, `CGEN_CENSUS`, each held in both directions). *RED:* a generator that ignores a size constraint is caught by the checker (`tools/testing/faults/if3.json`, with `if3-c.json` for the C twin). |
+| **IF-4** | **The backend's constructs.** *Next.* IF-3's census is the work list: cgen compiles 25 of the 587 compiled IF-1 types, refusing by construct SET and SET OF, OBJECT IDENTIFIER, DEFAULT, every restricted string type, the time types, BIT STRING, open types, extension additions and alternatives, enumerations past 127 and primitive roots; and the oracle's own PER and OER rails, which cgen's parity is defined against, refuse BIT STRING, UTCTime and GeneralizedTime (and PER also REAL and RELATIVE-OID), and OER an untagged CHOICE nested as an alternative -- so those land in the oracle first. cgen gains:<br>• `DEFAULT`;<br>• extension additions, with the canonical rules for each encoding;<br>• `SET`;<br>• the restricted character string types (UTF8String validated by the one UTF-8 rail);<br>• `OBJECT IDENTIFIER` and `RELATIVE-OID`, `BIT STRING`, `SET OF`, `REAL` and the time types (`UTCTime`, `GeneralizedTime` and X.680's `TIME` family where IF-1's modules use them);<br>• open types resolved through table constraints;<br>• unaligned-PER fragmentation. | Octet parity with the oracle over IF-3's values for every construct, and every canonicality refusal the oracle makes; the ASan/UBSan differential and a libFuzzer campaign per new construct. *RED:* a decoder that accepts a non-minimal length. |
 | **IF-5** | **The backend's rules.** DER out and BER in; aligned PER (the ITS study's next step: octet-aligned key and signature runs); and **ECN-defined encodings**, so an X.692 encoding-definition module compiles to C (*landed 2026-12-05*: `bcir/asn1/cgen_ecn.py` over `runtime/c/bcir_ecn.c`, the N3 slice; the rest of IF-5 is open). Nothing executes an ECN encoding natively today, and IF-24's packet codecs are ECN modules ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md) N3). The October assessment's decode work also lands here:<br>• grouped fixed-width integer decode;<br>• decode into a typed sink;<br>• bounds checks hoisted where schema-derived bounds prove every access safe. | Parity as IF-4. For ECN, octet parity with `ecn_user`/`ecn_encode` over the ECN corpus, including `BCIR-FrameHeader.ecn`. The hoisted checks are refused wherever the proof is missing; truncation, padding and range refusals are unchanged. |
 | **IF-6** | **The backend in the artifact path.** A generated codec becomes a candidate K_BCIR's encoding selection (phase H) can choose. Its source and object digests are bound into the selection certificate. The plan interpreters (`bcir_oer.c`, `bcir_per_plan.c`, `bcir_emit.c`) stay the reference it is differentialed against. | For every corpus module and rule, generated and interpreted codecs agree byte for byte. A certificate naming a generated codec replays. |
 | **IF-7** | **Tooling:**<br>• `tools/asn1` with `transcode`, `validate` and `layout`;<br>• the bit-layout report, emitted as part of the selection certificate (asn1scc's interface control document in intent);<br>• the security-regression corpus `runtime/c/security-regression/<case>/`, back-filled with the four defects the earlier sweep fixed;<br>• ACN's checksum construct (`post-encoding-function` with `save-position`) as a BCIR ECN extension in its own namespace, outside the X.692 conformance claim and refused unless enabled. | The CLI transcodes every built rule pair over the corpus. Each regression case fails on its pre-fix code. The ECN checker refuses the extension by default. |
@@ -161,7 +163,7 @@ rules unchanged.
 | Slice | What | UDSI | Gate |
 |---|---|---|---|
 | **IF-11** | The contract registry and the native BCIR JSON contract/value frontend, with its ASN.1/JER bridge: the base every provider maps through. | UDSI-0, UDSI-1 | SI-01/02/04/05: a contract loaded without the ASN.1 frontend, then encoded by two providers |
-| **IF-12** | **ABNF** (RFC 5234 with RFC 7405) compiled to bounded incremental parsers, with source positions and exact octet consumption, **through BCIR-GEN** (Stage G): the ABNF importer is GEN-18's first format, and GEN-6's captures come first. Semantic binding to typed fields is separate. First grammars: URI (RFC 3986), HTTP/1.1 messages (RFC 9112), Internet Message Format (RFC 5322) and MIME (RFC 2045). | UDSI-6 | SI-08/11: independent accept/reject agreement; split and truncated input; incomplete distinguished from invalid; never silently reread as ordered PEG choice |
+| **IF-12** | **ABNF** (RFC 5234 with RFC 7405) as a **peer front end to ASN.1** -- not a replacement for it and not an isolated parser: its own reader, normalized grammar and bounded reference recognizer, realized **through BCIR-GEN** (Stage G) wherever the grammar's class admits (the ABNF importer is GEN-18's first format; GEN-6's captures carry the bindings), with source positions and exact octet consumption. Typed semantic bindings to ASN.1 values sit beside the grammar, never inside it, and **GSER** (RFC 3641 with RFC 3642's ABNF) is the first standardized ASN.1-to-text bridge. Ten slices, ABNF-0 to ABNF-9, in §3.1. First corpus: a BCIR control profile, GSER, LDAP distinguished names (RFC 4514), URI (RFC 3986), JSON (RFC 8259), HTTP/1.1 messages (RFC 9112), Internet Message Format (RFC 5322), MIME (RFC 2045) and textual PKIX/CMS envelopes (RFC 7468). | UDSI-6 | SI-08/11: independent accept/reject agreement; split and truncated input; incomplete distinguished from invalid; never silently reread as ordered PEG choice |
 | **IF-13** | **CSN.1** (3GPP TS 24.007 Annex B), a separate bit-layout frontend. First messages: GPRS RLC/MAC (3GPP TS 44.060). | UDSI-6 | SI-11: bit-exact fixtures derived from the specifications. Equivalence to ECN is claimed only where proved; CSN.1 is never labeled an ASN.1 encoding. |
 | **IF-14** | **XDR** (RFC 4506), a bounded control-message profile. | UDSI-2 | Interoperability with libtirpc both ways; golden bytes; refusal of every unsupported type |
 | **IF-15** | **CBOR** (RFC 8949) with **CDDL** (RFC 8610). | UDSI-3 | Tag, map-key, duplicate and numeric policies declared; RFC 8949 Appendix A's examples; a deterministic profile where one is selected |
@@ -171,6 +173,75 @@ rules unchanged.
 
 Deferred out of the exit, each still a UDSI row: FlatBuffers and the Arrow C Data bridge
 (UDSI-5), EXI, Avro, Thrift, Parquet and OGDL Binary (UDSI-8/9), and X.694.
+
+### 3.1 IF-12 in ten slices: ABNF as a peer front end
+
+*Planned (owner's blueprint, 2026-12-11). Production work waits for IF-4 to IF-7; ABNF-0 to
+ABNF-3 touch no backend and may proceed beside them.*
+
+**The division of labour.** ASN.1 defines the information and the values it permits; ABNF defines
+a permissible message syntax; JSON is one structured representation of the information; BCIR
+establishes the correspondence between them. RFC 5234 separates a grammar from the external
+representation of its terminals, so ABNF is not limited to human-readable text, though ASCII and
+octet protocols are its principal use here. A message is accepted only when every independent
+check holds -- V_accept = V_framing ∧ V_grammar ∧ V_type ∧ V_state ∧ V_authority -- and a grammar
+match establishes the second of the five and nothing else: `READ 99999 999` satisfies
+`request-id = 1*5DIGIT` and `channel = 1*3DIGIT` and is still refused by the ASN.1 constraints
+`INTEGER (0..65535)` and `INTEGER (0..255)` the binding maps it onto.
+
+| Slice | Deliverable | Gate |
+|---|---|---|
+| **ABNF-0** | RFC 5234/7405 research, the normalized grammar contract, the pinned RFC grammar corpus (by URL, length and SHA-256, as IF-1's) | RFC 5234 Section 4's own grammar and Appendix B's core rules read by the reader; every corpus grammar pinned |
+| **ABNF-1** | The grammar-source reader: rules, `=/`, literals with `%s`/`%i` (RFC 7405), numeric terminals and ranges (`%x30-39`, `%d13.10`), repetitions, groups, options, prose values, comments, continuation lines, case-insensitive rule names | Total on mutated grammars (every exit a verdict); each construct's refusal named; the printer round-trips |
+| **ABNF-2** | Core rules, reference resolution, grammar validation: undefined and duplicate rules, unreachable rules, prose values requiring an explicit binding | RFC grammars resolve; a dangling reference and an unbound prose value are refused by name |
+| **ABNF-3** | Bounded reference recognition: every alternative explored (never PEG's first match), ambiguity detected and counted, step and depth budgets | Agreement with an independent recognizer (regex-derivative over the regular subset, a second chart parser otherwise); `AMBIGUOUS` reported, never resolved silently |
+| **ABNF-4** | Streaming and incremental recognition over BCIR-GEN's window protocol | Identical verdicts across every split; CRLF across a chunk boundary; incomplete (`NEED_INPUT`) distinguished from invalid; exact octet consumption |
+| **ABNF-5** | Typed semantic bindings to existing ASN.1 values (A1 below) | `READ 42 7` → `Request {requestId 42, channel 7}`, admitted by IF-3's checker; `READ 99999 999` refused by the ASN.1 constraint after a grammar match |
+| **ABNF-6** | `ABNFBindingV1`, a versioned JSON sidecar (proposed, not a standard), compiled once into a bounded descriptor; typed sinks | The descriptor, not the JSON, is what executes; a rule bound twice or a field unbound refused at compile time |
+| **ABNF-7** | GSER (RFC 3641) over IF-3's generated values, for the types RFC 3642 gives ABNF for | ASN.1 → GSER → ASN.1 preserves the abstract value; GSER never used where a canonical encoding is required (RFC 3641 §1 says it has none) |
+| **ABNF-8** | Generated C recognition and formatting through BCIR-GEN's C rail | C equals Python on every verdict, capture and offset over the corpus and IF-3's values |
+| **ABNF-9** | URI, HTTP/1.1, IMF and MIME corpus qualification; K_BCIR calibration of the realizations | Independent parser agreement; framing consistency (RFC 9112's request smuggling cases) |
+
+**Interoperability levels.** A0 shared octet buffers, cursor and validation utilities (immediate);
+A1 ABNF captures converted into ASN.1 abstract values (immediate, ABNF-5); A2 ASN.1 schemas
+generating eligible ABNF grammars and formatting plans (next); A3 existing protocol grammars mapped
+into typed schemas (progressive); A4 bidirectional adapters and optimized transcoding (after
+qualification). ABNF text emission needs an explicit formatting profile, and representation
+selection is legal only where the destination protocol permits it: an HTTP endpoint keeps HTTP's
+wire semantics whatever K_BCIR would prefer.
+
+**Recognition strategies.** Fixed literals by direct comparison; numeric terminals by range or
+bitset; a regular grammar by a BCIR-GEN DFA; predictable alternatives by deterministic selection
+(an LALR(1) table where GEN-9 admits one); bounded nesting by an explicit stack; overlapping
+alternatives by the bounded reference recognizer; unresolved ambiguity and external prose by a
+named refusal. Outcomes map onto BCIR-GEN's ABI v1 statuses: `COMPLETE`, `NEED_INPUT`,
+`SYNTAX` (invalid), `LIMIT`, and `AMBIGUOUS` (already reserved); an unsupported construct is a
+generation-time refusal, never a run-time verdict.
+
+**The worked example**, one abstract value in five representations (`Request ::= SEQUENCE {
+requestId INTEGER (0..65535), channel INTEGER (0..255) }`, value `{42, 7}`), checked against the
+oracle on 2026-12-11 where BCIR has the rule:
+
+| Representation | Octets | Bytes |
+|---|---|---|
+| ABNF-bound text | `READ 42 7` CRLF | 11 |
+| JER (oracle) | `{"requestId":42,"channel":7}` | 28 |
+| GSER (RFC 3641, by hand until ABNF-7) | `{ requestId 42, channel 7 }` | 27 |
+| DER (oracle) | `30 06 80 01 2A 81 01 07` under AUTOMATIC TAGS; `30 06 02 01 2A 02 01 07` without | 8 |
+| COER and UPER (oracle) | `00 2A 07` | 3 |
+
+COER is 72.7% smaller than the text message and 89.3% smaller than the JSON -- calculated sizes of
+this one schema, excluding framing and transport, not a measured benchmark.
+
+**GSER's place.** RFC 3641 defines no canonical encoding and must not be used where one is
+required, and some character string values cannot be reconstructed octet for octet after
+transcoding; GSER is therefore an optional textual interoperability provider, never a substitute
+for DER or COER in a BCIR artifact. RFC 4514's distinguished names are the second integration
+experiment: a standardized mapping between ASN.1-structured names and text.
+
+**Sources.** RFC 5234 (ABNF), RFC 7405 (case-sensitive strings), RFC 3641 (GSER), RFC 3642 (GSER
+ABNF), RFC 4514 (LDAP DNs), RFC 3986 (URI), RFC 8259 (JSON), RFC 9112 (HTTP/1.1), RFC 5322
+(IMF), RFC 2045 (MIME), RFC 7468 (textual PKIX/CMS encodings).
 
 ### Stage E — cryptographic standards
 

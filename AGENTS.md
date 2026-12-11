@@ -40,8 +40,12 @@ whether the IR builds or how it verifies. Its conventions live in `CONTRIBUTING.
 
 **The next build phase starts at the master roadmap's §11, item 1**
 ([`docs/BCIR_MASTER_ROADMAP.md`](docs/BCIR_MASTER_ROADMAP.md)): the interface phase that §3.4
-sizes. IF-1 (the real-world ASN.1 grammar corpus) and IF-2 (the front-end refusals its census found)
-have landed; IF-3 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+sizes. IF-1 (the real-world ASN.1 grammar corpus), IF-2 (the front-end refusals its census found)
+and IF-3 (schema-driven random values: `bcir/asn1/generate.py` held to the constraint checker
+`bcir/asn1/admit.py`, and the every-rule, every-rail differential whose census in
+`bcir/tests/test_asn1_random_values.py` is IF-4's work list) have landed; IF-4 is next, oracle
+first. ABNF (IF-12) is planned as ten slices in the interface roadmap's §3.1; its production work
+waits for IF-4 to IF-7. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.

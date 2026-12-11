@@ -674,21 +674,31 @@ def decode_string(tlv: Tlv, *, der: bool = False) -> str:
     # applies verbatim: the segment tags "are always universal class, number 4". That is
     # exactly what §8.23.5's own worked example encodes (`3a09 04034a6f6e 04026573`).
     octets = tlv.flatten_content(Universal.OCTET_STRING) if tlv.constructed else tlv.content
+    return decode_string_octets(number, octets, offset=tlv.offset)
+
+
+def decode_string_octets(number: int, octets: bytes, *, offset: int = -1) -> str:
+    """A restricted character string's value from its §8.23.5 octets -- the inverse of
+    `encode_string`, and the one reading every rule that carries those octets shares (BER and
+    DER, and JER's §38.2 hex of them)."""
+    codec = _STRING_CODECS.get(number)
+    if codec is None:
+        raise Asn1Error(f"UNIVERSAL {number} is not a restricted character string", offset)
     if number in (Universal.UNIVERSAL_STRING, Universal.BMP_STRING):
         width = 4 if number == Universal.UNIVERSAL_STRING else 2
         if len(octets) % width:
             raise Asn1Error(
                 f"{Universal(number).name} contents must be a multiple of {width} "
                 f"octets (X.690 8.23.{7 if width == 4 else 8})",
-                tlv.offset,
+                offset,
             )
     try:
-        value = octets.decode(codec)
+        value = bytes(octets).decode(codec)
     except UnicodeDecodeError as exc:
         raise Asn1Error(
-            f"{Universal(number).name} contents are not valid {codec}: {exc}", tlv.offset
+            f"{Universal(number).name} contents are not valid {codec}: {exc}", offset
         ) from exc
-    _check_repertoire(number, value, offset=tlv.offset)
+    _check_repertoire(number, value, offset=offset)
     return value
 
 
@@ -718,13 +728,21 @@ def _check_repertoire(number: int, value: str, offset: int = -1) -> None:
 
 # --- 8.25 useful types: UTCTime and GeneralizedTime --------------------------------
 
-_UTCTIME_DER = re.compile(r"^\d{12}Z$")
-_GENTIME_DER = re.compile(r"^\d{14}(\.\d+)?Z$")
+#: X.690 §11.8 and §11.7's spellings, matched WHOLE (`fullmatch`) and over ASCII digits only:
+#: `$` also matches before a trailing newline, so `991231235959Z\n` passed as DER -- a second
+#: spelling of one instant -- and `\d` without `re.ASCII` admits every Unicode digit, which the
+#: encoder then failed to encode with a UnicodeEncodeError instead of refusing (laws.md L1).
+_UTCTIME_DER = re.compile(r"\d{12}Z", re.ASCII)
+_GENTIME_DER = re.compile(r"\d{14}(\.\d+)?Z", re.ASCII)
+#: X.680 §47.3 and §46.3, the spellings BER admits: a decoder of a peer's BER still reads a
+#: time, not any ASCII text.
+_UTCTIME_BER = re.compile(r"\d{10}(\d\d)?(Z|[+-]\d{4})", re.ASCII)
+_GENTIME_BER = re.compile(r"\d{10}(\d\d(\d\d)?)?([.,]\d+)?(Z|[+-]\d\d(\d\d)?)?", re.ASCII)
 
 
 def encode_utctime(value: str) -> bytes:
     """§8.25 + §11.8: YYMMDDHHMMSSZ — seconds always present, always UTC."""
-    if not _UTCTIME_DER.match(value):
+    if not isinstance(value, str) or not _UTCTIME_DER.fullmatch(value):
         raise Asn1Error(
             f"DER UTCTime must be YYMMDDHHMMSSZ with seconds present "
             f"(X.690 11.8.1-11.8.2), got {value!r}"
@@ -737,14 +755,18 @@ def decode_utctime(content: bytes, *, der: bool = False) -> str:
         value = content.decode("ascii")
     except UnicodeDecodeError as exc:
         raise Asn1Error(f"UTCTime contents are not ASCII: {exc}") from exc
-    if der and not _UTCTIME_DER.match(value):
+    if der and not _UTCTIME_DER.fullmatch(value):
         raise Asn1Error(f"DER UTCTime must be YYMMDDHHMMSSZ (X.690 11.8), got {value!r}")
+    if not _UTCTIME_BER.fullmatch(value):
+        raise Asn1Error(
+            f"UTCTime contents are not X.680 47.3's YYMMDDhhmm[ss](Z|+-hhmm): {value!r}"
+        )
     return value
 
 
 def encode_generalizedtime(value: str) -> bytes:
     """§8.25 + §11.7: seconds present, "Z" terminated, no trailing fractional zeros."""
-    if not _GENTIME_DER.match(value):
+    if not isinstance(value, str) or not _GENTIME_DER.fullmatch(value):
         raise Asn1Error(
             f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7.1-11.7.2), got {value!r}"
         )
@@ -762,7 +784,7 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
     except UnicodeDecodeError as exc:
         raise Asn1Error(f"GeneralizedTime contents are not ASCII: {exc}") from exc
     if der:
-        if not _GENTIME_DER.match(value):
+        if not _GENTIME_DER.fullmatch(value):
             raise Asn1Error(
                 f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7), got {value!r}"
             )
@@ -770,6 +792,11 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
             raise Asn1Error(
                 f"DER GeneralizedTime omits trailing fractional zeros (X.690 11.7.3), got {value!r}"
             )
+    if not _GENTIME_BER.fullmatch(value):
+        raise Asn1Error(
+            f"GeneralizedTime contents are not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]: "
+            f"{value!r}"
+        )
     return value
 
 
@@ -831,6 +858,7 @@ __all__ = [
     "decode_relative_oid",
     "decode_relative_oid_iri",
     "decode_string",
+    "decode_string_octets",
     "decode_time",
     "decode_utctime",
     "encode_bitstring",

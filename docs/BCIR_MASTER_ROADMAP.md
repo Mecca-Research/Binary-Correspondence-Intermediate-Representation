@@ -597,8 +597,11 @@ History explains past decisions but does not reopen superseded sequencing.
 
 1. **Start here: the interface phase, §3.4's slices in order.** IF-1, the real-world ASN.1 grammar
    corpus, and IF-2, which closed the refusals its census found, have landed
-   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); **IF-3**, schema-driven
-   random values, is next. BCIR-GEN's first milestone (the phase's Stage G, GEN-0 to GEN-5) has
+   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3), and so has IF-3,
+   schema-driven random values with the constraint checker and the every-rule, every-rail
+   differential; **IF-4**, the backend's constructs, is next, its work list IF-3's census (the oracle's
+   PER and OER gaps first, then cgen). IF-12 (ABNF) is expanded into ten slices with GSER as its
+   ASN.1 bridge (the interface roadmap's §3.1) and waits for IF-4 to IF-7. BCIR-GEN's first milestone (the phase's Stage G, GEN-0 to GEN-5) has
    landed; its GEN-6 and ABNF importer go ahead of IF-12. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
    lowering and IF-1's census. The ITU-T and 3GPP corpus waits as IF-1S, deferred. Each slice is one PR with its slice id in the title and
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.

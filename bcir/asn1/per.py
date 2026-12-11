@@ -52,6 +52,8 @@ from .schema import (
     addition_defaults,
     flat_components,
     through,
+    unknown_components,
+    holds_default,
 )
 from .tags import Tag, Universal
 
@@ -964,7 +966,12 @@ def _decode_primitive(reader: BitReader, kind: Primitive):
             chunks.append(reader.get_octets(count))
 
         _decode_length_and_payload(reader, 0, None, consume)
-        return decode_oid(b"".join(chunks))
+        # The value model's OBJECT IDENTIFIER is an `Oid` on every rail: a plain tuple is a
+        # SEQUENCE to the schema-free mapping, so a value PER decoded was refused by the DER
+        # encoder of an open type holding it (IF-3's differential found the split).
+        from .codec import Oid
+
+        return Oid(decode_oid(b"".join(chunks)))
     if universal in _KNOWN_MULTIPLIER:
         return _decode_known_multiplier(reader, kind)
     if universal in _OTHER_STRINGS:
@@ -1053,7 +1060,7 @@ def _supplied(comp: Component, value: dict, rules: PerRules) -> bool:
         # §19.5: under CANONICAL-PER a DEFAULT component whose value IS the default must be
         # absent, so the bitmap bit is zero and no field is emitted. BASIC-PER leaves it to
         # the sender, which is exactly the implementation freedom §7.5 removes.
-        return value[comp.name] != comp.default
+        return not holds_default(comp, value[comp.name])
     return True
 
 
@@ -1062,10 +1069,9 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     if not isinstance(value, dict):
         raise Asn1Error(f"{kind.name}: expected a mapping")
     root, additions = _split_root(kind)
-    known = {comp.name for comp in flat_components(root + additions)}
-    unknown = set(value) - known
+    unknown = unknown_components(flat_components(root + additions), value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown components {sorted(unknown)}")
+        raise Asn1Error(f"{kind.name}: unknown components {unknown}")
 
     present_additions = [c for c in additions if _supplied(c, value, rules)]
     if kind.extensible:  # §19.1
@@ -1131,9 +1137,8 @@ def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
             continue
         decoded = _decode(reader, comp.type, rules)
         if (
-            comp.has_default
-            and rules is PerRules.CANONICAL
-            and decoded == comp.default
+            rules is PerRules.CANONICAL
+            and holds_default(comp, decoded)
             and type(decoded) is type(comp.default)
         ):
             # §18.2's canonical rule: a DEFAULT component whose value IS the default shall be

@@ -832,9 +832,23 @@ static int oid_octets(emit_ctx *c, const uint8_t *text, size_t len, int measure_
     if (!have_digit) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
     arcs_seen++;
     if (arcs_seen == 1) {
+      /* X.690 8.19.4 NOTE: the first arc is 0, 1 or 2. Past it, 40 * first + second reads back
+       * as another identifier (3.1 as 2.41), the oracle's values.encode_oid refuses it, and so
+       * does this. */
+      if (arc > 2u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       first = arc;
     } else {
-      uint32_t value = (arcs_seen == 2) ? (40u * first + arc) : arc;
+      uint32_t value;
+      if (arcs_seen == 2) {
+        /* Under arc 0 or 1 the second arc is 0..39 (8.19.4 NOTE); under arc 2 the combined
+         * subidentifier must still fit 32 bits. `40u * first + arc` wrapped silently: 2.4294967295
+         * came out as 06 01 4f, another identifier (found by IF-3's differential). */
+        if ((first < 2u && arc > 39u) || arc > 0xFFFFFFFFu - 40u * first)
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+        value = 40u * first + arc;
+      } else {
+        value = arc;
+      }
       uint32_t rest = value;
       uint8_t group[5];
       int n = 0, k;
@@ -1878,9 +1892,12 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           }
           if (!is_signed) {
             /* 10.3 e) is UNSIGNED, and the stream carries the minimal SIGNED form -- which
-             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. */
-            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
+             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. A
+             * NEGATIVE value is the one whose signed form has its top bit set, so that is read
+             * before the zero is dropped: read after it, every value whose magnitude fills its
+             * top octet (128, 32768, 2^55) was refused as negative (IF-3's differential). */
             if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
           }
           put_oer_length(c, byte);
           put_bytes(c, data, byte);

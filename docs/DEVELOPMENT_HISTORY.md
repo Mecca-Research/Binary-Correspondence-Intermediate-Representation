@@ -289,6 +289,39 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-3: schema-driven random values, the constraint checker, and the every-rule,
+  every-rail differential.** The interface phase's third slice
+  ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md)).
+  - **The generator and the checker.** `bcir/asn1/generate.py`'s `random_value(type, seed)` makes
+    boundary-biased, budget-bounded, deterministic values of every construct the schema model
+    expresses, open types as the type their table's row selects. `bcir/asn1/admit.py`'s
+    `violations(type, value)` is the independent checker it is held to: X.680-X.683's constraints,
+    repertoires, calendars, enumerations, object identifiers, version brackets and table relations,
+    checking this version's value set (an extensible constraint's root and additions). All 587
+    compiled IF-1 types generate admitted values.
+  - **The differential.** Each value through nine oracle rules (DER; aligned and unaligned PER;
+    canonical and basic OER, XER and JER), the plan rail and its C twin, and cgen's codecs; what a
+    rule or rail refuses is pinned by construct in a census held both ways, IF-4's work list. The
+    X.690 libFuzzer target is seeded from the generated values (`tools/asn1/seeds.py`).
+  - **What it found, each fixed with a witness and a fault (`if3.json`, `if3-c.json`).**
+    - Oracle: the typed BER/DER rail refused every time value and accepted `991231235959Z\n` as
+      DER; PER, XER and JER decoded an OID as a plain tuple the DER encoder refused; DER, PER and
+      OER refused a decoder's `.resolved` enrichment (one predicate now, `unknown_components`) and
+      compared a DEFAULT with it present, writing non-canonical DER (`holds_default`); JER wrote a
+      TeletexString's octets in UTF-8, read them back as bytes, and lost the siblings at CONTAINING.
+    - Front end: `{ Module.Set, ... }` and `obj.&field` set elements, and a set written in an
+      imported class's DefinedSyntax, fell back to an empty, inextensible table (RFC 5911's
+      `DigestAlgorithmSet` and `SMimeCaps`, RFC 5912's `HashAlgorithms`); an open type behind
+      CONTAINING was left unbound (every X.509 `extnValue`). The census statuses held (45 of 62);
+      the digests moved.
+    - Plan rail: negative powers of two one octet too long; a CONTAINING octet string's JER written
+      as hex (plan version 7 marks it, and the JER emitter refuses it); the C twin wrapped an OID's
+      first subidentifier at 32 bits and refused COER's unsigned top bit.
+    - cgen generated uncompilable C for every primitive root (82 corpus roots) and reported
+      success; it refuses them by name, and compiles 25 of the 587 types.
+  - **The interface plan.** IF-12 (ABNF) is expanded into ten slices with GSER (RFC 3641/3642) as
+    its ASN.1 bridge, and the UDSI roadmap's §11 records the owner's 2026-12-11 blueprint (feature
+    tiers, minimal runtimes, IPC topologies, the lifecycle K_BCIR) as proposals.
 - **2026-12-05 — GEN-0 to GEN-5: BCIR-GEN, the grammar compiler's first milestone, with the parser rungs.**
   One grammar compiler in place of Yacc/Bison, re2c, Ragel and ANTLR4. Its laws are decided before
   cost. The program is [`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md),
