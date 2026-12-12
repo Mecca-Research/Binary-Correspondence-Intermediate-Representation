@@ -52,6 +52,7 @@ from .schema import (
     MAX_RECURSION,
     Asn1Type,
     Choice,
+    Contained,
     OpenType,
     Primitive,
     Reference,
@@ -451,7 +452,19 @@ class _Walk:
         """X.681 §14: the value is the contained value's complete encoding. Where the table
         selects the contained type (X.682 §10.19-§10.20, the governing components read from the
         enclosing values as the oracle reads them), the octets must decode as that type, and the
-        decoded value must be a value of it."""
+        decoded value must be a value of it. A `Contained` value (IF-4g) is the contained value
+        itself: its table must select a type, and the value must be a value of that type."""
+        if isinstance(value, Contained):
+            if kind.table is None or not kind.governing:
+                self.fail(path, f"{kind.name}: a Contained value needs a table to name its type")
+                return
+            governing = {p: context[p[-1]] for p in kind.governing if p[-1] in context}
+            contained = kind.resolve(governing)
+            if contained is None:
+                self.fail(path, f"{kind.name}: no single row of its table matches {governing}")
+                return
+            self.check(contained, value.value, path + "<open>", {})
+            return
         if not isinstance(value, (bytes, bytearray)):
             self.fail(
                 path,

@@ -51,9 +51,11 @@ from .schema import (
     SetOf,
     addition_defaults,
     flat_components,
+    holds_default,
+    open_type_octets,
+    resolve_open_type,
     through,
     unknown_components,
-    holds_default,
 )
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .values import set_of_order_break
@@ -703,12 +705,28 @@ def _bits_to_octets(bits: list[int]) -> bytes:
     )
 
 
-def _addition_value(comp: Component, value: dict):
+def _addition_value(comp: Component, value: dict, rules: OerRules = OerRules.CANONICAL):
     # A version bracket's members live FLAT in the parent value (as on the PER rail), and the
     # bracket is encoded as a SEQUENCE of them; a plain addition is its own value.
     if comp.group is not None:
         return {m.name: value[m.name] for m in comp.group if m.name in value}
-    return value[comp.name]
+    return _open_octets(comp, value, rules)
+
+
+def _open_octets(comp: Component, value: dict, rules: OerRules):
+    """A component's value as OER carries it: an open type's `Contained` value encoded as the
+    type its table selects, under OER's own rules (X.696 30)."""
+    return open_type_octets(
+        comp, value, value[comp.name], lambda kind, inner: encode_value(kind, inner, rules=rules)
+    )
+
+
+def _decode_whole(kind, octets: bytes, rules: OerRules):
+    """`octets` as exactly one OER encoding of `kind`, as an open type holds it (X.696 30)."""
+    value, used = decode_value(kind, octets, 0, rules=rules)
+    if used != len(octets):
+        raise Asn1Error(f"{len(octets) - used} octet(s) after an open type's value (X.696 30)")
+    return value
 
 
 def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
@@ -748,7 +766,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
             bits.append(1 if here else 0)
             if not here:
                 continue
-        body += encode_value(comp.type, value[comp.name], rules=rules)
+        body += encode_value(comp.type, _open_octets(comp, value, rules), rules=rules)
 
     # §16.2.4: no bits, no preamble; otherwise zero-padded to whole octets.
     out = (_bits_to_octets(bits) if bits else b"") + bytes(body)
@@ -762,7 +780,7 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     bitmap = _bits_to_octets(flags)
     out += encode_length(1 + len(bitmap)) + bytes([(-len(flags)) % 8]) + bitmap
     for comp in present_additions:  # §16.5: each present addition as an open type (§30)
-        inner = encode_value(comp.type, _addition_value(comp, value), rules=rules)
+        inner = encode_value(comp.type, _addition_value(comp, value, rules), rules=rules)
         out += encode_length(len(inner)) + inner
     return out
 
@@ -897,6 +915,8 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
                 out[comp.name] = item
     for name, default in addition_defaults(additions):
         out.setdefault(name, default)
+    for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules
+        resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))
     return out, cursor
 
 

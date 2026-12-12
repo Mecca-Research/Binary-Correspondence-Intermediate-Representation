@@ -51,9 +51,11 @@ from .schema import (
     SetOf,
     addition_defaults,
     flat_components,
+    holds_default,
+    open_type_octets,
+    resolve_open_type,
     through,
     unknown_components,
-    holds_default,
 )
 from .tags import Tag, Universal
 from .values import char_admitted, set_of_order_break
@@ -1367,7 +1369,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     for comp in root:  # §19.4
         if (comp.optional or comp.has_default) and not present[comp.name]:
             continue
-        _encode(writer, comp.type, value[comp.name], rules)
+        _encode(writer, comp.type, _open_octets(comp, value, writer.variant, rules), rules)
 
     if not present_additions:
         return  # §19.6
@@ -1388,7 +1390,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
             subset = {m.name: value[m.name] for m in comp.group if m.name in value}
             _encode(inner, comp.type, subset, rules)
         else:
-            _encode(inner, comp.type, value[comp.name], rules)
+            _encode(inner, comp.type, _open_octets(comp, value, writer.variant, rules), rules)
         octets = inner.to_bytes()
         _encode_length_and_payload(
             writer,
@@ -1434,7 +1436,31 @@ def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
     # a member of a bracket left out whole -- has its DEFAULT, as on every other rule.
     for name, default in addition_defaults(additions):
         out.setdefault(name, default)
+    for comp in flat_components(root + additions):  # X.682 10.19 under PER's own rules
+        resolve_open_type(
+            comp, out, lambda t, octets: _decode_complete(octets, t, reader.variant, rules)
+        )
     return out
+
+
+def _open_octets(comp, value: dict, variant: PerVariant, rules: PerRules):
+    """A component's value as PER carries it: an open type's `Contained` value encoded as
+    the type its table selects, a complete PER encoding of its own (X.691 11.2)."""
+
+    def complete(kind, inner) -> bytes:
+        writer = BitWriter(variant)
+        _encode(writer, kind, inner, rules)
+        return writer.to_bytes()
+
+    return open_type_octets(comp, value, value[comp.name], complete)
+
+
+def _decode_complete(octets: bytes, kind, variant: PerVariant, rules: PerRules):
+    """`octets` as one complete PER encoding of `kind` (X.691 11.1), as an open type holds it."""
+    reader = BitReader(octets, variant)
+    value = _decode(reader, kind, rules)
+    _check_complete(reader, octets, "PER 11.2")
+    return value
 
 
 def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) -> None:

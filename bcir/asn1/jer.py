@@ -81,6 +81,7 @@ from .codec import NULL, Strictness, require_null
 from .schema import (
     Asn1Type,
     Choice,
+    Contained,
     Component,
     OpenType,
     Primitive,
@@ -934,7 +935,7 @@ def _encode_open_type(kind: OpenType, value, opts: "_Opts", context: dict | None
     encodable exactly when its X.682 §10.19 table resolves it. Refusing otherwise is the
     only honest option: there is no spelling for "some octets whose type I do not know".
     """
-    if not isinstance(value, (bytes, bytearray)):
+    if not isinstance(value, (bytes, bytearray, Contained)):
         raise Asn1Error(
             f"{kind.name}: an open type value is the contained value's complete encoding, "
             f"so it must be bytes, not {type(value).__name__}"
@@ -946,6 +947,8 @@ def _encode_open_type(kind: OpenType, value, opts: "_Opts", context: dict | None
             f"not be resolved by its table (X.682 10.19); JER has no hexadecimal "
             f"alternative to fall back to"
         )
+    if isinstance(value, Contained):  # the typed value, as every rule writes it (IF-4g)
+        return _encode(contained, value.value, opts)
     inner = contained.decode(decode_one(bytes(value)), strictness=Strictness.BER)
     return _encode(contained, inner, opts)
 

@@ -1783,3 +1783,96 @@ def test_cgen_writes_an_enumerator_past_127_in_the_long_form():
         assert ("OK" if got.startswith("OK") else "ERR") == oracle, (name, octets, got)
         reached.add(oracle)
     assert reached == {"OK", "ERR"}
+
+
+# --- IF-4g: open types resolved through their table on every rule -----------------------------------
+
+_TABLE_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+ALG ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }
+P ::= SEQUENCE { n INTEGER (0..7), f BOOLEAN }
+Algs ALG ::= { { ID { 1 2 3 } TYPE P } | { ID { 1 2 4 } TYPE INTEGER (0..1000) }, ... }
+AI ::= SEQUENCE { algorithm ALG.&id({Algs}), parameters ALG.&Type({Algs}{@algorithm}) OPTIONAL }
+S ::= SEQUENCE { a AI, ..., b AI }
+END
+"""
+
+
+def test_an_open_type_is_its_contained_value_under_each_rules_own_encoding():
+    """X.691 11.2 and X.696 30: an open type holds the contained value's encoding under the SAME
+    rules. PER and OER carried whatever octets they were handed -- DER's, from a DER decode --
+    and resolved nothing; JER and XER read the octets as BER. A `Contained` value is the
+    contained abstract value now: every rule resolves its type through the table (X.682 10.19)
+    and writes it with its own rules, a value no row names is refused by name on every rule,
+    PER and OER decoders resolve the octets under their own rules beside them
+    (`<name>.resolved`), and `as_contained` turns one rule's decode into a value any rule
+    writes -- DER to PER, octet for octet what PER writes from the abstract value."""
+    from bcir.asn1 import admit, jer, xer
+    from bcir.asn1.codec import Oid, encode_tlv
+    from bcir.asn1.schema import Contained, as_contained, selected_type
+
+    types = compile_module(_TABLE_SRC, "t.asn1").module.types
+    kind, ai = types["S"], types["AI"]
+    params = ai.components[1]
+    p_type = selected_type(params, {"algorithm": Oid((1, 2, 3))})
+    i_type = selected_type(params, {"algorithm": Oid((1, 2, 4))})
+    inner = {"n": 5, "f": True}
+    value = {
+        "a": {"algorithm": Oid((1, 2, 3)), "parameters": Contained(inner)},
+        "b": {"algorithm": Oid((1, 2, 4)), "parameters": Contained(700)},
+    }
+
+    def octets(encode):
+        return {
+            "a": {"algorithm": Oid((1, 2, 3)), "parameters": encode(p_type, inner)},
+            "b": {"algorithm": Oid((1, 2, 4)), "parameters": encode(i_type, 700)},
+        }
+
+    der_inner = lambda k, v: encode_tlv(k.encode(v))  # noqa: E731
+    rules = {
+        "DER": (lambda v: encode_tlv(kind.encode(v)), der_inner),
+        "UPER": (lambda v: per.encode_per(kind, v), per.encode_per),
+        "APER": (
+            lambda v: per.encode_per(kind, v, variant=A),
+            lambda k, v: per.encode_per(k, v, variant=A),
+        ),
+        "COER": (
+            lambda v: oer.encode_oer(kind, v, rules=COER),
+            lambda k, v: oer.encode_oer(k, v, rules=COER),
+        ),
+    }
+    written = {}
+    for rule, (encode, encode_inner) in rules.items():
+        written[rule] = encode(value)
+        assert written[rule] == encode(octets(encode_inner)), rule  # the rule's own octets inside
+    assert written["UPER"] != per.encode_per(kind, octets(der_inner))  # not DER's inside PER
+    # JER and XER write the contained value itself, as from its BER octets.
+    assert jer.encode_jer(kind, value) == jer.encode_jer(kind, octets(der_inner))
+    assert xer.encode_xer(kind, value) == xer.encode_xer(kind, octets(der_inner))
+    # PER and OER resolve under their own rules; a decode of any rule transcodes through it.
+    for rule, decode in (
+        ("UPER", lambda b: per.decode_per(b, kind)),
+        ("APER", lambda b: per.decode_per(b, kind, variant=A)),
+        ("COER", lambda b: oer.decode_oer(kind, b, rules=COER)),
+        ("DER", lambda b: kind.decode(decode_one(b), strictness=Strictness.DER)),
+    ):
+        decoded = decode(written[rule])
+        assert decoded["a"]["parameters.resolved"] == inner, rule
+        assert decoded["b"]["parameters.resolved"] == 700, rule
+        portable = as_contained(kind, decoded)
+        assert portable == value, (rule, portable)
+        assert per.encode_per(kind, portable) == written["UPER"], rule
+    # Octets after the contained value's own: the open type stays unresolved, its octets kept.
+    damaged = octets(lambda k, v: oer.encode_oer(k, v, rules=COER) + b"\x00")
+    decoded = oer.decode_oer(kind, oer.encode_oer(kind, damaged, rules=COER), rules=COER)
+    assert "parameters.resolved" not in decoded["a"], decoded
+    # A row no table names is refused on every rule, and by the checker.
+    unknown = {"a": {"algorithm": Oid((1, 2, 99)), "parameters": Contained(inner)}}
+    for rule, (encode, _inner) in rules.items():
+        _refused(lambda e=encode: e(unknown), f"{rule}: no row")
+    _refused(lambda: jer.encode_jer(kind, unknown), "JER: no row")
+    _refused(lambda: xer.encode_xer(kind, unknown), "XER: no row")
+    assert admit.admits(kind, value)
+    assert not admit.admits(kind, unknown)
+    assert not admit.admits(
+        kind, {"a": {"algorithm": Oid((1, 2, 3)), "parameters": Contained({"n": 9, "f": True})}}
+    )

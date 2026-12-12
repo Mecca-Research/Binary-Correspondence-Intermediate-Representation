@@ -80,6 +80,7 @@ from .codec import NULL, Strictness, require_null
 from .schema import (
     Asn1Type,
     Choice,
+    Contained,
     Component,
     Module,
     OpenType,
@@ -573,6 +574,14 @@ def _xml_value(
     if isinstance(kind, Choice):
         return _choice_value(kind, value, rules, names)
     if isinstance(kind, OpenType):
+        if isinstance(value, Contained):  # the typed value, as every rule writes it (IF-4g)
+            contained = kind.resolve(_governing_context(kind, context))
+            if contained is None:
+                raise Asn1Error(
+                    f"{kind.name}: a Contained value names no type -- the open type's table "
+                    f"selects no single row (X.682 10.19-10.21)"
+                )
+            return _typed(xml_type_name(contained, names), contained, value.value, rules, names)
         if not isinstance(value, (bytes, bytearray)):
             raise Asn1Error(
                 f"{kind.name}: an open type value is the contained value's complete "

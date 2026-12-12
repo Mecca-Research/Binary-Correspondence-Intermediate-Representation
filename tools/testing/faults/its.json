@@ -57,8 +57,8 @@
     {
       "expects": "test_an_extensible_sequence_leads_its_preamble_with_the_extension_bit",
       "label": "OE1 the oracle's OER preamble omits an extensible SEQUENCE's extension bit",
-      "new": "    if False:  # \u00a716.2.2\n        bits.append(1 if present_additions else 0)\n",
-      "old": "    if kind.extensible:  # \u00a716.2.2\n        bits.append(1 if present_additions else 0)\n",
+      "new": "    if False:  # §16.2.2\n        bits.append(1 if present_additions else 0)\n",
+      "old": "    if kind.extensible:  # §16.2.2\n        bits.append(1 if present_additions else 0)\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -253,8 +253,8 @@
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV18 OER fills no addition's DEFAULT",
-      "new": "    return out, cursor\n",
-      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    return out, cursor\n",
+      "new": "    for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules\n",
+      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -274,8 +274,8 @@
     {
       "expects": "test_canonical_oer_spells_every_length_and_number_once",
       "label": "RV21 an open type's length is read under BASIC whatever the caller's rules",
-      "new": "    \"\"\"\u00a730: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset)\n",
-      "old": "    \"\"\"\u00a730: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset, rules)\n",
+      "new": "    \"\"\"§30: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset)\n",
+      "old": "    \"\"\"§30: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset, rules)\n",
       "path": "bcir/asn1/oer.py"
     },
     {

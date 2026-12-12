@@ -35,7 +35,8 @@
   "bcir.tests.test_asn1_if4:test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
   "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets",
   "bcir.tests.test_asn1_if4:test_cgen_writes_an_enumerator_past_127_in_the_long_form",
-  "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does"
+  "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+  "bcir.tests.test_asn1_if4:test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
  ],
  "faults": [
   {
@@ -779,6 +780,48 @@
    "path": "bcir/asn1/cgen.py",
    "old": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})\")\n",
    "new": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + {{s}}, {{c}})\")\n"
+  },
+  {
+   "label": "IF4-M1 PER writing an open type's octets without resolving its Contained value",
+   "path": "bcir/asn1/per.py",
+   "old": "    return open_type_octets(comp, value, value[comp.name], complete)\n",
+   "new": "    return open_type_octets(comp, value, value[comp.name], lambda k, v: complete(k, v) if False else __import__('bcir.asn1.codec', fromlist=['encode_tlv']).encode_tlv(k.encode(v)))\n",
+   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+  },
+  {
+   "label": "IF4-M2 OER's decoders resolving no open type",
+   "path": "bcir/asn1/oer.py",
+   "old": "        resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))\n",
+   "new": "        pass\n",
+   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+  },
+  {
+   "label": "IF4-M3 PER resolving an open type's octets as DER",
+   "path": "bcir/asn1/per.py",
+   "old": "            comp, out, lambda t, octets: _decode_complete(octets, t, reader.variant, rules)\n",
+   "new": "            comp, out, lambda t, octets: t.decode(__import__('bcir.asn1.tlv', fromlist=['decode_one']).decode_one(octets), strictness=__import__('bcir.asn1.codec', fromlist=['Strictness']).Strictness.BER)\n",
+   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+  },
+  {
+   "label": "IF4-M4 OER resolving an open type with octets after its value",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if used != len(octets):\n        raise Asn1Error(f\"{len(octets) - used} octet(s) after an open type's value (X.696 30)\")\n",
+   "new": "",
+   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+  },
+  {
+   "label": "IF4-M5 JER refusing a Contained value",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not isinstance(value, (bytes, bytearray, Contained)):\n",
+   "new": "    if not isinstance(value, (bytes, bytearray)):\n",
+   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+  },
+  {
+   "label": "IF4-M6 the transcoder keeping a decode's octets over its resolution",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if isinstance(comp.type, OpenType) and resolved_key in value:\n",
+   "new": "            if False:\n",
+   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
   }
  ]
 }

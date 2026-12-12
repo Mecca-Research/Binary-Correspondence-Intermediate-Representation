@@ -289,6 +289,24 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-11 — IF-4g: an open type is its contained value, under each rule's own encoding.**
+  X.691 11.2 and X.696 30 put the contained value's encoding under the SAME rules inside an open
+  type. PER and OER carried whatever octets they were handed (DER's, out of a DER decode) and
+  resolved nothing; JER and XER read the octets as BER.
+  - **`Contained`** (`schema.Contained`) is the contained abstract value. Every rule resolves its
+    type through the table from the enclosing value's governing components (X.682 10.19,
+    `schema.selected_type`) and writes it with its own rules (`schema.open_type_octets`, one
+    helper for DER, PER and OER; JER and XER write it typed). A value no row names is refused
+    by name on every rule and by the constraint checker. Octets still pass through as they are.
+  - **Decoders.** PER and OER resolve an open type's octets under their own rules, held to one
+    complete encoding, beside them as `<name>.resolved` (`schema.resolve_open_type`, which the
+    DER resolver now calls too); octets after the contained value leave it unresolved.
+  - **Transcoding.** `schema.as_contained` turns a decode of any rule into a value every rule
+    writes: DER in, PER out, octet for octet what PER writes from the abstract value (IF-7's
+    `transcode` reads it).
+  - **cgen.** The generated C carries the rule's own octets; a caller fills them with the
+    contained type's generated codec, named as a root.
+  - **Faults.** `if4.json` IF4-M1 to M6, RED; `its.json` RV18 re-anchored.
 - **2026-12-11 — IF-4f: cgen's long enumerators and fragmented lengths.**
   - **ENUMERATED past 127.** cgen refused any enumerator outside 0..127; a type with one is
     carried in `int64_t` now, and COER writes X.696 11.4's long form, a count octet and the number

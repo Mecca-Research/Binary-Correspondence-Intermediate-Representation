@@ -850,7 +850,9 @@ class Sequence(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
-            item = value[comp.name]
+            item = open_type_octets(
+                comp, value, value[comp.name], lambda t, v: encode_tlv(t.encode(v))
+            )
             # §11.5: DER shall not encode a component equal to its DEFAULT.
             if holds_default(comp, item):
                 continue
@@ -976,7 +978,9 @@ class Set(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
-            item = value[comp.name]
+            item = open_type_octets(
+                comp, value, value[comp.name], lambda t, v: encode_tlv(t.encode(v))
+            )
             if holds_default(comp, item):  # §11.5
                 continue
             children.append(_apply_tag(comp, comp.type.encode(item)))
@@ -1110,6 +1114,99 @@ class Choice(Asn1Type):
         raise Asn1Error(f"{self.name}: {tlv.tag} matches no alternative (X.680 29.1)", tlv.offset)
 
 
+@dataclass(frozen=True)
+class Contained:
+    """An open type's value as the ABSTRACT value of the type its table selects (X.681 14,
+    X.682 10.19-10.20), for every encoding rule to write with its own rules: the contained
+    value's DER inside DER, its PER inside a PER open type (X.691 11.2), its OER inside an OER
+    one (X.696 30), its JER and XER in theirs. An open type given as bytes is carried as the
+    octets it is -- the contained value's encoding under the rule writing it -- which is the
+    one representation left when no table names the type; given as `Contained`, the type is
+    resolved from the enclosing value's governing components, and a value no row selects is
+    refused by name rather than written in some rule's octets. A decoder hands the octets back
+    with `<name>.resolved` beside them (`resolve_open_type`), which a transcoder wraps here."""
+
+    value: object
+
+
+def selected_type(comp: Component, siblings: dict):
+    """The type `comp`'s table selects (X.682 10.19-10.20) given the enclosing value's
+    `siblings`, or None: no table, a governing component absent, or no single row."""
+    inner = comp.type
+    if not isinstance(inner, OpenType) or inner.table is None or not inner.governing:
+        return None
+    context = {path: siblings[path[-1]] for path in inner.governing if path[-1] in siblings}
+    return inner.resolve(context)
+
+
+def open_type_octets(comp: Component, siblings: dict, value, encode):
+    """`value`, an open type component's, as the octets the caller's rule carries: bytes as
+    they are; a `Contained` value encoded by `encode(type, inner)` as the type its table
+    selects -- one helper for every rule, so none can resolve differently."""
+    if not isinstance(value, Contained):
+        return value
+    contained = selected_type(comp, siblings)
+    if contained is None:
+        raise Asn1Error(
+            f"{comp.name}: a Contained value names no type -- the open type's table selects no "
+            f"single row for the governing values given (X.682 10.19-10.21)"
+        )
+    return encode(contained, value.value)
+
+
+def as_contained(kind, value, depth: int = 0):
+    """`value`, a decoded value of `kind`, with every open type its decoder resolved
+    (`<name>.resolved`) replaced by `Contained` of that resolution, and the `.resolved` keys
+    dropped: a value whose open types any rule can encode with its own rules, which is what
+    transcoding one rule's octets into another's needs (X.691 11.2, X.696 30). An open type the
+    decoder left unresolved stays the octets it arrived in."""
+    if depth > MAX_RECURSION:
+        raise Asn1Error(f"{getattr(kind, 'name', '?')}: nested past {MAX_RECURSION} levels")
+    if isinstance(kind, Reference):
+        return as_contained(kind.resolved(), value, depth + 1)
+    if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+        out = {}
+        for comp in flat_components(kind.components):
+            if comp.name not in value:
+                continue
+            resolved_key = f"{comp.name}{RESOLVED_SUFFIX}"
+            if isinstance(comp.type, OpenType) and resolved_key in value:
+                contained = selected_type(comp, value)
+                out[comp.name] = (
+                    Contained(as_contained(contained, value[resolved_key], depth + 1))
+                    if contained is not None
+                    else value[comp.name]
+                )
+            else:
+                out[comp.name] = as_contained(comp.type, value[comp.name], depth + 1)
+        return out
+    if isinstance(kind, (SequenceOf, SetOf)) and isinstance(value, list):
+        return [as_contained(kind.element, item, depth + 1) for item in value]
+    if isinstance(kind, Choice) and isinstance(value, tuple) and len(value) == 2:
+        for alt in flat_components(kind.alternatives):
+            if alt.name == value[0]:
+                return (value[0], as_contained(alt.type, value[1], depth + 1))
+    return value
+
+
+def resolve_open_type(comp: Component, decoded: dict, decode) -> None:
+    """X.682 10.19/10.20 for any rule: once the governing siblings are in `decoded`, the open
+    type's octets decoded by `decode(type, octets)` -- the rule's own decoder, held to a
+    complete encoding -- as the type its table selects, beside them under `<name>.resolved`.
+    PER and OER carried the octets and resolved nothing; DER resolved them (`_resolve_open_type`
+    below, which calls this). A row the octets do not decode as leaves them unresolved."""
+    octets = decoded.get(comp.name)
+    if not isinstance(octets, (bytes, bytearray)):
+        return
+    contained = selected_type(comp, decoded)
+    if contained is None:
+        return
+    try:
+        decoded[f"{comp.name}.resolved"] = decode(contained, bytes(octets))
+    except Asn1Error:
+        return
+
+
 def _resolve_open_type(comp: Component, decoded: dict, strictness: Strictness) -> None:
     """X.682 §10.19/§10.20: decode a table-constrained open type as its selected type.
 
@@ -1138,24 +1235,12 @@ def _resolve_open_type(comp: Component, decoded: dict, strictness: Strictness) -
             except Asn1Error:
                 pass
         return
-    if not isinstance(inner, OpenType) or inner.table is None or not inner.governing:
-        return
-    octets = decoded.get(comp.name)
-    if not isinstance(octets, (bytes, bytearray)):
-        return
-    context = {path: decoded.get(path[-1]) for path in inner.governing if path[-1] in decoded}
-    contained = inner.resolve(context)
-    if contained is None:
-        return
-    try:
-        decoded[f"{comp.name}.resolved"] = contained.decode(
-            decode_one(bytes(octets)), strictness=strictness
-        )
-    except Asn1Error:
-        # The row said one type and the octets are another. That is a real disagreement, but
-        # it belongs to the caller that chose to trust the table, not to the structural
-        # decode -- the octets are still exactly what arrived, and they stay available.
-        return
+    # The row said one type and the octets may be another. That is a real disagreement, but it
+    # belongs to the caller that chose to trust the table, not to the structural decode -- the
+    # octets are still exactly what arrived, and they stay available.
+    resolve_open_type(
+        comp, decoded, lambda t, octets: t.decode(decode_one(octets), strictness=strictness)
+    )
 
 
 def _sorted_set_of(children: list[Tlv]) -> list[Tlv]:
@@ -1319,8 +1404,10 @@ class Module:
 __all__ = [
     "MAX_RECURSION",
     "Asn1Type",
+    "as_contained",
     "Choice",
     "Component",
+    "Contained",
     "IncompleteReference",
     "Module",
     "OpenType",
@@ -1332,7 +1419,10 @@ __all__ = [
     "Set",
     "SetOf",
     "resolve",
+    "resolve_open_type",
     "holds_default",
+    "open_type_octets",
+    "selected_type",
     "through",
     "unknown_components",
 ]
