@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-12, ABNF-9: qualification, and IF-12 is complete.**
+  - **HTTP/1.1 framing** (`bcir/frontends/abnf/framing.py`). RFC 9112 §6.3's body-length
+    decision runs after the grammar match and before anything reads the body, and it is strict:
+    every case RFC 9112 calls an error, or lets a recipient treat as one, is refused by name.
+    The framing corpus covers:
+    - TE with CL, Transfer-Encoding obfuscations, `chunked` twice or not last;
+    - Content-Length lists (refused even when the members agree), signs and duplicates;
+    - bare LFs, folds, a space before the colon;
+    - chunk-size overflow (16 hex digits at most) and chunk data off its size;
+    - truncated bodies held `incomplete`.
+
+    On every message the framer accepts, Python's `http.client` reads the same fields and the
+    same dechunked content.
+  - **Two more RFC ambiguities, found by ABNF-3.**
+    - RFC 9110's `field-value = *field-content` gives a plain `Host: example.org` head 400
+      derivations. The framer states the same language unambiguously, and a test holds the two
+      to one language over every short string.
+    - RFC 9112's `request-target` reads `e.org:443` as both an authority-form and an
+      absolute-form, since `e.org` is a valid scheme. The framer chooses the form by the method,
+      as RFC 9112 §3.2 does.
+  - **Qualification against independent parsers** (`tools/abnf/qualify.py --sources DIR`, the
+    record `testdata/corpus/QUALIFICATION.json`). Words sampled from each pinned RFC's own
+    grammar (`bcir/frontends/abnf/sample.py`):
+    - URI-reference against `urllib.parse.urlsplit`: 200 of 200 agree;
+    - dot-atom addr-specs against `email.utils.parseaddr`: 200 of 200;
+    - RFC 2045's Content-Type against `email`: 200 of 200;
+    - the framing corpus with RFC 3986's real rules: 81 of 81.
+
+    Offline the request target's URI rules are a stand-in, a subset written for framing, since
+    RFC 3986 is fetched and never vendored. `tree="any"` gives one derivation of an ambiguous
+    input, for a question every derivation answers alike.
+  - **Calibration**, INDICATIVE wall time on this host and never a gate: over chunked bodies,
+    ABNF-3's Python chart reads about 34 KB/s and ABNF-8's generated C about 281 MB/s.
+  - **Faults.** `abnf-qualify.json`, 10 faults.
 - **2026-12-12 — IF-12, ABNF-8: generated C recognition through BCIR-GEN.** GEN-18's ABNF
   importer, first cut (`bcir/frontends/abnf/native.py`). A regular root (no recursion in its
   closure) inlines to a BCIR-GEN regular expression and compiles as any BCIR-GEN lexer does:

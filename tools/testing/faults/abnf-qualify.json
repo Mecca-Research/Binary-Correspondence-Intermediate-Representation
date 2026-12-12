@@ -1,0 +1,85 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_abnf_qualify:test_accepted_messages_are_framed_where_rfc_9112_says",
+  "bcir.tests.test_abnf_qualify:test_any_tree_gives_one_derivation_of_an_ambiguous_input",
+  "bcir.tests.test_abnf_qualify:test_every_smuggling_case_is_refused_or_incomplete_by_name",
+  "bcir.tests.test_abnf_qualify:test_http_client_reads_the_same_fields_and_content_on_every_accepted_message",
+  "bcir.tests.test_abnf_qualify:test_the_qualification_record_holds_its_counts",
+  "bcir.tests.test_abnf_qualify:test_the_request_target_form_follows_the_method",
+  "bcir.tests.test_abnf_qualify:test_the_restated_field_value_is_rfc_9110s_language_with_one_derivation"
+ ],
+ "faults": [
+  {
+   "label": "ABNF9-Q1 Transfer-Encoding with Content-Length framed by one of them (CL.TE, TE.CL)",
+   "old": "        if te and cl:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_smuggling_case_is_refused_or_incomplete_by_name",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q2 a Content-Length list taken when its members agree",
+   "old": "            if len(cl) > 1 or \",\" in cl[0]:\n",
+   "new": "            if len(cl) > 1:\n",
+   "expects": "test_every_smuggling_case_is_refused_or_incomplete_by_name",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q3 a chunk's data not held to its chunk-size",
+   "old": "        if data[i + size : i + size + 2] != b\"\\r\\n\":\n",
+   "new": "        if False:\n",
+   "expects": "test_every_smuggling_case_is_refused_or_incomplete_by_name",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q4 a chunk-size of any number of hex digits",
+   "old": "        if j - i > MAX_CHUNK_DIGITS:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_smuggling_case_is_refused_or_incomplete_by_name",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q5 an obs-fold left to the grammar to refuse without its name",
+   "old": "        if b\"\\r\\n \" in data[:head_len] or b\"\\r\\n\\t\" in data[:head_len]:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_smuggling_case_is_refused_or_incomplete_by_name",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q6 a request whose transfer coding does not end in chunked read to the end",
+   "old": "                if role == \"request\":\n",
+   "new": "                if role == \"never\":\n",
+   "expects": "test_every_smuggling_case_is_refused_or_incomplete_by_name",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q7 a response to HEAD read for the body its Content-Length names",
+   "old": "            request_method.upper() == \"HEAD\" or 100 <= status < 200",
+   "new": "            100 <= status < 200",
+   "expects": "test_accepted_messages_are_framed_where_rfc_9112_says",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q8 the request-target form not chosen by the method",
+   "old": "            kind = {b\"CONNECT\": \"connect\", b\"OPTIONS\": \"options\"}.get(method, \"other\")\n",
+   "new": "            kind = \"options\"\n",
+   "expects": "test_the_request_target_form_follows_the_method",
+   "path": "bcir/frontends/abnf/framing.py"
+  },
+  {
+   "label": "ABNF9-Q9 tree=\"any\" ignored for an ambiguous input",
+   "old": "        want = tree == \"any\" or (tree and total == 1)\n",
+   "new": "        want = bool(tree and total == 1)\n",
+   "expects": "test_any_tree_gives_one_derivation_of_an_ambiguous_input",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF9-Q10 the restated field-value refusing a value with inner white space",
+   "old": "field-value  = [ field-vchar *( *( SP / HTAB ) field-vchar ) ]\n",
+   "new": "field-value  = [ field-vchar *( field-vchar ) ]\n",
+   "expects": "test_the_restated_field_value_is_rfc_9110s_language_with_one_derivation",
+   "path": "bcir/frontends/abnf/framing.py"
+  }
+ ]
+}

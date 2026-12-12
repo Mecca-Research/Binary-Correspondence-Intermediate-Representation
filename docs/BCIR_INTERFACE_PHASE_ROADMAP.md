@@ -1,7 +1,7 @@
 # BCIR interface phase: the ASN.1 compiler backend, peer notations and formats, cryptographic standards and networking
 
-> **Status: IF-1 to IF-7 landed (2026-12-04 to 2026-12-12); IF-12's ABNF-0 to ABNF-8 landed
-> (2026-12-12); ABNF-9 is next.** BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
+> **Status: IF-1 to IF-7 landed (2026-12-04 to 2026-12-12); IF-12 (ABNF-0 to ABNF-9) landed
+> (2026-12-12); the rest of Stage D is next.** BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
 > beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten slices with GSER as its
 > ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
@@ -176,10 +176,9 @@ Deferred out of the exit, each still a UDSI row: FlatBuffers and the Arrow C Dat
 
 ### 3.1 IF-12 in ten slices: ABNF as a peer front end
 
-*Owner's blueprint, 2026-12-11. ABNF-0 to ABNF-8 landed 2026-12-12 (`bcir/frontends/abnf/`,
-`bcir/asn1/gser.py`, `tools/abnf/corpus.py`, `bcir/tests/test_abnf.py`, `test_abnf_bind.py` and
-`test_abnf_native.py`, `tools/testing/faults/abnf.json`, `abnf-bind.json` and
-`abnf-native.json`); ABNF-9 is next.*
+*Owner's blueprint, 2026-12-11. All ten slices landed 2026-12-12 (`bcir/frontends/abnf/`,
+`bcir/asn1/gser.py`, `tools/abnf/corpus.py` and `qualify.py`, `bcir/tests/test_abnf*.py`,
+`tools/testing/faults/abnf*.json`).*
 
 **The division of labour.** ASN.1 defines the information and the values it permits; ABNF defines
 a permissible message syntax; JSON is one structured representation of the information; BCIR
@@ -202,7 +201,7 @@ match establishes the second of the five and nothing else: `READ 99999 999` sati
 | **ABNF-6** *(landed)* | `ABNFBindingV1`, a versioned JSON sidecar (proposed, not a standard), compiled once into a bounded descriptor; typed sinks | The descriptor, not the JSON, is what executes; a rule bound twice or a field unbound refused at compile time. *Landed: `bcir.abnf.binding/1` pins the grammar's SHA-256; eight compile-time refusals by name; a formatting profile held to its grammar; typed sinks see only admitted messages* |
 | **ABNF-7** *(landed)* | GSER (RFC 3641) over IF-3's generated values, for the types RFC 3642 gives ABNF for | ASN.1 → GSER → ASN.1 preserves the abstract value; GSER never used where a canonical encoding is required (RFC 3641 §1 says it has none). *Landed: `bcir/asn1/gser.py` over every IF-1 corpus type, open types by their specific type, an ABNF grammar derived from each type (A2) recognizing every encoding; refusals a subset of canonical JER's* |
 | **ABNF-8** *(landed)* | Generated C recognition and formatting through BCIR-GEN's C rail | C equals Python on every verdict, capture and offset over the corpus and IF-3's values. *Landed for regular roots: `bcir/frontends/abnf/native.py` imports a root as BCIR-GEN token rules (its language and its viable prefixes), and the generated C equals the Python plan and ABNF-3 on every verdict and offset across splits. Captures wait for GEN-6, and a recursive root is refused by name* |
-| **ABNF-9** | URI, HTTP/1.1, IMF and MIME corpus qualification; K_BCIR calibration of the realizations | Independent parser agreement; framing consistency (RFC 9112's request smuggling cases) |
+| **ABNF-9** *(landed)* | URI, HTTP/1.1, IMF and MIME corpus qualification; K_BCIR calibration of the realizations | Independent parser agreement; framing consistency (RFC 9112's request smuggling cases). *Landed: `framing.py` refuses every smuggling case of its corpus by name; `http.client`, `urllib.parse` and `email` agree on every accepted word (`QUALIFICATION.json`); calibration recorded INDICATIVE* |
 
 **Interoperability levels.** A0 shared octet buffers, cursor and validation utilities (immediate);
 A1 ABNF captures converted into ASN.1 abstract values (immediate, ABNF-5); A2 ASN.1 schemas

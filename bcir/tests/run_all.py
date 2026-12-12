@@ -454,6 +454,7 @@ _MODULES = [
     "bcir.tests.test_abnf",
     "bcir.tests.test_abnf_bind",
     "bcir.tests.test_abnf_native",
+    "bcir.tests.test_abnf_qualify",
     "bcir.tests.test_asn1_canonical_bytes",
     "bcir.tests.test_execution_scope",
     "bcir.tests.test_gemplus_baseline",

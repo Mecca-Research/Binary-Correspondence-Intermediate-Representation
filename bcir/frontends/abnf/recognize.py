@@ -312,7 +312,9 @@ class Compiled:
     def recognizer(self, limits: Limits | None = None) -> Recognizer:
         return Recognizer(self, limits or Limits())
 
-    def recognize(self, data: bytes, limits: Limits | None = None, tree: bool = False) -> Result:
+    def recognize(
+        self, data: bytes, limits: Limits | None = None, tree: bool | str = False
+    ) -> Result:
         r = self.recognizer(limits)
         r.feed(data, 0, True)
         return r.result(tree=tree)
@@ -484,7 +486,12 @@ class Recognizer:
 
     # -- the verdict, the count and the tree --------------------------------------------------
 
-    def result(self, tree: bool = False) -> Result:
+    def result(self, tree: bool | str = False) -> Result:
+        """The verdict, the count and -- with `tree` -- the derivation. `tree=True` gives the
+        tree of an input with exactly one derivation; `tree="any"` gives one derivation of an
+        ambiguous input too (the first live one in chart order), for a caller whose question every
+        derivation answers alike (a span that all of them share); the status still says
+        `AMBIGUOUS`."""
         if self.status == Status.NEED_INPUT:
             return Result(Status.NEED_INPUT, self.cursor, 0, "", 0, None, self.steps)
         if self.status != Status.COMPLETE:
@@ -495,8 +502,9 @@ class Recognizer:
         if total is None:
             return Result(Status.LIMIT, n, 0, "depth", n, None, self.steps)
         status = Status.COMPLETE if total == 1 else Status.AMBIGUOUS
-        node = counter.tree(self.c.program.root, 0, n) if tree and total == 1 else None
-        if tree and total == 1 and node is None:
+        want = tree == "any" or (tree and total == 1)
+        node = counter.tree(self.c.program.root, 0, n) if want else None
+        if want and node is None:
             return Result(Status.LIMIT, n, 0, "depth", n, None, self.steps)
         return Result(status, 0, total, "", n, node, self.steps)
 

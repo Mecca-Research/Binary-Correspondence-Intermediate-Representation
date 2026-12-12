@@ -33,6 +33,7 @@ from . import recognize as RC
 CORPUS_DIR = os.path.join(os.path.dirname(__file__), "testdata", "corpus")
 MANIFEST = "MANIFEST.json"
 CENSUS = "CENSUS.json"
+QUALIFICATION = "QUALIFICATION.json"  # ABNF-9's record (tools/abnf/qualify.py)
 MANIFEST_SCHEMA = "bcir.abnf.corpus.manifest/1"
 CENSUS_SCHEMA = "bcir.abnf.corpus.census/1"
 
@@ -241,7 +242,9 @@ def load_vendored(root: str = CORPUS_DIR) -> dict:
     out: dict = {}
     expected = {f"{s['id']}.abnf": s for s in manifest["sources"] if s["vendored"]}
     present = {
-        n for n in os.listdir(root) if n not in (MANIFEST, CENSUS) and not n.startswith("LICENSE")
+        n
+        for n in os.listdir(root)
+        if n not in (MANIFEST, CENSUS, QUALIFICATION) and not n.startswith("LICENSE")
     }
     for name in sorted(present - set(expected)):
         raise CorpusError(f"{name} is under the corpus but not pinned")
