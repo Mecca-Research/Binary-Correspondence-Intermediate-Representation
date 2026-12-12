@@ -20,6 +20,12 @@ connects typed service contracts, format providers, native bindings and direct/L
 adapters. Its UDSI milestones and SI tests extend the interface plan; they add no current
 codec, transport, POSIX or cross-ISA native-binary support.
 
+The proposed [language and systems programs](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) (2026-12-11)
+sequence what follows the interface phase's backend: BCIR-PTS program transformation, BCIR-RFL
+reflection, the network layers and NET-n, federated memory, the virtual environment and sandbox
+profiles, and the whole-workload benchmark program. None has landed; they change no law and no
+order below, and their PTL candidate laws are not R-laws.
+
 The proposed [driver/IPC data and AI qualification program](research/BCIR_DRIVER_IPC_AI_QUALIFICATION_2026-10-20.md)
 makes applicable data, inference and training workloads part of driver promotion. Their
 measured ownership, movement and completion behavior guides IPC; qualified relevant drivers
@@ -568,12 +574,13 @@ measurement validity, toolchain/profile identity, and honest degraded/skipped re
 | Model scope becomes a framework rewrite | Small reference ladder, integrate trusted libraries, explicit production-serving gates |
 | Local validation harms workstation stability | Two-worker cap, serialized heavy jobs, bounded campaigns, no local ARM emulation |
 | Compatibility claims blur source/binary/emulated support | Generated matrices and separate Linux ABI, POSIX source, and selected binary levels |
+| An AI-assisted transformation edits its own verifier or permissions (proposed) | Proposed candidate law PTL17, enforced outside the agent's reach before any agent-proposed program delta runs ([`BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) §4.2) |
 
 ## 10. Document ownership
 
 | Location | Owns |
 |---|---|
-| `docs/` | Normative law, master execution order, current state, parity, releases, onboarding, history, repository structure, the interface phase (ASN.1 backend, notations, formats, crypto standards, networking), the AI system (database, Unicode and laboratory as one system and its OS processes) |
+| `docs/` | Normative law, master execution order, current state, parity, releases, onboarding, history, repository structure, the interface phase (ASN.1 backend, notations, formats, crypto standards, networking), the AI system (database, Unicode and laboratory as one system and its OS processes), the proposed language and systems programs (program transformation, reflection, networking layers, virtual environments, benchmarks) |
 | `docs/kernel/` | Drivers, RuntimeChannel/UAPI/IPC, StreamPack, hardware validation, telemetry, channels, SYCL, firmware and the root of trust |
 | `docs/machine-learning/` | ML/AI roadmap, model/reference ladder, language placement, model provenance, hosted-AI integration research |
 | `docs/languages/` | C frontend/memory/C++ boundary and future language-specific frontend/lowering plans |
@@ -622,6 +629,11 @@ History explains past decisions but does not reopen superseded sequencing.
    labeled separately.
 7. Work one slice at a time on the bounded host; multi-agent fan-out waits for a usage budget that
    carries it.
+8. *(Proposed 2026-12-11, not yet accepted.)* After IF-4 to IF-6, the
+   [language and systems roadmap](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) §6 suggests an order for
+   its programs: the benchmark harness and coverage matrix feeding K_BCIR, A0/A1 interop, the
+   simulation schemas, PTL17, RFL-L3 on ASN.1, with C alias and lifetime analysis as the largest
+   risk. Items 1–7 above stand unchanged until the owner accepts it.
 
 Completed-wave details and the former master roadmap's capability-by-capability ledger are retained
 in [`DEVELOPMENT_HISTORY.md`](DEVELOPMENT_HISTORY.md).
