@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from .selection import ALL_CANDIDATES, Candidate, Measurement, Objective, measure_one
 from .tags import Asn1Error
@@ -256,12 +256,29 @@ class Certificate:
     #: different decisions, and a certificate that hid the difference would overstate what
     #: the measurement showed.
     indistinguishable: tuple[str, ...] = ()
+    #: IF-6: the generated codec that executes `selected`, as the canonical JSON of its
+    #: `realization.Realization` record (source digest, and object digest with the toolchain
+    #: that built it), or None when the certificate names no realization. Additive: a
+    #: certificate without one serializes, and digests, exactly as before this field existed.
+    realization: str | None = None
 
     def serialize(self) -> bytes:
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":")).encode()
+        record = asdict(self)
+        if record["realization"] is None:
+            del record["realization"]
+        return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
 
     def digest(self) -> str:
         return hashlib.sha256(self.serialize()).hexdigest()
+
+    def realized_by(self):
+        """The generated codec this certificate names, read back (`realization.from_dict`),
+        or None."""
+        if self.realization is None:
+            return None
+        from .realization import from_dict
+
+        return from_dict(json.loads(self.realization))
 
 
 def measure_repeatedly(
@@ -358,6 +375,43 @@ def _value_digest(kind, value) -> str:
 
 
 def select_certified(
+    kind,
+    value,
+    table: EncodingCostTable,
+    *,
+    objective: Objective = Objective.WIRE_SIZE,
+    candidates=ALL_CANDIDATES,
+    allow_oracle_table: bool = False,
+    realizations=None,
+) -> Certificate:
+    """`_select` below, and then IF-6: when `realizations` maps the selected candidate to the
+    generated codec that will execute it (`realization.generated`), the certificate names that
+    codec. The decision is taken first and is the same with or without one -- a realization
+    is a fact about what runs the chosen rule, never an input to choosing it -- and a
+    realization of another candidate than the one it is filed under is refused."""
+    certificate = _select(
+        kind,
+        value,
+        table,
+        objective=objective,
+        candidates=candidates,
+        allow_oracle_table=allow_oracle_table,
+    )
+    if not realizations or certificate.selected is None:
+        return certificate
+    chosen = realizations.get(certificate.selected)
+    if chosen is None:
+        return certificate
+    if chosen.candidate != certificate.selected:
+        raise Asn1Error(
+            f"a realization of {chosen.candidate} is filed under {certificate.selected}; a "
+            f"certificate names only the codec that executes the rule it selected"
+        )
+    record = json.dumps(chosen.as_dict(), sort_keys=True, separators=(",", ":"))
+    return replace(certificate, realization=record)
+
+
+def _select(
     kind,
     value,
     table: EncodingCostTable,

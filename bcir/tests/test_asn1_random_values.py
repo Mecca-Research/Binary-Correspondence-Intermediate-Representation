@@ -845,8 +845,54 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
         for (where, want), reply in zip(decode_expect, _run(binary, decode_lines)):
             if reply != want and not (want == "ERR" and reply.startswith("ERR")):
                 failures.append((where, f"decode-reencode {reply[:60]} != {want[:60]}"))
+        compared = _generated_against_interpreted(cases, dict(zip(lines, replies)), failures)
     assert not failures, failures[:6]
     assert len(cases) >= 30, len(cases)
+    assert compared >= 1000, compared
+
+
+#: The plan emitter's C twin's rows (`bcir_emit.c`, test_c_emit's driver) for each cgen rule.
+_TWIN_ROWS = {"coer": "coer", "uper": "cper-u", "aper": "cper-a", "der": "der"}
+
+
+def _generated_against_interpreted(cases, generated: dict, failures: list) -> int:
+    """IF-6's gate: the generated codecs and the plan interpreter, compared directly -- the
+    octets `bcir_emit.c` writes from each type's compiled descriptor against the octets the
+    generated codec wrote for the same value, under COER, both CANONICAL-PER variants and DER,
+    for every case whose plan the C twin reads (version 5) and no census width excuses. Returns
+    how many pairs were compared."""
+    from bcir.asn1.emit import flatten
+    from bcir.asn1.encode_plan import PLAN_VERSION
+    from bcir.tests.test_c_emit import _build, _drive
+
+    plans = {(key, name): plan for key, name, _kind, plan in _plans()[0]}
+    lines, expect = [], []
+    for i, (key, root, seed, _kind, value) in enumerate(cases):
+        plan = plans.get((key, root))
+        if plan is None or plan.plan_version != PLAN_VERSION:
+            continue
+        stream = flatten(plan, value)
+        lines.append("plan " + plan.serialize().hex())
+        expect.append(None)
+        for rule, row in _TWIN_ROWS.items():
+            reply = generated.get(f"enc {rule} {i}", "")
+            if not reply.startswith("OK ") or _c_twin_limit(row, value):
+                continue
+            lines.append(f"emit {row} {stream.hex() or '-'}")
+            expect.append(((key, root, seed, rule), reply[3:]))
+    with tempfile.TemporaryDirectory() as tmp:
+        replies = _drive(_build(tmp), lines)
+    compared = 0
+    for want, reply in zip(expect, replies):
+        if want is None:
+            if reply != "ok":
+                failures.append(("plan", reply[:80]))
+            continue
+        where, octets = want
+        compared += 1
+        if reply != "ok " + octets:
+            failures.append((where, f"interpreted {reply[:60]} != generated {octets[:60]}"))
+    return compared
 
 
 _CGEN_MAIN = r"""

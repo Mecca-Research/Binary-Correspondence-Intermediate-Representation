@@ -289,6 +289,26 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-6: the generated codec in the artifact path.** A selection candidate is a
+  rule; `bcir/asn1/realization.py` names the code that executes it when that code is a codec cgen
+  generated for the schema:
+  - **The record** (`Realization`): the candidate and cgen rule, the prefix and roots, the
+    schema's digest, the **source digest** (SHA-256 over the header, the source and every
+    runtime/c unit the codec links -- a changed X.690 walker is a changed DER codec), and, when
+    built, the **object digest** with the toolchain line that built it.
+  - **The certificate** gains `realization` (the record's canonical JSON), set by
+    `select_certified(..., realizations={candidate: Realization})` for the candidate selected;
+    the decision is taken first and is the same with or without one, and a realization filed
+    under another candidate is refused. Additive: a certificate naming no codec serializes
+    without the key, so every earlier certificate keeps its digest.
+  - **The replay** (`replay`) regenerates the codec and checks the schema and source digests,
+    and the object digest only on the toolchain that built it (`None` elsewhere: not
+    replayable here, neither a pass nor a failure).
+  - **Generated against interpreted.** IF-3's cgen differential now drives the plan
+    interpreter `bcir_emit.c` over the same generated values and compares its octets with the
+    generated codec's directly -- COER, both CANONICAL-PER variants and DER, for every corpus
+    case whose plan the C twin reads -- where each had been held to the oracle separately.
+  - **Faults.** `if6.json` IF6-F1 to F7, every one RED.
 - **2026-12-12 — IF-5c: grouped fixed-width decode, hoisted bounds, typed sinks.** The October
   assessment's decode work (`research/BCIR_GEMPLUS_ASN1_ML_PERFORMANCE_2026-10-10.md` §2), each
   applied only where the schema proves it and refused (left on the old path) where it does not:
