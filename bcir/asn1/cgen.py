@@ -1442,6 +1442,79 @@ class _Emitter:
                 )
         return out
 
+    def sink_entry(self, name: str, sink: str) -> tuple[str, str, str]:
+        """IF-5c's typed sink for root `name`, a SEQUENCE OF INTEGER: its elements decoded
+        straight into the caller's array of C type `sink`, with no arena and no intermediate
+        array of the element's own C type. Returns (entry name, prototype, definitions).
+
+        The contract, explicit: `dst` holds `cap` elements and does not overlap `in`; past `cap`
+        the decode answers P_E_LIMIT; on any status but P_OK, `dst[0..cap)` may have been
+        written and `*count` is not; on P_OK `*count` elements of `dst` hold the value. `sink`
+        must hold every value the element's type admits -- the proof is the constraint's bounds
+        (or the element's C type, unconstrained) -- or generation refuses it."""
+        c = self.m.root_type(name)
+        _check_sink(c, name, sink)
+        R, P = self.R, self.P
+        inner = f"{P}{self.rname}_dec_into_{c.cname}"
+        public = f"{P}{self.rname}_decode_{c.cname}_into"
+        proto = (
+            f"int {public}(const uint8_t *in, size_t len, {sink} *dst, size_t cap, "
+            f"size_t *count);\n"
+        )
+        elements = self._grouped_ints(c, "dst", "n")
+        if elements is None:
+            elements = (
+                "  for (i = 0; i < n; i++) {\n"
+                + _indent(self._dec_member(c.element, "dst[i]"))
+                + "  }\n"
+            )
+        mutable = "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
+        body = (
+            f"static int {inner}({R} *rin, {sink} *dst, size_t cap, size_t *count) {{\n"
+            f"  int st = P_OK;\n  {R} rs = *rin;\n  {R} *r = &rs;\n  size_t i, n = 0;\n"
+            + self._seqof_count(c, "n")
+            + "  if (n > cap) return P_E_LIMIT; /* the caller's array is too small */\n"
+            + "  if (n != 0u && dst == NULL) return P_E_LIMIT;\n"
+            + elements
+            + mutable
+            + "  *count = n;\n  (void)i;\n  return st;\n}\n"
+        )
+        if self.aligned:
+            body = _aligned_calls(body)
+        wrapper = self._decode_wrapper(
+            f"int {public}(const uint8_t *in, size_t len, {sink} *dst, size_t cap, size_t *count)",
+            f"{inner}(&r, dst, cap, &n)",
+            "  size_t n = 0;\n",
+            "  *count = n;\n",
+        )
+        return public, proto, body + wrapper
+
+    def _decode_wrapper(self, signature: str, call: str, locals_: str, done: str) -> str:
+        """A public decoder: the rule's reader over `in`, `call` on it, then what may follow
+        the value -- under COER nothing (X.696 8.1), under PER only its zero padding to an octet
+        (X.691 11.1) -- and `done` once all of it holds."""
+        if self.byte:
+            return (
+                f"{signature} {{\n  {self.R} r;\n  int st;\n{locals_}"
+                f"  r.p = in; r.end = in + len;\n"
+                f"  st = {call};\n  if (st != P_OK) return st;\n"
+                f"  if (r.p != r.end) return P_E_MALFORMED; /* nothing may follow */\n"
+                f"{done}  return P_OK;\n}}\n"
+            )
+        return (
+            f"{signature} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{locals_}"
+            f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
+            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;\n"
+            f"  st = {call};\n  if (st != P_OK) return st;\n"
+            f"  used = r.pos == 0u ? 8u : (r.pos + 7u) & ~(size_t)7u;\n"
+            f"  if (used != r.len) return P_E_MALFORMED;\n"
+            f"  if (r.pos & 7u) {{\n"
+            f"    uint8_t last = in[len - 1u];\n"
+            f"    if ((uint8_t)(last << (r.pos & 7u)) != 0u) return P_E_MALFORMED;\n"
+            f"  }} else if (r.pos == 0u && in[0] != 0u) return P_E_MALFORMED;\n"
+            f"{done}  return P_OK;\n}}\n"
+        )
+
     # -- functions per constructed type ----------------------------------------------------------
 
     # The cursor lives in a LOCAL copy (`ws`/`rs`) for the whole function, and `w`/`r` point at
@@ -1679,12 +1752,14 @@ class _Emitter:
             )
         if bits:
             out.append(self._put_bits(bits))
-        for m in root:
+
+        def code_of(m: CMember) -> str:
             code = self._enc_member(m, f"v->{m.field}")
             if m.optional or m.default:
-                out.append(f"  if ({self._present(m)}) {{\n{_indent(code)}  }}\n")
-            else:
-                out.append(code)
+                return f"  if ({self._present(m)}) {{\n{_indent(code)}  }}\n"
+            return code
+
+        out += self._with_runs(root, code_of, "enc")
         if slots:
             out.append("  if (x_any) {\n" + _indent(self._enc_additions(c, slots, flags)) + "  }\n")
         return "".join(out)
@@ -1830,21 +1905,23 @@ class _Emitter:
                 )
         if targets:
             out.append(self._get_bits(targets))
-        for m in root:
+
+        def code_of(m: CMember) -> str:
             code = self._dec_member(m, f"v->{m.field}")
             if m.optional:
-                out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
-            elif m.default:
+                return f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n"
+            if m.default:
                 # Present and equal is the second spelling a canonical encoding never writes
                 # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.
                 eq = _default_eq(self.m, m, f"v->{m.field}")
-                out.append(
+                return (
                     f"  if (d_{m.field}) {{\n{_indent(code)}"
                     f"    if ({eq}) return P_E_MALFORMED;\n"
                     f"  }} else {{\n    v->{m.field} = {m.default_sym};\n  }}\n"
                 )
-            else:
-                out.append(code)
+            return code
+
+        out += self._with_runs(root, code_of, "dec")
         if c.extensible:
             out.append("  if (x_ext) {\n" + _indent(self._dec_additions(c, slots)) + "  }\n")
         return "".join(out)
@@ -2284,41 +2361,17 @@ class _Emitter:
                 out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
             out.append("  (void)i;\n")
             return "".join(out)
-        t = self.t()
-        if self.rule == COER:
-            out.append(
-                f"  {{\n    uint64_t {t};\n    st = P_oer_get_uvar(r, &{t});\n"
-                f"    if (st != P_OK) return st;\n"
-                f"    if ({t} > (uint64_t)SIZE_MAX) return P_E_LIMIT;\n"
-                f"    v->n = (size_t){t};\n  }}\n"
-            )
-        else:
-            out.append(self._per_get_length("v->n", low, high))
-        if low:
-            out.append(f"  if (v->n < {low}u) return P_E_MALFORMED;\n")
-        if root_high is not None:
-            out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
-        # A hostile count must not reserve arena memory the input cannot fill. An element of at
-        # least one bit (UPER) or one octet (COER) bounds the count by the input left. One that
-        # can encode in no bits bounds nothing -- ten empty elements are a valid encoding of a
-        # count of ten -- so only the SIZE upper bound checked above can, and without one the
-        # type is refused at generation time.
-        if self._min_bits(c.element) == 0:
-            if high is None:
-                raise Asn1Error(
-                    f"cgen: {c.cname}'s element can encode in zero bits, so a count "
-                    f"is not bounded by the input; this compiler refuses it"
-                )
-        elif self.rule == COER:
-            out.append("  if (v->n > (size_t)(r->end - r->p)) return P_E_TRUNC;\n")
-        else:
-            out.append("  if (v->n > r->len - r->pos) return P_E_TRUNC;\n")
+        out.append(self._seqof_count(c, "v->n"))
         out.append(
             f"  v->v = NULL;\n  if (v->n) {{\n"
             f"    v->v = ({elem} *)P_alloc(a, v->n, sizeof({elem}), _Alignof({elem}));\n"
             f"    if (v->v == NULL) return P_E_LIMIT;\n  }}\n"
-            f"  for (i = 0; i < v->n; i++) {{\n"
         )
+        grouped = self._grouped_ints(c, "v->v", "v->n")
+        if grouped is not None:
+            out.append(grouped)
+            return "".join(out)
+        out.append("  for (i = 0; i < v->n; i++) {\n")
         if not c.setof:
             out.append(_indent(self._dec_member(c.element, "v->v[i]")))
             out.append("  }\n")
@@ -2344,6 +2397,176 @@ class _Emitter:
             "      prev = at;\n      prev_len = here;\n    }\n  }\n"
         )
         return "".join(out)
+
+    def _group_shape(self, c: CType):
+        """IF-5c's proof that SEQUENCE OF `c`'s elements are one fixed-width field each, read as
+        a run: `("oer", octets, signed)` for a COER integer word (X.696 10.3, 10.4), `("per",
+        bits, low, span)` for a PER constrained whole number in a bit-field (X.691 13.2.6,
+        11.5.7.1 -- APER's below 256 values only, its wider forms being octet-aligned). None
+        where the schema proves no such width -- an extensible constraint, a bound missing, a
+        SET OF (whose order a run would not check), a byte rule -- and the per-element path
+        runs, as it always did."""
+        from .oer import _integer_form
+        from .per import _value_bounds
+
+        m = c.element
+        k = m.kind
+        if c.setof or m.pointer or m.recursive or k.kind != "int":
+            return None
+        if self.rule == COER:
+            width, signed = _integer_form(k.asn1)
+            return None if width is None else ("oer", width, signed)
+        if not self.per:
+            return None
+        (low, high), ext = _value_bounds(k.asn1)
+        if ext or low is None or high is None or high == low:
+            return None
+        span = high - low
+        if span.bit_length() > 57 or (self.aligned and span + 1 > 255):
+            return None
+        return ("per", span.bit_length(), low, span)
+
+    def _grouped_ints(self, c: CType, array: str, count: str) -> str | None:
+        """The run `_group_shape` proves, decoded into `array[0..count)`: its length checked
+        against the input ONCE, where the per-element path checked each field -- the hoisted
+        bound -- then each field read without a test of its own. Under PER a big-endian window
+        of 64 bits at the cursor holds (64 - 7) // w whole w-bit fields, which come out by
+        shifts, so a load serves several elements (the grouped decode). Every value is held to
+        its range exactly as one at a time; a truncation is answered before any field is
+        read."""
+        shape = self._group_shape(c)
+        if shape is None:
+            return None
+        k = c.element.kind
+        if shape[0] == "oer":
+            _kind, width, signed = shape
+            load = f"P_load_be(q, {width})"
+            if signed:
+                bits = 8 * width
+                load = (
+                    f"(int64_t)(({load} ^ ((uint64_t)1 << {bits - 1})) - ((uint64_t)1 << {bits - 1}))"
+                    if bits < 64
+                    else f"(int64_t){load}"
+                )
+            return (
+                f"  /* IF-5c: {width}-octet words, the run's length checked once */\n"
+                f"  if ({count} > (size_t)(r->end - r->p) / {width}u) return P_E_TRUNC;\n"
+                f"  {{\n    const uint8_t *q = r->p;\n"
+                f"    for (i = 0; i < {count}; i++, q += {width}) {{\n"
+                f"      {k.ctype} t = ({k.ctype}){load};\n"
+                + _indent(_indent(self._int_check(k, "t", "P_E_MALFORMED")))
+                + f"      {array}[i] = t;\n    }}\n    r->p = q;\n  }}\n"
+            )
+        _kind, w, low, span = shape
+        per_window = (64 - 7) // w
+        check = "" if span == (1 << w) - 1 else f"        if (t > {span}u) return P_E_MALFORMED;\n"
+        return (
+            f"  /* IF-5c: {w}-bit fields, {per_window} to a window, the run's length checked once */\n"
+            f"  if ({count} > (r->len - r->pos) / {w}u) return P_E_TRUNC;\n"
+            f"  {{\n    size_t pos = r->pos;\n"
+            f"    for (i = 0; i < {count};) {{\n"
+            f"      size_t byte = pos >> 3;\n"
+            f"      size_t run = {count} - i < {per_window}u ? {count} - i : {per_window}u;\n"
+            f"      uint64_t win = byte + 8u <= r->nbytes ? P_be64(r->base + byte)\n"
+            f"                                            : P_window(r->base, r->nbytes, byte);\n"
+            f"      win <<= pos & 7u;\n      pos += run * {w}u;\n"
+            f"      for (; run > 0u; run--, i++) {{\n"
+            f"        uint64_t t = win >> {64 - w}u;\n        win <<= {w}u;\n"
+            + check
+            + f"        {array}[i] = ({k.ctype})(t + (uint64_t)({_c_int(low)}));\n"
+            f"      }}\n    }}\n    r->pos = pos;\n  }}\n"
+        )
+
+    def _seqof_count(self, c: CType, n: str) -> str:
+        """A SEQUENCE OF's count read into `n` (X.696 19.1's quantity, X.691 20.6's length), held
+        to the SIZE and, where an element takes at least one bit, to the input left."""
+        low, high, _ext = self._count_bounds(c)
+        root_high = self._root_high(c)
+        out = []
+        t = self.t()
+        if self.rule == COER:
+            out.append(
+                f"  {{\n    uint64_t {t};\n    st = P_oer_get_uvar(r, &{t});\n"
+                f"    if (st != P_OK) return st;\n"
+                f"    if ({t} > (uint64_t)SIZE_MAX) return P_E_LIMIT;\n"
+                f"    {n} = (size_t){t};\n  }}\n"
+            )
+        else:
+            out.append(self._per_get_length(n, low, high))
+        if low:
+            out.append(f"  if ({n} < {low}u) return P_E_MALFORMED;\n")
+        if root_high is not None:
+            out.append(f"  if ({n} > {root_high}u) return P_E_MALFORMED;\n")
+        # A hostile count must not reserve arena memory the input cannot fill. An element of at
+        # least one bit (UPER) or one octet (COER) bounds the count by the input left. One that
+        # can encode in no bits bounds nothing -- ten empty elements are a valid encoding of a
+        # count of ten -- so only the SIZE upper bound checked above can, and without one the
+        # type is refused at generation time.
+        if self._min_bits(c.element) == 0:
+            if high is None:
+                raise Asn1Error(
+                    f"cgen: {c.cname}'s element can encode in zero bits, so a count "
+                    f"is not bounded by the input; this compiler refuses it"
+                )
+        elif self.rule == COER:
+            out.append(f"  if ({n} > (size_t)(r->end - r->p)) return P_E_TRUNC;\n")
+        else:
+            out.append(f"  if ({n} > r->len - r->pos) return P_E_TRUNC;\n")
+        return "".join(out)
+
+    # IF-5c: a run of fixed-size fields checked once -------------------------------------------
+
+    def _need(self, n) -> str:
+        """An encoder's space test for `n` octets, or nothing inside a run tested as one."""
+        return "" if getattr(self, "_hoisted", False) else f"  P_NEED(w, {n});\n"
+
+    def _have(self, n) -> str:
+        """A decoder's truncation test for `n` octets, or nothing inside a run tested as one."""
+        return "" if getattr(self, "_hoisted", False) else f"  P_HAVE(r, {n});\n"
+
+    def _fixed_octets(self, m: CMember):
+        """The octets every encoding of member `m` takes under this byte rule -- a BOOLEAN's
+        one (COER), a fixed OCTET STRING's size, a fixed-width integer word (X.696 10.3, 10.4;
+        the byte rule's width) -- when it is always present; None otherwise."""
+        from .oer import _integer_form
+
+        k = m.kind
+        if not self.byte or m.optional or m.default or m.pointer or m.addition is not None:
+            return None
+        if k.kind == "octfix":
+            return k.size
+        if k.kind == "bool" and self.rule == COER:
+            return 1
+        if k.kind == "int":
+            return _integer_form(k.asn1)[0] if self.rule == COER else _byte_rule_width(k)
+        return None
+
+    def _with_runs(self, members, code_of, direction: str) -> list[str]:
+        """Each member's code, a run of two or more consecutive fixed-size members preceded by
+        ONE test for the run's octets and its members' own tests left out: the bound the schema
+        derives proves each access inside the run safe, and nothing is hoisted past a member it
+        does not prove (an OPTIONAL one, a variable-size one). A run's truncation, or lack of
+        space, is answered before its first field is read or written."""
+        out = []
+        i = 0
+        while i < len(members):
+            j, total = i, 0
+            while j < len(members) and self._fixed_octets(members[j]) is not None:
+                total += self._fixed_octets(members[j])
+                j += 1
+            if j - i >= 2 and total > 0:
+                test = "P_NEED(w" if direction == "enc" else "P_HAVE(r"
+                out.append(f"  {test}, {total}u); /* IF-5c: {j - i} fixed fields, one test */\n")
+                self._hoisted = True
+                try:
+                    out += [code_of(m) for m in members[i:j]]
+                finally:
+                    self._hoisted = False
+                i = j
+            else:
+                out.append(code_of(members[i]))
+                i += 1
+        return out
 
     def _in_sub_member(self, m: CMember, lv: str) -> str:
         self._in_sub = True
@@ -2634,7 +2857,7 @@ class _Emitter:
                 + f"  w->p += {lv}.n;\n"
             )
         if k.kind == "bool":
-            return f"  P_NEED(w, 1);\n  *w->p++ = {lv} ? 0xFFu : 0x00u;\n"
+            return self._need(1) + f"  *w->p++ = {lv} ? 0xFFu : 0x00u;\n"
         if k.kind == "enum":
             # 11.3/11.4: an enumerator's NUMBER, one octet for 0..127, else a count octet (top
             # bit set) and the number SIGNED in the fewest octets. An extensible type also carries
@@ -2651,9 +2874,7 @@ class _Emitter:
                 f"    P_store_be(w->p, (uint64_t){value}, k);\n    w->p += k;\n  }}\n"
             )
         if k.kind == "octfix":
-            return (
-                f"  P_NEED(w, {k.size});\n  memcpy(w->p, {lv}.b, {k.size});\n  w->p += {k.size};\n"
-            )
+            return self._need(k.size) + f"  memcpy(w->p, {lv}.b, {k.size});\n  w->p += {k.size};\n"
         if k.kind == "octvar":
             return (
                 self._size_check(k, lv, "P_E_VALUE")
@@ -2667,8 +2888,9 @@ class _Emitter:
             check = self._int_check(k, lv)
             if width is not None:
                 return (
-                    check + f"  P_NEED(w, {width});\n"
-                    f"  P_store_be(w->p, (uint64_t){lv}, {width});\n  w->p += {width};\n"
+                    check
+                    + self._need(width)
+                    + f"  P_store_be(w->p, (uint64_t){lv}, {width});\n  w->p += {width};\n"
                 )
             if signed:
                 return (
@@ -2737,7 +2959,7 @@ class _Emitter:
             )
         if k.kind == "bool":
             return (
-                f"  P_HAVE(r, 1);\n  if (r->p[0] != 0x00u && r->p[0] != 0xFFu) "
+                self._have(1) + f"  if (r->p[0] != 0x00u && r->p[0] != 0xFFu) "
                 f"return P_E_MALFORMED;\n  {lv} = r->p[0] ? 1u : 0u;\n  r->p++;\n"
             )
         if k.kind == "enum":
@@ -2764,9 +2986,7 @@ class _Emitter:
                 + check
             )
         if k.kind == "octfix":
-            return (
-                f"  P_HAVE(r, {k.size});\n  memcpy({lv}.b, r->p, {k.size});\n  r->p += {k.size};\n"
-            )
+            return self._have(k.size) + f"  memcpy({lv}.b, r->p, {k.size});\n  r->p += {k.size};\n"
         if k.kind == "octvar":  # zero copy: the view points into the input
             return (
                 f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
@@ -2788,7 +3008,9 @@ class _Emitter:
                         else f"(int64_t){load}"
                     )
                 return (
-                    f"  {{\n    P_HAVE(r, {width});\n    {k.ctype} {t} = ({k.ctype}){load};\n"
+                    "  {\n"
+                    + _indent(self._have(width))
+                    + f"    {k.ctype} {t} = ({k.ctype}){load};\n"
                     f"    r->p += {width};\n"
                     + _indent(self._int_check(k, t, "P_E_MALFORMED"))
                     + f"    {lv} = {t};\n  }}\n"
@@ -3232,9 +3454,7 @@ class _Emitter:
                 )
             return self._enum_check(k, lv) + f"  P_NEED(w, 1);\n  *w->p++ = (uint8_t){lv};\n"
         if k.kind == "octfix":
-            return (
-                f"  P_NEED(w, {k.size});\n  memcpy(w->p, {lv}.b, {k.size});\n  w->p += {k.size};\n"
-            )
+            return self._need(k.size) + f"  memcpy(w->p, {lv}.b, {k.size});\n  w->p += {k.size};\n"
         if k.kind == "octvar":
             return (
                 self._size_check(k, lv, "P_E_VALUE")
@@ -3251,8 +3471,9 @@ class _Emitter:
                     + f"  st = P_put_intx(w, (uint64_t){lv});\n  if (st != P_OK) return st;\n"
                 )
             return (
-                self._int_check(k, lv) + f"  P_NEED(w, {width});\n"
-                f"  P_store_be(w->p, (uint64_t){lv}, {width});\n  w->p += {width};\n"
+                self._int_check(k, lv)
+                + self._need(width)
+                + f"  P_store_be(w->p, (uint64_t){lv}, {width});\n  w->p += {width};\n"
             )
         raise Asn1Error(f"cgen: {self.rname} has no encoding for {k.kind}")
 
@@ -3270,9 +3491,7 @@ class _Emitter:
                 k, lv, "P_E_MALFORMED"
             )
         if k.kind == "octfix":
-            return (
-                f"  P_HAVE(r, {k.size});\n  memcpy({lv}.b, r->p, {k.size});\n  r->p += {k.size};\n"
-            )
+            return self._have(k.size) + f"  memcpy({lv}.b, r->p, {k.size});\n  r->p += {k.size};\n"
         if k.kind == "octvar":  # zero copy
             return (
                 f"  {{\n    uint64_t {t};\n    st = P_get_intx(r, &{t});\n"
@@ -3297,7 +3516,8 @@ class _Emitter:
                     f"((uint64_t)1 << {bits - 1}))"
                 )
             return (
-                f"  P_HAVE(r, {width});\n  {lv} = ({k.ctype}){load};\n  r->p += {width};\n"
+                self._have(width)
+                + f"  {lv} = ({k.ctype}){load};\n  r->p += {width};\n"
                 + self._int_check(k, lv, "P_E_MALFORMED")
             )
         raise Asn1Error(f"cgen: {self.rname} has no decoding for {k.kind}")
@@ -3370,6 +3590,44 @@ class _Emitter:
         if high is not None:
             tests.append(f"{lv}.n > {high}u")
         return f"  if ({' || '.join(tests)}) return {status};\n" if tests else ""
+
+
+#: The C types a typed sink may be (IF-5c).
+_SINK_TYPES = (
+    "int8_t",
+    "int16_t",
+    "int32_t",
+    "int64_t",
+    "uint8_t",
+    "uint16_t",
+    "uint32_t",
+    "uint64_t",
+)
+
+
+def _check_sink(c: CType, name: str, sink: str) -> None:
+    """Refuse a typed sink the schema does not prove: a root that is no SEQUENCE OF INTEGER, or a
+    sink type some value of the element's type would not fit."""
+    from .constraints import Extensible
+
+    if sink not in _SINK_TYPES:
+        raise Asn1Error(f"cgen: a typed sink is one of {', '.join(_SINK_TYPES)}, not {sink!r}")
+    m = c.element
+    if c.kind != "seqof" or c.setof or m is None or m.kind.kind != "int" or m.pointer:
+        raise Asn1Error(f"cgen: root {name} is no SEQUENCE OF INTEGER, so it has no typed sink")
+    k = m.kind
+    lo, hi = _ctype_range(k.ctype)
+    constraint = getattr(k.asn1, "constraint", None)
+    if constraint is not None and not isinstance(constraint, Extensible):
+        low, high = constraint.value_bounds()
+        lo = low if low is not None else lo
+        hi = high if high is not None else hi
+    slo, shi = _ctype_range(sink)
+    if lo < slo or hi > shi:
+        raise Asn1Error(
+            f"cgen: a {sink} sink for {name} would not hold every element ({lo}..{hi}); "
+            f"choose a sink of at least that range"
+        )
 
 
 def _holds_set_of(k: CType, seen=None) -> bool:
@@ -3860,8 +4118,12 @@ class CSource:
     links: tuple[str, ...] = ()
 
 
-def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) -> CSource:
-    """Compile `roots` (type names in `types`) to C for every rule in `rules`."""
+def generate(
+    types: dict, roots, *, prefix: str, rules, equality: bool = False, sinks=None
+) -> CSource:
+    """Compile `roots` (type names in `types`) to C for every rule in `rules`. `sinks` maps a
+    root that is a SEQUENCE OF INTEGER to a C integer type: each PER and COER rule then also
+    decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c)."""
     if not prefix or not prefix.replace("_", "").isalnum():
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
     from .cgen_der import DER, DER_IO, DerEmitter
@@ -3894,6 +4156,16 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
             if isinstance(e, DerEmitter):  # DER in, beside BER in
                 entry.append(f"{prefix}der_decode_der_{c.cname}")
                 proto += e.extra_prototypes(c)
+    sink_bodies = []  # IF-5c: the typed sinks' entry points, declared with the rest
+    for name, sink in (sinks or {}).items():
+        if name not in model.roots:
+            raise Asn1Error(f"cgen: a typed sink names {name!r}, which is no root")
+        for e in emitters:
+            if e.rule in (COER, UPER, APER):
+                public, sig, code = e.sink_entry(name, sink)
+                entry.append(public)
+                proto.append(sig)
+                sink_bodies.append(code)
     guard = f"{prefix.upper()}H"
     up = prefix.upper()
     statuses = (
@@ -3932,6 +4204,7 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     for e in emitters:
         bodies += e.bodies()
         bodies += e.entry_points()
+    bodies += sink_bodies
     body = []
     for e in emitters:
         body += e.prototypes()

@@ -289,6 +289,43 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-5c: grouped fixed-width decode, hoisted bounds, typed sinks.** The October
+  assessment's decode work (`research/BCIR_GEMPLUS_ASN1_ML_PERFORMANCE_2026-10-10.md` §2), each
+  applied only where the schema proves it and refused (left on the old path) where it does not:
+  - **Grouped decode.** A SEQUENCE OF whose elements are one fixed-width field each -- a PER
+    constrained whole number in a bit-field (APER's below 256 values only), a COER integer word
+    -- is read as a run: its length checked against the input once, then under PER a 64-bit
+    window at the cursor yields (64 - 7) // w fields by shifts, under COER the words load
+    without a test each. Every element is held to its range exactly as before. An extensible
+    constraint, a SET OF (whose order a run would not check), APER's octet-aligned forms and the
+    byte rule keep the per-element path.
+  - **Hoisted bounds.** Two or more consecutive always-present fixed-size fields of a SEQUENCE
+    under COER or the byte rule (a BOOLEAN, a fixed OCTET STRING, a fixed-width integer word)
+    take ONE `P_HAVE`/`P_NEED` for the run; an OPTIONAL, DEFAULT or variable-size member ends it.
+  - **Typed sinks.** `generate(..., sinks={root: ctype})` adds `<rule>_decode_<T>_into` for a
+    SEQUENCE OF INTEGER root under COER, UPER and APER: the elements written straight into the
+    caller's array of that C type, with no arena and no intermediate array of the element's own
+    type. Its contract is in the code: capacity, no overlap with the input, nothing past `cap`,
+    `*count` set only on success. A sink type too narrow for the element's range, or a root that
+    is no SEQUENCE OF INTEGER, is refused at generation.
+  - **What changes for a refused input:** a run's truncation (or lack of space) is answered
+    before its first field is read, so an input both truncated and out of range inside a run now
+    reads as truncated; every refusal is kept.
+  - **Held:** `test_asn1_if5.py` (the oracle's octets for 1-, 2- and 8-octet words and 3-, 8-, 9-,
+    11- and 41-bit fields, every proper prefix a truncation, ranges refused inside a run, what is
+    not proven not grouped, the hoisted tests exactly where proven, the sink's values, limit and
+    refusals, a sanitized campaign); IF-3's cgen differential runs every compiled corpus type
+    over the new paths.
+  - **Indicative timing** (wall time, a shared virtualized 2.1 GHz Xeon, `-O2`, best of 15 x
+    200 decodes of 4096 elements, the same octets and values through the per-element and the
+    grouped path; not a claim, `INDICATIVE` in the GEM+ sense): UPER 9-bit fields 5683 -> 3429 ns,
+    3-bit 5132 -> 2152 ns, 16-bit 4421 -> 3772 ns; COER 2-octet words 2426 -> 1935 ns and 2435 ->
+    1223 ns, 1-octet 1825 -> 1420 ns.
+  - **Faults.** `if5.json` IF5-C1 to C9, every one RED. Two first drafts missed and were
+    replaced: dropping a signed word's sign extension changes nothing (the element's C type is
+    always the word's width, so the narrowing conversion already yields the value), and grouping
+    APER's 256-value field slipped past every run that started octet-aligned -- runs starting
+    mid-octet (`K`) now cover it.
 - **2026-12-12 — IF-5b: cgen's DER out, BER in.** `bcir/asn1/cgen_der.py` adds X.690's rule to
   cgen, `der`: its encoder writes DER, `<prefix>der_decode_<T>` reads BER, and
   `<prefix>der_decode_der_<T>` reads DER alone (BER's reading, then the value's DER compared with

@@ -553,3 +553,267 @@ def test_a_constructed_null_is_no_null():
         return
     assert run([f"dec der {_ARENA} 3005800001017f"])[0].split()[2] == primitive
     assert run([f"dec der {_ARENA} 3005a0000101ff"])[0].startswith("ERR")
+
+
+# --- IF-5c: grouped fixed-width decode, hoisted bounds, typed sinks ------------------------------
+
+_GROUP_SRC = """G DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+A ::= SEQUENCE (SIZE (0..1000)) OF INTEGER (0..259)
+B ::= SEQUENCE OF INTEGER (-5..1000)
+C ::= SEQUENCE (SIZE (3)) OF INTEGER (0..7)
+D ::= SEQUENCE OF INTEGER (0..1099511627775)
+E ::= SEQUENCE OF INTEGER (-100..100)
+F ::= SEQUENCE OF INTEGER (0..255)
+X ::= SEQUENCE OF INTEGER (0..7, ...)
+S ::= SET OF INTEGER (0..7)
+K ::= SEQUENCE { b BOOLEAN, l SEQUENCE (SIZE (3)) OF INTEGER (0..255),
+  m SEQUENCE (SIZE (2)) OF INTEGER (0..7), n SEQUENCE (SIZE (2)) OF INTEGER (-100..100) }
+H ::= SEQUENCE { a INTEGER (0..255), b BOOLEAN, c OCTET STRING (SIZE (4)),
+  d INTEGER (-1000..1000), e INTEGER (0..4294967295), o INTEGER (0..7) OPTIONAL,
+  f INTEGER (0..65535), g BOOLEAN }
+END
+"""
+#: Each grouped root: its element bounds and how many elements a value carries at most.
+_GROUP_BOUNDS = {
+    "A": (0, 259, 300),
+    "B": (-5, 1000, 60),
+    "C": (0, 7, 3),
+    "D": (0, 2**40 - 1, 40),
+    "E": (-100, 100, 50),
+    "F": (0, 255, 70),
+}
+
+
+def _group_values(root: str) -> list:
+    import random
+
+    low, high, most = _GROUP_BOUNDS[root]
+    rng = random.Random(len(root) * 31 + most)
+    counts = [3] * 4 if root == "C" else [0, 1, most, rng.randrange(2, most)]
+    values = [[rng.randint(low, high) for _ in range(n)] for n in counts]
+    if values[2]:
+        values[2][0], values[2][-1] = low, high  # both bounds in the run
+    return values
+
+
+def _group_codecs():
+    from bcir.asn1.cgen import APER, UPER
+    from bcir.asn1.cgen import COER as CGEN_COER
+
+    return [CGEN_COER, UPER, APER]
+
+
+def test_cgens_grouped_runs_read_what_the_oracle_writes():
+    """IF-5c's grouped decode: a SEQUENCE OF whose elements the schema proves to be one fixed
+    -width field each -- a PER bit-field of 3, 8, 9, 11 or 41 bits, a COER word of 1, 2 or 8
+    octets, signed or not -- is read as a run, its length checked once and each element held to
+    its range. cgen's codecs write the oracle's octets and read them back to themselves, and
+    every proper prefix is a truncation (ERR 2), as on the per-element path."""
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    types = compile_module(_GROUP_SRC, "g.asn1").module.types
+    oracle = {
+        "coer": lambda k, v: oer.encode_oer(k, v, rules=COER),
+        "uper": lambda k, v: per.encode_per(k, v),
+        "aper": lambda k, v: per.encode_per(k, v, variant=A),
+    }
+    for root in _GROUP_BOUNDS:
+        values = _group_values(root)
+        run = _schema_codec(_GROUP_SRC, root, _group_codecs(), values)
+        if run is None:
+            return  # no C compiler on this host
+        for index, value in enumerate(values):
+            for rule, write in oracle.items():
+                want = write(types[root], value).hex()
+                assert run([f"enc {rule} {index}"]) == [f"OK {want}"], (root, rule, index)
+                (got,) = run([f"dec {rule} {_ARENA} {want}"])
+                assert got.split()[2] == want, (root, rule, got)
+                cuts = run(
+                    [f"dec {rule} {_ARENA} {want[: 2 * n] or '-'}" for n in range(len(want) // 2)]
+                )
+                assert all(c == "ERR 2" for c in cuts), (root, rule, index, cuts)
+    # Runs that start mid-octet, after a BOOLEAN: a window's bit offset, and APER's 256-value
+    # field, which aligns where a 255-value one does not.
+    values = [
+        {"b": True, "l": [0, 255, 7], "m": [7, 1], "n": [-100, 100]},
+        {"b": False, "l": [1, 2, 3], "m": [0, 0], "n": [0, -1]},
+    ]
+    run = _schema_codec(_GROUP_SRC, "K", _group_codecs(), values)
+    for index, value in enumerate(values):
+        for rule, write in oracle.items():
+            want = write(types["K"], value).hex()
+            assert run([f"enc {rule} {index}"]) == [f"OK {want}"], ("K", rule, index)
+            assert run([f"dec {rule} {_ARENA} {want}"])[0].split()[2] == want, ("K", rule)
+
+
+def test_cgens_grouped_runs_refuse_an_element_out_of_range():
+    """An element past its range is refused inside the run exactly as one at a time: A's 9-bit
+    field holding 300 (UPER), its 2-octet word holding 300 (COER), E's word holding -101."""
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    bits = (1 << 9) | 300  # UPER: a 10-bit count of 1, then the 9-bit field 300
+    uper_a = (bits << 5).to_bytes(3, "big").hex()
+    for root, rule, octets in (
+        ("A", "uper", uper_a),
+        ("A", "coer", "0101012c"),
+        ("E", "coer", "01019b"),
+    ):
+        run = _schema_codec(_GROUP_SRC, root, _group_codecs(), [[]])
+        if run is None:
+            return
+        assert run([f"dec {rule} {_ARENA} {octets}"]) == ["ERR 3"], (root, rule, octets)
+
+
+def test_cgen_groups_only_what_the_schema_proves():
+    """The proof is the schema's: an extensible constraint (X), a SET OF (S, whose order a run
+    would not check), an APER field of 256 values or more (A, B, D, F), and a byte rule get the
+    per-element path."""
+    from bcir.asn1.cgen import APER, UPER, generate
+    from bcir.asn1.cgen import COER as CGEN_COER
+
+    types = compile_module(_GROUP_SRC, "g.asn1").module.types
+
+    def grouped(root, rule) -> bool:
+        return "IF-5c: " in generate(types, [root], prefix="t_", rules=[rule]).source
+
+    for root in ("A", "B", "C", "D", "E", "F"):
+        assert grouped(root, CGEN_COER) and grouped(root, UPER), root
+    assert [r for r in ("A", "B", "C", "D", "E", "F") if grouped(r, APER)] == ["C", "E"]
+    for root in ("X", "S"):
+        assert not any(grouped(root, r) for r in (CGEN_COER, UPER, APER)), root
+
+
+def test_cgen_hoists_a_fixed_runs_test_and_no_further():
+    """Five fixed COER fields (1 + 1 + 4 + 2 + 4 octets) take one test of 12 octets, the two after
+    the OPTIONAL member one of 3; the OPTIONAL member is no part of a run. The value with and
+    without it round-trips, and every proper prefix is a truncation."""
+    from bcir.asn1.cgen import generate
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    types = compile_module(_GROUP_SRC, "g.asn1").module.types
+    source = generate(types, ["H"], prefix="t_", rules=_group_codecs()[:1]).source
+    tests = sorted(line.strip() for line in source.splitlines() if "fixed fields, one test" in line)
+    assert tests == [
+        "T_HAVE(r, 12u); /* IF-5c: 5 fixed fields, one test */",
+        "T_HAVE(r, 3u); /* IF-5c: 2 fixed fields, one test */",
+        "T_NEED(w, 12u); /* IF-5c: 5 fixed fields, one test */",
+        "T_NEED(w, 3u); /* IF-5c: 2 fixed fields, one test */",
+    ], tests
+    base = {"a": 7, "b": True, "c": b"abcd", "d": -1000, "e": 4294967295, "f": 65535, "g": False}
+    values = [base, {**base, "o": 7}]
+    run = _schema_codec(_GROUP_SRC, "H", _group_codecs(), values)
+    if run is None:
+        return
+    for index, value in enumerate(values):
+        want = oer.encode_oer(types["H"], value, rules=COER).hex()
+        assert run([f"enc coer {index}"]) == [f"OK {want}"], index
+        assert run([f"dec coer {_ARENA} {want}"])[0].split()[2] == want
+        cuts = run([f"dec coer {_ARENA} {want[: 2 * n] or '-'}" for n in range(len(want) // 2)])
+        assert all(c == "ERR 2" for c in cuts), cuts
+
+
+_SINK_DRIVER = r"""#include <stdio.h>
+#include <string.h>
+#include "t_codec.h"
+static int nibble(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
+int main(void) {
+  static char line[1 << 16];
+  static uint8_t in[1 << 15];
+  static uint32_t dst[1 << 12];
+  while (fgets(line, sizeof line, stdin)) {
+    char rule[8], hex[1 << 15];
+    long cap;
+    size_t n = 0, k, count = 0;
+    int st;
+    if (sscanf(line, "%7s %ld %32767s", rule, &cap, hex) != 3) { puts("ERR usage"); continue; }
+    if (!strcmp(hex, "-")) hex[0] = 0;
+    for (k = 0; hex[k] && hex[k + 1]; k += 2) in[n++] = (uint8_t)(nibble(hex[k]) << 4 | nibble(hex[k + 1]));
+    memset(dst, 0xA5, sizeof dst);
+    if (!strcmp(rule, "coer")) st = t_coer_decode_A_into(in, n, cap < 0 ? NULL : dst, cap < 0 ? 5 : (size_t)cap, &count);
+    else if (!strcmp(rule, "uper")) st = t_uper_decode_A_into(in, n, dst, (size_t)cap, &count);
+    else st = t_aper_decode_A_into(in, n, dst, (size_t)cap, &count);
+    if (st) { printf("ERR %d %s\n", st, dst[cap > 0 ? cap : 0] == 0xA5A5A5A5u ? "untouched" : "written"); continue; }
+    printf("OK %zu", count);
+    for (k = 0; k < count; k++) printf(" %u", dst[k]);
+    puts("");
+  }
+  return 0;
+}
+"""
+
+
+def test_a_typed_sink_takes_the_elements_into_the_callers_array():
+    """`<rule>_decode_A_into` writes A's elements into a uint32_t array, with no arena and no
+    uint16_t intermediate: the oracle's values, for every rule; a capacity short of the count
+    answers P_E_LIMIT and writes nothing past it; a NULL array for a non-empty value answers
+    P_E_LIMIT; a trailing octet is refused as the arena decoder refuses it. Generation refuses
+    a sink type too narrow for the element's range, a root that is no SEQUENCE OF INTEGER, and a
+    type that is not a C integer."""
+    import os
+    import subprocess
+    import tempfile
+
+    from bcir.asn1.cgen import generate
+    from bcir.toolchain import host_c_compiler
+
+    types = compile_module(_GROUP_SRC, "g.asn1").module.types
+    for bad in ({"H": "uint32_t"}, {"A": "uint8_t"}, {"A": "float"}, {"Q": "uint32_t"}):
+        try:
+            generate(types, ["A", "H"], prefix="t_", rules=_group_codecs(), sinks=bad)
+        except Asn1Error:
+            continue
+        raise AssertionError(f"a typed sink {bad} was generated")
+    cc = host_c_compiler()
+    if cc is None:
+        return
+    out = generate(types, ["A"], prefix="t_", rules=_group_codecs(), sinks={"A": "uint32_t"})
+    assert {"t_coer_decode_A_into", "t_uper_decode_A_into", "t_aper_decode_A_into"} <= set(
+        out.entry_points
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in (
+            (out.header_name, out.header),
+            ("t.c", out.source),
+            ("m.c", _SINK_DRIVER),
+        ):
+            with open(os.path.join(tmp, name), "w") as f:
+                f.write(body)
+        binary = os.path.join(tmp, "sink")
+        built = subprocess.run(
+            [cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp,
+             os.path.join(tmp, "m.c"), os.path.join(tmp, "t.c"), "-o", binary],
+            capture_output=True, text=True, timeout=300,
+        )  # fmt: skip
+        assert built.returncode == 0, built.stderr[-2000:]
+        values = _group_values("A")
+        writers = {
+            "coer": lambda v: oer.encode_oer(types["A"], v, rules=COER),
+            "uper": lambda v: per.encode_per(types["A"], v),
+            "aper": lambda v: per.encode_per(types["A"], v, variant=A),
+        }
+        lines, wants = [], []
+        for value in values:
+            for rule, write in writers.items():
+                data = write(value).hex() or "-"
+                lines.append(f"{rule} 4096 {data}")
+                wants.append("OK " + " ".join([str(len(value))] + [str(x) for x in value]))
+                if value:
+                    lines.append(f"{rule} {len(value) - 1} {data}")
+                    wants.append("ERR 5 untouched")
+                    lines.append(f"{rule} 4096 {data}00")
+                    wants.append("ERR 3")
+        lines.append(f"coer -1 {writers['coer'](values[1]).hex()}")
+        wants.append("ERR 5")
+        done = subprocess.run(
+            [binary], input="\n".join(lines) + "\n", capture_output=True, text=True
+        )
+        for line, want, got in zip(lines, wants, done.stdout.splitlines()):
+            assert got.startswith(want), (line, want, got)
+
+
+def test_cgens_grouped_and_hoisted_codecs_survive_a_sanitized_campaign():
+    from bcir.tests.test_asn1_if4 import _campaign
+
+    _campaign(_GROUP_SRC, "A", _group_values("A")[:3], runs=60000, aper=True)
+    base = {"a": 7, "b": True, "c": b"abcd", "d": -1000, "e": 4294967295, "f": 65535, "g": False}
+    _campaign(_GROUP_SRC, "H", [base, {**base, "o": 3}], runs=60000)

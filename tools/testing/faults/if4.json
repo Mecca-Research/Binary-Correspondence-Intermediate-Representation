@@ -1,827 +1,827 @@
 {
- "command": [
-  "@python",
-  "tools/testing/check_tests.py",
-  "bcir.tests.test_asn1_if4:test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
-  "bcir.tests.test_asn1_if4:test_generated_values_round_trip_on_every_rule",
-  "bcir.tests.test_asn1_if4:test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
-  "bcir.tests.test_asn1_if4:test_a_real_has_one_spelling_on_every_rule",
-  "bcir.tests.test_asn1_if4:test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
-  "bcir.tests.test_asn1_if4:test_the_extension_bit_is_one_only_outside_the_root",
-  "bcir.tests.test_asn1_if4:test_a_size_at_or_past_64k_is_held_on_both_sides",
-  "bcir.tests.test_asn1_if4:test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_cgens_codecs_hold_a_size_at_or_past_64k_too",
-  "bcir.tests.test_asn1_if4:test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-  "bcir.tests.test_asn1_if4:test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
-  "bcir.tests.test_asn1_if4:test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
-  "bcir.tests.test_asn1_if4:test_cgens_open_type_codecs_survive_a_sanitized_campaign",
-  "bcir.tests.test_asn1_if4:test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_two_roots_that_name_one_type_share_one_codec",
-  "bcir.tests.test_asn1_if4:test_cgens_set_codecs_survive_a_sanitized_campaign",
-  "bcir.tests.test_asn1_if4:test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
-  "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
-  "bcir.tests.test_asn1_if4:test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
-  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_string_to_one_repertoire",
-  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar",
-  "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-  "bcir.tests.test_asn1_if4:test_a_bit_strings_padding_is_no_value_on_any_rail",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-  "bcir.tests.test_asn1_if4:test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
-  "bcir.tests.test_asn1_if4:test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_a_primitive_root_as_the_oracle_does",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-  "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets",
-  "bcir.tests.test_asn1_if4:test_cgen_writes_an_enumerator_past_127_in_the_long_form",
-  "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
-  "bcir.tests.test_asn1_if4:test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
- ],
- "faults": [
-  {
-   "label": "IF4-P1 a PER BIT STRING fixed past 16 bits left unaligned",
-   "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
-   "path": "bcir/asn1/per.py",
-   "old": "        if upper > 16:  # §16.10\n            writer.align()\n",
-   "new": "        if upper > 16:  # §16.10\n            pass\n"
-  },
-  {
-   "label": "IF4-P2 a PER BIT STRING's length counting octets",
-   "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
-   "path": "bcir/asn1/per.py",
-   "old": "    _encode_length_and_payload(writer, count, lower, upper, emit)  # §16.11\n",
-   "new": "    _encode_length_and_payload(writer, (count + 7) // 8, lower, upper, emit)  # §16.11\n"
-  },
-  {
-   "label": "IF4-P3 CANONICAL-PER writing a time in a spelling DER does not",
-   "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
-   "path": "bcir/asn1/per.py",
-   "old": "    if rules is PerRules.CANONICAL:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n",
-   "new": "    if False:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n"
-  },
-  {
-   "label": "IF4-P4 PER reading a REAL's second spelling",
-   "expects": "test_a_real_has_one_spelling_on_every_rule",
-   "path": "bcir/asn1/per.py",
-   "old": "        return decode_real(_decode_octet_run(reader), der=True)\n",
-   "new": "        return decode_real(_decode_octet_run(reader), der=False)\n"
-  },
-  {
-   "label": "IF4-P5 a PER RELATIVE-OID's arcs written out of order",
-   "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
-   "path": "bcir/asn1/per.py",
-   "old": "        octets = encode_relative_oid(value)\n",
-   "new": "        octets = encode_relative_oid(value[::-1])\n"
-  },
-  {
-   "label": "IF4-S1 PER reading an INTEGER's extension bit over a root value",
-   "expects": "test_the_extension_bit_is_one_only_outside_the_root",
-   "path": "bcir/asn1/per.py",
-   "old": "        if (low is None or value >= low) and (high is None or value <= high):\n",
-   "new": "        if False:\n"
-  },
-  {
-   "label": "IF4-S2 PER reading a SIZE's extension bit over a root value",
-   "expects": "test_the_extension_bit_is_one_only_outside_the_root",
-   "path": "bcir/asn1/per.py",
-   "old": "    if extended and inside:\n",
-   "new": "    if False:\n"
-  },
-  {
-   "label": "IF4-S3 PER reading a count past a SIZE bound at or past 64K",
-   "expects": "test_a_size_at_or_past_64k_is_held_on_both_sides",
-   "path": "bcir/asn1/per.py",
-   "old": "    if not extended and not inside:\n",
-   "new": "    if False:\n"
-  },
-  {
-   "label": "IF4-S4 PER writing a SIZE's extension bit from 11.9's pair, which forgets 64K",
-   "expects": "test_a_size_at_or_past_64k_is_held_on_both_sides",
-   "path": "bcir/asn1/per.py",
-   "old": "    inside = _size_inside(kind, count)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n",
-   "new": "    lower, upper, _ = _size_bounds(kind)\n    inside = count >= lower and (upper is None or count <= upper)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n"
-  },
-  {
-   "label": "IF4-O1 CANONICAL-OER reading a fixed BIT STRING's padding bit",
-   "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
-   "path": "bcir/asn1/oer.py",
-   "old": "            if rules is OerRules.CANONICAL:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n",
-   "new": "            if False:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n"
-  },
-  {
-   "label": "IF4-O2 CANONICAL-OER reading a BIT STRING's unused bit set",
-   "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
-   "path": "bcir/asn1/oer.py",
-   "old": "        if rules is OerRules.CANONICAL:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n",
-   "new": "        if False:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n"
-  },
-  {
-   "label": "IF4-O3 CANONICAL-OER writing a time in a spelling DER does not",
-   "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
-   "path": "bcir/asn1/oer.py",
-   "old": "    if rules is OerRules.CANONICAL:\n        octets = encode_utctime(value) if utc else encode_generalizedtime(value)\n",
-   "new": "    if False:\n        octets = encode_utctime(value) if utc else encode_generalizedtime(value)\n"
-  },
-  {
-   "label": "IF4-O4 OER reading a REAL's second spelling",
-   "expects": "test_a_real_has_one_spelling_on_every_rule",
-   "path": "bcir/asn1/oer.py",
-   "old": "        return decode_real(data[cursor:end], der=True), end\n",
-   "new": "        return decode_real(data[cursor:end], der=rules is OerRules.CANONICAL), end\n"
-  },
-  {
-   "label": "IF4-R1 the DER rail reading a REAL's second spelling",
-   "expects": "test_a_real_has_one_spelling_on_every_rule",
-   "path": "bcir/asn1/codec.py",
-   "old": "        return decode_real(tlv.content, der=der)\n",
-   "new": "        return decode_real(tlv.content)\n"
-  },
-  {
-   "label": "IF4-R2 a REAL's exponent one octet too wide at -2^(8k)",
-   "expects": "test_a_real_has_one_spelling_on_every_rule",
-   "path": "bcir/asn1/values.py",
-   "old": "    exponent_octets = encode_integer(exponent)\n",
-   "new": "    exponent_octets = exponent.to_bytes((exponent.bit_length() // 8) + 1, \"big\", signed=True)\n"
-  },
-  {
-   "label": "IF4-R3 a binary REAL computed through float powers",
-   "expects": "test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
-   "path": "bcir/asn1/values.py",
-   "old": "    return _binary64(sign < 0, mantissa, scale + (1, 3, 4)[base_bits] * exponent)\n",
-   "new": "    return sign * mantissa * (2**scale) * (float(base) ** exponent)\n"
-  },
-  {
-   "label": "IF4-R4 a decimal REAL past binary64 read as infinity or zero",
-   "expects": "test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
-   "path": "bcir/asn1/values.py",
-   "old": "    if math.isinf(value) or (value == 0.0 and any(c in \"123456789\" for c in _significand(text))):\n",
-   "new": "    if False:\n"
-  },
-  {
-   "label": "IF4-C1 cgen's string checks reading 11.9's pair, which forgets 64K",
-   "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
-   "path": "bcir/asn1/cgen.py",
-   "old": "        high = self._root_high(k)  # the SIZE's own bound, not §11.9's (None at or past 64K)\n",
-   "new": "        high = _high  # the SIZE's own bound, not §11.9's (None at or past 64K)\n"
-  },
-  {
-   "label": "IF4-C2 cgen's list checks reading 11.9's pair, which forgets 64K",
-   "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
-   "path": "bcir/asn1/cgen.py",
-   "old": "        return _size_root(c.asn1)[1]\n",
-   "new": "        return _size_root(c.asn1)[1] if False else None\n"
-  },
-  {
-   "label": "IF4-G1 cgen's OID check taking a leading 0x80 group",
-   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-   "path": "bcir/asn1/cgen.py",
-   "old": "    if (p[i] == 0x80u) return 0;\n",
-   "new": "    if (0) return 0;\n"
-  },
-  {
-   "label": "IF4-G2 cgen's OID check taking an unclosed subidentifier",
-   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-   "path": "bcir/asn1/cgen.py",
-   "old": "    if (i == n) return 0;\n    i++;\n",
-   "new": "    if (i == n) return 1;\n    i++;\n"
-  },
-  {
-   "label": "IF4-G3 cgen's OID check taking a twentieth group",
-   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-   "path": "bcir/asn1/cgen.py",
-   "old": "    if (i - start > 19u) return 0;\n",
-   "new": "    if (i - start > 20u) return 0;\n"
-  },
-  {
-   "label": "IF4-G4 cgen's OID check refusing 2^128 itself",
-   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-   "path": "bcir/asn1/cgen.py",
-   "old": "      if ((p[start] & 0x7Fu) > 4u) return 0;\n",
-   "new": "      if ((p[start] & 0x7Fu) >= 4u) return 0;\n"
-  },
-  {
-   "label": "IF4-G5 cgen's OID check taking an empty OBJECT IDENTIFIER",
-   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  if (n == 0u) return relative;\n",
-   "new": "  if (n == 0u) return 1;\n"
-  },
-  {
-   "label": "IF4-G6 cgen's COER OID decoder skipping the check",
-   "expects": "test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n                + _oid_check(k, lv, \"P_E_MALFORMED\")\n",
-   "new": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n"
-  },
-  {
-   "label": "IF4-G7 cgen writing a RELATIVE-OID packed as an OBJECT IDENTIFIER",
-   "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
-   "path": "bcir/asn1/cgen.py",
-   "old": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_relative_oid(value)\n",
-   "new": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_oid(value)\n"
-  },
-  {
-   "label": "IF4-G8 cgen refusing OBJECT IDENTIFIER again",
-   "expects": "test_the_codecs_cgen_compiles_round_trip_generated_values",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            return CType(\"oid\", kind)\n",
-   "new": "            raise Asn1Error(f\"cgen: {hint} is a OBJECT IDENTIFIER; this compiler translates no more\")\n"
-  },
-  {
-   "label": "IF4-H1 cgen refusing an open type again",
-   "expects": "test_the_codecs_cgen_compiles_round_trip_generated_values",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
-   "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            raise Asn1Error(f\"cgen: {hint} is an open type, which this compiler does not build\")\n"
-  },
-  {
-   "label": "IF4-H2 cgen carrying an open type as an object identifier",
-   "expects": "test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
-   "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"oid\", kind)\n"
-  },
-  {
-   "label": "IF4-S5 CANONICAL-PER reading a SET OF in any order",
-   "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
-   "path": "bcir/asn1/per.py",
-   "old": "    _require_set_of_order(kind, out, reader.variant, rules)\n    return out\n\n\ndef _require_set_of_order",
-   "new": "    return out\n\n\ndef _require_set_of_order"
-  },
-  {
-   "label": "IF4-S6 the SET OF order compared unpadded",
-   "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
-   "path": "bcir/asn1/values.py",
-   "old": "            if octets.ljust(pad, b\"\\x00\") < previous.ljust(pad, b\"\\x00\"):\n                return index\n",
-   "new": "            if octets < previous:\n                return index\n"
-  },
-  {
-   "label": "IF4-T1 cgen's SET OF selection keeping the later of two equal encodings",
-   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            \"          if (cmp >= 0) continue;\\n\"\n",
-   "new": "            \"          if (cmp > 0) continue;\\n\"\n"
-  },
-  {
-   "label": "IF4-T2 cgen's SET OF decoder reading any order",
-   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            f\"      if (i > 0u && {cmp} < 0) return P_E_MALFORMED;\\n\"\n",
-   "new": "            f\"      (void)prev_len;\\n\"\n"
-  },
-  {
-   "label": "IF4-T3 cgen's SET OF order compared length first",
-   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  size_t i, n = la > lb ? la : lb;\n  for (i = 0; i < n; i++) {\n    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;\n",
-   "new": "  size_t i, n = la > lb ? la : lb;\n  if (la != lb) return la < lb ? -1 : 1;\n  for (i = 0; i < n; i++) {\n    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;\n"
-  },
-  {
-   "label": "IF4-T4 cgen encoding a SET's components in textual order",
-   "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            for comp in _ordered(kind):\n",
-   "new": "            for comp in kind.components:\n"
-  },
-  {
-   "label": "IF4-T5 cgen defining a codec once per root, not per type",
-   "expects": "test_two_roots_that_name_one_type_share_one_codec",
-   "path": "bcir/asn1/cgen.py",
-   "old": "        for _name, c in self.m.codec_roots():\n",
-   "new": "        for c in [self.m.ctype_of(self.m.types[n], n) for n in self.m.roots]:\n"
-  },
-  {
-   "label": "IF4-D1 cgen reading a DEFAULT's second spelling",
-   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.\n                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                out.append(\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n",
-   "new": "                # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.\n                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                out.append(\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    (void)0;\\n\"\n"
-  },
-  {
-   "label": "IF4-D2 cgen writing a DEFAULT equal to its default",
-   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            return f\"!({_default_eq(self.m, m, f'{base}{m.field}')})\"\n",
-   "new": "            return \"1\"\n"
-  },
-  {
-   "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
-   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            else:\n                out.append(code)\n        if c.extensible:\n",
-   "new": "                    f\"  }} else {{\\n    (void){m.default_sym};\\n  }}\\n\"\n                )\n            else:\n                out.append(code)\n        if c.extensible:\n"
-  },
-  {
-   "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
-   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                if (mm.name in value or mm.default) and mm.kind.kind != \"null\":\n",
-   "new": "                if mm.name in value and mm.kind.kind != \"null\":\n"
-  },
-  {
-   "label": "IF4-D5 cgen comparing a BOOLEAN DEFAULT as a number",
-   "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "        return f\"(({lv}) != 0u) == (({m.default_sym}) != 0u)\"\n",
-   "new": "        return f\"({lv}) == ({m.default_sym}) + 1u\"\n"
-  },
-  {
-   "label": "IF4-A1 PER spelling a natural code outside the effective alphabet",
-   "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
-   "path": "bcir/asn1/per.py",
-   "old": "    if alphabet is not None and ch not in alphabet:\n        raise Asn1Error(\n            f\"{what}: character {ch!r} is outside the effective permitted alphabet (X.691 30.5.4)\"\n        )\n    return code\n",
-   "new": "    return code\n"
-  },
-  {
-   "label": "IF4-A2 PER reading an unused renumbered code unguarded",
-   "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
-   "path": "bcir/asn1/per.py",
-   "old": "        ch = back.get(raw)\n",
-   "new": "        ch = back[raw]\n"
-  },
-  {
-   "label": "IF4-A3 PER reading a natural code outside the effective alphabet",
-   "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
-   "path": "bcir/asn1/per.py",
-   "old": "    ch = chr(raw)\n    if alphabet is not None and ch not in alphabet:\n",
-   "new": "    ch = chr(raw)\n    if False:\n"
-  },
-  {
-   "label": "IF4-R5 the X.690 rail holding VisibleString to 0..127",
-   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
-   "path": "bcir/asn1/values.py",
-   "old": "        return 32 <= code <= 126\n",
-   "new": "        return 0 <= code <= 127\n"
-  },
-  {
-   "label": "IF4-R6 a BMPString carrying an astral character",
-   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
-   "path": "bcir/asn1/values.py",
-   "old": "        return code <= 0xFFFF\n",
-   "new": "        return code <= 0x10FFFF\n"
-  },
-  {
-   "label": "IF4-R7 a surrogate taken for a character",
-   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
-   "path": "bcir/asn1/values.py",
-   "old": "    if 0xD800 <= code <= 0xDFFF or code < 0:\n        return False\n",
-   "new": "    if code < 0:\n        return False\n"
-  },
-  {
-   "label": "IF4-R8 PER reading a code past the repertoire into chr()",
-   "expects": "test_every_rail_holds_a_string_to_one_repertoire",
-   "path": "bcir/asn1/per.py",
-   "old": "    if not char_admitted(universal, raw):\n        raise Asn1Error(f\"{what}: character code {raw} is outside the type's repertoire\")\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-E1 cgen holding a known-multiplier string to no repertoire",
-   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "    if (!P_char_admitted(universal, P_cp_at(p, i, width))) return 0;\n",
-   "new": "    (void)universal;\n"
-  },
-  {
-   "label": "IF4-E2 cgen reading a UTF-8 type unchecked",
-   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "        return f\"  if ({lv}.n != 0u && !bcir_utf8_valid({lv}.p, {lv}.n)) return {status};\\n\"\n",
-   "new": "        return f\"  (void)bcir_utf8_valid;\\n\"\n"
-  },
-  {
-   "label": "IF4-E3 cgen reading an index past a renumbered alphabet",
-   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"      if (raw >= {len(table)}u) return P_E_MALFORMED;\\n      cp = {sym}[raw];\\n\"\n",
-   "new": "                f\"      cp = {sym}[raw % {len(table)}u];\\n\"\n"
-  },
-  {
-   "label": "IF4-E4 cgen writing a length before a fixed known-multiplier string",
-   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "            if fixed is not None:  # 27.2: a fixed known-multiplier string has no length\n",
-   "new": "            if fixed is not None and False:  # 27.2: a fixed known-multiplier string has no length\n"
-  },
-  {
-   "label": "IF4-E5 cgen admitting month 13",
-   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
-   "new": "  if (mo < 1u || mo > 13u || d < 1u || d > days[(mo - 1u) % 12u]) return 0;\n"
-  },
-  {
-   "label": "IF4-E6 cgen admitting a trailing fractional zero",
-   "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;\n",
-   "new": "  return P_digits(p + 15, n - 16u);\n"
-  },
-  {
-   "label": "IF4-E7 the codecs holding a time to its spelling only",
-   "expects": "test_every_rail_holds_a_time_to_one_calendar",
-   "path": "bcir/asn1/values.py",
-   "old": "    problem = time_violation(universal, value)\n    if problem:\n        raise Asn1Error(problem)\n",
-   "new": "    return\n"
-  },
-  {
-   "label": "IF4-E8 the C DER checker holding a time to its spelling only",
-   "expects": "test_every_rail_holds_a_time_to_one_calendar",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "  if (month < 1u || month > 12u || day < 1u || day > days[month - 1u]) return 0;\n",
-   "new": "  if (month < 1u || month > 12u || day < 1u) return 0;\n"
-  },
-  {
-   "label": "IF4-E9 the C DER checker admitting 29 February of any year",
-   "expects": "test_every_rail_holds_a_time_to_one_calendar",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "      !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))\n",
-   "new": "      !(year % 4u == 0u))\n"
-  },
-  {
-   "label": "IF4-E10 XER reading a time unchecked",
-   "expects": "test_every_rail_holds_a_time_to_one_calendar",
-   "path": "bcir/asn1/xer.py",
-   "old": "        return _hold_time(kind, universal, reader.read_plain_text(name))\n",
-   "new": "        return reader.read_plain_text(name)\n"
-  },
-  {
-   "label": "IF4-E11 JER reading a time unchecked",
-   "expects": "test_every_rail_holds_a_time_to_one_calendar",
-   "path": "bcir/asn1/jer.py",
-   "old": "        return _hold_time(kind, universal, _want(node, str, kind, \"a JSON string\", \"40\"))\n",
-   "new": "        return _want(node, str, kind, \"a JSON string\", \"40\")\n"
-  },
-  {
-   "label": "IF4-E12 the constraint checker and the codecs on two calendars",
-   "expects": "test_every_rail_holds_a_time_to_one_calendar",
-   "path": "bcir/asn1/values.py",
-   "old": "        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way\n",
-   "new": "        year = 1900 + int(yy)\n"
-  },
-  {
-   "label": "IF4-N1 DER reading a fractional mantissa digit before E",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "bcir/asn1/values.py",
-   "old": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n",
-   "new": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.[0-9]*E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n"
-  },
-  {
-   "label": "IF4-N2 DER reading a COMMA for FULL STOP",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "bcir/asn1/values.py",
-   "old": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n",
-   "new": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?[.,]E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n"
-  },
-  {
-   "label": "IF4-N3 the DER checker asking the decoder, binary64's limits and all",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "bcir/asn1/der.py",
-   "old": "        problem = real_der_violation(tlv.content)\n",
-   "new": "        from .values import decode_real\n\n        try:\n            decode_real(tlv.content, der=True)\n            problem = None\n        except Asn1Error as exc:\n            problem = str(exc)\n"
-  },
-  {
-   "label": "IF4-N4 the C DER checker holding a REAL to no clause-11 rule",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed)\n",
-   "new": "  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed && 0)\n"
-  },
-  {
-   "label": "IF4-N5 the C DER checker taking an even mantissa",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "    return (p[n - 1u] & 1u) != 0u;               /* the mantissa odd */\n",
-   "new": "    return 1;\n"
-  },
-  {
-   "label": "IF4-N6 the C DER checker taking an exponent in too many octets",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "    if (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||\n",
-   "new": "    if (count > 9u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||\n"
-  },
-  {
-   "label": "IF4-N7 the C DER checker taking any exponent after PLUS SIGN",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "  if (i < n && p[i] == '+') return n - i == 2u && p[i + 1u] == '0';\n",
-   "new": "  if (i < n && p[i] == '+') i++;\n"
-  },
-  {
-   "label": "IF4-N8 the C DER checker taking a trailing mantissa zero",
-   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
-   "path": "runtime/c/bcir_asn1.c",
-   "old": "  if (p[i] == '0') return 0;                     /* the mantissa's last digit */\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-B1 every encoder writing a set padding bit",
-   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
-   "path": "bcir/asn1/values.py",
-   "old": "    return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))\n",
-   "new": "    return False\n"
-  },
-  {
-   "label": "IF4-B2 BER handing back a set padding bit",
-   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
-   "path": "bcir/asn1/values.py",
-   "old": "    return BitString(clear_padding(body, unused), unused)  # BER: the bits, padding clear\n",
-   "new": "    return BitString(body, unused)\n"
-  },
-  {
-   "label": "IF4-B3 CANONICAL-JER clearing a set padding bit rather than refusing it",
-   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
-   "path": "bcir/asn1/jer.py",
-   "old": "        if opts.rules is JerRules.CANONICAL:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n",
-   "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n"
-  },
-  {
-   "label": "IF4-B4 BASIC-JER handing back a set padding bit",
-   "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
-   "path": "bcir/asn1/jer.py",
-   "old": "        octets = clear_padding(octets, unused)\n    return BitString(octets, unused)\n",
-   "new": "    return BitString(octets, unused)\n"
-  },
-  {
-   "label": "IF4-B5 cgen writing a value with a set padding bit",
-   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  return (n & 7u) == 0u || (p[n >> 3] & (0xFFu >> (n & 7u))) == 0u;\n",
-   "new": "  (void)p;\n  (void)n;\n  return 1;\n"
-  },
-  {
-   "label": "IF4-B6 cgen's COER reading a set padding bit",
-   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if (r->p[{t} - 1u] & ((1u << r->p[0]) - 1u)) return P_E_MALFORMED;\\n\"\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-B7 cgen's COER reading a set padding bit of a fixed size",
-   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                    f\"  if (r->p[{nb - 1}] & {(1 << unused) - 1}u) return P_E_MALFORMED;\\n\"\n",
-   "new": "                    f\"\"\n"
-  },
-  {
-   "label": "IF4-B8 cgen's COER reading an unused-bit count past seven",
-   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if ({t} == 0u || r->p[0] > 7u || ({t} == 1u && r->p[0] != 0u))\\n\"\n",
-   "new": "                f\"    if ({t} == 0u || ({t} == 1u && r->p[0] != 0u))\\n\"\n"
-  },
-  {
-   "label": "IF4-B9 cgen's UPER writing a BIT STRING's padding",
-   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  int st = P_put_octets(w, p, n >> 3);\n  if (st != P_OK || (n & 7u) == 0u) return st;\n  return P_put(w, (uint64_t)(p[n >> 3] >> (8u - (n & 7u))), (unsigned)(n & 7u));\n",
-   "new": "  return P_put_octets(w, p, (n >> 3) + ((n & 7u) != 0u));\n"
-  },
-  {
-   "label": "IF4-B10 cgen's COER counting eight unused bits of a whole octet",
-   "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
-   "path": "bcir/asn1/cgen.py",
-   "old": "*w->p++ = (uint8_t)((8u - ({lv}.n & 7u)) & 7u);",
-   "new": "*w->p++ = (uint8_t)(8u - ({lv}.n & 7u));"
-  },
-  {
-   "label": "IF4-B11 cgen sizing a SIZE (0) BIT STRING's octets with P_NEED(w, 0u)",
-   "expects": "test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                if nb == 0:  # SIZE (0): no octets at all\n                    return out + f\"  if ({lv}.n != 0u) return P_E_VALUE;\\n\"\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-V1 OER holding an INTEGER to no constraint",
-   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-   "path": "bcir/asn1/oer.py",
-   "old": "        if (low is not None and value < low) or (high is not None and value > high):\n            return (\n",
-   "new": "        if False:\n            return (\n"
-  },
-  {
-   "label": "IF4-V2 OER's decoders reading a value its encoder refuses",
-   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-   "path": "bcir/asn1/oer.py",
-   "old": "    problem = _value_violation(kind, value)\n    if problem:\n        raise Asn1Error(problem, offset)\n    return value\n",
-   "new": "    return value\n"
-  },
-  {
-   "label": "IF4-V3 OER writing a number no enumerator names",
-   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-   "path": "bcir/asn1/oer.py",
-   "old": "        if kind.enumeration and value not in {number for _name, number in kind.enumeration}:\n",
-   "new": "        if False:\n"
-  },
-  {
-   "label": "IF4-V4 the plan rail's OER holding nothing",
-   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-   "path": "bcir/asn1/emit.py",
-   "old": "    if node.kind == \"enumerated\":\n        numbers = {n for _name, n in node.enumeration}\n",
-   "new": "    return\n    if node.kind == \"enumerated\":\n        numbers = {n for _name, n in node.enumeration}\n"
-  },
-  {
-   "label": "IF4-V5 the C plan twin's OER holding nothing",
-   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-   "path": "runtime/c/bcir_emit.c",
-   "old": "          if (!oer_hold(c, node_p, data, byte)) return 0;\n          oer_integer_form(c, node_p, &width, &is_signed);\n",
-   "new": "          oer_integer_form(c, node_p, &width, &is_signed);\n"
-  },
-  {
-   "label": "IF4-V6 the C plan twin reading -2^64 as 0",
-   "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
-   "path": "runtime/c/bcir_emit.c",
-   "old": "    if (value == 0u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-W1 cgen defining a primitive root's value bare",
-   "expects": "test_cgen_writes_a_primitive_root_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "        if c.wrapper:  # a primitive root: its value is the one member's\n            value = {\"value\": value}\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-X1 cgen writing the extension bit as zero over present additions",
-   "old": "        bits = ([\"x_any\" if slots else \"0\"] if c.extensible else []) + [\n",
-   "new": "        bits = ([\"0\"] if c.extensible else []) + [\n",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X2 cgen reading a set extension bit over an empty bitmap",
-   "old": "        out.append(\"if (!x_any) return P_E_MALFORMED;\\n\")\n",
-   "new": "        out.append(\"(void)x_any;\\n\")\n",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X3 cgen reading a DEFAULT addition present and equal",
-   "old": "                    f\"  if ({_default_eq(self.m, m, f'v->{m.field}')}) return P_E_MALFORMED;\\n\"\n",
-   "new": "                    \"\"\n",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X4 cgen reading a version bracket at its defaults",
-   "old": "        out.append(f\"  if (!({supplied})) return P_E_MALFORMED;\\n\")\n",
-   "new": "",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X5 cgen refusing an addition a newer version added",
-   "old": "                \"  default: break; /* an addition a newer version added: skipped */\\n  }\\n\"\n",
-   "new": "                \"  default: return P_E_MALFORMED;\\n  }\\n\"\n",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X6 cgen reading octets after an open type's value",
-   "old": "                f\"if ({t}.p != {t}.end) return P_E_MALFORMED;\\n\"\n",
-   "new": "",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X7 cgen reading a long extension index a short one spells",
-   "old": "                    f\"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\\n\"\n",
-   "new": "",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X8 cgen counting extension alternatives in the root index's width",
-   "old": "        n_root = sum(1 for m in c.members if not m.ext_alt)\n        for i, m in enumerate(c.members):\n            out.append(f\"  case {i}u:\\n\")\n            code = self._enc_member(",
-   "new": "        n_root = len(c.members)\n        for i, m in enumerate(c.members):\n            out.append(f\"  case {i}u:\\n\")\n            code = self._enc_member(",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X9 cgen reading a set pad bit inside a UPER open type",
-   "old": "    if ((uint8_t)(r->base[r->nbytes - 1u] << (r->pos & 7u)) != 0u) return P_E_MALFORMED;\n",
-   "new": "",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X10 cgen reading a bitmap count 11.9.3.4 spells short",
-   "old": "                \"  if (x_count <= 64u) return P_E_MALFORMED; /* 11.9.3.4's 6-bit form */\\n}\\n\"\n",
-   "new": "                \"}\\n\"\n",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py"
-  },
-  {
-   "label": "IF4-X11 CANONICAL-PER reading a set extension bit over an empty bitmap",
-   "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
-   "path": "bcir/asn1/per.py",
-   "old": "    if rules is PerRules.CANONICAL and not any(flags):\n",
-   "new": "    if False:\n"
-  },
-  {
-   "label": "IF4-V7 the C plan twin refusing a value past 64 bits on its open side",
-   "expects": "test_the_plan_emitters_c_twin_writes_the_same_octets",
-   "path": "runtime/c/bcir_emit.c",
-   "old": "      if (below ? k->value_low.present : k->value_high.present)\n        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n      return 1;\n",
-   "new": "      (void)below;\n      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n"
-  },
-  {
-   "label": "IF4-L1 cgen's COER writing a wide enumerator in one octet",
-   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    unsigned k = P_soctets({value});\\n    P_NEED(w, 1u + k);\\n\"\n",
-   "new": "                f\"    unsigned k = 0u;\\n    P_NEED(w, 1u + k);\\n\"\n"
-  },
-  {
-   "label": "IF4-L2 cgen's COER reading a long form for 0..127",
-   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if ({t} >= 0 && {t} < 128) return P_E_MALFORMED;\\n\"\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-L3 cgen's COER reading a long form in too many octets",
-   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if (P_soctets({t}) != k) return P_E_MALFORMED;\\n\"\n",
-   "new": ""
-  },
-  {
-   "label": "IF4-L4 cgen writing a negative enumerator as an unsigned literal",
-   "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                _c_int(int(value)) if k.kind == \"int\" or k.ctype == \"int64_t\" else f\"{int(value)}u\"\n",
-   "new": "                _c_int(int(value)) if k.kind == \"int\" else f\"{int(value)}u\"\n"
-  },
-  {
-   "label": "IF4-F1 cgen's UPER writing a count past 16K in one length",
-   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  if (left >= 16384u) {\n",
-   "new": "  if (left >= 16384u && 0) {\n"
-  },
-  {
-   "label": "IF4-F2 cgen reading a fragment after one of fewer than four blocks",
-   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "  if (m < 1u || m > 4u || *small) return P_E_MALFORMED;\n",
-   "new": "  if (m < 1u || m > 4u) return P_E_MALFORMED;\n"
-  },
-  {
-   "label": "IF4-F3 PER reading a fragment after one of fewer than four blocks",
-   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
-   "path": "bcir/asn1/per.py",
-   "old": "        if small:\n",
-   "new": "        if False:\n"
-  },
-  {
-   "label": "IF4-F4 cgen's UPER taking a BIT STRING fragment's units as octets",
-   "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
-   "path": "bcir/asn1/cgen.py",
-   "old": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})\")\n",
-   "new": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + {{s}}, {{c}})\")\n"
-  },
-  {
-   "label": "IF4-M1 PER writing an open type's octets without resolving its Contained value",
-   "path": "bcir/asn1/per.py",
-   "old": "    return open_type_octets(comp, value, value[comp.name], complete)\n",
-   "new": "    return open_type_octets(comp, value, value[comp.name], lambda k, v: complete(k, v) if False else __import__('bcir.asn1.codec', fromlist=['encode_tlv']).encode_tlv(k.encode(v)))\n",
-   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
-  },
-  {
-   "label": "IF4-M2 OER's decoders resolving no open type",
-   "path": "bcir/asn1/oer.py",
-   "old": "        resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))\n",
-   "new": "        pass\n",
-   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
-  },
-  {
-   "label": "IF4-M3 PER resolving an open type's octets as DER",
-   "path": "bcir/asn1/per.py",
-   "old": "            comp, out, lambda t, octets: _decode_complete(octets, t, reader.variant, rules)\n",
-   "new": "            comp, out, lambda t, octets: t.decode(__import__('bcir.asn1.tlv', fromlist=['decode_one']).decode_one(octets), strictness=__import__('bcir.asn1.codec', fromlist=['Strictness']).Strictness.BER)\n",
-   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
-  },
-  {
-   "label": "IF4-M4 OER resolving an open type with octets after its value",
-   "path": "bcir/asn1/oer.py",
-   "old": "    if used != len(octets):\n        raise Asn1Error(f\"{len(octets) - used} octet(s) after an open type's value (X.696 30)\")\n",
-   "new": "",
-   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
-  },
-  {
-   "label": "IF4-M5 JER refusing a Contained value",
-   "path": "bcir/asn1/jer.py",
-   "old": "    if not isinstance(value, (bytes, bytearray, Contained)):\n",
-   "new": "    if not isinstance(value, (bytes, bytearray)):\n",
-   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
-  },
-  {
-   "label": "IF4-M6 the transcoder keeping a decode's octets over its resolution",
-   "path": "bcir/asn1/schema.py",
-   "old": "            if isinstance(comp.type, OpenType) and resolved_key in value:\n",
-   "new": "            if False:\n",
-   "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
-  }
- ]
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_if4:test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+    "bcir.tests.test_asn1_if4:test_generated_values_round_trip_on_every_rule",
+    "bcir.tests.test_asn1_if4:test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
+    "bcir.tests.test_asn1_if4:test_a_real_has_one_spelling_on_every_rule",
+    "bcir.tests.test_asn1_if4:test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
+    "bcir.tests.test_asn1_if4:test_the_extension_bit_is_one_only_outside_the_root",
+    "bcir.tests.test_asn1_if4:test_a_size_at_or_past_64k_is_held_on_both_sides",
+    "bcir.tests.test_asn1_if4:test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+    "bcir.tests.test_asn1_if4:test_cgens_codecs_hold_a_size_at_or_past_64k_too",
+    "bcir.tests.test_asn1_if4:test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+    "bcir.tests.test_asn1_if4:test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
+    "bcir.tests.test_asn1_if4:test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
+    "bcir.tests.test_asn1_if4:test_cgens_open_type_codecs_survive_a_sanitized_campaign",
+    "bcir.tests.test_asn1_if4:test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
+    "bcir.tests.test_asn1_if4:test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+    "bcir.tests.test_asn1_if4:test_two_roots_that_name_one_type_share_one_codec",
+    "bcir.tests.test_asn1_if4:test_cgens_set_codecs_survive_a_sanitized_campaign",
+    "bcir.tests.test_asn1_if4:test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+    "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
+    "bcir.tests.test_asn1_if4:test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+    "bcir.tests.test_asn1_if4:test_every_rail_holds_a_string_to_one_repertoire",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
+    "bcir.tests.test_asn1_if4:test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+    "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar",
+    "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+    "bcir.tests.test_asn1_if4:test_a_bit_strings_padding_is_no_value_on_any_rail",
+    "bcir.tests.test_asn1_if4:test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+    "bcir.tests.test_asn1_if4:test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
+    "bcir.tests.test_asn1_if4:test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+    "bcir.tests.test_asn1_if4:test_cgen_writes_a_primitive_root_as_the_oracle_does",
+    "bcir.tests.test_asn1_if4:test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+    "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets",
+    "bcir.tests.test_asn1_if4:test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+    "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+    "bcir.tests.test_asn1_if4:test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+  ],
+  "faults": [
+    {
+      "label": "IF4-P1 a PER BIT STRING fixed past 16 bits left unaligned",
+      "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+      "path": "bcir/asn1/per.py",
+      "old": "        if upper > 16:  # \u00a716.10\n            writer.align()\n",
+      "new": "        if upper > 16:  # \u00a716.10\n            pass\n"
+    },
+    {
+      "label": "IF4-P2 a PER BIT STRING's length counting octets",
+      "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+      "path": "bcir/asn1/per.py",
+      "old": "    _encode_length_and_payload(writer, count, lower, upper, emit)  # \u00a716.11\n",
+      "new": "    _encode_length_and_payload(writer, (count + 7) // 8, lower, upper, emit)  # \u00a716.11\n"
+    },
+    {
+      "label": "IF4-P3 CANONICAL-PER writing a time in a spelling DER does not",
+      "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
+      "path": "bcir/asn1/per.py",
+      "old": "    if rules is PerRules.CANONICAL:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n",
+      "new": "    if False:\n        return encode_utctime(value) if utc else encode_generalizedtime(value)\n"
+    },
+    {
+      "label": "IF4-P4 PER reading a REAL's second spelling",
+      "expects": "test_a_real_has_one_spelling_on_every_rule",
+      "path": "bcir/asn1/per.py",
+      "old": "        return decode_real(_decode_octet_run(reader), der=True)\n",
+      "new": "        return decode_real(_decode_octet_run(reader), der=False)\n"
+    },
+    {
+      "label": "IF4-P5 a PER RELATIVE-OID's arcs written out of order",
+      "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
+      "path": "bcir/asn1/per.py",
+      "old": "        octets = encode_relative_oid(value)\n",
+      "new": "        octets = encode_relative_oid(value[::-1])\n"
+    },
+    {
+      "label": "IF4-S1 PER reading an INTEGER's extension bit over a root value",
+      "expects": "test_the_extension_bit_is_one_only_outside_the_root",
+      "path": "bcir/asn1/per.py",
+      "old": "        if (low is None or value >= low) and (high is None or value <= high):\n",
+      "new": "        if False:\n"
+    },
+    {
+      "label": "IF4-S2 PER reading a SIZE's extension bit over a root value",
+      "expects": "test_the_extension_bit_is_one_only_outside_the_root",
+      "path": "bcir/asn1/per.py",
+      "old": "    if extended and inside:\n",
+      "new": "    if False:\n"
+    },
+    {
+      "label": "IF4-S3 PER reading a count past a SIZE bound at or past 64K",
+      "expects": "test_a_size_at_or_past_64k_is_held_on_both_sides",
+      "path": "bcir/asn1/per.py",
+      "old": "    if not extended and not inside:\n",
+      "new": "    if False:\n"
+    },
+    {
+      "label": "IF4-S4 PER writing a SIZE's extension bit from 11.9's pair, which forgets 64K",
+      "expects": "test_a_size_at_or_past_64k_is_held_on_both_sides",
+      "path": "bcir/asn1/per.py",
+      "old": "    inside = _size_inside(kind, count)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n",
+      "new": "    lower, upper, _ = _size_bounds(kind)\n    inside = count >= lower and (upper is None or count <= upper)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n"
+    },
+    {
+      "label": "IF4-O1 CANONICAL-OER reading a fixed BIT STRING's padding bit",
+      "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+      "path": "bcir/asn1/oer.py",
+      "old": "            if rules is OerRules.CANONICAL:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n",
+      "new": "            if False:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n"
+    },
+    {
+      "label": "IF4-O2 CANONICAL-OER reading a BIT STRING's unused bit set",
+      "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+      "path": "bcir/asn1/oer.py",
+      "old": "        if rules is OerRules.CANONICAL:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n",
+      "new": "        if False:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n"
+    },
+    {
+      "label": "IF4-O3 CANONICAL-OER writing a time in a spelling DER does not",
+      "expects": "test_the_canonical_rules_hold_a_time_to_ders_spelling_and_the_basic_rules_to_x680s",
+      "path": "bcir/asn1/oer.py",
+      "old": "    if rules is OerRules.CANONICAL:\n        octets = encode_utctime(value) if utc else encode_generalizedtime(value)\n",
+      "new": "    if False:\n        octets = encode_utctime(value) if utc else encode_generalizedtime(value)\n"
+    },
+    {
+      "label": "IF4-O4 OER reading a REAL's second spelling",
+      "expects": "test_a_real_has_one_spelling_on_every_rule",
+      "path": "bcir/asn1/oer.py",
+      "old": "        return decode_real(data[cursor:end], der=True), end\n",
+      "new": "        return decode_real(data[cursor:end], der=rules is OerRules.CANONICAL), end\n"
+    },
+    {
+      "label": "IF4-R1 the DER rail reading a REAL's second spelling",
+      "expects": "test_a_real_has_one_spelling_on_every_rule",
+      "path": "bcir/asn1/codec.py",
+      "old": "        return decode_real(tlv.content, der=der)\n",
+      "new": "        return decode_real(tlv.content)\n"
+    },
+    {
+      "label": "IF4-R2 a REAL's exponent one octet too wide at -2^(8k)",
+      "expects": "test_a_real_has_one_spelling_on_every_rule",
+      "path": "bcir/asn1/values.py",
+      "old": "    exponent_octets = encode_integer(exponent)\n",
+      "new": "    exponent_octets = exponent.to_bytes((exponent.bit_length() // 8) + 1, \"big\", signed=True)\n"
+    },
+    {
+      "label": "IF4-R3 a binary REAL computed through float powers",
+      "expects": "test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
+      "path": "bcir/asn1/values.py",
+      "old": "    return _binary64(sign < 0, mantissa, scale + (1, 3, 4)[base_bits] * exponent)\n",
+      "new": "    return sign * mantissa * (2**scale) * (float(base) ** exponent)\n"
+    },
+    {
+      "label": "IF4-R4 a decimal REAL past binary64 read as infinity or zero",
+      "expects": "test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
+      "path": "bcir/asn1/values.py",
+      "old": "    if math.isinf(value) or (value == 0.0 and any(c in \"123456789\" for c in _significand(text))):\n",
+      "new": "    if False:\n"
+    },
+    {
+      "label": "IF4-C1 cgen's string checks reading 11.9's pair, which forgets 64K",
+      "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        high = self._root_high(k)  # the SIZE's own bound, not \u00a711.9's (None at or past 64K)\n",
+      "new": "        high = _high  # the SIZE's own bound, not \u00a711.9's (None at or past 64K)\n"
+    },
+    {
+      "label": "IF4-C2 cgen's list checks reading 11.9's pair, which forgets 64K",
+      "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        return _size_root(c.asn1)[1]\n",
+      "new": "        return _size_root(c.asn1)[1] if False else None\n"
+    },
+    {
+      "label": "IF4-G1 cgen's OID check taking a leading 0x80 group",
+      "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+      "path": "bcir/asn1/cgen.py",
+      "old": "    if (p[i] == 0x80u) return 0;\n",
+      "new": "    if (0) return 0;\n"
+    },
+    {
+      "label": "IF4-G2 cgen's OID check taking an unclosed subidentifier",
+      "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+      "path": "bcir/asn1/cgen.py",
+      "old": "    if (i == n) return 0;\n    i++;\n",
+      "new": "    if (i == n) return 1;\n    i++;\n"
+    },
+    {
+      "label": "IF4-G3 cgen's OID check taking a twentieth group",
+      "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+      "path": "bcir/asn1/cgen.py",
+      "old": "    if (i - start > 19u) return 0;\n",
+      "new": "    if (i - start > 20u) return 0;\n"
+    },
+    {
+      "label": "IF4-G4 cgen's OID check refusing 2^128 itself",
+      "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+      "path": "bcir/asn1/cgen.py",
+      "old": "      if ((p[start] & 0x7Fu) > 4u) return 0;\n",
+      "new": "      if ((p[start] & 0x7Fu) >= 4u) return 0;\n"
+    },
+    {
+      "label": "IF4-G5 cgen's OID check taking an empty OBJECT IDENTIFIER",
+      "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  if (n == 0u) return relative;\n",
+      "new": "  if (n == 0u) return 1;\n"
+    },
+    {
+      "label": "IF4-G6 cgen's COER OID decoder skipping the check",
+      "expects": "test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n                + _oid_check(k, lv, \"P_E_MALFORMED\")\n",
+      "new": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n"
+    },
+    {
+      "label": "IF4-G7 cgen writing a RELATIVE-OID packed as an OBJECT IDENTIFIER",
+      "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
+      "path": "bcir/asn1/cgen.py",
+      "old": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_relative_oid(value)\n",
+      "new": "    if k.asn1.universal == Universal.RELATIVE_OID:\n        return encode_oid(value)\n"
+    },
+    {
+      "label": "IF4-G8 cgen refusing OBJECT IDENTIFIER again",
+      "expects": "test_the_codecs_cgen_compiles_round_trip_generated_values",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            return CType(\"oid\", kind)\n",
+      "new": "            raise Asn1Error(f\"cgen: {hint} is a OBJECT IDENTIFIER; this compiler translates no more\")\n"
+    },
+    {
+      "label": "IF4-H1 cgen refusing an open type again",
+      "expects": "test_the_codecs_cgen_compiles_round_trip_generated_values",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
+      "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            raise Asn1Error(f\"cgen: {hint} is an open type, which this compiler does not build\")\n"
+    },
+    {
+      "label": "IF4-H2 cgen carrying an open type as an object identifier",
+      "expects": "test_cgen_carries_an_open_type_as_the_octets_the_oracle_passes_through",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"octvar\", kind)\n",
+      "new": "            # no SIZE: the C value is the octets, zero copy under COER.\n            c = CType(\"oid\", kind)\n"
+    },
+    {
+      "label": "IF4-S5 CANONICAL-PER reading a SET OF in any order",
+      "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
+      "path": "bcir/asn1/per.py",
+      "old": "    _require_set_of_order(kind, out, reader.variant, rules)\n    return out\n\n\ndef _require_set_of_order",
+      "new": "    return out\n\n\ndef _require_set_of_order"
+    },
+    {
+      "label": "IF4-S6 the SET OF order compared unpadded",
+      "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
+      "path": "bcir/asn1/values.py",
+      "old": "            if octets.ljust(pad, b\"\\x00\") < previous.ljust(pad, b\"\\x00\"):\n                return index\n",
+      "new": "            if octets < previous:\n                return index\n"
+    },
+    {
+      "label": "IF4-T1 cgen's SET OF selection keeping the later of two equal encodings",
+      "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            \"          if (cmp >= 0) continue;\\n\"\n",
+      "new": "            \"          if (cmp > 0) continue;\\n\"\n"
+    },
+    {
+      "label": "IF4-T2 cgen's SET OF decoder reading any order",
+      "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            f\"      if (i > 0u && {cmp} < 0) return P_E_MALFORMED;\\n\"\n",
+      "new": "            f\"      (void)prev_len;\\n\"\n"
+    },
+    {
+      "label": "IF4-T3 cgen's SET OF order compared length first",
+      "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  size_t i, n = la > lb ? la : lb;\n  for (i = 0; i < n; i++) {\n    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;\n",
+      "new": "  size_t i, n = la > lb ? la : lb;\n  if (la != lb) return la < lb ? -1 : 1;\n  for (i = 0; i < n; i++) {\n    unsigned x = i < la ? a[i] : 0u, y = i < lb ? b[i] : 0u;\n"
+    },
+    {
+      "label": "IF4-T4 cgen encoding a SET's components in textual order",
+      "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            for comp in _ordered(kind):\n",
+      "new": "            for comp in kind.components:\n"
+    },
+    {
+      "label": "IF4-T5 cgen defining a codec once per root, not per type",
+      "expects": "test_two_roots_that_name_one_type_share_one_codec",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        for _name, c in self.m.codec_roots():\n",
+      "new": "        for c in [self.m.ctype_of(self.m.types[n], n) for n in self.m.roots]:\n"
+    },
+    {
+      "label": "IF4-D1 cgen reading a DEFAULT's second spelling",
+      "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                return (\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            return code\n",
+      "new": "                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                return (\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    (void)0;\\n\"\n                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            return code\n"
+    },
+    {
+      "label": "IF4-D2 cgen writing a DEFAULT equal to its default",
+      "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            return f\"!({_default_eq(self.m, m, f'{base}{m.field}')})\"\n",
+      "new": "            return \"1\"\n"
+    },
+    {
+      "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
+      "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            return code\n\n        out += self._with_runs(root, code_of, \"dec\")\n",
+      "new": "                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n                    f\"  }} else {{\\n    (void){m.default_sym};\\n  }}\\n\"\n                )\n            return code\n\n        out += self._with_runs(root, code_of, \"dec\")\n"
+    },
+    {
+      "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
+      "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                if (mm.name in value or mm.default) and mm.kind.kind != \"null\":\n",
+      "new": "                if mm.name in value and mm.kind.kind != \"null\":\n"
+    },
+    {
+      "label": "IF4-D5 cgen comparing a BOOLEAN DEFAULT as a number",
+      "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        return f\"(({lv}) != 0u) == (({m.default_sym}) != 0u)\"\n",
+      "new": "        return f\"({lv}) == ({m.default_sym}) + 1u\"\n"
+    },
+    {
+      "label": "IF4-A1 PER spelling a natural code outside the effective alphabet",
+      "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+      "path": "bcir/asn1/per.py",
+      "old": "    if alphabet is not None and ch not in alphabet:\n        raise Asn1Error(\n            f\"{what}: character {ch!r} is outside the effective permitted alphabet (X.691 30.5.4)\"\n        )\n    return code\n",
+      "new": "    return code\n"
+    },
+    {
+      "label": "IF4-A2 PER reading an unused renumbered code unguarded",
+      "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+      "path": "bcir/asn1/per.py",
+      "old": "        ch = back.get(raw)\n",
+      "new": "        ch = back[raw]\n"
+    },
+    {
+      "label": "IF4-A3 PER reading a natural code outside the effective alphabet",
+      "expects": "test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
+      "path": "bcir/asn1/per.py",
+      "old": "    ch = chr(raw)\n    if alphabet is not None and ch not in alphabet:\n",
+      "new": "    ch = chr(raw)\n    if False:\n"
+    },
+    {
+      "label": "IF4-R5 the X.690 rail holding VisibleString to 0..127",
+      "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+      "path": "bcir/asn1/values.py",
+      "old": "        return 32 <= code <= 126\n",
+      "new": "        return 0 <= code <= 127\n"
+    },
+    {
+      "label": "IF4-R6 a BMPString carrying an astral character",
+      "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+      "path": "bcir/asn1/values.py",
+      "old": "        return code <= 0xFFFF\n",
+      "new": "        return code <= 0x10FFFF\n"
+    },
+    {
+      "label": "IF4-R7 a surrogate taken for a character",
+      "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+      "path": "bcir/asn1/values.py",
+      "old": "    if 0xD800 <= code <= 0xDFFF or code < 0:\n        return False\n",
+      "new": "    if code < 0:\n        return False\n"
+    },
+    {
+      "label": "IF4-R8 PER reading a code past the repertoire into chr()",
+      "expects": "test_every_rail_holds_a_string_to_one_repertoire",
+      "path": "bcir/asn1/per.py",
+      "old": "    if not char_admitted(universal, raw):\n        raise Asn1Error(f\"{what}: character code {raw} is outside the type's repertoire\")\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-E1 cgen holding a known-multiplier string to no repertoire",
+      "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "    if (!P_char_admitted(universal, P_cp_at(p, i, width))) return 0;\n",
+      "new": "    (void)universal;\n"
+    },
+    {
+      "label": "IF4-E2 cgen reading a UTF-8 type unchecked",
+      "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        return f\"  if ({lv}.n != 0u && !bcir_utf8_valid({lv}.p, {lv}.n)) return {status};\\n\"\n",
+      "new": "        return f\"  (void)bcir_utf8_valid;\\n\"\n"
+    },
+    {
+      "label": "IF4-E3 cgen reading an index past a renumbered alphabet",
+      "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"      if (raw >= {len(table)}u) return P_E_MALFORMED;\\n      cp = {sym}[raw];\\n\"\n",
+      "new": "                f\"      cp = {sym}[raw % {len(table)}u];\\n\"\n"
+    },
+    {
+      "label": "IF4-E4 cgen writing a length before a fixed known-multiplier string",
+      "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "            if fixed is not None:  # 27.2: a fixed known-multiplier string has no length\n",
+      "new": "            if fixed is not None and False:  # 27.2: a fixed known-multiplier string has no length\n"
+    },
+    {
+      "label": "IF4-E5 cgen admitting month 13",
+      "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;\n",
+      "new": "  if (mo < 1u || mo > 13u || d < 1u || d > days[(mo - 1u) % 12u]) return 0;\n"
+    },
+    {
+      "label": "IF4-E6 cgen admitting a trailing fractional zero",
+      "expects": "test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;\n",
+      "new": "  return P_digits(p + 15, n - 16u);\n"
+    },
+    {
+      "label": "IF4-E7 the codecs holding a time to its spelling only",
+      "expects": "test_every_rail_holds_a_time_to_one_calendar",
+      "path": "bcir/asn1/values.py",
+      "old": "    problem = time_violation(universal, value)\n    if problem:\n        raise Asn1Error(problem)\n",
+      "new": "    return\n"
+    },
+    {
+      "label": "IF4-E8 the C DER checker holding a time to its spelling only",
+      "expects": "test_every_rail_holds_a_time_to_one_calendar",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "  if (month < 1u || month > 12u || day < 1u || day > days[month - 1u]) return 0;\n",
+      "new": "  if (month < 1u || month > 12u || day < 1u) return 0;\n"
+    },
+    {
+      "label": "IF4-E9 the C DER checker admitting 29 February of any year",
+      "expects": "test_every_rail_holds_a_time_to_one_calendar",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "      !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))\n",
+      "new": "      !(year % 4u == 0u))\n"
+    },
+    {
+      "label": "IF4-E10 XER reading a time unchecked",
+      "expects": "test_every_rail_holds_a_time_to_one_calendar",
+      "path": "bcir/asn1/xer.py",
+      "old": "        return _hold_time(kind, universal, reader.read_plain_text(name))\n",
+      "new": "        return reader.read_plain_text(name)\n"
+    },
+    {
+      "label": "IF4-E11 JER reading a time unchecked",
+      "expects": "test_every_rail_holds_a_time_to_one_calendar",
+      "path": "bcir/asn1/jer.py",
+      "old": "        return _hold_time(kind, universal, _want(node, str, kind, \"a JSON string\", \"40\"))\n",
+      "new": "        return _want(node, str, kind, \"a JSON string\", \"40\")\n"
+    },
+    {
+      "label": "IF4-E12 the constraint checker and the codecs on two calendars",
+      "expects": "test_every_rail_holds_a_time_to_one_calendar",
+      "path": "bcir/asn1/values.py",
+      "old": "        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way\n",
+      "new": "        year = 1900 + int(yy)\n"
+    },
+    {
+      "label": "IF4-N1 DER reading a fractional mantissa digit before E",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "bcir/asn1/values.py",
+      "old": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n",
+      "new": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.[0-9]*E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n"
+    },
+    {
+      "label": "IF4-N2 DER reading a COMMA for FULL STOP",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "bcir/asn1/values.py",
+      "old": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?\\.E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n",
+      "new": "_DER_NR3 = re.compile(r\"-?[1-9](?:[0-9]*[1-9])?[.,]E(?:\\+0|-?[1-9][0-9]*)\", re.ASCII)\n"
+    },
+    {
+      "label": "IF4-N3 the DER checker asking the decoder, binary64's limits and all",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "bcir/asn1/der.py",
+      "old": "        problem = real_der_violation(tlv.content)\n",
+      "new": "        from .values import decode_real\n\n        try:\n            decode_real(tlv.content, der=True)\n            problem = None\n        except Asn1Error as exc:\n            problem = str(exc)\n"
+    },
+    {
+      "label": "IF4-N4 the C DER checker holding a REAL to no clause-11 rule",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed)\n",
+      "new": "  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed && 0)\n"
+    },
+    {
+      "label": "IF4-N5 the C DER checker taking an even mantissa",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "    return (p[n - 1u] & 1u) != 0u;               /* the mantissa odd */\n",
+      "new": "    return 1;\n"
+    },
+    {
+      "label": "IF4-N6 the C DER checker taking an exponent in too many octets",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "    if (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||\n",
+      "new": "    if (count > 9u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||\n"
+    },
+    {
+      "label": "IF4-N7 the C DER checker taking any exponent after PLUS SIGN",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "  if (i < n && p[i] == '+') return n - i == 2u && p[i + 1u] == '0';\n",
+      "new": "  if (i < n && p[i] == '+') i++;\n"
+    },
+    {
+      "label": "IF4-N8 the C DER checker taking a trailing mantissa zero",
+      "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+      "path": "runtime/c/bcir_asn1.c",
+      "old": "  if (p[i] == '0') return 0;                     /* the mantissa's last digit */\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-B1 every encoder writing a set padding bit",
+      "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+      "path": "bcir/asn1/values.py",
+      "old": "    return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))\n",
+      "new": "    return False\n"
+    },
+    {
+      "label": "IF4-B2 BER handing back a set padding bit",
+      "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+      "path": "bcir/asn1/values.py",
+      "old": "    return BitString(clear_padding(body, unused), unused)  # BER: the bits, padding clear\n",
+      "new": "    return BitString(body, unused)\n"
+    },
+    {
+      "label": "IF4-B3 CANONICAL-JER clearing a set padding bit rather than refusing it",
+      "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+      "path": "bcir/asn1/jer.py",
+      "old": "        if opts.rules is JerRules.CANONICAL:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n",
+      "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)\"\n"
+    },
+    {
+      "label": "IF4-B4 BASIC-JER handing back a set padding bit",
+      "expects": "test_a_bit_strings_padding_is_no_value_on_any_rail",
+      "path": "bcir/asn1/jer.py",
+      "old": "        octets = clear_padding(octets, unused)\n    return BitString(octets, unused)\n",
+      "new": "    return BitString(octets, unused)\n"
+    },
+    {
+      "label": "IF4-B5 cgen writing a value with a set padding bit",
+      "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  return (n & 7u) == 0u || (p[n >> 3] & (0xFFu >> (n & 7u))) == 0u;\n",
+      "new": "  (void)p;\n  (void)n;\n  return 1;\n"
+    },
+    {
+      "label": "IF4-B6 cgen's COER reading a set padding bit",
+      "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"    if (r->p[{t} - 1u] & ((1u << r->p[0]) - 1u)) return P_E_MALFORMED;\\n\"\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-B7 cgen's COER reading a set padding bit of a fixed size",
+      "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                    f\"  if (r->p[{nb - 1}] & {(1 << unused) - 1}u) return P_E_MALFORMED;\\n\"\n",
+      "new": "                    f\"\"\n"
+    },
+    {
+      "label": "IF4-B8 cgen's COER reading an unused-bit count past seven",
+      "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"    if ({t} == 0u || r->p[0] > 7u || ({t} == 1u && r->p[0] != 0u))\\n\"\n",
+      "new": "                f\"    if ({t} == 0u || ({t} == 1u && r->p[0] != 0u))\\n\"\n"
+    },
+    {
+      "label": "IF4-B9 cgen's UPER writing a BIT STRING's padding",
+      "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  int st = P_put_octets(w, p, n >> 3);\n  if (st != P_OK || (n & 7u) == 0u) return st;\n  return P_put(w, (uint64_t)(p[n >> 3] >> (8u - (n & 7u))), (unsigned)(n & 7u));\n",
+      "new": "  return P_put_octets(w, p, (n >> 3) + ((n & 7u) != 0u));\n"
+    },
+    {
+      "label": "IF4-B10 cgen's COER counting eight unused bits of a whole octet",
+      "expects": "test_cgen_writes_a_bit_string_as_the_oracle_does_and_reads_no_other",
+      "path": "bcir/asn1/cgen.py",
+      "old": "*w->p++ = (uint8_t)((8u - ({lv}.n & 7u)) & 7u);",
+      "new": "*w->p++ = (uint8_t)(8u - ({lv}.n & 7u));"
+    },
+    {
+      "label": "IF4-B11 cgen sizing a SIZE (0) BIT STRING's octets with P_NEED(w, 0u)",
+      "expects": "test_cgens_strings_times_and_bits_compile_warning_clean_under_every_compiler",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                if nb == 0:  # SIZE (0): no octets at all\n                    return out + f\"  if ({lv}.n != 0u) return P_E_VALUE;\\n\"\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-V1 OER holding an INTEGER to no constraint",
+      "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+      "path": "bcir/asn1/oer.py",
+      "old": "        if (low is not None and value < low) or (high is not None and value > high):\n            return (\n",
+      "new": "        if False:\n            return (\n"
+    },
+    {
+      "label": "IF4-V2 OER's decoders reading a value its encoder refuses",
+      "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+      "path": "bcir/asn1/oer.py",
+      "old": "    problem = _value_violation(kind, value)\n    if problem:\n        raise Asn1Error(problem, offset)\n    return value\n",
+      "new": "    return value\n"
+    },
+    {
+      "label": "IF4-V3 OER writing a number no enumerator names",
+      "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+      "path": "bcir/asn1/oer.py",
+      "old": "        if kind.enumeration and value not in {number for _name, number in kind.enumeration}:\n",
+      "new": "        if False:\n"
+    },
+    {
+      "label": "IF4-V4 the plan rail's OER holding nothing",
+      "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+      "path": "bcir/asn1/emit.py",
+      "old": "    if node.kind == \"enumerated\":\n        numbers = {n for _name, n in node.enumeration}\n",
+      "new": "    return\n    if node.kind == \"enumerated\":\n        numbers = {n for _name, n in node.enumeration}\n"
+    },
+    {
+      "label": "IF4-V5 the C plan twin's OER holding nothing",
+      "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "          if (!oer_hold(c, node_p, data, byte)) return 0;\n          oer_integer_form(c, node_p, &width, &is_signed);\n",
+      "new": "          oer_integer_form(c, node_p, &width, &is_signed);\n"
+    },
+    {
+      "label": "IF4-V6 the C plan twin reading -2^64 as 0",
+      "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "    if (value == 0u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-W1 cgen defining a primitive root's value bare",
+      "expects": "test_cgen_writes_a_primitive_root_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        if c.wrapper:  # a primitive root: its value is the one member's\n            value = {\"value\": value}\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-X1 cgen writing the extension bit as zero over present additions",
+      "old": "        bits = ([\"x_any\" if slots else \"0\"] if c.extensible else []) + [\n",
+      "new": "        bits = ([\"0\"] if c.extensible else []) + [\n",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X2 cgen reading a set extension bit over an empty bitmap",
+      "old": "        out.append(\"if (!x_any) return P_E_MALFORMED;\\n\")\n",
+      "new": "        out.append(\"(void)x_any;\\n\")\n",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X3 cgen reading a DEFAULT addition present and equal",
+      "old": "                    f\"  if ({_default_eq(self.m, m, f'v->{m.field}')}) return P_E_MALFORMED;\\n\"\n",
+      "new": "                    \"\"\n",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X4 cgen reading a version bracket at its defaults",
+      "old": "        out.append(f\"  if (!({supplied})) return P_E_MALFORMED;\\n\")\n",
+      "new": "",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X5 cgen refusing an addition a newer version added",
+      "old": "                \"  default: break; /* an addition a newer version added: skipped */\\n  }\\n\"\n",
+      "new": "                \"  default: return P_E_MALFORMED;\\n  }\\n\"\n",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X6 cgen reading octets after an open type's value",
+      "old": "                f\"if ({t}.p != {t}.end) return P_E_MALFORMED;\\n\"\n",
+      "new": "",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X7 cgen reading a long extension index a short one spells",
+      "old": "                    f\"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\\n\"\n",
+      "new": "",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X8 cgen counting extension alternatives in the root index's width",
+      "old": "        n_root = sum(1 for m in c.members if not m.ext_alt)\n        for i, m in enumerate(c.members):\n            out.append(f\"  case {i}u:\\n\")\n            code = self._enc_member(",
+      "new": "        n_root = len(c.members)\n        for i, m in enumerate(c.members):\n            out.append(f\"  case {i}u:\\n\")\n            code = self._enc_member(",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X9 cgen reading a set pad bit inside a UPER open type",
+      "old": "    if ((uint8_t)(r->base[r->nbytes - 1u] << (r->pos & 7u)) != 0u) return P_E_MALFORMED;\n",
+      "new": "",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X10 cgen reading a bitmap count 11.9.3.4 spells short",
+      "old": "                \"  if (x_count <= 64u) return P_E_MALFORMED; /* 11.9.3.4's 6-bit form */\\n}\\n\"\n",
+      "new": "                \"}\\n\"\n",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF4-X11 CANONICAL-PER reading a set extension bit over an empty bitmap",
+      "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
+      "path": "bcir/asn1/per.py",
+      "old": "    if rules is PerRules.CANONICAL and not any(flags):\n",
+      "new": "    if False:\n"
+    },
+    {
+      "label": "IF4-V7 the C plan twin refusing a value past 64 bits on its open side",
+      "expects": "test_the_plan_emitters_c_twin_writes_the_same_octets",
+      "path": "runtime/c/bcir_emit.c",
+      "old": "      if (below ? k->value_low.present : k->value_high.present)\n        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n      return 1;\n",
+      "new": "      (void)below;\n      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n"
+    },
+    {
+      "label": "IF4-L1 cgen's COER writing a wide enumerator in one octet",
+      "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"    unsigned k = P_soctets({value});\\n    P_NEED(w, 1u + k);\\n\"\n",
+      "new": "                f\"    unsigned k = 0u;\\n    P_NEED(w, 1u + k);\\n\"\n"
+    },
+    {
+      "label": "IF4-L2 cgen's COER reading a long form for 0..127",
+      "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"    if ({t} >= 0 && {t} < 128) return P_E_MALFORMED;\\n\"\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-L3 cgen's COER reading a long form in too many octets",
+      "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                f\"    if (P_soctets({t}) != k) return P_E_MALFORMED;\\n\"\n",
+      "new": ""
+    },
+    {
+      "label": "IF4-L4 cgen writing a negative enumerator as an unsigned literal",
+      "expects": "test_cgen_writes_an_enumerator_past_127_in_the_long_form",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                _c_int(int(value)) if k.kind == \"int\" or k.ctype == \"int64_t\" else f\"{int(value)}u\"\n",
+      "new": "                _c_int(int(value)) if k.kind == \"int\" else f\"{int(value)}u\"\n"
+    },
+    {
+      "label": "IF4-F1 cgen's UPER writing a count past 16K in one length",
+      "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  if (left >= 16384u) {\n",
+      "new": "  if (left >= 16384u && 0) {\n"
+    },
+    {
+      "label": "IF4-F2 cgen reading a fragment after one of fewer than four blocks",
+      "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "  if (m < 1u || m > 4u || *small) return P_E_MALFORMED;\n",
+      "new": "  if (m < 1u || m > 4u) return P_E_MALFORMED;\n"
+    },
+    {
+      "label": "IF4-F3 PER reading a fragment after one of fewer than four blocks",
+      "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+      "path": "bcir/asn1/per.py",
+      "old": "        if small:\n",
+      "new": "        if False:\n"
+    },
+    {
+      "label": "IF4-F4 cgen's UPER taking a BIT STRING fragment's units as octets",
+      "expects": "test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py",
+      "old": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})\")\n",
+      "new": "                    + self._frag_put(f\"{lv}.n\", f\"P_put_bitrun(w, {lv}.p + {{s}}, {{c}})\")\n"
+    },
+    {
+      "label": "IF4-M1 PER writing an open type's octets without resolving its Contained value",
+      "path": "bcir/asn1/per.py",
+      "old": "    return open_type_octets(comp, value, value[comp.name], complete)\n",
+      "new": "    return open_type_octets(comp, value, value[comp.name], lambda k, v: complete(k, v) if False else __import__('bcir.asn1.codec', fromlist=['encode_tlv']).encode_tlv(k.encode(v)))\n",
+      "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    },
+    {
+      "label": "IF4-M2 OER's decoders resolving no open type",
+      "path": "bcir/asn1/oer.py",
+      "old": "        resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))\n",
+      "new": "        pass\n",
+      "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    },
+    {
+      "label": "IF4-M3 PER resolving an open type's octets as DER",
+      "path": "bcir/asn1/per.py",
+      "old": "            comp, out, lambda t, octets: _decode_complete(octets, t, reader.variant, rules)\n",
+      "new": "            comp, out, lambda t, octets: t.decode(__import__('bcir.asn1.tlv', fromlist=['decode_one']).decode_one(octets), strictness=__import__('bcir.asn1.codec', fromlist=['Strictness']).Strictness.BER)\n",
+      "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    },
+    {
+      "label": "IF4-M4 OER resolving an open type with octets after its value",
+      "path": "bcir/asn1/oer.py",
+      "old": "    if used != len(octets):\n        raise Asn1Error(f\"{len(octets) - used} octet(s) after an open type's value (X.696 30)\")\n",
+      "new": "",
+      "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    },
+    {
+      "label": "IF4-M5 JER refusing a Contained value",
+      "path": "bcir/asn1/jer.py",
+      "old": "    if not isinstance(value, (bytes, bytearray, Contained)):\n",
+      "new": "    if not isinstance(value, (bytes, bytearray)):\n",
+      "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    },
+    {
+      "label": "IF4-M6 the transcoder keeping a decode's octets over its resolution",
+      "path": "bcir/asn1/schema.py",
+      "old": "            if isinstance(comp.type, OpenType) and resolved_key in value:\n",
+      "new": "            if False:\n",
+      "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    }
+  ]
 }
