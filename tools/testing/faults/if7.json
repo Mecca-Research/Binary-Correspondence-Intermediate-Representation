@@ -10,7 +10,11 @@
     "bcir.tests.test_asn1_if7:test_the_cli_answers_each_request_with_a_verdict",
     "bcir.tests.test_asn1_if7:test_a_default_is_left_out_whichever_spelling_its_open_type_takes",
     "bcir.tests.test_asn1_if7:test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code",
-    "bcir.tests.test_asn1_if7:test_the_regression_gate_refuses_a_case_that_tests_nothing"
+    "bcir.tests.test_asn1_if7:test_the_regression_gate_refuses_a_case_that_tests_nothing",
+    "bcir.tests.test_asn1_if7:test_the_ecn_checker_refuses_the_extension_unless_it_is_enabled",
+    "bcir.tests.test_asn1_if7:test_a_checksum_field_carries_rfc_1071s_sum_of_an_ipv4_header",
+    "bcir.tests.test_asn1_if7:test_a_frame_check_sequence_carries_crc_32s_check_value",
+    "bcir.tests.test_asn1_if7:test_the_c_rail_refuses_the_extension_by_name"
   ],
   "faults": [
     {
@@ -110,6 +114,55 @@
       "new": "        if False:\n",
       "path": "tools/c/security_regression.py",
       "expects": "test_the_regression_gate_refuses_a_case_that_tests_nothing"
+    },
+    {
+      "label": "IF7-C1 the ECN checker taking a BCIR extension by default",
+      "old": "    if extension not in set(enabled):\n",
+      "new": "    if False:\n",
+      "expects": "test_the_ecn_checker_refuses_the_extension_unless_it_is_enabled",
+      "path": "bcir/asn1/ecn_bcir.py"
+    },
+    {
+      "label": "IF7-C2 an extension module's canonical form not naming its extension",
+      "old": "        if self.extensions_used:  # outside X.692: said on the module's face, and in its digest\n",
+      "new": "        if False:\n",
+      "expects": "test_the_ecn_checker_refuses_the_extension_unless_it_is_enabled",
+      "path": "bcir/asn1/ecn_syntax.py"
+    },
+    {
+      "label": "IF7-C3 RFC 1071's sum without its end-around carry",
+      "old": "    while total >> 16:\n",
+      "new": "    while False:\n",
+      "expects": "test_a_checksum_field_carries_rfc_1071s_sum_of_an_ipv4_header",
+      "path": "bcir/asn1/ecn_bcir.py"
+    },
+    {
+      "label": "IF7-C4 a frame check sequence covering itself",
+      "old": "        if self.covers is Coverage.PRECEDING:\n",
+      "new": "        if False:\n",
+      "expects": "test_a_frame_check_sequence_carries_crc_32s_check_value",
+      "path": "bcir/asn1/ecn_bcir.py"
+    },
+    {
+      "label": "IF7-C5 a checksum field read as a value",
+      "old": "            if getattr(spec, \"post_encoding\", False):\n",
+      "new": "            if False:\n",
+      "expects": "test_a_checksum_field_carries_rfc_1071s_sum_of_an_ipv4_header",
+      "path": "bcir/asn1/ecn_user.py"
+    },
+    {
+      "label": "IF7-C6 a post-encoding procedure never run",
+      "old": "    out.run_deferred()\n",
+      "new": "",
+      "expects": "test_a_checksum_field_carries_rfc_1071s_sum_of_an_ipv4_header",
+      "path": "bcir/asn1/ecn_user.py"
+    },
+    {
+      "label": "IF7-C7 the C rail generating a BCIR extension",
+      "old": "    if extension is not None:\n",
+      "new": "    if False:\n",
+      "expects": "test_the_c_rail_refuses_the_extension_by_name",
+      "path": "bcir/asn1/cgen_ecn.py"
     }
   ]
 }

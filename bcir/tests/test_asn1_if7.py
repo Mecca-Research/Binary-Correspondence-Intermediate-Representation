@@ -306,3 +306,148 @@ def test_the_regression_gate_refuses_a_case_that_tests_nothing():
     assert gate.run_case(drifted, pre_fix=True).detail.startswith(
         "the pre-fix edit no longer applies"
     )
+
+
+# --- IF-7c: the checksum, a BCIR ECN extension -------------------------------------------------
+
+_IPV4_ECN = """Ipv4Encodings ENCODING-DEFINITIONS ::= BEGIN
+#Version ::= #INT
+#Ihl ::= #INT
+#Tos ::= #INT
+#TotalLength ::= #INT
+#Id ::= #INT
+#Flags ::= #INT
+#FragOffset ::= #INT
+#Ttl ::= #INT
+#Protocol ::= #INT
+#Src ::= #INT
+#Dst ::= #INT
+#HeaderChecksum ::= #BCIR-CHECKSUM
+#Header ::= #CONCATENATION
+Header-structure ::= #Header { version #Version, ihl #Ihl, tos #Tos, totalLength #TotalLength,
+  id #Id, flags #Flags, fragOffset #FragOffset, ttl #Ttl, protocol #Protocol,
+  checksum #HeaderChecksum, src #Src, dst #Dst }
+w3 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 3 MULTIPLE OF bit ENCODING positive-int }
+w4 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 4 MULTIPLE OF bit ENCODING positive-int }
+w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
+w13 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 13 MULTIPLE OF bit ENCODING positive-int }
+w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
+w32 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 32 MULTIPLE OF bit ENCODING positive-int }
+versionField #Version ::= { ENCODING w4 }
+ihlField #Ihl ::= { ENCODING w4 }
+tosField #Tos ::= { ENCODING w8 }
+lengthField #TotalLength ::= { ENCODING w16 }
+idField #Id ::= { ENCODING w16 }
+flagsField #Flags ::= { ENCODING w3 }
+fragField #FragOffset ::= { ENCODING w13 }
+ttlField #Ttl ::= { ENCODING w8 }
+protocolField #Protocol ::= { ENCODING w8 }
+srcField #Src ::= { ENCODING w32 }
+dstField #Dst ::= { ENCODING w32 }
+checksumField #HeaderChecksum ::= { ALGORITHM internet-checksum }
+header #Header ::= { CONCATENATION ORDER textual ALIGNMENT none }
+END
+"""
+#: RFC 791's header for 192.168.0.1 -> 192.168.0.199, the widely reproduced worked example of
+#: RFC 1071's checksum: the sum of its words with the checksum zero is 0x479e, so the field is b861.
+_IPV4_VALUE = {
+    "version": 4, "ihl": 5, "tos": 0, "totalLength": 0x73, "id": 0, "flags": 2, "fragOffset": 0,
+    "ttl": 0x40, "protocol": 0x11, "src": 0xC0A80001, "dst": 0xC0A800C7,
+}  # fmt: skip
+_IPV4_OCTETS = "450000730000400040" + "11b861c0a80001c0a800c7"
+
+_FCS_ECN = """FcsEncodings ENCODING-DEFINITIONS ::= BEGIN
+#Octet ::= #INT
+#Fcs ::= #BCIR-CHECKSUM
+#Frame ::= #CONCATENATION
+Frame-structure ::= #Frame { a #Octet, b #Octet, c #Octet, d #Octet, e #Octet, f #Octet,
+  g #Octet, h #Octet, i #Octet, fcs #Fcs }
+w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
+octetField #Octet ::= { ENCODING w8 }
+fcsField #Fcs ::= { ALGORITHM crc-32 COVERS preceding }
+frame #Frame ::= { CONCATENATION ORDER textual ALIGNMENT none }
+END
+"""
+
+
+def test_the_ecn_checker_refuses_the_extension_unless_it_is_enabled():
+    """IF-7's gate: a module using `#BCIR-CHECKSUM` is refused by default, by name, citing the
+    conformance claim; enabled, it parses and says so in its canonical form (`bcir-extensions
+    checksum`, and so in its digest). An unknown extension name and an unknown `#BCIR-` class are
+    refused too. A pure X.692 module's canonical form names no extension."""
+    from bcir.asn1.ecn_syntax import parse_module
+
+    try:
+        parse_module(_IPV4_ECN)
+    except Asn1Error as exc:
+        assert "not X.692" in str(exc) and "extensions={'checksum'}" in str(exc), exc
+    else:
+        raise AssertionError("the ECN checker accepted a BCIR extension by default")
+    module = parse_module(_IPV4_ECN, extensions={"checksum"})
+    assert b"bcir-extensions checksum\n" in module.serialize()
+    for bad in ({"crc"},):
+        try:
+            parse_module(_IPV4_ECN, extensions=bad)
+        except Asn1Error as exc:
+            assert "no BCIR extension" in str(exc), exc
+        else:
+            raise AssertionError(f"extensions={bad} were enabled")
+    try:
+        parse_module(_IPV4_ECN.replace("#BCIR-CHECKSUM", "#BCIR-NOPE"), extensions={"checksum"})
+    except Asn1Error as exc:
+        assert "no extension defines it" in str(exc), exc
+    else:
+        raise AssertionError("an unknown #BCIR- class was read")
+    with open(os.path.join(_ROOT, "bcir", "asn1", "BCIR-FrameHeader.ecn"), encoding="utf-8") as f:
+        pure = parse_module(f.read())
+    assert b"bcir-extensions" not in pure.serialize()
+
+
+def test_a_checksum_field_carries_rfc_1071s_sum_of_an_ipv4_header():
+    """RFC 791's header with RFC 1071's checksum (the IPv4 worked example: b861) written by the
+    extension where the structure places it; the validator holds it, and a flipped bit anywhere in
+    the header fails it."""
+    from bcir.asn1 import ecn_bcir
+    from bcir.asn1.ecn_syntax import parse_module
+    from bcir.asn1.ecn_user import encode_with_user
+
+    module = parse_module(_IPV4_ECN, extensions={"checksum"})
+    octets = encode_with_user(module.object_set(), "#Header", _IPV4_VALUE)
+    assert octets.hex() == _IPV4_OCTETS, octets.hex()
+    internet = ecn_bcir.ChecksumAlgorithm.INTERNET
+    assert ecn_bcir.checksum_holds(internet, octets, 80)
+    for bit in (0, 37, 95, 159):
+        damaged = bytearray(octets)
+        damaged[bit // 8] ^= 0x80 >> (bit % 8)
+        assert not ecn_bcir.checksum_holds(internet, bytes(damaged), 80), bit
+
+
+def test_a_frame_check_sequence_carries_crc_32s_check_value():
+    """`COVERS preceding`: a CRC-32 over the octets before its field, the way a frame check
+    sequence trails what it covers -- over "123456789", CRC-32's published check value cbf43926."""
+    from bcir.asn1 import ecn_bcir
+    from bcir.asn1.ecn_syntax import parse_module
+    from bcir.asn1.ecn_user import encode_with_user
+
+    module = parse_module(_FCS_ECN, extensions={"checksum"})
+    value = {name: ord(digit) for name, digit in zip("abcdefghi", "123456789")}
+    octets = encode_with_user(module.object_set(), "#Frame", value)
+    assert octets.hex() == b"123456789".hex() + "cbf43926", octets.hex()
+    crc = ecn_bcir.ChecksumAlgorithm.CRC32
+    assert ecn_bcir.checksum_holds(crc, octets, 72, ecn_bcir.Coverage.PRECEDING)
+    assert not ecn_bcir.checksum_holds(crc, octets[:-1] + b"\x27", 72, ecn_bcir.Coverage.PRECEDING)
+
+
+def test_the_c_rail_refuses_the_extension_by_name():
+    """cgen_ecn builds X.692 alone: a module using the extension is refused when its C would be
+    generated, never generated as a run-time refusal the oracle does not make."""
+    from bcir.asn1 import cgen_ecn
+    from bcir.asn1.ecn_syntax import parse_module
+
+    module = parse_module(_IPV4_ECN, extensions={"checksum"})
+    try:
+        cgen_ecn.generate(module.object_set(), "#Header", prefix="t")
+    except Asn1Error as exc:
+        assert "BCIR extension" in str(exc), exc
+    else:
+        raise AssertionError("cgen_ecn generated a BCIR extension")

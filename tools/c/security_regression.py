@@ -84,7 +84,7 @@ def compiler() -> str | None:
     names = (os.environ.get("CC"), shutil.which("clang"), shutil.which("gcc"), shutil.which("cc"))
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "probe.c"
-        probe.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        probe.write_text("int main(void) { return 0; }\n", encoding="utf-8", newline="\n")
         for cc in dict.fromkeys(c for c in names if c):
             built = subprocess.run(
                 [cc, *_SANITIZE, str(probe), "-o", str(Path(tmp) / "probe")],

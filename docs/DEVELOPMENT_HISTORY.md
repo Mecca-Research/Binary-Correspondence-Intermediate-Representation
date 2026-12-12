@@ -289,6 +289,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-7c: the checksum, a BCIR ECN extension.** ACN's `post-encoding-function`
+  with `save-position` -- a field whose value covers the octets around it, which X.692 lacks --
+  as `#BCIR-CHECKSUM` in BCIR's own namespace (`bcir/asn1/ecn_bcir.py`), outside the X.692
+  conformance claim:
+  - **Refused unless enabled.** `ecn_syntax.parse_module` refuses any `#BCIR-` class by name,
+    citing the conformance claim, unless the caller passes `extensions={"checksum"}`; a module
+    that uses one says so in its canonical form (`bcir-extensions checksum`), so in its digest,
+    and a pure X.692 module's form is unchanged. cgen_ecn refuses an extension at generation, by
+    name (the C rail builds X.692 alone).
+  - **Semantics.** A structure field of class `#BCIR-CHECKSUM` takes no abstract value: its bits
+    are reserved where it sits (octet-aligned) and patched once every field is written, before
+    `#OUTER` -- `ALGORITHM internet-checksum` (RFC 1071, 16 bits) or `crc-32` (ISO-HDLC, 32),
+    `COVERS whole` (the complete encoding, the field zero: IPv4's header checksum) or `preceding`
+    (the octets before it: a frame check sequence). The hook in `ecn_user` is a duck-typed
+    `post_encoding` field and a deferred patch, so the X.692 rail imports nothing of the
+    extension. ECN here encodes only; the decoder's half is `checksum_holds`.
+  - **Held to the standards' worked examples:** RFC 791's 192.168.0.1 -> 192.168.0.199 header
+    carries `b861`, and a CRC-32 over "123456789" is the published check value `cbf43926`.
+  - **Faults.** `if7.json` IF7-C1 to C7. IF-7 is complete.
 - **2026-12-12 — IF-7b: the security-regression corpus.** `runtime/c/security-regression/<case>/`
   in asn1scc's shape: a README naming the defect, its class, the input that showed it and what
   holds now, and a `case.json` naming the manifest unit that runs it, the driver lines, today's

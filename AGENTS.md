@@ -43,9 +43,9 @@ whether the IR builds or how it verifies. Its conventions live in `CONTRIBUTING.
 sizes. IF-1 (the real-world ASN.1 grammar corpus), IF-2 (the front-end refusals its census found)
 and IF-3 (schema-driven random values: `bcir/asn1/generate.py` held to the constraint checker
 `bcir/asn1/admit.py`, and the every-rule, every-rail differential whose census in
-`bcir/tests/test_asn1_random_values.py` is IF-4's work list) have landed, and so has IF-4; IF-5
-and IF-6 have landed too; IF-7 (tooling) is next, oracle first. ABNF (IF-12) is planned as ten slices in the interface roadmap's §3.1; its production work
-waits for IF-4 to IF-7. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+`bcir/tests/test_asn1_random_values.py` is IF-4's work list) have landed, and so has IF-4; IF-5,
+IF-6 and IF-7 have landed too. ABNF (IF-12) is next, oracle first, as the ten slices of the
+interface roadmap's §3.1. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
@@ -57,7 +57,8 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   and BER in, `cgen_der.py` over `runtime/c/bcir_asn1.c`; a generated codec named in a selection
   certificate, `realization.py`; the CLI `tools/asn1/cli.py` over `tool.py`, and the bit-layout report
   `layout.py`; the security-regression corpus `runtime/c/security-regression/`, gated by
-  `tools/c/security_regression.py`; ECN-defined encodings, `cgen_ecn.py` over
+  `tools/c/security_regression.py`; BCIR's own ECN extensions, outside X.692 and refused unless
+  enabled, `ecn_bcir.py`; ECN-defined encodings, `cgen_ecn.py` over
   `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by
