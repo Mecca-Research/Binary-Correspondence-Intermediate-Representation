@@ -351,8 +351,8 @@
     {
       "expects": "test_a_fixed_size_of_64k_or_more_is_refused_for_uper_in_both_directions",
       "label": "RV32 the UPER decoder reads a SIZE(64K) OCTET STRING bare",
-      "new": "            return f\"  st = P_get_octets(r, {lv}.b, {k.size});\\n  if (st != P_OK) return st;\\n\"\n",
-      "old": "            _uper_bare_size(k)\n            return f\"  st = P_get_octets(r, {lv}.b, {k.size});\\n  if (st != P_OK) return st;\\n\"\n",
+      "new": "            return self._ralign_if(k.size > 2) + (\n",
+      "old": "            _uper_bare_size(k)\n            return self._ralign_if(k.size > 2) + (\n",
       "path": "bcir/asn1/cgen.py"
     },
     {

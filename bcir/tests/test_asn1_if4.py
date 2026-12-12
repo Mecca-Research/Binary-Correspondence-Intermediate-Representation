@@ -477,6 +477,9 @@ static void check_one(dec_fn dec, enc_fn enc, const uint8_t *data, size_t size) 
 static void check(const uint8_t *data, size_t size) {
   check_one(t_coer_decode_@ROOT@, t_coer_encode_@ROOT@, data, size);
   check_one(t_uper_decode_@ROOT@, t_uper_encode_@ROOT@, data, size);
+#ifdef BCIR_APER
+  check_one(t_aper_decode_@ROOT@, t_aper_encode_@ROOT@, data, size);
+#endif
 }
 #ifdef BCIR_LIBFUZZER
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) { check(data, size); return 0; }
@@ -520,7 +523,9 @@ int main(int argc, char **argv) {
 """
 
 
-def _campaign(text: str, root: str, values: list, runs: int, tolerant: bool = False) -> str | None:
+def _campaign(
+    text: str, root: str, values: list, runs: int, tolerant: bool = False, aper: bool = False
+) -> str | None:
     """`root`'s COER and UPER codecs from cgen, each input decoded under both and an accepted one
     held to re-encode to itself. A libFuzzer campaign on the thorough tier where clang carries the
     fuzzer runtime; otherwise the same target under ASan and UBSan over deterministic mutations of
@@ -529,20 +534,26 @@ def _campaign(text: str, root: str, values: list, runs: int, tolerant: bool = Fa
     import subprocess
     import tempfile
 
+    from bcir.asn1.cgen import APER as CGEN_APER
     from bcir.asn1.cgen import COER as CGEN_COER
     from bcir.asn1.cgen import UPER as CGEN_UPER
     from bcir.asn1.cgen import generate
     from bcir.toolchain import host_c_compiler
 
     types = compile_module(text, "c.asn1").module.types
-    source = generate(types, [root], prefix="t_", rules=[CGEN_COER, CGEN_UPER])
+    rules = [CGEN_COER, CGEN_UPER] + ([CGEN_APER] if aper else [])
+    source = generate(types, [root], prefix="t_", rules=rules)
     seeds = []
     for value in values:
         seeds.append(oer.encode_oer(types[root], value, rules=COER))
         seeds.append(per.encode_per(types[root], value))
+        if aper:
+            seeds.append(per.encode_per(types[root], value, variant=A))
     sanitize = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g", "-O1"]
     if tolerant:  # an extensible type: other versions' encodings held to the fixed point
         sanitize.append("-DBCIR_VERSION_TOLERANT")
+    if aper:
+        sanitize.append("-DBCIR_APER")
     with tempfile.TemporaryDirectory() as tmp:
         for name, body in (
             (source.header_name, source.header),

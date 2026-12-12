@@ -289,6 +289,23 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-5a: cgen's aligned PER.** cgen built COER and UNALIGNED PER; it builds
+  CANONICAL-PER ALIGNED now, as UPER's emitters with the differences X.691 makes:
+  - **Alignment** (11.1.4): before an unconstrained or semi-constrained number, a length or a
+    fragment header (APER's bodies call octet-aligned twins of those writers and readers,
+    `P_put_ulen_a` and the rest), an octet string past two octets, a BIT STRING past 16 bits, and
+    a string whose field may pass 16 bits; the pad bits written zero and, read, a set one
+    refused, as the oracle's `BitReader.align` refuses it.
+  - **Constrained whole numbers** (11.5.7): a bit-field below 256 values, one aligned octet at
+    256, two up to 64K, and past that a length counting the offset's octets, then they, aligned
+    and in the fewest (`per._minimal_unsigned`).
+  - **Characters** (30.5.2): widths rounded to a power of two, so an IA5String's 7 bits are 8
+    and a time's VisibleString characters too.
+  - **Refused by name:** a CHOICE or ENUMERATED past 255 root values, whose index takes the
+    aligned octet form; no corpus type has one.
+  - **Held:** IF-3's cgen differential runs COER, UPER and APER over every compiled corpus type
+    (578), and passed at the first build; libFuzzer found nothing in 500K runs.
+  - **Faults.** `if5.json` IF5-A1 to A8, RED; `its.json` RV32 re-anchored.
 - **2026-12-11 — IF-4g: an open type is its contained value, under each rule's own encoding.**
   X.691 11.2 and X.696 30 put the contained value's encoding under the SAME rules inside an open
   type. PER and OER carried whatever octets they were handed (DER's, out of a DER decode) and

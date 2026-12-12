@@ -653,14 +653,14 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
     """Every corpus type cgen compiles, under COER and UPER, held to the oracle on every
     generated value its C model can hold: the oracle's octets out, a decode that re-encodes to
     exactly them back. What cgen refuses to compile is pinned by construct (`CGEN_CENSUS`)."""
-    from bcir.asn1.cgen import COER, UPER, CModel, ValueWriter, _rule_name, generate
+    from bcir.asn1.cgen import APER, COER, UPER, CModel, ValueWriter, _rule_name, generate
 
     by_module: dict = {}
     refused = set()
     for key, name, kind in _corpus():
         types = _modules()[key].module.types
         try:
-            generate(types, [name], prefix="t_", rules=[COER, UPER])
+            generate(types, [name], prefix="t_", rules=[COER, UPER, APER])
         except Asn1Error as exc:
             refused.add(_cgen_construct(str(exc)) or f"unclassified: {str(exc)[:160]}")
             continue
@@ -669,9 +669,9 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
     assert sum(len(v) for v in by_module.values()) >= 20, by_module
     if _CC is None:
         return
-    rules = [COER, UPER]
+    rules = [COER, UPER, APER]
     names = [_rule_name(r) for r in rules]
-    oracle = {"coer": RULES["COER"][0], "uper": RULES["UPER"][0]}
+    oracle = {"coer": RULES["COER"][0], "uper": RULES["UPER"][0], "aper": RULES["APER"][0]}
     files, cases, decls, wrappers = {}, [], [], []
     links: set = set()  # the runtime/c units a codec names (the one UTF-8 rail)
     for index, (key, roots) in enumerate(sorted(by_module.items())):

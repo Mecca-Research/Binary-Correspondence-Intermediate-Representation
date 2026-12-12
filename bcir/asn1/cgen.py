@@ -93,6 +93,19 @@ def _enum_literal(k: "CType", n: int) -> str:
     return _c_int(n) if k.ctype == "int64_t" else f"{n}u"
 
 
+_ALIGNED_CALL = re.compile(r"\bP_(put|get)_(ulen|uvar|svar|frag)\(|\bP_skip_frag\(")
+
+
+def _aligned_calls(body: str) -> str:
+    """An APER body: every unconstrained length, semi-constrained or unconstrained number and
+    fragment header called through its octet-aligned twin (`P_put_ulen_a` ...), which pads to an
+    octet with zero bits first, and on reading refuses a set pad bit, as the oracle's
+    `BitReader.align` does (X.691 11.1.4, 11.7, 11.8, 11.9.3.5-11.9.3.8)."""
+    return _ALIGNED_CALL.sub(
+        lambda m: f"P_{m.group(1)}_{m.group(2)}_a(" if m.group(1) else "P_skip_frag_a(", body
+    )
+
+
 def _bits_check(lv: str) -> str:
     """A BIT STRING value an encoder writes: octets behind any bit, and no padding bit set --
     values.padding_set, which every oracle encoder refuses."""
@@ -148,10 +161,15 @@ class ByteRule:
 
 COER = "coer"
 UPER = "uper"
+#: CANONICAL-PER ALIGNED (X.691): UPER's fields, octet-aligned where 11.1.4 says -- before an
+#: unconstrained or semi-constrained number, a length, an octet string past two octets, a BIT
+#: STRING past 16 bits, a string past 16 bits -- with 11.5.7's constrained whole numbers and
+#: 30.5.2's character widths rounded to a power of two (IF-5a).
+APER = "aper"
 
 
 def _rule_name(rule) -> str:
-    if rule == COER or rule == UPER:
+    if rule in (COER, UPER, APER):
         return rule
     if isinstance(rule, ByteRule):
         return rule.name
@@ -1190,6 +1208,44 @@ static inline P_HOT int P_get_svar(P_pr *r, int64_t *v) {
   *v = (int64_t)u;
   return P_OK;
 }
+/* APER (X.691 11.1.4): an octet-aligned field starts on an octet boundary, the bits before it
+ * zero -- written so, and on reading a set pad bit refused, as the oracle's BitReader does. */
+static inline P_HOT int P_align(P_pw *w) { return P_put(w, 0u, (8u - (w->n & 7u)) & 7u); }
+static inline P_HOT int P_ralign(P_pr *r) {
+  unsigned pad = (unsigned)((8u - (r->pos & 7u)) & 7u);
+  uint64_t v;
+  int st;
+  if (pad == 0u) return P_OK;
+  st = P_get(r, pad, &v);
+  if (st != P_OK) return st;
+  return v != 0u ? P_E_MALFORMED : P_OK;
+}
+/* The octet-aligned twins APER's bodies call (`_aligned_calls`). */
+static int P_put_ulen_a(P_pw *w, size_t n) { int st = P_align(w); return st != P_OK ? st : P_put_ulen(w, n); }
+static int P_get_ulen_a(P_pr *r, size_t *n) { int st = P_ralign(r); return st != P_OK ? st : P_get_ulen(r, n); }
+static int P_put_uvar_a(P_pw *w, uint64_t v) { int st = P_align(w); return st != P_OK ? st : P_put_uvar(w, v); }
+static int P_get_uvar_a(P_pr *r, uint64_t *v) { int st = P_ralign(r); return st != P_OK ? st : P_get_uvar(r, v); }
+static int P_put_svar_a(P_pw *w, int64_t v) { int st = P_align(w); return st != P_OK ? st : P_put_svar(w, v); }
+static int P_get_svar_a(P_pr *r, int64_t *v) { int st = P_ralign(r); return st != P_OK ? st : P_get_svar(r, v); }
+static int P_put_frag_a(P_pw *w, size_t left, size_t *chunk) {
+  int st = P_align(w);
+  return st != P_OK ? st : P_put_frag(w, left, chunk);
+}
+static int P_get_frag_a(P_pr *r, size_t *chunk, int *last, int *small) {
+  int st = P_ralign(r);
+  return st != P_OK ? st : P_get_frag(r, chunk, last, small);
+}
+static int P_skip_frag_a(P_pr *r) {
+  size_t chunk;
+  int last = 0, small = 0, st;
+  while (!last) {
+    st = P_get_frag_a(r, &chunk, &last, &small);
+    if (st != P_OK) return st;
+    if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;
+    r->pos += 8u * chunk;
+  }
+  return P_OK;
+}
 """
 
 _INTX_IO = r"""
@@ -1237,6 +1293,8 @@ class _Emitter:
         self.rname = _rule_name(rule)
         self.P = model.prefix
         self.byte = rule == COER or isinstance(rule, ByteRule)
+        self.per = rule in (UPER, APER)  # PER's fields, either variant
+        self.aligned = rule == APER
         # The cursor types in their library spelling, so the helper selection sees the code
         # name them (a codec of fixed octets alone calls no helper that would) and `generate`
         # gives them the file's prefix with the rest.
@@ -1270,7 +1328,7 @@ class _Emitter:
 
     def _sorted_sets(self) -> list[CType]:
         """The SET OFs this rule's encoder sorts: each gets an own-encoding helper."""
-        if self.rule not in (COER, UPER):
+        if self.rule not in (COER, UPER, APER):
             return []
         return [c for c in self.m.structs() if c.kind == "seqof" and c.setof]
 
@@ -1332,7 +1390,7 @@ class _Emitter:
             out.append(self._enc_fn(c))
             out.append(self._dec_fn(c))
         out += [body for _, body in self._xhelpers]
-        return out
+        return [_aligned_calls(b) for b in out] if self.aligned else out
 
     def entry_points(self) -> list[str]:
         out = []
@@ -1887,8 +1945,13 @@ class _Emitter:
         }
 
     def _enc_choice(self, c: CType) -> str:
+        if self.aligned and sum(1 for m in c.members if not m.ext_alt) > 255:
+            raise Asn1Error(
+                f"cgen: {c.cname} has more than 255 root alternatives, whose APER index takes "
+                f"X.691 11.5.7's octet-aligned form, which this compiler does not build"
+            )
         out = ["  switch (v->tag) {\n"]
-        root_index, ext_index = self._per_index(c) if self.rule == UPER else ({}, {})
+        root_index, ext_index = self._per_index(c) if self.per else ({}, {})
         n_root = sum(1 for m in c.members if not m.ext_alt)
         for i, m in enumerate(c.members):
             out.append(f"  case {i}u:\n")
@@ -1904,7 +1967,7 @@ class _Emitter:
                         "    }\n    break;\n"
                     )
                     continue
-            elif self.rule == UPER:
+            elif self.per:
                 if m.ext_alt:  # 23.8: the bit, a normally small index, an open type
                     k = ext_index[m.name]
                     index = (
@@ -1955,7 +2018,7 @@ class _Emitter:
             # is an alternative a newer version added, which this codec does not carry.
             unknown = "P_E_LIMIT" if c.extensible else "P_E_MALFORMED"
             out.append(f"    default: return {unknown};\n    }}\n  }}\n")
-        elif self.rule == UPER:
+        elif self.per:
             width = (n_root - 1).bit_length() if n_root > 1 else 0
             root_index, ext_index = self._per_index(c)
             out.append(f"  {{\n    uint64_t {t} = 0u;\n")
@@ -2001,7 +2064,7 @@ class _Emitter:
         for i, m in enumerate(c.members):
             out.append(f"  case {i}u:\n")
             code = self._dec_member(m, f"v->u.{m.field}") if m.kind.kind != "null" else ""
-            if m.ext_alt and self.rule in (COER, UPER):
+            if m.ext_alt and self.rule in (COER, UPER, APER):
                 helper = self._helper("dec", c, f"a{i}", code)
                 o = self.t()
                 if self.rule == COER:
@@ -2054,7 +2117,7 @@ class _Emitter:
             out.append(f"  if (v->n > {root_high}u) return P_E_VALUE;\n")
         if self.rule == COER:  # 19.1: the quantity
             out.append("  st = P_oer_put_uvar(w, (uint64_t)v->n);\n  if (st != P_OK) return st;\n")
-        elif self.rule == UPER:  # 20.6 via 11.9
+        elif self.per:  # 20.6 via 11.9
             out.append(self._per_put_length("v->n", low, high))
         else:  # the byte rule: the body's length in octets, as an IntX, BEFORE the body
             if c.setof:
@@ -2323,21 +2386,21 @@ class _Emitter:
             return 8 * k.size
         if k.kind == "seq":
             if k.extensible or any(x.optional or x.default for x in k.members):
-                return 1 if self.rule == UPER else 8  # the preamble
+                return 1 if self.per else 8  # the preamble
             return sum(self._min_bits(x) for x in k.members if not x.optional)
         if k.kind == "bits":
             from .oer import _fixed_size
 
             fixed = _fixed_size(k.asn1)
             if fixed is not None:
-                return fixed if self.rule == UPER else 8 * ((fixed + 7) // 8)
-            return 1 if self.rule == UPER else 8  # a length determinant
+                return fixed if self.per else 8 * ((fixed + 7) // 8)
+            return 1 if self.per else 8  # a length determinant
         if k.kind == "str":
             width, fixed, bits, _table, _renumbered = _str_shape(k)
-            if fixed is not None and (self.rule != UPER or fixed < 65536):
-                return 8 * fixed * width if self.rule != UPER else fixed * bits
-            return 1 if self.rule == UPER else 8  # a length determinant
-        if self.rule != UPER:
+            if fixed is not None and ((not self.per) or fixed < 65536):
+                return 8 * fixed * width if (not self.per) else fixed * bits
+            return 1 if self.per else 8  # a length determinant
+        if not self.per:
             return 8  # octet-aligned: a tag, a type code, a length or the value's own octet
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
@@ -2357,15 +2420,86 @@ class _Emitter:
 
     # PER length helpers -----------------------------------------------------------------------
 
+    def _align_if(self, cond: bool, nonzero: str | None = None) -> str:
+        """APER's octet alignment before a field (X.691 11.1.4) -- only before a non-empty one
+        when `nonzero` names its length, as the oracle aligns only to emit octets."""
+        if not (self.aligned and cond):
+            return ""
+        code = "  st = P_align(w);\n  if (st != P_OK) return st;\n"
+        return f"  if ({nonzero}) {{\n{_indent(code)}  }}\n" if nonzero else code
+
+    def _ralign_if(self, cond: bool, nonzero: str | None = None) -> str:
+        """`_align_if` read back: the pad bits skipped, a set one refused."""
+        if not (self.aligned and cond):
+            return ""
+        code = "  st = P_ralign(r);\n  if (st != P_OK) return st;\n"
+        return f"  if ({nonzero}) {{\n{_indent(code)}  }}\n" if nonzero else code
+
+    def _cnum_put(self, off: str, span: int) -> str:
+        """X.691 11.5: the constrained whole number `off` in 0..`span`. UPER's (11.5.6) and APER's
+        below 256 values (11.5.7.1) are the bit-field; APER's at 256 one aligned octet, up to
+        64K two (11.5.7.2-3), past that a length counting the offset's octets, then they, aligned
+        (11.5.7.4) -- `per._encode_constrained`, case for case."""
+        if span == 0:
+            return ""
+        values = span + 1
+        bits = span.bit_length()
+        put = "P_put64" if bits > 56 else "P_put"
+        if not self.aligned or values <= 255:
+            return f"  st = {put}(w, (uint64_t)({off}), {bits}u);\n  if (st != P_OK) return st;\n"
+        align = "  st = P_align(w);\n  if (st != P_OK) return st;\n"
+        if values <= 65536:
+            width = 8 if values == 256 else 16
+            return (
+                align
+                + f"  st = P_put(w, (uint64_t)({off}), {width}u);\n  if (st != P_OK) return st;\n"
+            )
+        most = max(1, (span.bit_length() + 7) // 8)
+        o, k = self.t(), self.t()
+        return (
+            f"  {{\n    uint64_t {o} = (uint64_t)({off});\n    unsigned {k} = P_uoctets({o});\n"
+            + _indent(self._cnum_put(f"{k} - 1u", most - 1))
+            + _indent(align)
+            + f"    st = P_put64(w, {o}, 8u * {k});\n    if (st != P_OK) return st;\n  }}\n"
+        )
+
+    def _cnum_get(self, var: str, span: int) -> str:
+        """`_cnum_put` read back into `var` (a uint64_t), an offset past `span` refused: a bit
+        pattern no conforming encoder writes (11.5.3), and APER's long form in the fewest
+        octets (`per._minimal_unsigned`)."""
+        if span == 0:
+            return f"  {var} = 0u;\n"
+        values = span + 1
+        bits = span.bit_length()
+        get = "P_get64" if bits > 57 else "P_get"
+        check = "" if span == (1 << bits) - 1 else f"  if ({var} > {span}u) return P_E_MALFORMED;\n"
+        if not self.aligned or values <= 255:
+            return f"  st = {get}(r, {bits}u, &{var});\n  if (st != P_OK) return st;\n" + check
+        align = "  st = P_ralign(r);\n  if (st != P_OK) return st;\n"
+        if values <= 65536:
+            width = 8 if values == 256 else 16
+            return (
+                align
+                + f"  st = P_get(r, {width}u, &{var});\n  if (st != P_OK) return st;\n"
+                + check
+            )
+        most = max(1, (span.bit_length() + 7) // 8)
+        k = self.t()
+        return (
+            f"  {{\n    uint64_t {k};\n"
+            + _indent(self._cnum_get(k, most - 1))
+            + _indent(align)
+            + f"    st = P_get64(r, (unsigned)(8u * ({k} + 1u)), &{var});\n"
+            f"    if (st != P_OK) return st;\n"
+            f"    if ({k} > 0u && ({var} >> (8u * {k})) == 0u) return P_E_MALFORMED;\n  }}\n"
+            + check
+        )
+
     def _per_put_length(self, expr: str, low: int, high) -> str:
         if high is not None and high < 65536:  # 11.9.3.3: a constrained whole number
             if high == low:
                 return ""
-            bits = (high - low).bit_length()
-            return (
-                f"  st = P_put(w, (uint64_t)({expr} - {low}u), {bits}u);\n"
-                f"  if (st != P_OK) return st;\n"
-            )
+            return self._cnum_put(f"{expr} - {low}u", high - low)
         return f"  st = P_put_ulen(w, {expr});\n  if (st != P_OK) return st;\n"
 
     def _per_get_length(self, lvalue: str, low: int, high) -> str:
@@ -2373,6 +2507,12 @@ class _Emitter:
         if high is not None and high < 65536:
             if high == low:
                 return f"  {lvalue} = {low}u;\n"
+            if self.aligned:
+                return (
+                    f"  {{\n    uint64_t {t};\n"
+                    + _indent(self._cnum_get(t, high - low))
+                    + f"    {lvalue} = (size_t)({t} + {low}u);\n  }}\n"
+                )
             bits = (high - low).bit_length()
             return (
                 f"  {{\n    uint64_t {t};\n    st = P_get(r, {bits}u, &{t});\n"
@@ -2435,8 +2575,8 @@ class _Emitter:
     def _family(self) -> str:
         if self.rule == COER:
             return "coer"
-        if self.rule == UPER:
-            return "uper"
+        if self.per:
+            return "uper"  # APER: UPER's emitters, `self.aligned` where the two differ
         return "byte"
 
     # primitives: COER -------------------------------------------------------------------------
@@ -2684,7 +2824,7 @@ class _Emitter:
             out = _bits_check(lv)
             if high is not None and low == high:  # 16.8-16.10: no length; UNALIGNED never aligns
                 _uper_bare_bits(k, high)
-                out += f"  if ({lv}.n != {high}u) return P_E_VALUE;\n"
+                out += f"  if ({lv}.n != {high}u) return P_E_VALUE;\n" + self._align_if(high > 16)
             elif high is None or high >= 65536:  # 16.11 with 11.9.3.8: fragmented from 16K bits
                 return (
                     out
@@ -2692,8 +2832,10 @@ class _Emitter:
                     + self._frag_put(f"{lv}.n", f"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})")
                 )
             else:  # 16.11: a length counting bits
-                out += self._size_check(k, lv, "P_E_VALUE") + self._per_put_length(
-                    f"{lv}.n", low, high
+                out += (
+                    self._size_check(k, lv, "P_E_VALUE")
+                    + self._per_put_length(f"{lv}.n", low, high)
+                    + self._align_if(True, f"{lv}.n")
                 )
             return out + f"  st = P_put_bitrun(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
         if k.kind == "str":
@@ -2704,7 +2846,7 @@ class _Emitter:
                 + _time_check(k, lv, "P_E_VALUE")
                 + f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
                 + f"  {{\n    size_t c;\n    for (c = 0; c < {lv}.n; c++) {{\n"
-                + f"      st = P_put(w, {lv}.p[c], 7u);\n      if (st != P_OK) return st;\n"
+                + f"      st = P_put(w, {lv}.p[c], {self._time_bits()}u);\n      if (st != P_OK) return st;\n"
                 + "    }\n  }\n"
             )
         if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
@@ -2717,6 +2859,11 @@ class _Emitter:
             return f"  st = P_put(w, {lv} ? 1u : 0u, 1u);\n  if (st != P_OK) return st;\n"
         if k.kind == "enum":  # 14: the index among the root, sorted by number
             numbers = sorted(n for _name, n in k.asn1.enumeration)
+            if self.aligned and len(numbers) > 255:
+                raise Asn1Error(
+                    f"cgen: {k.asn1.name} has more than 255 enumerators, whose APER index takes "
+                    f"X.691 11.5.7's octet-aligned form, which this compiler does not build"
+                )
             width = (len(numbers) - 1).bit_length() if len(numbers) > 1 else 0
             out = [self._enum_check(k, lv)]
             index = self._enum_index_expr(numbers, lv, k)
@@ -2729,7 +2876,9 @@ class _Emitter:
             return "".join(out)
         if k.kind == "octfix":  # 17.6/17.7: no length; UNALIGNED never aligns
             _uper_bare_size(k)
-            return f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            return self._align_if(k.size > 2) + (
+                f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            )
         if k.kind == "octvar":
             low, high, ext = _size_bounds(k.asn1)
             if ext:
@@ -2742,6 +2891,7 @@ class _Emitter:
             return (
                 out
                 + self._per_put_length(f"{lv}.n", low, high)
+                + self._align_if(True, f"{lv}.n")
                 + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
             )
         if k.kind == "int":
@@ -2761,6 +2911,10 @@ class _Emitter:
             return self._int_check(k, lv) + self._per_int_root(lv, low, high)
         raise Asn1Error(f"cgen: no UPER encoding for {k.kind}")  # pragma: no cover
 
+    def _time_bits(self) -> int:
+        """A time's VisibleString character: 7 bits, 8 under APER (X.691 30.5.2's power of two)."""
+        return 8 if self.aligned else 7
+
     def _str_counts(self, k: CType):
         """UPER's SIZE for a string's CHARACTERS (X.691 30.5.6/30.5.7, via 11.9): (lb, ub) for the
         length, and the root's own upper bound the count is held to."""
@@ -2776,7 +2930,7 @@ class _Emitter:
         the effective alphabet, or their natural codes held to it (per.char_code) -- after a
         length counting characters; any other string its octets after an unconstrained length
         (30.6)."""
-        width, _fixed, bits, table, renumbered = _str_shape(k)
+        width, _fixed, bits, table, renumbered = _str_shape(k, self.aligned)
         u = int(k.asn1.universal)
         out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + _str_check(
             k, lv, "P_E_VALUE"
@@ -2795,6 +2949,8 @@ class _Emitter:
             out += f"  if ({' || '.join(tests)}) return P_E_VALUE;\n"
         if not (high is not None and low == high):
             out += self._per_put_length(count, low, high)
+        # 30.5.7: the characters octet-aligned when the field may pass 16 bits
+        out += self._align_if(high is None or high * bits > 16, count)
         if table is not None:
             sym = self._alpha_sym(table)
         else:
@@ -2821,7 +2977,7 @@ class _Emitter:
         )
 
     def _dec_str_uper(self, k: CType, lv: str) -> str:
-        width, _fixed, bits, table, renumbered = _str_shape(k)
+        width, _fixed, bits, table, renumbered = _str_shape(k, self.aligned)
         u = int(k.asn1.universal)
         t = self.t()
         if width == 0:  # 30.6: copied, an unaligned field has no octet slice to point at
@@ -2852,6 +3008,7 @@ class _Emitter:
             tests.append(f"{cnt} > {root_high}u")
         if tests:
             out += f"    if ({' || '.join(tests)}) return P_E_MALFORMED;\n"
+        out += _indent(self._ralign_if(high is None or high * bits > 16, cnt))
         if bits:
             out += f"    if ({cnt} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
         out += (
@@ -2885,10 +3042,7 @@ class _Emitter:
             span = high - low
             if span == 0:
                 return ""
-            bits = span.bit_length()
-            off = f"((uint64_t){lv} - (uint64_t)({_c_int(low)}))"
-            put = "P_put64" if bits > 56 else "P_put"
-            return f"  st = {put}(w, {off}, {bits}u);\n  if (st != P_OK) return st;\n"
+            return self._cnum_put(f"((uint64_t){lv} - (uint64_t)({_c_int(low)}))", span)
         if low is not None:  # 13.2.5 / 11.7: semi-constrained
             return (
                 f"  st = P_put_uvar(w, (uint64_t){lv} - (uint64_t)({_c_int(low)}));\n"
@@ -2906,14 +3060,14 @@ class _Emitter:
             low, high, _ext = _size_bounds(k.asn1)
             if high is not None and low == high:
                 _uper_bare_bits(k, high)
-                out = f"  {lv}.n = {high}u;\n"
+                out = f"  {lv}.n = {high}u;\n" + self._ralign_if(high > 16)
                 check = ""
             elif high is None or high >= 65536:  # 16.11 with 11.9.3.8: fragmented from 16K bits
                 return self._frag_get(f"{lv}.p", f"{lv}.n", bits=True) + self._size_check(
                     k, lv, "P_E_MALFORMED"
                 )
             else:
-                out = self._per_get_length(f"{lv}.n", low, high)
+                out = self._per_get_length(f"{lv}.n", low, high) + self._ralign_if(True, f"{lv}.n")
                 check = self._size_check(k, lv, "P_E_MALFORMED")
             return (
                 out
@@ -2931,12 +3085,12 @@ class _Emitter:
         if k.kind == "time":
             return (
                 f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
-                + f"  if ({lv}.n > (r->len - r->pos) / 7u) return P_E_TRUNC;\n"
+                + f"  if ({lv}.n > (r->len - r->pos) / {self._time_bits()}u) return P_E_TRUNC;\n"
                 + f"  {{\n    uint8_t *{t} = NULL;\n    size_t c;\n"
                 + f"    if ({lv}.n) {{\n      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
                 + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
                 + f"    for (c = 0; c < {lv}.n; c++) {{\n      uint64_t ch;\n"
-                + "      st = P_get(r, 7u, &ch);\n      if (st != P_OK) return st;\n"
+                + f"      st = P_get(r, {self._time_bits()}u, &ch);\n      if (st != P_OK) return st;\n"
                 + "      if (!P_char_admitted(26u, (uint32_t)ch)) return P_E_MALFORMED;\n"
                 + f"      {t}[c] = (uint8_t)ch;\n    }}\n    {lv}.p = {t};\n  }}\n"
                 + _time_check(k, lv, "P_E_MALFORMED")
@@ -2978,7 +3132,9 @@ class _Emitter:
             return "".join(out)
         if k.kind == "octfix":
             _uper_bare_size(k)
-            return f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            return self._ralign_if(k.size > 2) + (
+                f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
+            )
         if k.kind == "octvar":  # copied: an unaligned string has no octet slice to point at
             low, high, _ext = _size_bounds(k.asn1)
             if high is None or high >= 65536:  # 17.8 with 11.9.3.8: fragmented from 16K
@@ -2987,6 +3143,7 @@ class _Emitter:
                 )
             return (
                 self._per_get_length(f"{lv}.n", low, high)
+                + self._ralign_if(True, f"{lv}.n")
                 + f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
                 + f"  {{\n    uint8_t *{t} = NULL;\n"
                 + f"    if ({lv}.n) {{\n"
@@ -3019,6 +3176,12 @@ class _Emitter:
             span = high - low
             if span == 0:
                 return f"  {lv} = ({k.ctype})({_c_int(low)});\n"
+            if self.aligned:
+                return (
+                    f"  {{\n    uint64_t {t};\n"
+                    + _indent(self._cnum_get(t, span))
+                    + f"    {lv} = ({k.ctype})({t} + (uint64_t)({_c_int(low)}));\n  }}\n"
+                )
             bits = span.bit_length()
             get = "P_get64" if bits > 57 else "P_get"
             check = (
@@ -3269,7 +3432,7 @@ _UTF8_STRINGS = frozenset(
 )
 
 
-def _str_shape(k: CType):
+def _str_shape(k: CType, aligned: bool = False):
     """(octets a character in the C value -- 0 for UTF-8 and latin-1 types, the fixed character
     count or None, UPER bits a character, the effective alphabet's code points or None, whether
     UPER renumbers them): X.696 27.2's fixed form and X.691 30.5's arithmetic, read through the
@@ -3283,7 +3446,8 @@ def _str_shape(k: CType):
         return 0, None, 8, None, False
     fixed = _fixed_size(k.asn1)
     alphabet = _alphabet_of(k.asn1)
-    bits, forward, _back = char_bits_for(u, alphabet, PerVariant.UNALIGNED)
+    variant = PerVariant.ALIGNED if aligned else PerVariant.UNALIGNED
+    bits, forward, _back = char_bits_for(u, alphabet, variant)
     table = tuple(ord(c) for c in alphabet) if alphabet is not None else None
     return width, fixed, bits, table, bool(forward)
 

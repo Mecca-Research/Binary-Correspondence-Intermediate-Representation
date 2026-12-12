@@ -448,6 +448,7 @@ _MODULES = [
     "bcir.tests.test_asn1_per",
     "bcir.tests.test_asn1_per_strictness",
     "bcir.tests.test_asn1_if4",
+    "bcir.tests.test_asn1_if5",
     "bcir.tests.test_asn1_canonical_bytes",
     "bcir.tests.test_execution_scope",
     "bcir.tests.test_gemplus_baseline",
