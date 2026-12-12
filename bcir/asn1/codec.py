@@ -145,6 +145,18 @@ def to_tlv(value) -> Tlv:
     raise Asn1Error(f"no ASN.1 universal type is mapped to {type(value).__name__}")
 
 
+#: The types X.690 lets no encoding send constructed, each with its clause.
+_PRIMITIVE_ONLY = {
+    Universal.BOOLEAN: "8.2.1",
+    Universal.INTEGER: "8.3.1",
+    Universal.ENUMERATED: "8.4",
+    Universal.REAL: "8.5.1",
+    Universal.NULL: "8.8.1",
+    Universal.OBJECT_IDENTIFIER: "8.19.1",
+    Universal.RELATIVE_OID: "8.20.1",
+}
+
+
 def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
     """Recover a Python value from a `Tlv` tree."""
     der = strictness is Strictness.DER
@@ -152,6 +164,16 @@ def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
     if not tag.is_universal:
         raise Asn1Error(f"{tag} has no universal type; decode it through a schema", tlv.offset)
     number = tag.number
+    clause = _PRIMITIVE_ONLY.get(number)
+    if clause is not None and tlv.constructed:
+        # BER too: only a string or a time may be sent constructed. A constructed NULL
+        # (`25 00`, or `a0 00` for `[0] IMPLICIT NULL`) read as NULL under DER -- a second
+        # spelling of the one value -- because its empty contents passed 8.8.2; the C twin's
+        # value decoders refused the form from the start (bcir_asn1_boolean, _integer, ...).
+        raise Asn1Error(
+            f"{Universal(number).name}: the encoding shall be primitive (X.690 {clause})",
+            tlv.offset,
+        )
 
     if number == Universal.BOOLEAN:
         return decode_boolean(tlv.content, der=der)

@@ -500,7 +500,8 @@ def _schema_codec(text: str, root: str, rules, values=()):
     running driver lines, or None without a C compiler. Lines are `enc <rule> <i>` -- the i-th
     of `values` -> `OK <hex>` | `ERR <status>` -- and `dec <rule> <cap> <hex>` -- a decode into
     a `cap`-octet arena -> `OK <arena octets> <hex of the re-encoding>` | `ERR <status>`. The
-    arena's memory is 64-aligned; `decat <rule> <off> <cap> <hex>` starts it `off` octets in."""
+    arena's memory is 64-aligned; `decat <rule> <off> <cap> <hex>` starts it `off` octets in.
+    With the `der` rule, `der` decodes BER and `der!` reads DER alone."""
     import subprocess
 
     from bcir.asn1.cgen import CModel, ValueWriter, _rule_name
@@ -524,6 +525,10 @@ def _schema_codec(text: str, root: str, rules, values=()):
     dec = "".join(
         f'  if (!strcmp(rule, "{n}")) return t_{n}_decode_{cname}(in, len, v, a);\n' for n in names
     )
+    if "der" in names:  # `der` decodes BER; `der!` reads DER alone (IF-5b)
+        enc += f'  if (!strcmp(rule, "der!")) return t_der_encode_{cname}(v, out, cap, len);\n'
+        dec += f'  if (!strcmp(rule, "der!")) return t_der_decode_der_{cname}(in, len, v, a);\n'
+
     driver = f"""#include <stdio.h>
 #include <string.h>
 #include "t_codec.h"
@@ -606,7 +611,7 @@ int main(void) {{
             f.write(body)
     binary = os.path.join(tmp, "codec")
     proc = subprocess.run(
-        [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp,
+        [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp, "-I", _RUNTIME_C,
          os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"),
          *(os.path.join(_RUNTIME_C, n) for n in out.links), "-o", binary],
         capture_output=True, text=True, timeout=600,

@@ -169,7 +169,7 @@ APER = "aper"
 
 
 def _rule_name(rule) -> str:
-    if rule in (COER, UPER, APER):
+    if rule in (COER, UPER, APER, "der"):  # "der": cgen_der.DER, X.690's DER out and BER in
         return rule
     if isinstance(rule, ByteRule):
         return rule.name
@@ -666,21 +666,24 @@ static int P_digits(const uint8_t *p, size_t n) {
 static unsigned P_two(const uint8_t *p) {
   return (unsigned)(p[0] - 48u) * 10u + (unsigned)(p[1] - 48u);
 }
-static int P_calendar_ok(unsigned year, const uint8_t *p) {
+/* `fields` two-digit fields from the month: month, day, hour (3), minute (4), second (5) --
+ * BER's spellings may stop after the hour or the minute (X.680 46.3, 47.3). */
+static int P_calendar_ok(unsigned year, const uint8_t *p, unsigned fields) {
   static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   unsigned mo = P_two(p), d = P_two(p + 2);
   if (mo < 1u || mo > 12u || d < 1u || d > days[mo - 1u]) return 0;
   if (mo == 2u && d == 29u && !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
     return 0;
-  return P_two(p + 4) <= 23u && P_two(p + 6) <= 59u && P_two(p + 8) <= 59u;
+  return P_two(p + 4) <= 23u && (fields < 4u || P_two(p + 6) <= 59u) &&
+         (fields < 5u || P_two(p + 8) <= 59u);
 }
 static int P_utc_ok(const uint8_t *p, size_t n) {
   if (n != 13u || !P_digits(p, 12u) || p[12] != 90u) return 0;
-  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2);
+  return P_calendar_ok(P_two(p) < 50u ? 2000u + P_two(p) : 1900u + P_two(p), p + 2, 5u);
 }
 static int P_gen_ok(const uint8_t *p, size_t n) {
   if (n < 15u || !P_digits(p, 14u) || p[n - 1u] != 90u) return 0;
-  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4)) return 0;
+  if (!P_calendar_ok(P_two(p) * 100u + P_two(p + 2), p + 4, 5u)) return 0;
   if (n == 15u) return 1;
   if (p[14] != 46u || n < 17u) return 0;
   return P_digits(p + 15, n - 16u) && p[n - 2u] != 48u;
@@ -3851,7 +3854,9 @@ class CSource:
     entry_points: tuple[str, ...]
     header_name: str = ""
     #: The runtime/c sources a build links beside this one: `bcir_runtime.c` when a UTF-8 string
-    #: type is validated by the one UTF-8 rail (`bcir_utf8_valid`), and nothing otherwise.
+    #: type is validated by the one UTF-8 rail (`bcir_utf8_valid`), `bcir_asn1.c` (X.690's TLV
+    #: walker, whose header the source includes: build with `-I runtime/c`) for the `der` rule,
+    #: and nothing otherwise.
     links: tuple[str, ...] = ()
 
 
@@ -3859,8 +3864,11 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     """Compile `roots` (type names in `types`) to C for every rule in `rules`."""
     if not prefix or not prefix.replace("_", "").isalnum():
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
+    from .cgen_der import DER, DER_IO, DerEmitter
+
     model = CModel(types, roots, prefix)
-    emitters = [_Emitter(model, rule) for rule in rules]
+    emitters = [DerEmitter(model) if rule == DER else _Emitter(model, rule) for rule in rules]
+    der = any(isinstance(e, DerEmitter) for e in emitters)
     names = [e.rname for e in emitters]
     if len(set(names)) != len(names):
         raise Asn1Error(f"cgen: two rules share a name: {names}")
@@ -3883,6 +3891,9 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
                 f"int {prefix}{e.rname}_decode_{c.cname}(const uint8_t *in, size_t len, "
                 f"{T} *v, {prefix}arena *a);\n"
             )
+            if isinstance(e, DerEmitter):  # DER in, beside BER in
+                entry.append(f"{prefix}der_decode_der_{c.cname}")
+                proto += e.extra_prototypes(c)
     guard = f"{prefix.upper()}H"
     up = prefix.upper()
     statuses = (
@@ -3910,6 +3921,8 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     )
     library = _PRELUDE.replace("P_arena", f"{prefix}arena").replace("@MAXDEPTH@", str(MAX_DEPTH))
     library += _BYTE_IO + _COER_IO + _UPER_IO
+    if der:
+        library += DER_IO
     byte_rules = [r for r in rules if isinstance(r, ByteRule)]
     if byte_rules:
         if len({r.intx_max for r in byte_rules}) != 1:
@@ -3934,6 +3947,8 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
         # rule against another copy of an algorithm that already has its C twin.
         code = "int bcir_utf8_valid(const uint8_t *s, size_t n);\n" + code
         links = ("bcir_runtime.c",)
+    if der:  # X.690's structure is the C twin's (runtime/c/bcir_asn1.c), not a fourth copy
+        links += ("bcir_asn1.c",)
     text = _used_helpers(library, code) + code
     # The runtime helpers are spelled with a `P_` stem; give them this file's prefix so two
     # generated files link together.
@@ -3945,7 +3960,11 @@ def generate(types: dict, roots, *, prefix: str, rules, equality: bool = False) 
     )
     text = _rename_helpers(text, prefix, up)
     header_name = f"{prefix}codec.h"
-    source = f'/* Generated by bcir.asn1.cgen -- do not edit. */\n#include "{header_name}"\n' + text
+    source = (
+        f'/* Generated by bcir.asn1.cgen -- do not edit. */\n#include "{header_name}"\n'
+        + ('#include "bcir_asn1.h"\n' if der else "")
+        + text
+    )
     return CSource(
         header=header,
         source=source,
@@ -4004,15 +4023,20 @@ def _used_helpers(library: str, code: str) -> str:
         )
         return {m.group(1)} if m else set()
 
+    def uses(text: str) -> set[str]:
+        # What a comment names keeps nothing: an entry point's comment that mentioned a helper
+        # kept it in a file that never called it, and -Wunused-function failed the build (IF-5b).
+        return set(re.findall(r"\bP_[A-Za-z0-9_]+\b", re.sub(r"/\*.*?\*/", " ", text, flags=re.S)))
+
     names = [defines(text) for text in chunks]
     defined = set().union(*names)
-    wanted = set(re.findall(r"\bP_[A-Za-z0-9_]+\b", code)) & defined
+    wanted = uses(code) & defined
     changed = True
     while changed:
         changed = False
         for text, own in zip(chunks, names):
             if own & wanted:
-                new = (set(re.findall(r"\bP_[A-Za-z0-9_]+\b", text)) & defined) - wanted
+                new = (uses(text) & defined) - wanted
                 if new:
                     wanted |= new
                     changed = True
@@ -4036,4 +4060,14 @@ def _rename_helpers(text: str, prefix: str, up: str) -> str:
     return re.sub(r"\bP_([a-z][A-Za-z0-9_]*)\b", lambda m: f"{prefix}{m.group(1)}", text)
 
 
-__all__ = ["COER", "UPER", "ByteRule", "CModel", "CSource", "MAX_DEPTH", "ValueWriter", "generate"]
+__all__ = [
+    "APER",
+    "COER",
+    "UPER",
+    "ByteRule",
+    "CModel",
+    "CSource",
+    "MAX_DEPTH",
+    "ValueWriter",
+    "generate",
+]

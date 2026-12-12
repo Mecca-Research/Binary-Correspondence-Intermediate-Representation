@@ -289,6 +289,41 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-5b: cgen's DER out, BER in.** `bcir/asn1/cgen_der.py` adds X.690's rule to
+  cgen, `der`: its encoder writes DER, `<prefix>der_decode_<T>` reads BER, and
+  `<prefix>der_decode_der_<T>` reads DER alone (BER's reading, then the value's DER compared with
+  the input).
+  - **Tags are flattened when the C is written** (`wire_tags`): a component's tag, the tags its
+    type carries through references and the universal tag compose by 8.14 into the wrappers an
+    encoder opens and the one tag the contents sit under, written as constant identifier octets.
+  - **The encoder writes forward and allocates nothing**: a constructed encoding reserves one
+    length octet and moves its contents up past a long form (`P_der_close`); a SET's components
+    are sorted by tag (10.3, an untagged CHOICE by the alternative it holds) and a SET OF's by
+    their octets (11.6) in the output, by an insertion sort of rotations.
+  - **The decoder reads through runtime/c's walker** (`bcir_asn1.h`), as views into the input;
+    it copies only to join a constructed string's segments, to clear a BIT STRING's padding, or
+    to respell an open type's lengths as the oracle's `encode_tlv` does. It reads what the
+    oracle's BER decode reads -- indefinite and over-long lengths, constructed strings, any
+    non-zero TRUE, a SET in any order, a DEFAULT sent at its value, BER's time spellings (new
+    `P_utc_ber_ok`/`P_gen_ber_ok` over the one calendar predicate) -- held to the constraints the
+    C type carries.
+  - **Oracle defects found, fixed on every rail:** a DER SET was sorted as a SET OF's octets,
+    so `SET { a [0] SEQUENCE, b [1] INTEGER }` wrote `b` first (X.690 10.3 orders by tag;
+    asn1tools 0.167.0 agrees), and the schema-free walk refused the right order; a SET OF under
+    an IMPLICIT tag escaped 11.6 under strict DER; a constructed NULL (`25 00`) read as NULL on
+    both strictnesses (8.8.1; `from_tlv` now refuses the constructed form for every type 8.x.1
+    makes primitive); DER out wrote an open type's octets as given (TRUE as `01`, constructed
+    strings), now refused. The schema-free walk gained a schema mode on both rails
+    (`der_violations(schema=True)`, `bcir_asn1_validate_der_typed`): a universal SET may close a
+    SET as well as a SET OF, and the schema-directed decode holds each to its own rule.
+  - **Held:** IF-3's cgen differential now runs COER, UPER, APER and DER over every compiled
+    corpus type, and reads each value's DER respelled in BER (`_ber_respell`) through both DER
+    decoders, against the oracle's BER and strict decodes; `test_asn1_if5.py` adds every tag
+    form, BER vectors under IMPLICIT tags, a mutation differential against the oracle and a
+    sanitized campaign.
+  - **Faults.** `if5-der.json` IF5-B1 to B19, every one RED. A twentieth, the DER-in decoder
+    skipping its walk over an open type's contents, was not caught: the walk was dead code (the
+    re-encoding it is compared with already refuses such contents), and it was removed.
 - **2026-12-12 — IF-5a: cgen's aligned PER.** cgen built COER and UNALIGNED PER; it builds
   CANONICAL-PER ALIGNED now, as UPER's emitters with the differences X.691 makes:
   - **Alignment** (11.1.4): before an unconstrained or semi-constrained number, a length or a

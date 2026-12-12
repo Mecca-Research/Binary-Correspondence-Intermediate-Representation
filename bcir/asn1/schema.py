@@ -30,6 +30,7 @@ from dataclasses import dataclass, field, fields, replace
 from dataclasses import field as _field  # OpenType has a member named `field`
 
 from .codec import Strictness, from_tlv, require_null, to_tlv
+from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
 
@@ -772,6 +773,19 @@ class OpenType(Asn1Type):
                 f"encoding, so it must be bytes, not {type(value).__name__}"
             )
         tlv = decode_one(bytes(value))
+        # DER out is DER inside an open type too: octets a sender chose -- `01 01 01` for TRUE,
+        # an indefinite length, a constructed string -- were written as given (lengths respelled
+        # by encode_tlv, nothing else), a second spelling of the contained value. Refused by the
+        # walk's rules a schema-free reader can see (`schema=True`: a universal SET may close a
+        # SET or a SET OF); a contained value given as `Contained` is written as DER already.
+        from .der import der_violations
+
+        bad = der_violations(tlv, schema=True)
+        if bad:
+            raise Asn1Error(
+                f"{self.name}: an open type's octets are the contained value's DER, and these "
+                f"are not: {bad[0]}"
+            )
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> bytes:
@@ -936,6 +950,12 @@ class SetOf(Asn1Type):
         self.require_tag(tlv)
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.12.1)", tlv.offset)
+        # §11.6, here and not only in the schema-free walk, which sees no SET OF under an
+        # IMPLICIT tag: `[0] IMPLICIT SET OF INTEGER` read `a0 06 02 01 02 02 01 01` as DER.
+        if strictness is Strictness.DER and not set_of_ordered(tlv.children):
+            raise Asn1Error(
+                f"{self.name}: components are not in ascending order (X.690 11.6)", tlv.offset
+            )
         return [self.element.decode(c, strictness=strictness) for c in tlv.children]
 
 
@@ -984,7 +1004,10 @@ class Set(Asn1Type):
             if holds_default(comp, item):  # §11.5
                 continue
             children.append(_apply_tag(comp, comp.type.encode(item)))
-        tlv = Tlv(self.untagged_tag(), b"", _sorted_set_of(children))
+        # §10.3: by tag (X.680 8.6), an untagged CHOICE by its chosen alternative's. Sorted as
+        # a SET OF's octets (§11.6) instead, `[1] INTEGER` (81) went before `[0] SEQUENCE` (A0).
+        children.sort(key=lambda c: (int(c.tag.cls), c.tag.number))
+        tlv = Tlv(self.untagged_tag(), b"", children)
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> dict:
@@ -993,6 +1016,10 @@ class Set(Asn1Type):
         self.require_tag(tlv)
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.11.1)", tlv.offset)
+        if strictness is Strictness.DER and not tag_ordered(tlv.children):
+            raise Asn1Error(
+                f"{self.name}: components are not in ascending tag order (X.690 10.3)", tlv.offset
+            )
         remaining = list(tlv.children)
         out: dict[str, object] = {}
         for comp in flat_components(self.components):
@@ -1397,7 +1424,8 @@ class Module:
         if strictness is Strictness.DER:
             from .der import require_der
 
-            require_der(tlv)
+            # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
+            require_der(tlv, schema=True)
         return self.types[type_name].decode(tlv, strictness=strictness)
 
 

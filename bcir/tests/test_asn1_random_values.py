@@ -299,7 +299,7 @@ def _der_encode(kind, value) -> bytes:
 
 def _der_decode(kind, data: bytes):
     tlv = decode_one(data)
-    require_der(tlv)
+    require_der(tlv, schema=True)  # the schema tells a SET (10.3) from a SET OF (11.6)
     return kind.decode(tlv, strictness=Strictness.DER)
 
 
@@ -649,18 +649,75 @@ def _fits(model, root: str, value) -> bool:
     return walk(CMember("root", c), value)
 
 
+def _ber_respell(data: bytes, seed: int) -> bytes:
+    """A BER spelling of the DER `data` that X.690 clause 8 permits and clauses 10 and 11 forbid,
+    chosen node by node from `seed`: indefinite and over-long lengths (8.1.3), strings sent as
+    constructed segments (8.7.3, 8.6.4, 8.23.6), a BOOLEAN's TRUE as 01 (8.2.2), a BIT STRING's
+    padding set (8.6.2.3), a universal SET's components in another order (8.11, 8.12). Read by
+    tags alone, so a string under an IMPLICIT tag keeps its spelling."""
+    import random
+
+    from bcir.asn1.length import encode_length
+    from bcir.asn1.tags import Tag, encode_tag
+
+    rng = random.Random(seed)
+    strings = {4, 7, 12, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30}
+
+    def length(body: bytes) -> bytes:
+        n = len(body)
+        if rng.random() < 0.3:  # one octet more than the fewest (10.1)
+            k = (n.bit_length() + 7) // 8 + 1
+            return bytes([0x80 | k]) + n.to_bytes(k, "big")
+        return encode_length(n)
+
+    def wrap(tag: bytes, body: bytes) -> bytes:
+        if tag[0] & 0x20 and rng.random() < 0.4:
+            return tag + b"\x80" + body + b"\x00\x00"
+        return tag + length(body) + body
+
+    def spell(t) -> bytes:
+        tag = encode_tag(t.tag)
+        if t.constructed:
+            kids = [spell(c) for c in t.children]
+            if t.tag.is_universal and t.tag.number == 17 and rng.random() < 0.5:
+                kids.reverse()
+            return wrap(tag, b"".join(kids))
+        content, number = t.content, t.tag.number if t.tag.is_universal else -1
+        if number == 1 and content == b"\xff" and rng.random() < 0.7:
+            content = bytes([rng.randrange(1, 255)])
+        if number == 3 and len(content) > 1 and content[0] and rng.random() < 0.5:
+            content = content[:-1] + bytes([content[-1] | (1 << rng.randrange(content[0]))])
+        if number in strings and len(content) >= 2 and rng.random() < 0.5:
+            cut = rng.randrange(1, len(content))
+            segments = (content[:cut], content[cut:])
+            body = b"".join(b"\x04" + encode_length(len(p)) + p for p in segments)
+            return wrap(encode_tag(Tag(t.tag.cls, t.tag.number, True)), body)
+        if number == 3 and len(content) > 2 and rng.random() < 0.5:
+            cut = rng.randrange(1, len(content) - 1)
+            segments = (b"\x00" + content[1 : 1 + cut], content[:1] + content[1 + cut :])
+            body = b"".join(b"\x03" + encode_length(len(p)) + p for p in segments)
+            return wrap(encode_tag(Tag(t.tag.cls, t.tag.number, True)), body)
+        return tag + length(content) + content
+
+    return spell(decode_one(data))
+
+
 def test_the_codecs_cgen_compiles_round_trip_generated_values():
-    """Every corpus type cgen compiles, under COER and UPER, held to the oracle on every
-    generated value its C model can hold: the oracle's octets out, a decode that re-encodes to
-    exactly them back. What cgen refuses to compile is pinned by construct (`CGEN_CENSUS`)."""
-    from bcir.asn1.cgen import APER, COER, UPER, CModel, ValueWriter, _rule_name, generate
+    """Every corpus type cgen compiles, under COER, UPER, APER and DER, held to the oracle on
+    every generated value its C model can hold: the oracle's octets out, a decode that re-encodes
+    to exactly them back. DER's decoder reads BER (`ber`) and DER alone (`der`): each value's DER
+    respelled in BER (`_ber_respell`) is read by both as the oracle reads it under BER and under
+    DER. What cgen refuses to compile is pinned by construct (`CGEN_CENSUS`)."""
+    from bcir.asn1.cgen import APER, COER, UPER, CModel, ValueWriter, generate
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.schema import Module
 
     by_module: dict = {}
     refused = set()
     for key, name, kind in _corpus():
         types = _modules()[key].module.types
         try:
-            generate(types, [name], prefix="t_", rules=[COER, UPER, APER])
+            generate(types, [name], prefix="t_", rules=[COER, UPER, APER, DER])
         except Asn1Error as exc:
             refused.add(_cgen_construct(str(exc)) or f"unclassified: {str(exc)[:160]}")
             continue
@@ -669,9 +726,19 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
     assert sum(len(v) for v in by_module.values()) >= 20, by_module
     if _CC is None:
         return
-    rules = [COER, UPER, APER]
-    names = [_rule_name(r) for r in rules]
-    oracle = {"coer": RULES["COER"][0], "uper": RULES["UPER"][0], "aper": RULES["APER"][0]}
+    rules = [COER, UPER, APER, DER]
+    # `der` reads DER alone, `ber` reads BER; both encode DER
+    names = ["coer", "uper", "aper", "der", "ber"]
+    oracle = {
+        "coer": RULES["COER"][0],
+        "uper": RULES["UPER"][0],
+        "aper": RULES["APER"][0],
+        "der": RULES["DER"][0],
+        "ber": RULES["DER"][0],
+    }
+    calls = {r: (f"{r}_encode_", f"{r}_decode_") for r in ("coer", "uper", "aper")}
+    calls["der"] = ("der_encode_", "der_decode_der_")
+    calls["ber"] = ("der_encode_", "der_decode_")
     files, cases, decls, wrappers = {}, [], [], []
     links: set = set()  # the runtime/c units a codec names (the one UTF-8 rail)
     for index, (key, roots) in enumerate(sorted(by_module.items())):
@@ -693,14 +760,15 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
                 writer.define(f"v{case}", root, value)
                 cases.append((key, root, seed, types[root], value))
                 for rname in names:
+                    enc, dec = calls[rname]
                     wrappers.append(
                         f"static int e{case}_{rname}(uint8_t *o, size_t c, size_t *n) "
-                        f"{{ return {prefix}{rname}_encode_{cname}(&v{case}, o, c, n); }}\n"
+                        f"{{ return {prefix}{enc}{cname}(&v{case}, o, c, n); }}\n"
                         f"static int d{case}_{rname}(const uint8_t *i, size_t l, uint8_t *o, "
                         f"size_t c, size_t *n) {{ {prefix}{cname} v; {prefix}arena a; int s; "
                         f"memset(&v, 0, sizeof v); a.base = arena_mem; a.cap = sizeof arena_mem; "
-                        f"a.used = 0; s = {prefix}{rname}_decode_{cname}(i, l, &v, &a); "
-                        f"return s ? s : {prefix}{rname}_encode_{cname}(&v, o, c, n); }}\n"
+                        f"a.used = 0; s = {prefix}{dec}{cname}(i, l, &v, &a); "
+                        f"return s ? s : {prefix}{enc}{cname}(&v, o, c, n); }}\n"
                     )
         decls.append(writer.decls)
     includes = "".join(f'#include "{h}"\n' for h in files if h.endswith(".h"))
@@ -734,7 +802,7 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
         sources += [os.path.join(runtime, n) for n in sorted(links)]
         built = subprocess.run(
             [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-             "-I", tmp, *sources, "-o", binary],
+             "-I", tmp, "-I", runtime, *sources, "-o", binary],
             capture_output=True, text=True, timeout=900,
         )  # fmt: skip
         assert built.returncode == 0, built.stderr[-3000:]
@@ -755,8 +823,27 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
                 continue
             decode_lines.append(f"dec {r} {i} {want.hex() or '-'}")
             decode_expect.append(((key, root, seed, r), "OK " + want.hex()))
+        # BER in: each value's DER respelled, read as the oracle reads it -- under BER to the
+        # DER of what it reads, under DER (`der`) only when the oracle's strict decode reads it.
+        for line, (where, _want) in list(zip(decode_lines, decode_expect)):
+            _, r, i, octets = line.split()
+            if r != "der":
+                continue
+            key, root, seed, kind, value = cases[int(i)]
+            respelled = _ber_respell(bytes.fromhex(octets), seed * 7919 + int(i))
+            if respelled.hex() == octets:
+                continue
+            module = Module("m", (), _modules()[key].module.types)
+            for rule, strictness in (("ber", Strictness.BER), ("der", Strictness.DER)):
+                try:
+                    read = module.decode(root, respelled, strictness=strictness)
+                    want = "OK " + oracle["der"](kind, read).hex()
+                except Asn1Error:
+                    want = "ERR"
+                decode_lines.append(f"dec {rule} {i} {respelled.hex()}")
+                decode_expect.append(((key, root, seed, rule + "-respelled"), want))
         for (where, want), reply in zip(decode_expect, _run(binary, decode_lines)):
-            if reply != want:
+            if reply != want and not (want == "ERR" and reply.startswith("ERR")):
                 failures.append((where, f"decode-reencode {reply[:60]} != {want[:60]}"))
     assert not failures, failures[:6]
     assert len(cases) >= 30, len(cases)
@@ -819,7 +906,7 @@ def test_the_fuzz_seeds_are_deterministic_and_well_formed():
     second, _ = der_seeds(modules, per_type=1, limit=200)
     assert first == second and len(first) == 200, tally
     for octets in first:
-        require_der(decode_one(octets))
+        require_der(decode_one(octets), schema=True)
 
 
 def test_a_relative_oid_and_a_real_generate_too():

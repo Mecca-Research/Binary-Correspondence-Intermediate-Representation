@@ -11,13 +11,23 @@ the oracle's ALIGNED variant over IF-3's generated values for every corpus type
 an aligned field and 11.5.7.4's offset in more octets than it needs are refused, as the oracle
 refuses them.
 
+IF-5b, DER out and BER in (`bcir.asn1.cgen_der`). cgen's `der` rule writes X.690's DER: every
+tag form -- EXPLICIT over IMPLICIT, application and private classes, high tag numbers, a tagged
+type through a reference -- a DEFAULT left out, a version bracket's members as components, a SET
+by tag (an untagged CHOICE by the alternative it holds) and a SET OF by its octets; its decoder
+reads every BER spelling the oracle reads and nothing it refuses (a mutation differential against
+the oracle's BER and DER decoders, held to the constraints the C carries through `admit`), and
+its DER-in entry point refuses every second spelling. Three oracle defects the slice found are
+witnessed here: a DER SET was sorted as a SET OF's octets (X.690 10.3 orders by tag), a SET OF
+under an IMPLICIT tag escaped 11.6 under strict DER, and a constructed NULL was read (8.8.1).
+
 `tools/testing/faults/if5.json` breaks each rule.
 """
 
 from __future__ import annotations
 
 from bcir.asn1 import oer, per
-from bcir.asn1.codec import Asn1Error, Oid
+from bcir.asn1.codec import NULL, Asn1Error, Oid, Strictness
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 
@@ -103,3 +113,443 @@ def test_cgens_aper_codecs_survive_a_sanitized_campaign():
     from bcir.tests.test_asn1_if4 import _campaign
 
     _campaign(_APER_SRC, "S", list(_VALUES), runs=200000, tolerant=True, aper=True)
+
+
+# --- IF-5b: DER out, BER in ---------------------------------------------------------------------
+
+_DER_SRC = """T DEFINITIONS IMPLICIT TAGS ::= BEGIN
+D ::= SEQUENCE {
+  a [0] INTEGER (0..255),
+  b [1] EXPLICIT BOOLEAN DEFAULT TRUE,
+  c [APPLICATION 30] OCTET STRING OPTIONAL,
+  d [2] SET OF INTEGER,
+  e CHOICE { x [3] INTEGER, y [APPLICATION 4] IA5String, z [PRIVATE 200] NULL },
+  f BIT STRING,
+  g OBJECT IDENTIFIER,
+  h [31] UTF8String,
+  i GeneralizedTime,
+  j ENUMERATED { r(0), s(5), t(-3) },
+  k INTEGER,
+  l [5] EXPLICIT [6] INTEGER (0..MAX),
+  m SEQUENCE { p BMPString, q UTCTime } OPTIONAL,
+  n [7] EXPLICIT TYPE-IDENTIFIER.&Type OPTIONAL,
+  ...,
+  [[ o [9] INTEGER, p [10] BOOLEAN OPTIONAL ]],
+  q [11] INTEGER OPTIONAL
+}
+U ::= SET { p [5] INTEGER, q C2, r [0] SEQUENCE { s INTEGER }, ..., t [9] BOOLEAN OPTIONAL }
+C2 ::= CHOICE { m [APPLICATION 9] INTEGER, n [PRIVATE 1] BOOLEAN }
+N ::= [APPLICATION 3] EXPLICIT SEQUENCE { u UTCTime, v PrintableString (SIZE (1..10)) }
+R ::= SEQUENCE { v INTEGER, next [0] EXPLICIT R OPTIONAL }
+P ::= [APPLICATION 7] INTEGER
+END
+"""
+_DER_VALUES = {
+    "D": [
+        {"a": 200, "b": False, "c": b"\x01\x02", "d": [3, 1, 256, -1], "e": ("y", "hi"),
+         "f": BitString(b"\xa0", 5), "g": Oid((1, 2, 840, 113549)), "h": "h\u00e9llo",
+         "i": "20240229123456.5Z", "j": -3, "k": -129, "l": 2**64 - 1,
+         "m": {"p": "\u00e9t\u00e9", "q": "991231235959Z"}, "n": bytes.fromhex("3003020101"),
+         "o": 5, "p": True, "q": 7},
+        {"a": 0, "d": [], "e": ("z", NULL), "f": BitString(b"", 0), "g": Oid((2, 999, 3)), "h": "",
+         "i": "20240101000000Z", "j": 5, "k": 2**63 - 1, "l": 0},
+        {"a": 1, "b": True, "d": [7], "e": ("x", -1), "f": BitString(b"\xff\xfe", 1),
+         "g": Oid((1, 3)), "h": "x", "i": "19991231235959Z", "j": 0, "k": -(2**63), "l": 128,
+         "o": 1, "n": bytes.fromhex("0500")},
+    ],
+    "U": [{"p": 1, "q": ("m", 3), "r": {"s": 7}},
+          {"p": 1, "q": ("n", True), "r": {"s": 300}, "t": False}],
+    "N": [{"u": "991231235959Z", "v": "ABC"}],
+    "R": [{"v": 1, "next": {"v": 2, "next": {"v": 3}}}],
+    "P": [-5, 0, 2**40],
+}  # fmt: skip
+
+
+def _der_module():
+    from bcir.asn1.schema import Module
+
+    return Module("T", (), compile_module(_DER_SRC, "t.asn1").module.types)
+
+
+#: Values of D no DER spells, each refused by the oracle's encoder and by cgen's: an open type's
+#: octets that are not DER (TRUE as 01, an indefinite length, a constructed string, not one
+#: encoding), a GeneralizedTime with a trailing fractional zero (11.7.3), a set padding bit, a
+#: version bracket carried without its mandatory member (X.680 25.1).
+_DER_UNWRITABLE = [
+    {**_DER_VALUES["D"][1], "n": bytes.fromhex("010101")},
+    {**_DER_VALUES["D"][1], "n": bytes.fromhex("308002010100 00".replace(" ", ""))},
+    {**_DER_VALUES["D"][1], "n": bytes.fromhex("2406040161040162")},
+    {**_DER_VALUES["D"][1], "n": bytes.fromhex("05000500")},
+    {**_DER_VALUES["D"][1], "i": "20240101000000.50Z"},
+    {**_DER_VALUES["D"][1], "f": BitString(b"\x81", 1)},
+    {**_DER_VALUES["D"][1], "p": True},
+]
+
+
+def test_cgen_writes_der_as_the_oracle_does():
+    """Every tag form, a DEFAULT left out, a version bracket's members as components, a SET by
+    tag with an untagged CHOICE placed by the alternative it holds (`U`'s [APPLICATION 9] before
+    [0], its [PRIVATE 1] after [5]), a SET OF sorted, an open type, a recursive type and a tagged
+    primitive root: cgen's DER is the oracle's, and both its decoders read it back to itself.
+    What DER has no spelling for, both encoders refuse."""
+    from bcir.asn1.cgen_der import DER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    module = _der_module()
+    for root, values in _DER_VALUES.items():
+        extra = _DER_UNWRITABLE if root == "D" else []
+        run = _schema_codec(_DER_SRC, root, [DER], values + extra)
+        if run is None:
+            return  # no C compiler on this host
+        for index, value in enumerate(values):
+            want = module.encode(root, value).hex()
+            assert run([f"enc der {index}"]) == [f"OK {want}"], (root, index)
+            for rule in ("der", "der!"):
+                (got,) = run([f"dec {rule} {_ARENA} {want}"])
+                assert got.split()[0] == "OK" and got.split()[2] == want, (root, rule, got)
+        for index, value in enumerate(extra, len(values)):
+            try:
+                module.encode(root, value)
+            except Asn1Error:
+                pass
+            else:
+                raise AssertionError(f"the oracle wrote DER for {value!r}")
+            assert run([f"enc der {index}"]) == ["ERR 4"], (root, value)
+
+
+#: (root, BER octets the schema-free respeller cannot write): strings and SET OFs under IMPLICIT
+#: tags sent constructed, nested segments, a BOOLEAN's TRUE as 7f, a DEFAULT sent at its value,
+#: a SET's components out of order, BER's times without seconds or with an offset.
+_BER_VECTORS = (
+    ("N", "63803080170b393931323331323335395a130341424300000000"),  # no seconds; indefinite
+    ("N", "63183016170f393931323331323335392b313030301303414243"),  # a +hhmm offset
+    ("N", "631a30183711040639393132333104073233353935395a1303414243"),  # in two segments
+    ("U", "310b850101a003020107490103"),  # out of tag order
+    ("U", "3180a0030201078501014901030000"),
+    ("U", "310e850101a00302010749010389017f"),  # TRUE as 7f
+    ("D", "303c800100a1030101ffa200df81480003010006038837039f1f00180f3230323430313031303030303030"
+          "5a0a010502087fffffffffffffffa503860100"),  # the DEFAULT sent at its value
+    ("D", "30418001007e800401010401020000a200df81480003010006038837039f1f00180f32303234303130313030"
+          "303030305a0a010502087fffffffffffffffa503860100"),  # [APPLICATION 30] in segments
+    ("D", "308185800200c8a1030101005e020102a20d020103020101020201000201ff44026869030205a006062a86"
+          "4886f70d9f1f0668c3a96c6c6f181132303234303232393132333435362e355a0a01fd0202ff7fa50b8609"
+          "00ffffffffffffffff30171e0600e9007400e9170d3939313233313233353935395aa70530030201018901"
+          "058a01ff8b0107"),  # [2] IMPLICIT SET OF unsorted
+    ("D", "3043800101a2030201078301ff030301fffe06012b9f1f0178180f31393939313233313233353935395a0a"
+          "010002088000000000000000a50486020080a703010101890101"),  # 01 01 01 in the open type
+)  # fmt: skip
+
+
+def _ber(hexs: str) -> str:
+    return hexs.replace(" ", "")
+
+
+def test_cgens_ber_decoder_reads_what_the_oracle_reads():
+    """BER in: each value's DER respelled every way clause 8 permits and 10 and 11 forbid
+    (`_ber_respell`), plus the spellings under IMPLICIT tags a schema-free respeller cannot
+    reach: the `der` decoder reads each as the oracle's BER decode does -- to the DER of the
+    value the oracle reads, or to a refusal where the oracle refuses -- and the DER-in decoder
+    (`der!`) refuses every one the oracle's strict decode refuses."""
+    from bcir.asn1.cgen_der import DER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+    from bcir.tests.test_asn1_random_values import _ber_respell
+
+    module = _der_module()
+    checked = 0
+    for root, values in _DER_VALUES.items():
+        run = _schema_codec(_DER_SRC, root, [DER], values)
+        if run is None:
+            return
+        inputs = [bytes.fromhex(_ber(h)) for r, h in _BER_VECTORS if r == root]
+        for value in values:
+            der = module.encode(root, value)
+            inputs += [_ber_respell(der, seed) for seed in range(40)]
+        lines, wants = [], []
+        for data in inputs:
+            for rule, strictness in (("der", Strictness.BER), ("der!", Strictness.DER)):
+                try:
+                    value = module.decode(root, data, strictness=strictness)
+                except Asn1Error:
+                    want = "refuse"
+                else:
+                    try:  # a value DER out has no spelling for: the open type's 01 01 01
+                        want = module.encode(root, value).hex()
+                    except Asn1Error:
+                        want = "unwritable"
+                lines.append(f"dec {rule} {_ARENA} {data.hex()}")
+                wants.append((rule, data.hex(), want))
+        for (rule, data, want), got in zip(wants, run(lines)):
+            where = (root, rule, data, got)
+            if want == "refuse":
+                assert got.startswith("ERR"), where
+            elif want == "unwritable":
+                assert got.startswith("REENCODE 4"), where
+            else:
+                assert got.split()[0] == "OK" and got.split()[2] == want, where
+                checked += rule == "der" and data != want
+    assert checked >= 100, checked
+
+
+def _mutations(data: bytes, seed: int, count: int) -> list[bytes]:
+    """Deterministic near misses of `data`: a bit flipped, a length octet nudged, octets cut,
+    inserted or dropped -- what a decoder has to refuse, or read exactly as the oracle does."""
+    import random
+
+    rng = random.Random(seed)
+    out = []
+    for _ in range(count):
+        b = bytearray(data)
+        for _edit in range(rng.randrange(1, 3)):
+            op = rng.randrange(5)
+            if not b:
+                break
+            at = rng.randrange(len(b))
+            if op == 0:
+                b[at] ^= 1 << rng.randrange(8)
+            elif op == 1:
+                b[at] = (b[at] + rng.choice((-1, 1, 0x80))) & 0xFF
+            elif op == 2:
+                del b[at:]
+            elif op == 3:
+                b.insert(at, rng.randrange(256))
+            else:
+                del b[at]
+        out.append(bytes(b))
+    return out
+
+
+#: (root, octets) each decoder must refuse as the oracle refuses them: an EXPLICIT tag around two
+#: encodings (X.690 8.14.3), a UTCTime naming month 13, a constructed string's segment tagged
+#: PrintableString where 8.23.6 says OCTET STRING.
+_DER_DAMAGE = (
+    ("N", "63303016170f393931323331323335392b3130303013034142433016170f393931323331323335392b3130"
+          "30301303414243"),
+    ("N", "63183016170f393931333331323335392b313030301303414243"),
+    ("N", "631a30183711130639393132333104073233353935395a1303414243"),
+)  # fmt: skip
+
+
+def test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input():
+    """A mutation differential against the oracle: on every near miss of every value's DER, the
+    `der` (BER in) decoder accepts exactly what the oracle's BER decode accepts -- writing the
+    DER of the value the oracle reads, or refusing to write a value DER has no spelling for (a
+    BER-only time) -- unless the value lies outside the constraints the C carries (`admit`) or
+    past what this codec holds (P_E_LIMIT); the `der!` (DER in) decoder accepts exactly what the
+    oracle's strict decode accepts, under the same two exceptions."""
+    from bcir.asn1.admit import violations
+    from bcir.asn1.cgen_der import DER
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    module = _der_module()
+    accepted = refused = 0
+    for root, values in _DER_VALUES.items():
+        run = _schema_codec(_DER_SRC, root, [DER], values)
+        if run is None:
+            return
+        kind = module.types[root]
+        inputs = [bytes.fromhex(h) for r, h in _DER_DAMAGE if r == root]
+        for index, value in enumerate(values):
+            inputs += _mutations(module.encode(root, value), index * 1009 + len(root), 300)
+        lines, wants = [], []
+        for data in inputs:
+            for rule, strictness in (("der", Strictness.BER), ("der!", Strictness.DER)):
+                try:
+                    got = module.decode(root, data, strictness=strictness)
+                except (Asn1Error, RecursionError):
+                    want = "refuse"
+                else:
+                    if violations(kind, got):
+                        want = "outside"
+                    else:
+                        try:
+                            want = module.encode(root, got).hex()
+                        except Asn1Error:
+                            want = "unwritable"
+                lines.append(f"dec {rule} {_ARENA} {data.hex() or '-'}")
+                wants.append((rule, data.hex(), want))
+        for (rule, data, want), got in zip(wants, run(lines)):
+            where = (root, rule, data, want, got)
+            if want == "refuse":
+                assert got.startswith("ERR"), where
+                refused += 1
+            elif want == "outside":
+                assert got.startswith("ERR"), where
+            elif want == "unwritable":
+                assert got.startswith("REENCODE") or got.startswith("ERR"), where
+            else:
+                assert got == "ERR 5" or (got.startswith("OK") and got.split()[2] == want), where
+                accepted += got.startswith("OK")
+    assert accepted >= 50 and refused >= 500, (accepted, refused)
+
+
+_DER_TARGET = r"""#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "t_codec.h"
+static _Alignas(64) uint8_t arena_mem[1 << 16], arena2_mem[1 << 16];
+static uint8_t out[1 << 16], out2[1 << 16];
+/* BER in: whatever the decoder reads, DER out writes -- unless it is a value DER has no spelling
+ * for -- and DER in reads that back to the same octets; DER in accepts the input exactly when
+ * the input is that DER. Anything else aborts like a crash. */
+static void check(const uint8_t *data, size_t size) {
+  t_@ROOT@ v, w;
+  t_arena a, b;
+  size_t len = 0, len2 = 0;
+  int st, strict;
+  memset(&v, 0, sizeof v);
+  memset(&w, 0, sizeof w);
+  a.base = arena_mem; a.cap = sizeof arena_mem; a.used = 0;
+  b.base = arena2_mem; b.cap = sizeof arena2_mem; b.used = 0;
+  strict = t_der_decode_der_@ROOT@(data, size, &w, &b);
+  if (t_der_decode_@ROOT@(data, size, &v, &a) != 0) {
+    if (strict == 0) abort();
+    return;
+  }
+  st = t_der_encode_@ROOT@(&v, out, sizeof out, &len);
+  if (st != 0) {
+    if (st != 4 || strict == 0) abort(); /* only a value DER cannot write */
+    return;
+  }
+  if ((strict == 0) != (len == size && memcmp(out, data, size) == 0)) abort();
+  memset(&w, 0, sizeof w);
+  b.used = 0;
+  if (t_der_decode_der_@ROOT@(out, len, &w, &b) != 0) abort();
+  if (t_der_encode_@ROOT@(&w, out2, sizeof out2, &len2) != 0) abort();
+  if (len2 != len || memcmp(out2, out, len) != 0) abort();
+}
+"""
+
+
+def test_cgens_der_codecs_survive_a_sanitized_campaign():
+    """The DER target above, for every root of the module, under ASan and UBSan: libFuzzer on
+    the thorough tier where clang carries its runtime, deterministic mutations of the oracle's
+    octets otherwise."""
+    from bcir.asn1.cgen_der import DER
+    from bcir.tests.test_asn1_if4 import _campaign
+
+    module = _der_module()
+    for root, values in _DER_VALUES.items():
+        seeds = [module.encode(root, v) for v in values]
+        _campaign(
+            _DER_SRC, root, list(values), runs=60000, rules=[DER], seeds=seeds,
+            target=_DER_TARGET,
+        )  # fmt: skip
+
+
+def test_cgens_der_codec_compiles_warning_clean_under_every_compiler():
+    """The DER codec of every root above, with warnings as errors and -pedantic, under each C
+    compiler the host has -- GCC's -Wextra has seen what Clang's did not (IF-4e)."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    from bcir.asn1.cgen import generate
+    from bcir.asn1.cgen_der import DER
+
+    compilers = sorted({c for c in (shutil.which("gcc"), shutil.which("clang")) if c})
+    if not compilers:
+        return  # no C compiler on this host
+    types = compile_module(_DER_SRC, "t.asn1").module.types
+    out = generate(types, list(_DER_VALUES), prefix="t_", rules=[DER])
+    runtime = os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c")
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, out.header_name), "w") as f:
+            f.write(out.header)
+        path = os.path.join(tmp, "t.c")
+        with open(path, "w") as f:
+            f.write(out.source)
+        for cc in compilers:
+            proc = subprocess.run(
+                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-fsyntax-only",
+                 "-I", tmp, "-I", runtime, path],
+                capture_output=True, text=True, timeout=120,
+            )  # fmt: skip
+            assert proc.returncode == 0, (cc, proc.stderr[-1500:])
+
+
+# --- the oracle defects IF-5b found ---------------------------------------------------------------
+
+_SET_SRC = """S DEFINITIONS IMPLICIT TAGS ::= BEGIN
+S ::= SET { a [0] SEQUENCE { x INTEGER }, b [1] INTEGER }
+T ::= [0] IMPLICIT SET OF INTEGER
+N ::= SEQUENCE { n [0] NULL, b BOOLEAN }
+END
+"""
+
+
+def test_a_der_set_is_ordered_by_tag_not_by_its_octets():
+    """X.690 10.3: a SET's components in X.680 8.6's tag order -- `[0] SEQUENCE` (a0) before
+    `[1] INTEGER` (81) -- where the oracle sorted them as a SET OF's octets (11.6) and wrote 81
+    first; asn1tools 0.167.0 writes a0 first. The strict decoder refuses the octet order, the
+    schema-free walk accepts either order under a schema (`der_violations(schema=True)`) and
+    only 11.6's without one, and BER reads both."""
+    from bcir.asn1.der import is_der
+    from bcir.asn1.schema import Module
+    from bcir.asn1.tlv import decode_one
+
+    module = Module("S", (), compile_module(_SET_SRC, "s.asn1").module.types)
+    value = {"a": {"x": 1}, "b": 2}
+    by_tag, by_octets = "3108a003020101810102", "3108810102a003020101"
+    assert module.encode("S", value).hex() == by_tag
+    assert module.decode("S", bytes.fromhex(by_tag)) == value
+    try:
+        module.decode("S", bytes.fromhex(by_octets))
+    except Asn1Error as exc:
+        assert "10.3" in str(exc), exc
+    else:
+        raise AssertionError("strict DER read a SET out of tag order")
+    assert module.decode("S", bytes.fromhex(by_octets), strictness=Strictness.BER) == value
+    tlv = decode_one(bytes.fromhex(by_tag))
+    assert is_der(tlv, schema=True) and not is_der(tlv)
+    assert not is_der(decode_one(bytes.fromhex("3106810102800101")), schema=True)
+
+
+def test_a_set_of_under_an_implicit_tag_is_held_to_its_order():
+    """X.690 11.6 under strict DER for a SET OF the schema-free walk cannot see -- one under an
+    IMPLICIT tag (`a0 ...`): read as DER while unsorted until the schema-directed decode held it."""
+    from bcir.asn1.schema import Module
+
+    module = Module("S", (), compile_module(_SET_SRC, "s.asn1").module.types)
+    unsorted, sorted_ = bytes.fromhex("a006020102020101"), bytes.fromhex("a006020101020102")
+    assert module.encode("T", [2, 1]) == sorted_
+    assert module.decode("T", sorted_) == [1, 2]
+    try:
+        module.decode("T", unsorted)
+    except Asn1Error as exc:
+        assert "11.6" in str(exc), exc
+    else:
+        raise AssertionError("strict DER read an unsorted SET OF under an IMPLICIT tag")
+    assert module.decode("T", unsorted, strictness=Strictness.BER) == [2, 1]
+
+
+def test_a_constructed_null_is_no_null():
+    """X.690 8.8.1: "The encoding of a null value shall be primitive." The oracle read `25 00`
+    and `a0 00` (`[0] IMPLICIT NULL`) as NULL under DER and BER -- DER's second spelling of the
+    one value; it refuses them now, as the C twin's value decoders always did, and as cgen's
+    BER decoder does."""
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.codec import decode_der
+    from bcir.asn1.schema import Module
+    from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
+
+    module = Module("S", (), compile_module(_SET_SRC, "s.asn1").module.types)
+    for strictness in (Strictness.DER, Strictness.BER):
+        for data, decode in (
+            ("2500", lambda d, s: decode_der(d, strictness=s)),
+            ("3005a0000101ff", lambda d, s: module.decode("N", d, strictness=s)),
+        ):
+            try:
+                decode(bytes.fromhex(data), strictness)
+            except Asn1Error as exc:
+                assert "8.8.1" in str(exc), exc
+            else:
+                raise AssertionError(f"{data} read as NULL under {strictness}")
+    primitive = "300580000101ff"
+    assert module.decode("N", bytes.fromhex(primitive)) == {"n": NULL, "b": True}
+    run = _schema_codec(_SET_SRC, "N", [DER], [{"n": NULL, "b": True}])
+    if run is None:
+        return
+    assert run([f"dec der {_ARENA} 3005800001017f"])[0].split()[2] == primitive
+    assert run([f"dec der {_ARENA} 3005a0000101ff"])[0].startswith("ERR")

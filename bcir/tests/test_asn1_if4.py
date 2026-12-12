@@ -481,7 +481,9 @@ static void check(const uint8_t *data, size_t size) {
   check_one(t_aper_decode_@ROOT@, t_aper_encode_@ROOT@, data, size);
 #endif
 }
-#ifdef BCIR_LIBFUZZER
+"""
+#: The fuzzer's entry, or the replay's: what drives a target's `check` (`_campaign`).
+_TARGET_TAIL = r"""#ifdef BCIR_LIBFUZZER
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) { check(data, size); return 0; }
 #else
 /* Without libFuzzer: the seeds, then deterministic mutations of them (xorshift), under ASan and
@@ -524,12 +526,22 @@ int main(int argc, char **argv) {
 
 
 def _campaign(
-    text: str, root: str, values: list, runs: int, tolerant: bool = False, aper: bool = False
+    text: str,
+    root: str,
+    values: list,
+    runs: int,
+    tolerant: bool = False,
+    aper: bool = False,
+    rules=None,
+    seeds=None,
+    target: str | None = None,
 ) -> str | None:
     """`root`'s COER and UPER codecs from cgen, each input decoded under both and an accepted one
     held to re-encode to itself. A libFuzzer campaign on the thorough tier where clang carries the
     fuzzer runtime; otherwise the same target under ASan and UBSan over deterministic mutations of
-    the oracle's octets for `values`. Returns the mode that ran, or None without a compiler."""
+    the oracle's octets for `values`. Returns the mode that ran, or None without a compiler.
+    `rules`, `seeds` and `target` (a `check` function, `_TARGET`'s by default) give another rule
+    its own campaign: IF-5b's DER."""
     import shutil
     import subprocess
     import tempfile
@@ -541,14 +553,16 @@ def _campaign(
     from bcir.toolchain import host_c_compiler
 
     types = compile_module(text, "c.asn1").module.types
-    rules = [CGEN_COER, CGEN_UPER] + ([CGEN_APER] if aper else [])
+    if rules is None:
+        rules = [CGEN_COER, CGEN_UPER] + ([CGEN_APER] if aper else [])
     source = generate(types, [root], prefix="t_", rules=rules)
-    seeds = []
-    for value in values:
-        seeds.append(oer.encode_oer(types[root], value, rules=COER))
-        seeds.append(per.encode_per(types[root], value))
-        if aper:
-            seeds.append(per.encode_per(types[root], value, variant=A))
+    if seeds is None:
+        seeds = []
+        for value in values:
+            seeds.append(oer.encode_oer(types[root], value, rules=COER))
+            seeds.append(per.encode_per(types[root], value))
+            if aper:
+                seeds.append(per.encode_per(types[root], value, variant=A))
     sanitize = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g", "-O1"]
     if tolerant:  # an extensible type: other versions' encodings held to the fixed point
         sanitize.append("-DBCIR_VERSION_TOLERANT")
@@ -558,13 +572,14 @@ def _campaign(
         for name, body in (
             (source.header_name, source.header),
             ("t_codec.c", source.source),
-            ("target.c", _TARGET.replace("@ROOT@", root)),
+            ("target.c", ((target or _TARGET) + _TARGET_TAIL).replace("@ROOT@", root)),
         ):
             with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(body)
         sources = [os.path.join(tmp, "target.c"), os.path.join(tmp, "t_codec.c")]
         root = os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c")
-        sources += [os.path.join(root, n) for n in source.links]  # the one UTF-8 rail
+        sources += [os.path.join(root, n) for n in source.links]  # the UTF-8 rail, X.690's walker
+        sanitize += ["-I", root]
         clang = shutil.which("clang")
         if os.environ.get("BCIR_THOROUGH") == "1" and clang:
             binary = os.path.join(tmp, "fuzz")
@@ -1162,7 +1177,7 @@ def test_every_rail_holds_a_time_to_one_calendar():
             return  # no C compiler on this host
         for name, text in _NO_INSTANT + _AN_INSTANT:
             raw = encode_tlv_time(kinds[name], text)
-            _nodes, validate, der = _c_view(exe, tmp, raw)
+            _nodes, validate, der, _typed = _c_view(exe, tmp, raw)
             assert validate == "ok", (text, validate)  # a BER time: no calendar in clause 8
             assert (der == "ok") == ((name, text) in _AN_INSTANT), (text, der)
 
@@ -1225,7 +1240,7 @@ def test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal():
         extra = [(encode_real_decimal(v), True) for v in floats[:40]]
         for content, good in cases + extra:
             tlv = bytes([0x09, len(content)]) + content
-            _nodes, validate, der = _c_view(exe, tmp, tlv)
+            _nodes, validate, der, _typed = _c_view(exe, tmp, tlv)
             assert validate == "ok", (content, validate)
             assert (der == "ok") == good, (content, der)
 

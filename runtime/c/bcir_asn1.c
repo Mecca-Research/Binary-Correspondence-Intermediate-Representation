@@ -232,13 +232,21 @@ bcir_asn1_status bcir_asn1_next(const uint8_t *BCIR_ASN1_RESTRICT data, size_t l
  * must be bounded by a value the caller sets, not by the C stack. */
 #define BCIR_ASN1_STACK 64u
 
+/* `der`: 0 checks structure only; 1 adds clauses 10 and 11, a universal SET read as the SET OF
+ * the schema-free value mapping makes it (11.6); 2 is the same under a schema, where the tag
+ * also closes a SET, whose components ascend by tag instead (10.3) -- an order neither refuses.
+ * Python's twin: der.der_violations(tlv, schema=...). */
 static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth,
                              int der) {
   bcir_asn1_tlv stack_parent[BCIR_ASN1_STACK];
   bcir_asn1_tlv stack_child[BCIR_ASN1_STACK];
-  /* The previous sibling's encoding, for the 11.6 set-of ordering comparison. */
+  /* The previous sibling's encoding, for the 11.6 set-of ordering comparison, and its tag
+   * for 10.3's; `broken` records which of the two orders a SET's components have left. */
   const uint8_t *prev_start[BCIR_ASN1_STACK];
   size_t prev_len[BCIR_ASN1_STACK];
+  bcir_asn1_class prev_cls[BCIR_ASN1_STACK];
+  uint32_t prev_number[BCIR_ASN1_STACK];
+  unsigned char broken[BCIR_ASN1_STACK];
   unsigned depth = 0u;
   bcir_asn1_tlv root;
   bcir_asn1_status status;
@@ -255,6 +263,7 @@ static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth
   stack_parent[0] = root;
   prev_start[0] = (const uint8_t *)0;
   prev_len[0] = 0u;
+  broken[0] = 0u;
   status = bcir_asn1_first_child(data, len, &stack_parent[0], &stack_child[0]);
   if (status == BCIR_ASN1_END) return BCIR_ASN1_OK;
   if (status != BCIR_ASN1_OK) return status;
@@ -274,11 +283,19 @@ static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth
         for (i = 0; i < n; ++i) {
           uint8_t x = i < na ? a[i] : 0u;
           uint8_t y = i < nb ? b[i] : 0u;
-          if (x != y) { if (x > y) return BCIR_ASN1_ERR_NOT_DER; break; }
+          if (x != y) { if (x > y) broken[depth] |= 1u; break; }
         }
+        /* 10.3: X.680 8.6's order -- class, then number; the constructed bit takes no part. */
+        if (!(prev_cls[depth] < cur->cls ||
+              (prev_cls[depth] == cur->cls && prev_number[depth] < cur->number)))
+          broken[depth] |= 2u;
+        if (der == 1 ? (broken[depth] & 1u) != 0u : broken[depth] == 3u)
+          return BCIR_ASN1_ERR_NOT_DER;
       }
       prev_start[depth] = data + cur->offset;
       prev_len[depth] = cur->total_len;
+      prev_cls[depth] = cur->cls;
+      prev_number[depth] = cur->number;
     }
 
     if (cur->constructed) {                      /* descend */
@@ -290,6 +307,7 @@ static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth
         stack_child[depth + 1u] = first;
         prev_start[depth + 1u] = (const uint8_t *)0;
         prev_len[depth + 1u] = 0u;
+        broken[depth + 1u] = 0u;
         depth++;
         continue;
       }
@@ -313,6 +331,11 @@ bcir_asn1_status bcir_asn1_validate(const uint8_t *BCIR_ASN1_RESTRICT data, size
 bcir_asn1_status bcir_asn1_validate_der(const uint8_t *BCIR_ASN1_RESTRICT data,
                                         size_t len, unsigned max_depth) {
   return walk(data, len, max_depth, 1);
+}
+
+bcir_asn1_status bcir_asn1_validate_der_typed(const uint8_t *BCIR_ASN1_RESTRICT data,
+                                              size_t len, unsigned max_depth) {
+  return walk(data, len, max_depth, 2);
 }
 
 /* --- clause 10 + 11, per node ----------------------------------------------- */
