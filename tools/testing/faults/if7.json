@@ -1,0 +1,78 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_if7:test_the_cli_transcodes_every_built_rule_pair_over_the_corpus",
+    "bcir.tests.test_asn1_if7:test_every_corpus_encoding_lies_inside_its_layout",
+    "bcir.tests.test_asn1_if7:test_a_layout_names_each_fields_form_and_extent",
+    "bcir.tests.test_asn1_if7:test_the_certificate_carries_the_layout_of_the_rule_it_selected",
+    "bcir.tests.test_asn1_if7:test_validate_reports_a_refusal_and_a_value_outside_its_constraints",
+    "bcir.tests.test_asn1_if7:test_the_cli_answers_each_request_with_a_verdict",
+    "bcir.tests.test_asn1_if7:test_a_default_is_left_out_whichever_spelling_its_open_type_takes"
+  ],
+  "faults": [
+    {
+      "label": "IF7-A1 holds_default blind to a resolved open type",
+      "old": "    if _holds_contained(value) or _holds_contained(default):\n",
+      "new": "    if False:\n",
+      "expects": "test_a_default_is_left_out_whichever_spelling_its_open_type_takes",
+      "path": "bcir/asn1/schema.py"
+    },
+    {
+      "label": "IF7-A2 a transcode carrying an open type's octets from the source rule",
+      "old": "    return encode(kind, as_contained(kind, value), target)\n",
+      "new": "    return encode(kind, value, target)\n",
+      "expects": "test_the_cli_transcodes_every_built_rule_pair_over_the_corpus",
+      "path": "bcir/asn1/tool.py"
+    },
+    {
+      "label": "IF7-A3 a layout without APER's alignment",
+      "old": "        return 7 if self.aligned else 0\n",
+      "new": "        return 0\n",
+      "expects": "test_a_layout_names_each_fields_form_and_extent",
+      "path": "bcir/asn1/layout.py"
+    },
+    {
+      "label": "IF7-A4 a CHOICE's least size blind to its extension alternatives",
+      "old": "        low = ext + lo_i + min(lows, default=0)\n        if ext_least is not None:\n            low = min(low, ext_least)\n",
+      "new": "        low = ext + lo_i + min(lows, default=0)\n",
+      "expects": "test_every_corpus_encoding_lies_inside_its_layout",
+      "path": "bcir/asn1/layout.py"
+    },
+    {
+      "label": "IF7-A5 an OPTIONAL member counted as always present",
+      "old": "            if comp.optional or comp.has_default:\n                lo = 0\n",
+      "new": "",
+      "expects": "test_every_corpus_encoding_lies_inside_its_layout",
+      "path": "bcir/asn1/layout.py"
+    },
+    {
+      "label": "IF7-A6 a certificate serializing an absent layout",
+      "old": "        for additive in (\"realization\", \"layout\"):\n",
+      "new": "        for additive in (\"realization\",):\n",
+      "expects": "test_the_certificate_carries_the_layout_of_the_rule_it_selected",
+      "path": "bcir/asn1/certified.py"
+    },
+    {
+      "label": "IF7-A7 validate not holding a value to its constraints",
+      "old": "    found = tuple(violations(kind, value))\n",
+      "new": "    found = ()\n",
+      "expects": "test_validate_reports_a_refusal_and_a_value_outside_its_constraints",
+      "path": "bcir/asn1/tool.py"
+    },
+    {
+      "label": "IF7-A8 the CLI answering 0 for an invalid input",
+      "old": "        return 0 if verdict.valid else 1\n",
+      "new": "        return 0\n",
+      "expects": "test_the_cli_answers_each_request_with_a_verdict",
+      "path": "tools/asn1/cli.py"
+    },
+    {
+      "label": "IF7-A9 a COER word laid out short of its width",
+      "old": "                return 8 * width, 8 * width, f\"{width}-octet {sign} word (X.696 10.3, 10.4)\"\n",
+      "new": "                return 8 * width - 8, 8 * width, f\"{width}-octet {sign} word (X.696 10.3, 10.4)\"\n",
+      "expects": "test_a_layout_names_each_fields_form_and_extent",
+      "path": "bcir/asn1/layout.py"
+    }
+  ]
+}

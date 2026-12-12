@@ -24,7 +24,7 @@ below.
 |---|---:|---:|---:|---:|---:|---:|
 | `bcir` | 22 | 5 | 0 | 0 | 5 | 0 |
 | `bcir.abi` | 14 | 11 | 0 | 0 | 11 | 2 |
-| `bcir.asn1` | 51 | 11 | 2 | 0 | 12 | 0 |
+| `bcir.asn1` | 53 | 11 | 2 | 0 | 12 | 0 |
 | `bcir.codegen` | 4 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.etl` | 5 | 4 | 0 | 0 | 4 | 0 |
 | `bcir.frontends` | 51 | 13 | 3 | 0 | 16 | 1 |
@@ -36,7 +36,7 @@ below.
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **336** | **66** | **19** | **21** | **102** | **13** |
+| **all** | **338** | **66** | **19** | **21** | **102** | **13** |
 
 ## Hot paths
 
@@ -190,7 +190,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 
 - `bcir` (17): `bcir`, `bcir._artifact_json`, `bcir._collector`, `bcir.api`, `bcir.bench`, `bcir.channel_plugin`, `bcir.clang_compare`, `bcir.examples`, `bcir.perf_budget`, `bcir.performance_audit`, `bcir.registry_tool`, `bcir.run`, `bcir.signal_registry`, `bcir.signal_table`, `bcir.silicon`, `bcir.telemetry_replay`, `bcir.toolchain`
 - `bcir.abi` (3): `bcir.abi`, `bcir.abi.embed`, `bcir.abi.q8_tables`
-- `bcir.asn1` (39): `bcir.asn1.admit`, `bcir.asn1.artifact_bundle`, `bcir.asn1.calibration`, `bcir.asn1.certified`, `bcir.asn1.cgen`, `bcir.asn1.cgen_der`, `bcir.asn1.cgen_ecn`, `bcir.asn1.codec`, `bcir.asn1.constraints`, `bcir.asn1.control_plane`, `bcir.asn1.der`, `bcir.asn1.dialect`, `bcir.asn1.ecn`, `bcir.asn1.ecn_encode`, `bcir.asn1.ecn_link`, `bcir.asn1.ecn_mapping`, `bcir.asn1.ecn_param`, `bcir.asn1.ecn_syntax`, `bcir.asn1.encode_plan`, `bcir.asn1.execution_plan`, `bcir.asn1.generate`, `bcir.asn1.graph`, `bcir.asn1.its_native`, `bcir.asn1.its_security`, `bcir.asn1.its_study`, `bcir.asn1.jer`, `bcir.asn1.jer_bounds`, `bcir.asn1.length`, `bcir.asn1.manifest`, `bcir.asn1.native_bench`, `bcir.asn1.program`, `bcir.asn1.realization`, `bcir.asn1.selection`, `bcir.asn1.simd_hosts`, `bcir.asn1.staged`, `bcir.asn1.surface`, `bcir.asn1.tags`, `bcir.asn1.tlv`, `bcir.asn1.values`
+- `bcir.asn1` (41): `bcir.asn1.admit`, `bcir.asn1.artifact_bundle`, `bcir.asn1.calibration`, `bcir.asn1.certified`, `bcir.asn1.cgen`, `bcir.asn1.cgen_der`, `bcir.asn1.cgen_ecn`, `bcir.asn1.codec`, `bcir.asn1.constraints`, `bcir.asn1.control_plane`, `bcir.asn1.der`, `bcir.asn1.dialect`, `bcir.asn1.ecn`, `bcir.asn1.ecn_encode`, `bcir.asn1.ecn_link`, `bcir.asn1.ecn_mapping`, `bcir.asn1.ecn_param`, `bcir.asn1.ecn_syntax`, `bcir.asn1.encode_plan`, `bcir.asn1.execution_plan`, `bcir.asn1.generate`, `bcir.asn1.graph`, `bcir.asn1.its_native`, `bcir.asn1.its_security`, `bcir.asn1.its_study`, `bcir.asn1.jer`, `bcir.asn1.jer_bounds`, `bcir.asn1.layout`, `bcir.asn1.length`, `bcir.asn1.manifest`, `bcir.asn1.native_bench`, `bcir.asn1.program`, `bcir.asn1.realization`, `bcir.asn1.selection`, `bcir.asn1.simd_hosts`, `bcir.asn1.staged`, `bcir.asn1.surface`, `bcir.asn1.tags`, `bcir.asn1.tlv`, `bcir.asn1.tool`, `bcir.asn1.values`
 - `bcir.codegen` (4): `bcir.codegen`, `bcir.codegen.artifact_bundle`, `bcir.codegen.codegen`, `bcir.codegen.targets`
 - `bcir.etl` (1): `bcir.etl`
 - `bcir.frontends` (35): `bcir.frontends`, `bcir.frontends.asn1`, `bcir.frontends.asn1.__main__`, `bcir.frontends.asn1.ast`, `bcir.frontends.asn1.parser`, `bcir.frontends.asn1.printer`, `bcir.frontends.cfront`, `bcir.frontends.cfront.__main__`, `bcir.frontends.cfront.abi`, `bcir.frontends.cfront.cast`, `bcir.frontends.cfront.cfuzz`, `bcir.frontends.cfront.cparse`, `bcir.frontends.cfront.cperf`, `bcir.frontends.cfront.ctype_model`, `bcir.frontends.cfront.emit`, `bcir.frontends.cfront.linkflags`, `bcir.frontends.cfront.lower`, `bcir.frontends.cfront.pipeline`, `bcir.frontends.cfront.stdheaders`, `bcir.frontends.devices`, `bcir.frontends.devices.uart_model`, `bcir.frontends.map`, `bcir.frontends.models`, `bcir.frontends.models.assess_tool`, `bcir.frontends.models.assessment`, `bcir.frontends.models.decoder_gem`, `bcir.frontends.models.execution_plan`, `bcir.frontends.models.hf_ingest`, `bcir.frontends.models.inventory`, `bcir.frontends.models.manifest`, `bcir.frontends.models.model_microbench`, `bcir.frontends.models.quantized`, `bcir.frontends.models.safetensors_io`, `bcir.frontends.models.weights_io`, `bcir.frontends.rop`

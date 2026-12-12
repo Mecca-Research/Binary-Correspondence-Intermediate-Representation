@@ -261,11 +261,16 @@ class Certificate:
     #: that built it), or None when the certificate names no realization. Additive: a
     #: certificate without one serializes, and digests, exactly as before this field existed.
     realization: str | None = None
+    #: IF-7: the bit-layout report of the selected rule for this schema (`layout.Layout`, as its
+    #: canonical JSON) -- "here is the layout that was certified" -- or None. Additive, as
+    #: `realization` is: absent from the serialization when None.
+    layout: str | None = None
 
     def serialize(self) -> bytes:
         record = asdict(self)
-        if record["realization"] is None:
-            del record["realization"]
+        for additive in ("realization", "layout"):
+            if record[additive] is None:
+                del record[additive]
         return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
 
     def digest(self) -> str:
@@ -383,6 +388,7 @@ def select_certified(
     candidates=ALL_CANDIDATES,
     allow_oracle_table: bool = False,
     realizations=None,
+    layout: bool = False,
 ) -> Certificate:
     """`_select` below, and then IF-6: when `realizations` maps the selected candidate to the
     generated codec that will execute it (`realization.generated`), the certificate names that
@@ -397,6 +403,8 @@ def select_certified(
         candidates=candidates,
         allow_oracle_table=allow_oracle_table,
     )
+    if layout and certificate.selected is not None:
+        certificate = _with_layout(kind, certificate)
     if not realizations or certificate.selected is None:
         return certificate
     chosen = realizations.get(certificate.selected)
@@ -409,6 +417,18 @@ def select_certified(
         )
     record = json.dumps(chosen.as_dict(), sort_keys=True, separators=(",", ":"))
     return replace(certificate, realization=record)
+
+
+def _with_layout(kind, certificate: Certificate) -> Certificate:
+    """The certificate with the bit-layout report of the rule it selected, where that rule is one
+    the report lays out (UPER, APER, COER); DER's self-describing lengths have none."""
+    from .layout import LAYOUT_RULES
+    from .layout import layout as layout_of
+
+    rule = {name: key for key, name in LAYOUT_RULES.items()}.get(certificate.selected)
+    if rule is None:
+        return certificate
+    return replace(certificate, layout=layout_of(kind, rule).serialize())
 
 
 def _select(

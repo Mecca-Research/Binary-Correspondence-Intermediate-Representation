@@ -55,7 +55,8 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   standards or networking (IF-n) → [`docs/BCIR_INTERFACE_PHASE_ROADMAP.md`](docs/BCIR_INTERFACE_PHASE_ROADMAP.md)
   §3. ASN.1 code is in `bcir/asn1/` (the generated-C backend is `cgen.py`; its X.690 rule, DER out
   and BER in, `cgen_der.py` over `runtime/c/bcir_asn1.c`; a generated codec named in a selection
-  certificate, `realization.py`; ECN-defined encodings, `cgen_ecn.py` over
+  certificate, `realization.py`; the CLI `tools/asn1/cli.py` over `tool.py`, and the bit-layout report
+  `layout.py`; ECN-defined encodings, `cgen_ecn.py` over
   `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by

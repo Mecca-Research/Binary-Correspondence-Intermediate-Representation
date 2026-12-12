@@ -303,7 +303,31 @@ def holds_default(comp: "Component", value) -> bool:
     default = comp.default
     if isinstance(default, bool) != isinstance(value, bool):
         return False
-    return _plain(value) == _plain(default)
+    if _plain(value) == _plain(default):
+        return True
+    # One value, two spellings of an open type inside it: a reader that resolved it hands back
+    # `Contained(NULL)` where the schema's DEFAULT holds the octets `05 00`, and the DER encoder
+    # wrote `hashFunc` of an RSAES-OAEP-params equal to its DEFAULT (X.690 11.5) -- DER its own
+    # strict decoder refused (IF-7's transcode gate found it). DER is canonical, so two such
+    # values are one DEFAULT exactly when their DER is one.
+    if _holds_contained(value) or _holds_contained(default):
+        try:
+            return encode_tlv(comp.type.encode(value)) == encode_tlv(comp.type.encode(default))
+        except (Asn1Error, RecursionError):
+            return False
+    return False
+
+
+def _holds_contained(value, depth: int = 0) -> bool:
+    if isinstance(value, Contained):
+        return True
+    if depth > MAX_RECURSION:
+        return False
+    if isinstance(value, dict):
+        return any(_holds_contained(v, depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_holds_contained(v, depth + 1) for v in value)
+    return False
 
 
 def _plain(value):

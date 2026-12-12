@@ -289,6 +289,29 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-7a: the CLI and the bit-layout report.**
+  - **`tools/asn1/cli.py`** (`transcode`, `validate`, `layout`, `rules`) over `bcir/asn1/tool.py`:
+    twelve rules -- DER and BER (decode only), COER and BASIC-OER, the four PER variants, CXER
+    and BASIC-XER, CJER and BASIC-JER -- each the oracle's own encoder and decoder, a canonical
+    rule's decoder strict. A transcode carries a resolved open type as its contained value
+    (`as_contained`), so each rule writes it with its own rules. `validate` is the decode plus the
+    constraint checker. Every exit is a verdict: 0, 1 for a refused input, 2 for a request that
+    could not run (a closed output pipe included).
+  - **The gate:** every corpus type's value, written under each rule, transcoded into every
+    other -- canonical targets octet for octet, BASIC ones to the same value as canonical DER
+    says (64,740 pairs on the thorough tier, one source per type in rotation on the quick).
+  - **`bcir/asn1/layout.py`:** per field, the form UPER, APER or COER gives it (with its clause)
+    and its extent in bits -- exact where the rule makes it fixed-size, a sound range otherwise,
+    unbounded where the schema gives no bound. Held to every generated encoding of every corpus
+    type under the three rules (3,515 encodings inside their bounds). DER is not laid out: its
+    lengths describe themselves. `select_certified(..., layout=True)` puts the selected rule's
+    report in the certificate (`Certificate.layout`, additive like `realization`).
+  - **Oracle defect found by the transcode gate:** `holds_default` compared an open type a
+    reader resolved (`Contained(NULL)`) with its DEFAULT's octets (`05 00`) as unequal, so DER
+    wrote `RSAES-OAEP-params.hashFunc` equal to its DEFAULT (X.690 11.5) -- DER its own strict
+    decoder refused. Where either side holds a contained value the predicate now compares the
+    component's DER, which is canonical.
+  - **Faults.** `if7.json` IF7-A1 to A9, every one RED.
 - **2026-12-12 — IF-6: the generated codec in the artifact path.** A selection candidate is a
   rule; `bcir/asn1/realization.py` names the code that executes it when that code is a codec cgen
   generated for the schema:

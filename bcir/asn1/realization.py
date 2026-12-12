@@ -140,10 +140,11 @@ def _object_digest(source, cc: str) -> str:
     """The object file the codec compiles to: deterministic for one source, compiler and set of
     flags, which is why the toolchain travels with it."""
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, source.header_name), "w", encoding="utf-8") as f:
+        # newline="\n": the object is digested, and a host's own line ending would change it
+        with open(os.path.join(tmp, source.header_name), "w", encoding="utf-8", newline="\n") as f:
             f.write(source.header)
         path = os.path.join(tmp, "codec.c")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(source.source)
         obj = os.path.join(tmp, "codec.o")
         built = subprocess.run(

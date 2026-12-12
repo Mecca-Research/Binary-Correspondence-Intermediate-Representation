@@ -14,8 +14,8 @@
   "faults": [
     {
       "label": "IF6-F1 a certificate serializing an absent realization",
-      "old": "        if record[\"realization\"] is None:\n            del record[\"realization\"]\n",
-      "new": "",
+      "old": "        for additive in (\"realization\", \"layout\"):\n",
+      "new": "        for additive in (\"layout\",):\n",
       "expects": "test_a_certificate_naming_no_codec_digests_as_it_always_did",
       "path": "bcir/asn1/certified.py"
     },
