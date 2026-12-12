@@ -1,0 +1,135 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_if5:test_cgen_writes_aligned_per_as_the_oracle_does",
+    "bcir.tests.test_asn1_if5:test_cgens_aper_codecs_survive_a_sanitized_campaign",
+    "bcir.tests.test_asn1_if5:test_cgens_grouped_runs_read_what_the_oracle_writes",
+    "bcir.tests.test_asn1_if5:test_cgens_grouped_runs_refuse_an_element_out_of_range",
+    "bcir.tests.test_asn1_if5:test_cgen_groups_only_what_the_schema_proves",
+    "bcir.tests.test_asn1_if5:test_cgen_hoists_a_fixed_runs_test_and_no_further",
+    "bcir.tests.test_asn1_if5:test_a_typed_sink_takes_the_elements_into_the_callers_array",
+    "bcir.tests.test_asn1_if5:test_cgens_grouped_and_hoisted_codecs_survive_a_sanitized_campaign"
+  ],
+  "faults": [
+    {
+      "label": "IF5-A1 cgen's APER writing no pad bits",
+      "old": "static inline P_HOT int P_align(P_pw *w) { return P_put(w, 0u, (8u - (w->n & 7u)) & 7u); }\n",
+      "new": "static inline P_HOT int P_align(P_pw *w) { (void)w; return P_OK; }\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A2 cgen's APER reading a set pad bit",
+      "old": "  return v != 0u ? P_E_MALFORMED : P_OK;\n",
+      "new": "  (void)v;\n  return P_OK;\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A3 cgen's APER calling the unaligned length writers",
+      "old": "        return [_aligned_calls(b) for b in out] if self.aligned else out\n",
+      "new": "        return out\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A4 cgen's APER writing 256 values in two octets",
+      "old": "            width = 8 if values == 256 else 16\n            return (\n                align\n                + f\"  st = P_put(w, (uint64_t)({off}), {width}u);\\n  if (st != P_OK) return st;\\n\"\n",
+      "new": "            width = 16\n            return (\n                align\n                + f\"  st = P_put(w, (uint64_t)({off}), {width}u);\\n  if (st != P_OK) return st;\\n\"\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A5 cgen's APER reading 11.5.7.4's offset in more octets than it needs",
+      "old": "            f\"    if ({k} > 0u && ({var} >> (8u * {k})) == 0u) return P_E_MALFORMED;\\n  }}\\n\"\n",
+      "new": "            f\"  }}\\n\"\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A6 cgen's APER leaving a string's characters unaligned",
+      "old": "        out += self._align_if(high is None or high * bits > 16, count)\n",
+      "new": "        out += self._align_if(False, count)\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A7 cgen's APER writing a time's characters in 7 bits",
+      "old": "        return 8 if self.aligned else 7\n",
+      "new": "        return 7\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-A8 cgen's APER leaving a 3-octet fixed OCTET STRING unaligned",
+      "old": "            return self._align_if(k.size > 2) + (\n",
+      "new": "            return self._align_if(k.size > 3) + (\n",
+      "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C1 a grouped window read without the cursor's bit offset",
+      "old": "            f\"      win <<= pos & 7u;\\n      pos += run * {w}u;\\n\"\n",
+      "new": "            f\"      pos += run * {w}u;\\n\"\n",
+      "expects": "test_cgens_grouped_runs_read_what_the_oracle_writes",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C2 a grouped PER run read past the input unchecked",
+      "old": "            f\"  if ({count} > (r->len - r->pos) / {w}u) return P_E_TRUNC;\\n\"\n",
+      "new": "",
+      "expects": "test_cgens_grouped_runs_read_what_the_oracle_writes",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C3 a grouped field past its range",
+      "old": "        check = \"\" if span == (1 << w) - 1 else f\"        if (t > {span}u) return P_E_MALFORMED;\\n\"\n",
+      "new": "        check = \"\"\n",
+      "expects": "test_cgens_grouped_runs_refuse_an_element_out_of_range",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C4 a grouped COER run read past the input unchecked",
+      "old": "                f\"  if ({count} > (size_t)(r->end - r->p) / {width}u) return P_E_TRUNC;\\n\"\n",
+      "new": "",
+      "expects": "test_cgens_grouped_runs_read_what_the_oracle_writes",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C5 a grouped APER field of 256 values",
+      "old": "        if span.bit_length() > 57 or (self.aligned and span + 1 > 255):\n",
+      "new": "        if span.bit_length() > 57 or (self.aligned and span + 1 > 256):\n",
+      "expects": "test_cgens_grouped_runs_read_what_the_oracle_writes",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C6 a run's one test left out",
+      "old": "                out.append(f\"  {test}, {total}u); /* IF-5c: {j - i} fixed fields, one test */\\n\")\n",
+      "new": "                pass\n",
+      "expects": "test_cgen_hoists_a_fixed_runs_test_and_no_further",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C7 a run hoisted across an OPTIONAL member",
+      "old": "        if not self.byte or m.optional or m.default or m.pointer or m.addition is not None:\n",
+      "new": "        if not self.byte or m.default or m.pointer or m.addition is not None:\n",
+      "expects": "test_cgen_hoists_a_fixed_runs_test_and_no_further",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C8 a typed sink written past its capacity",
+      "old": "            + \"  if (n > cap) return P_E_LIMIT; /* the caller's array is too small */\\n\"\n",
+      "new": "",
+      "expects": "test_a_typed_sink_takes_the_elements_into_the_callers_array",
+      "path": "bcir/asn1/cgen.py"
+    },
+    {
+      "label": "IF5-C9 a typed sink too narrow for its elements",
+      "old": "    if lo < slo or hi > shi:\n",
+      "new": "    if False:\n",
+      "expects": "test_a_typed_sink_takes_the_elements_into_the_callers_array",
+      "path": "bcir/asn1/cgen.py"
+    }
+  ]
+}

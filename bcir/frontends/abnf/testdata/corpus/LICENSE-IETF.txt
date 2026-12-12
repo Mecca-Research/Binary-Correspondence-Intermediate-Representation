@@ -1,0 +1,39 @@
+The vendored ABNF grammars under this directory
+===============================================
+
+Each rfcNNNN.abnf file is the ABNF grammar extracted from the RFC of that number, as published at
+https://www.rfc-editor.org/rfc/rfcNNNN.txt (pinned by length and SHA-256 in MANIFEST.json). The
+extraction removes only the RFC's pagination and the prose around its rules
+(bcir.frontends.abnf.corpus.extract_rfc_grammar); the rule text is otherwise verbatim, and
+re-extracting it from the pinned RFC yields the vendored file octet for octet
+(python3 tools/abnf/corpus.py --sources DIR --fetch --check).
+
+Every vendored RFC was published under the IETF Trust Legal Provisions and states that Code
+Components extracted from it must include the BSD License text described in Section 4.e of the
+Trust Legal Provisions (the Simplified BSD License before TLP 5.0, the Revised BSD License from
+it), and are provided without warranty as described in that license. Each vendored file
+therefore starts with that text, as ABNF comments, with the RFC's own copyright year:
+
+  Copyright (c) <year> IETF Trust and the persons identified as authors of the code.
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification, is permitted
+  pursuant to, and subject to the license terms contained in, the <Simplified|Revised> BSD
+  License set forth in Section 4.c of the IETF Trust's Legal Provisions Relating to IETF
+  Documents (https://trustee.ietf.org/license-info).
+
+Some of these RFCs also note that they may contain material first published before November 10,
+2008, which may not be modified outside the IETF Standards Process; the files here are not
+modified.
+
+Vendored sources:
+  RFC 7405 (2014) -- Case-Sensitive String Support in ABNF (Simplified BSD)
+  RFC 7468 (2015) -- Textual Encodings of PKIX, PKCS, and CMS Structures (Simplified BSD)
+  RFC 8259 (2017) -- The JavaScript Object Notation (JSON) Data Interchange Format (Simplified BSD)
+  RFC 8610 (2019) -- Concise Data Definition Language (CDDL) (Simplified BSD)
+  RFC 9110 (2022) -- HTTP Semantics (Revised BSD)
+  RFC 9112 (2022) -- HTTP/1.1 (Revised BSD)
+
+The older sources in MANIFEST.json (RFC 5234's ABNF, URI, IMF, MIME, LDAP and GSER) were
+published before the Trust Legal Provisions took effect; their redistribution terms are unclear,
+so they are fetched by pinned URL and SHA-256 and never vendored.

@@ -158,7 +158,9 @@ def test_a_value_outside_its_constraints_word_is_refused_rather_than_truncated()
         encode_oer(kind, 256)
         raise AssertionError("256 was encoded into a one-octet word")
     except Asn1Error as exc:
-        assert "does not fit" in str(exc), exc
+        # Refused by the constraint itself now (oer._value_violation, IF-4f), before the word
+        # it selects is reached; either way the clause is 10.3's.
+        assert "10.3" in str(exc), exc
 
 
 def test_a_fixed_size_octet_string_drops_its_length_determinant():

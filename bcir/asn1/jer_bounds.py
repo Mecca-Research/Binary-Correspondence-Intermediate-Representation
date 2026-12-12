@@ -40,6 +40,7 @@ encoding instruction reshapes (instructions are not derived here).
 from __future__ import annotations
 
 from .codec import NULL, BitString
+from .values import clear_padding
 from .constraints import root_alphabet, root_size_bounds, root_value_bounds
 from .schema import (
     Choice,
@@ -50,6 +51,7 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
+    holds_default,
 )
 from .tags import Universal
 
@@ -181,7 +183,7 @@ def _components(kind, stack) -> tuple[int, dict] | None:
         if inner is None:
             return None
         octets, item = inner
-        if comp.has_default and item == comp.default:
+        if holds_default(comp, item):
             return None  # the longest value is the default, which the profile omits
         members.append(len(_quoted(comp.name).encode("utf-8")) + 1 + octets)
         value[comp.name] = item
@@ -220,7 +222,8 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
         if high is None:
             return None
         octets = (high + 7) // 8
-        value = BitString(b"\xff" * octets, 8 * octets - high)
+        # every bit set, and the padding clear: a set padding bit is no value (padding_set)
+        value = BitString(clear_padding(b"\xff" * octets, 8 * octets - high), 8 * octets - high)
         if low == high:  # §24.2: the fixed-size hexadecimal string
             return 2 + 2 * octets, value
         # §24.3: {"value":"…","length":n}, at the upper end

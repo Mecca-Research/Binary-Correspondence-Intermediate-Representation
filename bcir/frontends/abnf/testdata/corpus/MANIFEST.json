@@ -1,0 +1,462 @@
+{
+ "schema": "bcir.abnf.corpus.manifest/1",
+ "about": "ABNF-0's RFC grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md \u00a73.1). Each source is pinned by URL, length and SHA-256, with its extraction policy, the roots its census validates, the sources it imports and the prose bindings composition applies. A binding's value is ABNF elements, {\"import\": id} for a prose rule an import defines under the same name; `encoding` names the recognizer's encoding profile when it is not \"octet\"; a supplement is ABNF the composition adds for names the grammar uses without defining, each stated in the source's note. tools/abnf/corpus.py pins, fetches and checks; bcir/frontends/abnf/corpus.py reads.",
+ "sources": [
+  {
+   "id": "rfc2045",
+   "title": "Multipurpose Internet Mail Extensions (MIME) Part One: Format of Internet Message Bodies",
+   "url": "https://www.rfc-editor.org/rfc/rfc2045.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 72932,
+   "sha256": "9bb251635dd37fda97dcce6c08dea019432117a0f1e389051d2ecbf7b76350b0",
+   "extract": {
+    "regions": [
+     [
+      "Appendix A -- Collected Grammar",
+      null
+     ]
+    ],
+    "notation": "rfc822"
+   },
+   "roots": [
+    "entity-headers",
+    "quoted-printable",
+    "version",
+    "encoding",
+    "id",
+    "description"
+   ],
+   "imports": [
+    "rfc5322"
+   ],
+   "bindings": {
+    "ietf-token": "token",
+    "iana-token": "token",
+    "x-token": "%i\"X-\" token",
+    "safe-char": "%d33-60 / %d62-126",
+    "MIME-extension-field": "%i\"Content-\" *ftext \":\" unstructured",
+    "any (US-ASCII) CHAR except SPACE, CTLs, or tspecials": "%x21 / %x23-27 / %x2A-2B / %x2D-2E / %x30-39 / %x41-5A / %x5E-7E",
+    "\"": "DQUOTE"
+   },
+   "note": "RFC 822 notation (`:=`, prose across lines), rewritten as the policy states; RFC 822's SPACE, TAB and LWSP-char are supplied as SP, HTAB and WSP (RFC 822 section 3.3 defines them so), and its other names (text, quoted-string, msg-id, fields) are imported from RFC 5322",
+   "grammar": {
+    "bytes": 3536,
+    "sha256": "875fda607b9e21fdb732e8737b648e8e0cea2ec08e67d16b3a5737f50dbdde29"
+   },
+   "supplement": "SPACE = SP\nTAB = HTAB\nLWSP-char = WSP\n"
+  },
+  {
+   "id": "rfc3641",
+   "title": "Generic String Encoding Rules (GSER) for ASN.1 Types",
+   "url": "https://www.rfc-editor.org/rfc/rfc3641.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 34207,
+   "sha256": "b75496324244796c626691c6924b3fcd1a1cd7355626e3070cf06c72830845f9",
+   "extract": {},
+   "roots": [
+    "Value"
+   ],
+   "imports": [
+    "rfc4512"
+   ],
+   "grammar": {
+    "bytes": 4049,
+    "sha256": "f644d4a85da200d137c903205cc86b81d0424ebe7d2df865e1e7ec43aef1b542"
+   }
+  },
+  {
+   "id": "rfc3642",
+   "title": "Common Elements of Generic String Encoding Rules (GSER) Encodings",
+   "url": "https://www.rfc-editor.org/rfc/rfc3642.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 27774,
+   "sha256": "e49188446c7d6793017e3036aade36f7bfdf8ccbfcdb5298d7415a9c2eddf187",
+   "extract": {},
+   "roots": [
+    "boolean",
+    "character-string",
+    "integer-0-max",
+    "real",
+    "utctime",
+    "generalizedtime",
+    "relative-oid",
+    "DistinguishedName",
+    "ORAddress",
+    "embedded-pdv",
+    "external"
+   ],
+   "imports": [
+    "rfc3641",
+    "rfc4512"
+   ],
+   "grammar": {
+    "bytes": 9151,
+    "sha256": "19e9d38aa16201ae6155d0a73368b6e03189313050ea089829f627bc9d7184a9"
+   }
+  },
+  {
+   "id": "rfc3986",
+   "title": "Uniform Resource Identifier (URI): Generic Syntax",
+   "url": "https://www.rfc-editor.org/rfc/rfc3986.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 141811,
+   "sha256": "3102dae4b68cebe40337730312fcb612297b8928547267e8b3d1ee6002b2d683",
+   "extract": {
+    "regions": [
+     [
+      "Appendix A.  Collected ABNF for URI",
+      "Appendix B."
+     ]
+    ]
+   },
+   "roots": [
+    "URI-reference",
+    "URI",
+    "absolute-URI"
+   ],
+   "grammar": {
+    "bytes": 2907,
+    "sha256": "3fa87c218d60a1df80b4cbb138c606d318eedb20b995615cee30c4bd3477496b"
+   }
+  },
+  {
+   "id": "rfc4512",
+   "title": "Lightweight Directory Access Protocol (LDAP): Directory Information Models",
+   "url": "https://www.rfc-editor.org/rfc/rfc4512.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 108377,
+   "sha256": "c3380501eaa81d93a2bcc4d9e8c38e9fdcef20d2ac4fa52759124bb2d2edd5bf",
+   "extract": {
+    "regions": [
+     [
+      "1.4.  Common ABNF Productions",
+      "2.  Model of Directory User Information"
+     ]
+    ]
+   },
+   "roots": [
+    "oid",
+    "descr",
+    "numericoid"
+   ],
+   "grammar": {
+    "bytes": 1502,
+    "sha256": "320f092d6b0173891c9cf35210d8784ada0374eba96e4238572043679953206f"
+   }
+  },
+  {
+   "id": "rfc4514",
+   "title": "Lightweight Directory Access Protocol (LDAP): String Representation of Distinguished Names",
+   "url": "https://www.rfc-editor.org/rfc/rfc4514.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 31859,
+   "sha256": "b272176d48a231b28e478c30c59c4bee6073883a0ca25bafd93ea3526702b7de",
+   "extract": {},
+   "roots": [
+    "distinguishedName"
+   ],
+   "imports": [
+    "rfc4512"
+   ],
+   "grammar": {
+    "bytes": 870,
+    "sha256": "5eb9a6c7d4cd46629eec8e77a37b302797eaa885ac79a200725dc8019feb88be"
+   }
+  },
+  {
+   "id": "rfc5234",
+   "title": "Augmented BNF for Syntax Specifications: ABNF",
+   "url": "https://www.rfc-editor.org/rfc/rfc5234.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 26359,
+   "sha256": "fc871020f53baa6b60fc6835c557b433f38d53c5cc41ab56d03622b084f53a12",
+   "extract": {
+    "regions": [
+     [
+      "4.  ABNF Definition of ABNF",
+      "5.  Security Considerations"
+     ],
+     [
+      "B.1.  Core Rules",
+      "B.2.  Common Encoding"
+     ]
+    ]
+   },
+   "roots": [
+    "rulelist"
+   ],
+   "grammar": {
+    "bytes": 3264,
+    "sha256": "89d86874e7112f58f4f784619315b10feeab38e445c6b7723b83ef4ffbb5908c"
+   }
+  },
+  {
+   "id": "rfc5322",
+   "title": "Internet Message Format",
+   "url": "https://www.rfc-editor.org/rfc/rfc5322.txt",
+   "license": "pre-TLP RFC (Internet Society copyright, before the IETF Trust Legal Provisions of November 2008): the extracted grammar's redistribution terms are unclear, so the source is fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "bytes": 122322,
+   "sha256": "cb459acca15a2aa895863eaeff6f1d5b9c4ca15578ae3e3706f757787a385969",
+   "extract": {},
+   "roots": [
+    "message",
+    "address-list",
+    "date-time",
+    "msg-id"
+   ],
+   "grammar": {
+    "bytes": 10938,
+    "sha256": "4dca48ddf1376d7be6dee4f233e0e1d76a658d50c0a9ec9933ad9a5ee9de73ab"
+   }
+  },
+  {
+   "id": "rfc7405",
+   "title": "Case-Sensitive String Support in ABNF",
+   "url": "https://www.rfc-editor.org/rfc/rfc7405.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 6668,
+   "sha256": "f85c88bcf8ca8035585b39f518adfe274bb095801c95ef665b49a27b61245f17",
+   "extract": {
+    "regions": [
+     [
+      "2.2.  ABNF Definition of ABNF - char-val",
+      "3.  Security Considerations"
+     ]
+    ]
+   },
+   "roots": [
+    "char-val"
+   ],
+   "grammar": {
+    "bytes": 1106,
+    "sha256": "e857b37ab8def59a144c0abee9ab9f6be429684cc0f988d973e7f51def28aaeb"
+   },
+   "year": 2014,
+   "bsd": "Simplified"
+  },
+  {
+   "id": "rfc7468",
+   "title": "Textual Encodings of PKIX, PKCS, and CMS Structures",
+   "url": "https://www.rfc-editor.org/rfc/rfc7468.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 41594,
+   "sha256": "0b2c3c2087cc0b099789c90e61c0208e87b25793f0ce40090979e8c734b3d989",
+   "extract": {},
+   "roots": [
+    "textualmsg",
+    "laxtextualmsg",
+    "stricttextualmsg"
+   ],
+   "grammar": {
+    "bytes": 2375,
+    "sha256": "7e98d14faa177e5fb2b01a558deff05197b155ddf4dc071859f183180359f034"
+   },
+   "year": 2015,
+   "bsd": "Simplified"
+  },
+  {
+   "id": "rfc8259",
+   "title": "The JavaScript Object Notation (JSON) Data Interchange Format",
+   "url": "https://www.rfc-editor.org/rfc/rfc8259.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 28360,
+   "sha256": "61a5378f4255c720beb2a4b4a63b29540147c140f36988bf086291989b4cd2d7",
+   "extract": {},
+   "roots": [
+    "JSON-text"
+   ],
+   "grammar": {
+    "bytes": 2597,
+    "sha256": "0f63807862f993804f787278c6a880117e2a505631fa5c9fde96d6bece42faec"
+   },
+   "year": 2017,
+   "bsd": "Simplified",
+   "encoding": "utf-8",
+   "note": "JSON's grammar is over Unicode scalar values (`%x5D-10FFFF`) and JSON text is UTF-8 (RFC 8259 \u00a78.1), so its census compiles under the utf-8 encoding profile"
+  },
+  {
+   "id": "rfc8610",
+   "title": "Concise Data Definition Language (CDDL)",
+   "url": "https://www.rfc-editor.org/rfc/rfc8610.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 125233,
+   "sha256": "3713f2a50e23a2bea0a6147ad6c4433605a00c3d00a868bfa86a42b204997089",
+   "extract": {
+    "regions": [
+     [
+      "Appendix B.  ABNF Grammar",
+      "Appendix C."
+     ]
+    ]
+   },
+   "roots": [
+    "cddl"
+   ],
+   "encoding": "utf-8",
+   "note": "CDDL's syntax: bcir/formats/cddl.py's parser is held to this grammar's language (IF-15)",
+   "grammar": {
+    "bytes": 2745,
+    "sha256": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095"
+   },
+   "year": 2019,
+   "bsd": "Simplified"
+  },
+  {
+   "id": "rfc9110",
+   "title": "HTTP Semantics",
+   "url": "https://www.rfc-editor.org/rfc/rfc9110.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 502941,
+   "sha256": "21c1cdce6ab0e5509b04d84a28000836c7a087cf786efe6f04877ebfff47232a",
+   "extract": {
+    "regions": [
+     [
+      "Appendix A.  Collected ABNF",
+      "Appendix B."
+     ]
+    ]
+   },
+   "roots": [
+    "field-value",
+    "Host",
+    "Content-Length",
+    "Content-Type",
+    "Accept-Language"
+   ],
+   "imports": [
+    "rfc3986",
+    "rfc5322"
+   ],
+   "bindings": {
+    "URI-reference": {
+     "import": "rfc3986"
+    },
+    "absolute-URI": {
+     "import": "rfc3986"
+    },
+    "authority": {
+     "import": "rfc3986"
+    },
+    "path-abempty": {
+     "import": "rfc3986"
+    },
+    "port": {
+     "import": "rfc3986"
+    },
+    "query": {
+     "import": "rfc3986"
+    },
+    "relative-part": {
+     "import": "rfc3986"
+    },
+    "segment": {
+     "import": "rfc3986"
+    },
+    "uri-host": {
+     "import": "rfc3986",
+     "rule": "host"
+    },
+    "mailbox": {
+     "import": "rfc5322"
+    }
+   },
+   "grammar": {
+    "bytes": 7582,
+    "sha256": "da91e4b4233000067e5a5bd09e553f3f0388c54298cc70ec926f163a477f9661"
+   },
+   "year": 2022,
+   "bsd": "Revised"
+  },
+  {
+   "id": "rfc9112",
+   "title": "HTTP/1.1",
+   "url": "https://www.rfc-editor.org/rfc/rfc9112.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 109913,
+   "sha256": "e4f426bac6206b67fdf9e0da826154f70588db2133a0a86b15cde4ff725d8937",
+   "extract": {
+    "regions": [
+     [
+      "Appendix A.  Collected ABNF",
+      "Appendix B."
+     ]
+    ]
+   },
+   "roots": [
+    "HTTP-message",
+    "chunked-body",
+    "Transfer-Encoding"
+   ],
+   "imports": [
+    "rfc9110"
+   ],
+   "bindings": {
+    "BWS": {
+     "import": "rfc9110"
+    },
+    "OWS": {
+     "import": "rfc9110"
+    },
+    "RWS": {
+     "import": "rfc9110"
+    },
+    "absolute-URI": {
+     "import": "rfc9110"
+    },
+    "absolute-path": {
+     "import": "rfc9110"
+    },
+    "authority": {
+     "import": "rfc9110"
+    },
+    "field-name": {
+     "import": "rfc9110"
+    },
+    "field-value": {
+     "import": "rfc9110"
+    },
+    "obs-text": {
+     "import": "rfc9110"
+    },
+    "port": {
+     "import": "rfc9110"
+    },
+    "query": {
+     "import": "rfc9110"
+    },
+    "quoted-string": {
+     "import": "rfc9110"
+    },
+    "token": {
+     "import": "rfc9110"
+    },
+    "transfer-coding": {
+     "import": "rfc9110"
+    },
+    "uri-host": {
+     "import": "rfc9110"
+    }
+   },
+   "grammar": {
+    "bytes": 2594,
+    "sha256": "9cfa129da90ecf47e3c509ff5419810303e155f1e2c87fc4159e816c87e635e1"
+   },
+   "year": 2022,
+   "bsd": "Revised"
+  }
+ ]
+}

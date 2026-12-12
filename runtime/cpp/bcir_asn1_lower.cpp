@@ -361,6 +361,18 @@ class Inventory {
         out.push_back('U');
         put_int(out, t->universal);
         if (t->has_enum) enumeration(out, t);
+        if (t->contains) {  // X.682 11: the contents constraint, which `constraint` does not hold
+          out.push_back('<');
+          sub(out, t->contains);
+          out.push_back('>');
+        }
+        if (t->has_encoded_by) {
+          out.push_back('/');
+          for (std::size_t k = 0; k < t->encoded_by.size(); ++k) {
+            if (k) out.push_back('.');
+            out += t->encoded_by[k];
+          }
+        }
         return out;
       case TK::SequenceOf:
       case TK::SetOf:
@@ -646,6 +658,7 @@ const char *py_type_name(const LNode *x) {
     case A::ValueAssignment: return "ValueAssignment";
     case A::SymbolsFromModule: return "SymbolsFromModule";
     case A::ModuleNode: return "ModuleNode";
+    case A::ObjectFieldRef: return "ObjectFieldRef";
     case A::Constraint:
       switch (x->con->k) {
         case CK::TypeRef: return "TypeReference";
@@ -2166,17 +2179,18 @@ class Lowerer : public Obj {
                       ", which this module does not define (X.682 10.4)"}));
     }
     const LNode *assignment = *found;
+    V<const LNode *> elements(m_);
+    bool extensible = set_body(assignment, label, elements);
     Table *placeholder = run_.pool.make<Table>(m_);
     placeholder->object_class = assignment->s2;
-    placeholder->extensible = assignment->f1;
+    placeholder->extensible = extensible;
     tables_.set(name, placeholder);
     V<const Row *> rows(m_);
-    bool extensible = assignment->f1;
     auto splice = [&](const Table *inner) {
       for (const Row *r : inner->rows) rows.push_back(r);
       extensible = extensible || inner->extensible;
     };
-    for (const LNode *element : assignment->l1) {
+    for (const LNode *element : elements) {
       S ename(m_);
       bool is_name = false;
       if (element && element->k == A::ParameterizedRef) {
@@ -2185,6 +2199,17 @@ class Lowerer : public Obj {
       } else if (element && element->k == A::Name) {
         ename = element->s;
         is_name = true;
+      }
+      if (element && element->k == A::ObjectFieldRef) {
+        bool inner_ext = objects_from_object(element, label, rows);
+        extensible = extensible || inner_ext;
+        continue;
+      }
+      if (is_name && std::string_view(ename).find('.') != std::string_view::npos) {
+        // X.680 14.6: `Module.Name`, an external reference (the parser's `object_reference`)
+        bool inner_ext = external_set_element(ename, label, rows);
+        extensible = extensible || inner_ext;
+        continue;
       }
       if (is_name) {
         if (const Row *const *pre = prebuilt_rows_.find(ename)) {  // an object lowered in another module
@@ -2225,6 +2250,145 @@ class Lowerer : public Obj {
     table->extensible = extensible;
     tables_.set(name, table);
     return table;
+  }
+
+  // `_set_body`: an object set's elements and extension marker. The parser reads a set's body in its class's syntax
+  // only when it has seen the class; a set of an imported class written in that class's WITH SYNTAX (RFC 5912's
+  // `HashAlgorithms DIGEST-ALGORITHM ::= { { IDENTIFIER id-sha1 PARAMS TYPE NULL ARE preferredPresent } | ... }`) is
+  // kept as its text and read here, where the class is visible (X.681 12.1) -- never taken as an empty, inextensible
+  // set.
+  bool set_body(const LNode *assignment, std::string_view label, V<const LNode *> &out) {
+    std::string_view body = ascii_strip(assignment->s3);
+    S compact(m_);
+    for (char c : body)
+      if (c != ' ') compact.push_back(c);
+    if (!assignment->l1.empty() || assignment->f1 || body.empty() || body[0] != '{' || compact == "{}") {
+      for (const LNode *e : assignment->l1) out.push_back(e);
+      return assignment->f1;
+    }
+    V<LNode *> elements(m_);
+    bool extensible = reparse_object_set(body, label, assignment->s2, elements);
+    for (const LNode *e : elements) out.push_back(e);
+    return extensible;
+  }
+  static std::string_view ascii_strip(std::string_view s) {
+    auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r') || (c >= '\x1c' && c <= '\x1f'); };
+    while (!s.empty() && space(s.front())) s.remove_prefix(1);
+    while (!s.empty() && space(s.back())) s.remove_suffix(1);
+    return s;
+  }
+
+  // `_objects_from_object` (X.681 15): the rows an object set gains from `obj.&field[.&field...]` -- the object or
+  // object set an object field of `obj` holds, read in the class the field governs (X.681 9.10, 9.11), appended to
+  // `rows`; returns its extension marker. An OPTIONAL object field the object does not set contributes no row.
+  bool objects_from_object(const LNode *ref, std::string_view label, V<const Row *> &rows) {
+    std::pair<const LNode *, Lowerer *> held = object_named(ref->s, label);
+    const LNode *obj = held.first;
+    Lowerer *owner = held.second;
+    S path(ref->s, m_);
+    for (const S &f : ref->ss) {
+      path += '.';
+      path += f;
+    }
+    for (std::size_t index = 0; index < ref->ss.size(); ++index) {
+      std::string_view field_name = ref->ss[index];
+      const LNode *cls = owner->class_(obj->s2);
+      const LNode *spec = nullptr;
+      if (cls)
+        for (const LNode *f : cls->l1)
+          if (f->s == field_name) {
+            spec = f;
+            break;
+          }
+      if (!spec || (spec->s2 != "object" && spec->s2 != "object-set") || !spec->h3 || spec->s3.empty())
+        refuse(cat(m_, {label, ": ", path, ": ", field_name, " is not an object or object set field of ", obj->s2,
+                        " (X.681 15.2)"}));
+      const LNode *setting = nullptr;
+      for (const LNode *s : owner->settings_of(obj, label))
+        if (s->s == field_name) {
+          setting = s;
+          break;
+        }
+      if (!setting) return false;  // an OPTIONAL field left unset: the set it denotes is empty
+      std::string_view raw = ascii_strip(setting->c1 && setting->c1->k == A::ObjectsSetting
+                                             ? std::string_view(setting->c1->s2)
+                                             : std::string_view());
+      bool last = index + 1 == ref->ss.size();
+      std::string_view governor = spec->s3;
+      if (spec->s2 == "object-set") {
+        if (!last)
+          refuse(cat(m_, {label, ": ", path, ": a field of an object set is not an object (X.681 15.3)"}));
+        V<LNode *> elements(m_);
+        bool extensible = owner->reparse_object_set(raw, label, governor, elements);
+        S key("[", m_);  // `_key((spec.governor, raw))`
+        put_json(key, governor);
+        key += ",";
+        put_json(key, raw);
+        key += "]";
+        S name = owner->synthetic("FromObject", key);
+        if (!owner->object_sets.has(name)) {
+          LNode *a = lnode(A::ObjectSetAssignment, run_.pool);
+          a->s = name;
+          a->s2 = governor;
+          a->s3 = raw;
+          for (LNode *e : elements) a->l1.push_back(e);
+          a->f1 = extensible;
+          owner->object_sets.set(name, a);
+        }
+        const Table *table = owner->object_set_table(name, label);
+        for (const Row *r : table->rows) rows.push_back(r);
+        return table->extensible;
+      }
+      if (!raw.empty() && raw[0] == '{') {
+        LNode *inline_obj = lnode(A::ObjectAssignment, run_.pool);
+        owner->reparse_object(raw, label, &governor, inline_obj->l1);
+        inline_obj->s = cat(m_, {ref->s, ".", field_name});
+        inline_obj->s2 = governor;
+        inline_obj->s3 = raw;
+        obj = inline_obj;
+      } else {
+        held = owner->object_named(raw, label);
+        obj = held.first;
+        owner = held.second;
+      }
+      if (last) {
+        rows.push_back(owner->row(owner->settings_of(obj, label), governor, label));
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // `_external_set_element` (X.680 14.6): the rows an object set gains from `Module.Name`, appended to `rows` -- an
+  // object set of that module spliced in with its marker (X.681 12.5), or one object's row; returns the marker. The
+  // module must be this one or one this module imports from.
+  bool external_set_element(std::string_view element, std::string_view label, V<const Row *> &rows) {
+    std::size_t dot = element.find('.');
+    std::string_view module_name = element.substr(0, dot), name = element.substr(dot + 1);
+    Lowerer *owner = this;
+    const LNode *inner = node;
+    if (module_name != node->s) {
+      ModRef *const *mr = imported ? imported->find(module_name) : nullptr;
+      inner = mr ? mod_node(*mr) : nullptr;
+      if (!inner)
+        refuse(cat(m_, {label, ": external reference ", element,
+                        " names a module this one does not import (X.680 14.6)"}));
+      owner = child(module_name, *mr);
+    }
+    for (const LNode *a : inner->l2) {
+      if (a->s != name) continue;
+      if (a->k == A::ObjectSetAssignment) {
+        const Table *table = owner->object_set_table(name, label);
+        for (const Row *r : table->rows) rows.push_back(r);
+        return table->extensible;
+      }
+      if (a->k == A::ObjectAssignment) {
+        rows.push_back(owner->row(owner->settings_of(a, label), a->s2, label));
+        return false;
+      }
+    }
+    refuse(cat(m_, {label, ": external reference ", element, ": ", module_name, " assigns no object or object set ",
+                    repr_of(name, m_), " (X.680 14.6)"}));
   }
 
   // `_row`: one row of the associated table, field name -> cell (X.681 13.4 a)).
@@ -2449,21 +2613,44 @@ class Lowerer : public Obj {
         while (n && (n->k == A::Tagged || n->k == A::Constrained)) n = n->c1;
         if (n && n->k == A::OpenTypeNode && n->h3 && !n->s3.empty()) fields.set(e.item->s, std::string_view(n->s3));
       }
-    for (Comp *&comp : built) {
-      const Ty *inner = comp->type;
-      if (inner->k != TK::OpenType || inner->governing.empty() || !inner->governing_fields.empty()) continue;
-      V<S> columns(m_);
-      bool all = true;
-      for (const V<S> &path : inner->governing) {
-        const std::string_view *f = fields.find(path.back());
-        columns.push_back(S(f ? *f : std::string_view(), m_));
-        all = all && f && !f->empty();
+    // `bind`: `kind` with each unbound open type it holds bound to its sibling's column -- the component itself, or
+    // held behind a CONTAINING constraint (`extnValue OCTET STRING (CONTAINING EXTENSION.&ExtnType({ExtensionSet}
+    // {@extnID}))`, X.682 11 over 10), or as the element of a SEQUENCE OF or SET OF (not through a reference).
+    auto bind = [&](auto &self, const Ty *kind) -> const Ty * {
+      if (kind->k == TK::OpenType && !kind->governing.empty() && kind->governing_fields.empty()) {
+        V<S> columns(m_);
+        bool all = true;
+        for (const V<S> &path : kind->governing) {
+          const std::string_view *f = fields.find(path.back());
+          columns.push_back(S(f ? *f : std::string_view(), m_));
+          all = all && f && !f->empty();
+        }
+        if (!all) return kind;
+        Ty *t = copy_ty(kind, run_.pool);
+        t->governing_fields = std::move(columns);
+        return t;
       }
-      if (!all) continue;
-      Ty *t = copy_ty(inner, run_.pool);
-      t->governing_fields = std::move(columns);
+      if (kind->k == TK::Primitive && kind->contains) {
+        const Ty *contains = self(self, kind->contains);
+        if (contains == kind->contains) return kind;
+        Ty *t = copy_ty(kind, run_.pool);
+        t->contains = contains;
+        return t;
+      }
+      if ((kind->k == TK::SequenceOf || kind->k == TK::SetOf) && kind->element && kind->element->k != TK::Forward) {
+        const Ty *element = self(self, kind->element);
+        if (element == kind->element) return kind;
+        Ty *t = copy_ty(kind, run_.pool);
+        t->element = element;
+        return t;
+      }
+      return kind;
+    };
+    for (Comp *&comp : built) {
+      const Ty *inner = bind(bind, comp->type);
+      if (inner == comp->type) continue;
       Comp *c = copy_comp(comp, run_.pool);
-      c->type = t;
+      c->type = inner;
       comp = c;
     }
   }

@@ -629,6 +629,11 @@ for name, octets in {
     open(os.path.join(d, name + ".bin"), "wb").write(bytes.fromhex(octets))
 ASN1SEED
 cp "${tmp}"/corpus_asn1/*.der "${tmp}/corpus_sp_fast/" 2>/dev/null || true
+# IF-3: the DER of a schema-generated value of every IF-1 corpus type (certificates, CMS,
+# PKCS), each admitted by the constraint checker -- seeded after the copy above, so the
+# StreamPack fast path's corpus stays StreamPacks.
+python3 "${ROOT}/tools/asn1/seeds.py" "${tmp}/corpus_asn1" --max-len 8192 \
+  || { echo "  FAIL: IF-3 X.690 seeds"; exit 1; }
 
 # --- run the campaigns, at most ${JOBS} at a time ----------------------------------------
 echo "[fuzz] ${#KEYS[@]} campaigns x ${RUNS} runs (<=${MAX_TIME}s each), ${JOBS} at a time"

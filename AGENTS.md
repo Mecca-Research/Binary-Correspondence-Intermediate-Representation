@@ -40,8 +40,15 @@ whether the IR builds or how it verifies. Its conventions live in `CONTRIBUTING.
 
 **The next build phase starts at the master roadmap's §11, item 1**
 ([`docs/BCIR_MASTER_ROADMAP.md`](docs/BCIR_MASTER_ROADMAP.md)): the interface phase that §3.4
-sizes. IF-1 (the real-world ASN.1 grammar corpus) and IF-2 (the front-end refusals its census found)
-have landed; IF-3 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+sizes. IF-1 (the real-world ASN.1 grammar corpus), IF-2 (the front-end refusals its census found)
+and IF-3 (schema-driven random values: `bcir/asn1/generate.py` held to the constraint checker
+`bcir/asn1/admit.py`, and the every-rule, every-rail differential whose census in
+`bcir/tests/test_asn1_random_values.py` is IF-4's work list) have landed, and so has IF-4; IF-5,
+IF-6 and IF-7 have landed too. ABNF (IF-12) has landed as the ten slices of the interface roadmap's
+§3.1 (`bcir/frontends/abnf/`, its corpus `tools/abnf/corpus.py` and qualification
+`tools/abnf/qualify.py`, GSER `bcir/asn1/gser.py`, the BCIR-GEN import `native.py`); IF-14 (XDR),
+IF-15 (CBOR, CDDL) and IF-18 (MessagePack, SDXF) have landed in `bcir/formats/`; the rest of Stage D
+(IF-13, IF-16, IF-17) is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
@@ -49,12 +56,30 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
 - Changing the IR semantics/optimizer → `bcir/` (with parity in `mlir/`).
 - Finishing the ASN.1 compiler backend, the peer notations and formats, the cryptographic
   standards or networking (IF-n) → [`docs/BCIR_INTERFACE_PHASE_ROADMAP.md`](docs/BCIR_INTERFACE_PHASE_ROADMAP.md)
-  §3. ASN.1 code is in `bcir/asn1/` (the generated-C backend is `cgen.py`; ECN-defined encodings,
-  `cgen_ecn.py` over `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
+  §3. ASN.1 code is in `bcir/asn1/` (the generated-C backend is `cgen.py`; its X.690 rule, DER out
+  and BER in, `cgen_der.py` over `runtime/c/bcir_asn1.c`; a generated codec named in a selection
+  certificate, `realization.py`; the CLI `tools/asn1/cli.py` over `tool.py`, and the bit-layout report
+  `layout.py`; the security-regression corpus `runtime/c/security-regression/`, gated by
+  `tools/c/security_regression.py`; BCIR's own ECN extensions, outside X.692 and refused unless
+  enabled, `ecn_bcir.py`; ECN-defined encodings, `cgen_ecn.py` over
+  `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by
-  pinned digest where redistribution is unclear. No claim that ASN.1 is faster or smaller than
+  pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the
+  recognizer, and the corpus under `testdata/corpus/`, re-checked by `python3 tools/abnf/corpus.py
+  --check`; `--sources DIR --fetch --update` after a change that moves a census row). No claim that ASN.1 is faster or smaller than
   another format passes outside a measurement record unless that roadmap's §4.3 rule holds.
+- Building the grammar compiler, BCIR-GEN (GEN-n, migration rungs M0–M10) → [`docs/languages/BCIR_GENERATOR_ROADMAP.md`](docs/languages/BCIR_GENERATOR_ROADMAP.md)
+  §4. The language is [`docs/languages/BCIR_GRAMMAR_LANGREF.md`](docs/languages/BCIR_GRAMMAR_LANGREF.md),
+  the generated C's contract [`docs/languages/BCIR_GRAMMAR_ABI.md`](docs/languages/BCIR_GRAMMAR_ABI.md).
+  - The Python reference is `bcir/gen/`, and its packaged grammars are `bcir/gen/grammars/*.bgr`
+    (package data).
+  - The C is emitted by `cemit.py`, never hand-written, and is held to the Python rail by
+    `bcir/tests/test_gen_c.py`.
+  - The independent oracle is `bcir/tests/gen_oracles.py`.
+  - Faults: `tools/testing/faults/gen.json` and `gen-c.json`.
+  - GL1–GL16 are candidate laws, not R-laws.
+  - A Unicode profile waits for UC-n (GL13).
 - Building the Unicode 17.0 database (UC-n) → [`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)
   §10. Its paths are fixed in §5.5:
   - the rail under `training/tools/unicode/`;

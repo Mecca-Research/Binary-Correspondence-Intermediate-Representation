@@ -54,6 +54,7 @@ bcir-registry = "bcir.registry_tool:main"
 bcir-model-assess = "bcir.frontends.models.assess_tool:main"
 bcir-asn1c = "bcir.frontends.asn1.__main__:main"
 bcir-make = "bcir.make.__main__:main"
+bcir-gen = "bcir.gen.__main__:main"
 bcir-ham-plan = "bcir.kbcir.ham_tool:main"
 bcir-performance-audit = "bcir.performance_audit:main"
 bcir-tmsao-audit = "bcir.performance_audit:main_compat"   # alias; prints that it is not a TMSAO certificate
@@ -73,6 +74,10 @@ include = ["bcir*"]
 [tool.setuptools.package-data]
 "bcir.asn1" = ["*.asn1", "*.ecn"]
 "bcir.frontends.asn1" = ["testdata/*.asn1", "testdata/corpus/*.json", "testdata/corpus/*.txt", "testdata/corpus/*/*.asn1"]
+# ABNF-0's pinned RFC grammar corpus: the census test and `corpus.load_vendored` read it.
+"bcir.frontends.abnf" = ["testdata/corpus/*.json", "testdata/corpus/*.abnf", "testdata/corpus/*.txt"]
+# IF-15's RFC 8949 vectors (tools/formats/cbor_vectors.py extracts them from the pinned RFC).
+"bcir.formats" = ["testdata/*.json"]
 # The calibrated microbenchmark tables are LIBRARY data, not fixtures:
 # tile_prior, bayescal and microbench read `tables/*.json` to apply a
 # measured profile to a TargetProfile, so an installed wheel without them
@@ -82,6 +87,9 @@ include = ["bcir*"]
 # The UART device model's golden headers, one per placement: its tests read them through the
 # package (`uart_model.read_fixture`), so a wheel without them fails the drift test it registers.
 "bcir.frontends.devices" = ["fixtures/*.h"]
+# BCIR-GEN's packaged grammars are what `compiler.builtin` and `bcir-gen builtin:NAME` read, and
+# what its tests compile: a wheel without them refuses its own grammars.
+"bcir.gen" = ["grammars/*.bgr"]
 
 # --- ruff ---------------------------------------------------------------------------
 # Calibrated to be GREEN on the existing tree so the gate catches *regressions*, not the

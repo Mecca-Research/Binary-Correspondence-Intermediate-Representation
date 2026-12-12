@@ -200,7 +200,11 @@ text rules never see tags. The write plan keeps a tag a member shows on the memb
 version 5 put it, and states any other layer in a version-6 `tags` line
 (`bcir/tests/test_asn1_tagged_types.py`). The C twin of the plan-driven encoder
 (`bcir_emit.c`) reads version 5 and refuses version 6, so a native encode of an element's,
-a root's or a nested tag is not built; it is refused, never written without the tag.
+a root's or a nested tag is not built; it is refused, never written without the tag. Version 7
+(IF-3) marks an octet string under X.682 §11's contents constraint with a `contains` line: BER,
+DER, OER and PER emit its octets as they are, and the JER emitter refuses it, since X.697 §25.4
+writes the contained value, which the value stream does not carry; the C twin refuses version 7
+by its version line.
 
 ### B. X.682 constraints · **BUILT**
 

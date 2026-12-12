@@ -1,0 +1,65 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "--require",
+    "bcir.tests.test_asn1_if6:_CC",
+    "bcir.tests.test_asn1_if6:test_a_certificate_names_the_generated_codec_that_runs_the_chosen_rule",
+    "bcir.tests.test_asn1_if6:test_a_certificate_naming_no_codec_digests_as_it_always_did",
+    "bcir.tests.test_asn1_if6:test_a_certificate_naming_a_generated_codec_replays",
+    "bcir.tests.test_asn1_if6:test_a_realization_read_back_is_refused_when_its_version_or_kind_is_not_this_ones",
+    "bcir.tests.test_asn1_if6:test_only_a_rule_cgen_builds_has_a_generated_realization",
+    "bcir.tests.test_asn1_if6:test_the_source_digest_covers_the_runtime_units_a_codec_links"
+  ],
+  "faults": [
+    {
+      "label": "IF6-F1 a certificate serializing an absent realization",
+      "old": "        for additive in (\"realization\", \"layout\"):\n",
+      "new": "        for additive in (\"layout\",):\n",
+      "expects": "test_a_certificate_naming_no_codec_digests_as_it_always_did",
+      "path": "bcir/asn1/certified.py"
+    },
+    {
+      "label": "IF6-F2 a realization of another candidate certified",
+      "old": "    if chosen.candidate != certificate.selected:\n",
+      "new": "    if False:\n",
+      "expects": "test_a_certificate_names_the_generated_codec_that_runs_the_chosen_rule",
+      "path": "bcir/asn1/certified.py"
+    },
+    {
+      "label": "IF6-F3 a replay ignoring the source digest",
+      "old": "    source_ok = _source_digest(source) == realization.source_digest\n",
+      "new": "    source_ok = True\n",
+      "expects": "test_a_certificate_naming_a_generated_codec_replays",
+      "path": "bcir/asn1/realization.py"
+    },
+    {
+      "label": "IF6-F4 a replay ignoring the schema digest",
+      "old": "    schema_ok = schema_digest(types, realization.roots) == realization.schema_digest\n",
+      "new": "    schema_ok = True\n",
+      "expects": "test_a_certificate_naming_a_generated_codec_replays",
+      "path": "bcir/asn1/realization.py"
+    },
+    {
+      "label": "IF6-F5 an object compared under another toolchain",
+      "old": "        if _toolchain(cc) == realization.toolchain:\n",
+      "new": "        if True:\n",
+      "expects": "test_a_certificate_naming_a_generated_codec_replays",
+      "path": "bcir/asn1/realization.py"
+    },
+    {
+      "label": "IF6-F6 a source digest blind to the runtime units",
+      "old": "        *((unit, _read_runtime(unit)) for unit in source.links),\n",
+      "new": "",
+      "expects": "test_the_source_digest_covers_the_runtime_units_a_codec_links",
+      "path": "bcir/asn1/realization.py"
+    },
+    {
+      "label": "IF6-F7 a realization record of another version read",
+      "old": "    if not isinstance(data, dict) or data.get(\"version\") != REALIZATION_VERSION:\n",
+      "new": "    if not isinstance(data, dict):\n",
+      "expects": "test_a_realization_read_back_is_refused_when_its_version_or_kind_is_not_this_ones",
+      "path": "bcir/asn1/realization.py"
+    }
+  ]
+}

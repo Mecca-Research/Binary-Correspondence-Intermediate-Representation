@@ -1,0 +1,10 @@
+"""The interface phase's peer formats, Stage D (docs/BCIR_INTERFACE_PHASE_ROADMAP.md §3):
+
+* `cbor` -- IF-15: CBOR (RFC 8949), preferred and deterministic encoding, declared policies;
+* `cddl` -- IF-15: CDDL (RFC 8610), a parser held to the RFC's own grammar, and a validator;
+* `msgpack` -- IF-18: MessagePack (its specification), the smallest format, an extension-type
+  registry per profile;
+* `sdxf` -- IF-18: SDXF (RFC 3072), chunks, arrays, short chunks and Run Length 1 under one budget;
+* `xdr` -- IF-14: XDR (RFC 4506), the language read into a schema and a bounded codec, held to
+  libtirpc both ways.
+"""

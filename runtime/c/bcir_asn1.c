@@ -232,13 +232,21 @@ bcir_asn1_status bcir_asn1_next(const uint8_t *BCIR_ASN1_RESTRICT data, size_t l
  * must be bounded by a value the caller sets, not by the C stack. */
 #define BCIR_ASN1_STACK 64u
 
+/* `der`: 0 checks structure only; 1 adds clauses 10 and 11, a universal SET read as the SET OF
+ * the schema-free value mapping makes it (11.6); 2 is the same under a schema, where the tag
+ * also closes a SET, whose components ascend by tag instead (10.3) -- an order neither refuses.
+ * Python's twin: der.der_violations(tlv, schema=...). */
 static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth,
                              int der) {
   bcir_asn1_tlv stack_parent[BCIR_ASN1_STACK];
   bcir_asn1_tlv stack_child[BCIR_ASN1_STACK];
-  /* The previous sibling's encoding, for the 11.6 set-of ordering comparison. */
+  /* The previous sibling's encoding, for the 11.6 set-of ordering comparison, and its tag
+   * for 10.3's; `broken` records which of the two orders a SET's components have left. */
   const uint8_t *prev_start[BCIR_ASN1_STACK];
   size_t prev_len[BCIR_ASN1_STACK];
+  bcir_asn1_class prev_cls[BCIR_ASN1_STACK];
+  uint32_t prev_number[BCIR_ASN1_STACK];
+  unsigned char broken[BCIR_ASN1_STACK];
   unsigned depth = 0u;
   bcir_asn1_tlv root;
   bcir_asn1_status status;
@@ -255,6 +263,7 @@ static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth
   stack_parent[0] = root;
   prev_start[0] = (const uint8_t *)0;
   prev_len[0] = 0u;
+  broken[0] = 0u;
   status = bcir_asn1_first_child(data, len, &stack_parent[0], &stack_child[0]);
   if (status == BCIR_ASN1_END) return BCIR_ASN1_OK;
   if (status != BCIR_ASN1_OK) return status;
@@ -274,11 +283,19 @@ static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth
         for (i = 0; i < n; ++i) {
           uint8_t x = i < na ? a[i] : 0u;
           uint8_t y = i < nb ? b[i] : 0u;
-          if (x != y) { if (x > y) return BCIR_ASN1_ERR_NOT_DER; break; }
+          if (x != y) { if (x > y) broken[depth] |= 1u; break; }
         }
+        /* 10.3: X.680 8.6's order -- class, then number; the constructed bit takes no part. */
+        if (!(prev_cls[depth] < cur->cls ||
+              (prev_cls[depth] == cur->cls && prev_number[depth] < cur->number)))
+          broken[depth] |= 2u;
+        if (der == 1 ? (broken[depth] & 1u) != 0u : broken[depth] == 3u)
+          return BCIR_ASN1_ERR_NOT_DER;
       }
       prev_start[depth] = data + cur->offset;
       prev_len[depth] = cur->total_len;
+      prev_cls[depth] = cur->cls;
+      prev_number[depth] = cur->number;
     }
 
     if (cur->constructed) {                      /* descend */
@@ -290,6 +307,7 @@ static bcir_asn1_status walk(const uint8_t *data, size_t len, unsigned max_depth
         stack_child[depth + 1u] = first;
         prev_start[depth + 1u] = (const uint8_t *)0;
         prev_len[depth + 1u] = 0u;
+        broken[depth + 1u] = 0u;
         depth++;
         continue;
       }
@@ -315,6 +333,11 @@ bcir_asn1_status bcir_asn1_validate_der(const uint8_t *BCIR_ASN1_RESTRICT data,
   return walk(data, len, max_depth, 1);
 }
 
+bcir_asn1_status bcir_asn1_validate_der_typed(const uint8_t *BCIR_ASN1_RESTRICT data,
+                                              size_t len, unsigned max_depth) {
+  return walk(data, len, max_depth, 2);
+}
+
 /* --- clause 10 + 11, per node ----------------------------------------------- */
 
 static int all_digits(const uint8_t *p, size_t n) {
@@ -323,9 +346,78 @@ static int all_digits(const uint8_t *p, size_t n) {
   return 1;
 }
 
-/* 11.8: "YYMMDDHHMMSSZ" -- seconds always present (11.8.2), always "Z" (11.8.1). */
+static unsigned two_digits(const uint8_t *p) {
+  return (unsigned)(p[0] - '0') * 10u + (unsigned)(p[1] - '0');
+}
+
+/* X.680 46.3 / 47.3: the digits name an instant -- the oracle's one predicate,
+ * values.py's time_violation: month 1..12, the day within its month (29 February in a
+ * Gregorian leap year), hour 0..23, minute and second 0..59. `p` is MMDDHHMMSS. */
+static int calendar_ok(unsigned year, const uint8_t *p) {
+  static const unsigned char days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  unsigned month = two_digits(p), day = two_digits(p + 2);
+  if (month < 1u || month > 12u || day < 1u || day > days[month - 1u]) return 0;
+  if (month == 2u && day == 29u &&
+      !(year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u)))
+    return 0;
+  return two_digits(p + 4) <= 23u && two_digits(p + 6) <= 59u && two_digits(p + 8) <= 59u;
+}
+
+static int is_digit(uint8_t c) { return c >= '0' && c <= '9'; }
+
+/* 11.3: the one spelling of a REAL -- values.py's real_der_violation, the predicate the
+ * Python DER decoder and checker share. Plus zero has no contents octets (8.5.2). A binary
+ * encoding is base 2 with F = 0 (11.3.1), its exponent in the fewest octets, and its
+ * mantissa odd, non-zero and in the fewest octets. A SpecialRealValue is one of four single
+ * octets (8.5.9). A decimal one is NR3 (11.3.2.1) spelt -?M.E-?X: no SPACE, the mantissa's
+ * first and last digits not 0, FULL STOP and E after it, and an exponent with no PLUS SIGN
+ * or leading zero unless it is +0 (11.3.2.2 - 11.3.2.6). The spelling only: a value past
+ * binary64 is still DER, as the Python checker answers. */
+static int canonical_real(const uint8_t *p, size_t n) {
+  size_t pos, count, i;
+  if (n == 0u) return 1;
+  if (p[0] & 0x80u) {
+    if (p[0] & 0x3Cu) return 0;                  /* base 2, F = 0 */
+    if ((p[0] & 3u) == 3u) {                     /* 8.5.7.4 d) */
+      if (n < 2u || p[1] == 0u) return 0;
+      count = p[1];
+      pos = 2u;
+    } else {
+      count = (size_t)(p[0] & 3u) + 1u;
+      pos = 1u;
+    }
+    if (count > n - pos) return 0;               /* truncated exponent */
+    if (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||
+                       (p[pos] == 0xFFu && (p[pos + 1u] & 0x80u))))
+      return 0;                                  /* exponent not in the fewest octets */
+    pos += count;
+    if (pos == n || p[pos] == 0x00u) return 0;   /* zero, or a leading zero octet */
+    return (p[n - 1u] & 1u) != 0u;               /* the mantissa odd */
+  }
+  if (p[0] & 0x40u) return n == 1u && p[0] <= 0x43u;
+  if (p[0] != 0x03u) return 0;                   /* NR3 */
+  i = 1u;
+  if (i < n && p[i] == '-') i++;
+  if (i >= n || p[i] < '1' || p[i] > '9') return 0;
+  while (i + 1u < n && is_digit(p[i + 1u])) i++;
+  if (p[i] == '0') return 0;                     /* the mantissa's last digit */
+  if (n - i < 3u || p[i + 1u] != '.' || p[i + 2u] != 'E') return 0;
+  i += 3u;
+  if (i < n && p[i] == '+') return n - i == 2u && p[i + 1u] == '0';
+  if (i < n && p[i] == '-') i++;
+  if (i >= n || p[i] < '1' || p[i] > '9') return 0;
+  for (i++; i < n; i++)
+    if (!is_digit(p[i])) return 0;
+  return 1;
+}
+
+/* 11.8: "YYMMDDHHMMSSZ" -- seconds always present (11.8.2), always "Z" (11.8.1); a
+ * YY is 1950..2049 (the leap years agree with any century but 1900 and 2100). */
 static int canonical_utctime(const uint8_t *p, size_t n) {
-  return n == 13u && all_digits(p, 12u) && p[12] == 'Z';
+  unsigned yy;
+  if (!(n == 13u && all_digits(p, 12u) && p[12] == 'Z')) return 0;
+  yy = two_digits(p);
+  return calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2);
 }
 
 /* 11.7: "YYYYMMDDHHMMSS[.f]Z" -- seconds present (11.7.2), "Z" terminated (11.7.1),
@@ -335,6 +427,7 @@ static int canonical_generalizedtime(const uint8_t *p, size_t n) {
   size_t i;
   if (n < 15u || p[n - 1u] != 'Z') return 0;
   if (!all_digits(p, 14u)) return 0;
+  if (!calendar_ok(two_digits(p) * 100u + two_digits(p + 2), p + 4)) return 0;
   if (n == 15u) return 1;                       /* no fractional part */
   if (p[14] != '.') return 0;                   /* 11.7.4: the point option */
   if (n < 17u) return 0;                        /* 11.7.3: no bare decimal point */
@@ -395,6 +488,10 @@ bcir_asn1_status bcir_asn1_check_der_node(const bcir_asn1_tlv *tlv) {
       if (tlv->content[tlv->content_len - 1u] & mask) return BCIR_ASN1_ERR_NOT_DER;
     }
   }
+  /* 11.3: the canonical REAL. */
+  if (tlv->number == BCIR_ASN1_U_REAL && !tlv->constructed)
+    return canonical_real(tlv->content, tlv->content_len)
+        ? BCIR_ASN1_OK : BCIR_ASN1_ERR_NOT_DER;
   /* 11.7 / 11.8: the canonical time spellings. A non-canonical GeneralizedTime is
    * still a legal BER GeneralizedTime, so this is a clause-11 restriction and not a
    * value fault -- which is why it lives here and not in a value decoder. */

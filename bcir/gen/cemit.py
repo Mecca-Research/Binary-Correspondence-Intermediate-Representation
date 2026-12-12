@@ -1,0 +1,766 @@
+"""BCIR-GEN's C rail (GEN-4, GEN-12): the grammar's tables as freestanding, heap-free C.
+
+`emit` writes one header and one translation unit per grammar. They include only <stddef.h> and
+<stdint.h>, call no library function, allocate nothing, and hold no global mutable state: the
+caller owns the lexer and parser state (fixed-size structs whose bounds come from the grammar's
+limits), the input window and the node arena (docs/languages/BCIR_GRAMMAR_ABI.md). The unit is
+valid C11 and C23; the gate compiles it both ways, warning-clean, and under ASan/UBSan.
+
+The tables are the ones the Python reference runs (`LexTables`, `ParseTables`): the C rail is a
+second walker of one artifact, held to the first by bcir/tests/test_gen_c.py on every token,
+status, error offset and tree. Two realizations of the scanner's dispatch are emitted (the first
+two points of the blueprint's lexer strategy space):
+
+* ``table``  -- a class map and a dense ``trans[state][class]`` array of the narrowest integer
+  type that holds every state;
+* ``switch`` -- a direct-coded step function, one ``switch`` per state with each row's most
+  common target as its default.
+
+Both must produce identical results (GL15); which is faster is a measurement, not an assumption
+(GEN-13). `emit_driver` writes the hosted test harness the differential runs: it copies every
+window into an exactly-sized heap block, so under ASan any read outside the window the scanner
+was lent is a crash (GL7, GL9).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import Counter
+
+from . import gir
+from .lexer import LexTables
+from .parser import ParseTables
+
+EMITTER_VERSION = 1
+PREFIX = re.compile(r"[a-z_][a-z0-9_]{0,31}", re.ASCII)
+LAYOUTS = ("table", "switch")
+
+
+def _ctype(maximum: int) -> str:
+    if maximum <= 0xFF:
+        return "uint8_t"
+    if maximum <= 0xFFFF:
+        return "uint16_t"
+    return "uint32_t"
+
+
+def _array(values, per_line: int = 16) -> str:
+    vals = [str(v) for v in values]
+    lines = [", ".join(vals[i : i + per_line]) for i in range(0, len(vals), per_line)]
+    return "{\n    " + ",\n    ".join(lines) + "\n}"
+
+
+def _matrix(rows) -> str:
+    return (
+        "{\n" + ",\n".join("    {" + ", ".join(str(v) for v in row) + "}" for row in rows) + "\n}"
+    )
+
+
+def _ull(v: int) -> str:
+    return f"UINT64_C({v})"
+
+
+def _cstr(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def default_prefix(g: gir.Grammar) -> str:
+    return re.sub(r"[^a-z0-9_]", "_", g.name.lower())[:32]
+
+
+_ABI = """\
+#ifndef BCIR_GEN_ABI_V1
+#define BCIR_GEN_ABI_V1 1
+/* The generated-parser ABI, version 1 (docs/languages/BCIR_GRAMMAR_ABI.md). Shared by every
+   generated unit; the values are frozen. */
+typedef enum {
+    BCIR_PARSE_OK = 0,
+    BCIR_PARSE_NEED_INPUT = 1,
+    BCIR_PARSE_COMPLETE = 2,
+    BCIR_PARSE_SYNTAX = 3,
+    BCIR_PARSE_ENCODING = 4,
+    BCIR_PARSE_LIMIT = 5,
+    BCIR_PARSE_AMBIGUOUS = 6,
+    BCIR_PARSE_STALE = 7,
+    BCIR_PARSE_INTERNAL = 8
+} bcir_parse_status;
+
+typedef struct {
+    uint32_t kind;   /* token kind; 0 is end of input */
+    uint32_t flags;  /* reserved, 0 */
+    uint64_t begin;  /* absolute stream offset */
+    uint64_t length;
+} bcir_token_v1;
+
+/* The input a scanner call may read: stream octets [base, base + length). */
+typedef struct {
+    const uint8_t *data;
+    uint64_t base;
+    size_t length;
+    uint32_t generation; /* must equal the scanner's */
+    uint32_t at_end;     /* nonzero: the stream ends at base + length */
+} bcir_window_v1;
+
+/* One arena record. tag TREE: kind is the node kind, length the child count, first/last the
+   children; tag TOKEN: a token placed in the tree; tag SPAN: a token's source range (kind is
+   the token's). first, last and next are record index + 1, 0 for none. */
+typedef struct {
+    uint32_t kind;
+    uint32_t tag;
+    uint64_t begin;
+    uint64_t length;
+    uint32_t first;
+    uint32_t last;
+    uint32_t next;
+    uint32_t reserved;
+} bcir_node_v1;
+
+enum { BCIR_NODE_TREE = 0, BCIR_NODE_TOKEN = 1, BCIR_NODE_SPAN = 2 };
+#endif
+"""
+
+
+def emit(
+    g: gir.Grammar,
+    lex: LexTables,
+    parse: ParseTables | None,
+    *,
+    prefix: str | None = None,
+    layout: str | None = None,
+) -> dict[str, str]:
+    """``{"<prefix>.h": text, "<prefix>.c": text}``; deterministic (same inputs, same bytes)."""
+    P = prefix or default_prefix(g)
+    if not PREFIX.fullmatch(P):
+        raise gir.GrammarError(
+            "syntax", f"C prefix `{P}` is not [a-z_][a-z0-9_]* of at most 32 characters"
+        )
+    chosen = layout or g.target.get("dispatch", "auto")
+    if chosen == "auto":
+        chosen = "table"
+    if chosen not in LAYOUTS:
+        raise gir.GrammarError("syntax", f"lexer layout is one of {', '.join(LAYOUTS)}")
+    U = P.upper()
+    L = lex.limits
+    nkinds = len(lex.names)
+    states = len(lex.trans)
+    banner = (
+        f"/* {P}.{{ext}} -- generated by BCIR-GEN (emitter v{EMITTER_VERSION}) from grammar `{g.name}`"
+        f" version {g.version}.\n"
+        f" * Grammar digest: {g.digest}\n"
+        f" * Lexer: {states} states over {lex.class_count} octet classes, `{chosen}` dispatch, longest match;"
+        f" backup per mode: {', '.join('unbounded' if b is None else str(b) for b in lex.backup)}.\n"
+        + (
+            f" * Parser: {parse.strategy}, {parse.states} states, no default reductions.\n"
+            if parse
+            else ""
+        )
+        + " * Do not edit: regenerate with `python -m bcir.gen emit-c`. ABI: docs/languages/BCIR_GRAMMAR_ABI.md.\n"
+        " * Freestanding: <stddef.h> and <stdint.h> only; no allocation, no global mutable state. */\n"
+    )
+
+    h: list[str] = [
+        banner.format(ext="h"),
+        f"#ifndef {U}_H\n#define {U}_H\n\n#include <stddef.h>\n#include <stdint.h>\n\n",
+        _ABI,
+        "\n",
+    ]
+    h.append(f"#define {U}_TOKEN_KINDS {nkinds}u\n")
+    h.append(f"#define {U}_MODE_DEPTH {L['mode_depth']}u\n")
+    h.append(f"#define {U}_INPUT_BYTES {_ull(L['input_bytes'])}\n")
+    h.append(f"#define {U}_TOKEN_BYTES {_ull(L['token_bytes'])}\n")
+    h.append(f"#define {U}_MAX_TOKENS {_ull(L['tokens'])}\n")
+    h.append(
+        "\nenum {\n"
+        + ",\n".join(f"    {U}_TOK_{'EOF' if k == 0 else n} = {k}" for k, n in enumerate(lex.names))
+        + "\n};\n"
+    )
+    h.append(
+        "\nenum {\n"
+        + ",\n".join(f"    {U}_MODE_{m} = {i}" for i, m in enumerate(lex.modes))
+        + "\n};\n"
+    )
+    h.append(
+        f"""
+/* Scanner state: caller-owned, one per input stream. */
+typedef struct {{
+    uint32_t state;        /* automaton state of the token in progress; 0: none */
+    uint32_t mode;
+    uint64_t cursor;       /* absolute offset of the next octet to read */
+    uint64_t token_begin;
+    uint64_t last_accept;  /* end of the longest accepted prefix, when last_rule != 0 */
+    uint32_t last_rule;
+    uint32_t generation;
+    uint32_t depth;        /* saved modes */
+    uint32_t status;       /* sticky once terminal */
+    uint64_t emitted;
+    uint64_t error_offset;
+    uint16_t stack[{U}_MODE_DEPTH];
+}} {P}_lexer;
+
+void {P}_lexer_init({P}_lexer *lx, uint32_t generation);
+/* Every octet before this absolute offset may be discarded by the caller. */
+uint64_t {P}_lexer_retain_from(const {P}_lexer *lx);
+/* The next token: BCIR_PARSE_OK with *out filled, or NEED_INPUT (lend a window that still starts
+   at or before retain_from and extends further, or ends the stream), or a terminal status. */
+bcir_parse_status {P}_lex_next({P}_lexer *lx, const bcir_window_v1 *w, bcir_token_v1 *out);
+const char *{P}_token_name(uint32_t kind);
+"""
+    )
+    if parse:
+        h.append(
+            f"\n#define {U}_STACK_DEPTH {L['stack_depth']}u\n#define {U}_MAX_NODES {L['nodes']}u\n"
+        )
+        h.append(
+            "\nenum {\n"
+            + ",\n".join(f"    {U}_NODE_{k} = {i}" for i, k in enumerate(parse.node_kinds))
+            + "\n};\n"
+            if parse.node_kinds
+            else ""
+        )
+        h.append(
+            f"""
+typedef struct {{
+    uint32_t state;
+    uint32_t tag;    /* 1: an unplaced token (kind, begin, length); 2: a record (node) */
+    uint32_t kind;
+    uint32_t node;
+    uint64_t begin;
+    uint64_t length;
+}} {P}_entry;
+
+/* Parser state: caller-owned; the tree goes into the caller's arena. */
+typedef struct {{
+    uint32_t status;
+    uint32_t depth;      /* entries above the bottom */
+    uint64_t error_offset;
+    bcir_node_v1 *nodes;
+    uint32_t capacity;   /* min(arena length, {U}_MAX_NODES) */
+    uint32_t records;
+    uint32_t result;     /* the accepted tree's record index + 1 */
+    uint32_t reserved;
+    {P}_entry stack[{U}_STACK_DEPTH + 1];
+}} {P}_parser;
+
+void {P}_parser_init({P}_parser *p, bcir_node_v1 *arena, uint32_t arena_length);
+/* Push one token (kind 0 last): OK (consumed), COMPLETE (accepted; p->result), or terminal. */
+bcir_parse_status {P}_parse_push({P}_parser *p, const bcir_token_v1 *tok);
+const char *{P}_node_kind_name(uint32_t kind);
+"""
+        )
+    h.append(f"\n#endif /* {U}_H */\n")
+
+    c: list[str] = [banner.format(ext="c"), f'#include "{P}.h"\n\n']
+    st = _ctype(states - 1)
+    ak = _ctype(nkinds - 1)
+    c.append(f"static const uint8_t {P}_class[256] = {_array(lex.classes)};\n\n")
+    if chosen == "table":
+        c.append(
+            f"static const {st} {P}_trans[{states}][{lex.class_count}] = {_matrix(lex.trans)};\n\n"
+        )
+        step = f"{P}_trans[state][{P}_class[octet]]"
+    else:
+        cases = []
+        for s, row in enumerate(lex.trans):
+            if s == 0:
+                continue
+            common, _ = Counter(row).most_common(1)[0]
+            arms = {}
+            for cls, t in enumerate(row):
+                if t != common:
+                    arms.setdefault(t, []).append(cls)
+            body = "".join(
+                f"        {' '.join(f'case {x}:' for x in classes)} return {t}u;\n"
+                for t, classes in sorted(arms.items())
+            )
+            if body:
+                cases.append(
+                    f"    case {s}:\n        switch (cls) {{\n{body}        default: return {common}u;\n        }}\n"
+                )
+            else:
+                cases.append(f"    case {s}: return {common}u;\n")
+        c.append(
+            f"static uint32_t {P}_step(uint32_t state, uint32_t cls) {{\n    switch (state) {{\n"
+            + "".join(cases)
+            + "    default: return 0u;\n    }\n}\n\n"
+        )
+        step = f"{P}_step(state, {P}_class[octet])"
+    c.append(f"static const {ak} {P}_accept[{states}] = {_array(lex.accept)};\n")
+    c.append(f"static const {st} {P}_start[{len(lex.starts)}] = {_array(lex.starts)};\n")
+    c.append(f"static const uint8_t {P}_skip[{nkinds}] = {_array(int(x) for x in lex.skip)};\n")
+    c.append(f"static const uint8_t {P}_op[{nkinds}] = {_array(lex.op)};\n")
+    c.append(f"static const uint16_t {P}_arg[{nkinds}] = {_array(lex.arg)};\n")
+    foreign = [(lex.foreign >> (8 * i)) & 0xFF for i in range(32)]
+    c.append(f"static const uint8_t {P}_foreign[32] = {_array(foreign)};\n")
+    c.append(
+        f"static const char *const {P}_names[{nkinds}] = {_array([_cstr(n) for n in lex.names], 6)};\n\n"
+    )
+    c.append(
+        f"""const char *{P}_token_name(uint32_t kind) {{
+    return kind < {U}_TOKEN_KINDS ? {P}_names[kind] : "?";
+}}
+
+void {P}_lexer_init({P}_lexer *lx, uint32_t generation) {{
+    uint32_t i;
+    lx->state = 0u;
+    lx->mode = 0u;
+    lx->cursor = 0u;
+    lx->token_begin = 0u;
+    lx->last_accept = 0u;
+    lx->last_rule = 0u;
+    lx->generation = generation;
+    lx->depth = 0u;
+    lx->status = BCIR_PARSE_OK;
+    lx->emitted = 0u;
+    lx->error_offset = 0u;
+    for (i = 0u; i < {U}_MODE_DEPTH; i++) lx->stack[i] = 0u;
+}}
+
+uint64_t {P}_lexer_retain_from(const {P}_lexer *lx) {{
+    return lx->state ? lx->token_begin : lx->cursor;
+}}
+
+static bcir_parse_status {P}_lex_fail({P}_lexer *lx, bcir_parse_status status, uint64_t offset) {{
+    lx->status = (uint32_t)status;
+    lx->error_offset = offset;
+    return status;
+}}
+
+bcir_parse_status {P}_lex_next({P}_lexer *lx, const bcir_window_v1 *w, bcir_token_v1 *out) {{
+    uint64_t end, cursor;
+    uint32_t state;
+    if (lx == NULL) return BCIR_PARSE_INTERNAL;
+    if (lx->status != BCIR_PARSE_OK && lx->status != BCIR_PARSE_NEED_INPUT) return (bcir_parse_status)lx->status;
+    if (w == NULL || out == NULL || (w->data == NULL && w->length != 0u)) return {P}_lex_fail(lx, BCIR_PARSE_INTERNAL, lx->cursor);
+    if (w->generation != lx->generation) return {P}_lex_fail(lx, BCIR_PARSE_STALE, lx->cursor);
+    if ((uint64_t)w->length > UINT64_MAX - w->base) return {P}_lex_fail(lx, BCIR_PARSE_STALE, lx->cursor);
+    end = w->base + (uint64_t)w->length;
+    if (w->base > {P}_lexer_retain_from(lx) || end < lx->cursor) return {P}_lex_fail(lx, BCIR_PARSE_STALE, lx->cursor);
+    for (;;) {{
+        uint32_t dead = 256u, kind;
+        if (lx->state == 0u) {{
+            if (lx->cursor == end) {{
+                if (!w->at_end) {{
+                    lx->status = BCIR_PARSE_NEED_INPUT;
+                    return BCIR_PARSE_NEED_INPUT;
+                }}
+                if (lx->depth != 0u || lx->mode != 0u) return {P}_lex_fail(lx, BCIR_PARSE_SYNTAX, lx->cursor);
+                lx->status = BCIR_PARSE_COMPLETE;
+                return BCIR_PARSE_COMPLETE;
+            }}
+            lx->token_begin = lx->cursor;
+            lx->state = {P}_start[lx->mode];
+            lx->last_rule = 0u;
+        }}
+        state = lx->state;
+        cursor = lx->cursor;
+        while (cursor < end) {{
+            uint32_t octet, next;
+            if (cursor >= {U}_INPUT_BYTES) {{
+                lx->state = state;
+                lx->cursor = cursor;
+                return {P}_lex_fail(lx, BCIR_PARSE_LIMIT, cursor);
+            }}
+            if (cursor - lx->token_begin >= {U}_TOKEN_BYTES) {{
+                lx->state = state;
+                lx->cursor = cursor;
+                return {P}_lex_fail(lx, BCIR_PARSE_LIMIT, lx->token_begin);
+            }}
+            octet = w->data[cursor - w->base];
+            next = {step};
+            if (next == 0u) {{
+                dead = octet;
+                break;
+            }}
+            state = next;
+            cursor++;
+            if ({P}_accept[next] != 0u) {{
+                lx->last_rule = {P}_accept[next];
+                lx->last_accept = cursor;
+            }}
+        }}
+        lx->state = state;
+        lx->cursor = cursor;
+        if (dead == 256u && !w->at_end) {{
+            lx->status = BCIR_PARSE_NEED_INPUT;
+            return BCIR_PARSE_NEED_INPUT;
+        }}
+        if (lx->last_rule == 0u) {{
+            if (dead != 256u && ({P}_foreign[dead >> 3] >> (dead & 7u) & 1u) != 0u)
+                return {P}_lex_fail(lx, BCIR_PARSE_ENCODING, lx->cursor);
+            return {P}_lex_fail(lx, BCIR_PARSE_SYNTAX, lx->token_begin);
+        }}
+        kind = lx->last_rule;
+        out->kind = kind;
+        out->flags = 0u;
+        out->begin = lx->token_begin;
+        out->length = lx->last_accept - lx->token_begin;
+        lx->cursor = lx->last_accept;
+        lx->state = 0u;
+        switch ({P}_op[kind]) {{
+        case 1u:
+            if (lx->depth >= {U}_MODE_DEPTH) return {P}_lex_fail(lx, BCIR_PARSE_LIMIT, out->begin);
+            lx->stack[lx->depth++] = (uint16_t)lx->mode;
+            lx->mode = {P}_arg[kind];
+            break;
+        case 2u:
+            if (lx->depth == 0u) return {P}_lex_fail(lx, BCIR_PARSE_SYNTAX, out->begin);
+            lx->mode = lx->stack[--lx->depth];
+            break;
+        case 3u:
+            lx->mode = {P}_arg[kind];
+            break;
+        default:
+            break;
+        }}
+        if ({P}_skip[kind]) continue;
+        if (lx->emitted >= {U}_MAX_TOKENS) return {P}_lex_fail(lx, BCIR_PARSE_LIMIT, out->begin);
+        lx->emitted++;
+        lx->status = BCIR_PARSE_OK;
+        return BCIR_PARSE_OK;
+    }}
+}}
+"""
+    )
+    if parse:
+        c.append(_parser_c(P, U, parse, nkinds))
+    files = {f"{P}.h": "".join(h), f"{P}.c": "".join(c)}
+    return files
+
+
+def _parser_c(P: str, U: str, t: ParseTables, nkinds: int) -> str:
+    out: list[str] = ["\n"]
+    states = t.states
+    av = max((v for row in t.action for v in row), default=0)
+    gv = max((v for row in t.goto for v in row), default=0)
+    nprods = len(t.prod_len)
+    args_kind = [k for a in t.prod_args for k, _ in a]
+    args_index = [i for a in t.prod_args for _, i in a]
+    offsets = [0]
+    for a in t.prod_args:
+        offsets.append(offsets[-1] + len(a))
+    out.append(f"static const {_ctype(av)} {P}_action[{states}][{nkinds}] = {_matrix(t.action)};\n")
+    ngoto = max(1, len(t.nonterminals))
+    out.append(f"static const {_ctype(gv)} {P}_goto[{states}][{ngoto}] = {_matrix(t.goto)};\n")
+    out.append(f"static const uint16_t {P}_prod_lhs[{nprods}] = {_array(t.prod_lhs)};\n")
+    out.append(f"static const uint8_t {P}_prod_len[{nprods}] = {_array(t.prod_len)};\n")
+    out.append(f"static const uint8_t {P}_prod_op[{nprods}] = {_array(t.prod_op)};\n")
+    out.append(f"static const uint16_t {P}_prod_kind[{nprods}] = {_array(t.prod_kind)};\n")
+    out.append(f"static const uint8_t {P}_prod_target[{nprods}] = {_array(t.prod_target)};\n")
+    out.append(f"static const uint32_t {P}_arg_off[{nprods + 1}] = {_array(offsets)};\n")
+    nargs = max(1, len(args_kind))
+    out.append(f"static const uint8_t {P}_arg_kind[{nargs}] = {_array(args_kind or [0])};\n")
+    out.append(f"static const uint8_t {P}_arg_index[{nargs}] = {_array(args_index or [0])};\n")
+    nk = max(1, len(t.node_kinds))
+    kind_names = [_cstr(k) for k in t.node_kinds] or [_cstr("?")]
+    out.append(f"static const char *const {P}_kind_names[{nk}] = {_array(kind_names, 6)};\n")
+    out.append(
+        f"""
+const char *{P}_node_kind_name(uint32_t kind) {{
+    return kind < {len(t.node_kinds)}u ? {P}_kind_names[kind] : "?";
+}}
+
+void {P}_parser_init({P}_parser *p, bcir_node_v1 *arena, uint32_t arena_length) {{
+    p->status = BCIR_PARSE_OK;
+    p->depth = 0u;
+    p->error_offset = 0u;
+    p->nodes = arena;
+    p->capacity = arena == NULL ? 0u : (arena_length < {U}_MAX_NODES ? arena_length : {U}_MAX_NODES);
+    p->records = 0u;
+    p->result = 0u;
+    p->reserved = 0u;
+    p->stack[0].state = 0u;
+    p->stack[0].tag = 0u;
+    p->stack[0].kind = 0u;
+    p->stack[0].node = 0u;
+    p->stack[0].begin = 0u;
+    p->stack[0].length = 0u;
+}}
+
+static bcir_parse_status {P}_parse_fail({P}_parser *p, bcir_parse_status status, uint64_t offset) {{
+    p->status = (uint32_t)status;
+    p->error_offset = offset;
+    return status;
+}}
+
+static int {P}_record({P}_parser *p, uint32_t kind, uint32_t tag, uint64_t begin, uint64_t length, uint32_t *index) {{
+    bcir_node_v1 *r;
+    if (p->records >= p->capacity) return 0;
+    *index = p->records;
+    r = &p->nodes[p->records++];
+    r->kind = kind;
+    r->tag = tag;
+    r->begin = begin;
+    r->length = length;
+    r->first = 0u;
+    r->last = 0u;
+    r->next = 0u;
+    r->reserved = 0u;
+    return 1;
+}}
+
+static void {P}_link({P}_parser *p, uint32_t parent, uint32_t child) {{
+    bcir_node_v1 *n = &p->nodes[parent];
+    if (n->first == 0u)
+        n->first = child + 1u;
+    else
+        p->nodes[n->last - 1u].next = child + 1u;
+    n->last = child + 1u;
+    n->length++;
+}}
+
+/* Production `prod`'s typed action over its body; 0 when the arena is exhausted. */
+static int {P}_apply({P}_parser *p, uint32_t prod, const {P}_entry *body, {P}_entry *out) {{
+    uint32_t node, i;
+    if ({P}_prod_op[prod] == 0u) {{
+        *out = body[{P}_prod_target[prod]];
+        return 1;
+    }}
+    if ({P}_prod_op[prod] == 1u) {{
+        if (!{P}_record(p, {P}_prod_kind[prod], BCIR_NODE_TREE, 0u, 0u, &node)) return 0;
+    }} else {{
+        node = body[{P}_prod_target[prod]].node;
+    }}
+    for (i = {P}_arg_off[prod]; i < {P}_arg_off[prod + 1u]; i++) {{
+        const {P}_entry *v = &body[{P}_arg_index[i]];
+        uint32_t child;
+        if ({P}_arg_kind[i] == 1u) {{
+            if (!{P}_record(p, v->kind, BCIR_NODE_SPAN, v->begin, v->length, &child)) return 0;
+        }} else if (v->tag == 2u) {{
+            child = v->node;
+        }} else {{
+            if (!{P}_record(p, v->kind, BCIR_NODE_TOKEN, v->begin, v->length, &child)) return 0;
+        }}
+        {P}_link(p, node, child);
+    }}
+    out->tag = 2u;
+    out->kind = 0u;
+    out->node = node;
+    out->begin = 0u;
+    out->length = 0u;
+    return 1;
+}}
+
+bcir_parse_status {P}_parse_push({P}_parser *p, const bcir_token_v1 *tok) {{
+    if (p == NULL || tok == NULL) return BCIR_PARSE_INTERNAL;
+    if (p->status != BCIR_PARSE_OK) return (bcir_parse_status)p->status;
+    for (;;) {{
+        uint32_t act = tok->kind < {U}_TOKEN_KINDS ? (uint32_t){P}_action[p->stack[p->depth].state][tok->kind] : 0u;
+        uint32_t tag = act & 3u, x = act >> 2;
+        if (tag == 1u) {{
+            {P}_entry *e;
+            if (p->depth >= {U}_STACK_DEPTH) return {P}_parse_fail(p, BCIR_PARSE_LIMIT, tok->begin);
+            e = &p->stack[++p->depth];
+            e->state = x;
+            e->tag = 1u;
+            e->kind = tok->kind;
+            e->node = 0u;
+            e->begin = tok->begin;
+            e->length = tok->length;
+            return BCIR_PARSE_OK;
+        }}
+        if (tag == 2u) {{
+            {P}_entry value;
+            uint32_t n = {P}_prod_len[x];
+            if (!{P}_apply(p, x, &p->stack[p->depth + 1u - n], &value)) return {P}_parse_fail(p, BCIR_PARSE_LIMIT, tok->begin);
+            p->depth -= n;
+            if (p->depth >= {U}_STACK_DEPTH) return {P}_parse_fail(p, BCIR_PARSE_LIMIT, tok->begin);
+            value.state = (uint32_t){P}_goto[p->stack[p->depth].state][{P}_prod_lhs[x]];
+            if (value.state == 0u) return {P}_parse_fail(p, BCIR_PARSE_INTERNAL, tok->begin);
+            value.state -= 1u;
+            p->stack[++p->depth] = value;
+            continue;
+        }}
+        if (tag == 3u) {{
+            const {P}_entry *v = &p->stack[p->depth];
+            uint32_t r = v->node;
+            if (v->tag != 2u && !{P}_record(p, v->kind, BCIR_NODE_TOKEN, v->begin, v->length, &r))
+                return {P}_parse_fail(p, BCIR_PARSE_LIMIT, tok->begin);
+            p->result = r + 1u;
+            p->status = BCIR_PARSE_COMPLETE;
+            return BCIR_PARSE_COMPLETE;
+        }}
+        return {P}_parse_fail(p, BCIR_PARSE_SYNTAX, tok->begin);
+    }}
+}}
+"""
+    )
+    return "".join(out)
+
+
+def artifact_digest(files: dict[str, str]) -> str:
+    """The emitted unit's content address: names and bytes, in name order."""
+    h = hashlib.sha256()
+    for name in sorted(files):
+        data = files[name].encode("ascii")
+        h.update(name.encode("ascii") + b"\0" + str(len(data)).encode("ascii") + b"\0" + data)
+    return "sha256:" + h.hexdigest()
+
+
+def emit_driver(prefix: str, with_parser: bool) -> str:
+    """The hosted harness the differential runs (not part of the generated artifact):
+
+        driver lex|parse FILE CAPACITY [CHUNK ...]
+
+    prints ``NAME begin length`` per token (lex), then ``status NAME offset``, then (parse,
+    accepted) ``tree <s-expression>``, then ``retained N`` -- the largest window it had to lend."""
+    P = prefix
+    parse_part = ""
+    nl = "\\n"
+    decl = f"    static {P}_parser ps;" if with_parser else ""
+    init = (
+        f"    if (parse) {{ arena = (bcir_node_v1 *)malloc(sizeof(bcir_node_v1) * (capacity ? capacity : 1u));"
+        f" if (arena == NULL) return 3; {P}_parser_init(&ps, arena, (uint32_t)capacity); }}"
+        if with_parser
+        else "    (void)capacity;"
+    )
+    push = (
+        f"        status = (int){P}_parse_push(&ps, &tok);"
+        if with_parser
+        else "        status = BCIR_PARSE_INTERNAL;"
+    )
+    report = (
+        f'        printf("status %s %llu{nl}", status_name(status),'
+        f" (unsigned long long)(status == BCIR_PARSE_COMPLETE ? 0u : ps.error_offset));"
+        f" if (status == BCIR_PARSE_COMPLETE) print_tree(&ps);"
+        if with_parser
+        else f'        printf("status %s 0{nl}", status_name(status));'
+    )
+    if with_parser:
+        parse_part = f"""
+static void print_tree(const {P}_parser *p) {{
+    /* iterative: entries are record index + 1, or 0 for ")" */
+    uint32_t *stack = (uint32_t *)malloc(sizeof(uint32_t) * (3u * (size_t)p->records + 2u));
+    size_t top = 0;
+    if (stack == NULL) {{ fputs("oom\\n", stdout); exit(3); }}
+    fputs("tree ", stdout);
+    stack[top++] = p->result;
+    while (top) {{
+        uint32_t e = stack[--top];
+        const bcir_node_v1 *r;
+        if (e == 0u) {{ fputc(')', stdout); continue; }}
+        if (e == UINT32_MAX) {{ fputc(' ', stdout); continue; }}
+        r = &p->nodes[e - 1u];
+        if (r->tag == BCIR_NODE_TOKEN) {{
+            printf("%s@%llu+%llu", {P}_token_name(r->kind), (unsigned long long)r->begin, (unsigned long long)r->length);
+        }} else if (r->tag == BCIR_NODE_SPAN) {{
+            printf("@%llu+%llu", (unsigned long long)r->begin, (unsigned long long)r->length);
+        }} else {{
+            uint32_t c, n = 0u, *kids;
+            printf("(%s", {P}_node_kind_name(r->kind));
+            stack[top++] = 0u;
+            for (c = r->first; c; c = p->nodes[c - 1u].next) n++;
+            kids = stack + top;
+            top += 2u * n;
+            for (c = r->first; c; c = p->nodes[c - 1u].next) {{
+                n--;
+                kids[2u * n] = c;
+                kids[2u * n + 1u] = UINT32_MAX;
+            }}
+        }}
+    }}
+    fputc('\\n', stdout);
+    free(stack);
+}}
+"""
+    return f"""/* BCIR-GEN differential harness (hosted; not part of the generated artifact). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "{P}.h"
+
+static const char *status_name(int s) {{
+    static const char *const names[] = {{"OK", "NEED_INPUT", "COMPLETE", "SYNTAX", "ENCODING", "LIMIT",
+                                         "AMBIGUOUS", "STALE", "INTERNAL"}};
+    return s >= 0 && s <= 8 ? names[s] : "?";
+}}
+{parse_part}
+int main(int argc, char **argv) {{
+    FILE *f;
+    unsigned char *data = NULL;
+    size_t len = 0, cap = 0, fed, retained = 0, *sizes = NULL, nsizes = 0, si = 0;
+    unsigned long capacity;
+    int parse, i, status;
+    {P}_lexer lx;
+    bcir_token_v1 tok;
+{decl}
+    bcir_node_v1 *arena = NULL;
+    if (argc < 4) {{ fputs("usage: driver lex|parse FILE CAPACITY [CHUNK ...]\\n", stderr); return 2; }}
+    parse = strcmp(argv[1], "parse") == 0;
+    capacity = strtoul(argv[3], NULL, 10);
+    f = fopen(argv[2], "rb");
+    if (f == NULL) {{ perror("open"); return 2; }}
+    for (;;) {{
+        size_t got;
+        if (len == cap) {{
+            unsigned char *grown;
+            cap = cap ? 2 * cap : 4096;
+            grown = (unsigned char *)realloc(data, cap);
+            if (grown == NULL) {{ fclose(f); free(data); return 3; }}
+            data = grown;
+        }}
+        got = fread(data + len, 1, cap - len, f);
+        len += got;
+        if (got == 0) break;
+    }}
+    fclose(f);
+    if (argc > 4) {{
+        nsizes = (size_t)(argc - 4);
+        sizes = (size_t *)malloc(sizeof(size_t) * nsizes);
+        if (sizes == NULL) return 3;
+        for (i = 4; i < argc; i++) sizes[i - 4] = (size_t)strtoul(argv[i], NULL, 10);
+    }}
+    fed = nsizes ? 0 : len;
+    {P}_lexer_init(&lx, 7u);
+{init}
+    for (;;) {{
+        bcir_window_v1 w;
+        uint64_t base = {P}_lexer_retain_from(&lx);
+        size_t n = fed - (size_t)base;
+        unsigned char *copy = (unsigned char *)malloc(n ? n : 1u);
+        if (copy == NULL) return 3;
+        if (n) memcpy(copy, data + base, n);
+        if (n > retained) retained = n;
+        w.data = copy;
+        w.base = base;
+        w.length = n;
+        w.generation = 7u;
+        w.at_end = fed >= len;
+        status = (int){P}_lex_next(&lx, &w, &tok);
+        free(copy);
+        if (status == BCIR_PARSE_NEED_INPUT) {{
+            size_t step = nsizes ? sizes[si++ % nsizes] : 1u;
+            fed += step ? step : 1u;
+            if (fed > len) fed = len;
+            continue;
+        }}
+        if (status == BCIR_PARSE_COMPLETE) {{
+            tok.kind = 0u;
+            tok.flags = 0u;
+            tok.begin = len;
+            tok.length = 0u;
+        }}
+        if (status != BCIR_PARSE_OK && status != BCIR_PARSE_COMPLETE) {{
+            printf("status %s %llu\\n", status_name(status), (unsigned long long)lx.error_offset);
+            break;
+        }}
+        if (!parse) {{
+            if (status == BCIR_PARSE_COMPLETE) {{
+                printf("status COMPLETE 0\\n");
+                break;
+            }}
+            printf("%s %llu %llu\\n", {P}_token_name(tok.kind), (unsigned long long)tok.begin, (unsigned long long)tok.length);
+            continue;
+        }}
+{push}
+        if (status == BCIR_PARSE_OK) continue;
+{report}
+        break;
+    }}
+    printf("retained %llu\\n", (unsigned long long)retained);
+    free(arena);
+    free(sizes);
+    free(data);
+    return 0;
+}}
+"""

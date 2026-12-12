@@ -1,0 +1,57 @@
+// Migration rung M0 (docs/languages/BCIR_GENERATOR_ROADMAP.md, section 8): the blueprint's arithmetic
+// grammar, precedence and AST construction end to end on both rails.
+grammar Arithmetic version 1;
+
+encoding ASCII;
+start expression;
+
+limits {
+    input_bytes = 1048576;
+    stack_depth = 256;
+    tokens      = 262144;
+}
+
+lexer {
+    fragment DIGIT = [0-9];
+
+    NUMBER = DIGIT+;
+    PLUS   = "+";
+    MINUS  = "-";
+    MUL    = "*";
+    DIV    = "/";
+    LPAREN = "(";
+    RPAREN = ")";
+
+    skip WS = [ \t\r\n]+;
+}
+
+precedence {
+    left PLUS, MINUS;
+    left MUL, DIV;
+    right UMINUS;
+}
+
+parser {
+    expression : expression PLUS expression
+                 => Add($1, $3)
+               | expression MINUS expression
+                 => Sub($1, $3)
+               | expression MUL expression
+                 => Mul($1, $3)
+               | expression DIV expression
+                 => Div($1, $3)
+               | MINUS expression prec UMINUS
+                 => Neg($2)
+               | LPAREN expression RPAREN
+                 => $2
+               | NUMBER
+                 => Integer(span($1));
+}
+
+target {
+    language = C23;
+    allocation = caller_arena;
+    ambiguity = reject_unresolved;
+    strategy = auto;
+    optimize = latency;
+}

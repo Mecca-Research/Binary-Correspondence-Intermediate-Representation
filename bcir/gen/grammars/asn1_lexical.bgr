@@ -1,0 +1,171 @@
+// Migration rung M4 (docs/languages/BCIR_GENERATOR_ROADMAP.md, section 8): the lexical items of
+// ASN.1 notation, Rec. ITU-T X.680 (02/2021) clause 12, as a BCIR-GEN grammar.
+//
+// The hand-written lexer bcir/frontends/asn1/lexer.py is this grammar's differential oracle
+// over every module of the IF-1 corpus (bcir/tests/test_gen_asn1_lexical.py). The three rules
+// that make X.680 unlike most languages are each one declaration here:
+//
+// * 12.6.3: a `--` comment ends at the next `--` or at the end of the line. LINE_COMMENT's body
+//   never contains `--` or a newline, and longest match takes the terminator when it is there.
+// * 12.6.4: `/* */` comments NEST. BLOCK_OPEN pushes mode BLOCK, BLOCK_NEST pushes it again and
+//   BLOCK_CLOSE pops: the mode stack is the nesting depth, bounded by limits.mode_depth.
+// * 12.2/12.3: a hyphen continues a word only when a letter or digit follows it (TAIL).
+//
+// A reserved word (12.38, Table 3) is declared before the word rules, so at equal length the
+// reserved word wins, and a longer word (SEQUENCEX) is a typereference by longest match.
+// 12.8's leading zero is classified (LEADING_ZERO) rather than lexed as two numbers: no
+// production of X.680 admits it, so the refusal belongs to the parser.
+grammar Asn1Lexical version 1;
+
+encoding BYTE;
+
+limits {
+    mode_depth = 64;
+    token_bytes = 1048576;
+}
+
+lexer {
+    fragment ALNUM = [A-Za-z0-9];
+    fragment TAIL  = ([A-Za-z0-9_] | "-" ALNUM)*;
+    fragment SPACE = [ \t\n\x0b\x0c\r];
+
+    R_ABSENT             = "ABSENT";
+    R_ABSTRACT_SYNTAX    = "ABSTRACT-SYNTAX";
+    R_ALL                = "ALL";
+    R_APPLICATION        = "APPLICATION";
+    R_AUTOMATIC          = "AUTOMATIC";
+    R_BEGIN              = "BEGIN";
+    R_BIT                = "BIT";
+    R_BMPSTRING          = "BMPString";
+    R_BOOLEAN            = "BOOLEAN";
+    R_BY                 = "BY";
+    R_CHARACTER          = "CHARACTER";
+    R_CHOICE             = "CHOICE";
+    R_CLASS              = "CLASS";
+    R_COMPONENT          = "COMPONENT";
+    R_COMPONENTS         = "COMPONENTS";
+    R_CONSTRAINED        = "CONSTRAINED";
+    R_CONTAINING         = "CONTAINING";
+    R_DATE               = "DATE";
+    R_DATE_TIME          = "DATE-TIME";
+    R_DEFAULT            = "DEFAULT";
+    R_DEFINITIONS        = "DEFINITIONS";
+    R_DURATION           = "DURATION";
+    R_EMBEDDED           = "EMBEDDED";
+    R_ENCODED            = "ENCODED";
+    R_ENCODING_CONTROL   = "ENCODING-CONTROL";
+    R_END                = "END";
+    R_ENUMERATED         = "ENUMERATED";
+    R_EXCEPT             = "EXCEPT";
+    R_EXPLICIT           = "EXPLICIT";
+    R_EXPORTS            = "EXPORTS";
+    R_EXTENSIBILITY      = "EXTENSIBILITY";
+    R_EXTERNAL           = "EXTERNAL";
+    R_FALSE              = "FALSE";
+    R_FROM               = "FROM";
+    R_GENERALSTRING      = "GeneralString";
+    R_GENERALIZEDTIME    = "GeneralizedTime";
+    R_GRAPHICSTRING      = "GraphicString";
+    R_IA5STRING          = "IA5String";
+    R_IDENTIFIER         = "IDENTIFIER";
+    R_IMPLICIT           = "IMPLICIT";
+    R_IMPLIED            = "IMPLIED";
+    R_IMPORTS            = "IMPORTS";
+    R_INCLUDES           = "INCLUDES";
+    R_INSTANCE           = "INSTANCE";
+    R_INSTRUCTIONS       = "INSTRUCTIONS";
+    R_INTEGER            = "INTEGER";
+    R_INTERSECTION       = "INTERSECTION";
+    R_ISO646STRING       = "ISO646String";
+    R_MAX                = "MAX";
+    R_MIN                = "MIN";
+    R_MINUS_INFINITY     = "MINUS-INFINITY";
+    R_NOT_A_NUMBER       = "NOT-A-NUMBER";
+    R_NULL               = "NULL";
+    R_NUMERICSTRING      = "NumericString";
+    R_OBJECT             = "OBJECT";
+    R_OCTET              = "OCTET";
+    R_OF                 = "OF";
+    R_OID_IRI            = "OID-IRI";
+    R_OPTIONAL           = "OPTIONAL";
+    R_OBJECTDESCRIPTOR   = "ObjectDescriptor";
+    R_PATTERN            = "PATTERN";
+    R_PDV                = "PDV";
+    R_PLUS_INFINITY      = "PLUS-INFINITY";
+    R_PRESENT            = "PRESENT";
+    R_PRIVATE            = "PRIVATE";
+    R_PRINTABLESTRING    = "PrintableString";
+    R_REAL               = "REAL";
+    R_RELATIVE_OID       = "RELATIVE-OID";
+    R_RELATIVE_OID_IRI   = "RELATIVE-OID-IRI";
+    R_SEQUENCE           = "SEQUENCE";
+    R_SET                = "SET";
+    R_SETTINGS           = "SETTINGS";
+    R_SIZE               = "SIZE";
+    R_STRING             = "STRING";
+    R_SYNTAX             = "SYNTAX";
+    R_T61STRING          = "T61String";
+    R_TAGS               = "TAGS";
+    R_TIME               = "TIME";
+    R_TIME_OF_DAY        = "TIME-OF-DAY";
+    R_TRUE               = "TRUE";
+    R_TYPE_IDENTIFIER    = "TYPE-IDENTIFIER";
+    R_TELETEXSTRING      = "TeletexString";
+    R_UNION              = "UNION";
+    R_UNIQUE             = "UNIQUE";
+    R_UNIVERSAL          = "UNIVERSAL";
+    R_UTCTIME            = "UTCTime";
+    R_UTF8STRING         = "UTF8String";
+    R_UNIVERSALSTRING    = "UniversalString";
+    R_VIDEOTEXSTRING     = "VideotexString";
+    R_VISIBLESTRING      = "VisibleString";
+    R_WITH               = "WITH";
+
+    TYPEREFERENCE  = [A-Z] TAIL;
+    IDENTIFIER     = [a-z] TAIL;
+    FIELDREFERENCE = "&" ([A-Za-z] TAIL)?;
+    NUMBER         = "0" | [1-9] [0-9]*;
+    LEADING_ZERO   = "0" [0-9]+;
+    CSTRING        = "\"" ([^\"] | "\"\"")* "\"";
+    BSTRING        = "'" ([01] | SPACE)* "'" [Bb];
+    HSTRING        = "'" ([0-9A-Fa-f] | SPACE)* "'" [Hh];
+
+    ASSIGN       = "::=";
+    ELLIPSIS     = "...";
+    LVERSION     = "[[";
+    RVERSION     = "]]";
+    RANGE        = "..";
+    LBRACE       = "{";
+    RBRACE       = "}";
+    LESS         = "<";
+    GREATER      = ">";
+    COMMA        = ",";
+    DOT          = ".";
+    SOLIDUS      = "/";
+    LPAREN       = "(";
+    RPAREN       = ")";
+    LBRACKET     = "[";
+    RBRACKET     = "]";
+    HYPHEN       = "-";
+    COLON        = ":";
+    EQUALS       = "=";
+    SEMICOLON    = ";";
+    AT           = "@";
+    BAR          = "|";
+    EXCLAMATION  = "!";
+    CIRCUMFLEX   = "^";
+
+    skip WHITESPACE   = SPACE+;
+    skip LINE_COMMENT = "--" ([^\n\-] | "-" [^\n\-])* ("--" | "-")?;
+    skip BLOCK_OPEN   = "/*" -> push(BLOCK);
+
+    mode BLOCK {
+        skip BLOCK_NEST  = "/*" -> push(BLOCK);
+        skip BLOCK_CLOSE = "*/" -> pop;
+        skip BLOCK_TEXT  = [^*/]+ | "*" | "/";
+    }
+}
+
+target {
+    dispatch = table;
+}

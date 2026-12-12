@@ -1,0 +1,617 @@
+"""ABNF-7: GSER, the Generic String Encoding Rules (RFC 3641), over the shared value model.
+
+GSER writes an ASN.1 value as text, for directory protocols. It is the first standardized
+ASN.1-to-text bridge IF-12 builds, and it is an **optional interoperability provider, never a
+canonical encoding**. RFC 3641 §1 says it defines none, and some character strings do not come
+back octet for octet after a transcoding. So no selection certificate, realization or digest ever
+names GSER (`CANONICAL = False`, and `bcir.asn1.tool` keeps it out of the rules a certificate may
+select).
+
+The writer has one spelling per value, the decoder takes the forms RFC 3641 §3 gives:
+
+* `TRUE`/`FALSE`, `NULL`, and integers as RFC 3641's IntegerValue (no leading zero, `-0` refused);
+* REAL as `0`, `PLUS-INFINITY`, `MINUS-INFINITY` or a realnumber `d[.ddd]E[-]n` (the shortest
+  decimal that rounds back to the binary64), read exactly (a fraction, rounded once). RFC 3641
+  has no form for minus zero or NaN, and both are refused by name. The decoder also takes the
+  SequenceValue `{ mantissa m, base 2|10, exponent e }`;
+* OCTET STRING as an hstring `'0A1B'H` (uppercase, whole octets); BIT STRING as a bstring
+  `'0101'B` (an hstring is read too);
+* OBJECT IDENTIFIER and RELATIVE-OID as dotted decimal;
+* every character string, UTCTime and GeneralizedTime as a StringValue: UTF-8 between double
+  quotes, a quote doubled;
+* ENUMERATED as its identifier;
+* SEQUENCE and SET as `{ name value, ... }` in definition order (a SET is read in any order,
+  RFC 3641 §3.13), with a component equal to its DEFAULT left out; SEQUENCE OF and SET OF as
+  `{ value, ... }`; CHOICE as `name:value`.
+
+An open type is written by its specific type (RFC 3641 §3), the one its table selects from the
+governing siblings (X.682 10.19), and read back as that type's DER octets, the value model every
+rail shares. One the table does not resolve is refused by name, as JER refuses it. A CONTAINING
+string is written as the string it is, since RFC 3641 gives a contents constraint no form of its
+own. Also refused by name: the TIME types of X.680 (2008), which RFC 3641 predates, and a
+named-bit or named-number spelling the decoder has no table for.
+
+`grammar_for(kind)` derives an ABNF grammar from the ASN.1 type, for the GSER this module writes:
+interoperability level A2, a schema generating an eligible ABNF grammar. ABNF-7's gate recognizes
+every encoding with it, with exactly one derivation (ABNF-3), and decodes it back to the same
+abstract value (`admit.same_value`).
+
+Every exit of the decoder is a value or an `Asn1Error` (docs/security/laws.md L1). The text is
+scanned by its own grammar before any conversion, never by a host parser (`int()` sees only
+ASCII digits the scanner has matched; a real is assembled exactly from its digits).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from fractions import Fraction
+
+from . import schema
+from .codec import NULL, Asn1Error, Oid, RelativeOid, Strictness
+from .tlv import decode_one, encode_tlv
+from .values import BitString
+
+CANONICAL = False
+MAX_DEPTH = 64
+MAX_INPUT = 1 << 22
+
+_STRINGS = frozenset({7, 12, 18, 19, 20, 21, 22, 25, 26, 27, 28, 30, 23, 24})
+_TIME_2008 = frozenset({14, 31, 32, 33, 34})
+_REAL = re.compile(rb"([1-9][0-9]*)(?:\.([0-9]*))?E(0|-?[1-9][0-9]*)")
+_REAL_SMALL = re.compile(rb"0\.(0*)([1-9][0-9]*)E(0|-?[1-9][0-9]*)")
+_IDENT = re.compile(rb"[a-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
+_INT = re.compile(rb"0|-?[1-9][0-9]*")
+_ARC = re.compile(rb"0|[1-9][0-9]*")
+_BASE = re.compile(rb"10|2")
+
+
+def _kind(kind):
+    return schema.resolve(kind)
+
+
+def _universal(kind):
+    return getattr(kind, "universal", None) if isinstance(kind, schema.Primitive) else None
+
+
+# --- writing --------------------------------------------------------------------------------------
+
+
+def _real_text(x: float) -> str:
+    if x == 0.0:
+        if math.copysign(1.0, x) < 0:
+            raise Asn1Error("RFC 3641 gives REAL no form for minus zero")
+        return "0"
+    if math.isnan(x):
+        raise Asn1Error("RFC 3641 gives REAL no form for NOT-A-NUMBER")
+    if math.isinf(x):
+        return "PLUS-INFINITY" if x > 0 else "MINUS-INFINITY"
+    sign = "-" if x < 0 else ""
+    text = repr(abs(x))  # the shortest decimal that reads back to this binary64
+    mant, _, exp = text.partition("e")
+    whole, _, frac = mant.partition(".")
+    digits = (whole + frac).lstrip("0")
+    point = len(whole) - (len(whole + frac) - len((whole + frac).lstrip("0")))
+    exponent = (int(exp) if exp else 0) + point - 1
+    digits = digits.rstrip("0") or "0"
+    head, rest = digits[0], digits[1:]
+    return f"{sign}{head}{'.' + rest if rest else ''}E{exponent}"
+
+
+def encode_gser(kind, value) -> bytes:
+    """The GSER text of `value`, a value of `kind`, as UTF-8 octets."""
+    out: list = []
+    _write(kind, value, out, 0, None)
+    return "".join(out).encode("utf-8")
+
+
+def _governed(kind, context):
+    """The type an open type's table selects from the enclosing SEQUENCE's values (X.682
+    10.19), or None."""
+    if not context:
+        return None
+    return kind.resolve({p: context[p[-1]] for p in kind.governing if p[-1] in context})
+
+
+def _write(kind, value, out: list, depth: int, context) -> None:
+    if depth > MAX_DEPTH:
+        raise Asn1Error(f"a GSER value nests past {MAX_DEPTH} levels")
+    kind = _kind(kind)
+    if isinstance(kind, schema.OpenType):
+        # RFC 3641 §3: "A value of an open type ... is encoded according to the specific type
+        # of the value" -- the type its table selects from the governing siblings
+        chosen = _governed(kind, context)
+        if chosen is None:
+            raise Asn1Error(
+                f"{kind.name}: GSER writes an open type as its specific type, and the table "
+                f"selects none for the governing values given (X.682 10.19)"
+            )
+        if isinstance(value, schema.Contained):
+            _write(chosen, value.value, out, depth + 1, None)
+            return
+        if not isinstance(value, (bytes, bytearray)):
+            raise Asn1Error(f"{kind.name}: an open type's value is octets or a contained value")
+        inner = chosen.decode(decode_one(bytes(value)), strictness=Strictness.BER)
+        _write(chosen, inner, out, depth + 1, None)
+        return
+    if isinstance(kind, (schema.Sequence, schema.Set)):
+        parts = []
+        for comp in schema.flat_components(kind.components):
+            if comp.name not in value:
+                continue
+            if comp.default is not schema._NO_DEFAULT and schema.holds_default(
+                comp, value[comp.name]
+            ):
+                continue
+            inner: list = []
+            _write(comp.type, _plain(comp.type, value[comp.name], value), inner, depth + 1, value)
+            parts.append(f"{comp.name} {''.join(inner)}")
+        out.append("{ " + ", ".join(parts) + " }" if parts else "{ }")
+        return
+    if isinstance(kind, (schema.SequenceOf, schema.SetOf)):
+        element = kind.element
+        parts = []
+        for item in value:
+            inner = []
+            _write(element, item, inner, depth + 1, context)
+            parts.append("".join(inner))
+        out.append("{ " + ", ".join(parts) + " }" if parts else "{ }")
+        return
+    if isinstance(kind, schema.Choice):
+        name, inner_value = value
+        for alt in kind.alternatives:
+            if alt.name == name:
+                out.append(f"{name}:")
+                _write(alt.type, inner_value, out, depth + 1, context)
+                return
+        raise Asn1Error(f"CHOICE has no alternative {name!r}")
+    u = _universal(kind)
+    if u == 1:
+        out.append("TRUE" if value else "FALSE")
+    elif u == 2:
+        out.append(str(int(value)))
+    elif u == 5:
+        out.append("NULL")
+    elif u == 9:
+        out.append(_real_text(float(value)))
+    elif u == 4:
+        out.append("'" + bytes(value).hex().upper() + "'H")
+    elif u == 3:
+        out.append("'" + "".join(str(value[i]) for i in range(value.bit_length)) + "'B")
+    elif u in (6, 13):
+        out.append(".".join(str(a) for a in value))
+    elif u == 10:
+        out.append(_enum_name(kind, value))
+    elif u in _STRINGS:
+        _string_check(value)
+        out.append('"' + value.replace('"', '""') + '"')
+    elif u in _TIME_2008:
+        raise Asn1Error(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
+    else:
+        raise Asn1Error(f"GSER here has no form for {getattr(kind, 'name', type(kind).__name__)}")
+
+
+def _plain(kind, value, siblings: dict):
+    """A CONTAINING string's value as the octets GSER writes: RFC 3641 gives a contents
+    constraint no form of its own, so the string is written as the string it is."""
+    if not isinstance(value, schema.Contained) or isinstance(_kind(kind), schema.OpenType):
+        return value
+    kind = _kind(kind)
+    inner = getattr(kind, "contains", None)
+    if inner is None:
+        raise Asn1Error("a contained value under a type with no CONTAINING constraint")
+    inner = _kind(inner)
+    if isinstance(inner, schema.OpenType):
+        context = {p: siblings[p[-1]] for p in inner.governing if p[-1] in siblings}
+        inner = inner.resolve(context)
+        if inner is None:
+            raise Asn1Error("a CONTAINING open type the table does not resolve (X.682 10.19)")
+    octets = encode_tlv(inner.encode(value.value))
+    return BitString(octets, 0) if _universal(kind) == 3 else octets
+
+
+def _string_check(text: str) -> None:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise Asn1Error("a character string holding a lone surrogate has no UTF-8 form") from None
+
+
+def _enum_items(kind):
+    return list(kind.enumeration or ()) + list(kind.enum_extension or ())
+
+
+def _enum_name(kind, number: int) -> str:
+    for name, n in _enum_items(kind):
+        if n == number:
+            return name
+    raise Asn1Error(f"{number} is no value of the enumeration")
+
+
+# --- reading --------------------------------------------------------------------------------------
+
+
+class _Reader:
+    def __init__(self, data: bytes):
+        self.d = data
+        self.i = 0
+
+    def fail(self, message: str):
+        raise Asn1Error(f"GSER offset {self.i}: {message}")
+
+    def peek(self) -> int:
+        return self.d[self.i] if self.i < len(self.d) else -1
+
+    def sp(self) -> None:
+        while self.peek() == 0x20:
+            self.i += 1
+
+    def msp(self) -> None:
+        if self.peek() != 0x20:
+            self.fail("a space is required here (RFC 3641 msp)")
+        self.sp()
+
+    def lit(self, text: bytes) -> bool:
+        if self.d.startswith(text, self.i):
+            self.i += len(text)
+            return True
+        return False
+
+    def want(self, text: bytes, what: str) -> None:
+        if not self.lit(text):
+            self.fail(f"{what}: expected {text.decode()!r}")
+
+    def match(self, pattern) -> bytes:
+        m = pattern.match(self.d, self.i)
+        if not m:
+            self.fail(f"expected {pattern.pattern.decode()!r}")
+        self.i = m.end()
+        return m.group(0)
+
+    def ident(self) -> str:
+        return self.match(_IDENT).decode("ascii")
+
+    def value(self, kind, depth: int, context=None):
+        if depth > MAX_DEPTH:
+            self.fail(f"nesting past {MAX_DEPTH} levels")
+        kind = _kind(kind)
+        if isinstance(kind, schema.OpenType):
+            chosen = _governed(kind, context)
+            if chosen is None:
+                self.fail(
+                    f"{kind.name}: the open type's table selects no type from the components "
+                    f"read before it (X.682 10.19)"
+                )
+            return encode_tlv(chosen.encode(self.value(chosen, depth + 1)))
+        if isinstance(kind, (schema.Sequence, schema.Set)):
+            return self.sequence(kind, depth, isinstance(kind, schema.Set))
+        if isinstance(kind, (schema.SequenceOf, schema.SetOf)):
+            element = kind.element
+            self.want(b"{", "SEQUENCE OF")
+            self.sp()
+            items = []
+            if not self.lit(b"}"):
+                while True:
+                    items.append(self.value(element, depth + 1, context))
+                    if self.lit(b","):
+                        self.sp()
+                        continue
+                    self.sp()
+                    self.want(b"}", "SEQUENCE OF")
+                    break
+            return items
+        if isinstance(kind, schema.Choice):
+            name = self.ident()
+            self.want(b":", "CHOICE")
+            for alt in kind.alternatives:
+                if alt.name == name:
+                    return (name, self.value(alt.type, depth + 1, context))
+            self.fail(f"CHOICE has no alternative {name!r}")
+        return self.primitive(kind)
+
+    def sequence(self, kind, depth: int, any_order: bool) -> dict:
+        comps = list(schema.flat_components(kind.components))
+        names = [c.name for c in comps]
+        self.want(b"{", kind.name)
+        self.sp()
+        out: dict = {}
+        if self.lit(b"}"):
+            return self._finish(kind, comps, out)
+        at = 0
+        while True:
+            start = self.i
+            name = self.ident()
+            if name not in names:
+                self.i = start
+                self.fail(f"{kind.name} has no component {name!r}")
+            k = names.index(name)
+            if name in out:
+                self.i = start
+                self.fail(f"component {name!r} appears twice")
+            if not any_order and k < at:
+                self.i = start
+                self.fail(f"component {name!r} is out of definition order")
+            at = k + 1
+            self.msp()
+            out[name] = self.value(comps[k].type, depth + 1, out)
+            if self.lit(b","):
+                self.sp()
+                continue
+            self.sp()
+            self.want(b"}", kind.name)
+            return self._finish(kind, comps, out)
+
+    def _finish(self, kind, comps, out: dict) -> dict:
+        for c in comps:
+            if c.name not in out and not schema.may_be_absent(c):
+                self.fail(f"{kind.name} lacks its mandatory component {c.name!r}")
+        return out
+
+    def primitive(self, kind):
+        u = _universal(kind)
+        if u == 1:
+            if self.lit(b"TRUE"):
+                return True
+            if self.lit(b"FALSE"):
+                return False
+            self.fail("BOOLEAN is TRUE or FALSE")
+        if u == 2:
+            text = self.match(_INT)
+            return int(text.decode("ascii"))
+        if u == 5:
+            self.want(b"NULL", "NULL")
+            return NULL
+        if u == 9:
+            return self.real()
+        if u == 4:
+            digits = self.quoted_digits(b"H", b"0123456789ABCDEF")
+            if len(digits) % 2:
+                self.fail("an OCTET STRING hstring holds whole octets")
+            return bytes.fromhex(digits.decode("ascii"))
+        if u == 3:
+            start = self.i
+            if self.peek() != 0x27:
+                self.fail("a BIT STRING is a bstring or an hstring")
+            end = self.d.find(b"'", self.i + 1)
+            suffix = self.d[end + 1 : end + 2] if end > 0 else b""
+            self.i = start
+            if suffix == b"H":
+                digits = self.quoted_digits(b"H", b"0123456789ABCDEF")
+                bits = "".join(format(int(chr(c), 16), "04b") for c in digits)
+            else:
+                bits = self.quoted_digits(b"B", b"01").decode("ascii")
+            return _bits(bits)
+        if u in (6, 13):
+            arcs = [int(self.match(_ARC))]
+            while self.lit(b"."):
+                arcs.append(int(self.match(_ARC)))
+            if u == 6 and len(arcs) < 2:
+                self.fail("an OBJECT IDENTIFIER has at least two arcs")
+            return Oid(arcs) if u == 6 else RelativeOid(arcs)
+        if u == 10:
+            name = self.ident()
+            for n, number in _enum_items(kind):
+                if n == name:
+                    return number
+            self.fail(f"{name!r} is no identifier of the enumeration")
+        if u in _STRINGS:
+            return self.string()
+        if u in _TIME_2008:
+            self.fail(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
+        self.fail(f"GSER here has no form for {getattr(kind, 'name', type(kind).__name__)}")
+
+    def quoted_digits(self, suffix: bytes, allowed: bytes) -> bytes:
+        self.want(b"'", "a quoted string of digits")
+        start = self.i
+        while self.peek() != -1 and self.peek() in allowed:
+            self.i += 1
+        digits = self.d[start : self.i]
+        self.want(b"'" + suffix, f"a {'bstring' if suffix == b'B' else 'hstring'}")
+        return digits
+
+    def string(self) -> str:
+        self.want(b'"', "a StringValue")
+        out = bytearray()
+        while True:
+            c = self.peek()
+            if c == -1:
+                self.fail("a StringValue is not closed")
+            if c == 0x22:
+                if self.d[self.i + 1 : self.i + 2] == b'"':
+                    out.append(0x22)
+                    self.i += 2
+                    continue
+                self.i += 1
+                break
+            out.append(c)
+            self.i += 1
+        try:
+            return out.decode("utf-8")
+        except UnicodeDecodeError:
+            self.fail("a StringValue is not UTF-8")
+
+    def real(self) -> float:
+        if self.lit(b"PLUS-INFINITY"):
+            return math.inf
+        if self.lit(b"MINUS-INFINITY"):
+            return -math.inf
+        if self.peek() == 0x7B:  # {
+            return self.real_sequence()
+        negative = self.lit(b"-")
+        m = _REAL.match(self.d, self.i) or _REAL_SMALL.match(self.d, self.i)
+        if m is None:
+            if (
+                not negative
+                and self.lit(b"0")
+                and not (0x30 <= self.peek() <= 0x39 or self.peek() == 0x2E)
+            ):
+                return 0.0
+            self.fail("a REAL is 0, PLUS-INFINITY, MINUS-INFINITY or a realnumber")
+        self.i = m.end()
+        if m.re is _REAL:
+            whole, frac, exp = m.group(1), m.group(2) or b"", m.group(3)
+            digits, point = whole + frac, len(whole)
+        else:
+            zeros, rest, exp = m.group(1), m.group(2), m.group(3)
+            digits, point = rest, -len(zeros)
+        scale = int(exp) + point - len(digits)
+        value = Fraction(int(digits)) * (Fraction(10) ** scale)
+        x = float(value)
+        return -x if negative else x
+
+    def real_sequence(self) -> float:
+        self.want(b"{", "REAL")
+        self.sp()
+        self.want(b"mantissa", "REAL")
+        self.msp()
+        m = int(self.match(_INT))
+        self.want(b",", "REAL")
+        self.sp()
+        self.want(b"base", "REAL")
+        self.msp()
+        b = int(self.match(_BASE))
+        self.want(b",", "REAL")
+        self.sp()
+        self.want(b"exponent", "REAL")
+        self.msp()
+        e = int(self.match(_INT))
+        self.sp()
+        self.want(b"}", "REAL")
+        if abs(e) > 4096:
+            self.fail("a REAL exponent past this reader's bound")
+        return float(Fraction(m) * Fraction(b) ** e)
+
+
+def _bits(bits: str) -> BitString:
+    n = len(bits)
+    padded = bits + "0" * (-n % 8)
+    octets = bytes(int(padded[i : i + 8], 2) for i in range(0, len(padded), 8))
+    return BitString(octets, (-n) % 8)
+
+
+def decode_gser(data: bytes, kind):
+    """The value of `kind` that the GSER text `data` writes, all of it; `Asn1Error` otherwise."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise Asn1Error("GSER is read from octets")
+    if len(data) > MAX_INPUT:
+        raise Asn1Error(f"a GSER text past {MAX_INPUT} octets")
+    r = _Reader(bytes(data))
+    try:
+        value = r.value(kind, 0)
+    except RecursionError:  # pragma: no cover - MAX_DEPTH stops it first
+        raise Asn1Error("a GSER value nests too deeply") from None
+    if r.i != len(r.d):
+        r.fail("octets follow the value")
+    return value
+
+
+# --- the derived grammar (A2) ---------------------------------------------------------------------
+
+_SHARED = """\
+gser-sp     = *%x20
+gser-msp    = 1*%x20
+gser-int    = "0" / ["-"] %x31-39 *%x30-39
+gser-arc    = "0" / %x31-39 *%x30-39
+gser-hex    = %x30-39 / %x41-46
+gser-string = %x22 *( %x00-21 / %x23-7F / %x22 %x22 / gser-utf8 ) %x22
+gser-utf8   = %xC2-DF gser-tail / %xE0 %xA0-BF gser-tail / %xE1-EC 2gser-tail /
+              %xED %x80-9F gser-tail / %xEE-EF 2gser-tail / %xF0 %x90-BF 2gser-tail /
+              %xF1-F3 3gser-tail / %xF4 %x80-8F 2gser-tail
+gser-tail   = %x80-BF
+gser-unwritable = %x00   ; no GSER value begins with NUL: an open type no table resolves
+gser-real   = "0" / %s"PLUS-INFINITY" / %s"MINUS-INFINITY" / ["-"] gser-realnumber /
+              "{" gser-sp %s"mantissa" gser-msp gser-int "," gser-sp %s"base" gser-msp
+              ("2" / "10") "," gser-sp %s"exponent" gser-msp gser-int gser-sp "}"
+gser-realnumber = ( %x31-39 *%x30-39 [ "." *%x30-39 ] / "0." *"0" %x31-39 *%x30-39 )
+              "E" ( "0" / ["-"] %x31-39 *%x30-39 )
+"""
+
+
+def grammar_for(kind, root: str = "gser-value") -> str:
+    """An ABNF grammar (RFC 5234, octet profile) whose rule `root` derives the GSER this module
+    writes for `kind`: each type a rule, a SEQUENCE's components in definition order with
+    the OPTIONAL and DEFAULT ones optional, recursion through the type's own references. An open
+    type is the union of the types its table names: the row a value takes is chosen by a sibling,
+    which no context-free grammar sees, so two rows that write alike make a match ambiguous."""
+    rules: dict = {}
+    names: dict = {}
+
+    def rule_of(k) -> str:
+        k = _kind(k)
+        key = id(k)
+        if isinstance(k, schema.Primitive) and names:
+            key = ("leaf", body(k, ""))  # leaves that write alike share one rule
+        if key in names:
+            return names[key]
+        name = root if not names else f"gser-t{len(names)}"
+        names[key] = name
+        rules[name] = None
+        rules[name] = body(k, name)
+        return name
+
+    def body(k, name: str) -> str:
+        if isinstance(k, schema.OpenType):
+            arms = []
+            if k.table is not None and k.field is not None:
+                for t in k.table.column(k.field):
+                    r = rule_of(t)
+                    if r not in arms:
+                        arms.append(r)
+            # no table, or one naming no type: no value of it is ever written or read (the
+            # writer and the reader refuse it), so its arm is one no GSER value begins with
+            return " / ".join(arms) if arms else "gser-unwritable"
+        if isinstance(k, (schema.Sequence, schema.Set)):
+            comps = list(schema.flat_components(k.components))
+            if not comps:
+                return '"{" gser-sp "}"'
+            n = len(comps)
+            for idx in range(n, -1, -1):
+                for first in (True, False):
+                    rname = f"{name}-{idx}{'f' if first else 'n'}"
+                    if idx == n:
+                        rules[rname] = '""'
+                        continue
+                    c = comps[idx]
+                    item = f'%s"{c.name}" gser-msp {rule_of(c.type)}'
+                    lead = "gser-sp " if first else '"," gser-sp '  # RFC 3641: sp inside [ ]
+                    take = f"{lead}{item} {name}-{idx + 1}n"
+                    optional = (
+                        c.optional or c.default is not schema._NO_DEFAULT or schema.may_be_absent(c)
+                    )
+                    skip = f" / {name}-{idx + 1}{'f' if first else 'n'}" if optional else ""
+                    rules[rname] = f"( {take} ){skip}"
+            return f'"{{" {name}-0f gser-sp "}}"'
+        if isinstance(k, (schema.SequenceOf, schema.SetOf)):
+            element = rule_of(k.element)
+            return f'"{{" [ gser-sp {element} *( "," gser-sp {element} ) ] gser-sp "}}"'
+        if isinstance(k, schema.Choice):
+            return " / ".join(f'%s"{a.name}" ":" {rule_of(a.type)}' for a in k.alternatives)
+        u = _universal(k)
+        if u == 1:
+            return '%s"TRUE" / %s"FALSE"'
+        if u == 2:
+            return "gser-int"
+        if u == 5:
+            return '%s"NULL"'
+        if u == 9:
+            return "gser-real"
+        if u == 4:
+            return '"\'" *( gser-hex gser-hex ) "\'" %s"H"'
+        if u == 3:
+            return '"\'" *%x30-31 "\'" %s"B" / "\'" *gser-hex "\'" %s"H"'
+        if u == 6:
+            return 'gser-arc 1*( "." gser-arc )'
+        if u == 13:
+            return 'gser-arc *( "." gser-arc )'
+        if u == 10:
+            return " / ".join(f'%s"{n}"' for n, _ in _enum_items(k))
+        if u in _STRINGS:
+            return "gser-string"
+        raise Asn1Error(f"no derived GSER grammar for {getattr(k, 'name', type(k).__name__)}")
+
+    rule_of(kind)
+    lines = [f"{n} = {b}" for n, b in rules.items()]
+    return "\n".join(lines) + "\n" + _SHARED
+
+
+__all__ = ["CANONICAL", "decode_gser", "encode_gser", "grammar_for"]

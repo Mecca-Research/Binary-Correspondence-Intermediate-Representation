@@ -30,6 +30,7 @@ from dataclasses import dataclass, field, fields, replace
 from dataclasses import field as _field  # OpenType has a member named `field`
 
 from .codec import Strictness, from_tlv, require_null, to_tlv
+from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
 
@@ -258,10 +259,7 @@ def bracket_violation(kind_name: str, components: tuple[Component, ...], value) 
     for comp in components:
         if comp.group is None:
             continue
-        carried = any(
-            m.name in value and not (m.has_default and value[m.name] == m.default)
-            for m in comp.group
-        )
+        carried = any(m.name in value and not holds_default(m, value[m.name]) for m in comp.group)
         if not carried:
             continue
         for member in comp.group:
@@ -272,6 +270,84 @@ def bracket_violation(kind_name: str, components: tuple[Component, ...], value) 
                     f"mandatory component {member.name!r} (X.680 25.1, X.691 19.9)"
                 )
     return None
+
+
+#: The key a decoder adds beside a component whose octets it resolves -- an open type selected
+#: by its table, an octet string under CONTAINING (`_resolve_open_type`) -- holding the decoded
+#: contained value: `<name>.resolved`. An enrichment of a decoded value, not a component.
+RESOLVED_SUFFIX = ".resolved"
+
+
+def unknown_components(components, value: dict) -> list:
+    """The names in a SEQUENCE or SET `value` that are no component of the type, in a fixed
+    order: the one predicate every encoder refuses unknown components by (laws.md L14). A
+    component's `.resolved` enrichment is not unknown -- every decoder may add it, so every
+    encoder must take back what a decoder gave; only XER and JER did, and a value the DER, PER
+    or OER rail decoded with a resolvable open type in it was refused by that rail's own
+    encoder, and by JER's and XER's open-type decoders, which re-encode the contents through
+    DER (IF-3's differential found it). Only `<component>.resolved` is excused, not every key
+    that happens to end so."""
+    names = {c.name for c in components}
+    return sorted((k for k in value if k not in names and not _is_enrichment(k, names)), key=repr)
+
+
+def holds_default(comp: "Component", value) -> bool:
+    """Whether `value` is `comp`'s DEFAULT -- the question X.690 §11.5, X.691 §19.5 and the
+    canonical text rules each ask before omitting a component: the one predicate for it (laws.md
+    L14). Two values are one DEFAULT when they are equal once a decoder's `.resolved` enrichment
+    is set aside (a decoded `AlgorithmIdentifier` default carries one, and with it present the
+    DER encoder wrote the DEFAULT out explicitly -- non-canonical DER, found by IF-3), and a
+    BOOLEAN default is never mistaken for an INTEGER one (`True == 1`)."""
+    if not comp.has_default:
+        return False
+    default = comp.default
+    if isinstance(default, bool) != isinstance(value, bool):
+        return False
+    if _plain(value) == _plain(default):
+        return True
+    # One value, two spellings of an open type inside it: a reader that resolved it hands back
+    # `Contained(NULL)` where the schema's DEFAULT holds the octets `05 00`, and the DER encoder
+    # wrote `hashFunc` of an RSAES-OAEP-params equal to its DEFAULT (X.690 11.5) -- DER its own
+    # strict decoder refused (IF-7's transcode gate found it). DER is canonical, so two such
+    # values are one DEFAULT exactly when their DER is one.
+    if _holds_contained(value) or _holds_contained(default):
+        try:
+            return encode_tlv(comp.type.encode(value)) == encode_tlv(comp.type.encode(default))
+        except (Asn1Error, RecursionError):
+            return False
+    return False
+
+
+def _holds_contained(value, depth: int = 0) -> bool:
+    if isinstance(value, Contained):
+        return True
+    if depth > MAX_RECURSION:
+        return False
+    if isinstance(value, dict):
+        return any(_holds_contained(v, depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_holds_contained(v, depth + 1) for v in value)
+    return False
+
+
+def _plain(value):
+    """`value` without the decoder enrichment `unknown_components` excuses."""
+    if isinstance(value, dict):
+        names = set(value)
+        return {k: _plain(v) for k, v in value.items() if not _is_enrichment(k, names)}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+        return (value[0], _plain(value[1]))
+    return value
+
+
+def _is_enrichment(key, names) -> bool:
+    return (
+        isinstance(key, str)
+        and key.endswith(RESOLVED_SUFFIX)
+        and key[: -len(RESOLVED_SUFFIX)] in names
+    )
 
 
 def addition_defaults(additions):
@@ -537,6 +613,12 @@ class Primitive(Asn1Type):
             tlv = Tlv(self.untagged_tag(), encode_string(self.universal, value))
             return _with_own_tags(self, tlv) if self.tags else tlv
 
+        if self.universal in _TIME_UNIVERSALS:
+            from .codec import encode_time_value
+
+            tlv = Tlv(self.untagged_tag(), encode_time_value(self.universal, value))
+            return _with_own_tags(self, tlv) if self.tags else tlv
+
         if self.universal == Universal.NULL:
             require_null(value, self.name)
         tlv = to_tlv(value)
@@ -561,6 +643,22 @@ class Primitive(Asn1Type):
         self.require_tag(tlv)
         return from_tlv(tlv, strictness=strictness)
 
+
+#: The time types (X.680 §38, §46, §47), each a `str` in its value notation on every rail: the
+#: schema-free value mapping sends a `str` to UTF8String, so only the schema can say a string is
+#: a time, and until it did the typed BER/DER rail refused every UTCTime and GeneralizedTime
+#: value (IF-3's generator found it: X.509 validity and CMS signing times were unencodable).
+_TIME_UNIVERSALS = frozenset(
+    {
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.TIME,
+        Universal.DURATION,
+    }
+)
 
 #: The restricted character string types of X.680 §41, which §8.23.3 unifies as
 #: implicitly-tagged octet strings and which therefore all accept a Python `str`.
@@ -699,6 +797,19 @@ class OpenType(Asn1Type):
                 f"encoding, so it must be bytes, not {type(value).__name__}"
             )
         tlv = decode_one(bytes(value))
+        # DER out is DER inside an open type too: octets a sender chose -- `01 01 01` for TRUE,
+        # an indefinite length, a constructed string -- were written as given (lengths respelled
+        # by encode_tlv, nothing else), a second spelling of the contained value. Refused by the
+        # walk's rules a schema-free reader can see (`schema=True`: a universal SET may close a
+        # SET or a SET OF); a contained value given as `Contained` is written as DER already.
+        from .der import der_violations
+
+        bad = der_violations(tlv, schema=True)
+        if bad:
+            raise Asn1Error(
+                f"{self.name}: an open type's octets are the contained value's DER, and these "
+                f"are not: {bad[0]}"
+            )
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> bytes:
@@ -765,9 +876,9 @@ class Sequence(Asn1Type):
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).
         components = flat_components(self.components)
-        unknown = set(value) - {c.name for c in components}
+        unknown = unknown_components(components, value)
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {sorted(unknown)}")
+            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
         violation = bracket_violation(self.name, self.components, value)
         if violation:
             raise Asn1Error(violation)
@@ -777,9 +888,11 @@ class Sequence(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
-            item = value[comp.name]
+            item = open_type_octets(
+                comp, value, value[comp.name], lambda t, v: encode_tlv(t.encode(v))
+            )
             # §11.5: DER shall not encode a component equal to its DEFAULT.
-            if comp.has_default and item == comp.default:
+            if holds_default(comp, item):
                 continue
             children.append(_apply_tag(comp, comp.type.encode(item)))
         tlv = Tlv(self.untagged_tag(), b"", children)
@@ -861,6 +974,12 @@ class SetOf(Asn1Type):
         self.require_tag(tlv)
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.12.1)", tlv.offset)
+        # §11.6, here and not only in the schema-free walk, which sees no SET OF under an
+        # IMPLICIT tag: `[0] IMPLICIT SET OF INTEGER` read `a0 06 02 01 02 02 01 01` as DER.
+        if strictness is Strictness.DER and not set_of_ordered(tlv.children):
+            raise Asn1Error(
+                f"{self.name}: components are not in ascending order (X.690 11.6)", tlv.offset
+            )
         return [self.element.decode(c, strictness=strictness) for c in tlv.children]
 
 
@@ -891,9 +1010,9 @@ class Set(Asn1Type):
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SET (X.690 §8.11.2).
         components = flat_components(self.components)
-        unknown = set(value) - {c.name for c in components}
+        unknown = unknown_components(components, value)
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {sorted(unknown)}")
+            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
         violation = bracket_violation(self.name, self.components, value)
         if violation:
             raise Asn1Error(violation)
@@ -903,11 +1022,16 @@ class Set(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
-            item = value[comp.name]
-            if comp.has_default and item == comp.default:  # §11.5
+            item = open_type_octets(
+                comp, value, value[comp.name], lambda t, v: encode_tlv(t.encode(v))
+            )
+            if holds_default(comp, item):  # §11.5
                 continue
             children.append(_apply_tag(comp, comp.type.encode(item)))
-        tlv = Tlv(self.untagged_tag(), b"", _sorted_set_of(children))
+        # §10.3: by tag (X.680 8.6), an untagged CHOICE by its chosen alternative's. Sorted as
+        # a SET OF's octets (§11.6) instead, `[1] INTEGER` (81) went before `[0] SEQUENCE` (A0).
+        children.sort(key=lambda c: (int(c.tag.cls), c.tag.number))
+        tlv = Tlv(self.untagged_tag(), b"", children)
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> dict:
@@ -916,6 +1040,10 @@ class Set(Asn1Type):
         self.require_tag(tlv)
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.11.1)", tlv.offset)
+        if strictness is Strictness.DER and not tag_ordered(tlv.children):
+            raise Asn1Error(
+                f"{self.name}: components are not in ascending tag order (X.690 10.3)", tlv.offset
+            )
         remaining = list(tlv.children)
         out: dict[str, object] = {}
         for comp in flat_components(self.components):
@@ -1037,6 +1165,99 @@ class Choice(Asn1Type):
         raise Asn1Error(f"{self.name}: {tlv.tag} matches no alternative (X.680 29.1)", tlv.offset)
 
 
+@dataclass(frozen=True)
+class Contained:
+    """An open type's value as the ABSTRACT value of the type its table selects (X.681 14,
+    X.682 10.19-10.20), for every encoding rule to write with its own rules: the contained
+    value's DER inside DER, its PER inside a PER open type (X.691 11.2), its OER inside an OER
+    one (X.696 30), its JER and XER in theirs. An open type given as bytes is carried as the
+    octets it is -- the contained value's encoding under the rule writing it -- which is the
+    one representation left when no table names the type; given as `Contained`, the type is
+    resolved from the enclosing value's governing components, and a value no row selects is
+    refused by name rather than written in some rule's octets. A decoder hands the octets back
+    with `<name>.resolved` beside them (`resolve_open_type`), which a transcoder wraps here."""
+
+    value: object
+
+
+def selected_type(comp: Component, siblings: dict):
+    """The type `comp`'s table selects (X.682 10.19-10.20) given the enclosing value's
+    `siblings`, or None: no table, a governing component absent, or no single row."""
+    inner = comp.type
+    if not isinstance(inner, OpenType) or inner.table is None or not inner.governing:
+        return None
+    context = {path: siblings[path[-1]] for path in inner.governing if path[-1] in siblings}
+    return inner.resolve(context)
+
+
+def open_type_octets(comp: Component, siblings: dict, value, encode):
+    """`value`, an open type component's, as the octets the caller's rule carries: bytes as
+    they are; a `Contained` value encoded by `encode(type, inner)` as the type its table
+    selects -- one helper for every rule, so none can resolve differently."""
+    if not isinstance(value, Contained):
+        return value
+    contained = selected_type(comp, siblings)
+    if contained is None:
+        raise Asn1Error(
+            f"{comp.name}: a Contained value names no type -- the open type's table selects no "
+            f"single row for the governing values given (X.682 10.19-10.21)"
+        )
+    return encode(contained, value.value)
+
+
+def as_contained(kind, value, depth: int = 0):
+    """`value`, a decoded value of `kind`, with every open type its decoder resolved
+    (`<name>.resolved`) replaced by `Contained` of that resolution, and the `.resolved` keys
+    dropped: a value whose open types any rule can encode with its own rules, which is what
+    transcoding one rule's octets into another's needs (X.691 11.2, X.696 30). An open type the
+    decoder left unresolved stays the octets it arrived in."""
+    if depth > MAX_RECURSION:
+        raise Asn1Error(f"{getattr(kind, 'name', '?')}: nested past {MAX_RECURSION} levels")
+    if isinstance(kind, Reference):
+        return as_contained(kind.resolved(), value, depth + 1)
+    if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+        out = {}
+        for comp in flat_components(kind.components):
+            if comp.name not in value:
+                continue
+            resolved_key = f"{comp.name}{RESOLVED_SUFFIX}"
+            if isinstance(comp.type, OpenType) and resolved_key in value:
+                contained = selected_type(comp, value)
+                out[comp.name] = (
+                    Contained(as_contained(contained, value[resolved_key], depth + 1))
+                    if contained is not None
+                    else value[comp.name]
+                )
+            else:
+                out[comp.name] = as_contained(comp.type, value[comp.name], depth + 1)
+        return out
+    if isinstance(kind, (SequenceOf, SetOf)) and isinstance(value, list):
+        return [as_contained(kind.element, item, depth + 1) for item in value]
+    if isinstance(kind, Choice) and isinstance(value, tuple) and len(value) == 2:
+        for alt in flat_components(kind.alternatives):
+            if alt.name == value[0]:
+                return (value[0], as_contained(alt.type, value[1], depth + 1))
+    return value
+
+
+def resolve_open_type(comp: Component, decoded: dict, decode) -> None:
+    """X.682 10.19/10.20 for any rule: once the governing siblings are in `decoded`, the open
+    type's octets decoded by `decode(type, octets)` -- the rule's own decoder, held to a
+    complete encoding -- as the type its table selects, beside them under `<name>.resolved`.
+    PER and OER carried the octets and resolved nothing; DER resolved them (`_resolve_open_type`
+    below, which calls this). A row the octets do not decode as leaves them unresolved."""
+    octets = decoded.get(comp.name)
+    if not isinstance(octets, (bytes, bytearray)):
+        return
+    contained = selected_type(comp, decoded)
+    if contained is None:
+        return
+    try:
+        decoded[f"{comp.name}.resolved"] = decode(contained, bytes(octets))
+    except Asn1Error:
+        return
+
+
 def _resolve_open_type(comp: Component, decoded: dict, strictness: Strictness) -> None:
     """X.682 §10.19/§10.20: decode a table-constrained open type as its selected type.
 
@@ -1065,24 +1286,12 @@ def _resolve_open_type(comp: Component, decoded: dict, strictness: Strictness) -
             except Asn1Error:
                 pass
         return
-    if not isinstance(inner, OpenType) or inner.table is None or not inner.governing:
-        return
-    octets = decoded.get(comp.name)
-    if not isinstance(octets, (bytes, bytearray)):
-        return
-    context = {path: decoded.get(path[-1]) for path in inner.governing if path[-1] in decoded}
-    contained = inner.resolve(context)
-    if contained is None:
-        return
-    try:
-        decoded[f"{comp.name}.resolved"] = contained.decode(
-            decode_one(bytes(octets)), strictness=strictness
-        )
-    except Asn1Error:
-        # The row said one type and the octets are another. That is a real disagreement, but
-        # it belongs to the caller that chose to trust the table, not to the structural
-        # decode -- the octets are still exactly what arrived, and they stay available.
-        return
+    # The row said one type and the octets may be another. That is a real disagreement, but it
+    # belongs to the caller that chose to trust the table, not to the structural decode -- the
+    # octets are still exactly what arrived, and they stay available.
+    resolve_open_type(
+        comp, decoded, lambda t, octets: t.decode(decode_one(octets), strictness=strictness)
+    )
 
 
 def _sorted_set_of(children: list[Tlv]) -> list[Tlv]:
@@ -1132,7 +1341,7 @@ def _refuse_present_default(
     """
     if strictness is not Strictness.DER or not comp.has_default:
         return
-    if value == comp.default:
+    if holds_default(comp, value):
         raise Asn1Error(
             f"{kind.name}: component {comp.name!r} is present and equal to its DEFAULT "
             f"{comp.default!r}; DER shall not encode it (X.690 11.5)",
@@ -1239,15 +1448,18 @@ class Module:
         if strictness is Strictness.DER:
             from .der import require_der
 
-            require_der(tlv)
+            # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
+            require_der(tlv, schema=True)
         return self.types[type_name].decode(tlv, strictness=strictness)
 
 
 __all__ = [
     "MAX_RECURSION",
     "Asn1Type",
+    "as_contained",
     "Choice",
     "Component",
+    "Contained",
     "IncompleteReference",
     "Module",
     "OpenType",
@@ -1255,8 +1467,14 @@ __all__ = [
     "Reference",
     "Sequence",
     "SequenceOf",
+    "RESOLVED_SUFFIX",
     "Set",
     "SetOf",
     "resolve",
+    "resolve_open_type",
+    "holds_default",
+    "open_type_octets",
+    "selected_type",
     "through",
+    "unknown_components",
 ]
