@@ -1,9 +1,9 @@
 # BCIR interface phase: the ASN.1 compiler backend, peer notations and formats, cryptographic standards and networking
 
-> **Status: IF-1 and IF-2 landed (2026-12-04); IF-3 landed (2026-12-11); IF-4 is next**, its
-> work list the census IF-3 pinned. BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
+> **Status: IF-1 to IF-7 landed (2026-12-04 to 2026-12-12); IF-12's ABNF-0 to ABNF-4 landed
+> (2026-12-12); ABNF-5 is next.** BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
 > beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten slices with GSER as its
-> ASN.1 bridge (Stage D's IF-12 row and §3.1); production work on it waits for IF-4 to IF-7. By the owner's direction this phase
+> ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
 > §3.1) and before the driver order resumes. The database, Unicode and laboratory work went ahead
 > of the compiler backend; this phase finishes the backend first.
@@ -176,8 +176,9 @@ Deferred out of the exit, each still a UDSI row: FlatBuffers and the Arrow C Dat
 
 ### 3.1 IF-12 in ten slices: ABNF as a peer front end
 
-*Planned (owner's blueprint, 2026-12-11). Production work waits for IF-4 to IF-7; ABNF-0 to
-ABNF-3 touch no backend and may proceed beside them.*
+*Owner's blueprint, 2026-12-11. ABNF-0 to ABNF-4 landed 2026-12-12 (`bcir/frontends/abnf/`,
+`tools/abnf/corpus.py`, `bcir/tests/test_abnf.py`, `tools/testing/faults/abnf.json`); ABNF-5 is
+next.*
 
 **The division of labour.** ASN.1 defines the information and the values it permits; ABNF defines
 a permissible message syntax; JSON is one structured representation of the information; BCIR
@@ -191,11 +192,11 @@ match establishes the second of the five and nothing else: `READ 99999 999` sati
 
 | Slice | Deliverable | Gate |
 |---|---|---|
-| **ABNF-0** | RFC 5234/7405 research, the normalized grammar contract, the pinned RFC grammar corpus (by URL, length and SHA-256, as IF-1's) | RFC 5234 Section 4's own grammar and Appendix B's core rules read by the reader; every corpus grammar pinned |
-| **ABNF-1** | The grammar-source reader: rules, `=/`, literals with `%s`/`%i` (RFC 7405), numeric terminals and ranges (`%x30-39`, `%d13.10`), repetitions, groups, options, prose values, comments, continuation lines, case-insensitive rule names | Total on mutated grammars (every exit a verdict); each construct's refusal named; the printer round-trips |
-| **ABNF-2** | Core rules, reference resolution, grammar validation: undefined and duplicate rules, unreachable rules, prose values requiring an explicit binding | RFC grammars resolve; a dangling reference and an unbound prose value are refused by name |
-| **ABNF-3** | Bounded reference recognition: every alternative explored (never PEG's first match), ambiguity detected and counted, step and depth budgets | Agreement with an independent recognizer (regex-derivative over the regular subset, a second chart parser otherwise); `AMBIGUOUS` reported, never resolved silently |
-| **ABNF-4** | Streaming and incremental recognition over BCIR-GEN's window protocol | Identical verdicts across every split; CRLF across a chunk boundary; incomplete (`NEED_INPUT`) distinguished from invalid; exact octet consumption |
+| **ABNF-0** *(landed)* | RFC 5234/7405 research, the normalized grammar contract, the pinned RFC grammar corpus (by URL, length and SHA-256, as IF-1's) | RFC 5234 Section 4's own grammar and Appendix B's core rules read by the reader; every corpus grammar pinned. *Landed: thirteen RFCs pinned, five TLP grammars vendored with their BSD text, the census per root; `reader.ABNF_OF_ABNF` states §4 with RFC 7405's char-val* |
+| **ABNF-1** *(landed)* | The grammar-source reader: rules, `=/`, literals with `%s`/`%i` (RFC 7405), numeric terminals and ranges (`%x30-39`, `%d13.10`), repetitions, groups, options, prose values, comments, continuation lines, case-insensitive rule names | Total on mutated grammars (every exit a verdict); each construct's refusal named; the printer round-trips. *Landed: refusals classed syntax/meaning/limit; read strictly, the reader accepts exactly what the recognizer derives from `ABNF_OF_ABNF`, on the corpus and its mutations* |
+| **ABNF-2** *(landed)* | Core rules, reference resolution, grammar validation: undefined and duplicate rules, unreachable rules, prose values requiring an explicit binding | RFC grammars resolve; a dangling reference and an unbound prose value are refused by name. *Landed: names resolve per grammar (imports, export-scoped aliases), and a rule deriving itself without input is refused, so counts stay finite* |
+| **ABNF-3** *(landed)* | Bounded reference recognition: every alternative explored (never PEG's first match), ambiguity detected and counted, step and depth budgets | Agreement with an independent recognizer (regex-derivative over the regular subset, a second chart parser otherwise); `AMBIGUOUS` reported, never resolved silently. *Landed: an Earley chart over counted repetitions, held to a span recursion and to Brzozowski derivatives (`bcir/tests/abnf_oracles.py`); a `utf-8` encoding profile for grammars over scalar values (RFC 8259)* |
+| **ABNF-4** *(landed)* | Streaming and incremental recognition over BCIR-GEN's window protocol | Identical verdicts across every split; CRLF across a chunk boundary; incomplete (`NEED_INPUT`) distinguished from invalid; exact octet consumption. *Landed: `retain_from` is the cursor (Earley keeps no octet behind it); every split of the test inputs gives one verdict* |
 | **ABNF-5** | Typed semantic bindings to existing ASN.1 values (A1 below) | `READ 42 7` → `Request {requestId 42, channel 7}`, admitted by IF-3's checker; `READ 99999 999` refused by the ASN.1 constraint after a grammar match |
 | **ABNF-6** | `ABNFBindingV1`, a versioned JSON sidecar (proposed, not a standard), compiled once into a bounded descriptor; typed sinks | The descriptor, not the JSON, is what executes; a rule bound twice or a field unbound refused at compile time |
 | **ABNF-7** | GSER (RFC 3641) over IF-3's generated values, for the types RFC 3642 gives ABNF for | ASN.1 → GSER → ASN.1 preserves the abstract value; GSER never used where a canonical encoding is required (RFC 3641 §1 says it has none) |

@@ -289,6 +289,42 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-12, ABNF-0 to ABNF-4: ABNF read, resolved and recognized.** RFC 5234 with
+  RFC 7405 as a peer front end to ASN.1 (`bcir/frontends/abnf/`), the first five of §3.1's ten
+  slices:
+  - **ABNF-0, the corpus.** Thirteen RFC grammars pinned by URL, length and SHA-256
+    (`testdata/corpus/MANIFEST.json`): ABNF itself (5234, 7405), URI (3986), HTTP (9110, 9112),
+    IMF (5322), MIME (2045, in RFC 822's notation, rewritten as its policy states), PEM (7468),
+    JSON (8259), LDAP (4512, 4514) and GSER (3641, 3642). The five published under the TLP are
+    vendored with their BSD text; the rest are fetched, never vendored (IF-1's rule).
+    `tools/abnf/corpus.py` pins, fetches and checks; the census records each root's verdict.
+  - **ABNF-1, the reader.** Every construct, each refusal named and classed (syntax, meaning,
+    limit). Read strictly, it accepts a text exactly when the recognizer running ABNF's own
+    grammar (`reader.ABNF_OF_ABNF`) derives it, on every vendored grammar and on mutations of
+    them. The printer round-trips.
+  - **ABNF-2, resolution.** Core rules, `=/`, imports and prose bindings, scoped per grammar.
+    A dangling reference, a duplicate, an unbound prose value and a rule deriving itself are each
+    refused by name.
+  - **ABNF-3, recognition.** An Earley chart over counted repetitions: every alternative
+    explored, derivations counted (an iteration past the minimum consumes an octet), and
+    `AMBIGUOUS` reported, never resolved. It is held to two oracles that share nothing with it
+    (`bcir/tests/abnf_oracles.py`): a span recursion and Brzozowski derivatives. On 241 random
+    grammars and 65,611 strings it agreed with both, 7,178 of them ambiguous.
+  - **ABNF-4, streaming.** BCIR-GEN's window protocol. `retain_from` is the cursor itself, since
+    Earley keeps no octet behind it. The verdict is the same for every split, and `NEED_INPUT`,
+    `SYNTAX` (invalid or truncated) and `STALE` are kept apart.
+  - **What it found.**
+    - RFC 9110's `Host` and RFC 3986's `host` are one name to case-insensitive ABNF, so a naive
+      `uri-host = host` binding is a cycle, which the acyclicity check refused. Bindings now name
+      one import's rule (`grammar.alias`).
+    - RFC 8259's JSON grammar is ambiguous about white space: after `:`, a space belongs to
+      `name-separator` or to `begin-array`, and `[ [ ] ]` has eight derivations.
+    - RFC 5234's grammar of ABNF is itself ambiguous about a trailing comment line.
+    - JSON's `%x5D-10FFFF` needed an encoding profile: `utf-8` matches scalar values as their
+      RFC 3629 octets (arithmetic only, surrogates skipped), checked over every scalar value.
+    - A grammar match is V_grammar and nothing more. RFC 9112's chunk-data length and RFC 7468's
+      matching labels are not grammar, so ABNF-9's framing checks hold them.
+  - **Faults.** `abnf.json`, 22 faults.
 - **2026-12-12 — IF-7c: the checksum, a BCIR ECN extension.** ACN's `post-encoding-function`
   with `save-position` -- a field whose value covers the octets around it, which X.692 lacks --
   as `#BCIR-CHECKSUM` in BCIR's own namespace (`bcir/asn1/ecn_bcir.py`), outside the X.692

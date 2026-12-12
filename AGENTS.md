@@ -44,8 +44,9 @@ sizes. IF-1 (the real-world ASN.1 grammar corpus), IF-2 (the front-end refusals 
 and IF-3 (schema-driven random values: `bcir/asn1/generate.py` held to the constraint checker
 `bcir/asn1/admit.py`, and the every-rule, every-rail differential whose census in
 `bcir/tests/test_asn1_random_values.py` is IF-4's work list) have landed, and so has IF-4; IF-5,
-IF-6 and IF-7 have landed too. ABNF (IF-12) is next, oracle first, as the ten slices of the
-interface roadmap's §3.1. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+IF-6 and IF-7 have landed too. ABNF (IF-12) is under way, oracle first, as the ten slices of the
+interface roadmap's §3.1: ABNF-0 to ABNF-4 have landed (`bcir/frontends/abnf/`, its corpus
+`tools/abnf/corpus.py`), ABNF-5 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
@@ -62,7 +63,9 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   `runtime/c/bcir_ecn.c`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`. Review each corpus, test suite or comparator's license before use, and fetch by
-  pinned digest where redistribution is unclear. No claim that ASN.1 is faster or smaller than
+  pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the
+  recognizer, and the corpus under `testdata/corpus/`, re-checked by `python3 tools/abnf/corpus.py
+  --check`; `--sources DIR --fetch --update` after a change that moves a census row). No claim that ASN.1 is faster or smaller than
   another format passes outside a measurement record unless that roadmap's §4.3 rule holds.
 - Building the grammar compiler, BCIR-GEN (GEN-n, migration rungs M0–M10) → [`docs/languages/BCIR_GENERATOR_ROADMAP.md`](docs/languages/BCIR_GENERATOR_ROADMAP.md)
   §4. The language is [`docs/languages/BCIR_GRAMMAR_LANGREF.md`](docs/languages/BCIR_GRAMMAR_LANGREF.md),
