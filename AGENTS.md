@@ -47,7 +47,8 @@ and IF-3 (schema-driven random values: `bcir/asn1/generate.py` held to the const
 IF-6 and IF-7 have landed too. ABNF (IF-12) has landed as the ten slices of the interface roadmap's
 §3.1 (`bcir/frontends/abnf/`, its corpus `tools/abnf/corpus.py` and qualification
 `tools/abnf/qualify.py`, GSER `bcir/asn1/gser.py`, the BCIR-GEN import `native.py`); IF-15 (CBOR,
-CDDL) has landed in `bcir/formats/`; the rest of Stage D (IF-13, IF-14, IF-16 to IF-18) is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+CDDL) and IF-18 (MessagePack, SDXF) have landed in `bcir/formats/`; the rest of Stage D (IF-13, IF-14,
+IF-16, IF-17) is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.

@@ -289,6 +289,38 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-18: MessagePack and SDXF (RFC 3072).** Two small formats, pulled forward from
+  UDSI-9 at the owner's request, in `bcir/formats/`.
+  - **MessagePack** (`msgpack.py`, the specification at github.com/msgpack/msgpack, `spec.md`).
+    - The specification's Float is one type, "a IEEE 754 double precision floating point number",
+      and float 32 and float 64 are two of its formats. So the rule "serializers SHOULD use the
+      format which represents the data in the smallest number of bytes" covers Floats too. A Float
+      goes to float 32 when binary32 holds it exactly. A NaN goes there when its payload survives
+      the narrowing, decided on the bits rather than by the host's conversion. Many implementations
+      write every Float in float 64, and `LENIENT` reads them.
+    - The strict reader (the default) refuses every longer spelling: one value, one spelling. Map
+      keys compare as values by their smallest spelling, so a lenient reader cannot be passed one
+      key twice. Duplicates are refused, or first or last wins, per profile.
+    - The extension-type registry is per profile. The default admits the timestamp (-1) and the
+      application types 0..127, and refuses the reserved -128..-2.
+    - The gate: every format of the specification's table with its first byte, the timestamp's
+      three forms as the specification's pseudo-code chooses them, and random values whose
+      respellings read leniently and are refused strictly.
+  - **SDXF** (`sdxf.py`, RFC 3072).
+    - Chunks, structures, the flag byte of §2.5, short chunks (§2.6) and arrays (§7). §2.10's
+      forbidden combinations are refused by name. Compression is method 1, Run Length 1 (§5).
+      Deflate, the other compression method, and encryption (§6 names no algorithm) are refused.
+    - The writer is deterministic, but RFC 3072 defines no single spelling, so the reader does
+      not refuse a longer one.
+    - §5 lets a writer cut trailing blanks for the reader's `filler` (§8.2.1) to restore. Without
+      a filler, a decompression that falls short of its declared length is refused.
+    - Bounds (L3). Each chunk's declared original length bounds its output as the output is
+      produced. Every declaration is also charged against one budget for the whole read, because a
+      compressed structure of 16 MiB can hold a million compressed children, each declaring 16 MiB.
+    - A totality finding of the L1 class: an array whose elements are zero octets wide raised
+      Python's `ValueError` (a zero range step). It is now read as that many empty elements, and
+      the mutation seeds now include arrays and compressed chunks.
+  - **Faults.** `msgpack-sdxf.json` (32).
 - **2026-12-12 — IF-15: CBOR (RFC 8949) with CDDL (RFC 8610).** A new package for Stage D's
   peer formats, `bcir/formats/`.
   - **CBOR** (`cbor.py`). The data model: integers, with bignums only past 64 bits; strings;
