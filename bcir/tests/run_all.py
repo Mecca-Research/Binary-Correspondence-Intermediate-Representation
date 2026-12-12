@@ -458,6 +458,7 @@ _MODULES = [
     "bcir.tests.test_cbor",
     "bcir.tests.test_cddl",
     "bcir.tests.test_msgpack_sdxf",
+    "bcir.tests.test_xdr",
     "bcir.tests.test_asn1_canonical_bytes",
     "bcir.tests.test_execution_scope",
     "bcir.tests.test_gemplus_baseline",

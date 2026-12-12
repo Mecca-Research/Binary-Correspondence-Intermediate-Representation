@@ -289,6 +289,36 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-14: XDR (RFC 4506), a bounded control-message profile** (`bcir/formats/xdr.py`).
+  - **The language.** §6's grammar read into a schema, held to §6.2's tokens and §6.4's syntax
+    notes.
+    - A minus sign belongs to a decimal constant alone, and a constant runs into no letter.
+    - Constants, types and enumeration identifiers share one name space, and member names are
+      unique within a struct's or a union's scope.
+    - A size is an unsigned constant declared before it.
+    - A union switches on an integral type, and its case values are of that type.
+    - A type that embeds itself other than through optional data or a variable-length array has
+      no finite value, and is refused.
+    - quadruple is refused: this profile carries no binary128.
+  - **The codec.** Big-endian four-octet units with zero padding.
+    - A float is a binary32 value exactly: one binary32 does not hold is refused, not rounded, and
+      a NaN keeps its payload on the bits.
+    - An array count is bounded before it is read, by the smallest encoding of its item, known
+      from the schema. Zero-width items are held to `max_items`.
+    - Reading refuses non-zero padding, a bool or optional flag past 1, an undeclared enum value,
+      NUL in a string (§8's warning), a length past its maximum, an unselected arm, truncation
+      and trailing octets, each by name.
+  - **Interoperability with libtirpc, both ways.** `rpcgen` generates C from the same text.
+    - Random values of a schema using every supported type round-trip through libtirpc octet for
+      octet, and its octets read back to the value.
+    - A differential over mutated octets. What this reader accepts, libtirpc accepts and writes
+      back unchanged. Where libtirpc accepts what this reader refuses, the refusal is one of six
+      laxities the module declares, and the test holds that list closed: non-zero padding, a bool
+      or optional flag past 1, an undeclared enum value, NUL in a string, and an unbounded length
+      past this profile's bound.
+    - CI's oracle job now installs libtirpc and rpcgen, and requires them (`BCIR_REQUIRE_TIRPC`,
+      L2): there their absence fails rather than skips.
+  - **Faults.** `xdr.json` (30).
 - **2026-12-12 — IF-18: MessagePack and SDXF (RFC 3072).** Two small formats, pulled forward from
   UDSI-9 at the owner's request, in `bcir/formats/`.
   - **MessagePack** (`msgpack.py`, the specification at github.com/msgpack/msgpack, `spec.md`).
