@@ -286,6 +286,34 @@
    "note": "JSON's grammar is over Unicode scalar values (`%x5D-10FFFF`) and JSON text is UTF-8 (RFC 8259 \u00a78.1), so its census compiles under the utf-8 encoding profile"
   },
   {
+   "id": "rfc8610",
+   "title": "Concise Data Definition Language (CDDL)",
+   "url": "https://www.rfc-editor.org/rfc/rfc8610.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the BSD License the RFC names (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 125233,
+   "sha256": "3713f2a50e23a2bea0a6147ad6c4433605a00c3d00a868bfa86a42b204997089",
+   "extract": {
+    "regions": [
+     [
+      "Appendix B.  ABNF Grammar",
+      "Appendix C."
+     ]
+    ]
+   },
+   "roots": [
+    "cddl"
+   ],
+   "encoding": "utf-8",
+   "note": "CDDL's syntax: bcir/formats/cddl.py's parser is held to this grammar's language (IF-15)",
+   "grammar": {
+    "bytes": 2745,
+    "sha256": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095"
+   },
+   "year": 2019,
+   "bsd": "Simplified"
+  },
+  {
    "id": "rfc9110",
    "title": "HTTP Semantics",
    "url": "https://www.rfc-editor.org/rfc/rfc9110.txt",

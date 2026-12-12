@@ -76,6 +76,8 @@ include = ["bcir*"]
 "bcir.frontends.asn1" = ["testdata/*.asn1", "testdata/corpus/*.json", "testdata/corpus/*.txt", "testdata/corpus/*/*.asn1"]
 # ABNF-0's pinned RFC grammar corpus: the census test and `corpus.load_vendored` read it.
 "bcir.frontends.abnf" = ["testdata/corpus/*.json", "testdata/corpus/*.abnf", "testdata/corpus/*.txt"]
+# IF-15's RFC 8949 vectors (tools/formats/cbor_vectors.py extracts them from the pinned RFC).
+"bcir.formats" = ["testdata/*.json"]
 # The calibrated microbenchmark tables are LIBRARY data, not fixtures:
 # tile_prior, bayescal and microbench read `tables/*.json` to apply a
 # measured profile to a TargetProfile, so an installed wheel without them

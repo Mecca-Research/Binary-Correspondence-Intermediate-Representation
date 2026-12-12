@@ -197,6 +197,7 @@ class _Reader:
         self.line = 1
         self.col = 1
         self.strict = strict
+        self.meaning = None  # the first meaningless construct, raised once the read ends
         self.margin = 0 if strict else None  # the rules' indentation, fixed by the first rule
 
     # -- positions --------------------------------------------------------------------------
@@ -207,6 +208,14 @@ class _Reader:
     def fail(self, message: str, at: Pos | None = None, kind: str = "syntax"):
         at = at or self.pos()
         raise AbnfSyntaxError(message, at.line, at.column, kind)
+
+    def meaningless(self, message: str, at: Pos | None = None) -> None:
+        """A construct RFC 5234 §4 derives and that means nothing: noted, and the read goes on,
+        so a text refused for its meaning is known to be well-formed to its end -- a syntax error
+        anywhere in it is the refusal instead."""
+        if self.meaning is None:
+            at = at or self.pos()
+            self.meaning = AbnfSyntaxError(message, at.line, at.column, "meaning")
 
     def peek(self, k: int = 0) -> str:
         j = self.i + k
@@ -328,6 +337,8 @@ class _Reader:
             rules.append(self.rule())
         if not rules:
             self.fail("a grammar holds at least one rule (RFC 5234 §4: rulelist = 1*( rule ... ))")
+        if self.meaning is not None:
+            raise self.meaning
         return rules
 
     def rule(self) -> RuleDef:
@@ -407,7 +418,8 @@ class _Reader:
             self.advance()
         text = self.s[start : self.i]
         if len(text) > 32 or int(text, base) > MAX_NUMBER:
-            self.fail(f"{what} {text} is past this reader's bound ({MAX_NUMBER})", kind="meaning")
+            self.meaningless(f"{what} {text} is past this reader's bound ({MAX_NUMBER})")
+            return MAX_NUMBER
         return int(text, base)
 
     def repetition(self, depth: int):
@@ -423,9 +435,10 @@ class _Reader:
             else:
                 hi = lo
             if hi is not None and lo > hi:
-                self.fail(
-                    f"the repeat {lo}*{hi} has its bounds inverted (RFC 5234 §3.6)", at, "meaning"
+                self.meaningless(
+                    f"the repeat {lo}*{hi} has its bounds inverted (RFC 5234 §3.6)", at
                 )
+                lo = hi
         item = self.element(depth)
         if not repeat:
             return item
@@ -510,7 +523,8 @@ class _Reader:
                 self.fail(f"a range %{base}{first}- has no upper value", at)
             hi = self._number(digits, radix, "a num-val")
             if hi < first:
-                self.fail(f"the range %{base} {first}-{hi} is empty (RFC 5234 §3.4)", at, "meaning")
+                self.meaningless(f"the range %{base} {first}-{hi} is empty (RFC 5234 §3.4)", at)
+                hi = first
             return Range(base, first, hi)
         values = [first]
         while self.peek() == ".":

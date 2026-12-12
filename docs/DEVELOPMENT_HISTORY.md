@@ -289,6 +289,46 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-15: CBOR (RFC 8949) with CDDL (RFC 8610).** A new package for Stage D's
+  peer formats, `bcir/formats/`.
+  - **CBOR** (`cbor.py`). The data model: integers, with bignums only past 64 bits; strings;
+    arrays; maps as ordered pairs, since a key may be any item; floats; simple values and tags.
+    - Writing uses preferred serialization (§4.1): shortest heads, shortest exact floats, NaN as
+      `f97e00`. `deterministic=True` adds §4.2.1's sorted keys and refuses duplicates.
+    - Reading has the policies RFC 8949 leaves open declared in `Policy`: duplicates refused (or
+      first or last wins, as declared), the validity of §3.4's tags, depth and item bounds, and a
+      deterministic profile that refuses every second spelling.
+    - Diagnostic notation (§8) is read and written.
+    - The gate: all 81 Appendix A examples decode to their diagnostic values; the 64 written in
+      preferred form are what `encode` writes, and the 17 written otherwise (wide NaN and
+      infinity, indefinite lengths) decode and are refused by the deterministic profile. All 94
+      Appendix F.1 items are refused by name. Every respelled head of a random value reads to the
+      same value strictly and is refused deterministically.
+    - The vectors are extracted from the pinned RFC (`tools/formats/cbor_vectors.py`) with the
+      RFC's Revised BSD text.
+  - **CDDL** (`cddl.py`).
+    - RFC 8610's Appendix B grammar is ambiguous and asks for a first-match reading ("preempted by
+      above") that the ABNF does not define. A hand parser was tried against it first, and the
+      differential found it wrong: greedy identifiers miss `H''.@5.40E09` (the control `.@5` and
+      the number `40E09`), and `0X`, `0B` and `E` are case-insensitive ABNF strings. The parser
+      is now a memoized all-ends parser that mirrors Appendix B rule by rule. Its language is the
+      ABNF's: on texts sampled from the vendored grammar (RFC 8610 joins the ABNF corpus) and their
+      mutations, it accepts exactly what ABNF-3 derives. For each end it keeps the parse the RFC
+      prefers.
+    - Literals the syntax admits and the meaning does not (`h'zz'`, `0x1.5`, `#9`, an unknown
+      escape) are refused at compile time.
+    - The validator, per Appendix C: maps in any order with occurrences and cuts, arrays with
+      backtracking, ranges (integers and floats apart, a fix the cases found), the controls of
+      §3.8, generics, sockets, unwraps spliced into the enclosing group (another fix), enumerations,
+      tags and Appendix D's prelude.
+  - **Faults.** `cbor.json` (12) and `cddl.json` (13).
+  - **An ABNF-1 fix the thorough tier found** (CI's oracle 2/2 shard on `02fdc419` and
+    `c49ed5a8`). The reader stopped at its first meaningless construct (an empty range such as
+    `%x41-5`), so a syntax error later in the text went unread, and a "meaning" refusal claimed a
+    well-formedness it had not checked. The reader now notes a meaningless construct and reads on.
+    A text refused for its meaning is well-formed to its end, and any syntax error is the refusal
+    instead. A cddl finding of the same class: a hexfloat past binary64 raised Python's
+    `OverflowError` (L1), and is now a compile-time refusal.
 - **2026-12-12 — IF-12, ABNF-9: qualification, and IF-12 is complete.**
   - **HTTP/1.1 framing** (`bcir/frontends/abnf/framing.py`). RFC 9112 §6.3's body-length
     decision runs after the grammar match and before anything reads the body, and it is strict:

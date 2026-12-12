@@ -30,6 +30,7 @@ Vendored sources:
   RFC 7405 (2014) -- Case-Sensitive String Support in ABNF (Simplified BSD)
   RFC 7468 (2015) -- Textual Encodings of PKIX, PKCS, and CMS Structures (Simplified BSD)
   RFC 8259 (2017) -- The JavaScript Object Notation (JSON) Data Interchange Format (Simplified BSD)
+  RFC 8610 (2019) -- Concise Data Definition Language (CDDL) (Simplified BSD)
   RFC 9110 (2022) -- HTTP Semantics (Revised BSD)
   RFC 9112 (2022) -- HTTP/1.1 (Revised BSD)
 

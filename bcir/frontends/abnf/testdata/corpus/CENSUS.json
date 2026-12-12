@@ -42,6 +42,24 @@
    },
    "status": "valid"
   },
+  "rfc8610": {
+   "grammar": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095",
+   "rules": 47,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "hexdig",
+    "sp",
+    "crlf"
+   ],
+   "roots": {
+    "cddl": "valid"
+   },
+   "status": "valid"
+  },
   "rfc9110": {
    "grammar": "da91e4b4233000067e5a5bd09e553f3f0388c54298cc70ec926f163a477f9661",
    "rules": 142,
@@ -276,6 +294,24 @@
    ],
    "roots": {
     "JSON-text": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc8610": {
+   "grammar": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095",
+   "rules": 47,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "hexdig",
+    "sp",
+    "crlf"
+   ],
+   "roots": {
+    "cddl": "valid"
    },
    "status": "valid"
   },
