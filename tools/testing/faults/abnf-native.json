@@ -1,0 +1,72 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_abnf_native:_CC",
+  "bcir.tests.test_abnf_native:test_a_root_the_dfa_rail_cannot_take_is_refused_by_name",
+  "bcir.tests.test_abnf_native:test_the_generated_c_equals_python_on_every_verdict_and_offset_over_the_corpus",
+  "bcir.tests.test_abnf_native:test_the_generated_c_equals_python_on_random_regular_grammars",
+  "bcir.tests.test_abnf_native:test_the_generated_c_holds_under_asan_and_ubsan",
+  "bcir.tests.test_abnf_native:test_the_plan_gives_abnf_3s_verdict_and_offset_on_every_short_string",
+  "bcir.tests.test_abnf_native:test_the_worked_request_example_and_prefix_closed_languages"
+ ],
+ "faults": [
+  {
+   "label": "ABNF8-N1 the prefix closure of a concatenation dropping the rest's proper prefixes",
+   "old": "        return X.Alt((prefixes(head), X.Cat((head, prefixes(rest)))))\n",
+   "new": "        return X.Alt((prefixes(head), X.Cat((head, rest))))\n",
+   "expects": "test_the_plan_gives_abnf_3s_verdict_and_offset_on_every_short_string",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N2 the non-empty words of a concatenation losing a nullable head's other path",
+   "old": "        return _alt(first, nonempty(rest)) if X.nullable(head) else first\n",
+   "new": "        return first\n",
+   "expects": "test_the_plan_gives_abnf_3s_verdict_and_offset_on_every_short_string",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N3 a bounded repeat's prefixes taking one iteration too many",
+   "old": "        return X.Cat((X.Rep(r.item, 0, None if r.hi is None else r.hi - 1), prefixes(r.item)))\n",
+   "new": "        return X.Cat((X.Rep(r.item, 0, r.hi), prefixes(r.item)))\n",
+   "expects": "test_the_plan_gives_abnf_3s_verdict_and_offset_on_every_short_string",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N4 the C entry refusing the empty input of a nullable root",
+   "old": "        return {\"BCIR_PARSE_COMPLETE\" if plan.nullable else \"BCIR_PARSE_SYNTAX\"};\n",
+   "new": "        return BCIR_PARSE_SYNTAX;\n",
+   "expects": "test_the_generated_c_equals_python_on_every_verdict_and_offset_over_the_corpus",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N5 the C entry taking a viable prefix covering the input as complete",
+   "old": "            if (tok.kind == {U}_TOK_root && tok.length == n) return BCIR_PARSE_COMPLETE;\n",
+   "new": "            if (tok.length == n) return BCIR_PARSE_COMPLETE;\n",
+   "expects": "test_the_generated_c_equals_python_on_every_verdict_and_offset_over_the_corpus",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N6 the C entry never reporting truncation",
+   "old": "            *truncated = end == n;\n",
+   "new": "            *truncated = 0;\n",
+   "expects": "test_the_generated_c_equals_python_on_every_verdict_and_offset_over_the_corpus",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N7 a recursive closure inlined without end",
+   "old": "        if n in active:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_root_the_dfa_rail_cannot_take_is_refused_by_name",
+   "path": "bcir/frontends/abnf/native.py"
+  },
+  {
+   "label": "ABNF8-N8 a repeat past BCIR-GEN's bound passed through",
+   "old": "            if (hi or lo) > X.MAX_REPEAT:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_root_the_dfa_rail_cannot_take_is_refused_by_name",
+   "path": "bcir/frontends/abnf/native.py"
+  }
+ ]
+}

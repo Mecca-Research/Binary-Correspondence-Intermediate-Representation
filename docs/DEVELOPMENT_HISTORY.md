@@ -289,6 +289,63 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-12, ABNF-8: generated C recognition through BCIR-GEN.** GEN-18's ABNF
+  importer, first cut (`bcir/frontends/abnf/native.py`). A regular root (no recursion in its
+  closure) inlines to a BCIR-GEN regular expression and compiles as any BCIR-GEN lexer does:
+  Thompson NFA, subset construction, minimization, tables, and `bcir.gen.cemit`'s C, never
+  hand-written. The importer declares two token rules, the root's language and its non-empty
+  viable prefixes (a syntactic prefix closure), so the scanner's longest match ends exactly at
+  the first octet nothing can consume. The C entry point `<prefix>_abnf_recognize` over the
+  generated scanner answers in BCIR-GEN's statuses, fed in windows.
+  - **The gate.** The C equals the Python plan and ABNF-3's chart on every verdict and offset.
+    That holds over the vendored corpus's regular roots (RFC 9112's chunked bodies and status
+    lines, RFC 9110's media types and quoted strings, RFC 7468's strict PEM, JSON's numbers and
+    strings under the utf-8 profile, RFC 7405's char-val), the worked `READ` grammar and random
+    regular grammars, on sampled words, their mutations, their truncations and split windows.
+    The build is warning-free C11; ASan and UBSan join it in the thorough tier. The plan alone
+    agrees with ABNF-3 on every string up to a length for random regular grammars.
+  - **Stated limits.** The C rail decides membership. Derivation counts (`AMBIGUOUS`) and
+    captures for a binding stay on the reference rail until GEN-6's captures. A recursive root
+    (JSON-text, IMF's comments, ABNF's own groups) is refused at generation by name, and a
+    character-level LR import is GEN-18's next format.
+  - **Faults.** `abnf-native.json`, 8 faults.
+- **2026-12-12 — IF-12, ABNF-5 to ABNF-7: bindings, `ABNFBindingV1`, and GSER.**
+  - **ABNF-5, typed bindings** (`bcir/frontends/abnf/binding.py`). An ABNF match's captures
+    become an ASN.1 abstract value, kept beside the grammar and never inside it. A message is
+    accepted when V_grammar holds (one derivation) and then V_type (IF-3's checker admits the
+    value). `READ 42 7` is `Request {requestId 42, channel 7}`. `READ 99999 999` matches the
+    grammar and is refused by `INTEGER (0..65535)` and `(0..255)`. An ambiguous match is refused,
+    since its captures would be too, and so is a scalar capture that matched twice.
+  - **ABNF-6, the sidecar.** `ABNFBindingV1` (`bcir.abnf.binding/1`, proposed here, not a
+    standard) pins the grammar by SHA-256 and names the ASN.1 type, the fields and an optional
+    formatting profile. It compiles once into a frozen `Descriptor`, and the descriptor is what
+    executes. Refused at compile time, by name:
+    - an unknown key or format, and a stale grammar digest;
+    - a rule the root cannot reach, a rule bound twice, a mandatory component left unbound, and a
+      component the type lacks;
+    - a conversion the component's type cannot hold.
+
+    The conversions are integer, text, octets, boolean and enumerated tables, presence, nested
+    sequences and lists. A typed sink sees nothing of a refused message. `encode` refuses its own
+    output unless the grammar reads it back to the same value.
+  - **ABNF-7, GSER** (`bcir/asn1/gser.py`, RFC 3641). One spelling out, RFC 3641 §3's forms in:
+    - reals are read exactly and written as the shortest decimal that reads back; minus zero and
+      NaN have no RFC 3641 form, and both are refused by name;
+    - a component equal to its DEFAULT is left out;
+    - an open type is written by its specific type (RFC 3641 §3), resolved from the governing
+      siblings as JER does, SET OF elements included.
+
+    GSER is never canonical: no transcoder rule, realization or selection candidate names it.
+    `grammar_for(kind)` derives an ABNF grammar from the ASN.1 type (interoperability level A2).
+  - **The gate.** Every IF-3 value of every IF-1 corpus type goes ASN.1 -> GSER -> ASN.1 to the
+    same abstract value, in one spelling, and its derived grammar recognizes it. That is one
+    derivation except where an open type's table rows write alike, since a table is a context
+    no grammar sees. GSER refuses only where canonical JER also refuses: an open type no table
+    resolves.
+  - **What it found.** The derived grammar's first draft put RFC 3641's leading `sp` outside
+    the optional component list, so `{ }` had two derivations. ABNF-3 reported it as
+    `AMBIGUOUS`.
+  - **Faults.** `abnf-bind.json`, 18 faults.
 - **2026-12-12 — IF-12, ABNF-0 to ABNF-4: ABNF read, resolved and recognized.** RFC 5234 with
   RFC 7405 as a peer front end to ASN.1 (`bcir/frontends/abnf/`), the first five of §3.1's ten
   slices:

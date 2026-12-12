@@ -45,8 +45,8 @@ and IF-3 (schema-driven random values: `bcir/asn1/generate.py` held to the const
 `bcir/asn1/admit.py`, and the every-rule, every-rail differential whose census in
 `bcir/tests/test_asn1_random_values.py` is IF-4's work list) have landed, and so has IF-4; IF-5,
 IF-6 and IF-7 have landed too. ABNF (IF-12) is under way, oracle first, as the ten slices of the
-interface roadmap's §3.1: ABNF-0 to ABNF-4 have landed (`bcir/frontends/abnf/`, its corpus
-`tools/abnf/corpus.py`), ABNF-5 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+interface roadmap's §3.1: ABNF-0 to ABNF-8 have landed (`bcir/frontends/abnf/`, its corpus
+`tools/abnf/corpus.py`, GSER `bcir/asn1/gser.py`, the BCIR-GEN import `native.py`), ABNF-9 is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.

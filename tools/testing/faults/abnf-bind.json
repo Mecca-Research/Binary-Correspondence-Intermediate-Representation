@@ -1,0 +1,147 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_abnf_bind:test_a_scalar_capture_matched_twice_is_refused",
+  "bcir.tests.test_abnf_bind:test_a_typed_sink_sees_nothing_of_a_refused_message",
+  "bcir.tests.test_abnf_bind:test_an_ambiguous_match_is_refused_because_its_captures_would_be",
+  "bcir.tests.test_abnf_bind:test_each_compile_time_refusal_is_named",
+  "bcir.tests.test_abnf_bind:test_every_conversion_nested_scopes_lists_and_the_formatting_profile",
+  "bcir.tests.test_abnf_bind:test_gser_carries_every_generated_value_back_and_its_derived_grammar_reads_it",
+  "bcir.tests.test_abnf_bind:test_gser_is_never_a_canonical_rule",
+  "bcir.tests.test_abnf_bind:test_gser_writes_one_spelling_reals_exactly_and_defaults_left_out",
+  "bcir.tests.test_abnf_bind:test_read_42_7_is_a_request_and_read_99999_999_is_refused_by_its_constraints",
+  "bcir.tests.test_abnf_bind:test_rfc_3641s_own_spellings_read",
+  "bcir.tests.test_abnf_bind:test_the_formatting_profile_is_held_to_its_grammar",
+  "bcir.tests.test_abnf_bind:test_the_gser_decoder_is_total_and_refuses_by_name",
+  "bcir.tests.test_abnf_bind:test_the_sidecar_compiles_into_a_descriptor_with_its_digest"
+ ],
+ "faults": [
+  {
+   "label": "ABNF5-B1 the constraint checker skipped after a grammar match (V_type dropped)",
+   "old": "        found = admit.violations(self.kind, value)\n        if found:\n            return Outcome(\"type\", value, tuple(found), r.status)\n",
+   "new": "        found = []\n        if found:\n            return Outcome(\"type\", value, tuple(found), r.status)\n",
+   "expects": "test_read_42_7_is_a_request_and_read_99999_999_is_refused_by_its_constraints",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF5-B2 an ambiguous match bound as if it had one derivation",
+   "old": "        if r.status == Status.AMBIGUOUS:\n",
+   "new": "        if False:\n",
+   "expects": "test_an_ambiguous_match_is_refused_because_its_captures_would_be",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF5-B3 a scalar capture matched twice taken from its first match",
+   "old": "        if len(found) > 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_scalar_capture_matched_twice_is_refused",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF6-B4 a rule bound twice in one scope",
+   "old": "            if field.rule in rules_used:\n",
+   "new": "            if False:\n",
+   "expects": "test_each_compile_time_refusal_is_named",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF6-B5 a mandatory component left unbound",
+   "old": "                and not schema.may_be_absent(comp)\n",
+   "new": "                and False\n",
+   "expects": "test_each_compile_time_refusal_is_named",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF6-B6 a stale grammar digest accepted",
+   "old": "    if gspec[\"sha256\"] != digest:\n",
+   "new": "    if False:\n",
+   "expects": "test_each_compile_time_refusal_is_named",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF6-B7 a typed sink handed a refused message",
+   "old": "        if out.accepted:\n            _deliver(",
+   "new": "        if out.value is not None:\n            _deliver(",
+   "expects": "test_a_typed_sink_sees_nothing_of_a_refused_message",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF6-B8 the emit profile's output not read back",
+   "old": "        if not back.accepted or not admit.same_value(self.kind, back.value, value):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_formatting_profile_is_held_to_its_grammar",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF6-B9 `integer` taking a component that is not an INTEGER",
+   "old": "            need(universal == 2, \"a value that is not an INTEGER\")\n",
+   "new": "            need(True, \"a value that is not an INTEGER\")\n",
+   "expects": "test_each_compile_time_refusal_is_named",
+   "path": "bcir/frontends/abnf/binding.py"
+  },
+  {
+   "label": "ABNF7-G1 a component equal to its DEFAULT written out",
+   "old": "            if comp.default is not schema._NO_DEFAULT and schema.holds_default(\n                comp, value[comp.name]\n            ):\n                continue\n",
+   "new": "            pass\n",
+   "expects": "test_gser_writes_one_spelling_reals_exactly_and_defaults_left_out",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G2 a quote inside a StringValue not doubled",
+   "old": "        out.append('\"' + value.replace('\"', '\"\"') + '\"')\n",
+   "new": "        out.append('\"' + value + '\"')\n",
+   "expects": "test_rfc_3641s_own_spellings_read",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G3 a realnumber read through binary floating point",
+   "old": "        value = Fraction(int(digits)) * (Fraction(10) ** scale)\n",
+   "new": "        value = int(digits) * 10.0**scale\n",
+   "expects": "test_gser_writes_one_spelling_reals_exactly_and_defaults_left_out",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G4 a SEQUENCE's components read out of definition order",
+   "old": "            if not any_order and k < at:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_gser_decoder_is_total_and_refuses_by_name",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G5 a component read twice",
+   "old": "            if name in out:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_gser_decoder_is_total_and_refuses_by_name",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G6 the derived grammar's leading space outside the optional part",
+   "old": "                    lead = \"gser-sp \" if first else '\",\" gser-sp '  # RFC 3641: sp inside [ ]\n",
+   "new": "                    lead = \"\" if first else '\",\" gser-sp '  # RFC 3641: sp inside [ ]\n",
+   "expects": "test_gser_carries_every_generated_value_back_and_its_derived_grammar_reads_it",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G7 a lowercase hstring digit accepted",
+   "old": "            digits = self.quoted_digits(b\"H\", b\"0123456789ABCDEF\")\n            if len(digits) % 2:\n",
+   "new": "            digits = self.quoted_digits(b\"H\", b\"0123456789ABCDEFabcdef\")\n            if len(digits) % 2:\n",
+   "expects": "test_gser_writes_one_spelling_reals_exactly_and_defaults_left_out",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G8 minus zero written as 0",
+   "old": "        if math.copysign(1.0, x) < 0:\n",
+   "new": "        if False:\n",
+   "expects": "test_rfc_3641s_own_spellings_read",
+   "path": "bcir/asn1/gser.py"
+  },
+  {
+   "label": "ABNF7-G9 an open type written with no governing context",
+   "old": "            _write(comp.type, _plain(comp.type, value[comp.name], value), inner, depth + 1, value)\n",
+   "new": "            _write(comp.type, _plain(comp.type, value[comp.name], value), inner, depth + 1, None)\n",
+   "expects": "test_gser_carries_every_generated_value_back_and_its_derived_grammar_reads_it",
+   "path": "bcir/asn1/gser.py"
+  }
+ ]
+}
