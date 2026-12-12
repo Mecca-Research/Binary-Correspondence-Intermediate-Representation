@@ -97,9 +97,10 @@ The division of responsibility the pages settle on, kept here because later slic
 | ASN.1 encoding families, X.681–X.683, ECN, R24/R25 | **built** | `bcir/asn1/`; interface roadmap §1 |
 | Real-world grammar corpus (IF-1), front-end refusals closed (IF-2) | **built** (2026-12-04) | interface roadmap §3 |
 | Schema-driven random values (IF-3) | **in progress** | landed on PR #838's branch, not yet on `main` |
-| cgen constructs (IF-4) | **in progress** | IF-4a–f on PR #838's branch |
-| cgen rules (IF-5) | ECN part **built** (2026-12-05); DER/BER and aligned PER **planned** | `bcir/asn1/cgen_ecn.py` |
-| Generated codecs in the artifact path (IF-6) | **planned** | interface roadmap §3 |
+| cgen constructs (IF-4) | **in progress** | IF-4a–g on PR #838's branch |
+| cgen rules (IF-5) | ECN part **built** (2026-12-05); aligned PER, DER/BER and grouped decode **in progress** | `bcir/asn1/cgen_ecn.py` on `main`; IF-5a–c on PR #838's branch (2026-12-12) |
+| Generated codecs in the artifact path (IF-6) | **in progress** | landed on PR #838's branch (2026-12-12), not yet on `main` |
+| Tooling: CLI, bit-layout report, security-regression corpus, checksum extension (IF-7) | **in progress** | IF-7a–c on PR #838's branch (2026-12-12) |
 | ABNF ↔ ASN.1 interop levels A0–A4, GSER | **in progress** (design) | PR #838 interface roadmap §3.1 |
 | BCIR-GEN (GIR, BCIR-LEX, GL1–GL16) | **in progress**: GEN-0–GEN-5 and parser rungs landed on PR #838's branch | PR #838 |
 | UDSI representation layers L0–L7, format tiers 0–4, codec-op vocabulary, query pushdown, D-Bus topologies, RPC pipelining, `InterfaceContractV1` cost | **in progress** (design) | PR #838 UDSI roadmap §11 |
@@ -669,6 +670,8 @@ flowchart TD
 **Phases**, relative to the master order:
 1. **Now: the interface phase** is unchanged. IF-4 to IF-6 first; this program has no slice that
    can usefully land before them, except the documents PTS-0 and VENV-0 and the data file BENCH-1.
+   As of 2026-12-12, IF-4 to IF-7 have landed on PR #838's branch; this gate opens when they reach
+   `main`.
 2. **With stage D (IF-11 onward):** PTS-1, RFL-1, RFL-2, VENV-1 and VENV-2 (with NET-3),
    BENCH-2 once IF-8 lands.
 3. **With the foundation phase:** PTS-2 to PTS-5, VENV-3 and VENV-4, FMEM-1, NET-0 to NET-2.
