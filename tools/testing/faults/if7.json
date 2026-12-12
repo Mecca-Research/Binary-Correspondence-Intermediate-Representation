@@ -8,7 +8,9 @@
     "bcir.tests.test_asn1_if7:test_the_certificate_carries_the_layout_of_the_rule_it_selected",
     "bcir.tests.test_asn1_if7:test_validate_reports_a_refusal_and_a_value_outside_its_constraints",
     "bcir.tests.test_asn1_if7:test_the_cli_answers_each_request_with_a_verdict",
-    "bcir.tests.test_asn1_if7:test_a_default_is_left_out_whichever_spelling_its_open_type_takes"
+    "bcir.tests.test_asn1_if7:test_a_default_is_left_out_whichever_spelling_its_open_type_takes",
+    "bcir.tests.test_asn1_if7:test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code",
+    "bcir.tests.test_asn1_if7:test_the_regression_gate_refuses_a_case_that_tests_nothing"
   ],
   "faults": [
     {
@@ -73,6 +75,41 @@
       "new": "                return 8 * width - 8, 8 * width, f\"{width}-octet {sign} word (X.696 10.3, 10.4)\"\n",
       "expects": "test_a_layout_names_each_fields_form_and_extent",
       "path": "bcir/asn1/layout.py"
+    },
+    {
+      "label": "IF7-B1 per-plan-mid-octet-offset re-introduced",
+      "old": "    out->offset = (here % 8u == 0u) ? here / 8u : BCIR_PER_NO_OFFSET;\n",
+      "new": "    out->offset = here / 8u;\n",
+      "path": "runtime/c/bcir_per_plan.c",
+      "expects": "test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code"
+    },
+    {
+      "label": "IF7-B2 per-plan-aligned-short-string re-introduced",
+      "old": "    out->bit_offset = here;\n",
+      "new": "    if (aligned && here % 8u != 0u) return BCIR_PER_MALFORMED;\n    out->bit_offset = here;\n",
+      "path": "runtime/c/bcir_per_plan.c",
+      "expects": "test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code"
+    },
+    {
+      "label": "IF7-B3 per-plan-64k-length re-introduced",
+      "old": "    int has_ub = (f->fixed_len != 0u && f->fixed_len < 65536u);\n",
+      "new": "    int has_ub = (f->fixed_len != 0u);\n",
+      "path": "runtime/c/bcir_per_plan.c",
+      "expects": "test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code"
+    },
+    {
+      "label": "IF7-B4 bench-fields-hex-overflow re-introduced",
+      "old": "      static char fields_hex[MAX_LINE];\n",
+      "new": "      static char fields_hex[MAX_PLAN_MEMBERS * 16 + 2];\n",
+      "path": "runtime/c/bcir_asn1_bench.c",
+      "expects": "test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code"
+    },
+    {
+      "label": "IF7-B5 the regression gate taking a case that tests nothing",
+      "old": "        if before.met:\n",
+      "new": "        if False:\n",
+      "path": "tools/c/security_regression.py",
+      "expects": "test_the_regression_gate_refuses_a_case_that_tests_nothing"
     }
   ]
 }

@@ -244,3 +244,65 @@ def test_a_default_is_left_out_whichever_spelling_its_open_type_takes():
         octets = module.encode("Params", value)
         assert octets.hex() == "3003810178", (parameters, octets.hex())
         module.decode("Params", octets)
+
+
+# --- IF-7b: the security-regression corpus ---------------------------------------------------------
+
+
+def _regression():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "bcir_security_regression", os.path.join(_ROOT, "tools", "c", "security_regression.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass in it looks its own module up there
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_each_security_regression_case_holds_and_fails_on_its_pre_fix_code():
+    """runtime/c/security-regression/: the four defects the August 2026 sweep fixed -- a mid-octet
+    string reported at the octet holding it, 16.6's short string refused in ALIGNED PER, the
+    length determinant blind to 64K, a write past `fields_hex` -- each built from its manifest
+    unit's own closure under ASan and UBSan, passing on today's code and failing on its pre-fix
+    code."""
+    gate = _regression()
+    if gate.compiler() is None:
+        return  # no compiler links a sanitized program here; CI's runners do
+    cases = gate.load_cases()
+    assert {c["case"] for c in cases} == {
+        "per-plan-mid-octet-offset",
+        "per-plan-aligned-short-string",
+        "per-plan-64k-length",
+        "bench-fields-hex-overflow",
+    }
+    assert {c["class"] for c in cases} == {"silent corruption", "false rejection", "memory safety"}
+    assert gate.check() == []
+
+
+def test_the_regression_gate_refuses_a_case_that_tests_nothing():
+    """A case its pre-fix code also passes records nothing, and one whose pre-fix edit no longer
+    applies to the source has drifted from the defect: the gate reports both by name."""
+    gate = _regression()
+    if gate.compiler() is None:
+        return
+    real = next(c for c in gate.load_cases() if c["case"] == "per-plan-64k-length")
+    vacuous = {
+        **real,
+        "case": "vacuous",
+        "pre_fix": {**real["pre_fix"], "new": real["pre_fix"]["old"]},
+    }
+    drifted = {**real, "case": "drifted", "pre_fix": {**real["pre_fix"], "old": "no such text\n"}}
+    saved = gate.load_cases
+    gate.load_cases = lambda only=None: [vacuous, drifted]
+    try:
+        findings = gate.check()
+    finally:
+        gate.load_cases = saved
+    assert len(findings) == 1 and findings[0].startswith("vacuous: its pre-fix code passes"), (
+        findings
+    )
+    assert gate.run_case(drifted, pre_fix=True).detail.startswith(
+        "the pre-fix edit no longer applies"
+    )

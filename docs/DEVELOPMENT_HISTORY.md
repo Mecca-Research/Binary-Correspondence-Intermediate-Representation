@@ -289,6 +289,18 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-7b: the security-regression corpus.** `runtime/c/security-regression/<case>/`
+  in asn1scc's shape: a README naming the defect, its class, the input that showed it and what
+  holds now, and a `case.json` naming the manifest unit that runs it, the driver lines, today's
+  expected answer and the defect re-expressed against today's source (`pre_fix`, one edit). The
+  four defects the August sweep fixed (`7cbfc5cc`) are back-filled: a mid-octet PER string
+  reported at the octet holding it (silent corruption), 16.6's short string refused in ALIGNED
+  PER and the length determinant blind to 64K (false rejections), and a write past the bench's
+  `fields_hex` (memory safety). `tools/c/security_regression.py` builds each case from its
+  unit's own closure under ASan and UBSan and holds it to two facts: today's code passes it, its
+  pre-fix code fails it -- a case that cannot tell the defect from the fix, or whose pre-fix edit
+  no longer applies, is a finding. Faults `if7.json` IF7-B1 to B5: each defect re-introduced in
+  the tree, and the gate's vacuity check removed.
 - **2026-12-12 — IF-7a: the CLI and the bit-layout report.**
   - **`tools/asn1/cli.py`** (`transcode`, `validate`, `layout`, `rules`) over `bcir/asn1/tool.py`:
     twelve rules -- DER and BER (decode only), COER and BASIC-OER, the four PER variants, CXER
