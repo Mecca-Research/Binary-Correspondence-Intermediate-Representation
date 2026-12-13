@@ -174,6 +174,9 @@ show_section decoder_train || exit 1
 echo "[c-runtime] optimized model architecture kernels (bcir_arch_ops): SSMax, LAuReL, LinOSS, MTA, AoE, LM2, HIGGS4+SVDQuant, NAMM, SGG, MTP, SoE"
 show_section arch_ops || exit 1
 
+echo "[c-runtime] multiple-precision arithmetic kernels (bcir_mpa): arena, Schoolbook/Karatsuba/Toom-3/NTT+CRT, CRT+Farey, Bareiss/Multimodular/Dixon, F4 RREF, Q(zeta_8)"
+show_section mpa || exit 1
+
 echo "[c-runtime] StreamPack executor: Python->C parity"
 show_section executor || exit 1
 
