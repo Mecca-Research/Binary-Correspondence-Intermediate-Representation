@@ -11,7 +11,7 @@
 > Complete reproducible study archive (source harnesses, raw JSON artifacts, 8 visually verified
 > 300-DPI figures, and SHA-256 `MANIFEST.json` over `22` files):
 > `Mecca-Research/Modular-AI` ([PR #239](https://github.com/Mecca-Research/Modular-AI/pull/239),
-> pinned commit `28371d0d2bd993ff4ff9a1fc13bd596c74ca4de1`, directory
+> pinned commit `93bf0ec90baaeb27890485b569f211f3ad004e66`, directory
 > `BCIR Model Training/bcir-mpa-arithmetic-study/`).
 >
 > Companion BCIR documents:
@@ -50,9 +50,9 @@ verification behind typed numerical contracts:
   parity) on both Python 3.12 and Python 3.15.2.
 - **Stage 0 differential verification (`stage0_verify.json`):** `100%` exact agreement verified across
   `bcir_mpa.c`, `bcir/kbcir/mpa.py`, **GMP 6.3.0**, **MPFR 4.2.1**, **FLINT 3.0.1 (`fmpz`, `fmpq`, `arb`, `acb`)**,
-  and **SymPy 1.12** on 4,096-bit products, scaled Hilbert `n = 8`, Cyclic-3 `grevlex` Gröbner basis,
-  primitive 8th roots mod 17 (`9^8 == 1 mod 17`), worked CRT+Farey (`[[3,2],[5,7]] x = [1,2] -> (3/11, 1/11)`),
-  and `Q(zeta_8)` orthogonality.
+  and **SymPy 1.12** on 4,096-bit and 65,536-bit (`repeats=1`) products, scaled Hilbert `n = 8`, Cyclic-3
+  `grevlex` Gröbner basis, primitive 8th roots mod 17 (`9^8 == 1 mod 17`), worked CRT+Farey
+  (`[[3,2],[5,7]] x = [1,2] -> (3/11, 1/11)`), and `Q(zeta_8)` orthogonality.
 
 ---
 
@@ -118,21 +118,21 @@ between BCIR C11 solvers (`Bareiss`, `Multi-Prime LU+CRT+Farey`, `Dixon p-adic`)
 
 | $n$ | Max Den (bits) | BCIR Bareiss (µs) | BCIR Multi-Prime (µs / $P$) | BCIR Dixon (µs / steps) | FLINT `fflu` (µs) | FLINT `dixon` (µs) | FLINT `auto` (µs) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 8 | 42 | **32.8** | 147.9 (4) | 101.8 (4) | 7.3 | 43.5 | 7.7 |
-| 12 | 74 | **105.5** | 364.0 (8) | 291.2 (8) | 21.9 | 68.9 | 22.6 |
-| 16 | 98 | **255.6** | 669.4 (8) | 601.5 (8) | 105.9 | **102.1** | 95.3 |
-| 20 | 130 | **513.7** | 1,347.1 (12) | 1,118.8 (12) | 180.3 | **176.5** | 165.9 |
-| 24 | 157 | **897.3** | 2,137.5 (12) | 1,583.4 (12) | 246.6 | **219.8** | 227.1 |
-| 28 | 186 | **1,461.1** | 3,820.1 (16) | 2,563.2 (16) | 352.6 | **294.8** | 279.3 |
-| 32 | 213 | **2,229.7** | 5,355.1 (16) | 3,315.6 (16) | 526.3 | **433.6** | 428.5 |
-| 40 | 274 | **4,871.2** | 11,429.4 (20) | 6,060.1 (20) | 734.4 | **636.3** | 627.9 |
-| 48 | 337 | **9,212.7** | 21,476.7 (24) | 10,071.5 (24) | 1,302.3 | **1,112.8** | 1,095.9 |
-| 64 | 455 | 27,110.9 | 61,939.6 (32) | **22,551.3** (32) | 2,558.9 | **2,248.0** | 2,239.2 |
+| 8 | 42 | **32.6** | 142.5 (4) | 95.0 (4) | 7.3 | 47.7 | 7.7 |
+| 12 | 74 | **101.6** | 368.8 (8) | 312.0 (8) | 21.0 | 67.9 | 22.5 |
+| 16 | 98 | **242.3** | 637.0 (8) | 609.2 (8) | 107.1 | **98.0** | 96.9 |
+| 20 | 130 | **519.6** | 1,357.8 (12) | 1,098.8 (12) | 180.0 | **173.6** | 204.4 |
+| 24 | 157 | **922.3** | 2,128.2 (12) | 1,588.1 (12) | 247.1 | **233.8** | 236.2 |
+| 28 | 186 | **1,451.0** | 3,942.4 (16) | 2,580.0 (16) | 316.1 | **297.3** | 310.6 |
+| 32 | 213 | **2,821.9** | 5,724.7 (16) | 3,759.6 (16) | 515.3 | **461.4** | 414.4 |
+| 40 | 274 | **4,994.8** | 11,454.0 (20) | 6,079.3 (20) | 735.7 | **603.8** | 628.8 |
+| 48 | 337 | **9,295.0** | 21,774.8 (24) | 10,112.6 (24) | 1,300.2 | **1,106.2** | 1,189.3 |
+| 64 | 455 | 27,333.9 | 61,807.5 (32) | **22,183.7** (32) | 2,604.0 | **2,275.9** | 2,307.0 |
 
 - **Crossover verification:** FLINT's own `dixon` crosses `fflu` at **`n = 16`** (directly reproducing FLINT's
   documented `15–25` fraction-free vs modular crossover region), while BCIR's portable C11 `Dixon` crosses
-  `Bareiss` at **`n = 64`** (`22.55 ms` vs `27.11 ms`) and beats `Multi-Prime LU+CRT` across all dense sizes
-  `n = 8..64` (`2.75x` faster at `n = 64` because Dixon performs only one modular inversion instead of `P = 32`
+  `Bareiss` at **`n = 64`** (`22.18 ms` vs `27.33 ms`) and beats `Multi-Prime LU+CRT` across all dense sizes
+  `n = 8..64` (`2.79x` faster at `n = 64` because Dixon performs only one modular inversion instead of `P = 32`
   full LU factorizations).
 - **Unlucky-prime adversarial test:** Multiplying row `0` by `101 * 103 * 107` caused `bcir_mpa_solve_multimodular_exact`
   to detect and skip **`3` unlucky primes** (`unlucky_skipped = 3`) on both `n = 8` and `n = 16`, recovering
@@ -141,25 +141,27 @@ between BCIR C11 solvers (`Bareiss`, `Multi-Prime LU+CRT+Farey`, `Dixon p-adic`)
 #### Ill-Conditioned Scaled Hilbert Systems (`H_ij = lcm(1..2n-1)/(i+j+1)`): Residual vs Forward Error & Arb Certification
 
 MPFR 128-bit forward errors are computed directly in **256-bit MPFR** against FLINT's exact rational solution
-`fmpq_mat_entry` prior to converting the final scalar statistic to `double`:
+`fmpq_mat_entry` prior to converting the final scalar statistic to `double`, and FLINT/Arb enclosure radii
+are aggregated with the Euclidean L2 norm $\sqrt{\sum_i r_i^2} / \|x^*\|_2$ so they directly bound the L2
+forward-error vector norm:
 
-| $n$ | $\kappa_2(H)$ | FP64 Wilkinson Residual | FP64 True Forward Error | MPFR-128 True Forward Error | Arb-64 Rel Rad (`ok`) | Arb-128 Rel Rad (`ok`) | Arb-256 Rel Rad (`ok`) | BCIR Multi-Prime (µs) | FLINT Auto (µs) |
+| $n$ | $\kappa_2(H)$ | FP64 Wilkinson Residual | FP64 True Forward Error | MPFR-128 True Forward Error | Arb-64 L2 Rel Rad (`ok`) | Arb-128 L2 Rel Rad (`ok`) | Arb-256 L2 Rel Rad (`ok`) | BCIR Multi-Prime (µs) | FLINT Auto (µs) |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 4 | `1.6e+04` | `9.8e-18` | `2.34e-14` | `4.13e-37` | `6.5e-16` (1) | `3.5e-35` (1) | `1.0e-73` (1) | 6.7 (`1` prime) | 2.7 |
-| 6 | `1.5e+07` | `8.8e-18` | `1.31e-11` | `5.11e-34` | `1.0e-10` (1) | `5.5e-30` (1) | `1.6e-68` (1) | 20.3 (`2` primes) | 5.1 |
-| 8 | `1.5e+10` | `1.0e-17` | `2.35e-08` | `7.48e-31` | `3.7e-05` (1) | `2.0e-24` (1) | `5.9e-63` (1) | 29.9 (`2` primes) | 9.1 |
-| 10 | `1.6e+13` | `9.2e-18` | `7.53e-06` | `9.87e-28` | `2.6e+01` (1) | `1.4e-18` (1) | `4.1e-57` (1) | 59.3 (`2` primes) | 36.0 |
-| 12 | `1.7e+16` | `7.4e-18` | `8.46e-03` | `5.06e-25` | **REFUSED (0)** | `2.6e-12` (1) | `7.6e-51` (1) | 98.2 (`3` primes) | 67.7 |
-| 14 | `4.3e+18` | `6.9e-18` | **`1.16` (116%)** | `6.14e-22` | **REFUSED (0)** | `1.6e-05` (1) | `4.6e-44` (1) | **123.8** (`3` primes) | 138.2 |
+| 4 | `1.6e+04` | `9.8e-18` | `2.34e-14` | `4.13e-37` | `9.4e-16` (1) | `5.1e-35` (1) | `1.5e-73` (1) | 6.8 (`1` prime) | 2.3 |
+| 6 | `1.5e+07` | `8.8e-18` | `1.31e-11` | `5.11e-34` | `1.5e-10` (1) | `8.0e-30` (1) | `2.3e-68` (1) | 19.5 (`2` primes) | 5.1 |
+| 8 | `1.5e+10` | `1.0e-17` | `2.35e-08` | `7.48e-31` | `5.4e-05` (1) | `2.9e-24` (1) | `8.5e-63` (1) | 30.5 (`2` primes) | 9.3 |
+| 10 | `1.6e+13` | `9.2e-18` | `7.53e-06` | `9.87e-28` | `3.7e+01` (1) | `2.0e-18` (1) | `5.9e-57` (1) | 57.7 (`2` primes) | 36.4 |
+| 12 | `1.7e+16` | `7.4e-18` | `8.46e-03` | `5.06e-25` | **REFUSED (0)** | `3.7e-12` (1) | `1.1e-50` (1) | 103.7 (`3` primes) | 67.7 |
+| 14 | `4.3e+18` | `6.9e-18` | **`1.16` (116%)** | `6.14e-22` | **REFUSED (0)** | `2.3e-05` (1) | `6.6e-44` (1) | **130.7** (`3` primes) | 131.5 |
 
 - At Hilbert `n = 14`, FP64 LU produces a **machine-epsilon Wilkinson backward residual (`6.9e-18`)** while
   losing **every single significant digit (`116%` forward error)**.
 - MPFR 128-bit tracks $\kappa_2(H_n) \cdot 2^{-128}$ cleanly from `4.13e-37` (`n=4`) to `6.14e-22` (`n=14`),
-  sitting consistently inside Arb-128's rigorous certified enclosure radii (`3.5e-35` to `1.6e-05`).
+  sitting consistently inside Arb-128's rigorous certified L2 enclosure radii (`5.1e-35` to `2.3e-05`).
 - FLINT/Arb `arb_mat_solve_lu` **honestly refuses certification at 64-bit (`arb64_ok = 0`)** for `n >= 12`
   and certifies exact rational containment (`arb_contains_fmpq = True`) at 128-bit and 256-bit.
 - Because the reduced rational denominator of Hilbert `n = 14` is compact (`29` bits), output-sensitive
-  **BCIR Multi-Prime CRT (`123.8 µs`, `3` primes)** slightly edges out FLINT Auto (`138.2 µs`).
+  **BCIR Multi-Prime CRT (`130.7 µs`, `3` primes)** edges out FLINT Auto (`131.5 µs`).
 
 ---
 
@@ -215,22 +217,23 @@ Comparing exact cyclic convolution (`25`-bit signed integer coefficients, `n = 8
 ### 3.5 MPA-5: Adaptive Precision Ladder & Input-Uncertainty Separation
 
 On the 5-rung ladder (`FP32` -> `FP64` -> `Arb-128` -> `Arb-256` -> `BCIR Exact Dixon / CRT`) with every
-rung's latency and forward error measured directly in C (`fp32_lu_solve`, `fp64_lu_solve`, `arb_mat_solve_lu`,
-`bcir_mpa_solve_{dixon,multimodular}_exact`) under contract target `1e-10` (`stage4_mpa5_mpa7.json`, `fig08`):
+rung's latency and forward error measured directly in C (`fp32_lu_solve`, `fp64_lu_solve`, `arb_mat_solve_lu`
+with Euclidean L2 radius bounds, `bcir_mpa_solve_{dixon,multimodular}_exact`) under contract target `1e-10`
+(`stage4_mpa5_mpa7.json`, `fig08`):
 
 | System | $\kappa_2$ | Selected (`delta_in = 0`) | Cost (µs) | Speedup vs Always-Exact | Selected (`delta_in = 1e-3`) | Cost (µs) |
 |---|---:|---|---:|---:|---|---:|
-| `well_cond_8` | `1.56e+00` | `fp64_lu` | 0.41 | **`195.0x`** | `fp32_lu` | 0.38 |
-| `hilbert_4` | `1.55e+04` | `fp64_lu` | 0.13 | **`50.8x`** | `fp32_lu` | 0.12 |
-| `hilbert_6` | `1.50e+07` | `fp64_lu` | 0.27 | **`74.0x`** | `fp64_lu` | 0.27 |
-| `hilbert_8` | `1.53e+10` | `arb128_ball` | 22.94 | `1.3x` | `fp64_lu` | 0.44 |
-| `hilbert_10` | `1.60e+13` | `arb128_ball` | 39.43 | `1.5x` | `fp64_lu` | 0.66 |
-| `hilbert_12` | `1.68e+16` | `arb128_ball` | 61.97 | `1.6x` | `arb128_ball` | 61.97 |
-| `hilbert_14` | `4.32e+18` | `bcir_exact_crt` | 121.61 | `1.0x` | `arb128_ball` | 95.97 |
+| `well_cond_8` | `1.56e+00` | `fp64_lu` | 0.41 | **`187.1x`** | `fp32_lu` | 0.39 |
+| `hilbert_4` | `1.55e+04` | `fp64_lu` | 0.13 | **`51.5x`** | `fp32_lu` | 0.12 |
+| `hilbert_6` | `1.50e+07` | `fp64_lu` | 0.27 | **`76.2x`** | `fp64_lu` | 0.27 |
+| `hilbert_8` | `1.53e+10` | `arb128_ball` | 22.89 | `1.3x` | `fp64_lu` | 0.43 |
+| `hilbert_10` | `1.60e+13` | `arb128_ball` | 39.12 | `1.5x` | `fp64_lu` | 0.67 |
+| `hilbert_12` | `1.68e+16` | `arb128_ball` | 61.52 | `1.6x` | `arb128_ball` | 61.52 |
+| `hilbert_14` | `4.32e+18` | `bcir_exact_crt` | 122.83 | `1.0x` | `arb128_ball` | 93.78 |
 
 Separating input uncertainty from operation rounding prevents wasting 128-bit/exact compute when input noise
 (`delta_in = 1e-3`) already dominates the error budget (`hilbert_6..10` drop from `arb128_ball` to `fp64_lu`,
-and `well_cond_8` / `hilbert_4` drop to measured C `fp32_lu`).
+`hilbert_14` drops from `bcir_exact_crt` to `arb128_ball`, and `well_cond_8` / `hilbert_4` drop to measured C `fp32_lu`).
 
 ---
 
@@ -238,28 +241,35 @@ and `well_cond_8` / `hilbert_4` drop to measured C `fp32_lu`).
 
 Linking BCIR's C++23 static-memory solver (`bcir_sm_lower_bound`, `bcir_sm_incumbent`) and freestanding DMA
 compiler (`bcir_dma_descriptors`) directly with `bcir_mpa_solve_multimodular_exact` and real 4096-byte-aligned
-`O_DIRECT` backing storage (`stage2_mpa2_mpa6.json`, `fig05`, median of 3 full-solve trials). Mode C enforces
-complete `pwrite_all`/`pread_all` slot transfers with intermediate buffer poisoning, then performs and times
-full Garner CRT accumulation, periodic Farey rational reconstruction, exact `A*x == b` verification,
-limb-for-limb parity checks against Mode B, and full serialized certificate checkpointing:
+`O_DIRECT` backing storage (`stage2_mpa2_mpa6.json`, `fig05`, `n_primes = 64`, median of 3 full-solve trials).
+The static-memory lifetime model accounts for **every full-solve buffer and runtime capacity** (persistent CRT
+accumulators at `n_primes + 4` limbs, rational output arrays `x_num`/`x_den` + limb slabs, per-prime elimination
+tiles floored at the 4096-byte `O_DIRECT` slot, periodic Farey reconstruction + exact `A*x == b` verification
+scratch, and 4096-aligned checkpoint serialization after CRT release). Mode C enforces complete
+`pwrite_all`/`pread_all` slot transfers with intermediate buffer poisoning, then performs and times full Garner
+CRT accumulation, periodic Farey reconstruction, exact `A*x == b` verification, limb-for-limb parity checks
+against Mode B, and serialized certificate checkpointing while tracking simultaneous live DRAM peaks across
+both solve+verify and checkpoint phases:
 
-| $n$ | Primes $P$ | Unrestricted Peak (KiB) | C++23 `bcir_sm` Peak / G26 LB (KiB) | C11 Arena Peak (KiB, % of Unres) | Arena Time (ms) | HAM `O_DIRECT` Total (ms) | `O_DIRECT` I/O (ms, %) | DMA Descs | Exact Match |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 16 | 8 | 10.8 | 3.1 / 3.1 | 22.7 (209.2%) | 0.81 | 13.68 | 12.91 (94.4%) | 1 | YES |
-| 24 | 12 | 33.1 | 6.5 / 6.5 | 39.1 (117.9%) | 2.19 | 20.12 | 17.94 (89.2%) | 1 | YES |
-| 32 | 16 | 74.7 | 11.2 / 11.2 | 66.2 (88.7%) | 5.57 | 28.57 | 22.64 (79.3%) | 1 | YES |
-| 48 | 24 | 239.5 | 24.2 / 24.2 | 160.6 (67.1%) | 21.78 | 60.43 | 37.92 (62.7%) | 1 | YES |
-| 64 | 32 | 553.3 | 42.3 / 42.3 | 328.5 (59.4%) | 66.49 | 113.35 | 50.52 (44.6%) | 1 | YES |
-| 80 | 40 | 1,064.1 | **65.3 / 65.3** (`16.3x` cut) | **593.9** (55.8%) | 145.43 | 221.93 | 78.07 (35.2%) | 1 | YES |
+| $n$ | Primes $P$ | Unrestricted Peak (KiB) | C++23 `bcir_sm` / G26 LB (KiB) | C11 Arena Peak (KiB, % Unres) | HAM Live DRAM Peak (KiB) | Arena Time (ms) | HAM `O_DIRECT` Total (ms) | `O_DIRECT` I/O (ms, %) | DMA Descs | Exact Match |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 16 | 8 | 33.1 | 24.1 / 24.1 | 24.1 (72.8%) | 28.2 | 0.73 | 10.76 | 9.87 (91.8%) | 1 | YES |
+| 24 | 12 | 71.0 | 41.8 / 41.8 | 41.8 (58.8%) | 45.8 | 2.19 | 16.35 | 14.18 (86.7%) | 1 | YES |
+| 32 | 16 | 138.1 | 70.1 / 70.1 | 70.1 (50.8%) | 74.3 | 5.74 | 25.67 | 20.03 (78.0%) | 1 | YES |
+| 48 | 24 | 392.0 | 167.0 / 167.0 | 167.0 (42.6%) | 179.2 | 27.23 | 53.78 | 31.58 (58.7%) | 1 | YES |
+| 64 | 32 | 865.4 | 337.4 / 337.4 | 337.4 (39.0%) | 353.7 | 61.55 | 110.21 | 49.13 (44.6%) | 1 | YES |
+| 80 | 40 | 1,630.3 | **605.3 / 605.3** (`2.69x` cut) | **605.3** (37.1%) | **633.6** | 144.99 | 221.58 | 76.45 (34.5%) | 1 | YES |
 
-- **Lifetime scheduling wins cleanly in RAM:** `bcir_sm_incumbent` achieves the exact G26 concurrent-live
-  lower bound at every dimension (`16.3x` lower prime+CRT peak at `n = 80`); C11 arena reuse (which also
-  budgets multi-limb exact verification buffers inside the same arena) drops below unrestricted storage at
-  `n >= 32` and reaches `55.8%` at `n = 80`.
-- **Honest full-solve HAM `O_DIRECT` trade-off:** `O_DIRECT` staging adds real storage I/O overhead (`94.4%`
-  of total time at `n = 16`, amortizing down to `35.2%` at `n = 80` as $O(n^3)$ elimination grows faster than
-  $O(n^2)$ I/O, for a `1.53x` total full-solve slowdown at `n = 80`). HAM disk streaming should only activate
-  when the in-core working set exceeds the declared DRAM budget (`plan_exact_linear_solve`).
+- **Feasible full-solve lifetime scheduling wins cleanly in RAM:** `bcir_sm_incumbent` matches both the G26
+  concurrent-live lower bound and the actual measured C11 single-arena peak (`605.3 KiB` vs `1,630.3 KiB`
+  unrestricted at `n = 80`, a genuine **`2.69x`** full-solve working-memory reduction, `37.1%` of unrestricted,
+  with all CRT, output, verification, and checkpoint buffers accounted for).
+- **Honest full-solve HAM `O_DIRECT` trade-off:** Mode C's simultaneous live DRAM peak tracks `arena_reuse_peak`
+  plus the 4096-aligned `O_DIRECT` staging tile and modular vectors (`28.2 KiB` at `n = 16` up to `633.6 KiB`
+  at `n = 80`), while `O_DIRECT` staging adds real storage I/O overhead (`91.8%` of total time at `n = 16`,
+  amortizing down to `34.5%` at `n = 80` as $O(n^3)$ elimination grows faster than $O(n^2)$ I/O, for a `1.53x`
+  total full-solve slowdown at `n = 80`). HAM disk streaming should only activate when the in-core working set
+  exceeds the declared DRAM budget (`plan_exact_linear_solve`).
 
 ---
 
@@ -269,13 +279,17 @@ Three precision-sensitive neural primitives verified against exact rational trut
 1. **RMSNorm Large-Offset Cancellation ($x_i = 10^4 + d_i$, $N = 1,024$):**
    - Naive one-pass `BF16` and `FP32` suffer **`100%` catastrophic cancellation (`rel_err = 1.00`)**.
    - Algebraic reformulation (`fp32_reformulated_shift`) cuts error **`158,376x`** to `6.31e-06` without leaving
-     FP32; under a strict `1e-6` contract, Pareto selection picks `fp64_onepass` (`err = 2.72e-08`, `16.3 µs`),
-     and `fp64_reformulated_shift` achieves `3.17e-14` (`29.2 µs`).
-2. **G5 Graph-Aware Rounding Amplification (fixed `depth = 8, width = 8`):**
-   - Holding op count and depth fixed, `binary_tree` (`7.86e-03`) and `high_fanout_reconvergent` (`4.15e-03`)
-     amplify `BF16` error **`32x–60x`** relative to `linear_chain` (`1.31e-04`).
-   - Promoting only high-fanout reconvergent hubs (`G5+MPA Graph-Aware Policy`) cuts error to `4.90e-09`
-     (`4.1x` tighter than uniform `FP32` at `2.02e-08`) while keeping low-sensitivity chains in `BF16`.
+     FP32; under a strict `1e-6` contract, Pareto selection picks `fp64_onepass` (`err = 2.72e-08`, `12.3 µs`),
+     and `fp64_reformulated_shift` achieves `3.17e-14` (`24.8 µs`).
+2. **G5 Graph-Aware Rounding Amplification (fixed `depth = 8, width = 8`, identical exact output `22.3109`):**
+   - Using an exact-dyadic operator family (`17/16`, `3/16`, `1/2`, `3/4`, `3/8`) with every input, coefficient,
+     and operation strictly rounded to the active execution precision (`bf16`, `fp32`, `fp64`) so zero
+     coefficient-quantization mismatch biases any shape, `high_fanout_reconvergent` amplifies rounding error
+     **`52.1x`** in `BF16` (`8.33e-03 -> 4.34e-01`) and **`7.3x`** in `FP32` (`6.78e-08 -> 4.95e-07`)
+     relative to `linear_chain` (`binary_tree` at `8.48e-03` BF16 / `1.76e-08` FP32).
+   - Promoting only high-fanout reconvergent hubs (`G5+MPA Graph-Aware Policy`) cuts diamond error to
+     `3.66e-15` (**`1.35e+08x`** tighter than uniform `FP32`) while keeping low-sensitivity chains in `BF16`
+     and binary trees in `FP32`.
 3. **MoE Near-Tie Top-2 Routing ($\Delta = 10^{-6}$, Farey bound $2\varepsilon < 1/(bd)$):**
    - `BF16` flips top-2 routing completely (`[0, 1]` vs exact `[15, 14]`), while `FP32` and `FP64` satisfy the
      Farey separation bound and preserve exact top-2 ordering.
