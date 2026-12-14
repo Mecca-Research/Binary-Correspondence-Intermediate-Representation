@@ -122,6 +122,9 @@
     "bcir_microbench.c": {
       "verdict": "clean"
     },
+    "bcir_mpa.c": {
+      "verdict": "clean"
+    },
     "bcir_oer.c": {
       "verdict": "clean"
     },

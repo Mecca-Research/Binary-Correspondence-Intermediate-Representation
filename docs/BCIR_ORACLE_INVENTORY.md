@@ -30,12 +30,12 @@ below.
 | `bcir.frontends` | 51 | 13 | 3 | 0 | 16 | 1 |
 | `bcir.gem` | 18 | 5 | 4 | 5 | 13 | 6 |
 | `bcir.hosted` | 29 | 3 | 0 | 0 | 3 | 0 |
-| `bcir.kbcir` | 97 | 11 | 10 | 15 | 35 | 3 |
+| `bcir.kbcir` | 98 | 12 | 10 | 15 | 36 | 3 |
 | `bcir.lower` | 19 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **321** | **66** | **19** | **21** | **102** | **13** |
+| **all** | **322** | **67** | **19** | **21** | **103** | **13** |
 
 ## Hot paths
 
@@ -100,6 +100,7 @@ modules on each rail.
 | `bcir_kplan.c` | `bcir.abi.planner_abi`, `bcir.gem.streampack`, `bcir.kbcir.realize` | control_plane, handoff, kplan, rcsp, ring, ring_tsan, serve | fuzz_control_plane, fuzz_handoff, fuzz_kplan, fuzz_ring |
 | `bcir_make.c` | `bcir.model.graph`, `bcir.make` (the package) | — | — |
 | `bcir_microbench.c` | `bcir.kbcir.microbench` | — | — |
+| `bcir_mpa.c` | `bcir.kbcir.mpa` | mpa | — |
 | `bcir_oer.c` | `bcir.asn1.oer` | artifact_bundle, asn1_emit, asn1bench, asn1fast, devman, jer, oer, per, per_plan, tokenizer, xer | fuzz_asn1, fuzz_asn1_streampack, fuzz_bpe, fuzz_devman, fuzz_emit, fuzz_jer, fuzz_oer, fuzz_per, fuzz_per_plan, fuzz_spm, fuzz_xer |
 | `bcir_pack_cli.c` | `bcir.abi.streampack_tool` | sp_listing | — |
 | `bcir_per.c` | `bcir.asn1.per` | artifact_bundle, asn1_emit, asn1bench, asn1fast, devman, jer, oer, per, per_plan, tokenizer, xer | fuzz_asn1, fuzz_asn1_streampack, fuzz_bpe, fuzz_devman, fuzz_emit, fuzz_jer, fuzz_oer, fuzz_per, fuzz_per_plan, fuzz_spm, fuzz_xer |
