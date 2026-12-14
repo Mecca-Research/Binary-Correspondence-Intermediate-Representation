@@ -469,6 +469,7 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
 | ASN.1 and JSON | [`docs/BCIR_ASN1_BUILDOUT_ROADMAP.md`](docs/BCIR_ASN1_BUILDOUT_ROADMAP.md), [`docs/BCIR_ASN1_JSON_ROADMAP.md`](docs/BCIR_ASN1_JSON_ROADMAP.md) | The portfolio is complete on its documented subsets; J7 (hardware counters) is blocked on device access, not design. |
 | Build | [`docs/BCIR_BUILD_ROADMAP.md`](docs/BCIR_BUILD_ROADMAP.md) | BUILD-1–8 are landed: CMake/CTest over the manifest, section scripts, install and export, the dependency index, the MLIR rail under CMake, BCIR Make and its C twin. |
 | Training corpus | [`training/ROADMAP.md`](training/ROADMAP.md) | Phase 1 completes `llvm/`; Phases 2–8 open the hardware, systems, low-level, formats, languages, data and backends subjects. |
+| Language and systems (proposed) | [`docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) | Proposed 2026-12-11; nothing landed. Program transformation (BCIR-PTS), reflection (BCIR-RFL), network layers NL0–NL8 with NET-0–17, federated memory, virtual environments and sandbox profiles, and the whole-workload benchmark program, all after the interface phase's backend (IF-4 to IF-6). |
 
 ### Future: databases, drivers and kernels
 

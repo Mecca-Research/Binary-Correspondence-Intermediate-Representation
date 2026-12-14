@@ -70,6 +70,15 @@ Unicode and SLM slices. A measured bottleneck goes to the layer that owns it (ma
 in-process memory pressure is user-space work; device transfers, datasets past the page cache,
 page and NUMA policy, inter-process copies, jitter and missing counters are driver and kernel work.
 
+**Proposed, after IF-4 to IF-6: the language and systems programs**
+(`docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`, 2026-12-11; design only, no slice landed). Seven
+programs: BCIR-PTS program transformation (PTS-n, Program Model P=(N,E,T,S,A,C,Ω), candidate laws
+PTL1–PTL17, which are not R-laws), BCIR-RFL reflection (RFL-n over domains RFL-L0–L5), network
+layers NL0–NL8 (renamed from the design's N0–N8, which collide with the native port audit's rows)
+with NET-0–17, federated memory (FMEM-n), the virtual environment and sandbox profiles (VENV-n), and
+the benchmark program with a format coverage matrix (BENCH-n, extending IF-8/IF-9/SI-06). Its §6
+order is a suggestion the owner has not accepted.
+
 **The three programs are one system** (`docs/BCIR_AI_SYSTEM_ROADMAP.md`, master §3.3; design, no
 slice landed). It has:
 - one knowledge epoch binding every generation a result read, declared in `ExecutionScopeV1`'s `G`;

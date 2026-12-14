@@ -111,6 +111,11 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
 - Writing a driver's documents, code or tests → public sources only, cited (the Sources rule in
   [`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md`](docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md) §8.3); nothing
   from material distributed under confidentiality terms enters the tree, a commit message or a PR.
+- Program transformation (PTS-n), reflection (RFL-n), the network layers (NET-n), federated
+  memory (FMEM-n), the virtual environment and sandboxing (VENV-n) or the benchmark program
+  (BENCH-n) → [`docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md).
+  All proposed; none starts before IF-4 to IF-6, and its §6 order is a suggestion the owner has not
+  yet accepted.
 - Architecture → [`docs/BCIR_Repo_Structure.md`](docs/BCIR_Repo_Structure.md).
 
 ## Non-negotiable pre-PR validation

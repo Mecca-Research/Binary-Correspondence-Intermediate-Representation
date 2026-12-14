@@ -294,3 +294,8 @@ then adapters around it.
 - **No corpus, test suite or comparator enters the tree without its license reviewed.** Where
   redistribution is unclear, the test fetches by pinned digest. Nothing from material under
   confidentiality terms enters the tree, a commit or a PR.
+- **This phase's backend comes before the proposed language and systems programs.** Program
+  transformation, reflection, the network layers, the virtual environment and the whole-workload
+  benchmark program ([`BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md),
+  proposed 2026-12-11) consume IF-4 to IF-6's output and change no slice here. Its benchmarks extend
+  IF-8, IF-9 and §4.3's claim rule; its NET-n rows map onto IF-24, IF-25 and §6.
