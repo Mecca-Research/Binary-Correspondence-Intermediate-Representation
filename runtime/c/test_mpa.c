@@ -52,6 +52,15 @@ static int test_arena_and_bigint(void) {
     bcir_mpa_arena_reset(&arena, m0);
     CHECK(arena.offset == 0U && arena.resets == 1U, "arena reset tracks offset/resets");
 
+    /* Unaligned backing buffer must still yield aligned pointers (UBSan-clean stores) */
+    bcir_mpa_arena_init(&arena, small_buf + 1U, sizeof(small_buf) - 1U);
+    void *pa8 = bcir_mpa_arena_alloc(&arena, 16U, 8U);
+    CHECK(pa8 != NULL && (((uintptr_t)pa8) & 7U) == 0U, "unaligned base yields 8-byte aligned ptr");
+    bcir_mpa_bigint_t bi_unaligned;
+    CHECK(bcir_mpa_bi_alloc(&bi_unaligned, 4U, &arena) == BCIR_MPA_OK, "bi_alloc from unaligned base");
+    CHECK((((uintptr_t)bi_unaligned.limbs) & 3U) == 0U, "bi_alloc limbs 4-byte aligned");
+    CHECK(bcir_mpa_bi_set_u64(&bi_unaligned, 0x0123456789ABCDEFULL) == BCIR_MPA_OK, "aligned store");
+
     /* Multi-limb arithmetic + Knuth D divmod + GCD */
     bcir_mpa_arena_init(&arena, g_arena_buf, sizeof(g_arena_buf));
     bcir_mpa_bigint_t a, b, q, r, prod, recon, g;
@@ -162,6 +171,22 @@ static int test_mul_algorithms_parity(void) {
     CHECK(memcmp(ref, ntt, 128U * sizeof(uint32_t)) == 0, "max ntt_crt parity");
     CHECK(ref[0] == 1U && ref[63] == 0U && ref[64] == 0xFFFFFFFEU && ref[127] == 0xFFFFFFFFU,
           "(2^2048 - 1)^2 exact limb identity");
+
+    /* Zero-length operand must clear reused product buffer across all four algorithms */
+    uint32_t zb[2] = {123U, 456U};
+    uint32_t zout[2];
+    zout[0] = 0xDEADBEEFU; zout[1] = 0xDEADBEEFU;
+    CHECK(bcir_mpa_mul_schoolbook(NULL, 0U, zb, 2U, zout) == BCIR_MPA_OK && zout[0] == 0U && zout[1] == 0U,
+          "zero-len schoolbook clears out");
+    zout[0] = 0xDEADBEEFU; zout[1] = 0xDEADBEEFU;
+    CHECK(bcir_mpa_mul_karatsuba(NULL, 0U, zb, 2U, zout, 8U, &arena) == BCIR_MPA_OK && zout[0] == 0U && zout[1] == 0U,
+          "zero-len karatsuba clears out");
+    zout[0] = 0xDEADBEEFU; zout[1] = 0xDEADBEEFU;
+    CHECK(bcir_mpa_mul_toom3(NULL, 0U, zb, 2U, zout, 12U, &arena) == BCIR_MPA_OK && zout[0] == 0U && zout[1] == 0U,
+          "zero-len toom3 clears out");
+    zout[0] = 0xDEADBEEFU; zout[1] = 0xDEADBEEFU;
+    CHECK(bcir_mpa_mul_ntt_crt(NULL, 0U, zb, 2U, zout, &arena) == BCIR_MPA_OK && zout[0] == 0U && zout[1] == 0U,
+          "zero-len ntt_crt clears out");
     return 0;
 }
 
@@ -195,6 +220,13 @@ static int test_ntt_and_crt_farey(void) {
     CHECK(bcir_mpa_ntt_cyclic_convolve_exact_i64(ca, cb, 16U, got, &arena) == BCIR_MPA_OK,
           "cyclic conv exact");
     CHECK(memcmp(got, exp, sizeof(exp)) == 0, "cyclic conv matches direct");
+
+    /* Pre-NTT CRT aliasing bound guard: (P1*P2) * P3 == M must report OVERFLOW, never [0] */
+    int64_t oa[1] = {(int64_t)BCIR_MPA_NTT_P1 * (int64_t)BCIR_MPA_NTT_P2};
+    int64_t ob[1] = {(int64_t)BCIR_MPA_NTT_P3};
+    int64_t oout[1] = {42};
+    CHECK(bcir_mpa_ntt_cyclic_convolve_exact_i64(oa, ob, 1U, oout, &arena) == BCIR_MPA_ERR_OVERFLOW,
+          "CRT modulus aliasing rejected before NTT");
 
     /* Worked example from prompt section 3: [[3,2],[5,7]] x = [1,2] -> (3/11, 1/11) */
     uint32_t A17[4] = {3U, 2U, 5U, 7U};

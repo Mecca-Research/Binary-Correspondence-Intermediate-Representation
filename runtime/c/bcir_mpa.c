@@ -164,6 +164,9 @@ void bcir_mpa_arena_reset(bcir_mpa_arena_t *a, size_t mark) {
 
 void *bcir_mpa_arena_alloc(bcir_mpa_arena_t *a, size_t nbytes, size_t align) {
     size_t al;
+    uintptr_t cur_addr;
+    size_t misalign;
+    size_t pad;
     size_t start;
     size_t end;
     if (!a || !a->base) {
@@ -176,11 +179,14 @@ void *bcir_mpa_arena_alloc(bcir_mpa_arena_t *a, size_t nbytes, size_t align) {
     if (a->offset > a->cap) {
         return NULL;
     }
-    if (a->offset > ((size_t)-1) - (al - 1U)) {
+    cur_addr = (uintptr_t)(a->base + a->offset);
+    misalign = (size_t)(cur_addr & (uintptr_t)(al - 1U));
+    pad = misalign == 0U ? 0U : (al - misalign);
+    if (pad > a->cap - a->offset) {
         return NULL;
     }
-    start = (a->offset + (al - 1U)) & ~(al - 1U);
-    if (nbytes > a->cap || start > a->cap - nbytes) {
+    start = a->offset + pad;
+    if (nbytes > a->cap - start) {
         return NULL;
     }
     end = start + nbytes;
@@ -801,6 +807,7 @@ int bcir_mpa_mul_karatsuba(const uint32_t *a, size_t na,
         return BCIR_MPA_ERR_ARG;
     }
     if (na == 0U || nb == 0U) {
+        mpa_zero_u32(out, na + nb);
         return BCIR_MPA_OK;
     }
     stack[0].a = a;
@@ -991,6 +998,7 @@ int bcir_mpa_mul_toom3(const uint32_t *a, size_t na,
         return BCIR_MPA_ERR_ARG;
     }
     if (na == 0U || nb == 0U) {
+        mpa_zero_u32(out, na + nb);
         return BCIR_MPA_OK;
     }
     nmax = na > nb ? na : nb;
@@ -1291,6 +1299,7 @@ int bcir_mpa_mul_ntt_crt(const uint32_t *a, size_t na,
         return BCIR_MPA_ERR_ARG;
     }
     if (na == 0U || nb == 0U) {
+        mpa_zero_u32(out, na + nb);
         return BCIR_MPA_OK;
     }
     da = na * 2U;
@@ -1399,6 +1408,14 @@ int bcir_mpa_ntt_cyclic_convolve_exact_i64(const int64_t *a, const int64_t *b,
     uint64_t m_lo = 0ULL;
     uint64_t half_hi;
     uint64_t half_lo;
+    uint64_t max_a = 0ULL;
+    uint64_t max_b = 0ULL;
+    uint64_t prod_hi = 0ULL;
+    uint64_t prod_lo = 0ULL;
+    uint64_t bnd_hi = 0ULL;
+    uint64_t bnd_lo = 0ULL;
+    uint64_t lo_carry = 0ULL;
+    uint64_t hi_overflow = 0ULL;
     size_t k;
     size_t i;
     int rc = BCIR_MPA_OK;
@@ -1415,6 +1432,25 @@ int bcir_mpa_ntt_cyclic_convolve_exact_i64(const int64_t *a, const int64_t *b,
     mpa_u64_mul(p1p2, (uint64_t)primes[2], &m_hi, &m_lo);
     half_lo = (m_lo >> 1) | (m_hi << 63);
     half_hi = m_hi >> 1;
+
+    /* Overflow-safe 128-bit pre-check: n * max(|a|) * max(|b|) <= (P1*P2*P3 - 1) / 2
+     * Prevents silent modular aliasing when exact convolution exceeds the 3-prime CRT range. */
+    for (i = 0U; i < n; ++i) {
+        uint64_t aa = a[i] < 0 ? (uint64_t)(-(a[i] + 1)) + 1ULL : (uint64_t)a[i];
+        uint64_t bb = b[i] < 0 ? (uint64_t)(-(b[i] + 1)) + 1ULL : (uint64_t)b[i];
+        if (aa > max_a) { max_a = aa; }
+        if (bb > max_b) { max_b = bb; }
+    }
+    mpa_u64_mul(max_a, max_b, &prod_hi, &prod_lo);
+    mpa_u64_mul(prod_lo, (uint64_t)n, &lo_carry, &bnd_lo);
+    mpa_u64_mul(prod_hi, (uint64_t)n, &hi_overflow, &bnd_hi);
+    bnd_hi += lo_carry;
+    if (bnd_hi < lo_carry) {
+        hi_overflow += 1ULL;
+    }
+    if (hi_overflow != 0ULL || bnd_hi > half_hi || (bnd_hi == half_hi && bnd_lo > half_lo)) {
+        return BCIR_MPA_ERR_OVERFLOW;
+    }
 
     mark = bcir_mpa_arena_mark(arena);
     fa = (uint32_t *)bcir_mpa_arena_alloc(arena, n * sizeof(uint32_t), 8U);

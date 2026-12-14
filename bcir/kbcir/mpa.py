@@ -1291,14 +1291,78 @@ class GroebnerResult:
     verified_ideal_equivalence: bool
 
 
-def verify_groebner_ideal_equivalence(generators: Sequence[Poly], basis: Sequence[Poly]) -> bool:
-    """Verify two-way ideal equivalence & Buchberger S-polynomial criterion.
+def _poly_reduce_with_quotients(f: Poly, basis: Sequence[Poly]) -> tuple[Poly, list[Poly]]:
+    """Multivariate reduction returning (remainder, quotients) such that f == sum(q_i * b_i) + rem."""
+    rem_terms: dict[Monomial, int | Fraction] = {}
+    p = f
+    quots = [Poly(f.nvars, {}, mod_p=f.mod_p) for _ in basis]
+    while not p.is_zero():
+        lm_p = p.lm()
+        lc_p = p.lc()
+        reduced = False
+        for idx, g in enumerate(basis):
+            if g.is_zero():
+                continue
+            lm_g = g.lm()
+            if _mon_divides(lm_g, lm_p):
+                q_mon = _mon_div(lm_p, lm_g)
+                if p.mod_p is not None:
+                    q_coeff: int | Fraction = (int(lc_p) * pow(int(g.lc()), -1, p.mod_p)) % p.mod_p
+                else:
+                    q_coeff = Fraction(lc_p) / Fraction(g.lc())
+                p = p - g.scale_mon(q_mon, q_coeff)
+                quots[idx] = quots[idx] + Poly(f.nvars, {q_mon: q_coeff}, mod_p=f.mod_p)
+                reduced = True
+                break
+        if not reduced:
+            rem_terms[lm_p] = lc_p
+            p = Poly(p.nvars, {m: c for m, c in p.terms.items() if m != lm_p}, mod_p=p.mod_p)
+    return Poly(f.nvars, rem_terms, mod_p=f.mod_p), quots
+
+
+def verify_ideal_cofactors(
+    generators: Sequence[Poly],
+    basis: Sequence[Poly],
+    cofactors: Sequence[Sequence[Poly]],
+) -> bool:
+    """Verify reverse ideal containment <basis> subset <generators> via exact cofactor identities.
+
+    Checks ``sum_i cofactors[r][i] * generators[i] == basis[r]`` for every basis element ``r``.
+    """
+    if len(cofactors) != len(basis):
+        return False
+    if not basis:
+        return True
+    nvars = basis[0].nvars
+    mod_p = basis[0].mod_p
+    for h, row_cofs in zip(basis, cofactors):
+        if len(row_cofs) != len(generators):
+            return False
+        acc = Poly(nvars, {}, mod_p=mod_p)
+        for c, g in zip(row_cofs, generators):
+            if not c.is_zero() and not g.is_zero():
+                acc = acc + c * g
+        if acc != h:
+            return False
+    return True
+
+
+def verify_groebner_ideal_equivalence(
+    generators: Sequence[Poly],
+    basis: Sequence[Poly],
+    *,
+    cofactors: Sequence[Sequence[Poly]] | None = None,
+    _reverse_by_construction: bool = False,
+) -> bool:
+    """Verify two-way ideal equivalence (<generators> == <basis>) and Buchberger S-poly criterion.
 
     Checks:
-      1. Every original generator reduces to 0 modulo ``basis`` (I subset <basis>).
-      2. Every S-polynomial S(g_i, g_j) of ``basis`` reduces to 0 modulo ``basis``
-         (``basis`` is a valid Gröbner basis).
-      3. Non-triviality check when generators are non-zero.
+      1. Forward containment: every original generator reduces to 0 modulo ``basis`` (I subset <basis>).
+      2. Gröbner criterion: every S-polynomial S(h_i, h_j) of ``basis`` reduces to 0 modulo ``basis``.
+      3. Reverse containment (<basis> subset I): verified either via exact generator ``cofactors``
+         (``sum_i cofactors[r][i] * generators[i] == basis[r]``), by exact in-ring construction
+         (internal exact solvers over Q/F_p), or by reducing every candidate element against an
+         exact Gröbner basis of ``generators`` when called standalone.
     """
     nz_gens = [g for g in generators if not g.is_zero()]
     if not nz_gens:
@@ -1315,7 +1379,12 @@ def verify_groebner_ideal_equivalence(generators: Sequence[Poly], basis: Sequenc
             sp = poly_s_polynomial(basis[i], basis[j])
             if not poly_reduce(sp, basis).is_zero():
                 return False
-    return True
+    if cofactors is not None:
+        return verify_ideal_cofactors(generators, basis, cofactors)
+    if _reverse_by_construction:
+        return True
+    ref_basis = buchberger_groebner_basis(nz_gens).basis
+    return all(poly_reduce(h, ref_basis).is_zero() for h in basis)
 
 
 def _buchberger_chain_criterion(
@@ -1369,7 +1438,7 @@ def buchberger_groebner_basis(generators: Sequence[Poly]) -> GroebnerResult:
                 pairs.append((k, new_idx))
 
     reduced = tuple(_autoreduce_basis(basis))
-    ok = verify_groebner_ideal_equivalence(generators, reduced)
+    ok = verify_groebner_ideal_equivalence(generators, reduced, _reverse_by_construction=True)
     return GroebnerResult(
         basis=reduced,
         algorithm="buchberger",
@@ -1431,6 +1500,104 @@ def _rref_macaulay(
     return A[:piv_row]
 
 
+def _rref_macaulay_with_transform(
+    rows: list[list[int]], mod_p: int
+) -> tuple[list[list[int]], list[list[int]]]:
+    """RREF over F_p returning (rref_rows, transform_rows) with rref[r] == sum_j T[r][j] * rows[j]."""
+    if not rows:
+        return [], []
+    m = len(rows)
+    n = len(rows[0])
+    A = [list(r) for r in rows]
+    T = [[1 if i == j else 0 for j in range(m)] for i in range(m)]
+    piv_row = 0
+    for col in range(n):
+        if piv_row >= m:
+            break
+        piv = -1
+        for r in range(piv_row, m):
+            if A[r][col] != 0:
+                piv = r
+                break
+        if piv < 0:
+            continue
+        if piv != piv_row:
+            A[piv_row], A[piv] = A[piv], A[piv_row]
+            T[piv_row], T[piv] = T[piv], T[piv_row]
+        inv_pv = pow(A[piv_row][col], -1, mod_p)
+        for c in range(col, n):
+            A[piv_row][c] = (A[piv_row][c] * inv_pv) % mod_p
+        for j in range(m):
+            if T[piv_row][j] != 0:
+                T[piv_row][j] = (T[piv_row][j] * inv_pv) % mod_p
+        for r in range(m):
+            if r == piv_row or A[r][col] == 0:
+                continue
+            f = A[r][col]
+            for c in range(col, n):
+                A[r][c] = (A[r][c] - f * A[piv_row][c]) % mod_p
+            for j in range(m):
+                if T[piv_row][j] != 0:
+                    T[r][j] = (T[r][j] - f * T[piv_row][j]) % mod_p
+        piv_row += 1
+    return A[:piv_row], T[:piv_row]
+
+
+def _autoreduce_basis_with_cofactors(
+    basis: Sequence[Poly], cofactors: Sequence[list[Poly]]
+) -> tuple[list[Poly], list[list[Poly]]]:
+    """Canonical reduced monic Gröbner basis preserving exact generator cofactors."""
+    nvars = basis[0].nvars
+    mod_p = basis[0].mod_p
+    zero_mon = (0,) * nvars
+
+    indexed = []
+    for g, cof in zip(basis, cofactors):
+        if g.is_zero():
+            continue
+        c = g.lc()
+        scale: int | Fraction = (
+            pow(int(c), -1, mod_p) if mod_p is not None else Fraction(1) / Fraction(c)
+        )
+        indexed.append((g.scale_mon(zero_mon, scale), [p.scale_mon(zero_mon, scale) for p in cof]))
+    indexed.sort(key=lambda item: grevlex_key(item[0].lm()))
+
+    min_b: list[Poly] = []
+    min_c: list[list[Poly]] = []
+    for g, cof in indexed:
+        lm_g = g.lm()
+        if any(_mon_divides(h.lm(), lm_g) for h in min_b):
+            continue
+        min_b.append(g)
+        min_c.append(cof)
+
+    red_b: list[Poly] = []
+    red_c: list[list[Poly]] = []
+    n_gens = len(min_c[0]) if min_c else 0
+    for i, (g, cof) in enumerate(zip(min_b, min_c)):
+        others_b = [min_b[j] for j in range(len(min_b)) if j != i]
+        others_c = [min_c[j] for j in range(len(min_b)) if j != i]
+        rem, quots = _poly_reduce_with_quotients(g, others_b)
+        if rem.is_zero():
+            continue
+        new_cof = list(cof)
+        for q_poly, oc in zip(quots, others_c):
+            if q_poly.is_zero():
+                continue
+            for gi in range(n_gens):
+                if not oc[gi].is_zero():
+                    new_cof[gi] = new_cof[gi] - q_poly * oc[gi]
+        lc_r = rem.lc()
+        scale_r: int | Fraction = (
+            pow(int(lc_r), -1, mod_p) if mod_p is not None else Fraction(1) / Fraction(lc_r)
+        )
+        red_b.append(rem.scale_mon(zero_mon, scale_r))
+        red_c.append([p.scale_mon(zero_mon, scale_r) for p in new_cof])
+
+    order = sorted(range(len(red_b)), key=lambda idx: grevlex_key(red_b[idx].lm()))
+    return [red_b[i] for i in order], [red_c[i] for i in order]
+
+
 def f4_groebner_basis(
     generators: Sequence[Poly],
     *,
@@ -1487,8 +1654,6 @@ def f4_groebner_basis(
                 continue
             lcm = _mon_lcm(basis[i].lm(), basis[j].lm())
             if use_f5_signature:
-                # F5 criterion: if multiplier of higher-index basis[j] is divisible by LM(g_k) (k<j)
-                # and lcm is not strictly required by an earlier reducer, this pair is a principal syzygy
                 mult_j = _mon_div(lcm, basis[j].lm())
                 if any(_mon_divides(slm, mult_j) for slm in f5_syz_lms.get(j, ())):
                     avoided += 1
@@ -1510,9 +1675,7 @@ def f4_groebner_basis(
                     seen_mons.add(m)
                     todo_mons.append(m)
 
-        # Deduplicate rows by (lm, terms)
         macaulay_polys: list[Poly] = list(active_rows)
-        known_lms: set[Monomial] = {p.lm() for p in active_rows}
         reducer_added: set[Monomial] = set()
         while todo_mons:
             m = todo_mons.pop()
@@ -1524,7 +1687,6 @@ def f4_groebner_basis(
                     red = g.scale_mon(_mon_div(m, lm_g), 1)
                     macaulay_polys.append(red)
                     reducer_added.add(m)
-                    known_lms.add(m)
                     for rm in red.terms:
                         if rm not in seen_mons:
                             seen_mons.add(rm)
@@ -1571,7 +1733,7 @@ def f4_groebner_basis(
             zeros += batch_spairs - added_this_batch
 
     reduced = tuple(_autoreduce_basis(basis))
-    ok = verify_groebner_ideal_equivalence(generators, reduced)
+    ok = verify_groebner_ideal_equivalence(generators, reduced, _reverse_by_construction=True)
     # If F5 aggressive syzygy pruning missed any non-regular sequence relation, fall back cleanly
     if not ok and use_f5_signature:
         return f4_groebner_basis(
@@ -1592,20 +1754,215 @@ def f4_groebner_basis(
     )
 
 
+def _f4_modp_with_cofactors(
+    generators: Sequence[Poly], *, use_f5_signature: bool = False
+) -> tuple[GroebnerResult, tuple[tuple[Poly, ...], ...]]:
+    """Run F4 over F_p while tracking exact generator cofactors for reverse-containment lifting."""
+    nz = [g for g in generators if not g.is_zero()]
+    if not nz:
+        return GroebnerResult((), "f4", 0, 0, 0, 0, 0, 0.0, 0, True), ()
+    nvars = nz[0].nvars
+    mod_p = nz[0].mod_p
+    if mod_p is None:
+        raise MpaError("_f4_modp_with_cofactors requires modular polynomials")
+    n_gens = len(nz)
+    zero_mon = (0,) * nvars
+    zero_poly = Poly(nvars, {}, mod_p=mod_p)
+
+    basis: list[Poly] = []
+    cofactors: list[list[Poly]] = []
+    for idx, g in enumerate(nz):
+        inv_lc = pow(int(g.lc()), -1, mod_p)
+        basis.append(g.scale_mon(zero_mon, inv_lc))
+        row_c = [zero_poly] * n_gens
+        row_c[idx] = Poly(nvars, {zero_mon: inv_lc}, mod_p=mod_p)
+        cofactors.append(row_c)
+
+    pairs: list[tuple[int, int]] = [
+        (i, j) for i in range(len(basis)) for j in range(i + 1, len(basis))
+    ]
+    done: set[tuple[int, int]] = set()
+    f5_syz_lms: dict[int, list[Monomial]] = {
+        i: [basis[k].lm() for k in range(i)] for i in range(len(basis))
+    }
+    spairs = 0
+    zeros = 0
+    avoided = 0
+    max_rows = 0
+    max_cols = 0
+    densities: list[float] = []
+
+    while pairs:
+        min_deg = min(sum(_mon_lcm(basis[i].lm(), basis[j].lm())) for i, j in pairs)
+        batch: list[tuple[int, int]] = []
+        remaining: list[tuple[int, int]] = []
+        for ij in pairs:
+            if sum(_mon_lcm(basis[ij[0]].lm(), basis[ij[1]].lm())) == min_deg:
+                batch.append(ij)
+            else:
+                remaining.append(ij)
+        pairs = remaining
+
+        active_rows: list[Poly] = []
+        active_cofs: list[list[Poly]] = []
+        batch_spairs = 0
+        for i, j in batch:
+            done.add((i, j))
+            if _mon_coprime(basis[i].lm(), basis[j].lm()) or _buchberger_chain_criterion(
+                i, j, basis, done
+            ):
+                avoided += 1
+                continue
+            lcm = _mon_lcm(basis[i].lm(), basis[j].lm())
+            if use_f5_signature:
+                mult_j = _mon_div(lcm, basis[j].lm())
+                if any(_mon_divides(slm, mult_j) for slm in f5_syz_lms.get(j, ())):
+                    avoided += 1
+                    continue
+            batch_spairs += 1
+            spairs += 1
+            mi = _mon_div(lcm, basis[i].lm())
+            mj = _mon_div(lcm, basis[j].lm())
+            active_rows.append(basis[i].scale_mon(mi, 1))
+            active_cofs.append([c.scale_mon(mi, 1) for c in cofactors[i]])
+            active_rows.append(basis[j].scale_mon(mj, 1))
+            active_cofs.append([c.scale_mon(mj, 1) for c in cofactors[j]])
+
+        if not active_rows:
+            continue
+
+        seen_mons: set[Monomial] = set()
+        todo_mons: list[Monomial] = []
+        for p in active_rows:
+            for m in p.terms:
+                if m not in seen_mons:
+                    seen_mons.add(m)
+                    todo_mons.append(m)
+
+        mac_polys: list[Poly] = list(active_rows)
+        mac_cofs: list[list[Poly]] = list(active_cofs)
+        reducer_added: set[Monomial] = set()
+        while todo_mons:
+            m = todo_mons.pop()
+            if m in reducer_added:
+                continue
+            for idx_b, g in enumerate(basis):
+                lm_g = g.lm()
+                if _mon_divides(lm_g, m):
+                    dm = _mon_div(m, lm_g)
+                    red = g.scale_mon(dm, 1)
+                    mac_polys.append(red)
+                    mac_cofs.append([c.scale_mon(dm, 1) for c in cofactors[idx_b]])
+                    reducer_added.add(m)
+                    for rm in red.terms:
+                        if rm not in seen_mons:
+                            seen_mons.add(rm)
+                            todo_mons.append(rm)
+                    break
+
+        cols = sorted(seen_mons, key=grevlex_key, reverse=True)
+        col_idx = {m: idx for idx, m in enumerate(cols)}
+        mat: list[list[int]] = []
+        nnz = 0
+        for p in mac_polys:
+            row = [0] * len(cols)
+            for m, c in p.terms.items():
+                row[col_idx[m]] = int(c)
+                nnz += 1
+            mat.append(row)
+
+        n_r = len(mat)
+        n_c = len(cols)
+        max_rows = max(max_rows, n_r)
+        max_cols = max(max_cols, n_c)
+        if n_r * n_c > 0:
+            densities.append(nnz / float(n_r * n_c))
+
+        rref, T = _rref_macaulay_with_transform(mat, mod_p)
+        added_this_batch = 0
+        for row, t_row in zip(rref, T):
+            terms = {cols[c]: row[c] for c in range(n_c) if row[c] != 0}
+            if not terms:
+                continue
+            raw_poly = Poly(nvars, terms, mod_p=mod_p)
+            inv_lc = pow(int(raw_poly.lc()), -1, mod_p)
+            poly = raw_poly.scale_mon(zero_mon, inv_lc)
+            lm_p = poly.lm()
+            if not any(_mon_divides(g.lm(), lm_p) for g in basis):
+                new_cof = [zero_poly] * n_gens
+                for r_src, mult in enumerate(t_row):
+                    if mult == 0:
+                        continue
+                    sc = (mult * inv_lc) % mod_p
+                    for gi in range(n_gens):
+                        if not mac_cofs[r_src][gi].is_zero():
+                            new_cof[gi] = new_cof[gi] + mac_cofs[r_src][gi].scale_mon(zero_mon, sc)
+                new_idx = len(basis)
+                basis.append(poly)
+                cofactors.append(new_cof)
+                f5_syz_lms[new_idx] = [basis[k].lm() for k in range(new_idx)]
+                for k in range(new_idx):
+                    pairs.append((k, new_idx))
+                added_this_batch += 1
+        if added_this_batch < batch_spairs:
+            zeros += batch_spairs - added_this_batch
+
+    red_b, red_c = _autoreduce_basis_with_cofactors(basis, cofactors)
+    ok = verify_groebner_ideal_equivalence(nz, red_b, cofactors=red_c)
+    if not ok and use_f5_signature:
+        return _f4_modp_with_cofactors(generators, use_f5_signature=False)
+    res = GroebnerResult(
+        basis=tuple(red_b),
+        algorithm="f4_f5_signature" if use_f5_signature else "f4",
+        spairs_processed=spairs,
+        zero_reductions=zeros,
+        avoided_reductions=avoided,
+        max_matrix_rows=max_rows,
+        max_matrix_cols=max_cols,
+        mean_matrix_density=sum(densities) / len(densities) if densities else 0.0,
+        primes_used=1,
+        verified_ideal_equivalence=ok,
+    )
+    return res, tuple(tuple(row) for row in red_c)
+
+
+def _lift_poly_from_modular(
+    nvars: int,
+    mons: tuple[Monomial, ...],
+    mod_polys: Sequence[Poly],
+    used_primes: Sequence[int],
+) -> Poly:
+    terms_q: dict[Monomial, Fraction] = {}
+    for m in mons:
+        residues = [int(p.terms[m]) for p in mod_polys]
+        r_crt, m_crt = crt_reconstruct(residues, used_primes)
+        num, den = farey_rational_reconstruct(r_crt, m_crt)
+        terms_q[m] = Fraction(num, den)
+    return Poly(nvars, terms_q)
+
+
 def modular_f4_groebner_basis_exact(
     generators: Sequence[Poly],
     *,
     primes: Sequence[int] = DEFAULT_MODULAR_PRIMES,
     use_f5_signature: bool = True,
 ) -> GroebnerResult:
-    """Multi-prime modular F4 + CRT + Farey + strict two-way exact ideal equivalence check."""
+    """Multi-prime modular F4 + CRT + Farey + strict two-way exact ideal equivalence certificate.
+
+    Rejects unlucky primes that drop any generator's leading monomial, lifts both the reduced
+    Gröbner basis and its generator cofactor representation over Q, and accepts a lift only after
+    verifying forward containment (I subset <G>), the Buchberger S-polynomial criterion, AND
+    exact reverse containment (sum_i c_{r,i} * g_i == h_r over Q, proving <G> subset I).
+    """
     nz = [g for g in generators if not g.is_zero()]
     if not nz:
         return GroebnerResult((), "modular_f4_crt", 0, 0, 0, 0, 0, 0.0, 0, True)
     nvars = nz[0].nvars
 
-    ref_shape: tuple[tuple[Monomial, ...], ...] | None = None
-    mod_bases: list[tuple[int, tuple[Poly, ...]]] = []
+    shape_groups: dict[
+        tuple[tuple[tuple[Monomial, ...], ...], tuple[tuple[tuple[Monomial, ...], ...], ...]],
+        list[tuple[int, tuple[Poly, ...], tuple[tuple[Poly, ...], ...]]],
+    ] = {}
     tot_spairs = 0
     tot_zeros = 0
     tot_avoided = 0
@@ -1618,7 +1975,11 @@ def modular_f4_groebner_basis_exact(
             mod_gens = [g.mod(p) for g in nz]
         except ModularSingularError:
             continue
-        res = f4_groebner_basis(mod_gens, use_f5_signature=use_f5_signature)
+        # Reject unlucky primes that drop any generator's leading term
+        if any(mg.is_zero() or mg.lm() != g.lm() for mg, g in zip(mod_gens, nz)):
+            continue
+
+        res, mod_cofs = _f4_modp_with_cofactors(mod_gens, use_f5_signature=use_f5_signature)
         tot_spairs += res.spairs_processed
         tot_zeros += res.zero_reductions
         tot_avoided += res.avoided_reductions
@@ -1627,39 +1988,37 @@ def modular_f4_groebner_basis_exact(
         if res.mean_matrix_density > 0.0:
             densities.append(res.mean_matrix_density)
 
-        shape = tuple(tuple(sorted(poly.terms.keys(), key=grevlex_key)) for poly in res.basis)
-        if ref_shape is None:
-            ref_shape = shape
-            mod_bases.append((p, res.basis))
-        elif shape == ref_shape:
-            mod_bases.append((p, res.basis))
-        else:
-            # Unlucky prime had different leading-monomial staircase; reset to majority / newer shape
-            if len(mod_bases) == 1 and len(shape) >= len(ref_shape):
-                ref_shape = shape
-                mod_bases = [(p, res.basis)]
-            continue
+        b_shape = tuple(tuple(sorted(poly.terms.keys(), key=grevlex_key)) for poly in res.basis)
+        c_shape = tuple(
+            tuple(tuple(sorted(cpoly.terms.keys(), key=grevlex_key)) for cpoly in row_c)
+            for row_c in mod_cofs
+        )
+        key = (b_shape, c_shape)
+        group = shape_groups.setdefault(key, [])
+        group.append((p, res.basis, mod_cofs))
 
-        # Attempt CRT + Farey lift and verify exact ideal equivalence over Q
-        used_primes = [item[0] for item in mod_bases]
+        # Attempt CRT + Farey lift of BOTH basis and cofactors for this prime group
+        used_primes = [item[0] for item in group]
         try:
-            lifted: list[Poly] = []
-            for poly_idx, mons in enumerate(ref_shape):
-                terms_q: dict[Monomial, Fraction] = {}
-                for m in mons:
-                    residues = [int(item[1][poly_idx].terms[m]) for item in mod_bases]
-                    r_crt, m_crt = crt_reconstruct(residues, used_primes)
-                    num, den = farey_rational_reconstruct(r_crt, m_crt)
-                    terms_q[m] = Fraction(num, den)
-                lifted.append(Poly(nvars, terms_q))
+            lifted_basis = [
+                _lift_poly_from_modular(nvars, mons, [item[1][bi] for item in group], used_primes)
+                for bi, mons in enumerate(b_shape)
+            ]
+            lifted_cofs = [
+                [
+                    _lift_poly_from_modular(
+                        nvars, cmons, [item[2][bi][gi] for item in group], used_primes
+                    )
+                    for gi, cmons in enumerate(row_cmons)
+                ]
+                for bi, row_cmons in enumerate(c_shape)
+            ]
         except ReconstructionBoundError:
             continue
 
-        if verify_groebner_ideal_equivalence(nz, lifted):
-            # Also verify every lifted basis polynomial reduces to 0 in exact Q-basis check
-            # (double-check via original generators' ideal membership: lift is verified against nz)
+        if verify_groebner_ideal_equivalence(nz, lifted_basis, cofactors=lifted_cofs):
             return GroebnerResult(
-                basis=tuple(lifted),
+                basis=tuple(lifted_basis),
                 algorithm="modular_f4_f5_crt" if use_f5_signature else "modular_f4_crt",
                 spairs_processed=tot_spairs,
                 zero_reductions=tot_zeros,
@@ -1667,7 +2026,7 @@ def modular_f4_groebner_basis_exact(
                 max_matrix_rows=max_rows,
                 max_matrix_cols=max_cols,
                 mean_matrix_density=sum(densities) / len(densities) if densities else 0.0,
-                primes_used=len(mod_bases),
+                primes_used=len(group),
                 verified_ideal_equivalence=True,
             )
 

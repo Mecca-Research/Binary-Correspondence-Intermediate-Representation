@@ -308,6 +308,24 @@ def test_mpa3_f4_groebner_and_mpa8_rewrites() -> None:
     assert r_mod.verified_ideal_equivalence
     assert r_buch.basis == r_f4.basis == r_f5.basis == r_mod.basis
 
+    # Reverse ideal containment & unlucky-prime regression: p*x + 1 must NEVER lift to unit basis [1]
+    from bcir.kbcir.mpa import DEFAULT_MODULAR_PRIMES, verify_groebner_ideal_equivalence
+
+    p_unlucky = DEFAULT_MODULAR_PRIMES[0]
+    g_unlucky = Poly(1, {(1,): p_unlucky, (0,): 1})
+    unit_basis = [Poly(1, {(0,): 1})]
+    assert not verify_groebner_ideal_equivalence([g_unlucky], unit_basis)
+    r_unl = modular_f4_groebner_basis_exact([g_unlucky])
+    assert r_unl.verified_ideal_equivalence
+    assert r_unl.basis == (Poly(1, {(1,): 1, (0,): Fraction(1, p_unlucky)}),)
+
+    # Unlucky prime without leading-term drop: g1 = x + y, g2 = x + (1 + p)*y -> exact basis [x, y]
+    g_a = Poly(2, {(1, 0): 1, (0, 1): 1})
+    g_b = Poly(2, {(1, 0): 1, (0, 1): 1 + p_unlucky})
+    r_unl2 = modular_f4_groebner_basis_exact([g_a, g_b])
+    assert r_unl2.verified_ideal_equivalence
+    assert r_unl2.basis == (Poly(2, {(0, 1): 1}), Poly(2, {(1, 0): 1}))
+
     # MPA-8: Valid vs invalid algebraic rewrite certification (zero false certifications)
     # Valid: (x + y)^2 - (x - y)^2 == 4*x*y modulo empty ideal
     lhs_ok = Poly(2, {(2, 0): 1, (1, 1): 2, (0, 2): 1}) - Poly(
