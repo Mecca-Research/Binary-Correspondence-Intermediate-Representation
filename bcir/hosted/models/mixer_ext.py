@@ -376,17 +376,24 @@ class PrecisionPolicy:
         )
 
     def to_c(self) -> _PrecPolicy:
-        for name in (self.attn_fwd_gemm, self.attn_bwd_gemm, self.mlp_fwd_gemm, self.mlp_bwd_gemm,
-                     self.head_gemm):
+        for name in (
+            self.attn_fwd_gemm,
+            self.attn_bwd_gemm,
+            self.mlp_fwd_gemm,
+            self.mlp_bwd_gemm,
+            self.head_gemm,
+        ):
             if name not in GEMM_KINDS:
                 raise ValueError(f"unknown gemm kind {name!r}")
         if self.opt_kind not in OPTIMIZER_KINDS:
             raise ValueError(f"unknown opt_kind {self.opt_kind!r}")
         if self.fp64_guard_mode not in FP64_GUARD_MODES:
             raise ValueError(f"unknown fp64_guard_mode {self.fp64_guard_mode!r}")
-        for name, table, what in ((self.attn_core, ATTN_CORES, "attn_core"),
-                                  (self.delta_core, DELTA_CORES, "delta_core"),
-                                  (self.ffn_core, FFN_CORES, "ffn_core")):
+        for name, table, what in (
+            (self.attn_core, ATTN_CORES, "attn_core"),
+            (self.delta_core, DELTA_CORES, "delta_core"),
+            (self.ffn_core, FFN_CORES, "ffn_core"),
+        ):
             if name not in table:
                 raise ValueError(f"unknown {what} {name!r}")
         return _PrecPolicy(
