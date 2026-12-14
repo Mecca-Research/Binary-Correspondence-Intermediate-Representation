@@ -89,6 +89,10 @@ INIT_POLICIES: dict[str, int] = {
     "mup_v1": 2,
 }
 
+ATTN_CORES: dict[str, int] = {"ref": 0, "bf16": 1}
+DELTA_CORES: dict[str, int] = {"ref": 0, "fast": 1}
+FFN_CORES: dict[str, int] = {"ref": 0, "exp": 1}
+
 FP64_GUARD_MODES: dict[str, int] = {
     "off": 0,
     "conditional": 1,
@@ -110,6 +114,11 @@ class _PrecPolicy(ct.Structure):
         ("softmax_logit_thresh", ct.c_double),
         ("wy_cond_thresh", ct.c_double),
         ("use_vdp_portable", ct.c_int),
+        # AMX port (ABI 6.1): zero keeps every ABI 6 value.
+        ("head_gemm", ct.c_int),
+        ("attn_core", ct.c_int),
+        ("delta_core", ct.c_int),
+        ("ffn_core", ct.c_int),
     ]
 
 
@@ -347,15 +356,39 @@ class PrecisionPolicy:
     softmax_logit_thresh: float = 25.0
     wy_cond_thresh: float = 0.0
     use_vdp_portable: bool = False
+    head_gemm: str = "fp32_kblock"
+    attn_core: str = "ref"
+    delta_core: str = "ref"
+    ffn_core: str = "ref"
+
+    @classmethod
+    def amx(cls) -> "PrecisionPolicy":
+        """bcir_prec_policy_amx: bf16 GEMMs everywhere, BF16 attention core, FAST delta, EXP SwiGLU."""
+        return cls(
+            attn_fwd_gemm="bf16_ndt",
+            attn_bwd_gemm="bf16_ndt",
+            mlp_fwd_gemm="bf16_ndt",
+            mlp_bwd_gemm="bf16_ndt",
+            head_gemm="bf16_ndt",
+            attn_core="bf16",
+            delta_core="fast",
+            ffn_core="exp",
+        )
 
     def to_c(self) -> _PrecPolicy:
-        for name in (self.attn_fwd_gemm, self.attn_bwd_gemm, self.mlp_fwd_gemm, self.mlp_bwd_gemm):
+        for name in (self.attn_fwd_gemm, self.attn_bwd_gemm, self.mlp_fwd_gemm, self.mlp_bwd_gemm,
+                     self.head_gemm):
             if name not in GEMM_KINDS:
                 raise ValueError(f"unknown gemm kind {name!r}")
         if self.opt_kind not in OPTIMIZER_KINDS:
             raise ValueError(f"unknown opt_kind {self.opt_kind!r}")
         if self.fp64_guard_mode not in FP64_GUARD_MODES:
             raise ValueError(f"unknown fp64_guard_mode {self.fp64_guard_mode!r}")
+        for name, table, what in ((self.attn_core, ATTN_CORES, "attn_core"),
+                                  (self.delta_core, DELTA_CORES, "delta_core"),
+                                  (self.ffn_core, FFN_CORES, "ffn_core")):
+            if name not in table:
+                raise ValueError(f"unknown {what} {name!r}")
         return _PrecPolicy(
             GEMM_KINDS[self.attn_fwd_gemm],
             GEMM_KINDS[self.attn_bwd_gemm],
@@ -367,6 +400,10 @@ class PrecisionPolicy:
             self.softmax_logit_thresh,
             self.wy_cond_thresh,
             1 if self.use_vdp_portable else 0,
+            GEMM_KINDS[self.head_gemm],
+            ATTN_CORES[self.attn_core],
+            DELTA_CORES[self.delta_core],
+            FFN_CORES[self.ffn_core],
         )
 
 

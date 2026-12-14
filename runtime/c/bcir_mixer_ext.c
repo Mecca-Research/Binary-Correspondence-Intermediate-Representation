@@ -101,6 +101,13 @@ typedef struct layer_act {
   float *gate, *up, *hidden;
 } layer_act;
 
+/* delta_core FAST forward scratch per (batch, head) task, in doubles. */
+#define CD_FAST_WS(dh, C) (5u * (C) * (dh) + (C) * (C))
+
+/* The forward's scans run on the pool a SCAN_CHUNK range at a time: each task its range's
+ * not-finite flag and the largest |x| over its finite elements, folded on the caller. A max is
+ * exact and order-free, so the telemetry and the verdict equal ABI 6's serial loops'. */
+#define SCAN_CHUNK 16384u
 struct bcir_ext_model {
   bcir_ext_spec sp;
   bcir_prec_policy pol;
@@ -157,6 +164,7 @@ struct bcir_ext_model {
   double *dn_work_dW;     /* [B*H*C*dh] */
   double *dn_work_dA;     /* [B*H*C*C] */
   double *dn_work_dg;     /* [B*H*C] */
+  double *cd_work_fast;   /* [B*H*CD_FAST_WS(dh, C)] delta_core FAST forward scratch */
 
   void *gemm_scratch;
   size_t gemm_scratch_bytes;
@@ -167,6 +175,10 @@ struct bcir_ext_model {
   size_t att16_ws_bytes;
   float *mla_qf, *mla_kf, *mla_vf, *mla_yf, *mla_dqf, *mla_dkf, *mla_dvf;
   double *ce_row_loss;    /* [N] */
+  /* The forward's finiteness and |activation| telemetry scans, per task of SCAN_CHUNK floats. */
+  float *scan_max;
+  unsigned char *scan_bad;
+  size_t scan_tasks;
 };
 
 static int add_tensor(bcir_ext_model *m, bcir_init_tensor_desc **idescs_p, size_t *cap,
@@ -385,6 +397,8 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
     return NULL;
   }
   if (pol && (pol->attn_core < BCIR_ATTN_CORE_REF || pol->attn_core > BCIR_ATTN_CORE_BF16 ||
+              pol->delta_core < BCIR_DELTA_CORE_REF || pol->delta_core > BCIR_DELTA_CORE_FAST ||
+              pol->ffn_core < BCIR_FFN_CORE_REF || pol->ffn_core > BCIR_FFN_CORE_EXP ||
               pol->head_gemm < 0 || pol->head_gemm >= BCIR_GEMM_KIND_COUNT)) {
     return NULL;
   }
@@ -780,6 +794,10 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       m->dn_work_Shist = (double *)bcir_aligned_calloc64(B * H * (C + 1u) * dh * dh, sizeof(double));
       m->dn_work_dP = (double *)bcir_aligned_calloc64(B * H * dh * dh, sizeof(double));
       scr_b += B * H * ((C + 2u) * dh * dh) * sizeof(double);
+      if (m->pol.delta_core == BCIR_DELTA_CORE_FAST) {
+        m->cd_work_fast = (double *)bcir_aligned_calloc64(B * H * CD_FAST_WS(dh, C), sizeof(double));
+        scr_b += B * H * CD_FAST_WS(dh, C) * sizeof(double);
+      }
     }
     if (has_gdn2) {
       m->d_e = (float *)bcir_aligned_calloc64(N * d, 4u);
@@ -850,6 +868,14 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
   }
   m->ce_row_loss = (double *)bcir_aligned_calloc64(N, sizeof(double));
   scr_b += N * sizeof(double);
+  {
+    size_t big = N * max_sz(m->sp.width, m->sp.vocab);
+    m->scan_tasks = (big + SCAN_CHUNK - 1u) / SCAN_CHUNK;
+    m->scan_max = (float *)bcir_aligned_calloc64(m->scan_tasks, sizeof(float));
+    m->scan_bad = (unsigned char *)bcir_aligned_calloc64(m->scan_tasks, 1u);
+    if (!m->ce_row_loss || !m->scan_max || !m->scan_bad) { bcir_ext_destroy(m); return NULL; }
+    scr_b += m->scan_tasks * (sizeof(float) + 1u);
+  }
 
   m->mem.n_params = m->n_params;
   m->mem.weight_bytes = m->n_params * 4u;
@@ -924,12 +950,13 @@ void bcir_ext_destroy(bcir_ext_model *m) {
   bcir_aligned_free64(m->dn_work_A); bcir_aligned_free64(m->dn_work_qS);
   bcir_aligned_free64(m->dn_work_Shist); bcir_aligned_free64(m->dn_work_dP);
   bcir_aligned_free64(m->dn_work_dW); bcir_aligned_free64(m->dn_work_dA);
-  bcir_aligned_free64(m->dn_work_dg);
+  bcir_aligned_free64(m->dn_work_dg); bcir_aligned_free64(m->cd_work_fast);
   bcir_aligned_free64(m->gemm_scratch);
   bcir_aligned_free64(m->att16_ws);
   bcir_aligned_free64(m->mla_qf); bcir_aligned_free64(m->mla_kf); bcir_aligned_free64(m->mla_vf);
   bcir_aligned_free64(m->mla_yf); bcir_aligned_free64(m->mla_dqf); bcir_aligned_free64(m->mla_dkf);
   bcir_aligned_free64(m->mla_dvf); bcir_aligned_free64(m->ce_row_loss);
+  bcir_aligned_free64(m->scan_max); bcir_aligned_free64(m->scan_bad);
   ext_dealloc(m);
 }
 
@@ -1823,6 +1850,7 @@ typedef struct cdelta_fwd_ctx {
   double *work_S, *work_g, *work_gam, *work_A, *work_qS;
   double *max_off;
   uint64_t *wy_cnt;
+  double *work_fast; /* delta_core FAST only: [B*H*(dh*C + 2*dh + C)] */
 } cdelta_fwd_ctx;
 
 static void cdelta_wy_fwd_worker(void *vctx, size_t task) {
@@ -2036,6 +2064,565 @@ static void cdelta_wy_bwd_worker(void *vctx, size_t task) {
         else dbeta_sum += db_a;
       }
       if (!c->is_gdn2) c->db_pre[ti * H + h] = (float)(dbeta_sum * bi_s * (1.0 - bi_s));
+    }
+  }
+}
+
+/* ---------- delta_core FAST: the same FP64 recurrence laid out for the vector units ----------
+ * Forward, per chunk of Lc rows, with Bk[i][a] = b_i[a] k_i[a] exp(g[i,a]), Qg[i][a] = q_i[a] exp(g[i,a])
+ * and KgT[a][j] = k_j[a] exp(-g[j,a]):
+ *   KS = Bk Sp, A = Bk KgT (j < i used), QK = Qg KgT (j <= i used), Y = Qg Sp + tril(QK) W,
+ *   W_i = w_i v_i - KS_i - sum_{j<i} A[i,j] W_j (row by row), S_end = gam_last Sp + Fk W.
+ * Every product goes through cd_gemm, which sums each output element over k in ascending order, one
+ * rounded multiply and one rounded add per term, as the REF loops do: KS, Qg Sp and the W solve match
+ * REF bit for bit; only the factored decay exp(g_i) * exp(-g_j) (REF: exp(g_i - g_j)) moves A, QK and
+ * S_end by an ulp or so. The factoring needs exp(-g) finite: a chunk whose cumulative decay reaches
+ * CD_FAST_GMIN nats on any channel builds A, QK and Fk with REF's per-term exp() instead.
+ * Backward: REF's replay and reverse sweep, each row reduction split over CD_LANES fixed lanes folded
+ * in a fixed tree, the row passes fused, and the replay checkpointed every CD_SEG steps so the live
+ * states fit in L2. Every kernel has an AVX-512 instance (chosen at run time, as bcir_tensor.c does)
+ * and a portable instance doing the same IEEE operations in the same order: the same bits on every
+ * instance and thread count. */
+#define CD_FAST_GMIN (-300.0)
+#define CD_LANES 8
+#define CD_SEG 8
+#define CD_TM 4
+#define CD_TN 16
+
+static inline double cd_fold8(const double *l) {
+  return ((l[0] + l[1]) + (l[2] + l[3])) + ((l[4] + l[5]) + (l[6] + l[7]));
+}
+
+/* ---- portable instances ---- */
+/* O[i][n] = (acc ? O[i][n] : 0) + sum_{k < kend(i)} L[i][k] * R[k][n], k ascending; kend(i) = K, or
+ * min(K, i + 1) when tri is set (the causal mask k <= i). */
+static void cd_gemm_c(size_t M, size_t N, size_t K, const double *L, size_t ldl, const double *R, size_t ldr,
+                      double *O, size_t ldo, int acc, int tri) {
+  for (size_t i = 0; i < M; ++i) {
+    size_t kend = tri ? ((i + 1u < K) ? (i + 1u) : K) : K;
+    double *Oi = O + i * ldo;
+    if (!acc) for (size_t n = 0; n < N; ++n) Oi[n] = 0.0;
+    for (size_t k = 0; k < kend; ++k) {
+      double l = L[i * ldl + k];
+      const double *Rk = R + k * ldr;
+      for (size_t n = 0; n < N; ++n) Oi[n] += l * Rk[n];
+    }
+  }
+}
+static void cd_axpy_neg_c(size_t n, double a, const double *x, double *y) {
+  for (size_t d = 0; d < n; ++d) y[d] -= a * x[d];
+}
+/* S'[d] = al * S[d] + k * W[d] */
+static void cd_replay_row_c(size_t n, double al, double k, const double *S, const double *W, double *So) {
+  for (size_t d = 0; d < n; ++d) So[d] = al * S[d] + k * W[d];
+}
+/* dq = <Sc, dy>; dS += q dy; dk1 = <dS, W>; dW += k dS (lanes d % 8) */
+static void cd_bwd_row1_c(size_t n, double qa, double ka, const double *Sc, const double *dy, const double *W,
+                          double *dS, double *dW, double *out_dq, double *out_dk1) {
+  double lq[CD_LANES] = { 0 }, lk[CD_LANES] = { 0 };
+  for (size_t d = 0; d < n; ++d) {
+    size_t u = d % CD_LANES;
+    lq[u] += Sc[d] * dy[d];
+    double ds = dS[d] + qa * dy[d];
+    dS[d] = ds;
+    lk[u] += ds * W[d];
+    dW[d] += ka * ds;
+  }
+  *out_dq = cd_fold8(lq);
+  *out_dk1 = cd_fold8(lk);
+}
+/* de -= <al * Sp, dW>; dp = dS - e dW; da += <dp, Sp>; dS = al * dp */
+static void cd_bwd_row2_c(size_t n, double al, double ea, const double *Sp, const double *dW, double *dS,
+                          double *out_de, double *out_da) {
+  double le[CD_LANES] = { 0 }, la[CD_LANES] = { 0 };
+  for (size_t d = 0; d < n; ++d) {
+    size_t u = d % CD_LANES;
+    double sp = Sp[d];
+    le[u] -= (al * sp) * dW[d];
+    double dp = dS[d] - ea * dW[d];
+    la[u] += dp * sp;
+    dS[d] = al * dp;
+  }
+  *out_de = cd_fold8(le);
+  *out_da = cd_fold8(la);
+}
+
+/* Matrix forms: every row a of a dh x dh state, row by row in order. */
+static void cd_replay_c(size_t n, const double *al, const double *k, const double *S, const double *W, double *So) {
+  for (size_t a = 0; a < n; ++a) cd_replay_row_c(n, al[a], k[a], S + a * n, W, So + a * n);
+}
+static void cd_bwd_pass1_c(size_t n, const double *q, const double *k, const double *Sc, const double *dy,
+                           const double *W, double *dS, double *dW, double *dq, double *dk1) {
+  for (size_t a = 0; a < n; ++a) cd_bwd_row1_c(n, q[a], k[a], Sc + a * n, dy, W, dS + a * n, dW, &dq[a], &dk1[a]);
+}
+static void cd_bwd_pass2_c(size_t n, const double *al, const double *e, const double *Sp, const double *dW,
+                           double *dS, double *de, double *da) {
+  for (size_t a = 0; a < n; ++a) cd_bwd_row2_c(n, al[a], e[a], Sp + a * n, dW, dS + a * n, &de[a], &da[a]);
+}
+
+/* ---- AVX-512 instances (same operations, same order) ---- */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(BCIR_MIXER_EXT_NO_AVX512)
+#define CD_HAVE_AVX512 1
+#include <immintrin.h>
+#define CD_T __attribute__((target("avx512f")))
+CD_T static inline __mmask8 cd_m8(size_t r) { return (__mmask8)((1u << r) - 1u); }
+CD_T static void cd_gemm_v(size_t M, size_t N, size_t K, const double *L, size_t ldl, const double *R, size_t ldr,
+                           double *O, size_t ldo, int acc, int tri) {
+  for (size_t n0 = 0; n0 < N; n0 += CD_TN) {
+    size_t nr = (N - n0 < CD_TN) ? (N - n0) : CD_TN;
+    __mmask8 m0 = (nr >= 8u) ? (__mmask8)0xFF : cd_m8(nr);
+    __mmask8 m1 = (nr > 8u) ? cd_m8(nr - 8u) : (__mmask8)0;
+    size_t i0 = 0;
+    for (; i0 + CD_TM <= M; i0 += CD_TM) {
+      __m512d t00, t01, t10, t11, t20, t21, t30, t31;
+      double *O0 = O + i0 * ldo + n0, *O1 = O0 + ldo, *O2 = O1 + ldo, *O3 = O2 + ldo;
+      if (acc) {
+        t00 = _mm512_maskz_loadu_pd(m0, O0); t01 = _mm512_maskz_loadu_pd(m1, O0 + 8);
+        t10 = _mm512_maskz_loadu_pd(m0, O1); t11 = _mm512_maskz_loadu_pd(m1, O1 + 8);
+        t20 = _mm512_maskz_loadu_pd(m0, O2); t21 = _mm512_maskz_loadu_pd(m1, O2 + 8);
+        t30 = _mm512_maskz_loadu_pd(m0, O3); t31 = _mm512_maskz_loadu_pd(m1, O3 + 8);
+      } else {
+        t00 = t01 = t10 = t11 = t20 = t21 = t30 = t31 = _mm512_setzero_pd();
+      }
+      size_t kfull = tri ? ((i0 + 1u < K) ? (i0 + 1u) : K) : K;
+      const double *L0 = L + i0 * ldl, *L1 = L0 + ldl, *L2 = L1 + ldl, *L3 = L2 + ldl;
+      for (size_t k = 0; k < kfull; ++k) {
+        const double *Rk = R + k * ldr + n0;
+        __m512d r0 = _mm512_maskz_loadu_pd(m0, Rk), r1 = _mm512_maskz_loadu_pd(m1, Rk + 8);
+        __m512d l0 = _mm512_set1_pd(L0[k]), l1 = _mm512_set1_pd(L1[k]);
+        __m512d l2 = _mm512_set1_pd(L2[k]), l3 = _mm512_set1_pd(L3[k]);
+        t00 = _mm512_add_pd(t00, _mm512_mul_pd(l0, r0)); t01 = _mm512_add_pd(t01, _mm512_mul_pd(l0, r1));
+        t10 = _mm512_add_pd(t10, _mm512_mul_pd(l1, r0)); t11 = _mm512_add_pd(t11, _mm512_mul_pd(l1, r1));
+        t20 = _mm512_add_pd(t20, _mm512_mul_pd(l2, r0)); t21 = _mm512_add_pd(t21, _mm512_mul_pd(l2, r1));
+        t30 = _mm512_add_pd(t30, _mm512_mul_pd(l3, r0)); t31 = _mm512_add_pd(t31, _mm512_mul_pd(l3, r1));
+      }
+      if (tri) { /* rows i0+1 .. i0+3 still owe k = i0+1 .. i0+r */
+        for (size_t k = kfull; k < K && k <= i0 + 3u; ++k) {
+          const double *Rk = R + k * ldr + n0;
+          __m512d r0 = _mm512_maskz_loadu_pd(m0, Rk), r1 = _mm512_maskz_loadu_pd(m1, Rk + 8);
+          if (k <= i0 + 1u) {
+            __m512d l1 = _mm512_set1_pd(L1[k]);
+            t10 = _mm512_add_pd(t10, _mm512_mul_pd(l1, r0)); t11 = _mm512_add_pd(t11, _mm512_mul_pd(l1, r1));
+          }
+          if (k <= i0 + 2u) {
+            __m512d l2 = _mm512_set1_pd(L2[k]);
+            t20 = _mm512_add_pd(t20, _mm512_mul_pd(l2, r0)); t21 = _mm512_add_pd(t21, _mm512_mul_pd(l2, r1));
+          }
+          __m512d l3 = _mm512_set1_pd(L3[k]);
+          t30 = _mm512_add_pd(t30, _mm512_mul_pd(l3, r0)); t31 = _mm512_add_pd(t31, _mm512_mul_pd(l3, r1));
+        }
+      }
+      _mm512_mask_storeu_pd(O0, m0, t00); _mm512_mask_storeu_pd(O0 + 8, m1, t01);
+      _mm512_mask_storeu_pd(O1, m0, t10); _mm512_mask_storeu_pd(O1 + 8, m1, t11);
+      _mm512_mask_storeu_pd(O2, m0, t20); _mm512_mask_storeu_pd(O2 + 8, m1, t21);
+      _mm512_mask_storeu_pd(O3, m0, t30); _mm512_mask_storeu_pd(O3 + 8, m1, t31);
+    }
+    for (; i0 < M; ++i0) {
+      double *Oi = O + i0 * ldo + n0;
+      __m512d t0 = acc ? _mm512_maskz_loadu_pd(m0, Oi) : _mm512_setzero_pd();
+      __m512d t1 = acc ? _mm512_maskz_loadu_pd(m1, Oi + 8) : _mm512_setzero_pd();
+      size_t kend = tri ? ((i0 + 1u < K) ? (i0 + 1u) : K) : K;
+      for (size_t k = 0; k < kend; ++k) {
+        const double *Rk = R + k * ldr + n0;
+        __m512d l = _mm512_set1_pd(L[i0 * ldl + k]);
+        t0 = _mm512_add_pd(t0, _mm512_mul_pd(l, _mm512_maskz_loadu_pd(m0, Rk)));
+        t1 = _mm512_add_pd(t1, _mm512_mul_pd(l, _mm512_maskz_loadu_pd(m1, Rk + 8)));
+      }
+      _mm512_mask_storeu_pd(Oi, m0, t0); _mm512_mask_storeu_pd(Oi + 8, m1, t1);
+    }
+  }
+}
+CD_T static void cd_axpy_neg_v(size_t n, double a, const double *x, double *y) {
+  __m512d va = _mm512_set1_pd(a);
+  size_t d = 0;
+  for (; d + 8u <= n; d += 8u)
+    _mm512_storeu_pd(y + d, _mm512_sub_pd(_mm512_loadu_pd(y + d), _mm512_mul_pd(va, _mm512_loadu_pd(x + d))));
+  if (d < n) {
+    __mmask8 m = cd_m8(n - d);
+    _mm512_mask_storeu_pd(y + d, m, _mm512_sub_pd(_mm512_maskz_loadu_pd(m, y + d),
+                                                  _mm512_mul_pd(va, _mm512_maskz_loadu_pd(m, x + d))));
+  }
+}
+CD_T static void cd_replay_row_v(size_t n, double al, double k, const double *S, const double *W, double *So) {
+  __m512d va = _mm512_set1_pd(al), vk = _mm512_set1_pd(k);
+  size_t d = 0;
+  for (; d + 8u <= n; d += 8u)
+    _mm512_storeu_pd(So + d, _mm512_add_pd(_mm512_mul_pd(va, _mm512_loadu_pd(S + d)),
+                                           _mm512_mul_pd(vk, _mm512_loadu_pd(W + d))));
+  if (d < n) {
+    __mmask8 m = cd_m8(n - d);
+    _mm512_mask_storeu_pd(So + d, m, _mm512_add_pd(_mm512_mul_pd(va, _mm512_maskz_loadu_pd(m, S + d)),
+                                                   _mm512_mul_pd(vk, _mm512_maskz_loadu_pd(m, W + d))));
+  }
+}
+CD_T static void cd_bwd_row1_v(size_t n, double qa, double ka, const double *Sc, const double *dy, const double *W,
+                               double *dS, double *dW, double *out_dq, double *out_dk1) {
+  __m512d lq = _mm512_setzero_pd(), lk = _mm512_setzero_pd();
+  __m512d vq = _mm512_set1_pd(qa), vk = _mm512_set1_pd(ka);
+  size_t d = 0;
+  for (; d + 8u <= n; d += 8u) {
+    __m512d y = _mm512_loadu_pd(dy + d);
+    lq = _mm512_add_pd(lq, _mm512_mul_pd(_mm512_loadu_pd(Sc + d), y));
+    __m512d ds = _mm512_add_pd(_mm512_loadu_pd(dS + d), _mm512_mul_pd(vq, y));
+    _mm512_storeu_pd(dS + d, ds);
+    lk = _mm512_add_pd(lk, _mm512_mul_pd(ds, _mm512_loadu_pd(W + d)));
+    _mm512_storeu_pd(dW + d, _mm512_add_pd(_mm512_loadu_pd(dW + d), _mm512_mul_pd(vk, ds)));
+  }
+  if (d < n) {
+    __mmask8 m = cd_m8(n - d);
+    __m512d y = _mm512_maskz_loadu_pd(m, dy + d);
+    lq = _mm512_mask_add_pd(lq, m, lq, _mm512_mul_pd(_mm512_maskz_loadu_pd(m, Sc + d), y));
+    __m512d ds = _mm512_add_pd(_mm512_maskz_loadu_pd(m, dS + d), _mm512_mul_pd(vq, y));
+    _mm512_mask_storeu_pd(dS + d, m, ds);
+    lk = _mm512_mask_add_pd(lk, m, lk, _mm512_mul_pd(ds, _mm512_maskz_loadu_pd(m, W + d)));
+    _mm512_mask_storeu_pd(dW + d, m, _mm512_add_pd(_mm512_maskz_loadu_pd(m, dW + d), _mm512_mul_pd(vk, ds)));
+  }
+  double l[CD_LANES];
+  _mm512_storeu_pd(l, lq); *out_dq = cd_fold8(l);
+  _mm512_storeu_pd(l, lk); *out_dk1 = cd_fold8(l);
+}
+CD_T static void cd_bwd_row2_v(size_t n, double al, double ea, const double *Sp, const double *dW, double *dS,
+                               double *out_de, double *out_da) {
+  __m512d le = _mm512_setzero_pd(), la = _mm512_setzero_pd();
+  __m512d va = _mm512_set1_pd(al), ve = _mm512_set1_pd(ea);
+  size_t d = 0;
+  for (; d + 8u <= n; d += 8u) {
+    __m512d sp = _mm512_loadu_pd(Sp + d), w = _mm512_loadu_pd(dW + d);
+    le = _mm512_sub_pd(le, _mm512_mul_pd(_mm512_mul_pd(va, sp), w));
+    __m512d dp = _mm512_sub_pd(_mm512_loadu_pd(dS + d), _mm512_mul_pd(ve, w));
+    la = _mm512_add_pd(la, _mm512_mul_pd(dp, sp));
+    _mm512_storeu_pd(dS + d, _mm512_mul_pd(va, dp));
+  }
+  if (d < n) {
+    __mmask8 m = cd_m8(n - d);
+    __m512d sp = _mm512_maskz_loadu_pd(m, Sp + d), w = _mm512_maskz_loadu_pd(m, dW + d);
+    le = _mm512_mask_sub_pd(le, m, le, _mm512_mul_pd(_mm512_mul_pd(va, sp), w));
+    __m512d dp = _mm512_sub_pd(_mm512_maskz_loadu_pd(m, dS + d), _mm512_mul_pd(ve, w));
+    la = _mm512_mask_add_pd(la, m, la, _mm512_mul_pd(dp, sp));
+    _mm512_mask_storeu_pd(dS + d, m, _mm512_mul_pd(va, dp));
+  }
+  double l[CD_LANES];
+  _mm512_storeu_pd(l, le); *out_de = cd_fold8(l);
+  _mm512_storeu_pd(l, la); *out_da = cd_fold8(l);
+}
+CD_T static void cd_replay_v(size_t n, const double *al, const double *k, const double *S, const double *W,
+                             double *So) {
+  for (size_t a = 0; a < n; ++a) cd_replay_row_v(n, al[a], k[a], S + a * n, W, So + a * n);
+}
+/* Four rows in flight: their lane sums are independent chains; dW still takes row a's update before
+ * row a+1's, element by element, as in the one-row form. */
+CD_T static void cd_bwd_pass1_v(size_t n, const double *q, const double *k, const double *Sc, const double *dy,
+                                const double *W, double *dS, double *dW, double *dq, double *dk1) {
+  size_t a = 0;
+  if ((n & 7u) == 0u) {
+    for (; a + 4u <= n; a += 4u) {
+      __m512d lq0 = _mm512_setzero_pd(), lq1 = lq0, lq2 = lq0, lq3 = lq0;
+      __m512d lk0 = lq0, lk1 = lq0, lk2 = lq0, lk3 = lq0;
+      __m512d q0 = _mm512_set1_pd(q[a]), q1 = _mm512_set1_pd(q[a + 1u]);
+      __m512d q2 = _mm512_set1_pd(q[a + 2u]), q3 = _mm512_set1_pd(q[a + 3u]);
+      __m512d k0 = _mm512_set1_pd(k[a]), k1 = _mm512_set1_pd(k[a + 1u]);
+      __m512d k2 = _mm512_set1_pd(k[a + 2u]), k3 = _mm512_set1_pd(k[a + 3u]);
+      const double *S0 = Sc + a * n, *S1 = S0 + n, *S2 = S1 + n, *S3 = S2 + n;
+      double *D0 = dS + a * n, *D1 = D0 + n, *D2 = D1 + n, *D3 = D2 + n;
+      for (size_t d = 0; d < n; d += 8u) {
+        __m512d y = _mm512_loadu_pd(dy + d), w = _mm512_loadu_pd(W + d), dw = _mm512_loadu_pd(dW + d);
+        __m512d s0 = _mm512_add_pd(_mm512_loadu_pd(D0 + d), _mm512_mul_pd(q0, y));
+        __m512d s1 = _mm512_add_pd(_mm512_loadu_pd(D1 + d), _mm512_mul_pd(q1, y));
+        __m512d s2 = _mm512_add_pd(_mm512_loadu_pd(D2 + d), _mm512_mul_pd(q2, y));
+        __m512d s3 = _mm512_add_pd(_mm512_loadu_pd(D3 + d), _mm512_mul_pd(q3, y));
+        lq0 = _mm512_add_pd(lq0, _mm512_mul_pd(_mm512_loadu_pd(S0 + d), y));
+        lq1 = _mm512_add_pd(lq1, _mm512_mul_pd(_mm512_loadu_pd(S1 + d), y));
+        lq2 = _mm512_add_pd(lq2, _mm512_mul_pd(_mm512_loadu_pd(S2 + d), y));
+        lq3 = _mm512_add_pd(lq3, _mm512_mul_pd(_mm512_loadu_pd(S3 + d), y));
+        _mm512_storeu_pd(D0 + d, s0); _mm512_storeu_pd(D1 + d, s1);
+        _mm512_storeu_pd(D2 + d, s2); _mm512_storeu_pd(D3 + d, s3);
+        lk0 = _mm512_add_pd(lk0, _mm512_mul_pd(s0, w)); lk1 = _mm512_add_pd(lk1, _mm512_mul_pd(s1, w));
+        lk2 = _mm512_add_pd(lk2, _mm512_mul_pd(s2, w)); lk3 = _mm512_add_pd(lk3, _mm512_mul_pd(s3, w));
+        dw = _mm512_add_pd(dw, _mm512_mul_pd(k0, s0));
+        dw = _mm512_add_pd(dw, _mm512_mul_pd(k1, s1));
+        dw = _mm512_add_pd(dw, _mm512_mul_pd(k2, s2));
+        dw = _mm512_add_pd(dw, _mm512_mul_pd(k3, s3));
+        _mm512_storeu_pd(dW + d, dw);
+      }
+      double l[CD_LANES];
+      _mm512_storeu_pd(l, lq0); dq[a] = cd_fold8(l);       _mm512_storeu_pd(l, lk0); dk1[a] = cd_fold8(l);
+      _mm512_storeu_pd(l, lq1); dq[a + 1u] = cd_fold8(l);  _mm512_storeu_pd(l, lk1); dk1[a + 1u] = cd_fold8(l);
+      _mm512_storeu_pd(l, lq2); dq[a + 2u] = cd_fold8(l);  _mm512_storeu_pd(l, lk2); dk1[a + 2u] = cd_fold8(l);
+      _mm512_storeu_pd(l, lq3); dq[a + 3u] = cd_fold8(l);  _mm512_storeu_pd(l, lk3); dk1[a + 3u] = cd_fold8(l);
+    }
+  }
+  for (; a < n; ++a) cd_bwd_row1_v(n, q[a], k[a], Sc + a * n, dy, W, dS + a * n, dW, &dq[a], &dk1[a]);
+}
+CD_T static void cd_bwd_pass2_v(size_t n, const double *al, const double *e, const double *Sp, const double *dW,
+                                double *dS, double *de, double *da) {
+  size_t a = 0;
+  if ((n & 7u) == 0u) {
+    for (; a + 4u <= n; a += 4u) {
+      __m512d le[4], la[4], va[4], ve[4];
+      for (int r = 0; r < 4; ++r) {
+        le[r] = _mm512_setzero_pd(); la[r] = _mm512_setzero_pd();
+        va[r] = _mm512_set1_pd(al[a + (size_t)r]); ve[r] = _mm512_set1_pd(e[a + (size_t)r]);
+      }
+      for (size_t d = 0; d < n; d += 8u) {
+        __m512d w = _mm512_loadu_pd(dW + d);
+        for (int r = 0; r < 4; ++r) {
+          const double *Spr = Sp + (a + (size_t)r) * n;
+          double *dSr = dS + (a + (size_t)r) * n;
+          __m512d sp = _mm512_loadu_pd(Spr + d);
+          le[r] = _mm512_sub_pd(le[r], _mm512_mul_pd(_mm512_mul_pd(va[r], sp), w));
+          __m512d dp = _mm512_sub_pd(_mm512_loadu_pd(dSr + d), _mm512_mul_pd(ve[r], w));
+          la[r] = _mm512_add_pd(la[r], _mm512_mul_pd(dp, sp));
+          _mm512_storeu_pd(dSr + d, _mm512_mul_pd(va[r], dp));
+        }
+      }
+      double l[CD_LANES];
+      for (int r = 0; r < 4; ++r) {
+        _mm512_storeu_pd(l, le[r]); de[a + (size_t)r] = cd_fold8(l);
+        _mm512_storeu_pd(l, la[r]); da[a + (size_t)r] = cd_fold8(l);
+      }
+    }
+  }
+  for (; a < n; ++a) cd_bwd_row2_v(n, al[a], e[a], Sp + a * n, dW, dS + a * n, &de[a], &da[a]);
+}
+#endif
+
+/* Kernel table, chosen once per worker call. */
+typedef struct cd_kern {
+  void (*gemm)(size_t, size_t, size_t, const double *, size_t, const double *, size_t, double *, size_t, int, int);
+  void (*axpy_neg)(size_t, double, const double *, double *);
+  void (*replay)(size_t, const double *, const double *, const double *, const double *, double *);
+  void (*bwd_pass1)(size_t, const double *, const double *, const double *, const double *, const double *,
+                    double *, double *, double *, double *);
+  void (*bwd_pass2)(size_t, const double *, const double *, const double *, const double *, double *, double *,
+                    double *);
+} cd_kern;
+static cd_kern cd_kernels(void) {
+  cd_kern k = { cd_gemm_c, cd_axpy_neg_c, cd_replay_c, cd_bwd_pass1_c, cd_bwd_pass2_c };
+#ifdef CD_HAVE_AVX512
+  __builtin_cpu_init();
+  if (__builtin_cpu_supports("avx512f")) {
+    k.gemm = cd_gemm_v; k.axpy_neg = cd_axpy_neg_v; k.replay = cd_replay_v;
+    k.bwd_pass1 = cd_bwd_pass1_v; k.bwd_pass2 = cd_bwd_pass2_v;
+  }
+#endif
+  return k;
+}
+
+static void cdelta_wy_fwd_fast_worker(void *vctx, size_t task) {
+  cdelta_fwd_ctx *c = (cdelta_fwd_ctx *)vctx;
+  cd_kern K = cd_kernels();
+  size_t b = task / c->H, h = task % c->H;
+  size_t T = c->T, H = c->H, dh = c->dh, C = c->C, nc = c->nc;
+  double *S = c->work_S + task * dh * dh;
+  double *g = c->work_g + task * C * dh;
+  double *gam = c->work_gam + task * C * dh;
+  double *A = c->work_A + task * C * C;
+  double *KgT = c->work_fast + task * CD_FAST_WS(dh, C); /* [dh][C], then Fk */
+  double *Bk = KgT + dh * C;                             /* [C][dh] */
+  double *Qg = Bk + C * dh;                              /* [C][dh] */
+  double *KS = Qg + C * dh;                              /* [C][dh] */
+  double *Y = KS + C * dh;                               /* [C][dh] */
+  double *QK = Y + C * dh;                               /* [C][C] */
+  memset(S, 0, dh * dh * sizeof(double));
+  double max_a = 0.0; uint64_t solves = 0u;
+
+  for (size_t ci = 0; ci < nc; ++ci) {
+    size_t t0 = ci * C, Lc = (t0 + C <= T) ? C : (T - t0);
+    double *Sp = c->sprev_all + (task * nc + ci) * dh * dh;
+    double *Wc = c->W_all + (task * T + t0) * dh;
+    memcpy(Sp, S, dh * dh * sizeof(double));
+    double gmin = 0.0;
+    for (size_t a = 0; a < dh; ++a) {
+      double acc = 0.0;
+      for (size_t i = 0; i < Lc; ++i) {
+        double al = (double)c->alpha[((b * T + t0 + i) * H + h) * dh + a];
+        acc += log(al > 1e-12 ? al : 1e-12);
+        g[i * dh + a] = acc;
+        gam[i * dh + a] = exp(acc);
+      }
+      if (acc < gmin) gmin = acc;
+    }
+    int factored = (gmin >= CD_FAST_GMIN);
+    for (size_t i = 0; i < Lc; ++i) {
+      size_t ti = b * T + t0 + i;
+      const float *ki = c->k + (ti * H + h) * dh, *qi = c->q + (ti * H + h) * dh;
+      const float *bi_v = c->is_gdn2 ? (c->erase + (ti * H + h) * dh) : NULL;
+      double bi_s = c->is_gdn2 ? 0.0 : (double)c->beta[ti * H + h];
+      const double *gami = gam + i * dh;
+      for (size_t a = 0; a < dh; ++a) {
+        double ba = c->is_gdn2 ? (double)bi_v[a] : bi_s;
+        Bk[i * dh + a] = ba * (double)ki[a] * gami[a];
+        Qg[i * dh + a] = (double)qi[a] * gami[a];
+      }
+    }
+    if (factored) {
+      for (size_t j = 0; j < Lc; ++j) {
+        const float *kj = c->k + ((b * T + t0 + j) * H + h) * dh;
+        const double *gj = g + j * dh;
+        for (size_t a = 0; a < dh; ++a) KgT[a * C + j] = (double)kj[a] * exp(-gj[a]);
+      }
+      K.gemm(Lc, Lc, dh, Bk, dh, KgT, C, A, C, 0, 0);
+      K.gemm(Lc, Lc, dh, Qg, dh, KgT, C, QK, C, 0, 0);
+    } else {
+      for (size_t i = 0; i < Lc; ++i) {
+        size_t ti = b * T + t0 + i;
+        const float *ki = c->k + (ti * H + h) * dh, *qi = c->q + (ti * H + h) * dh;
+        const float *bi_v = c->is_gdn2 ? (c->erase + (ti * H + h) * dh) : NULL;
+        double bi_s = c->is_gdn2 ? 0.0 : (double)c->beta[ti * H + h];
+        const double *gi = g + i * dh;
+        for (size_t j = 0; j <= i; ++j) {
+          const float *kj = c->k + ((b * T + t0 + j) * H + h) * dh;
+          const double *gj = g + j * dh;
+          double aij = 0.0, qk = 0.0;
+          for (size_t a = 0; a < dh; ++a) {
+            double ba = c->is_gdn2 ? (double)bi_v[a] : bi_s;
+            double e = exp(gi[a] - gj[a]);
+            aij += ba * (double)ki[a] * e * (double)kj[a];
+            qk += (double)qi[a] * e * (double)kj[a];
+          }
+          A[i * C + j] = aij;
+          QK[i * C + j] = qk;
+        }
+      }
+    }
+    for (size_t i = 1; i < Lc; ++i)
+      for (size_t j = 0; j < i; ++j)
+        if (fabs(A[i * C + j]) > max_a) max_a = fabs(A[i * C + j]);
+    /* KS = Bk Sp; W solve row by row (REF's expression and order) */
+    K.gemm(Lc, dh, dh, Bk, dh, Sp, dh, KS, dh, 0, 0);
+    for (size_t i = 0; i < Lc; ++i) {
+      size_t ti = b * T + t0 + i;
+      const float *vi = c->v + (ti * H + h) * dh;
+      const float *wi_v = c->is_gdn2 ? (c->write + (ti * H + h) * dh) : NULL;
+      double bi_s = c->is_gdn2 ? 0.0 : (double)c->beta[ti * H + h];
+      double *Wi = Wc + i * dh;
+      for (size_t d = 0; d < dh; ++d) {
+        double wd = c->is_gdn2 ? (double)wi_v[d] : bi_s;
+        Wi[d] = wd * (double)vi[d] - KS[i * dh + d];
+      }
+      for (size_t j = 0; j < i; ++j) K.axpy_neg(dh, A[i * C + j], Wc + j * dh, Wi);
+    }
+    solves++;
+    /* Y = Qg Sp + tril(QK) W */
+    K.gemm(Lc, dh, dh, Qg, dh, Sp, dh, Y, dh, 0, 0);
+    K.gemm(Lc, dh, Lc, QK, C, Wc, dh, Y, dh, 1, 1);
+    for (size_t i = 0; i < Lc; ++i) {
+      float *yi = c->y + ((b * T + t0 + i) * H + h) * dh;
+      for (size_t d = 0; d < dh; ++d) yi[d] = (float)Y[i * dh + d];
+    }
+    /* S_end = gam_last Sp + Fk W, Fk[a][j] = exp(g_last[a] - g[j][a]) k_j[a] */
+    const double *glast = g + (Lc - 1u) * dh, *gam_last = gam + (Lc - 1u) * dh;
+    for (size_t a = 0; a < dh; ++a) {
+      double gl = gam_last[a];
+      double *Fa = KgT + a * C;
+      for (size_t d = 0; d < dh; ++d) S[a * dh + d] = gl * Sp[a * dh + d];
+      if (factored) {
+        for (size_t j = 0; j < Lc; ++j) Fa[j] = gl * Fa[j];
+      } else {
+        for (size_t j = 0; j < Lc; ++j)
+          Fa[j] = exp(glast[a] - g[j * dh + a]) * (double)c->k[((b * T + t0 + j) * H + h) * dh + a];
+      }
+    }
+    K.gemm(dh, dh, Lc, KgT, C, Wc, dh, S, dh, 1, 0);
+  }
+  c->max_off[task] = max_a;
+  c->wy_cnt[task] = solves;
+}
+
+static void cdelta_wy_bwd_fast_worker(void *vctx, size_t task) {
+  cdelta_bwd_ctx *c = (cdelta_bwd_ctx *)vctx;
+  cd_kern K = cd_kernels();
+  size_t b = task / c->H, h = task % c->H;
+  size_t T = c->T, H = c->H, dh = c->dh, C = c->C, nc = c->nc, dd = dh * dh;
+  double *dS = c->work_dS + task * dd;
+  double *Shist = c->work_Shist + task * (C + 1u) * dd;
+  double *dW_t = c->work_qS + task * dh;
+  memset(dS, 0, dd * sizeof(double));
+  /* Segmented replay fits when ceil(C / SEG) checkpoints + SEG + 1 states <= C + 1. */
+  int segmented = ((C + CD_SEG - 1u) / CD_SEG + CD_SEG <= C);
+  double va[256], vk[256], vq[256], ve[256], dyv[256], dk1[256], vdq[256], vde[256], vda[256];
+
+  for (size_t ci = nc; ci-- > 0u; ) {
+    size_t t0 = ci * C, Lc = (t0 + C <= T) ? C : (T - t0);
+    const double *Sp = c->sprev_all + (task * nc + ci) * dd;
+    size_t seg = segmented ? CD_SEG : Lc, nseg = (Lc + seg - 1u) / seg;
+    double *ckpt = Shist;                                   /* [nseg][dd]: state before segment s */
+    double *Sseg = segmented ? (Shist + nseg * dd) : Shist; /* [seg + 1][dd] */
+    if (segmented) { /* replay the chunk once, keeping each segment's starting state */
+      memcpy(ckpt, Sp, dd * sizeof(double));
+      const double *cur = Sp;
+      for (size_t i = 0; i < (nseg - 1u) * seg; ++i) {
+        size_t ti = b * T + t0 + i;
+        const float *ki = c->k + (ti * H + h) * dh, *ali = c->alpha + (ti * H + h) * dh;
+        const double *Wi = c->W_all + (task * T + t0 + i) * dh;
+        double *nxt = ((i + 1u) % seg == 0u) ? (ckpt + ((i + 1u) / seg) * dd) : (Sseg + ((i + 1u) & 1u) * dd);
+        for (size_t a = 0; a < dh; ++a) { va[a] = (double)ali[a]; vk[a] = (double)ki[a]; }
+        K.replay(dh, va, vk, cur, Wi, nxt);
+        cur = nxt;
+      }
+    }
+    for (size_t s = nseg; s-- > 0u; ) {
+      size_t i0 = s * seg, i1 = (i0 + seg < Lc) ? (i0 + seg) : Lc;
+      memcpy(Sseg, segmented ? (ckpt + s * dd) : Sp, dd * sizeof(double));
+      for (size_t i = i0; i < i1; ++i) {
+        size_t ti = b * T + t0 + i;
+        const float *ki = c->k + (ti * H + h) * dh, *ali = c->alpha + (ti * H + h) * dh;
+        const double *Wi = c->W_all + (task * T + t0 + i) * dh;
+        for (size_t a = 0; a < dh; ++a) { va[a] = (double)ali[a]; vk[a] = (double)ki[a]; }
+        K.replay(dh, va, vk, Sseg + (i - i0) * dd, Wi, Sseg + (i - i0 + 1u) * dd);
+      }
+      for (size_t i = i1; i-- > i0; ) {
+        size_t ti = b * T + t0 + i;
+        const float *qi = c->q + (ti * H + h) * dh;
+        const float *ki = c->k + (ti * H + h) * dh;
+        const float *vi = c->v + (ti * H + h) * dh;
+        const float *ali = c->alpha + (ti * H + h) * dh;
+        const float *bi_v = c->is_gdn2 ? (c->erase + (ti * H + h) * dh) : NULL;
+        const float *wi_v = c->is_gdn2 ? (c->write + (ti * H + h) * dh) : NULL;
+        double bi_s = c->is_gdn2 ? 0.0 : (double)c->beta[ti * H + h];
+        const float *dyi = c->dy + (ti * H + h) * dh;
+        const double *Wi = c->W_all + (task * T + t0 + i) * dh;
+        const double *Sprev = Sseg + (i - i0) * dd;
+        const double *Scur = Sseg + (i - i0 + 1u) * dd;
+        float *dqi = c->dq + (ti * H + h) * dh;
+        float *dki = c->dk + (ti * H + h) * dh;
+        float *dvi = c->dv + (ti * H + h) * dh;
+        float *dai = c->da_pre + (ti * H + h) * dh;
+        float *dei = c->is_gdn2 ? (c->de_pre + (ti * H + h) * dh) : NULL;
+        float *dwi = c->is_gdn2 ? (c->dw_pre + (ti * H + h) * dh) : NULL;
+        for (size_t d = 0; d < dh; ++d) {
+          dyv[d] = (double)dyi[d]; dW_t[d] = 0.0; vq[d] = (double)qi[d]; vk[d] = (double)ki[d];
+        }
+
+        /* Row pass 1: dq_i = Scur dy; dS += q dy^T; dk1 = dS W_i; dW = sum_a k_a dS[a,:] */
+        K.bwd_pass1(dh, vq, vk, Scur, dyv, Wi, dS, dW_t, vdq, dk1);
+        for (size_t a = 0; a < dh; ++a) dqi[a] = (float)vdq[a];
+        /* W_i = (w_i * v_i) - P^T (b_i * k_i) */
+        double dbeta_sum = 0.0;
+        for (size_t d = 0; d < dh; ++d) {
+          double wd = c->is_gdn2 ? (double)wi_v[d] : bi_s;
+          dvi[d] = (float)(dW_t[d] * wd);
+          double dw_val = dW_t[d] * (double)vi[d];
+          if (c->is_gdn2) dwi[d] = (float)(dw_val * wd * (1.0 - wd));
+          else dbeta_sum += dw_val;
+        }
+        /* Row pass 2: erase / decay gradients; dS <- alpha * (dS - e dW^T) */
+        for (size_t a = 0; a < dh; ++a) {
+          double ba = c->is_gdn2 ? (double)bi_v[a] : bi_s;
+          va[a] = (double)ali[a]; ve[a] = ba * (double)ki[a];
+        }
+        K.bwd_pass2(dh, va, ve, Sprev, dW_t, dS, vde, vda);
+        for (size_t a = 0; a < dh; ++a) {
+          double ba = c->is_gdn2 ? (double)bi_v[a] : bi_s;
+          double ala = va[a], ka = vk[a], de_a = vde[a], da_a = vda[a];
+          double db_a = de_a * ka;
+          dki[a] = (float)(dk1[a] + de_a * ba);
+          dai[a] = (float)(da_a * ala * (1.0 - ala));
+          if (c->is_gdn2) dei[a] = (float)(db_a * ba * (1.0 - ba));
+          else dbeta_sum += db_a;
+        }
+        if (!c->is_gdn2) c->db_pre[ti * H + h] = (float)(dbeta_sum * bi_s * (1.0 - bi_s));
+      }
     }
   }
 }
@@ -2309,6 +2896,78 @@ static void mla_online_bwd_dkr_worker(void *vctx, size_t task) {
 }
 
 /* ==================== Forward Pass ==================== */
+typedef struct scan_ctx {
+  const float *x;
+  size_t n;
+  float *mx;
+  unsigned char *bad;
+  int vec;
+} scan_ctx;
+/* x[i0..i1): the not-finite flag and the largest finite |x| (the portable and AVX-512 instances
+ * return the same values: a max is exact). */
+static void scan_range_c(const float *x, size_t i0, size_t i1, float *mx_out, unsigned char *bad_out) {
+  uint32_t nf = 0u;
+  float mx = 0.0f;
+  for (size_t i = i0; i < i1; ++i) {
+    uint32_t u;
+    memcpy(&u, x + i, 4u);
+    u &= 0x7fffffffu;
+    uint32_t inf = (u >= 0x7f800000u);
+    float av;
+    memcpy(&av, &u, 4u);
+    nf |= inf;
+    mx = (!inf && av > mx) ? av : mx;
+  }
+  *mx_out = mx;
+  *bad_out = (unsigned char)nf;
+}
+#ifdef CD_HAVE_AVX512
+CD_T static void scan_range_v(const float *x, size_t i0, size_t i1, float *mx_out, unsigned char *bad_out) {
+  const __m512i absm = _mm512_set1_epi32(0x7fffffff), infb = _mm512_set1_epi32(0x7f800000);
+  __m512 mx = _mm512_setzero_ps();
+  __mmask16 nf = 0;
+  size_t i = i0;
+  for (; i + 16u <= i1; i += 16u) {
+    __m512i u = _mm512_and_si512(_mm512_loadu_si512((const void *)(x + i)), absm);
+    __mmask16 inf = _mm512_cmpge_epu32_mask(u, infb);
+    nf |= inf;
+    mx = _mm512_mask_max_ps(mx, (__mmask16)~inf, mx, _mm512_castsi512_ps(u));
+  }
+  if (i < i1) {
+    __mmask16 t = (__mmask16)((1u << (i1 - i)) - 1u);
+    __m512i u = _mm512_and_si512(_mm512_maskz_loadu_epi32(t, (const void *)(x + i)), absm);
+    __mmask16 inf = (__mmask16)(_mm512_cmpge_epu32_mask(u, infb) & t);
+    nf |= inf;
+    mx = _mm512_mask_max_ps(mx, (__mmask16)(~inf & t), mx, _mm512_castsi512_ps(u));
+  }
+  *mx_out = _mm512_reduce_max_ps(mx);
+  *bad_out = (unsigned char)(nf != 0);
+}
+#endif
+static void scan_worker(void *vctx, size_t task) {
+  scan_ctx *c = (scan_ctx *)vctx;
+  size_t i0 = task * SCAN_CHUNK, i1 = i0 + SCAN_CHUNK < c->n ? i0 + SCAN_CHUNK : c->n;
+#ifdef CD_HAVE_AVX512
+  if (c->vec) { scan_range_v(c->x, i0, i1, c->mx + task, c->bad + task); return; }
+#endif
+  scan_range_c(c->x, i0, i1, c->mx + task, c->bad + task);
+}
+/* Sets *bad when some element of x[0..n) is not finite; folds max |x| over the finite ones into
+ * *max_abs when max_abs is not NULL. */
+static void ext_scan(bcir_ext_model *m, const float *x, size_t n, int *bad, double *max_abs) {
+  size_t nt = (n + SCAN_CHUNK - 1u) / SCAN_CHUNK;
+  scan_ctx c = { x, n, m->scan_max, m->scan_bad, 0 };
+#ifdef CD_HAVE_AVX512
+  __builtin_cpu_init();
+  c.vec = __builtin_cpu_supports("avx512f");
+#endif
+  bcir_tensor_pool_run(m->pool, scan_worker, &c, nt);
+  for (size_t t = 0; t < nt; ++t) {
+    if (m->scan_bad[t]) *bad = 1;
+    if (max_abs && (double)m->scan_max[t] > *max_abs) *max_abs = (double)m->scan_max[t];
+  }
+}
+
 static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint32_t active_time) {
   size_t B = m->sp.batch, T = active_time, N = B * T, d = m->sp.width, H = m->sp.heads;
   size_t KH = m->sp.kvheads, dh = d / H, kvd = KH * dh, ff = m->sp.ff, V = m->sp.vocab;
@@ -2454,8 +3113,9 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
                             is_g2 ? NULL : a->beta, is_g2 ? a->erase : NULL, is_g2 ? a->write : NULL,
                             a->dn_sprev, a->dn_W, a->cd_y,
                             m->dn_work_S, m->dn_work_g, m->dn_work_gam, m->dn_work_A, m->dn_work_qS,
-                            mo, wc };
-      bcir_tensor_pool_run(m->pool, cdelta_wy_fwd_worker, &cc, nt);
+                            mo, wc, m->cd_work_fast };
+      bcir_tensor_pool_run(m->pool, m->cd_work_fast ? cdelta_wy_fwd_fast_worker : cdelta_wy_fwd_worker,
+                           &cc, nt);
       for (size_t i = 0; i < nt; ++i) {
         if (mo[i] > m->tel.max_wy_offdiag) m->tel.max_wy_offdiag = mo[i];
         m->tel.fp64_wy_solves += wc[i];
@@ -2536,11 +3196,7 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
     /* Output projection + Residual #1 */
     float *mo_dst = (mC > 1u) ? a->mix_out : a->x2;
     ext_linear_fwd(m, 1, N, d, d, a->ctx, W + lo->wo, mo_dst);
-    for (size_t i = 0; i < N * d; ++i) {
-      double av = fabs((double)mo_dst[i]);
-      if (!isfinite(av)) bad = 1;
-      else if (av > m->tel.max_abs_act) m->tel.max_abs_act = av;
-    }
+    ext_scan(m, mo_dst, N * d, &bad, &m->tel.max_abs_act);
     if (mC > 1u) {
       mhc_sinkhorn_fwd(mC, W + lo->mhc_hres2, hres2);
       for (size_t s = 0; s < mC; ++s) {
@@ -2576,7 +3232,10 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
     }
     ext_linear_fwd(m, 2, N, d, ff, a->n2, W + lo->wgate, a->gate);
     ext_linear_fwd(m, 2, N, d, ff, a->n2, W + lo->wup, a->up);
-    bcir_tensor_silu_mul_pool(m->pool, N * ff, a->gate, a->up, a->hidden);
+    if (m->pol.ffn_core == BCIR_FFN_CORE_EXP)
+      bcir_tensor_silu_mul_v2_pool(m->pool, N * ff, a->gate, a->up, a->hidden);
+    else
+      bcir_tensor_silu_mul_pool(m->pool, N * ff, a->gate, a->up, a->hidden);
     float *ml_dst = (mC > 1u) ? a->mlp_out : x_out;
     ext_linear_fwd(m, 2, N, ff, d, a->hidden, W + lo->wdown, ml_dst);
 
@@ -2610,9 +3269,7 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
   }
   ext_rms_fwd(m, N, d, m->x_final, W + m->off_final_norm, m->norm_final);
   ext_linear_fwd(m, 0, N, d, V, m->norm_final, W + m->off_lm_head, m->logits);
-  for (size_t i = 0; i < N * V; ++i) {
-    if (!isfinite(m->logits[i])) { bad = 1; break; }
-  }
+  ext_scan(m, m->logits, N * V, &bad, NULL);
   if (bad) { m->tel.nonfinite_events++; return 3; }
   return 0;
 }
@@ -2861,7 +3518,10 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
 
     /* --- MLP backward --- */
     ext_linear_bwd_grad(m, 2, N, ff, d, a->hidden, W + lo->wdown, m->d_cur, m->d_hid, lo->wdown, 0.0f, accumulate);
-    bcir_tensor_swiglu_backward_pool(m->pool, N * ff, a->gate, a->up, m->d_hid, m->d_gate, m->d_up);
+    if (m->pol.ffn_core == BCIR_FFN_CORE_EXP)
+      bcir_tensor_swiglu_backward_v2_pool(m->pool, N * ff, a->gate, a->up, m->d_hid, m->d_gate, m->d_up);
+    else
+      bcir_tensor_swiglu_backward_pool(m->pool, N * ff, a->gate, a->up, m->d_hid, m->d_gate, m->d_up);
     ext_linear_bwd_grad(m, 2, N, d, ff, a->n2, W + lo->wgate, m->d_gate, m->d_n, lo->wgate, 0.0f, accumulate);
     ext_linear_bwd_grad(m, 2, N, d, ff, a->n2, W + lo->wup, m->d_up, m->d_n, lo->wup, 1.0f, accumulate);
     const float *dn2_for_rms = m->d_n;
@@ -3013,7 +3673,8 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
                             m->d_q, m->d_k, m->d_v, m->d_a, is_g2 ? NULL : m->d_b,
                             is_g2 ? m->d_e : NULL, is_g2 ? m->d_w : NULL,
                             m->dn_work_dS, m->dn_work_Shist, m->dn_work_dP, m->dn_work_qS };
-      bcir_tensor_pool_run(m->pool, cdelta_wy_bwd_worker, &cb, B * H);
+      bcir_tensor_pool_run(m->pool, m->cd_work_fast ? cdelta_wy_bwd_fast_worker : cdelta_wy_bwd_worker,
+                           &cb, B * H);
       dn_l2norm_bwd(N, H, dh, a->q, a->q_inv, m->d_q, m->d_q);
       dn_l2norm_bwd(N, H, dh, a->k, a->k_inv, m->d_k, m->d_k);
       ext_linear_bwd_grad(m, 1, N, d, d, a->n1, W + lo->wq, m->d_q, m->d_n, lo->wq, 0.0f, accumulate);
@@ -3240,7 +3901,7 @@ int bcir_deltanet_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t H, uin
 }
 
 static int cdelta_verify_common(uint32_t B, uint32_t T, uint32_t H, uint32_t dh, uint32_t C,
-                                int is_gdn2, double *out_max_abs_diff) {
+                                int is_gdn2, int fast, double *out_max_abs_diff) {
   if (B == 0u || T == 0u || H == 0u || dh == 0u || C == 0u) return 1;
   size_t N = (size_t)B * T, nc = (T + C - 1u) / C, nt = (size_t)B * H, nd = N * H * dh;
   float *q = (float *)ext_zalloc(nd, 4u), *k = (float *)ext_zalloc(nd, 4u), *v = (float *)ext_zalloc(nd, 4u);
@@ -3256,9 +3917,11 @@ static int cdelta_verify_common(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
   double *wqS = (double *)ext_zalloc(nt * dh, sizeof(double));
   double *mo = (double *)ext_zalloc(nt, sizeof(double));
   uint64_t *wc = (uint64_t *)ext_zalloc(nt, sizeof(uint64_t));
+  double *wf = fast ? (double *)ext_zalloc(nt * CD_FAST_WS((size_t)dh, (size_t)C), sizeof(double)) : NULL;
   float *qi = (float *)ext_zalloc(N * H, 4u), *ki = (float *)ext_zalloc(N * H, 4u);
   double *S = (double *)ext_zalloc((size_t)dh * dh, sizeof(double)), *kS = (double *)ext_zalloc(dh, sizeof(double));
-  int ok = (q && k && v && al && be && er && wr && y_wy && sprev && Wall && wS && wg && wgam && wA && wqS && mo && wc && qi && ki && S && kS);
+  int ok = (q && k && v && al && be && er && wr && y_wy && sprev && Wall && wS && wg && wgam && wA && wqS && mo && wc && qi && ki && S && kS &&
+            (!fast || wf));
   double max_diff = 0.0;
   if (ok) {
     uint64_t r = is_gdn2 ? 0xC0FFEE1234ULL : 0xBEEF56789ULL;
@@ -3267,6 +3930,7 @@ static int cdelta_verify_common(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
       r = r * 6364136223846793005ULL + 1ULL; k[i] = ((float)(int32_t)(r >> 40) / (float)(1 << 23) - 1.0f);
       r = r * 6364136223846793005ULL + 1ULL; v[i] = ((float)(int32_t)(r >> 40) / (float)(1 << 23) - 1.0f);
       r = r * 6364136223846793005ULL + 1ULL; al[i] = 0.65f + 0.33f * ((float)(r >> 40) / (float)(1 << 24));
+      if (fast == 2) al[i] = 1e-6f + 1e-3f * ((float)(r >> 40) / (float)(1 << 24)); /* past CD_FAST_GMIN */
       r = r * 6364136223846793005ULL + 1ULL; er[i] = 0.05f + 0.85f * ((float)(r >> 40) / (float)(1 << 24));
       r = r * 6364136223846793005ULL + 1ULL; wr[i] = 0.05f + 0.85f * ((float)(r >> 40) / (float)(1 << 24));
     }
@@ -3276,8 +3940,8 @@ static int cdelta_verify_common(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
     }
     cdelta_fwd_ctx ctx = { B, T, H, dh, C, nc, is_gdn2, q, k, v, al, is_gdn2 ? NULL : be,
                            is_gdn2 ? er : NULL, is_gdn2 ? wr : NULL, sprev, Wall, y_wy,
-                           wS, wg, wgam, wA, wqS, mo, wc };
-    for (size_t t = 0; t < nt; ++t) cdelta_wy_fwd_worker(&ctx, t);
+                           wS, wg, wgam, wA, wqS, mo, wc, wf };
+    for (size_t t = 0; t < nt; ++t) (fast ? cdelta_wy_fwd_fast_worker : cdelta_wy_fwd_worker)(&ctx, t);
 
     for (size_t b = 0; b < B; ++b) {
       for (size_t h = 0; h < H; ++h) {
@@ -3319,18 +3983,24 @@ static int cdelta_verify_common(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
   ext_dealloc(q); ext_dealloc(k); ext_dealloc(v); ext_dealloc(al); ext_dealloc(be); ext_dealloc(er); ext_dealloc(wr); ext_dealloc(y_wy);
   ext_dealloc(sprev); ext_dealloc(Wall); ext_dealloc(wS); ext_dealloc(wg); ext_dealloc(wgam); ext_dealloc(wA); ext_dealloc(wqS);
   ext_dealloc(qi); ext_dealloc(ki); ext_dealloc(mo); ext_dealloc(wc); ext_dealloc(S); ext_dealloc(kS);
+  ext_dealloc(wf);
   if (out_max_abs_diff) *out_max_abs_diff = max_diff;
   return (ok && max_diff < 1e-5) ? 0 : 1;
 }
 
 int bcir_kda_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
                                     uint32_t C, double *out_max_abs_diff) {
-  return cdelta_verify_common(B, T, H, dh, C, 0, out_max_abs_diff);
+  return cdelta_verify_common(B, T, H, dh, C, 0, 0, out_max_abs_diff);
 }
 
 int bcir_gdn2_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
                                      uint32_t C, double *out_max_abs_diff) {
-  return cdelta_verify_common(B, T, H, dh, C, 1, out_max_abs_diff);
+  return cdelta_verify_common(B, T, H, dh, C, 1, 0, out_max_abs_diff);
+}
+
+int bcir_cdelta_fast_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t H, uint32_t dh, uint32_t C,
+                                            int is_gdn2, int strong_decay, double *out_max_abs_diff) {
+  return cdelta_verify_common(B, T, H, dh, C, is_gdn2 ? 1 : 0, strong_decay ? 2 : 1, out_max_abs_diff);
 }
 
 int bcir_mla_verify_absorption(uint32_t T, uint32_t H, uint32_t dh, uint32_t dc, uint32_t dr,

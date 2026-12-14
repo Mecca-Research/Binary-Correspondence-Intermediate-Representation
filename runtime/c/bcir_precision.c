@@ -95,6 +95,8 @@ void bcir_prec_policy_amx(bcir_prec_policy *pol) {
   pol->mlp_fwd_gemm = pol->mlp_bwd_gemm = BCIR_GEMM_BF16_NDT;
   pol->head_gemm = BCIR_GEMM_BF16_NDT;
   pol->attn_core = BCIR_ATTN_CORE_BF16;
+  pol->delta_core = BCIR_DELTA_CORE_FAST;
+  pol->ffn_core = BCIR_FFN_CORE_EXP;
 }
 void bcir_prec_telemetry_reset(bcir_prec_telemetry *t) {
   if (!t) return;

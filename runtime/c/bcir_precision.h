@@ -95,12 +95,33 @@ typedef struct bcir_prec_policy {
   double softmax_logit_thresh;
   double wy_cond_thresh;
   int use_vdp_portable;
-  /* AMX port (ABI 6.1). Zero in both keeps every ABI 6 value bit for bit.
+  /* AMX port (ABI 6.1). Zero in each keeps every ABI 6 value bit for bit.
    * head_gemm: the lm_head's GEMM kind (BCIR_GEMM_*), 0 = BCIR_GEMM_FP32_KBLOCK as in ABI 6.
-   * attn_core: the materialized GQA and MLA score and context products (BCIR_ATTN_CORE_*). */
+   * attn_core: the materialized GQA and MLA score and context products (BCIR_ATTN_CORE_*).
+   * delta_core: the KDA and GDN-2 chunkwise recurrence (BCIR_DELTA_CORE_*).
+   * ffn_core: the SwiGLU activation and its VJP (BCIR_FFN_CORE_*). */
   int head_gemm;
   int attn_core;
+  int delta_core;
+  int ffn_core;
 } bcir_prec_policy;
+
+/* The SwiGLU MLP's elementwise core.
+ *   REF (0): ABI 6's v1 SiLU (libm expf) and its VJP.
+ *   EXP (1): the dense trainer's EXP contract (bcir_tensor.h: bcir_tensor_silu_mul_v2_pool and
+ *            bcir_tensor_swiglu_backward_v2_pool) -- the BCIR exponential, within 1 ulp of exp,
+ *            vectorized and the same bits on every instance and thread count. */
+enum { BCIR_FFN_CORE_REF = 0, BCIR_FFN_CORE_EXP = 1 };
+
+/* The KDA / GDN-2 channel-wise WY recurrence.
+ *   REF  (0): ABI 6's FP64 workers, one exp() per (i, j, channel) term and serial reductions.
+ *   FAST (1): still FP64 and exact algebra, rebuilt for the vector units. Forward: the decay
+ *             exp(g_i - g_j) factored as exp(g_i) * exp(-g_j) (2*C*dh exp() per chunk, not C*C*dh)
+ *             whenever every channel's chunk decay stays above -300 nats, else the chunk falls back
+ *             to the per-term exp(); every product loop runs channel-outer and vector-inner, each
+ *             element summed in REF's order. Backward: REF's replay with each row reduction split
+ *             into 8 fixed lanes folded in a fixed tree. Same bits on every thread count and ISA. */
+enum { BCIR_DELTA_CORE_REF = 0, BCIR_DELTA_CORE_FAST = 1 };
 
 /* The attention core of the materialized (online_softmax 0) GQA and MLA mixers.
  *   REF  (0): ABI 6's paths -- the binary32 tensor attention under FP64_GUARD_OFF, else the FP64
@@ -142,7 +163,9 @@ BCIR_DT_API const bcir_num_contract_desc *bcir_prec_gemm_desc(int gemm_kind);
 BCIR_DT_API const char *bcir_prec_opt_name(int opt_kind);
 BCIR_DT_API void bcir_prec_policy_default(bcir_prec_policy *pol);
 /* The AMX training policy: the default, then every GEMM (attention, MLP, lm_head) under
- * BCIR_GEMM_BF16_NDT (the dense trainer's bf16 contract) and the BF16 attention core. */
+ * BCIR_GEMM_BF16_NDT (the dense trainer's bf16 contract), the BF16 attention core, the FAST
+ * KDA/GDN-2 recurrence and the EXP SwiGLU core -- the dense trainer's 0x5A contract where the two
+ * engines share a layer. */
 BCIR_DT_API void bcir_prec_policy_amx(bcir_prec_policy *pol);
 BCIR_DT_API void bcir_prec_telemetry_reset(bcir_prec_telemetry *t);
 

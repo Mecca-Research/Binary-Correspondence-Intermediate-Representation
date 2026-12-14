@@ -37,11 +37,12 @@ static void fill_batch(uint32_t *tok, uint32_t *tgt, size_t n, uint32_t vocab, u
   }
 }
 
-static int check_finite_diff(const char *label, const bcir_ext_spec *sp, double tol) {
+static int check_finite_diff_core(const char *label, const bcir_ext_spec *sp, double tol, int delta_core) {
   bcir_prec_policy pol;
   bcir_prec_policy_default(&pol);
   pol.fp64_guard_mode = BCIR_FP64_GUARD_ALWAYS;
   pol.opt_kind = BCIR_OPT_FP32;
+  pol.delta_core = delta_core;
   bcir_ext_model *m = bcir_ext_create(sp, &pol);
   CHECK(m != NULL);
 
@@ -102,6 +103,37 @@ static int check_finite_diff(const char *label, const bcir_ext_spec *sp, double 
   }
   printf("PASS ad.%s tensors=%zu probes=%zu\n", label, nt, checked);
   free(tok); free(tgt); bcir_ext_destroy(m);
+  return 0;
+}
+
+static int check_finite_diff(const char *label, const bcir_ext_spec *sp, double tol) {
+  return check_finite_diff_core(label, sp, tol, BCIR_DELTA_CORE_REF);
+}
+
+/* delta_core FAST against REF on one batch: loss and every gradient element equal to FP64 noise. */
+static int check_delta_fast_parity(const char *label, const bcir_ext_spec *sp) {
+  bcir_prec_policy pr, pf;
+  bcir_prec_policy_default(&pr); pr.opt_kind = BCIR_OPT_FP32;
+  pf = pr; pf.delta_core = BCIR_DELTA_CORE_FAST;
+  bcir_ext_model *mr = bcir_ext_create(sp, &pr), *mf = bcir_ext_create(sp, &pf);
+  CHECK(mr && mf);
+  size_t N = (size_t)sp->batch * sp->time, np = bcir_ext_param_count(mr);
+  uint32_t *tok = (uint32_t *)malloc(N * sizeof(uint32_t)), *tgt = (uint32_t *)malloc(N * sizeof(uint32_t));
+  CHECK(tok && tgt);
+  fill_batch(tok, tgt, N, sp->vocab, 0xD17AULL);
+  double lr = 0.0, lf = 0.0; uint64_t sup = 0u;
+  CHECK(bcir_ext_loss_backward(mr, tok, tgt, sp->time, 0, &lr, &sup) == 0);
+  CHECK(bcir_ext_loss_backward(mf, tok, tgt, sp->time, 0, &lf, &sup) == 0);
+  const float *gr = bcir_ext_grads_fp32_ptr(mr), *gf = bcir_ext_grads_fp32_ptr(mf);
+  double gmax = 0.0, dmax = 0.0;
+  for (size_t i = 0; i < np; ++i) {
+    if (fabs((double)gr[i]) > gmax) gmax = fabs((double)gr[i]);
+    if (fabs((double)gr[i] - (double)gf[i]) > dmax) dmax = fabs((double)gr[i] - (double)gf[i]);
+  }
+  CHECK(fabs(lr - lf) <= 1e-12 * fabs(lr));
+  CHECK(dmax <= 1e-6 * gmax);
+  printf("PASS delta_fast.%s loss_d=%.3g grad_maxdiff/maxgrad=%.3g\n", label, fabs(lr - lf), dmax / gmax);
+  free(tok); free(tgt); bcir_ext_destroy(mr); bcir_ext_destroy(mf);
   return 0;
 }
 
@@ -478,6 +510,80 @@ static int check_adagc_kahan_and_telemetry(void) {
   return 0;
 }
 
+/* AMX policy (bcir_prec_policy_amx: bf16 GEMMs incl. lm_head, BF16 attention core, delta_core FAST):
+ * gradients agree with the ABI 6 default policy to bf16 accuracy, and 1T vs 3T stay bit-identical. */
+static int check_amx_policy(void) {
+  bcir_ext_spec sp = base_spec(BCIR_MIXER_GDN2, 4u);
+  sp.vocab = 64u; sp.width = 64u; sp.heads = 4u; sp.kvheads = 2u; sp.ff = 128u;
+  sp.batch = 2u; sp.time = 40u; sp.mla_dc = 32u; sp.mla_dr = 8u; sp.delta_chunk = 16u;
+  sp.layer_mixer[0] = BCIR_MIXER_GDN2; sp.layer_mixer[1] = BCIR_MIXER_KDA;
+  sp.layer_mixer[2] = BCIR_MIXER_GQA; sp.layer_mixer[3] = BCIR_MIXER_MLA;
+  size_t N = (size_t)sp.batch * sp.time;
+  uint32_t *tok = (uint32_t *)malloc(4u * N * sizeof(uint32_t));
+  uint32_t *tgt = (uint32_t *)malloc(4u * N * sizeof(uint32_t));
+  CHECK(tok && tgt);
+  fill_batch(tok, tgt, 4u * N, sp.vocab, 0x5EEDULL);
+
+  bcir_prec_policy pref, pamx;
+  bcir_prec_policy_default(&pref); pref.opt_kind = BCIR_OPT_FP32;
+  bcir_prec_policy_amx(&pamx); pamx.opt_kind = BCIR_OPT_FP32;
+  CHECK(pamx.delta_core == BCIR_DELTA_CORE_FAST && pamx.attn_core == BCIR_ATTN_CORE_BF16 &&
+        pamx.ffn_core == BCIR_FFN_CORE_EXP);
+  /* Gradient agreement with the ABI 6 default, one AMX-policy part at a time and all together:
+   *   [0] delta_core FAST alone (FP64 throughout): equal to REF to ~1e-12 relative.
+   *   [1] + lm_head bf16 + BF16 attention core + EXP SwiGLU: bf16-operand products, binary32
+   *       accumulation, the BCIR exponential (1 ulp) in the MLP.
+   *   [2] the whole AMX policy, adding ABI 6's existing BF16_NDT linears (the dominant term). */
+  const double max_rel[3] = { 1e-6, 1e-2, 6e-2 }, min_cos[3] = { 0.999999999, 0.9999, 0.999 };
+  double cos_all = 0.0, rel_all = 0.0, dl_all = 0.0;
+  bcir_ext_model *mr = bcir_ext_create(&sp, &pref);
+  CHECK(mr != NULL);
+  size_t np = bcir_ext_param_count(mr);
+  double lr = 0.0; uint64_t sup = 0u;
+  CHECK(bcir_ext_loss_backward(mr, tok, tgt, sp.time, 0, &lr, &sup) == 0);
+  const float *gr = bcir_ext_grads_fp32_ptr(mr);
+  for (int v = 0; v < 3; ++v) {
+    bcir_prec_policy pv = pref;
+    pv.delta_core = BCIR_DELTA_CORE_FAST;
+    if (v >= 1) { pv.head_gemm = pamx.head_gemm; pv.attn_core = pamx.attn_core; pv.ffn_core = pamx.ffn_core; }
+    if (v == 2) pv = pamx;
+    bcir_ext_model *ma = bcir_ext_create(&sp, &pv);
+    CHECK(ma != NULL && bcir_ext_param_count(ma) == np);
+    CHECK(memcmp(bcir_ext_weights_ptr(mr), bcir_ext_weights_ptr(ma), np * sizeof(float)) == 0);
+    double la = 0.0;
+    CHECK(bcir_ext_loss_backward(ma, tok, tgt, sp.time, 0, &la, &sup) == 0);
+    const float *ga = bcir_ext_grads_fp32_ptr(ma);
+    double dot = 0.0, nr = 0.0, na = 0.0, dd = 0.0;
+    for (size_t i = 0; i < np; ++i) {
+      double r = gr[i], a = ga[i];
+      dot += r * a; nr += r * r; na += a * a; dd += (r - a) * (r - a);
+    }
+    double cosv = dot / sqrt(nr * na), rel = sqrt(dd / nr);
+    if (!(isfinite(la) && fabs(la - lr) < 2e-3 * fabs(lr) + 1e-3 && cosv > min_cos[v] && rel < max_rel[v]))
+      fprintf(stderr, "amx_policy[%d]: loss %.6f vs %.6f cos %.9f rel %.4g\n", v, la, lr, cosv, rel);
+    CHECK(isfinite(la) && fabs(la - lr) < 2e-3 * fabs(lr) + 1e-3);
+    CHECK(cosv > min_cos[v] && rel < max_rel[v]);
+    cos_all = cosv; rel_all = rel; dl_all = fabs(la - lr);
+    bcir_ext_destroy(ma);
+  }
+  bcir_ext_destroy(mr);
+
+  /* 1T vs 3T bit identity under the AMX policy, through 4 optimizer steps */
+  bcir_ext_spec sp3 = sp; sp3.threads = 3u;
+  bcir_adamw_params opt_cfg = { 3e-3, 0.9, 0.95, 1e-8, 0.01, 3.0 };
+  bcir_ext_model *m1 = bcir_ext_create(&sp, &pamx), *m3 = bcir_ext_create(&sp3, &pamx);
+  CHECK(m1 && m3);
+  bcir_ext_step_metrics e1[4], e3[4];
+  CHECK(bcir_ext_train_loop(m1, tok, tgt, NULL, NULL, 4u, &opt_cfg, e1) == 0);
+  CHECK(bcir_ext_train_loop(m3, tok, tgt, NULL, NULL, 4u, &opt_cfg, e3) == 0);
+  CHECK(memcmp(bcir_ext_weights_ptr(m1), bcir_ext_weights_ptr(m3), np * sizeof(float)) == 0);
+  for (int s = 0; s < 4; ++s) CHECK(e1[s].loss == e3[s].loss && isfinite(e1[s].loss));
+  bcir_ext_destroy(m1); bcir_ext_destroy(m3);
+  free(tok); free(tgt);
+  printf("PASS amx_policy loss_d=%.3g grad_cos=%.6f grad_rel=%.3g 1T==3T_bits=0\n", dl_all, cos_all, rel_all);
+  return 0;
+}
+
 int main(void) {
   CHECK(bcir_mixer_ext_abi_version() == 6u);
   printf("PASS abi_version=%u\n", bcir_mixer_ext_abi_version());
@@ -494,6 +600,13 @@ int main(void) {
   CHECK(bcir_newton_schulz_verify(NULL, 16u, 24u, &ns_err) == 0);
   CHECK(bcir_newton_schulz_verify(NULL, 24u, 16u, &ns_err) == 0);
   printf("PASS identities wy_dn wy_kda wy_gdn2 mla_rope mla_nope mhc2 mhc4 ns5\n");
+  double d_kf = 1.0, d_gf = 1.0;
+  CHECK(bcir_cdelta_fast_verify_wy_vs_recurrent(2u, 20u, 2u, 8u, 6u, 0, 0, &d_kf) == 0);
+  CHECK(bcir_cdelta_fast_verify_wy_vs_recurrent(2u, 20u, 2u, 8u, 6u, 1, 0, &d_gf) == 0);
+  CHECK(bcir_cdelta_fast_verify_wy_vs_recurrent(1u, 70u, 2u, 12u, 32u, 1, 0, &d_gf) == 0);
+  CHECK(bcir_cdelta_fast_verify_wy_vs_recurrent(1u, 70u, 2u, 20u, 32u, 0, 1, &d_kf) == 0);
+  CHECK(bcir_cdelta_fast_verify_wy_vs_recurrent(1u, 70u, 2u, 20u, 32u, 1, 1, &d_gf) == 0);
+  printf("PASS identities wy_kda_fast wy_gdn2_fast (incl. strong decay) max_diff=%.3g/%.3g\n", d_kf, d_gf);
 
   /* Finite-difference analytical AD verification for EVERY mixer and EVERY upgrade */
   bcir_ext_spec sp;
@@ -511,6 +624,18 @@ int main(void) {
 
   sp = base_spec(BCIR_MIXER_GDN2, 1u); sp.canon_mode = BCIR_CANON_A;
   CHECK(check_finite_diff("gdn2_canon_a", &sp, 5e-3) == 0);
+  CHECK(check_finite_diff_core("gdn2_canon_a_fast", &sp, 5e-3, BCIR_DELTA_CORE_FAST) == 0);
+
+  sp = base_spec(BCIR_MIXER_KDA, 1u); sp.time = 13u; sp.delta_chunk = 5u; sp.width = 24u; sp.ff = 32u;
+  CHECK(check_finite_diff_core("kda_ref_dh12", &sp, 5e-3, BCIR_DELTA_CORE_REF) == 0);
+  CHECK(check_finite_diff_core("kda_fast_dh12", &sp, 5e-3, BCIR_DELTA_CORE_FAST) == 0);
+
+  /* delta_core FAST with the segmented backward replay (chunk 16 > 2 segments) and a short last chunk */
+  sp = base_spec(BCIR_MIXER_GDN2, 1u); sp.time = 37u; sp.delta_chunk = 16u;
+  CHECK(check_delta_fast_parity("gdn2_seg_tail", &sp) == 0);
+  sp = base_spec(BCIR_MIXER_KDA, 2u); sp.layer_mixer[1] = BCIR_MIXER_GDN2; sp.width = 40u; sp.ff = 48u;
+  sp.time = 70u; sp.delta_chunk = 32u; sp.gate_mode = BCIR_GATE_G1_LOWRANK;
+  CHECK(check_delta_fast_parity("kda_gdn2_dh20_seg", &sp) == 0);
 
   sp = base_spec(BCIR_MIXER_MLA, 1u); sp.qk_norm = 1u; sp.gate_mode = BCIR_GATE_G1_HEADWISE;
   CHECK(check_finite_diff("mla_rope_g1h", &sp, 5e-3) == 0);
@@ -537,6 +662,9 @@ int main(void) {
 
   /* Upgrade 1: per-tensor AdaGC + FP32 Kahan + cos(g,m) telemetry + v2 resume */
   CHECK(check_adagc_kahan_and_telemetry() == 0);
+
+  /* AMX policy: gradients vs ABI 6 default, 1T vs 3T bit identity */
+  CHECK(check_amx_policy() == 0);
 
   /* Fail-closed contract checks */
   CHECK(check_fail_closed() == 0);

@@ -310,3 +310,48 @@ TESTS = (
     test_optimizer_memory_frontier_and_fail_closed,
     test_upgrade1_adagc_kahan_and_tensor_telemetry,
 )
+
+
+def test_amx_policy_trains_and_matches_across_threads():
+    lib_path = _get_lib()
+    if lib_path is None:
+        return
+    pol = PrecisionPolicy.amx()
+    c = pol.to_c()
+    assert (c.head_gemm, c.attn_core, c.delta_core, c.ffn_core) == (1, 1, 1, 1)
+    assert PrecisionPolicy().to_c().delta_core == 0
+    try:
+        PrecisionPolicy(delta_core="bogus").to_c()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown delta_core was accepted")
+
+    def spec_for(threads: int) -> MixerExtSpec:
+        return MixerExtSpec(
+            vocab=48,
+            width=64,
+            heads=4,
+            kvheads=2,
+            layers=4,
+            ff=128,
+            batch=2,
+            time=32,
+            layer_mixers=("gdn2", "kda", "gqa", "mla"),
+            layer_use_rope=(False, False, True, True),
+            delta_chunk=16,
+            seed=7,
+            threads=threads,
+        )
+
+    spec1 = spec_for(1)
+    stride = spec1.batch * spec1.time
+    toks, tgts = _synth_data(3 * stride, spec1.vocab, seed=91)
+    opt = OptimizerConfig(lr=3e-3)
+    runs = []
+    for threads in (1, 3):
+        with NativeMixerExt(lib_path, spec_for(threads), pol) as model:
+            ev = model.train_steps(toks, tgts, steps=3, opt=opt)
+            assert all(math.isfinite(e["loss"]) and e["status"] == 0 for e in ev)
+            runs.append((model.weights_bytes(), [e["loss"] for e in ev]))
+    assert runs[0] == runs[1]
