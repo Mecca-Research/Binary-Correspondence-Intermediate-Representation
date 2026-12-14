@@ -160,6 +160,13 @@ struct bcir_ext_model {
 
   void *gemm_scratch;
   size_t gemm_scratch_bytes;
+
+  /* AMX port (ABI 6.1): the BF16 attention core's lent workspace, MLA's packed [c|r] operands
+   * (N*H*(dh+dr) floats each, RoPE-MLA under BCIR_ATTN_CORE_BF16 only) and the CE rows' losses. */
+  void *att16_ws;
+  size_t att16_ws_bytes;
+  float *mla_qf, *mla_kf, *mla_vf, *mla_yf, *mla_dqf, *mla_dkf, *mla_dvf;
+  double *ce_row_loss;    /* [N] */
 };
 
 static int add_tensor(bcir_ext_model *m, bcir_init_tensor_desc **idescs_p, size_t *cap,
@@ -375,6 +382,10 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       spec->canon_mode > BCIR_CANON_AC ||
       spec->qk_norm > 1u || spec->online_softmax > 1u ||
       (spec->mhc_streams > 1u && spec->mhc_streams != 2u && spec->mhc_streams != 4u)) {
+    return NULL;
+  }
+  if (pol && (pol->attn_core < BCIR_ATTN_CORE_REF || pol->attn_core > BCIR_ATTN_CORE_BF16 ||
+              pol->head_gemm < 0 || pol->head_gemm >= BCIR_GEMM_KIND_COUNT)) {
     return NULL;
   }
   for (uint32_t l = 0; l < spec->layers; ++l) {
@@ -793,8 +804,9 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
 
   size_t max_dim = max_sz(max_sz(d, ff), max_sz(V, max_sz(dc, rg)));
   size_t gscr = 0u;
-  int gkinds[4] = { m->pol.attn_fwd_gemm, m->pol.attn_bwd_gemm, m->pol.mlp_fwd_gemm, m->pol.mlp_bwd_gemm };
-  for (int i = 0; i < 4; ++i) {
+  int gkinds[5] = { m->pol.attn_fwd_gemm, m->pol.attn_bwd_gemm, m->pol.mlp_fwd_gemm, m->pol.mlp_bwd_gemm,
+                    m->pol.head_gemm };
+  for (int i = 0; i < 5; ++i) {
     gscr = max_sz(gscr, bcir_prec_mm_scratch_bytes(gkinds[i], N, max_dim, max_dim));
     gscr = max_sz(gscr, bcir_prec_mm_scratch_bytes(gkinds[i], max_dim, max_dim, N));
   }
@@ -803,6 +815,41 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
     m->gemm_scratch_bytes = gscr;
     scr_b += gscr;
   }
+
+  /* AMX port: the BF16 attention core's workspace (the most any GQA or MLA layer packs) and
+   * RoPE-MLA's packed operands; the CE rows' losses (every policy). */
+  if (m->pol.attn_core == BCIR_ATTN_CORE_BF16 && !m->sp.online_softmax && has_soft) {
+    unsigned thr = m->pool ? m->sp.threads : 1u;
+    size_t ws = 0u, mdf = 0u;
+    for (uint32_t l = 0; l < m->sp.layers; ++l) {
+      uint32_t mk = m->sp.layer_mixer[l];
+      if (mk == BCIR_MIXER_GQA)
+        ws = max_sz(ws, bcir_tensor_attention_bf16_pool_workspace(B, T, H, KH, dh, thr));
+      if (mk == BCIR_MIXER_MLA) {
+        size_t df = dh + (m->sp.layer_use_rope[l] ? dr : 0u);
+        ws = max_sz(ws, bcir_tensor_attention_bf16_pool_workspace(B, T, H, H, df, thr));
+        if (m->sp.layer_use_rope[l]) mdf = df;
+      }
+    }
+    if (ws > 0u) {
+      m->att16_ws = bcir_aligned_calloc64(ws, 1u);
+      m->att16_ws_bytes = ws;
+      scr_b += ws;
+    }
+    if (mdf > 0u) {
+      size_t nf = N * H * mdf;
+      m->mla_qf = (float *)bcir_aligned_calloc64(nf, 4u);
+      m->mla_kf = (float *)bcir_aligned_calloc64(nf, 4u);
+      m->mla_vf = (float *)bcir_aligned_calloc64(nf, 4u);
+      m->mla_yf = (float *)bcir_aligned_calloc64(nf, 4u);
+      m->mla_dqf = (float *)bcir_aligned_calloc64(nf, 4u);
+      m->mla_dkf = (float *)bcir_aligned_calloc64(nf, 4u);
+      m->mla_dvf = (float *)bcir_aligned_calloc64(nf, 4u);
+      scr_b += 7u * nf * 4u;
+    }
+  }
+  m->ce_row_loss = (double *)bcir_aligned_calloc64(N, sizeof(double));
+  scr_b += N * sizeof(double);
 
   m->mem.n_params = m->n_params;
   m->mem.weight_bytes = m->n_params * 4u;
@@ -879,6 +926,10 @@ void bcir_ext_destroy(bcir_ext_model *m) {
   bcir_aligned_free64(m->dn_work_dW); bcir_aligned_free64(m->dn_work_dA);
   bcir_aligned_free64(m->dn_work_dg);
   bcir_aligned_free64(m->gemm_scratch);
+  bcir_aligned_free64(m->att16_ws);
+  bcir_aligned_free64(m->mla_qf); bcir_aligned_free64(m->mla_kf); bcir_aligned_free64(m->mla_vf);
+  bcir_aligned_free64(m->mla_yf); bcir_aligned_free64(m->mla_dqf); bcir_aligned_free64(m->mla_dkf);
+  bcir_aligned_free64(m->mla_dvf); bcir_aligned_free64(m->ce_row_loss);
   ext_dealloc(m);
 }
 
@@ -950,7 +1001,7 @@ int bcir_ext_get_tensor_telemetry(const bcir_ext_model *m, size_t idx,
 /* ==================== Linear Dispatch (Region Policy + Pair Fusion) ==================== */
 static void ext_linear_fwd(bcir_ext_model *m, int region, size_t rows, size_t in, size_t out,
                            const float *x, const float *w, float *y) {
-  int gk = (region == 1) ? m->pol.attn_fwd_gemm : (region == 2 ? m->pol.mlp_fwd_gemm : BCIR_GEMM_FP32_KBLOCK);
+  int gk = (region == 1) ? m->pol.attn_fwd_gemm : (region == 2 ? m->pol.mlp_fwd_gemm : m->pol.head_gemm);
   if (region == 1) m->tel.gemm_calls_attn++; else if (region == 2) m->tel.gemm_calls_mlp++;
   bcir_prec_mm_pool(m->pool, gk, m->pol.use_vdp_portable, 0, 1, rows, out, in,
                     1.0f, x, w, 0.0f, y, m->gemm_scratch, m->gemm_scratch_bytes);
@@ -959,7 +1010,7 @@ static void ext_linear_fwd(bcir_ext_model *m, int region, size_t rows, size_t in
 static void ext_linear_bwd(bcir_ext_model *m, int region, size_t rows, size_t in, size_t out,
                            const float *x, const float *w, const float *dy,
                            float *dx, float *dw, float dx_beta, float dw_beta) {
-  int gk = (region == 1) ? m->pol.attn_bwd_gemm : (region == 2 ? m->pol.mlp_bwd_gemm : BCIR_GEMM_FP32_KBLOCK);
+  int gk = (region == 1) ? m->pol.attn_bwd_gemm : (region == 2 ? m->pol.mlp_bwd_gemm : m->pol.head_gemm);
   if (region == 1) m->tel.gemm_calls_attn += 2u; else if (region == 2) m->tel.gemm_calls_mlp += 2u;
   if (gk == BCIR_GEMM_FP32_KBLOCK) {
     bcir_tensor_mm_call cx = { 0, 0, rows, in, out, 1.0f, dy, w, dx_beta, dx };
@@ -1316,6 +1367,91 @@ static void gqa_online_bwd_dkv_worker(void *vctx, size_t task) {
   }
 }
 
+/* ==================== AMX port: BF16 attention core (ABI 6.1) ==================== */
+static int ext_att16_on(const bcir_ext_model *m) {
+  return m->pol.attn_core == BCIR_ATTN_CORE_BF16 && !m->sp.online_softmax && m->att16_ws != NULL;
+}
+
+/* First-token attention telemetry over the stored probabilities ((b*H+h)*T+i)*T, ABI 6's sum. */
+static void ext_att_sink_tel(bcir_ext_model *m, size_t nt, size_t T, const float *p) {
+  double ssum = 0.0;
+  for (size_t bh = 0; bh < nt; ++bh) {
+    double s = 0.0;
+    for (size_t i = 0; i < T; ++i) s += (double)p[(bh * T + i) * T];
+    ssum += s / (double)T;
+  }
+  m->tel.first_tok_attn_mean = ssum / (double)nt;
+}
+
+/* The BF16 core's forward: returns 0 when the tensor unit refused (nothing written). */
+static int ext_att16_fwd(bcir_ext_model *m, size_t B, size_t T, size_t H, size_t KH, size_t dim,
+                         const float *q, const float *k, const float *v, float *p, float *y, int *bad) {
+  return bcir_tensor_attention_bf16_scan_pool(m->pool, 0, BCIR_TENSOR_ATTENTION_EXP, B, T, H, KH, dim,
+                                              q, k, v, p, y, bad, m->att16_ws, m->att16_ws_bytes) != 0;
+}
+static int ext_att16_bwd(bcir_ext_model *m, size_t B, size_t T, size_t H, size_t KH, size_t dim,
+                         const float *q, const float *k, const float *v, const float *p,
+                         const float *dy, float *dq, float *dk, float *dv) {
+  return bcir_tensor_attention_bf16_backward_pool(m->pool, 0, B, T, H, KH, dim, q, k, v, p, dy,
+                                                  dq, dk, dv, m->att16_ws, m->att16_ws_bytes) != 0;
+}
+
+/* RoPE-MLA as one attention of head dim dh+dr: rows i of N, heads h of H.
+ *   pack:   qf = [q_c | q_r], kf = [k_c | k_r (shared by the heads)], vf = [v_c | 0], and with dy
+ *           (the backward) yf = [dy | 0];
+ *   unpack: the forward's y = yf[:, :dh]; the backward's dq_c, dq_r, dk_c, dv_c from the halves and
+ *           dk_r the sum of the heads' dkf[:, dh:] in head order (binary32, the same order on every
+ *           thread count: a row is one task's). */
+typedef struct mla16_ctx {
+  size_t N, H, dh, dr;
+  const float *qc, *qr, *kc, *vc, *kr, *dy;
+  float *qf, *kf, *vf, *yf, *dqf, *dkf, *dvf;
+  float *y, *dqc, *dqr, *dkc, *dvc, *dkr;
+} mla16_ctx;
+#define MLA16_ROWS 64u
+static void mla16_pack_worker(void *vctx, size_t task) {
+  mla16_ctx *c = (mla16_ctx *)vctx;
+  size_t H = c->H, dh = c->dh, dr = c->dr, df = dh + dr;
+  size_t i0 = task * MLA16_ROWS, i1 = i0 + MLA16_ROWS < c->N ? i0 + MLA16_ROWS : c->N;
+  for (size_t i = i0; i < i1; ++i) {
+    for (size_t h = 0; h < H; ++h) {
+      size_t r = i * H + h;
+      float *qf = c->qf + r * df, *kf = c->kf + r * df, *vf = c->vf + r * df;
+      memcpy(qf, c->qc + r * dh, dh * 4u); memcpy(qf + dh, c->qr + r * dr, dr * 4u);
+      memcpy(kf, c->kc + r * dh, dh * 4u); memcpy(kf + dh, c->kr + i * dr, dr * 4u);
+      memcpy(vf, c->vc + r * dh, dh * 4u); memset(vf + dh, 0, dr * 4u);
+      if (c->dy) {
+        float *yf = c->yf + r * df;
+        memcpy(yf, c->dy + r * dh, dh * 4u); memset(yf + dh, 0, dr * 4u);
+      }
+    }
+  }
+}
+static void mla16_unpack_fwd_worker(void *vctx, size_t task) {
+  mla16_ctx *c = (mla16_ctx *)vctx;
+  size_t H = c->H, dh = c->dh, df = dh + c->dr;
+  size_t i0 = task * MLA16_ROWS, i1 = i0 + MLA16_ROWS < c->N ? i0 + MLA16_ROWS : c->N;
+  for (size_t r = i0 * H; r < i1 * H; ++r) memcpy(c->y + r * dh, c->yf + r * df, dh * 4u);
+}
+static void mla16_unpack_bwd_worker(void *vctx, size_t task) {
+  mla16_ctx *c = (mla16_ctx *)vctx;
+  size_t H = c->H, dh = c->dh, dr = c->dr, df = dh + dr;
+  size_t i0 = task * MLA16_ROWS, i1 = i0 + MLA16_ROWS < c->N ? i0 + MLA16_ROWS : c->N;
+  for (size_t i = i0; i < i1; ++i) {
+    float *dkr = c->dkr + i * dr;
+    memset(dkr, 0, dr * 4u);
+    for (size_t h = 0; h < H; ++h) {
+      size_t r = i * H + h;
+      memcpy(c->dqc + r * dh, c->dqf + r * df, dh * 4u);
+      memcpy(c->dqr + r * dr, c->dqf + r * df + dh, dr * 4u);
+      memcpy(c->dkc + r * dh, c->dkf + r * df, dh * 4u);
+      memcpy(c->dvc + r * dh, c->dvf + r * df, dh * 4u);
+      const float *src = c->dkf + r * df + dh;
+      for (size_t a = 0; a < dr; ++a) dkr[a] += src[a];
+    }
+  }
+}
+
 static void gqa_fwd_dispatch(bcir_ext_model *m, size_t B, size_t T, const float *q, const float *k,
                              const float *v, float *p, double *lse, float *y, int *bad) {
   size_t nt = B * m->sp.heads, dh = m->sp.width / m->sp.heads;
@@ -1331,6 +1467,11 @@ static void gqa_fwd_dispatch(bcir_ext_model *m, size_t B, size_t T, const float 
       ssum += m->attn_sink_sum[i];
     }
     m->tel.first_tok_attn_mean = ssum / (double)nt;
+    return;
+  }
+  if (ext_att16_on(m)) {
+    if (!ext_att16_fwd(m, B, T, m->sp.heads, m->sp.kvheads, dh, q, k, v, p, y, bad)) *bad = 1;
+    ext_att_sink_tel(m, nt, T, p);
     return;
   }
   if (m->pol.fp64_guard_mode == BCIR_FP64_GUARD_OFF) {
@@ -1370,6 +1511,11 @@ static void gqa_bwd_dispatch(bcir_ext_model *m, size_t B, size_t T, const float 
                           m->attn_dk_loc, m->attn_dv_loc };
     bcir_tensor_pool_run(m->pool, gqa_online_bwd_dq_worker, &oc, B * m->sp.heads);
     bcir_tensor_pool_run(m->pool, gqa_online_bwd_dkv_worker, &oc, B * m->sp.kvheads);
+    return;
+  }
+  if (ext_att16_on(m)) {
+    /* The forward ran on the same core with the same workspace: it cannot refuse here. */
+    (void)ext_att16_bwd(m, B, T, m->sp.heads, m->sp.kvheads, dh, q, k, v, p, dy, dq, dk, dv);
     return;
   }
   if (m->pol.fp64_guard_mode == BCIR_FP64_GUARD_OFF) {
@@ -2330,6 +2476,21 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
         bcir_tensor_rope_lent_pool(m->pool, B, T, 1u, dr, m->rope_dr, a->k_r, 0);
       }
       size_t nt = B * H;
+      if (ext_att16_on(m)) {
+        if (!lo->use_rope) {
+          if (!ext_att16_fwd(m, B, T, H, H, dh, a->q_c, a->k_c, a->v_c, a->mla_p, a->ctx_raw, &bad)) bad = 1;
+        } else {
+          mla16_ctx xc = { N, H, dh, dr, a->q_c, a->q_r, a->k_c, a->v_c, a->k_r, NULL,
+                           m->mla_qf, m->mla_kf, m->mla_vf, m->mla_yf, NULL, NULL, NULL,
+                           a->ctx_raw, NULL, NULL, NULL, NULL, NULL };
+          size_t ntk = (N + MLA16_ROWS - 1u) / MLA16_ROWS;
+          bcir_tensor_pool_run(m->pool, mla16_pack_worker, &xc, ntk);
+          if (!ext_att16_fwd(m, B, T, H, H, dh + dr, m->mla_qf, m->mla_kf, m->mla_vf, a->mla_p,
+                             m->mla_yf, &bad)) bad = 1;
+          bcir_tensor_pool_run(m->pool, mla16_unpack_fwd_worker, &xc, ntk);
+        }
+        ext_att_sink_tel(m, nt, T, a->mla_p);
+      } else {
       mla_att_ctx mc = { B, T, H, dh, dr, lo->use_rope, score_stride,
                          a->q_c, a->q_r, a->k_c, a->v_c, a->k_r, NULL, NULL,
                          a->mla_p, a->ctx_raw, NULL, NULL, NULL, NULL, NULL,
@@ -2343,6 +2504,7 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
         ssum += m->attn_sink_sum[i];
       }
       m->tel.first_tok_attn_mean = ssum / (double)nt;
+      }
     }
 
     /* Optional G1 SDPA Sigmoid Output Gate (arXiv:2505.06708) */
@@ -2555,6 +2717,44 @@ static void ext_bias_bwd_grad(bcir_ext_model *m, size_t N, size_t dim, const flo
 }
 
 /* ==================== Loss + Full Analytical Backward Pass ==================== */
+typedef struct ce_ctx {
+  size_t N, V;
+  const uint32_t *targets;
+  const float *logits;
+  float *d_logits;
+  double *row_loss; /* NaN marks a row with a non-finite logit */
+  double inv_sup;
+} ce_ctx;
+#define CE_ROWS 16u
+static void ce_worker(void *vctx, size_t task) {
+  ce_ctx *c = (ce_ctx *)vctx;
+  size_t V = c->V, i0 = task * CE_ROWS, i1 = i0 + CE_ROWS < c->N ? i0 + CE_ROWS : c->N;
+  for (size_t i = i0; i < i1; ++i) {
+    uint32_t y = c->targets[i];
+    float *dl = c->d_logits + i * V;
+    c->row_loss[i] = 0.0;
+    if (y == BCIR_EXT_IGNORE) { memset(dl, 0, V * 4u); continue; }
+    const float *row = c->logits + i * V;
+    double mx = -1e30;
+    int fin = 1;
+    for (size_t v = 0; v < V; ++v) {
+      double lv = (double)row[v];
+      if (!isfinite(lv)) { fin = 0; break; }
+      if (lv > mx) mx = lv;
+    }
+    if (!fin) { c->row_loss[i] = NAN; continue; }
+    double se = 0.0;
+    for (size_t v = 0; v < V; ++v) se += exp((double)row[v] - mx);
+    double lse = mx + log(se);
+    c->row_loss[i] = lse - (double)row[y];
+    double inv_se = 1.0 / se;
+    for (size_t v = 0; v < V; ++v) {
+      double p = exp((double)row[v] - mx) * inv_se;
+      dl[v] = (float)((p - (v == y ? 1.0 : 0.0)) * c->inv_sup);
+    }
+  }
+}
+
 int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint32_t *targets,
                            uint32_t active_time, int accumulate,
                            double *out_loss, uint64_t *out_sup_tokens) {
@@ -2578,26 +2778,17 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
 
   if (!accumulate) bcir_opt_zero_grad(m->opt);
 
+  /* The CE rows on the pool (ABI 6's arithmetic per row; the rows' losses summed in row order
+   * afterwards, so the loss and every adjoint are ABI 6's bits at every thread count). */
   double loss_sum = 0.0, inv_sup = 1.0 / (double)sup;
-  for (size_t i = 0; i < N; ++i) {
-    uint32_t y = targets[i];
-    float *dl = m->d_logits + i * V;
-    if (y == BCIR_EXT_IGNORE) { memset(dl, 0, V * 4u); continue; }
-    const float *row = m->logits + i * V;
-    double mx = -1e30;
-    for (size_t v = 0; v < V; ++v) {
-      double lv = (double)row[v];
-      if (!isfinite(lv)) { m->tel.nonfinite_events++; return 3; }
-      if (lv > mx) mx = lv;
-    }
-    double se = 0.0;
-    for (size_t v = 0; v < V; ++v) se += exp((double)row[v] - mx);
-    double lse = mx + log(se);
-    loss_sum += lse - (double)row[y];
-    double inv_se = 1.0 / se;
-    for (size_t v = 0; v < V; ++v) {
-      double p = exp((double)row[v] - mx) * inv_se;
-      dl[v] = (float)((p - (v == y ? 1.0 : 0.0)) * inv_sup);
+  {
+    ce_ctx cc = { N, V, targets, m->logits, m->d_logits, m->ce_row_loss, inv_sup };
+    size_t ntk = (N + CE_ROWS - 1u) / CE_ROWS;
+    bcir_tensor_pool_run(m->pool, ce_worker, &cc, ntk);
+    for (size_t i = 0; i < N; ++i) {
+      double li = m->ce_row_loss[i];
+      if (isnan(li)) { m->tel.nonfinite_events++; return 3; }
+      if (targets[i] != BCIR_EXT_IGNORE) loss_sum += li;
     }
   }
   if (out_loss) *out_loss = loss_sum * inv_sup;
@@ -2844,13 +3035,30 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
         ext_linear_bwd_grad(m, 1, N, d, rg, a->n1, W + lo->ww1, m->d_mid, m->d_n, lo->ww1, 1.0f, accumulate);
       }
     } else if (lo->mixer == BCIR_MIXER_MLA) {
+      if (ext_att16_on(m)) {
+        if (!lo->use_rope) {
+          (void)ext_att16_bwd(m, B, T, H, H, dh, a->q_c, a->k_c, a->v_c, a->mla_p, m->d_ctx,
+                              m->d_qc, m->d_kc, m->d_vc);
+        } else {
+          mla16_ctx xc = { N, H, dh, dr, a->q_c, a->q_r, a->k_c, a->v_c, a->k_r, m->d_ctx,
+                           m->mla_qf, m->mla_kf, m->mla_vf, m->mla_yf, m->mla_dqf, m->mla_dkf, m->mla_dvf,
+                           NULL, m->d_qc, m->d_qr, m->d_kc, m->d_vc, m->d_kr };
+          size_t ntk = (N + MLA16_ROWS - 1u) / MLA16_ROWS;
+          bcir_tensor_pool_run(m->pool, mla16_pack_worker, &xc, ntk);
+          (void)ext_att16_bwd(m, B, T, H, H, dh + dr, m->mla_qf, m->mla_kf, m->mla_vf, a->mla_p,
+                              m->mla_yf, m->mla_dqf, m->mla_dkf, m->mla_dvf);
+          bcir_tensor_pool_run(m->pool, mla16_unpack_bwd_worker, &xc, ntk);
+        }
+      } else {
       mla_att_ctx mc = { B, T, H, dh, dr, lo->use_rope, score_stride,
                          a->q_c, a->q_r, a->k_c, a->v_c, a->k_r, a->ctx_raw, m->d_ctx,
                          a->mla_p, NULL, m->d_qc, m->d_qr, m->d_kc, m->d_vc, m->d_kr,
                          a->lse, 0, 0.0, m->attn_scores, NULL, NULL, m->attn_dkr_loc, NULL };
       bcir_tensor_pool_run(m->pool, m->sp.online_softmax ? mla_online_bwd_bh_worker : mla_bwd_bh_worker, &mc, B * H);
-      if (lo->use_rope) {
+      if (lo->use_rope)
         bcir_tensor_pool_run(m->pool, m->sp.online_softmax ? mla_online_bwd_dkr_worker : mla_bwd_dkr_worker, &mc, B);
+      }
+      if (lo->use_rope) {
         bcir_tensor_rope_lent_pool(m->pool, B, T, H, dr, m->rope_dr, m->d_qr, 1);
         bcir_tensor_rope_lent_pool(m->pool, B, T, 1u, dr, m->rope_dr, m->d_kr, 1);
       }

@@ -95,7 +95,25 @@ typedef struct bcir_prec_policy {
   double softmax_logit_thresh;
   double wy_cond_thresh;
   int use_vdp_portable;
+  /* AMX port (ABI 6.1). Zero in both keeps every ABI 6 value bit for bit.
+   * head_gemm: the lm_head's GEMM kind (BCIR_GEMM_*), 0 = BCIR_GEMM_FP32_KBLOCK as in ABI 6.
+   * attn_core: the materialized GQA and MLA score and context products (BCIR_ATTN_CORE_*). */
+  int head_gemm;
+  int attn_core;
 } bcir_prec_policy;
+
+/* The attention core of the materialized (online_softmax 0) GQA and MLA mixers.
+ *   REF  (0): ABI 6's paths -- the binary32 tensor attention under FP64_GUARD_OFF, else the FP64
+ *             guarded workers; MLA's FP64 workers.
+ *   BF16 (1): the bf16 attention contract (bcir_tensor.h BF16-ATTN: its six products on bfloat16
+ *             operands accumulated in binary32, AMX where admitted, AVX-512 or portable elsewhere,
+ *             the same bits on every instance and thread count). MLA runs as one attention of head
+ *             dim dh+dr over [q_c|q_r], [k_c|k_r] and [v_c|0], the same scale 1/sqrt(dh+dr). The FP64
+ *             softmax guard and its promotion telemetry do not apply on this core. SWA keeps REF. */
+enum {
+  BCIR_ATTN_CORE_REF  = 0,
+  BCIR_ATTN_CORE_BF16 = 1
+};
 
 typedef struct bcir_prec_telemetry {
   uint64_t fp64_norm_promotions;
@@ -123,6 +141,9 @@ BCIR_DT_API void bcir_aligned_free64(void *ptr);
 BCIR_DT_API const bcir_num_contract_desc *bcir_prec_gemm_desc(int gemm_kind);
 BCIR_DT_API const char *bcir_prec_opt_name(int opt_kind);
 BCIR_DT_API void bcir_prec_policy_default(bcir_prec_policy *pol);
+/* The AMX training policy: the default, then every GEMM (attention, MLP, lm_head) under
+ * BCIR_GEMM_BF16_NDT (the dense trainer's bf16 contract) and the BF16 attention core. */
+BCIR_DT_API void bcir_prec_policy_amx(bcir_prec_policy *pol);
 BCIR_DT_API void bcir_prec_telemetry_reset(bcir_prec_telemetry *t);
 
 BCIR_DT_API int bcir_mm_bf16_vdp_variants(void);
