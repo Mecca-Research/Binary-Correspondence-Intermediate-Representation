@@ -17,6 +17,9 @@
     "bcir_artifact_bundle.c": {
       "verdict": "clean"
     },
+    "bcir_asm_avx2.c": {
+      "verdict": "clean"
+    },
     "bcir_asn1.c": {
       "verdict": "clean"
     },
