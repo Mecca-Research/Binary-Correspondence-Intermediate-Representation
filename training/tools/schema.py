@@ -169,11 +169,20 @@ class Table:
     declaration, and a weakened check is a hole (`docs/security/laws.md` L2).
     """
 
-    def __init__(self, columns: tuple[Column, ...]) -> None:
+    def __init__(
+        self, columns: tuple[Column, ...], *, license_id: str = "LicenseRef-BCIR-NC-1.0"
+    ) -> None:
         self.columns = tuple(columns)
+        self.license_id = license_id
         self.by_name = {column.name: column for column in self.columns}
         if len(self.by_name) != len(self.columns):
             raise SchemaError("a column table declares a name twice")
+        for role in ("key", "path"):
+            fields = [c for c in self.columns if c.role == role]
+            if len(fields) != 1 or fields[0].type != "string":
+                raise SchemaError(f"a table needs exactly one string {role}")
+            if role == "key" and (not fields[0].required or fields[0].nullable):
+                raise SchemaError("a key must be required and non-null")
         self.indexed = tuple(c.name for c in self.columns if c.role == "indexed")
         self.numeric = tuple(c.name for c in self.columns if c.role == "numeric")
         self.text = tuple(c.name for c in self.columns if c.role == "text")
@@ -243,7 +252,7 @@ class Table:
         unknown = sorted(set(overrides) - set(self.by_name))
         if unknown:
             raise SchemaError(f"relaxed() names {', '.join(unknown)}, which this table has not")
-        return Table(tuple(replaced))
+        return Table(tuple(replaced), license_id=self.license_id)
 
 
 #: The shipped table -- what `training/schema/chunk-v1.json` declares, in Python.
@@ -343,11 +352,8 @@ def check_value(row: dict, spec: Column) -> None:
             f"chunk {_row_name(row)} has {spec.name}={value!r}, which is {actual} and "
             f"not {spec.type}"
         )
-    if spec.role == "key" and value == "":
-        raise SchemaError(
-            f"a chunk row has {spec.name}=''; the key is what every other artifact "
-            f"names the row by, and an empty one names nothing"
-        )
+    if spec.role == "key" and (not value or "\n" in value or "\r" in value):
+        raise SchemaError(f"{spec.name} must be nonempty and fit on one line in ids.txt")
     if spec.domain is not None and value not in spec.domain:
         raise SchemaError(
             f"chunk {_row_name(row)} has {spec.name}={value!r}, which is outside the "

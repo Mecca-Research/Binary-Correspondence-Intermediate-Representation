@@ -33,17 +33,15 @@ became a database — measured against nine proven engines, then built out as th
 S1–S19 ladder — and *why* each mechanism is there is
 [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md).
 
-Two further programs have roadmaps here. A repository-owned Unicode 17.0
-database — pinned UCD sources, a second declared table, the normalization,
-collation, security and IDNA engines gated by the standard's own conformance
-suites, Latin first and Han last — is [`UNICODE_ROADMAP.md`](UNICODE_ROADMAP.md).
-The small language model that consults that database through the rail's
-hybrid SQL/vector lookup is [`SLM_ROADMAP.md`](SLM_ROADMAP.md); it depends on
-the database and the database does not depend on it. Neither has landed a slice.
-How much of each runs before the driver work resumes is sized in
-[`docs/BCIR_MASTER_ROADMAP.md`](../docs/BCIR_MASTER_ROADMAP.md) §3.1: UC-1 to
-UC-8, then SLM-1 to SLM-7, starting at UC-1. That phase follows the interface
-phase (§3.4 there), which finishes the compiler backend first.
+Start with the [unified build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
+[UC-1a](UNICODE_LANGREF.md) publishes an offline Unicode 17.0 block lookup
+through the database while interface work continues. The [Unicode roadmap](UNICODE_ROADMAP.md)
+then builds the character generation, normalization, collation, security, IDNA,
+DER records and segmentation. This is reference data; `formats/` lessons
+remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
+the model's lookup, training controls and evidence from the archived runs.
+The dependency runs from the model to Unicode, never the reverse.
+[Master §3.1](../docs/BCIR_MASTER_ROADMAP.md) sets the foundation exit.
 
 A subject brings its own material and its own gates; it does not bring its own
 grader. Grading, dataset export and bounded tool execution live in

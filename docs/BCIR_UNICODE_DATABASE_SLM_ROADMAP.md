@@ -1,0 +1,135 @@
+# BCIR Unicode, database and small language model build order
+
+**Decision record · 2026-12-15.** Start with a real read-only Unicode
+query. Keep [PR #838](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/838) on the interface track. Its
+work can proceed independently of UC-1a. After the interface handoff,
+finish the Latin character database, then the model's inputs and lookup.
+The first model decision is a controlled comparison, not a promotion.
+
+[Master §3.1](BCIR_MASTER_ROADMAP.md) sets priority. This document connects
+the acceptance gates; the implementation details stay with
+[Unicode §10](../training/UNICODE_ROADMAP.md),
+[the database](../training/DATABASE_ROADMAP.md),
+[SLM sections 6–7](../training/SLM_ROADMAP.md) and
+[AI System §6](BCIR_AI_SYSTEM_ROADMAP.md). For implemented behavior use
+[the training reference](../training/TRAINING_LANGREF.md) and
+[the block reference](../training/UNICODE_LANGREF.md).
+
+## 1. What happened to the original documents
+
+All three are tracked directly under `training/` on
+[main at #845](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/tree/1d579eb52679bd564de58e2d1069f213ae4e3906/training).
+The supplied files match the Git objects in [the older tree](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/tree/044fc9134a9763465eb35fbd5bb90c1d19a69577/training)
+byte for byte. The prefixes below identify the uploaded **blobs**, not
+the revisions after the edits in this PR.
+
+| Original name | Blob | What survives and what changes here |
+|---|---|---|
+| [UNICODE_ROADMAP.md](../training/UNICODE_ROADMAP.md) | `f8940fa1` | Keep Latin-first, Han-later and the conformance suites. Separate block membership from assignment, profile publication from Unicode release. |
+| [DATABASE_ROADMAP.md](../training/DATABASE_ROADMAP.md) | `d38da17f` | Keep the measured S1–S19/P1–P4 work. Bind the new table, then qualify selective reads and replay with the same answers. |
+| [SLM_ROADMAP.md](../training/SLM_ROADMAP.md) | `5e333144` | Keep the lookup mathematics and staged mechanisms. Refresh the trainer, controls, evaluation and scale decisions. |
+
+[The November system design](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/commit/dd927e52f09c2857fb7f058b49b274c6c201e74f)
+added an integration layer and references to it; it did not replace the
+files. [The subsequent sequencing change](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/commit/c8338abaaa7f8b8e72687063d1de7f4c495991aa)
+placed interface work first. Continue from the current files; restoring the
+old copies would lose those changes.
+
+## 2. Interface boundary
+
+Read [Universal Interface](BCIR_UNIVERSAL_INTERFACE_ROADMAP.md) and
+[the phase plan](BCIR_INTERFACE_PHASE_ROADMAP.md) with the frozen
+[#838 blueprint](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7f04c6e28bc736d0a978c5233edeb750cbb32764/docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
+and [branch status](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7f04c6e28bc736d0a978c5233edeb750cbb32764/docs/BCIR_INTERFACE_PHASE_ROADMAP.md).
+At `7f04c6e2` the open branch reports IF-1–7 including generated-value
+differentials and the C backend, IF-12 ABNF, IF-14 bounded XDR, IF-15
+CBOR/CDDL and IF-18 MessagePack/SDXF. This is **branch evidence**, not a
+claim that all schemas, peer providers, benchmarks or the registry have
+shipped on main. Recheck the merged support matrix before using a provider.
+The comparison/JSON and registry work stays with IF-8–11. UC-1a imports
+none of those branch-only modules.
+
+Use the proposed [BENCH-1–4 program](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md)
+from [#842](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/842)
+for cross-format comparisons once its harness is available. Until then keep
+the query and workload fixtures reusable and report local measurements only.
+
+| Interface requirement | Apply it here | Reject or measure |
+|---|---|---|
+| Separate service behavior, wire compatibility, native ABI and transport (§2) | One lookup meaning; canonical JSONL for inspection, DER for the future typed record; internal layouts and IPC selected independently. | A host struct or local pointer is not a portable record. Never claim IPC parity from an in-process call. |
+| Three identities (§3.2) | Hash raw source or wire bytes with profile; bind typed values to schema, version and interpretation; bind the compiled plan to provider, target, mapping and generation. | Vary each independently. Same meaning need not imply same input bytes. A source digest is not a plan ID. |
+| Mapping (§11.8 on #838) | Record direction and outcome: exact, semantic, opaque or refused. Preserve original bytes when required. | Never silently collapse absent, null, default or an unknown alternative. A BER input canonicalized to DER may change bytes. |
+| Shared plans and selective access (§11.2–5) | L0–1 bounded readers and schemas; L2 JSONL and L3 binary projections; L4 service boundary; L5 validated execution views; L6 immutable storage; L7 predicate and projection. | Compare streaming, indexed and full reads at equal validation and consumption. Invalid skipped fields, lifetime and stale mappings need explicit tests. |
+| Lifecycle (§11.6–7) | Apply legality first, then the existing 12-axis cost model. Include build/write, reads × reuse, storage and transfer. | Separate measured time from modeled price. Show cold/warm costs, copies, live bytes and the point at which reuse pays. A win for one workload is local. |
+
+UC-4 supplies one IR-side normalization implementation and UC-6 the IDNA
+and Punycode path. Protocol owners keep their refusals until corresponding
+profile tests pass: IF-20 name preparation needs more than NFC; IF-20/24/25
+domain handling needs the IDNA profile. IF-17 XML name ranges come from XML;
+IF-12/22 UTF-8 validation does not imply normalization. No IR code imports
+`training/`. When a wheel needs tables it carries verified generated data.
+
+## 3. Delivery sequence
+
+One reviewable change per row or named substep. Suffixes split a parent
+milestone, never create a competing numbering system. Sequence top to bottom
+unless a prerequisite is explicitly independent. A parent closes only when all
+of its gates pass. **Only UC-1a is implemented here.**
+
+| Slice | Input → result | Test that decides the next step |
+|---|---|---|
+| **UC-1a · now** | Pinned Blocks.txt + notice → immutable range catalog | Rebuild identical rows and catalog. Check closed endpoints, gaps, plane filters, stale bytes and wrong schemas. Require unchanged chunk publication and plans. |
+| **UC-1b · next** | UC-1a + foundation handoff → UnicodeData and DerivedAge, then one required property family per PR | Bounded pins, license, field-count, missing/extra and release negatives. Check each package before adding the next. |
+| UC-2a | UC-1b → base code points, paired First/Last expansion | Refuse bad hex, orphan or reversed ranges, duplicates and overlap. Compare counts to an independent expansion. |
+| UC-2b | Base + scripts, aliases, properties and case data → Latin record join | Exact admitted set, explicit defaults, nonempty version-aware differential. No inference of assignment or script from a block. |
+| UC-3a | Joined rows → declared character table and ordered catalog | Schema twin, endpoints across planes, malformed rows, full scan vs projected/grouped answers, chunk regression. |
+| UC-3b | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |
+| UC-4 | Character tables + normalization data → one UAX #15 engine | NormalizationTest, idempotence, exclusions, combining order and Hangul. No host fallback. |
+| UC-5 | UC-4 + DUCET → collation keys | Both SHORT suites; contractions, levels and ordering. Full implicit weights deferred to UC-10. |
+| UC-6a | UC-4 → confusables and identifier checks | Check skeleton equivalence and negative identifiers. |
+| UC-6b | UC-4 + IDNA profile → UTS #46 and Punycode | IdnaTestV2, invalid labels and overflow cases. Protocol consumers qualify independently. |
+| UC-7 | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
+| UC-8a | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
+| UC-8b | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
+| SLM-1 | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
+| SLM-2 | Generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
+| SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |
+| SLM-4 | Lookup → DER envelope | Replay against fixed inputs and reject altered pins. |
+| SLM-5 | Frozen hidden state → query projection | Check projection digest, alignment and exact reference. |
+| SLM-6 | Engine callbacks → bounded search | A higher-scoring invalid candidate loses; exhausted budget and no valid candidate return explicit outcomes. |
+| SLM-7 | SLM-1/5/6 → router and pre-alignment ledger stage | Features off/true/shuffled, routing off/on; require causal inputs and reproducible resume. Optional 7b compares grapheme patches. |
+
+For every row: first demonstrate a failing fixture, then run its verifier and
+fault sweep, reconcile the normative reference, record the input and output
+digests, and name any unavailable host. Keep the last passing publication for
+rollback. A missing corpus, zero cases or skipped required engine blocks the
+corresponding claim. The [UC-1a commands](../training/UNICODE_LANGREF.md)
+run offline; no crawler, model weights or new service is needed.
+
+## 4. Model selection and the next handoff
+
+The [SLM evidence table and experimental design](../training/SLM_ROADMAP.md#7-evaluation)
+pin the [latest reviewed runs](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training)
+to a revision. Reproduce an unmodified control first. At ~4.8M and ~11.5M
+compare H1 for general loss and memory with B1 for technical loss and decode
+and B0 for recall. Separate tokenizer, lookup, routing and precision changes.
+A ~50M test needs paired seeds, sufficient exposure, a memory budget, exact
+resume and predeclared quality/latency criteria. Neither a small BPB difference
+nor a successful allocation qualifies a larger model.
+
+After UC-8 and SLM-7, resume the driver order and interleave:
+
+- **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke
+  spaces and a measured exact-vs-approximate decision, then full release
+  reconciliation. Record counts and test the actual index and memory limits.
+- **SLM-8–13:** independently ablate tree masks and recursion, admit a licensed
+  lexical graph or stop that branch, then curriculum, held-out evaluation and
+  a written promote/stop decision. No automatic stable ABI change.
+- **AIS-1–5:** bind the knowledge epoch in `ExecutionScopeV1.G`. Prove
+  K_BCIR → GEM+ → StreamPack parity with the database oracle, then batch,
+  cache and join parity, and a fused text path with identical output.
+- **AIS-6–9:** price service calls against direct execution. Add process
+  boundaries only with leases, cancellation, replay and peer-failure tests.
+  Use training and inference as hardware-appropriate driver and IPC workloads;
+  a simulated run is not silicon evidence. HAM/SYCL integration follows the
+  qualified driver and IPC path, not the block or model prototype.

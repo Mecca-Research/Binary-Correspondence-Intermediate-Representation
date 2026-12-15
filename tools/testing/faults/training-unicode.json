@@ -1,0 +1,43 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py"
+  ],
+  "faults": [
+    {
+      "expects": "pins",
+      "label": "one byte changes without moving the source size",
+      "new": "0000..007F; Basic LatiX",
+      "old": "0000..007F; Basic Latin",
+      "path": "training/formats/unicode/ucd/17.0.0/Blocks.txt"
+    },
+    {
+      "expects": "ranges",
+      "label": "accept an incomplete final column",
+      "new": "or False",
+      "old": "or last % 16 != 15",
+      "path": "training/tools/unicode/blocks.py"
+    },
+    {
+      "expects": "block-catalog",
+      "label": "drop the first code point in each interval",
+      "new": "f\"first<{point}\"",
+      "old": "f\"first<={point}\"",
+      "path": "training/tools/unicode/blocks.py"
+    },
+    {
+      "expects": "block-catalog",
+      "label": "silently accept interleaved file partitions",
+      "new": "if False and position and key <",
+      "old": "if binding and position and key <",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "langref",
+      "label": "document a numeric column as text",
+      "new": "| first | integer | text |",
+      "old": "| first | integer | numeric |",
+      "path": "training/UNICODE_LANGREF.md"
+    }
+  ]
+}

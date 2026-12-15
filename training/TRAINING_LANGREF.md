@@ -209,6 +209,7 @@ it reads anything else, and refuses what it does not know.
 |---|---|
 | `bcir-training/chunk/v1` | a Tier-2 chunk record |
 | `bcir-training/catalog/v4` | the catalog manifest |
+| `bcir-training/table-catalog/v1` | non-chunk manifest; explicit table required on build and load |
 | `bcir-training/embedding-set/v1` | an embedding set manifest |
 | `bcir-training/generation/v1` | a generation manifest |
 | `bcir-training/distill/v1` | a Tier-3 distillation record |
@@ -223,6 +224,14 @@ A version is bumped when a reader that understood the old identifier would
 misread the new bytes — never for an addition a reader may ignore. `catalog/v4`
 is at v4 for that reason: the statistics, zone maps and sorted index each changed
 what a reader must understand.
+
+For a [Unicode block table](UNICODE_LANGREF.md), a different manifest binds the
+row schema, license and SHA-256 of the ordered column declaration. It reuses
+the v4 sidecar formats. The primary key is a required nonempty single-line
+string, unique across files. Its ascending order must agree with file
+partitions. The declared path drives prefix selection. A loader with no
+table requests chunks and must refuse the different manifest. This is a
+catalog publication, not a chunk generation or embedding set.
 
 ### 4.4 Row order
 

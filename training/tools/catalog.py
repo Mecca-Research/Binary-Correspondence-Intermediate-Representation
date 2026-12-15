@@ -82,6 +82,7 @@ dependency of BCIR, and nothing here reverses that.
 from __future__ import annotations
 
 import bisect
+import dataclasses
 import hashlib
 import json
 import os
@@ -106,8 +107,9 @@ import schema as schema_module  # noqa: E402  (path set above)
 #: same rows and the same green run, and only one of them is honest
 #: (`docs/security/laws.md` L2).
 SCHEMA = "bcir-training/catalog/v4"
+TABLE_CATALOG = "bcir-training/table-catalog/v1"
 BUILDER = "training/tools/catalog.py"
-LICENSE = "LicenseRef-BCIR-NC-1.0"
+LICENSE = schema_module.TABLE.license_id
 
 DEFAULT_CHUNKS = Path("build/training/chunks")
 DEFAULT_CATALOG = Path("build/training/catalog")
@@ -365,6 +367,40 @@ def pair_key(left: str, right: str) -> str:
 # --------------------------------------------------------------------------
 
 
+def _binding(table) -> dict:
+    """Keep v4 for chunks (including the gate's nullability fixtures).
+
+    Other declarations bind their columns, constraints and key order to the
+    publication. A chunk-only reader must refuse this different row contract.
+    """
+    declaration = table.column("schema")
+    if declaration.domain == (schema_module.ROW_SCHEMA,):
+        if (table.key, table.path, table.indexed, table.numeric, table.license_id) != (
+            schema_module.KEY_COLUMN,
+            PATH_COLUMN,
+            INDEXED_COLUMNS,
+            NUMERIC_COLUMNS,
+            LICENSE,
+        ):
+            raise CatalogError("catalog: incompatible chunk layout")
+        return {}
+    if (
+        declaration.role != "structural"
+        or not declaration.required
+        or declaration.nullable
+        or not declaration.domain
+        or len(declaration.domain) != 1
+    ):
+        raise CatalogError("catalog: expected a single required row schema")
+    columns = json.dumps(
+        [dataclasses.asdict(c) for c in table.columns], sort_keys=True, separators=(",", ":")
+    )
+    return {
+        "row_schema": declaration.domain[0],
+        "columns_sha256": hashlib.sha256(columns.encode()).hexdigest(),
+    }
+
+
 def _scan_chunk_file(path: Path, file_index: int, table) -> list[dict]:
     """One pass over a chunk file, recording each row's columns and its byte span.
 
@@ -383,22 +419,16 @@ def _scan_chunk_file(path: Path, file_index: int, table) -> list[dict]:
         line = raw[offset:end]
         if line.strip():
             record = json.loads(line.decode("utf-8"))
-            # Every declared column of the row as it came off disk, before the
-            # projection below drops the ones the catalog does not index. Checking the
-            # projection instead would check the six columns copied out and say
-            # nothing about the twelve left behind, which is where a renamed field
-            # hides (`docs/security/laws.md` L15).
+            # Validate the entire row. Keep only the sort and index inputs;
+            # locator metadata must never alias a user column called "offset".
             with _as_catalog_error():
                 table.check_row(record)
+            fields = {name: record.get(name) for name in (table.key, *table.filterable)}
+            if "span" in table.by_name:
+                fields["span"] = record.get("span")
             rows.append(
                 {
-                    "chunk_id": record.get("chunk_id"),
-                    "subject": record.get("subject"),
-                    "source_path": record.get("source_path"),
-                    "kind": record.get("kind"),
-                    "language": record.get("language"),
-                    "span": record.get("span"),
-                    **{name: record.get(name) for name in table.numeric},
+                    "fields": fields,
                     "file": file_index,
                     "offset": offset,
                     "length": end - offset,
@@ -526,6 +556,9 @@ def build(
     corpus whose table admits it (`schema.Table`).
     """
     table = table or schema_module.TABLE
+    with _as_catalog_error():
+        binding = _binding(table)
+    manifest_schema = TABLE_CATALOG if binding else SCHEMA
     files = chunk_files(chunk_dir)
     if not files:
         raise CatalogError(
@@ -534,44 +567,48 @@ def build(
             f"--out {chunk_dir}"
         )
 
-    rows: list[dict] = []
+    locations: list[dict] = []
     parts: list[dict] = []
     stats_files: list[dict] = []
     for index, path in enumerate(files):
-        start = len(rows)
+        start = len(locations)
         scanned = _scan_chunk_file(path, index, table)
-        # Sorted by the canonical key rather than taken in file order, so the catalog
-        # and the embedding set share one definition of row `i` instead of two that
-        # happen to agree. A part stays one contiguous run because `subject` leads the
-        # key and a chunk file holds one subject.
-        scanned.sort(key=row_sort_key)
-        rows.extend(scanned)
+        # A part is a contiguous run of one file. Chunks retain their shared
+        # embedding order; non-chunk files must partition the primary key order.
+        if binding:
+            scanned.sort(key=lambda r: r["fields"][table.key])
+        else:
+            scanned.sort(key=lambda r: row_sort_key(r["fields"]))
+        locations.extend(scanned)
         stat = _file_stat(path)
         stats_files.append(stat)
         source = path.name[: -len(".chunks.jsonl")]
-        for number, (low, high) in enumerate(blocks(start, len(rows))):
+        for number, (low, high) in enumerate(blocks(start, len(locations))):
             parts.append(
                 {
                     "part_id": f"{source}#{number:04d}",
                     "source": source,
                     "file": path.name,
                     "rows": [low, high],
-                    "content": block_digest(rows[low:high]),
+                    "content": block_digest(locations[low:high]),
                 }
             )
 
+    rows = [entry["fields"] for entry in locations]
     seen: dict[str, int] = {}
     for position, row in enumerate(rows):
         # Presence, type and emptiness were settled by `schema.check_row` as the row
         # was read. What is left is the one property no single row can have: being
         # the only row with this key.
-        chunk_id = row["chunk_id"]
-        if chunk_id in seen:
+        key = row[table.key]
+        if key in seen:
             raise CatalogError(
-                f"catalog: chunk_id {chunk_id} appears at rows {seen[chunk_id]} and "
+                f"catalog: {table.key} {key} appears at rows {seen[key]} and "
                 f"{position}; a primary key that is not unique cannot locate a row"
             )
-        seen[chunk_id] = position
+        if binding and position and key < rows[position - 1][table.key]:
+            raise CatalogError("catalog: file order violates primary key order")
+        seen[key] = position
 
     postings_columns: dict[str, dict[str, list[int]]] = {}
     for name in table.indexed:
@@ -632,9 +669,9 @@ def build(
     }
 
     locator = bytearray()
-    for row in rows:
+    for row in locations:
         locator += _LOCATOR_STRUCT.pack(int(row["file"]), int(row["offset"]), int(row["length"]))
-    ids = "".join(f"{row['chunk_id']}\n" for row in rows)
+    ids = "".join(f"{row[table.key]}\n" for row in rows)
 
     numeric = bytearray()
     numeric_stats: dict[str, dict] = {}
@@ -686,9 +723,10 @@ def build(
             order += _ORDER_STRUCT.pack(position)
 
     manifest = {
-        "schema": SCHEMA,
+        "schema": manifest_schema,
+        **binding,
         "builder": BUILDER,
-        "license": LICENSE,
+        "license": table.license_id,
         "fingerprint": fingerprint(chunk_dir),
         "rows_total": len(rows),
         "files": stats_files,
@@ -979,8 +1017,11 @@ class Catalog:
     call that needs it and verified against the digest the manifest recorded.
     """
 
-    def __init__(self, manifest: dict, root: Path, chunk_dir: Path, set_dir: Path) -> None:
+    def __init__(
+        self, manifest: dict, root: Path, chunk_dir: Path, set_dir: Path, table=schema_module.TABLE
+    ) -> None:
         self.manifest = manifest
+        self.table = table
         self.root = root
         #: The published set this catalog reads its artifacts from. Fixed at load, so
         #: a rebuild that lands mid-read moves `CURRENT` without moving this object:
@@ -1008,6 +1049,9 @@ class Catalog:
         cls,
         root: Path = DEFAULT_CATALOG,
         chunk_dir: Path = DEFAULT_CHUNKS,
+        *,
+        table=schema_module.TABLE,
+        expected_manifest_sha256: str | None = None,
     ) -> "Catalog":
         """Load the catalog, or refuse. A stale catalog is never answered from.
 
@@ -1018,7 +1062,13 @@ class Catalog:
         set_dir = current_set(root)
         target = set_dir / CATALOG_FILE
         try:
-            manifest = json.loads(target.read_text(encoding="utf-8"))
+            raw = target.read_bytes()
+            if (
+                expected_manifest_sha256 is not None
+                and hashlib.sha256(raw).hexdigest() != expected_manifest_sha256
+            ):
+                raise CatalogError(f"catalog: {target} differs from its build receipt")
+            manifest = json.loads(raw.decode("utf-8"))
         except FileNotFoundError as exc:
             raise CatalogError(
                 f"catalog: {root / CURRENT_FILE} names a set with no {CATALOG_FILE}\n"
@@ -1028,15 +1078,20 @@ class Catalog:
             raise CatalogError(f"catalog: {target} is unreadable: {exc}") from exc
         if not isinstance(manifest, dict):
             raise CatalogError(f"catalog: {target} is {type(manifest).__name__}, not an object")
-        if manifest.get("schema") != SCHEMA:
-            raise CatalogError(
-                f"catalog: {target} is not {SCHEMA} (found {manifest.get('schema')!r})"
-            )
+        with _as_catalog_error():
+            binding = _binding(table)
+        expected = TABLE_CATALOG if binding else SCHEMA
+        if (
+            manifest.get("schema") != expected
+            or manifest.get("license") != table.license_id
+            or any(manifest.get(key) != value for key, value in binding.items())
+        ):
+            raise CatalogError(f"catalog: {target} does not match the requested table ({expected})")
         for required in ("rows_total", "files", "parts", "statistics", "artifacts", "fingerprint"):
             if required not in manifest:
                 raise CatalogError(f"catalog: {target} has no {required!r}")
         cls._check_freshness(manifest, root, chunk_dir)
-        return cls(manifest, root, chunk_dir, set_dir)
+        return cls(manifest, root, chunk_dir, set_dir, table)
 
     @staticmethod
     def _check_freshness(manifest: dict, root: Path, chunk_dir: Path) -> None:
@@ -1197,10 +1252,10 @@ class Catalog:
                             f"catalog: {path.name}@{offset}+{length} is not one JSON row "
                             f"({exc}); the catalog is stale -- rebuild it"
                         ) from exc
-                    if record.get("chunk_id") != ids[row]:
+                    if record.get(self.table.key) != ids[row]:
                         raise CatalogError(
                             f"catalog: {path.name}@{offset} holds "
-                            f"{record.get('chunk_id')!r}, not row {row}'s {ids[row]!r}; "
+                            f"{record.get(self.table.key)!r}, not row {row}'s {ids[row]!r}; "
                             "the catalog is stale -- rebuild it"
                         )
                     found[row] = record
@@ -1500,7 +1555,7 @@ class Catalog:
         """Rows carrying no value for `column`. SQL's IS NULL, over any indexed column."""
         if column in self.numeric_columns():
             return self._numeric_presence(column, want_present=False)
-        if column == PATH_COLUMN:
+        if column == self.table.path:
             seen = self._path_rows()
             return [row for row in range(self.rows_total) if row not in seen]
         postings = self.postings["columns"].get(column)
@@ -1519,7 +1574,7 @@ class Catalog:
         """
         if column in self.numeric_columns():
             return self._numeric_presence(column, want_present=True)
-        if column == PATH_COLUMN:
+        if column == self.table.path:
             return sorted(self._path_rows())
         postings = self.postings["columns"].get(column)
         if postings is None:
@@ -1572,7 +1627,7 @@ class Catalog:
 
     def count_equals(self, column: str, value) -> int | None:
         """Exact row count for ``column = value``, or None when it is not indexed."""
-        if column == PATH_COLUMN:
+        if column == self.table.path:
             return int(self._statistics["paths"].get(str(value), 0))
         counts = self._statistics["columns"].get(column)
         if counts is None:
@@ -1666,7 +1721,7 @@ class Catalog:
 
     def rows_equal(self, column: str, value) -> list[int] | None:
         """The rows where ``column = value``, or None when the column is not indexed."""
-        if column == PATH_COLUMN:
+        if column == self.table.path:
             return list(self.postings["paths"].get(str(value), ()))
         column_postings = self.postings["columns"].get(column)
         if column_postings is None:
@@ -1752,7 +1807,7 @@ def main(argv: list[str] | None = None) -> int:
         prefixes = manifest["statistics"]["path_prefixes"]
         print(f"  {'path prefix':12s} {len(prefixes):3d} counted directories")
         for name, entry in sorted(manifest["artifacts"].items()):
-            size = (args.out / entry["path"]).stat().st_size
+            size = (loaded.set_dir / entry["path"]).stat().st_size
             print(f"  {name:12s} {entry['path']:14s} {size / 1024:8.1f} KiB")
     return 0
 

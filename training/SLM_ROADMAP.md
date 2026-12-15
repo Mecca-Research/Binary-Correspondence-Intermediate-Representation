@@ -1,16 +1,10 @@
 # Constructing a small language model within BCIR — roadmap
 
-> **Status: planning document, no slice landed.** This roadmap fleshes out the
-> proposal *Constructing SLM within BCIR* into something this repository can
-> build: it names the existing machinery each part wires into, gives the
-> mathematical schema of the hybrid SQL/vector lookup the model consults at
-> inference time, specifies the token-level pipeline that serializes Unicode 17.0
-> character records for the tokenizer, and lays the work out as gateable slices
-> in the style of [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md). It is a companion
-> roadmap in the repository's authority order (LangRef → generated evidence and
-> implementation → current-state audit → `docs/BCIR_MASTER_ROADMAP.md` →
-> companion roadmaps → research notes) and it does not redefine the spine, the
-> two-truth quarantine, or any frozen ABI.
+> **2026-12-15 · SLM-1–13 proposed.** The training experiments inform
+> architecture and controls; none tested the Unicode feature pipeline.
+> [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
+> [Archived comparisons and next experiment](#7-evaluation). The stable ABI
+> and the boundary between learned proposals and verification still apply.
 >
 > **It depends on [`UNICODE_ROADMAP.md`](UNICODE_ROADMAP.md).** Every slice here
 > that reads a character property names the Unicode slice it needs; the Unicode
@@ -30,11 +24,9 @@
 > - SLM-7b stays optional.
 > - SLM-8 to SLM-13 are deferred and interleave with the drivers afterwards.
 >
-> **What this program builds on has moved since the roadmap was written; §1.2's
-> last paragraph is corrected below.** The native decoder trainer and the train
-> rail have landed, so the hosted slices now have a deterministic native trainer to
-> be measured against. Their own mechanisms (the tree mask, the recursive cell, the
-> router) are not in it: it trains the dense, causal Llama/SwiGLU decoder.
+> **First comparison:** H1 for general text and state size, B1 for technical
+> text and decode, B0 for recall. The native dense decoder is the parity
+> reference. Reproduce each candidate on the target hardware before choosing.
 >
 > **How the lab joins the database and Unicode as one system** is
 > `docs/BCIR_AI_SYSTEM_ROADMAP.md` (design). SLM-2's `generation` rule generalizes
@@ -62,7 +54,7 @@ built:
 
 | Claim in the proposal | Label here |
 |---|---|
-| A 500M–3B model "can attain deep reasoning fluency … on a fraction of typical computational budgets" | **hypothesis**; the evaluation slices (§7) are how it would be measured; nothing in this repository has trained a model at that scale (`docs/BCIR_MASTER_ROADMAP.md` §2.3: the 32M, byte-native and progressive models are untrained at useful scale) |
+| A 500M–3B model "can attain deep reasoning fluency … on a fraction of typical computational budgets" | **hypothesis**; the evaluation slices (§7) are how it would be measured; short 600M research runs (§7.1) are not quality evidence for this proposal (`docs/BCIR_MASTER_ROADMAP.md` §2.3: the 32M, byte-native and progressive models are untrained at useful scale) |
 | "159,801 characters" in Unicode 17.0 | an expectation the Unicode roadmap's pin gate asserts; not restated as a fact here |
 | The hybrid SQL/vector engine "replaces statistical guesswork" | the *lookup* is exact and deterministic (§2 gives the rules); what the model does with it is learned and stays labeled learned |
 | Deterministic morphological base forms via UCA | **exact**: level-1 collation keys are computed, not learned (UNICODE_ROADMAP §6.2) |
@@ -106,6 +98,8 @@ bytes from 4; byte-latent: bytes 0..255, bos 256 / eos 257 / pad 258 / mask 259;
 the hosted gate: bytes 0..255, unk 256 / `<s>` 257 / `</s>` 258 / `<pad>` 259) and
 the C twin (`runtime/c/bcir_q8_model.[ch]`) contains **no tokenizer** — it
 consumes ids and carries a 32-byte `tokenizer_sha256` it does not verify.
+The separate native HF byte-BPE reader (`runtime/c/bcir_bpe.c`) does not
+implement SLM-1's normalization, span map or record binding.
 
 ### 1.2 One production-shaped model, and a laboratory beside it
 
@@ -162,6 +156,10 @@ is a separate thing:
   `tools/models/configs/bcir-corpus-860k.json`) trains `docs/` and `training/`
   as data on CI.
 
+The archived MIXER-EXT experiments and the open [#844](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/844)
+port are separate evidence. Record the engine, ABI, guard policy and host;
+do not assume this branch contains that implementation.
+
 What is still absent: a KV-cache in `HostedLlama.greedy`, an attention mask on
 the stable model (`F.scaled_dot_product_attention(..., is_causal=True)`), any mask
 beyond causality in the native trainer's attention, and any tree, dependency-parse or
@@ -196,7 +194,7 @@ primitive.
 
 ### 1.4 The database that already does hybrid lookup
 
-`training/tools/` is a database (`DATABASE_ROADMAP.md` S1–S19): one declared
+`training/tools/` is a database (`DATABASE_ROADMAP.md` S1–S19): the chunk
 table (`schema.COLUMNS`, `bcir-training/chunk/v1`), a content-addressed catalog
 set behind a `CURRENT` pointer (`bcir-training/catalog/v4`), postings on indexed
 columns with exact per-value and pairwise joint statistics, packed `<q` numeric
@@ -210,7 +208,8 @@ before pricing on the `bcir.kbcir.cost.CostVector`, and an embedding set
 where)` → `Selection.rows` → `bcir_native.q15_topk(query, codes, rows=, dim=,
 top_k=, eligible=rows)` → `catalog.fetch(rows)`, priced and explained by
 `plan.py` (`search_chunks.py:877, 441-448`; `db.retrieval.eligible` wraps the
-same `resolve_selection` for other callers). What it lacks for this program — a second table, a
+same `resolve_selection` for other callers). UC-1a adds block lookups only.
+What it lacks for this program — a character table, a
 second vector space per row, exact fusion of two rankings, a Unicode-versioned
 provider — is exactly what §2 specifies and §6 schedules.
 
@@ -258,10 +257,11 @@ model: **every legal exact plan for `Q` returns the same sequence of
 
 ### 2.2 Relations, rows, and the eligibility mask
 
-The character table is a second declared `schema.Table` (`UNICODE_TABLE`, row
+The proposed character table is a declared `schema.Table` (`UNICODE_TABLE`, row
 schema `bcir-training/unicode-character/v1`, UNICODE_ROADMAP §5.2), built by
 `catalog.build(chunk_dir, table=UNICODE_TABLE)` into the same six artifacts and
-published by `generations.publish` as one generation `G` per Unicode version.
+published as an immutable generation `G` per version, repertoire, pins and
+schema (UC-3). A release number alone cannot identify the rows.
 `N = rows_total(G)`. Row order is **one** function, imported by every writer:
 
 ```
@@ -983,7 +983,7 @@ on:* SLM-10, SLM-11.
 A written gate, in the style of `docs/BCIR_NATIVE_OBJECT_GATE.md`, with GO
 criteria (property gates green at laboratory scale; a measured advantage of the
 substrate-fed model over a matched baseline on the linguistic measures, with
-provenance; a GPU training rig with a recorded capability audit) and STOP
+provenance; a qualified target with a recorded capability and resource audit) and STOP
 criteria (no measured advantage; a mechanism that only works at a scale the
 repository cannot run). Only after GO does any mechanism approach
 `DecoderSpec` — and then through the labs' promotion order, not around it.
@@ -998,6 +998,105 @@ predicate fires; drop the marker — `check_claims` reports the document
 unmarked. *Depends on:* SLM-12.
 
 ## 7. Evaluation
+
+### 7.1 What the December runs change
+
+The comparison below uses the [data manifest](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-asm-xeon-training-study/results/data_manifest.json),
+[R0](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-asm-xeon-training-study/results/stage1_r0_recall.json), [R1](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-asm-xeon-training-study/results/stage2_r1_lm_bakeoff.json)
+and [R2](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-asm-xeon-training-study/results/stage3_r2_moe_f16c.json) archived in
+[Modular-AI #240](https://github.com/Mecca-Research/Modular-AI/pull/240)
+at `6c5218f1`. These are historical results from the reported Haswell host,
+not runs of the proposed Unicode pipeline. The [BCIR #845 report](../docs/research/BCIR_ASM_XEON_TRAINING_AND_ARCHITECTURE_REPORT_2026-12-14.md)
+gives the methods. **Use the archived JSON for timings:** e.g. its H1 B=1
+F16C rates are 1296.04 and 470.30 tok/s where the merged text gives 1263.3
+and 523.0. Preserve the source revision and engine hash; do not average versions.
+
+R1: ~4.8M parameters, width 192, eight layers, 160 × 1,024 tokens per run,
+seeds 101/202/303 after the LR sweep. R2: ~11.5M, width 320, eight layers,
+120 × 1,024 tokens, seeds 101/202. BPB = bits per byte (lower is better);
+± is between-seed SD. Training is mean tok/s, decode is B=1 F16C tok/s,
+state is KiB at 4K. Compare arms **within** a round.
+
+| Round / arm | General BPB | Technical BPB | Train | Decode | State |
+|---|---:|---:|---:|---:|---:|
+| R1 B0 · GQA | 2.78248 ± .01239 | 3.56711 | 867.2 | 1395.05 | 24576 |
+| R1 B1 · gated GQA + QK-Norm | 2.71931 ± .01983 | 3.50938 | 842.2 | 1449.73 | 24576 |
+| R1 H1 · Arch-7d | 2.70499 ± .01311 | 3.53847 | 1011.7 | 1296.04 | 3229.5 |
+| R1 W1 · rank-2 DeltaProduct | 2.71676 ± .05271 | 3.52031 | 875.9 | 1369.05 | 210 |
+| R2 B0 | 2.83093 ± .00223 | 3.62157 | 471.2 | 508.96 | 40960 |
+| R2 B1 | 2.78034 ± .01221 | 3.56475 | 455.8 | 530.00 | 40960 |
+| R2 H1 | 2.73918 ± .01793 | 3.57719 | 531.0 | 470.30 | 5382.5 |
+
+**Decision.** Run H1 (three GDN-2 layers per MLA, Canon and mHC) first
+for general text and compact state. Keep B1 for technical text and decode,
+B0 for recall and parity. Reserve W1 for a tight state budget; W1 is not
+the global wedge G1. On the separate ~0.73M synthetic R0 task the composite
+was .503 B0, .475 B1, .123 H1. Loss alone cannot certify recall. The
+[100M/200M context study](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/arch7d-100m-200m-longctx-study/README.md)
+likewise calls for separate language loss and passkey tests. R2 saw **fewer**
+tokens than R1. These short runs neither establish convergence nor select
+an architecture at 50M.
+
+The frozen BPE-8192 experiment used Modular-AI general documents and BCIR
+technical documents, split by document. Its special ID 8191 and byte fallback
+are not the v2 contract. The 500 fact probes occur verbatim in training;
+top-1 was zero on the arms above. Keep that as a memorization diagnostic.
+Require a separate unseen test before making any generalization claim.
+
+| Other evidence | Consequence for the next run |
+|---|---|
+| [#844](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/844) · [AMX branch report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/8872def6fe3984a3fbb419139ec9038b59f343e7/docs/research/BCIR_MIXER_EXT_AMX_PORT_2026-12-14.md), open at review | At ~34M, four threads, guard off: GQA 5,290 vs 3×GDN-2 + MLA 2,850 tok/s. Separate hardware and guard policy. The hybrid's 300-step mean CE change was +0.007; the 1,000-step GQA check is open. Do not transfer Haswell rankings to AMX. |
+| [#843](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/843) · [MPA study](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-mpa-arithmetic-study/README.md) | Use the numerical reference to test one arithmetic change at a time; arithmetic tests alone do not establish LM quality. |
+| [#841](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/841) · [G5 50M precision sweep](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-g5-precision-and-geometric-growth-study/results/stage4_50m_multiseed_precision_sweep.json) | 50.48M, 36 steps, 4,608 tokens per seed, three seeds: BF16 Kahan 3.5872 ± .0731 vs FP32 3.6338 ± .0332 BPB. Treat this as feasibility. Repeat at equal exposure and equal time separately before selecting precision. |
+| [#840](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/840) · [audit-corrected v2](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-17papers-600m-to-1b-study/results/stage2_600m_to_1b_training_accuracy.json) | Supersedes #839's original training comparison. At 600M, six steps × 128 tokens per seed, three seeds: paired M3−M2 +.07022 ± .09533 loss. No resolved winner or 1B quality result. |
+| [#837](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/837) · [600M systems study](../docs/research/BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) | Include ingestion and checkpoint costs in the consumer run. Isolate the codec with identical numerical work before attributing speed to it. |
+
+### 7.2 Matched training ladder (proposed, not a CI training budget)
+
+1. **Freeze the comparison before training.** Pin a redistributable fixture
+   in CI and digests for the larger offline data. Partition by source document
+   before windowing; remove duplicates across splits, exclude evaluation
+   passages from retrieval and fit merges, providers and projection on train
+   only. Freeze a development set for LR selection and a separate locked test.
+   Record shard order, byte spans, UCD/profile, tokenizer, source/engine revisions,
+   hardware, flags and optimizer. Missing archived shards mean a *new* baseline.
+2. **SLM-1: isolate the interface.** Reproduce the frozen tokenizer control,
+   then test pinned normalization alone, scalar alignment alone where legal,
+   v2 with features disabled, true features, and shuffled features at equal
+   width. Preserve original byte offsets through compositions and expansions.
+   Log normalized bytes separately. Compare BPB on the same target bytes;
+   if normalization is lossy, use a common normalized target and report
+   raw reconstruction loss separately. Never compare token perplexities
+   across tokenizers as though units were the same.
+3. **SLM-2–7: isolate retrieval and routing.** Fix the checkpoint and replay
+   no lookup, exact lookup, shuffled rows and verified lookup. Then train
+   router off/on and a capacity-matched control. Hold inputs causal: no
+   token feature, query or retrieved target may see the answer. Require
+   exact row/rank parity, certificate replay, invalid-candidate rejection
+   and a mismatched-generation negative. Price selection, lookup, verifier
+   and decode together. A null or shuffled control matching the gain stops
+   attribution to Unicode knowledge.
+4. **SLM-12: screen before scaling.** Start with R0 recall, then ~4.8M and
+   ~11.5M matched H1/B1/B0; advance two finalists to ~50M only after a
+   memory and resume test. Use at least seeds 101/202/303 paired across arms,
+   the same LR search allowance, equal source windows and context, matched
+   active parameters (publish total and active), optimizer and precision.
+   Run matched-token comparisons with a fixed tokenizer; for changed
+   tokenizers match source bytes. Report a separate equal-wall budget.
+   Publish per-seed outcomes, paired differences and uncertainty. Repeat with
+   more seeds if intervals cross the declared margin; never select on test.
+5. **SLM-13: decide per workload.** Predeclare the primary endpoint, minimum
+   worthwhile gain, recall/technical-loss non-inferiority margins, peak memory
+   and latency ceilings. Require a paired interval supporting that gain and
+   every guardrail, finite gradients, exact resume under the declared arithmetic
+   contract, held-out scripts, passkey-by-distance and real prefill plus
+   stateful B=1 decode. Report general/technical BPB, tokens and bytes/s,
+   state and peak RSS, first-token and steady-state p50/p95/p99, and cost
+   per accepted answer. Unresolved or regressed results keep the control.
+   Only then try MoE, reduced optimizer state or a precision change separately;
+   the archived H1 MoE changed total capacity as well as routing.
+
+### 7.3 Property and external evidence
 
 Two kinds of evaluation, kept apart because they answer different questions.
 
@@ -1052,14 +1151,11 @@ and nothing in the lookup path imports `torch`.
 
 ## 9. Risk register, and what this roadmap refuses to claim
 
-- **Scale.** Nothing here trains at 500M parameters. The hosted rail is CPU
-  float32 with a 64-step gate; the adaptive laboratory refuses more than
-  50 M parameter elements (`adaptive_transformer.py:32-34`). A training run at
-  the proposal's scale needs the GPU path that exists in `train.py` but is not
-  CI-gated, on hardware the repository does not have; the roadmap's slices are
-  sized so that every mechanism is proved at laboratory scale and *nothing*
-  about the mechanisms changes with scale. The scale claim itself stays a
-  hypothesis with an evaluation plan.
+- **Scale.** Hosted lab limits (including the adaptive model's 50M-element
+  ceiling) are local safeguards. They are not native CPU training limits.
+  A short large-model run establishes execution, not quality or a deployment
+  budget. Keep full-size experiments outside ordinary CI with host-specific
+  receipts; a GPU is neither assumed nor a substitute for a capability test.
 - **External data.** Dependency trees, lemmatized corpora, register-stratified
   literature, etymological graphs, benchmark sets: all external, all under
   their own licenses, all admitted only as pinned cache/build products with the
@@ -1089,7 +1185,7 @@ and nothing in the lookup path imports `torch`.
 | Slice | Needs from the Unicode roadmap | Rail it lands on | CI job that owns its gate |
 |---|---|---|---|
 | SLM-1 | UC-7 (repository NFC, `byte_bpe.v2`), UC-8 (`records.der`, UAX #29) | `bcir/kbcir`, `bcir/hosted/training` | `hosted-model` (`--require-torch` for the hosted twin); the quick tier for the contract |
-| SLM-2, SLM-3, SLM-4, SLM-5 | UC-3 (second table), UC-5 (UCA columns), UC-6 (security/IDNA columns), UC-10 (two spaces) | `training/tools`, `bcir/asn1` (envelope), `bcir/tests` (witnesses) | `training-llvm` (`verify_unicode.py`), `host-portability` (`--require-native`) |
+| SLM-2, SLM-3, SLM-4, SLM-5 | UC-3 (character generation), UC-5/6 (engine columns), UC-8 (record); synthetic two-space tests now, real providers at UC-10 | `training/tools`, `bcir/asn1` (envelope), `bcir/tests` (witnesses) | `training-llvm` (`verify_unicode.py`), `host-portability` (`--require-native`) |
 | SLM-6 | UC-5, UC-6 | `bcir/hosted/training` (`reasoning.py` callbacks) | `hosted-model` |
 | SLM-7, SLM-8, SLM-9, SLM-11 | UC-8 for SLM-7b | `bcir/kbcir`, `bcir/hosted/training` | `hosted-model` |
 | SLM-10 | — (its own GO/STOP) | `training/tools`, `training/<lexicon>` | `training-llvm` |
@@ -1097,5 +1193,5 @@ and nothing in the lookup path imports `torch`.
 
 The two roadmaps share one CI discipline: a new verifier joins the job that
 runs its siblings; a `--require-X` flag is passed exactly where the job
-installed X; every skip is named. The first Unicode slice (UC-1) is the first
-thing this program lands, and nothing in `SLM-*` is started before UC-3.
+installed X; every skip is named. UC-1a is a block catalog only.
+No SLM slice starts before UC-3; the scheduled sequence begins after UC-8.

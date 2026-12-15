@@ -535,6 +535,9 @@ jobs:
       - name: Training database layer (catalog, planner, predicate, generations)
         run: python training/tools/verify_database.py --require-native
 
+      - name: Unicode sources, block catalog and LangRef (offline)
+        run: python training/tools/unicode/verify_unicode.py
+
       # The training LangRef is normative and `training/tools/` is its conformance
       # oracle, which is only a useful arrangement while something checks that the two
       # still agree. Nobody does that by reading, and both halves keep working while
@@ -893,6 +896,9 @@ jobs:
       - name: Training corpus database layer (catalog + planner + predicate)
         run: python3 training/tools/verify_database.py --require-native
 
+      - name: Unicode sources, block catalog and LangRef (offline)
+        run: python3 training/tools/unicode/verify_unicode.py
+
       # BCIR's hosted training contracts are tensor-framework free, so this
       # runner has them by checking out the repository: absence would be a
       # broken tree, not an expected local condition.
@@ -1133,6 +1139,9 @@ jobs:
       # different libc than every other run of it.
       - name: Training database layer on ARM
         run: python3 training/tools/verify_database.py --require-native
+
+      - name: Unicode block catalog on ARM (offline)
+        run: python3 training/tools/unicode/verify_unicode.py
 
   c-runtime-arm64:
     name: BCIR C runtime (aarch64 / ARM)
