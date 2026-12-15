@@ -1020,6 +1020,115 @@ static void asm_rms_fwd_task(void *ctx, size_t task) {
     }
 }
 
+typedef struct asm_rmsb_job {
+    size_t rows;
+    size_t width;
+    size_t row_chunk;
+    size_t col_chunk;
+    float eps;
+    const float *x;
+    const float *g;
+    const float *dy;
+    float *dx;
+    float *dg;
+    float *inv;
+    unsigned how;
+} asm_rmsb_job;
+
+__attribute__((target("avx2,fma")))
+static void asm_rmsb_rows_task(void *ctx, size_t task) {
+    const asm_rmsb_job *j = (const asm_rmsb_job *)ctx;
+    size_t w = j->width;
+    size_t r0 = task * j->row_chunk;
+    size_t r1 = (r0 + j->row_chunk < j->rows) ? (r0 + j->row_chunk) : j->rows;
+    double inv_w = 1.0 / (double)w;
+    int add_dx = (j->how & BCIR_TENSOR_RMSB_ADD) != 0u;
+    size_t r;
+    for (r = r0; r < r1; ++r) {
+        const float *xr = j->x + r * w;
+        const float *dyr = j->dy + r * w;
+        float *dxr = j->dx + r * w;
+        __m256d ss0 = _mm256_setzero_pd();
+        __m256d ss1 = _mm256_setzero_pd();
+        __m256d dt0 = _mm256_setzero_pd();
+        __m256d dt1 = _mm256_setzero_pd();
+        size_t c = 0u;
+        for (; c + 8u <= w; c += 8u) {
+            __m256d x0 = _mm256_cvtps_pd(_mm_loadu_ps(xr + c));
+            __m256d x1 = _mm256_cvtps_pd(_mm_loadu_ps(xr + c + 4u));
+            __m256d d0 = _mm256_cvtps_pd(_mm_loadu_ps(dyr + c));
+            __m256d d1 = _mm256_cvtps_pd(_mm_loadu_ps(dyr + c + 4u));
+            __m256d g0 = _mm256_cvtps_pd(_mm_loadu_ps(j->g + c));
+            __m256d g1 = _mm256_cvtps_pd(_mm_loadu_ps(j->g + c + 4u));
+            ss0 = _mm256_fmadd_pd(x0, x0, ss0);
+            ss1 = _mm256_fmadd_pd(x1, x1, ss1);
+            dt0 = _mm256_fmadd_pd(_mm256_mul_pd(d0, g0), x0, dt0);
+            dt1 = _mm256_fmadd_pd(_mm256_mul_pd(d1, g1), x1, dt1);
+        }
+        double ts[4], td[4];
+        _mm256_storeu_pd(ts, _mm256_add_pd(ss0, ss1));
+        _mm256_storeu_pd(td, _mm256_add_pd(dt0, dt1));
+        double ss = (ts[0] + ts[1]) + (ts[2] + ts[3]);
+        double dot = (td[0] + td[1]) + (td[2] + td[3]);
+        for (; c < w; ++c) {
+            double xv = (double)xr[c];
+            ss += xv * xv;
+            dot += (double)dyr[c] * (double)j->g[c] * xv;
+        }
+        /* Factor x_hat = x * inv_d in FP64 so inv^3 never underflows even when x ~ 1e20f. */
+        double inv_d = 1.0 / sqrt(ss * inv_w + (double)j->eps);
+        double mean_dot_scaled = (dot * inv_w) * inv_d;
+        j->inv[r] = (float)inv_d;
+        __m256d vinv = _mm256_set1_pd(inv_d);
+        __m256d vmds = _mm256_set1_pd(mean_dot_scaled);
+        c = 0u;
+        for (; c + 4u <= w; c += 4u) {
+            __m256d x0 = _mm256_cvtps_pd(_mm_loadu_ps(xr + c));
+            __m256d d0 = _mm256_cvtps_pd(_mm_loadu_ps(dyr + c));
+            __m256d g0 = _mm256_cvtps_pd(_mm_loadu_ps(j->g + c));
+            __m256d xh = _mm256_mul_pd(x0, vinv);
+            __m256d v = _mm256_mul_pd(_mm256_fnmadd_pd(xh, vmds, _mm256_mul_pd(d0, g0)), vinv);
+            __m128 vf = _mm256_cvtpd_ps(v);
+            if (add_dx) {
+                vf = _mm_add_ps(_mm_loadu_ps(dxr + c), vf);
+            }
+            _mm_storeu_ps(dxr + c, vf);
+        }
+        for (; c < w; ++c) {
+            double xh = (double)xr[c] * inv_d;
+            float vf = (float)(((double)dyr[c] * (double)j->g[c] - xh * mean_dot_scaled) * inv_d);
+            dxr[c] = add_dx ? (dxr[c] + vf) : vf;
+        }
+    }
+}
+
+__attribute__((target("avx2,fma")))
+static void asm_rmsb_cols_task(void *ctx, size_t task) {
+    const asm_rmsb_job *j = (const asm_rmsb_job *)ctx;
+    size_t w = j->width;
+    size_t c0 = task * j->col_chunk;
+    size_t c1 = (c0 + j->col_chunk < w) ? (c0 + j->col_chunk) : w;
+    size_t n = (c1 > c0) ? (c1 - c0) : 0u;
+    double acc[16];
+    size_t c, r;
+    if ((j->how & BCIR_TENSOR_RMSB_FIRST) != 0u) {
+        for (c = 0u; c < n; ++c) acc[c] = 0.0;
+    } else {
+        for (c = 0u; c < n; ++c) acc[c] = (double)j->dg[c0 + c];
+    }
+    for (r = 0u; r < j->rows; ++r) {
+        const float *xr = j->x + r * w + c0;
+        const float *dyr = j->dy + r * w + c0;
+        double inv_r = (double)j->inv[r];
+        for (c = 0u; c < n; ++c) {
+            acc[c] += (double)dyr[c] * ((double)xr[c] * inv_r);
+        }
+    }
+    for (c = 0u; c < n; ++c) {
+        j->dg[c0 + c] = (float)acc[c];
+    }
+}
+
 /* ============================================================================
  * 7. Haswell F16C Block-Scaled Moment-Compressed AdamW (64-elem FP32 Scale)
  * ============================================================================ */
@@ -1061,6 +1170,9 @@ static void asm_f16c_adamw_task(void *ctx, size_t task) {
     const __m256 v_gs = _mm256_set1_ps(j->grad_scale);
     const __m256 v_abs = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
     const float f16_max_safe = 60000.0f;
+    /* Normal FP32 floor (FLT_MIN) ensures direct division m/s never overflows to +/-inf
+     * even for subnormal second moments (e.g. grad ~ 1e-18f -> m2 ~ 5e-38f). */
+    const float scale_floor = 1.17549435e-38f;
 
     size_t blk;
     for (blk = b0; blk < b1; ++blk) {
@@ -1110,16 +1222,18 @@ static void asm_f16c_adamw_task(void *ctx, size_t task) {
             }
             float s1_new = (am1 > 0.0f) ? (am1 / f16_max_safe) : 1.0f;
             float s2_new = (am2 > 0.0f) ? (am2 / f16_max_safe) : 1.0f;
-            float inv_s1 = (am1 > 0.0f) ? (1.0f / s1_new) : 0.0f;
-            float inv_s2 = (am2 > 0.0f) ? (1.0f / s2_new) : 0.0f;
+            if (s1_new < scale_floor) s1_new = scale_floor;
+            if (s2_new < scale_floor) s2_new = scale_floor;
             j->m1_scale[blk] = s1_new;
             j->m2_scale[blk] = s2_new;
-            __m256 vis1 = _mm256_set1_ps(inv_s1);
-            __m256 vis2 = _mm256_set1_ps(inv_s2);
+            __m256 vs1_new = _mm256_set1_ps(s1_new);
+            __m256 vs2_new = _mm256_set1_ps(s2_new);
             for (k = 0u; k < 8u; ++k) {
                 size_t idx = i0 + k * 8u;
-                __m128i pq1 = _mm256_cvtps_ph(_mm256_mul_ps(m1v[k], vis1), _MM_FROUND_TO_NEAREST_INT);
-                __m128i pq2 = _mm256_cvtps_ph(_mm256_mul_ps(m2v[k], vis2), _MM_FROUND_TO_NEAREST_INT);
+                __m256 q1f = (am1 > 0.0f) ? _mm256_div_ps(m1v[k], vs1_new) : _mm256_setzero_ps();
+                __m256 q2f = (am2 > 0.0f) ? _mm256_div_ps(m2v[k], vs2_new) : _mm256_setzero_ps();
+                __m128i pq1 = _mm256_cvtps_ph(q1f, _MM_FROUND_TO_NEAREST_INT);
+                __m128i pq2 = _mm256_cvtps_ph(q2f, _MM_FROUND_TO_NEAREST_INT);
                 _mm_storeu_si128((__m128i *)(void *)(j->m1_q + idx), pq1);
                 _mm_storeu_si128((__m128i *)(void *)(j->m2_q + idx), pq2);
             }
@@ -1145,6 +1259,8 @@ static void asm_f16c_adamw_task(void *ctx, size_t task) {
             }
             float s1_new = (am1 > 0.0f) ? (am1 / f16_max_safe) : 1.0f;
             float s2_new = (am2 > 0.0f) ? (am2 / f16_max_safe) : 1.0f;
+            if (s1_new < scale_floor) s1_new = scale_floor;
+            if (s2_new < scale_floor) s2_new = scale_floor;
             j->m1_scale[blk] = s1_new;
             j->m2_scale[blk] = s2_new;
             for (k = 0u; k < len; ++k) {
@@ -1658,6 +1774,107 @@ void bcir_asm_avx2_fused_swiglu_proj_fwd_pool(bcir_tensor_pool *pool,
     bcir_tensor_silu_mul_v2_pool(pool, rows * ff, gate_out, up_out, hidden_out);
 }
 
+typedef struct port_rms_fwd_job {
+    size_t rows;
+    size_t width;
+    size_t chunk;
+    float eps;
+    const float *x;
+    const float *g;
+    float *y;
+} port_rms_fwd_job;
+
+static void portable_rms_fwd_task(void *ctx, size_t task) {
+    const port_rms_fwd_job *j = (const port_rms_fwd_job *)ctx;
+    size_t r0 = task * j->chunk;
+    size_t r1 = (r0 + j->chunk < j->rows) ? (r0 + j->chunk) : j->rows;
+    size_t r, c;
+    for (r = r0; r < r1; ++r) {
+        const float *xr = j->x + r * j->width;
+        float *yr = j->y + r * j->width;
+        double ss = 0.0;
+        for (c = 0u; c < j->width; ++c) {
+            double v = (double)xr[c];
+            ss += v * v;
+        }
+        float inv = (float)(1.0 / sqrt(ss / (double)j->width + (double)j->eps));
+        for (c = 0u; c < j->width; ++c) {
+            yr[c] = (xr[c] * inv) * j->g[c];
+        }
+    }
+}
+
+typedef struct port_rmsb_job {
+    size_t rows;
+    size_t width;
+    size_t row_chunk;
+    size_t col_chunk;
+    float eps;
+    const float *x;
+    const float *g;
+    const float *dy;
+    float *dx;
+    float *dg;
+    float *inv;
+    unsigned how;
+} port_rmsb_job;
+
+static void portable_rmsb_rows_task(void *ctx, size_t task) {
+    const port_rmsb_job *j = (const port_rmsb_job *)ctx;
+    size_t w = j->width;
+    size_t r0 = task * j->row_chunk;
+    size_t r1 = (r0 + j->row_chunk < j->rows) ? (r0 + j->row_chunk) : j->rows;
+    double inv_w = 1.0 / (double)w;
+    int add_dx = (j->how & BCIR_TENSOR_RMSB_ADD) != 0u;
+    size_t r, c;
+    for (r = r0; r < r1; ++r) {
+        const float *xr = j->x + r * w;
+        const float *dyr = j->dy + r * w;
+        float *dxr = j->dx + r * w;
+        double ss = 0.0;
+        double dot = 0.0;
+        for (c = 0u; c < w; ++c) {
+            double xv = (double)xr[c];
+            ss += xv * xv;
+            dot += (double)dyr[c] * (double)j->g[c] * xv;
+        }
+        double inv_d = 1.0 / sqrt(ss * inv_w + (double)j->eps);
+        double mean_dot_scaled = (dot * inv_w) * inv_d;
+        j->inv[r] = (float)inv_d;
+        for (c = 0u; c < w; ++c) {
+            double xh = (double)xr[c] * inv_d;
+            float vf = (float)(((double)dyr[c] * (double)j->g[c] - xh * mean_dot_scaled) * inv_d);
+            dxr[c] = add_dx ? (dxr[c] + vf) : vf;
+        }
+    }
+}
+
+static void portable_rmsb_cols_task(void *ctx, size_t task) {
+    const port_rmsb_job *j = (const port_rmsb_job *)ctx;
+    size_t w = j->width;
+    size_t c0 = task * j->col_chunk;
+    size_t c1 = (c0 + j->col_chunk < w) ? (c0 + j->col_chunk) : w;
+    size_t n = (c1 > c0) ? (c1 - c0) : 0u;
+    double acc[16];
+    size_t c, r;
+    if ((j->how & BCIR_TENSOR_RMSB_FIRST) != 0u) {
+        for (c = 0u; c < n; ++c) acc[c] = 0.0;
+    } else {
+        for (c = 0u; c < n; ++c) acc[c] = (double)j->dg[c0 + c];
+    }
+    for (r = 0u; r < j->rows; ++r) {
+        const float *xr = j->x + r * w + c0;
+        const float *dyr = j->dy + r * w + c0;
+        double inv_r = (double)j->inv[r];
+        for (c = 0u; c < n; ++c) {
+            acc[c] += (double)dyr[c] * ((double)xr[c] * inv_r);
+        }
+    }
+    for (c = 0u; c < n; ++c) {
+        j->dg[c0 + c] = (float)acc[c];
+    }
+}
+
 void bcir_asm_avx2_rmsnorm_fwd_pool(bcir_tensor_pool *pool, size_t rows,
                                     size_t width, float eps, const float *x,
                                     const float *g, float *y) {
@@ -1676,14 +1893,61 @@ void bcir_asm_avx2_rmsnorm_fwd_pool(bcir_tensor_pool *pool, size_t rows,
         return;
     }
 #endif
-    bcir_tensor_rms_pool(pool, rows, width, eps, x, g, y);
+    {
+        port_rms_fwd_job job;
+        job.rows = rows;
+        job.width = width;
+        job.chunk = 32u;
+        job.eps = eps;
+        job.x = x;
+        job.g = g;
+        job.y = y;
+        bcir_tensor_pool_run(pool, portable_rms_fwd_task, &job, (rows + job.chunk - 1u) / job.chunk);
+    }
 }
 
 void bcir_asm_avx2_rmsnorm_bwd_pool(bcir_tensor_pool *pool, size_t rows,
                                     size_t width, float eps, const float *x,
                                     const float *g, const float *dy, float *dx,
                                     float *dg, float *inv, unsigned how) {
-    bcir_tensor_rms_backward_into_pool(pool, rows, width, eps, x, g, dy, dx, dg, inv, how);
+    if (rows == 0u || width == 0u) return;
+#ifdef BCIR_ASM_X86_LINUX
+    if ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        asm_rmsb_job job;
+        job.rows = rows;
+        job.width = width;
+        job.row_chunk = 32u;
+        job.col_chunk = 16u;
+        job.eps = eps;
+        job.x = x;
+        job.g = g;
+        job.dy = dy;
+        job.dx = dx;
+        job.dg = dg;
+        job.inv = inv;
+        job.how = how;
+        bcir_tensor_pool_run(pool, asm_rmsb_rows_task, &job, (rows + job.row_chunk - 1u) / job.row_chunk);
+        bcir_tensor_pool_run(pool, asm_rmsb_cols_task, &job, (width + job.col_chunk - 1u) / job.col_chunk);
+        return;
+    }
+#endif
+    {
+        port_rmsb_job job;
+        job.rows = rows;
+        job.width = width;
+        job.row_chunk = 32u;
+        job.col_chunk = 16u;
+        job.eps = eps;
+        job.x = x;
+        job.g = g;
+        job.dy = dy;
+        job.dx = dx;
+        job.dg = dg;
+        job.inv = inv;
+        job.how = how;
+        bcir_tensor_pool_run(pool, portable_rmsb_rows_task, &job, (rows + job.row_chunk - 1u) / job.row_chunk);
+        bcir_tensor_pool_run(pool, portable_rmsb_cols_task, &job, (width + job.col_chunk - 1u) / job.col_chunk);
+    }
 }
 
 size_t bcir_asm_f16c_blocks(size_t n) {
@@ -1715,6 +1979,7 @@ static void portable_f16c_adamw_task(void *ctx, size_t task) {
     size_t b0 = task * j->blocks_per_task;
     size_t b1 = (b0 + j->blocks_per_task < j->n_blocks) ? (b0 + j->blocks_per_task) : j->n_blocks;
     const float f16_max_safe = 60000.0f;
+    const float scale_floor = 1.17549435e-38f;
     size_t blk;
     for (blk = b0; blk < b1; ++blk) {
         size_t i0 = blk * BCIR_ASM_F16C_BLK;
@@ -1743,6 +2008,8 @@ static void portable_f16c_adamw_task(void *ctx, size_t task) {
         }
         float s1_new = (am1 > 0.0f) ? (am1 / f16_max_safe) : 1.0f;
         float s2_new = (am2 > 0.0f) ? (am2 / f16_max_safe) : 1.0f;
+        if (s1_new < scale_floor) s1_new = scale_floor;
+        if (s2_new < scale_floor) s2_new = scale_floor;
         j->m1_scale[blk] = s1_new;
         j->m2_scale[blk] = s2_new;
         for (k = 0u; k < len; ++k) {

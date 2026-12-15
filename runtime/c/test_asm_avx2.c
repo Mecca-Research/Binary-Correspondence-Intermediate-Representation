@@ -270,27 +270,75 @@ static int test_decoder_train_end_to_end_parity(bcir_tensor_pool *pool2) {
 }
 
 static int test_rmsnorm_f16c_adamw_gemv(bcir_tensor_pool *pool2) {
-    /* 1. RMSNorm forward accuracy vs bcir_tensor_rms_pool */
+    /* 1. RMSNorm forward & backward accuracy + FP64 large-activation (x=1e20f) check */
     size_t rows = 37u, width = 131u;
     float *x = (float *)malloc(rows * width * sizeof(float));
     float *g = (float *)malloc(width * sizeof(float));
+    float *dy = (float *)malloc(rows * width * sizeof(float));
     float *y_ref = (float *)malloc(rows * width * sizeof(float));
     float *y_asm = (float *)malloc(rows * width * sizeof(float));
+    float *dx_ref = (float *)calloc(rows * width, sizeof(float));
+    float *dx_asm = (float *)calloc(rows * width, sizeof(float));
+    float *dg_ref = (float *)calloc(width, sizeof(float));
+    float *dg_asm = (float *)calloc(width, sizeof(float));
+    float *inv_ref = (float *)calloc(rows, sizeof(float));
+    float *inv_asm = (float *)calloc(rows, sizeof(float));
     uint32_t seed = 0x55AA55AAu;
     fill_rand(x, rows * width, &seed, 3.0f);
     fill_rand(g, width, &seed, 1.0f);
+    fill_rand(dy, rows * width, &seed, 2.0f);
     bcir_tensor_rms_pool(NULL, rows, width, 1e-5f, x, g, y_ref);
     bcir_asm_avx2_rmsnorm_fwd_pool(pool2, rows, width, 1e-5f, x, g, y_asm);
     size_t i;
     for (i = 0u; i < rows * width; ++i) {
         if (fabsf(y_asm[i] - y_ref[i]) > 1e-5f) {
-            fprintf(stderr, "FAIL rmsnorm at %zu: %g vs %g\n", i, (double)y_asm[i], (double)y_ref[i]);
+            fprintf(stderr, "FAIL rmsnorm fwd at %zu: %g vs %g\n", i, (double)y_asm[i], (double)y_ref[i]);
             return 0;
         }
     }
-    free(x); free(g); free(y_ref); free(y_asm);
+    bcir_tensor_rms_backward_into_pool(NULL, rows, width, 1e-5f, x, g, dy, dx_ref, dg_ref, inv_ref, BCIR_TENSOR_RMSB_FIRST);
+    bcir_asm_avx2_rmsnorm_bwd_pool(pool2, rows, width, 1e-5f, x, g, dy, dx_asm, dg_asm, inv_asm, BCIR_TENSOR_RMSB_FIRST);
+    for (i = 0u; i < rows * width; ++i) {
+        if (fabsf(dx_asm[i] - dx_ref[i]) > 2e-5f) {
+            fprintf(stderr, "FAIL rmsnorm bwd dx at %zu: %g vs %g\n", i, (double)dx_asm[i], (double)dx_ref[i]);
+            return 0;
+        }
+    }
+    for (i = 0u; i < width; ++i) {
+        if (fabsf(dg_asm[i] - dg_ref[i]) > 2e-4f) {
+            fprintf(stderr, "FAIL rmsnorm bwd dg at %zu: %g vs %g\n", i, (double)dg_asm[i], (double)dg_ref[i]);
+            return 0;
+        }
+    }
+    /* Large-activation FP64 regression (x=1e20f -> x^2=1e40 overflows FP32):
+     * forward must return ~1.0f and backward must preserve inv ~ 1e-20f and dg ~ 1.0f. */
+    {
+        float x_big[8], g_big[8], dy_big[8], y_big[8], dx_big[8], dg_big[8], inv_big[1];
+        for (i = 0u; i < 8u; ++i) {
+            x_big[i] = 1e20f;
+            g_big[i] = 1.0f;
+            dy_big[i] = 1.0f;
+            dg_big[i] = 99.0f;
+        }
+        bcir_asm_avx2_rmsnorm_fwd_pool(pool2, 1u, 8u, 1e-5f, x_big, g_big, y_big);
+        bcir_asm_avx2_rmsnorm_bwd_pool(pool2, 1u, 8u, 1e-5f, x_big, g_big, dy_big,
+                                       dx_big, dg_big, inv_big, BCIR_TENSOR_RMSB_FIRST);
+        if (!isfinite(inv_big[0]) || fabsf(inv_big[0] - 1e-20f) > 1e-24f) {
+            fprintf(stderr, "FAIL rmsnorm bwd 1e20f inv=%g\n", (double)inv_big[0]);
+            return 0;
+        }
+        for (i = 0u; i < 8u; ++i) {
+            if (fabsf(y_big[i] - 1.0f) > 1e-5f || fabsf(dg_big[i] - 1.0f) > 1e-5f || !isfinite(dx_big[i])) {
+                fprintf(stderr, "FAIL rmsnorm 1e20f lane %zu: y=%g dg=%g dx=%g\n",
+                        i, (double)y_big[i], (double)dg_big[i], (double)dx_big[i]);
+                return 0;
+            }
+        }
+    }
+    free(x); free(g); free(dy); free(y_ref); free(y_asm);
+    free(dx_ref); free(dx_asm); free(dg_ref); free(dg_asm); free(inv_ref); free(inv_asm);
 
-    /* 2. F16C block-scaled AdamW vs FP32 reference (including tiny 1e-5 gradients!) */
+    /* 2. F16C block-scaled AdamW vs FP32 reference (including tiny 1e-5 & extreme 1e-18 gradients!) */
     size_t n = 1037u;
     size_t nb = bcir_asm_f16c_blocks(n);
     float *w_ref = (float *)malloc(n * sizeof(float));
@@ -331,6 +379,28 @@ static int test_rmsnorm_f16c_adamw_gemv(bcir_tensor_pool *pool2) {
     if (max_diff > 5e-5f || !isfinite(max_diff)) {
         fprintf(stderr, "FAIL f16c_adamw max_diff=%g\n", (double)max_diff);
         return 0;
+    }
+    /* Extreme subnormal-moment regression (grad = 1e-18f -> m2 ~ 5e-38f, 10 steps):
+     * must stay strictly finite with zero inf/NaN quantization overflow. */
+    {
+        float w_tiny[64], g_tiny[64], s1_t[1] = {1.0f}, s2_t[1] = {1.0f};
+        uint16_t q1_t[64], q2_t[64];
+        memset(q1_t, 0, sizeof(q1_t));
+        memset(q2_t, 0, sizeof(q2_t));
+        for (i = 0u; i < 64u; ++i) { w_tiny[i] = 0.25f; g_tiny[i] = 1e-18f; }
+        float bp1 = 1.0f, bp2 = 1.0f;
+        for (step = 0; step < 10; ++step) {
+            bp1 *= b1; bp2 *= b2;
+            bcir_asm_avx2_f16c_adamw_pool(pool2, 64u, w_tiny, g_tiny, q1_t, s1_t, q2_t, s2_t,
+                                          lr, b1, b2, 1.0f / (1.0f - bp1), 1.0f / (1.0f - bp2), eps, wd, 1.0f);
+        }
+        for (i = 0u; i < 64u; ++i) {
+            if (!isfinite(w_tiny[i]) || (q2_t[i] & 0x7C00u) == 0x7C00u) {
+                fprintf(stderr, "FAIL f16c_adamw tiny grad [%zu]: w=%g q2=0x%04x s2=%g\n",
+                        i, (double)w_tiny[i], q2_t[i], (double)s2_t[0]);
+                return 0;
+            }
+        }
     }
     free(w_ref); free(w_f16); free(grad); free(m1_ref); free(m2_ref);
     free(m1_q); free(m2_q); free(m1_s); free(m2_s);
