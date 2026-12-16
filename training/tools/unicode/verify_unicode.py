@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import aliases
 import blocks
 import fetch
 import ucd
@@ -390,6 +391,172 @@ def check_catalog(directory: Path):
     refuses(blocks.open_blocks, out, receipt, error=catalog.CatalogError)
 
 
+def check_alias_pins(directory: Path):
+    raw, files = fetch.verified(profile="aliases")
+    require(files["LICENSE"] == fetch.verified()[1]["LICENSE"], "alias notice differs")
+    root = directory / "aliases"
+    shutil.copytree(fetch.ROOTS["aliases"], root)
+    for name, original in files.items():
+        path = root / name
+        path.unlink()
+        refuses(fetch.verified, root, "aliases")
+        path.write_bytes(original[:-2] + b"!\n")
+        refuses(fetch.verified, root, "aliases")
+        path.write_bytes(original)
+        if name != "LICENSE":
+            stale = original.replace(b"17.0.0", b"16.0.0", 1)
+            pin = dict(json.loads(raw)["files"][name], sha256=hashlib.sha256(stale).hexdigest())
+            refuses(fetch.checked, name, stale, pin, fetch.PROFILES["aliases"][name])
+    (root / "unlisted").touch()
+    refuses(fetch.verified, root, "aliases")
+    (root / "unlisted").unlink()
+    # A matching digest alone must not admit a broken namespace.
+    name = aliases.NAMES
+    bad = files[name].replace(b"0001;SOH;", b"0001;NUL;", 1)
+    manifest = json.loads(raw)
+    manifest["files"][name]["sha256"] = hashlib.sha256(bad).hexdigest()
+    (root / name).write_bytes(bad)
+    (root / fetch.MANIFEST).write_text(json.dumps(manifest) + "\n", encoding="utf-8", newline="\n")
+    refuses(fetch.verified, root, "aliases")
+    out = directory / "reproduced"
+    with patch.object(fetch, "download", side_effect=[files["LICENSE"], ValueError("interrupted")]):
+        refuses(fetch.reproduce, out, "aliases")
+    require(not out.exists(), "partial alias profile published")
+    with patch.object(fetch, "download", side_effect=lambda name, pin, spec: files[name]):
+        fetch.reproduce(out, "aliases")
+    require(fetch.verified(out, "aliases") == (raw, files), "alias reproduction drift")
+
+
+def check_alias_grammar(files):
+    # Change one field, not the inventory size. A refusal must locate the
+    # problematic row, not just fail a final count or a source digest.
+    for filename, old, new in (
+        (aliases.PROPERTIES, b"White_Space", b"White Space"),
+        (aliases.PROPERTIES, b"; space\n", b";\n"),
+        (aliases.PROPERTIES, b"; space\n", b"; GeneralCategory\n"),
+        (aliases.PROPERTIES, b"; space\n", b"; WSpace\n"),
+        (aliases.VALUES, b"sc ; Latn", b"XX ; Latn"),
+        (aliases.VALUES, b"sc ; Latn", b"Script ; Latn"),
+        (aliases.VALUES, b"sc ; Latn", b"sc ; ZINH"),
+        (aliases.VALUES, b"ccc; 228;", b"ccc; 256;"),
+        (aliases.VALUES, b"ccc; 228;", b"ccc; 02A;"),
+        (aliases.VALUES, b"ccc; 228;", b"ccc;"),
+        (aliases.VALUES, b"age; 1.1 ", b"age; 1.2 "),
+        (aliases.VALUES, b"age; 1.1 ", b"age; 2.0 "),
+        (aliases.NAMES, b"0000;NULL;", b"0O00;NULL;"),
+        (aliases.NAMES, b"FE00;VS1;", b"D800;VS1;"),
+        (aliases.NAMES, b"E01EF;VS256;", b"110000;VS256;"),
+        (aliases.NAMES, b"FEFF;BOM;", b"FEFF;BO_M;"),
+        (aliases.NAMES, b"0000;NULL;control", b"0000;NULL;other"),
+        (aliases.NAMES, b"0001;SOH;", b"0001;N-U-L;"),
+        (aliases.NAMES, b"0001;SOH;", b"0000;SOH;"),
+        (aliases.NAMES, b"0001;SOH;", b"0001;SOH;extra;"),
+    ):
+        data = files[filename]
+        require(old in data, f"missing fixture: {old!r}")
+        try:
+            aliases.parse({**files, filename: data.replace(old, new, 1)})
+        except ValueError as exc:
+            message = str(exc)
+            require(
+                message.startswith(filename + ":") and "byte " in message,
+                f"unlocated refusal for {new!r}: {exc}",
+            )
+            if new == b"0O00;NULL;":
+                require("byte 1:" in message, "hex diagnostic missed the invalid O")
+            if new == b"FEFF;BO_M;":
+                require("byte 7:" in message, "name diagnostic missed the invalid underscore")
+        else:
+            raise ValueError(f"{filename} accepted {new!r}")
+
+
+def check_aliases(directory: Path):
+    _, files = fetch.verified(profile="aliases")
+    check_alias_grammar(files)
+    index = aliases.parse(files)
+    # Independently read the literal fields, then round-trip every spelling
+    # through the public lookups. Keep duplicates within a row and file order.
+    digest = hashlib.sha256()
+    names = {}
+    for filename in (aliases.PROPERTIES, aliases.VALUES, aliases.NAMES):
+        for line in files[filename].decode().splitlines():
+            data = line.partition("#")[0].strip()
+            if not data:
+                continue
+            fields = [s.strip() for s in data.split(";")]
+            if filename == aliases.NAMES:
+                point = int(fields[0], 16)
+                entry = index.name(fields[1])
+                require(entry == (point, *fields[1:]), f"bad name alias: {data}")
+                names.setdefault(point, []).append(entry)
+                record = [f"{entry.point:04X}", entry.name, entry.kind]
+            else:
+                scope = fields.pop(0) if filename == aliases.VALUES else None
+                hits = [index.value(scope, s) if scope else index.property(s) for s in fields]
+                row = hits[0]
+                require(row is not None and all(hit == row for hit in hits), f"alias drift: {data}")
+                record = [row.short, row.long, *row.extra]
+                if row.number is not None:
+                    record.insert(0, str(row.number))
+                require(record == fields, f"changed preferred alias: {data}")
+                if scope:
+                    record.insert(0, scope)
+            digest.update((";".join(record) + "\n").encode("ascii"))
+    require(
+        digest.hexdigest() == "77d87a639be5e810371ab100772e8878efaaec843f01bf77b5b5e66d33fca390",
+        "alias record digest changed",
+    )
+    require(
+        tuple(map(len, index)) == (277, 2261, 481, 388)
+        and len({scope for scope, _ in index.values}) == 99,
+        "empty or changed alias namespace",
+    )
+    require(all(index.names(cp) == tuple(rows) for cp, rows in names.items()), "lost name or type")
+    require(index.property("is-white_space").short == "WSpace", "loose property lookup")
+    require(index.property("isC").short == "isc", "ISO_Comment confused with a category")
+    for prop, value, expected in (
+        ("bc", "AL", "Arabic_Letter"),
+        ("Canonical Combining Class", "al", "Above_Left"),
+        ("Line-Break", "is_AL", "Alphabetic"),
+        ("lb", "IS", "Infix_Numeric"),
+        ("gc", "isC", "Other"),
+        ("General_Category", "Sc", "Currency_Symbol"),
+        ("Script", "Qaai", "Inherited"),
+        ("space", "true", "Yes"),
+    ):
+        require(index.value(prop, value).long == expected, f"wrong scope: {prop}={value}")
+    require(index.value("ccc", "0228.00").number == 228, "numeric combining class alias")
+    require(index.name("locking_shift one").point == 14, "medial hyphen")
+    require(index.name("tibetan mark bka shog gi mgo rgyan") is None, "non-medial hyphen")
+    for prop, value in (("sc", "AL"), ("fake", "Y"), ("ccc", "-228"), ("ccc", "228.1"), ("lb", "")):
+        require(index.value(prop, value) is None, f"invented alias: {prop}={value}")
+    require(index.property("is_is_gc") is None and not index.names(65), "phantom alias")
+    for bad in (-1, True, 0x110000):
+        refuses(index.names, bad)
+
+    # Check the joins available now without drawing assignments from block names.
+    blocks_seen = {
+        index.value("blk", r["name"]).short for r in blocks.parse(fetch.verified()[1]["Blocks.txt"])
+    }
+    require(len(blocks_seen) == 346, "block name aliases collided")
+    _, characters = fetch.verified(profile="characters")
+    missing = set(names)
+    vocab = {"gc": set(), "ccc": set(), "bc": set(), "age": ucd.VERSIONS}
+    for point, fields in ucd.unicode_rows(characters["UnicodeData.txt"]):
+        missing.discard(point)
+        vocab["gc"].add(fields[2])
+        vocab["ccc"].add(fields[3])
+        vocab["bc"].add(fields[4])
+        if index.name(fields[1].decode("ascii")) is not None:
+            raise ValueError(f"alias collides with character name at U+{point:04X}")
+    require(not missing, "character alias without a UnicodeData source key")
+    for prop, symbols in vocab.items():
+        for value in symbols:
+            row = index.value(prop, value.decode("ascii"))
+            actual = str(row.number) if prop == "ccc" else row.short
+            require(actual.encode("ascii") == value, f"unresolved {prop} value: {value!r}")
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -402,6 +569,8 @@ CHECKS = {
     "unicode-data": check_unicode_data,
     "ages": check_ages,
     "expansion": check_expansion,
+    "alias-pins": check_alias_pins,
+    "aliases": check_aliases,
     "langref": check_langref,
 }
 

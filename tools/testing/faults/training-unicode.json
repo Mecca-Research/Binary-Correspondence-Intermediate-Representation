@@ -96,6 +96,48 @@
       "path": "training/tools/unicode/ucd.py"
     },
     {
+      "expects": "alias-pins",
+      "label": "accept a rehashed alias file without parsing",
+      "new": "elif False and profile == \"aliases\":",
+      "old": "elif profile == \"aliases\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "ignore a conflicting property alias",
+      "new": "if False and key in properties:",
+      "old": "if key in properties:",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "look up AL in the wrong property",
+      "new": "return self.values.get((\"bc\" if key == \"al\" else scope.short, key))",
+      "old": "return self.values.get((scope.short, key))",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "allow unknown name alias types",
+      "new": "if False and kind not in TYPES:",
+      "old": "if kind not in TYPES:",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "keep only the last name per code point",
+      "new": "by_point[point] = [entry]",
+      "old": "by_point.setdefault(point, []).append(entry)",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "report the field start instead of the bad byte",
+      "new": "start += 0",
+      "old": "start += prefix.end()",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
       "expects": "langref",
       "label": "document a numeric column as text",
       "new": "| first | integer | text |",

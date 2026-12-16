@@ -15,6 +15,7 @@ from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
+import aliases
 import ucd
 
 TRAINING = Path(__file__).resolve().parents[2]
@@ -25,7 +26,11 @@ VERSION = "17.0.0"
 LICENSE = "Unicode-3.0"
 UCD = TRAINING / "formats" / "unicode" / "ucd"
 ROOT = UCD / VERSION
-ROOTS = {"blocks": ROOT, "characters": UCD / "characters" / VERSION}
+ROOTS = {
+    "blocks": ROOT,
+    "characters": UCD / "characters" / VERSION,
+    "aliases": UCD / "aliases" / VERSION,
+}
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
 PART_BYTES = 512 * 1024
@@ -51,6 +56,18 @@ PROFILES = {
             BASE + "DerivedAge.txt", f"# DerivedAge-{VERSION}.txt", 160 * 1024
         ),
         "UnicodeData.txt": Source(BASE + "UnicodeData.txt", None, 2304 * 1024),
+        "LICENSE": NOTICE,
+    },
+    "aliases": {
+        "PropertyAliases.txt": Source(
+            BASE + "PropertyAliases.txt", f"# PropertyAliases-{VERSION}.txt", 16 * 1024
+        ),
+        "PropertyValueAliases.txt": Source(
+            BASE + "PropertyValueAliases.txt", f"# PropertyValueAliases-{VERSION}.txt", 96 * 1024
+        ),
+        "NameAliases.txt": Source(
+            BASE + "NameAliases.txt", f"# NameAliases-{VERSION}.txt", 24 * 1024
+        ),
         "LICENSE": NOTICE,
     },
 }
@@ -147,6 +164,8 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
     }
     if profile == "characters":
         ucd.validate(files)
+    elif profile == "aliases":
+        aliases.parse(files)
     return raw, files
 
 
@@ -207,5 +226,5 @@ if __name__ == "__main__":
             verified(profile=args.profile)
     except (OSError, ValueError) as error:
         sys.exit(f"Unicode sources: FAILED\n  - pins: {error}")
-    label = " characters" if args.profile == "characters" else ""
+    label = "" if args.profile == "blocks" else f" {args.profile}"
     print(f"Unicode {VERSION}{label} sources: PASS ({len(PROFILES[args.profile])} pins)")

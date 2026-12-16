@@ -61,3 +61,6 @@ CMakeLists.txt text eol=lf
 
 # A unified diff is data: an unchanged empty line is a context line of one space, so whitespace checks do not apply.
 *.patch text eol=lf -whitespace
+
+# Unicode 17 ships trailing spaces in two header comments. Preserve its pinned SHA-256.
+training/formats/unicode/ucd/aliases/17.0.0/PropertyValueAliases.txt whitespace=-blank-at-eol

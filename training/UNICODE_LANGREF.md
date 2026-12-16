@@ -1,13 +1,14 @@
-# Unicode database reference — UC-1a through UC-2a
+# Unicode database reference — UC-1a through UC-2b.1
 
-Normative for the **blocks** catalog and **characters** source profile. The [Unicode roadmap](UNICODE_ROADMAP.md)
+Normative for the **blocks** catalog and **characters** and **aliases** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
 ## 1. Inputs
 
-The [blocks](formats/unicode/ucd/17.0.0/PINS.json) and
-[characters](formats/unicode/ucd/characters/17.0.0/PINS.json) manifests
+The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
+[characters](formats/unicode/ucd/characters/17.0.0/PINS.json) and
+[aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -19,6 +20,10 @@ Retain it with copies. Limits below are in bytes per logical input.
 | characters | DerivedAge.txt | 17.0.0 | 138286 | 163840 |
 | characters | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | characters | UnicodeData.txt | 17.0.0 | 2198209 | 2359296 |
+| aliases | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| aliases | NameAliases.txt | 17.0.0 | 16714 | 24576 |
+| aliases | PropertyAliases.txt | 17.0.0 | 9619 | 16384 |
+| aliases | PropertyValueAliases.txt | 17.0.0 | 81858 | 98304 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -26,11 +31,13 @@ read local files only. Each output must be a fresh directory.
 ```sh
 python3 training/tools/unicode/fetch.py
 python3 training/tools/unicode/fetch.py --profile characters
+python3 training/tools/unicode/fetch.py --profile aliases
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
 python3 training/tools/unicode/fetch.py --fetch build/training/ucd-reproduction
 python3 training/tools/unicode/fetch.py --profile characters --fetch build/training/characters-reproduction
+python3 training/tools/unicode/fetch.py --profile aliases --fetch build/training/aliases-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -87,6 +94,52 @@ hex point (minimum four digits), name, stem, fields 2–14 and age with ASCII
 semicolons, using empty bytes for absent values and LF after every row.
 SHA-256: `029e7671b6f925d3b20f717cf51a9684776a99d379a30a09d1edfe49b96d3e98`.
 
+### 1.3 Alias lookup
+
+From `training/tools/unicode/`, the [alias reader](tools/unicode/aliases.py)
+builds a read-only index from the same bytes that passed offline admission:
+
+```python
+import aliases, fetch
+
+_, files = fetch.verified(profile="aliases")
+index = aliases.parse(files)
+assert index.property("space").short == "WSpace"
+assert index.value("Bidi Class", "AL").long == "Arabic_Letter"
+assert index.value("ccc", "AL").number == 228
+assert index.value("lb", "AL").long == "Alphabetic"
+assert index.name("line_feed").point == 10
+assert len(index.names(10)) == 6
+```
+
+- **PropertyAliases:** 145 rows. Keep preferred short and long forms and
+  every alternative. The two preferred forms can be identical.
+- **PropertyValueAliases:** 1,194 rows under 99 declared short property
+  names. Each spelling belongs to one row **within that property**. Keep
+  `ccc`'s leading number (0–255) separate from the short and long names.
+  Numeric lookup accepts unsigned decimal digits and an optional all-zero
+  fraction. Age uses the release vocabulary plus `NA`. Comments including
+  `@missing` do not create aliases or assign any property to a character.
+- **NameAliases:** 481 rows for 388 scalar values, in source order. Keep
+  every name and its type: abbreviation, alternate, control, correction or
+  figment. A spelling identifies exactly one entry. This index covers
+  formal aliases only. It does not replace primary names or generate names.
+
+Queries use the ASCII subset of [UAX #44 §5.9](https://www.unicode.org/reports/tr44/tr44-36.html#Matching_Rules).
+Symbolic keys ignore case, ASCII whitespace, underscores, hyphens and one
+initial `is` when followed by more text. `lb=IS` is a value, not an empty
+key. Character aliases ignore only hyphens between two alphanumerics
+before dropping whitespace and underscores; case is insignificant. Reject
+collisions across rows after matching. An unknown spelling returns `None`;
+an in-range point with no aliases returns an empty tuple.
+Malformed rows report the filename, one-based line and zero-based byte
+position on the original line, including field padding.
+
+The verification digest replays property, value and name rows in that
+order from lookup results, retaining all source spellings and field order,
+without padding or comments, with semicolons between fields and LF per row.
+SHA-256: `77d87a639be5e810371ab100772e8878efaaec843f01bf77b5b5e66d33fca390`.
+
 ## 2. Rows
 
 One `bcir-training/unicode-block/v1` JSON object per explicit range, canonical
@@ -141,4 +194,6 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | unicode-data | Explicit rows, field grammar, numeric consistency, order and age coverage |
 | ages | Age syntax, bounds, defaults, overlap across release groups and known points |
 | expansion | Strict pairs, interior ages, exact key and age stream against Age minus noncharacters, field digest |
+| alias-pins | Exact inventory, notice, header and digest checks; only publish a complete, parseable profile |
+| aliases | All spellings round-trip, scoped collisions and malformed inputs refuse, typed name lists and source keys agree |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |
