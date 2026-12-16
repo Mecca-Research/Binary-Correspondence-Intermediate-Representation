@@ -1,0 +1,66 @@
+# 4.8M memory ablation (learned memory vs structured retrieval)
+
+The experiment asks, at about 4.8M parameters and on one CPU host, what each of two additions does to the same
+backbone: a learned deep memory (Titans-style) and structured retrieval from a pinned fact database with exact
+joins done outside attention. Five arms share one backbone and one training stream:
+
+| arm | learned memory | retrieval at answer time | readouts |
+|---|---|---|---|
+| `plain` | no | none | no |
+| `memory` | Titans MAG branch in block 5 | none | no |
+| `text` | no | BM25 over the facts written as sentences (control) | no |
+| `struct` | no | pinned fact DB, exact one- and two-hop joins | yes |
+| `both` | Titans MAG branch in block 5 | pinned fact DB, exact joins | yes |
+
+Both retrieval arms get the same evidence budget (k = 4 records or sentences per question), so the structured arm
+gets no credit merely for seeing the answer: BM25 also returns the answer sentence for most one-hop questions.
+
+## Files
+
+| file | what it holds |
+|---|---|
+| `model.py` | backbone (3:1 gated DeltaNet / global NoPE attention, Canon-A, SwiGLU), Titans memory, the two readouts |
+| `kb.py` | the synthetic world, question templates, the struct DB (name index, relation tables, joins), BM25 store |
+| `data.py` | training stream (fact documents, QA with evidence, fact-change episodes, recall rows) and frozen eval sets |
+| `train.py` | one run: `--arm --seed --steps --p-recall`; writes `ARM_sSEED.pt` and `.train.json` |
+| `evaluate.py` | weights fixed; two passes for struct arms (readouts, then join, then answer); writes `.eval.json` |
+| `aggregate.py` | mean ± sd over seeds into `results.json` and `results.md` |
+| `export_data.py` | writes the world and the frozen KB eval set as plain JSON (`world.json`, `eval_kb.jsonl`) |
+| `run_job.sh` | train then evaluate one run; `main` track or `cont` (continuity) track |
+
+## The two readouts (struct and both arms)
+
+The shared backbone reads the question once. At the question's end token:
+
+1. **Ranker readout**: a pointer over the question's tokens picks the subject mention, and two classifiers pick the
+   first relation and the second relation (or none). The mention goes through the DB's name index (canonical names
+   and aliases); the join runs in Python, outside attention.
+2. **Answer readout**: the evidence records the join returned (hop order first, then the subject's other records
+   up to k = 4) are appended, and the language-model head answers with an entity token or `ABSTAIN`.
+
+## Tests (weights fixed for all of them)
+
+- `onehop`, `twohop_seen`: facts and paths seen in training.
+- `twohop_unseen_entity`: two-hop questions about 400 people (group B) never asked a two-hop question in training.
+- `twohop_unseen_path`: the composition born_in then in_country, never asked in training for anyone.
+- `changed_near/mid/far`: a fact is changed by a statement placed 8-64, 300-700 or 1,500-2,800 tokens before the
+  question. The DB and the text store are updated; the weights are not. `stale_rate` counts the old answer.
+- `abstain_unknown`, `abstain_missing`: names not in the world; people with no employer asked for their
+  employer's headquarters.
+- Long-context continuity: six recall sets from the frozen bake-off data (passkey at 1,024, 2,048 and 4,096 tokens;
+  kv4, kv8, value_swap), with no evidence for any arm. A separate continuity track trains `plain` and `memory` on
+  recall rows only.
+
+## Reproduce
+
+```
+python -m venv venv && . venv/bin/activate && pip install torch numpy
+# recall training mixes (recall_gen from the bake-off data's src/)
+for s in 101 202 303; do recall_gen train 1024 2500000 900$s data/r0mix_T1024_s$s.rcl; done
+./run_job.sh main struct 101        # train + evaluate one run
+python aggregate.py --runs runs
+```
+
+`train.py` also reads the bake-off's `recall/r0_train/r0_train_T256_sSEED.rcl` and `evaluate.py` its
+`recall/eval/*.rcl`; point `BAKEOFF_DATA` at the bake-off data directory (Modular-AI PR #241 builds it). None of the training streams overlaps the eval sets
+(`rcl.py overlap`: 0 for every set).
