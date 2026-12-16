@@ -138,6 +138,48 @@
       "path": "training/tools/unicode/aliases.py"
     },
     {
+      "expects": "script-pins",
+      "label": "admit a rehashed unknown script",
+      "new": "elif False and profile == \"scripts\":",
+      "old": "elif profile == \"scripts\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "allow script ranges to share an endpoint",
+      "new": "if right.first < left.last:",
+      "old": "if right.first <= left.last:",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "silently deduplicate extension members",
+      "new": "if False and code in codes:",
+      "old": "if code in codes:",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "validate only the first primary script in a set range",
+      "new": "for point in (span.first,):",
+      "old": "for point in range(span.first, span.last + 1):",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "ignore singleton script overrides",
+      "new": "override if override and len(override) > 1 else primary)",
+      "old": "override or primary)",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "assign Common instead of Unknown to script gaps",
+      "new": "or (\"Zyyy\",)",
+      "old": "or (\"Zzzz\",)",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
       "expects": "langref",
       "label": "document a numeric column as text",
       "new": "| first | integer | text |",

@@ -78,13 +78,13 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-2b.1 implemented on #846. Next: UC-2b.2, scripts.**
-Pin `Scripts.txt` and `ScriptExtensions.txt` for 17.0.0. Resolve long and
-short script names through the [alias index](../training/UNICODE_LANGREF.md#13-alias-lookup)
-under `sc`. Check explicit coverage, defaults and multi-script sets against
-the [base points](../training/UNICODE_LANGREF.md#12-base-code-points).
-Keep the single Script value separate from the Script_Extensions set.
-The Latin join waits for all its input families.
+**Handoff: UC-1a through UC-2b.2 implemented on #846. Next: UC-2b.3, derived core properties.**
+Pin `DerivedCoreProperties.txt` for 17.0.0. Resolve properties and values
+through the [alias index](../training/UNICODE_LANGREF.md#13-alias-lookup).
+Distinguish binary flags from enumerated Indic_Conjunct_Break (`InCB`).
+Reject overlaps within a property, allow different properties on the same
+point and check explicit and default values. Keep [script lookup](../training/UNICODE_LANGREF.md#14-script-lookup)
+independent of these flags. The Latin join waits for all its input families.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -92,8 +92,9 @@ The Latin join waits for all its input families.
 | UC-1b · implemented | [UnicodeData and DerivedAge pins](../training/formats/unicode/ucd/characters/17.0.0/PINS.json) → verified character source bytes | Verify exact offline reconstruction, 15 fields per source row, disjoint age intervals and explicit key coverage. Refuse partial, stale and unpinned inputs. |
 | UC-2a · implemented | UC-1b → 299,382 ordered source points from 40,535 singletons and 20 First/Last pairs | Reject mismatches, overlap and interior age gaps. Compare every key and age to DerivedAge minus 66 noncharacters; verify the field digest. |
 | UC-2b.1 · implemented | [Alias pins](../training/formats/unicode/ucd/aliases/17.0.0/PINS.json) → 145 properties, 1,194 scoped values, 481 typed names for 388 points | Round-trip all spellings and ordered name lists. Refuse malformed rows and collisions within a namespace. Check against character and block inputs. |
-| **UC-2b.2 · next** | Scripts + ScriptExtensions → script ranges and sets | Reject unknown scripts, overlaps and duplicate set members. Check gap defaults, multi-script examples and both endpoints. |
-| UC-2b remaining inputs | Admit one source family per change: core properties, PropList, case data | Apply UC-1b's byte, notice, grammar and negative checks to each family. |
+| UC-2b.2 · implemented | [Script pins](../training/formats/unicode/ucd/scripts/17.0.0/PINS.json) → 159,866 explicit Script assignments and 669 Script_Extensions overrides | Verify coverage against UnicodeData and replay the entire code space. Reject overlaps, duplicate members and inconsistent overrides. |
+| **UC-2b.3 · next** | DerivedCoreProperties → binary flags and enumerated InCB | Check per-property ranges, distinct defaults, multi-property points, bounded reconstruction and invalid InCB values. |
+| UC-2b remaining inputs | Admit one source family per change: PropList, case data | Apply UC-1b's byte, notice, grammar and negative checks to each family. |
 | UC-2b | Base + scripts, aliases, properties and case data → Latin record join | Exact admitted set, explicit defaults, nonempty version-aware differential. No inference of assignment or script from a block. |
 | UC-3a | Joined rows → declared character table and ordered catalog | Schema twin, endpoints across planes, malformed rows, full scan vs projected/grouped answers, chunk regression. |
 | UC-3b | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |

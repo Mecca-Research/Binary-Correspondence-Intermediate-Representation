@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import aliases
+import scripts
 import ucd
 
 TRAINING = Path(__file__).resolve().parents[2]
@@ -30,6 +31,7 @@ ROOTS = {
     "blocks": ROOT,
     "characters": UCD / "characters" / VERSION,
     "aliases": UCD / "aliases" / VERSION,
+    "scripts": UCD / "scripts" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
@@ -68,6 +70,13 @@ PROFILES = {
         "NameAliases.txt": Source(
             BASE + "NameAliases.txt", f"# NameAliases-{VERSION}.txt", 24 * 1024
         ),
+        "LICENSE": NOTICE,
+    },
+    "scripts": {
+        "ScriptExtensions.txt": Source(
+            BASE + "ScriptExtensions.txt", f"# ScriptExtensions-{VERSION}.txt", 32 * 1024
+        ),
+        "Scripts.txt": Source(BASE + "Scripts.txt", f"# Scripts-{VERSION}.txt", 208 * 1024),
         "LICENSE": NOTICE,
     },
 }
@@ -147,8 +156,8 @@ def source_bytes(root: Path, name: str, pin: dict) -> bytes:
     return b"".join(buffers)
 
 
-def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
-    """Return the very bytes we verified. Never reopen the source for parsing."""
+def _profile(root: Path | None, profile: str) -> tuple[bytes, dict[str, bytes]]:
+    """Check the closed file inventory, header, length and digest of each source."""
     root = ROOTS[profile] if root is None else root
     sources = PROFILES[profile]
     if root.is_symlink():
@@ -162,10 +171,28 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         name: checked(name, source_bytes(root, name, pin), pin, sources[name])
         for name, pin in pins(raw, profile).items()
     }
+    return raw, files
+
+
+def alias_index() -> aliases.AliasIndex:
+    """Load the pinned vocabulary once, without trusting the script directory for aliases."""
+    return aliases.parse(_profile(None, "aliases")[1])
+
+
+def script_index(root: Path | None = None) -> scripts.ScriptIndex:
+    """Admit and index the same bytes as the offline scripts verification command."""
+    return scripts.parse(_profile(root, "scripts")[1], alias_index())
+
+
+def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
+    """Return the very bytes we verified. Never reopen the source for parsing."""
+    raw, files = _profile(root, profile)
     if profile == "characters":
         ucd.validate(files)
     elif profile == "aliases":
         aliases.parse(files)
+    elif profile == "scripts":
+        scripts.parse(files, alias_index())
     return raw, files
 
 

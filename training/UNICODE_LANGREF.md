@@ -1,14 +1,16 @@
-# Unicode database reference — UC-1a through UC-2b.1
+# Unicode database reference — UC-1a through UC-2b.2
 
-Normative for the **blocks** catalog and **characters** and **aliases** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
+Normative for the **blocks** catalog and the **characters**, **aliases** and
+**scripts** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
 ## 1. Inputs
 
 The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
-[characters](formats/unicode/ucd/characters/17.0.0/PINS.json) and
-[aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json) manifests
+[characters](formats/unicode/ucd/characters/17.0.0/PINS.json),
+[aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json) and
+[scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -24,6 +26,9 @@ Retain it with copies. Limits below are in bytes per logical input.
 | aliases | NameAliases.txt | 17.0.0 | 16714 | 24576 |
 | aliases | PropertyAliases.txt | 17.0.0 | 9619 | 16384 |
 | aliases | PropertyValueAliases.txt | 17.0.0 | 81858 | 98304 |
+| scripts | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| scripts | ScriptExtensions.txt | 17.0.0 | 20707 | 32768 |
+| scripts | Scripts.txt | 17.0.0 | 192460 | 212992 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -32,12 +37,14 @@ read local files only. Each output must be a fresh directory.
 python3 training/tools/unicode/fetch.py
 python3 training/tools/unicode/fetch.py --profile characters
 python3 training/tools/unicode/fetch.py --profile aliases
+python3 training/tools/unicode/fetch.py --profile scripts
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
 python3 training/tools/unicode/fetch.py --fetch build/training/ucd-reproduction
 python3 training/tools/unicode/fetch.py --profile characters --fetch build/training/characters-reproduction
 python3 training/tools/unicode/fetch.py --profile aliases --fetch build/training/aliases-reproduction
+python3 training/tools/unicode/fetch.py --profile scripts --fetch build/training/scripts-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -140,6 +147,47 @@ order from lookup results, retaining all source spellings and field order,
 without padding or comments, with semicolons between fields and LF per row.
 SHA-256: `77d87a639be5e810371ab100772e8878efaaec843f01bf77b5b5e66d33fca390`.
 
+### 1.4 Script lookup
+
+From `training/tools/unicode/`, load the [script index](tools/unicode/scripts.py)
+with the pinned alias vocabulary. The result separates the single Script
+value from the complete Script_Extensions set, represented as a sorted tuple
+of unique short codes. For example:
+
+```python
+import fetch
+
+index = fetch.script_index()
+assert index.lookup(0x0041) == ("Latn", ("Latn",))
+assert index.lookup(0x0342) == ("Zinh", ("Grek",))
+assert index.lookup(0x30FC) == ("Zyyy", ("Hira", "Kana"))
+assert index.lookup(0x0378) == ("Zzzz", ("Zzzz",))
+```
+
+Both source files require one release-specific `@missing` directive. Admit
+uppercase hexadecimal keys or increasing inclusive ranges. Sort by numeric
+start and reject overlaps across all groups within a file. Resolve both
+files through the [Script value aliases](#13-alias-lookup) under `sc`:
+
+- `Scripts.txt` uses one preferred long name. Its 2,287 ranges cover
+  159,866 points with 174 values. The gate compares the keys with every
+  expanded UnicodeData point except surrogates and private use. Gaps
+  return Unknown (`Zzzz`), including those two categories.
+- `ScriptExtensions.txt` uses preferred short names. The 206 intervals
+  override 669 points with 118 distinct sets. An override replaces the
+  default singleton, even when the override itself is a singleton (284
+  points). The other 385 overrides have multiple members. Each point
+  with a specific primary script must retain it in the set. Check every
+  point: U+1133B and U+1133C share `Gran Taml` but have different primaries.
+  Common, Inherited, Unknown and the unused `Hrkt` are not explicit members.
+
+These are [Unicode 17 script properties](https://www.unicode.org/reports/tr24/tr24-39.html),
+independent of block membership. No context-dependent script runs are inferred.
+For verification, replay U+0000 through U+10FFFF in order as ASCII
+`HEX;sc;scx` plus LF, uppercase hex padded to at least four digits and
+single spaces between sorted members. SHA-256:
+`a329409580187dd1b88eb0e9bb5df96b977b0c465173a802be35bfd4a5ac7e45`.
+
 ## 2. Rows
 
 One `bcir-training/unicode-block/v1` JSON object per explicit range, canonical
@@ -196,4 +244,6 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | expansion | Strict pairs, interior ages, exact key and age stream against Age minus noncharacters, field digest |
 | alias-pins | Exact inventory, notice, header and digest checks; only publish a complete, parseable profile |
 | aliases | All spellings round-trip, scoped collisions and malformed inputs refuse, typed name lists and source keys agree |
+| script-pins | Exact inventory, notice, headers, digest, alias validation and atomic reproduction |
+| scripts | Strict ranges, defaults, set consistency, UnicodeData coverage and full-domain lookup digest |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |

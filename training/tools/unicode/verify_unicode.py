@@ -14,6 +14,7 @@ from unittest.mock import patch
 import aliases
 import blocks
 import fetch
+import scripts
 import ucd
 import verify_unicode_langref
 
@@ -391,40 +392,48 @@ def check_catalog(directory: Path):
     refuses(blocks.open_blocks, out, receipt, error=catalog.CatalogError)
 
 
-def check_alias_pins(directory: Path):
-    raw, files = fetch.verified(profile="aliases")
-    require(files["LICENSE"] == fetch.verified()[1]["LICENSE"], "alias notice differs")
-    root = directory / "aliases"
-    shutil.copytree(fetch.ROOTS["aliases"], root)
-    for name, original in files.items():
-        path = root / name
+def check_profile(directory: Path, profile: str, name: str, old: bytes, new: bytes):
+    raw, files = fetch.verified(profile=profile)
+    require(files["LICENSE"] == fetch.verified()[1]["LICENSE"], f"{profile} notice differs")
+    root = directory / profile
+    shutil.copytree(fetch.ROOTS[profile], root)
+    for filename, original in files.items():
+        path = root / filename
         path.unlink()
-        refuses(fetch.verified, root, "aliases")
+        refuses(fetch.verified, root, profile)
         path.write_bytes(original[:-2] + b"!\n")
-        refuses(fetch.verified, root, "aliases")
+        refuses(fetch.verified, root, profile)
         path.write_bytes(original)
-        if name != "LICENSE":
+        if filename != "LICENSE":
             stale = original.replace(b"17.0.0", b"16.0.0", 1)
-            pin = dict(json.loads(raw)["files"][name], sha256=hashlib.sha256(stale).hexdigest())
-            refuses(fetch.checked, name, stale, pin, fetch.PROFILES["aliases"][name])
+            pin = dict(json.loads(raw)["files"][filename], sha256=hashlib.sha256(stale).hexdigest())
+            refuses(fetch.checked, filename, stale, pin, fetch.PROFILES[profile][filename])
     (root / "unlisted").touch()
-    refuses(fetch.verified, root, "aliases")
+    refuses(fetch.verified, root, profile)
     (root / "unlisted").unlink()
-    # A matching digest alone must not admit a broken namespace.
-    name = aliases.NAMES
-    bad = files[name].replace(b"0001;SOH;", b"0001;NUL;", 1)
+    # A matching digest alone must not admit a broken source.
+    require(old in files[name] and len(old) == len(new) and old != new, "invalid source mutation")
+    bad = files[name].replace(old, new, 1)
     manifest = json.loads(raw)
     manifest["files"][name]["sha256"] = hashlib.sha256(bad).hexdigest()
     (root / name).write_bytes(bad)
     (root / fetch.MANIFEST).write_text(json.dumps(manifest) + "\n", encoding="utf-8", newline="\n")
-    refuses(fetch.verified, root, "aliases")
+    refuses(fetch.verified, root, profile)
     out = directory / "reproduced"
     with patch.object(fetch, "download", side_effect=[files["LICENSE"], ValueError("interrupted")]):
-        refuses(fetch.reproduce, out, "aliases")
-    require(not out.exists(), "partial alias profile published")
+        refuses(fetch.reproduce, out, profile)
+    require(not out.exists(), f"partial {profile} profile published")
     with patch.object(fetch, "download", side_effect=lambda name, pin, spec: files[name]):
-        fetch.reproduce(out, "aliases")
-    require(fetch.verified(out, "aliases") == (raw, files), "alias reproduction drift")
+        fetch.reproduce(out, profile)
+    require(fetch.verified(out, profile) == (raw, files), f"{profile} reproduction drift")
+
+
+def check_alias_pins(directory: Path):
+    check_profile(directory, "aliases", aliases.NAMES, b"0001;SOH;", b"0001;NUL;")
+
+
+def check_script_pins(directory: Path):
+    check_profile(directory, "scripts", scripts.SCRIPTS, b"; Latin #", b"; Lxtin #")
 
 
 def check_alias_grammar(files):
@@ -557,6 +566,113 @@ def check_aliases(directory: Path):
             require(actual.encode("ascii") == value, f"unresolved {prop} value: {value!r}")
 
 
+def check_script_grammar(files):
+    sc, scx = scripts.SCRIPTS, scripts.EXTENSIONS
+    vocabulary = fetch.alias_index()
+    for name, old, new in (
+        (sc, b"0000..001F", b"0O00..001F"),
+        (sc, b"0000..001F", b"0000..110000"),
+        (sc, b"0000..001F", b"0000..001f"),
+        (sc, b"0000..001F", b"0000.."),
+        (sc, b"0041..005A", b"005A..0041"),
+        (sc, b"0041..005A", b"0041..0041"),
+        (sc, b"0041..005A", b"0041..005B"),  # Common precedes Latin in file order.
+        (sc, b"; Latin #", b"; Latn #"),
+        (sc, b"; Latin #", b"; Latin Greek #"),
+        (sc, b"; Latin #", b"; Unknown #"),
+        (sc, b"; Latin #", b"; Katakana_Or_Hiragana #"),
+        (sc, b"; Latin #", b": Latin #"),
+        (scx, b"; Hira Kana", b"; Hira Hira"),
+        (scx, b"; Hira Kana", b"; Hira Zyyy"),
+        (scx, b"; Hira Kana", b"; Hira Fake"),
+        (scx, b"; Hira Kana", b"; Hiragana Kana"),
+        (scx, b"; Hira Kana", b"; Hira  Kana"),
+        (scx, b"; Hira Kana", b"; Hira Hrkt"),
+        (scx, b"; Hira Kana", b"; Hira; Kana"),
+        (scx, b"; Hira Kana", b";"),
+        (scx, b"02C9..02CB", b"02C9..02CD"),
+        (scx, b"0342 ", b"0378 "),  # No explicit Script.
+        (scx, b"1133B..1133C  ; Gran Taml", b"1133B..1133C  ; Deva Taml"),
+    ):
+        data = files[name]
+        require(old in data, f"missing fixture: {old!r}")
+        try:
+            scripts.parse({**files, name: data.replace(old, new, 1)}, vocabulary)
+        except ValueError as exc:
+            message = str(exc)
+            require(message.startswith(name + ":") and "byte " in message, f"unlocated: {exc}")
+            if new.startswith(b"0O"):
+                require("byte 1:" in message, "missed non-hex byte")
+            if new.endswith(b"001f"):
+                require("byte 9:" in message, "missed lowercase endpoint byte")
+            if new.startswith(b"1133B"):
+                require("U+1133C" in message, "did not check the end of the extension range")
+        else:
+            raise ValueError(f"{name} accepted {new!r}")
+    for name, default in scripts.DEFAULTS.items():
+        data = files[name]
+        for bad in (b"", default + b"\n" + default, default.replace(b"10FFFF", b"10FFFE")):
+            refuses(scripts.parse, {**files, name: data.replace(default, bad)}, vocabulary)
+        refuses(scripts.parse, {**files, name: default}, vocabulary)
+    # A set has no preferred input order, but output must be deterministic.
+    reverse = files[scx].replace(b"Hira Kana", b"Kana Hira")
+    reordered = scripts.parse({**files, scx: reverse}, vocabulary)
+    require(reordered.lookup(0x30FC).extensions == ("Hira", "Kana"), "order leaked from source")
+
+
+def check_scripts(directory: Path):
+    _, files = fetch.verified(profile="scripts")
+    check_script_grammar(files)
+    index = fetch.script_index()
+    for point, primary, extensions in (
+        (0x0041, "Latn", ("Latn",)),
+        (0x0020, "Zyyy", ("Zyyy",)),
+        (0x200D, "Zinh", ("Zinh",)),
+        (0x0342, "Zinh", ("Grek",)),
+        (0x0660, "Arab", ("Arab", "Thaa", "Yezi")),
+        (0x0669, "Arab", ("Arab", "Thaa", "Yezi")),
+        (0x30FC, "Zyyy", ("Hira", "Kana")),
+        (0x1133B, "Zinh", ("Gran", "Taml")),
+        (0x1133C, "Gran", ("Gran", "Taml")),
+        (0x16EA0, "Berf", ("Berf",)),
+        (0x33479, "Hani", ("Hani",)),
+    ):
+        require(index.lookup(point) == (primary, extensions), f"script mismatch at U+{point:04X}")
+    for point in (0x0378, 0xD800, 0xE000, 0xFDD0, 0x10FFFF):
+        require(index.lookup(point) == ("Zzzz", ("Zzzz",)), f"script invented at U+{point:04X}")
+    for bad in (-1, True, 0x110000):
+        refuses(index.lookup, bad)
+
+    # Compare every explicit key to an independent stream from UnicodeData.
+    _, characters = fetch.verified(profile="characters")
+    source = (
+        row.point
+        for row in ucd.expanded_rows(characters)
+        if row.source.properties[0] not in (b"Cs", b"Co")
+    )
+    actual = (p for span in index.scripts for p in range(span.first, span.last + 1))
+    for expected, point in zip(source, actual, strict=True):
+        if expected != point:
+            raise ValueError(f"Script coverage: expected U+{expected:04X}, got U+{point:04X}")
+
+    # Reference digest from a separate direct expansion of the two pinned
+    # files. Exercise lookup at both endpoints, every interior and every gap.
+    digest = hashlib.sha256()
+    single = multi = 0
+    for point in range(0x110000):
+        primary, extensions = index.lookup(point)
+        if len(extensions) > 1:
+            multi += 1
+        elif extensions != (primary,):
+            single += 1
+        digest.update(f"{point:04X};{primary};{' '.join(extensions)}\n".encode("ascii"))
+    require((single, multi) == (284, 385), "Script_Extensions override census drift")
+    require(
+        digest.hexdigest() == "a329409580187dd1b88eb0e9bb5df96b977b0c465173a802be35bfd4a5ac7e45",
+        "Unicode 17 script lookup digest changed",
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -571,6 +687,8 @@ CHECKS = {
     "expansion": check_expansion,
     "alias-pins": check_alias_pins,
     "aliases": check_aliases,
+    "script-pins": check_script_pins,
+    "scripts": check_scripts,
     "langref": check_langref,
 }
 
