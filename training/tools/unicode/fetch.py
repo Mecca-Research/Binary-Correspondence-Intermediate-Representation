@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import aliases
 import core
+import proplist
 import scripts
 import ucd
 
@@ -34,6 +35,7 @@ ROOTS = {
     "aliases": UCD / "aliases" / VERSION,
     "scripts": UCD / "scripts" / VERSION,
     "core": UCD / "core" / VERSION,
+    "proplist": UCD / "proplist" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
@@ -83,6 +85,10 @@ PROFILES = {
     },
     "core": {
         core.NAME: Source(BASE + core.NAME, f"# DerivedCoreProperties-{VERSION}.txt", 1152 * 1024),
+        "LICENSE": NOTICE,
+    },
+    "proplist": {
+        proplist.NAME: Source(BASE + proplist.NAME, f"# PropList-{VERSION}.txt", 160 * 1024),
         "LICENSE": NOTICE,
     },
 }
@@ -200,6 +206,11 @@ def core_index(root: Path | None = None) -> core.CoreIndex:
     return core.parse(_profile(root, "core")[1], alias_index())
 
 
+def proplist_index(root: Path | None = None) -> proplist.PropListIndex:
+    """Resolve the pinned PropList independently of derived properties."""
+    return proplist.parse(_profile(root, "proplist")[1], alias_index())
+
+
 def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
     """Return the very bytes we verified. Never reopen the source for parsing."""
     raw, files = _profile(root, profile)
@@ -211,6 +222,8 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         scripts.parse(files, alias_index())
     elif profile == "core":
         core.parse(files, alias_index())
+    elif profile == "proplist":
+        proplist.parse(files, alias_index())
     return raw, files
 
 

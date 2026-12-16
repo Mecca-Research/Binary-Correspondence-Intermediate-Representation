@@ -1,8 +1,8 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-16 · UC-1a through UC-2b.3 implemented on #846; UC-2b.4 next.**
+> **2026-12-16 · UC-1a through UC-2b.4 implemented on #846; UC-2b.5 next.**
 > The [Unicode reference](UNICODE_LANGREF.md) governs the verified inputs,
-> block lookup, base code point expansion, aliases, scripts and derived core properties. Joined character records,
+> block lookup, base code point expansion, aliases, scripts, derived core properties and PropList. Joined character records,
 > normalization and the full source inventory remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
@@ -723,9 +723,16 @@ The `core-pins` and `core` gates check partitioning, property-scoped
 overlap, flags on reserved positions and a full-domain digest. *Depends on:*
 UC-2b.1 for aliases and UC-2a for the independent character coverage check.
 
-**UC-2b.4 · next:** admit PropList. Verify each binary property, false
-defaults, shared points across properties, range endpoints and the
-distinction between White_Space and Pattern_White_Space.
+**UC-2b.4 · PropList (implemented).** The [PropList index](UNICODE_LANGREF.md#16-proplist)
+returns 38 independent flags over 122,697 points. The `proplist-pins` and
+`proplist` gates check the source, property aliases, endpoints, overlaps,
+false defaults, both whitespace flags and the full lookup digest. Preserve
+reserved positions and noncharacters without inferring assignment.
+*Depends on:* UC-2b.1 for aliases and UC-2a for the base point stream.
+
+**UC-2b.5 · next:** admit `CaseFolding.txt` and `SpecialCasing.txt` as
+case data. Preserve status, locale and context distinctions, multiple
+rows for one key and empty or multi-point mappings. The algorithms follow in UC-4.
 
 **UC-2b:** admit each remaining §3.1 input family for the Latin join in a
 separate change, using UC-1b's pin and negative-test requirements. The join

@@ -1,7 +1,7 @@
-# Unicode database reference — UC-1a through UC-2b.3
+# Unicode database reference — UC-1a through UC-2b.4
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
-**scripts** and **core** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
+**scripts**, **core** and **proplist** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -10,8 +10,9 @@ governs the shared planner, predicates and sidecar formats.
 The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [characters](formats/unicode/ucd/characters/17.0.0/PINS.json),
 [aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json),
-[scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json) and
-[core](formats/unicode/ucd/core/17.0.0/PINS.json) manifests
+[scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json),
+[core](formats/unicode/ucd/core/17.0.0/PINS.json) and
+[proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -32,6 +33,8 @@ Retain it with copies. Limits below are in bytes per logical input.
 | scripts | Scripts.txt | 17.0.0 | 192460 | 212992 |
 | core | DerivedCoreProperties.txt | 17.0.0 | 1134783 | 1179648 |
 | core | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| proplist | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| proplist | PropList.txt | 17.0.0 | 145465 | 163840 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -42,6 +45,7 @@ python3 training/tools/unicode/fetch.py --profile characters
 python3 training/tools/unicode/fetch.py --profile aliases
 python3 training/tools/unicode/fetch.py --profile scripts
 python3 training/tools/unicode/fetch.py --profile core
+python3 training/tools/unicode/fetch.py --profile proplist
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -50,6 +54,7 @@ python3 training/tools/unicode/fetch.py --profile characters --fetch build/train
 python3 training/tools/unicode/fetch.py --profile aliases --fetch build/training/aliases-reproduction
 python3 training/tools/unicode/fetch.py --profile scripts --fetch build/training/scripts-reproduction
 python3 training/tools/unicode/fetch.py --profile core --fetch build/training/core-reproduction
+python3 training/tools/unicode/fetch.py --profile proplist --fetch build/training/proplist-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -232,6 +237,42 @@ uppercase hex padded to at least four digits, one space between flags and
 an empty field for no flags. SHA-256:
 `e6107a472d67c12ed054b45e78fcaf6735e9ce57da9ea86fba2971653321c4a7`.
 
+### 1.6 PropList
+
+From `training/tools/unicode/`, use the [PropList index](tools/unicode/proplist.py)
+for the 38 binary properties in [PropList.txt](formats/unicode/ucd/proplist/17.0.0/PropList.txt).
+It returns a tuple of true short names in ASCII order. Omitted flags are
+false. Keep these results separate from [derived core properties](#15-derived-core-properties).
+
+```python
+import fetch
+
+props = fetch.proplist_index()
+assert props.lookup(0x0020) == ("Pat_WS", "WSpace")
+assert props.lookup(0x00A0) == ("WSpace",)
+assert props.lookup(0x200E) == ("Bidi_C", "Pat_WS")
+assert props.lookup(0x002D) == ("Dash", "Hyphen", "Pat_Syn")
+assert props.lookup(0x0378) == ()
+assert props.lookup(0x10FFFF) == ("NChar",)
+```
+
+Each of the 1,744 rows has an uppercase hexadecimal point or increasing
+inclusive range, a semicolon and a preferred long property name from the
+[alias index](#13-alias-lookup). Require both binary values in that property's
+vocabulary. Reject a third field, an explicit `@missing` directive, an
+out-of-profile name or overlap within one property. Different properties
+can cover the same point. White_Space (`WSpace`, 25 points) and
+Pattern_White_Space (`Pat_WS`, 11 points) are independent.
+
+The 225,784 memberships cover 122,697 distinct points. Of these, 3,914
+have no UnicodeData row: 3,769 with Other_Default_Ignorable_Code_Point
+(`ODI`), 79 with Pattern_Syntax (`Pat_Syn`) and 66 noncharacters (`NChar`).
+Keep these flags without creating character rows. For verification, replay
+U+0000 through U+10FFFF as ASCII `HEX;flags` plus LF, uppercase hex padded
+to at least four digits, a single space between flags and an empty field for
+no flags. SHA-256:
+`625356b4dcb390394ed7d8c23f18f1ccacd4fb12b17c5d33fe02ca6095a718a2`.
+
 ## 2. Rows
 
 One `bcir-training/unicode-block/v1` JSON object per explicit range, canonical
@@ -292,4 +333,6 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | scripts | Strict ranges, defaults, set consistency, UnicodeData coverage and full-domain lookup digest |
 | core-pins | Whole-line reconstruction, exact source and notice, stale and malformed inputs, atomic reproduction |
 | core | Binary and InCB grammar, independent property ranges, default and reserved points, whole-domain replay |
+| proplist-pins | Closed source and notice inventory, stale or rehashed malformed input, atomic reproduction |
+| proplist | Binary grammar, property overlaps, distinct whitespace flags, noncharacters, false defaults and full replay |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |

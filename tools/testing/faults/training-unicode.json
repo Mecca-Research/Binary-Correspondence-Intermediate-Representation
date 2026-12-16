@@ -198,7 +198,7 @@
       "label": "let two InCB values share an endpoint",
       "new": "if first <= previous and prop != \"InCB\":",
       "old": "if first <= previous:",
-      "path": "training/tools/unicode/core.py"
+      "path": "training/tools/unicode/properties.py"
     },
     {
       "expects": "core",
@@ -220,6 +220,55 @@
       "new": "row = CoreInfo(flags[:1],",
       "old": "row = CoreInfo(flags,",
       "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "proplist-pins",
+      "label": "accept rehashed malformed PropList input",
+      "new": "elif False and profile == \"proplist\":",
+      "old": "elif profile == \"proplist\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "admit an explicit PropList binary value",
+      "new": "if False and third:",
+      "old": "if third:",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "let PropList ranges share an endpoint",
+      "new": "if first <= previous and source != \"PropList.txt\":",
+      "old": "if first <= previous:",
+      "path": "training/tools/unicode/properties.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "ignore a missing false alias",
+      "new": "for code in (\"Y\",):",
+      "old": "for code in (\"Y\", \"N\"):",
+      "path": "training/tools/unicode/properties.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "drop concurrent PropList flags",
+      "new": "flags = tuple(sorted(active))[:1]",
+      "old": "flags = tuple(sorted(active))",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "treat pattern whitespace as whitespace",
+      "new": "flags = tuple(sorted(active)) + ((\"WSpace\",) if \"Pat_WS\" in active and \"WSpace\" not in active else ())",
+      "old": "flags = tuple(sorted(active))",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "make empty PropList gaps default to a flag",
+      "new": "records.append(flags or (\"Pat_Syn\",))",
+      "old": "records.append(flags)",
+      "path": "training/tools/unicode/proplist.py"
     },
     {
       "expects": "langref",

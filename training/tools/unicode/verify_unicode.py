@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ import aliases
 import blocks
 import core
 import fetch
+import proplist
 import scripts
 import ucd
 import verify_unicode_langref
@@ -467,6 +469,10 @@ def check_core_pins(directory: Path):
     refuses(fetch.verified, root, "core")
 
 
+def check_proplist_pins(directory: Path):
+    check_profile(directory, "proplist", proplist.NAME, b"; White_Space #", b"; White_SpXce #")
+
+
 def check_alias_grammar(files):
     # Change one field, not the inventory size. A refusal must locate the
     # problematic row, not just fail a final count or a source digest.
@@ -802,6 +808,110 @@ def check_core(directory: Path):
     )
 
 
+def check_proplist_grammar(files):
+    vocabulary = fetch.alias_index()
+    # A final inventory mismatch is not a substitute for rejecting a bad row.
+    for bad, line, offset in (
+        (b"0O41 ; White_Space", 1, 1),
+        (b"110000 ; Dash", 1, 0),
+        (b"0009..0008 ; White_Space", 1, 6),
+        (b"0009.. ; White_Space", 1, 6),
+        (b"0009 White_Space", 1, 16),
+        (b"0009 ; WSpace", 1, 7),  # A query alias, not the preferred wire name.
+        (b"0009 ; white_space", 1, 7),
+        (b"0009 ; Alphabetic", 1, 7),  # A derived core flag.
+        (b"0009 ; InCB; Extend", 1, 7),
+        (b"0009 ; White_Space; Y", 1, 18),
+        (b"0009 ; White_Space;", 1, 18),
+        (b"# @missing: 0000..10FFFF; White_Space; Yes", 1, 0),
+        (b"0009..000D ; White_Space\n000D ; White_Space", 2, 0),
+    ):
+        try:
+            proplist.parse({proplist.NAME: bad + b"\n"}, vocabulary)
+        except ValueError as error:
+            where = f"{proplist.NAME}:{line}: byte {offset}:"
+            require(str(error).startswith(where), f"expected {where} got {error}")
+        else:
+            raise ValueError(f"accepted invalid PropList row: {bad!r}")
+
+    for key in ("y", "n"):
+        values = dict(vocabulary.values)
+        del values["WSpace", key]
+        refuses(proplist.parse, files, vocabulary._replace(values=values))
+    values = dict(vocabulary.values)
+    values["WSpace", "n"] = values["WSpace", "y"]
+    refuses(proplist.parse, files, vocabulary._replace(values=values))
+    names = dict(vocabulary.properties)
+    del names["patternwhitespace"]
+    refuses(proplist.parse, files, vocabulary._replace(properties=names))
+    data = files[proplist.NAME]
+    changed = data.replace(b"0009..000D", b"0009..000C", 1)
+    require(changed != data, "missing PropList coverage fixture")
+    refuses(proplist.parse, {proplist.NAME: changed}, vocabulary)
+    refuses(proplist.parse, {proplist.NAME: b"# empty\n"}, vocabulary)
+
+
+def check_proplist(directory: Path):
+    _, files = fetch.verified(profile="proplist")
+    check_proplist_grammar(files)
+    index = fetch.proplist_index()
+    require(len(index.starts) == 1792, "PropList run count drift")
+    for point, flags in (
+        (0x0008, ""),
+        (0x0009, "Pat_WS WSpace"),
+        (0x000D, "Pat_WS WSpace"),
+        (0x000E, ""),
+        (0x002D, "Dash Hyphen Pat_Syn"),
+        (0x0041, "AHex Hex"),
+        (0x00A0, "WSpace"),
+        (0x0654, "MCM OAlpha"),
+        (0x200E, "Bidi_C Pat_WS"),
+        (0x2065, "ODI"),
+        (0x242A, "Pat_Syn"),
+        (0x4E00, "Ideo UIdeo"),
+        (0xD800, ""),
+        (0xE01EF, "VS"),
+        (0xE01F0, "ODI"),
+        (0x10FFFD, ""),
+        (0x10FFFF, "NChar"),
+    ):
+        require(index.lookup(point) == tuple(flags.split()), f"wrong PropList U+{point:04X}")
+    for bad in (-1, True, 0x110000):
+        refuses(index.lookup, bad)
+
+    # Walk UnicodeData in parallel. Noncharacters, Other_Default_Ignorable
+    # and Pattern_Syntax can all occur outside the base character stream.
+    _, characters = fetch.verified(profile="characters")
+    points = (row.point for row in ucd.expanded_rows(characters))
+    current = next(points)
+    outside = Counter()
+    digest = hashlib.sha256()
+    flagged = memberships = 0
+    for point in range(0x110000):
+        flags = index.lookup(point)
+        if current == point:
+            current = next(points, None)
+        elif flags:
+            outside[flags] += 1
+        flagged += bool(flags)
+        memberships += len(flags)
+        digest.update(f"{point:04X};{' '.join(flags)}\n".encode("ascii"))
+    require(
+        current is None and (flagged, memberships) == (122697, 225784),
+        "PropList coverage drift",
+    )
+    require(
+        outside == {("ODI",): 3769, ("Pat_Syn",): 79, ("NChar",): 66},
+        "PropList keys outside UnicodeData changed",
+    )
+    # Independent reference: expand each original row directly into per-point
+    # sets, then emit sorted short names at every key, including empty gaps.
+    require(
+        digest.hexdigest() == "625356b4dcb390394ed7d8c23f18f1ccacd4fb12b17c5d33fe02ca6095a718a2",
+        "Unicode 17 PropList lookup digest changed",
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -820,6 +930,8 @@ CHECKS = {
     "scripts": check_scripts,
     "core-pins": check_core_pins,
     "core": check_core,
+    "proplist-pins": check_proplist_pins,
+    "proplist": check_proplist,
     "langref": check_langref,
 }
 
