@@ -160,6 +160,12 @@ BCIR_DT_API int bcir_kda_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t
                                                 uint32_t C, double *out_max_abs_diff);
 BCIR_DT_API int bcir_gdn2_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
                                                  uint32_t C, double *out_max_abs_diff);
+/* delta_core FAST forward (KDA when is_gdn2 = 0, else GDN-2) against the token-by-token recurrence.
+ * strong_decay != 0 draws alpha in [1e-6, 1e-3], so chunks pass the factoring floor and take the
+ * per-term exp() fallback. */
+BCIR_DT_API int bcir_cdelta_fast_verify_wy_vs_recurrent(uint32_t B, uint32_t T, uint32_t H, uint32_t dh,
+                                                        uint32_t C, int is_gdn2, int strong_decay,
+                                                        double *out_max_abs_diff);
 BCIR_DT_API int bcir_mla_verify_absorption(uint32_t T, uint32_t H, uint32_t dh, uint32_t dc, uint32_t dr,
                                            double *out_max_abs_diff);
 BCIR_DT_API int bcir_mhc_verify_birkhoff(uint32_t C, double *out_max_marginal_err,
