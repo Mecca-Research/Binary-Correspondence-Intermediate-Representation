@@ -1,35 +1,70 @@
-# Unicode database reference — UC-1a
+# Unicode database reference — UC-1a and UC-1b
 
-Normative for the **blocks** profile only. The [Unicode roadmap](UNICODE_ROADMAP.md)
+Normative for the **blocks** catalog and **characters** source profile. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
 ## 1. Inputs
 
-[The pin manifest](formats/unicode/ucd/17.0.0/PINS.json) fixes the exact inventory,
-URLs, sizes, SHA-256 values and pin date. Both inputs are distributed under
-[Unicode-3.0](formats/unicode/ucd/17.0.0/LICENSE); keep the notice with copies.
+The [blocks](formats/unicode/ucd/17.0.0/PINS.json) and
+[characters](formats/unicode/ucd/characters/17.0.0/PINS.json) manifests
+fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
+Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
+Retain it with copies. Limits below are in bytes per logical input.
 
-| File | Version or notice |
-|---|---|
-| Blocks.txt | 17.0.0 |
-| LICENSE | Unicode-3.0 |
+| Profile | File | Version or notice | Bytes | Limit |
+|---|---|---|---:|---:|
+| blocks | Blocks.txt | 17.0.0 | 11663 | 32768 |
+| blocks | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| characters | DerivedAge.txt | 17.0.0 | 138286 | 163840 |
+| characters | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| characters | UnicodeData.txt | 17.0.0 | 2198209 | 2359296 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
 
 ```sh
 python3 training/tools/unicode/fetch.py
+python3 training/tools/unicode/fetch.py --profile characters
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
 python3 training/tools/unicode/fetch.py --fetch build/training/ucd-reproduction
+python3 training/tools/unicode/fetch.py --profile characters --fetch build/training/characters-reproduction
 ```
 
-The reviewed pin file is the trust root. Each file, including the manifest, is
-bounded to 32 KiB with LF endings. Reject unknown or missing inputs, wrong
+The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
+Require LF endings on all files. Reject unknown or missing inputs, wrong
 headers, byte drift, redirects and partial downloads. A changed upstream notice
 requires review. Never regenerate expected hashes from the bytes under test.
+
+### 1.1 Character source admission
+
+The default remains `blocks`. For `characters`, store the headerless
+`UnicodeData.txt` as five whole-line parts `UnicodeData-000.txt` through
+`UnicodeData-004.txt`. Each is at most 512 KiB; each except the last is
+8,192 lines, and the last has 1–8,192 lines. Join in filename order without
+inserting separators. Verify the **original file's** length and hash before
+parsing. Reproduction applies the same partition. The wire input and partition
+are independent of the operating system and local Python Unicode version.
+
+The [source reader](tools/unicode/ucd.py) checks the 17.0.0 profile:
+
+- `UnicodeData.txt`: 40,575 explicit rows with 15 fields in ascending code
+  point order. Check field grammars, mapping targets, decimal/digit consistency,
+  fractions, combining-class limits and the empty ISO comment. Keep range
+  markers in source form.
+- `DerivedAge.txt`: require the release header and exactly one
+  `@missing: 0000..10FFFF; Unassigned` directive. Accept only the profile's
+  28 age values. Sort intervals across groups, reject overlaps and reversed
+  endpoints, and require 1,815 explicit intervals covering 299,448 positions.
+- Every explicit UnicodeData key must have an explicit age. The converse is
+  not required: age includes noncharacters, and UnicodeData uses range
+  endpoints. Neither source count is the number of encoded characters.
+
+Use `fetch.verified(profile="characters")` to consume the same checked bytes.
+The character profile does not publish an expanded table or change the
+block catalog. Sections 2 and 3 apply to blocks only.
 
 ## 2. Rows
 
@@ -81,4 +116,7 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | pins | Exact inventory, sizes, bytes, refusals and staged reproduction |
 | ranges | Grammar, bounds, ordering, defaults, nonempty coverage |
 | block-catalog | Rebuild identity, all endpoints and gaps, postings, paths, locators, stale and mismatched inputs |
+| character-pins | Inventory closure, limits, exact partitions and atomic reproduction |
+| unicode-data | Explicit rows, field grammar, numeric consistency, order and age coverage |
+| ages | Age syntax, bounds, defaults, overlap across release groups and known points |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |

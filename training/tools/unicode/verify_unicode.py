@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 import blocks
 import fetch
+import ucd
 import verify_unicode_langref
 
 catalog = blocks.catalog
@@ -60,10 +62,151 @@ def check_pins(directory: Path):
     with patch.object(fetch, "download", side_effect=[original, ValueError("interrupted")]):
         refuses(fetch.reproduce, out)
     require(not out.exists(), "partial download published")
-    with patch.object(fetch, "download", side_effect=lambda name, pin: files[name]):
+    with patch.object(fetch, "download", side_effect=lambda name, pin, spec: files[name]):
         fetch.reproduce(out)
         refuses(fetch.reproduce, out)
     require(fetch.verified(out) == (raw, files), "reproduced bytes differ")
+
+
+def check_character_pins(directory: Path):
+    profile = "characters"
+    raw, files = fetch.verified(profile=profile)
+    require(files["LICENSE"] == fetch.verified()[1]["LICENSE"], "notices disagree")
+    source = directory / "inputs"
+    shutil.copytree(fetch.ROOTS[profile], source)
+    refuses(fetch.pins, raw)
+    refuses(fetch.pins, fetch.verified()[0], profile)
+    header = files["DerivedAge.txt"].replace(b"17.0.0", b"16.0.0", 1)
+    wrong_release = dict(
+        json.loads(raw)["files"]["DerivedAge.txt"], sha256=hashlib.sha256(header).hexdigest()
+    )
+    refuses(
+        fetch.checked,
+        "DerivedAge.txt",
+        header,
+        wrong_release,
+        fetch.PROFILES[profile]["DerivedAge.txt"],
+    )
+    for name in ("UnicodeData.txt", "DerivedAge.txt"):
+        for field, value in (
+            ("bytes", fetch.PROFILES[profile][name].limit + 1),
+            ("bytes", True),
+            ("url", f"https://www.unicode.org/Public/16.0.0/ucd/{name}"),
+        ):
+            changed = json.loads(raw)
+            changed["files"][name][field] = value
+            refuses(fetch.pins, json.dumps(changed).encode(), profile)
+        changed = json.loads(raw)
+        del changed["files"][name]
+        refuses(fetch.pins, json.dumps(changed).encode(), profile)
+
+    for name in ("DerivedAge.txt", fetch.PARTS[2], "LICENSE"):
+        part = source / name
+        original = part.read_bytes()
+        part.unlink()
+        refuses(fetch.verified, source, profile)
+        for altered in (
+            original[:-2] + b"\n",
+            b"X" + original[1:],
+            original.replace(b"\n", b"\r\n", 1),
+        ):
+            part.write_bytes(altered)
+            refuses(fetch.verified, source, profile)
+        part.write_bytes(original)
+    # Same bytes and whole-file digest, but a noncanonical physical partition.
+    first, second = (source / part for part in fetch.PARTS[:2])
+    a, b = first.read_bytes(), second.read_bytes()
+    line, rest = b.split(b"\n", 1)
+    first.write_bytes(a + line + b"\n")
+    second.write_bytes(rest)
+    refuses(fetch.verified, source, profile)
+    first.write_bytes(a)
+    second.write_bytes(b)
+    (source / "UnicodeData-005.txt").touch()
+    refuses(fetch.verified, source, profile)
+
+    out = directory / "reproduced"
+    with patch.object(
+        fetch,
+        "download",
+        side_effect=[files["DerivedAge.txt"], files["LICENSE"], ValueError("interrupted")],
+    ):
+        refuses(fetch.reproduce, out, profile)
+    require(not out.exists(), "partial character inventory published")
+    with patch.object(fetch, "download", side_effect=lambda name, pin, spec: files[name]):
+        fetch.reproduce(out, profile)
+        refuses(fetch.reproduce, out, profile)
+    require(fetch.verified(out, profile) == (raw, files), "character reproduction drift")
+
+
+def check_unicode_data(directory: Path):
+    def rows(data):
+        return list(ucd.unicode_rows(data))
+
+    line = b"0041;LATIN CAPITAL LETTER A;Lu;0;L;;;;;N;;;;0061;\n"
+    require(rows(line)[0][0] == 65, "bad source point")
+    require(
+        rows(b"0F33;TIBETAN DIGIT HALF ZERO;No;0;L;;;;-1/2;N;;;;;\n")[0][1][8] == b"-1/2",
+        "fraction lost",
+    )
+    for bad in (
+        line[:-2] + b"\n",
+        line + b"\n",
+        line + line,
+        line + line.replace(b"0041", b"0040"),
+        line.replace(b"0041", b"0O41"),
+        line.replace(b"0041", b"110000"),
+        line.replace(b";Lu;", b";ZZ;"),
+        line.replace(b";Lu;", b";Nd;"),
+        line.replace(b";0;", b";256;"),
+        line.replace(b";N;", b";X;"),
+        line.replace(b";0061;", b";D800;"),
+        line.replace(b";L;;", b";L;<fake> 0030;"),
+        line.replace(b";;;;N", b";;;1/0;N"),
+    ):
+        refuses(rows, bad)
+    _, files = fetch.verified(profile="characters")
+    points = [point for point, _ in ucd.unicode_rows(files["UnicodeData.txt"])]
+    require((len(points), points[0], points[-1]) == (40575, 0, 0x10FFFD), "source census drift")
+    # U+0378 is absent from DerivedAge. Keep row count and order unchanged.
+    altered = files["UnicodeData.txt"].replace(b"0377;GREEK", b"0378;GREEK", 1)
+    require(altered != files["UnicodeData.txt"], "missing age coverage witness")
+    refuses(ucd.validate, {**files, "UnicodeData.txt": altered})
+
+
+def check_ages(directory: Path):
+    prefix = ucd.MISSING + b"\n"
+    interval = b"0041..005A ; 1.1 # Latin\n"
+    valid = prefix + interval
+    require(
+        ucd.age_ranges(valid + b"0000 ; 2.0\n") == [(0, 0, b"2.0"), (65, 90, b"1.1")],
+        "age ordering",
+    )
+    for bad in (
+        interval,
+        prefix,
+        prefix + valid,
+        valid + interval,
+        valid + b"005A..0061 ; 2.0",
+        prefix + b"005A..0041 ; 1.1",
+        prefix + b"110000 ; 1.1",
+        prefix + b"000G ; 1.1",
+        prefix + b"0041 ; 18.0",
+        prefix + b"0041 ; 1.1 trailing",
+        prefix + b"0041 1.1",
+    ):
+        refuses(ucd.age_ranges, bad)
+    _, files = fetch.verified(profile="characters")
+    ages = ucd.age_ranges(files["DerivedAge.txt"])
+    for point, expected in (
+        (65, b"1.1"),
+        (0x1F600, b"6.1"),
+        (0x323B0, b"17.0"),
+        (0x10FFFF, b"2.0"),
+        (0x378, None),
+    ):
+        actual = next((age for first, last, age in ages if first <= point <= last), None)
+        require(expected == actual, f"wrong age at U+{point:04X}")
 
 
 def check_ranges(directory: Path):
@@ -177,6 +320,9 @@ CHECKS = {
     "pins": check_pins,
     "ranges": check_ranges,
     "block-catalog": check_catalog,
+    "character-pins": check_character_pins,
+    "unicode-data": check_unicode_data,
+    "ages": check_ages,
     "langref": check_langref,
 }
 

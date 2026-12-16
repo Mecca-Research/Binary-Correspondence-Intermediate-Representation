@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UC-1a. Check the offline sources, or reproduce them into a fresh directory."""
+"""Verify a complete offline Unicode profile, or reproduce it in a fresh directory."""
 
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ import time
 import urllib.request
 from datetime import date
 from pathlib import Path
+from typing import NamedTuple
+
+import ucd
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING.parent))
@@ -20,16 +23,37 @@ from bcir._artifact_json import strict_json_loads
 
 VERSION = "17.0.0"
 LICENSE = "Unicode-3.0"
-ROOT = TRAINING / "formats" / "unicode" / "ucd" / VERSION
+UCD = TRAINING / "formats" / "unicode" / "ucd"
+ROOT = UCD / VERSION
+ROOTS = {"blocks": ROOT, "characters": UCD / "characters" / VERSION}
 MANIFEST = "PINS.json"
-SOURCES = {
-    "Blocks.txt": (
-        f"https://www.unicode.org/Public/{VERSION}/ucd/Blocks.txt",
-        f"# Blocks-{VERSION}.txt",
-    ),
-    "LICENSE": ("https://www.unicode.org/license.txt", "UNICODE LICENSE V3"),
-}
 MAX_BYTES = 32 * 1024
+PART_BYTES = 512 * 1024
+PART_LINES = 8192
+PARTS = tuple(f"UnicodeData-{i:03d}.txt" for i in range(5))
+BASE = f"https://www.unicode.org/Public/{VERSION}/ucd/"
+
+
+class Source(NamedTuple):
+    url: str
+    header: str | None
+    limit: int
+
+
+NOTICE = Source("https://www.unicode.org/license.txt", "UNICODE LICENSE V3", MAX_BYTES)
+PROFILES = {
+    "blocks": {
+        "Blocks.txt": Source(BASE + "Blocks.txt", f"# Blocks-{VERSION}.txt", MAX_BYTES),
+        "LICENSE": NOTICE,
+    },
+    "characters": {
+        "DerivedAge.txt": Source(
+            BASE + "DerivedAge.txt", f"# DerivedAge-{VERSION}.txt", 160 * 1024
+        ),
+        "UnicodeData.txt": Source(BASE + "UnicodeData.txt", None, 2304 * 1024),
+        "LICENSE": NOTICE,
+    },
+}
 
 
 def read(path: Path, limit: int) -> bytes:
@@ -42,11 +66,12 @@ def read(path: Path, limit: int) -> bytes:
     return data
 
 
-def pins(raw: bytes) -> dict:
+def pins(raw: bytes, profile: str = "blocks") -> dict:
+    sources = PROFILES[profile]
     doc = strict_json_loads(raw.decode("utf-8"), MANIFEST, max_bytes=MAX_BYTES, max_depth=3)
     fixed = {
         "schema": "bcir-training/unicode-pins/v1",
-        "profile": "blocks",
+        "profile": profile,
         "license": LICENSE,
         "ucd_version": VERSION,
     }
@@ -60,15 +85,15 @@ def pins(raw: bytes) -> dict:
     if not isinstance(when, str) or date.fromisoformat(when).isoformat() != when:
         raise ValueError("PINS.json: expected a calendar date")
     files = doc["files"]
-    if not isinstance(files, dict) or set(files) != set(SOURCES) or not files:
-        raise ValueError("PINS.json: expected exactly the blocks profile and its notice")
+    if not isinstance(files, dict) or set(files) != set(sources) or not files:
+        raise ValueError(f"PINS.json: expected exactly the {profile} profile and its notice")
     for name, entry in files.items():
         if (
             not isinstance(entry, dict)
             or set(entry) != {"bytes", "url", "sha256"}
-            or entry["url"] != SOURCES[name][0]
+            or entry["url"] != sources[name].url
             or type(entry["bytes"]) is not int
-            or not 0 < entry["bytes"] <= MAX_BYTES
+            or not 0 < entry["bytes"] <= sources[name].limit
             or not isinstance(entry["sha256"], str)
             or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])
         ):
@@ -76,25 +101,52 @@ def pins(raw: bytes) -> dict:
     return files
 
 
-def checked(name: str, data: bytes, pin: dict) -> bytes:
+def checked(name: str, data: bytes, pin: dict, source: Source) -> bytes:
     if len(data) != pin["bytes"] or hashlib.sha256(data).hexdigest() != pin["sha256"]:
         raise ValueError(f"{name}: length or SHA-256 mismatch")
-    if not data.decode("utf-8").startswith(SOURCES[name][1] + "\n"):
+    if b"\r" in data or not data.endswith(b"\n"):
+        raise ValueError(f"{name}: expected LF endings")
+    if source.header is not None and not data.decode("utf-8").startswith(source.header + "\n"):
         raise ValueError(f"{name}: wrong header")
     return data
 
 
-def verified(root: Path = ROOT) -> tuple[bytes, dict[str, bytes]]:
+def parts(name: str) -> tuple[str, ...]:
+    return PARTS if name == "UnicodeData.txt" else (name,)
+
+
+def source_bytes(root: Path, name: str, pin: dict) -> bytes:
+    if name != "UnicodeData.txt":
+        return read(root / name, pin["bytes"])
+    # Digest the upstream file, not a platform-specific archive. The physical
+    # representation has exactly one legal partition for these bytes.
+    buffers = []
+    for part in PARTS:
+        data = read(root / part, PART_BYTES)
+        lines = data.count(b"\n")
+        if lines > PART_LINES or (part != PARTS[-1] and lines != PART_LINES):
+            raise ValueError(f"{part}: wrong line partition")
+        buffers.append(data)
+    return b"".join(buffers)
+
+
+def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
     """Return the very bytes we verified. Never reopen the source for parsing."""
+    root = ROOTS[profile] if root is None else root
+    sources = PROFILES[profile]
     if root.is_symlink():
         raise ValueError("source directory is a symlink")
+    allowed = {part for name in sources for part in parts(name)}
     for path in root.iterdir():
-        if path.name != MANIFEST and path.name not in SOURCES:
+        if path.name != MANIFEST and path.name not in allowed:
             raise ValueError(f"{path.name}: unpinned file")
     raw = read(root / MANIFEST, MAX_BYTES)
     files = {
-        name: checked(name, read(root / name, pin["bytes"]), pin) for name, pin in pins(raw).items()
+        name: checked(name, source_bytes(root, name, pin), pin, sources[name])
+        for name, pin in pins(raw, profile).items()
     }
+    if profile == "characters":
+        ucd.validate(files)
     return raw, files
 
 
@@ -103,14 +155,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("redirect from pinned source")
 
 
-def download(name: str, pin: dict) -> bytes:
+def download(name: str, pin: dict, source: Source) -> bytes:
     opener = urllib.request.build_opener(NoRedirect)
     for attempt in range(3):
         try:
             with opener.open(pin["url"], timeout=15) as response:
                 if response.status != 200 or response.url != pin["url"]:
                     raise ValueError(f"{name}: unexpected response")
-                return checked(name, response.read(pin["bytes"] + 1), pin)
+                return checked(name, response.read(pin["bytes"] + 1), pin, source)
         except (OSError, http.client.HTTPException) as exc:
             if attempt == 2:
                 raise ValueError(f"{name}: download failed") from exc
@@ -118,32 +170,42 @@ def download(name: str, pin: dict) -> bytes:
     raise AssertionError("unreachable")
 
 
-def reproduce(destination: Path) -> None:
+def reproduce(destination: Path, profile: str = "blocks") -> None:
     """Re-fetch all pins. Publish the complete verified directory or nothing."""
     if destination.exists() or destination.is_symlink():
         raise ValueError("use a new destination; refusing to overwrite existing data")
-    raw = read(ROOT / MANIFEST, MAX_BYTES)
-    entries = pins(raw)
+    raw = read(ROOTS[profile] / MANIFEST, MAX_BYTES)
+    entries = pins(raw, profile)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         stage = Path(temp) / VERSION
         stage.mkdir()
         (stage / MANIFEST).write_bytes(raw)
         for name, pin in entries.items():
-            (stage / name).write_bytes(download(name, pin))
-        verified(stage)
+            data = download(name, pin, PROFILES[profile][name])
+            if name == "UnicodeData.txt":
+                lines = data.splitlines(keepends=True)
+                for i, part in enumerate(PARTS):
+                    (stage / part).write_bytes(
+                        b"".join(lines[i * PART_LINES : (i + 1) * PART_LINES])
+                    )
+            else:
+                (stage / name).write_bytes(data)
+        verified(stage, profile)
         stage.rename(destination)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=PROFILES, default="blocks")
     parser.add_argument("--fetch", type=Path, metavar="NEW_DIR", help="opt in to network access")
     args = parser.parse_args()
     try:
         if args.fetch is not None:
-            reproduce(args.fetch)
+            reproduce(args.fetch, args.profile)
         else:
-            verified()
+            verified(profile=args.profile)
     except (OSError, ValueError) as error:
         sys.exit(f"Unicode sources: FAILED\n  - pins: {error}")
-    print(f"Unicode {VERSION} sources: PASS ({len(SOURCES)} pins)")
+    label = " characters" if args.profile == "characters" else ""
+    print(f"Unicode {VERSION}{label} sources: PASS ({len(PROFILES[args.profile])} pins)")

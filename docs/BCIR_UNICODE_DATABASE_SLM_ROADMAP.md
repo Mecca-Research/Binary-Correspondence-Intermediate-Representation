@@ -2,8 +2,9 @@
 
 **Decision record · 2026-12-15.** Start with a real read-only Unicode
 query. Keep [PR #838](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/838) on the interface track. Its
-work can proceed independently of UC-1a. After the interface handoff,
-finish the Latin character database, then the model's inputs and lookup.
+work can proceed independently of the offline Unicode slices in
+[PR #846](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/846).
+Finish the Latin character database before the model's inputs and lookup.
 The first model decision is a controlled comparison, not a promotion.
 
 [Master §3.1](BCIR_MASTER_ROADMAP.md) sets priority. This document connects
@@ -74,13 +75,23 @@ IF-12/22 UTF-8 validation does not imply normalization. No IR code imports
 One reviewable change per row or named substep. Suffixes split a parent
 milestone, never create a competing numbering system. Sequence top to bottom
 unless a prerequisite is explicitly independent. A parent closes only when all
-of its gates pass. **Only UC-1a is implemented here.**
+of its gates pass. Each step in #846 is a separate commit. Update this table
+and the PR verification record together; stop at the next marked step.
+
+**Handoff: UC-1a and UC-1b implemented on #846. Next: UC-2a.**
+Start with `fetch.verified(profile="characters")` and consume
+`ucd.unicode_rows` from those bytes. Pair adjacent First/Last markers with
+the same stem and properties; verify numeric order, age coverage of interior
+points and an independent expansion count. Keep surrogate and private-use
+source ranges distinct from the later character eligibility filter. Do not
+equate the age census with UnicodeData coverage.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
-| **UC-1a · now** | Pinned Blocks.txt + notice → immutable range catalog | Rebuild identical rows and catalog. Check closed endpoints, gaps, plane filters, stale bytes and wrong schemas. Require unchanged chunk publication and plans. |
-| **UC-1b · next** | UC-1a + foundation handoff → UnicodeData and DerivedAge, then one required property family per PR | Bounded pins, license, field-count, missing/extra and release negatives. Check each package before adding the next. |
-| UC-2a | UC-1b → base code points, paired First/Last expansion | Refuse bad hex, orphan or reversed ranges, duplicates and overlap. Compare counts to an independent expansion. |
+| UC-1a · implemented | Pinned Blocks.txt + notice → immutable range catalog | Rebuild identical rows and catalog. Check closed endpoints, gaps, plane filters, stale bytes and wrong schemas. Require unchanged chunk publication and plans. |
+| UC-1b · implemented | [UnicodeData and DerivedAge pins](../training/formats/unicode/ucd/characters/17.0.0/PINS.json) → verified character source bytes | Verify exact offline reconstruction, 15 fields per source row, disjoint age intervals and explicit key coverage. Refuse partial, stale and unpinned inputs. |
+| **UC-2a · next** | UC-1b → base code points, paired First/Last expansion | Refuse bad hex, orphan or reversed ranges, duplicates and overlap. Compare counts to an independent expansion. |
+| UC-2b prerequisites | Admit one source family per change: aliases, scripts, core properties, PropList, case data | Apply UC-1b's byte, notice, grammar and negative checks to each family. Keep the join blocked until all its inputs are admitted. |
 | UC-2b | Base + scripts, aliases, properties and case data → Latin record join | Exact admitted set, explicit defaults, nonempty version-aware differential. No inference of assignment or script from a block. |
 | UC-3a | Joined rows → declared character table and ordered catalog | Schema twin, endpoints across planes, malformed rows, full scan vs projected/grouped answers, chunk regression. |
 | UC-3b | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |
@@ -103,7 +114,7 @@ For every row: first demonstrate a failing fixture, then run its verifier and
 fault sweep, reconcile the normative reference, record the input and output
 digests, and name any unavailable host. Keep the last passing publication for
 rollback. A missing corpus, zero cases or skipped required engine blocks the
-corresponding claim. The [UC-1a commands](../training/UNICODE_LANGREF.md)
+corresponding claim. The [UC-1 verification commands](../training/UNICODE_LANGREF.md)
 run offline; no crawler, model weights or new service is needed.
 
 ## 4. Model selection and the next handoff

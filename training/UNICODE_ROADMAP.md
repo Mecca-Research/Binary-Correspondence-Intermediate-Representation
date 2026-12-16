@@ -1,7 +1,8 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-15 · UC-1a: blocks only.** The [Unicode reference](UNICODE_LANGREF.md)
-> governs the verified bytes, read-only range table and lookup. Character records,
+> **2026-12-15 · UC-1a and UC-1b implemented on #846; UC-2a next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the verified block and
+> character inputs, read-only block table and lookup. Expanded character records,
 > normalization and the full source inventory remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
@@ -20,10 +21,10 @@
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
-> rather than assumes. **UC-1a is independent preparatory work alongside
+> rather than assumes. **UC-1 runs independently alongside
 > [#838](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/838).**
-> Its gate runs offline. Interface work retains priority; the foundation sequence
-> resumes at UC-1b. UC-7 removes host drift (14.0 on Python 3.11, 15.0 on
+> Its gate runs offline. Keep the interface handoffs explicit. UC-7
+> removes host drift (14.0 on Python 3.11, 15.0 on
 > 3.12, 17.0 on 3.15) for the paths it migrates.
 >
 > **The Unicode generation is the first member of the system's knowledge epoch**
@@ -157,7 +158,8 @@ Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADM
 ### 3.1 The machine-readable UCD, pinned
 
 This is the **target inventory**, not a list of files already admitted.
-Only [PINS.json](formats/unicode/ucd/17.0.0/PINS.json) states what ships.
+The [block inventory](formats/unicode/ucd/17.0.0/PINS.json) and
+[character inventory](formats/unicode/ucd/characters/17.0.0/PINS.json) state what ships.
 For each subsequent profile, verify the actual release URL and terms, digest,
 byte count, file grammar and suite before admission. Directory hints and sizes
 below are planning estimates, never trusted fetch rules or coverage evidence.
@@ -252,8 +254,8 @@ These are constraints read out of the tools, not preferences:
 
 ### 3.5 License
 
-The [Unicode notice](formats/unicode/ucd/17.0.0/LICENSE) and `Blocks.txt`
-are pinned together under Unicode-3.0. The generated build copies the notice.
+Each profile pins the [Unicode notice](formats/unicode/ucd/17.0.0/LICENSE)
+beside its data under Unicode-3.0. The block build copies the notice.
 The file inventory belongs to the source profile, not the Python package
 dependency list. Check each new data family, test suite and generated distribution
 for its own terms; do not infer permission from a neighbouring file.
@@ -421,7 +423,8 @@ built over one generation cannot serve another; the check is structural.
 | Path | What | Committed? |
 |---|---|---|
 | `training/formats/unicode/ucd/17.0.0/*.txt`, `LICENSE`, `PINS.json` | the vendored source of truth | yes — pinned bytes |
-| `training/tools/unicode/{fetch,blocks,ucd,schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode,verify_unicode,verify_unicode_langref}.py` | the rail (UC-1a: fetch, blocks and the two gates; remainder planned) | yes |
+| `training/formats/unicode/ucd/characters/17.0.0/` | UnicodeData parts, DerivedAge, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/{fetch,blocks,ucd,schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode,verify_unicode,verify_unicode_langref}.py` | the rail (UC-1: fetch, blocks, ucd and the two gates; remainder planned) | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -663,7 +666,7 @@ or `training/tools/` imports it anywhere else — the same shape as
 
 ## 10. The build slices
 
-One gateable slice per PR, id in the title, RED before GREEN, a fault entry in
+One gateable slice per commit in #846, id in the commit, RED before GREEN, a fault entry in
 `tools/testing/faults/training-unicode.json` per new check, exact gate output
 in the PR body. Every check group below must be registered when implemented in
 `verify_unicode.py`, listed in the gates section of `UNICODE_LANGREF.md` (the
@@ -674,7 +677,7 @@ chunk table.
 
 ### UC-1 — admit one source profile at a time
 
-**UC-1a · blocks (this change).** Verify the reviewed 17.0.0 bytes, parse
+**UC-1a · blocks (implemented).** Verify the reviewed 17.0.0 bytes, parse
 the ranges, publish a declared catalog and answer the first and last point
 of every range plus intervening gaps. See [commands and contract](UNICODE_LANGREF.md).
 *Gates:* `pins`, `ranges`, `block-catalog` and `langref`. Corrupt a byte,
@@ -682,15 +685,24 @@ admit an incomplete range, drop an endpoint, interleave files or misstate a
 column role: each must fail its own check. The chunk gate must still pass.
 No IF branch dependency, native codec, tokenizer change or UCD-wide claim.
 
-**UC-1b · character inputs (next).** Admit the minimum UC-2 source families
-in §3.1, starting with UnicodeData and DerivedAge. Split at file-family
-boundaries; the character join waits for all its inputs. Include per-profile
-sizes, release and license evidence, manifest closure, strict grammar fixtures
-and missing/truncated/wrong-release failures. Do not quietly reuse the block
-profile's version or header check. Admit algorithm suites with their consuming
-UC-4/5/6/8 slices. *Depends on:* UC-1a and the foundation handoff.
+**UC-1b · character inputs (implemented).** Verify the full upstream digest of
+headerless UnicodeData after joining the five line-aligned parts; validate its
+15 fields and explicit keys. Verify the DerivedAge header, default, release
+set, non-overlap and coverage of those keys. *Gates:* `character-pins`,
+`unicode-data`, `ages`, `langref`. A moved partition boundary, stale release
+with a matching digest, invalid field, missing age or overlap must fail.
+See the [source contract](UNICODE_LANGREF.md). *Depends on:* UC-1a.
 
 ### UC-2 — line grammars and the character record
+
+**UC-2a · next:** expand First/Last ranges from the verified inputs. Reject
+unpaired, mismatched, unordered and overlapping ranges. Compare to an
+independent count; check age coverage inside every expanded interval.
+Keep the source expansion and the eligibility rules in §5.2 separate.
+
+**UC-2b:** admit each remaining §3.1 input family for the Latin join in a
+separate change, using UC-1b's pin and negative-test requirements. The join
+waits for its complete inputs. Algorithm suites arrive with UC-4/5/6/8.
 
 `ucd.py`: one grammar per file family (§6.6), refusing by file and line before
 any conversion; the in-memory `CharacterRecord` assembled from `UnicodeData`,

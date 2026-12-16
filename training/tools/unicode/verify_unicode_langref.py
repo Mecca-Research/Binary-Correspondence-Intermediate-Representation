@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the normative block inventory, columns and gate groups in both directions."""
+"""Compare the normative source inventories, block columns and gate groups both ways."""
 
 from __future__ import annotations
 
@@ -27,11 +27,23 @@ def check(groups):
         if [r[:width] for r in rows[1:]] != expected:
             raise ValueError(f"section {section} differs from implementation: expected {expected}")
 
-    files = fetch.pins(fetch.read(fetch.ROOT / fetch.MANIFEST, fetch.MAX_BYTES))
+    inventory = []
+    for profile, root in fetch.ROOTS.items():
+        files = fetch.pins(fetch.read(root / fetch.MANIFEST, fetch.MAX_BYTES), profile)
+        for name in sorted(files):
+            inventory.append(
+                [
+                    profile,
+                    name,
+                    fetch.LICENSE if name == "LICENSE" else fetch.VERSION,
+                    str(files[name]["bytes"]),
+                    str(fetch.PROFILES[profile][name].limit),
+                ]
+            )
     table(
         "1",
-        ["File", "Version or notice"],
-        [[name, fetch.LICENSE if name == "LICENSE" else fetch.VERSION] for name in sorted(files)],
+        ["Profile", "File", "Version or notice", "Bytes", "Limit"],
+        inventory,
     )
     table(
         "2",

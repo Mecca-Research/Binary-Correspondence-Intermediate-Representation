@@ -33,6 +33,41 @@
       "path": "training/tools/catalog.py"
     },
     {
+      "expects": "character-pins",
+      "label": "ignore physical line boundaries on reconstruction",
+      "new": "if False and lines > PART_LINES:",
+      "old": "if lines > PART_LINES or (part != PARTS[-1] and lines != PART_LINES):",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "character-pins",
+      "label": "accept stale DerivedAge release with a recomputed digest",
+      "new": "if False and source.header is not None and not data.decode(",
+      "old": "if source.header is not None and not data.decode(",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "unicode-data",
+      "label": "admit combining class 256",
+      "new": "if int(fields[3]) > 256:",
+      "old": "if int(fields[3]) > 255:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "unicode-data",
+      "label": "allow an explicit key without an age",
+      "new": "if slot == len(ages):",
+      "old": "if slot == len(ages) or ages[slot][0] > point:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "ages",
+      "label": "admit a shared endpoint across age groups",
+      "new": "if right[0] < left[1]:",
+      "old": "if right[0] <= left[1]:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
       "expects": "langref",
       "label": "document a numeric column as text",
       "new": "| first | integer | text |",
