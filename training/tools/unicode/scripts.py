@@ -16,7 +16,6 @@ DEFAULTS = {
     SCRIPTS: b"# @missing: 0000..10FFFF; Unknown",
     EXTENSIONS: b"# @missing: 0000..10FFFF; <script>",
 }
-POINT = re.compile(ucd.POINT)
 SYMBOL = re.compile(rb"[A-Za-z]+(?:_[A-Za-z]+)*")
 IMPLICIT = frozenset({"Zyyy", "Zinh", "Zzzz"})
 _FIRST = attrgetter("first")
@@ -97,21 +96,9 @@ def _ranges(name: str, data: bytes, vocabulary: aliases.AliasIndex) -> tuple[Spa
         key, sep, field = body.partition(b";")
         if not sep:
             raise ValueError(f"{at}: byte {len(key)}: expected semicolon")
-        bounds = key.rstrip(b" ").split(b"..", 1)
-        offset = 0
-        for token in bounds:
-            if not POINT.fullmatch(token):
-                first_bad = next(
-                    (i for i, c in enumerate(token) if c not in b"0123456789ABCDEF"), 0
-                )
-                raise ValueError(f"{at}: byte {offset + first_bad}: invalid code point")
-            offset += len(token) + 2
         values = field.lstrip(b" ")
         codes = _codes(values, len(body) - len(values), at, name == EXTENSIONS, vocabulary)
-        lo = int(bounds[0], 16)
-        hi = int(bounds[1], 16) if len(bounds) == 2 else lo
-        if len(bounds) == 2 and hi <= lo:
-            raise ValueError(f"{at}: byte {len(bounds[0]) + 2}: expected an increasing range")
+        lo, hi = ucd.property_range(key, at)
         spans.append(Span(lo, hi, codes, line))
     if not default or not spans:
         raise ValueError(f"{name}: missing default or empty script inventory")

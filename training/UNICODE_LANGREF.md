@@ -1,7 +1,7 @@
-# Unicode database reference — UC-1a through UC-2b.2
+# Unicode database reference — UC-1a through UC-2b.3
 
-Normative for the **blocks** catalog and the **characters**, **aliases** and
-**scripts** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
+Normative for the **blocks** catalog and the **characters**, **aliases**,
+**scripts** and **core** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -9,8 +9,9 @@ governs the shared planner, predicates and sidecar formats.
 
 The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [characters](formats/unicode/ucd/characters/17.0.0/PINS.json),
-[aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json) and
-[scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json) manifests
+[aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json),
+[scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json) and
+[core](formats/unicode/ucd/core/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -29,6 +30,8 @@ Retain it with copies. Limits below are in bytes per logical input.
 | scripts | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | scripts | ScriptExtensions.txt | 17.0.0 | 20707 | 32768 |
 | scripts | Scripts.txt | 17.0.0 | 192460 | 212992 |
+| core | DerivedCoreProperties.txt | 17.0.0 | 1134783 | 1179648 |
+| core | LICENSE | Unicode-3.0 | 1995 | 32768 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -38,6 +41,7 @@ python3 training/tools/unicode/fetch.py
 python3 training/tools/unicode/fetch.py --profile characters
 python3 training/tools/unicode/fetch.py --profile aliases
 python3 training/tools/unicode/fetch.py --profile scripts
+python3 training/tools/unicode/fetch.py --profile core
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -45,6 +49,7 @@ python3 training/tools/unicode/fetch.py --fetch build/training/ucd-reproduction
 python3 training/tools/unicode/fetch.py --profile characters --fetch build/training/characters-reproduction
 python3 training/tools/unicode/fetch.py --profile aliases --fetch build/training/aliases-reproduction
 python3 training/tools/unicode/fetch.py --profile scripts --fetch build/training/scripts-reproduction
+python3 training/tools/unicode/fetch.py --profile core --fetch build/training/core-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -188,6 +193,45 @@ For verification, replay U+0000 through U+10FFFF in order as ASCII
 single spaces between sorted members. SHA-256:
 `a329409580187dd1b88eb0e9bb5df96b977b0c465173a802be35bfd4a5ac7e45`.
 
+### 1.5 Derived core properties
+
+Store `DerivedCoreProperties.txt` as four whole-line parts,
+`DerivedCoreProperties-000.txt` through `DerivedCoreProperties-003.txt`, each
+at most 512 KiB. The first three contain 4,096 lines each, the last 1,313.
+Reassemble without separators and check the upstream byte count and SHA-256.
+Reproduction must preserve the partition as well as the bytes.
+
+From `training/tools/unicode/`, use the [core index](tools/unicode/core.py):
+
+```python
+import fetch
+
+core = fetch.core_index()
+assert "Alpha" in core.lookup(0x0041).flags
+assert core.lookup(0x0915).incb == "Consonant"
+assert core.lookup(0x094D).incb == "Linker"
+assert core.lookup(0x200D).incb == "Extend"
+assert core.lookup(0x0378) == ((), "None")
+```
+
+The 13,345 source rows use two grammars. A binary row gives a point or
+inclusive range and a preferred long property name. Resolve the 19 flags
+through the [alias vocabulary](#13-alias-lookup). Return all true short
+names in ASCII order. Absent flags are false. An `InCB` row requires a
+third field: `Linker` (20 points), `Consonant` (911) or `Extend` (2,217).
+Require one `@missing: 0000..10FFFF; InCB; None` directive. The default is
+the string `None`, never a binary flag. See [UAX #44 §5.3.1](https://www.unicode.org/reports/tr44/tr44-36.html#Derivation_InCB).
+
+Reject overlapping ranges within a property, including across InCB values.
+Different properties may overlap. The index combines their boundaries
+into runs and returns all properties in one lookup. Of 163,568 points with
+at least one flag, 3,769 are absent from UnicodeData and carry only `DI`
+(Default_Ignorable_Code_Point). These positions do not create character rows.
+For verification, replay all points in order as ASCII `HEX;flags;InCB` plus LF,
+uppercase hex padded to at least four digits, one space between flags and
+an empty field for no flags. SHA-256:
+`e6107a472d67c12ed054b45e78fcaf6735e9ce57da9ea86fba2971653321c4a7`.
+
 ## 2. Rows
 
 One `bcir-training/unicode-block/v1` JSON object per explicit range, canonical
@@ -246,4 +290,6 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | aliases | All spellings round-trip, scoped collisions and malformed inputs refuse, typed name lists and source keys agree |
 | script-pins | Exact inventory, notice, headers, digest, alias validation and atomic reproduction |
 | scripts | Strict ranges, defaults, set consistency, UnicodeData coverage and full-domain lookup digest |
+| core-pins | Whole-line reconstruction, exact source and notice, stale and malformed inputs, atomic reproduction |
+| core | Binary and InCB grammar, independent property ranges, default and reserved points, whole-domain replay |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |

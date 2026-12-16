@@ -34,9 +34,9 @@ S1–S19 ladder — and *why* each mechanism is there is
 [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md).
 
 Start with the [unified build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
-[UC-1a through UC-2b.2](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
-and script lookup, range expansion with per-point ages and property, value and name aliases.
-UC-2b.3 adds derived core properties next. The [Unicode roadmap](UNICODE_ROADMAP.md)
+[UC-1a through UC-2b.3](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
+and script lookup, range expansion with per-point ages, aliases and derived core properties.
+UC-2b.4 adds PropList next. The [Unicode roadmap](UNICODE_ROADMAP.md)
 then builds the character generation, normalization, collation, security, IDNA,
 DER records and segmentation. This is reference data; `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers

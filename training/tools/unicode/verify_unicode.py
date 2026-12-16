@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import aliases
 import blocks
+import core
 import fetch
 import scripts
 import ucd
@@ -102,7 +103,8 @@ def check_character_pins(directory: Path):
         del changed["files"][name]
         refuses(fetch.pins, json.dumps(changed).encode(), profile)
 
-    for name in ("DerivedAge.txt", fetch.PARTS[2], "LICENSE"):
+    parts = fetch.parts("UnicodeData.txt")
+    for name in ("DerivedAge.txt", parts[2], "LICENSE"):
         part = source / name
         original = part.read_bytes()
         part.unlink()
@@ -116,7 +118,7 @@ def check_character_pins(directory: Path):
             refuses(fetch.verified, source, profile)
         part.write_bytes(original)
     # Same bytes and whole-file digest, but a noncanonical physical partition.
-    first, second = (source / part for part in fetch.PARTS[:2])
+    first, second = (source / part for part in parts[:2])
     a, b = first.read_bytes(), second.read_bytes()
     line, rest = b.split(b"\n", 1)
     first.write_bytes(a + line + b"\n")
@@ -398,12 +400,14 @@ def check_profile(directory: Path, profile: str, name: str, old: bytes, new: byt
     root = directory / profile
     shutil.copytree(fetch.ROOTS[profile], root)
     for filename, original in files.items():
-        path = root / filename
-        path.unlink()
-        refuses(fetch.verified, root, profile)
-        path.write_bytes(original[:-2] + b"!\n")
-        refuses(fetch.verified, root, profile)
-        path.write_bytes(original)
+        for part in fetch.parts(filename):
+            path = root / part
+            data = path.read_bytes()
+            path.unlink()
+            refuses(fetch.verified, root, profile)
+            path.write_bytes(data[:-2] + b"!\n")
+            refuses(fetch.verified, root, profile)
+            path.write_bytes(data)
         if filename != "LICENSE":
             stale = original.replace(b"17.0.0", b"16.0.0", 1)
             pin = dict(json.loads(raw)["files"][filename], sha256=hashlib.sha256(stale).hexdigest())
@@ -413,14 +417,22 @@ def check_profile(directory: Path, profile: str, name: str, old: bytes, new: byt
     (root / "unlisted").unlink()
     # A matching digest alone must not admit a broken source.
     require(old in files[name] and len(old) == len(new) and old != new, "invalid source mutation")
+    for part in fetch.parts(name):
+        path = root / part
+        data = path.read_bytes()
+        if old in data:
+            path.write_bytes(data.replace(old, new, 1))
+            break
+    else:
+        raise ValueError("mutation did not land in a source part")
     bad = files[name].replace(old, new, 1)
     manifest = json.loads(raw)
     manifest["files"][name]["sha256"] = hashlib.sha256(bad).hexdigest()
-    (root / name).write_bytes(bad)
     (root / fetch.MANIFEST).write_text(json.dumps(manifest) + "\n", encoding="utf-8", newline="\n")
     refuses(fetch.verified, root, profile)
     out = directory / "reproduced"
-    with patch.object(fetch, "download", side_effect=[files["LICENSE"], ValueError("interrupted")]):
+    first = next(iter(json.loads(raw)["files"]))
+    with patch.object(fetch, "download", side_effect=[files[first], ValueError("interrupted")]):
         refuses(fetch.reproduce, out, profile)
     require(not out.exists(), f"partial {profile} profile published")
     with patch.object(fetch, "download", side_effect=lambda name, pin, spec: files[name]):
@@ -434,6 +446,25 @@ def check_alias_pins(directory: Path):
 
 def check_script_pins(directory: Path):
     check_profile(directory, "scripts", scripts.SCRIPTS, b"; Latin #", b"; Lxtin #")
+
+
+def check_core_pins(directory: Path):
+    check_profile(directory, "core", core.NAME, b"; InCB; Linker #", b"; InCB; BadVal #")
+    root = directory / "reproduced"
+    parts = [root / part for part in fetch.parts(core.NAME)]
+    counts = [path.read_bytes().count(b"\n") for path in parts]
+    require(counts == [4096, 4096, 4096, 1313], "noncanonical core partition")
+    # Move a line without changing the reconstructed bytes or their digest.
+    left, right = parts[-2:]
+    a, b = left.read_bytes(), right.read_bytes()
+    first, rest = b.split(b"\n", 1)
+    left.write_bytes(a + first + b"\n")
+    right.write_bytes(rest)
+    refuses(fetch.verified, root, "core")
+    left.write_bytes(a)
+    right.write_bytes(b)
+    (root / core.NAME).touch()
+    refuses(fetch.verified, root, "core")
 
 
 def check_alias_grammar(files):
@@ -673,6 +704,104 @@ def check_scripts(directory: Path):
     )
 
 
+def check_core_grammar(files):
+    vocabulary = fetch.alias_index()
+    prefix = core.MISSING + b"\n"
+    # Require a located grammar failure, not an incidental census mismatch.
+    for bad in (
+        b"00O1 ; Alphabetic",
+        b"110000 ; Math",
+        b"0041.. ; Math",
+        b"005A..0041 ; Alphabetic",
+        b"0041 Alphabetic",
+        b"0041 ; Alpha",
+        b"0041 ; White_Space",  # A real alias, but outside this profile.
+        b"0041 ; Alphabetic; Y",
+        b"0041 ; Alphabetic;",
+        b"094D ; InCB",
+        b"094D ; InCB; None",
+        b"094D ; InCB; linker",
+        b"094D ; InCB; Extend; Linker",
+        b"094D ; Indic_Conjunct_Break; Linker",
+        b"0041..005A ; Alphabetic\n005A ; Alphabetic",
+        b"094D ; InCB; Linker\n094C..094D ; InCB; Extend",
+    ):
+        try:
+            core.parse({core.NAME: prefix + bad + b"\n"}, vocabulary)
+        except ValueError as error:
+            message = str(error)
+            require(
+                message.startswith(core.NAME + ":") and "byte " in message, f"unlocated: {error}"
+            )
+            if b"\n" in bad:
+                require("overlap" in message, f"missed property overlap: {error}")
+        else:
+            raise ValueError(f"accepted invalid derived property: {bad!r}")
+    data = files[core.NAME]
+    # An alias lookup must be scoped to InCB, even for familiar value names.
+    values = dict(vocabulary.values)
+    del values["InCB", "extend"]
+    refuses(core.parse, files, vocabulary._replace(values=values))
+    for default in (b"", prefix + prefix, prefix.replace(b"None", b"Extend")):
+        refuses(core.parse, {core.NAME: data.replace(prefix, default)}, vocabulary)
+    refuses(core.parse, {core.NAME: prefix}, vocabulary)
+    # A syntactically valid loss of one position must fail the property census.
+    changed = data.replace(b"003C..003E", b"003C..003D", 1)
+    require(changed != data, "missing core coverage fixture")
+    refuses(core.parse, {core.NAME: changed}, vocabulary)
+
+
+def check_core(directory: Path):
+    _, files = fetch.verified(profile="core")
+    check_core_grammar(files)
+    index = fetch.core_index()
+    for point, flags, incb in (
+        (0x0041, "Alpha CWCF CWCM CWL Cased Gr_Base IDC IDS Upper XIDC XIDS", "None"),
+        (0x0030, "Gr_Base IDC XIDC", "None"),
+        (0x0915, "Alpha Gr_Base IDC IDS XIDC XIDS", "Consonant"),
+        (0x094D, "CI Gr_Ext Gr_Link IDC XIDC", "Linker"),
+        (0x200D, "CI DI IDC XIDC", "Extend"),
+        (0x2065, "DI", "None"),
+        (0xE0FFF, "DI", "None"),
+        (0xE1000, "", "None"),
+        (0x10FFFF, "", "None"),
+    ):
+        require(
+            index.lookup(point) == (tuple(flags.split()), incb),
+            f"wrong properties at U+{point:04X}",
+        )
+    for bad in (-1, True, 0x110000):
+        refuses(index.lookup, bad)
+
+    # Unlike Scripts.txt, this file deliberately gives DI to some reserved
+    # positions. Walk the two ordered streams without making a full bitmap.
+    _, characters = fetch.verified(profile="characters")
+    points = (row.point for row in ucd.expanded_rows(characters))
+    current = next(points, None)
+    reserved = flagged = explicit = 0
+    digest = hashlib.sha256()
+    for point in range(0x110000):
+        flags, incb = index.lookup(point)
+        if current == point:
+            current = next(points, None)
+        elif flags or incb != "None":
+            require(flags == ("DI",) and incb == "None", f"unexpected reserved U+{point:04X}")
+            reserved += 1
+        flagged += bool(flags)
+        explicit += incb != "None"
+        digest.update(f"{point:04X};{' '.join(flags)};{incb}\n".encode("ascii"))
+    require(
+        current is None and (flagged, explicit, reserved) == (163568, 3148, 3769),
+        "core coverage drift",
+    )
+    # Reference: direct expansion of each upstream row into per-point sets,
+    # independent of the boundary sweep and lookup algorithm.
+    require(
+        digest.hexdigest() == "e6107a472d67c12ed054b45e78fcaf6735e9ce57da9ea86fba2971653321c4a7",
+        "Unicode 17 core lookup digest changed",
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -689,6 +818,8 @@ CHECKS = {
     "aliases": check_aliases,
     "script-pins": check_script_pins,
     "scripts": check_scripts,
+    "core-pins": check_core_pins,
+    "core": check_core,
     "langref": check_langref,
 }
 

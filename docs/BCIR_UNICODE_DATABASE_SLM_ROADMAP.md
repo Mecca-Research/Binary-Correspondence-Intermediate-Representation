@@ -78,13 +78,13 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-2b.2 implemented on #846. Next: UC-2b.3, derived core properties.**
-Pin `DerivedCoreProperties.txt` for 17.0.0. Resolve properties and values
-through the [alias index](../training/UNICODE_LANGREF.md#13-alias-lookup).
-Distinguish binary flags from enumerated Indic_Conjunct_Break (`InCB`).
-Reject overlaps within a property, allow different properties on the same
-point and check explicit and default values. Keep [script lookup](../training/UNICODE_LANGREF.md#14-script-lookup)
-independent of these flags. The Latin join waits for all its input families.
+**Handoff: UC-1a through UC-2b.3 implemented on #846. Next: UC-2b.4, PropList.**
+Pin `PropList.txt` for 17.0.0 and resolve its properties through the
+[alias index](../training/UNICODE_LANGREF.md#13-alias-lookup). Check disjoint
+ranges within each property, overlaps between properties, false defaults
+and reserved positions. Keep these flags distinct from the
+[derived core properties](../training/UNICODE_LANGREF.md#15-derived-core-properties).
+The Latin join waits for case data as well.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -93,8 +93,9 @@ independent of these flags. The Latin join waits for all its input families.
 | UC-2a · implemented | UC-1b → 299,382 ordered source points from 40,535 singletons and 20 First/Last pairs | Reject mismatches, overlap and interior age gaps. Compare every key and age to DerivedAge minus 66 noncharacters; verify the field digest. |
 | UC-2b.1 · implemented | [Alias pins](../training/formats/unicode/ucd/aliases/17.0.0/PINS.json) → 145 properties, 1,194 scoped values, 481 typed names for 388 points | Round-trip all spellings and ordered name lists. Refuse malformed rows and collisions within a namespace. Check against character and block inputs. |
 | UC-2b.2 · implemented | [Script pins](../training/formats/unicode/ucd/scripts/17.0.0/PINS.json) → 159,866 explicit Script assignments and 669 Script_Extensions overrides | Verify coverage against UnicodeData and replay the entire code space. Reject overlaps, duplicate members and inconsistent overrides. |
-| **UC-2b.3 · next** | DerivedCoreProperties → binary flags and enumerated InCB | Check per-property ranges, distinct defaults, multi-property points, bounded reconstruction and invalid InCB values. |
-| UC-2b remaining inputs | Admit one source family per change: PropList, case data | Apply UC-1b's byte, notice, grammar and negative checks to each family. |
+| UC-2b.3 · implemented | [Core pins](../training/formats/unicode/ucd/core/17.0.0/PINS.json) → 19 binary flags and 3,148 explicit InCB values | Verify whole-file reconstruction, independent property ranges, distinct defaults and full lookup replay, including 3,769 reserved positions flagged DI. |
+| **UC-2b.4 · next** | PropList → additional binary flags | Verify pins, property names, endpoints, defaults and independent memberships. Distinguish White_Space from Pattern_White_Space. |
+| UC-2b remaining inputs | Admit case data | Apply UC-1b's byte, notice, grammar and negative checks to the case files. |
 | UC-2b | Base + scripts, aliases, properties and case data → Latin record join | Exact admitted set, explicit defaults, nonempty version-aware differential. No inference of assignment or script from a block. |
 | UC-3a | Joined rows → declared character table and ordered catalog | Schema twin, endpoints across planes, malformed rows, full scan vs projected/grouped answers, chunk regression. |
 | UC-3b | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |

@@ -35,8 +35,8 @@
     {
       "expects": "character-pins",
       "label": "ignore physical line boundaries on reconstruction",
-      "new": "if False and lines > PART_LINES:",
-      "old": "if lines > PART_LINES or (part != PARTS[-1] and lines != PART_LINES):",
+      "new": "if False and lines > limit:",
+      "old": "if lines > limit or (part != names[-1] and lines != limit):",
       "path": "training/tools/unicode/fetch.py"
     },
     {
@@ -178,6 +178,48 @@
       "new": "or (\"Zyyy\",)",
       "old": "or (\"Zzzz\",)",
       "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "core-pins",
+      "label": "admit rehashed malformed derived properties",
+      "new": "elif False and profile == \"core\":",
+      "old": "elif profile == \"core\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "core",
+      "label": "allow a value on a binary flag",
+      "new": "if False and third:",
+      "old": "if third:",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "let two InCB values share an endpoint",
+      "new": "if first <= previous and prop != \"InCB\":",
+      "old": "if first <= previous:",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "ignore a missing InCB value alias",
+      "new": "if False and (value is None or value.short != label):",
+      "old": "if value is None or value.short != label:",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "default missing InCB to Extend",
+      "new": "active.get(\"InCB\", \"Extend\")",
+      "old": "active.get(\"InCB\", \"None\")",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "lose coexisting binary properties",
+      "new": "row = CoreInfo(flags[:1],",
+      "old": "row = CoreInfo(flags,",
+      "path": "training/tools/unicode/core.py"
     },
     {
       "expects": "langref",

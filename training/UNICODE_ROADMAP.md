@@ -1,8 +1,8 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-16 · UC-1a through UC-2b.2 implemented on #846; UC-2b.3 next.**
+> **2026-12-16 · UC-1a through UC-2b.3 implemented on #846; UC-2b.4 next.**
 > The [Unicode reference](UNICODE_LANGREF.md) governs the verified inputs,
-> block lookup, base code point expansion, aliases and scripts. Joined character records,
+> block lookup, base code point expansion, aliases, scripts and derived core properties. Joined character records,
 > normalization and the full source inventory remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
@@ -426,7 +426,8 @@ built over one generation cannot serve another; the check is structural.
 | `training/formats/unicode/ucd/characters/17.0.0/` | UnicodeData parts, DerivedAge, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/aliases/17.0.0/` | PropertyAliases, PropertyValueAliases, NameAliases, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/scripts/17.0.0/` | Scripts, ScriptExtensions, notice and manifest | yes — pinned bytes |
-| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode,verify_unicode,verify_unicode_langref}.py` | the rail (fetch, blocks, ucd, aliases, scripts and the two gates implemented; remainder planned) | yes |
+| `training/formats/unicode/ucd/core/17.0.0/` | DerivedCoreProperties parts, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode,verify_unicode,verify_unicode_langref}.py` | the rail (fetch, blocks, ucd, aliases, scripts, core and the two gates implemented; remainder planned) | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -716,9 +717,15 @@ The `script-pins` and `scripts` gates verify both inputs, strict sets,
 cross-range consistency, equality of explicit coverage with UnicodeData
 excluding Cs and Co, and every lookup including gaps. *Depends on:* UC-2b.1.
 
-**UC-2b.3 · next:** admit DerivedCoreProperties under the file-size cap.
-Verify whole-file reconstruction, binary flags and the three-field InCB
-records. Resolve aliases and check overlap and defaults per property.
+**UC-2b.3 · derived core properties (implemented).** The [core index](UNICODE_LANGREF.md#15-derived-core-properties)
+combines 19 binary flags and the independent InCB value at each point.
+The `core-pins` and `core` gates check partitioning, property-scoped
+overlap, flags on reserved positions and a full-domain digest. *Depends on:*
+UC-2b.1 for aliases and UC-2a for the independent character coverage check.
+
+**UC-2b.4 · next:** admit PropList. Verify each binary property, false
+defaults, shared points across properties, range endpoints and the
+distinction between White_Space and Pattern_White_Space.
 
 **UC-2b:** admit each remaining §3.1 input family for the Latin join in a
 separate change, using UC-1b's pin and negative-test requirements. The join

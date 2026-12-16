@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import aliases
+import core
 import scripts
 import ucd
 
@@ -32,12 +33,13 @@ ROOTS = {
     "characters": UCD / "characters" / VERSION,
     "aliases": UCD / "aliases" / VERSION,
     "scripts": UCD / "scripts" / VERSION,
+    "core": UCD / "core" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
 PART_BYTES = 512 * 1024
-PART_LINES = 8192
-PARTS = tuple(f"UnicodeData-{i:03d}.txt" for i in range(5))
+# Logical filename -> (fixed number of whole-line parts, lines per full part).
+PARTITIONS = {"UnicodeData.txt": (5, 8192), core.NAME: (4, 4096)}
 BASE = f"https://www.unicode.org/Public/{VERSION}/ucd/"
 
 
@@ -77,6 +79,10 @@ PROFILES = {
             BASE + "ScriptExtensions.txt", f"# ScriptExtensions-{VERSION}.txt", 32 * 1024
         ),
         "Scripts.txt": Source(BASE + "Scripts.txt", f"# Scripts-{VERSION}.txt", 208 * 1024),
+        "LICENSE": NOTICE,
+    },
+    "core": {
+        core.NAME: Source(BASE + core.NAME, f"# DerivedCoreProperties-{VERSION}.txt", 1152 * 1024),
         "LICENSE": NOTICE,
     },
 }
@@ -138,19 +144,24 @@ def checked(name: str, data: bytes, pin: dict, source: Source) -> bytes:
 
 
 def parts(name: str) -> tuple[str, ...]:
-    return PARTS if name == "UnicodeData.txt" else (name,)
+    if name not in PARTITIONS:
+        return (name,)
+    count, _ = PARTITIONS[name]
+    return tuple(f"{Path(name).stem}-{i:03d}.txt" for i in range(count))
 
 
 def source_bytes(root: Path, name: str, pin: dict) -> bytes:
-    if name != "UnicodeData.txt":
+    if name not in PARTITIONS:
         return read(root / name, pin["bytes"])
     # Digest the upstream file, not a platform-specific archive. The physical
     # representation has exactly one legal partition for these bytes.
     buffers = []
-    for part in PARTS:
+    names = parts(name)
+    _, limit = PARTITIONS[name]
+    for part in names:
         data = read(root / part, PART_BYTES)
         lines = data.count(b"\n")
-        if lines > PART_LINES or (part != PARTS[-1] and lines != PART_LINES):
+        if lines > limit or (part != names[-1] and lines != limit):
             raise ValueError(f"{part}: wrong line partition")
         buffers.append(data)
     return b"".join(buffers)
@@ -184,6 +195,11 @@ def script_index(root: Path | None = None) -> scripts.ScriptIndex:
     return scripts.parse(_profile(root, "scripts")[1], alias_index())
 
 
+def core_index(root: Path | None = None) -> core.CoreIndex:
+    """Resolve binary flags and Indic_Conjunct_Break from the pinned core profile."""
+    return core.parse(_profile(root, "core")[1], alias_index())
+
+
 def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
     """Return the very bytes we verified. Never reopen the source for parsing."""
     raw, files = _profile(root, profile)
@@ -193,6 +209,8 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         aliases.parse(files)
     elif profile == "scripts":
         scripts.parse(files, alias_index())
+    elif profile == "core":
+        core.parse(files, alias_index())
     return raw, files
 
 
@@ -229,12 +247,11 @@ def reproduce(destination: Path, profile: str = "blocks") -> None:
         (stage / MANIFEST).write_bytes(raw)
         for name, pin in entries.items():
             data = download(name, pin, PROFILES[profile][name])
-            if name == "UnicodeData.txt":
+            if name in PARTITIONS:
+                _, limit = PARTITIONS[name]
                 lines = data.splitlines(keepends=True)
-                for i, part in enumerate(PARTS):
-                    (stage / part).write_bytes(
-                        b"".join(lines[i * PART_LINES : (i + 1) * PART_LINES])
-                    )
+                for i, part in enumerate(parts(name)):
+                    (stage / part).write_bytes(b"".join(lines[i * limit : (i + 1) * limit]))
             else:
                 (stage / name).write_bytes(data)
         verified(stage, profile)

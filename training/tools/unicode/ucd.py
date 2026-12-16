@@ -36,6 +36,22 @@ VERSIONS = frozenset(
 MISSING = b"# @missing: 0000..10FFFF; Unassigned"
 
 
+def property_range(key: bytes, at: str) -> tuple[int, int]:
+    """Parse a singleton or a closed range after validating its property fields."""
+    bounds = key.rstrip(b" ").split(b"..", 1)
+    offset = 0
+    for token in bounds:
+        if not re.fullmatch(POINT, token):
+            first_bad = next((i for i, c in enumerate(token) if c not in b"0123456789ABCDEF"), 0)
+            raise ValueError(f"{at}: byte {offset + first_bad}: invalid code point")
+        offset += len(token) + 2
+    lo = int(bounds[0], 16)
+    hi = int(bounds[1], 16) if len(bounds) == 2 else lo
+    if len(bounds) == 2 and hi <= lo:
+        raise ValueError(f"{at}: byte {len(bounds[0]) + 2}: expected an increasing range")
+    return lo, hi
+
+
 def unicode_rows(data: bytes) -> Iterator[tuple[int, list[bytes]]]:
     """Yield unexpanded, validated source fields in strictly increasing key order."""
     previous = -1
