@@ -1,9 +1,10 @@
-"""UC-1b input grammar. No character expansion, normalization or host Unicode tables."""
+"""UnicodeData and DerivedAge grammars and source expansion, independent of host tables."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from typing import NamedTuple
 
 # Keep the UCD's actual wire grammar: ASCII digits, unpadded upper-case
 # hexadecimal above the BMP, and no numeric conversion until after validation.
@@ -13,7 +14,7 @@ FIELDS = tuple(
     re.compile(pattern)
     for pattern in (
         POINT,
-        rb"(?:[A-Z0-9][A-Z0-9 -]*|<control>|<[A-Za-z0-9 ]+, (?:First|Last)>)",
+        rb"(?:[A-Z0-9][A-Z0-9 -]*|<control>|<[A-Za-z0-9]+(?: [A-Za-z0-9]+)*, (?:First|Last)>)",
         rb"(?:L[ultmo]|M[nce]|N[dlo]|P[cdseifo]|S[mcko]|Z[slp]|C[cfso])",
         rb"0|[1-9][0-9]{0,2}",
         rb"(?:L|R|AL|EN|ES|ET|AN|CS|NSM|BN|B|S|WS|ON|LRE|LRO|RLE|RLO|PDF|LRI|RLI|FSI|PDI)",
@@ -96,8 +97,78 @@ def age_ranges(data: bytes) -> list[tuple[int, int, bytes]]:
     return [(first, last, age) for first, last, age, _ in ranges]
 
 
+class SourceRange(NamedTuple):
+    """One literal row or one matched pair. A range label is not a character name."""
+
+    line: int
+    first: int
+    last: int
+    name: bytes | None
+    stem: bytes | None
+    properties: tuple[bytes, ...]  # Unmodified UnicodeData fields 2 through 14.
+
+
+class BasePoint(NamedTuple):
+    point: int
+    source: SourceRange
+    age: bytes
+
+
+def _spans(data: bytes) -> Iterator[SourceRange]:
+    # unicode_rows enforces strict order across every endpoint and singleton.
+    rows = enumerate(unicode_rows(data), 1)
+    for line, (first, fields) in rows:
+        name = fields[1]
+        properties = tuple(fields[2:])
+        if name.endswith(b", Last>"):
+            raise ValueError(f"UnicodeData.txt:{line}: Last without First")
+        if not name.endswith(b", First>"):
+            yield SourceRange(line, first, first, name, None, properties)
+            continue
+
+        stem = name[1 : -len(b", First>")]
+        closing = next(rows, None)
+        if closing is None:
+            raise ValueError(f"UnicodeData.txt:{line}: First without Last")
+        end_line, (last, end) = closing
+        if end[1] != b"<" + stem + b", Last>":
+            raise ValueError(f"UnicodeData.txt:{end_line}: expected matching Last for line {line}")
+        if end[2:] != fields[2:]:
+            raise ValueError(f"UnicodeData.txt:{end_line}: properties differ from line {line}")
+        yield SourceRange(line, first, last, None, stem, properties)
+
+
+def _segments(
+    data: bytes, ages: list[tuple[int, int, bytes]]
+) -> Iterator[tuple[SourceRange, range, bytes]]:
+    """Intersect two ordered, disjoint streams; age can change inside a pair."""
+    slot = 0
+    for source in _spans(data):
+        point = source.first
+        while point <= source.last:
+            while slot < len(ages) and ages[slot][1] < point:
+                slot += 1
+            if slot == len(ages) or ages[slot][0] > point:
+                raise ValueError(
+                    f"UnicodeData.txt:{source.line}: U+{point:04X} has no explicit age"
+                )
+            _, end, age = ages[slot]
+            stop = min(source.last, end) + 1
+            yield source, range(point, stop), age
+            point = stop
+
+
+def expanded_rows(files: dict[str, bytes]) -> Iterator[BasePoint]:
+    """Stream the verified characters profile in key order, including Cs and Co."""
+    for source, points, age in _segments(
+        files["UnicodeData.txt"], age_ranges(files["DerivedAge.txt"])
+    ):
+        for point in points:
+            yield BasePoint(point, source, age)
+
+
 def validate(files: dict[str, bytes]) -> None:
-    """Check the release census and age coverage of every explicit source key."""
+    """Verify the entire release before admission without materializing expanded rows."""
     ages = age_ranges(files["DerivedAge.txt"])
     if (
         len(ages) != 1815
@@ -105,11 +176,11 @@ def validate(files: dict[str, bytes]) -> None:
         or sum(last - first + 1 for first, last, _ in ages) != 299448
     ):
         raise ValueError("DerivedAge.txt: incomplete 17.0.0 age inventory")
-    slot = count = 0
-    for count, (point, _) in enumerate(unicode_rows(files["UnicodeData.txt"]), 1):
-        while slot < len(ages) and ages[slot][1] < point:
-            slot += 1
-        if slot == len(ages) or ages[slot][0] > point:
-            raise ValueError(f"UnicodeData.txt:{count}: U+{point:04X} has no explicit age")
-    if count != 40575:
+    rows = pairs = points = 0
+    for source, segment, _ in _segments(files["UnicodeData.txt"], ages):
+        points += len(segment)
+        if segment.start == source.first:
+            rows += 1 if source.stem is None else 2
+            pairs += source.stem is not None
+    if (rows, pairs, points) != (40575, 20, 299382):
         raise ValueError("UnicodeData.txt: incomplete 17.0.0 source inventory")

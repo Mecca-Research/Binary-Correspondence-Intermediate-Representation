@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a and UC-1b
+# Unicode database reference — UC-1a through UC-2a
 
 Normative for the **blocks** catalog and **characters** source profile. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
@@ -58,13 +58,34 @@ The [source reader](tools/unicode/ucd.py) checks the 17.0.0 profile:
   `@missing: 0000..10FFFF; Unassigned` directive. Accept only the profile's
   28 age values. Sort intervals across groups, reject overlaps and reversed
   endpoints, and require 1,815 explicit intervals covering 299,448 positions.
-- Every explicit UnicodeData key must have an explicit age. The converse is
-  not required: age includes noncharacters, and UnicodeData uses range
-  endpoints. Neither source count is the number of encoded characters.
+- Every UnicodeData point, including the interior of a range, must have an
+  explicit age. Age also covers 66 noncharacters with no UnicodeData row.
+  Neither source count is the number of encoded characters.
 
 Use `fetch.verified(profile="characters")` to consume the same checked bytes.
 The character profile does not publish an expanded table or change the
 block catalog. Sections 2 and 3 apply to blocks only.
+
+### 1.2 Base code points
+
+Pass the returned files to `ucd.expanded_rows(files)`. Admission checks the
+entire input first. The iterator yields one `BasePoint(point, source, age)`
+per covered code point in numeric order. Each source retains its starting line,
+inclusive bounds and fields 2–14 as bytes. A singleton keeps field 1 as
+`name` (including `<control>`) and has no `stem`. A pair has a `stem` and
+no `name`. Do not manufacture names from range labels.
+
+Require an immediately adjacent `<stem, First>` and `<stem, Last>` with
+identical nonempty stem and properties. All keys, including endpoints, must
+increase strictly. Split each span at age boundaries: U+4DB5 has age 3.0
+and U+4DB6 has age 13.0 within CJK Extension A. Never fill an age gap.
+
+The 40,535 singletons and 20 pairs yield 299,382 points, including 2,048
+surrogates and 137,468 private-use points. The [character filter](UNICODE_ROADMAP.md)
+in §5.2 applies later. For the verification digest only, join the uppercase
+hex point (minimum four digits), name, stem, fields 2–14 and age with ASCII
+semicolons, using empty bytes for absent values and LF after every row.
+SHA-256: `029e7671b6f925d3b20f717cf51a9684776a99d379a30a09d1edfe49b96d3e98`.
 
 ## 2. Rows
 
@@ -119,4 +140,5 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | character-pins | Inventory closure, limits, exact partitions and atomic reproduction |
 | unicode-data | Explicit rows, field grammar, numeric consistency, order and age coverage |
 | ages | Age syntax, bounds, defaults, overlap across release groups and known points |
+| expansion | Strict pairs, interior ages, exact key and age stream against Age minus noncharacters, field digest |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |

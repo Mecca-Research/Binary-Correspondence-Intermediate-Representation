@@ -68,6 +68,34 @@
       "path": "training/tools/unicode/ucd.py"
     },
     {
+      "expects": "expansion",
+      "label": "accept a mismatched range label",
+      "new": "if not end[1].endswith(b\", Last>\"):",
+      "old": "if end[1] != b\"<\" + stem + b\", Last>\":",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "compare only the category of range endpoints",
+      "new": "if end[2] != fields[2]:",
+      "old": "if end[2:] != fields[2:]:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "carry the first age through the entire range",
+      "new": "stop = source.last + 1",
+      "old": "stop = min(source.last, end) + 1",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "emit only the first point of each age segment",
+      "new": "for point in points[:1]:",
+      "old": "for point in points:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
       "expects": "langref",
       "label": "document a numeric column as text",
       "new": "| first | integer | text |",

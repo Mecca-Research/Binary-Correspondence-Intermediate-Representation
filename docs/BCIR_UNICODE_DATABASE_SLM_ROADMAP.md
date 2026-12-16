@@ -14,7 +14,7 @@ the acceptance gates; the implementation details stay with
 [SLM sections 6–7](../training/SLM_ROADMAP.md) and
 [AI System §6](BCIR_AI_SYSTEM_ROADMAP.md). For implemented behavior use
 [the training reference](../training/TRAINING_LANGREF.md) and
-[the block reference](../training/UNICODE_LANGREF.md).
+[the Unicode reference](../training/UNICODE_LANGREF.md).
 
 ## 1. What happened to the original documents
 
@@ -78,20 +78,21 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a and UC-1b implemented on #846. Next: UC-2a.**
-Start with `fetch.verified(profile="characters")` and consume
-`ucd.unicode_rows` from those bytes. Pair adjacent First/Last markers with
-the same stem and properties; verify numeric order, age coverage of interior
-points and an independent expansion count. Keep surrogate and private-use
-source ranges distinct from the later character eligibility filter. Do not
-equate the age census with UnicodeData coverage.
+**Handoff: UC-1a through UC-2a implemented on #846. Next: UC-2b.1, aliases.**
+Use the [verified source stream](../training/UNICODE_LANGREF.md#12-base-code-points)
+for later joins. It retains surrogate and private-use ranges; filter only
+when building character records. Next pin and check `PropertyAliases.txt`,
+`PropertyValueAliases.txt` and `NameAliases.txt` for 17.0.0. Keep value
+aliases scoped by property and preserve multiple typed aliases per code point.
+The Latin join waits for all its input families.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
 | UC-1a · implemented | Pinned Blocks.txt + notice → immutable range catalog | Rebuild identical rows and catalog. Check closed endpoints, gaps, plane filters, stale bytes and wrong schemas. Require unchanged chunk publication and plans. |
 | UC-1b · implemented | [UnicodeData and DerivedAge pins](../training/formats/unicode/ucd/characters/17.0.0/PINS.json) → verified character source bytes | Verify exact offline reconstruction, 15 fields per source row, disjoint age intervals and explicit key coverage. Refuse partial, stale and unpinned inputs. |
-| **UC-2a · next** | UC-1b → base code points, paired First/Last expansion | Refuse bad hex, orphan or reversed ranges, duplicates and overlap. Compare counts to an independent expansion. |
-| UC-2b prerequisites | Admit one source family per change: aliases, scripts, core properties, PropList, case data | Apply UC-1b's byte, notice, grammar and negative checks to each family. Keep the join blocked until all its inputs are admitted. |
+| UC-2a · implemented | UC-1b → 299,382 ordered source points from 40,535 singletons and 20 First/Last pairs | Reject mismatches, overlap and interior age gaps. Compare every key and age to DerivedAge minus 66 noncharacters; verify the field digest. |
+| **UC-2b.1 · next** | Pin the three alias files → property, value and character alias lookups | Check bytes, notice, grammar, alias scope and type. Reject malformed rows and ambiguous mappings; retain valid multiple names. |
+| UC-2b remaining inputs | Admit one source family per change: scripts, core properties, PropList, case data | Apply UC-1b's byte, notice, grammar and negative checks to each family. |
 | UC-2b | Base + scripts, aliases, properties and case data → Latin record join | Exact admitted set, explicit defaults, nonempty version-aware differential. No inference of assignment or script from a block. |
 | UC-3a | Joined rows → declared character table and ordered catalog | Schema twin, endpoints across planes, malformed rows, full scan vs projected/grouped answers, chunk regression. |
 | UC-3b | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |
@@ -114,7 +115,7 @@ For every row: first demonstrate a failing fixture, then run its verifier and
 fault sweep, reconcile the normative reference, record the input and output
 digests, and name any unavailable host. Keep the last passing publication for
 rollback. A missing corpus, zero cases or skipped required engine blocks the
-corresponding claim. The [UC-1 verification commands](../training/UNICODE_LANGREF.md)
+corresponding claim. The [Unicode verification commands](../training/UNICODE_LANGREF.md)
 run offline; no crawler, model weights or new service is needed.
 
 ## 4. Model selection and the next handoff

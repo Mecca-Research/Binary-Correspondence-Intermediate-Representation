@@ -209,6 +209,84 @@ def check_ages(directory: Path):
         require(expected == actual, f"wrong age at U+{point:04X}")
 
 
+def check_expansion(directory: Path):
+    first = b"0041;<Test, First>;Lo;0;L;;;;;N;;;;;\n"
+    last = b"0043;<Test, Last>;Lo;0;L;;;;;N;;;;;\n"
+    middle = b"0042;LETTER B;Lo;0;L;;;;;N;;;;;\n"
+    age = ucd.MISSING + b"\n0041..0042 ; 1.1\n0043..0044 ; 2.0\n"
+
+    def expand(data, spans=age):
+        return list(ucd.expanded_rows({"UnicodeData.txt": data, "DerivedAge.txt": spans}))
+
+    pair = expand(first + last)
+    source = ucd.SourceRange(1, 65, 67, None, b"Test", tuple(first.rstrip().split(b";")[2:]))
+    require(
+        [(r.point, r.age) for r in pair] == [(65, b"1.1"), (66, b"1.1"), (67, b"2.0")]
+        and all(r.source == source for r in pair),
+        "range boundaries, provenance or age changed",
+    )
+    for bad in (
+        first,
+        last,
+        first + middle + last,
+        first + first.replace(b"0041", b"0042") + last,
+        first + last.replace(b"Test", b"Other"),
+        first + last.replace(b";Lo;", b";Ll;"),
+        first + last.replace(b";N;", b";Y;"),
+        (first + last).replace(b"Test", b" "),
+        first + last.replace(b"0043", b"0O43"),
+        first + last.replace(b"0043", b"110000"),
+        first + last.replace(b"0043", b"0041"),
+        first.replace(b"0041", b"0043") + last.replace(b"0043", b"0041"),
+        first + last + middle,
+        first + last + first.replace(b"0041", b"0043") + last.replace(b"0043", b"0044"),
+    ):
+        refuses(expand, bad)
+    refuses(expand, first + last, age.replace(b"0041..0042", b"0041"))
+
+    _, files = fetch.verified(profile="characters")
+    # Both corruptions preserve the UC-1b inventories and explicit key coverage.
+    data = files["UnicodeData.txt"]
+    wrong = data.replace(b"Extension A, Last>", b"Extension B, Last>", 1)
+    refuses(ucd.validate, {**files, "UnicodeData.txt": wrong})
+    ages = files["DerivedAge.txt"]
+    hole = ages.replace(b"3400..4DB5", b"3400..4DB4").replace(b"0376..0377", b"0376..0378")
+    refuses(ucd.validate, {**files, "DerivedAge.txt": hole})
+
+    # Independent key oracle: expand Age, not UnicodeData. Age includes the
+    # 32 noncharacters at FDD0..FDEF and the final two positions of each plane.
+    expected = (
+        (point, version)
+        for start, end, version in ucd.age_ranges(ages)
+        for point in range(start, end + 1)
+        if not 0xFDD0 <= point <= 0xFDEF and (point & 0xFFFF) < 0xFFFE
+    )
+    count = surrogates = private = 0
+    digest = hashlib.sha256()
+    for row, key in zip(ucd.expanded_rows(files), expected, strict=True):
+        if (row.point, row.age) != key:
+            raise ValueError(f"expected U+{key[0]:04X} age {key[1]!r}, got {row}")
+        source = row.source
+        if not source.first <= row.point <= source.last:
+            raise ValueError(f"point outside its source span: {row}")
+        count += 1
+        surrogates += source.properties[0] == b"Cs"
+        private += source.properties[0] == b"Co"
+        fields = (
+            b"%04X" % row.point,
+            source.name or b"",
+            source.stem or b"",
+            *source.properties,
+            row.age,
+        )
+        digest.update(b";".join(fields) + b"\n")
+    require((count, surrogates, private) == (299382, 2048, 137468), "source coverage drift")
+    require(
+        digest.hexdigest() == "029e7671b6f925d3b20f717cf51a9684776a99d379a30a09d1edfe49b96d3e98",
+        "expanded 17.0.0 fields differ from the independent reference",
+    )
+
+
 def check_ranges(directory: Path):
     prefix = blocks.MISSING + b"\n"
     valid = b"0000..007F; Basic Latin\n"
@@ -323,6 +401,7 @@ CHECKS = {
     "character-pins": check_character_pins,
     "unicode-data": check_unicode_data,
     "ages": check_ages,
+    "expansion": check_expansion,
     "langref": check_langref,
 }
 

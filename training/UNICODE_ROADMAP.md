@@ -1,8 +1,8 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-15 · UC-1a and UC-1b implemented on #846; UC-2a next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the verified block and
-> character inputs, read-only block table and lookup. Expanded character records,
+> **2026-12-16 · UC-1a through UC-2a implemented on #846; UC-2b.1 next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the verified inputs,
+> block lookup and base code point expansion. Joined character records,
 > normalization and the full source inventory remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
@@ -695,10 +695,16 @@ See the [source contract](UNICODE_LANGREF.md). *Depends on:* UC-1a.
 
 ### UC-2 — line grammars and the character record
 
-**UC-2a · next:** expand First/Last ranges from the verified inputs. Reject
-unpaired, mismatched, unordered and overlapping ranges. Compare to an
-independent count; check age coverage inside every expanded interval.
-Keep the source expansion and the eligibility rules in §5.2 separate.
+**UC-2a · range expansion (implemented).** `ucd.expanded_rows` streams
+299,382 base points, including surrogate and private-use ranges. The
+`expansion` gate checks adjacent, strictly ordered First/Last pairs, their
+labels and properties, every key and age against DerivedAge minus the 66
+noncharacters, and the [field digest](UNICODE_LANGREF.md#12-base-code-points).
+Eligibility under §5.2 remains a separate step. *Depends on:* UC-1b.
+
+**UC-2b.1 · next:** admit property aliases, property value aliases and
+typed character name aliases. Keep property values scoped by property and
+check both valid one-to-many name lists and conflicting mappings.
 
 **UC-2b:** admit each remaining §3.1 input family for the Latin join in a
 separate change, using UC-1b's pin and negative-test requirements. The join
