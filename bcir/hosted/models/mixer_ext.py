@@ -919,3 +919,125 @@ class NativeMixerExt:
         if rc != 0:
             raise ValueError(f"bcir_ext_evaluate failed with status {rc}")
         return {name: getattr(res, name) for name, _ in _EvalResult._fields_}
+
+
+# --- The bake-off's frozen data ------------------------------------------------------------------
+#
+# The architecture bake-off trains every arm on the same frozen data in the same order. Its build
+# (Modular-AI `BCIR Model Training/bakeoff-data/`) writes a training stream of uint16 little-endian
+# token ids (`train_mix.bin`), one window order per seed (`order_s<seed>.u32`, uint32 little-endian),
+# and recall test sets (`.rcl`). These readers turn them into the token/target buffers that
+# `NativeMixerExt.train_steps` and `NativeMixerExt.evaluate` take.
+
+_RCL_MAGIC = b"BCIRRCL1"
+_RCL_HEADER = 64
+_RCL_IGNORE = 0xFFFF
+
+
+def _read_le_array(path: str | Path, code: str) -> array:
+    out = array(code)
+    raw = Path(path).read_bytes()
+    if len(raw) % out.itemsize:
+        raise ValueError(
+            f"{path}: {len(raw)} bytes is not a whole number of {out.itemsize}-byte items"
+        )
+    out.frombytes(raw)
+    if sys.byteorder != "little":
+        out.byteswap()
+    return out
+
+
+class BakeoffStream:
+    """A bake-off training stream read in one seed's window order.
+
+    Window ``w`` is tokens ``[w * time, w * time + time]``: ``time`` inputs and, shifted by one,
+    their targets. ``order[i]`` is the window that the i-th sequence of the run reads, so step
+    ``s`` of a run with batch ``B`` reads windows ``order[s * B : (s + 1) * B]``. Every arm with
+    the same seed then trains on the same data in the same order. With ``order=None`` the
+    windows are read in file order, which is how a held-out shard is scored.
+    """
+
+    def __init__(self, stream: str | Path, order: str | Path | None, *, time: int = 512) -> None:
+        if time < 1:
+            raise ValueError("time must be positive")
+        self.tokens = _read_le_array(stream, "H")
+        self.time = time
+        windows = (len(self.tokens) - 1) // time
+        self.order = array("I", range(windows)) if order is None else _read_le_array(order, "I")
+        if len(self.order) != windows:
+            raise ValueError(
+                f"{order}: {len(self.order)} entries, the stream has {windows} windows of {time}"
+            )
+        if any(w >= windows for w in self.order):
+            raise ValueError(f"{order}: window index out of range")
+
+    @property
+    def windows(self) -> int:
+        return len(self.order)
+
+    def max_steps(self, batch: int) -> int:
+        """Steps before the order runs out (one pass over the stream)."""
+        return self.windows // batch
+
+    def buffers(self, first_step: int, steps: int, batch: int) -> tuple[array, array]:
+        """Token and target buffers for ``steps`` steps from ``first_step``, as train_steps takes them."""
+        if first_step < 0 or steps < 1 or batch < 1:
+            raise ValueError("first_step >= 0, steps >= 1 and batch >= 1 are required")
+        if (first_step + steps) * batch > self.windows:
+            raise ValueError("the run reads past the end of the window order")
+        t = self.time
+        toks, tgts = array("I"), array("I")
+        for w in self.order[first_step * batch : (first_step + steps) * batch]:
+            off = w * t
+            toks.extend(array("I", self.tokens[off : off + t]))
+            tgts.extend(array("I", self.tokens[off + 1 : off + t + 1]))
+        return toks, tgts
+
+
+def read_recall_set(path: str | Path) -> dict[str, object]:
+    """A bake-off recall test set (``.rcl``) as evaluate buffers.
+
+    Returns the header fields, ``tokens`` and ``targets`` (uint32 arrays of ``n * seq_len``; a
+    position that is not scored has target ``EXT_IGNORE``), ``kind`` (per position, 0 = not
+    scored) and ``group`` (per example). ``evaluate``'s accuracy over these targets is the set's
+    per-token recall accuracy.
+    """
+    raw = Path(path).read_bytes()
+    if raw[:8] != _RCL_MAGIC:
+        raise ValueError(f"{path}: not a recall set")
+    head = array("I")
+    head.frombytes(raw[8:40])
+    seed = array("Q")
+    seed.frombytes(raw[40:48])
+    if sys.byteorder != "little":
+        head.byteswap()
+        seed.byteswap()
+    version, vocab, n, seq_len, task, param_a, param_b, flags = head
+    count = n * seq_len
+    size = _RCL_HEADER + 5 * count + 4 * n
+    if version != 1 or len(raw) != size:
+        raise ValueError(f"{path}: version {version}, {len(raw)} bytes (expected 1, {size})")
+    inp, tgt, group = array("H"), array("H"), array("I")
+    inp.frombytes(raw[_RCL_HEADER : _RCL_HEADER + 2 * count])
+    tgt.frombytes(raw[_RCL_HEADER + 2 * count : _RCL_HEADER + 4 * count])
+    kind = raw[_RCL_HEADER + 4 * count : _RCL_HEADER + 5 * count]
+    group.frombytes(raw[_RCL_HEADER + 5 * count :])
+    if sys.byteorder != "little":
+        inp.byteswap()
+        tgt.byteswap()
+        group.byteswap()
+    targets = array("I", (EXT_IGNORE if y == _RCL_IGNORE else y for y in tgt))
+    return {
+        "vocab": vocab,
+        "n": n,
+        "seq_len": seq_len,
+        "task": task,
+        "param_a": param_a,
+        "param_b": param_b,
+        "flags": flags,
+        "seed": seed[0],
+        "tokens": array("I", inp),
+        "targets": targets,
+        "kind": kind,
+        "group": group,
+    }

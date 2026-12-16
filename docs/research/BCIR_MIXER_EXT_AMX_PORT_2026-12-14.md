@@ -76,4 +76,24 @@ GQA under the AMX policy with the guard off runs at 86-98% of the dense trainer 
 4. **Not ported yet:** SWA and online-softmax attention (stay on REF), scalar DeltaNet.
 5. **Bake-off Stage 0 gate** (GQA arm within 1e-3 nats of `bcir_decoder_train` after 1,000 steps): not run here.
 
+## Running the bake-off on this engine
+
+The bake-off's frozen data is built by the scripts in Modular-AI `BCIR Model Training/bcir-bakeoff-data/` (one command, `bash src/build_all.sh DATA_DIR`; see its README). The engine reads it through two stdlib readers in `bcir/hosted/models/mixer_ext.py`:
+
+- `BakeoffStream(train_mix.bin, order_s<seed>.u32, time=512)` reads the shared training stream in one seed's window order. Window `w` is tokens `[512w, 512w + 512]`, and step `s` of a batch-`B` run reads windows `order[sB : (s + 1)B]`. `buffers(first_step, steps, batch)` returns the token and target buffers that `train_steps` takes, so every arm with the same seed sees the same data in the same order, and a resumed run picks up at its step. With `order=None` it reads a held-out shard's windows in file order, for `evaluate`.
+- `read_recall_set(path)` reads a recall set (`.rcl`) into `evaluate` buffers; unscored positions get `EXT_IGNORE`, so `evaluate`'s accuracy is the set's per-token recall accuracy. R0 uses the synthetic-vocabulary sets (vocab 512); R1 and up use the `.bpe.rcl` copies in `recall/bpe/`, in the BPE vocabulary.
+
+The data uses a BPE vocabulary of 8,192 with `<|endoftext|>` at id 8191 and context 512, so a spec for R1 and up sets `vocab=8192, time=512, batch=8`.
+
+Run order (from the bake-off plan):
+
+1. Stage 0: pass the gates (finite-difference gradients for every arm, 1 vs 4 threads bit-identical, the GQA arm within 1e-3 nats of `bcir_decoder_train` after 1,000 steps on the same data, at least 90% of its speed). Item 5 above is the open one.
+2. Build the data and check `manifest.json` (all checks pass, nothing listed as missing).
+3. Re-measure each arm's tok/s on the host of the day and write the host record.
+4. R0: about 1M parameters, 5M synthetic tokens (`recall/r0_train/r0_train_T256_s<seed>.rcl`, context 256), 10 arms x seeds 101, 202 and 303, scored on `recall/eval/`.
+5. R1 learning-rate sweep (0.5x, 1x and 2x, 20M tokens, seed 101), then R1: about 8M parameters, 100M tokens of `train_mix.bin`, seeds 101, 202 and 303.
+6. R2: about 34M parameters, 200M tokens, 2 seeds. R3: about 98M parameters, 500M tokens, 1 seed, with the baseline rerun on that seed.
+
+Each run scores both held-out sets (`shards/wiki_heldout.bin`, `shards/curated_heldout.bin`), WikiText-103 test (`shards/wikitext103_test.bin`), the recall sets and the fact probe at every 5% of its tokens.
+
 Bench and check sources (extbench, extcheck, poldiag, cdmicro, hashrun) are kept outside the repo alongside the Modular-AI study notes.

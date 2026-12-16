@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import ctypes as ct
 import math
+import struct
 import tempfile
+from array import array
 from pathlib import Path
 
 from bcir.hosted.models.mixer_ext import (
     EXT_IGNORE,
+    BakeoffStream,
     MixerExtSpec,
     NativeMixerExt,
     OptimizerConfig,
     PrecisionPolicy,
+    read_recall_set,
 )
 from bcir.toolchain import host_c_compiler
 
@@ -355,3 +359,62 @@ def test_amx_policy_trains_and_matches_across_threads():
             assert all(math.isfinite(e["loss"]) and e["status"] == 0 for e in ev)
             runs.append((model.weights_bytes(), [e["loss"] for e in ev]))
     assert runs[0] == runs[1]
+
+
+def test_bakeoff_stream_follows_the_seed_order():
+    time = 4
+    tokens = array("H", range(1000, 1000 + 5 * time + 1))
+    order = array("I", [3, 0, 4, 2, 1])
+    with tempfile.TemporaryDirectory(prefix="bcir-bakeoff-") as tmp:
+        stream, order_path = Path(tmp) / "train_mix.bin", Path(tmp) / "order_s101.u32"
+        stream.write_bytes(struct.pack(f"<{len(tokens)}H", *tokens))
+        order_path.write_bytes(struct.pack(f"<{len(order)}I", *order))
+        data = BakeoffStream(stream, order_path, time=time)
+        assert data.windows == 5 and data.max_steps(2) == 2
+        toks, tgts = data.buffers(1, 1, 2)
+        assert list(toks) == list(range(1016, 1020)) + list(range(1008, 1012))
+        assert list(tgts) == list(range(1017, 1021)) + list(range(1009, 1013))
+        heldout = BakeoffStream(stream, None, time=time)
+        assert list(heldout.order) == [0, 1, 2, 3, 4]
+        assert list(heldout.buffers(4, 1, 1)[1]) == list(range(1017, 1021))
+        try:
+            data.buffers(2, 1, 2)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a run past the end of the order was accepted")
+
+
+def test_bakeoff_stream_rejects_a_mismatched_order():
+    with tempfile.TemporaryDirectory(prefix="bcir-bakeoff-") as tmp:
+        stream, order_path = Path(tmp) / "train_mix.bin", Path(tmp) / "order_s101.u32"
+        stream.write_bytes(struct.pack("<9H", *range(9)))
+        for bad in ([0, 1, 2], [0, 5]):
+            order_path.write_bytes(struct.pack(f"<{len(bad)}I", *bad))
+            try:
+                BakeoffStream(stream, order_path, time=4)
+            except ValueError:
+                continue
+            raise AssertionError(f"order {bad} was accepted")
+
+
+def test_recall_set_reader_maps_unscored_targets():
+    n, seq = 2, 3
+    head = b"BCIRRCL1" + struct.pack("<8IQ", 1, 512, n, seq, 2, 16, 4, 0, 77) + bytes(16)
+    inp = [1, 70, 300, 1, 71, 301]
+    tgt = [0xFFFF, 0xFFFF, 300, 0xFFFF, 0xFFFF, 301]
+    body = struct.pack("<6H", *inp) + struct.pack("<6H", *tgt) + bytes([0, 0, 1, 0, 0, 1])
+    with tempfile.TemporaryDirectory(prefix="bcir-bakeoff-") as tmp:
+        path = Path(tmp) / "set.rcl"
+        path.write_bytes(head + body + struct.pack("<2I", 0, 1))
+        rec = read_recall_set(path)
+        assert rec["n"] == n and rec["seq_len"] == seq and rec["seed"] == 77
+        assert list(rec["tokens"]) == inp and list(rec["group"]) == [0, 1]
+        assert list(rec["targets"]) == [EXT_IGNORE, EXT_IGNORE, 300, EXT_IGNORE, EXT_IGNORE, 301]
+        path.write_bytes(head + body)
+        try:
+            read_recall_set(path)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a truncated recall set was accepted")
