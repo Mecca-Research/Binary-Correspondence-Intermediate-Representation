@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import aliases
 import blocks
+import casing
 import core
 import fetch
 import proplist
@@ -473,6 +474,24 @@ def check_proplist_pins(directory: Path):
     check_profile(directory, "proplist", proplist.NAME, b"; White_Space #", b"; White_SpXce #")
 
 
+def check_case_pins(directory: Path):
+    check_profile(directory, "case", casing.SPECIAL, b"Final_Sigma;", b"Final_Sigmx;")
+    # Reject an unassigned target even if it is valid hex and the manifest
+    # has been rehashed. Neither entry point may expose the modified table.
+    root = directory / "reproduced"
+    path = root / casing.FOLDING
+    data = path.read_bytes()
+    bad = data.replace(b"0041; C; 0061;", b"0041; C; 0378;", 1)
+    require(bad != data, "missing case target fixture")
+    path.write_bytes(bad)
+    manifest = root / fetch.MANIFEST
+    pins = json.loads(manifest.read_bytes())
+    pins["files"][casing.FOLDING]["sha256"] = hashlib.sha256(bad).hexdigest()
+    manifest.write_text(json.dumps(pins) + "\n", encoding="utf-8", newline="\n")
+    refuses(fetch.verified, root, "case")
+    refuses(fetch.case_index, root)
+
+
 def check_alias_grammar(files):
     # Change one field, not the inventory size. A refusal must locate the
     # problematic row, not just fail a final count or a source digest.
@@ -912,6 +931,132 @@ def check_proplist(directory: Path):
     )
 
 
+def check_case_grammar(files, characters):
+    # Each rejection must identify a broken row, not just fail a release total.
+    for name, bad_rows in (
+        (
+            casing.FOLDING,
+            (
+                b"00O1; C; 0061;",
+                b"D800; C; 0061;",
+                b"0041; C; DFFF;",
+                b"0041; C; 110000;",
+                b"0041; C; 0061",
+                b"0041; C; 0061; extra;",
+                b"0041; C; 0061 0062;",
+                b"0041; C; ;",
+                b"0041; X; 0061;",
+                b"0041; F; 0061;",
+                b"0041; F; 0061 0062 0063 0064;",
+                b"0041; S; 0061;",
+                b"0041; C; 0061;\n0041; C; 0062;",
+                b"0041; C; 0061;\n0041; T; 0062;",
+                b"0042; C; 0062;\n0041; C; 0061;",
+            ),
+        ),
+        (
+            casing.SPECIAL,
+            (
+                b"00DF; 00DF; 0053 0073; 0053 0053",
+                b"00DF; 00DF; 0053 0073;",
+                b"00DF; 00DF; 0053 0073; 0053 0053; ;",
+                b"00DF; 00DF; 0053 0073; 0053 D800;",
+                b"00DF; 00DF; 0053  0073; 0053 0053;",
+                b"00DF; 00DF; ; 0053 0053;",
+                b"0307; 0307; 0307; 0307; tr After_I;",
+                b"0049; 0131; 0049; 0049; tr Before_Dot;",
+                b"0049; 0131; 0049; 0049; tr az;",
+                b"0049; 0131; 0049; 0049; tr; Not_Before_Dot;",
+                b"0130; 0069; 0130; 0130; tr;\n0130; 0069; 0130; 0130; tr;",
+                b"# @missing: 0000..10FFFF; identity",
+            ),
+        ),
+    ):
+        for bad in bad_rows:
+            line = bad.count(b"\n") + 1
+            try:
+                casing.parse({**files, name: bad + b"\n"}, characters)
+            except ValueError as error:
+                require(str(error).startswith(f"{name}:{line}: byte "), f"unlocated: {error}")
+            else:
+                raise ValueError(f"accepted invalid {name} row {bad!r}")
+        refuses(casing.parse, {**files, name: b"# empty\n"}, characters)
+
+    # Both substitutions preserve valid syntax, key counts and all statuses.
+    for old, new in ((b"03A3; 03C2;", b"0378; 03C2;"), (b"03A3; 03C2;", b"03A3; E000;")):
+        changed = files[casing.SPECIAL].replace(old, new, 1)
+        require(changed != files[casing.SPECIAL], "missing special mapping fixture")
+        refuses(casing.parse, {**files, casing.SPECIAL: changed}, characters)
+
+
+def check_case(directory: Path):
+    _, files = fetch.verified(profile="case")
+    _, characters = fetch.verified(profile="characters")
+    check_case_grammar(files, characters)
+    index = fetch.case_index()
+    for bad in (-1, True, 0x110000):
+        refuses(index.lookup, bad)
+    require(index.lookup(0x0061) == ((), ()), "invented explicit identity")
+    require(
+        index.lookup(0x1E9E).folds == (("F", (0x73, 0x73)), ("S", (0xDF,)))
+        and index.lookup(0x0049).folds == (("C", (0x69,)), ("T", (0x131,)))
+        and index.lookup(0x0130).folds == (("F", (0x69, 0x307)), ("T", (0x69,)))
+        and index.lookup(0x10400).folds == (("C", (0x10428,)),),
+        "folding alternatives or supplementary mapping lost",
+    )
+    require(
+        index.lookup(0x0307).special
+        == (
+            ((0x307,), (), (), ("lt", "After_Soft_Dotted")),
+            ((), (0x307,), (0x307,), ("tr", "After_I")),
+            ((), (0x307,), (0x307,), ("az", "After_I")),
+        )
+        and index.lookup(0x03A3).special[0].conditions == ("Final_Sigma",)
+        and index.lookup(0x0049).special[1].conditions == ("tr", "Not_Before_Dot")
+        and index.lookup(0xFB03).special[0].title == (0x46, 0x66, 0x69),
+        "conditional, empty or multi-point mapping lost",
+    )
+
+    # Compare one-to-one unconditional special mappings with the simple
+    # UnicodeData columns, whose order is upper/lower/title, not lower/title/upper.
+    compared = 0
+    for base in ucd.expanded_rows(characters):
+        for rule in index.lookup(base.point).special:
+            if rule.conditions:
+                continue
+            upper, lower, title = base.source.properties[-3:]
+            for seq, simple in zip(rule[:3], (lower, title, upper), strict=True):
+                if len(seq) == 1:
+                    expected = int(simple, 16) if simple else base.point
+                    require(seq == (expected,), f"simple case drift at U+{base.point:04X}")
+                    compared += 1
+    require(compared == 158, "incomplete simple case comparison")
+
+    # Reference digest from the upstream text, grouped by numeric key and
+    # retaining file order within each group, independent of the parser.
+    def sequence(points):
+        return " ".join(f"{p:04X}" for p in points)
+
+    digest = hashlib.sha256()
+    referenced = set(index.by_point)
+    for point in sorted(index.by_point):
+        info = index.lookup(point)
+        for fold in info.folds:
+            referenced.update(fold.mapping)
+            row = f"F;{point:04X};{fold.status};{sequence(fold.mapping)}\n"
+            digest.update(row.encode("ascii"))
+        for rule in info.special:
+            referenced.update(rule.lower, rule.title, rule.upper)
+            fields = [sequence(s) for s in (rule.lower, rule.title, rule.upper)]
+            fields.append(" ".join(rule.conditions))
+            digest.update(f"S;{point:04X};{';'.join(fields)}\n".encode("ascii"))
+    require((len(index.by_point), len(referenced)) == (1587, 3049), "case coverage drift")
+    require(
+        digest.hexdigest() == "3c8a1d6de57d1d849cdb0717913fbafd8546cd59e1042f664cf8d792650400c2",
+        "Unicode 17 case lookup digest changed",
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -932,6 +1077,8 @@ CHECKS = {
     "core": check_core,
     "proplist-pins": check_proplist_pins,
     "proplist": check_proplist,
+    "case-pins": check_case_pins,
+    "case": check_case,
     "langref": check_langref,
 }
 

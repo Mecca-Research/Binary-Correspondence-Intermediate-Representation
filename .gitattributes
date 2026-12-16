@@ -64,3 +64,6 @@ CMakeLists.txt text eol=lf
 
 # Unicode 17 ships trailing spaces in two header comments. Preserve its pinned SHA-256.
 training/formats/unicode/ucd/aliases/17.0.0/PropertyValueAliases.txt whitespace=-blank-at-eol
+
+# The pinned Unicode 17 SpecialCasing file ends with one blank line after "# EOF".
+training/formats/unicode/ucd/case/17.0.0/SpecialCasing.txt whitespace=-blank-at-eof

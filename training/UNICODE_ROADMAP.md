@@ -1,8 +1,9 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-16 · UC-1a through UC-2b.4 implemented on #846; UC-2b.5 next.**
+> **2026-12-16 · UC-1a through UC-2b.5 implemented on #846; UC-2b Latin join next.**
 > The [Unicode reference](UNICODE_LANGREF.md) governs the verified inputs,
-> block lookup, base code point expansion, aliases, scripts, derived core properties and PropList. Joined character records,
+> block lookup, base code point expansion, aliases, scripts, derived core
+> properties, PropList and case data. Joined character records,
 > normalization and the full source inventory remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
@@ -730,13 +731,15 @@ false defaults, both whitespace flags and the full lookup digest. Preserve
 reserved positions and noncharacters without inferring assignment.
 *Depends on:* UC-2b.1 for aliases and UC-2a for the base point stream.
 
-**UC-2b.5 · next:** admit `CaseFolding.txt` and `SpecialCasing.txt` as
-case data. Preserve status, locale and context distinctions, multiple
-rows for one key and empty or multi-point mappings. The algorithms follow in UC-4.
+**UC-2b.5 · case data (implemented).** The [case index](UNICODE_LANGREF.md#17-case-data)
+preserves 1,618 folding rows and 119 special casing rows, including repeated
+keys, empty mappings and conditional alternatives. The `case-pins` and `case`
+gates verify exact sources, grammar, all referenced characters, simple
+mapping agreement and a complete replay. *Depends on:* UC-2a.
 
-**UC-2b:** admit each remaining §3.1 input family for the Latin join in a
-separate change, using UC-1b's pin and negative-test requirements. The join
-waits for its complete inputs. Algorithm suites arrive with UC-4/5/6/8.
+**UC-2b · next:** join the admitted inputs into Latin-stage character
+records. Use the declared blocks in §7, the eligibility rule in §5.2 and
+the differential in §3.2. Algorithm suites arrive with UC-4/5/6/8.
 
 `ucd.py`: one grammar per file family (§6.6), refusing by file and line before
 any conversion; the in-memory `CharacterRecord` assembled from `UnicodeData`,
@@ -752,7 +755,7 @@ and no `Last`) is refused naming file and line; check group `records` — the
 block list and the built repertoire agree both ways. *RED:* accept a line
 whose code-point field is `0O41` — the grammar witness fires; drop
 `First/Last` expansion — the Han-range rows vanish and the block gate fires.
-*Depends on:* UC-1b.
+*Depends on:* UC-1a, UC-2a and UC-2b.1 through UC-2b.5.
 
 ### UC-3 — the character table and its generation
 

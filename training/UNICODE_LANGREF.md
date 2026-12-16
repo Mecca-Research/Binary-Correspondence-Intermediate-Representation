@@ -1,7 +1,7 @@
-# Unicode database reference — UC-1a through UC-2b.4
+# Unicode database reference — UC-1a through UC-2b.5
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
-**scripts**, **core** and **proplist** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
+**scripts**, **core**, **proplist** and **case** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -11,8 +11,9 @@ The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [characters](formats/unicode/ucd/characters/17.0.0/PINS.json),
 [aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json),
 [scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json),
-[core](formats/unicode/ucd/core/17.0.0/PINS.json) and
-[proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json) manifests
+[core](formats/unicode/ucd/core/17.0.0/PINS.json),
+[proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json) and
+[case](formats/unicode/ucd/case/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -35,6 +36,9 @@ Retain it with copies. Limits below are in bytes per logical input.
 | core | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | proplist | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | proplist | PropList.txt | 17.0.0 | 145465 | 163840 |
+| case | CaseFolding.txt | 17.0.0 | 87539 | 98304 |
+| case | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| case | SpecialCasing.txt | 17.0.0 | 17049 | 24576 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -46,6 +50,7 @@ python3 training/tools/unicode/fetch.py --profile aliases
 python3 training/tools/unicode/fetch.py --profile scripts
 python3 training/tools/unicode/fetch.py --profile core
 python3 training/tools/unicode/fetch.py --profile proplist
+python3 training/tools/unicode/fetch.py --profile case
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -55,6 +60,7 @@ python3 training/tools/unicode/fetch.py --profile aliases --fetch build/training
 python3 training/tools/unicode/fetch.py --profile scripts --fetch build/training/scripts-reproduction
 python3 training/tools/unicode/fetch.py --profile core --fetch build/training/core-reproduction
 python3 training/tools/unicode/fetch.py --profile proplist --fetch build/training/proplist-reproduction
+python3 training/tools/unicode/fetch.py --profile case --fetch build/training/case-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -273,6 +279,54 @@ to at least four digits, a single space between flags and an empty field for
 no flags. SHA-256:
 `625356b4dcb390394ed7d8c23f18f1ccacd4fb12b17c5d33fe02ca6095a718a2`.
 
+### 1.7 Case data
+
+From `training/tools/unicode/`, use the [case index](tools/unicode/casing.py)
+for explicit source rows. Lookups preserve each file's order for the given
+key. An absent rule and a rule that deletes a character are distinct.
+
+```python
+import fetch
+
+cases = fetch.case_index()
+assert cases.lookup(0x1E9E).folds == (("F", (0x73, 0x73)), ("S", (0xDF,)))
+assert cases.lookup(0x0049).folds == (("C", (0x69,)), ("T", (0x131,)))
+assert cases.lookup(0x0307).special[1].conditions == ("tr", "After_I")
+assert cases.lookup(0x0307).special[1].lower == ()
+assert cases.lookup(0x0061) == ((), ())
+```
+
+The pinned 17.0.0 profile requires uppercase hexadecimal scalar values,
+single spaces within sequences, `; ` between fields and a final semicolon.
+Comments begin with `#`. Refuse duplicate rules, unknown statuses, malformed
+conditions, surrogates and explicit defaults. Check every source and target
+against the [base point stream](#12-base-code-points), excluding Cn, Cs and Co.
+The two files reference 3,049 distinct characters, including 1,587 source keys.
+
+- [CaseFolding.txt](formats/unicode/ucd/case/17.0.0/CaseFolding.txt):
+  1,618 rows for 1,585 keys in numeric order. Preserve the status and mapping:
+  1,481 common (C), 104 full (F), 31 simple (S), two Turkic (T). F has
+  two or three targets; the others have one. The status sequences are C, F,
+  F/S, C/T (U+0049) or F/T (U+0130). A Turkic alternative never replaces
+  the ordinary mapping in the index.
+- [SpecialCasing.txt](formats/unicode/ucd/case/17.0.0/SpecialCasing.txt):
+  119 rows for 112 keys. Store lower, title, upper and the ordered condition
+  tokens. The 103 unconditional rows have no condition field. The 16 others
+  preserve the release's locale and context spellings, including negation.
+  Only U+0307 has empty sequences: title and upper under `lt After_Soft_Dotted`,
+  lower under `tr After_I` and `az After_I`. Compare all 158 one-point
+  unconditional mappings to the respective UnicodeData simple mappings
+  (an empty simple field means identity).
+
+This is source lookup. String folding, default selection and evaluation of
+context or locale are separate from admission. For the verification replay,
+visit explicit keys numerically. Emit folding rows first, then special rows,
+as ASCII `F;HEX;status;mapping` or `S;HEX;lower;title;upper;conditions`, each
+followed by LF. Use at least four uppercase hex digits, single spaces between
+sequence members or condition tokens, and empty fields for empty sequences
+or no conditions. SHA-256:
+`3c8a1d6de57d1d849cdb0717913fbafd8546cd59e1042f664cf8d792650400c2`.
+
 ## 2. Rows
 
 One `bcir-training/unicode-block/v1` JSON object per explicit range, canonical
@@ -335,4 +389,6 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | core | Binary and InCB grammar, independent property ranges, default and reserved points, whole-domain replay |
 | proplist-pins | Closed source and notice inventory, stale or rehashed malformed input, atomic reproduction |
 | proplist | Binary grammar, property overlaps, distinct whitespace flags, noncharacters, false defaults and full replay |
+| case-pins | Both case files and notice, stale and rehashed invalid inputs, atomic reproduction |
+| case | Status alternatives, conditional and empty mappings, base coverage, simple mapping agreement and replay |
 | langref | Source inventory, declared column order, types, roles and group names agree both ways |

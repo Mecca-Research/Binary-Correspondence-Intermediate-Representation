@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import aliases
+import casing
 import core
 import proplist
 import scripts
@@ -36,6 +37,7 @@ ROOTS = {
     "scripts": UCD / "scripts" / VERSION,
     "core": UCD / "core" / VERSION,
     "proplist": UCD / "proplist" / VERSION,
+    "case": UCD / "case" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
@@ -89,6 +91,11 @@ PROFILES = {
     },
     "proplist": {
         proplist.NAME: Source(BASE + proplist.NAME, f"# PropList-{VERSION}.txt", 160 * 1024),
+        "LICENSE": NOTICE,
+    },
+    "case": {
+        casing.FOLDING: Source(BASE + casing.FOLDING, f"# CaseFolding-{VERSION}.txt", 96 * 1024),
+        casing.SPECIAL: Source(BASE + casing.SPECIAL, f"# SpecialCasing-{VERSION}.txt", 24 * 1024),
         "LICENSE": NOTICE,
     },
 }
@@ -211,6 +218,11 @@ def proplist_index(root: Path | None = None) -> proplist.PropListIndex:
     return proplist.parse(_profile(root, "proplist")[1], alias_index())
 
 
+def case_index(root: Path | None = None) -> casing.CaseIndex:
+    """Read explicit folding and special casing rows against the pinned base stream."""
+    return casing.parse(_profile(root, "case")[1], verified(profile="characters")[1])
+
+
 def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
     """Return the very bytes we verified. Never reopen the source for parsing."""
     raw, files = _profile(root, profile)
@@ -224,6 +236,8 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         core.parse(files, alias_index())
     elif profile == "proplist":
         proplist.parse(files, alias_index())
+    elif profile == "case":
+        casing.parse(files, verified(profile="characters")[1])
     return raw, files
 
 

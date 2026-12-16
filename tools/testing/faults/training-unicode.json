@@ -271,6 +271,62 @@
       "path": "training/tools/unicode/proplist.py"
     },
     {
+      "expects": "case-pins",
+      "label": "accept rehashed malformed special casing",
+      "new": "elif False and profile == \"case\":",
+      "old": "elif profile == \"case\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "case-pins",
+      "label": "skip validation of folding targets against UnicodeData",
+      "new": "if False and needed:",
+      "old": "if needed:",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "accept a one-point full fold",
+      "new": "row.sequence(2, 1, 3)",
+      "old": "row.sequence(2, 2, 3)",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "let a duplicate folding status overwrite a mapping",
+      "new": "if statuses not in (\"CC\", \"C\", \"F\", \"FS\", \"CT\", \"FT\"):",
+      "old": "if statuses not in (\"C\", \"F\", \"FS\", \"CT\", \"FT\"):",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "lose a simple or Turkic alternative",
+      "new": "tuple(folds.get(point, ()))[:1],",
+      "old": "tuple(folds.get(point, ())),",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "allow repeated locale and context rules",
+      "new": "if False and any(entry.conditions == conditions for entry in entries):",
+      "old": "if any(entry.conditions == conditions for entry in entries):",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "turn an empty lower mapping into an identity",
+      "new": "SpecialCase(_points(lower) or (point,),",
+      "old": "SpecialCase(_points(lower),",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "drop negation from a casing context",
+      "new": "condition.decode(\"ascii\").replace(\"Not_\", \"\").split()",
+      "old": "condition.decode(\"ascii\").split()",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
       "expects": "langref",
       "label": "document a numeric column as text",
       "new": "| first | integer | text |",
