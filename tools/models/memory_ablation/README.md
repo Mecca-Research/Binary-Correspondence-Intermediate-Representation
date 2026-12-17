@@ -1,5 +1,8 @@
 # 4.8M memory ablation (learned memory vs structured retrieval)
 
+Results and verdicts: `docs/research/BCIR_MEMORY_ABLATION_4P8M_REPORT_2026-12-16.md`. Data and raw per-run
+records: Modular-AI, `BCIR Model Training/memory-ablation-4.8m-study/`.
+
 The experiment asks, at about 4.8M parameters and on one CPU host, what each of two additions does to the same
 backbone: a learned deep memory (Titans-style) and structured retrieval from a pinned fact database with exact
 joins done outside attention. Five arms share one backbone and one training stream:
@@ -25,6 +28,7 @@ gets no credit merely for seeing the answer: BM25 also returns the answer senten
 | `train.py` | one run: `--arm --seed --steps --p-recall`; writes `ARM_sSEED.pt` and `.train.json` |
 | `evaluate.py` | weights fixed; two passes for struct arms (readouts, then join, then answer); writes `.eval.json` |
 | `aggregate.py` | mean ± sd over seeds into `results.json` and `results.md` |
+| `ev_hit.py` | how often each arm's evidence holds the answer (`runs/evidence_hit.json`) |
 | `export_data.py` | writes the world and the frozen KB eval set as plain JSON (`world.json`, `eval_kb.jsonl`) |
 | `run_job.sh` | train then evaluate one run; `main` track or `cont` (continuity) track |
 
