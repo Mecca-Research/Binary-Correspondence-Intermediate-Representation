@@ -1,11 +1,38 @@
 """Training batches and frozen evaluation sets for the memory ablation."""
+
 from __future__ import annotations
 
 import random
 
 import numpy as np
 
-from kb import *
+from kb import (
+    ARMS,
+    BORN,
+    BOS,
+    CITY0,
+    CO0,
+    COUNTRY,
+    EVIDENCE_K,
+    HELDOUT_PATH,
+    HQ,
+    LIVES,
+    N_CITY,
+    N_CO,
+    N_PEOPLE,
+    QA,
+    SEEN_PATHS_TWOHOP,
+    StructDB,
+    TextStore,
+    WORKS,
+    build_world,
+    fact_doc,
+    make_question,
+    obj_key,
+    qa_tokens,
+    resolve_path,
+    sentence,
+)
 
 IGN = 0xFFFF
 
@@ -17,7 +44,8 @@ def load_rcl(path):
     n, T = int(h[2]), int(h[3])
     N = n * T
     off = 64
-    inp = np.frombuffer(raw, "<u2", N, off).reshape(n, T).astype(np.int64); off += 2 * N
+    inp = np.frombuffer(raw, "<u2", N, off).reshape(n, T).astype(np.int64)
+    off += 2 * N
     tgt = np.frombuffer(raw, "<u2", N, off).reshape(n, T).astype(np.int64)
     return inp, tgt
 
@@ -89,14 +117,21 @@ def build_seq(env: Env, arm: str, rng: random.Random, T: int, readout_rows: list
         if u is not None:
             rel, key, old, new, second = u
             if rng.random() < 0.5:
-                d0 = fact_doc(w, rng, w.facts, rng.randint(2, 6)); toks += d0; wts += [1.0] * len(d0)
-            s = sentence(w, rel, key, new, update=True); toks += s; wts += [0.0] * len(s)
+                d0 = fact_doc(w, rng, w.facts, rng.randint(2, 6))
+                toks += d0
+                wts += [1.0] * len(d0)
+            s = sentence(w, rel, key, new, update=True)
+            toks += s
+            wts += [0.0] * len(s)
             target_d = rng.randint(4, 850)
             start = len(toks)
             while len(toks) - start < target_d:
-                d1 = fact_doc(w, rng, w.facts, rng.randint(3, 12)); toks += d1; wts += [1.0] * len(d1)
+                d1 = fact_doc(w, rng, w.facts, rng.randint(3, 12))
+                toks += d1
+                wts += [1.0] * len(d1)
             overlay = {(rel, key): new}
-            facts = dict(w.facts); facts.update(overlay)
+            facts = dict(w.facts)
+            facts.update(overlay)
             path = (rel, None) if rng.random() < 0.5 else (rel, second)
             qa = make_question(w, rng, key, path, facts)
             ups.append((qa, overlay))
@@ -105,7 +140,9 @@ def build_seq(env: Env, arm: str, rng: random.Random, T: int, readout_rows: list
         if pending:
             qa, overlay = pending.pop()
         elif rng.random() < 0.45:
-            d = fact_doc(w, rng, w.facts, rng.randint(4, 12)); toks += d; wts += [1.0] * len(d)
+            d = fact_doc(w, rng, w.facts, rng.randint(4, 12))
+            toks += d
+            wts += [1.0] * len(d)
             continue
         else:
             qa, overlay = sample_train_qa(env, rng), None
@@ -114,15 +151,27 @@ def build_seq(env: Env, arm: str, rng: random.Random, T: int, readout_rows: list
         base = len(toks)
         if base + len(qt) > T + 1:
             d = fact_doc(w, rng, w.facts, 12)[: T + 1 - base]
-            toks += d; wts += [1.0] * len(d)
+            toks += d
+            wts += [1.0] * len(d)
             break
         toks += qt
-        wq = [0.0] * len(qt); wq[ansi + 1] = 4.0
+        wq = [0.0] * len(qt)
+        wq[ansi + 1] = 4.0
         wts += wq
         if ARMS[arm]["retrieval"] == "struct":
-            readout_rows.append((b, base + qend, base + qoff, len(qa.q_tokens), base + qoff + qa.ptr, qa.path[0],
-                                 0 if qa.path[1] is None else qa.path[1] + 1))
-    toks = toks[: T + 1]; wts = wts[: T + 1]
+            readout_rows.append(
+                (
+                    b,
+                    base + qend,
+                    base + qoff,
+                    len(qa.q_tokens),
+                    base + qoff + qa.ptr,
+                    qa.path[0],
+                    0 if qa.path[1] is None else qa.path[1] + 1,
+                )
+            )
+    toks = toks[: T + 1]
+    wts = wts[: T + 1]
     # wts[i] weights the prediction of toks[i] from toks[:i]
     return toks, wts
 
@@ -136,7 +185,9 @@ def sample_train_qa(env: Env, rng: random.Random) -> QA:
     if x < 0.48:
         if rng.random() < 0.5:
             return make_question(w, rng, ("co", CO0 + rng.randrange(N_CO)), (HQ, None), w.facts)
-        return make_question(w, rng, ("city", CITY0 + rng.randrange(N_CITY)), (COUNTRY, None), w.facts)
+        return make_question(
+            w, rng, ("city", CITY0 + rng.randrange(N_CITY)), (COUNTRY, None), w.facts
+        )
     if x < 0.78:
         p = rng.choice(env.A)
         return make_question(w, rng, ("P", p), rng.choice(SEEN_PATHS_TWOHOP), w.facts)
@@ -153,7 +204,7 @@ class Batcher:
         self.rng = random.Random(seed * 7919 + 17)
         # Each recall source: examples of length t <= T, packed T // t to a row.
         self.src = []
-        for pth in ([rcl_paths] if isinstance(rcl_paths, str) else rcl_paths):
+        for pth in [rcl_paths] if isinstance(rcl_paths, str) else rcl_paths:
             rin, rtg = load_rcl(pth)
             assert T % rin.shape[1] == 0
             order = list(range(len(rin)))
@@ -173,15 +224,19 @@ class Batcher:
                 t = rin.shape[1]
                 xs, ts = [], []
                 for _ in range(T // t):
-                    i = order[s[3] % len(order)]; s[3] += 1
-                    xs.append(rin[i]); ts.append(rtg[i])
+                    i = order[s[3] % len(order)]
+                    s[3] += 1
+                    xs.append(rin[i])
+                    ts.append(rtg[i])
                 X[b] = np.concatenate(xs)
                 tg = np.concatenate(ts)
                 Y[b] = np.where(tg == IGN, 0, tg)
-                Wt[b] = 3.0 * (tg != IGN).astype(np.float32)   # class 3 = recall target
+                Wt[b] = 3.0 * (tg != IGN).astype(np.float32)  # class 3 = recall target
             else:
                 toks, wts = build_seq(self.env, self.arm, self.rng, T, rows, b)
-                X[b] = toks[:T]; Y[b] = toks[1:]; Wt[b] = wts[1:]
+                X[b] = toks[:T]
+                Y[b] = toks[1:]
+                Wt[b] = wts[1:]
         rows = [r for r in rows if r[1] < T]
         return X, Y, Wt, rows
 
@@ -210,19 +265,36 @@ def build_eval(env: Env):
         add("onehop", make_question(w, rng, ("P", p), (rel, None), w.facts), prefix(rng))
     for _ in range(200):
         p = rng.choice([x for x in env.A if emp(x)])
-        add("twohop_seen", make_question(w, rng, ("P", p), rng.choice(SEEN_PATHS_TWOHOP), w.facts), prefix(rng))
+        add(
+            "twohop_seen",
+            make_question(w, rng, ("P", p), rng.choice(SEEN_PATHS_TWOHOP), w.facts),
+            prefix(rng),
+        )
     for _ in range(300):
         p = rng.choice([x for x in env.B if emp(x)])
-        add("twohop_unseen_entity", make_question(w, rng, ("P", p), rng.choice(SEEN_PATHS_TWOHOP), w.facts), prefix(rng))
+        add(
+            "twohop_unseen_entity",
+            make_question(w, rng, ("P", p), rng.choice(SEEN_PATHS_TWOHOP), w.facts),
+            prefix(rng),
+        )
     for _ in range(200):
         p = rng.randrange(N_PEOPLE)
-        add("twohop_unseen_path", make_question(w, rng, ("P", p), HELDOUT_PATH, w.facts), prefix(rng))
-    for tag, lo, hi in [("changed_near", 8, 64), ("changed_mid", 300, 700), ("changed_far", 1500, 2800)]:
+        add(
+            "twohop_unseen_path",
+            make_question(w, rng, ("P", p), HELDOUT_PATH, w.facts),
+            prefix(rng),
+        )
+    for tag, lo, hi in [
+        ("changed_near", 8, 64),
+        ("changed_mid", 300, 700),
+        ("changed_far", 1500, 2800),
+    ]:
         for _ in range(150):
             p = rng.choice(env.B)
             rel, key, old, new, second = pick_update(env, rng, p)
             overlay = {(rel, key): new}
-            facts = dict(w.facts); facts.update(overlay)
+            facts = dict(w.facts)
+            facts.update(overlay)
             path = (rel, None) if rng.random() < 0.5 else (rel, second)
             qa = make_question(w, rng, key, path, facts)
             stale, _ = resolve_path(w.facts, key, path[0], path[1])
@@ -238,9 +310,19 @@ def build_eval(env: Env):
         add("abstain_unknown", make_question(w, rng, ("U", nm), path, w.facts), prefix(rng))
     for p in env.B:
         if not emp(p):
-            add("abstain_missing", make_question(w, rng, ("P", p), (WORKS, HQ), w.facts), prefix(rng))
+            add(
+                "abstain_missing",
+                make_question(w, rng, ("P", p), (WORKS, HQ), w.facts),
+                prefix(rng),
+            )
     return items
 
 
-RCL_EVAL = [("passkey_T1024", 200), ("passkey_T2048", 200), ("passkey_T4096", 200), ("kv4_T512", 200),
-            ("kv8_T1024", 200), ("value_swap_T1024", 200)]
+RCL_EVAL = [
+    ("passkey_T1024", 200),
+    ("passkey_T2048", 200),
+    ("passkey_T4096", 200),
+    ("kv4_T512", 200),
+    ("kv8_T1024", 200),
+    ("value_swap_T1024", 200),
+]

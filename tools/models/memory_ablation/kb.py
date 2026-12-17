@@ -11,6 +11,7 @@ Token layout (vocab 1024):
   600-699   first names, 700-799 last names (a person is a first + last pair)
   800-859   cities, 860-871 countries, 880-959 companies
 """
+
 from __future__ import annotations
 
 import math
@@ -23,23 +24,31 @@ from dataclasses import dataclass, field
 VOCAB = 1024
 PAD, BOS, EOS = 0, 1, 2
 Q, QEND, EVID, EVEND, ANS, ABSTAIN, REC, NOREC, UPD, DOT, COMMA, DOCSEP = range(512, 524)
-R_TOK = [524, 525, 526, 527, 528]          # lives, born, works, hq, country (record relation tokens)
+R_TOK = [524, 525, 526, 527, 528]  # lives, born, works, hq, country (record relation tokens)
 R_ALIAS = 529
 LIVES, BORN, WORKS, HQ, COUNTRY = range(5)
 REL_NAMES = ["lives_in", "born_in", "works_for", "hq_in", "in_country"]
 # subject type and object type of each relation
-REL_SIG = {LIVES: ("P", "city"), BORN: ("P", "city"), WORKS: ("P", "co"), HQ: ("co", "city"), COUNTRY: ("city", "ctry")}
+REL_SIG = {
+    LIVES: ("P", "city"),
+    BORN: ("P", "city"),
+    WORKS: ("P", "co"),
+    HQ: ("co", "city"),
+    COUNTRY: ("city", "ctry"),
+}
 
-WORDS = ("where does live what is 's home city which based in was born the birth of who employs company work "
-         "for employer country located has headquarters now moved to joined asked by asks : ? a also called "
-         "works lives place firm resides from hometown").split()
+WORDS = (
+    "where does live what is 's home city which based in was born the birth of who employs company work "
+    "for employer country located has headquarters now moved to joined asked by asks : ? a also called "
+    "works lives place firm resides from hometown"
+).split()
 W = {w: 540 + i for i, w in enumerate(WORDS)}
 assert 540 + len(WORDS) <= 600
 
 FIRST0, LAST0, CITY0, CTRY0, CO0 = 600, 700, 800, 860, 880
 N_FIRST, N_LAST, N_CITY, N_CTRY, N_CO = 100, 100, 60, 12, 80
 WORLD_SEED = 4242
-N_PEOPLE, N_GROUP_A = 1200, 800            # group A: two-hop questions seen in training; group B: held out
+N_PEOPLE, N_GROUP_A = 1200, 800  # group A: two-hop questions seen in training; group B: held out
 P_EMPLOYED, P_ALIAS = 0.85, 0.15
 N_UNKNOWN_TRAIN, N_UNKNOWN_TEST = 300, 300
 
@@ -50,25 +59,46 @@ def words(s: str) -> list[int]:
 
 # Question templates per path (r1, r2 or None). {X} is the subject mention.
 TEMPLATES = {
-    (LIVES, None): ["where does {X} live ?", "what is {X} 's home city ?", "which city is {X} based in ?"],
-    (BORN, None): ["where was {X} born ?", "what is the birth city of {X} ?", "what is {X} 's hometown ?"],
-    (WORKS, None): ["who employs {X} ?", "which company does {X} work for ?", "what is {X} 's employer ?"],
+    (LIVES, None): [
+        "where does {X} live ?",
+        "what is {X} 's home city ?",
+        "which city is {X} based in ?",
+    ],
+    (BORN, None): [
+        "where was {X} born ?",
+        "what is the birth city of {X} ?",
+        "what is {X} 's hometown ?",
+    ],
+    (WORKS, None): [
+        "who employs {X} ?",
+        "which company does {X} work for ?",
+        "what is {X} 's employer ?",
+    ],
     (HQ, None): ["where is {X} based ?", "which city has the headquarters of {X} ?"],
     (COUNTRY, None): ["which country is {X} in ?", "where is the city {X} located ?"],
-    (LIVES, COUNTRY): ["which country does {X} live in ?", "what is the country of {X} 's home city ?"],
-    (WORKS, HQ): ["which city is {X} 's employer based in ?", "where is the company of {X} based ?"],
+    (LIVES, COUNTRY): [
+        "which country does {X} live in ?",
+        "what is the country of {X} 's home city ?",
+    ],
+    (WORKS, HQ): [
+        "which city is {X} 's employer based in ?",
+        "where is the company of {X} based ?",
+    ],
     (BORN, COUNTRY): ["which country was {X} born in ?", "what is the birth country of {X} ?"],
-    (HQ, COUNTRY): ["which country is the firm {X} based in ?", "what is the country of {X} 's headquarters ?"],
+    (HQ, COUNTRY): [
+        "which country is the firm {X} based in ?",
+        "what is the country of {X} 's headquarters ?",
+    ],
 }
-SEEN_PATHS_TWOHOP = [(LIVES, COUNTRY), (WORKS, HQ)]   # person two-hop paths trained on group A only
-HELDOUT_PATH = (BORN, COUNTRY)                        # never asked in training
+SEEN_PATHS_TWOHOP = [(LIVES, COUNTRY), (WORKS, HQ)]  # person two-hop paths trained on group A only
+HELDOUT_PATH = (BORN, COUNTRY)  # never asked in training
 
 
 @dataclass
 class World:
-    people: list = field(default_factory=list)       # (first, last) canonical name tokens
-    alias: dict = field(default_factory=dict)        # person -> (first, last) alias tokens
-    facts: dict = field(default_factory=dict)        # (rel, subject_key) -> object token
+    people: list = field(default_factory=list)  # (first, last) canonical name tokens
+    alias: dict = field(default_factory=dict)  # person -> (first, last) alias tokens
+    facts: dict = field(default_factory=dict)  # (rel, subject_key) -> object token
     group_a: set = field(default_factory=set)
     unknown_train: list = field(default_factory=list)
     unknown_test: list = field(default_factory=list)
@@ -89,12 +119,14 @@ def build_world(seed: int = WORLD_SEED) -> World:
         if r.random() < P_ALIAS:
             w.alias[p] = pairs[taken]
             taken += 1
-    w.unknown_train = pairs[taken: taken + N_UNKNOWN_TRAIN]
+    w.unknown_train = pairs[taken : taken + N_UNKNOWN_TRAIN]
     taken += N_UNKNOWN_TRAIN
-    w.unknown_test = pairs[taken: taken + N_UNKNOWN_TEST]
+    w.unknown_test = pairs[taken : taken + N_UNKNOWN_TEST]
     w.group_a = set(range(N_GROUP_A))
     for c in range(N_CITY):
-        w.facts[(COUNTRY, ("city", CITY0 + c))] = CTRY0 + (c % N_CTRY if c < 2 * N_CTRY else r.randrange(N_CTRY))
+        w.facts[(COUNTRY, ("city", CITY0 + c))] = CTRY0 + (
+            c % N_CTRY if c < 2 * N_CTRY else r.randrange(N_CTRY)
+        )
     for co in range(N_CO):
         w.facts[(HQ, ("co", CO0 + co))] = CITY0 + r.randrange(N_CITY)
     for p in range(N_PEOPLE):
@@ -156,7 +188,10 @@ def alias_sentence(w: World, p: int) -> list[int]:
 
 def all_sentences(w: World, facts: dict) -> list[tuple]:
     """(token list, fact id) for every fact and alias. Fact id = (rel, subject_key) or ('alias', p)."""
-    out = [(sentence(w, rel, key, obj), (rel, key)) for (rel, key), obj in sorted(facts.items(), key=lambda kv: (kv[0][0], kv[0][1]))]
+    out = [
+        (sentence(w, rel, key, obj), (rel, key))
+        for (rel, key), obj in sorted(facts.items(), key=lambda kv: (kv[0][0], kv[0][1]))
+    ]
     out += [(alias_sentence(w, p), ("alias", p)) for p in sorted(w.alias)]
     return out
 
@@ -237,8 +272,10 @@ class TextStore:
         self.post = defaultdict(list)
         self.dl = {}
         for fid, toks in self.docs.items():
-            tf = Counter(t for t in toks if t >= FIRST0)        # content tokens only (names, places, firms)
-            tf.update(t for t in toks if 540 <= t < 600)        # and words
+            tf = Counter(
+                t for t in toks if t >= FIRST0
+            )  # content tokens only (names, places, firms)
+            tf.update(t for t in toks if 540 <= t < 600)  # and words
             self.dl[fid] = sum(tf.values())
             for t, c in tf.items():
                 self.post[t].append((fid, c))
@@ -268,18 +305,25 @@ class TextStore:
 # ----------------------------------------------------------------------------- episodes
 @dataclass
 class QA:
-    subj: tuple            # subject key, or ("U", (first,last)) for an unknown person
-    mention: tuple         # tokens used in the question to name the subject
-    path: tuple            # (r1, r2 or None)
-    answer: int            # answer token or ABSTAIN
-    q_tokens: list         # question tokens (between Q and QEND)
-    ptr: int               # index in q_tokens of the subject mention's first token
-    stale: int | None = None   # the pre-update answer for changed-fact items
+    subj: tuple  # subject key, or ("U", (first,last)) for an unknown person
+    mention: tuple  # tokens used in the question to name the subject
+    path: tuple  # (r1, r2 or None)
+    answer: int  # answer token or ABSTAIN
+    q_tokens: list  # question tokens (between Q and QEND)
+    ptr: int  # index in q_tokens of the subject mention's first token
+    stale: int | None = None  # the pre-update answer for changed-fact items
     tag: str = ""
 
 
-def make_question(w: World, rng: random.Random, subj: tuple, path: tuple, facts: dict, use_alias=None,
-                  distractor=None) -> QA:
+def make_question(
+    w: World,
+    rng: random.Random,
+    subj: tuple,
+    path: tuple,
+    facts: dict,
+    use_alias=None,
+    distractor=None,
+) -> QA:
     if subj[0] == "U":
         mention = subj[1]
     elif subj[0] == "P":

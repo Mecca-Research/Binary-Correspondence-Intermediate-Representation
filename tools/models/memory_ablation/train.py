@@ -1,5 +1,6 @@
 """Train one arm of the 4.8M memory ablation with one seed. Usage:
-  python train.py --arm plain|memory|struct|both|text --seed 101 --steps 700 --out runs/"""
+python train.py --arm plain|memory|struct|both|text --seed 101 --steps 700 --out runs/"""
+
 from __future__ import annotations
 
 import argparse
@@ -15,7 +16,11 @@ import torch
 import torch.nn.functional as F
 
 from data import Batcher, Env
-R0_DIR = os.environ.get("BAKEOFF_DATA", "/mnt/project-files/modular-ai/bakeoff-data") + "/recall/r0_train"
+
+R0_DIR = (
+    os.environ.get("BAKEOFF_DATA", "/mnt/project-files/modular-ai/bakeoff-data")
+    + "/recall/r0_train"
+)
 from kb import ARMS, VOCAB
 from model import Cfg, Model, n_params
 
@@ -31,7 +36,12 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--out", default="runs")
     ap.add_argument("--no-compile", action="store_true")
-    ap.add_argument("--p-recall", type=float, default=0.35, help="share of rows drawn from the recall streams (1.0 = continuity track)")
+    ap.add_argument(
+        "--p-recall",
+        type=float,
+        default=0.35,
+        help="share of rows drawn from the recall streams (1.0 = continuity track)",
+    )
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
@@ -42,19 +52,34 @@ def main():
     model = Model(cfg)
     fwd = model if a.no_compile else torch.compile(model)
     env = Env()
-    batcher = Batcher(env, a.arm, a.seed, a.time, a.batch, [f"data/r0mix_T{a.time}_s{a.seed}.rcl", f"{R0_DIR}/r0_train_T256_s{a.seed}.rcl"],
-                      p_recall=a.p_recall)
+    batcher = Batcher(
+        env,
+        a.arm,
+        a.seed,
+        a.time,
+        a.batch,
+        [f"data/r0mix_T{a.time}_s{a.seed}.rcl", f"{R0_DIR}/r0_train_T256_s{a.seed}.rcl"],
+        p_recall=a.p_recall,
+    )
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and "emb" not in n]
     other = [p for n, p in model.named_parameters() if not (p.dim() >= 2 and "emb" not in n)]
-    opt = torch.optim.AdamW([{"params": decay, "weight_decay": 0.1}, {"params": other, "weight_decay": 0.0}],
-                            lr=a.lr, betas=(0.9, 0.95))
+    opt = torch.optim.AdamW(
+        [{"params": decay, "weight_decay": 0.1}, {"params": other, "weight_decay": 0.0}],
+        lr=a.lr,
+        betas=(0.9, 0.95),
+    )
     warm = max(1, a.steps // 20)
     log = []
     t_wall0, t_cpu0 = time.time(), time.process_time()
     data_s = 0.0
     compile_s = None
     for step in range(a.steps):
-        lr = a.lr * (step + 1) / warm if step < warm else a.lr * (0.1 + 0.45 * (1 + math.cos(math.pi * (step - warm) / max(1, a.steps - warm))))
+        lr = (
+            a.lr * (step + 1) / warm
+            if step < warm
+            else a.lr
+            * (0.1 + 0.45 * (1 + math.cos(math.pi * (step - warm) / max(1, a.steps - warm))))
+        )
         for g in opt.param_groups:
             g["lr"] = lr
         td = time.time()
@@ -82,8 +107,21 @@ def main():
             pos = torch.arange(T)
             qmask = (pos[None, :] >= r[:, 2:3]) & (pos[None, :] < (r[:, 2:3] + r[:, 3:4]))
             ptr, l1, l2 = model.readout(h.float(), r[:, 0], r[:, 1], qmask)
-            rl = F.cross_entropy(ptr, r[:, 4]) + F.cross_entropy(l1, r[:, 5]) + F.cross_entropy(l2, r[:, 6])
-            racc = ((ptr.argmax(-1) == r[:, 4]) & (l1.argmax(-1) == r[:, 5]) & (l2.argmax(-1) == r[:, 6])).float().mean().item()
+            rl = (
+                F.cross_entropy(ptr, r[:, 4])
+                + F.cross_entropy(l1, r[:, 5])
+                + F.cross_entropy(l2, r[:, 6])
+            )
+            racc = (
+                (
+                    (ptr.argmax(-1) == r[:, 4])
+                    & (l1.argmax(-1) == r[:, 5])
+                    & (l2.argmax(-1) == r[:, 6])
+                )
+                .float()
+                .mean()
+                .item()
+            )
         total = loss + rl
         opt.zero_grad(set_to_none=True)
         total.backward()
@@ -92,21 +130,47 @@ def main():
         if step == 0:
             compile_s = time.time() - ts
         if step % 25 == 0 or step == a.steps - 1:
-            rec = dict(step=step, loss=round(loss.item(), 4), **{k: round(v.item(), 4) for k, v in parts.items()}, readout_loss=round(rl.item(), 4), readout_acc=racc,
-                       grad_norm=round(gn, 3), lr=lr, wall_s=round(time.time() - t_wall0, 1))
+            rec = dict(
+                step=step,
+                loss=round(loss.item(), 4),
+                **{k: round(v.item(), 4) for k, v in parts.items()},
+                readout_loss=round(rl.item(), 4),
+                readout_acc=racc,
+                grad_norm=round(gn, 3),
+                lr=lr,
+                wall_s=round(time.time() - t_wall0, 1),
+            )
             log.append(rec)
             print(json.dumps(rec), flush=True)
     wall = time.time() - t_wall0
     cpu = time.process_time() - t_cpu0
     tokens = a.steps * a.batch * a.time
     torch.save(model.state_dict(), f"{a.out}/{tag}.pt")
-    meta = dict(arm=a.arm, seed=a.seed, steps=a.steps, batch=a.batch, time=a.time, tokens=tokens, lr=a.lr, p_recall=a.p_recall,
-                params=n_params(model), cfg=cfg.__dict__, train_wall_s=wall, train_cpu_s=cpu,
-                first_step_s_incl_compile=compile_s, data_gen_s=data_s,
-                tok_per_s_excl_first=tokens * (a.steps - 1) / a.steps / max(1e-9, wall - (compile_s or 0)),
-                peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, threads=a.threads,
-                torch=torch.__version__, host=platform.processor() or platform.machine(), log=log)
-    json.dump(meta, open(f"{a.out}/{tag}.train.json", "w", encoding="utf-8", newline="\n"), indent=1)
+    meta = dict(
+        arm=a.arm,
+        seed=a.seed,
+        steps=a.steps,
+        batch=a.batch,
+        time=a.time,
+        tokens=tokens,
+        lr=a.lr,
+        p_recall=a.p_recall,
+        params=n_params(model),
+        cfg=cfg.__dict__,
+        train_wall_s=wall,
+        train_cpu_s=cpu,
+        first_step_s_incl_compile=compile_s,
+        data_gen_s=data_s,
+        tok_per_s_excl_first=tokens * (a.steps - 1) / a.steps / max(1e-9, wall - (compile_s or 0)),
+        peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        threads=a.threads,
+        torch=torch.__version__,
+        host=platform.processor() or platform.machine(),
+        log=log,
+    )
+    json.dump(
+        meta, open(f"{a.out}/{tag}.train.json", "w", encoding="utf-8", newline="\n"), indent=1
+    )
 
 
 if __name__ == "__main__":

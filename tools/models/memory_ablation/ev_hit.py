@@ -1,10 +1,13 @@
 """Evidence hit rate per test tag: does the arm's evidence (k=4) contain the answer token, and every hop record?
 For struct this uses the gold mention and path (oracle readouts), so it measures the store, not the readouts."""
+
 import json, random, sys
 from collections import defaultdict
 from data import Env, build_eval
 from kb import ABSTAIN, resolve_path
-env = Env(); items = build_eval(env)
+
+env = Env()
+items = build_eval(env)
 out = {}
 for arm in ("text", "struct"):
     hit = defaultdict(lambda: [0, 0, 0])
@@ -22,8 +25,15 @@ for arm in ("text", "struct"):
         h[1] += qa.answer in ev
         if qa.stale is not None:
             h[2] += qa.stale in ev
-    out[arm] = {t: dict(n=v[0], answer_in_evidence=round(v[1] / v[0], 3),
-                       stale_in_evidence=round(v[2] / v[0], 3)) for t, v in hit.items()}
+    out[arm] = {
+        t: dict(
+            n=v[0],
+            answer_in_evidence=round(v[1] / v[0], 3),
+            stale_in_evidence=round(v[2] / v[0], 3),
+        )
+        for t, v in hit.items()
+    }
 json.dump(out, open("runs/evidence_hit.json", "w", encoding="utf-8", newline="\n"), indent=1)
 for arm, d in out.items():
-    print(arm); [print("  ", t, v) for t, v in d.items()]
+    print(arm)
+    [print("  ", t, v) for t, v in d.items()]

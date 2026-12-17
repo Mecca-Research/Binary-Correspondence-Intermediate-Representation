@@ -1,5 +1,6 @@
 """Score one trained arm/seed on the frozen tests (weights fixed). Usage:
-  python evaluate.py --arm both --seed 101 --runs runs"""
+python evaluate.py --arm both --seed 101 --runs runs"""
+
 from __future__ import annotations
 
 import argparse
@@ -17,7 +18,9 @@ from data import IGN, RCL_EVAL, Env, build_eval, load_rcl
 from kb import ABSTAIN, ARMS, REL_NAMES, FIRST0, LAST0, PAD, QEND, REC, VOCAB, qa_tokens, Q
 from model import Cfg, Model
 
-RCL_DIR = os.environ.get("BAKEOFF_DATA", "/mnt/project-files/modular-ai/bakeoff-data") + "/recall/eval"
+RCL_DIR = (
+    os.environ.get("BAKEOFF_DATA", "/mnt/project-files/modular-ai/bakeoff-data") + "/recall/eval"
+)
 
 
 def batches(idx_len, max_tokens):
@@ -58,14 +61,19 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--cont-only", action="store_true", help="continuity track: recall sets only")
-    ap.add_argument("--shuffle-evidence", action="store_true",
-                    help="struct arms: shuffle the order of the returned records at test time (probe for position use)")
+    ap.add_argument(
+        "--shuffle-evidence",
+        action="store_true",
+        help="struct arms: shuffle the order of the returned records at test time (probe for position use)",
+    )
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     tag = f"{a.arm}_s{a.seed}"
     out_tag = tag + (".shuf" if a.shuffle_evidence else "")
     spec = ARMS[a.arm]
-    model = Model(Cfg(vocab=VOCAB, ff=480, memory=spec["memory"], readouts=spec["retrieval"] == "struct"))
+    model = Model(
+        Cfg(vocab=VOCAB, ff=480, memory=spec["memory"], readouts=spec["retrieval"] == "struct")
+    )
     model.load_state_dict(torch.load(f"{a.runs}/{tag}.pt"))
     model.eval()
     env = Env()
@@ -81,13 +89,16 @@ def main():
     if spec["retrieval"] == "struct":
         seqs = [it["prefix"] + [Q] + it["qa"].q_tokens + [QEND] for it in items]
         t0 = time.process_time()
+
         def ro(i, h, _lg):
             L = len(seqs[i])
             qstart = L - 1 - len(items[i]["qa"].q_tokens)
             qmask = torch.zeros(1, L, dtype=torch.bool)
-            qmask[0, qstart: L - 1] = True
+            qmask[0, qstart : L - 1] = True
             with torch.no_grad():
-                ptr, l1, l2 = model.readout(h.float()[None], torch.tensor([0]), torch.tensor([L - 1]), qmask)
+                ptr, l1, l2 = model.readout(
+                    h.float()[None], torch.tensor([0]), torch.tensor([L - 1]), qmask
+                )
             return int(ptr.argmax(-1)) - qstart, int(l1.argmax(-1)), int(l2.argmax(-1))
 
         outs = run(model, seqs, ro)
@@ -95,7 +106,13 @@ def main():
             qa = it["qa"]
             toks = qa.q_tokens
             t = toks[p]
-            mention = (t, toks[p + 1]) if FIRST0 <= t < FIRST0 + 100 and p + 1 < len(toks) and LAST0 <= toks[p + 1] < LAST0 + 100 else (t,)
+            mention = (
+                (t, toks[p + 1])
+                if FIRST0 <= t < FIRST0 + 100
+                and p + 1 < len(toks)
+                and LAST0 <= toks[p + 1] < LAST0 + 100
+                else (t,)
+            )
             preds[i] = (mention, (r1, None if r2 == 0 else r2 - 1))
         t_pass1 = time.process_time() - t0
         # attribute pass-1 time by token share
@@ -113,7 +130,7 @@ def main():
             ev = env.evidence(a.arm, qa, it["overlay"], rng, mention=preds[i][0], path=preds[i][1])
             if a.shuffle_evidence:
                 cut = [j for j, t in enumerate(ev) if t == REC] + [len(ev)]
-                recs = [ev[cut[j]:cut[j + 1]] for j in range(len(cut) - 1)]
+                recs = [ev[cut[j] : cut[j + 1]] for j in range(len(cut) - 1)]
                 rng.shuffle(recs)
                 ev = [t for r in recs for t in r]
         else:
@@ -149,14 +166,21 @@ def main():
     kb = {}
     for t, d in per.items():
         n = d["n"]
-        kb[t] = dict(n=int(n), acc=d["correct"] / n, abstain_rate=d["abstain"] / n,
-                     cpu_ms_per_q=1000 * cpu[t] / n, retrieval_cpu_ms_per_q=1000 * retr_cpu[t] / n)
+        kb[t] = dict(
+            n=int(n),
+            acc=d["correct"] / n,
+            abstain_rate=d["abstain"] / n,
+            cpu_ms_per_q=1000 * cpu[t] / n,
+            retrieval_cpu_ms_per_q=1000 * retr_cpu[t] / n,
+        )
         if "stale" in d:
             kb[t]["stale_rate"] = d["stale"] / n
         if "link_ok" in d:
             kb[t]["link_acc"] = d["link_ok"] / n
             kb[t]["path_acc"] = d["path_ok"] / n
-        kb[t]["by_path"] = {pk: dict(n=v[0], acc=v[1] / v[0]) for pk, v in sorted(by_path[t].items())}
+        kb[t]["by_path"] = {
+            pk: dict(n=v[0], acc=v[1] / v[0]) for pk, v in sorted(by_path[t].items())
+        }
     res["kb"] = kb
 
     # continuity (recall sets from the bake-off data), no evidence for any arm
@@ -167,19 +191,30 @@ def main():
             n = n // 5
         inp, tgt = inp[:n], tgt[:n]
         t0 = time.process_time()
-        outs = run(model, [list(r) for r in inp], lambda i, h, lg: lg.argmax(-1).numpy(), max_tokens=8192)
+        outs = run(
+            model, [list(r) for r in inp], lambda i, h, lg: lg.argmax(-1).numpy(), max_tokens=8192
+        )
         el = time.process_time() - t0
         tok_ok = tok_n = ex_ok = 0
         for r, p in enumerate(outs):
             m = tgt[r] != IGN
             ok = p[m] == tgt[r][m]
-            tok_ok += ok.sum(); tok_n += m.sum(); ex_ok += ok.all()
-        cont[name] = dict(n=int(n), token_acc=float(tok_ok / tok_n), exact=float(ex_ok / n), cpu_ms_per_seq=1000 * el / n)
+            tok_ok += ok.sum()
+            tok_n += m.sum()
+            ex_ok += ok.all()
+        cont[name] = dict(
+            n=int(n),
+            token_acc=float(tok_ok / tok_n),
+            exact=float(ex_ok / n),
+            cpu_ms_per_seq=1000 * el / n,
+        )
     res["continuity"] = cont
     res["eval_peak_rss_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     res["struct_db"] = dict(build_cpu_ms=1000 * env.db.build_cpu_s, bytes=env.db.bytes)
     res["text_store"] = dict(build_cpu_ms=1000 * env.ts.build_cpu_s, bytes=env.ts.bytes)
-    json.dump(res, open(f"{a.runs}/{out_tag}.eval.json", "w", encoding="utf-8", newline="\n"), indent=1)
+    json.dump(
+        res, open(f"{a.runs}/{out_tag}.eval.json", "w", encoding="utf-8", newline="\n"), indent=1
+    )
     print(json.dumps({k: {t: round(v["acc"], 3) for t, v in res["kb"].items()} for k in ["kb"]}))
     print(json.dumps({t: round(v["exact"], 3) for t, v in cont.items()}))
 

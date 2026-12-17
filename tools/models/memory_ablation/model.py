@@ -5,6 +5,7 @@ plus two optional additions:
   * two explicit readouts for structured retrieval: an entity pointer over question tokens
     and a compositional relation-path classifier (hop 1, hop 2 or NONE).
 Exact joins happen outside the model (kb.py)."""
+
 from __future__ import annotations
 
 import math
@@ -20,20 +21,20 @@ class Cfg:
     vocab: int = 1280
     d: int = 224
     layers: int = 8
-    pattern: str = "GGGAGGGA"        # G = gated DeltaNet, A = global NoPE softmax attention
+    pattern: str = "GGGAGGGA"  # G = gated DeltaNet, A = global NoPE softmax attention
     heads: int = 4
     ff: int = 512
     chunk: int = 64
-    memory: bool = False             # Titans deep memory branch
-    mem_layer: int = 5               # block that carries the memory branch
+    memory: bool = False  # Titans deep memory branch
+    mem_layer: int = 5  # block that carries the memory branch
     mem_heads: int = 2
     mem_dim: int = 64
     mem_hidden: int = 128
     mem_chunk: int = 64
     mem_lr_max: float = 0.5
-    readouts: bool = False           # structured-retrieval readouts
+    readouts: bool = False  # structured-retrieval readouts
     n_rel: int = 5
-    canon: bool = True               # Canon-A: causal depthwise conv (k=4) on each block's mixer input
+    canon: bool = True  # Canon-A: causal depthwise conv (k=4) on each block's mixer input
 
 
 class RMSNorm(nn.Module):
@@ -43,7 +44,9 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x):
-        return x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + self.eps).to(x.dtype) * self.w
+        return (
+            x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + self.eps).to(x.dtype) * self.w
+        )
 
 
 def gdn_chunk(q, k, v, g, beta, C):
@@ -68,18 +71,21 @@ def gdn_chunk(q, k, v, g, beta, C):
     L = L.masked_fill(low_incl, 0.0) if False else torch.tril(L, -1)
     eye = torch.eye(C, dtype=q.dtype, device=q.device)
     Tinv = torch.linalg.solve_triangular(eye + L, eye.expand_as(L), upper=False, unitriangular=True)
-    u = Tinv @ vb                                     # (B,H,N,C,D)
+    u = Tinv @ vb  # (B,H,N,C,D)
     w = Tinv @ (kb * g.exp()[..., None])
     S = q.new_zeros(B, H, D, D)
     outs = []
-    qk_all = (q @ k.transpose(-1, -2)) * dmask        # causal incl diag
+    qk_all = (q @ k.transpose(-1, -2)) * dmask  # causal incl diag
     for n in range(N):
         gn = g[:, :, n]
         vnew = u[:, :, n] - w[:, :, n] @ S
         o = (q[:, :, n] * gn.exp()[..., None]) @ S + qk_all[:, :, n] @ vnew
         outs.append(o)
         glast = gn[..., -1]
-        S = S * glast.exp()[..., None, None] + (k[:, :, n] * (glast[..., None] - gn).exp()[..., None]).transpose(-1, -2) @ vnew
+        S = (
+            S * glast.exp()[..., None, None]
+            + (k[:, :, n] * (glast[..., None] - gn).exp()[..., None]).transpose(-1, -2) @ vnew
+        )
     o = torch.stack(outs, 2).reshape(B, H, N * C, D)
     return o[:, :, :T]
 
@@ -144,16 +150,22 @@ class NeuralMemory(nn.Module):
 
     def __init__(self, c: Cfg):
         super().__init__()
-        self.Hm, self.Dm, self.Hh, self.C, self.lr_max = c.mem_heads, c.mem_dim, c.mem_hidden, c.mem_chunk, c.mem_lr_max
+        self.Hm, self.Dm, self.Hh, self.C, self.lr_max = (
+            c.mem_heads,
+            c.mem_dim,
+            c.mem_hidden,
+            c.mem_chunk,
+            c.mem_lr_max,
+        )
         inner = self.Hm * self.Dm
         self.qkv = nn.Linear(c.d, 3 * inner, bias=False)
-        self.gates = nn.Linear(c.d, 3 * self.Hm, bias=True)    # theta, eta, alpha
+        self.gates = nn.Linear(c.d, 3 * self.Hm, bias=True)  # theta, eta, alpha
         with torch.no_grad():
-            self.gates.bias.view(3, self.Hm)[1].fill_(2.0)      # momentum ~0.88
-            self.gates.bias.view(3, self.Hm)[2].fill_(-4.0)     # forget ~0.02
+            self.gates.bias.view(3, self.Hm)[1].fill_(2.0)  # momentum ~0.88
+            self.gates.bias.view(3, self.Hm)[2].fill_(-4.0)  # forget ~0.02
         self.W1_0 = nn.Parameter(torch.randn(self.Hm, self.Dm, self.Hh) / math.sqrt(self.Dm))
         self.W2_0 = nn.Parameter(torch.zeros(self.Hm, self.Hh, self.Dm))
-        self.max1 = 4.0 * math.sqrt(self.Hh)      # about 4x the initial Frobenius norm of W1
+        self.max1 = 4.0 * math.sqrt(self.Hh)  # about 4x the initial Frobenius norm of W1
         self.max2 = 4.0 * math.sqrt(self.Hh)
         self.norm = RMSNorm(self.Dm)
         self.o = nn.Linear(inner, c.d, bias=False)
@@ -164,16 +176,16 @@ class NeuralMemory(nn.Module):
     def forward(self, x):
         B, T, d = x.shape
         Hm, Dm, C = self.Hm, self.Dm, self.C
-        q, k, v = self.qkv(x).float().view(B, T, 3, Hm, Dm).permute(2, 0, 3, 1, 4)   # (B,Hm,T,Dm)
+        q, k, v = self.qkv(x).float().view(B, T, 3, Hm, Dm).permute(2, 0, 3, 1, 4)  # (B,Hm,T,Dm)
         q = F.normalize(q, dim=-1)
         k = F.normalize(k, dim=-1)
         v = F.normalize(v, dim=-1)
-        th, et, al = self.gates(x).float().view(B, T, 3, Hm).permute(2, 0, 3, 1)       # (B,Hm,T)
+        th, et, al = self.gates(x).float().view(B, T, 3, Hm).permute(2, 0, 3, 1)  # (B,Hm,T)
         theta = torch.sigmoid(th) * self.lr_max
         pad = (C - T % C) % C
         if pad:
             q, k, v = (F.pad(z, (0, 0, 0, pad)) for z in (q, k, v))
-            theta = F.pad(theta, (0, pad))            # padded tokens write nothing
+            theta = F.pad(theta, (0, pad))  # padded tokens write nothing
             et = F.pad(et, (0, pad), value=0.0)
             al = F.pad(al, (0, pad), value=-30.0)
         N = q.shape[2] // C
@@ -193,10 +205,12 @@ class NeuralMemory(nn.Module):
         for n in range(N):
             sl = slice(n * C, (n + 1) * C)
             qn, kn, vn = q[:, :, sl], k[:, :, sl], v[:, :, sl]
-            reads.append(qn + F.silu(qn @ W1) @ W2)                 # read with M_{c-1}
+            reads.append(qn + F.silu(qn @ W1) @ W2)  # read with M_{c-1}
             h = kn @ W1
             a = F.silu(h)
-            err = (2.0 / C) * (kn + a @ W2 - vn) * theta[:, :, sl, None]  # d mean-loss / d y, weighted
+            err = (
+                (2.0 / C) * (kn + a @ W2 - vn) * theta[:, :, sl, None]
+            )  # d mean-loss / d y, weighted
             gW2 = a.transpose(-1, -2) @ err
             sg = torch.sigmoid(h)
             dh = (err @ W2.transpose(-1, -2)) * (sg * (1 + h * (1 - sg)))
@@ -204,7 +218,9 @@ class NeuralMemory(nn.Module):
             # Stabilisers: clip each chunk's inner gradient to unit Frobenius norm per head, cap momentum
             # at 0.9, and keep the fast weights inside a fixed norm ball. Without them the recall-only run
             # diverged to NaN by step 100.
-            gn = torch.sqrt((gW1 ** 2).sum((-1, -2), keepdim=True) + (gW2 ** 2).sum((-1, -2), keepdim=True))
+            gn = torch.sqrt(
+                (gW1**2).sum((-1, -2), keepdim=True) + (gW2**2).sum((-1, -2), keepdim=True)
+            )
             sc = 1.0 / torch.clamp(gn, min=1.0)
             gW1, gW2 = gW1 * sc, gW2 * sc
             eta = 0.9 * torch.sigmoid(et[:, :, sl].mean(-1))[..., None, None]
@@ -217,7 +233,7 @@ class NeuralMemory(nn.Module):
 
     @staticmethod
     def _ball(W, r):
-        n = torch.sqrt((W ** 2).sum((-1, -2), keepdim=True) + 1e-12)
+        n = torch.sqrt((W**2).sum((-1, -2), keepdim=True) + 1e-12)
         return W * (r / torch.clamp(n, min=r)).clamp(max=1.0)
 
 
@@ -272,7 +288,9 @@ class Model(nn.Module):
         self.c = c
         self.emb = nn.Embedding(c.vocab, c.d)
         nn.init.normal_(self.emb.weight, std=0.02)
-        self.blocks = nn.ModuleList(Block(c, kind, c.memory and i == c.mem_layer) for i, kind in enumerate(c.pattern))
+        self.blocks = nn.ModuleList(
+            Block(c, kind, c.memory and i == c.mem_layer) for i, kind in enumerate(c.pattern)
+        )
         self.norm = RMSNorm(c.d)
         if c.readouts:
             self.ptr_q = nn.Linear(c.d, c.d, bias=False)
@@ -294,7 +312,7 @@ class Model(nn.Module):
     def readout(self, h, qend_b, qend_t, qmask):
         """h: (B,T,d). qend_b/qend_t: index of each question's QEND. qmask: (Q,T) bool, the question's tokens.
         Returns pointer logits over positions (Q,T), r1 logits, r2 logits."""
-        hq = h[qend_b, qend_t]                                   # (Q,d)
+        hq = h[qend_b, qend_t]  # (Q,d)
         ptr = torch.einsum("qd,qtd->qt", self.ptr_q(hq), h[qend_b]) / math.sqrt(self.c.d)
         ptr = ptr.masked_fill(~qmask, float("-inf"))
         return ptr, self.r1(hq), self.r2(hq)
