@@ -25,6 +25,7 @@ import casing
 import core
 import fetch
 import generation
+import normalize
 import proplist
 import records
 import schema_unicode as characters
@@ -1569,7 +1570,8 @@ def check_generation(directory: Path):
         "host-dependent generation, pins or catalog",
     )
     # An explicit profile pins all seven receipts in declaration order.
-    for name, path in fetch.ROOTS.items():
+    for name in fetch.LATIN_PROFILES:
+        path = fetch.ROOTS[name]
         require(
             (data / "pins" / f"{name}.json").read_bytes() == (path / fetch.MANIFEST).read_bytes(),
             f"wrong archived {name} pins",
@@ -1797,6 +1799,53 @@ def check_generation(directory: Path):
     )
 
 
+def check_normalization_pins(directory: Path):
+    check_profile(directory, "normalization", normalize.PROPERTIES, b"NFD_QC; N #", b"NFD_QC; M #")
+    files = fetch._profile(None, "normalization")[1]
+    for name, old, new in (
+        (normalize.EXCLUSIONS, b"\n0958 ", b"\n0959 "),
+        (normalize.PROPERTIES, b"0000..10FFFF; NFC_QC; Yes", b"0000..10FFFF; NFC_QC; No"),
+        (normalize.PROPERTIES, b"0300..0304    ; NFC_QC; M", b"0340..0344    ; NFC_QC; M"),
+        (normalize.PROPERTIES, b"NFKC_CF; 0061 ", b"NFKC_CF; D800 "),
+        (normalize.PROPERTIES, b"00AD          ; NFKC_CF;", b"00AD          ; NFKC_CF"),
+        (normalize.TESTS, b"@Part4", b"@Part5"),
+        (normalize.TESTS, b"1E0A;1E0A;", b"1E0A;D800;"),
+        (normalize.TESTS, b"1E0A;1E0A;", b"1E0A;;"),
+        (normalize.TESTS, b"1E0A;1E0A;", b"1E0A;"),
+    ):
+        require(old in files[name], f"{name}: missing mutation fixture")
+        refuses(normalize.parse, files | {name: files[name].replace(old, new, 1)})
+
+
+def check_normalize(directory: Path):
+    engine = normalize.check()
+    for operation in (engine.normalize, engine.quick_check, engine.is_normalized):
+        refuses(operation, "nfc", "ASCII")
+        refuses(operation, "NFC", "\u0340\ud800")  # even after a definite No
+        refuses(operation, "NFC", b"ascii", error=TypeError)
+    refuses(engine.normalize, "NFC", "\udfff", quick=False)
+    refuses(engine.normalize, "unknown", "", quick=False)
+    refuses(engine.casefold, "\udc00")
+    refuses(engine.nfkc_casefold, "\ud800")
+    require(
+        engine.quick_check("NFC", "") == "Y"
+        and engine.quick_check("NFC", "\u030a") == engine.quick_check("NFC", "A\u030a") == "M"
+        and engine.is_normalized("NFC", "\u030a")
+        and not engine.is_normalized("NFC", "A\u030a")
+        and engine.quick_check("NFC", "\u0315\u0300") == "N",
+        "quick check lost order or context",
+    )
+    require(
+        engine.normalize("NFC", "\uac00\u11a7") == "\uac00\u11a7"
+        and engine.normalize("NFC", "\u1112\u1175\u11c2") == "\ud7a3"
+        and engine.normalize("NFC", "\U00016d63\U00016d67\U00016d67") == "\U00016d6a",
+        "Jamo boundary or chained composition",
+    )
+    # Equal-class marks retain their order. No stream-safe insertion or truncation.
+    run = "\u0300\u0301" * 1000
+    require(engine.normalize("NFD", run + "\u0323") == "\u0323" + run, "long leading run")
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -1825,6 +1874,8 @@ CHECKS = {
     "character-order": check_order,
     "build": check_build,
     "generation": check_generation,
+    "normalization-pins": check_normalization_pins,
+    "normalize": check_normalize,
     "langref": check_langref,
 }
 

@@ -1,9 +1,9 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-18 · UC-1a through UC-3b implemented on #846; UC-4 next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the seven profiles,
-> block lookup, 2,285 joined Latin-stage records and their profile-bound catalog.
-> Normalization and later sources remain planned. See the
+> **2026-12-18 · UC-1a through UC-4 implemented on #846; UC-5 next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the eight profiles,
+> block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
+> and the shared normalization and folding engine. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -161,7 +161,7 @@ Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADM
 ### 3.1 The machine-readable UCD, pinned
 
 This is the **target inventory**, not a list of files already admitted.
-The [verified inventory](UNICODE_LANGREF.md#1-inputs) lists the seven shipped
+The [verified inventory](UNICODE_LANGREF.md#1-inputs) lists the eight shipped
 profiles and links their manifests.
 For each subsequent profile, verify the actual release URL and terms, digest,
 byte count, file grammar and suite before admission. Directory hints and sizes
@@ -445,7 +445,9 @@ built over one generation cannot serve another; the check is structural.
 | `training/formats/unicode/ucd/proplist/17.0.0/` | PropList, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/case/17.0.0/` | CaseFolding, SpecialCasing, notice and manifest | yes — pinned bytes |
 | `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,schema_unicode,build_unicode,generation,verify_unicode,verify_unicode_langref}.py` | admitted sources, catalogs, joined records, snapshots and gates | yes |
-| `training/tools/unicode/{normalize,collate,security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
+| `training/formats/unicode/ucd/normalization/17.0.0/` | composition exclusions, derived properties, normalization suite, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/normalize.py` | table builder, folding and normalization checks | yes |
+| `training/tools/unicode/{collate,security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -670,9 +672,8 @@ or `training/tools/` imports it anywhere else — the same shape as
 
 ## 9. What this roadmap refuses to claim
 
-- That the repository's normalization is Unicode 17.0 today. It is the
-  interpreter's, unversioned, and the roadmap's first gate says so before any
-  slice fixes it.
+- That UC-4 changes existing content addresses. The shared engine uses
+  Unicode 17.0; the three consumers in §2.1 still use the host until UC-7.
 - That vendored sizes, character totals, or block ranges quoted here are facts.
   They are expectations that the pin gate asserts; the gate's output is the fact.
 - That any engine is fast. The engines are oracles, gated for correctness against
@@ -794,7 +795,11 @@ chunk identities. *RED:* the old publisher reuses the ID when only
 
 ### UC-4 — UAX #15 normalization
 
-**Next on #846.**
+**Implemented on #846.** The [normalization contract](UNICODE_LANGREF.md#7-normalization-and-folding)
+is independent of the UC-3b Latin generation. `normalization-pins` verifies
+the three new inputs and notice. `normalize` checks all 400,680 identities
+from the six test parts and 4,379,912 more outside Part 1. The stable
+through-14.0 overlap yields 1,524,756 comparisons and no exceptions.
 
 `bcir/hosted/training/unicode_normalize.py` — the one UAX #15 implementation,
 under `bcir/` because two `bcir/hosted` sites need it and `bcir/` may not
@@ -812,6 +817,8 @@ non-empty-or-explained. *RED:* drop the composition exclusions. *Depends on:*
 UC-2.
 
 ### UC-5 — UTS #10 collation
+
+**Next on #846.**
 
 `collate.py` (§6.2): the `allkeys.txt` grammar, collation elements with
 contractions and expansions, sort keys under both variable-weighting options,
@@ -940,7 +947,7 @@ does not list. *Depends on:* UC-10.
 |---|---|---|
 | `training/tools/unicode/verify_unicode.py` | `training-llvm` (beside `verify_database.py`) and `host-portability` (both OSes) | none needed — no native kernel until UC-10's sets, then `--require-native` where the job installs a compiler |
 | `training/tools/unicode/verify_unicode_langref.py` | `langref` group within the offline gate on all the above jobs and native ARM | also runnable separately |
-| the `unicodedata` differential | `records` in every Unicode gate, including the 3.12 and 3.15 portability matrix; also run locally on the 3.11 floor | — |
+| the `unicodedata` differential | `records` and `normalize` in every Unicode gate, including the 3.12 and 3.15 portability matrix; also run locally on the 3.11 floor | — |
 | `python -m bcir.tests.run_all` witnesses (import law, record-module A1–A5, layout literal witness) | the oracle shards | — |
 | RED sweep | local before every PR, `tools/testing/red_sweep.py --faults tools/testing/faults/training-unicode.json`, output in the PR body | — |
 

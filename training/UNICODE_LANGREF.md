@@ -1,10 +1,11 @@
-# Unicode database reference — UC-1a through UC-3b
+# Unicode database reference — UC-1a through UC-4
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
 [Latin character join](#4-latin-character-records),
 [ordered character catalog](#5-character-table-and-ordered-catalog) and
-[profile-bound generations](#6-profile-bound-generations). The [Unicode roadmap](UNICODE_ROADMAP.md)
+[profile-bound generations](#6-profile-bound-generations), and for the independent
+[normalization profile](#7-normalization-and-folding). The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -15,8 +16,9 @@ The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json),
 [scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json),
 [core](formats/unicode/ucd/core/17.0.0/PINS.json),
-[proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json) and
-[case](formats/unicode/ucd/case/17.0.0/PINS.json) manifests
+[proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json),
+[case](formats/unicode/ucd/case/17.0.0/PINS.json) and
+[normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -42,6 +44,10 @@ Retain it with copies. Limits below are in bytes per logical input.
 | case | CaseFolding.txt | 17.0.0 | 87539 | 98304 |
 | case | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | case | SpecialCasing.txt | 17.0.0 | 17049 | 24576 |
+| normalization | CompositionExclusions.txt | 17.0.0 | 9007 | 16384 |
+| normalization | DerivedNormalizationProps.txt | 17.0.0 | 1377582 | 1441792 |
+| normalization | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| normalization | NormalizationTest.txt | 17.0.0 | 2827429 | 3145728 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -54,6 +60,7 @@ python3 training/tools/unicode/fetch.py --profile scripts
 python3 training/tools/unicode/fetch.py --profile core
 python3 training/tools/unicode/fetch.py --profile proplist
 python3 training/tools/unicode/fetch.py --profile case
+python3 training/tools/unicode/fetch.py --profile normalization
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -64,6 +71,7 @@ python3 training/tools/unicode/fetch.py --profile scripts --fetch build/training
 python3 training/tools/unicode/fetch.py --profile core --fetch build/training/core-reproduction
 python3 training/tools/unicode/fetch.py --profile proplist --fetch build/training/proplist-reproduction
 python3 training/tools/unicode/fetch.py --profile case --fetch build/training/case-reproduction
+python3 training/tools/unicode/fetch.py --profile normalization --fetch build/training/normalization-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -595,6 +603,71 @@ named snapshot. A generation query cannot also specify loose catalog or
 chunk paths. The ordinary chunk reader and Unicode reader refuse one
 another's publications.
 
+## 7. Normalization and folding
+
+From `training/tools/unicode/`:
+
+```python
+import normalize
+
+u = normalize.build()  # verified 17.0.0 data, no network or host tables
+assert u.normalize("NFC", "A\u030a") == "Å"
+assert u.quick_check("NFC", "\u030a") == "M" and u.is_normalized("NFC", "\u030a")
+assert u.normalize("NFKD", "ﬁ") == "fi"
+assert u.casefold("Straße") == "strasse"
+assert u.nfkc_casefold("Ａ\u00ad\u030a") == "å"
+```
+
+The [table builder](tools/unicode/normalize.py) admits the characters, case
+and normalization profiles and supplies read-only tables to the
+[shared engine](../bcir/hosted/training/unicode_normalize.py). Normalization
+does not change the seven manifests of `latin-v1`. Packaging generated tables
+and switching corpus, BPE and lexical provider revisions belong to UC-7.
+
+The logical digests cover the unmodified upstream bytes. Join
+`DerivedNormalizationProps-000.txt` through `-003.txt` (4,096 lines per full
+part) and `NormalizationTest-000.txt` through `-019.txt` (1,024 lines per
+full part) in suffix order. Each part is at most 524,288 bytes. Require the
+declared defaults, scalar ranges and sequences, nonoverlapping properties
+within a key, and complete inventories. The 81 explicit exclusions plus
+canonical singletons and non-starter exclusions must reproduce the 1,120
+full exclusions. The resulting tables contain 961 composition pairs;
+Hangul is algorithmic.
+
+[UAX #15 revision 57](https://www.unicode.org/reports/tr15/tr15-57.html):
+accept scalar strings only, and exactly NFC, NFD, NFKC or NFKD. Recursively
+decompose (tagged mappings only for compatibility forms), stably order
+non-starter runs by canonical combining class, then for C forms compose
+unblocked pairs. No stream-safe insertions. Quick check returns Y, N or M
+for Yes, No or Maybe, including order checks. Only Y bypasses normalization;
+`quick=False` forces the full path. A Maybe alone cannot decide equality.
+
+[Unicode 17 §3.13](https://www.unicode.org/versions/Unicode17.0.0/core-spec/chapter-3/):
+default full folding uses the 1,585 C and F mappings, without locale or
+implicit normalization. NFKC_Casefold maps each scalar via NFKC_CF, with
+identity on absence and deletion for an empty value, then applies NFC to
+the entire result. Independently reconstruct the 10,583 changes using
+default folds, the core profile's 4,174 default ignorables and NFKC to
+stability. Check idempotence, deletion and recomposition across boundaries.
+
+| NormalizationTest part | Rows |
+|---|---:|
+| 0 | 45 |
+| 1 | 17086 |
+| 2 | 1936 |
+| 3 | 194 |
+| 4 | 735 |
+| 5 | 38 |
+
+Each of 20,034 rows supplies five inputs. For each input, compare both paths
+and the normalized predicate against the four expected columns (400,680
+identities). Outside Part 1, all 1,094,978 remaining scalars must map to
+themselves in all four forms, including unassigned values. Use
+`unicodedata.normalize` only for comparison: all 282,296 scalar values
+with a DerivedAge through 14.0 and 98,893 test columns entirely in that
+set, each in four forms. The exception set is empty by normalization
+stability on this common repertoire. Fail on any difference or count drift.
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -625,4 +698,6 @@ another's publications.
 | character-order | Cross-plane numeric sort, locators, file order, schema and order identity |
 | build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages and stale inputs |
 | generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |
+| normalization-pins | All parts and notice, malformed defaults, ranges, folds and vectors, interrupted and complete reproduction |
+| normalize | All twenty identities per row, every other scalar, quick vs full, stable host overlap, full folds and NFKC_CF |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

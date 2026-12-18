@@ -32,8 +32,8 @@ to `g-54cdab5802e0e082` in the test fixture while the catalog stayed at
 (2,104,012 bytes). The seven pin files, profile and outer manifest add
 6,052 bytes to the standalone build, excluding directory entries and the
 root pointer. Each snapshot stores its own complete catalog. For replay,
-keep the generation digest, not just the catalog name. UC-4 is next in
-the joint sequence.
+keep the generation digest, not just the catalog name. UC-4 adds [normalization and folding](UNICODE_LANGREF.md#7-normalization-and-folding)
+independently of this generation. UC-5 adds collation keys and order tests next.
 
 The remaining work applies [Universal Interface](../docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
 to the storage and query layers. The [#838 design snapshot](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7f04c6e28bc736d0a978c5233edeb750cbb32764/docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)

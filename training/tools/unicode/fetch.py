@@ -39,12 +39,18 @@ ROOTS = {
     "core": UCD / "core" / VERSION,
     "proplist": UCD / "proplist" / VERSION,
     "case": UCD / "case" / VERSION,
+    "normalization": UCD / "normalization" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
 PART_BYTES = 512 * 1024
 # Logical filename -> (fixed number of whole-line parts, lines per full part).
-PARTITIONS = {"UnicodeData.txt": (5, 8192), core.NAME: (4, 4096)}
+PARTITIONS = {
+    "UnicodeData.txt": (5, 8192),
+    core.NAME: (4, 4096),
+    "DerivedNormalizationProps.txt": (4, 4096),
+    "NormalizationTest.txt": (20, 1024),
+}
 BASE = f"https://www.unicode.org/Public/{VERSION}/ucd/"
 
 
@@ -97,6 +103,20 @@ PROFILES = {
     "case": {
         casing.FOLDING: Source(BASE + casing.FOLDING, f"# CaseFolding-{VERSION}.txt", 96 * 1024),
         casing.SPECIAL: Source(BASE + casing.SPECIAL, f"# SpecialCasing-{VERSION}.txt", 24 * 1024),
+        "LICENSE": NOTICE,
+    },
+    "normalization": {
+        "CompositionExclusions.txt": Source(
+            BASE + "CompositionExclusions.txt", f"# CompositionExclusions-{VERSION}.txt", 16 * 1024
+        ),
+        "DerivedNormalizationProps.txt": Source(
+            BASE + "DerivedNormalizationProps.txt",
+            f"# DerivedNormalizationProps-{VERSION}.txt",
+            1408 * 1024,
+        ),
+        "NormalizationTest.txt": Source(
+            BASE + "NormalizationTest.txt", f"# NormalizationTest-{VERSION}.txt", 3 * 1024 * 1024
+        ),
         "LICENSE": NOTICE,
     },
 }
@@ -274,6 +294,10 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         proplist.parse(files, alias_index())
     elif profile == "case":
         casing.parse(files, verified(profile="characters")[1])
+    elif profile == "normalization":
+        import normalize
+
+        normalize.parse(files)
     return raw, files
 
 

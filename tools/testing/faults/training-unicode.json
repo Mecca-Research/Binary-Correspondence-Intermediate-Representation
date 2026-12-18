@@ -558,6 +558,90 @@
       "path": "training/tools/generations.py"
     },
     {
+      "expects": "normalization-pins",
+      "label": "admit Maybe in a decomposition quick check",
+      "new": "if name.endswith(\"C_QC\") else (b\"N\", b\"M\")",
+      "old": "if name.endswith(\"C_QC\") else (b\"N\",)",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalization-pins",
+      "label": "accept an empty conformance column",
+      "new": "(_sequence(field, at) if field else \"\") for field in fields[:-1]",
+      "old": "_sequence(field, at) for field in fields[:-1]",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "drop the composition exclusions",
+      "new": "else:",
+      "old": "elif point not in excluded:",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "treat Maybe as a normalization shortcut",
+      "new": "if self.quick_check(form, text) != \"N\":",
+      "old": "if self.quick_check(form, text) == \"Y\":",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "reorder equal combining classes",
+      "new": "sorted(reversed(points[start:i]),",
+      "old": "sorted(points[start:i],",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "let equal classes compose through a blocker",
+      "new": "previous == 0 or previous <= cc",
+      "old": "previous == 0 or previous < cc",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "drop the trailing Hangul Jamo",
+      "new": "if False:",
+      "old": "if index % _T_COUNT:",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "use tagged decompositions for NFC",
+      "new": "False",
+      "old": "not compat and point in self.compatibility",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "select simple instead of full case folding",
+      "new": "if fold.status in (\"C\", \"S\")",
+      "old": "if fold.status in (\"C\", \"F\")",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "omit NFC after NFKC_CF mapping",
+      "new": "return text.translate(self.nfkc_cf)",
+      "old": "return self.normalize(\"NFC\", text.translate(self.nfkc_cf))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "skip the final scalar invariant",
+      "new": "for point in range(0x10FFFF):",
+      "old": "for point in range(0x110000):",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the final conformance part",
+      "new": "| 5 | 37 |",
+      "old": "| 5 | 38 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
       "expects": "langref",
       "label": "document the wrong generation profile",
       "new": "| Profile | latin-v2 |",

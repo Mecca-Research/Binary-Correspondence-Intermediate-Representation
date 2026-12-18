@@ -67,3 +67,6 @@ training/formats/unicode/ucd/aliases/17.0.0/PropertyValueAliases.txt whitespace=
 
 # The pinned Unicode 17 SpecialCasing file ends with one blank line after "# EOF".
 training/formats/unicode/ucd/case/17.0.0/SpecialCasing.txt whitespace=-blank-at-eof
+
+# The upstream exclusion list includes a trailing space in a comment.
+training/formats/unicode/ucd/normalization/17.0.0/CompositionExclusions.txt whitespace=-blank-at-eol

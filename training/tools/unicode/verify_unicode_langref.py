@@ -8,6 +8,7 @@ import sys
 import blocks
 import fetch
 import generation
+import normalize
 import records
 import schema_unicode
 import verify_langref
@@ -72,6 +73,11 @@ def check(groups):
             ["Generation ID hex digits", str(generation.history.ID_DIGITS)],
             ["Row order", schema_unicode.UNICODE_TABLE.order_by],
         ],
+    )
+    table(
+        "7",
+        ["NormalizationTest part", "Rows"],
+        [[str(i), str(n)] for i, n in enumerate(normalize.PART_COUNTS)],
     )
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
