@@ -1,10 +1,9 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-17 · UC-1a through UC-2b implemented on #846; UC-3a next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the seven verified
-> profiles, block lookup and 2,285 joined Latin-stage character records.
-> The character catalog, normalization and full source inventory remain
-> planned. See the
+> **2026-12-18 · UC-1a through UC-3a implemented on #846; UC-3b next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the seven profiles,
+> block lookup, 2,285 joined Latin-stage records and their ordered catalog.
+> Profile-bound publication, normalization and later sources remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -136,10 +135,10 @@ Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADM
   `<q` numeric columns with a sorted index and per-part zone maps, exact joint
   statistics over indexed pairs, and the predicate grammar with its declared
   refusals — all in `training/tools/`, all gated by `verify_database.py`, all
-  reconciled against `TRAINING_LANGREF.md` by `verify_langref.py`. §5 distinguishes the working
-  block projection from the remaining character-generation work.
+  reconciled against `TRAINING_LANGREF.md` by `verify_langref.py`. §5 distinguishes the two
+  working catalogs from the remaining generation work.
 - **Content-addressed generations.** `generations.publish/verify/open_catalog`
-  give an immutable, verifiable snapshot with a parent link. UC-3 must bind a
+  give an immutable, verifiable snapshot with a parent link. UC-3b must bind a
   particular repertoire and schema as well as a release (§5.4).
 - **DER records.** `bcir/asn1/schema.py` declares a type as a module-level
   `Sequence` of tagged `Component`s under `Module(name, (*BCIR_ARC, arc), {...})`;
@@ -284,19 +283,18 @@ Each row is a rule the tree already enforces and the slice that must satisfy it.
 
 ### 5.1 The decision, with the reasons a reviewer can check
 
-The planned UC-3/UC-8 character database is a **generated, content-addressed artifact** in two
-canonical forms produced by one deterministic builder from the pinned files:
+The [UC-3a catalog](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+is generated deterministically from pinned files. UC-3b will publish the
+generation; UC-8 adds a second canonical form for the same records:
 
 1. **Rows through the catalog.** One canonical-JSON record per assigned code
    point (sorted keys, compact separators, `\n`, no timestamps), written to
    `build/training/unicode/chunks/*.chunks.jsonl` and built by
    `catalog.build(chunk_dir, table=UNICODE_TABLE)` into a catalog set
    (`catalog.json`, `postings.json`, `ids.txt`, `locator.bin`, `numeric.bin`,
-   `order.bin`) behind a `CURRENT` pointer, published as a generation
-   `g-<digest16>`. This is the *queryable* database: postings on the
-   low-cardinality columns, exact joint statistics, packed numeric columns with
-   a sorted index and zone maps, the predicate grammar, the planner, and the C
-   kernel under a predicate mask — all of it already gated.
+   `order.bin`) behind a `CURRENT` pointer. The standalone catalog supports
+   postings, exact joint statistics, packed numeric columns, sorted indexes
+   and zone maps. UC-3b must bind this set to a generation `g-<digest16>`.
 2. **Records as DER.** The same records, encoded by a `BCIR-Unicode` ASN.1
    module (an arc beneath `BCIR_ARC`, allocated by UC-8 as the smallest one
    no `Module(...)` under `bcir/asn1/` holds at allocation time, and recorded in the
@@ -314,17 +312,16 @@ The record is the source and the row is a declared projection of it,
 `numeric_num`/`numeric_den`, `identifier_type` from the bit string) or a
 column derived from the record alone (`record_id`, `source_path`,
 `utf8_length`, the boolean columns from `properties`), and the projection's
-column list is reconciled against the declared schema both ways. A gate
-asserts `row == row_of(decode(records.der)[i])` for every row, so there is
-one truth with two readers, and the dual-rail law (L12) has a witness from
-the first slice.
+column list is reconciled against the declared schema both ways. UC-8 will
+assert `row == row_of(decode(records.der)[i])` for every row, giving the
+dual-rail law (L12) a witness when the DER reader arrives.
 
 Why not the alternatives, each with the fact that decides it:
 
 - **Markdown or HTML as the database.** A database is what a query engine
-  reads. `search_chunks --where 'script=Latn AND general_category=Lu'
-  --count --group-by block` is a question the catalog answers exactly from
-  statistics without a scan; a Markdown table answers it by a human reading.
+  reads. The [grouped query](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+  counts uppercase Latin characters by block from postings. It needs no
+  row scan; a Markdown table would require a human or another parser.
   Markdown code-chart pages can be *generated from* the generation for the
   `formats/` lessons (they flow through `build_chunks` unchanged, kind
   `table`), and that is their place: a view, derived, never edited by hand.
@@ -342,7 +339,11 @@ Why not the alternatives, each with the fact that decides it:
 
 ### 5.2 The row schema — `bcir-training/unicode-character/v1`
 
-One row per encoded character: every code point whose `General_Category` is
+The table below is the target inventory. The [UC-3a declaration](tools/unicode/schema_unicode.py)
+and [JSON Schema](schema/unicode-character-v1.json) cover the 32 currently
+available columns only. Later sources require an explicit schema update.
+
+One row per encoded character in the admitted repertoire: a point whose `General_Category` is
 not `Cn`, `Cs` or `Co` — the set the release announcement counts, so the UC-11
 row-count gate and the release total agree by construction. Surrogates are
 never rows (`UnicodeByteReference` refuses them, §2.3, and `utf8_length` would
@@ -357,10 +358,10 @@ decides it — and the declaration lives in one place
 | Column | Role | Value | Notes |
 |---|---|---|---|
 | `record_id` | key | `U+XXXX` (4–6 uppercase hex digits) | exact reverse lookup by `Catalog.row_of`; the only identity |
-| `source_path` | path | `blocks/<plane>/<block-slug>` | the hierarchy `^=` and the directory postings understand: `^=blocks/0/` is the BMP, `^=blocks/0/cjk-unified-ideographs` one block. Named `source_path` because readers use the module-level `PATH_COLUMN`; UC-3 decides whether that name becomes a table attribute (§5.4) |
+| `source_path` | path | `blocks/<plane>/<block-slug>` | the hierarchy `^=` and the directory postings understand: `^=blocks/0/` is the BMP, `^=blocks/0/cjk-unified-ideographs` one block. The declared path column controls prefix queries |
 | `code_point` | numeric | 0..1114111 | ranges and ORDER BY; equality spelled as a closed interval; the row order |
-| `general_category` | indexed | the 30 `gc` short values | |
-| `script` | indexed | `Script` short value | ~170 values; joint statistics with `general_category` measured on the Latin slice before `block` joins the indexed set |
+| `general_category` | indexed | 27 character categories after excluding Cn, Cs and Co | |
+| `script` | indexed | `Script` short value | 174 admissible script codes; four observed and 29 (script, category) pairs at UC-3a |
 | `block` | indexed | block name slug | |
 | `bidi_class`, `decomposition_type`, `age`, `east_asian_width`, `line_break` | indexed | UCD short values | low cardinality by role |
 | `ccc` | numeric | 0..255 | |
@@ -370,7 +371,7 @@ decides it — and the declaration lives in one place
 | `confusable_class` | numeric | the smallest code point with the same UTS #39 skeleton | |
 | `identifier_status` | indexed | `Allowed` / `Restricted` | |
 | `idna_status` | indexed | the five UTS #46 statuses (§3.1); a status the grammar does not know is refused, never mapped | |
-| `alphabetic`, `math`, `pattern_syntax`, `white_space`, `dash`, `quotation_mark`, `terminal_punctuation`, `ideographic`, `unified_ideograph`, `default_ignorable` | indexed | `0`/`1` | the booleans a predicate needs; every other boolean property stays in `properties` below. UC-3 measures the manifest's growth per indexed boolean and may demote some to text |
+| `alphabetic`, `math`, `pattern_syntax`, `white_space`, `dash`, `quotation_mark`, `terminal_punctuation`, `ideographic`, `unified_ideograph`, `default_ignorable` | indexed | `0`/`1` | the booleans a predicate needs; every other boolean property stays in `properties` below. UC-3a measures the cost in §5.3 |
 | `han_radical`, `han_residual_strokes`, `han_total_strokes` | numeric | from the first `kRSUnicode` value and `kTotalStrokes`; the residual may be negative; absent outside Han | |
 | `utf8_length` | numeric | 1..4 | |
 | `name`, `name_aliases`, `decomposition`, `case_upper`, `case_lower`, `case_title`, `idna_mapping`, `properties`, `identifier_type` | text | materialized only, never filtered | `decomposition` as `"0041 0301"`; `properties` as the sorted list of every true boolean property; `identifier_type` as the UTS #39 set |
@@ -385,16 +386,27 @@ applied to a second table). A row with an undeclared field is refused
 
 UC-1a makes the scan use the declared key and filterable columns, separates
 locator metadata from user fields, and resolves path predicates through the
-table. A non-chunk catalog requires a matching declaration at open. Keys are
-unique, sorted within each file and ordered across files. The fixed-width
-block keys have numeric order by construction. Chunks keep their existing
-ordering, v4 format, plan baseline and publication bytes.
+table. A non-chunk catalog requires a matching declaration at open. The
+block keys have fixed width. UC-3a uses `record_id` for identity and the
+required integer `code_point` for sorting and file boundaries. U+FFFF is
+not a character; fixtures put U+FFFD before U+10000 and reject interleaved
+files. Changing the ordering or constraints changes the catalog identity.
 
-UC-3 must prove **numeric** character order across U+FFFF/U+10000, including
-the merge of the Latin and later repertoires. Do not sort variable-width
-display labels as text. Make ordering an explicit part of the character
-contract, pass the declaration through generation, CLI and set readers, and
-refuse mismatches before execution. Verify a schema-only change moves identity.
+The Latin catalog has 21 parts, 16 indexes and 120 indexed column pairs.
+Its 47,049-byte manifest includes 20,930 bytes of marginal and joint
+statistics for the ten flags. Incremental bytes in declaration order
+(measured by removing each flag and its pairs in reverse order):
+
+| Flag | Added bytes | Flag | Added bytes |
+|---|---:|---|---:|
+| alphabetic | 1,627 | quotation_mark | 2,169 |
+| math | 1,959 | terminal_punctuation | 2,339 |
+| pattern_syntax | 2,095 | ideographic | 2,127 |
+| white_space | 2,047 | unified_ideograph | 2,307 |
+| dash | 1,854 | default_ignorable | 2,406 |
+
+Keep the declared flags filterable, including the two with no positive
+rows yet. Reassess these costs as the repertoire grows.
 
 Ceilings the character table will meet, all declared in the LangRef and measured
 by UC-9/UC-10 rather than assumed: `locator.bin`'s `u16` file index (at most
@@ -406,8 +418,8 @@ statistics' full cross product of observed index-key pairs per column pair.
 
 ### 5.4 Generations, versions, and the sets bound to them
 
-A release may yield many generations. UC-1a's standalone receipt is not
-a generation. At UC-3 bind the release, profile, pin digest, admitted
+A release may yield many generations. The UC-1a and UC-3a receipts describe
+standalone catalogs. At UC-3b bind the release, profile, pin digest, admitted
 repertoire, schema and row order to the content identity itself. Today
 `generations.publish` derives identity from files; recording these fields in
 `extra` alone is insufficient. Test equal rows with different pins, old/new
@@ -430,8 +442,8 @@ built over one generation cannot serve another; the check is structural.
 | `training/formats/unicode/ucd/core/17.0.0/` | DerivedCoreProperties parts, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/proplist/17.0.0/` | PropList, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/case/17.0.0/` | CaseFolding, SpecialCasing, notice and manifest | yes — pinned bytes |
-| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,verify_unicode,verify_unicode_langref}.py` | admitted sources, block catalog, character records and gates | yes |
-| `training/tools/unicode/{schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode}.py` | planned table, generation, algorithms and providers | yes |
+| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,schema_unicode,build_unicode,verify_unicode,verify_unicode_langref}.py` | admitted sources, block and character catalogs, joined records and gates | yes |
+| `training/tools/unicode/{normalize,collate,security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -755,28 +767,25 @@ membership and age independently, replays every field and runs §3.2.
 
 ### UC-3 — the character table and its generation
 
-**UC-3a · next:** declare the available record fields and schema twin, then
-build the numerically ordered character catalog. Compare scans, projections
-and grouped answers; cover malformed rows, cross-plane order with fixtures
-and unchanged chunk behavior. **UC-3b:** bind the generation to its profile
-and pins, then verify publication and old snapshot replay.
+**UC-3a · declared table and ordered catalog (implemented).**
+[Build and query](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+2,285 canonical rows in 16 files. The filtered count for primary Latin
+script and Lu is 350 across seven blocks. Unfiltered groups use statistics;
+filtered groups use postings.
 
-The character contract in §5.3, `schema_unicode.py` and
-`unicode-character-v1.json`, numeric ordering and `build_unicode.py`
-writing canonical JSONL and publishing a profile-bound generation (§5.4).
+*Gates:* `schema` reconciles the projection, JSON twin and release vocabulary
+and rejects malformed rows. `character-order` verifies numeric order within
+and across files, locator identity and incompatible declarations. `build`
+rebuilds the catalog twice, then compares every row, all postings and numeric
+summaries, filtered groups, empty selections, nulls and CLI pages to a full
+scan. Verify the existing chunk publication ID, plan baseline and
+`verify_database.py`. *RED:* sorting the display labels places U+10000
+before U+FFFD. *Depends on:* UC-2.
 
-*Payoff:* `search_chunks --catalog build/training/unicode/catalog --where
-'script=Latn AND general_category=Lu' --count --group-by block` answers from
-statistics, exactly.
-*Gate:* check group `schema` — declaration == JSON schema; an undeclared field
-is refused; a NOT NULL column absent is refused; check group `build` — two
-builds give one `publication_id` and one generation id; every indexed column's
-postings sum to `rows_total`, and `rows_total` is at least the row count the
-admitted block list implies (zero rows is a refusal, never a pass); the chunk
-table's existing battery
-(`verify_database.py`) is green and a chunk catalog built before and after the
-generalization has the same publication id. *RED:* cross the plane boundary in text order, swap profiles without
-changing rows, or open an old generation with the wrong table. *Depends on:* UC-2.
+**UC-3b · next:** publish a profile-bound generation (§5.4). Prove that
+identical inputs give one generation ID, pin-only changes move it, an old
+reader replays the previous snapshot across a publish and partial or
+incompatible sets refuse. Keep existing chunk identities. *Depends on:* UC-3a.
 
 ### UC-4 — UAX #15 normalization
 

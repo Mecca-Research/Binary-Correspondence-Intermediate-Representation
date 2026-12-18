@@ -4,25 +4,30 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shutil
 import sys
 import tempfile
 import unicodedata
 from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 import aliases
 import blocks
+import build_unicode
 import casing
 import core
 import fetch
 import proplist
 import records
+import schema_unicode as characters
 import scripts
 import ucd
 import verify_unicode_langref
+from db import analytics, engine, relational, retrieval
 
 catalog = blocks.catalog
 
@@ -32,9 +37,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def refuses(function, *args, error=ValueError):
+def refuses(function, *args, error=ValueError, **kwargs):
     try:
-        function(*args)
+        function(*args, **kwargs)
     except error:
         return
     raise ValueError(f"{function.__name__} accepted invalid input")
@@ -1228,6 +1233,320 @@ def check_records(directory: Path):
     check_differential(rows)
 
 
+def check_schema(directory: Path):
+    """Reconcile both declarations, including the nested and indexed domains."""
+    table = characters.UNICODE_TABLE
+    raw = fetch.read(characters.JSON_SCHEMA, fetch.MAX_BYTES)
+    twin = fetch.strict_json_loads(raw.decode(), "character schema", max_depth=10)
+    require(
+        twin["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+        and twin["$id"] == "https://bcir.dev/schemas/training/unicode-character-v1.json"
+        and twin["type"] == "object"
+        and twin["additionalProperties"] is False
+        and twin["x-order-by"] == table.order_by == "code_point"
+        and twin["required"] == list(twin["properties"]) == list(table.by_name)
+        and len(table.columns) == 32
+        and all(c.required for c in table.columns)
+        and table.license_id == fetch.LICENSE
+        and characters.VERSION == fetch.VERSION,
+        "wrong character table, order or required fields",
+    )
+    rules = table.constraints()
+    for c in table.columns:
+        spec = {"type": [c.type, "null"] if c.nullable else c.type, "x-role": c.role}
+        if c.domain is not None:
+            spec["enum"] = list(c.domain)
+        if c.minimum is not None:
+            spec["minimum"] = c.minimum
+        if c.name in rules["maximum"]:
+            spec["maximum"] = rules["maximum"][c.name]
+        if c.name in rules["patterns"]:
+            spec["pattern"] = "^" + rules["patterns"][c.name] + "$"
+        if c.name in rules["flags"]:
+            spec["x-property"] = rules["flags"][c.name]
+        if c.name == "properties":
+            spec.update(uniqueItems=True, items={"enum": rules["properties"]})
+        if c.name == "name_aliases":
+            spec.update(
+                uniqueItems=True,
+                items={
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["name", "kind"],
+                    "properties": {
+                        "name": {"type": "string", "pattern": "^" + rules["alias_name"] + "$"},
+                        "kind": {"enum": list(rules["alias_kinds"])},
+                    },
+                },
+            )
+        require(twin["properties"][c.name] == spec, f"character schema drift: {c.name}")
+
+    vocabulary = fetch.alias_index()
+    for column, scope, excluded in (
+        ("script", "sc", {"Hrkt", "Zzzz"}),
+        ("bidi_class", "bc", set()),
+        ("age", "age", {"NA"}),
+        ("decomposition_type", "dt", set()),
+        ("general_category", "gc", set("C Cn Co Cs L LC M N P S Z".split())),
+    ):
+        values = {v.short for (s, _), v in vocabulary.values.items() if s == scope}
+        require(set(table.column(column).domain) == values - excluded, f"bad {scope} domain")
+    require(
+        set(rules["properties"]) == core.BINARY.keys() | proplist.BINARY.keys()
+        and set(rules["alias_kinds"]) == {k.decode() for k in aliases.TYPES},
+        "property or name alias domain drift",
+    )
+    for key, short in rules["flags"].items():
+        prop = "Default_Ignorable_Code_Point" if key == "default_ignorable" else key
+        require(vocabulary.property(prop).short == short, f"wrong Unicode flag: {key}")
+
+    # Test the actual file intake, not a projection that never reaches the builder.
+    source = directory / "bad.chunks.jsonl"
+    record = fetch.latin_records()[65]
+    row = characters.row_of(record)
+    require(row["record_id"] == "U+0041" and list(row) == list(table.by_name), "projection drift")
+
+    def reject(bad):
+        source.write_bytes((blocks.canonical_json(bad) + "\n").encode())
+        refuses(catalog.build, directory, table, error=catalog.CatalogError)
+
+    for column in table.columns:
+        reject({k: v for k, v in row.items() if k != column.name})
+        if not column.nullable:
+            reject(dict(row, **{column.name: None}))
+    for changes in (
+        {"undeclared": 1},
+        {"record_id": "U+000041"},
+        {"record_id": "U+0042"},
+        {"source_path": "blocks/1/basic-latin"},
+        {"block": "Basic Latin"},
+        {"code_point": True},
+        {"ccc": 256},
+        {"script": "Xxxx"},
+        {"general_category": "Co"},
+        {"case_upper": "D800"},
+        {"age": "18.0"},
+        {"decomposition": "0041 0300"},
+        {"decomposition_type": "Can", "decomposition": "110000"},
+        {"numeric_num": 0},
+        {"numeric_den": 2},
+        {"numeric_num": 1, "numeric_den": 0},
+        {"numeric_num": 2, "numeric_den": 4},
+        {"numeric_num": -(2**63), "numeric_den": 1},
+        {"alphabetic": "0"},
+        {"math": False},
+        {"utf8_length": 2},
+        {"properties": ["Alpha", "Alpha"]},
+        {"properties": ["Alpha", "Bogus"]},
+        {"name_aliases": [{"kind": "bogus", "name": "A"}]},
+    ):
+        reject({**row, **changes})
+    source.write_text('{"name":"duplicate",' + blocks.canonical_json(row)[1:], encoding="utf-8")
+    refuses(catalog.build, directory, table, error=catalog.CatalogError)
+    signed = characters.row_of(record._replace(numeric=(-1, 2)))
+    table.check_row(signed)
+    require((signed["numeric_num"], signed["numeric_den"]) == (-1, 2), "lost signed fraction")
+
+
+def check_order(directory: Path):
+    """The Latin repertoire alone cannot witness the 4/5 digit transition."""
+    table = characters.UNICODE_TABLE
+    template = fetch.latin_records()[65]
+
+    def sample(point):
+        return characters.row_of(template._replace(code_point=point, name=None, block="Example"))
+
+    for cp in (0xD800, 0xE000, 0xFDD0, 0xFFFF, 0x10FFFF):
+        refuses(
+            table.check_row,
+            dict(
+                sample(65),
+                code_point=cp,
+                record_id=f"U+{cp:04X}",
+                utf8_length=3 if cp <= 65535 else 4,
+                source_path=f"blocks/{cp >> 16}/example",
+            ),
+            error=characters.schema.SchemaError,
+        )
+    for name in ("record_id", "numeric_num", "unknown"):
+        refuses(
+            characters.schema.Table,
+            table.columns,
+            order_by=name,
+            error=characters.schema.SchemaError,
+        )
+    # Unicode planes 1..14 still have five digits. No eligible character
+    # has six: the last two planes are private-use and noncharacters.
+    rows = [sample(cp) for cp in (0x41, 0xFFFD, 0x10000, 0x1F600, 0xE0100)]
+
+    def write(name, values):
+        (directory / f"{name}.chunks.jsonl").write_bytes(
+            "".join(blocks.canonical_json(row) + "\n" for row in values).encode()
+        )
+
+    write("a", reversed(rows))
+    target = directory / "catalog"
+    original = catalog.write(catalog.build(directory, table), target)
+    db = catalog.Catalog.load(target, directory, table=table)
+    require(
+        db.ids == [r["record_id"] for r in rows] and db.fetch(range(5)) == dict(enumerate(rows)),
+        "variable-width keys sorted as text or stale locator",
+    )
+    require(
+        relational.resolve_selection(db, ["source_path^=blocks/1/"]).rows == (2, 3),
+        "plane prefix leaked another plane",
+    )
+    # The same bytes and declaration, but a different order or minimum.
+    for wrong in (
+        characters.CharacterTable(table.columns, license_id=table.license_id),
+        characters.schema.Table(table.columns, license_id=table.license_id, order_by="code_point"),
+        table.relaxed(code_point={"minimum": 1}),
+    ):
+        refuses(catalog.Catalog.load, target, directory, table=wrong, error=catalog.CatalogError)
+        changed = catalog.write(catalog.build(directory, wrong), directory / "other")
+        require(
+            changed.parent.name != original.parent.name, "schema-only change reused publication"
+        )
+    write("a", rows[:2])
+    write("b", rows[2:])
+    require(catalog.build(directory, table)[3].splitlines() == db.ids, "valid plane split refused")
+    for first, second in ((rows[2], rows[1]), (rows[0], rows[0])):
+        write("a", [first])
+        write("b", [second])
+        refuses(catalog.build, directory, table, error=catalog.CatalogError)
+
+
+def check_build(directory: Path):
+    """Read the actual JSONL in full, then demand the same answers from the catalog."""
+    out = directory / "characters"
+    receipt = build_unicode.build(out)
+    refuses(build_unicode.build, out)
+    require(receipt == build_unicode.build(directory / "repeat"), "unstable character publication")
+    db = build_unicode.open_characters(out, receipt)
+    require(db.table is characters.UNICODE_TABLE, "wrong character declaration")
+    refuses(catalog.Catalog.load, out / "catalog", out / "chunks", error=catalog.CatalogError)
+    paths = sorted((out / "chunks").glob("*.chunks.jsonl"))
+    stream = b"".join(p.read_bytes() for p in paths)
+    rows = [json.loads(line) for line in stream.splitlines()]
+    require(
+        len(paths) == 16
+        and len(rows) == db.rows_total == 2285
+        and hashlib.sha256(stream).hexdigest()
+        == receipt["rows_sha256"]
+        == "d7f07be86ab757ca926d7c2da16feac5efdcdfadfa732f7031f1bcdcad9c7bc1",
+        "character JSONL or partition drift",
+    )
+    require(
+        rows == [characters.row_of(r) for r in fetch.latin_records()]
+        and db.ids == [r["record_id"] for r in rows]
+        and all(db.row_of(r["record_id"]) == i for i, r in enumerate(rows))
+        and db.fetch(range(len(rows))) == dict(enumerate(rows)),
+        "projection, ids or locators disagree with the joined records",
+    )
+    refuses(db.row_of, "U+2065", error=KeyError)
+    for name in db.table.indexed:
+        counts = Counter(r[name] for r in rows)
+        groups, scanned = analytics.group_counts(db, name)
+        require(not scanned and dict(groups) == counts, f"incorrect statistics for {name}")
+        require(
+            db.postings["columns"][name]
+            == {v: [i for i, r in enumerate(rows) if r[name] == v] for v in counts},
+            f"incorrect postings for {name}",
+        )
+    for name in db.table.numeric:
+        values = [r[name] for r in rows if r[name] is not None]
+        summary = db.aggregate(name)
+        require(
+            (summary["count"], summary["nulls"], summary["min"], summary["max"], summary["sum"])
+            == (len(values), len(rows) - len(values), min(values), max(values), sum(values)),
+            f"incorrect numeric aggregate for {name}",
+        )
+    upper = ["script=Latn", "general_category=Lu"]
+    for terms, matches in (
+        (upper, lambda r: r["script"] == "Latn" and r["general_category"] == "Lu"),
+        (["script=Grek"], lambda r: r["script"] == "Grek"),
+        (
+            ["source_path^=blocks/0/latin-"],
+            lambda r: r["source_path"].startswith("blocks/0/latin-"),
+        ),
+        (["code_point>=127", "code_point<=128"], lambda r: 127 <= r["code_point"] <= 128),
+        (["ideographic=1"], lambda r: r["ideographic"] == "1"),
+        (["numeric_num=?"], lambda r: r["numeric_num"] is not None),
+        (["numeric_den!=?"], lambda r: r["numeric_den"] is None),
+        (["numeric_num<=0"], lambda r: r["numeric_num"] == 0),
+    ):
+        expected = [i for i, row in enumerate(rows) if matches(row)]
+        selection = relational.resolve_selection(db, terms)
+        require(selection.rows == tuple(expected), f"wrong character selection: {terms}")
+        groups, _ = analytics.group_counts(db, "block", selection)
+        require(
+            dict(groups) == Counter(rows[i]["block"] for i in expected), f"wrong groups: {terms}"
+        )
+        ordered = relational.ordered_rows(db, selection, "code_point", True)
+        require(ordered == expected[::-1], f"wrong descending page: {terms}")
+        window = ordered[:8]
+        fetched = retrieval.records(db, window)
+        require(fetched == {i: rows[i] for i in window}, f"wrong page contents: {terms}")
+    require(db.count_pair("script", "Latn", "general_category", "Lu") == 350, "joint count drift")
+    refuses(relational.resolve_selection, db, ["name=OHM SIGN"], error=engine.planner().PlanError)
+
+    search = engine.load("search_chunks")
+    location = ["--catalog", str(out / "catalog"), "--chunks", str(out / "chunks")]
+
+    def query(*options, status=0):
+        capture = io.StringIO()
+        with redirect_stdout(capture), redirect_stderr(capture):
+            actual = search.main([*location, "--table", "unicode-character", *options])
+        require(actual == status, f"unexpected CLI status: {capture.getvalue()}")
+        return capture.getvalue().splitlines()
+
+    grouped = query("--where", upper[0], "--where", upper[1], "--count", "--group-by", "block")
+    by_block = Counter(
+        r["block"] for r in rows if r["script"] == "Latn" and r["general_category"] == "Lu"
+    )
+    require(
+        [line.split() for line in grouped[1:]]
+        == [[k, str(n)] for k, n in sorted(by_block.items(), key=lambda p: (-p[1], p[0]))]
+        + [["TOTAL", "350"]],
+        "CLI filtered groups differ from scan",
+    )
+    page = query(
+        "--order-by",
+        "code_point",
+        "--offset",
+        "127",
+        "--top-k",
+        "3",
+        "--select",
+        "record_id,block,ccc",
+    )
+    require(
+        page[1:]
+        == [
+            f"  {i}. record_id={r['record_id']}  block={r['block']}  ccc={r['ccc']}"
+            for i, r in enumerate(rows[127:130], 128)
+        ],
+        "CLI projection differs from scan",
+    )
+    for bad in ("unknown", "ucd_version"):
+        query(
+            "--where",
+            "ideographic=1",
+            "--order-by",
+            "code_point",
+            "--select",
+            bad,
+            status=search.EXIT_USAGE,
+        )
+    query("--query", "latin", status=search.EXIT_USAGE)
+    paths[0].write_bytes(paths[0].read_bytes().replace(b"NULL", b"NULX", 1))
+    refuses(build_unicode.open_characters, out, receipt, error=catalog.CatalogError)
+    query("--order-by", "code_point", status=search.EXIT_BACKEND_UNAVAILABLE)
+    print(
+        f"Unicode characters: {db.rows_total} rows, {len(paths)} blocks, {len(db.table.indexed)} indexes, publication {receipt['publication_id']}"
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -1252,6 +1571,9 @@ CHECKS = {
     "case": check_case,
     "grammar": check_grammar,
     "records": check_records,
+    "schema": check_schema,
+    "character-order": check_order,
+    "build": check_build,
     "langref": check_langref,
 }
 

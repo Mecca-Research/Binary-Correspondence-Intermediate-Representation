@@ -28,8 +28,8 @@
     {
       "expects": "block-catalog",
       "label": "silently accept interleaved file partitions",
-      "new": "if False and position and key <",
-      "old": "if binding and position and key <",
+      "new": "if False and position and row[order_by] <=",
+      "old": "if binding and position and row[order_by] <=",
       "path": "training/tools/catalog.py"
     },
     {
@@ -402,6 +402,97 @@
       "new": "expected = {(0x41, \"category\"): (\"Lu\", \"Ll\")}\n    if host < (17, 0):",
       "old": "expected = {}\n    if host < (17, 0):",
       "path": "training/tools/unicode/verify_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "change only the JSON order declaration",
+      "new": "\"x-order-by\": \"record_id\"",
+      "old": "\"x-order-by\": \"code_point\"",
+      "path": "training/schema/unicode-character-v1.json"
+    },
+    {
+      "expects": "schema",
+      "label": "accept a repeated JSON key",
+      "new": "if False:",
+      "old": "if len(record) != len(pairs):",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "schema",
+      "label": "accept mismatched display IDs",
+      "new": "if (",
+      "old": "if row[\"record_id\"] != f\"U+{cp:04X}\" or (",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "admit an unreduced character fraction",
+      "new": "False",
+      "old": "math.gcd(num, den) != 1",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "forget the property behind an indexed flag",
+      "new": "if False:",
+      "old": "if row[column] != (\"1\" if flag in props else \"0\"):",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "let a scalar mapping target a surrogate",
+      "new": "D[0-9A-F][0-9A-F]{2}",
+      "old": "D[0-7][0-9A-F]{2}",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "character-order",
+      "label": "sort character labels lexically",
+      "new": "scanned.sort(key=lambda r: r[\"fields\"][table.key])",
+      "old": "scanned.sort(key=lambda r: r[\"fields\"][order_by])",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "character-order",
+      "label": "compare file partitions by label",
+      "new": "key <= rows[position - 1][table.key]",
+      "old": "row[order_by] <= rows[position - 1][order_by]",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "character-order",
+      "label": "omit character constraints from identity",
+      "new": "rules = {}",
+      "old": "rules = table.constraints()",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "build",
+      "label": "confuse titlecase with uppercase",
+      "new": "\"case_title\": f\"{record.case_upper:04X}\"",
+      "old": "\"case_title\": f\"{record.case_title:04X}\"",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "build",
+      "label": "skip projection checks on an empty page",
+      "new": "if False:",
+      "old": "if name not in retrieval.projectable(catalog):",
+      "path": "training/tools/search_chunks.py"
+    },
+    {
+      "expects": "build",
+      "label": "open characters with the chunk declaration",
+      "new": "args.chunks, table=module.schema_module.TABLE",
+      "old": "args.chunks, table=UNICODE_TABLE",
+      "path": "training/tools/search_chunks.py"
+    },
+    {
+      "expects": "langref",
+      "label": "declare a nullable numerator as not null",
+      "new": "| numeric_num | integer | numeric | no |",
+      "old": "| numeric_num | integer | numeric | yes |",
+      "path": "training/UNICODE_LANGREF.md"
     },
     {
       "expects": "langref",

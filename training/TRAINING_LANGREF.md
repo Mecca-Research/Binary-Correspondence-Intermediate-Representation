@@ -90,7 +90,7 @@ only ever trains on confident answers teaches confidence.
 
 ## 3. The declared table
 
-One table, declared once, in `training/tools/schema.py`. Every tool reads columns
+The chunk table is declared once in `training/tools/schema.py`. Every tool reads columns
 through it; none may invent a column, a type, or a filterability rule of its own.
 
 ### 3.1 Roles
@@ -225,13 +225,21 @@ misread the new bytes — never for an addition a reader may ignore. `catalog/v4
 is at v4 for that reason: the statistics, zone maps and sorted index each changed
 what a reader must understand.
 
-For a [Unicode block table](UNICODE_LANGREF.md), a different manifest binds the
-row schema, license and SHA-256 of the ordered column declaration. It reuses
-the v4 sidecar formats. The primary key is a required nonempty single-line
-string, unique across files. Its ascending order must agree with file
-partitions. The declared path drives prefix selection. A loader with no
-table requests chunks and must refuse the different manifest. This is a
-catalog publication, not a chunk generation or embedding set.
+For [Unicode tables](UNICODE_LANGREF.md), the table manifest binds the
+row schema, license and SHA-256 of the ordered declaration. It reuses the
+v4 sidecar formats. The primary key is a required nonempty single-line
+string, unique across files. The declared path drives prefix selection.
+A loader with no table requests chunks and must refuse either Unicode table.
+A catalog publication alone is neither a generation nor an embedding set.
+
+By default, table catalogs sort by primary key (the fixed-width block IDs).
+An explicit `order_by` must name a required, non-null numeric column.
+The [character table](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+declares `code_point`; `record_id` remains the reverse-lookup key. Sort each
+file by the declared order and require strict increase throughout, including
+across files. Bind the order and any extra constraints into the declaration
+digest. This preserves existing chunk and block identities and prevents a
+reader using lexical key order from opening the character set.
 
 ### 4.4 Row order
 

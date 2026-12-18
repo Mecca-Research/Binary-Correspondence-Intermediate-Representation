@@ -1,8 +1,9 @@
-# Unicode database reference — UC-1a through UC-2b
+# Unicode database reference — UC-1a through UC-3a
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
-[Latin character join](#4-latin-character-records). The [Unicode roadmap](UNICODE_ROADMAP.md)
+[Latin character join](#4-latin-character-records) and
+[ordered character catalog](#5-character-table-and-ordered-catalog). The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -448,6 +449,87 @@ direct decomposition with its source under host NFKC/NFKD and canonical
 ones also under NFC/NFD (2,532 pairs). This checks the data; the UC-4
 normalizer has its own conformance suite.
 
+## 5. Character table and ordered catalog
+
+Build the standalone catalog in a new directory from the repository root.
+Use the explicit table for relational queries; repeat `--where` for AND.
+
+```sh
+python3 training/tools/unicode/build_unicode.py --out build/training/unicode
+python3 training/tools/search_chunks.py --table unicode-character \
+  --catalog build/training/unicode/catalog --chunks build/training/unicode/chunks \
+  --where script=Latn --where general_category=Lu --count --group-by block
+python3 training/tools/search_chunks.py --table unicode-character \
+  --catalog build/training/unicode/catalog --chunks build/training/unicode/chunks \
+  --where 'code_point>=8531' --order-by code_point --top-k 3 \
+  --select record_id,name,numeric_num,numeric_den
+```
+
+The first query groups 350 uppercase Latin characters into seven blocks by
+intersecting postings. An unfiltered group count uses statistics. The second
+reads U+2153 through U+2155 with values 1/3, 2/3 and 1/5. Text is projectable
+only. No character embedding set is defined; ranked queries refuse.
+
+[`row_of(record)`](tools/unicode/schema_unicode.py) is the projection of §4
+onto `bcir-training/unicode-character/v1`. All fields are required.
+The [JSON Schema](schema/unicode-character-v1.json) carries the column roles,
+order key and flag aliases as annotations. The table checks the relationships
+between fields, including identity, path, flag membership and reduced fractions.
+
+| Column | Type | Role | Nullable | Meaning |
+|---|---|---|---|---|
+| schema | string | structural | no | Row identifier above |
+| ucd_version | string | structural | no | 17.0.0 |
+| record_id | string | key | no | U+ and canonical uppercase hexadecimal, minimum four digits |
+| source_path | string | path | no | blocks/decimal-plane/block-slug |
+| code_point | integer | numeric | no | Encoded character, numeric row order |
+| general_category | string | indexed | no | Eligible gc short name |
+| script | string | indexed | no | Primary sc short name |
+| block | string | indexed | no | Lowercase ASCII block name, spaces replaced with hyphens |
+| bidi_class | string | indexed | no | bc short name |
+| decomposition_type | string | indexed | no | dt short name, including None |
+| age | string | indexed | no | Major.minor |
+| ccc | integer | numeric | no | Canonical combining class, 0..255 |
+| numeric_num | integer | numeric | yes | Signed numerator; zero is a value |
+| numeric_den | integer | numeric | yes | Positive denominator; both cells null for a nonnumeric |
+| alphabetic | string | indexed | no | Alpha |
+| math | string | indexed | no | Math |
+| pattern_syntax | string | indexed | no | Pat_Syn |
+| white_space | string | indexed | no | WSpace |
+| dash | string | indexed | no | Dash |
+| quotation_mark | string | indexed | no | QMark |
+| terminal_punctuation | string | indexed | no | Term |
+| ideographic | string | indexed | no | Ideo |
+| unified_ideograph | string | indexed | no | UIdeo |
+| default_ignorable | string | indexed | no | DI |
+| utf8_length | integer | numeric | no | Encoded byte count, 1..4 |
+| name | string | text | yes | Literal name, null for a nameless range member |
+| name_aliases | array | text | no | Ordered objects with name and kind |
+| decomposition | string | text | no | Space-separated hex targets, empty for None |
+| case_upper | string | text | no | Simple uppercase target in hex |
+| case_lower | string | text | no | Simple lowercase target in hex |
+| case_title | string | text | no | Simple titlecase target in hex |
+| properties | array | text | no | Sorted unique short names of true binary properties |
+
+Hex targets use the same digits as record IDs without U+. Each of the ten
+flags is the string `"1"` for membership in `properties`, `"0"` otherwise.
+Numeric cells reserve −2⁶³ for null on disk. Materialize the §4 record
+when script extensions or conditional casing are needed.
+
+Write one canonical UTF-8 JSONL file per block under `chunks/`, named by the
+six-digit uppercase first admitted point followed by `.chunks.jsonl`.
+Every row ends with LF; concatenation in filename order has SHA-256
+`d7f07be86ab757ca926d7c2da16feac5efdcdfadfa732f7031f1bcdcad9c7bc1`.
+Sort numerically within files and refuse interleaving, ties or duplicate
+keys across files. In particular, U+FFFD precedes U+10000. The 16 files
+yield 2,285 rows in 21 parts, 16 indexed columns and five numeric columns.
+
+The catalog binds the ordered declarations, constraints and `code_point`
+order. The chunk and block declarations cannot open it. Keep the receipt
+returned by `build_unicode.build(out)` for `open_characters(out, receipt)`.
+Stage the catalog, notice and manifest together, then rename into place.
+This is a standalone catalog set; profile-bound generations start in UC-3b.
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -474,4 +556,7 @@ normalizer has its own conformance suite.
 | case | Status alternatives, conditional and empty mappings, base coverage, simple mapping agreement and replay |
 | grammar | The join rejects rehashed bad hex, missing delimiter and unmatched First outside the stage, identifying the source and line |
 | records | Independent exact membership, defaults, all-field replay, age-bounded host comparison and exact exceptions |
-| langref | Source inventory, declared columns, types, roles, Latin blocks, counts and group names agree both ways |
+| schema | Character projection, release vocabulary, JSON twin, malformed and incomplete rows |
+| character-order | Cross-plane numeric sort, locators, file order, schema and order identity |
+| build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages and stale inputs |
+| langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

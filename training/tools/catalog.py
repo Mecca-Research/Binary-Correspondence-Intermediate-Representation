@@ -375,7 +375,13 @@ def _binding(table) -> dict:
     """
     declaration = table.column("schema")
     if declaration.domain == (schema_module.ROW_SCHEMA,):
-        if (table.key, table.path, table.indexed, table.numeric, table.license_id) != (
+        if table.order_by is not None or (
+            table.key,
+            table.path,
+            table.indexed,
+            table.numeric,
+            table.license_id,
+        ) != (
             schema_module.KEY_COLUMN,
             PATH_COLUMN,
             INDEXED_COLUMNS,
@@ -392,13 +398,28 @@ def _binding(table) -> dict:
         or len(declaration.domain) != 1
     ):
         raise CatalogError("catalog: expected a single required row schema")
-    columns = json.dumps(
-        [dataclasses.asdict(c) for c in table.columns], sort_keys=True, separators=(",", ":")
-    )
-    return {
-        "row_schema": declaration.domain[0],
-        "columns_sha256": hashlib.sha256(columns.encode()).hexdigest(),
-    }
+    columns = [dataclasses.asdict(c) for c in table.columns]
+    binding = {"row_schema": declaration.domain[0]}
+    # Include the order in the digest as well as naming it: a key-only
+    # reader that ignores new manifest fields must still refuse this layout.
+    rules = table.constraints()
+    if table.order_by is not None:
+        binding["order_by"] = table.order_by
+    contract = {"columns": columns, "order_by": table.order_by, "constraints": rules}
+    encoded = json.dumps(
+        contract if rules or table.order_by is not None else columns,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    binding["columns_sha256"] = hashlib.sha256(encoded).hexdigest()
+    return binding
+
+
+def _distinct_fields(pairs):
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return record
 
 
 def _scan_chunk_file(path: Path, file_index: int, table) -> list[dict]:
@@ -418,7 +439,10 @@ def _scan_chunk_file(path: Path, file_index: int, table) -> list[dict]:
             end = total
         line = raw[offset:end]
         if line.strip():
-            record = json.loads(line.decode("utf-8"))
+            try:
+                record = json.loads(line.decode("utf-8"), object_pairs_hook=_distinct_fields)
+            except (ValueError, RecursionError) as exc:
+                raise CatalogError(f"catalog: {path.name}@{offset}: {exc}") from exc
             # Validate the entire row. Keep only the sort and index inputs;
             # locator metadata must never alias a user column called "offset".
             with _as_catalog_error():
@@ -559,6 +583,7 @@ def build(
     with _as_catalog_error():
         binding = _binding(table)
     manifest_schema = TABLE_CATALOG if binding else SCHEMA
+    order_by = table.order_by or table.key
     files = chunk_files(chunk_dir)
     if not files:
         raise CatalogError(
@@ -574,9 +599,9 @@ def build(
         start = len(locations)
         scanned = _scan_chunk_file(path, index, table)
         # A part is a contiguous run of one file. Chunks retain their shared
-        # embedding order; non-chunk files must partition the primary key order.
+        # embedding order; other files must partition their declared order.
         if binding:
-            scanned.sort(key=lambda r: r["fields"][table.key])
+            scanned.sort(key=lambda r: r["fields"][order_by])
         else:
             scanned.sort(key=lambda r: row_sort_key(r["fields"]))
         locations.extend(scanned)
@@ -606,8 +631,8 @@ def build(
                 f"catalog: {table.key} {key} appears at rows {seen[key]} and "
                 f"{position}; a primary key that is not unique cannot locate a row"
             )
-        if binding and position and key < rows[position - 1][table.key]:
-            raise CatalogError("catalog: file order violates primary key order")
+        if binding and position and row[order_by] <= rows[position - 1][order_by]:
+            raise CatalogError(f"catalog: rows must increase strictly by {order_by} across files")
         seen[key] = position
 
     postings_columns: dict[str, dict[str, list[int]]] = {}
@@ -1084,6 +1109,7 @@ class Catalog:
         if (
             manifest.get("schema") != expected
             or manifest.get("license") != table.license_id
+            or manifest.get("order_by") != table.order_by
             or any(manifest.get(key) != value for key, value in binding.items())
         ):
             raise CatalogError(f"catalog: {target} does not match the requested table ({expected})")

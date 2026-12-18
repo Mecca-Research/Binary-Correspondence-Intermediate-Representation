@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the normative source inventories, block columns and gate groups both ways."""
+"""Compare the normative source inventories, table declarations and gates both ways."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import sys
 import blocks
 import fetch
 import records
+import schema_unicode
 import verify_langref
 
 
@@ -52,6 +53,14 @@ def check(groups):
         [[c.name, c.type, c.role] for c in blocks.TABLE.columns],
     )
     table("4", ["Block", "Records"], [[name, str(n)] for name, n in records.LATIN_BLOCKS.items()])
+    table(
+        "5",
+        ["Column", "Type", "Role", "Nullable", "Meaning"],
+        [
+            [c.name, c.type, c.role, "yes" if c.nullable else "no"]
+            for c in schema_unicode.UNICODE_TABLE.columns
+        ],
+    )
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

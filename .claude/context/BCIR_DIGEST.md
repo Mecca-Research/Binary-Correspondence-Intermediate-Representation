@@ -56,11 +56,11 @@ After the interface phase comes the **foundation phase**, owned by `docs/BCIR_MA
 
 | Program | Landed | Before the drivers resume |
 |---|---|---|
-| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4 | UC-3 (a character generation), SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-2b: block catalog and 2,285 Latin-stage records joined from seven pinned profiles on #846 | UC-3a character table and ordered catalog through UC-8; UC-9–UC-11 deferred |
+| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4 | UC-3b (a character generation), SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-3a: block catalog and 2,285 Latin-stage characters in a 32-column ordered catalog on #846 | UC-3b profile-bound generation through UC-8; UC-9–UC-11 deferred |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | none of its slices; the native decoder trainer and the train rail it builds on have | SLM-1, SLM-6, SLM-7; SLM-8–SLM-13 deferred |
 
-**Next on #846: UC-3a**, declared character table and ordered catalog. The live handoff is in
+**Next on #846: UC-3b**, profile-bound generation. The live handoff is in
 `docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md` §3. One commit per requested slice on
 this PR, RED before GREEN, under the one-way corpus law (`AGENTS.md`).
 

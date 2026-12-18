@@ -78,13 +78,13 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-2b implemented on #846. Next: UC-3a, declared character table and ordered catalog.**
-Use the 2,285 [Latin-stage records](../training/UNICODE_LANGREF.md#4-latin-character-records)
-from `fetch.latin_records()` as the input to the character schema. Declare
-only available fields. Preserve numeric code-point order, check the schema
-twin and compare catalog answers against a full scan. Test cross-plane order
-with fixtures; all 16 current blocks are in the BMP. Profile-bound publication
-is UC-3b and applying case folding to strings stays in UC-4.
+**Handoff: UC-1a through UC-3a implemented on #846. Next: UC-3b, profile-bound generation.**
+Start from the [ordered character catalog](../training/UNICODE_LANGREF.md#5-character-table-and-ordered-catalog).
+Its standalone receipt identifies the rows and catalog. UC-3b must also bind
+the release, profile, source pins, repertoire, table, order and artifacts to
+generation identity. Change only the pins to prove the binding. Verify old
+snapshot replay, a reader spanning a publish, and refusal of partial or
+mismatched inputs. Preserve chunk identities. String case folding stays in UC-4.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -97,8 +97,8 @@ is UC-3b and applying case folding to strings stays in UC-4.
 | UC-2b.4 · implemented | [PropList pins](../training/formats/unicode/ucd/proplist/17.0.0/PINS.json) → [38 binary flags](../training/UNICODE_LANGREF.md#16-proplist) on 122,697 points | Replay every lookup, distinguish White_Space and Pattern_White_Space, verify overlapping memberships, false defaults and 3,914 flagged positions outside UnicodeData. |
 | UC-2b.5 · implemented | [Case pins](../training/formats/unicode/ucd/case/17.0.0/PINS.json) → 1,618 folding and 119 special casing rows | Replay every status, sequence and condition. Verify all 3,049 referenced characters and 158 one-point unconditional mappings against the base stream. Distinguish deletion from absence. |
 | UC-2b · implemented | Seven pinned profiles → 2,285 immutable Latin-stage records from 2,304 positions | Exact keys, blocks and ages against DerivedAge. Replay all fields and defaults. Require the exact host overlap (2,284 before UCD 17; 2,285 at 17) and explained differences. |
-| **UC-3a · next** | Joined rows → declared character table and ordered catalog | Schema twin, endpoints across planes, malformed rows, full scan vs projected/grouped answers, chunk regression. |
-| UC-3b | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |
+| UC-3a · implemented | 2,285 joined records → [32-column character table](../training/schema/unicode-character-v1.json) and numeric catalog | Reconcile both schemas. Reject malformed rows and misordered partitions. Compare all rows, postings, projections and groups against scans. Preserve chunk publication and all 29 plans. |
+| **UC-3b · next** | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |
 | UC-4 | Character tables + normalization data → one UAX #15 engine | NormalizationTest, idempotence, exclusions, combining order and Hangul. No host fallback. |
 | UC-5 | UC-4 + DUCET → collation keys | Both SHORT suites; contractions, levels and ordering. Full implicit weights deferred to UC-10. |
 | UC-6a | UC-4 → confusables and identifier checks | Check skeleton equivalence and negative identifiers. |
