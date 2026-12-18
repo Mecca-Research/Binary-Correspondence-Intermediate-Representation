@@ -16,7 +16,7 @@
       "label": "accept an incomplete final column",
       "new": "or False",
       "old": "or last % 16 != 15",
-      "path": "training/tools/unicode/blocks.py"
+      "path": "training/tools/unicode/ucd.py"
     },
     {
       "expects": "block-catalog",
@@ -325,6 +325,90 @@
       "new": "condition.decode(\"ascii\").replace(\"Not_\", \"\").split()",
       "old": "condition.decode(\"ascii\").split()",
       "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "grammar",
+      "label": "hide the line number of an unmatched First",
+      "new": "UnicodeData.txt: First without Last",
+      "old": "UnicodeData.txt:{line}: First without Last",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "records",
+      "label": "admit private-use code points as characters",
+      "new": "category not in (b\"Cn\", b\"Cs\")",
+      "old": "category not in (b\"Cn\", b\"Cs\", b\"Co\")",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "exclude controls from the Latin stage",
+      "new": "if point < 32 or block is None or not eligible",
+      "old": "if block is None or not eligible",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "infer primary script from the stage",
+      "new": "script=\"Latn\",",
+      "old": "script=script,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "replace the extension set with the primary script",
+      "new": "script_extensions=(script,),",
+      "old": "script_extensions=extensions,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "retain only the first typed alias",
+      "new": "name_aliases=vocabulary.names(point)[:1],",
+      "old": "name_aliases=vocabulary.names(point),",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "truncate the exact numeric value",
+      "new": "(int(Fraction(num.decode(\"ascii\"))), 1)",
+      "old": "Fraction(num.decode(\"ascii\")).as_integer_ratio()",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "drop overlapping PropList flags",
+      "new": "proplist_flags=prop_index.lookup(point)[:1],",
+      "old": "proplist_flags=prop_index.lookup(point),",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "lose conditional case alternatives at the join",
+      "new": "special=tuple(rule for rule in special if not rule.conditions),",
+      "old": "special=special,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "make the differential vacuous",
+      "new": "if True:",
+      "old": "if tuple(map(int, row.age.split(\".\"))) > host:",
+      "path": "training/tools/unicode/verify_unicode.py"
+    },
+    {
+      "expects": "records",
+      "label": "ignore a spurious version exception",
+      "new": "expected = {(0x41, \"category\"): (\"Lu\", \"Ll\")}\n    if host < (17, 0):",
+      "old": "expected = {}\n    if host < (17, 0):",
+      "path": "training/tools/unicode/verify_unicode.py"
+    },
+    {
+      "expects": "langref",
+      "label": "document a reserved gap as a character",
+      "new": "| General Punctuation | 112 |",
+      "old": "| General Punctuation | 111 |",
+      "path": "training/UNICODE_LANGREF.md"
     },
     {
       "expects": "langref",

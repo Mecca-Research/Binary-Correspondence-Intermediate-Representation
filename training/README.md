@@ -34,9 +34,10 @@ S1–S19 ladder — and *why* each mechanism is there is
 [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md).
 
 Start with the [unified build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
-[UC-1a through UC-2b.5](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
+[UC-1a through UC-2b](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
 and script lookup, range expansion with per-point ages, aliases, derived core
-properties, PropList flags and case data. The UC-2b Latin character record join is next.
+properties, PropList flags and case data. The [Latin join](UNICODE_LANGREF.md#4-latin-character-records)
+returns 2,285 records. UC-3a declares their character table and ordered catalog next.
 The [Unicode roadmap](UNICODE_ROADMAP.md)
 then builds the character generation, normalization, collation, security, IDNA,
 DER records and segmentation. This is reference data; `formats/` lessons

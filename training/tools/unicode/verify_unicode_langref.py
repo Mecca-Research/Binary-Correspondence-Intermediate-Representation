@@ -7,6 +7,7 @@ import sys
 
 import blocks
 import fetch
+import records
 import verify_langref
 
 
@@ -50,6 +51,7 @@ def check(groups):
         ["Column", "Type", "Role", "Meaning"],
         [[c.name, c.type, c.role] for c in blocks.TABLE.columns],
     )
+    table("4", ["Block", "Records"], [[name, str(n)] for name, n in records.LATIN_BLOCKS.items()])
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

@@ -1,4 +1,4 @@
-"""UnicodeData and DerivedAge grammars and source expansion, independent of host tables."""
+"""Blocks, UnicodeData and DerivedAge grammars and source expansion, independent of host tables."""
 
 from __future__ import annotations
 
@@ -34,6 +34,47 @@ VERSIONS = frozenset(
     b"10.0 11.0 12.0 12.1 13.0 14.0 15.0 15.1 16.0 17.0".split()
 )
 MISSING = b"# @missing: 0000..10FFFF; Unassigned"
+
+
+BLOCK_RANGE = re.compile(
+    rb"([0-9A-F]{4,6})\.\.([0-9A-F]{4,6}); ([A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*)"
+)
+BLOCK_MISSING = b"# @missing: 0000..10FFFF; No_Block"
+
+
+def block_ranges(data: bytes) -> list[tuple[int, int, str]]:
+    """Blocks-17.0.0 only. These ranges partition neither characters nor scripts."""
+    rows = []
+    names = set()
+    previous = -1
+    default = False
+    for number, line in enumerate(data.split(b"\n"), 1):
+        at = f"Blocks.txt:{number}"
+        if line.startswith(b"# @missing:"):
+            if default or line != BLOCK_MISSING:
+                raise ValueError(f"{at}: invalid or duplicate default")
+            default = True
+        if not line or line.startswith(b"#"):
+            continue
+        match = BLOCK_RANGE.fullmatch(line)
+        if not match:
+            raise ValueError(f"{at}: expected FIRST..LAST; Block Name")
+        first, last = (int(field, 16) for field in match.group(1, 2))
+        name = match[3].decode("ascii")
+        if (
+            not previous < first <= last <= 0x10FFFF
+            or first % 16
+            or last % 16 != 15
+            or first >> 16 != last >> 16
+            or name in names
+        ):
+            raise ValueError(f"{at}: invalid range, order or duplicate name")
+        previous = last
+        names.add(name)
+        rows.append((first, last, name))
+    if not rows or not default:
+        raise ValueError("Blocks.txt: no ranges or missing No_Block default")
+    return rows
 
 
 def property_range(key: bytes, at: str) -> tuple[int, int]:

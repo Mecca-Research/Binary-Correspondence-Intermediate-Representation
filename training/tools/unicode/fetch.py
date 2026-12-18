@@ -19,6 +19,7 @@ import aliases
 import casing
 import core
 import proplist
+import records
 import scripts
 import ucd
 
@@ -221,6 +222,21 @@ def proplist_index(root: Path | None = None) -> proplist.PropListIndex:
 def case_index(root: Path | None = None) -> casing.CaseIndex:
     """Read explicit folding and special casing rows against the pinned base stream."""
     return casing.parse(_profile(root, "case")[1], verified(profile="characters")[1])
+
+
+def latin_records() -> tuple[records.CharacterRecord, ...]:
+    """Admit each profile once; share the same vocabulary and base bytes across joins."""
+    characters = verified(profile="characters")[1]
+    vocabulary = alias_index()
+    return records.join(
+        characters,
+        ucd.block_ranges(verified()[1]["Blocks.txt"]),
+        vocabulary,
+        scripts.parse(_profile(None, "scripts")[1], vocabulary),
+        core.parse(_profile(None, "core")[1], vocabulary),
+        proplist.parse(_profile(None, "proplist")[1], vocabulary),
+        casing.parse(_profile(None, "case")[1], characters),
+    )
 
 
 def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:

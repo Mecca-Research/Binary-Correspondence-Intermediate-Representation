@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import fetch
+import ucd
 
 sys.path.insert(0, str(fetch.TRAINING / "tools"))
 from build_chunks import canonical_json
@@ -32,39 +33,13 @@ TABLE = schema.Table(
     ),
     license_id=fetch.LICENSE,
 )
-RANGE = re.compile(rb"([0-9A-F]{4,6})\.\.([0-9A-F]{4,6}); ([A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*)")
-MISSING = b"# @missing: 0000..10FFFF; No_Block"
+MISSING = ucd.BLOCK_MISSING
 
 
 def parse(data: bytes) -> list[dict]:
-    """Blocks-17.0.0 only. These ranges partition neither characters nor scripts."""
+    """Project the shared Blocks grammar onto the UC-1a catalog schema."""
     rows = []
-    names = set()
-    previous = -1
-    default = False
-    for number, line in enumerate(data.split(b"\n"), 1):
-        at = f"Blocks.txt:{number}"
-        if line.startswith(b"# @missing:"):
-            if default or line != MISSING:
-                raise ValueError(f"{at}: invalid or duplicate default")
-            default = True
-        if not line or line.startswith(b"#"):
-            continue
-        match = RANGE.fullmatch(line)
-        if not match:
-            raise ValueError(f"{at}: expected FIRST..LAST; Block Name")
-        first, last = (int(field, 16) for field in match.group(1, 2))
-        name = match[3].decode("ascii")
-        if (
-            not previous < first <= last <= 0x10FFFF
-            or first % 16
-            or last % 16 != 15
-            or first >> 16 != last >> 16
-            or name in names
-        ):
-            raise ValueError(f"{at}: invalid range, order or duplicate name")
-        previous = last
-        names.add(name)
+    for first, last, name in ucd.block_ranges(data):
         plane = str(first >> 16)
         rows.append(
             {
@@ -78,8 +53,6 @@ def parse(data: bytes) -> list[dict]:
                 "name": name,
             }
         )
-    if not rows or not default:
-        raise ValueError("Blocks.txt: no ranges or missing No_Block default")
     return rows
 
 

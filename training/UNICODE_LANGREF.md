@@ -1,7 +1,8 @@
-# Unicode database reference — UC-1a through UC-2b.5
+# Unicode database reference — UC-1a through UC-2b
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
-**scripts**, **core**, **proplist** and **case** profiles. The [Unicode roadmap](UNICODE_ROADMAP.md)
+**scripts**, **core**, **proplist** and **case** profiles, including their
+[Latin character join](#4-latin-character-records). The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -367,6 +368,86 @@ order. The catalog binds the row schema and declared columns; a chunk reader
 must refuse it. Use the standard locator to materialize the matching row.
 This is a single immutable build, not yet a multi-table generation or wire API.
 
+## 4. Latin character records
+
+From `training/tools/unicode/`, `fetch.latin_records()` verifies the seven profiles
+once per call, sharing the admitted character bytes and alias vocabulary.
+It returns a tuple of immutable [CharacterRecord](tools/unicode/records.py)
+values in strictly increasing `unicode_row_sort_key(record) = (code_point,)`
+order. Consumers use those records directly. No catalog or generation is
+published by this operation.
+
+| Block | Records |
+|---|---:|
+| Basic Latin | 128 |
+| Latin-1 Supplement | 128 |
+| Latin Extended-A | 128 |
+| Latin Extended-B | 208 |
+| Combining Diacritical Marks | 112 |
+| Latin Extended Additional | 256 |
+| General Punctuation | 111 |
+| Currency Symbols | 34 |
+| Letterlike Symbols | 80 |
+| Number Forms | 60 |
+| Arrows | 112 |
+| Mathematical Operators | 256 |
+| Box Drawing | 128 |
+| Geometric Shapes | 96 |
+| Miscellaneous Symbols | 256 |
+| Dingbats | 192 |
+
+These exact `Blocks.txt` names select 2,304 positions. Intersect them with
+the expanded UnicodeData stream, excluding Cn, Cs and Co. The resulting
+2,285 keys omit U+2065, U+20C2..20CF and U+218C..218F. Property flags at
+reserved positions do not confer assignment. The 753 Latin, 1,417 Common,
+114 Inherited and one Greek primary scripts give 29 distinct (script,
+general category) pairs. Keep the primary script and the complete extension
+set separate, including when the primary is absent from the set.
+
+Each record retains the official block name, age, literal source name
+(including `<control>`), optional Unicode 1 name, typed name aliases,
+category, integer combining class, bidi class and mirror flag. Decimal and
+digit values are optional integers; numeric is a reduced (numerator,
+denominator) pair or absent. Decomposition uses a short `dt` value and
+an ordered tuple of integer targets; no mapping is `("None", ())`.
+The two sorted flag tuples retain their source; `properties` combines them
+in short-name order. Missing flags are false and InCB defaults to `"None"`.
+`record_id` is U+ followed by at least four uppercase hex digits;
+`utf8_length` counts bytes.
+
+Simple upper and lower default to the source point, title to simple upper.
+Retain the separate folding and special casing sequences from §1.7, including
+all conditions, empty mappings and targets outside this stage. The join
+does not select a locale or apply a string transformation.
+
+```python
+import fetch
+
+points = {r.code_point: r for r in fetch.latin_records()}
+assert len(points) == 2285 and 0x2065 not in points
+assert points[0x2126].script == "Grek" and points[0x2126].decomposition == (0x03A9,)
+assert points[0x2153].numeric == (1, 3)
+assert points[0x00DF].case_upper == 0x00DF
+assert points[0x00DF].special[0].upper == (0x53, 0x53)
+```
+
+For verification, encode each record's `_asdict()` as canonical UTF-8 JSON
+plus LF, nested tuples as arrays in declaration order. SHA-256 of the full
+stream, independently reconstructed from the raw profiles:
+`e7b0d22751018beec74aa6d3d2ce178adf0cbd594bb2293e7a346847c4d8fd9a`.
+This is a replay check, not the UC-3 table format or a publication ID.
+
+Only the verifier consults the interpreter. Compare every row no newer
+than its reported UCD version: 2,284 through UCD 16, then 2,285 including
+U+20C1 at 17. Check the base values and single-character default full case
+answers. Require the **exact** differences: before 16, U+019B upper and
+title are identity instead of [U+A7DC](https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt);
+before 17, U+226D is [not mirrored](https://www.unicode.org/reports/tr44/tr44-36.html)
+instead of mirrored. No differences are expected at 17. Compare each
+direct decomposition with its source under host NFKC/NFKD and canonical
+ones also under NFC/NFD (2,532 pairs). This checks the data; the UC-4
+normalizer has its own conformance suite.
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -391,4 +472,6 @@ This is a single immutable build, not yet a multi-table generation or wire API.
 | proplist | Binary grammar, property overlaps, distinct whitespace flags, noncharacters, false defaults and full replay |
 | case-pins | Both case files and notice, stale and rehashed invalid inputs, atomic reproduction |
 | case | Status alternatives, conditional and empty mappings, base coverage, simple mapping agreement and replay |
-| langref | Source inventory, declared column order, types, roles and group names agree both ways |
+| grammar | The join rejects rehashed bad hex, missing delimiter and unmatched First outside the stage, identifying the source and line |
+| records | Independent exact membership, defaults, all-field replay, age-bounded host comparison and exact exceptions |
+| langref | Source inventory, declared columns, types, roles, Latin blocks, counts and group names agree both ways |

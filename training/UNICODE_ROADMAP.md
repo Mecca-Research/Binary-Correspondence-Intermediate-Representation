@@ -1,10 +1,10 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-16 · UC-1a through UC-2b.5 implemented on #846; UC-2b Latin join next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the verified inputs,
-> block lookup, base code point expansion, aliases, scripts, derived core
-> properties, PropList and case data. Joined character records,
-> normalization and the full source inventory remain planned. See the
+> **2026-12-17 · UC-1a through UC-2b implemented on #846; UC-3a next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the seven verified
+> profiles, block lookup and 2,285 joined Latin-stage character records.
+> The character catalog, normalization and full source inventory remain
+> planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -112,7 +112,10 @@ explicit, versioned, repository-owned operation everywhere (§8).
 UC-1a opens only the data side of `formats/`: 346 ranges over the full
 code-point domain, with explicit handling of gaps. A range may contain
 unassigned points; neither script nor general category follows from its name.
-Use UC-2's data to decide which points become §5.2 records. There are no
+UC-2b joins the eligible expanded points to 16 named block ranges. Only
+2,285 of 2,304 positions qualify. For example, U+2065 is flagged as default
+ignorable but has no UnicodeData row; U+2126 in Letterlike Symbols has
+Greek as its primary script. There are no
 Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADMAP.md).
 
 ### 2.3 What can be reused, by name
@@ -159,8 +162,8 @@ Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADM
 ### 3.1 The machine-readable UCD, pinned
 
 This is the **target inventory**, not a list of files already admitted.
-The [block inventory](formats/unicode/ucd/17.0.0/PINS.json) and
-[character inventory](formats/unicode/ucd/characters/17.0.0/PINS.json) state what ships.
+The [verified inventory](UNICODE_LANGREF.md#1-inputs) lists the seven shipped
+profiles and links their manifests.
 For each subsequent profile, verify the actual release URL and terms, digest,
 byte count, file grammar and suite before admission. Directory hints and sizes
 below are planning estimates, never trusted fetch rules or coverage evidence.
@@ -195,18 +198,15 @@ the Han stage builds on.
 
 ### 3.2 `unicodedata` as a differential oracle, not a source
 
-The interpreter's tables are wrong-versioned but not wrong: on every code point
-whose `DerivedAge` is ≤ 14.0 and whose properties did not change between 14.0 and
-17.0, our tables must agree with `unicodedata.category`, `.combining`,
-`.decomposition`, `.numeric`, `.normalize("NFC"/"NFD"/"NFKC"/"NFKD")`. That
-agreement is a gate with two halves: the agreement itself, and an anti-vacuity
-floor on the number of code points compared — the interpreter's version is read
-from `unicodedata.unidata_version` at run time and the comparison set is derived
-from it, so the gate runs honestly on 3.11 (14.0) and on 3.12 (15.0) and compares
-more on the newer one. Properties that *did* change are carried in a pinned,
-explained exception list; the list being empty on a version where changes are
-known is itself a finding. This is the `docs/PARITY.md` posture applied to a
-third-party table: a differential, not an assertion.
+The [record gate](UNICODE_LANGREF.md#4-latin-character-records) reads
+`unicodedata.unidata_version` and compares every row with a compatible
+`DerivedAge`. In this repertoire Python 3.11 (14.0) and 3.12 (15.0)
+both cover 2,284 records; Python 3.15 (17.0) adds U+20C1. Check the entire
+set of differences, including both values. Missing expected differences
+fail just as unexpected ones do. The older tables differ on U+226D
+mirroring and U+019B upper and title mappings. All three hosts must check
+2,532 normalization pairs from the direct decompositions. The host never
+supplies a record field. UC-4 tests our own normalizer separately.
 
 ### 3.3 Fetching is a tool, not a pipe
 
@@ -428,7 +428,10 @@ built over one generation cannot serve another; the check is structural.
 | `training/formats/unicode/ucd/aliases/17.0.0/` | PropertyAliases, PropertyValueAliases, NameAliases, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/scripts/17.0.0/` | Scripts, ScriptExtensions, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/core/17.0.0/` | DerivedCoreProperties parts, notice and manifest | yes — pinned bytes |
-| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode,verify_unicode,verify_unicode_langref}.py` | the rail (fetch, blocks, ucd, aliases, scripts, core and the two gates implemented; remainder planned) | yes |
+| `training/formats/unicode/ucd/proplist/17.0.0/` | PropList, notice and manifest | yes — pinned bytes |
+| `training/formats/unicode/ucd/case/17.0.0/` | CaseFolding, SpecialCasing, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,verify_unicode,verify_unicode_langref}.py` | admitted sources, block catalog, character records and gates | yes |
+| `training/tools/unicode/{schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode}.py` | planned table, generation, algorithms and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -737,27 +740,26 @@ keys, empty mappings and conditional alternatives. The `case-pins` and `case`
 gates verify exact sources, grammar, all referenced characters, simple
 mapping agreement and a complete replay. *Depends on:* UC-2a.
 
-**UC-2b · next:** join the admitted inputs into Latin-stage character
-records. Use the declared blocks in §7, the eligibility rule in §5.2 and
-the differential in §3.2. Algorithm suites arrive with UC-4/5/6/8.
+**UC-2b · Latin character record join (implemented).** The
+[record contract](UNICODE_LANGREF.md#4-latin-character-records) makes
+`fetch.latin_records()` the input for later slices. Expand UnicodeData
+and apply §5.2 eligibility to the §7 block list. Join by code point, keeping
+aliases, scripts, property defaults, rational values and all case alternatives.
+The 2,285 records contain 29 distinct (script, general category) pairs.
 
-`ucd.py`: one grammar per file family (§6.6), refusing by file and line before
-any conversion; the in-memory `CharacterRecord` assembled from `UnicodeData`,
-`DerivedCoreProperties`, `PropList`, `Scripts`, `Blocks`, aliases, case files
-and `DerivedAge`, with `..` ranges and the `<…, First>`/`<…, Last>`
-convention expanded; the Latin repertoire filter as a declared block list.
-
-*Payoff:* every later slice reads records, not files.
-*Gate:* check group `grammar` — every admitted line of every file parses;
-a corrupted line (a non-hex field, a missing semicolon, a range with `First`
-and no `Last`) is refused naming file and line; check group `records` — the
-`unicodedata` differential of §3.2 with its anti-vacuity floor; the admitted
-block list and the built repertoire agree both ways. *RED:* accept a line
-whose code-point field is `0O41` — the grammar witness fires; drop
-`First/Last` expansion — the Han-range rows vanish and the block gate fires.
+*Gate:* `grammar` checks rehashed malformed input through the public join,
+including an unmatched First past the last selected block. `records` checks
+membership and age independently, replays every field and runs §3.2.
+*RED:* drop controls, lose a conditional mapping or empty the host comparison.
 *Depends on:* UC-1a, UC-2a and UC-2b.1 through UC-2b.5.
 
 ### UC-3 — the character table and its generation
+
+**UC-3a · next:** declare the available record fields and schema twin, then
+build the numerically ordered character catalog. Compare scans, projections
+and grouped answers; cover malformed rows, cross-plane order with fixtures
+and unchanged chunk behavior. **UC-3b:** bind the generation to its profile
+and pins, then verify publication and old snapshot replay.
 
 The character contract in §5.3, `schema_unicode.py` and
 `unicode-character-v1.json`, numeric ordering and `build_unicode.py`
@@ -922,7 +924,7 @@ does not list. *Depends on:* UC-10.
 |---|---|---|
 | `training/tools/unicode/verify_unicode.py` | `training-llvm` (beside `verify_database.py`) and `host-portability` (both OSes) | none needed — no native kernel until UC-10's sets, then `--require-native` where the job installs a compiler |
 | `training/tools/unicode/verify_unicode_langref.py` | `langref` group within the offline gate on all the above jobs and native ARM | also runnable separately |
-| the `unicodedata` differential | wherever the Python floor job runs 3.11 and the portability job runs 3.12 — both, so the comparison set differs and the gate proves it reads the version | — |
+| the `unicodedata` differential | `records` in every Unicode gate, including the 3.12 and 3.15 portability matrix; also run locally on the 3.11 floor | — |
 | `python -m bcir.tests.run_all` witnesses (import law, record-module A1–A5, layout literal witness) | the oracle shards | — |
 | RED sweep | local before every PR, `tools/testing/red_sweep.py --faults tools/testing/faults/training-unicode.json`, output in the PR body | — |
 

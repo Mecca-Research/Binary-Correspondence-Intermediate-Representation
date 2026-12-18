@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import tempfile
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
@@ -18,6 +19,7 @@ import casing
 import core
 import fetch
 import proplist
+import records
 import scripts
 import ucd
 import verify_unicode_langref
@@ -1057,6 +1059,175 @@ def check_case(directory: Path):
     )
 
 
+def check_grammar(directory: Path):
+    # Exercise the public join, even for a defect after the last admitted block.
+    # Re-pin each broken specimen so a digest mismatch cannot stand in for parsing.
+    root = directory / "characters"
+    shutil.copytree(fetch.ROOTS["characters"], root)
+    parts = [root / name for name in fetch.parts("UnicodeData.txt")]
+    manifest = root / fetch.MANIFEST
+    pins = json.loads(manifest.read_bytes())
+    for part, before, after, diagnostic in (
+        (parts[0], b"0041;LATIN", b"0O41;LATIN", "66: invalid field 0"),
+        (parts[0], b"0041;LATIN", b"0041 LATIN", "66: expected 15 fields"),
+        (
+            parts[-1],
+            parts[-1].read_bytes().splitlines(keepends=True)[-1],
+            b"",
+            "40574: First without Last",
+        ),
+    ):
+        original = part.read_bytes()
+        require(original.count(before) == 1, "missing grammar witness")
+        part.write_bytes(original.replace(before, after))
+        data = b"".join(p.read_bytes() for p in parts)
+        pins["files"]["UnicodeData.txt"].update(
+            bytes=len(data), sha256=hashlib.sha256(data).hexdigest()
+        )
+        manifest.write_bytes(json.dumps(pins).encode() + b"\n")
+        with patch.dict(fetch.ROOTS, characters=root):
+            try:
+                fetch.latin_records()
+            except ValueError as error:
+                require(str(error).startswith(f"UnicodeData.txt:{diagnostic}"), str(error))
+            else:
+                raise ValueError(f"join accepted corrupt UnicodeData.txt:{diagnostic}")
+        part.write_bytes(original)
+
+
+def check_differential(rows):
+    """Compare the host's single-character answers, never use them to fill a record."""
+    host = tuple(map(int, unicodedata.unidata_version.split(".")[:2]))
+    # U+226D changed Bidi_Mirrored in 17.0. The capital of U+019B was
+    # introduced in 16.0. Require both values of every difference, not a skip.
+    expected = {}
+    if host < (17, 0):
+        expected[0x226D, "mirrored"] = (1, 0)
+    if host < (16, 0):
+        expected[0x019B, "upper"] = expected[0x019B, "title"] = ("\ua7dc", "\u019b")
+
+    tags = {"Com": "compat", "Font": "font", "Fra": "fraction", "Nb": "noBreak", "Sup": "super"}
+    compared = normalized = 0
+    differences = {}
+    for row in rows:
+        if tuple(map(int, row.age.split("."))) > host:
+            continue
+        compared += 1
+        char = chr(row.code_point)
+        decomposition = " ".join(f"{p:04X}" for p in row.decomposition)
+        if row.decomposition_type not in ("Can", "None"):
+            decomposition = f"<{tags[row.decomposition_type]}> {decomposition}"
+        if row.decomposition:
+            sequence = "".join(map(chr, row.decomposition))
+            forms = ("NFKD", "NFKC")
+            if row.decomposition_type == "Can":
+                forms += ("NFD", "NFC")
+            for form in forms:
+                require(
+                    unicodedata.normalize(form, char) == unicodedata.normalize(form, sequence),
+                    f"{row.record_id}: inconsistent {form} decomposition",
+                )
+                normalized += 1
+        rule = next((s for s in row.special if not s.conditions), None)
+        fold = next((f.mapping for f in row.folds if f.status in ("C", "F")), (row.code_point,))
+        for field, pinned, actual in (
+            ("name", None if row.name == "<control>" else row.name, unicodedata.name(char, None)),
+            ("category", row.general_category, unicodedata.category(char)),
+            ("ccc", row.ccc, unicodedata.combining(char)),
+            ("bidi", row.bidi_class, unicodedata.bidirectional(char)),
+            ("mirrored", int(row.bidi_mirrored), unicodedata.mirrored(char)),
+            ("decomposition", decomposition, unicodedata.decomposition(char)),
+            ("decimal", row.decimal, unicodedata.decimal(char, None)),
+            ("digit", row.digit, unicodedata.digit(char, None)),
+            (
+                "numeric",
+                row.numeric[0] / row.numeric[1] if row.numeric else None,
+                unicodedata.numeric(char, None),
+            ),
+            ("upper", "".join(map(chr, rule.upper)) if rule else chr(row.case_upper), char.upper()),
+            ("lower", "".join(map(chr, rule.lower)) if rule else chr(row.case_lower), char.lower()),
+            ("title", "".join(map(chr, rule.title)) if rule else chr(row.case_title), char.title()),
+            ("fold", "".join(map(chr, fold)), char.casefold()),
+        ):
+            if pinned != actual:
+                differences[row.code_point, field] = (pinned, actual)
+    require(compared == (2285 if host >= (17, 0) else 2284), f"host coverage drift: {compared}")
+    require(normalized == 2532, f"normalization coverage drift: {normalized}")
+    require(
+        differences == expected, f"UCD {host} differences: {differences!a}, expected {expected!a}"
+    )
+    print(
+        f"Host UCD {unicodedata.unidata_version}: {compared} records, {normalized} normalization pairs, {len(differences)} expected differences"
+    )
+
+
+def check_records(directory: Path):
+    rows = fetch.latin_records()
+    # In these blocks DerivedAge covers exactly the assigned characters.
+    # Use it independently of UnicodeData and the join, including all gaps.
+    candidates = {
+        p: name
+        for lo, hi, name in ucd.block_ranges(fetch.verified()[1]["Blocks.txt"])
+        if name in records.LATIN_BLOCKS
+        for p in range(lo, hi + 1)
+    }
+    ages = ucd.age_ranges(fetch.verified(profile="characters")[1]["DerivedAge.txt"])
+    expected = [
+        (p, candidates[p], age.decode("ascii"))
+        for lo, hi, age in ages
+        for p in range(lo, hi + 1)
+        if p in candidates
+    ]
+    require(len(candidates) == 2304 and len(expected) == 2285, "Latin-stage coverage drift")
+    require(
+        [(r.code_point, r.block, r.age) for r in rows] == expected,
+        "wrong Latin-stage keys, order, blocks or ages",
+    )
+    require(
+        not any(records.eligible(gc) for gc in (b"Cn", b"Cs", b"Co")),
+        "unassigned, surrogate or private-use category eligible",
+    )
+    digest = hashlib.sha256()
+    for r in rows:
+        require(
+            records.unicode_row_sort_key(r) == (r.code_point,)
+            and r.record_id == f"U+{r.code_point:04X}"
+            and r.utf8_length == 1 + (r.code_point >= 128) + (r.code_point >= 2048)
+            and r.properties == tuple(sorted(set(r.core_flags) | set(r.proplist_flags))),
+            f"wrong derived fields at U+{r.code_point:04X}",
+        )
+        digest.update((blocks.canonical_json(r._asdict()) + "\n").encode("utf-8"))
+    index = {r.code_point: r for r in rows}
+    require(
+        index[0].name == "<control>"
+        and index[0].name_aliases == ((0, "NULL", "control"), (0, "NUL", "abbreviation"))
+        and not index[0].properties
+        and index[0].incb == "None"
+        and index[0].script_extensions == ("Zyyy",)
+        and index[0x0342].script == "Zinh"
+        and index[0x0342].script_extensions == ("Grek",)
+        and index[0x2126].script == "Grek"
+        and index[0x2126].decomposition == (0x03A9,)
+        and index[0x2153].numeric == (1, 3)
+        and index[0x20C1].age == "17.0",
+        "wrong name, defaults, script, mapping, fraction or age",
+    )
+    require(
+        index[0x019B].case_title == index[0x019B].case_upper == 0xA7DC
+        and index[0x00DF].case_upper == 0x00DF
+        and index[0x00DF].special[0].upper == (0x53, 0x53)
+        and index[0x0049].folds == (("C", (0x69,)), ("T", (0x131,)))
+        and index[0x0307].special[1].lower == ()
+        and not index[0x0061].special,
+        "lost case distinction, deletion or out-of-stage target",
+    )
+    require(
+        digest.hexdigest() == "e7b0d22751018beec74aa6d3d2ce178adf0cbd594bb2293e7a346847c4d8fd9a",
+        f"Latin character replay drift: {digest.hexdigest()}",
+    )
+    check_differential(rows)
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -1079,6 +1250,8 @@ CHECKS = {
     "proplist": check_proplist,
     "case-pins": check_case_pins,
     "case": check_case,
+    "grammar": check_grammar,
+    "records": check_records,
     "langref": check_langref,
 }
 
