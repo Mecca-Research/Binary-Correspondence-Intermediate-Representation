@@ -646,10 +646,14 @@ was fast" and "it read nothing" are different claims.
 
 ### 10.1 Content addressing
 
-A generation is identified by the digest of the corpus it was built from, so the
-same corpus always produces the same generation id on any host. Generations are
-immutable: a rebuild of the same corpus re-publishes identical bytes rather than a
-new version.
+A chunk generation keeps the first 16 hex digits of its corpus fingerprint
+after `g-`. Labels, parent links and extra metadata do not affect that ID.
+[Unicode character generations](UNICODE_LANGREF.md#6-profile-bound-generations)
+use a separate root and schema. Their digest also covers the admitted
+profile, archived pins, repertoire, ordering, receipt and catalog artifacts.
+An unchanged build reuses its original directory and parent on either rail.
+The only mutable name is `CURRENT`; a reader resolves it once, or requests
+a specific generation by ID.
 
 ### 10.2 Atomic publication (ACID across artifacts)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import sys
 import tempfile
 from collections import Counter
@@ -35,37 +36,50 @@ def _write_rows(chunks: Path, characters: tuple[records.CharacterRecord, ...]) -
                 line = (canonical_json(row_of(record)) + "\n").encode("utf-8")
                 digest.update(line)
                 stream.write(line)
+            stream.flush()
+            os.fsync(stream.fileno())
     return digest.hexdigest()
+
+
+def catalog_receipt(publication: Path, rows: int, rows_sha256: str) -> dict:
+    return {
+        "row_schema": ROW,
+        "ucd_version": fetch.VERSION,
+        "license": UNICODE_TABLE.license_id,
+        "rows": rows,
+        "rows_sha256": rows_sha256,
+        "publication_id": publication.parent.name,
+        "catalog_sha256": hashlib.sha256(publication.read_bytes()).hexdigest(),
+    }
+
+
+def write_catalog(stage: Path, source: fetch.LatinInput) -> dict:
+    """Write the same durable set inside either publisher's private staging area."""
+    characters = source.characters
+    chunks = stage / "chunks"
+    chunks.mkdir(parents=True)
+    rows_sha256 = _write_rows(chunks, characters)
+    built = catalog.build(chunks, table=UNICODE_TABLE)
+    if built[0]["rows_total"] != len(characters) or len(built[0]["files"]) != len(
+        records.LATIN_BLOCKS
+    ):
+        raise ValueError("wrong Latin character partition")
+    publication = catalog.write(built, stage / "catalog")
+    receipt = catalog_receipt(publication, len(characters), rows_sha256)
+    catalog._publish(stage, "LICENSE", source.notice)
+    catalog._publish(stage, "manifest.json", (canonical_json(receipt) + "\n").encode())
+    return receipt
 
 
 def build(out: Path) -> dict:
     """Stage rows, UCD notice and the declared catalog before exposing a new directory."""
     if out.exists() or out.is_symlink():
         raise ValueError("use a new output directory")
-    characters = fetch.latin_records()
+    source = fetch.latin_input()
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp) / "unicode"
-        chunks = stage / "chunks"
-        chunks.mkdir(parents=True)
-        rows_sha256 = _write_rows(chunks, characters)
-        built = catalog.build(chunks, table=UNICODE_TABLE)
-        if built[0]["rows_total"] != len(characters) or len(built[0]["files"]) != len(
-            records.LATIN_BLOCKS
-        ):
-            raise ValueError("wrong Latin character partition")
-        publication = catalog.write(built, stage / "catalog")
-        receipt = {
-            "row_schema": ROW,
-            "ucd_version": fetch.VERSION,
-            "license": UNICODE_TABLE.license_id,
-            "rows": len(characters),
-            "rows_sha256": rows_sha256,
-            "publication_id": publication.parent.name,
-            "catalog_sha256": hashlib.sha256(publication.read_bytes()).hexdigest(),
-        }
-        (stage / "LICENSE").write_bytes(fetch.verified()[1]["LICENSE"])
-        (stage / "manifest.json").write_bytes((canonical_json(receipt) + "\n").encode())
+        receipt = write_catalog(stage, source)
         stage.rename(out)
     return receipt
 

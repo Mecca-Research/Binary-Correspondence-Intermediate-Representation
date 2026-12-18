@@ -78,13 +78,14 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-3a implemented on #846. Next: UC-3b, profile-bound generation.**
-Start from the [ordered character catalog](../training/UNICODE_LANGREF.md#5-character-table-and-ordered-catalog).
-Its standalone receipt identifies the rows and catalog. UC-3b must also bind
-the release, profile, source pins, repertoire, table, order and artifacts to
-generation identity. Change only the pins to prove the binding. Verify old
-snapshot replay, a reader spanning a publish, and refusal of partial or
-mismatched inputs. Preserve chunk identities. String case folding stays in UC-4.
+**Handoff: UC-1a through UC-3b implemented on #846. Next: UC-4, UAX #15 normalization.**
+The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
+is `g-ed4dcc5d97f5f791`. It binds the seven source manifests and ordered
+catalog. A pin-only change moves the generation but preserves all 2,285 rows.
+UC-4 must pin the normalization inputs, test all four forms and string
+folding, and keep the shared implementation under `bcir/hosted/training/`.
+Use the host Unicode database only as a differential oracle. See
+[UC-4's acceptance tests](../training/UNICODE_ROADMAP.md#uc-4--uax-15-normalization).
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -98,8 +99,8 @@ mismatched inputs. Preserve chunk identities. String case folding stays in UC-4.
 | UC-2b.5 · implemented | [Case pins](../training/formats/unicode/ucd/case/17.0.0/PINS.json) → 1,618 folding and 119 special casing rows | Replay every status, sequence and condition. Verify all 3,049 referenced characters and 158 one-point unconditional mappings against the base stream. Distinguish deletion from absence. |
 | UC-2b · implemented | Seven pinned profiles → 2,285 immutable Latin-stage records from 2,304 positions | Exact keys, blocks and ages against DerivedAge. Replay all fields and defaults. Require the exact host overlap (2,284 before UCD 17; 2,285 at 17) and explained differences. |
 | UC-3a · implemented | 2,285 joined records → [32-column character table](../training/schema/unicode-character-v1.json) and numeric catalog | Reconcile both schemas. Reject malformed rows and misordered partitions. Compare all rows, postings, projections and groups against scans. Preserve chunk publication and all 29 plans. |
-| **UC-3b · next** | Catalog → profile-bound generation | Repeatable ID and old snapshot replay. Change pins alone; mismatched or partial publications refuse. Verify a reader cannot cross a publish mid-query. |
-| UC-4 | Character tables + normalization data → one UAX #15 engine | NormalizationTest, idempotence, exclusions, combining order and Hangul. No host fallback. |
+| UC-3b · implemented | Catalog → immutable profile-bound generation | Pin-only change, recoverable interrupted switch, reader spanning a publish, parent replay, stale and partial set refusal. Preserve chunk IDs. |
+| **UC-4 · next** | Character tables + normalization data → one UAX #15 engine | NormalizationTest, idempotence, exclusions, combining order and Hangul. No host fallback. |
 | UC-5 | UC-4 + DUCET → collation keys | Both SHORT suites; contractions, levels and ordering. Full implicit weights deferred to UC-10. |
 | UC-6a | UC-4 → confusables and identifier checks | Check skeleton equivalence and negative identifiers. |
 | UC-6b | UC-4 + IDNA profile → UTS #46 and Punycode | IdnaTestV2, invalid labels and overflow cases. Protocol consumers qualify independently. |

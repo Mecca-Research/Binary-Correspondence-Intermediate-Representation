@@ -488,6 +488,83 @@
       "path": "training/tools/search_chunks.py"
     },
     {
+      "expects": "generation",
+      "label": "forget raw pins in the generation profile",
+      "new": "\"pins_sha256\": \"0\" * 64",
+      "old": "\"pins_sha256\": hashlib.sha256(pins).hexdigest()",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "ignore a different full receipt under the same prefix",
+      "new": "",
+      "old": "or (expected_digest is not None and digest != expected_digest)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "ignore a foreign source receipt",
+      "new": "if False:",
+      "old": "if expected_pins is not None and pins != expected_pins:",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "trust a changed generation tree",
+      "new": "if False:",
+      "old": "if history.tree_digest(data, schema=SCHEMA) != digest:",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "accept a rehashed incompatible character profile",
+      "new": "if False:",
+      "old": "if _read(data / \"profile.json\") != profile:",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "defer stale locator detection to a later query",
+      "new": "",
+      "old": "or hashlib.sha256(payloads[filename]).hexdigest() != entry[\"sha256\"]",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "drop the parent on a pin-only update",
+      "new": "\"parent\": None,",
+      "old": "\"parent\": parent,",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "switch CURRENT before installing the generation",
+      "new": "history._point_at(root, generation_id)\n        history.promote(stage, destination, matches)",
+      "old": "history.promote(stage, destination, matches)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "query CURRENT instead of the requested generation",
+      "new": "open_generation(args.generation_root)",
+      "old": "open_generation(args.generation_root, args.generation)",
+      "path": "training/tools/search_chunks.py"
+    },
+    {
+      "expects": "generation",
+      "label": "let a chunk writer replace a foreign root",
+      "new": "parent = None",
+      "old": "parent = current(root).generation_id if pointer.exists() or pointer.is_symlink() else None",
+      "path": "training/tools/generations.py"
+    },
+    {
+      "expects": "langref",
+      "label": "document the wrong generation profile",
+      "new": "| Profile | latin-v2 |",
+      "old": "| Profile | latin-v1 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
       "expects": "langref",
       "label": "declare a nullable numerator as not null",
       "new": "| numeric_num | integer | numeric | no |",

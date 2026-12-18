@@ -208,10 +208,10 @@ before pricing on the `bcir.kbcir.cost.CostVector`, and an embedding set
 where)` → `Selection.rows` → `bcir_native.q15_topk(query, codes, rows=, dim=,
 top_k=, eligible=rows)` → `catalog.fetch(rows)`, priced and explained by
 `plan.py` (`search_chunks.py:877, 441-448`; `db.retrieval.eligible` wraps the
-same `resolve_selection` for other callers). UC-1a adds block lookups only.
-What it lacks for this program — a character table, a
-second vector space per row, exact fusion of two rankings, a Unicode-versioned
-provider — is exactly what §2 specifies and §6 schedules.
+same `resolve_selection` for other callers). UC-1a adds block lookup and
+UC-3a/b provide a relational character table with immutable snapshots.
+Character vectors, exact fusion of two rankings and a Unicode-versioned
+provider remain work for §2 and §6.
 
 ## 2. The hybrid SQL/vector lookup at inference time — the mathematical schema
 
@@ -229,8 +229,7 @@ A lookup is a request `Q = (P, q, k, F, Θ)`:
 - **`P`** is a conjunction of `column op value` terms in the grammar of
   `plan.parse_predicate` over the character table `U` — the ten operators of
   `TRAINING_LANGREF.md` §5, unchanged, with legality decided by column *role*
-  alone (`Table.require_filterable`, the table-aware form UC-3 adds; today's
-  module-level `schema.require_filterable` is bound to the chunk table). A measurement has no equality operator,
+  alone, using the catalog's declared table. A measurement has no equality operator,
   so equality on a code point is spelled as a closed interval,
   `code_point>=N AND code_point<=N`, which `plan.ranges` folds to one interval
   and `Catalog.seek_range` answers exactly.
@@ -257,11 +256,14 @@ model: **every legal exact plan for `Q` returns the same sequence of
 
 ### 2.2 Relations, rows, and the eligibility mask
 
-The proposed character table is a declared `schema.Table` (`UNICODE_TABLE`, row
+The Latin-stage character table is a declared `schema.Table` (`UNICODE_TABLE`, row
 schema `bcir-training/unicode-character/v1`, UNICODE_ROADMAP §5.2), built by
 `catalog.build(chunk_dir, table=UNICODE_TABLE)` into the same six artifacts and
 published as an immutable generation `G` per version, repertoire, pins and
-schema (UC-3). A release number alone cannot identify the rows.
+schema ([UC-3b](UNICODE_LANGREF.md#6-profile-bound-generations)). A release
+number or catalog ID alone cannot identify the inputs: a pin-only update
+changes `G` without changing a single row. Use the full generation digest
+in a replay record and retain one snapshot across selection and retrieval.
 `N = rows_total(G)`. Row order is **one** function, imported by every writer:
 
 ```

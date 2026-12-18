@@ -6,12 +6,15 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +24,7 @@ import build_unicode
 import casing
 import core
 import fetch
+import generation
 import proplist
 import records
 import schema_unicode as characters
@@ -1547,6 +1551,252 @@ def check_build(directory: Path):
     )
 
 
+def check_generation(directory: Path):
+    """A pin-only publication and a changing row are different witnesses."""
+    root = directory / "generations"
+    history = generation.history
+    current = root / history.CURRENT_FILE
+    first = generation.publish(root)
+    first_dir = root / first.generation_id
+    data = first_dir / "data"
+    require(
+        first.parent is None
+        and first.digest == "ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513"
+        and first.generation_id == "g-ed4dcc5d97f5f791"
+        and first.pins_sha256 == "a58a5f1222b41266635cac9ed085f485d224b49096f8b4ddd89a00c390471677"
+        and first.catalog.set_dir.name == "81dba1c688efe56cf1951144d6857d9d"
+        and current.read_bytes() == (first.generation_id + "\n").encode(),
+        "host-dependent generation, pins or catalog",
+    )
+    # An explicit profile pins all seven receipts in declaration order.
+    for name, path in fetch.ROOTS.items():
+        require(
+            (data / "pins" / f"{name}.json").read_bytes() == (path / fetch.MANIFEST).read_bytes(),
+            f"wrong archived {name} pins",
+        )
+    again = generation.publish(directory / "independent")
+    require(again.digest == first.digest, "generation depends on checkout or clock")
+    # The short id alone cannot enforce the full digest.
+    outer = first_dir / history.MANIFEST_FILE
+    valid = outer.read_bytes()
+    outer.write_bytes(valid.replace(first.digest.encode(), (first.digest[:16] + "0" * 48).encode()))
+    refuses(generation.open_generation, root)
+    outer.write_bytes(valid)
+    refuses(history.read, root, first.generation_id, error=history.GenerationError)
+    refuses(generation.open_generation, root, "../" + first.generation_id)
+    refuses(generation.open_generation, root, expected_digest=first.digest[:16] + "0" * 48)
+    refuses(generation.open_generation, root, expected_pins="0" * 64)
+
+    # Change a single valid pin date. All admitted UCD data, JSONL,
+    # sidecars and the standalone receipt must remain byte-identical.
+    source = directory / "aliases"
+    shutil.copytree(fetch.ROOTS["aliases"], source)
+    pin_path = source / fetch.MANIFEST
+    raw = pin_path.read_bytes()
+    date = json.loads(raw)["pinned_on"].encode()
+    changed = raw.replace(date, b"2000-01-01")
+    require(raw != changed, "no pin change")
+    pin_path.write_bytes(changed)
+    with patch.dict(fetch.ROOTS, aliases=source):
+        second = generation.publish(root)
+        require(
+            second.parent == first.generation_id
+            and second.generation_id != first.generation_id
+            and second.pins_sha256 != first.pins_sha256
+            and second.catalog.set_dir.name == first.catalog.set_dir.name,
+            "pin-only change lost the generation or moved the catalog",
+        )
+        saved = root / second.generation_id / "data"
+        different = {
+            p.relative_to(data).as_posix()
+            for p in data.rglob("*")
+            if p.is_file() and p.read_bytes() != (saved / p.relative_to(data)).read_bytes()
+        }
+        require(different == {"pins/aliases.json", "profile.json"}, "pin-only witness changed data")
+        refuses(generation.open_generation, root, expected_pins=first.pins_sha256)
+
+        # Change a visible row as well. A torn commit must leave the prior
+        # pointer readable and retry must adopt the fully synced directory.
+        aliases_path = source / "NameAliases.txt"
+        modified = aliases_path.read_bytes().replace(b"0000;NULL;", b"0000;NULX;")
+        aliases_path.write_bytes(modified)
+        refuses(generation.publish, root)  # stale source pin
+        doc = json.loads(changed)
+        doc["files"]["NameAliases.txt"]["sha256"] = hashlib.sha256(modified).hexdigest()
+        pin_path.write_bytes(json.dumps(doc).encode() + b"\n")
+
+        real_replace = os.replace
+
+        def interrupt(before, after):
+            if Path(after) == current:
+                raise OSError("interrupted CURRENT replacement")
+            real_replace(before, after)
+
+        with patch.object(os, "replace", interrupt):
+            refuses(generation.publish, root, error=OSError)
+        require(
+            generation.open_generation(root).generation_id == second.generation_id
+            and len(list(root.glob("g-*"))) == 3
+            and not list(root.glob(".*")),
+            "interrupted publication moved CURRENT or left temporary files",
+        )
+
+        # Force the interleaving at the real query boundary: a second
+        # thread publishes between predicate selection and materialization.
+        old = generation.open_generation(root)
+        selected = relational.resolve_selection(old.catalog, ["code_point<=0"])
+        require(selected.rows == (0,), "missing NUL boundary row")
+        with ThreadPoolExecutor(max_workers=1) as writer:
+            third = writer.submit(generation.publish, root).result()
+        require(
+            third.parent == second.generation_id
+            and third.catalog.set_dir != old.catalog.set_dir
+            and generation.open_generation(root).digest == third.digest,
+            "new generation is not current",
+        )
+
+        def name(db):
+            return retrieval.records(db, selected.rows)[0]["name_aliases"][0]["name"]
+
+        require(name(old.catalog) == "NULL" and name(third.catalog) == "NULX", "torn reader")
+        with patch.dict(fetch.ROOTS, clear=True):
+            replay = generation.open_generation(root, third.parent, expected_digest=second.digest)
+        require(replay.digest == second.digest and name(replay.catalog) == "NULL", "replay drift")
+        require(
+            first.catalog.fetch(range(2285)) == replay.catalog.fetch(range(2285)), "old rows moved"
+        )
+        search = engine.load("search_chunks")
+
+        def query(*flags, status=0):
+            capture = io.StringIO()
+            with redirect_stdout(capture), redirect_stderr(capture):
+                result = search.main(
+                    [
+                        "--table",
+                        "unicode-character",
+                        "--generation-root",
+                        str(root),
+                        "--order-by",
+                        "code_point",
+                        "--select",
+                        "name_aliases",
+                        "--top-k",
+                        "1",
+                        *flags,
+                    ]
+                )
+            require(result == status, capture.getvalue())
+            return capture.getvalue()
+
+        require(
+            '"NULL"' in query("--generation", first.generation_id) and '"NULX"' in query(),
+            "CLI did not pin the named generation",
+        )
+        query("--chunks", str(data / "chunks"), status=search.EXIT_USAGE)
+        query("--generation", "../invalid", status=search.EXIT_BACKEND_UNAVAILABLE)
+
+    # Returning to an old id cannot rewrite its original history or data.
+    old_manifest = (first_dir / history.MANIFEST_FILE).read_bytes()
+    restored = generation.publish(root)
+    require(
+        restored.digest == first.digest
+        and restored.parent is None
+        and (first_dir / history.MANIFEST_FILE).read_bytes() == old_manifest
+        and len(list(root.glob("g-*"))) == 3,
+        "republish rewrote a generation",
+    )
+    print(
+        f"Unicode generations: {first.generation_id} -> {second.generation_id} (pins only) -> {third.generation_id} (changed row); replay OK"
+    )
+
+    # Do not trust the directory name, or even a newly computed tree
+    # digest, as evidence that a reader supports this combination of files.
+    def readdress(edit):
+        candidate = directory / "candidate"
+        shutil.copytree(first_dir, candidate)
+        copied = candidate / "data"
+        edit(copied)
+        digest = history.tree_digest(copied, schema=generation.SCHEMA)
+        key = f"g-{digest[: history.ID_DIGITS]}"
+        manifest = candidate / history.MANIFEST_FILE
+        doc = json.loads(manifest.read_bytes())
+        doc.update(generation_id=key, digest=digest)
+        manifest.write_bytes((blocks.canonical_json(doc) + "\n").encode())
+        other = directory / "foreign"
+        other.mkdir(exist_ok=True)
+        candidate.rename(other / key)
+        refuses(generation.open_generation, other, key)
+        shutil.rmtree(other / key)
+
+    def wrong_profile(field, value, copy):
+        spec = copy / "profile.json"
+        doc = json.loads(spec.read_bytes())
+        doc[field] = value
+        spec.write_bytes((blocks.canonical_json(doc) + "\n").encode())
+
+    for field, value in (
+        ("profile", "future"),
+        ("ucd_version", "18.0.0"),
+        ("order_by", "record_id"),
+        ("columns_sha256", "0" * 64),
+        ("blocks", []),
+        ("ids_sha256", "f" * 64),
+    ):
+        readdress(partial(wrong_profile, field, value))
+    readdress(lambda copy: shutil.copyfile(saved / "pins/aliases.json", copy / "pins/aliases.json"))
+    readdress(lambda copy: (copy / "extra").touch())
+    readdress(lambda copy: (copy / "LICENSE").write_bytes(b"wrong notice\n"))
+    readdress(lambda copy: (copy / "catalog/CURRENT").write_bytes(b"../escape\n"))
+    readdress(lambda copy: (copy / "chunks/000000.chunks.jsonl").unlink())
+    readdress(lambda copy: (catalog.current_set(copy / "catalog") / catalog.NUMERIC_FILE).unlink())
+
+    def mixed_sidecars(copy):
+        nested = copy / "catalog"
+        old_set = catalog.current_set(nested)
+        # Recompute both outer receipts so it is the stale locator itself
+        # that must be rejected, even for a query that would not load it.
+        path = old_set / catalog.LOCATOR_FILE
+        path.write_bytes(path.read_bytes()[:-1])
+        key = catalog.publication_id({p.name: p.read_bytes() for p in old_set.iterdir()})
+        old_set.rename(old_set.with_name(key))
+        (nested / catalog.CURRENT_FILE).write_bytes((key + "\n").encode())
+        receipt = copy / "manifest.json"
+        doc = json.loads(receipt.read_bytes())
+        doc["publication_id"] = key
+        receipt.write_bytes((blocks.canonical_json(doc) + "\n").encode())
+
+    readdress(mixed_sidecars)
+    # A chunk publication has a different schema. Neither publisher may
+    # silently adopt the other's root, even on an otherwise valid pointer.
+    chunk_root = directory / "chunks"
+    chunk_root.mkdir()
+    sample = engine.load("verify_database").valid_record()
+    (chunk_root / "sample.chunks.jsonl").write_bytes(
+        (blocks.canonical_json(sample) + "\n").encode()
+    )
+    chunks = directory / "history"
+    legacy = history.publish(chunks, chunk_root)
+    refuses(history.publish, root, chunk_root, error=history.GenerationError)
+    require(
+        legacy.generation_id == "g-" + catalog.fingerprint(chunk_root)[:16],
+        "chunk generation identity changed",
+    )
+    refuses(generation.open_generation, chunks)
+    refuses(generation.publish, chunks)
+    # Same-size damage and a swapped CURRENT must fail closed on reopen.
+    target = data / "pins/aliases.json"
+    target.write_bytes(changed)
+    refuses(generation.open_generation, root)
+    refuses(generation.publish, root)
+    target.write_bytes(raw)
+    current.write_bytes(b"../bad\n")
+    refuses(generation.open_generation, root)
+    require(
+        generation.open_generation(root, first.generation_id).digest == first.digest,
+        "explicit replay consulted CURRENT",
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -1574,6 +1824,7 @@ CHECKS = {
     "schema": check_schema,
     "character-order": check_order,
     "build": check_build,
+    "generation": check_generation,
     "langref": check_langref,
 }
 

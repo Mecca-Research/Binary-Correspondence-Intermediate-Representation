@@ -1001,7 +1001,7 @@ def _point_at(root: Path, name: str) -> None:
     """Move `CURRENT` atomically. The pointer is the only mutable thing in a catalog."""
     descriptor, temporary = tempfile.mkstemp(prefix=f".{CURRENT_FILE}.tmp-", dir=root)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(name + "\n")
             handle.flush()
             os.fsync(handle.fileno())

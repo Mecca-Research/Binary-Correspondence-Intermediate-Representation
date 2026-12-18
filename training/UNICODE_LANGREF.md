@@ -1,9 +1,10 @@
-# Unicode database reference — UC-1a through UC-3a
+# Unicode database reference — UC-1a through UC-3b
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
-[Latin character join](#4-latin-character-records) and
-[ordered character catalog](#5-character-table-and-ordered-catalog). The [Unicode roadmap](UNICODE_ROADMAP.md)
+[Latin character join](#4-latin-character-records),
+[ordered character catalog](#5-character-table-and-ordered-catalog) and
+[profile-bound generations](#6-profile-bound-generations). The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -528,7 +529,71 @@ The catalog binds the ordered declarations, constraints and `code_point`
 order. The chunk and block declarations cannot open it. Keep the receipt
 returned by `build_unicode.build(out)` for `open_characters(out, receipt)`.
 Stage the catalog, notice and manifest together, then rename into place.
-This is a standalone catalog set; profile-bound generations start in UC-3b.
+This command builds a standalone catalog. Use §6 for immutable history.
+
+## 6. Profile-bound generations
+
+| Contract | Value |
+|---|---|
+| Generation schema | bcir-training/unicode-generation/v1 |
+| Profile | latin-v1 |
+| Source order | blocks, characters, aliases, scripts, core, proplist, case |
+| Generation ID hex digits | 16 |
+| Row order | code_point |
+
+From the repository root, publish the verified inputs, verify the current
+snapshot and query it. To replay an older result, use the ID printed when
+it was published, as in the final command:
+
+```sh
+python3 training/tools/unicode/generation.py --publish
+python3 training/tools/unicode/generation.py --verify
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations \
+  --where script=Latn --where general_category=Lu --count --group-by block
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations --generation g-ed4dcc5d97f5f791 \
+  --order-by code_point --select record_id,name --top-k 3
+```
+
+**Address.** A generation contains `manifest.json` and `data/`. The latter
+contains the complete §5 output, the seven raw `pins/<source>.json` files
+captured at admission and `profile.json`. The profile binds the generation
+schema, profile, release, license, ordered sources, SHA-256 of their raw
+manifests concatenated in the order above, ordered block names, SHA-256 of
+`ids.txt` (the actual repertoire in order), row schema, column/constraint
+digest and order column. Changing only a pin changes the generation even
+if the 2,285 rows and all six catalog files are identical.
+
+Hash the generation schema followed by NUL, then for each file under
+`data/` in case-sensitive path-component order, its relative UTF-8 path
+with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
+Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
+pointers end in LF. For the checked-in profiles the digest is
+`ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513`.
+The name is `g-` plus its first 16 digits. The outer manifest records the
+schema, name, full digest and first publication's parent ID (null at the
+root). Parentage is history, outside the content hash. Reuse requires a
+full digest match and never rewrites the original parent.
+
+**Publication.** Use a separate generation root and a single writer.
+Verify the staged set, sync files and directories, install the immutable
+directory, reopen it against the full digest, then atomically replace
+`CURRENT`. Failure before that swap leaves the old pointer readable.
+An installed but unselected generation can be reused on retry. Retain
+prior generations for readers. No reader chooses a staging directory.
+
+**Replay.** [`open_generation(root, generation_id=None)`](tools/unicode/generation.py)
+reads the pointer once or uses the explicit ID. It checks the directory,
+closed inventory, digest, archived pins and notice, declared profile,
+receipt, rows and sidecars before returning a snapshot. All later queries
+use `snapshot.catalog`. The current source checkout is not consulted.
+Keep the returned digest separately and pass `expected_digest=` and/or
+`expected_pins=` to enforce an external receipt. A digest computed from a
+directory alone does not authenticate its origin. `--verify ID` verifies a
+named snapshot. A generation query cannot also specify loose catalog or
+chunk paths. The ordinary chunk reader and Unicode reader refuse one
+another's publications.
 
 ## 16. Gates
 
@@ -559,4 +624,5 @@ This is a standalone catalog set; profile-bound generations start in UC-3b.
 | schema | Character projection, release vocabulary, JSON twin, malformed and incomplete rows |
 | character-order | Cross-plane numeric sort, locators, file order, schema and order identity |
 | build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages and stale inputs |
+| generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

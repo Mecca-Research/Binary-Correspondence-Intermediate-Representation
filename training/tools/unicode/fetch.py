@@ -224,19 +224,39 @@ def case_index(root: Path | None = None) -> casing.CaseIndex:
     return casing.parse(_profile(root, "case")[1], verified(profile="characters")[1])
 
 
-def latin_records() -> tuple[records.CharacterRecord, ...]:
-    """Admit each profile once; share the same vocabulary and base bytes across joins."""
-    characters = verified(profile="characters")[1]
-    vocabulary = alias_index()
-    return records.join(
+LATIN_PROFILES = ("blocks", "characters", "aliases", "scripts", "core", "proplist", "case")
+
+
+class LatinInput(NamedTuple):
+    characters: tuple[records.CharacterRecord, ...]
+    manifests: tuple[bytes, ...]
+    notice: bytes
+
+
+def latin_input() -> LatinInput:
+    """Keep the raw pins that admitted these exact bytes, never a later reread."""
+    admitted = {name: _profile(None, name) for name in LATIN_PROFILES}
+    sources = {name: files for name, (_, files) in admitted.items()}
+    notice = sources["blocks"]["LICENSE"]
+    if any(files["LICENSE"] != notice for files in sources.values()):
+        raise ValueError("Latin profiles disagree on the Unicode notice")
+    characters = sources["characters"]
+    ucd.validate(characters)
+    vocabulary = aliases.parse(sources["aliases"])
+    rows = records.join(
         characters,
-        ucd.block_ranges(verified()[1]["Blocks.txt"]),
+        ucd.block_ranges(sources["blocks"]["Blocks.txt"]),
         vocabulary,
-        scripts.parse(_profile(None, "scripts")[1], vocabulary),
-        core.parse(_profile(None, "core")[1], vocabulary),
-        proplist.parse(_profile(None, "proplist")[1], vocabulary),
-        casing.parse(_profile(None, "case")[1], characters),
+        scripts.parse(sources["scripts"], vocabulary),
+        core.parse(sources["core"], vocabulary),
+        proplist.parse(sources["proplist"], vocabulary),
+        casing.parse(sources["case"], characters),
     )
+    return LatinInput(rows, tuple(raw for raw, _ in admitted.values()), notice)
+
+
+def latin_records() -> tuple[records.CharacterRecord, ...]:
+    return latin_input().characters
 
 
 def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:

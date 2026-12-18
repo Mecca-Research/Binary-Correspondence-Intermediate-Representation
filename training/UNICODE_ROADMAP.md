@@ -1,9 +1,9 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-18 · UC-1a through UC-3a implemented on #846; UC-3b next.**
+> **2026-12-18 · UC-1a through UC-3b implemented on #846; UC-4 next.**
 > The [Unicode reference](UNICODE_LANGREF.md) governs the seven profiles,
-> block lookup, 2,285 joined Latin-stage records and their ordered catalog.
-> Profile-bound publication, normalization and later sources remain planned. See the
+> block lookup, 2,285 joined Latin-stage records and their profile-bound catalog.
+> Normalization and later sources remain planned. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -136,10 +136,10 @@ Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADM
   statistics over indexed pairs, and the predicate grammar with its declared
   refusals — all in `training/tools/`, all gated by `verify_database.py`, all
   reconciled against `TRAINING_LANGREF.md` by `verify_langref.py`. §5 distinguishes the two
-  working catalogs from the remaining generation work.
+  standalone catalogs from the generation that archives the character table.
 - **Content-addressed generations.** `generations.publish/verify/open_catalog`
-  give an immutable, verifiable snapshot with a parent link. UC-3b must bind a
-  particular repertoire and schema as well as a release (§5.4).
+  give the chunk table an immutable, verifiable snapshot with a parent link.
+  UC-3b shares its publication steps and binds the Unicode profile (§5.4).
 - **DER records.** `bcir/asn1/schema.py` declares a type as a module-level
   `Sequence` of tagged `Component`s under `Module(name, (*BCIR_ARC, arc), {...})`;
   `Module.encode` emits DER and `Module.decode` requires DER by default; the X.680
@@ -284,7 +284,7 @@ Each row is a rule the tree already enforces and the slice that must satisfy it.
 ### 5.1 The decision, with the reasons a reviewer can check
 
 The [UC-3a catalog](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
-is generated deterministically from pinned files. UC-3b will publish the
+is generated deterministically from pinned files. UC-3b publishes the
 generation; UC-8 adds a second canonical form for the same records:
 
 1. **Rows through the catalog.** One canonical-JSON record per assigned code
@@ -294,7 +294,7 @@ generation; UC-8 adds a second canonical form for the same records:
    (`catalog.json`, `postings.json`, `ids.txt`, `locator.bin`, `numeric.bin`,
    `order.bin`) behind a `CURRENT` pointer. The standalone catalog supports
    postings, exact joint statistics, packed numeric columns, sorted indexes
-   and zone maps. UC-3b must bind this set to a generation `g-<digest16>`.
+   and zone maps. UC-3b binds this set to a generation `g-<digest16>`.
 2. **Records as DER.** The same records, encoded by a `BCIR-Unicode` ASN.1
    module (an arc beneath `BCIR_ARC`, allocated by UC-8 as the smallest one
    no `Module(...)` under `bcir/asn1/` holds at allocation time, and recorded in the
@@ -419,11 +419,13 @@ statistics' full cross product of observed index-key pairs per column pair.
 ### 5.4 Generations, versions, and the sets bound to them
 
 A release may yield many generations. The UC-1a and UC-3a receipts describe
-standalone catalogs. At UC-3b bind the release, profile, pin digest, admitted
-repertoire, schema and row order to the content identity itself. Today
-`generations.publish` derives identity from files; recording these fields in
-`extra` alone is insufficient. Test equal rows with different pins, old/new
-reader refusal, parent replay and a concurrent `CURRENT` switch.
+standalone catalogs. [UC-3b](UNICODE_LANGREF.md#6-profile-bound-generations)
+archives the character catalog, release, profile, raw pin manifests, ordered
+repertoire, schema and row order under one immutable ID. Chunk generation
+`extra` is metadata and cannot carry this identity. The two schemas use
+separate roots but share the durable install and atomic pointer swap.
+Readers retain their resolved directory through later publishes.
+
 Embedding sets over the character table
 (the stroke and radical spaces, UC-10) are ordinary `bcir-training/embedding-set/v1`
 sets, one provider each (`unicode-stroke-v1`, `unicode-radical-v1`, both
@@ -442,7 +444,7 @@ built over one generation cannot serve another; the check is structural.
 | `training/formats/unicode/ucd/core/17.0.0/` | DerivedCoreProperties parts, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/proplist/17.0.0/` | PropList, notice and manifest | yes — pinned bytes |
 | `training/formats/unicode/ucd/case/17.0.0/` | CaseFolding, SpecialCasing, notice and manifest | yes — pinned bytes |
-| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,schema_unicode,build_unicode,verify_unicode,verify_unicode_langref}.py` | admitted sources, block and character catalogs, joined records and gates | yes |
+| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,schema_unicode,build_unicode,generation,verify_unicode,verify_unicode_langref}.py` | admitted sources, catalogs, joined records, snapshots and gates | yes |
 | `training/tools/unicode/{normalize,collate,security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
@@ -782,12 +784,17 @@ scan. Verify the existing chunk publication ID, plan baseline and
 `verify_database.py`. *RED:* sorting the display labels places U+10000
 before U+FFFD. *Depends on:* UC-2.
 
-**UC-3b · next:** publish a profile-bound generation (§5.4). Prove that
-identical inputs give one generation ID, pin-only changes move it, an old
-reader replays the previous snapshot across a publish and partial or
-incompatible sets refuse. Keep existing chunk identities. *Depends on:* UC-3a.
+**UC-3b · profile-bound generation (implemented).** Publish and reopen
+`g-ed4dcc5d97f5f791` using [the generation CLI](UNICODE_LANGREF.md#6-profile-bound-generations).
+*Gate:* `generation` rebuilds from a second root, changes one pin date,
+interrupts publication and resumes a query across a successful retry.
+It checks old-ID replay, refuses stale or incomplete artifacts and preserves
+chunk identities. *RED:* the old publisher reuses the ID when only
+`extra` changes. *Depends on:* UC-3a.
 
 ### UC-4 — UAX #15 normalization
+
+**Next on #846.**
 
 `bcir/hosted/training/unicode_normalize.py` — the one UAX #15 implementation,
 under `bcir/` because two `bcir/hosted` sites need it and `bcir/` may not

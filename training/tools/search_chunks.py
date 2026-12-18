@@ -487,11 +487,16 @@ def _catalog(args) -> tuple[object, str]:
     module = engine.catalog()
     try:
         if args.table == "unicode-character":
+            if args.generation_root is not None:
+                from unicode.generation import open_generation
+
+                snapshot = open_generation(args.generation_root, args.generation)
+                return snapshot.catalog, ""
             from unicode.schema_unicode import UNICODE_TABLE
 
             return module.Catalog.load(args.catalog, args.chunks, table=UNICODE_TABLE), ""
         return module.Catalog.load(args.catalog, args.chunks), ""
-    except module.CatalogError as exc:
+    except (OSError, ValueError, module.CatalogError) as exc:
         return None, str(exc).splitlines()[0]
 
 
@@ -590,8 +595,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--query")
     parser.add_argument("--set", type=Path, default=DEFAULT_SET, dest="embedding_set")
-    parser.add_argument("--chunks", type=Path, default=DEFAULT_CHUNKS)
-    parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
+    parser.add_argument("--chunks", type=Path)
+    parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--generation-root", type=Path, help="read a complete Unicode snapshot")
+    parser.add_argument("--generation", help="select an earlier ID instead of CURRENT")
     parser.add_argument(
         "--table",
         choices=("chunk", "unicode-character"),
@@ -704,6 +711,20 @@ def main(argv: list[str] | None = None) -> int:
         "this from the job that builds one",
     )
     args = parser.parse_args(argv)
+
+    if args.generation_root is not None:
+        if args.table != "unicode-character" or args.chunks is not None or args.catalog is not None:
+            print(
+                "search_chunks: --generation-root needs only --table unicode-character, not loose paths",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+    elif args.generation is not None:
+        print("search_chunks: --generation requires --generation-root", file=sys.stderr)
+        return EXIT_USAGE
+    else:
+        args.chunks = args.chunks or DEFAULT_CHUNKS
+        args.catalog = args.catalog or DEFAULT_CATALOG
 
     if args.table == "unicode-character" and args.query is not None:
         print("search_chunks: unicode-character has no ranked embedding set", file=sys.stderr)

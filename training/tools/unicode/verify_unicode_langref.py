@@ -7,6 +7,7 @@ import sys
 
 import blocks
 import fetch
+import generation
 import records
 import schema_unicode
 import verify_langref
@@ -59,6 +60,17 @@ def check(groups):
         [
             [c.name, c.type, c.role, "yes" if c.nullable else "no"]
             for c in schema_unicode.UNICODE_TABLE.columns
+        ],
+    )
+    table(
+        "6",
+        ["Contract", "Value"],
+        [
+            ["Generation schema", generation.SCHEMA],
+            ["Profile", generation.PROFILE],
+            ["Source order", ", ".join(fetch.LATIN_PROFILES)],
+            ["Generation ID hex digits", str(generation.history.ID_DIGITS)],
+            ["Row order", schema_unicode.UNICODE_TABLE.order_by],
         ],
     )
     table("16", ["Group", "Witness"], [[name] for name in groups])

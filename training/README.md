@@ -34,13 +34,15 @@ S1–S19 ladder — and *why* each mechanism is there is
 [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md).
 
 Start with the [unified build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
-[UC-1a through UC-3a](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
+[UC-1a through UC-3b](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
 and script lookup, range expansion with per-point ages, aliases, derived core
 properties, PropList flags and case data. The [Latin join](UNICODE_LANGREF.md#4-latin-character-records)
 returns 2,285 records. [Build and query the character catalog](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
 using `build_unicode.py` and `search_chunks.py --table unicode-character`.
-Next is UC-3b, a profile-bound generation. The [Unicode roadmap](UNICODE_ROADMAP.md)
-then covers normalization, collation, security, IDNA,
+Use [profile-bound generations](UNICODE_LANGREF.md#6-profile-bound-generations)
+to publish the catalog with its source pins and replay a query by ID.
+Next is UC-4, UAX #15 normalization. The [Unicode roadmap](UNICODE_ROADMAP.md)
+then covers collation, security, IDNA,
 DER records and segmentation. This is reference data; `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.
