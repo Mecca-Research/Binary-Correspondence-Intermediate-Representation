@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-12 — IF-16: Protocol Buffers** (`bcir/formats/protobuf.py`).
+  - **The language.** proto2, proto3 and editions 2023 and 2024 are read into a pool by one
+    reader, following their imports and resolving names by the specification's scoping rule.
+    - Every field carries the edition features its wire behaviour needs: presence, open and closed
+      enums, packed and expanded encoding, UTF-8 validation, and length-prefixed and delimited
+      messages. proto2 and proto3 are read as the editions their specifications define them to be.
+    - What protoc refuses is refused by name, including a map whose enum value type does not
+      start at zero. All seven protos the conformance suite uses load, `descriptor.proto` among them.
+  - **The codec** is the binary wire format with the reference implementation's rules.
+    - Varints are at most ten octets and tags at most five. A known field met with the wrong wire
+      type is kept unknown, and packed and expanded encodings are read alike.
+    - A closed enum's unknown value is re-encoded from its int32 into the unknown fields. A map
+      entry is read as C++'s entry parser reads it, and MessageSet items are read and written.
+    - Writing is in field-number order with unknown fields after; `deterministic=True` orders map
+      entries by key.
+  - **The official conformance suite passes**, from protobuf v37.0's own runner built at a pinned
+    commit (BSD-3-Clause, never vendored). There were 1428 binary successes, no unexpected
+    failure, and no binary request skipped. JSON and text format are outside the declared subset.
+    `tools/formats/protobuf_conformance.py` builds and runs it, and a new CI job,
+    `protobuf-conformance`, owns it.
+  - **A differential against upb**, the protobuf package of the same release. protoc's descriptor
+    set loads into upb. Over 3000 random and mutated encodings the two agree on every verdict and,
+    where both accept, on each other's encodings.
+    - The first runs found two defects of this codec. A map's value message was delimited in a file
+      whose messages are delimited; map entries are never delimited. A closed enum's unknown value
+      was copied as octets where both reference implementations re-encode it.
+    - The runs also found three corners where C++ and upb differ from each other, confirmed in the
+      pinned sources: a map entry holding a field besides its key and value, a closed enum's
+      unknown value in a map entry, and an unknown enum value with bits past 32. The codec follows
+      C++ in all three. The differential checks only the verdict there, and counts the cases.
+    - The conformance suite's first run failed two tests, both a tag longer than five octets.
+  - **Faults.** `protobuf.json` (45). One fault was missed at first: the value model's rule that
+    an implicit field at its default is absent was masked by the writer's own check. A witness on
+    the value itself now catches it.
 - **2026-12-12 — IF-14: XDR (RFC 4506), a bounded control-message profile** (`bcir/formats/xdr.py`).
   - **The language.** §6's grammar read into a schema, held to §6.2's tokens and §6.4's syntax
     notes.

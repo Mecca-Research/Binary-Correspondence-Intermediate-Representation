@@ -1231,6 +1231,41 @@ jobs:
       - name: The qualification leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  protobuf-conformance:
+    # IF-16: Protocol Buffers' own conformance suite over bcir/formats/protobuf.py, and a
+    # differential against upb. The one job that installs the runner, so the one place its gates
+    # run (L2); test_protobuf holds this job to the pins tools/formats/protobuf_conformance.py names.
+    name: Protocol Buffers conformance (IF-16, protobuf v37.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the pinned runner's build
+        # Keyed by the pinned commit: ~25 minutes cold, seconds warm. A new pin is a new key.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/protobuf-conformance
+          key: protobuf-conformance-${{ runner.arch }}-0ff1aa5eaf4fca1b1c1c6c857182328d02c475b3-v1
+
+      - name: Build the conformance runner at the pinned commit (BSD-3-Clause, built, never vendored)
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+        run: python3 tools/formats/protobuf_conformance.py --build build/protobuf-conformance
+
+      - name: The official suite over the declared binary subset (fails on any binary skip)
+        run: python3 tools/formats/protobuf_conformance.py --run build/protobuf-conformance
+
+      - name: The differential against upb (the protobuf package of the same release)
+        run: |
+          python3 -m venv build/upb-venv
+          build/upb-venv/bin/python -m pip install --disable-pip-version-check --no-input protobuf==7.37.0
+          build/upb-venv/bin/python tools/formats/protobuf_conformance.py --differential build/protobuf-conformance
+
+      - name: The gates leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   mlir-rail-validate:
     name: BCIR MLIR rail (LLVM ${{ matrix.llvm }})
     runs-on: ubuntu-24.04
