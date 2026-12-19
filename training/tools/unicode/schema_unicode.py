@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collate import Weights
     from records import CharacterRecord
+    from security import Fields
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from db import engine
@@ -84,7 +85,35 @@ MAXIMUM = {
     "numeric_den": 2**63 - 1,
 }
 UCA_MAXIMUM = {"uca_primary": 0xFFFFFFFF, "uca_secondary": 0xFFFF, "uca_tertiary": 0xFFFF}
-ALL_MAXIMUM = MAXIMUM | UCA_MAXIMUM
+COLLATION_MAXIMUM = MAXIMUM | UCA_MAXIMUM
+ALL_MAXIMUM = COLLATION_MAXIMUM | {"confusable_class": 0x10FFFF}
+SECURITY_FIELDS = ("confusable_class", "identifier_status", "identifier_type")
+TYPE_NAMES = frozenset(
+    "Not_Character Deprecated Default_Ignorable Not_NFKC Not_XID Exclusion Obsolete "
+    "Technical Uncommon_Use Limited_Use Inclusion Recommended".split()
+)
+_ALLOWED = {("Inclusion",), ("Recommended",)}
+_SINGLE = {
+    "Not_Character",
+    "Deprecated",
+    "Default_Ignorable",
+    "Not_NFKC",
+    "Inclusion",
+    "Recommended",
+}
+
+
+def status_of(types: tuple[str, ...]) -> str:
+    return "Allowed" if types in _ALLOWED else "Restricted"
+
+
+def valid_types(types: tuple[str, ...]) -> bool:
+    return (
+        1 <= len(types) <= 3
+        and all(isinstance(t, str) and t in TYPE_NAMES for t in types)
+        and types == tuple(sorted(set(types)))
+        and (len(types) == 1 or not _SINGLE.intersection(types))
+    )
 
 
 class CharacterTable(schema.Table):
@@ -92,10 +121,12 @@ class CharacterTable(schema.Table):
 
     @property
     def limits(self):
-        return ALL_MAXIMUM if "uca_primary" in self.by_name else MAXIMUM
+        if "confusable_class" in self.by_name:
+            return ALL_MAXIMUM
+        return COLLATION_MAXIMUM if "uca_primary" in self.by_name else MAXIMUM
 
     def constraints(self) -> dict:
-        return {
+        rules = {
             "patterns": PATTERNS,
             "maximum": self.limits,
             "properties": sorted(PROPERTIES),
@@ -103,6 +134,10 @@ class CharacterTable(schema.Table):
             "alias_name": ALIAS_NAME,
             "alias_kinds": ALIAS_KINDS,
         }
+
+        if "identifier_type" in self.by_name:
+            rules["identifier_types"] = sorted(TYPE_NAMES)
+        return rules
 
     def check_row(self, row: dict) -> None:
         super().check_row(row)
@@ -133,6 +168,15 @@ class CharacterTable(schema.Table):
             invalid("numeric_num/numeric_den")
         if (row["decomposition_type"] == "None") != (row["decomposition"] == ""):
             invalid("decomposition")
+        if "identifier_type" in self.by_name:
+            types = tuple(row["identifier_type"])
+            if not valid_types(types):
+                invalid("identifier_type")
+            if row["identifier_status"] != status_of(types):
+                invalid("identifier_status")
+            representative = row["confusable_class"]
+            if representative > cp or 0xD800 <= representative <= 0xDFFF:
+                invalid("confusable_class")
         props = row["properties"]
         if any(not isinstance(p, str) or p not in PROPERTIES for p in props) or props != sorted(
             set(props)
@@ -175,6 +219,9 @@ UNICODE_TABLE = CharacterTable(
         Column("utf8_length", "integer", "numeric", minimum=1),
         *(Column(key, "integer", "numeric", minimum=0) for key in UCA_MAXIMUM),
         Column("uca_variable", "string", "indexed", domain=("0", "1")),
+        Column("confusable_class", "integer", "numeric", minimum=0),
+        Column("identifier_status", "string", "indexed", domain=("Allowed", "Restricted")),
+        Column("identifier_type", "array", "text"),
         Column("name", "string", "text", nullable=True),
         Column("name_aliases", "array", "text"),
         Column("decomposition", "string", "text"),
@@ -188,15 +235,20 @@ UNICODE_TABLE = CharacterTable(
 )
 
 
-# UC-3b generations carry the original column and constraint digest.
+# Replay each archived profile with the exact declaration its digest binds.
+COLLATION_TABLE = CharacterTable(
+    tuple(c for c in UNICODE_TABLE.columns if c.name not in SECURITY_FIELDS),
+    license_id=UNICODE_TABLE.license_id,
+    order_by=UNICODE_TABLE.order_by,
+)
 LEGACY_TABLE = CharacterTable(
-    tuple(c for c in UNICODE_TABLE.columns if not c.name.startswith("uca_")),
+    tuple(c for c in COLLATION_TABLE.columns if not c.name.startswith("uca_")),
     license_id=UNICODE_TABLE.license_id,
     order_by=UNICODE_TABLE.order_by,
 )
 
 
-def row_of(record: CharacterRecord, weights: Weights) -> dict:
+def row_of(record: CharacterRecord, weights: Weights, fields: Fields) -> dict:
     """Project a joined record without reading any source files or host tables."""
     block = record.block.replace(" ", "-").lower()
     props = record.properties
@@ -222,6 +274,9 @@ def row_of(record: CharacterRecord, weights: Weights) -> dict:
         "uca_secondary": weights.secondary,
         "uca_tertiary": weights.tertiary,
         "uca_variable": "1" if weights.variable else "0",
+        "confusable_class": fields.confusable_class,
+        "identifier_status": fields.identifier_status,
+        "identifier_type": list(fields.identifier_type),
         "name": record.name,
         "name_aliases": [{"name": a.name, "kind": a.kind} for a in record.name_aliases],
         "decomposition": " ".join(f"{cp:04X}" for cp in record.decomposition),

@@ -145,7 +145,7 @@ unmerged interfaces. The protocol handoffs and phase exit stay the same.
 | Program | Ladder | Landed | Open |
 |---|---|---|---|
 | Hybrid database: the training catalog and retrieval rail ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)) | S1–S19 and the performance suite's P1–P4 | All of it: content-addressed sets behind generations, postings with exact joint statistics, sorted numeric indexes with zone maps, a ten-operator predicate language, a legality-first planner priced on the K_BCIR cost vector, the native Q15 top-k under a predicate mask, one transaction per publish, a stored derived column. The hybrid SQL/vector path already runs end to end. #846 adds the block and character declarations and a profile-bound character generation. | No second vector space per row, no exact fusion of two rankings, no sharding above the kernel's 65,536-row ceiling and no replayable lookup certificate. Those are SLM-2 to SLM-5. |
-| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-5 on #846: block lookup, a replayable 36-column catalog of 2,285 Latin-stage characters, normalization, folding and default collation. | UC-6a confusables and identifier checks through UC-11. Corpus preparation, BPE and the lexical provider still use host tables until UC-7. |
+| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-6a on #846: block lookup, a replayable 39-column catalog of 2,285 Latin-stage characters, normalization, folding, collation, confusables and identifier checks. | UC-6b IDNA and Punycode through UC-11. Corpus preparation, BPE and the lexical provider still use host tables until UC-7. |
 | Small-language-model laboratory ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md)) | SLM-1–SLM-13 | None of its slices. What it builds on has landed: the native decoder trainer (`runtime/c/bcir_decoder_train.c` over `bcir_tensor.c`) gives complete dense Llama/SwiGLU training in C, bit-identical at every thread count under declared GEMM, exponential, reduction and bf16 contracts. Around it: the NDT ladder of [`research/BCIR_TRAINING_ACCELERATION_ROADMAP.md`](research/BCIR_TRAINING_ACCELERATION_ROADMAP.md); the train rail (TRAIN-RAIL: the `BCIR-Corpus-860K` recipe trained on CI); the hosted stage pipeline; and BCIRQ8 → C inference parity. | Every slice. Nothing in `SLM-*` starts before UC-3, and SLM-1 needs UC-7 and UC-8. |
 
 **The phase's exit:** fifteen numbered milestones. Split them into independently
@@ -460,7 +460,7 @@ protobuf, gRPC, BMC, or UART delivery. Normative details live in
 | Pre-driver machine edge | Partial landed | Ordinary x86 edge and MC1/MC2 baselines; paranoid/reset and hardware binding remain explicit |
 | UART direct package | Partial landed | U0 on every rail, U1 on the oracle, U2's polled driver against the simulated 16550 linked from both rails' emit; U1's law-rail half and the event-driven slices remain for D0–D2's cancellation, saturation and replay |
 | Interface phase | Open, first: before the foundation phase; sized in §3.4 (ASN.1 encoding rules and ECN landed; IF-1's grammar corpus and IF-2's closures landed; `cgen` study-scale; no peer format, CMS/PKCS/S/MIME/TLS or networking) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
-| Foundation phase | UC-1 through UC-5 (character generation, normalization, folding and collation) beside the interface work; S1–S19 and P1–P4 landed; UC-6a next | §3.1: UC-1–UC-8, SLM-1–SLM-7, each at its own gates before deep driver work |
+| Foundation phase | UC-1 through UC-6a (character generation, normalization, folding, collation and identifiers) beside the interface work; S1–S19 and P1–P4 landed; UC-6b next | §3.1: UC-1–UC-8, SLM-1–SLM-7, each at its own gates before deep driver work |
 | UART Linux adapter | Open | D3 direct/adapter behavioral parity and unload/restart safety |
 | virtio queue proof | Open | Character/event plus block/DMA lifecycle, reset and saturation evidence |
 | BCIR UAPI v1 | Gated | UART + virtio-blk evidence, generated ABI tests, compatibility and failure matrix |
@@ -599,11 +599,11 @@ History explains past decisions but does not reopen superseded sequencing.
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).
-2. **Foundation, §3.1.** UC-1a through UC-5 provide block lookup, immutable Latin-stage
-   character generations, normalization, folding and collation. Continue at **UC-6a**,
-   UTS #39 confusables and identifier checks
+2. **Foundation, §3.1.** UC-1a through UC-6a provide block lookup, immutable Latin-stage
+   character generations, normalization, folding, collation and UTS #39 checks.
+   Continue at **UC-6b**, UTS #46 IDNA and RFC 3492 Punycode
    ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md) §10).
-   Then UC-6b … UC-8, then SLM-1 … SLM-7
+   Then UC-7 … UC-8, then SLM-1 … SLM-7
    ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md) §6). Track each #846 slice by
    commit, with RED before GREEN, gated where that roadmap's §11 or §10 places it.
    All of it stays under the one-way corpus law (`AGENTS.md`). Build each slice so that the

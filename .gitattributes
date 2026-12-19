@@ -70,3 +70,8 @@ training/formats/unicode/ucd/case/17.0.0/SpecialCasing.txt whitespace=-blank-at-
 
 # The upstream exclusion list includes a trailing space in a comment.
 training/formats/unicode/ucd/normalization/17.0.0/CompositionExclusions.txt whitespace=-blank-at-eol
+
+# Preserve upstream whitespace in the Unicode 17 security data and its display comments.
+training/formats/unicode/security/17.0.0/confusables-00[01].txt whitespace=-blank-at-eol,-blank-at-eof
+training/formats/unicode/security/17.0.0/confusablesSummary-001.txt whitespace=-blank-at-eof
+training/formats/unicode/security/17.0.0/intentional.txt whitespace=-blank-at-eof

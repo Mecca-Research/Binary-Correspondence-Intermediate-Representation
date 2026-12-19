@@ -35,7 +35,8 @@ def _write_rows(chunks: Path, source: fetch.LatinInput) -> str:
         with path.open("xb") as stream:
             for record in chain((first,), group):
                 weights = source.collator.weights(record.code_point)
-                line = (canonical_json(row_of(record, weights)) + "\n").encode("utf-8")
+                fields = source.security.fields(record.code_point)
+                line = (canonical_json(row_of(record, weights, fields)) + "\n").encode("utf-8")
                 digest.update(line)
                 stream.write(line)
             stream.flush()

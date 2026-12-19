@@ -23,9 +23,10 @@ from db import engine
 catalog = engine.catalog()
 history = engine.load("generations")
 SCHEMA = "bcir-training/unicode-generation/v1"
-PROFILE = "latin-v2"
+PROFILE = "latin-v3"
 PROFILES = {
     "latin-v1": (fetch.BASE_PROFILES, schema_unicode.LEGACY_TABLE),
+    "latin-v2": (fetch.COLLATION_PROFILES, schema_unicode.COLLATION_TABLE),
     PROFILE: (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
 }
 DEFAULT_ROOT = Path("build/training/unicode/generations")

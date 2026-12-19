@@ -27,6 +27,7 @@ import ucd
 
 if TYPE_CHECKING:
     import collate
+    import security
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING.parent))
@@ -46,6 +47,7 @@ ROOTS = {
     "case": UCD / "case" / VERSION,
     "normalization": UCD / "normalization" / VERSION,
     "collation": UCD.parent / "uca" / VERSION,
+    "security": UCD.parent / "security" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
@@ -60,9 +62,13 @@ PARTITIONS = {
     "DerivedNormalizationProps.txt": (4, 4096),
     "NormalizationTest.txt": (20, 1024),
     "allkeys.txt": (5, 8192),
+    "IdentifierType.txt": (2, 4096),
+    "confusables.txt": (2, 5120),
+    "confusablesSummary.txt": (2, 9216),
     **{name: (6, 40960) for name in SHORT},
 }
 BASE = f"https://www.unicode.org/Public/{VERSION}/ucd/"
+SECURITY = f"https://www.unicode.org/Public/{VERSION}/security/"
 
 
 class Source(NamedTuple):
@@ -136,6 +142,19 @@ PROFILES = {
         **{
             name: Source(UCA + ARCHIVE + "#CollationTest/" + name, "# " + name, 2560 * 1024)
             for name in SHORT
+        },
+        "LICENSE": NOTICE,
+    },
+    "security": {
+        **{
+            name: Source(SECURITY + name, "# " + name, kib * 1024)
+            for name, kib in (
+                ("IdentifierStatus.txt", 160),
+                ("IdentifierType.txt", 544),
+                ("confusables.txt", 768),
+                ("confusablesSummary.txt", 768),
+                ("intentional.txt", 8),
+            )
         },
         "LICENSE": NOTICE,
     },
@@ -276,7 +295,8 @@ def case_index(root: Path | None = None) -> casing.CaseIndex:
 
 
 BASE_PROFILES = ("blocks", "characters", "aliases", "scripts", "core", "proplist", "case")
-LATIN_PROFILES = (*BASE_PROFILES, "normalization", "collation")
+COLLATION_PROFILES = (*BASE_PROFILES, "normalization", "collation")
+LATIN_PROFILES = (*COLLATION_PROFILES, "security")
 
 
 class LatinInput(NamedTuple):
@@ -284,6 +304,7 @@ class LatinInput(NamedTuple):
     manifests: tuple[bytes, ...]
     notice: bytes
     collator: collate.Collator
+    security: security.Security
 
 
 def _join(admitted):
@@ -296,32 +317,38 @@ def _join(admitted):
     vocabulary = aliases.parse(sources["aliases"])
     props = proplist.parse(sources["proplist"], vocabulary)
     case = casing.parse(sources["case"], characters)
+    script_index = scripts.parse(sources["scripts"], vocabulary)
+    flags = core.parse(sources["core"], vocabulary)
     rows = records.join(
         characters,
         ucd.block_ranges(sources["blocks"]["Blocks.txt"]),
         vocabulary,
-        scripts.parse(sources["scripts"], vocabulary),
-        core.parse(sources["core"], vocabulary),
+        script_index,
+        flags,
         props,
         case,
     )
-    return rows, props, case
+    return rows, props, case, script_index, flags
 
 
 def latin_input() -> LatinInput:
-    """Bind the join and both engines to one read of the same nine manifests."""
+    """Bind the join and all engines to one read of the same ten manifests."""
     import collate
     import normalize
+    import security
 
     admitted = {name: _profile(None, name) for name in LATIN_PROFILES}
-    rows, props, case = _join(admitted)
+    rows, props, case, script_index, flags = _join(admitted)
     characters = admitted["characters"][1]
     normalizer = normalize.from_sources(
         normalize.parse(admitted["normalization"][1]), characters, case
     )
     engine = collate.from_sources(admitted["collation"][1], normalizer, props, characters)
+    identifiers = security.from_sources(
+        admitted["security"][1], normalizer, flags, script_index, characters
+    )
     return LatinInput(
-        rows, tuple(raw for raw, _ in admitted.values()), characters["LICENSE"], engine
+        rows, tuple(raw for raw, _ in admitted.values()), characters["LICENSE"], engine, identifiers
     )
 
 
@@ -352,6 +379,10 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         import collate
 
         collate.validate(files)
+    elif profile == "security":
+        import security
+
+        security.parse(files)
     return raw, files
 
 

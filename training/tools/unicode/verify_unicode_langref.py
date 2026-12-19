@@ -12,6 +12,7 @@ import generation
 import normalize
 import records
 import schema_unicode
+import security
 import verify_langref
 
 
@@ -85,6 +86,7 @@ def check(groups):
         ["SHORT suite", "Rows", "Adjacent pairs"],
         [[name, str(n), str(n - 1)] for name, n in collate.SUITES.items()],
     )
+    table("9", ["Source", "Data rows"], [[name, str(n)] for name, n in security.ROWS.items()])
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

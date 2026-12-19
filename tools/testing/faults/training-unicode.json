@@ -645,7 +645,7 @@
       "expects": "langref",
       "label": "document the wrong generation profile",
       "new": "| Profile | latin-v1 |",
-      "old": "| Profile | latin-v2 |",
+      "old": "| Profile | latin-v3 |",
       "path": "training/UNICODE_LANGREF.md"
     },
     {
@@ -772,6 +772,118 @@
       "label": "document the wrong shifted pair count",
       "new": "| 229860 | 229858 |",
       "old": "| 229860 | 229859 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "security-pins",
+      "label": "ignore a changed raw summary class",
+      "new": "False",
+      "old": "any(classes.get(a) != classes[b] for a, b in mapping.items())",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security-pins",
+      "label": "allow inconsistent identifier status and type",
+      "new": "if False:",
+      "old": "if allowed != derived:",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security-pins",
+      "label": "skip intentional pair membership",
+      "new": "False",
+      "old": "any(classes.get(a) is None or classes[a] != classes.get(b) for a, b in intentional)",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "skip the second NFD in a skeleton",
+      "new": "return mapped",
+      "old": "return normalizer.normalize(\"NFD\", mapped)",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "retain default ignorables in a logical key",
+      "new": " if True",
+      "old": " if \"DI\" not in flags.lookup(ord(c)).flags",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "use the first mapped scalar instead of the least",
+      "new": "point = point",
+      "old": "point = min(point, ord(key))",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "substitute logical order for display-sensitive text",
+      "new": "if False:",
+      "old": "if not all(self.ltr[ord(c)] for c in text):",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "use script instead of script extensions",
+      "new": "extensions = (index.lookup(ord(c)).script,)",
+      "old": "extensions = index.lookup(ord(c)).extensions",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "drop Japanese and Korean script augmentation",
+      "new": "pass",
+      "old": "augmented.update(_AUGMENT.get(code, ()))",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "let a digit start a name",
+      "new": "prop = \"XIDC\"",
+      "old": "prop = \"XIDC\" if i else \"XIDS\"",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "allow Greek at the moderate restriction level",
+      "new": "_RECOMMENDED - {\"Cyrl\"}",
+      "old": "_RECOMMENDED - {\"Cyrl\", \"Grek\"}",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "let mixed decimal systems pass policy",
+      "new": "if False:",
+      "old": "if self.mixed_numbers(text):",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "schema",
+      "label": "admit contradictory identifier fields",
+      "new": "if False:",
+      "old": "if row[\"identifier_status\"] != status_of(types):",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "build",
+      "label": "publish code points instead of class minima",
+      "new": "\"confusable_class\": record.code_point",
+      "old": "\"confusable_class\": fields.confusable_class",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "generation",
+      "label": "open collation generations with the security table",
+      "new": "(fetch.COLLATION_PROFILES, schema_unicode.UNICODE_TABLE)",
+      "old": "(fetch.COLLATION_PROFILES, schema_unicode.COLLATION_TABLE)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the number of security mappings",
+      "new": "| confusables.txt | 6564 |",
+      "old": "| confusables.txt | 6565 |",
       "path": "training/UNICODE_LANGREF.md"
     }
   ]

@@ -32,6 +32,7 @@ import proplist
 import records
 import schema_unicode as characters
 import scripts
+import security
 import ucd
 import verify_unicode_langref
 from db import analytics, engine, relational, retrieval
@@ -1252,7 +1253,7 @@ def check_schema(directory: Path):
         and twin["additionalProperties"] is False
         and twin["x-order-by"] == table.order_by == "code_point"
         and twin["required"] == list(twin["properties"]) == list(table.by_name)
-        and len(table.columns) == 36
+        and len(table.columns) == 39
         and all(c.required for c in table.columns)
         and table.license_id == fetch.LICENSE
         and characters.VERSION == fetch.VERSION,
@@ -1273,6 +1274,10 @@ def check_schema(directory: Path):
             spec["x-property"] = rules["flags"][c.name]
         if c.name == "properties":
             spec.update(uniqueItems=True, items={"enum": rules["properties"]})
+        if c.name == "identifier_type":
+            spec.update(
+                uniqueItems=True, minItems=1, maxItems=3, items={"enum": rules["identifier_types"]}
+            )
         if c.name == "name_aliases":
             spec.update(
                 uniqueItems=True,
@@ -1311,7 +1316,8 @@ def check_schema(directory: Path):
     source = directory / "bad.chunks.jsonl"
     record = fetch.latin_records()[65]
     weights = collate.Weights(0x23EC, 32, 8, False)
-    row = characters.row_of(record, weights)
+    fields = security.Fields(65, "Allowed", ("Recommended",))
+    row = characters.row_of(record, weights, fields)
     require(row["record_id"] == "U+0041" and list(row) == list(table.by_name), "projection drift")
 
     def reject(bad):
@@ -1335,6 +1341,16 @@ def check_schema(directory: Path):
         {"uca_secondary": 65536},
         {"uca_tertiary": True},
         {"uca_variable": "yes"},
+        {"confusable_class": 66},
+        {"confusable_class": -1},
+        {"confusable_class": True},
+        {"identifier_status": "Restricted"},
+        {"identifier_status": "Unknown"},
+        {"identifier_type": []},
+        {"identifier_type": ["Recommended", "Recommended"]},
+        {"identifier_type": ["Recommended", "Not_XID"]},
+        {"identifier_type": ["Foreign"], "identifier_status": "Restricted"},
+        {"identifier_type": ["Technical", "Not_XID"], "identifier_status": "Restricted"},
         {"script": "Xxxx"},
         {"general_category": "Co"},
         {"case_upper": "D800"},
@@ -1356,7 +1372,7 @@ def check_schema(directory: Path):
         reject({**row, **changes})
     source.write_text('{"name":"duplicate",' + blocks.canonical_json(row)[1:], encoding="utf-8")
     refuses(catalog.build, directory, table, error=catalog.CatalogError)
-    signed = characters.row_of(record._replace(numeric=(-1, 2)), weights)
+    signed = characters.row_of(record._replace(numeric=(-1, 2)), weights, fields)
     table.check_row(signed)
     require((signed["numeric_num"], signed["numeric_den"]) == (-1, 2), "lost signed fraction")
 
@@ -1370,6 +1386,7 @@ def check_order(directory: Path):
         return characters.row_of(
             template._replace(code_point=point, name=None, block="Example"),
             collate.Weights(0, 0, 0, False),
+            security.Fields(point, "Restricted", ("Not_XID",)),
         )
 
     for cp in (0xD800, 0xE000, 0xFDD0, 0xFFFF, 0x10FFFF):
@@ -1449,14 +1466,16 @@ def check_build(directory: Path):
         and len(rows) == db.rows_total == 2285
         and hashlib.sha256(stream).hexdigest()
         == receipt["rows_sha256"]
-        == "e4632d859966f6aeda044a6af792497b6b3a26433a00753e7826a9cfdcf70b81",
+        == "16b68ca382f74bf72fe84b0a4a54a545b360ede59cee49c0be20444dfc90a823",
         "character JSONL or partition drift",
     )
     admission = fetch.latin_input()
     require(
         rows
         == [
-            characters.row_of(r, admission.collator.weights(r.code_point))
+            characters.row_of(
+                r, admission.collator.weights(r.code_point), admission.security.fields(r.code_point)
+            )
             for r in admission.characters
         ]
         and db.ids == [r["record_id"] for r in rows]
@@ -1466,6 +1485,18 @@ def check_build(directory: Path):
     )
     refuses(db.row_of, "U+2065", error=KeyError)
     check_uca_order(db, rows, admission.collator)
+    require(
+        len({r["confusable_class"] for r in rows}) == 2004
+        and db.distinct("identifier_status") == {"Allowed": 436, "Restricted": 1849}
+        and all(r["confusable_class"] == 49 for r in rows if r["code_point"] in (49, 73, 108)),
+        "security column inventory",
+    )
+    refuses(
+        relational.resolve_selection,
+        db,
+        ["identifier_type=Inclusion"],
+        error=engine.planner().PlanError,
+    )
     for name in db.table.indexed:
         counts = Counter(r[name] for r in rows)
         groups, scanned = analytics.group_counts(db, name)
@@ -1493,6 +1524,8 @@ def check_build(directory: Path):
         ),
         (["code_point>=127", "code_point<=128"], lambda r: 127 <= r["code_point"] <= 128),
         (["ideographic=1"], lambda r: r["ideographic"] == "1"),
+        (["identifier_status=Allowed"], lambda r: r["identifier_status"] == "Allowed"),
+        (["confusable_class>=49", "confusable_class<=49"], lambda r: r["confusable_class"] == 49),
         (["uca_variable=1"], lambda r: r["uca_variable"] == "1"),
         (["uca_primary>=9196", "uca_primary<=9196"], lambda r: r["uca_primary"] == 9196),
         (["numeric_num=?"], lambda r: r["numeric_num"] is not None),
@@ -1571,9 +1604,10 @@ def check_build(directory: Path):
     )
 
 
-def check_legacy_generation(root: Path, data: Path):
-    """Recover the UC-3b bytes from the common columns and compare its known full digest."""
-    key = "g-ed4dcc5d97f5f791"
+def check_legacy_generation(root: Path, data: Path, profile: str, original: str, width: int):
+    """Recover earlier bytes from the common columns and compare their known full digest."""
+    key = "g-" + original[:16]
+    sources, table = generation.PROFILES[profile]
     path = root / key
     old = path / "data"
     (old / "chunks").mkdir(parents=True)
@@ -1581,11 +1615,10 @@ def check_legacy_generation(root: Path, data: Path):
     for part in catalog.chunk_files(data / "chunks"):
         with (old / "chunks" / part.name).open("wb") as stream:
             for line in part.read_bytes().splitlines():
-                row = {k: v for k, v in json.loads(line).items() if not k.startswith("uca_")}
+                row = {k: v for k, v in json.loads(line).items() if k in table.by_name}
                 raw = (blocks.canonical_json(row) + "\n").encode()
                 stream.write(raw)
                 digest.update(raw)
-    table = characters.LEGACY_TABLE
     built = catalog.build(old / "chunks", table=table)
     publication = catalog.write(built, old / "catalog")
     receipt = build_unicode.catalog_receipt(publication, 2285, digest.hexdigest())
@@ -1593,13 +1626,12 @@ def check_legacy_generation(root: Path, data: Path):
     shutil.copyfile(data / "LICENSE", old / "LICENSE")
     (old / "pins").mkdir()
     pins = []
-    for name in fetch.BASE_PROFILES:
+    for name in sources:
         pin = f"pins/{name}.json"
         shutil.copyfile(data / pin, old / pin)
         pins.append((old / pin).read_bytes())
     db = build_unicode.open_characters(old, receipt, table=table)
-    generation._write(old / "profile.json", generation._profile(b"".join(pins), db, "latin-v1"))
-    original = "ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513"
+    generation._write(old / "profile.json", generation._profile(b"".join(pins), db, profile))
     generation._write(
         path / "manifest.json",
         dict(schema=generation.SCHEMA, generation_id=key, digest=original, parent=None),
@@ -1607,9 +1639,16 @@ def check_legacy_generation(root: Path, data: Path):
     with patch.dict(fetch.ROOTS, clear=True):
         replay = generation.open_generation(root, key, expected_digest=original)
         require(
-            len(replay.catalog.table.columns) == 32
-            and "uca_primary" not in replay.catalog.table.by_name,
+            len(replay.catalog.table.columns) == width
+            and ("uca_primary" in replay.catalog.table.by_name) == (width == 36)
+            and not set(characters.SECURITY_FIELDS).intersection(replay.catalog.table.by_name),
             "legacy projection changed",
+        )
+        refuses(
+            relational.resolve_selection,
+            replay.catalog,
+            ["identifier_status=Allowed"],
+            error=engine.planner().PlanError,
         )
 
 
@@ -1623,14 +1662,14 @@ def check_generation(directory: Path):
     data = first_dir / "data"
     require(
         first.parent is None
-        and first.digest == "19e012f4af1037bea3fc5438995efade5d4018efb8fe8b66cd59f7421717d972"
-        and first.generation_id == "g-19e012f4af1037be"
-        and first.pins_sha256 == "3dfa6cd50abf701dafabb5d563ab587291c919fbbb29b1d48c06206b9456d42f"
-        and first.catalog.set_dir.name == "b3f887e7e97df2d23da5a4c43e0cb1fe"
+        and first.digest == "5ebc6830e8de871c1f273938262c6be0fb2b33908ac4dce64b294b84549ad34e"
+        and first.generation_id == "g-5ebc6830e8de871c"
+        and first.pins_sha256 == "13f1fddd89754be3634c1df042b3eee52ac88e7a666886fd944284f856cf0060"
+        and first.catalog.set_dir.name == "57dc011713431789ced599762aee1846"
         and current.read_bytes() == (first.generation_id + "\n").encode(),
         "host-dependent generation, pins or catalog",
     )
-    # An explicit profile pins all nine receipts in declaration order.
+    # An explicit profile pins all ten receipts in declaration order.
     for name in fetch.LATIN_PROFILES:
         path = fetch.ROOTS[name]
         require(
@@ -1639,7 +1678,20 @@ def check_generation(directory: Path):
         )
     again = generation.publish(directory / "independent")
     require(again.digest == first.digest, "generation depends on checkout or clock")
-    check_legacy_generation(directory / "independent", data)
+    check_legacy_generation(
+        directory / "independent",
+        data,
+        "latin-v1",
+        "ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513",
+        32,
+    )
+    check_legacy_generation(
+        directory / "independent",
+        data,
+        "latin-v2",
+        "19e012f4af1037bea3fc5438995efade5d4018efb8fe8b66cd59f7421717d972",
+        36,
+    )
     # The short id alone cannot enforce the full digest.
     outer = first_dir / history.MANIFEST_FILE
     valid = outer.read_bytes()
@@ -1801,6 +1853,7 @@ def check_generation(directory: Path):
     for field, value in (
         ("profile", "future"),
         ("profile", "latin-v1"),
+        ("profile", "latin-v2"),
         ("ucd_version", "18.0.0"),
         ("order_by", "record_id"),
         ("columns_sha256", "0" * 64),
@@ -1811,6 +1864,7 @@ def check_generation(directory: Path):
     readdress(lambda copy: shutil.copyfile(saved / "pins/aliases.json", copy / "pins/aliases.json"))
     readdress(lambda copy: (copy / "extra").touch())
     readdress(lambda copy: (copy / "pins/collation.json").unlink())
+    readdress(lambda copy: (copy / "pins/security.json").unlink())
     readdress(lambda copy: (copy / "pins/normalization.json").unlink())
     readdress(lambda copy: (copy / "LICENSE").write_bytes(b"wrong notice\n"))
     readdress(lambda copy: (copy / "catalog/CURRENT").write_bytes(b"../escape\n"))
@@ -2099,6 +2153,193 @@ def check_uca_order(db, rows, engine):
     )
 
 
+def check_security_pins(directory: Path):
+    raw, files = fetch.verified(profile="security")
+    root = directory / "security"
+    shutil.copytree(fetch.ROOTS["security"], root)
+    require(files["LICENSE"] == fetch.verified()[1]["LICENSE"], "security notice mismatch")
+    for name in files:
+        for part in fetch.parts(name):
+            target = root / part
+            good = target.read_bytes()
+            target.write_bytes(good[:-1] + b"!\n")
+            refuses(fetch.verified, root, "security")
+            target.write_bytes(good)
+    # Update the digest too. A pin failure cannot substitute for parsing.
+    for name, old, new in (
+        (security.MAPPINGS, b"05AD ;", b"D800 ;"),
+        (security.MAPPINGS, b"0596 ;\tMA", b"0596 ;\tSL"),
+        (security.MAPPINGS, b"1AB4 ;\t06DB", b"1AB4 ;\t0313"),
+        (security.SUMMARY, b"\t1680\t", b"\t1681\t"),
+        (security.INTENTIONAL, b"0021 ;\t01C3", b"0021 ;\t01C4"),
+        (security.STATUS, b"0027          ;", b"0028          ;"),
+        (security.STATUS, b"002D..002E", b"0027..0028"),
+        (security.STATUS, b"; Restricted\n", b"; Restricte!\n"),
+        (security.TYPES, b"Version: 17.0.0", b"Version: 16.0.0"),
+        (security.TYPES, b"; Recommended  ", b"; Unknown_Type "),
+    ):
+        path = root / fetch.parts(name)[0]
+        good = path.read_bytes()
+        changed = good.replace(old, new, 1)
+        require(good != changed and len(good) == len(changed), f"missed {name} specimen")
+        path.write_bytes(changed)
+        manifest = json.loads(raw)
+        manifest["files"][name]["sha256"] = hashlib.sha256(
+            files[name].replace(old, new, 1)
+        ).hexdigest()
+        (root / fetch.MANIFEST).write_bytes(json.dumps(manifest).encode() + b"\n")
+        refuses(fetch.verified, root, "security")
+        path.write_bytes(good)
+        (root / fetch.MANIFEST).write_bytes(raw)
+    try:
+        security.parse(
+            {
+                **files,
+                security.MAPPINGS: files[security.MAPPINGS].replace(
+                    b"05AD ;\t0596", b"05AD ;\t05XZ", 1
+                ),
+            }
+        )
+    except ValueError as exc:
+        require("confusables.txt:12: byte 9:" in str(exc), str(exc))
+    else:
+        raise ValueError("accepted malformed target")
+    out = directory / "copy"
+    with patch.object(fetch, "download", side_effect=lambda name, pin, spec: files[name]):
+        fetch.reproduce(out, "security")
+    require(fetch.verified(out, "security") == (raw, files), "security reproduction drift")
+
+
+def check_security(directory: Path):
+    engine = security.build()
+    profile = engine.profile
+    key = engine.internal_skeleton
+    require(
+        key("\u320e") == "(\u1100\u1161)"
+        and key("Å") == key("A\u030a") == "A\u030a"
+        and key("x\u200dy\ufe0f") == "xy"
+        and engine.confusable("m", "rn")
+        and engine.confusable("paypal", "p\u0430ypal")
+        and not engine.confusable("a", "A")
+        and not engine.confusable("\u0227", "å"),
+        "normalization, expansion, case or ignorable drift",
+    )
+    for text in ("aא", "اب", "a\u202eb", "\u0378"):
+        refuses(engine.skeleton, text)
+    require(all(key(x) == key(y) for x, y in profile.intentional), "intentional pair split")
+
+    # Raw source classes were compared with the published summary on intake.
+    # Compare every logical key independently of that relation. The Unicode
+    # 17 file contains pairs whose source decomposes before it can map.
+    def codes(text):
+        return " ".join(f"{ord(c):04X}" for c in text)
+
+    data = fetch.verified(profile="security")[1][security.SUMMARY]
+    classes = security._summary(data, profile.mapping, profile.intentional)
+    digest = hashlib.sha256()
+    for member, root in sorted(classes.items()):
+        if member != root:
+            digest.update(f"{codes(member)};{codes(root)}\n".encode())
+    require(
+        digest.hexdigest() == "c8e6d61246a14bfef1c6927aa7c75d367814c1295b015fc71bde3dd4559f3ea1",
+        "summary member drift",
+    )
+    digest = hashlib.sha256()
+    equal = 0
+    for a, b in sorted(profile.mapping.items()):
+        ka, kb = key(a), key(b)
+        equal += ka == kb
+        digest.update(f"{ord(a):04X};{codes(b)};{codes(ka)};{codes(kb)}\n".encode())
+    require(
+        equal == 6530
+        and digest.hexdigest()
+        == "70b95868644da8555912462142d712307c595477f3f438c3f0f2b94e75b2ab17",
+        "mapping or normalized pair drift",
+    )
+
+    # Independent scan: group every assigned scalar in numeric order,
+    # then check a reserved default-ignorable point separately.
+    first = {}
+    status_digest = hashlib.sha256()
+    count = allowed = 0
+    for rec in ucd.expanded_rows(fetch.verified(profile="characters")[1]):
+        point = rec.point
+        if not records.eligible(rec.source.properties[0]):
+            continue
+        k = key(chr(point))
+        first.setdefault(k, point)
+        if engine.confusable_class(point) != first[k]:
+            raise ValueError(f"U+{point:04X}: wrong class minimum")
+        types = profile.identifier_type(point)
+        if types != ("Not_Character",):
+            status = profile.identifier_status(point)
+            count += 1
+            allowed += status == "Allowed"
+            status_digest.update(f"{point:04X};{status};{' '.join(types)}\n".encode())
+    require(
+        (count, allowed) == (159807, 33791)
+        and status_digest.hexdigest()
+        == "17a33bd411a5fbe4e6b5e54efe618f09708901769a14bca915a0e8d38943a9f0",
+        "identifier status/type drift",
+    )
+    require(
+        engine.confusable_class(0x2065) == 0xAD
+        and engine.confusable_class(0x212B) == 0xC5
+        and engine.confusable_class(0x391) == engine.confusable_class(0x410) == 65
+        and profile.identifier_type(0x20DD) == ("Not_XID", "Technical")
+        and profile.identifier_type(0x0378)
+        == profile.identifier_type(0x10FFFF)
+        == ("Not_Character",)
+        and profile.identifier_status(0x0378) == "Restricted"
+        and profile.identifier_status(0x2D) == "Allowed",
+        "default, multi-type, inclusion or class lookup",
+    )
+    for bad in (-1, True, 0x110000):
+        refuses(profile.identifier_type, bad)
+        refuses(engine.confusable_class, bad)
+    refuses(engine.confusable_class, 0xDFFF)
+    for fn in (
+        key,
+        engine.skeleton,
+        engine.restriction_level,
+        engine.mixed_numbers,
+        engine.mixed_script,
+    ):
+        refuses(fn, b"a", error=TypeError)
+        refuses(fn, "\ud800")
+    for text in ("", "123", "漢あア", "漢가", "漢ㄅ", "a\u0301"):
+        require(not engine.mixed_script(text), f"false script mixing: {text!a}")
+    for text in ("aー", "p\u0430ypal", "漢あ가"):
+        require(engine.mixed_script(text), f"missed script mixing: {text!a}")
+    for level, examples in zip(
+        security.LEVELS,
+        (
+            ("a_01", "BCIR"),
+            ("é", "e\u0301", "a·b", "Ĕ", "آ", "漢あア", "ا١٢"),
+            ("aー", "a漢ひら", "a漢한"),
+            ("aԱ", "aא", "aदेव"),
+            ("aЖ", "aΩ", "aαب", "a漢あ가"),
+            ("a𐐀", "a\u200d", "aａ"),
+        ),
+        strict=True,
+    ):
+        for text in examples:
+            require(engine.restriction_level(text) == level, f"{text!a}: expected {level}")
+            if level in security.LEVELS[:3]:
+                require(engine.check_identifier(text) == level, f"refused {text!a}")
+            else:
+                refuses(engine.check_identifier, text)
+    for invalid in ("", "_abc", "\u0301a", "3abc", "a-b", "a b", "a\x00b", "a!", "a\U0001f600"):
+        refuses(engine.restriction_level, invalid)
+    require(
+        engine.mixed_numbers("ا1٢") and not engine.mixed_numbers("ا١٢"), "mixed decimal systems"
+    )
+    refuses(engine.check_identifier, "ا1٢")
+    print(
+        f"UTS #39: {len(profile.mapping)} mappings, {equal} equal logical keys, {len(profile.intentional)} intentional pairs; {count} typed, {allowed} allowed; {len(security.LEVELS)} levels"
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -2128,6 +2369,8 @@ CHECKS = {
     "normalization-pins": check_normalization_pins,
     "normalize": check_normalize,
     "collation-pins": check_collation_pins,
+    "security-pins": check_security_pins,
+    "security": check_security,
     "build": check_build,
     "collate": check_collate,
     "generation": check_generation,

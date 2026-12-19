@@ -1,6 +1,6 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-18 · UC-1a through UC-5 implemented on #846; UC-6a next.**
+> **2026-12-18 · UC-1a through UC-6a implemented on #846; UC-6b next.**
 > The [Unicode reference](UNICODE_LANGREF.md) governs the nine profiles,
 > block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
 > and the normalization, folding and collation engines. See the
@@ -181,7 +181,7 @@ below are planning estimates, never trusted fetch rules or coverage evidence.
 | `auxiliary/GraphemeBreakProperty.txt`, `WordBreakProperty.txt`, `SentenceBreakProperty.txt`, `emoji/emoji-data.txt` | `ucd/` | UAX #29 break properties; Extended_Pictographic | grapheme/word segmentation (the SLM's boundary-aware patching) | `auxiliary/*BreakTest.txt` | 0.6 MB |
 | `BidiBrackets.txt`, `BidiMirroring.txt`, `LineBreak.txt`, `EastAsianWidth.txt` | `ucd/` | bracket pairs, mirroring, UAX #14 and UAX #11 classes | punctuation/bracket facets; later stages | `BidiCharacterTest.txt` (later) | 0.6 MB |
 | `allkeys.txt` | `17.0.0/uca/` | the Default Unicode Collation Element Table (DUCET) | UTS #10 engine | `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt` (2,263,480 and 2,503,412 bytes), published inside `CollationTest.zip`: the zip is the fetched, digest-pinned artifact and the two extracted members are the committed, separately pinned files — the rule §3.4 states for `Unihan.zip`. The SHORT files sample the implicit ranges. For comprehensive coverage the Han stage (UC-10) pins the full `CollationTest_NON_IGNORABLE.txt` and `CollationTest_SHIFTED.txt` from the same zip and refuses a Han line count of zero | 2.1 MB |
-| `confusables.txt`, `confusablesSummary.txt`, `IdentifierStatus.txt`, `IdentifierType.txt`, `intentional.txt` | `security/17.0.0/` | UTS #39 confusable mappings, identifier status and types, intentional confusables | skeleton engine; identifier restriction levels | `confusablesSummary.txt` is a derived check of `confusables.txt` | 1.0 MB |
+| `confusables.txt`, `confusablesSummary.txt`, `IdentifierStatus.txt`, `IdentifierType.txt`, `intentional.txt` | `17.0.0/security/` | UTS #39 confusable mappings, identifier status and types, intentional confusables | skeleton engine; identifier restriction levels | compare summary classes on all raw mapping endpoints | 2.18 MB |
 | `IdnaMappingTable.txt` | `idna/17.0.0/` | UTS #46 status — the five values since revision 31 (Unicode 15.1): valid / ignored / mapped / deviation / disallowed; the STD3 rule became a validity criterion, not a table status — and mappings | IDNA engine | `IdnaTestV2.txt` (0.3 MB) | 0.55 MB |
 | `CJKRadicals.txt`, `EquivalentUnifiedIdeograph.txt` | `ucd/` | the 214 Kangxi radicals (U+2F00..) and their primed variants in the CJK Radicals Supplement → unified ideograph; radical/stroke equivalents | Han stage | — | 25 KB |
 | `Unihan_IRGSources.txt`, `Unihan_DictionaryLikeData.txt` (unzipped from `Unihan.zip`) | `ucd/` | `kRSUnicode` and `kTotalStrokes` — both IRG-Sources fields; `Unihan_RadicalStrokeCounts.txt` has carried only `kRSAdobe_Japan1_6` since 15.1 and is not pinned — and the IRG source references; other fields as later stages need them. `kRSUnicode` is a space-separated list of `radical['\|'']?.residual` values with a possibly negative residual: the grammar admits the list, the numeric columns take the first value, and the full string is kept as text | Han stage | — | 12 + 5 MB |
@@ -340,7 +340,7 @@ Why not the alternatives, each with the fact that decides it:
 ### 5.2 The row schema — `bcir-training/unicode-character/v1`
 
 The table below is the target inventory. The [UC-3a declaration](tools/unicode/schema_unicode.py)
-and [JSON Schema](schema/unicode-character-v1.json) cover the 36 currently
+and [JSON Schema](schema/unicode-character-v1.json) cover the 39 currently
 available columns only. Later sources require an explicit schema update.
 
 One row per encoded character in the admitted repertoire: a point whose `General_Category` is
@@ -368,7 +368,7 @@ decides it — and the declaration lives in one place
 | `numeric_num`, `numeric_den` | numeric | the `Numeric_Value` as a reduced rational with a signed numerator (U+0F33 is −1/2) and a positive denominator, absent for non-numerics; for ideographs it comes from `extracted/DerivedNumericValues.txt` (§3.1), because `UnicodeData.txt` leaves their numeric field empty | absence is the null the rail already models |
 | `uca_primary`, `uca_secondary`, `uca_tertiary` | numeric | `uca_primary`: for a character with explicit DUCET elements, the first non-zero level-1 weight, or 0 when every element is level-1 ignorable (combining marks); for a character with implicit weights, the packed pair `(AAAA << 16) \| BBBB` of §6.2, so one column orders every ideograph and every packed value sorts after every explicit primary. `uca_secondary`, `uca_tertiary`: the first element's level-2 and level-3 weights. The column is a coarsening of the level-1 key (expansions tie beyond the first weight), never an inversion of it | the one definition; SLM_ROADMAP §2.6 cites it |
 | `uca_variable` | indexed | `1` if any DUCET element is starred, `0` otherwise | §6.6 |
-| `confusable_class` | numeric | the smallest code point with the same UTS #39 skeleton | |
+| `confusable_class` | numeric | the least scalar with the same UTS #39 internal skeleton | |
 | `identifier_status` | indexed | `Allowed` / `Restricted` | |
 | `idna_status` | indexed | the five UTS #46 statuses (§3.1); a status the grammar does not know is refused, never mapped | |
 | `alphabetic`, `math`, `pattern_syntax`, `white_space`, `dash`, `quotation_mark`, `terminal_punctuation`, `ideographic`, `unified_ideograph`, `default_ignorable` | indexed | `0`/`1` | the booleans a predicate needs; every other boolean property stays in `properties` below. UC-3a measures the cost in §5.3 |
@@ -392,7 +392,8 @@ required integer `code_point` for sorting and file boundaries. U+FFFF is
 not a character; fixtures put U+FFFD before U+10000 and reject interleaved
 files. Changing the ordering or constraints changes the catalog identity.
 
-The Latin catalog has 21 parts, 16 indexes and 120 indexed column pairs.
+The UC-6a Latin catalog has 21 parts, 18 indexes and 153 indexed column pairs
+in a 60,077-byte manifest. The UC-3a baseline had 16 indexes and 120 pairs.
 Its 47,049-byte manifest includes 20,930 bytes of marginal and joint
 statistics for the ten flags. Incremental bytes in declaration order
 (measured by removing each flag and its pairs in reverse order):
@@ -449,7 +450,9 @@ built over one generation cannot serve another; the check is structural.
 | `training/tools/unicode/normalize.py` | table builder, folding and normalization checks | yes |
 | `training/formats/unicode/uca/17.0.0/` | DUCET, two SHORT suites, notice and manifest with the archive pin | yes — pinned bytes |
 | `training/tools/unicode/collate.py` | UTS #10 element matching, sort keys and catalog weights | yes |
-| `training/tools/unicode/{security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
+| `training/formats/unicode/security/17.0.0/` | five security sources, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/security.py` | UTS #39 logical keys, script and decimal checks, restriction levels and class minima | yes |
+| `training/tools/unicode/{idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -532,21 +535,23 @@ weights in the key; the shifted test fails on the first accented pair.
 
 ### 6.3 UTS #39 — security mechanisms
 
-`skeleton(s) = NFD(map_confusables(NFD(s)))`; two strings are confusable when
-their skeletons are equal. Identifier status and type come from
-`IdentifierStatus.txt` / `IdentifierType.txt`; mixed-script detection from
-`Scripts.txt` and `ScriptExtensions.txt`; the six restriction levels (ASCII-only,
-single script, highly restrictive, moderately restrictive, minimally restrictive,
-unrestricted)
-are computed as the report defines them. For the SLM this is the canonical-form
-map that collapses homoglyph attacks and duplicate token representations onto one
-row.
+[UC-6a](UNICODE_LANGREF.md#9-confusables-and-identifiers) follows
+[UTS #39 revision 32](https://www.unicode.org/reports/tr39/tr39-32.html).
+Compute internal skeletons in logical order: NFD, drop default ignorables,
+substitute prototypes once, then NFD. For display comparison use only the
+specified LTR fast path on admitted input. The later Hebrew/Arabic stage
+owns general UAX #9 reordering and mirroring. Keep original record IDs:
+a matching key is a retrieval candidate, not a policy decision.
 
-*Gate:* `confusablesSummary.txt` is a derived rendering of `confusables.txt`; the
-engine regenerates the summary's equivalence classes from the source table and
-they must match — a differential against the standard's own derivation. *RED:*
-skip the second NFD in the skeleton; a class whose prototype decomposes splits in
-two.
+Rebuild the raw source classes and compare them with the summary on their
+common domain. The released summary contains 1,011 extra sequences. Of
+6,565 raw edges, 35 have distinct internal skeletons: for example, U+0227
+decomposes to a plus dot, while its raw prototype U+00E5 decomposes to a
+plus ring. Test all output pairs, not an unconditional equality assertion.
+Check the six restriction levels against XID syntax, Identifier_Status,
+canonical equivalence, Script_Extensions and the recommended scripts
+in [UAX #31 Table 5](https://www.unicode.org/reports/tr31/tr31-43.html#Table_Recommended_Scripts).
+Check decimal systems separately.
 
 ### 6.4 UTS #46 — IDNA compatibility processing, with RFC 3492
 
@@ -795,7 +800,7 @@ scan. Verify the existing chunk publication ID, plan baseline and
 before U+FFFD. *Depends on:* UC-2.
 
 **UC-3b · profile-bound generation (implemented).** The original generation
-`g-ed4dcc5d97f5f791` remains readable after UC-5. Use [the generation CLI](UNICODE_LANGREF.md#6-profile-bound-generations).
+`g-ed4dcc5d97f5f791` remains readable after UC-6a. Use [the generation CLI](UNICODE_LANGREF.md#6-profile-bound-generations).
 *Gate:* `generation` rebuilds from a second root, changes one pin date,
 interrupts publication and resumes a query across a successful retry.
 It checks old-ID replay, refuses stale or incomplete artifacts and preserves
@@ -853,8 +858,14 @@ test alone cannot see a uniform shift, which is why the witness exists).
 
 ### UC-6 — UTS #39 and UTS #46, with Punycode
 
-**UC-6a next on #846:** `security.py` (§6.3), confusable skeletons, identifier
-checks and their columns. **UC-6b follows:** `idna.py` (§6.4), IDNA columns
+**UC-6a implemented on #846:** `security.py` (§6.3) and `latin-v3`
+(`g-5ebc6830e8de871c`) with 2,004 classes across 2,285 rows. The
+`security-pins` and `security` gates reconcile the five inputs, check every
+mapping, all 77 intentional pairs, class minima, negative identifiers and
+all six levels. *RED:* omit the final NFD (U+320E), retain an ignorable,
+or accept a digit first. Replay v1 and v2 with their original digests.
+
+**UC-6b next:** `idna.py` (§6.4), IDNA columns
 and the RFC 3492 codec.
 
 *Placement (2026-11-08).* The interface phase's protocol code needs UTS #46 and Punycode IR-side
@@ -863,11 +874,8 @@ algorithm lives beside UC-4's, in `bcir/hosted/training/unicode_idna.py`, for th
 (§8). `idna.py` stays the table builder and gate owner that imports it, as `normalize.py` is for
 UC-4, and the catalog columns stay corpus-side.
 
-*Gate:* check group `security` — the summary regenerates from the source
-table; every pair in `confusables.txt` shares a `confusable_class`; check group
-`idna` — every `IdnaTestV2.txt` line; Punycode round-trips the RFC's sample
-strings; a leading combining mark is refused. *RED:* skip the second NFD in
-the skeleton; accept a leading combining mark. *Depends on:* UC-3, UC-4.
+*Gate for UC-6b:* check group `idna` — every `IdnaTestV2.txt` line; Punycode round-trips the RFC's sample
+strings; a leading combining mark is refused. *RED:* accept a leading combining mark. *Depends on:* UC-3, UC-4.
 
 ### UC-7 — replacing the host tables
 
