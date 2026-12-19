@@ -416,20 +416,24 @@ def test_every_available_provider_gives_the_standards_known_answers():
     section 2.8.2, McGrew-Viega GCM test cases 1 and 2, RFC 7748 sections 5.2 and 6.1, and RFC
     8032 TEST 1, on every provider that implements the algorithm; and each AEAD opens what it
     sealed, refusing a flipped tag."""
-    ran = 0
+    ran: dict[str, int] = {}
     for p in _providers():
         for op, name, args, want in _KNOWN:
             if not p.supports(name):
                 continue
             assert _known(p, op, name, args).hex() == want, (p.identity.name, name)
-            ran += 1
+            ran[p.identity.name] = ran.get(p.identity.name, 0) + 1
             if op == "seal":
                 key, nonce, aad, pt = args
                 sealed = bytes.fromhex(want)
                 assert p.open(name, key, nonce, aad, sealed) == pt
                 flipped = sealed[:-1] + bytes([sealed[-1] ^ 1])
                 assert _code(p.open, name, key, nonce, aad, flipped) == "auth-failed"
-    assert ran >= 8  # the oracle's Ed25519 and HACL*'s digests run on every host
+    # The oracle's Ed25519 runs on every host (both its answers); HACL*'s digests wherever this
+    # CPython carries HACL* (3.12 and later), and the C rail and OpenSSL wherever they exist.
+    assert ran.get("bcir-intree-python") == 2, ran
+    if HaclCPython().supports("sha256"):
+        assert ran.get("hacl-star", 0) >= 6, ran
 
 
 def test_a_verification_names_the_provider_and_the_policy():

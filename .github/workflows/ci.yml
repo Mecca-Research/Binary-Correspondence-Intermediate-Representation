@@ -1319,10 +1319,15 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/99ci-fast >/dev/null
 
       - name: Install valgrind (memcheck and its client-request header)
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: valgrind
-          version: crypto-${{ runner.arch }}-v1
+        # Plain apt with retries: the apt cache action reported success on 2026-12-19 when a
+        # mirror 404 had left valgrind uninstalled, so the step itself checks what it installed.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind && break
+            sleep $((attempt * 15))
+          done
+          valgrind --version
+          test -f /usr/include/valgrind/memcheck.h
 
       - name: Install the hosted reference provider (pyca/cryptography, pinned)
         run: |
