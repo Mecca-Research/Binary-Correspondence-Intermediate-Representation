@@ -56,7 +56,9 @@ the PKCS formats, `bcir/cms/`, gated by `tools/cms/interop.py` against OpenSSL),
 `bcir/smime/`, gated by `tools/smime/interop.py` over RFC 9216, RFC 4134 and OpenSSL) and IF-23 (TLS 1.3 as a
 sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` over RFC 8448 and OpenSSL); Stage F's
 IF-24 (packet and name codecs as ECN modules, `bcir/net/`, gated by `tools/net/captures.py` over tcpdump's
-captures, dpkt and dnspython) has landed; IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+captures, dpkt and dnspython) and IF-25 (HTTP/1.1 on IF-12's grammar, `bcir/net/http.py`, and the hosted
+transports and io_uring, `bcir/hosted/net/`, gated by `tools/net/transports.py` against curl and OpenSSL) have
+landed; IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.

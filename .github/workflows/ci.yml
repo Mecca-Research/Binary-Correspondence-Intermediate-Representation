@@ -1587,6 +1587,50 @@ jobs:
       - name: The gate leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  net-transports:
+    # IF-25: the hosted transports and HTTP/1.1 against curl, OpenSSL's s_server and Python's
+    # http.server over loopback, plain and over IF-23's TLS 1.3; split I/O, deadlines, resets,
+    # the bounds at entry; io_uring's batches; and the request target held to RFC 9112's grammar
+    # over RFC 3986 (fetched by its pin, never vendored). The peers and io_uring are required
+    # here (L2); test_transport holds this job.
+    name: Hosted transports and HTTP/1.1 (IF-25, curl + OpenSSL + io_uring)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install curl and the hosted provider (pinned)
+        run: |
+          for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 curl && break; sleep $((i * 10)); done
+          curl --version
+          python -m venv build/transport-venv
+          build/transport-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Fetch RFC 3986 (refused unless it is the pinned digest)
+        run: build/transport-venv/bin/python tools/net/transports.py --fetch build/transport-sources
+
+      - name: The grammar, the peers both ways, the edges and io_uring
+        run: >-
+          build/transport-venv/bin/python tools/net/transports.py --run build/transport-sources
+          --require-peers --json-out build/transport-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-transport-report
+          path: build/transport-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   mlir-rail-validate:
     name: BCIR MLIR rail (LLVM ${{ matrix.llvm }})
     runs-on: ubuntu-24.04

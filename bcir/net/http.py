@@ -1,0 +1,474 @@
+"""IF-25: HTTP/1.1 messages (RFC 9112) read and written, sans I/O, on IF-12's grammar.
+
+**The grammar.** The status line, every field line, every chunk's size and extensions are
+recognized by RFC 9112's and RFC 9110's own ABNF (vendored in IF-12's corpus) through IF-12's
+recognizer before a value is believed. The request target is checked here against RFC 9112
+§3.2's four forms over RFC 3986's character sets (RFC 3986 predates the IETF Trust's BSD terms,
+so its grammar is not vendored; `tools/net/transports.py` fetches it by pin and holds this check
+to its `request-target`).
+
+**The framing** is RFC 9112 §6.3's: a response to HEAD, a 1xx, 204 or 304 has no body; a
+message with Transfer-Encoding is chunked (a request whose last coding is not chunked is
+refused; the only coding read is chunked itself); Transfer-Encoding with Content-Length is
+refused (§6.1, the request-smuggling case); a Content-Length is one decimal number (§6.3 item 5:
+several, or one that is not a number, is refused); a request without either has no body, a
+response without either is read until the connection closes.
+
+**The bounds**, each checked where the octets arrive (L3): a line, the header block, the number
+of fields, a chunk size line and a body. A refusal is an `HttpError` naming the status a server
+answers it with (400, 413, 431, 501, 505).
+
+**Strict where RFC 9112 allows a choice:** CRLF only (a bare LF or CR is refused, §2.2), no
+obsolete line folding (§5.2), no whitespace before a field's colon (§5.1), exactly one Host in
+a request (§3.2).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+import re
+
+CRLF = b"\r\n"
+MAX_LEADING_CRLF = 4
+STATUS = {
+    400: "Bad Request",
+    413: "Content Too Large",
+    431: "Request Header Fields Too Large",
+    501: "Not Implemented",
+    505: "HTTP Version Not Supported",
+}
+
+
+class HttpError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f"{status} {STATUS.get(status, '')}: {detail}")
+        self.status, self.detail = status, detail
+
+
+@dataclasses.dataclass(frozen=True)
+class Limits:
+    line: int = 8192
+    header_block: int = 64 << 10
+    fields: int = 100
+    body: int = 16 << 20
+    chunk_line: int = 1024
+
+
+@functools.cache
+def _rules():
+    from bcir.frontends.abnf import corpus
+    from bcir.frontends.abnf.recognize import Compiled
+
+    g = corpus.compose(corpus.load_vendored(), corpus.load_manifest(), "rfc9112")
+    return {
+        name: Compiled(g, name)
+        for name in (
+            "status-line",
+            "field-line",
+            "chunk-size",
+            "chunk-ext",
+            "HTTP-version",
+            "method",
+        )
+    }
+
+
+def _holds(rule: str, octets: bytes) -> bool:
+    return _rules()[rule].recognize(octets).accepted
+
+
+# RFC 3986's ABNF (§2, §3, Appendix A), transcribed rule for rule into ASCII-only expressions
+_UNRESERVED, _SUB = r"A-Za-z0-9\-._~", r"!$&'()*+,;="
+_PCT = r"%[0-9A-Fa-f]{2}"
+_PCHAR = rf"(?:[{_UNRESERVED}{_SUB}:@]|{_PCT})"
+_SEGMENT, _SEGMENT_NZ = rf"{_PCHAR}*", rf"{_PCHAR}+"
+_QUERY = rf"(?:{_PCHAR}|[/?])*"
+_H16 = r"[0-9A-Fa-f]{1,4}"
+_OCTET = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])"
+_IPV4 = rf"{_OCTET}\.{_OCTET}\.{_OCTET}\.{_OCTET}"
+_LS32 = rf"(?:{_H16}:{_H16}|{_IPV4})"
+
+
+def _before(n: int) -> str:
+    """``[ *n( h16 ":" ) h16 ]``"""
+    return rf"(?:(?:{_H16}:){{0,{n}}}{_H16})?"
+
+
+_IPV6 = (
+    "(?:"
+    + "|".join(
+        [
+            rf"(?:{_H16}:){{6}}{_LS32}",
+            rf"::(?:{_H16}:){{5}}{_LS32}",
+            rf"{_before(0)}::(?:{_H16}:){{4}}{_LS32}",
+            rf"{_before(1)}::(?:{_H16}:){{3}}{_LS32}",
+            rf"{_before(2)}::(?:{_H16}:){{2}}{_LS32}",
+            rf"{_before(3)}::{_H16}:{_LS32}",
+            rf"{_before(4)}::{_LS32}",
+            rf"{_before(5)}::{_H16}",
+            rf"{_before(6)}::",
+        ]
+    )
+    + ")"
+)
+_IP_LITERAL = rf"\[(?:{_IPV6}|v[0-9A-Fa-f]+\.[{_UNRESERVED}{_SUB}:]+)\]"
+_HOST = rf"(?:{_IP_LITERAL}|(?:[{_UNRESERVED}{_SUB}]|{_PCT})*)"
+_AUTHORITY = rf"(?:(?:[{_UNRESERVED}{_SUB}:]|{_PCT})*@)?{_HOST}(?::[0-9]*)?"
+_HIER = (
+    rf"(?://{_AUTHORITY}(?:/{_SEGMENT})*"  # "//" authority path-abempty
+    rf"|/(?:{_SEGMENT_NZ}(?:/{_SEGMENT})*)?"  # path-absolute
+    rf"|{_SEGMENT_NZ}(?:/{_SEGMENT})*"  # path-rootless
+    r"|)"  # path-empty
+)
+_FORMS = {
+    "origin": re.compile(rf"(?:/{_SEGMENT})+(?:\?{_QUERY})?"),
+    "absolute": re.compile(rf"[A-Za-z][A-Za-z0-9+\-.]*:{_HIER}(?:\?{_QUERY})?"),
+    "authority": re.compile(rf"{_HOST}:[0-9]*"),
+    "asterisk": re.compile(r"\*"),
+}
+
+
+def request_target_syntax(target: bytes) -> frozenset[str]:
+    """The forms of RFC 9112 §3.2 whose grammar `target` matches (over RFC 3986's rules)."""
+    try:
+        text = target.decode("ascii")
+    except UnicodeDecodeError:
+        return frozenset()
+    return frozenset(name for name, rule in _FORMS.items() if rule.fullmatch(text))
+
+
+def request_target_form(method: str, target: bytes) -> str | None:
+    """The form `method` may use for `target` (RFC 9112 §3.2.1-3.2.4), or None: CONNECT takes
+    only the authority form, with a host and a port; OPTIONS alone may take the asterisk."""
+    forms = request_target_syntax(target)
+    if method == "CONNECT":
+        if "authority" in forms:
+            host, _, port = target.decode("ascii").rpartition(":")
+            return "authority" if host and port else None
+        return None
+    for name in ("origin", "absolute"):
+        if name in forms:
+            return name
+    if "asterisk" in forms and method == "OPTIONS":
+        return "asterisk"
+    return None
+
+
+@dataclasses.dataclass
+class Message:
+    """A request (method and target set) or a response (status set)."""
+
+    version: tuple[int, int]
+    headers: list[tuple[str, bytes]]
+    body: bytes = b""
+    method: str | None = None
+    target: bytes | None = None
+    status: int | None = None
+    reason: bytes = b""
+    trailers: list[tuple[str, bytes]] = dataclasses.field(default_factory=list)
+
+    def fields(self, name: str) -> list[bytes]:
+        name = name.lower()
+        return [v for n, v in self.headers if n == name]
+
+    def field(self, name: str) -> bytes | None:
+        values = self.fields(name)
+        return b", ".join(values) if values else None
+
+    @property
+    def keep_alive(self) -> bool:
+        tokens = {t.strip().lower() for v in self.fields("connection") for t in v.split(b",")}
+        if self.version >= (1, 1):
+            return b"close" not in tokens
+        return b"keep-alive" in tokens
+
+
+# --- reading ----------------------------------------------------------------------------------
+
+
+class Reader:
+    """One direction of a connection: messages out of octets as they arrive. A response reader
+    is told each request's method (`expect`), since a response to HEAD has no body."""
+
+    def __init__(self, kind: str, limits: Limits = Limits()) -> None:
+        if kind not in ("request", "response"):
+            raise ValueError(kind)
+        self.kind, self.limits = kind, limits
+        self.buffer = bytearray()
+        self.state = "start"
+        self.message: Message | None = None
+        self.header_octets = 0
+        self.remaining = 0
+        self.chunks: list[bytes] = []
+        self.body_size = 0
+        self.methods: list[str] = []
+        self.closed = False
+
+    def expect(self, method: str) -> None:
+        self.methods.append(method)
+
+    def feed(self, data: bytes) -> list[Message]:
+        self.buffer += data
+        out = []
+        while True:
+            message = self._step()
+            if message is None:
+                break
+            out.append(message)
+        return out
+
+    def close(self) -> list[Message]:
+        """The peer closed: a response read until close is complete; anything else that was
+        begun is not."""
+        self.closed = True
+        if self.state == "until-close":
+            message = self.message
+            message.body = bytes(self.buffer)
+            self.buffer.clear()
+            self._reset()
+            return [message]
+        if self.state != "start" or self.buffer:
+            raise HttpError(400, "the connection closed inside a message")
+        return []
+
+    def _reset(self) -> None:
+        self.state, self.message, self.header_octets = "start", None, 0
+        self.chunks, self.body_size = [], 0
+
+    def _line(self, limit: int) -> bytes | None:
+        at = self.buffer.find(b"\n")
+        if at < 0:
+            if len(self.buffer) > limit:
+                raise HttpError(
+                    431 if self.state == "fields" else 400, f"a line past {limit} octets"
+                )
+            return None
+        if at > limit:
+            raise HttpError(431 if self.state == "fields" else 400, f"a line past {limit} octets")
+        if at == 0 or self.buffer[at - 1] != 0x0D:
+            raise HttpError(400, "a line ended by a bare LF (RFC 9112 §2.2)")
+        line = bytes(self.buffer[: at - 1])
+        del self.buffer[: at + 1]
+        return line  # a bare CR inside is refused by every line's grammar
+
+    def _step(self) -> Message | None:
+        if self.state == "start":
+            for _ in range(MAX_LEADING_CRLF + 1):
+                line = self._line(self.limits.line)
+                if line is None:
+                    return None
+                if line:
+                    break
+                if self.kind == "response":
+                    raise HttpError(400, "an empty status line")
+            else:  # §2.2 asks a server to ignore at least one empty line before a request
+                raise HttpError(400, f"more than {MAX_LEADING_CRLF} empty lines before a request")
+            self.message = self._start_line(line)
+            self.state = "fields"
+            self.header_octets = len(line) + 2
+        if self.state == "fields":
+            while True:
+                line = self._line(self.limits.line)
+                if line is None:
+                    return None
+                self.header_octets += len(line) + 2
+                if self.header_octets > self.limits.header_block:
+                    raise HttpError(431, f"a header block past {self.limits.header_block} octets")
+                if not line:
+                    break
+                self._field(self.message.headers, line)
+            self._frame()
+        if self.state == "length":
+            if len(self.buffer) < self.remaining:
+                return None
+            self.message.body = bytes(self.buffer[: self.remaining])
+            del self.buffer[: self.remaining]
+            return self._done()
+        if self.state in ("chunk-size", "chunk-data", "chunk-end", "trailers"):
+            return self._chunked()
+        if self.state == "until-close":
+            if len(self.buffer) > self.limits.body:
+                raise HttpError(413, f"a body past {self.limits.body} octets")
+            return None
+        if self.state == "done":
+            return self._done()
+        return None
+
+    def _start_line(self, line: bytes) -> Message:
+        if self.kind == "response":
+            if not _holds("status-line", line):
+                raise HttpError(400, "a status line outside RFC 9112 §4's grammar")
+            version, status, reason = (
+                line.split(b" ", 2) if line.count(b" ") >= 2 else (*line.split(b" ", 1), b"")
+            )
+            return Message(_version(version), [], status=int(status), reason=reason)
+        parts = line.split(b" ")
+        if len(parts) != 3:
+            raise HttpError(400, "a request line of other than three parts (RFC 9112 §3)")
+        method, target, version = parts
+        if not _holds("method", method):
+            raise HttpError(400, "a method that is not a token")
+        name = method.decode("ascii")
+        if not _holds("HTTP-version", version):
+            raise HttpError(400, "an HTTP-version outside RFC 9112 §2.3's grammar")
+        if request_target_form(name, target) is None:
+            raise HttpError(400, "a request target of no RFC 9112 §3.2 form")
+        return Message(_version(version), [], method=name, target=target)
+
+    def _field(self, into: list, line: bytes) -> None:
+        if line[:1] in (b" ", b"\t"):
+            raise HttpError(400, "obsolete line folding (RFC 9112 §5.2)")
+        if len(into) >= self.limits.fields:
+            raise HttpError(431, f"more than {self.limits.fields} fields")
+        if not _holds("field-line", line):
+            raise HttpError(400, "a field line outside RFC 9112 §5's grammar")
+        name, _, value = line.partition(b":")
+        into.append((name.decode("ascii").lower(), value.strip(b" \t")))
+
+    def _frame(self) -> None:
+        m = self.message
+        if self.kind == "request":
+            hosts = m.fields("host")
+            if m.version >= (1, 1) and len(hosts) != 1:
+                raise HttpError(400, "a request without exactly one Host (RFC 9112 §3.2)")
+        if self.kind == "response":
+            method = self.methods.pop(0) if self.methods else None
+            if method == "HEAD" or m.status < 200 or m.status in (204, 304):
+                self.state = "done"
+                return
+        coding = m.fields("transfer-encoding")
+        length = m.fields("content-length")
+        if coding:
+            if length:
+                raise HttpError(
+                    400, "Transfer-Encoding and Content-Length together (RFC 9112 §6.1)"
+                )
+            codings = [t.strip().lower() for v in coding for t in v.split(b",") if t.strip()]
+            if codings != [b"chunked"]:
+                if self.kind == "request" and (not codings or codings[-1] != b"chunked"):
+                    raise HttpError(400, "a request whose last transfer coding is not chunked")
+                raise HttpError(501, f"transfer codings {b', '.join(codings).decode()}")
+            self.state = "chunk-size"
+            return
+        if length:
+            if len(length) != 1 or not re.fullmatch(rb"[0-9]{1,15}", length[0]):
+                raise HttpError(400, "a Content-Length that is not one decimal number")
+            size = int(length[0])
+            if size > self.limits.body:
+                raise HttpError(413, f"a body of {size} octets past {self.limits.body}")
+            self.state, self.remaining = "length", size
+            return
+        self.state = "done" if self.kind == "request" else "until-close"
+
+    def _chunked(self) -> Message | None:
+        while True:
+            if self.state == "chunk-size":
+                line = self._line(self.limits.chunk_line)
+                if line is None:
+                    return None
+                size_part, _, ext = line.partition(b";")
+                if not _holds("chunk-size", size_part) or (
+                    ext and not _holds("chunk-ext", b";" + ext)
+                ):
+                    raise HttpError(400, "a chunk size line outside RFC 9112 §7.1's grammar")
+                self.remaining = int(size_part, 16)
+                if self.body_size + self.remaining > self.limits.body:
+                    raise HttpError(413, f"a chunked body past {self.limits.body} octets")
+                self.state = "chunk-data" if self.remaining else "trailers"
+            elif self.state == "chunk-data":
+                if len(self.buffer) < self.remaining:
+                    return None
+                self.chunks.append(bytes(self.buffer[: self.remaining]))
+                self.body_size += self.remaining
+                del self.buffer[: self.remaining]
+                self.state = "chunk-end"
+            elif self.state == "chunk-end":
+                if len(self.buffer) < 2:
+                    return None
+                if self.buffer[:2] != CRLF:
+                    raise HttpError(400, "chunk data not followed by CRLF")
+                del self.buffer[:2]
+                self.state = "chunk-size"
+            elif self.state == "trailers":
+                line = self._line(self.limits.line)
+                if line is None:
+                    return None
+                self.header_octets += len(line) + 2
+                if self.header_octets > self.limits.header_block:
+                    raise HttpError(431, f"trailers past {self.limits.header_block} octets")
+                if not line:
+                    self.message.body = b"".join(self.chunks)
+                    return self._done()
+                self._field(self.message.trailers, line)
+
+    def _done(self) -> Message:
+        message = self.message
+        self._reset()
+        return message
+
+
+def _version(text: bytes) -> tuple[int, int]:
+    major, minor = int(text[5:6]), int(text[7:8])
+    if major != 1:
+        raise HttpError(505, f"HTTP/{major}.{minor}")
+    return major, minor
+
+
+# --- writing ----------------------------------------------------------------------------------
+
+
+def _fields(headers) -> bytes:
+    out = b""
+    for name, value in headers:
+        line = name.encode("ascii") + b": " + value
+        if not _holds("field-line", line):
+            raise HttpError(400, f"a field {name!r} this side would write outside the grammar")
+        out += line + CRLF
+    return out
+
+
+def request(
+    method: str, target: bytes, headers, body: bytes = b"", *, chunked: bool = False
+) -> bytes:
+    if request_target_form(method, target) is None or not _holds("method", method.encode("ascii")):
+        raise HttpError(400, "a request this side would write is not one")
+    headers = [(n.lower(), v) for n, v in headers]
+    names = {n for n, _ in headers}
+    if chunked:
+        headers.append(("transfer-encoding", b"chunked"))
+    elif "content-length" not in names and (body or method in ("POST", "PUT")):
+        headers.append(("content-length", str(len(body)).encode()))
+    head = method.encode("ascii") + b" " + target + b" HTTP/1.1" + CRLF + _fields(headers) + CRLF
+    return head + (chunk(body) + chunk(b"") if chunked else body)
+
+
+def response(
+    status: int,
+    reason: bytes,
+    headers,
+    body: bytes = b"",
+    *,
+    chunked: bool = False,
+    head: bool = False,
+) -> bytes:
+    headers = [(n.lower(), v) for n, v in headers]
+    no_body = status < 200 or status in (204, 304)
+    if chunked and not no_body:
+        headers.append(("transfer-encoding", b"chunked"))
+    elif not no_body:
+        headers.append(("content-length", str(len(body)).encode()))
+    line = b"HTTP/1.1 %d " % status + reason
+    if not _holds("status-line", line):
+        raise HttpError(400, "a status line this side would write is not one")
+    out = line + CRLF + _fields(headers) + CRLF
+    if head or no_body:
+        return out
+    return out + (chunk(body) + chunk(b"") if chunked else body)
+
+
+def chunk(data: bytes) -> bytes:
+    """One chunk (the last, for empty data, with no trailers)."""
+    if not data:
+        return b"0" + CRLF + CRLF
+    return b"%x" % len(data) + CRLF + data + CRLF

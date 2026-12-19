@@ -289,6 +289,42 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-25: hosted transports and HTTP/1.1** (`bcir/net/http.py`, `bcir/hosted/net/`;
+  Stage F is complete).
+  - **HTTP/1.1, sans I/O, on IF-12's grammar.**
+    - The status line, every field line and every chunk's size and extensions are recognized by
+      RFC 9112's and RFC 9110's own vendored ABNF before a value is believed.
+    - The request target is checked against RFC 3986's grammar, transcribed rule for rule: the
+      nine IPv6address alternatives, IPvFuture, decimal octets. RFC 3986 predates the IETF
+      Trust's BSD terms and is not vendored.
+    - The framing is §6.3's: Transfer-Encoding with Content-Length is refused, the only coding
+      read is chunked, a Content-Length is one decimal number, HEAD, 1xx, 204 and 304 carry no
+      body, and a response without a length is read until close.
+    - Strict where RFC 9112 allows a choice: CRLF only, no obsolete folding, exactly one Host.
+      Every bound is checked where the octets arrive.
+  - **The hosted side.**
+    - TCP and UDP with a deadline on every operation: a stall is a `Timeout`, a reset a
+      `PeerReset`.
+    - HTTP served and asked for, pipelined, and over TLS 1.3 through IF-23's engine.
+    - io_uring through its own system calls and mapped rings, without liburing: a batch of sends
+      or receives in one `io_uring_enter`.
+  - **The gate** (`tools/net/transports.py`):
+    - 3,000 request targets agree with RFC 9112's `request-target` over the fetched RFC 3986;
+    - curl against the server, plain and over TLS 1.3, ten cases;
+    - the client against Python's `http.server` and, over TLS 1.3, against OpenSSL's
+      `s_server -WWW`;
+    - octet-at-a-time requests and responses, and a stall and a reset on each side;
+    - nine bounds, each answered with its status;
+    - 64 datagrams in one `io_uring_enter` each way.
+  - **What the work found.**
+    - The first request-target check was a set of character classes. Holding it to RFC 3986's
+      grammar made it a transcription: it had refused IP-literal hosts in absolute targets and
+      accepted a port with a colon in it.
+    - The session's proxy is in curl's environment, so every curl call in the gate says
+      `--noproxy '*'`.
+    - The fault sweep found two checks the grammars already make: a bare CR inside a line, and a
+      chunk size past 15 digits (the body's bound refuses it). They went, with their faults.
+  - **Faults.** `http.json` (47).
 - **2026-12-19 — IF-24: packet and name codecs** (`bcir/net/`, Stage F's first slice).
   - **Written by ECN.** Nine encoding definition modules (`bcir/net/ecn/`) write Ethernet II,
     IPv4 with its options, IPv6, UDP, TCP, ICMP and ICMPv6. Each checksum goes through IF-7's
