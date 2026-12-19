@@ -1,0 +1,29 @@
+{
+  "files": {
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    },
+    "NameAliases.txt": {
+      "bytes": 16714,
+      "sha256": "793f6f1e4d15fd90f05ae66460191dc4d75d1fea90136a25f30dd6a4cb950eac",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/NameAliases.txt"
+    },
+    "PropertyAliases.txt": {
+      "bytes": 9619,
+      "sha256": "4441f573caf952ffece1d7c892e7715bd7136dfc26f96eb6f268bf1e474715fb",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/PropertyAliases.txt"
+    },
+    "PropertyValueAliases.txt": {
+      "bytes": 81858,
+      "sha256": "64e9a5f76f7a1e8b5a47d6a1f9a26522a251208f5276bdfa1559dac7cf2e827a",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/PropertyValueAliases.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-16",
+  "profile": "aliases",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}

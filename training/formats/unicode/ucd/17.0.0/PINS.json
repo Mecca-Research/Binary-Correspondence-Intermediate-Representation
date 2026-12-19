@@ -1,0 +1,19 @@
+{
+  "files": {
+    "Blocks.txt": {
+      "bytes": 11663,
+      "sha256": "c0edefaf1a19771e830a82735472716af6bf3c3975f6c2a23ffbe2580fbbcb15",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/Blocks.txt"
+    },
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-15",
+  "profile": "blocks",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}

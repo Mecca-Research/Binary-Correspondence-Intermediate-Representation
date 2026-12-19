@@ -8,10 +8,12 @@ answer used to be. This is the artifact discipline BCIR already states for its o
 outputs -- immutable within a generation, promoted at quiescent boundaries, never
 mutated in place -- applied to the corpus rather than reinvented for it.
 
-A generation's name is its content. `generation_id` is derived from the digest of
-the chunk files it holds and nothing else: no wall clock, no random label, no
+A chunk generation's name is its content. `generation_id` is derived from the digest
+of the chunk files it holds and nothing else: no wall clock, no random label, no
 sequence counter. Publishing the same corpus twice produces the same id and writes
 nothing new, and two hosts that build the same corpus name it identically.
+Unicode uses the same publication steps but a separate schema and root: its
+identity includes the profile and pins (unicode/generation.py).
 
 That is deliberate and it is the thing to keep. TileDB reaches for the same
 capability -- a fragment whose name carries its validity interval -- and reaches it
@@ -22,7 +24,7 @@ more than the time travel it buys.
 
 `parent` records which generation was current when this one was published. It is
 history, not identity: a corpus that changes and changes back returns to its first
-id, with a new parent link recording the path. So the id answers "which corpus is
+id and keeps that first publication's parent. So the id answers "which corpus is
 this", and the parent chain answers "how did we get here" -- two questions that a
 timestamped name conflates and answers badly.
 
@@ -94,7 +96,7 @@ def corpus_digest(chunk_dir: Path) -> str:
     return catalog_module.fingerprint(chunk_dir)
 
 
-def tree_digest(root: Path) -> str:
+def tree_digest(root: Path, *, schema: str = SCHEMA) -> str:
     """A digest over every file under `root`, by relative path and content.
 
     Paths are included, and in sorted order, so a file that moves or disappears
@@ -102,9 +104,14 @@ def tree_digest(root: Path) -> str:
     artifact and still verify.
     """
     digest = hashlib.sha256()
-    digest.update(SCHEMA.encode("utf-8"))
+    digest.update(schema.encode("utf-8"))
     digest.update(b"\0")
-    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+    # Keep v1's original ordering. New schemas compare exact components:
+    # WindowsPath folds case and otherwise reorders LICENSE and catalog/.
+    files = (p for p in root.rglob("*") if p.is_file())
+    for path in sorted(
+        files, key=None if schema == SCHEMA else lambda p: p.relative_to(root).parts
+    ):
         relative = path.relative_to(root).as_posix()
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
@@ -258,10 +265,10 @@ def publish(
     generation_id = generation_id_for(chunk_dir)
     destination = root / generation_id
 
-    try:
-        parent: str | None = current(root).generation_id
-    except GenerationError:
-        parent = None
+    # Only a missing pointer means a first publish. Never overwrite a root
+    # belonging to another generation schema or hide a broken CURRENT.
+    pointer = root / CURRENT_FILE
+    parent = current(root).generation_id if pointer.exists() or pointer.is_symlink() else None
     if parent == generation_id:
         parent = read(root, generation_id).parent
 
@@ -311,27 +318,36 @@ def publish(
         # leave a generation whose directory entry exists and whose contents are
         # whatever the page cache had got to -- the half of the ACID publish that
         # landed on one rail and not on the one wrapping it (L14).
-        _sync_directories(staging)
-        try:
-            os.replace(staging, destination)
-        except OSError:
-            # Another writer published this same content-addressed generation between
-            # the existence check above and this rename. POSIX and Windows disagree
-            # about renaming onto a directory that now exists -- one may succeed, the
-            # other refuses -- so the outcome is decided here rather than by the host
-            # (`docs/security/laws.md` L12). The id is the corpus digest, so if what
-            # is in place verifies, this publish already happened and the staged copy
-            # is redundant; if it does not, the refusal stands.
-            if not (destination.is_dir() and verify(root, generation_id)):
-                raise
-            shutil.rmtree(staging, ignore_errors=True)
-        catalog_module._sync_directory(root)
+        promote(staging, destination, lambda: verify(root, generation_id))
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
     _point_at(root, generation_id)
     return read(root, generation_id)
+
+
+def promote(staging: Path, destination: Path, matches) -> None:
+    """Install a durable directory, accepting a concurrent winner only on verification.
+
+    CURRENT is a separate, final commit. A failed pointer swap leaves a
+    complete generation which can be verified and promoted on the next try.
+    """
+    if not destination.exists() and not destination.is_symlink():
+        _sync_directories(staging)
+        try:
+            os.replace(staging, destination)
+        except OSError:
+            # POSIX and Windows disagree on rename onto an existing directory.
+            if not destination.is_dir():
+                raise
+    if staging.exists():
+        if destination.is_symlink() or not matches():
+            raise GenerationError(
+                f"generations: {destination} does not match the staged generation"
+            )
+        shutil.rmtree(staging)
+    catalog_module._sync_directory(destination.parent)
 
 
 def _copy_durably(source: Path, destination: Path) -> None:
@@ -387,7 +403,7 @@ def _point_at(root: Path, generation_id: str) -> None:
     """
     descriptor, temporary = tempfile.mkstemp(prefix=f".{CURRENT_FILE}.tmp-", dir=root)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(generation_id + "\n")
             handle.flush()
             os.fsync(handle.fileno())

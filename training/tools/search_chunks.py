@@ -55,7 +55,7 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from db import analytics, engine, relational  # noqa: E402  (path set above)
+from db import analytics, engine, relational, retrieval  # noqa: E402  (path set above)
 
 CORPUS_ROOT = TOOLS_DIR.parent
 REPO_ROOT = CORPUS_ROOT.parent
@@ -486,8 +486,17 @@ def _catalog(args) -> tuple[object, str]:
     """
     module = engine.catalog()
     try:
+        if args.table == "unicode-character":
+            if args.generation_root is not None:
+                from unicode.generation import open_generation
+
+                snapshot = open_generation(args.generation_root, args.generation)
+                return snapshot.catalog, ""
+            from unicode.schema_unicode import UNICODE_TABLE
+
+            return module.Catalog.load(args.catalog, args.chunks, table=UNICODE_TABLE), ""
         return module.Catalog.load(args.catalog, args.chunks), ""
-    except module.CatalogError as exc:
+    except (OSError, ValueError, module.CatalogError) as exc:
         return None, str(exc).splitlines()[0]
 
 
@@ -586,8 +595,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--query")
     parser.add_argument("--set", type=Path, default=DEFAULT_SET, dest="embedding_set")
-    parser.add_argument("--chunks", type=Path, default=DEFAULT_CHUNKS)
-    parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
+    parser.add_argument("--chunks", type=Path)
+    parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--generation-root", type=Path, help="read a complete Unicode snapshot")
+    parser.add_argument("--generation", help="select an earlier ID instead of CURRENT")
+    parser.add_argument(
+        "--table",
+        choices=("chunk", "unicode-character"),
+        default="chunk",
+        help="declared row contract; unicode-character supports relational queries only",
+    )
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument(
         "--backend",
@@ -695,6 +712,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.generation_root is not None:
+        if args.table != "unicode-character" or args.chunks is not None or args.catalog is not None:
+            print(
+                "search_chunks: --generation-root needs only --table unicode-character, not loose paths",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+    elif args.generation is not None:
+        print("search_chunks: --generation requires --generation-root", file=sys.stderr)
+        return EXIT_USAGE
+    else:
+        args.chunks = args.chunks or DEFAULT_CHUNKS
+        args.catalog = args.catalog or DEFAULT_CATALOG
+
+    if args.table == "unicode-character" and args.query is not None:
+        print("search_chunks: unicode-character has no ranked embedding set", file=sys.stderr)
+        return EXIT_USAGE
     if args.top_k < 1:
         print("search_chunks: --top-k must be at least 1", file=sys.stderr)
         return EXIT_USAGE
@@ -738,7 +772,9 @@ def main(argv: list[str] | None = None) -> int:
     # A predicate, a projection, a count and a seek all read the catalog. Asking for
     # any of them without one is a refusal rather than an answer over every row,
     # because silently ignoring --where would return rows the caller excluded.
-    needs_catalog = bool(args.where) or args.count or args.select or args.materialize == "seek"
+    needs_catalog = (
+        bool(args.where) or args.count or args.order_by or args.select or args.materialize == "seek"
+    )
     if catalog is None:
         if args.require_catalog or needs_catalog:
             print(f"search_chunks: {catalog_reason}", file=sys.stderr)
@@ -824,6 +860,16 @@ def main(argv: list[str] | None = None) -> int:
         # A pure relational scan: no query, no vectors, no backend. The rows come
         # from the predicate and the order from a column, which is the one shape of
         # question this tool could not previously be asked at all.
+        projection = (
+            tuple(part.strip() for part in args.select.split(","))
+            if args.select is not None
+            else ()
+        )
+        if args.table == "unicode-character":
+            for name in projection:
+                if name not in retrieval.projectable(catalog):
+                    print(f"search_chunks: column {name!r} is not projectable", file=sys.stderr)
+                    return EXIT_USAGE
         try:
             selection = relational.resolve_selection(catalog, args.where)
             column, descending = relational.parse_order(args.order_by)
@@ -839,20 +885,15 @@ def main(argv: list[str] | None = None) -> int:
             f"{'DESC' if descending else 'ASC'} LIMIT {args.top_k} OFFSET {args.offset}"
             f"   -- {len(ordered)} row(s) matched"
         )
-        projection = (
-            tuple(part.strip() for part in args.select.split(","))
-            if args.select
-            else (
-                "source_path",
-                column,
-            )
-        )
+        projection = projection or (catalog.table.path, column)
         for rank, row in enumerate(window, start=args.offset + 1):
             record = records.get(row, {})
             values = []
             for name in projection:
                 value = record.get(name)
-                if isinstance(value, list):
+                if isinstance(value, list) and args.table == "unicode-character":
+                    value = json.dumps(value, sort_keys=True, separators=(",", ":"))
+                elif isinstance(value, list):
                     value = " > ".join(str(part) for part in value)
                 values.append(f"{name}={value}")
             print(f"  {rank}. " + "  ".join(values))

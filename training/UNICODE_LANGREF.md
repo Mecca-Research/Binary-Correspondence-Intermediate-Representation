@@ -1,0 +1,973 @@
+# Unicode database reference — UC-1a through UC-6b
+
+Normative for the **blocks** catalog and the **characters**, **aliases**,
+**scripts**, **core**, **proplist** and **case** profiles, including their
+[Latin character join](#4-latin-character-records),
+[ordered character catalog](#5-character-table-and-ordered-catalog) and
+[profile-bound generations](#6-profile-bound-generations), and for
+[normalization](#7-normalization-and-folding), [collation](#8-default-collation),
+[identifier security](#9-confusables-and-identifiers) and [IDNA](#10-idna-and-punycode).
+The [Unicode roadmap](UNICODE_ROADMAP.md)
+specifies future profiles. [The database reference](TRAINING_LANGREF.md)
+governs the shared planner, predicates and sidecar formats.
+
+## 1. Inputs
+
+The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
+[characters](formats/unicode/ucd/characters/17.0.0/PINS.json),
+[aliases](formats/unicode/ucd/aliases/17.0.0/PINS.json),
+[scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json),
+[core](formats/unicode/ucd/core/17.0.0/PINS.json),
+[proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json),
+[case](formats/unicode/ucd/case/17.0.0/PINS.json),
+[normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json),
+[collation](formats/unicode/uca/17.0.0/PINS.json),
+[security](formats/unicode/security/17.0.0/PINS.json) and
+[idna](formats/unicode/idna/17.0.0/PINS.json) manifests
+fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
+Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
+Retain it with copies. Limits below are in bytes per logical input.
+
+| Profile | File | Version or notice | Bytes | Limit |
+|---|---|---|---:|---:|
+| blocks | Blocks.txt | 17.0.0 | 11663 | 32768 |
+| blocks | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| characters | DerivedAge.txt | 17.0.0 | 138286 | 163840 |
+| characters | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| characters | UnicodeData.txt | 17.0.0 | 2198209 | 2359296 |
+| aliases | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| aliases | NameAliases.txt | 17.0.0 | 16714 | 24576 |
+| aliases | PropertyAliases.txt | 17.0.0 | 9619 | 16384 |
+| aliases | PropertyValueAliases.txt | 17.0.0 | 81858 | 98304 |
+| scripts | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| scripts | ScriptExtensions.txt | 17.0.0 | 20707 | 32768 |
+| scripts | Scripts.txt | 17.0.0 | 192460 | 212992 |
+| core | DerivedCoreProperties.txt | 17.0.0 | 1134783 | 1179648 |
+| core | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| proplist | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| proplist | PropList.txt | 17.0.0 | 145465 | 163840 |
+| case | CaseFolding.txt | 17.0.0 | 87539 | 98304 |
+| case | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| case | SpecialCasing.txt | 17.0.0 | 17049 | 24576 |
+| normalization | CompositionExclusions.txt | 17.0.0 | 9007 | 16384 |
+| normalization | DerivedNormalizationProps.txt | 17.0.0 | 1377582 | 1441792 |
+| normalization | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| normalization | NormalizationTest.txt | 17.0.0 | 2827429 | 3145728 |
+| collation | CollationTest_NON_IGNORABLE_SHORT.txt | 17.0.0 | 2263480 | 2621440 |
+| collation | CollationTest_SHIFTED_SHORT.txt | 17.0.0 | 2503412 | 2621440 |
+| collation | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| collation | allkeys.txt | 17.0.0 | 2304434 | 2359296 |
+| security | IdentifierStatus.txt | 17.0.0 | 147969 | 163840 |
+| security | IdentifierType.txt | 17.0.0 | 527366 | 557056 |
+| security | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| security | confusables.txt | 17.0.0 | 745683 | 786432 |
+| security | confusablesSummary.txt | 17.0.0 | 754370 | 786432 |
+| security | intentional.txt | 17.0.0 | 6569 | 8192 |
+| idna | DerivedJoiningType.txt | 17.0.0 | 40635 | 49152 |
+| idna | IdnaMappingTable.txt | 17.0.0 | 787378 | 819200 |
+| idna | IdnaTestV2.txt | 17.0.0 | 775973 | 819200 |
+| idna | LICENSE | Unicode-3.0 | 1995 | 32768 |
+
+Run from the repository root. All commands except the optional reproduction
+read local files only. Each output must be a fresh directory.
+
+```sh
+python3 training/tools/unicode/fetch.py
+python3 training/tools/unicode/fetch.py --profile characters
+python3 training/tools/unicode/fetch.py --profile aliases
+python3 training/tools/unicode/fetch.py --profile scripts
+python3 training/tools/unicode/fetch.py --profile core
+python3 training/tools/unicode/fetch.py --profile proplist
+python3 training/tools/unicode/fetch.py --profile case
+python3 training/tools/unicode/fetch.py --profile normalization
+python3 training/tools/unicode/fetch.py --profile collation
+python3 training/tools/unicode/fetch.py --profile security
+python3 training/tools/unicode/fetch.py --profile idna
+python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
+python3 training/tools/unicode/verify_unicode.py
+# Optional: reproduce the reviewed bytes without changing the tracked pins.
+python3 training/tools/unicode/fetch.py --fetch build/training/ucd-reproduction
+python3 training/tools/unicode/fetch.py --profile characters --fetch build/training/characters-reproduction
+python3 training/tools/unicode/fetch.py --profile aliases --fetch build/training/aliases-reproduction
+python3 training/tools/unicode/fetch.py --profile scripts --fetch build/training/scripts-reproduction
+python3 training/tools/unicode/fetch.py --profile core --fetch build/training/core-reproduction
+python3 training/tools/unicode/fetch.py --profile proplist --fetch build/training/proplist-reproduction
+python3 training/tools/unicode/fetch.py --profile case --fetch build/training/case-reproduction
+python3 training/tools/unicode/fetch.py --profile normalization --fetch build/training/normalization-reproduction
+python3 training/tools/unicode/fetch.py --profile collation --fetch build/training/uca-reproduction
+python3 training/tools/unicode/fetch.py --profile security --fetch build/training/security-reproduction
+python3 training/tools/unicode/fetch.py --profile idna --fetch build/training/idna-reproduction
+```
+
+The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
+Require LF endings on all files. Reject unknown or missing inputs, wrong
+headers, byte drift, redirects and partial downloads. A changed upstream notice
+requires review. Never regenerate expected hashes from the bytes under test.
+
+### 1.1 Character source admission
+
+The default remains `blocks`. For `characters`, store the headerless
+`UnicodeData.txt` as five whole-line parts `UnicodeData-000.txt` through
+`UnicodeData-004.txt`. Each is at most 512 KiB; each except the last is
+8,192 lines, and the last has 1–8,192 lines. Join in filename order without
+inserting separators. Verify the **original file's** length and hash before
+parsing. Reproduction applies the same partition. The wire input and partition
+are independent of the operating system and local Python Unicode version.
+
+The [source reader](tools/unicode/ucd.py) checks the 17.0.0 profile:
+
+- `UnicodeData.txt`: 40,575 explicit rows with 15 fields in ascending code
+  point order. Check field grammars, mapping targets, decimal/digit consistency,
+  fractions, combining-class limits and the empty ISO comment. Keep range
+  markers in source form.
+- `DerivedAge.txt`: require the release header and exactly one
+  `@missing: 0000..10FFFF; Unassigned` directive. Accept only the profile's
+  28 age values. Sort intervals across groups, reject overlaps and reversed
+  endpoints, and require 1,815 explicit intervals covering 299,448 positions.
+- Every UnicodeData point, including the interior of a range, must have an
+  explicit age. Age also covers 66 noncharacters with no UnicodeData row.
+  Neither source count is the number of encoded characters.
+
+Use `fetch.verified(profile="characters")` to consume the same checked bytes.
+The character profile does not publish an expanded table or change the
+block catalog. Sections 2 and 3 apply to blocks only.
+
+### 1.2 Base code points
+
+Pass the returned files to `ucd.expanded_rows(files)`. Admission checks the
+entire input first. The iterator yields one `BasePoint(point, source, age)`
+per covered code point in numeric order. Each source retains its starting line,
+inclusive bounds and fields 2–14 as bytes. A singleton keeps field 1 as
+`name` (including `<control>`) and has no `stem`. A pair has a `stem` and
+no `name`. Do not manufacture names from range labels.
+
+Require an immediately adjacent `<stem, First>` and `<stem, Last>` with
+identical nonempty stem and properties. All keys, including endpoints, must
+increase strictly. Split each span at age boundaries: U+4DB5 has age 3.0
+and U+4DB6 has age 13.0 within CJK Extension A. Never fill an age gap.
+
+The 40,535 singletons and 20 pairs yield 299,382 points, including 2,048
+surrogates and 137,468 private-use points. The [character filter](UNICODE_ROADMAP.md)
+in §5.2 applies later. For the verification digest only, join the uppercase
+hex point (minimum four digits), name, stem, fields 2–14 and age with ASCII
+semicolons, using empty bytes for absent values and LF after every row.
+SHA-256: `029e7671b6f925d3b20f717cf51a9684776a99d379a30a09d1edfe49b96d3e98`.
+
+### 1.3 Alias lookup
+
+From `training/tools/unicode/`, the [alias reader](tools/unicode/aliases.py)
+builds a read-only index from the same bytes that passed offline admission:
+
+```python
+import aliases, fetch
+
+_, files = fetch.verified(profile="aliases")
+index = aliases.parse(files)
+assert index.property("space").short == "WSpace"
+assert index.value("Bidi Class", "AL").long == "Arabic_Letter"
+assert index.value("ccc", "AL").number == 228
+assert index.value("lb", "AL").long == "Alphabetic"
+assert index.name("line_feed").point == 10
+assert len(index.names(10)) == 6
+```
+
+- **PropertyAliases:** 145 rows. Keep preferred short and long forms and
+  every alternative. The two preferred forms can be identical.
+- **PropertyValueAliases:** 1,194 rows under 99 declared short property
+  names. Each spelling belongs to one row **within that property**. Keep
+  `ccc`'s leading number (0–255) separate from the short and long names.
+  Numeric lookup accepts unsigned decimal digits and an optional all-zero
+  fraction. Age uses the release vocabulary plus `NA`. Comments including
+  `@missing` do not create aliases or assign any property to a character.
+- **NameAliases:** 481 rows for 388 scalar values, in source order. Keep
+  every name and its type: abbreviation, alternate, control, correction or
+  figment. A spelling identifies exactly one entry. This index covers
+  formal aliases only. It does not replace primary names or generate names.
+
+Queries use the ASCII subset of [UAX #44 §5.9](https://www.unicode.org/reports/tr44/tr44-36.html#Matching_Rules).
+Symbolic keys ignore case, ASCII whitespace, underscores, hyphens and one
+initial `is` when followed by more text. `lb=IS` is a value, not an empty
+key. Character aliases ignore only hyphens between two alphanumerics
+before dropping whitespace and underscores; case is insignificant. Reject
+collisions across rows after matching. An unknown spelling returns `None`;
+an in-range point with no aliases returns an empty tuple.
+Malformed rows report the filename, one-based line and zero-based byte
+position on the original line, including field padding.
+
+The verification digest replays property, value and name rows in that
+order from lookup results, retaining all source spellings and field order,
+without padding or comments, with semicolons between fields and LF per row.
+SHA-256: `77d87a639be5e810371ab100772e8878efaaec843f01bf77b5b5e66d33fca390`.
+
+### 1.4 Script lookup
+
+From `training/tools/unicode/`, load the [script index](tools/unicode/scripts.py)
+with the pinned alias vocabulary. The result separates the single Script
+value from the complete Script_Extensions set, represented as a sorted tuple
+of unique short codes. For example:
+
+```python
+import fetch
+
+index = fetch.script_index()
+assert index.lookup(0x0041) == ("Latn", ("Latn",))
+assert index.lookup(0x0342) == ("Zinh", ("Grek",))
+assert index.lookup(0x30FC) == ("Zyyy", ("Hira", "Kana"))
+assert index.lookup(0x0378) == ("Zzzz", ("Zzzz",))
+```
+
+Both source files require one release-specific `@missing` directive. Admit
+uppercase hexadecimal keys or increasing inclusive ranges. Sort by numeric
+start and reject overlaps across all groups within a file. Resolve both
+files through the [Script value aliases](#13-alias-lookup) under `sc`:
+
+- `Scripts.txt` uses one preferred long name. Its 2,287 ranges cover
+  159,866 points with 174 values. The gate compares the keys with every
+  expanded UnicodeData point except surrogates and private use. Gaps
+  return Unknown (`Zzzz`), including those two categories.
+- `ScriptExtensions.txt` uses preferred short names. The 206 intervals
+  override 669 points with 118 distinct sets. An override replaces the
+  default singleton, even when the override itself is a singleton (284
+  points). The other 385 overrides have multiple members. Each point
+  with a specific primary script must retain it in the set. Check every
+  point: U+1133B and U+1133C share `Gran Taml` but have different primaries.
+  Common, Inherited, Unknown and the unused `Hrkt` are not explicit members.
+
+These are [Unicode 17 script properties](https://www.unicode.org/reports/tr24/tr24-39.html),
+independent of block membership. No context-dependent script runs are inferred.
+For verification, replay U+0000 through U+10FFFF in order as ASCII
+`HEX;sc;scx` plus LF, uppercase hex padded to at least four digits and
+single spaces between sorted members. SHA-256:
+`a329409580187dd1b88eb0e9bb5df96b977b0c465173a802be35bfd4a5ac7e45`.
+
+### 1.5 Derived core properties
+
+Store `DerivedCoreProperties.txt` as four whole-line parts,
+`DerivedCoreProperties-000.txt` through `DerivedCoreProperties-003.txt`, each
+at most 512 KiB. The first three contain 4,096 lines each, the last 1,313.
+Reassemble without separators and check the upstream byte count and SHA-256.
+Reproduction must preserve the partition as well as the bytes.
+
+From `training/tools/unicode/`, use the [core index](tools/unicode/core.py):
+
+```python
+import fetch
+
+core = fetch.core_index()
+assert "Alpha" in core.lookup(0x0041).flags
+assert core.lookup(0x0915).incb == "Consonant"
+assert core.lookup(0x094D).incb == "Linker"
+assert core.lookup(0x200D).incb == "Extend"
+assert core.lookup(0x0378) == ((), "None")
+```
+
+The 13,345 source rows use two grammars. A binary row gives a point or
+inclusive range and a preferred long property name. Resolve the 19 flags
+through the [alias vocabulary](#13-alias-lookup). Return all true short
+names in ASCII order. Absent flags are false. An `InCB` row requires a
+third field: `Linker` (20 points), `Consonant` (911) or `Extend` (2,217).
+Require one `@missing: 0000..10FFFF; InCB; None` directive. The default is
+the string `None`, never a binary flag. See [UAX #44 §5.3.1](https://www.unicode.org/reports/tr44/tr44-36.html#Derivation_InCB).
+
+Reject overlapping ranges within a property, including across InCB values.
+Different properties may overlap. The index combines their boundaries
+into runs and returns all properties in one lookup. Of 163,568 points with
+at least one flag, 3,769 are absent from UnicodeData and carry only `DI`
+(Default_Ignorable_Code_Point). These positions do not create character rows.
+For verification, replay all points in order as ASCII `HEX;flags;InCB` plus LF,
+uppercase hex padded to at least four digits, one space between flags and
+an empty field for no flags. SHA-256:
+`e6107a472d67c12ed054b45e78fcaf6735e9ce57da9ea86fba2971653321c4a7`.
+
+### 1.6 PropList
+
+From `training/tools/unicode/`, use the [PropList index](tools/unicode/proplist.py)
+for the 38 binary properties in [PropList.txt](formats/unicode/ucd/proplist/17.0.0/PropList.txt).
+It returns a tuple of true short names in ASCII order. Omitted flags are
+false. Keep these results separate from [derived core properties](#15-derived-core-properties).
+
+```python
+import fetch
+
+props = fetch.proplist_index()
+assert props.lookup(0x0020) == ("Pat_WS", "WSpace")
+assert props.lookup(0x00A0) == ("WSpace",)
+assert props.lookup(0x200E) == ("Bidi_C", "Pat_WS")
+assert props.lookup(0x002D) == ("Dash", "Hyphen", "Pat_Syn")
+assert props.lookup(0x0378) == ()
+assert props.lookup(0x10FFFF) == ("NChar",)
+```
+
+Each of the 1,744 rows has an uppercase hexadecimal point or increasing
+inclusive range, a semicolon and a preferred long property name from the
+[alias index](#13-alias-lookup). Require both binary values in that property's
+vocabulary. Reject a third field, an explicit `@missing` directive, an
+out-of-profile name or overlap within one property. Different properties
+can cover the same point. White_Space (`WSpace`, 25 points) and
+Pattern_White_Space (`Pat_WS`, 11 points) are independent.
+
+The 225,784 memberships cover 122,697 distinct points. Of these, 3,914
+have no UnicodeData row: 3,769 with Other_Default_Ignorable_Code_Point
+(`ODI`), 79 with Pattern_Syntax (`Pat_Syn`) and 66 noncharacters (`NChar`).
+Keep these flags without creating character rows. For verification, replay
+U+0000 through U+10FFFF as ASCII `HEX;flags` plus LF, uppercase hex padded
+to at least four digits, a single space between flags and an empty field for
+no flags. SHA-256:
+`625356b4dcb390394ed7d8c23f18f1ccacd4fb12b17c5d33fe02ca6095a718a2`.
+
+### 1.7 Case data
+
+From `training/tools/unicode/`, use the [case index](tools/unicode/casing.py)
+for explicit source rows. Lookups preserve each file's order for the given
+key. An absent rule and a rule that deletes a character are distinct.
+
+```python
+import fetch
+
+cases = fetch.case_index()
+assert cases.lookup(0x1E9E).folds == (("F", (0x73, 0x73)), ("S", (0xDF,)))
+assert cases.lookup(0x0049).folds == (("C", (0x69,)), ("T", (0x131,)))
+assert cases.lookup(0x0307).special[1].conditions == ("tr", "After_I")
+assert cases.lookup(0x0307).special[1].lower == ()
+assert cases.lookup(0x0061) == ((), ())
+```
+
+The pinned 17.0.0 profile requires uppercase hexadecimal scalar values,
+single spaces within sequences, `; ` between fields and a final semicolon.
+Comments begin with `#`. Refuse duplicate rules, unknown statuses, malformed
+conditions, surrogates and explicit defaults. Check every source and target
+against the [base point stream](#12-base-code-points), excluding Cn, Cs and Co.
+The two files reference 3,049 distinct characters, including 1,587 source keys.
+
+- [CaseFolding.txt](formats/unicode/ucd/case/17.0.0/CaseFolding.txt):
+  1,618 rows for 1,585 keys in numeric order. Preserve the status and mapping:
+  1,481 common (C), 104 full (F), 31 simple (S), two Turkic (T). F has
+  two or three targets; the others have one. The status sequences are C, F,
+  F/S, C/T (U+0049) or F/T (U+0130). A Turkic alternative never replaces
+  the ordinary mapping in the index.
+- [SpecialCasing.txt](formats/unicode/ucd/case/17.0.0/SpecialCasing.txt):
+  119 rows for 112 keys. Store lower, title, upper and the ordered condition
+  tokens. The 103 unconditional rows have no condition field. The 16 others
+  preserve the release's locale and context spellings, including negation.
+  Only U+0307 has empty sequences: title and upper under `lt After_Soft_Dotted`,
+  lower under `tr After_I` and `az After_I`. Compare all 158 one-point
+  unconditional mappings to the respective UnicodeData simple mappings
+  (an empty simple field means identity).
+
+This is source lookup. String folding, default selection and evaluation of
+context or locale are separate from admission. For the verification replay,
+visit explicit keys numerically. Emit folding rows first, then special rows,
+as ASCII `F;HEX;status;mapping` or `S;HEX;lower;title;upper;conditions`, each
+followed by LF. Use at least four uppercase hex digits, single spaces between
+sequence members or condition tokens, and empty fields for empty sequences
+or no conditions. SHA-256:
+`3c8a1d6de57d1d849cdb0717913fbafd8546cd59e1042f664cf8d792650400c2`.
+
+## 2. Rows
+
+One `bcir-training/unicode-block/v1` JSON object per explicit range, canonical
+UTF-8 plus LF in `chunks/blocks.chunks.jsonl`. All fields are required and
+non-null. The suffix is a database convention, not a lesson or tokenizer input.
+
+| Column | Type | Role | Meaning |
+|---|---|---|---|
+| schema | string | structural | Row contract above |
+| ucd_version | string | structural | 17.0.0 |
+| record_id | string | key | U+ followed by the six-digit uppercase hexadecimal start |
+| block_path | string | path | blocks/decimal-plane/six-digit-start |
+| plane | string | indexed | Decimal string, no padding |
+| first | integer | numeric | Inclusive start |
+| last | integer | numeric | Inclusive end |
+| name | string | text | Exact block name from the range line |
+
+The 346 unique named ranges are increasing, disjoint, aligned to 16 positions
+and each lies in one plane. They cover 303,808 **positions**. The exact
+`@missing` directive declares `No_Block` for gaps; do not materialize gaps.
+Look up integers in 0..0x10FFFF using `first <= point AND last >= point`;
+zero matches returns None (CLI `No_Block`), one returns a row, more is an error.
+U+0041 returns Basic Latin, U+2FE0 has no block. Surrogate code points are
+legal lookup keys. Membership conveys neither assignment nor scalar validity.
+
+## 3. Publication and replay
+
+Build in a sibling staging directory and rename after writing the catalog,
+notice and `manifest.json`. The `bcir-training/unicode-block-build/v1`
+receipt names the pin, source, canonical row and catalog manifest digests,
+license, release, row schema, count and publication ID. Preserve it separately:
+`open_blocks` requires the caller's expected receipt and binds the bytes it
+parses to that receipt. A receipt does not authenticate itself.
+
+Use the declared table on both build and load. Within each file order keys
+lexicographically; successive files in filename order must partition that
+order. The catalog binds the row schema and declared columns; a chunk reader
+must refuse it. Use the standard locator to materialize the matching row.
+This is a single immutable build, not yet a multi-table generation or wire API.
+
+## 4. Latin character records
+
+From `training/tools/unicode/`, `fetch.latin_records()` verifies the seven profiles
+once per call, sharing the admitted character bytes and alias vocabulary.
+It returns a tuple of immutable [CharacterRecord](tools/unicode/records.py)
+values in strictly increasing `unicode_row_sort_key(record) = (code_point,)`
+order. Consumers use those records directly. No catalog or generation is
+published by this operation.
+
+| Block | Records |
+|---|---:|
+| Basic Latin | 128 |
+| Latin-1 Supplement | 128 |
+| Latin Extended-A | 128 |
+| Latin Extended-B | 208 |
+| Combining Diacritical Marks | 112 |
+| Latin Extended Additional | 256 |
+| General Punctuation | 111 |
+| Currency Symbols | 34 |
+| Letterlike Symbols | 80 |
+| Number Forms | 60 |
+| Arrows | 112 |
+| Mathematical Operators | 256 |
+| Box Drawing | 128 |
+| Geometric Shapes | 96 |
+| Miscellaneous Symbols | 256 |
+| Dingbats | 192 |
+
+These exact `Blocks.txt` names select 2,304 positions. Intersect them with
+the expanded UnicodeData stream, excluding Cn, Cs and Co. The resulting
+2,285 keys omit U+2065, U+20C2..20CF and U+218C..218F. Property flags at
+reserved positions do not confer assignment. The 753 Latin, 1,417 Common,
+114 Inherited and one Greek primary scripts give 29 distinct (script,
+general category) pairs. Keep the primary script and the complete extension
+set separate, including when the primary is absent from the set.
+
+Each record retains the official block name, age, literal source name
+(including `<control>`), optional Unicode 1 name, typed name aliases,
+category, integer combining class, bidi class and mirror flag. Decimal and
+digit values are optional integers; numeric is a reduced (numerator,
+denominator) pair or absent. Decomposition uses a short `dt` value and
+an ordered tuple of integer targets; no mapping is `("None", ())`.
+The two sorted flag tuples retain their source; `properties` combines them
+in short-name order. Missing flags are false and InCB defaults to `"None"`.
+`record_id` is U+ followed by at least four uppercase hex digits;
+`utf8_length` counts bytes.
+
+Simple upper and lower default to the source point, title to simple upper.
+Retain the separate folding and special casing sequences from §1.7, including
+all conditions, empty mappings and targets outside this stage. The join
+does not select a locale or apply a string transformation.
+
+```python
+import fetch
+
+points = {r.code_point: r for r in fetch.latin_records()}
+assert len(points) == 2285 and 0x2065 not in points
+assert points[0x2126].script == "Grek" and points[0x2126].decomposition == (0x03A9,)
+assert points[0x2153].numeric == (1, 3)
+assert points[0x00DF].case_upper == 0x00DF
+assert points[0x00DF].special[0].upper == (0x53, 0x53)
+```
+
+For verification, encode each record's `_asdict()` as canonical UTF-8 JSON
+plus LF, nested tuples as arrays in declaration order. SHA-256 of the full
+stream, independently reconstructed from the raw profiles:
+`e7b0d22751018beec74aa6d3d2ce178adf0cbd594bb2293e7a346847c4d8fd9a`.
+This is a replay check, not the UC-3 table format or a publication ID.
+
+Only the verifier consults the interpreter. Compare every row no newer
+than its reported UCD version: 2,284 through UCD 16, then 2,285 including
+U+20C1 at 17. Check the base values and single-character default full case
+answers. Require the **exact** differences: before 16, U+019B upper and
+title are identity instead of [U+A7DC](https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt);
+before 17, U+226D is [not mirrored](https://www.unicode.org/reports/tr44/tr44-36.html)
+instead of mirrored. No differences are expected at 17. Compare each
+direct decomposition with its source under host NFKC/NFKD and canonical
+ones also under NFC/NFD (2,532 pairs). This checks the data; the UC-4
+normalizer has its own conformance suite.
+
+## 5. Character table and ordered catalog
+
+Build the standalone catalog in a new directory from the repository root.
+Use the explicit table for relational queries; repeat `--where` for AND.
+
+```sh
+python3 training/tools/unicode/build_unicode.py --out build/training/unicode
+python3 training/tools/search_chunks.py --table unicode-character \
+  --catalog build/training/unicode/catalog --chunks build/training/unicode/chunks \
+  --where script=Latn --where general_category=Lu --count --group-by block
+python3 training/tools/search_chunks.py --table unicode-character \
+  --catalog build/training/unicode/catalog --chunks build/training/unicode/chunks \
+  --where 'code_point>=8531' --order-by code_point --top-k 3 \
+  --select record_id,name,numeric_num,numeric_den
+```
+
+The first query groups 350 uppercase Latin characters into seven blocks by
+intersecting postings. An unfiltered group count uses statistics. The second
+reads U+2153 through U+2155 with values 1/3, 2/3 and 1/5. Text is projectable
+only. No character embedding set is defined; ranked queries refuse.
+
+[`row_of(record, weights, fields)`](tools/unicode/schema_unicode.py) projects §4, §8 and §9
+onto `bcir-training/unicode-character/v1`. All fields are required.
+The [JSON Schema](schema/unicode-character-v1.json) carries the column roles,
+order key and flag aliases as annotations. The table checks the relationships
+between fields, including identity, path, flag membership and reduced fractions.
+
+| Column | Type | Role | Nullable | Meaning |
+|---|---|---|---|---|
+| schema | string | structural | no | Row identifier above |
+| ucd_version | string | structural | no | 17.0.0 |
+| record_id | string | key | no | U+ and canonical uppercase hexadecimal, minimum four digits |
+| source_path | string | path | no | blocks/decimal-plane/block-slug |
+| code_point | integer | numeric | no | Encoded character, numeric row order |
+| general_category | string | indexed | no | Eligible gc short name |
+| script | string | indexed | no | Primary sc short name |
+| block | string | indexed | no | Lowercase ASCII block name, spaces replaced with hyphens |
+| bidi_class | string | indexed | no | bc short name |
+| decomposition_type | string | indexed | no | dt short name, including None |
+| age | string | indexed | no | Major.minor |
+| ccc | integer | numeric | no | Canonical combining class, 0..255 |
+| numeric_num | integer | numeric | yes | Signed numerator; zero is a value |
+| numeric_den | integer | numeric | yes | Positive denominator; both cells null for a nonnumeric |
+| alphabetic | string | indexed | no | Alpha |
+| math | string | indexed | no | Math |
+| pattern_syntax | string | indexed | no | Pat_Syn |
+| white_space | string | indexed | no | WSpace |
+| dash | string | indexed | no | Dash |
+| quotation_mark | string | indexed | no | QMark |
+| terminal_punctuation | string | indexed | no | Term |
+| ideographic | string | indexed | no | Ideo |
+| unified_ideograph | string | indexed | no | UIdeo |
+| default_ignorable | string | indexed | no | DI |
+| utf8_length | integer | numeric | no | Encoded byte count, 1..4 |
+| uca_primary | integer | numeric | no | First nonzero primary or zero; pack implicit pairs as in §8 |
+| uca_secondary | integer | numeric | no | First element's secondary weight |
+| uca_tertiary | integer | numeric | no | First element's tertiary weight |
+| uca_variable | string | indexed | no | 1 if any element has a star marker, otherwise 0 |
+| confusable_class | integer | numeric | no | Least scalar with this logical key |
+| identifier_status | string | indexed | no | Allowed or Restricted |
+| identifier_type | array | text | no | Sorted distinct set of one to three identifier types |
+| idna_status | string | indexed | no | valid, ignored, mapped, deviation or disallowed |
+| idna_mapping | string | text | no | Source hex targets, empty when none (§10) |
+| name | string | text | yes | Literal name, null for a nameless range member |
+| name_aliases | array | text | no | Ordered objects with name and kind |
+| decomposition | string | text | no | Space-separated hex targets, empty for None |
+| case_upper | string | text | no | Simple uppercase target in hex |
+| case_lower | string | text | no | Simple lowercase target in hex |
+| case_title | string | text | no | Simple titlecase target in hex |
+| properties | array | text | no | Sorted unique short names of true binary properties |
+
+Hex targets use the same digits as record IDs without U+. Each of the ten
+flags is the string `"1"` for membership in `properties`, `"0"` otherwise.
+Numeric cells reserve −2⁶³ for null on disk. Materialize the §4 record
+when script extensions or conditional casing are needed.
+
+Write one canonical UTF-8 JSONL file per block under `chunks/`, named by the
+six-digit uppercase first admitted point followed by `.chunks.jsonl`.
+Every row ends with LF; concatenation in filename order has SHA-256
+`0691414678da3cb6705cafcc2d305530f535103037b7a3205519ee42813efb6d`.
+Sort numerically within files and refuse interleaving, ties or duplicate
+keys across files. In particular, U+FFFD precedes U+10000. The 16 files
+yield 2,285 rows in 21 parts, 19 indexed columns and nine numeric columns.
+
+The catalog binds the ordered declarations, constraints and `code_point`
+order. The chunk and block declarations cannot open it. Keep the receipt
+returned by `build_unicode.build(out)` for `open_characters(out, receipt)`.
+Stage the catalog, notice and manifest together, then rename into place.
+This command builds a standalone catalog. Use §6 for immutable history.
+
+## 6. Profile-bound generations
+
+| Contract | Value |
+|---|---|
+| Generation schema | bcir-training/unicode-generation/v1 |
+| Profile | latin-v4 |
+| Source order | blocks, characters, aliases, scripts, core, proplist, case, normalization, collation, security, idna |
+| Generation ID hex digits | 16 |
+| Row order | code_point |
+
+From the repository root, publish the verified inputs, verify the current
+snapshot and query it. To replay an older result, use the ID printed when
+it was published, as in the final command:
+
+```sh
+python3 training/tools/unicode/generation.py --publish
+python3 training/tools/unicode/generation.py --verify
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations \
+  --where script=Latn --where general_category=Lu --count --group-by block
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations --generation g-79ef3ca326b15891 \
+  --order-by code_point --select record_id,name --top-k 3
+```
+
+**Address.** A generation contains `manifest.json` and `data/`. The latter
+contains the complete §5 output, the eleven raw `pins/<source>.json` files
+captured at admission and `profile.json`. The profile binds the generation
+schema, profile, release, license, ordered sources, SHA-256 of their raw
+manifests concatenated in the order above, ordered block names, SHA-256 of
+`ids.txt` (the actual repertoire in order), row schema, column/constraint
+digest and order column. Changing only a pin changes the generation even
+if the 2,285 rows and all six catalog files are identical.
+
+Hash the generation schema followed by NUL, then for each file under
+`data/` in case-sensitive path-component order, its relative UTF-8 path
+with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
+Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
+pointers end in LF. For the checked-in profiles the digest is
+`79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff`.
+The name is `g-` plus its first 16 digits. The outer manifest records the
+schema, name, full digest and first publication's parent ID (null at the
+root). Parentage is history, outside the content hash. Reuse requires a
+full digest match and never rewrites the original parent.
+
+**Compatibility.** Publish only `latin-v4` (eleven manifests, 41 columns).
+The reader binds `latin-v1` to the first seven manifests and 32 columns,
+`latin-v2` to the first nine and 36 columns, and `latin-v3` to the first ten
+and 39 columns. Replaying any earlier snapshot requires its
+original column and constraint digest. Reject queries for later fields,
+never fill them from the live release. Parent snapshots are immutable.
+
+**Publication.** Use a separate generation root and a single writer.
+Verify the staged set, sync files and directories, install the immutable
+directory, reopen it against the full digest, then atomically replace
+`CURRENT`. Failure before that swap leaves the old pointer readable.
+An installed but unselected generation can be reused on retry. Retain
+prior generations for readers. No reader chooses a staging directory.
+
+**Replay.** [`open_generation(root, generation_id=None)`](tools/unicode/generation.py)
+reads the pointer once or uses the explicit ID. It checks the directory,
+closed inventory, digest, archived pins and notice, declared profile,
+receipt, rows and sidecars before returning a snapshot. All later queries
+use `snapshot.catalog`. The current source checkout is not consulted.
+Keep the returned digest separately and pass `expected_digest=` and/or
+`expected_pins=` to enforce an external receipt. A digest computed from a
+directory alone does not authenticate its origin. `--verify ID` verifies a
+named snapshot. A generation query cannot also specify loose catalog or
+chunk paths. The ordinary chunk reader and Unicode reader refuse one
+another's publications.
+
+## 7. Normalization and folding
+
+From `training/tools/unicode/`:
+
+```python
+import normalize
+
+u = normalize.build()  # verified 17.0.0 data, no network or host tables
+assert u.normalize("NFC", "A\u030a") == "Å"
+assert u.quick_check("NFC", "\u030a") == "M" and u.is_normalized("NFC", "\u030a")
+assert u.normalize("NFKD", "ﬁ") == "fi"
+assert u.casefold("Straße") == "strasse"
+assert u.nfkc_casefold("Ａ\u00ad\u030a") == "å"
+```
+
+The [table builder](tools/unicode/normalize.py) admits the characters, case
+and normalization profiles and supplies read-only tables to the
+[shared engine](../bcir/hosted/training/unicode_normalize.py). Normalization
+does not change the seven manifests of `latin-v1`. Packaging generated tables
+and switching corpus, BPE and lexical provider revisions belong to UC-7.
+
+The logical digests cover the unmodified upstream bytes. Join
+`DerivedNormalizationProps-000.txt` through `-003.txt` (4,096 lines per full
+part) and `NormalizationTest-000.txt` through `-019.txt` (1,024 lines per
+full part) in suffix order. Each part is at most 524,288 bytes. Require the
+declared defaults, scalar ranges and sequences, nonoverlapping properties
+within a key, and complete inventories. The 81 explicit exclusions plus
+canonical singletons and non-starter exclusions must reproduce the 1,120
+full exclusions. The resulting tables contain 961 composition pairs;
+Hangul is algorithmic.
+
+[UAX #15 revision 57](https://www.unicode.org/reports/tr15/tr15-57.html):
+accept scalar strings only, and exactly NFC, NFD, NFKC or NFKD. Recursively
+decompose (tagged mappings only for compatibility forms), stably order
+non-starter runs by canonical combining class, then for C forms compose
+unblocked pairs. No stream-safe insertions. Quick check returns Y, N or M
+for Yes, No or Maybe, including order checks. Only Y bypasses normalization;
+`quick=False` forces the full path. A Maybe alone cannot decide equality.
+
+[Unicode 17 §3.13](https://www.unicode.org/versions/Unicode17.0.0/core-spec/chapter-3/):
+default full folding uses the 1,585 C and F mappings, without locale or
+implicit normalization. NFKC_Casefold maps each scalar via NFKC_CF, with
+identity on absence and deletion for an empty value, then applies NFC to
+the entire result. Independently reconstruct the 10,583 changes using
+default folds, the core profile's 4,174 default ignorables and NFKC to
+stability. Check idempotence, deletion and recomposition across boundaries.
+
+| NormalizationTest part | Rows |
+|---|---:|
+| 0 | 45 |
+| 1 | 17086 |
+| 2 | 1936 |
+| 3 | 194 |
+| 4 | 735 |
+| 5 | 38 |
+
+Each of 20,034 rows supplies five inputs. For each input, compare both paths
+and the normalized predicate against the four expected columns (400,680
+identities). Outside Part 1, all 1,094,978 remaining scalars must map to
+themselves in all four forms, including unassigned values. Use
+`unicodedata.normalize` only for comparison: all 282,296 scalar values
+with a DerivedAge through 14.0 and 98,893 test columns entirely in that
+set, each in four forms. The exception set is empty by normalization
+stability on this common repertoire. Fail on any difference or count drift.
+
+## 8. Default collation
+
+[UTS #10 revision 53](https://www.unicode.org/reports/tr10/tr10-53.html)
+and the [Unicode 17.0.0 release](https://www.unicode.org/Public/17.0.0/uca/)
+define the untailored table. The collation manifest additionally pins
+`CollationTest.zip` (4,953,980 bytes, 5 MiB limit). Verify its digest before
+opening it, then read only the two named SHORT members under `CollationTest/`
+once each, checking their sizes and independent digests. The fragments on
+their URLs name archive members. No archive or full suite is required offline.
+Read whole-line parts with three-digit suffixes starting at 000, up to
+524,288 bytes each: five for `allkeys.txt` (8,192 lines per full part) and
+six per SHORT suite (40,960 lines per full part). Hash the joined bytes.
+
+From `training/tools/unicode/`, call [`collate.build()`](tools/unicode/collate.py)
+once. Examples:
+
+```python
+import collate
+
+uca = collate.build()
+assert uca.sort_key("a") < uca.sort_key("A") < uca.sort_key("Å")
+assert uca.sort_key("Å") == uca.sort_key("A\u030a")
+assert uca.sort_key("a ", shifted=True) == (9196, 0, 32, 0, 2, 0, 65535, 521)
+```
+
+Require the version, six implicit directives and complete DUCET: 39,749
+distinct keys of one to three scalars, including 964 contractions. Each
+maps to one to eighteen `[.PPPP.SSSS.TTTT]` elements, with `*` replacing
+the initial dot for a variable. The table has 4,873 expansions, 45,860
+elements and 8,756 starred elements. Normalize to NFD, consume the longest
+contiguous match, then absorb matching unblocked non-starters. Skipped
+marks remain in order. Table 16 supplies missing elements from assigned
+script ranges, Unified_Ideograph and the other-code-point fallback.
+See [the formulas](UNICODE_ROADMAP.md#62-uts-10--the-unicode-collation-algorithm-over-ducet).
+
+Skip zero weights and separate primary, secondary and tertiary levels by
+zero. In shifted mode, move variable primaries to a fourth level, suppress
+following primary ignorables until a non-variable primary, and use FFFF
+at level four for other non-ignorable elements. Compare tuples numerically.
+
+| SHORT suite | Rows | Adjacent pairs |
+|---|---:|---:|
+| CollationTest_NON_IGNORABLE_SHORT.txt | 208070 | 208069 |
+| CollationTest_SHIFTED_SHORT.txt | 229860 | 229859 |
+
+Every pair must be nondecreasing, including ties. Each suite includes 30
+test rows beginning with an isolated surrogate code unit. Test these by
+assigning the unit its non-variable fallback pair, then processing the
+scalar suffix normally. The public text API rejects surrogates.
+
+**Query semantics.** For an explicit entry take the first nonzero primary
+or zero, the first secondary and tertiary, and the presence of any star.
+For an implicit pair pack the primary as `(AAAA << 16) | BBBB`. A decomposed
+syllable uses its normalized elements. The index is a first-weight grouping,
+not a full linguistic sort. For example, `a`, `A`, `Å` and `æ` all start at
+9196, but `æ` also has a second primary. For all 2,285 rows, compare
+the maximum full level-1 key in each group to the minimum in the next.
+The 1,265 groups include 184 primary ignorables in group zero. To query:
+
+```sh
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations \
+  --where 'uca_primary>=9196' --where 'uca_primary<=9196' \
+  --order-by uca_primary --select record_id,name,uca_primary,uca_tertiary --top-k 4
+```
+
+## 9. Confusables and identifiers
+
+[UTS #39 revision 32](https://www.unicode.org/reports/tr39/tr39-32.html)
+and [UAX #31 revision 43](https://www.unicode.org/reports/tr31/tr31-43.html)
+govern the [Unicode 17 inputs](https://www.unicode.org/Public/17.0.0/security/).
+Split `IdentifierType.txt`, `confusables.txt` and `confusablesSummary.txt` into
+two whole-line parts each (4,096, 5,120 and 9,216 lines in the first,
+respectively; §1.1 byte limits). Only LF terminates a line. The summary
+contains literal U+2028, U+2029 and a TAB in the display of U+1F16D's
+prototype. Compare its displayed sequence with its numeric field.
+
+| Source | Data rows |
+|---|---:|
+| confusables.txt | 6565 |
+| confusablesSummary.txt | 10992 |
+| intentional.txt | 77 |
+| IdentifierStatus.txt | 1649 |
+| IdentifierType.txt | 5104 |
+
+**Three different relations.**
+
+1. Group single-scalar MA sources by their exact prototype (1–18 scalars).
+   Compare these 3,416 classes on all 9,981 endpoints with the summary:
+   no split or merge. Its 3,417 groups include another 1,011 sequences.
+   Check the full summary membership digest and the 77 intentional pairs.
+2. `internal_skeleton` computes the §4 logical key with UC-4 NFD, removal of
+   default ignorables, one prototype substitution per scalar (identity
+   when absent), then NFD again. No case folding. Of 6,565 raw pairs,
+   6,530 yield equal keys. For example U+0227 → U+00E5 in the raw file,
+   but the keys contain U+0307 and U+030A respectively. Verify **both**
+   outputs of every pair against a release digest. Never force raw edges
+   into the index or treat a match as proof of identity.
+3. `skeleton` and `confusable` use the §4 LTR fast path for assigned
+   characters without strong RTL or explicit directional formatting.
+   Refuse other input. No general UAX #9 display-order claim. The catalog
+   and `internal_skeleton` work in logical order, including for RTL text.
+
+The class ID is the least scalar with the same logical key, independent
+of which blocks have rows. Only NFD-changing scalars, explicit sources
+and default ignorables can change a singleton; also consider the key
+itself when it is an unchanged singleton. Verify against a full assigned
+scan. Among 2,285 rows there are 2,004 classes and 436 Allowed characters.
+Query class 49 to see 12 candidates including digit one, capital I and
+small L. The index cannot replace a string comparison such as m versus rn.
+
+```sh
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations \
+  --where 'confusable_class>=49' --where 'confusable_class<=49' \
+  --order-by code_point --select record_id,name,identifier_status --top-k 12
+```
+
+**Identifier profile.** UTS #39 §3.1: default to Restricted / Not_Character.
+Sort distinct types. Exactly 33,791 of the 159,807 explicitly typed points
+are Allowed (Recommended or Inclusion); compare both source files. This
+property alone does not admit a name. BCIR applies NFC, then requires
+`XID_Start XID_Continue*` without extra punctuation. Accept an allowed
+composite or allowed canonical components, never a compatibility fold.
+Invalid syntax raises rather than returning a restriction level.
+
+For §5.1 intersect augmented Script_Extensions, ignoring wildcard Common
+and Inherited. Add Jpan, Kore and Hanb for Han; Jpan for kana, Kore for
+Hangul and Hanb for Bopomofo. Empty intersection means mixed. For §5.2,
+names outside the profile are Unrestricted. Otherwise test ASCII-Only and
+Single Script, then drop Latin-containing sets. A residual intersection
+with Jpan, Kore or Hanb gives Highly Restrictive, a Recommended script
+other than Greek or Cyrillic gives Moderately Restrictive, otherwise
+Minimally Restrictive. BCIR's `check_identifier` accepts the first three
+levels and refuses multiple decimal systems (§5.3, 77 sets of ten).
+It does not check a registry of previously used names.
+
+From `training/tools/unicode/`:
+
+```python
+import security
+
+checker = security.build()
+assert checker.confusable("paypal", "p\u0430ypal")
+assert checker.mixed_script("p\u0430ypal")
+assert checker.restriction_level("p\u0430ypal") == "Minimally Restrictive"
+assert checker.check_identifier("BCIR_17") == "ASCII-Only"
+assert checker.fields(0x0410).confusable_class == 65
+```
+
+## 10. IDNA and Punycode
+
+[UTS #46 revision 35](https://www.unicode.org/reports/tr46/tr46-35.html)
+defines compatibility processing. Use Unicode 17's
+[IDNA data](https://www.unicode.org/Public/17.0.0/idna/) and
+[derived joining types](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt).
+The [table reader](tools/unicode/idna.py) supplies immutable data to
+[one IR implementation](../bcir/hosted/training/unicode_idna.py).
+It uses §7 NFC, UnicodeData categories and bidi classes, and no host codec.
+
+| Source | Data rows |
+|---|---:|
+| IdnaMappingTable.txt | 9262 |
+| IdnaTestV2.txt | 6391 |
+| DerivedJoiningType.txt | 542 |
+
+Partition the first two files after 5,120 and 3,264 lines respectively
+(§1.1). Require contiguous closed ranges from 0000 through 10FFFF,
+including disallowed surrogates. Store the original status and uppercase
+hex mapping. A mapped entry has 1–18 scalar targets. A deviation is sharp s
+(0073 0073), final sigma (03C3), or a joiner (empty mapping). All other
+entries have empty mappings. NV8 and XV8 are annotations on valid rows.
+Joining_Type defaults to U; reject overlaps even between different types.
+
+**Conversion.** Use nontransitional processing only. Map once, remove ignored
+characters, preserve deviations, normalize to NFC and split on U+002E.
+Decode ASCII `xn--` labels before validation. Never map or normalize a decoded
+label again. Record malformed Punycode, empty or ASCII-only decodings,
+non-NFC, dots, leading marks and prohibited statuses as errors. The four
+boolean options are required: STD3 checks ASCII after mapping, hyphen checks
+cover the ends and positions 3–4 (if disabled, still reject a nested ACE
+prefix), [ContextJ](https://www.rfc-editor.org/rfc/rfc5892#appendix-A)
+checks joiners, and [Bidi](https://www.rfc-editor.org/rfc/rfc5893#section-2)
+checks every label if any decoded label contains R, AL or AN. ContextO and
+registry policy are separate.
+
+`to_unicode` returns text and a failure bit. Flag an empty name or an empty
+interior label (X4_2); allow a trailing root dot. `to_ascii` raises on failure.
+The diagnostic `ascii_result` preserves failed candidates for conformance
+testing only. Require a boolean `verify_dns_length`: when enabled, check
+1–63 bytes per ASCII label and 1–253 bytes for the name, refusing an empty
+root label. Thus `a.` passes ToUnicode but fails strict ToASCII.
+
+[RFC 3492](https://www.rfc-editor.org/rfc/rfc3492#section-6) encode/decode
+operate on bare payloads without the prefix. Preserve literal ASCII case,
+emit lowercase delta digits, accept either digit case. Reject invalid digits,
+truncation, non-scalars and overflow of unsigned 32-bit arithmetic. Bound
+the quadratic codec to 4,096 decoded points per label, even with DNS checks
+off. Test every §7.1 example including the mixed-case annotation in I.
+
+**Test grammar.** Require seven semicolon fields in the declared order and
+parse literal UTF-8, backslash-u, braced hex escapes and explicit empty strings.
+Resolve blank expected values and status inheritance; an explicit `[]` clears
+errors. Compare both text and error presence for ToUnicode and nontransitional
+ToASCII, including failed candidates. For the two lone-surrogate rows require
+both calls to refuse before normalization. Validate the grammar of the last
+two columns; deprecated transitional results are outside this profile.
+
+From `training/tools/unicode/`:
+
+```python
+import idna
+from bcir.hosted.training.unicode_idna import Options
+
+domains = idna.build()
+options = Options(use_std3_ascii_rules=True, check_hyphens=True,
+                  check_bidi=True, check_joiners=True)
+assert domains.to_ascii("Faß。DE", options, verify_dns_length=True) == "xn--fa-hia.de"
+assert domains.to_unicode("xn--fa-hia.de", options) == ("faß.de", False)
+assert domains.to_unicode("\u0301a", options).failed
+```
+
+## 16. Gates
+
+`training/tools/unicode/verify_unicode.py` runs every group offline.
+`training/tools/unicode/verify_unicode_langref.py` can also run independently.
+
+| Group | Witness |
+|---|---|
+| pins | Exact inventory, sizes, bytes, refusals and staged reproduction |
+| ranges | Grammar, bounds, ordering, defaults, nonempty coverage |
+| block-catalog | Rebuild identity, all endpoints and gaps, postings, paths, locators, stale and mismatched inputs |
+| character-pins | Inventory closure, limits, exact partitions and atomic reproduction |
+| unicode-data | Explicit rows, field grammar, numeric consistency, order and age coverage |
+| ages | Age syntax, bounds, defaults, overlap across release groups and known points |
+| expansion | Strict pairs, interior ages, exact key and age stream against Age minus noncharacters, field digest |
+| alias-pins | Exact inventory, notice, header and digest checks; only publish a complete, parseable profile |
+| aliases | All spellings round-trip, scoped collisions and malformed inputs refuse, typed name lists and source keys agree |
+| script-pins | Exact inventory, notice, headers, digest, alias validation and atomic reproduction |
+| scripts | Strict ranges, defaults, set consistency, UnicodeData coverage and full-domain lookup digest |
+| core-pins | Whole-line reconstruction, exact source and notice, stale and malformed inputs, atomic reproduction |
+| core | Binary and InCB grammar, independent property ranges, default and reserved points, whole-domain replay |
+| proplist-pins | Closed source and notice inventory, stale or rehashed malformed input, atomic reproduction |
+| proplist | Binary grammar, property overlaps, distinct whitespace flags, noncharacters, false defaults and full replay |
+| case-pins | Both case files and notice, stale and rehashed invalid inputs, atomic reproduction |
+| case | Status alternatives, conditional and empty mappings, base coverage, simple mapping agreement and replay |
+| grammar | The join rejects rehashed bad hex, missing delimiter and unmatched First outside the stage, identifying the source and line |
+| records | Independent exact membership, defaults, all-field replay, age-bounded host comparison and exact exceptions |
+| idna-pins | IDNA profile, closed ranges, joining types, escapes, TestV2 grammar and reproduction |
+| punycode | All RFC samples, invalid digits, scalar, size and overflow boundaries |
+| schema | Character projection, release vocabulary, JSON twin, malformed and incomplete rows |
+| character-order | Cross-plane numeric sort, locators, file order, schema and order identity |
+| normalization-pins | All parts and notice, malformed defaults, ranges, folds and vectors, interrupted and complete reproduction |
+| normalize | All twenty identities per row, every other scalar, quick vs full, stable host overlap, full folds and NFKC_CF |
+| collation-pins | Archive and member digests, exact inventory, bounded extraction, malformed DUCET and vector refusal |
+| security-pins | Closed inventory, status/type agreement, re-pinned invalid rows, summary classes, intentional pairs and reproduction |
+| security | All mappings and assigned minima, logical keys, LTR boundary, six levels, script and decimal mixing, negative identifiers |
+| idna | Nontransitional Unicode and ASCII results, error bits, flags, decoded Bidi domains, ContextJ and DNS limits |
+| build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages, primary order vs full keys and stale inputs |
+| collate | Both SHORT suites, contraction blocking, expansions, shifted runs and every implicit-weight family |
+| generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |
+| langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

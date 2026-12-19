@@ -90,7 +90,7 @@ only ever trains on confident answers teaches confidence.
 
 ## 3. The declared table
 
-One table, declared once, in `training/tools/schema.py`. Every tool reads columns
+The chunk table is declared once in `training/tools/schema.py`. Every tool reads columns
 through it; none may invent a column, a type, or a filterability rule of its own.
 
 ### 3.1 Roles
@@ -209,6 +209,7 @@ it reads anything else, and refuses what it does not know.
 |---|---|
 | `bcir-training/chunk/v1` | a Tier-2 chunk record |
 | `bcir-training/catalog/v4` | the catalog manifest |
+| `bcir-training/table-catalog/v1` | non-chunk manifest; explicit table required on build and load |
 | `bcir-training/embedding-set/v1` | an embedding set manifest |
 | `bcir-training/generation/v1` | a generation manifest |
 | `bcir-training/distill/v1` | a Tier-3 distillation record |
@@ -223,6 +224,22 @@ A version is bumped when a reader that understood the old identifier would
 misread the new bytes — never for an addition a reader may ignore. `catalog/v4`
 is at v4 for that reason: the statistics, zone maps and sorted index each changed
 what a reader must understand.
+
+For [Unicode tables](UNICODE_LANGREF.md), the table manifest binds the
+row schema, license and SHA-256 of the ordered declaration. It reuses the
+v4 sidecar formats. The primary key is a required nonempty single-line
+string, unique across files. The declared path drives prefix selection.
+A loader with no table requests chunks and must refuse either Unicode table.
+A catalog publication alone is neither a generation nor an embedding set.
+
+By default, table catalogs sort by primary key (the fixed-width block IDs).
+An explicit `order_by` must name a required, non-null numeric column.
+The [character table](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+declares `code_point`; `record_id` remains the reverse-lookup key. Sort each
+file by the declared order and require strict increase throughout, including
+across files. Bind the order and any extra constraints into the declaration
+digest. This preserves existing chunk and block identities and prevents a
+reader using lexical key order from opening the character set.
 
 ### 4.4 Row order
 
@@ -629,10 +646,14 @@ was fast" and "it read nothing" are different claims.
 
 ### 10.1 Content addressing
 
-A generation is identified by the digest of the corpus it was built from, so the
-same corpus always produces the same generation id on any host. Generations are
-immutable: a rebuild of the same corpus re-publishes identical bytes rather than a
-new version.
+A chunk generation keeps the first 16 hex digits of its corpus fingerprint
+after `g-`. Labels, parent links and extra metadata do not affect that ID.
+[Unicode character generations](UNICODE_LANGREF.md#6-profile-bound-generations)
+use a separate root and schema. Their digest also covers the admitted
+profile, archived pins, repertoire, ordering, receipt and catalog artifacts.
+An unchanged build reuses its original directory and parent on either rail.
+The only mutable name is `CURRENT`; a reader resolves it once, or requests
+a specific generation by ID.
 
 ### 10.2 Atomic publication (ACID across artifacts)
 

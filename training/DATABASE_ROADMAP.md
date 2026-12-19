@@ -1,30 +1,99 @@
 # The retrieval rail as a database — comparative analysis and the S-ladder
 
-> **Status (2026-11-08): S1–S19 and the performance suite's P1–P4 have landed;
-> no S-slice is open here.** The database's next slices are carried by the
-> foundation phase (`docs/BCIR_MASTER_ROADMAP.md` §3.1), in the roadmaps that
-> need them:
-> - [`UNICODE_ROADMAP.md`](UNICODE_ROADMAP.md) UC-3: the three generalizations of
->   its §5.3 that let the catalog hold a second declared table, with the chunk
->   table byte-identical.
-> - [`SLM_ROADMAP.md`](SLM_ROADMAP.md) SLM-2 to SLM-5:
->   - the lookup request, with six appended legality rules and its price;
->   - exact fusion of two rankings, sharded above the Q15 kernel's 65,536-row
->     ceiling;
->   - the DER `LookupEnvelope`;
->   - the frozen query projection.
->
-> Two reopening conditions below come due inside that program. UC-10's Han
-> tables pass the ~50,000 rows at which approximate nearest neighbours reopens,
-> and the second table measures the catalog's declared ceilings. UC-10 records
-> both as measurements.
->
-> **The database is one part of a system** (`docs/BCIR_AI_SYSTEM_ROADMAP.md`,
-> design). A lookup becomes a K_BCIR-planned StreamPack program like the training
-> step, matched plan for plan by `training/tools/plan.py` (AIS-2). It gains batched lookup
-> and a priced result cache (AIS-3) and equi-joins over the catalog (AIS-4). Each
-> is an IR-side twin of this rail, its parity gate held here. This tree remains
-> the oracle.
+> **2026-12-18 · Current work.** S1–S19 and P1–P4 stand. Their measurements
+> below describe the original chunk workloads, not a Unicode or codec baseline.
+> [Joint delivery plan](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
+> [Database reference](TRAINING_LANGREF.md) · [Unicode reference](UNICODE_LANGREF.md).
+> UC-1a and UC-3a add the block and character catalogs. UC-3b binds a
+> character generation; SLM-2–5 own the model's hybrid lookup.
+
+## From a block range to a replayable query
+
+The first result is deliberately small: `first <= 65 AND last >= 65` returns
+Basic Latin through the existing numeric predicate and locator. A gap returns
+no row, not a null measurement. The scan used to read `chunk_id` regardless
+of the declaration. A valid pair of foreign keys then collided as `None`.
+UC-1a uses the declared primary key, path and filterable columns throughout
+the catalog and predicate estimator. The ordinary chunk reader keeps its v4
+manifest. A table reader checks the declared layout and license; a wrong
+declaration, stale file or reordered file partition is a refusal.
+
+UC-3a separates identity from order. The variable-width key `U+FFFD`
+sorts after `U+10000` as text but comes first in the catalog. Both the
+per-file sort and the partition check use the declared integer column.
+The [character CLI](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+requires that declaration. Its filtered count of Latin uppercase letters
+is 350 across seven blocks, verified against the complete JSONL scan.
+
+UC-3b originally bound this catalog to [seven archived source manifests](UNICODE_LANGREF.md#6-profile-bound-generations).
+Changing only the pin date moved the generation from `g-ed4dcc5d97f5f791`
+to `g-54cdab5802e0e082` in the test fixture while the catalog stayed at
+`81dba1c688efe56cf1951144d6857d9d`. The initial snapshot hashes 33 files
+(2,104,012 bytes). The seven pin files, profile and outer manifest add
+6,052 bytes to the standalone build, excluding directory entries and the
+root pointer. Each snapshot stores its own complete catalog. For replay,
+keep the generation digest, not just the catalog name. UC-4 adds [normalization and folding](UNICODE_LANGREF.md#7-normalization-and-folding)
+independently of that generation.
+
+UC-5 publishes [default collation](UNICODE_LANGREF.md#8-default-collation)
+in `latin-v2`, adding normalization and collation to the pin set. Its
+`g-19e012f4af1037be` snapshot keeps all 2,285 IDs and original field values.
+Its date-only fixture yielded `g-f595810265169185`; both share catalog
+`b3f887e7e97df2d23da5a4c43e0cb1fe`. The reader can still replay the original
+`latin-v1` snapshot.
+
+UC-6a publishes [confusables and identifiers](UNICODE_LANGREF.md#9-confusables-and-identifiers)
+in `latin-v3` (`g-5ebc6830e8de871c`, catalog `57dc011713431789ced599762aee1846`).
+The 36 shared columns retain all original values. There are 18 indexed
+and nine numeric columns, 153 joint statistics and 21 parts. Files under
+`data/` total 2,620,464 bytes, up 245,696 over v2. Filtering on class 49
+returns 12 candidates; filtering on Allowed status returns 436 records.
+Type sets are projections only.
+
+UC-6b publishes [IDNA and Punycode](UNICODE_LANGREF.md#10-idna-and-punycode)
+in `latin-v4` (`g-79ef3ca326b15891`, catalog `91fed2c9c897a0bd324b851b986c058d`).
+All 39 shared columns retain their values. The 41-column declaration has 19
+indexes, nine numeric columns, 171 joint statistics and 21 parts. Files under
+`data/` total 2,731,810 bytes, up 111,346 over v3. The catalog manifest
+grows by 5,003 bytes. Status postings return 1,704 valid, 516 mapped, 48
+disallowed, 14 ignored and three deviation rows. The mapping is a projection;
+a status test alone cannot check NFC, joiner context, bidi or DNS lengths.
+
+The remaining work applies [Universal Interface](../docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
+to the storage and query layers. The [#838 design snapshot](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7f04c6e28bc736d0a978c5233edeb750cbb32764/docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
+sections 3.2 and 11 is the design input; its new providers are not dependencies of UC-1a.
+
+| Owner | Increment | Evidence before advancing |
+|---|---|---|
+| UC-1a | Source bytes → validated intervals → canonical rows → catalog → lookup | Rebuild twice; check all boundaries and gap starts, postings, prefixes, key order, locator and stale-input refusal. Existing chunk publication bytes and 29 plan outcomes stay equal. |
+| UC-3a · implemented | Character relation, JSON schema twin and ordered keys | Numeric order through plane boundaries; query vs full scan, including empty selections, nulls and grouped counts. Name the declared table through open, materialization and CLI. |
+| UC-3b · implemented | Immutable character generations | Bind profile, pins, row meaning, order and all artifacts. Replay the old reader across a publish. Inject missing sidecars, stale sets, incompatible declarations and a torn update. Preserve chunk IDs. |
+| UC-5 · implemented | Three numeric collation weights and a variable flag | Check all primary group boundaries against full keys, query the index, retain v1 replay. |
+| UC-6a · implemented | Numeric confusable class, status postings, projected type set | Compare class minima and queries to scans. Replay both earlier tables and refuse new fields on them. |
+| UC-6b · implemented | Status postings and IDNA mapping projection | Match all five groups to a scan and replay the three earlier generations under their own declarations. |
+| UC-8a | Typed character value ↔ canonical JSONL and DER; BER only on admitted input | Independent cross-decode fixtures; absent/default/null, bounds, truncation, unknown fields and canonical re-emit. Distinguish original wire bytes from semantic equality. |
+| SLM-2 → SLM-5 | Legal request and price → exact two-space merge → replay envelope → frozen projection | Refuse each illegal request before cost; compare whole scan to shards including boundary ties; replay results and prices against the named generation. Synthetic above 65,536 rows until UC-10. |
+| UC-9/10 | Measure real pressure before changing the index | Record manifest open cost, locator limits, joint-statistics size, bytes read per selected row and recall against exact search. Reopen ANN near 50k rows only as a comparison under an explicit error budget. |
+| AIS-1 → AIS-4 | Bind a knowledge epoch, reproduce the plan in K_BCIR, then batch/cache and join | Plan and row parity; cold vs warm, solo vs batch, stale-epoch rejection, join vs nested loop. No learned change to legality. |
+
+### Measure the cost of answering the question
+
+Keep a full validated scan as the reference. Replay the same request on one
+immutable generation via streaming selection, indexed predicate pushdown,
+late materialization and, where legal, a validated borrowed view. Price a view
+only with a checked lifetime, bounds, alignment, byte order and release; force
+a copy or refuse when these fail. Never count skipping required validation as
+an optimization. Keep service meaning, wire bytes, native layout and transport
+independent; a catalog sidecar is not a portable IPC record.
+
+Record both exact counts (rows examined/returned, input/output and touched
+bytes, copies, allocations, peak live bytes) and measured cold setup and warm
+p50/p95/p99 by workload. Include write/build, reads × reuse, retention and
+transfer, not just decoder throughput. Use the existing cost vector and legal
+plan set. Register a new strategy only with full-answer equivalence, measured
+break-even and a recorded fallback. Use the same path in the ingestion-to-model
+test, including feature lookup and consumer work (SI-01/02/03/06/07/10).
+A wall-time win on one host is not a universal cost constant.
 
 ## The question
 
