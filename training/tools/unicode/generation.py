@@ -17,17 +17,19 @@ import build_unicode
 import fetch
 import records
 import schema_unicode
+import wire
 from build_chunks import canonical_json
 from db import engine
 
 catalog = engine.catalog()
 history = engine.load("generations")
 SCHEMA = "bcir-training/unicode-generation/v1"
-PROFILE = "latin-v4"
+PROFILE = "latin-v5"
 PROFILES = {
     "latin-v1": (fetch.BASE_PROFILES, schema_unicode.LEGACY_TABLE),
     "latin-v2": (fetch.COLLATION_PROFILES, schema_unicode.COLLATION_TABLE),
     "latin-v3": (fetch.SECURITY_PROFILES, schema_unicode.SECURITY_TABLE),
+    "latin-v4": (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
     PROFILE: (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
 }
 DEFAULT_ROOT = Path("build/training/unicode/generations")
@@ -47,6 +49,7 @@ class Snapshot:
     parent: str | None
     pins_sha256: str
     catalog: catalog.Catalog
+    records_sha256: str | None
 
 
 def _id(value: str) -> str:
@@ -96,10 +99,15 @@ def _profile(pins: bytes, db: catalog.Catalog, name: str = PROFILE) -> dict:
 
 
 def _check_files(data: Path) -> str:
-    _inventory(data, ("manifest.json", "LICENSE", "profile.json"), ("pins", "catalog", "chunks"))
+    files = ["manifest.json", "LICENSE", "profile.json"]
+    if (data / wire.FILE).exists():
+        files.append(wire.FILE)
+    _inventory(data, files, ("pins", "catalog", "chunks"))
     profile = _read(data / "profile.json").get("profile")
     if not isinstance(profile, str) or profile not in PROFILES:
         raise ValueError("unknown Unicode profile")
+    if (profile == PROFILE) != (wire.FILE in files):
+        raise ValueError("incompatible Unicode record inventory")
     _inventory(data / "pins", [f"{name}.json" for name in PROFILES[profile][0]])
     root = data / "catalog"
     _inventory(root, (catalog.CURRENT_FILE,), (catalog.SETS_DIR,))
@@ -120,7 +128,7 @@ def _check_files(data: Path) -> str:
     return profile
 
 
-def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog]:
+def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None]:
     profile_name = _check_files(data)
     sources, table = PROFILES[profile_name]
     if history.tree_digest(data, schema=SCHEMA) != digest:
@@ -155,13 +163,22 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog]:
     for path in db.files:
         rows.update(path.read_bytes())
     publication = db.set_dir / catalog.CATALOG_FILE
-    if receipt != build_unicode.catalog_receipt(publication, db.rows_total, rows.hexdigest()):
+    expected = build_unicode.catalog_receipt(publication, db.rows_total, rows.hexdigest())
+    records_sha256 = None
+    if profile_name == PROFILE:
+        with (data / wire.FILE).open("rb") as stream:
+            raw = stream.read(wire.der.MAX_BYTES + 1)
+        records_sha256 = hashlib.sha256(raw).hexdigest()
+        expected["records_sha256"] = records_sha256
+        if wire.projected_digest(raw) != rows.hexdigest():
+            raise ValueError("Unicode DER and JSONL records disagree")
+    if receipt != expected:
         raise ValueError("mismatched character receipt")
 
     profile = _profile(b"".join(pins), db, profile_name)
     if _read(data / "profile.json") != profile:
         raise ValueError("incompatible Unicode profile")
-    return profile["pins_sha256"], db
+    return profile["pins_sha256"], db, records_sha256
 
 
 def open_generation(
@@ -178,8 +195,11 @@ def open_generation(
     _inventory(path, (history.MANIFEST_FILE,), ("data",))
     manifest = _read(path / history.MANIFEST_FILE)
     digest = manifest.get("digest")
+    fields = {"schema", "generation_id", "digest", "parent"}
+    if "records_sha256" in manifest:
+        fields.add("records_sha256")
     if (
-        set(manifest) != {"schema", "generation_id", "digest", "parent"}
+        set(manifest) != fields
         or manifest["schema"] != SCHEMA
         or manifest["generation_id"] != generation_id
         or not isinstance(digest, str)
@@ -192,12 +212,16 @@ def open_generation(
     if parent is not None and _id(parent) == generation_id:
         raise ValueError("self-parented Unicode generation")
     try:
-        pins, db = _load(path / "data", digest)
+        pins, db, records_sha256 = _load(path / "data", digest)
+        if ("records_sha256" in manifest) != (records_sha256 is not None) or manifest.get(
+            "records_sha256"
+        ) != records_sha256:
+            raise ValueError("wrong Unicode record receipt")
     except (KeyError, TypeError, IndexError, catalog.CatalogError) as exc:
         raise ValueError(f"invalid Unicode generation: {exc}") from exc
     if expected_pins is not None and pins != expected_pins:
         raise ValueError("unexpected Unicode source pins")
-    return Snapshot(generation_id, digest, parent, pins, db)
+    return Snapshot(generation_id, digest, parent, pins, db, records_sha256)
 
 
 def publish(root: Path = DEFAULT_ROOT) -> Snapshot:
@@ -214,7 +238,10 @@ def _publish(root: Path, source: fetch.LatinInput) -> Snapshot:
     with tempfile.TemporaryDirectory(dir=root, prefix=".staging-") as tmp:
         stage = Path(tmp)
         data = stage / "data"
-        receipt = build_unicode.write_catalog(data, source)
+        raw = wire.encode(source)
+        records_sha256 = hashlib.sha256(raw).hexdigest()
+        receipt = build_unicode.write_catalog(data, source, records_sha256=records_sha256)
+        catalog._publish(data, wire.FILE, raw)
         db = build_unicode.open_characters(data, receipt)
         (data / "pins").mkdir()
         for name, raw in zip(fetch.LATIN_PROFILES, source.manifests, strict=True):
@@ -222,7 +249,7 @@ def _publish(root: Path, source: fetch.LatinInput) -> Snapshot:
         profile = _profile(b"".join(source.manifests), db)
         _write(data / "profile.json", profile)
         digest = history.tree_digest(data, schema=SCHEMA)
-        _, staged_db = _load(data, digest)
+        _, staged_db, _ = _load(data, digest)
         if staged_db.ids != [r.record_id for r in source.characters]:
             raise ValueError("generation does not contain the admitted repertoire in order")
         generation_id = f"g-{digest[: history.ID_DIGITS]}"
@@ -234,6 +261,7 @@ def _publish(root: Path, source: fetch.LatinInput) -> Snapshot:
                 "generation_id": generation_id,
                 "digest": digest,
                 "parent": parent,
+                "records_sha256": records_sha256,
             },
         )
 
@@ -271,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
                 "parent": snap.parent,
                 "pins_sha256": snap.pins_sha256,
                 "rows": snap.catalog.rows_total,
+                "records_sha256": snap.records_sha256,
                 "publication_id": snap.catalog.set_dir.name,
             }
         )

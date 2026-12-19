@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import ast
 import sys
+from importlib import import_module
 
 import blocks
 import collate
@@ -17,7 +19,52 @@ import security
 import verify_langref
 
 
+def check_arcs():
+    """Reconcile top-level module objects and reserved projection identifiers."""
+    root = fetch.TRAINING.parent
+    arcs = {}
+    prefix = (1, 3, 6, 1, 4, 1, 62596)
+    for path in sorted((root / "bcir/asn1").glob("*.py")):
+        body = ast.parse(path.read_bytes(), filename=str(path)).body
+        names = {
+            node.id
+            for stmt in body
+            if isinstance(stmt, (ast.Assign, ast.AnnAssign))
+            for node in ast.walk(stmt)
+            if isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Store)
+            and node.id.endswith("_MODULE_OID")
+        }
+        modules = [
+            s
+            for s in body
+            if isinstance(s, (ast.Assign, ast.AnnAssign))
+            and isinstance(s.value, ast.Call)
+            and getattr(s.value.func, "id", "") == "Module"
+        ]
+        if not names and not modules:
+            continue
+        module = import_module("bcir.asn1." + path.stem)
+        ids = {getattr(module, n) for n in names}
+        if modules and (len(modules) != 1 or ids != {module.MODULE.oid}):
+            raise ValueError(f"{path.name}: inconsistent ASN.1 module OID")
+        for oid in ids:
+            if oid[:-1] != prefix or oid[-1] in arcs or len(ids) != len(names):
+                raise ValueError(f"{path.name}: invalid or duplicate ASN.1 module arc")
+            arcs[oid[-1]] = path.name
+    text = (root / "docs/BCIR_ASN1_X690_ABI.md").read_text(encoding="utf-8")
+    rows = verify_langref.table_rows(verify_langref.sections(text).get("2.3", ""))
+    expected = [["Arc", "Declaration"], *[[str(i), arcs[i]] for i in sorted(arcs)]]
+    if (
+        rows != expected
+        or arcs.get(5) != "unicode_record.py"
+        or not all(i in arcs for i in range(1, 5))
+    ):
+        raise ValueError(f"ASN.1 module inventory differs from ABI section 2.3: {expected}")
+
+
 def check(groups):
+    check_arcs()
     text = (fetch.TRAINING / "UNICODE_LANGREF.md").read_text(encoding="utf-8")
     sections = verify_langref.sections(text)
 
@@ -89,6 +136,17 @@ def check(groups):
     )
     table("9", ["Source", "Data rows"], [[name, str(n)] for name, n in security.ROWS.items()])
     table("10", ["Source", "Data rows"], [[name, str(n)] for name, n in idna.ROWS.items()])
+    table(
+        "12",
+        ["Wire contract", "Value"],
+        [
+            ["File", generation.wire.FILE],
+            ["Module OID", ".".join(map(str, generation.wire.der.MODULE.oid))],
+            ["Root", generation.wire.der.ROOT],
+            ["Record limit", str(generation.wire.der.MAX_RECORDS)],
+            ["Byte limit", str(generation.wire.der.MAX_BYTES)],
+        ],
+    )
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

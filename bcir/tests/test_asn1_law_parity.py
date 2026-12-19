@@ -347,3 +347,61 @@ def test_law_fixture_covers_every_r24_diagnostic_the_pass_can_emit():
     for fragment in fragments:
         assert fragment in pass_src, f"R24 diagnostic vanished from the pass: {fragment}"
         assert fragment in fixture, f"R24 diagnostic has no negative fixture: {fragment}"
+
+
+def _unicode_dialect():
+    """Derive the R24 surface from the installed schema, including all effective bounds."""
+    from bcir.asn1 import dialect as d, unicode_record as u
+    from bcir.asn1.constraints import effective_size_constraint, effective_value_constraint
+    from bcir.asn1.schema import SequenceOf
+
+    kinds = []
+    for name, kind in u.MODULE.types.items():
+        if isinstance(kind, Sequence):
+            components = tuple(
+                d.DialectComponent(c.name, c.type.name, c.tag, "implicit", c.optional)
+                for c in kind.components
+            )
+            kinds.append(d.DialectType(name, "sequence", components=components))
+        else:
+            lo, hi = effective_value_constraint(kind.constraint)
+            small, large = effective_size_constraint(kind.constraint)
+            repeated = isinstance(kind, SequenceOf)
+            kinds.append(
+                d.DialectType(
+                    name,
+                    "sequence_of" if repeated else "primitive",
+                    None if repeated else int(kind.universal),
+                    kind.element.name if repeated else None,
+                    lo,
+                    hi,
+                    small,
+                    large,
+                )
+            )
+    return d.DialectModule(
+        "BCIR_Unicode",
+        u.MODULE.oid,
+        "der",
+        "implicit",
+        tuple(kinds),
+        (
+            d.DialectOperation("encode", "emit_records", u.ROOT, rules="der"),
+            d.DialectOperation("decode", "accept_records", u.ROOT, rules="ber"),
+            d.DialectOperation(
+                "projection",
+                "unicode_projection",
+                u.ROOT,
+                native="unicode_character",
+                additive=True,
+            ),
+        ),
+    )
+
+
+def test_unicode_r24_fixture_matches_the_installed_schema():
+    from bcir.asn1.dialect import parse_mlir
+
+    path = os.path.join(os.path.dirname(_FIXTURE), "unicode_records.mlir")
+    with open(path, encoding="utf-8") as stream:
+        assert parse_mlir(stream.read()) == (_unicode_dialect(),)

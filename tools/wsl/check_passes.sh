@@ -103,6 +103,16 @@ else
     && echo "  RUN-ONLY artifact_bundle_asn1" \
     || { echo "  FAIL artifact_bundle_asn1"; cat "${ERR}"; fail=1; }
 fi
+if [ -n "${FC}" ]; then
+  "${BO}" -bcir-verify "${T}/unicode_records.mlir" 2>"${ERR}" \
+    | "${FC}" "${T}/unicode_records.mlir" \
+    && echo "  PASS unicode_records (Unicode additive ASN.1/R24 projection)" \
+    || { echo "  FAIL unicode_records"; cat "${ERR}"; fail=1; }
+else
+  "${BO}" -bcir-verify "${T}/unicode_records.mlir" >/dev/null 2>"${ERR}" \
+    && echo "  RUN-ONLY unicode_records" \
+    || { echo "  FAIL unicode_records"; cat "${ERR}"; fail=1; }
+fi
 
 echo "[passes] -bcir-verify on the pretty corpus (must be clean)"
 for f in "${ROOT}"/mlir/examples/*.mlir; do

@@ -59,6 +59,10 @@ grows by 5,003 bytes. Status postings return 1,704 valid, 516 mapped, 48
 disallowed, 14 ignored and three deviation rows. The mapping is a projection;
 a status test alone cannot check NFC, joiner context, bidi or DNS lengths.
 
+UC-8a publishes [the DER record stream](UNICODE_LANGREF.md#12-der-character-records)
+in `latin-v5` (`g-10d1b427d12456d1`). The same catalog, rows and postings
+survive. The generation gains a 287,673-byte file and its receipt.
+
 The remaining work applies [Universal Interface](../docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
 to the storage and query layers. The [#838 design snapshot](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7f04c6e28bc736d0a978c5233edeb750cbb32764/docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
 sections 3.2 and 11 is the design input; its new providers are not dependencies of UC-1a.
@@ -72,7 +76,7 @@ sections 3.2 and 11 is the design input; its new providers are not dependencies 
 | UC-6a · implemented | Numeric confusable class, status postings, projected type set | Compare class minima and queries to scans. Replay both earlier tables and refuse new fields on them. |
 | UC-6b · implemented | Status postings and IDNA mapping projection | Match all five groups to a scan and replay the three earlier generations under their own declarations. |
 | UC-7 · implemented | [Packaged training tables](UNICODE_LANGREF.md#11-packaged-training-tables) from `latin-v4`; no catalog change | Equal corpus and tokenizer digests across hosts. Rebuild revision 1 lexical sets and memory; queries require revision 2. |
-| **UC-8a · next** | Typed character value ↔ canonical JSONL and DER; BER only on admitted input | Independent cross-decode fixtures; absent/default/null, bounds, truncation, unknown fields and canonical re-emit. Distinguish original wire bytes from semantic equality. |
+| UC-8a · implemented | Typed character value ↔ canonical JSONL and DER; BER only on admitted input | Independent cross-decode fixtures; absent/default/null, bounds, truncation, unknown fields and canonical re-emit. Distinguish original wire bytes from semantic equality. |
 | SLM-2 → SLM-5 | Legal request and price → exact two-space merge → replay envelope → frozen projection | Refuse each illegal request before cost; compare whole scan to shards including boundary ties; replay results and prices against the named generation. Synthetic above 65,536 rows until UC-10. |
 | UC-9/10 | Measure real pressure before changing the index | Record manifest open cost, locator limits, joint-statistics size, bytes read per selected row and recall against exact search. Reopen ANN near 50k rows only as a comparison under an explicit error budget. |
 | AIS-1 → AIS-4 | Bind a knowledge epoch, reproduce the plan in K_BCIR, then batch/cache and join | Plan and row parity; cold vs warm, solo vs batch, stale-epoch rejection, join vs nested loop. No learned change to legality. |

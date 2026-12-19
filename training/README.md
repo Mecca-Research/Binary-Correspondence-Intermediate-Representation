@@ -50,8 +50,9 @@ checks. [UC-6b](UNICODE_LANGREF.md#10-idna-and-punycode) adds the nontransitiona
 IDNA engine, Punycode, status postings and mapping projections.
 [UC-7](UNICODE_LANGREF.md#11-packaged-training-tables) pins corpus and BPE
 v2 and lexical revision 2 to Unicode 17 in the installed package.
-The [Unicode roadmap](UNICODE_ROADMAP.md) continues with DER character
-records (UC-8a) and segmentation (UC-8b). This is reference data; `formats/` lessons
+[UC-8a](UNICODE_LANGREF.md#12-der-character-records) adds DER records.
+The [Unicode roadmap](UNICODE_ROADMAP.md) continues with segmentation (UC-8b).
+The data is available for reference. The `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.
 The dependency runs from the model to Unicode, never the reverse.

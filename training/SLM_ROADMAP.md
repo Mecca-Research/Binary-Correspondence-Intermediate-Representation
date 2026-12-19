@@ -531,7 +531,11 @@ by this tokenizer silently adopting a fourth.
 
 ### 3.2 The character record and its serialization
 
-One `UnicodeCharacterRecord` per assigned code point in the generation:
+[UC-8a](UNICODE_LANGREF.md#12-der-character-records) implements the
+[exact module](../bcir/asn1/BCIR-Unicode.asn1). The earlier design sketch
+below shows one record per admitted character. The implementation reserves
+tag 13 for Han, keeps an optional name, and adds aliases, simple case
+mappings and property bits to preserve every queryable value.
 
 ```
 UnicodeCharacterRecord ::= SEQUENCE {
@@ -556,7 +560,7 @@ UnicodeCharacterRecord ::= SEQUENCE {
 
 The exact module — component tags, enumerations spelled from
 `PropertyValueAliases.txt`, and the OPTIONAL/DEFAULT discipline R24 checks —
-is UC-8's deliverable; the sketch above fixes the *fields*. It is encoded with
+is the wire contract for that projection. It is encoded with
 `Module.encode` (DER, canonical), decoded by `Module.decode` (DER by default,
 BER accepted), and the generation's `records.der` is a DER `SEQUENCE OF` in
 code-point order whose SHA-256 is `records_sha256` in the generation manifest.

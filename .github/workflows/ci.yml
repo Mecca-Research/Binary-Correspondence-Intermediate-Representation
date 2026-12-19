@@ -1616,6 +1616,7 @@ jobs:
           python -m pip install --disable-pip-version-check --no-input dist/*.whl
           cd "$RUNNER_TEMP"
           python -I -m bcir.tests.test_unicode_training
+          python -I -m bcir.tests.test_asn1_unicode
 
   python-newer:
     name: Declared Python versions above the floor (${{ matrix.python }})
@@ -1680,6 +1681,7 @@ jobs:
           python -m pip install --disable-pip-version-check --no-input dist/*.whl
           cd "$RUNNER_TEMP"
           python -I -m bcir.tests.test_unicode_training
+          python -I -m bcir.tests.test_asn1_unicode
 
   security-assurance:
     name: Security assurance (secrets, inventory, campaigns, review contract)

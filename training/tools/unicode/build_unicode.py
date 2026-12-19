@@ -61,7 +61,9 @@ def catalog_receipt(publication: Path, rows: int, rows_sha256: str) -> dict:
     }
 
 
-def write_catalog(stage: Path, source: fetch.LatinInput) -> dict:
+def write_catalog(
+    stage: Path, source: fetch.LatinInput, *, records_sha256: str | None = None
+) -> dict:
     """Write the same durable set inside either publisher's private staging area."""
     characters = source.characters
     chunks = stage / "chunks"
@@ -74,6 +76,8 @@ def write_catalog(stage: Path, source: fetch.LatinInput) -> dict:
         raise ValueError("wrong Latin character partition")
     publication = catalog.write(built, stage / "catalog")
     receipt = catalog_receipt(publication, len(characters), rows_sha256)
+    if records_sha256 is not None:
+        receipt["records_sha256"] = records_sha256
     catalog._publish(stage, "LICENSE", source.notice)
     catalog._publish(stage, "manifest.json", (canonical_json(receipt) + "\n").encode())
     return receipt

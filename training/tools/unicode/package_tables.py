@@ -1,4 +1,4 @@
-"""Rebuild the installed UC-7 tables and notice from a fresh offline generation."""
+"""Rebuild the installed tables, notice and Unicode record fixture from a fresh offline generation."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 
 import fetch
 import generation
+import wire
 
 PACKAGE = fetch.TRAINING.parent / "bcir" / "hosted" / "training"
 
@@ -76,16 +77,18 @@ TABLES_SHA256 = "{digest}"
 
 def build(root: Path) -> dict[str, bytes]:
     source = fetch.latin_input()
-    return render(source, generation._publish(root, source))
+    tables = render(source, generation._publish(root, source))
+    fixture = wire.der.encode_records([wire.value_of(source, r) for r in source.characters[:256]])
+    return {**tables, "unicode-latin.der": fixture}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="replace the three generated files")
+    parser.add_argument("--write", action="store_true", help="replace the generated files")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in build(Path(tmp)).items():
-            path = PACKAGE / name
+            path = (PACKAGE.parents[1] / "asn1" if name.endswith(".der") else PACKAGE) / name
             if args.write:
                 path.write_bytes(data)
             elif data != path.read_bytes():

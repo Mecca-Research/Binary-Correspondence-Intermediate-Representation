@@ -645,7 +645,7 @@
       "expects": "langref",
       "label": "document the wrong generation profile",
       "new": "| Profile | latin-v1 |",
-      "old": "| Profile | latin-v4 |",
+      "old": "| Profile | latin-v5 |",
       "path": "training/UNICODE_LANGREF.md"
     },
     {
@@ -1023,7 +1023,7 @@
       "expects": "training-tables",
       "label": "ship tables from a different generation",
       "new": "GENERATION_SHA256 = \"09ef",
-      "old": "GENERATION_SHA256 = \"79ef",
+      "old": "GENERATION_SHA256 = \"10d1",
       "path": "bcir/hosted/training/unicode_tables.py"
     },
     {
@@ -1102,6 +1102,76 @@
       "new": "if False:",
       "old": "if revision is not None and revision != LexicalHashProvider.revision:",
       "path": "training/tools/embed_chunks.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "reorder the first two character components",
+      "new": "generalCategory   [1] Category,\n    codePoint         [0] Scalar,",
+      "old": "codePoint         [0] Scalar,\n    generalCategory   [1] Category,",
+      "path": "bcir/asn1/BCIR-Unicode.asn1"
+    },
+    {
+      "expects": "records-der",
+      "label": "read BER by default",
+      "new": "strictness: Strictness = Strictness.BER",
+      "old": "strictness: Strictness = Strictness.DER",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "accept a different record file receipt",
+      "new": "",
+      "old": "or hashlib.sha256(raw).hexdigest() != records_sha256",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "permit reversed code points",
+      "new": "if cp == previous:",
+      "old": "if cp <= previous:",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "accept a surrogate mapping target",
+      "new": "elif False:",
+      "old": "elif kind is _POINT and 0xD800 <= value <= 0xDFFF:",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "admit an unknown category ordinal",
+      "new": "value <= len(kind.enumeration)",
+      "old": "value < len(kind.enumeration)",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "lose the denominator on the return projection",
+      "new": "\"numeric_den\": numeric.get(\"num\"),",
+      "old": "\"numeric_den\": numeric.get(\"den\"),",
+      "path": "training/tools/unicode/wire.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "accept swapped DER after recomputing receipts",
+      "new": "if False:",
+      "old": "if wire.projected_digest(raw) != rows.hexdigest():",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "publish the wrong module arc in the ABI",
+      "new": "| 6 | unicode_record.py |",
+      "old": "| 5 | unicode_record.py |",
+      "path": "docs/BCIR_ASN1_X690_ABI.md"
+    },
+    {
+      "expects": "langref",
+      "label": "omit the DER byte limit in the LangRef",
+      "new": "| Byte limit | 4096 |",
+      "old": "| Byte limit | 1048576 |",
+      "path": "training/UNICODE_LANGREF.md"
     }
   ]
 }

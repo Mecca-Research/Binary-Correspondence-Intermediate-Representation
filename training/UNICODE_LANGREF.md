@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-7
+# Unicode database reference — UC-1a through UC-8a
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -6,8 +6,9 @@ Normative for the **blocks** catalog and the **characters**, **aliases**,
 [ordered character catalog](#5-character-table-and-ordered-catalog) and
 [profile-bound generations](#6-profile-bound-generations), and for
 [normalization](#7-normalization-and-folding), [collation](#8-default-collation),
-[identifier security](#9-confusables-and-identifiers), [IDNA](#10-idna-and-punycode)
-and [packaged training tables](#11-packaged-training-tables).
+[identifier security](#9-confusables-and-identifiers), [IDNA](#10-idna-and-punycode),
+[packaged training tables](#11-packaged-training-tables) and
+[DER character records](#12-der-character-records).
 The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
@@ -579,7 +580,7 @@ This command builds a standalone catalog. Use §6 for immutable history.
 | Contract | Value |
 |---|---|
 | Generation schema | bcir-training/unicode-generation/v1 |
-| Profile | latin-v4 |
+| Profile | latin-v5 |
 | Source order | blocks, characters, aliases, scripts, core, proplist, case, normalization, collation, security, idna |
 | Generation ID hex digits | 16 |
 | Row order | code_point |
@@ -595,13 +596,13 @@ python3 training/tools/search_chunks.py --table unicode-character \
   --generation-root build/training/unicode/generations \
   --where script=Latn --where general_category=Lu --count --group-by block
 python3 training/tools/search_chunks.py --table unicode-character \
-  --generation-root build/training/unicode/generations --generation g-79ef3ca326b15891 \
+  --generation-root build/training/unicode/generations --generation g-10d1b427d12456d1 \
   --order-by code_point --select record_id,name --top-k 3
 ```
 
 **Address.** A generation contains `manifest.json` and `data/`. The latter
 contains the complete §5 output, the eleven raw `pins/<source>.json` files
-captured at admission and `profile.json`. The profile binds the generation
+captured at admission, `profile.json` and [`records.der`](#12-der-character-records). The profile binds the generation
 schema, profile, release, license, ordered sources, SHA-256 of their raw
 manifests concatenated in the order above, ordered block names, SHA-256 of
 `ids.txt` (the actual repertoire in order), row schema, column/constraint
@@ -613,13 +614,17 @@ Hash the generation schema followed by NUL, then for each file under
 with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
 Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
 pointers end in LF. For the checked-in profiles the digest is
-`79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff`.
+`10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4`.
 The name is `g-` plus its first 16 digits. The outer manifest records the
 schema, name, full digest and first publication's parent ID (null at the
 root). Parentage is history, outside the content hash. Reuse requires a
 full digest match and never rewrites the original parent.
 
-**Compatibility.** Publish only `latin-v4` (eleven manifests, 41 columns).
+**Compatibility.** Publish `latin-v5` with eleven source manifests and 41
+columns. The previous `latin-v4` generation (`g-79ef3ca326b15891`) has the
+same rows and no DER artifact. Rebuild prepared corpora and retrain v2
+tokenizers for the new generation pin even when normalized text is unchanged.
+Lexical vectors retain revision 2 because their transformations are unchanged.
 The reader binds `latin-v1` to the first seven manifests and 32 columns,
 `latin-v2` to the first nine and 36 columns, and `latin-v3` to the first ten
 and 39 columns. Replaying any earlier snapshot requires its
@@ -664,7 +669,7 @@ The [table builder](tools/unicode/normalize.py) admits the characters, case
 and normalization profiles and supplies read-only tables to the
 [shared engine](../bcir/hosted/training/unicode_normalize.py). Normalization
 does not change the seven manifests of `latin-v1`. The [packaged tables](#11-packaged-training-tables)
-use the full normalization data bound by the eleven manifests of `latin-v4`.
+use the full normalization data bound by the eleven manifests of `latin-v5`.
 
 The logical digests cover the unmodified upstream bytes. Join
 `DerivedNormalizationProps-000.txt` through `-003.txt` (4,096 lines per full
@@ -945,8 +950,8 @@ publication and the sparse §7 tables. The wheel carries these files under
 - `unicode_tables.json`: the same identity and all four forms' mappings and
   quick checks, both folding tables, the 65 Cc controls and 25 White_Space
   values. Integer code points; inclusive runs for non-default quick checks.
-  For `g-79ef3ca326b15891` the file is 320,796 bytes, SHA-256
-  `98222aa758ce0b0a5de24d51e48c49790043d1ea7ac9b936a711100985e334c4`.
+  For `g-10d1b427d12456d1` the file is 320,796 bytes, SHA-256
+  `e5d74eb3abc9cb88dc43450f6fe537d514631174d54c77ee57ce4ab4a017778b`.
 - `LICENSE-UNICODE.txt`: the unmodified Unicode notice from the publication.
 
 On first use, read at most 512 KiB plus one overflow byte. Verify the payload
@@ -954,7 +959,7 @@ digest and all three identity fields before exposing read-only tables, even
 for ASCII. Fail on missing, corrupt or mixed data. Use the same engine as §7;
 the catalog's Latin scope does not restrict the input text.
 
-Corpus and tokenizer share `NFC+LF@17.0.0:79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff`.
+Corpus and tokenizer share `NFC+LF@17.0.0:10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4`.
 Map CRLF and lone CR to LF before NFC. Only corpus cleaning then treats
 Cc except LF and TAB as controls: reject the document if configured, otherwise
 substitute spaces. Trim trailing spaces and tabs per line, then White_Space
@@ -976,6 +981,42 @@ at the document edges.
   White_Space or U+001C..U+001F to one space and trim edge spaces. This is
   distinct from NFKC_Casefold. Rebuild revision 1 sets and index memories;
   never reuse their vectors or project queries against them as revision 2.
+
+## 12. DER character records
+
+| Wire contract | Value |
+|---|---|
+| File | records.der |
+| Module OID | 1.3.6.1.4.1.62596.5 |
+| Root | UnicodeRecords |
+| Record limit | 4096 |
+| Byte limit | 1048576 |
+
+The [X.680 module](../bcir/asn1/BCIR-Unicode.asn1) and its
+[installed reader](../bcir/asn1/unicode_record.py) encode a nonempty
+`SEQUENCE OF UnicodeCharacterRecord` in strictly increasing code-point order.
+A Latin generation carries 2,285 records in 287,673 bytes. Its SHA-256 is
+`f3b8819b42e2265fe2dd4ae16fce8694538acdf483df394c00a7a818cf257d8a`.
+The generation manifest and its inner catalog receipt bind `records_sha256`.
+Use `load_records(path, records_sha256=...)` with a trusted receipt. The
+reader bounds the read, checks the digest and accepts DER. Only an explicit
+`Strictness.BER` on `decode_records` admits BER for canonical re-encoding.
+The wheel includes the first 256 records as a fixture. Regenerate it with
+the §11 command. Distribute it with the same Unicode notice.
+
+[The producer](tools/unicode/wire.py) takes the join and the three frozen
+engines directly. Script numbers index the declared script domain. Block
+numbers index all of Blocks.txt in file order. Both start at zero. The
+identifier and property bits run most significant first in ASCII-sorted
+domain order. Omit an absent name or numeric value. Include decomposition
+and kind together. An absent IDNA mapping means an empty sequence.
+Keep alias order and kind. Tag 13 is reserved for Han.
+
+Reopening the generation requires the canonical JSONL digest reconstructed
+from DER to match the catalog rows. This catches a mismatched pair even
+when the publisher has recomputed all file digests. The gate compares every
+column, exercises the independent compiler and verifies old snapshots
+without consulting live UCD files.
 
 ## 16. Gates
 
@@ -1019,4 +1060,5 @@ at the document edges.
 | training-imports | Only the differential oracle imports host Unicode data |
 | training-tables | Byte-exact regeneration from a fresh publication, complete mapping equality, whitespace, stale and mixed pin refusals |
 | training-text | Pinned corpus, policy and tokenizer bytes, unversioned v1, control handling, lexical revision and query mismatch |
+| records-der | X.680 and hand-bound DER, BER normalization, bounds, fixture, receipt and every projected column |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

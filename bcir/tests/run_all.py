@@ -427,6 +427,7 @@ _MODULES = [
     "bcir.tests.test_asn1_streampack",
     "bcir.tests.test_asn1_execution_plan",
     "bcir.tests.test_asn1_control_plane",
+    "bcir.tests.test_asn1_unicode",
     "bcir.tests.test_asn1_artifact_bundle",
     "bcir.tests.test_c_asn1",
     "bcir.tests.test_asn1_law_parity",

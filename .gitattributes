@@ -27,6 +27,7 @@ CMakeLists.txt text eol=lf
 
 # Binary artifacts must never be line-ending normalized.
 *.bin binary
+*.der binary
 *.bc binary
 *.o binary
 *.obj binary

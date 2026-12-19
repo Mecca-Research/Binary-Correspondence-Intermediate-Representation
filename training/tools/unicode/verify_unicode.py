@@ -1686,15 +1686,17 @@ def check_legacy_generation(root: Path, data: Path, profile: str, original: str,
             len(replay.catalog.table.columns) == width
             and ("uca_primary" in replay.catalog.table.by_name) == (width >= 36)
             and ("identifier_status" in replay.catalog.table.by_name) == (width >= 39)
-            and not set(characters.IDNA_FIELDS).intersection(replay.catalog.table.by_name),
+            and ("idna_status" in replay.catalog.table.by_name) == (width >= 41)
+            and replay.records_sha256 is None,
             "legacy projection changed",
         )
-        refuses(
-            relational.resolve_selection,
-            replay.catalog,
-            ["idna_status=valid"],
-            error=engine.planner().PlanError,
-        )
+        if width < 41:
+            refuses(
+                relational.resolve_selection,
+                replay.catalog,
+                ["idna_status=valid"],
+                error=engine.planner().PlanError,
+            )
         if width < 39:
             refuses(
                 relational.resolve_selection,
@@ -1706,6 +1708,8 @@ def check_legacy_generation(root: Path, data: Path, profile: str, original: str,
 
 def check_generation(directory: Path):
     """A pin-only publication and a changing row are different witnesses."""
+    import wire
+
     root = directory / "generations"
     history = generation.history
     current = root / history.CURRENT_FILE
@@ -1714,8 +1718,8 @@ def check_generation(directory: Path):
     data = first_dir / "data"
     require(
         first.parent is None
-        and first.digest == "79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff"
-        and first.generation_id == "g-79ef3ca326b15891"
+        and first.digest == "10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4"
+        and first.generation_id == "g-10d1b427d12456d1"
         and first.pins_sha256 == "35b889104dcd4a2f1840356d2fc2de1bba3b0c4d6641ac3a6d3d01b75b076dac"
         and first.catalog.set_dir.name == "91fed2c9c897a0bd324b851b986c058d"
         and current.read_bytes() == (first.generation_id + "\n").encode(),
@@ -1751,9 +1755,18 @@ def check_generation(directory: Path):
         "5ebc6830e8de871c1f273938262c6be0fb2b33908ac4dce64b294b84549ad34e",
         39,
     )
+    check_legacy_generation(
+        directory / "independent",
+        data,
+        "latin-v4",
+        "79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff",
+        41,
+    )
     # The short id alone cannot enforce the full digest.
     outer = first_dir / history.MANIFEST_FILE
     valid = outer.read_bytes()
+    outer.write_bytes(valid.replace(first.records_sha256.encode(), b"0" * 64))
+    refuses(generation.open_generation, root)
     outer.write_bytes(valid.replace(first.digest.encode(), (first.digest[:16] + "0" * 48).encode()))
     refuses(generation.open_generation, root)
     outer.write_bytes(valid)
@@ -1914,6 +1927,7 @@ def check_generation(directory: Path):
         ("profile", "latin-v1"),
         ("profile", "latin-v2"),
         ("profile", "latin-v3"),
+        ("profile", "latin-v4"),
         ("ucd_version", "18.0.0"),
         ("order_by", "record_id"),
         ("columns_sha256", "0" * 64),
@@ -1923,6 +1937,8 @@ def check_generation(directory: Path):
         readdress(partial(wrong_profile, field, value))
     readdress(lambda copy: shutil.copyfile(saved / "pins/aliases.json", copy / "pins/aliases.json"))
     readdress(lambda copy: (copy / "extra").touch())
+    readdress(lambda copy: (copy / wire.FILE).unlink())
+    readdress(lambda copy: (copy / wire.FILE).write_bytes(b"\x30\x00"))
     readdress(lambda copy: (copy / "pins/collation.json").unlink())
     readdress(lambda copy: (copy / "pins/security.json").unlink())
     readdress(lambda copy: (copy / "pins/idna.json").unlink())
@@ -2660,6 +2676,56 @@ def check_training_text(directory: Path):
     )
 
 
+def check_records_der(directory: Path):
+    import wire
+    from bcir.tests import test_asn1_unicode as witness
+
+    der = wire.der
+    witness.test_unicode_record_contract()
+    witness.test_unicode_record_schema()
+    witness.test_unicode_record_refusals()
+    blocks17 = ucd.block_ranges(fetch.verified()[1]["Blocks.txt"])
+    require(all(blocks17[i][2] == name for i, name in wire.BLOCKS.items()), "wrong block ordinal")
+    source = fetch.latin_input()
+    snap = generation._publish(directory, source)
+    data = directory / snap.generation_id / "data"
+    path = data / wire.FILE
+    digest = snap.records_sha256
+    require(
+        digest == "f3b8819b42e2265fe2dd4ae16fce8694538acdf483df394c00a7a818cf257d8a",
+        "DER digest drift",
+    )
+    raw = path.read_bytes()
+    values = der.load_records(path, records_sha256=digest)
+    require(len(values) == snap.catalog.rows_total == 2285, "wrong record count")
+    require(der.encode_records(values) == raw, "noncanonical record bytes")
+    require(der.encode_records(values[:256]) == witness.FIXTURE.read_bytes(), "stale wheel fixture")
+    parsed = witness.compiled()
+    require(
+        parsed.encode(der.ROOT, values) == raw and parsed.decode(der.ROOT, raw) == values,
+        "X.680 and hand-bound records differ",
+    )
+    rows = snap.catalog.fetch(range(len(values)))
+    for i, value in enumerate(values):
+        require(wire.value_of(source, source.characters[i]) == value, f"record round trip {i}")
+        require(wire.row_of(value) == rows[i], f"DER/JSONL mismatch at row {i}")
+
+    # A valid but different record stream with recomputed hashes must still
+    # disagree with the published rows. Exercise the inner check directly.
+    values[0]["aliases"][0]["name"] = "NULX"
+    swapped = der.encode_records(values)
+    path.write_bytes(swapped)
+    receipt = data / "manifest.json"
+    doc = json.loads(receipt.read_bytes())
+    doc["records_sha256"] = hashlib.sha256(swapped).hexdigest()
+    generation._write(receipt, doc)
+    changed = generation.history.tree_digest(data, schema=generation.SCHEMA)
+    refuses(generation._load, data, changed)
+    print(
+        f"BCIR-Unicode: {len(values)} records, {len(rows[0])} columns, {len(raw)} DER bytes, SHA-256 {digest}"
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -2700,6 +2766,7 @@ CHECKS = {
     "training-imports": check_training_imports,
     "training-tables": check_training_tables,
     "training-text": check_training_text,
+    "records-der": check_records_der,
     "langref": check_langref,
 }
 

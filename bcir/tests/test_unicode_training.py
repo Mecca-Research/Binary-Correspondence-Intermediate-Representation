@@ -16,7 +16,7 @@ from bcir.hosted.training import (
 from bcir.hosted.training.contracts import canonical_json
 from bcir.hosted.training.unicode_normalize import packaged
 
-_PIN = "NFC+LF@17.0.0:79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff"
+_PIN = "NFC+LF@17.0.0:10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4"
 _RAW = "\U000105d2\u0307\r\ne\u0301"
 _CLEAN = "\U000105c9\né"  # Todhri composition absent on Python 3.11 and 3.12.
 
@@ -41,9 +41,9 @@ def test_pinned_training_bytes():
     assert corpus.report.normalization == _PIN
     assert (
         corpus.report.policy_sha256
-        == "aeaa14e007dd5ff1072b467bf1c6bb4fc63e0cd19d06738d2d0009a9ed324f55"
+        == "5a1434fb44f416bfa732190a6d446da5ebf7d6d151459efaf4366ba57e09158a"
     )
-    assert corpus.digest == "eb2f5d3d52f95c46306104ac6e51c1b1f7b974a67ea3cdc4ae72bd6640555f97"
+    assert corpus.digest == "b90e2ac71ea0be3b4b4b525c5482fb3d666d096162c353568c1f53fc4095a52f"
     tok = BytePairTokenizer.train([_RAW], vocab_size=265, min_frequency=1)
     assert tok == BytePairTokenizer.train([_CLEAN], vocab_size=265, min_frequency=1)
     assert tok.schema == "bcir.byte_bpe.v2" and tok.normalization == _PIN and not tok.unversioned
@@ -53,7 +53,7 @@ def test_pinned_training_bytes():
     assert manifest.source_sha256 == corpus.digest
     assert (
         manifest.tokenizer_sha256
-        == "f92160f4a8508fc5da0355649524c3f101cf9c3473c3b06725baca6f15df1d50"
+        == "14fa4058ff56bb37e98e7696bd38a34bf5dce07eb0df8e00e1a7ece7c0cbf197"
     )
     assert manifest.tokenizer_sha256 == hashlib.sha256((tok.to_json() + "\n").encode()).hexdigest()
     notice = Path(__file__).parents[1] / "hosted/training/LICENSE-UNICODE.txt"

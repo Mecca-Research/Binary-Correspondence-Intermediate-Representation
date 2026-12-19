@@ -78,12 +78,12 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-7 implemented on #846. Next: UC-8a, DER character records.**
+**Handoff: UC-1a through UC-8a implemented on #846. UC-8b segmentation is next.**
 The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
-is `g-79ef3ca326b15891` (`latin-v4`). Eleven manifests bind the 41-column
+is `g-10d1b427d12456d1` (`latin-v5`). Eleven manifests bind the 41-column
 catalog to the UCD, normalization, collation, security and IDNA inputs.
 `latin-v1` (`g-ed4dcc5d97f5f791`), `latin-v2` (`g-19e012f4af1037be`)
-and `latin-v3` (`g-5ebc6830e8de871c`)
+`latin-v3` (`g-5ebc6830e8de871c`) and `latin-v4` (`g-79ef3ca326b15891`)
 replay all 2,285 rows with their original columns and digests.
 [UC-4](../training/UNICODE_LANGREF.md#7-normalization-and-folding) adds a separate
 normalization profile and one shared engine. All 20,034 rows, 4,379,912
@@ -102,6 +102,8 @@ validate a complete domain.
 corpus and BPE v2 to that same generation. The installed wheel must reproduce
 the fixture corpus and tokenizer digests. Lexical revision 2 consumes the
 same tables. Rebuild revision 1 sets before querying.
+[UC-8a](../training/UNICODE_LANGREF.md#12-der-character-records) adds the DER
+receipt and preserves the catalog. Regenerate training artifacts for v5.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -121,8 +123,8 @@ same tables. Rebuild revision 1 sets before querying.
 | UC-6a · implemented | UC-4 → confusables and identifier checks | Verify raw classes, both normalized keys per pair, scalar minima, identifier policy and v1/v2 replay. |
 | UC-6b · implemented | UC-4 + IDNA profile → UTS #46 and Punycode | IdnaTestV2, invalid labels and overflow cases. Protocol consumers qualify independently. |
 | UC-7 · implemented | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
-| **UC-8a · next** | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
-| UC-8b | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
+| UC-8a · implemented | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
+| **UC-8b · next** | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
 | SLM-1 | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
 | SLM-2 | Generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
 | SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |
