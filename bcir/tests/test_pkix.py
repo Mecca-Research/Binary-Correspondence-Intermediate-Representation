@@ -27,6 +27,7 @@ from bcir.pkix.x509 import PkixError
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 EXPLICIT, IMPLICIT = x509.EXPLICIT, x509.IMPLICIT
 ED25519 = Oid((1, 3, 101, 112))
+X25519 = Oid((1, 3, 101, 110))
 NOW = datetime.datetime(2026, 6, 1, tzinfo=datetime.UTC)
 PROVIDERS = [InTreePython()]
 
@@ -83,6 +84,7 @@ def make(
     aki: bool = True,
     ku: str | None = None,
     subject_extra=(),
+    key_oid=None,
 ) -> bytes:
     """A certificate as DER: Ed25519, v3, with basicConstraints, key identifiers and a key usage
     as `ca` implies unless overridden, plus `extensions`."""
@@ -122,7 +124,7 @@ def make(
         "validity": {"notBefore": _utc(not_before), "notAfter": _utc(not_after)},
         "subject": _name(subject, *subject_extra),
         "subjectPublicKeyInfo": {
-            "algorithm": {"algorithm": ED25519},
+            "algorithm": {"algorithm": key_oid if key_oid is not None else ED25519},
             "subjectPublicKey": BitString(pk, 0),
         },
         "extensions": exts,
@@ -325,9 +327,17 @@ def test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason():
         "keyCertSign without cA": make("leaf", "root", "leaf", "root", ku="000001000"),
         "an Ed25519 key with keyEncipherment": make("leaf", "root", "leaf", "root", ku="101000000"),
         "an empty extKeyUsage": ext_cert(_ext("2.5.29.37", False, None, None, raw=b"\x30\x00")),
+        "an X25519 key with digitalSignature": make("leaf", "root", "leaf", "root", key_oid=X25519),
+        "an X25519 key with keyAgreement and keyEncipherment": make(
+            "leaf", "root", "leaf", "root", key_oid=X25519, ku="001010000"
+        ),
     }
     for what, der in cases.items():
         assert _code(x509.read_certificate, der) == "profile", what
+    # RFC 8410 §5: an X25519 key agrees, alone or with encipherOnly or decipherOnly
+    for bits in ("000010000", "000010010", "000010001"):
+        cert = x509.read_certificate(make("leaf", "root", "leaf", "root", key_oid=X25519, ku=bits))
+        assert cert.key.kind == "x25519" and "keyAgreement" in cert.key_usage, bits
     # an empty issuer, and two signature algorithm identifiers that differ
     good = make("leaf", "root", "leaf", "root")
     mismatch = good.replace(b"\x30\x05\x06\x03\x2b\x65\x70", b"\x30\x05\x06\x03\x2b\x65\x71", 1)

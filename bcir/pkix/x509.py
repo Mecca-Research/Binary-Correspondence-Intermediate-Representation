@@ -344,6 +344,7 @@ _ML_DSA = {
     "2.16.840.1.101.3.4.3.19": "ml-dsa-87",
 }
 ED25519 = "1.3.101.112"
+X25519 = "1.3.101.110"
 RSA_ENCRYPTION = "1.2.840.113549.1.1.1"
 RSASSA_PSS = "1.2.840.113549.1.1.10"
 EC_PUBLIC_KEY = "1.2.840.10045.2.1"
@@ -470,6 +471,12 @@ def public_key(spki: dict) -> PublicKey:
         if alg.parameters is not None or len(octets) != 32:
             raise PkixError("profile", "an Ed25519 key is 32 octets with no parameters")
         return PublicKey("ed25519", octets, name="ed25519", bits=256)
+    if alg.oid == X25519:
+        if alg.parameters is not None or len(octets) != 32:
+            raise PkixError(
+                "profile", "an X25519 key is 32 octets with no parameters (RFC 8410 §3)"
+            )
+        return PublicKey("x25519", octets, name="x25519", bits=256)
     if alg.oid in _ML_DSA:
         name = _ML_DSA[alg.oid]
         if alg.parameters is not None or len(octets) != MLDSA_SIZES[name][0]:
@@ -887,6 +894,19 @@ def _profile(cert: Certificate) -> None:
             raise PkixError(
                 "profile",
                 f"a {cert.key.kind} key asserts a key usage it cannot have (RFC 8410 §5, RFC 9881)",
+            )
+        if (
+            cert.key is not None
+            and cert.key.kind == "x25519"
+            and (
+                "keyAgreement" not in cert.key_usage
+                or not cert.key_usage <= {"keyAgreement", "encipherOnly", "decipherOnly"}
+            )
+        ):
+            raise PkixError(
+                "profile",
+                "an X25519 key asserts keyAgreement and nothing beside it but "
+                "encipherOnly or decipherOnly (RFC 8410 §5)",
             )
         if (
             cert.key is not None

@@ -289,6 +289,38 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-22: S/MIME 4.0** (`bcir/smime/`, RFC 8551).
+  - **MIME** (`mime.py`), read and written:
+    - RFC 5322 header fields unfolded; the 998-octet line limit; field names and values held to
+      their sets; a field or a parameter twice refused;
+    - RFC 2045 parameters as tokens or quoted strings;
+    - RFC 2046 multiparts split at their delimiters, the CRLF before a delimiter its own, the
+      close delimiter required, a boundary of at most 70 characters;
+    - base64 and quoted-printable held to their alphabets (upper-case escapes, soft breaks
+      removed).
+  - **The three message forms** (`smime.py`):
+    - multipart/signed, its first part signed exactly as it stands between the delimiters and
+      `micalg` checked against the signer's digest;
+    - the opaque `signed-data` form;
+    - `enveloped-data` and `authEnveloped-data` through IF-21.
+
+    `smime-type` is optional, so the CMS content type decides the kind, and an `smime-type`
+    that names other content is refused.
+  - **IF-20 widened.** X25519 public keys (RFC 8410) are read, held to keyAgreement alone or with
+    encipherOnly or decipherOnly; `pkix.json` gains PX-20 to PX-22.
+  - **The gate** (`tools/smime/interop.py`), every RFC by pin and digest:
+    - RFC 9216's 8 end-entity paths validated to their example CAs, its 10 private keys read;
+    - RFC 4134's 19 example messages extracted as its Appendix A says and read. Their 2005
+      algorithms (DSA, SHA-1, RC2, 3DES) are refused as unsupported, never counted as verified;
+    - 35 Content-Type and Content-Transfer-Encoding values held to RFC 2045's own grammar through
+      IF-12's recognizer, with RFC 822's implied white space taken out, and the reader refusing
+      what the grammar refuses;
+    - 8 exchanges with OpenSSL's `cms` in S/MIME form, both ways;
+    - 10 negatives refused by their codes.
+
+    The first run found two things on the sources' side: RFC 9216's text begins with a byte-order
+    mark, and OpenSSL writes no `smime-type` for an AES-GCM envelope.
+  - **Faults.** `smime.json` (17). Two checks that repeated another's work went with their faults.
 - **2026-12-19 — IF-21: CMS, PKCS #8, PKCS #1 and PKCS #10** (`bcir/cms/`, UDSI-7).
   - **SignedData**, verified and signed:
     - over RFC 5911's module from IF-1's corpus;

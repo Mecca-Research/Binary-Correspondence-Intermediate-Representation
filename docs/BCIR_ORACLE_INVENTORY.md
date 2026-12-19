@@ -40,8 +40,9 @@ below.
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.pkix` | 5 | 0 | 0 | 0 | 0 | 0 |
+| `bcir.smime` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **386** | **67** | **19** | **21** | **103** | **13** |
+| **all** | **389** | **67** | **19** | **21** | **103** | **13** |
 
 ## Hot paths
 
@@ -212,4 +213,5 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.make` (6): `bcir.make`, `bcir.make.__main__`, `bcir.make.grammar`, `bcir.make.laws`, `bcir.make.plan`, `bcir.make.run`
 - `bcir.model` (2): `bcir.model`, `bcir.model.opcodes`
 - `bcir.pkix` (5): `bcir.pkix`, `bcir.pkix.modules`, `bcir.pkix.path`, `bcir.pkix.suites`, `bcir.pkix.x509`
+- `bcir.smime` (3): `bcir.smime`, `bcir.smime.mime`, `bcir.smime.smime`
 - `bcir.verify` (4): `bcir.verify.alias`, `bcir.verify.delta`, `bcir.verify.poison`, `bcir.verify.structural_corpus`

@@ -115,6 +115,27 @@
    "path": "bcir/pkix/x509.py"
   },
   {
+   "label": "PX-20 an X25519 key without keyAgreement read",
+   "old": "                \"keyAgreement\" not in cert.key_usage\n                or not",
+   "new": "                False\n                and not",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-21 an X25519 key with a usage beside keyAgreement read",
+   "old": "                or not cert.key_usage <= {\"keyAgreement\", \"encipherOnly\", \"decipherOnly\"}\n",
+   "new": "                or False\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-22 an X25519 key read as unsupported",
+   "old": "    if alg.oid == X25519:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
    "label": "PX-15 an empty sequence of names read",
    "old": "        raise PkixError(\"profile\", f\"{what} is an empty sequence of names\")\n",
    "new": "        pass\n",
