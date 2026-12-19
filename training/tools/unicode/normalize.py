@@ -148,7 +148,9 @@ def parse(files: dict[str, bytes]) -> Profile:
     return Profile(excluded, _properties(files[PROPERTIES]), _vectors(files[TESTS]))
 
 
-def _build(source: Profile, characters: dict[str, bytes], case: casing.CaseIndex) -> Normalizer:
+def from_sources(
+    source: Profile, characters: dict[str, bytes], case: casing.CaseIndex
+) -> Normalizer:
     combining = {}
     decomposition = {}
     compat = set()
@@ -229,7 +231,7 @@ def _inputs():
 
 def build() -> Normalizer:
     """Construct read-only tables from the three verified profiles, entirely offline."""
-    return _build(*_inputs())
+    return from_sources(*_inputs())
 
 
 # Zero-based expected column for each input column, per the suite header.
@@ -290,7 +292,7 @@ def check() -> Normalizer:
     import unicodedata
 
     source, characters, case = _inputs()
-    engine = _build(source, characters, case)
+    engine = from_sources(source, characters, case)
     # Same common repertoire on every supported interpreter. UAX #15 stability
     # gives an empty exception list: any differing result is a failure.
     overlap = {

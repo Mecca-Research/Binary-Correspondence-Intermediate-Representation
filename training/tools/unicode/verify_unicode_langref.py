@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 
 import blocks
+import collate
 import fetch
 import generation
 import normalize
@@ -78,6 +79,11 @@ def check(groups):
         "7",
         ["NormalizationTest part", "Rows"],
         [[str(i), str(n)] for i, n in enumerate(normalize.PART_COUNTS)],
+    )
+    table(
+        "8",
+        ["SHORT suite", "Rows", "Adjacent pairs"],
+        [[name, str(n), str(n - 1)] for name, n in collate.SUITES.items()],
     )
     table("16", ["Group", "Witness"], [[name] for name in groups])
 

@@ -644,8 +644,8 @@
     {
       "expects": "langref",
       "label": "document the wrong generation profile",
-      "new": "| Profile | latin-v2 |",
-      "old": "| Profile | latin-v1 |",
+      "new": "| Profile | latin-v1 |",
+      "old": "| Profile | latin-v2 |",
       "path": "training/UNICODE_LANGREF.md"
     },
     {
@@ -667,6 +667,111 @@
       "label": "document a numeric column as text",
       "new": "| first | integer | text |",
       "old": "| first | integer | numeric |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "collation-pins",
+      "label": "discard the variable grammar marker",
+      "new": "b\"[\", b\".\", *_WEIGHT",
+      "old": "b\"[\", b\".*\", *_WEIGHT",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collation-pins",
+      "label": "trust an altered archive",
+      "new": "pass",
+      "old": "checked(ARCHIVE, data, manifest[\"archive\"], TEST_ARCHIVE)",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "collation-pins",
+      "label": "skip extracted member digest",
+      "new": "members[name] = stream.read(pin[\"bytes\"] + 1)",
+      "old": "members[name] = checked(name, stream.read(pin[\"bytes\"] + 1), pin, source)",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "collate",
+      "label": "swap secondary and tertiary levels",
+      "new": "primary + [0] + tertiary + [0] + secondary",
+      "old": "primary + [0] + secondary + [0] + tertiary",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "drop a shifted variable primary",
+      "new": "pass",
+      "old": "fourth.append(p)",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "retain marks following a shifted variable",
+      "new": "if False:",
+      "old": "if not p and after_variable:",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "replace longest contraction by singleton",
+      "new": "while False and probe in prefixes and",
+      "old": "while probe in prefixes and",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "disable discontiguous matching",
+      "new": "if False:",
+      "old": "if key in prefixes:",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "let an equal combining class pass a blocker",
+      "new": "if previous <= cc and key",
+      "old": "if previous < cc and key",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "change the core Han base",
+      "new": "0xFB41 if core else 0xFB80",
+      "old": "0xFB40 if core else 0xFB80",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "apply script weights to unassigned holes",
+      "new": "lo <= point <= hi",
+      "old": "lo <= point <= hi and point in self.assigned",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "discard the second implicit primary",
+      "new": "first.primary",
+      "old": "(first.primary << 16) | elements[1].primary",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "build",
+      "label": "publish secondary as tertiary",
+      "new": "\"uca_tertiary\": weights.secondary",
+      "old": "\"uca_tertiary\": weights.tertiary",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "generation",
+      "label": "open a legacy generation with the new table",
+      "new": "(fetch.BASE_PROFILES, schema_unicode.UNICODE_TABLE)",
+      "old": "(fetch.BASE_PROFILES, schema_unicode.LEGACY_TABLE)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "document the wrong shifted pair count",
+      "new": "| 229860 | 229858 |",
+      "old": "| 229860 | 229859 |",
       "path": "training/UNICODE_LANGREF.md"
     }
   ]

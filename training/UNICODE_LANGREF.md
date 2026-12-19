@@ -1,11 +1,12 @@
-# Unicode database reference — UC-1a through UC-4
+# Unicode database reference — UC-1a through UC-5
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
 [Latin character join](#4-latin-character-records),
 [ordered character catalog](#5-character-table-and-ordered-catalog) and
-[profile-bound generations](#6-profile-bound-generations), and for the independent
-[normalization profile](#7-normalization-and-folding). The [Unicode roadmap](UNICODE_ROADMAP.md)
+[profile-bound generations](#6-profile-bound-generations), and for
+[normalization](#7-normalization-and-folding) and [collation](#8-default-collation).
+The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
 
@@ -17,8 +18,9 @@ The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [scripts](formats/unicode/ucd/scripts/17.0.0/PINS.json),
 [core](formats/unicode/ucd/core/17.0.0/PINS.json),
 [proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json),
-[case](formats/unicode/ucd/case/17.0.0/PINS.json) and
-[normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json) manifests
+[case](formats/unicode/ucd/case/17.0.0/PINS.json),
+[normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json) and
+[collation](formats/unicode/uca/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -48,6 +50,10 @@ Retain it with copies. Limits below are in bytes per logical input.
 | normalization | DerivedNormalizationProps.txt | 17.0.0 | 1377582 | 1441792 |
 | normalization | LICENSE | Unicode-3.0 | 1995 | 32768 |
 | normalization | NormalizationTest.txt | 17.0.0 | 2827429 | 3145728 |
+| collation | CollationTest_NON_IGNORABLE_SHORT.txt | 17.0.0 | 2263480 | 2621440 |
+| collation | CollationTest_SHIFTED_SHORT.txt | 17.0.0 | 2503412 | 2621440 |
+| collation | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| collation | allkeys.txt | 17.0.0 | 2304434 | 2359296 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -61,6 +67,7 @@ python3 training/tools/unicode/fetch.py --profile core
 python3 training/tools/unicode/fetch.py --profile proplist
 python3 training/tools/unicode/fetch.py --profile case
 python3 training/tools/unicode/fetch.py --profile normalization
+python3 training/tools/unicode/fetch.py --profile collation
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -72,6 +79,7 @@ python3 training/tools/unicode/fetch.py --profile core --fetch build/training/co
 python3 training/tools/unicode/fetch.py --profile proplist --fetch build/training/proplist-reproduction
 python3 training/tools/unicode/fetch.py --profile case --fetch build/training/case-reproduction
 python3 training/tools/unicode/fetch.py --profile normalization --fetch build/training/normalization-reproduction
+python3 training/tools/unicode/fetch.py --profile collation --fetch build/training/uca-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -479,7 +487,7 @@ intersecting postings. An unfiltered group count uses statistics. The second
 reads U+2153 through U+2155 with values 1/3, 2/3 and 1/5. Text is projectable
 only. No character embedding set is defined; ranked queries refuse.
 
-[`row_of(record)`](tools/unicode/schema_unicode.py) is the projection of §4
+[`row_of(record, weights)`](tools/unicode/schema_unicode.py) projects §4 and §8
 onto `bcir-training/unicode-character/v1`. All fields are required.
 The [JSON Schema](schema/unicode-character-v1.json) carries the column roles,
 order key and flag aliases as annotations. The table checks the relationships
@@ -512,6 +520,10 @@ between fields, including identity, path, flag membership and reduced fractions.
 | unified_ideograph | string | indexed | no | UIdeo |
 | default_ignorable | string | indexed | no | DI |
 | utf8_length | integer | numeric | no | Encoded byte count, 1..4 |
+| uca_primary | integer | numeric | no | First nonzero primary or zero; pack implicit pairs as in §8 |
+| uca_secondary | integer | numeric | no | First element's secondary weight |
+| uca_tertiary | integer | numeric | no | First element's tertiary weight |
+| uca_variable | string | indexed | no | 1 if any element has a star marker, otherwise 0 |
 | name | string | text | yes | Literal name, null for a nameless range member |
 | name_aliases | array | text | no | Ordered objects with name and kind |
 | decomposition | string | text | no | Space-separated hex targets, empty for None |
@@ -528,10 +540,10 @@ when script extensions or conditional casing are needed.
 Write one canonical UTF-8 JSONL file per block under `chunks/`, named by the
 six-digit uppercase first admitted point followed by `.chunks.jsonl`.
 Every row ends with LF; concatenation in filename order has SHA-256
-`d7f07be86ab757ca926d7c2da16feac5efdcdfadfa732f7031f1bcdcad9c7bc1`.
+`e4632d859966f6aeda044a6af792497b6b3a26433a00753e7826a9cfdcf70b81`.
 Sort numerically within files and refuse interleaving, ties or duplicate
 keys across files. In particular, U+FFFD precedes U+10000. The 16 files
-yield 2,285 rows in 21 parts, 16 indexed columns and five numeric columns.
+yield 2,285 rows in 21 parts, 17 indexed columns and eight numeric columns.
 
 The catalog binds the ordered declarations, constraints and `code_point`
 order. The chunk and block declarations cannot open it. Keep the receipt
@@ -544,8 +556,8 @@ This command builds a standalone catalog. Use §6 for immutable history.
 | Contract | Value |
 |---|---|
 | Generation schema | bcir-training/unicode-generation/v1 |
-| Profile | latin-v1 |
-| Source order | blocks, characters, aliases, scripts, core, proplist, case |
+| Profile | latin-v2 |
+| Source order | blocks, characters, aliases, scripts, core, proplist, case, normalization, collation |
 | Generation ID hex digits | 16 |
 | Row order | code_point |
 
@@ -560,12 +572,12 @@ python3 training/tools/search_chunks.py --table unicode-character \
   --generation-root build/training/unicode/generations \
   --where script=Latn --where general_category=Lu --count --group-by block
 python3 training/tools/search_chunks.py --table unicode-character \
-  --generation-root build/training/unicode/generations --generation g-ed4dcc5d97f5f791 \
+  --generation-root build/training/unicode/generations --generation g-19e012f4af1037be \
   --order-by code_point --select record_id,name --top-k 3
 ```
 
 **Address.** A generation contains `manifest.json` and `data/`. The latter
-contains the complete §5 output, the seven raw `pins/<source>.json` files
+contains the complete §5 output, the nine raw `pins/<source>.json` files
 captured at admission and `profile.json`. The profile binds the generation
 schema, profile, release, license, ordered sources, SHA-256 of their raw
 manifests concatenated in the order above, ordered block names, SHA-256 of
@@ -578,11 +590,18 @@ Hash the generation schema followed by NUL, then for each file under
 with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
 Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
 pointers end in LF. For the checked-in profiles the digest is
-`ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513`.
+`19e012f4af1037bea3fc5438995efade5d4018efb8fe8b66cd59f7421717d972`.
 The name is `g-` plus its first 16 digits. The outer manifest records the
 schema, name, full digest and first publication's parent ID (null at the
 root). Parentage is history, outside the content hash. Reuse requires a
 full digest match and never rewrites the original parent.
+
+**Compatibility.** Publish only `latin-v2`. Readers also accept the historical
+`latin-v1` profile with exactly the first seven manifests, its original
+32-column declaration and constraints, and no collation columns. In either
+profile the column digest identifies the exact projection. A v1 query
+cannot request v2 fields. Publishing v2 can point back to a v1 parent;
+it never edits that parent or reloads the live UCD to fill absent fields.
 
 **Publication.** Use a separate generation root and a single writer.
 Verify the staged set, sync files and directories, install the immutable
@@ -668,6 +687,72 @@ with a DerivedAge through 14.0 and 98,893 test columns entirely in that
 set, each in four forms. The exception set is empty by normalization
 stability on this common repertoire. Fail on any difference or count drift.
 
+## 8. Default collation
+
+[UTS #10 revision 53](https://www.unicode.org/reports/tr10/tr10-53.html)
+and the [Unicode 17.0.0 release](https://www.unicode.org/Public/17.0.0/uca/)
+define the untailored table. The collation manifest additionally pins
+`CollationTest.zip` (4,953,980 bytes, 5 MiB limit). Verify its digest before
+opening it, then read only the two named SHORT members under `CollationTest/`
+once each, checking their sizes and independent digests. The fragments on
+their URLs name archive members. No archive or full suite is required offline.
+Read whole-line parts with three-digit suffixes starting at 000, up to
+524,288 bytes each: five for `allkeys.txt` (8,192 lines per full part) and
+six per SHORT suite (40,960 lines per full part). Hash the joined bytes.
+
+From `training/tools/unicode/`, call [`collate.build()`](tools/unicode/collate.py)
+once. Examples:
+
+```python
+import collate
+
+uca = collate.build()
+assert uca.sort_key("a") < uca.sort_key("A") < uca.sort_key("Å")
+assert uca.sort_key("Å") == uca.sort_key("A\u030a")
+assert uca.sort_key("a ", shifted=True) == (9196, 0, 32, 0, 2, 0, 65535, 521)
+```
+
+Require the version, six implicit directives and complete DUCET: 39,749
+distinct keys of one to three scalars, including 964 contractions. Each
+maps to one to eighteen `[.PPPP.SSSS.TTTT]` elements, with `*` replacing
+the initial dot for a variable. The table has 4,873 expansions, 45,860
+elements and 8,756 starred elements. Normalize to NFD, consume the longest
+contiguous match, then absorb matching unblocked non-starters. Skipped
+marks remain in order. Table 16 supplies missing elements from assigned
+script ranges, Unified_Ideograph and the other-code-point fallback.
+See [the formulas](UNICODE_ROADMAP.md#62-uts-10--the-unicode-collation-algorithm-over-ducet).
+
+Skip zero weights and separate primary, secondary and tertiary levels by
+zero. In shifted mode, move variable primaries to a fourth level, suppress
+following primary ignorables until a non-variable primary, and use FFFF
+at level four for other non-ignorable elements. Compare tuples numerically.
+
+| SHORT suite | Rows | Adjacent pairs |
+|---|---:|---:|
+| CollationTest_NON_IGNORABLE_SHORT.txt | 208070 | 208069 |
+| CollationTest_SHIFTED_SHORT.txt | 229860 | 229859 |
+
+Every pair must be nondecreasing, including ties. Each suite includes 30
+test rows beginning with an isolated surrogate code unit. Test these by
+assigning the unit its non-variable fallback pair, then processing the
+scalar suffix normally. The public text API rejects surrogates.
+
+**Query semantics.** For an explicit entry take the first nonzero primary
+or zero, the first secondary and tertiary, and the presence of any star.
+For an implicit pair pack the primary as `(AAAA << 16) | BBBB`. A decomposed
+syllable uses its normalized elements. The index is a first-weight grouping,
+not a full linguistic sort. For example, `a`, `A`, `Å` and `æ` all start at
+9196, but `æ` also has a second primary. For all 2,285 rows, compare
+the maximum full level-1 key in each group to the minimum in the next.
+The 1,265 groups include 184 primary ignorables in group zero. To query:
+
+```sh
+python3 training/tools/search_chunks.py --table unicode-character \
+  --generation-root build/training/unicode/generations \
+  --where 'uca_primary>=9196' --where 'uca_primary<=9196' \
+  --order-by uca_primary --select record_id,name,uca_primary,uca_tertiary --top-k 4
+```
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -696,8 +781,10 @@ stability on this common repertoire. Fail on any difference or count drift.
 | records | Independent exact membership, defaults, all-field replay, age-bounded host comparison and exact exceptions |
 | schema | Character projection, release vocabulary, JSON twin, malformed and incomplete rows |
 | character-order | Cross-plane numeric sort, locators, file order, schema and order identity |
-| build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages and stale inputs |
-| generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |
 | normalization-pins | All parts and notice, malformed defaults, ranges, folds and vectors, interrupted and complete reproduction |
 | normalize | All twenty identities per row, every other scalar, quick vs full, stable host overlap, full folds and NFKC_CF |
+| collation-pins | Archive and member digests, exact inventory, bounded extraction, malformed DUCET and vector refusal |
+| build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages, primary order vs full keys and stale inputs |
+| collate | Both SHORT suites, contraction blocking, expansions, shifted runs and every implicit-weight family |
+| generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

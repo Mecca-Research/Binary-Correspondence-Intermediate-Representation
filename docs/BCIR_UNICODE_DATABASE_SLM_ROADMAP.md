@@ -78,16 +78,19 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-4 implemented on #846. Next: UC-5, UTS #10 collation.**
+**Handoff: UC-1a through UC-5 implemented on #846. Next: UC-6a, UTS #39 confusables and identifier checks.**
 The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
-is `g-ed4dcc5d97f5f791`. It binds the seven source manifests and ordered
-catalog. A pin-only change moves the generation but preserves all 2,285 rows.
+is `g-19e012f4af1037be` (`latin-v2`). Its nine manifests bind the ordered
+36-column catalog to the UCD, normalization and collation inputs. The
+original `latin-v1` snapshot `g-ed4dcc5d97f5f791` replays all 2,285 rows.
 [UC-4](../training/UNICODE_LANGREF.md#7-normalization-and-folding) adds a separate
 normalization profile and one shared engine. All 20,034 rows, 4,379,912
 other scalar identities and 1,524,756 comparisons on the common repertoire
 pass. The corpus, BPE and lexical provider switch together at UC-7.
-[UC-5](../training/UNICODE_ROADMAP.md#uc-5--uts-10-collation) consumes the
-normalizer for collation and checks both SHORT suites and catalog order.
+[UC-5](../training/UNICODE_LANGREF.md#8-default-collation) checks 437,928 adjacent
+pairs in both SHORT suites and all 1,265 primary groups in the catalog.
+[UC-6a](../training/UNICODE_ROADMAP.md#uc-6--uts-39-and-uts-46-with-punycode)
+uses the same NFD for confusable skeletons. UC-6b owns IDNA and Punycode.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -100,11 +103,11 @@ normalizer for collation and checks both SHORT suites and catalog order.
 | UC-2b.4 · implemented | [PropList pins](../training/formats/unicode/ucd/proplist/17.0.0/PINS.json) → [38 binary flags](../training/UNICODE_LANGREF.md#16-proplist) on 122,697 points | Replay every lookup, distinguish White_Space and Pattern_White_Space, verify overlapping memberships, false defaults and 3,914 flagged positions outside UnicodeData. |
 | UC-2b.5 · implemented | [Case pins](../training/formats/unicode/ucd/case/17.0.0/PINS.json) → 1,618 folding and 119 special casing rows | Replay every status, sequence and condition. Verify all 3,049 referenced characters and 158 one-point unconditional mappings against the base stream. Distinguish deletion from absence. |
 | UC-2b · implemented | Seven pinned profiles → 2,285 immutable Latin-stage records from 2,304 positions | Exact keys, blocks and ages against DerivedAge. Replay all fields and defaults. Require the exact host overlap (2,284 before UCD 17; 2,285 at 17) and explained differences. |
-| UC-3a · implemented | 2,285 joined records → [32-column character table](../training/schema/unicode-character-v1.json) and numeric catalog | Reconcile both schemas. Reject malformed rows and misordered partitions. Compare all rows, postings, projections and groups against scans. Preserve chunk publication and all 29 plans. |
+| UC-3a · implemented | 2,285 joined records → [character table](../training/schema/unicode-character-v1.json) and numeric catalog | Reconcile both schemas. Reject malformed rows and misordered partitions. Compare all rows, postings, projections and groups against scans. Preserve chunk publication and all 29 plans. |
 | UC-3b · implemented | Catalog → immutable profile-bound generation | Pin-only change, recoverable interrupted switch, reader spanning a publish, parent replay, stale and partial set refusal. Preserve chunk IDs. |
 | UC-4 · implemented | Character and case tables + normalization data → one UAX #15 engine | All four forms, quick vs full, exclusions, combining order, Hangul, default full folding and NFKC_Casefold. No host fallback. |
-| **UC-5 · next** | UC-4 + DUCET → collation keys | Both SHORT suites; contractions, levels, catalog order and an implicit-weight witness. Full Han ordering deferred to UC-10. |
-| UC-6a | UC-4 → confusables and identifier checks | Check skeleton equivalence and negative identifiers. |
+| UC-5 · implemented | UC-4 + DUCET → collation keys | Both SHORT suites; contractions, levels, catalog order and an implicit-weight witness. Full Han ordering deferred to UC-10. |
+| **UC-6a · next** | UC-4 → confusables and identifier checks | Check skeleton equivalence and negative identifiers. |
 | UC-6b | UC-4 + IDNA profile → UTS #46 and Punycode | IdnaTestV2, invalid labels and overflow cases. Protocol consumers qualify independently. |
 | UC-7 | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
 | UC-8a | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |

@@ -1,9 +1,9 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-18 · UC-1a through UC-4 implemented on #846; UC-5 next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the eight profiles,
+> **2026-12-18 · UC-1a through UC-5 implemented on #846; UC-6a next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the nine profiles,
 > block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
-> and the shared normalization and folding engine. See the
+> and the normalization, folding and collation engines. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -161,7 +161,7 @@ Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADM
 ### 3.1 The machine-readable UCD, pinned
 
 This is the **target inventory**, not a list of files already admitted.
-The [verified inventory](UNICODE_LANGREF.md#1-inputs) lists the eight shipped
+The [verified inventory](UNICODE_LANGREF.md#1-inputs) lists the nine shipped
 profiles and links their manifests.
 For each subsequent profile, verify the actual release URL and terms, digest,
 byte count, file grammar and suite before admission. Directory hints and sizes
@@ -180,7 +180,7 @@ below are planning estimates, never trusted fetch rules or coverage evidence.
 | `CompositionExclusions.txt`, `DerivedNormalizationProps.txt` | `ucd/` | composition exclusions; NFC/NFD/NFKC/NFKD quick-check; Full_Composition_Exclusion; NFKC_Casefold | UAX #15 engine | `NormalizationTest.txt` (2.3 MB) | 0.8 MB |
 | `auxiliary/GraphemeBreakProperty.txt`, `WordBreakProperty.txt`, `SentenceBreakProperty.txt`, `emoji/emoji-data.txt` | `ucd/` | UAX #29 break properties; Extended_Pictographic | grapheme/word segmentation (the SLM's boundary-aware patching) | `auxiliary/*BreakTest.txt` | 0.6 MB |
 | `BidiBrackets.txt`, `BidiMirroring.txt`, `LineBreak.txt`, `EastAsianWidth.txt` | `ucd/` | bracket pairs, mirroring, UAX #14 and UAX #11 classes | punctuation/bracket facets; later stages | `BidiCharacterTest.txt` (later) | 0.6 MB |
-| `allkeys.txt` | `UCA/17.0.0/` | the Default Unicode Collation Element Table (DUCET) | UTS #10 engine | `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt` (~5 MB each), published only inside `CollationTest.zip`: the zip is the fetched, digest-pinned artifact and the two extracted members are the committed, separately pinned files — the rule §3.4 states for `Unihan.zip`. The SHORT files omit the test cases for code points with implicit weights (the reason they are a third of the full files' size), so the Han stage (UC-10) pins the full `CollationTest_NON_IGNORABLE.txt` and `CollationTest_SHIFTED.txt` from the same zip and refuses a Han line count of zero | 2.1 MB |
+| `allkeys.txt` | `17.0.0/uca/` | the Default Unicode Collation Element Table (DUCET) | UTS #10 engine | `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt` (2,263,480 and 2,503,412 bytes), published inside `CollationTest.zip`: the zip is the fetched, digest-pinned artifact and the two extracted members are the committed, separately pinned files — the rule §3.4 states for `Unihan.zip`. The SHORT files sample the implicit ranges. For comprehensive coverage the Han stage (UC-10) pins the full `CollationTest_NON_IGNORABLE.txt` and `CollationTest_SHIFTED.txt` from the same zip and refuses a Han line count of zero | 2.1 MB |
 | `confusables.txt`, `confusablesSummary.txt`, `IdentifierStatus.txt`, `IdentifierType.txt`, `intentional.txt` | `security/17.0.0/` | UTS #39 confusable mappings, identifier status and types, intentional confusables | skeleton engine; identifier restriction levels | `confusablesSummary.txt` is a derived check of `confusables.txt` | 1.0 MB |
 | `IdnaMappingTable.txt` | `idna/17.0.0/` | UTS #46 status — the five values since revision 31 (Unicode 15.1): valid / ignored / mapped / deviation / disallowed; the STD3 rule became a validity criterion, not a table status — and mappings | IDNA engine | `IdnaTestV2.txt` (0.3 MB) | 0.55 MB |
 | `CJKRadicals.txt`, `EquivalentUnifiedIdeograph.txt` | `ucd/` | the 214 Kangxi radicals (U+2F00..) and their primed variants in the CJK Radicals Supplement → unified ideograph; radical/stroke equivalents | Han stage | — | 25 KB |
@@ -340,7 +340,7 @@ Why not the alternatives, each with the fact that decides it:
 ### 5.2 The row schema — `bcir-training/unicode-character/v1`
 
 The table below is the target inventory. The [UC-3a declaration](tools/unicode/schema_unicode.py)
-and [JSON Schema](schema/unicode-character-v1.json) cover the 32 currently
+and [JSON Schema](schema/unicode-character-v1.json) cover the 36 currently
 available columns only. Later sources require an explicit schema update.
 
 One row per encoded character in the admitted repertoire: a point whose `General_Category` is
@@ -367,7 +367,7 @@ decides it — and the declaration lives in one place
 | `ccc` | numeric | 0..255 | |
 | `numeric_num`, `numeric_den` | numeric | the `Numeric_Value` as a reduced rational with a signed numerator (U+0F33 is −1/2) and a positive denominator, absent for non-numerics; for ideographs it comes from `extracted/DerivedNumericValues.txt` (§3.1), because `UnicodeData.txt` leaves their numeric field empty | absence is the null the rail already models |
 | `uca_primary`, `uca_secondary`, `uca_tertiary` | numeric | `uca_primary`: for a character with explicit DUCET elements, the first non-zero level-1 weight, or 0 when every element is level-1 ignorable (combining marks); for a character with implicit weights, the packed pair `(AAAA << 16) \| BBBB` of §6.2, so one column orders every ideograph and every packed value sorts after every explicit primary. `uca_secondary`, `uca_tertiary`: the first element's level-2 and level-3 weights. The column is a coarsening of the level-1 key (expansions tie beyond the first weight), never an inversion of it | the one definition; SLM_ROADMAP §2.6 cites it |
-| `uca_variable` | indexed | `0`/`1` | |
+| `uca_variable` | indexed | `1` if any DUCET element is starred, `0` otherwise | §6.6 |
 | `confusable_class` | numeric | the smallest code point with the same UTS #39 skeleton | |
 | `identifier_status` | indexed | `Allowed` / `Restricted` | |
 | `idna_status` | indexed | the five UTS #46 statuses (§3.1); a status the grammar does not know is refused, never mapped | |
@@ -447,7 +447,9 @@ built over one generation cannot serve another; the check is structural.
 | `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,schema_unicode,build_unicode,generation,verify_unicode,verify_unicode_langref}.py` | admitted sources, catalogs, joined records, snapshots and gates | yes |
 | `training/formats/unicode/ucd/normalization/17.0.0/` | composition exclusions, derived properties, normalization suite, notice and manifest | yes — pinned bytes |
 | `training/tools/unicode/normalize.py` | table builder, folding and normalization checks | yes |
-| `training/tools/unicode/{collate,security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
+| `training/formats/unicode/uca/17.0.0/` | DUCET, two SHORT suites, notice and manifest with the archive pin | yes — pinned bytes |
+| `training/tools/unicode/collate.py` | UTS #10 element matching, sort keys and catalog weights | yes |
+| `training/tools/unicode/{security,idna,segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -507,14 +509,21 @@ with `BASE` per UTS #10 Table 16, every bucket reproduced and gated, not just
 the first: `0xFB40` for core Han (`Unified_Ideograph` and block CJK Unified
 Ideographs or CJK Compatibility Ideographs), `0xFB80` for every other
 `Unified_Ideograph` (Extensions A–J), and `0xFBC0` for everything else that has
-no explicit element, unassigned code points included; plus the three
-script-specific schemes — Tangut (`AAAA = 0xFB00`, `BBBB = (cp - 0x17000) |
-0x8000`), Nushu (`0xFB01`, `cp - 0x1B170`) and Khitan Small Script (`0xFB02`,
-`cp - 0x18B00`) — yielding the two-element sequence
-`[AAAA.0020.0002][BBBB.0000.0000]` in every case.
-This is the deterministic "base form" the SLM text asks for: two strings with
-equal level-1 keys differ only in accents, case, or variable characters, and that
-equivalence is computed, not learned.
+no explicit element outside the assigned script ranges below, including
+unassigned holes. [Unicode 17, UTS #10 Table 16](https://www.unicode.org/reports/tr10/tr10-53.html#Implicit_Weights)
+and the six `@implicitweights` directives set four script-specific bases.
+Use `BBBB = (cp - origin) | 0x8000` for these assigned characters:
+
+| Assigned block(s) | AAAA | Origin |
+|---|---|---|
+| Tangut and Tangut Supplement | `0xFB00` | `0x17000` |
+| Tangut Components and Tangut Components Supplement | `0xFB01` | `0x18800` |
+| Nushu | `0xFB02` | `0x1B170` |
+| Khitan Small Script | `0xFB03` | `0x18B00` |
+
+Each implicit mapping yields `[AAAA.0020.0002][BBBB.0000.0000]`.
+For the SLM, compare complete primary sequences for primary equivalence.
+The first-weight catalog projection intentionally ties some distinct sequences.
 
 *Gate:* `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt`
 — consecutive lines must compare `≤` under the respective option, every line —
@@ -785,8 +794,8 @@ scan. Verify the existing chunk publication ID, plan baseline and
 `verify_database.py`. *RED:* sorting the display labels places U+10000
 before U+FFFD. *Depends on:* UC-2.
 
-**UC-3b · profile-bound generation (implemented).** Publish and reopen
-`g-ed4dcc5d97f5f791` using [the generation CLI](UNICODE_LANGREF.md#6-profile-bound-generations).
+**UC-3b · profile-bound generation (implemented).** The original generation
+`g-ed4dcc5d97f5f791` remains readable after UC-5. Use [the generation CLI](UNICODE_LANGREF.md#6-profile-bound-generations).
 *Gate:* `generation` rebuilds from a second root, changes one pin date,
 interrupts publication and resumes a query across a successful retry.
 It checks old-ID replay, refuses stale or incomplete artifacts and preserves
@@ -818,7 +827,12 @@ UC-2.
 
 ### UC-5 — UTS #10 collation
 
-**Next on #846.**
+**Implemented on #846.** [Default collation](UNICODE_LANGREF.md#8-default-collation)
+adds three numeric columns and one indexed flag. The `latin-v2` generation
+`g-19e012f4af1037be` binds all nine source receipts. `collation-pins`
+checks the ZIP and extracted sources. `collate` checks 437,928 consecutive
+pairs. `build` checks the extrema of all 1,265 numeric primary groups against
+complete primary keys, including ties with different expansions.
 
 `collate.py` (§6.2): the `allkeys.txt` grammar, collation elements with
 contractions and expansions, sort keys under both variable-weighting options,
@@ -829,17 +843,19 @@ implicit weights, and the `uca_*` columns written into the table by
 `ORDER BY uca_primary` never inverts the level-1 order of the full key on any
 admitted pair (a coarsening, §5.2, never a contradiction); a pinned-value
 witness for one ideograph's implicit elements (U+4E00 →
-`[FB40.0020.0002][CE00.0000.0000]`), the only Han fact the Latin stage can
-check — the ordering gate over Han lines is UC-10's. *RED:* swap level-2 and
-level-3 weights — the shifted file fails on the first accented pair; drop the
-`*` variable marker from the grammar — every punctuation line is refused;
+`[FB40.0020.0002][CE00.0000.0000]`), plus specific witnesses for every
+other implicit family. Full Han ordering is UC-10's. *RED:* swap level-2 and
+level-3 weights — the shifted suite detects an inversion; drop the
+`*` marker from the grammar — the first variable entry is refused;
 shift the core-Han base to `0xFB41` — the pinned witness fires (the ordering
 test alone cannot see a uniform shift, which is why the witness exists).
 *Depends on:* UC-3, UC-4.
 
 ### UC-6 — UTS #39 and UTS #46, with Punycode
 
-`security.py` and `idna.py` (§6.3–6.4), their columns, and the RFC 3492 codec.
+**UC-6a next on #846:** `security.py` (§6.3), confusable skeletons, identifier
+checks and their columns. **UC-6b follows:** `idna.py` (§6.4), IDNA columns
+and the RFC 3492 codec.
 
 *Placement (2026-11-08).* The interface phase's protocol code needs UTS #46 and Punycode IR-side
 (`docs/BCIR_INTERFACE_PHASE_ROADMAP.md` §2): domain names in X.509, DNS, HTTP and TLS. So the

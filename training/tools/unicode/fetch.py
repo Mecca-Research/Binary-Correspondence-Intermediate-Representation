@@ -6,14 +6,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.client
+import io
 import re
 import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 from datetime import date
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import aliases
 import casing
@@ -22,6 +24,9 @@ import proplist
 import records
 import scripts
 import ucd
+
+if TYPE_CHECKING:
+    import collate
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING.parent))
@@ -40,16 +45,22 @@ ROOTS = {
     "proplist": UCD / "proplist" / VERSION,
     "case": UCD / "case" / VERSION,
     "normalization": UCD / "normalization" / VERSION,
+    "collation": UCD.parent / "uca" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
 PART_BYTES = 512 * 1024
+UCA = f"https://www.unicode.org/Public/{VERSION}/uca/"
+SHORT = ("CollationTest_NON_IGNORABLE_SHORT.txt", "CollationTest_SHIFTED_SHORT.txt")
+ARCHIVE = "CollationTest.zip"
 # Logical filename -> (fixed number of whole-line parts, lines per full part).
 PARTITIONS = {
     "UnicodeData.txt": (5, 8192),
     core.NAME: (4, 4096),
     "DerivedNormalizationProps.txt": (4, 4096),
     "NormalizationTest.txt": (20, 1024),
+    "allkeys.txt": (5, 8192),
+    **{name: (6, 40960) for name in SHORT},
 }
 BASE = f"https://www.unicode.org/Public/{VERSION}/ucd/"
 
@@ -61,6 +72,7 @@ class Source(NamedTuple):
 
 
 NOTICE = Source("https://www.unicode.org/license.txt", "UNICODE LICENSE V3", MAX_BYTES)
+TEST_ARCHIVE = Source(UCA + ARCHIVE, None, 5 * 1024 * 1024)
 PROFILES = {
     "blocks": {
         "Blocks.txt": Source(BASE + "Blocks.txt", f"# Blocks-{VERSION}.txt", MAX_BYTES),
@@ -119,6 +131,14 @@ PROFILES = {
         ),
         "LICENSE": NOTICE,
     },
+    "collation": {
+        "allkeys.txt": Source(UCA + "allkeys.txt", f"# allkeys-{VERSION}.txt", 2304 * 1024),
+        **{
+            name: Source(UCA + ARCHIVE + "#CollationTest/" + name, "# " + name, 2560 * 1024)
+            for name in SHORT
+        },
+        "LICENSE": NOTICE,
+    },
 }
 
 
@@ -132,7 +152,7 @@ def read(path: Path, limit: int) -> bytes:
     return data
 
 
-def pins(raw: bytes, profile: str = "blocks") -> dict:
+def _manifest(raw: bytes, profile: str) -> dict:
     sources = PROFILES[profile]
     doc = strict_json_loads(raw.decode("utf-8"), MANIFEST, max_bytes=MAX_BYTES, max_depth=3)
     fixed = {
@@ -143,7 +163,8 @@ def pins(raw: bytes, profile: str = "blocks") -> dict:
     }
     if (
         not isinstance(doc, dict)
-        or set(doc) != {*fixed, "files", "pinned_on"}
+        or set(doc)
+        != {*fixed, "files", "pinned_on"} | ({"archive"} if profile == "collation" else set())
         or any(doc[k] != value for k, value in fixed.items())
     ):
         raise ValueError("PINS.json: unexpected source contract")
@@ -153,23 +174,33 @@ def pins(raw: bytes, profile: str = "blocks") -> dict:
     files = doc["files"]
     if not isinstance(files, dict) or set(files) != set(sources) or not files:
         raise ValueError(f"PINS.json: expected exactly the {profile} profile and its notice")
-    for name, entry in files.items():
+    entries = (
+        files.items() if profile != "collation" else (*files.items(), (ARCHIVE, doc["archive"]))
+    )
+    for name, entry in entries:
+        source = TEST_ARCHIVE if name == ARCHIVE else sources[name]
         if (
             not isinstance(entry, dict)
             or set(entry) != {"bytes", "url", "sha256"}
-            or entry["url"] != sources[name].url
+            or entry["url"] != source.url
             or type(entry["bytes"]) is not int
-            or not 0 < entry["bytes"] <= sources[name].limit
+            or not 0 < entry["bytes"] <= source.limit
             or not isinstance(entry["sha256"], str)
             or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])
         ):
             raise ValueError(f"{name}: invalid source pin")
-    return files
+    return doc
+
+
+def pins(raw: bytes, profile: str = "blocks") -> dict:
+    return _manifest(raw, profile)["files"]
 
 
 def checked(name: str, data: bytes, pin: dict, source: Source) -> bytes:
     if len(data) != pin["bytes"] or hashlib.sha256(data).hexdigest() != pin["sha256"]:
         raise ValueError(f"{name}: length or SHA-256 mismatch")
+    if name == ARCHIVE:
+        return data
     if b"\r" in data or not data.endswith(b"\n"):
         raise ValueError(f"{name}: expected LF endings")
     if source.header is not None and not data.decode("utf-8").startswith(source.header + "\n"):
@@ -244,18 +275,18 @@ def case_index(root: Path | None = None) -> casing.CaseIndex:
     return casing.parse(_profile(root, "case")[1], verified(profile="characters")[1])
 
 
-LATIN_PROFILES = ("blocks", "characters", "aliases", "scripts", "core", "proplist", "case")
+BASE_PROFILES = ("blocks", "characters", "aliases", "scripts", "core", "proplist", "case")
+LATIN_PROFILES = (*BASE_PROFILES, "normalization", "collation")
 
 
 class LatinInput(NamedTuple):
     characters: tuple[records.CharacterRecord, ...]
     manifests: tuple[bytes, ...]
     notice: bytes
+    collator: collate.Collator
 
 
-def latin_input() -> LatinInput:
-    """Keep the raw pins that admitted these exact bytes, never a later reread."""
-    admitted = {name: _profile(None, name) for name in LATIN_PROFILES}
+def _join(admitted):
     sources = {name: files for name, (_, files) in admitted.items()}
     notice = sources["blocks"]["LICENSE"]
     if any(files["LICENSE"] != notice for files in sources.values()):
@@ -263,20 +294,39 @@ def latin_input() -> LatinInput:
     characters = sources["characters"]
     ucd.validate(characters)
     vocabulary = aliases.parse(sources["aliases"])
+    props = proplist.parse(sources["proplist"], vocabulary)
+    case = casing.parse(sources["case"], characters)
     rows = records.join(
         characters,
         ucd.block_ranges(sources["blocks"]["Blocks.txt"]),
         vocabulary,
         scripts.parse(sources["scripts"], vocabulary),
         core.parse(sources["core"], vocabulary),
-        proplist.parse(sources["proplist"], vocabulary),
-        casing.parse(sources["case"], characters),
+        props,
+        case,
     )
-    return LatinInput(rows, tuple(raw for raw, _ in admitted.values()), notice)
+    return rows, props, case
+
+
+def latin_input() -> LatinInput:
+    """Bind the join and both engines to one read of the same nine manifests."""
+    import collate
+    import normalize
+
+    admitted = {name: _profile(None, name) for name in LATIN_PROFILES}
+    rows, props, case = _join(admitted)
+    characters = admitted["characters"][1]
+    normalizer = normalize.from_sources(
+        normalize.parse(admitted["normalization"][1]), characters, case
+    )
+    engine = collate.from_sources(admitted["collation"][1], normalizer, props, characters)
+    return LatinInput(
+        rows, tuple(raw for raw, _ in admitted.values()), characters["LICENSE"], engine
+    )
 
 
 def latin_records() -> tuple[records.CharacterRecord, ...]:
-    return latin_input().characters
+    return _join({name: _profile(None, name) for name in BASE_PROFILES})[0]
 
 
 def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, dict[str, bytes]]:
@@ -298,6 +348,10 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         import normalize
 
         normalize.parse(files)
+    elif profile == "collation":
+        import collate
+
+        collate.validate(files)
     return raw, files
 
 
@@ -321,19 +375,48 @@ def download(name: str, pin: dict, source: Source) -> bytes:
     raise AssertionError("unreachable")
 
 
+def short_members(data: bytes, manifest: dict) -> dict[str, bytes]:
+    """Verify the archive before opening it. Read only the two bounded members in memory."""
+    checked(ARCHIVE, data, manifest["archive"], TEST_ARCHIVE)
+    members = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in SHORT:
+                source = PROFILES["collation"][name]
+                path = source.url.split("#")[1]
+                pin = manifest["files"][name]
+                if (
+                    archive.namelist().count(path) != 1
+                    or archive.getinfo(path).file_size != pin["bytes"]
+                ):
+                    raise ValueError(f"{path}: expected one member of the pinned size")
+                with archive.open(path) as stream:
+                    members[name] = checked(name, stream.read(pin["bytes"] + 1), pin, source)
+    except (zipfile.BadZipFile, RuntimeError, EOFError) as exc:
+        raise ValueError(f"{ARCHIVE}: invalid archive") from exc
+    return members
+
+
 def reproduce(destination: Path, profile: str = "blocks") -> None:
     """Re-fetch all pins. Publish the complete verified directory or nothing."""
     if destination.exists() or destination.is_symlink():
         raise ValueError("use a new destination; refusing to overwrite existing data")
     raw = read(ROOTS[profile] / MANIFEST, MAX_BYTES)
-    entries = pins(raw, profile)
+    manifest = _manifest(raw, profile)
+    entries = manifest["files"]
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         stage = Path(temp) / VERSION
         stage.mkdir()
         (stage / MANIFEST).write_bytes(raw)
+        members = {}
+        if profile == "collation":
+            data = download(ARCHIVE, manifest["archive"], TEST_ARCHIVE)
+            members = short_members(data, manifest)
         for name, pin in entries.items():
-            data = download(name, pin, PROFILES[profile][name])
+            data = (
+                members[name] if name in members else download(name, pin, PROFILES[profile][name])
+            )
             if name in PARTITIONS:
                 _, limit = PARTITIONS[name]
                 lines = data.splitlines(keepends=True)

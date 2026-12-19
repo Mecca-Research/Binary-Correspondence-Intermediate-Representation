@@ -42,8 +42,9 @@ using `build_unicode.py` and `search_chunks.py --table unicode-character`.
 Use [profile-bound generations](UNICODE_LANGREF.md#6-profile-bound-generations)
 to publish the catalog with its source pins and replay a query by ID.
 [UC-4](UNICODE_LANGREF.md#7-normalization-and-folding) adds UAX #15 normalization,
-default full folding and NFKC_Casefold. Next is UC-5, UTS #10 collation.
-The [Unicode roadmap](UNICODE_ROADMAP.md) then covers security, IDNA,
+default full folding and NFKC_Casefold. [UC-5](UNICODE_LANGREF.md#8-default-collation) adds
+default Unicode collation and four queryable fields. Next is UC-6a, UTS #39
+confusables and identifier checks. The [Unicode roadmap](UNICODE_ROADMAP.md) then covers IDNA,
 DER records and segmentation. This is reference data; `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.

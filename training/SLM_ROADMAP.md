@@ -376,7 +376,7 @@ never runs an engine.
 
 | Engine | Stored columns (role) | Exact query it enables |
 |---|---|---|
-| UTS #10 | `uca_primary` (numeric), defined once in UNICODE_ROADMAP §5.2 and only cited here: the first non-zero level-1 weight of an explicit DUCET entry, 0 when level-1 ignorable, or the packed implicit pair `(AAAA << 16) \| BBBB` for ideographs (bases per UTS #10 Table 16, UNICODE_ROADMAP §6.2); `uca_variable` (indexed) | `ORDER BY uca_primary` through `relational.ordered_rows` is UCA level-1 order — the "morphological base form" equivalence, computed; `uca_primary>=X AND uca_primary<=Y` is a range of base letters |
+| UTS #10 | [UC-5](UNICODE_LANGREF.md#8-default-collation): numeric `uca_primary`, `uca_secondary`, `uca_tertiary` and indexed `uca_variable` (UNICODE_ROADMAP §5.2) | A primary range retrieves first-weight candidates. Distinguish expansions inside a tie using the complete key: for example, a and æ both begin at 9196. Compute level distances for the training target from full keys, never the four projected columns alone. |
 | UTS #39 | `confusable_class` (numeric): the smallest code point whose skeleton equals this character's; `identifier_status` (indexed); `identifier_type` (text, materialized, never filtered — the UTS #39 set) | `confusable(a, b) ⇔ class(a) = class(b)`, spelled as a closed interval on `confusable_class` — two binary searches |
 | UTS #46 | `idna_status` (indexed, domain `{valid, ignored, mapped, deviation, disallowed}` — the five statuses since UTS #46 revision 31; `UseSTD3ASCIIRules` is a validity criterion, not a status); `idna_mapping` (text, materialized, never filtered) | `idna_status=valid` narrows a lookup to characters a label may carry |
 

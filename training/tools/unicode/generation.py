@@ -16,13 +16,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_unicode
 import fetch
 import records
+import schema_unicode
 from build_chunks import canonical_json
 from db import engine
 
 catalog = engine.catalog()
 history = engine.load("generations")
 SCHEMA = "bcir-training/unicode-generation/v1"
-PROFILE = "latin-v1"
+PROFILE = "latin-v2"
+PROFILES = {
+    "latin-v1": (fetch.BASE_PROFILES, schema_unicode.LEGACY_TABLE),
+    PROFILE: (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
+}
 DEFAULT_ROOT = Path("build/training/unicode/generations")
 SIDECARS = {
     "ids": catalog.IDS_FILE,
@@ -72,13 +77,13 @@ def _inventory(directory: Path, files, dirs=()) -> None:
         raise ValueError(f"incomplete or unexpected Unicode artifacts in {directory}")
 
 
-def _profile(pins: bytes, db: catalog.Catalog) -> dict:
+def _profile(pins: bytes, db: catalog.Catalog, name: str = PROFILE) -> dict:
     return {
         "schema": SCHEMA,
-        "profile": PROFILE,
+        "profile": name,
         "ucd_version": fetch.VERSION,
         "license": fetch.LICENSE,
-        "sources": list(fetch.LATIN_PROFILES),
+        "sources": list(PROFILES[name][0]),
         "pins_sha256": hashlib.sha256(pins).hexdigest(),
         "blocks": list(records.LATIN_BLOCKS),
         "ids_sha256": db.manifest["artifacts"]["ids"]["sha256"],
@@ -88,9 +93,12 @@ def _profile(pins: bytes, db: catalog.Catalog) -> dict:
     }
 
 
-def _check_files(data: Path) -> None:
+def _check_files(data: Path) -> str:
     _inventory(data, ("manifest.json", "LICENSE", "profile.json"), ("pins", "catalog", "chunks"))
-    _inventory(data / "pins", [f"{name}.json" for name in fetch.LATIN_PROFILES])
+    profile = _read(data / "profile.json").get("profile")
+    if not isinstance(profile, str) or profile not in PROFILES:
+        raise ValueError("unknown Unicode profile")
+    _inventory(data / "pins", [f"{name}.json" for name in PROFILES[profile][0]])
     root = data / "catalog"
     _inventory(root, (catalog.CURRENT_FILE,), (catalog.SETS_DIR,))
     pointer = fetch.read(root / catalog.CURRENT_FILE, 33)
@@ -107,22 +115,24 @@ def _check_files(data: Path) -> None:
     if len(names) != len(records.LATIN_BLOCKS):
         raise ValueError("incomplete Unicode block partitions")
     _inventory(chunks, names)
+    return profile
 
 
 def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog]:
-    _check_files(data)
+    profile_name = _check_files(data)
+    sources, table = PROFILES[profile_name]
     if history.tree_digest(data, schema=SCHEMA) != digest:
         raise ValueError("Unicode generation digest mismatch")
 
     notice = fetch.read(data / "LICENSE", fetch.MAX_BYTES)
     pins = []
-    for name in fetch.LATIN_PROFILES:
+    for name in sources:
         raw = fetch.read(data / "pins" / f"{name}.json", fetch.MAX_BYTES)
         fetch.checked("LICENSE", notice, fetch.pins(raw, name)["LICENSE"], fetch.NOTICE)
         pins.append(raw)
 
     receipt = _read(data / "manifest.json")
-    db = build_unicode.open_characters(data, receipt)
+    db = build_unicode.open_characters(data, receipt, table=table)
     payloads = {p.name: p.read_bytes() for p in db.set_dir.iterdir()}
     if catalog.publication_id(payloads) != db.set_dir.name:
         raise ValueError("catalog set does not match its name")
@@ -146,7 +156,7 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog]:
     if receipt != build_unicode.catalog_receipt(publication, db.rows_total, rows.hexdigest()):
         raise ValueError("mismatched character receipt")
 
-    profile = _profile(b"".join(pins), db)
+    profile = _profile(b"".join(pins), db, profile_name)
     if _read(data / "profile.json") != profile:
         raise ValueError("incompatible Unicode profile")
     return profile["pins_sha256"], db

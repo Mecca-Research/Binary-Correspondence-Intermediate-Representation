@@ -10,6 +10,7 @@
     "block", "bidi_class", "decomposition_type", "age", "ccc", "numeric_num", "numeric_den",
     "alphabetic", "math", "pattern_syntax", "white_space", "dash", "quotation_mark",
     "terminal_punctuation", "ideographic", "unified_ideograph", "default_ignorable", "utf8_length",
+    "uca_primary", "uca_secondary", "uca_tertiary", "uca_variable",
     "name", "name_aliases", "decomposition", "case_upper", "case_lower", "case_title", "properties"
   ],
   "properties": {
@@ -96,6 +97,10 @@
     "unified_ideograph": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "UIdeo"},
     "default_ignorable": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "DI"},
     "utf8_length": {"type": "integer", "x-role": "numeric", "minimum": 1, "maximum": 4},
+    "uca_primary": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 4294967295},
+    "uca_secondary": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 65535},
+    "uca_tertiary": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 65535},
+    "uca_variable": {"type": "string", "x-role": "indexed", "enum": ["0", "1"]},
     "name": {"type": ["string", "null"], "x-role": "text", "pattern": "^(?:<control>|[A-Z0-9][A-Z0-9 -]*)$"},
     "name_aliases": {
       "type": "array",

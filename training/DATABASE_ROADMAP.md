@@ -25,7 +25,7 @@ The [character CLI](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
 requires that declaration. Its filtered count of Latin uppercase letters
 is 350 across seven blocks, verified against the complete JSONL scan.
 
-UC-3b binds this catalog to the [seven archived source manifests](UNICODE_LANGREF.md#6-profile-bound-generations).
+UC-3b originally bound this catalog to [seven archived source manifests](UNICODE_LANGREF.md#6-profile-bound-generations).
 Changing only the pin date moved the generation from `g-ed4dcc5d97f5f791`
 to `g-54cdab5802e0e082` in the test fixture while the catalog stayed at
 `81dba1c688efe56cf1951144d6857d9d`. The initial snapshot hashes 33 files
@@ -33,7 +33,14 @@ to `g-54cdab5802e0e082` in the test fixture while the catalog stayed at
 6,052 bytes to the standalone build, excluding directory entries and the
 root pointer. Each snapshot stores its own complete catalog. For replay,
 keep the generation digest, not just the catalog name. UC-4 adds [normalization and folding](UNICODE_LANGREF.md#7-normalization-and-folding)
-independently of this generation. UC-5 adds collation keys and order tests next.
+independently of that generation.
+
+UC-5 publishes [default collation](UNICODE_LANGREF.md#8-default-collation)
+in `latin-v2`, adding normalization and collation to the pin set. Its
+`g-19e012f4af1037be` snapshot keeps all 2,285 IDs and original field values.
+The date-only fixture now yields `g-f595810265169185`; both share catalog
+`b3f887e7e97df2d23da5a4c43e0cb1fe`. The reader can still replay the original
+`latin-v1` snapshot. UC-6a adds UTS #39 confusables and identifier checks next.
 
 The remaining work applies [Universal Interface](../docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
 to the storage and query layers. The [#838 design snapshot](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7f04c6e28bc736d0a978c5233edeb750cbb32764/docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md)
@@ -44,6 +51,7 @@ sections 3.2 and 11 is the design input; its new providers are not dependencies 
 | UC-1a | Source bytes → validated intervals → canonical rows → catalog → lookup | Rebuild twice; check all boundaries and gap starts, postings, prefixes, key order, locator and stale-input refusal. Existing chunk publication bytes and 29 plan outcomes stay equal. |
 | UC-3a · implemented | Character relation, JSON schema twin and ordered keys | Numeric order through plane boundaries; query vs full scan, including empty selections, nulls and grouped counts. Name the declared table through open, materialization and CLI. |
 | UC-3b · implemented | Immutable character generations | Bind profile, pins, row meaning, order and all artifacts. Replay the old reader across a publish. Inject missing sidecars, stale sets, incompatible declarations and a torn update. Preserve chunk IDs. |
+| UC-5 · implemented | Three numeric collation weights and a variable flag | Check all primary group boundaries against full keys, query the index, retain v1 replay. |
 | UC-8a | Typed character value ↔ canonical JSONL and DER; BER only on admitted input | Independent cross-decode fixtures; absent/default/null, bounds, truncation, unknown fields and canonical re-emit. Distinguish original wire bytes from semantic equality. |
 | SLM-2 → SLM-5 | Legal request and price → exact two-space merge → replay envelope → frozen projection | Refuse each illegal request before cost; compare whole scan to shards including boundary ties; replay results and prices against the named generation. Synthetic above 65,536 rows until UC-10. |
 | UC-9/10 | Measure real pressure before changing the index | Record manifest open cost, locator limits, joint-statistics size, bytes read per selected row and recall against exact search. Reopen ANN near 50k rows only as a comparison under an explicit error budget. |

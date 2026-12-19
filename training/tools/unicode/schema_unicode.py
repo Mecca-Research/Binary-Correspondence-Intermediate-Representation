@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collate import Weights
     from records import CharacterRecord
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -82,15 +83,21 @@ MAXIMUM = {
     "numeric_num": 2**63 - 1,
     "numeric_den": 2**63 - 1,
 }
+UCA_MAXIMUM = {"uca_primary": 0xFFFFFFFF, "uca_secondary": 0xFFFF, "uca_tertiary": 0xFFFF}
+ALL_MAXIMUM = MAXIMUM | UCA_MAXIMUM
 
 
 class CharacterTable(schema.Table):
     """Validate the row at the catalog boundary, including redundant index values."""
 
+    @property
+    def limits(self):
+        return ALL_MAXIMUM if "uca_primary" in self.by_name else MAXIMUM
+
     def constraints(self) -> dict:
         return {
             "patterns": PATTERNS,
-            "maximum": MAXIMUM,
+            "maximum": self.limits,
             "properties": sorted(PROPERTIES),
             "flags": FLAGS,
             "alias_name": ALIAS_NAME,
@@ -106,7 +113,7 @@ class CharacterTable(schema.Table):
         for key, pattern in PATTERNS.items():
             if row[key] is not None and not re.fullmatch(pattern, row[key]):
                 invalid(key)
-        for key, limit in MAXIMUM.items():
+        for key, limit in self.limits.items():
             if row[key] is not None and row[key] > limit:
                 invalid(key)
         cp = row["code_point"]
@@ -166,6 +173,8 @@ UNICODE_TABLE = CharacterTable(
         Column("numeric_den", "integer", "numeric", nullable=True, minimum=1),
         *(Column(key, "string", "indexed", domain=("0", "1")) for key in FLAGS),
         Column("utf8_length", "integer", "numeric", minimum=1),
+        *(Column(key, "integer", "numeric", minimum=0) for key in UCA_MAXIMUM),
+        Column("uca_variable", "string", "indexed", domain=("0", "1")),
         Column("name", "string", "text", nullable=True),
         Column("name_aliases", "array", "text"),
         Column("decomposition", "string", "text"),
@@ -179,7 +188,15 @@ UNICODE_TABLE = CharacterTable(
 )
 
 
-def row_of(record: CharacterRecord) -> dict:
+# UC-3b generations carry the original column and constraint digest.
+LEGACY_TABLE = CharacterTable(
+    tuple(c for c in UNICODE_TABLE.columns if not c.name.startswith("uca_")),
+    license_id=UNICODE_TABLE.license_id,
+    order_by=UNICODE_TABLE.order_by,
+)
+
+
+def row_of(record: CharacterRecord, weights: Weights) -> dict:
     """Project a joined record without reading any source files or host tables."""
     block = record.block.replace(" ", "-").lower()
     props = record.properties
@@ -201,6 +218,10 @@ def row_of(record: CharacterRecord) -> dict:
         "numeric_den": denominator,
         **{key: "1" if flag in props else "0" for key, flag in FLAGS.items()},
         "utf8_length": record.utf8_length,
+        "uca_primary": weights.primary,
+        "uca_secondary": weights.secondary,
+        "uca_tertiary": weights.tertiary,
+        "uca_variable": "1" if weights.variable else "0",
         "name": record.name,
         "name_aliases": [{"name": a.name, "kind": a.kind} for a in record.name_aliases],
         "decomposition": " ".join(f"{cp:04X}" for cp in record.decomposition),

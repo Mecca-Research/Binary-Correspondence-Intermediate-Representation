@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unicodedata
+import zipfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
@@ -22,6 +23,7 @@ import aliases
 import blocks
 import build_unicode
 import casing
+import collate
 import core
 import fetch
 import generation
@@ -1250,7 +1252,7 @@ def check_schema(directory: Path):
         and twin["additionalProperties"] is False
         and twin["x-order-by"] == table.order_by == "code_point"
         and twin["required"] == list(twin["properties"]) == list(table.by_name)
-        and len(table.columns) == 32
+        and len(table.columns) == 36
         and all(c.required for c in table.columns)
         and table.license_id == fetch.LICENSE
         and characters.VERSION == fetch.VERSION,
@@ -1308,7 +1310,8 @@ def check_schema(directory: Path):
     # Test the actual file intake, not a projection that never reaches the builder.
     source = directory / "bad.chunks.jsonl"
     record = fetch.latin_records()[65]
-    row = characters.row_of(record)
+    weights = collate.Weights(0x23EC, 32, 8, False)
+    row = characters.row_of(record, weights)
     require(row["record_id"] == "U+0041" and list(row) == list(table.by_name), "projection drift")
 
     def reject(bad):
@@ -1327,6 +1330,11 @@ def check_schema(directory: Path):
         {"block": "Basic Latin"},
         {"code_point": True},
         {"ccc": 256},
+        {"uca_primary": 2**32},
+        {"uca_primary": -1},
+        {"uca_secondary": 65536},
+        {"uca_tertiary": True},
+        {"uca_variable": "yes"},
         {"script": "Xxxx"},
         {"general_category": "Co"},
         {"case_upper": "D800"},
@@ -1348,7 +1356,7 @@ def check_schema(directory: Path):
         reject({**row, **changes})
     source.write_text('{"name":"duplicate",' + blocks.canonical_json(row)[1:], encoding="utf-8")
     refuses(catalog.build, directory, table, error=catalog.CatalogError)
-    signed = characters.row_of(record._replace(numeric=(-1, 2)))
+    signed = characters.row_of(record._replace(numeric=(-1, 2)), weights)
     table.check_row(signed)
     require((signed["numeric_num"], signed["numeric_den"]) == (-1, 2), "lost signed fraction")
 
@@ -1359,7 +1367,10 @@ def check_order(directory: Path):
     template = fetch.latin_records()[65]
 
     def sample(point):
-        return characters.row_of(template._replace(code_point=point, name=None, block="Example"))
+        return characters.row_of(
+            template._replace(code_point=point, name=None, block="Example"),
+            collate.Weights(0, 0, 0, False),
+        )
 
     for cp in (0xD800, 0xE000, 0xFDD0, 0xFFFF, 0x10FFFF):
         refuses(
@@ -1438,17 +1449,23 @@ def check_build(directory: Path):
         and len(rows) == db.rows_total == 2285
         and hashlib.sha256(stream).hexdigest()
         == receipt["rows_sha256"]
-        == "d7f07be86ab757ca926d7c2da16feac5efdcdfadfa732f7031f1bcdcad9c7bc1",
+        == "e4632d859966f6aeda044a6af792497b6b3a26433a00753e7826a9cfdcf70b81",
         "character JSONL or partition drift",
     )
+    admission = fetch.latin_input()
     require(
-        rows == [characters.row_of(r) for r in fetch.latin_records()]
+        rows
+        == [
+            characters.row_of(r, admission.collator.weights(r.code_point))
+            for r in admission.characters
+        ]
         and db.ids == [r["record_id"] for r in rows]
         and all(db.row_of(r["record_id"]) == i for i, r in enumerate(rows))
         and db.fetch(range(len(rows))) == dict(enumerate(rows)),
         "projection, ids or locators disagree with the joined records",
     )
     refuses(db.row_of, "U+2065", error=KeyError)
+    check_uca_order(db, rows, admission.collator)
     for name in db.table.indexed:
         counts = Counter(r[name] for r in rows)
         groups, scanned = analytics.group_counts(db, name)
@@ -1476,6 +1493,8 @@ def check_build(directory: Path):
         ),
         (["code_point>=127", "code_point<=128"], lambda r: 127 <= r["code_point"] <= 128),
         (["ideographic=1"], lambda r: r["ideographic"] == "1"),
+        (["uca_variable=1"], lambda r: r["uca_variable"] == "1"),
+        (["uca_primary>=9196", "uca_primary<=9196"], lambda r: r["uca_primary"] == 9196),
         (["numeric_num=?"], lambda r: r["numeric_num"] is not None),
         (["numeric_den!=?"], lambda r: r["numeric_den"] is None),
         (["numeric_num<=0"], lambda r: r["numeric_num"] == 0),
@@ -1552,6 +1571,48 @@ def check_build(directory: Path):
     )
 
 
+def check_legacy_generation(root: Path, data: Path):
+    """Recover the UC-3b bytes from the common columns and compare its known full digest."""
+    key = "g-ed4dcc5d97f5f791"
+    path = root / key
+    old = path / "data"
+    (old / "chunks").mkdir(parents=True)
+    digest = hashlib.sha256()
+    for part in catalog.chunk_files(data / "chunks"):
+        with (old / "chunks" / part.name).open("wb") as stream:
+            for line in part.read_bytes().splitlines():
+                row = {k: v for k, v in json.loads(line).items() if not k.startswith("uca_")}
+                raw = (blocks.canonical_json(row) + "\n").encode()
+                stream.write(raw)
+                digest.update(raw)
+    table = characters.LEGACY_TABLE
+    built = catalog.build(old / "chunks", table=table)
+    publication = catalog.write(built, old / "catalog")
+    receipt = build_unicode.catalog_receipt(publication, 2285, digest.hexdigest())
+    generation._write(old / "manifest.json", receipt)
+    shutil.copyfile(data / "LICENSE", old / "LICENSE")
+    (old / "pins").mkdir()
+    pins = []
+    for name in fetch.BASE_PROFILES:
+        pin = f"pins/{name}.json"
+        shutil.copyfile(data / pin, old / pin)
+        pins.append((old / pin).read_bytes())
+    db = build_unicode.open_characters(old, receipt, table=table)
+    generation._write(old / "profile.json", generation._profile(b"".join(pins), db, "latin-v1"))
+    original = "ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513"
+    generation._write(
+        path / "manifest.json",
+        dict(schema=generation.SCHEMA, generation_id=key, digest=original, parent=None),
+    )
+    with patch.dict(fetch.ROOTS, clear=True):
+        replay = generation.open_generation(root, key, expected_digest=original)
+        require(
+            len(replay.catalog.table.columns) == 32
+            and "uca_primary" not in replay.catalog.table.by_name,
+            "legacy projection changed",
+        )
+
+
 def check_generation(directory: Path):
     """A pin-only publication and a changing row are different witnesses."""
     root = directory / "generations"
@@ -1562,14 +1623,14 @@ def check_generation(directory: Path):
     data = first_dir / "data"
     require(
         first.parent is None
-        and first.digest == "ed4dcc5d97f5f79134f0d21854e0386da061fe14c2d95c3090716d38937f8513"
-        and first.generation_id == "g-ed4dcc5d97f5f791"
-        and first.pins_sha256 == "a58a5f1222b41266635cac9ed085f485d224b49096f8b4ddd89a00c390471677"
-        and first.catalog.set_dir.name == "81dba1c688efe56cf1951144d6857d9d"
+        and first.digest == "19e012f4af1037bea3fc5438995efade5d4018efb8fe8b66cd59f7421717d972"
+        and first.generation_id == "g-19e012f4af1037be"
+        and first.pins_sha256 == "3dfa6cd50abf701dafabb5d563ab587291c919fbbb29b1d48c06206b9456d42f"
+        and first.catalog.set_dir.name == "b3f887e7e97df2d23da5a4c43e0cb1fe"
         and current.read_bytes() == (first.generation_id + "\n").encode(),
         "host-dependent generation, pins or catalog",
     )
-    # An explicit profile pins all seven receipts in declaration order.
+    # An explicit profile pins all nine receipts in declaration order.
     for name in fetch.LATIN_PROFILES:
         path = fetch.ROOTS[name]
         require(
@@ -1578,6 +1639,7 @@ def check_generation(directory: Path):
         )
     again = generation.publish(directory / "independent")
     require(again.digest == first.digest, "generation depends on checkout or clock")
+    check_legacy_generation(directory / "independent", data)
     # The short id alone cannot enforce the full digest.
     outer = first_dir / history.MANIFEST_FILE
     valid = outer.read_bytes()
@@ -1738,6 +1800,7 @@ def check_generation(directory: Path):
 
     for field, value in (
         ("profile", "future"),
+        ("profile", "latin-v1"),
         ("ucd_version", "18.0.0"),
         ("order_by", "record_id"),
         ("columns_sha256", "0" * 64),
@@ -1747,6 +1810,8 @@ def check_generation(directory: Path):
         readdress(partial(wrong_profile, field, value))
     readdress(lambda copy: shutil.copyfile(saved / "pins/aliases.json", copy / "pins/aliases.json"))
     readdress(lambda copy: (copy / "extra").touch())
+    readdress(lambda copy: (copy / "pins/collation.json").unlink())
+    readdress(lambda copy: (copy / "pins/normalization.json").unlink())
     readdress(lambda copy: (copy / "LICENSE").write_bytes(b"wrong notice\n"))
     readdress(lambda copy: (copy / "catalog/CURRENT").write_bytes(b"../escape\n"))
     readdress(lambda copy: (copy / "chunks/000000.chunks.jsonl").unlink())
@@ -1846,6 +1911,194 @@ def check_normalize(directory: Path):
     require(engine.normalize("NFD", run + "\u0323") == "\u0323" + run, "long leading run")
 
 
+def check_collation_pins(directory: Path):
+    raw, files = fetch.verified(profile="collation")
+    require(files["LICENSE"] == fetch.verified()[1]["LICENSE"], "wrong UCA notice")
+    root = directory / "uca"
+    shutil.copytree(fetch.ROOTS["collation"], root)
+    manifest = json.loads(raw)
+    for name in files:
+        for part in fetch.parts(name):
+            path = root / part
+            data = path.read_bytes()
+            path.unlink()
+            refuses(fetch.verified, root, "collation")
+            path.write_bytes(data[:-2] + b"!\n")
+            refuses(fetch.verified, root, "collation")
+            path.write_bytes(data)
+    (root / "extra").touch()
+    refuses(fetch.verified, root, "collation")
+    (root / "extra").unlink()
+    for name, old, new in (
+        (collate.ALLKEYS, b"[*0201.", b"[!0201."),
+        (fetch.SHORT[0], b"0338 0334\n", b"0338 033X\n"),
+        (fetch.SHORT[1], b"UCA Version: 17", b"UCA Version: 16"),
+    ):
+        path = root / fetch.parts(name)[0]
+        data = path.read_bytes()
+        require(old in data, f"{name}: missing source mutation")
+        path.write_bytes(data.replace(old, new, 1))
+        bad = json.loads(raw)
+        bad["files"][name]["sha256"] = hashlib.sha256(files[name].replace(old, new, 1)).hexdigest()
+        (root / fetch.MANIFEST).write_bytes(json.dumps(bad).encode() + b"\n")
+        refuses(fetch.verified, root, "collation")
+        path.write_bytes(data)
+    for field, value in (("url", "other"), ("bytes", 0), ("sha256", "0")):
+        bad = json.loads(raw)
+        bad["archive"][field] = value
+        refuses(fetch.pins, json.dumps(bad).encode(), "collation")
+
+    # A synthetic ZIP exercises the same bounded reader without vendoring the container.
+    def pack(names):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as z:
+            for name in names:
+                z.writestr("CollationTest/" + name, files[name])
+        data = stream.getvalue()
+        pin = dict(manifest["archive"], bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        return data, dict(manifest, archive=pin)
+
+    refuses(fetch.short_members, *pack(fetch.SHORT[:1]))
+    data, pins = pack(fetch.SHORT)
+    refuses(fetch.short_members, data[:-1] + b"!", pins)
+    wrong = json.loads(json.dumps(pins))
+    wrong["files"][fetch.SHORT[0]]["sha256"] = "0" * 64
+    refuses(fetch.short_members, data, wrong)
+    (root / fetch.MANIFEST).write_bytes(json.dumps(pins).encode() + b"\n")
+    out = directory / "reproduced"
+    with patch.dict(fetch.ROOTS, collation=root):
+        with patch.object(fetch, "download", side_effect=[data, ValueError("interrupted")]):
+            refuses(fetch.reproduce, out, "collation")
+            require(not out.exists(), "partial UCA profile")
+        with patch.object(
+            fetch,
+            "download",
+            side_effect=lambda name, pin, spec: data if name == fetch.ARCHIVE else files[name],
+        ):
+            fetch.reproduce(out, "collation")
+        require(fetch.verified(out, "collation")[1] == files, "UCA reproduction drift")
+
+    for old, new in (
+        (b"@version 17", b"@version 16"),
+        (b"FB03 # Khitan", b"FB02 # Khitan"),
+        (b"\n0000  ;", b"\n0001  ;"),
+        (b"\n0001  ;", b"\nD800  ;"),
+        (b"\n0001  ;", b"\n0001  :"),
+        (b".0000.0000]", b".0000.00X0]"),
+        (b".0000.0000]", b".0000.0000]junk"),
+    ):
+        original = files[collate.ALLKEYS]
+        require(old in original, "missing allkeys mutation")
+        refuses(collate.parse, original.replace(old, new, 1))
+    try:
+        collate.parse(files[collate.ALLKEYS].replace(b"[*0201.", b"[*020X.", 1))
+    except ValueError as error:
+        require(str(error).startswith("allkeys.txt:504: byte 13:"), "wrong DUCET byte location")
+    else:
+        raise ValueError("non-hex DUCET primary accepted")
+
+
+def check_collate(directory: Path):
+    engine = collate.build()
+    Element = collate.Element
+    for point, hi, lo in (
+        (0x4E00, 0xFB40, 0xCE00),
+        (0xFA0E, 0xFB41, 0xFA0E),
+        (0x3400, 0xFB80, 0xB400),
+        (0x20000, 0xFB84, 0x8000),
+        (0x323B0, 0xFB86, 0xA3B0),
+        (0x17000, 0xFB00, 0x8000),
+        (0x18D00, 0xFB00, 0x9D00),
+        (0x18800, 0xFB01, 0x8000),
+        (0x18D80, 0xFB01, 0x8580),
+        (0x1B170, 0xFB02, 0x8000),
+        (0x18B00, 0xFB03, 0x8000),
+        (0x18CD6, 0xFBC3, 0x8CD6),
+        (0x1B2FC, 0xFBC3, 0xB2FC),
+        (0x0378, 0xFBC0, 0x8378),
+        (0x10FFFF, 0xFBE1, 0xFFFF),
+    ):
+        expected = (Element(hi, 32, 2), Element(lo, 0, 0))
+        require(
+            engine.implicit(point) == expected == engine.elements(chr(point)),
+            f"U+{point:04X} implicit weights",
+        )
+        if chr(point) not in engine.table.entries:
+            require(
+                engine.weights(point).primary == (hi << 16) | lo, f"U+{point:04X} packed primary"
+            )
+    refuses(engine.implicit, -1)
+    refuses(engine.implicit, 0x110000)
+    refuses(engine.sort_key, "\ud800")
+    refuses(engine.sort_key, b"abc", error=TypeError)
+    files = fetch.verified(profile="collation")[1]
+    for name in reversed(fetch.SHORT):
+        collate.check_suite(engine, name, files[name])
+    require(
+        engine.sort_key("") == (0, 0) and engine.sort_key("", shifted=True) == (0, 0, 0),
+        "empty levels",
+    )
+    require(
+        engine.elements("\u0fb2\u0f71\u0f80")
+        == engine.elements("\u0fb2\u0f81")
+        == (Element(0x3855, 32, 2),)
+        and engine.elements("\u0fb2\u0334\u0f80") == (Element(0x3854, 32, 2), Element(0, 74, 2))
+        and engine.elements("\u0fb2\u0f7a\u0f80")
+        == tuple(Element(p, 32, 2) for p in (0x3837, 0x3858, 0x3850)),
+        "longest, discontiguous or blocked Tibetan contraction",
+    )
+    require(
+        engine.sort_key("æ") == (0x23EC, 0x2453, 0, 32, 0x11F, 32, 0, 4, 4, 4)
+        and engine.sort_key("a")
+        < engine.sort_key("A")
+        < engine.sort_key("Å")
+        == engine.sort_key("A\u030a")
+        and engine.sort_key("a ") != engine.sort_key("a")
+        and engine.sort_key("A \u0301a", shifted=True)
+        == (0x23EC, 0x23EC, 0, 32, 32, 0, 8, 2, 0, 0xFFFF, 0x209, 0xFFFF),
+        "expansion, canonical equivalence or shifted variable run",
+    )
+
+
+def check_uca_order(db, rows, engine):
+    """Compare actual ORDER BY groups with full L1 keys, including every pair across ties."""
+    selection = relational.resolve_selection(db, [])
+    ordered = relational.ordered_rows(db, selection, "uca_primary", False)
+    require(
+        ordered == sorted(range(len(rows)), key=lambda i: rows[i]["uca_primary"]),
+        "uca_primary index order",
+    )
+    groups = {}
+    for i in ordered:
+        row = rows[i]
+        text = chr(row["code_point"])
+        key = engine.sort_key(text)
+        level = key[: key.index(0)]
+        elements = engine.elements(text)
+        p = row["uca_primary"]
+        require(
+            p == (level[0] if level else 0)
+            and row["uca_secondary"] == elements[0].secondary
+            and row["uca_tertiary"] == elements[0].tertiary
+            and row["uca_variable"] == ("1" if any(e.variable for e in elements) else "0"),
+            f"{row['record_id']}: collation projection drift",
+        )
+        groups.setdefault(p, []).append(level)
+    # Adjacent extrema suffice by transitivity. Within a first-primary tie,
+    # expansions may differ and row order deliberately breaks the tie.
+    previous = ()
+    for values in groups.values():
+        require(previous <= min(values), "uca_primary inverts a level-1 key")
+        previous = max(values)
+    require(
+        len(groups) == 1265 and len(groups[0]) == 184 and len(set(groups[0x23EC])) > 1,
+        "lost primary ties",
+    )
+    print(
+        f"DUCET catalog: {len(ordered)} rows, {len(groups)} primary groups, {len(groups[0])} primary ignorables"
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -1872,10 +2125,12 @@ CHECKS = {
     "records": check_records,
     "schema": check_schema,
     "character-order": check_order,
-    "build": check_build,
-    "generation": check_generation,
     "normalization-pins": check_normalization_pins,
     "normalize": check_normalize,
+    "collation-pins": check_collation_pins,
+    "build": check_build,
+    "collate": check_collate,
+    "generation": check_generation,
     "langref": check_langref,
 }
 
