@@ -1,0 +1,405 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_pkix:test_a_ber_only_spelling_is_refused_in_a_certificate",
+  "bcir.tests.test_pkix:test_a_valid_path_verifies_every_signature_and_names_its_provider",
+  "bcir.tests.test_pkix:test_ci_runs_the_suites_with_openssl_required",
+  "bcir.tests.test_pkix:test_each_rule_of_section_6_1_refuses_with_its_code",
+  "bcir.tests.test_pkix:test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+  "bcir.tests.test_pkix:test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+  "bcir.tests.test_pkix:test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+  "bcir.tests.test_pkix:test_the_compiled_backend_reads_every_certificate_the_host_trusts",
+  "bcir.tests.test_pkix:test_the_end_entity_role_and_the_search_budget",
+  "bcir.tests.test_pkix:test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+  "bcir.tests.test_pkix:test_the_suite_verdicts_and_their_declared_subset",
+  "bcir.tests.test_pkix:test_the_valid_policy_tree_and_its_inhibitors"
+ ],
+ "faults": [
+  {
+   "label": "PX-1 a spelling that is not its value's DER read",
+   "old": "    if again != der:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_ber_only_spelling_is_refused_in_a_certificate",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-2 a PrintableString outside its character set read",
+   "old": "if kind == \"printable\" and not _PRINTABLE.match(text):",
+   "new": "if False:",
+   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-3 names compared with case",
+   "old": "    return text.lower() if text.isascii() else text\n",
+   "new": "    return text\n",
+   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-4 names compared with their white space",
+   "old": "    text = _WS.sub(\" \", text).strip(\" \")\n",
+   "new": "    text = text\n",
+   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-5 every name taken to lie within every base",
+   "old": "        return self.key[: len(base.rdns)] == base.key\n",
+   "new": "        return True\n",
+   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-6 a subjectAltName dNSName's syntax unchecked",
+   "old": "        return dns_name_ok(name.value, wildcard=True)\n",
+   "new": "        return True\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-7 an IP literal read as a DNS name",
+   "old": "    if all(label.isdigit() for label in labels):\n        return False  # an IP address literal is no DNS name\n",
+   "new": "",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-8 a wildcard admitted below the leftmost label",
+   "old": "    return all(_LDH_LABEL.match(label) for label in labels)\n",
+   "new": "    return all(_LDH_LABEL.match(label) or label == \"*\" for label in labels)\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-9 a duplicate extension read",
+   "old": "raise PkixError(\"profile\", f\"the extension {ext.oid} appears twice (\u00a74.2)\")",
+   "new": "pass",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-10 two different signature algorithm identifiers read",
+   "old": "    if outer != inner:\n        raise PkixError(\n            \"profile\", \"the certificate's two",
+   "new": "    if False:\n        raise PkixError(\n            \"profile\", \"the certificate's two",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-11 a critical AKI or SKI read",
+   "old": "        if oid_ in exts and exts[oid_].critical:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-12 a non-critical nameConstraints read",
+   "old": "    if NAME_CONSTRAINTS in exts and not exts[NAME_CONSTRAINTS].critical:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-13 keyCertSign without cA read",
+   "old": "if \"keyCertSign\" in cert.key_usage and cert.ca is not True:",
+   "new": "if False:",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-14 an Ed25519 key with encipherment read",
+   "old": "            and not cert.key_usage <= _SIGNING_ONLY\n",
+   "new": "            and False\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-15 an empty sequence of names read",
+   "old": "        raise PkixError(\"profile\", f\"{what} is an empty sequence of names\")\n",
+   "new": "        pass\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-16 an empty extKeyUsage read",
+   "old": "            raise PkixError(\"profile\", \"an empty extKeyUsage (\u00a74.2.1.12)\")\n",
+   "new": "            pass\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-17 a wildcard dNSName constraint read",
+   "old": "        if base.kind == \"dNSName\" and not (\n            base.value == \"\" or dns_name_ok(base.value, wildcard=False)\n        ):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-18 a non-contiguous IP mask read",
+   "old": "            if \"01\" in mask:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PX-19 an AKI without its keyIdentifier read",
+   "old": "        if \"keyIdentifier\" not in v:\n            raise PkixError",
+   "new": "        if False:\n            raise PkixError",
+   "expects": "test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-1 a certificate's signature unchecked",
+   "old": "        if verdict != \"ok\":\n            raise PathError(\n                verdict,",
+   "new": "        if False:\n            raise PathError(\n                verdict,",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-2 the validity period unchecked",
+   "old": "        if not cert.not_before <= when <= cert.not_after:\n            raise PathError(\"time\", f\"certificate {i}",
+   "new": "        if False:\n            raise PathError(\"time\", f\"certificate {i}",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-3 the validation time not floored to the second",
+   "old": "    return when.astimezone(datetime.UTC).replace(microsecond=0)\n",
+   "new": "    return when.astimezone(datetime.UTC)\n",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-4 name chaining unchecked",
+   "old": "        if not cert.issuer.matches(working_issuer):\n",
+   "new": "        if False:\n",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-5 the trust anchor's own checks skipped",
+   "old": "    _anchor_checks(anchor, when)\n",
+   "new": "",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-6 name constraints unchecked",
+   "old": "                problem = constraints.check(name)\n",
+   "new": "                problem = None\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-7 an excluded subtree ignored",
+   "old": "            if _within(name, base, excluded=True):\n",
+   "new": "            if False:\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-8 a permitted subtree ignored",
+   "old": "            if not any(_within(name, b, excluded=False) for b in same):\n",
+   "new": "            if False:\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-9 a DNS constraint matched across a label boundary",
+   "old": "    return base == \"\" or name == base or name.endswith(\".\" + base)\n",
+   "new": "    return base == \"\" or name == base or name.endswith(base)\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-10 a wildcard's exclusion read only for its whole space",
+   "old": "        return _dns_within(rest, base) or base.lower().partition(\".\")[2] == rest\n",
+   "new": "        return _dns_within(rest, base)\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-11 a host constraint read as a domain",
+   "old": "    return host == base\n",
+   "new": "    return host.endswith(base)\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-12 an incomparable form under an excluded constraint skipped",
+   "old": "            if base.kind != name.kind:\n                continue\n            if name.kind not in _COMPARABLE:\n",
+   "new": "            if base.kind != name.kind:\n                continue\n            if False:\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-13 the name-constraint work bound lifted",
+   "old": "            if work > MAX_CONSTRAINT_WORK:\n",
+   "new": "            if False:\n",
+   "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-14 the policy tree never pruned",
+   "old": "            tree = _prune(tree, i)\n        elif cert.policies is None:\n",
+   "new": "            pass\n        elif cert.policies is None:\n",
+   "expects": "test_the_valid_policy_tree_and_its_inhibitors",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-15 a certificate without policies keeps the tree",
+   "old": "        elif cert.policies is None:\n            tree = None\n",
+   "new": "        elif cert.policies is None:\n            tree = tree\n",
+   "expects": "test_the_valid_policy_tree_and_its_inhibitors",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-16 policy mapping applied under an inhibit",
+   "old": "        if policy_mapping > 0:\n",
+   "new": "        if True:\n",
+   "expects": "test_the_valid_policy_tree_and_its_inhibitors",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-17 a mapping of anyPolicy admitted",
+   "old": "                    if ANY_POLICY in (issuer_policy, subject_policy):\n",
+   "new": "                    if False:\n",
+   "expects": "test_the_valid_policy_tree_and_its_inhibitors",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-18 an issuer without cA admitted",
+   "old": "            if x509.BASIC_CONSTRAINTS not in cert.extensions or cert.ca is not True:\n",
+   "new": "            if False:\n",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-19 a pathLenConstraint ignored",
+   "old": "                if max_path_length <= 0:\n",
+   "new": "                if False:\n",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-20 an issuer without keyCertSign admitted",
+   "old": "            if cert.key_usage is not None and \"keyCertSign\" not in cert.key_usage:\n                raise PathError(\n                    \"key-usage\",",
+   "new": "            if False:\n                raise PathError(\n                    \"key-usage\",",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-21 an end entity's unknown critical extension ignored",
+   "old": "            if cert.unprocessed_critical:\n                raise PathError(\n                    \"critical-extension\", f\"the end entity:",
+   "new": "            if False:\n                raise PathError(\n                    \"critical-extension\", f\"the end entity:",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-22 a certificate without an AKI admitted",
+   "old": "        if cert.authority_key_id is None and not _self_signed(cert, working_key):\n",
+   "new": "        if False:\n",
+   "expects": "test_each_rule_of_section_6_1_refuses_with_its_code",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-23 a revoked serial number ignored",
+   "old": "        if cert.serial in crl.revoked:\n",
+   "new": "        if False:\n",
+   "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-24 a missing CRL tolerated where revocation is required",
+   "old": "        if inputs.revocation == \"required\":\n            raise PathError(\"revocation-unknown\"",
+   "new": "        if False:\n            raise PathError(\"revocation-unknown\"",
+   "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-25 a stale CRL used",
+   "old": "    if crl.next_update is not None and crl.next_update < when:\n",
+   "new": "    if False:\n",
+   "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-26 a CRL's signature unchecked",
+   "old": "        if verdict == \"ok\":\n            if issuer.key_usage",
+   "new": "        if True:\n            if issuer.key_usage",
+   "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-27 a CRL without a cRLNumber used",
+   "old": "    if crl.number is None:\n",
+   "new": "    if False:\n",
+   "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-28 a delta CRL ignored rather than failed closed",
+   "old": "    if any(c.delta for c in candidates) or (x509.FRESHEST_CRL in cert.extensions):\n",
+   "new": "    if False:\n",
+   "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-29 an intermediate's extKeyUsage not nested",
+   "old": "                inputs.purpose is not None\n                and cert.ext_key_usage is not None\n",
+   "new": "                False\n                and cert.ext_key_usage is not None\n",
+   "expects": "test_the_end_entity_role_and_the_search_budget",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-30 a wildcard matching across labels",
+   "old": "        return bool(head) and rest == pattern[2:]\n",
+   "new": "        return name.endswith(pattern[1:])\n",
+   "expects": "test_the_end_entity_role_and_the_search_budget",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-31 the end entity's extKeyUsage unchecked",
+   "old": "        if role.purpose not in cert.ext_key_usage and ANY_EKU not in cert.ext_key_usage:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_end_entity_role_and_the_search_budget",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PS-1 an accepted invalid case not a finding",
+   "old": "        if not v.agrees:\n            kind =",
+   "new": "        if not v.agrees and not v.got:\n            kind =",
+   "expects": "test_the_suite_verdicts_and_their_declared_subset",
+   "path": "bcir/pkix/suites.py"
+  },
+  {
+   "label": "PS-2 a divergence that agrees not a finding",
+   "old": "            if v.agrees:\n                findings.append",
+   "new": "            if False:\n                findings.append",
+   "expects": "test_the_suite_verdicts_and_their_declared_subset",
+   "path": "bcir/pkix/suites.py"
+  },
+  {
+   "label": "PS-3 an invalid PKITS path accepted outside the subset unreported",
+   "old": "            if v.got and not v.expected and v.suite == \"pkits\":\n",
+   "new": "            if False:\n",
+   "expects": "test_the_suite_verdicts_and_their_declared_subset",
+   "path": "bcir/pkix/suites.py"
+  },
+  {
+   "label": "PS-4 any refusal code taken for an unsupported PKITS test",
+   "old": "v.code not in _PKITS_REFUSAL_CODES",
+   "new": "False",
+   "expects": "test_the_suite_verdicts_and_their_declared_subset",
+   "path": "bcir/pkix/suites.py"
+  },
+  {
+   "label": "PS-5 a feature exclusion dropped",
+   "old": "        scope = next(\n            (EXCLUDED_FEATURES[f] for f in sorted(features) if f in EXCLUDED_FEATURES), None\n        )\n",
+   "new": "        scope = None\n",
+   "expects": "test_the_suite_verdicts_and_their_declared_subset",
+   "path": "bcir/pkix/suites.py"
+  }
+ ]
+}

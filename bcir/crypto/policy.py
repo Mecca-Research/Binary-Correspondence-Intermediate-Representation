@@ -190,8 +190,8 @@ def algorithm(name: str) -> Algorithm:
 class KeyPolicy:
     """What a provider may be asked to do. Checked before any backend sees a key.
 
-    The defaults are BCIR's production policy: RSA moduli of 2048 to 8192 bits with a FIPS
-    186-5 public exponent (odd, above 2^16, below 2^256); 96-bit AEAD nonces and full 128-bit
+    The defaults are BCIR's production policy: RSA moduli of 2048 to 8192 bits, a whole number of
+    octets, with a FIPS 186-5 public exponent (odd, above 2^16, below 2^256); 96-bit AEAD nonces and full 128-bit
     tags; PSS salts no longer than the digest, with MGF1 over the message digest; and every
     input bounded at entry by `max_input`.
     """
@@ -226,7 +226,7 @@ class KeyPolicy:
         bits = n.bit_length()
         if n <= 0 or n % 2 == 0:
             raise CryptoError("invalid-key", "an RSA modulus is odd and positive")
-        if not self.rsa_min_bits <= bits <= self.rsa_max_bits:
+        if not self.rsa_min_bits <= bits <= self.rsa_max_bits or bits % 8:
             raise CryptoError(
                 "policy",
                 f"an RSA modulus of {bits} bits is outside {self.rsa_min_bits}..{self.rsa_max_bits}",

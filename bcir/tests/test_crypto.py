@@ -118,6 +118,7 @@ def test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field()
     n2048 = (1 << 2047) | 1
     assert _code(p.admit_rsa, n2048, 65537) == "ok"
     assert _code(p.admit_rsa, (1 << 1023) | 1, 65537) == "policy"
+    assert _code(p.admit_rsa, (1 << 2051) | 1, 65537) == "policy"  # 2052 bits: not whole octets
     assert _code(p.admit_rsa, (1 << 9000) | 1, 65537) == "policy"
     assert _code(p.admit_rsa, n2048, 3) == "policy"
     assert _code(p.admit_rsa, n2048, 65536) == "policy"

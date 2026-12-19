@@ -289,6 +289,35 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-20: X.509 and PKIX path validation** (`bcir/pkix/`).
+  - **Read by the compiled backend.** RFC 5912's seven PKIX modules, from IF-1's corpus under its
+    pins, decode certificates and CRLs under DER. Each is re-encoded, so a BER-only spelling is
+    refused whatever the decoder tolerated. The host's whole trust store reads, each certificate to
+    its own octets. RFC 5280's profile is checked with a reason per refusal. Rules that bind the
+    CA and that §4 asks users to tolerate (a serial number of zero, a GeneralizedTime before 2050)
+    are notes, as NIST's PKITS requires. Names compare ASCII-first, as §7.1 asks.
+  - **§6.1 whole:**
+    - signatures through IF-19's providers, each a `Verified` in the result;
+    - the valid-policy tree with mappings and the three inhibit counters;
+    - name constraints over every name form, refusing a constrained form it cannot compare, with
+      OpenSSL's bound on their work;
+    - the CA, path-length and key-usage rules, and critical extensions.
+  - **Revocation.** CRLs (§6.3) with distribution-point scope, and signers of their own with paths
+    of their own to the same anchor. Delta and indirect CRLs are refused, fail closed.
+  - **Path building** inside a work budget. The server and client checks: RFC 6125 names, and EKU
+    nesting as Go, NSS and webpki apply it.
+  - **The gate** (`tools/pkix/conformance.py`). x509-limbo, certvalidator's PKITS table and pyca's
+    PKITS data are fetched by pin and held to one digest. limbo: 9,780 of 9,780 cases in the
+    declared subset, 8,844 of them rejections. PKITS: 232 of 232, 137 of them rejections.
+    - Outside the subset, by name and with reasons:
+      - 14 limbo divergences: two contradicted by PKITS or by another limbo case, twelve resting on
+        the CA/Browser Forum's rules;
+      - 15 PKITS tests refused as unsupported.
+    - The runs found:
+      - certvalidator's table leaves the anchor's CRL implicit;
+      - PKITS and limbo disagree on non-critical policyConstraints (PKITS kept);
+      - limbo's pathological pools needed the search budget and OpenSSL's name-constraint bound.
+  - **Faults.** `pkix.json` (55); `crypto.json` gains CF-33 for the RSA policy's whole-octet rule.
 - **2026-12-19 — IF-19: the cryptographic provider contract** (`bcir/crypto/`, Stage E's first slice).
   - **The registry and the policy.** Every algorithm a provider may run is named once: digests
     (SHA-2, SHA-3), HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519, ECDSA P-256/P-384,

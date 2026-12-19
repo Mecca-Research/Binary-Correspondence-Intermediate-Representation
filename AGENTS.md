@@ -50,7 +50,8 @@ IF-6 and IF-7 have landed too. ABNF (IF-12) has landed as the ten slices of the 
 IF-15 (CBOR, CDDL), IF-16 (Protocol Buffers), IF-17 (XML 1.0) and IF-18 (MessagePack, SDXF) have
 landed in `bcir/formats/`, and IF-11 (the contract registry and native BCIR JSON frontend) in
 `bcir/contract/`; Stage E's IF-19 (the cryptographic provider contract, `bcir/crypto/`, gated by
-`tools/crypto/vectors.py` and `tools/crypto/constant_time.py`) has landed too; IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+`tools/crypto/vectors.py` and `tools/crypto/constant_time.py`) has landed too, and IF-20 (X.509 and PKIX path
+validation, `bcir/pkix/`, gated by `tools/pkix/conformance.py` over x509-limbo and NIST PKITS); IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
