@@ -22,13 +22,22 @@ from cryptography.hazmat.primitives import padding as block_padding
 from cryptography.hazmat.primitives.asymmetric import (
     ec,
     ed25519,
-    mldsa,
-    mlkem,
     padding,
     rsa,
     utils,
     x25519,
 )
+
+# ML-KEM and ML-DSA came to pyca/cryptography after the rest; an older release (a distribution's,
+# say) serves every other family, and the provider then declares neither (`algorithms`).
+try:
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+except ImportError:
+    mlkem = None
+try:
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+except ImportError:
+    mldsa = None
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 

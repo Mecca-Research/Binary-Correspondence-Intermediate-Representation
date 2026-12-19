@@ -223,7 +223,7 @@ def test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hol
     if not _PYCA:
         return
     from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, mlkem, rsa, x25519
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa, x25519
 
     der_of = lambda k: k.private_bytes(
         serialization.Encoding.DER,
@@ -236,9 +236,14 @@ def test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hol
         ec.generate_private_key(ec.SECP384R1()),
         ed25519.Ed25519PrivateKey.generate(),
         x25519.X25519PrivateKey.generate(),
-        mldsa.MLDSA44PrivateKey.generate(),
-        mlkem.MLKEM768PrivateKey.generate(),
     ]
+    # ML-DSA and ML-KEM wherever this pyca/cryptography has them (an older one lacks both)
+    try:
+        from cryptography.hazmat.primitives.asymmetric import mldsa, mlkem
+    except ImportError:
+        pass
+    else:
+        made += [mldsa.MLDSA44PrivateKey.generate(), mlkem.MLKEM768PrivateKey.generate()]
     for k in made:
         der = der_of(k)
         assert keys.write_pkcs8(keys.read_pkcs8(der)) == der, type(k).__name__
