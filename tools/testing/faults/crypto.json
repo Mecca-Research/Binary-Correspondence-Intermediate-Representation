@@ -1,0 +1,251 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_crypto:_CC",
+  "--require",
+  "bcir.tests.test_crypto:_PYCA",
+  "--require",
+  "bcir.tests.test_crypto:_VALGRIND",
+  "bcir.tests.test_crypto:test_a_verification_names_the_provider_and_the_policy",
+  "bcir.tests.test_crypto:test_bcir_own_units_equal_every_reference_provider",
+  "bcir.tests.test_crypto:test_ci_runs_the_vector_and_constant_time_gates_with_every_provider_required",
+  "bcir.tests.test_crypto:test_ecdsa_signatures_are_read_in_der_only",
+  "bcir.tests.test_crypto:test_every_available_provider_gives_the_standards_known_answers",
+  "bcir.tests.test_crypto:test_the_constant_time_harness_runs_every_path_and_knows_its_answers",
+  "bcir.tests.test_crypto:test_the_contract_fails_closed_around_any_backend",
+  "bcir.tests.test_crypto:test_the_core_imports_nothing_hosted",
+  "bcir.tests.test_crypto:test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+  "bcir.tests.test_crypto:test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+  "bcir.tests.test_crypto:test_the_registry_names_each_algorithm_once_with_its_kind_oid_and_standard",
+  "bcir.tests.test_crypto:test_the_vector_verdicts_fail_closed",
+  "bcir.tests.test_crypto:test_wycheproof_and_acvp_documents_read_into_cases_that_run"
+ ],
+ "faults": [
+  {
+   "label": "CF-1 an RSA modulus below the floor admitted",
+   "old": "if not self.rsa_min_bits <= bits <= self.rsa_max_bits:",
+   "new": "if bits > self.rsa_max_bits:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-2 a small RSA exponent admitted",
+   "old": "if e % 2 == 0 or e < self.rsa_min_exponent or e.bit_length() > self.rsa_max_exponent_bits:",
+   "new": "if e % 2 == 0:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-3 any AEAD nonce length admitted",
+   "old": "if len(nonce) not in self.aead_nonce_sizes:",
+   "new": "if False:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-4 MGF1 over another digest admitted",
+   "old": "if mgf_digest != alg.digest:",
+   "new": "if False:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-5 a PSS salt longer than the digest admitted",
+   "old": "if not 0 <= salt_length <= DIGEST_SIZE[alg.digest]:",
+   "new": "if salt_length < 0:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-6 the policy's allowed set ignored",
+   "old": "if name not in self.allowed:",
+   "new": "if False:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-7 the input bound not enforced at entry",
+   "old": "if len(item) > self.max_input:",
+   "new": "if False:",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-8 the policy digest blind to a field",
+   "old": "record = dataclasses.asdict(self)",
+   "new": "record = {k: v for k, v in dataclasses.asdict(self).items() if k != 'max_input'}",
+   "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
+   "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-9 an untranslated backend failure escapes the envelope",
+   "old": "raise CryptoError(\"provider-error\", f\"{type(exc).__name__}: {exc}\") from None",
+   "new": "raise",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-10 a truthy non-True verdict accepted as a verification",
+   "old": "if ok is not True:",
+   "new": "if not ok:",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-11 a backend's output length unchecked",
+   "old": "if size is not None and len(out) != size:",
+   "new": "if False:",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-12 an all-zero X25519 secret accepted",
+   "old": "if not any(shared):",
+   "new": "if False:",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-13 a long-form DER length for a short length accepted",
+   "old": "if value < 0x80 or (count == 2 and value < 0x100):",
+   "new": "if False:",
+   "expects": "test_ecdsa_signatures_are_read_in_der_only",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-14 a negative INTEGER accepted",
+   "old": "if body[0] & 0x80:",
+   "new": "if False:",
+   "expects": "test_ecdsa_signatures_are_read_in_der_only",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-15 a non-minimal INTEGER accepted",
+   "old": "if length > 1 and body[0] == 0 and not body[1] & 0x80:",
+   "new": "if False:",
+   "expects": "test_ecdsa_signatures_are_read_in_der_only",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-16 octets after the second INTEGER accepted",
+   "old": "    if at != len(sig):\n",
+   "new": "    if False:\n",
+   "expects": "test_ecdsa_signatures_are_read_in_der_only",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-17 r or s outside [1, n-1] accepted",
+   "old": "if not (0 < r < order and 0 < s < order):",
+   "new": "if False:",
+   "expects": "test_ecdsa_signatures_are_read_in_der_only",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-18 a sealed text shorter than its tag passed to the backend",
+   "old": "if len(sealed) < self.policy.aead_tag_size:",
+   "new": "if False:",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-19 an ML-DSA context past 255 octets reaches the backend",
+   "old": "if alg.name.startswith(\"ml-dsa\") and len(context) > 255:",
+   "new": "if False:",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-20 HKDF past 255 blocks",
+   "old": "if not 0 < length <= 255 * size:",
+   "new": "if not 0 < length:",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-21 a truncated MAC tag accepted",
+   "old": "if len(tag) != len(expected) or not _hmac.compare_digest(expected, bytes(tag)):",
+   "new": "if not _hmac.compare_digest(expected[: len(tag)], bytes(tag)):",
+   "expects": "test_the_contract_fails_closed_around_any_backend",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-22 an accepted invalid vector passes",
+   "old": "return Outcome(case, \"fail\", \"accepted-invalid\")",
+   "new": "return Outcome(case, \"pass\", \"accepted-invalid\")",
+   "expects": "test_the_vector_verdicts_fail_closed",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-23 any refusal of a valid vector passes as policy",
+   "old": "if exc.code == \"policy\":",
+   "new": "if True:",
+   "expects": "test_the_vector_verdicts_fail_closed",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-24 a wrong output on an acceptable vector passes",
+   "old": "    return Outcome(case, \"fail\", \"wrong-output\")\n",
+   "new": "    return Outcome(case, \"pass\", \"wrong-output\")\n",
+   "expects": "test_the_vector_verdicts_fail_closed",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-25 an unsupported algorithm run anyway",
+   "old": "if not provider.supports(case.algorithm):",
+   "new": "if False:",
+   "expects": "test_the_vector_verdicts_fail_closed",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-26 every SHA-2 Monte Carlo test read as the alternate one",
+   "old": "alternate = group.get(\"mctVersion\") == \"alternate\"",
+   "new": "alternate = True",
+   "expects": "test_wycheproof_and_acvp_documents_read_into_cases_that_run",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-27 SHA-384 taken for SHA-3 by its prefix",
+   "old": "if alg.startswith(\"sha3-\"):",
+   "new": "if alg.startswith(\"sha3\"):",
+   "expects": "test_wycheproof_and_acvp_documents_read_into_cases_that_run",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-28 the oracle's Ed25519 verdict ignored",
+   "old": "return _ed25519.verify(bytes(public), message, signature) is True",
+   "new": "return True",
+   "expects": "test_a_verification_names_the_provider_and_the_policy",
+   "path": "bcir/crypto/intree.py"
+  },
+  {
+   "label": "CF-29 OpenSSL's tag refusal left untranslated",
+   "old": "except InvalidTag:",
+   "new": "except KeyError:",
+   "expects": "test_every_available_provider_gives_the_standards_known_answers",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-30 r and s swapped on the way to OpenSSL",
+   "old": "key.verify(ecdsa_der_encode(r, s), message",
+   "new": "key.verify(ecdsa_der_encode(s, r), message",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-31 the C rail accepts S past L",
+   "old": "if (!below_l(signature + 32)) return 0;",
+   "new": "if (!below_l(signature + 32) && 0) return 0;",
+   "expects": "test_bcir_own_units_equal_every_reference_provider",
+   "path": "runtime/c/bcir_ed25519.c"
+  },
+  {
+   "label": "CF-32 the C rail's comparison exits early on a secret",
+   "old": "for (size_t i = 0; i < n; ++i) difference |= (uint8_t)(a[i] ^ b[i]);",
+   "new": "for (size_t i = 0; i < n; ++i) { if (a[i] != b[i]) return 0; }",
+   "expects": "test_the_constant_time_harness_runs_every_path_and_knows_its_answers",
+   "path": "runtime/c/bcir_sha256.c"
+  }
+ ]
+}

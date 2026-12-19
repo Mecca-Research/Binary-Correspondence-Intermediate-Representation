@@ -1293,6 +1293,72 @@ jobs:
       - name: The suite leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  crypto-providers:
+    # IF-19: Wycheproof and NIST ACVP vectors on every provider -- OpenSSL through
+    # pyca/cryptography, HACL* as CPython 3.15 builds it in (SHA-2, SHA-3 and HMAC), and BCIR's own
+    # SHA-256, HMAC-SHA256 and Ed25519 on both rails -- fetched by commit and held to one digest,
+    # then the constant-time gate over every in-tree secret path (valgrind secret taint and a
+    # dudect-style t-test). The one job that installs the providers and valgrind, so every
+    # provider and the taint run are required here (L2); test_crypto holds this job to it.
+    name: Cryptographic providers (IF-19, Wycheproof + ACVP, constant time)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15 (HACL*'s HMAC is CPython 3.14's and later)
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Harden apt (timeouts + retries; drop slow ESM/Pro sources)
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*ubuntu-pro* /etc/apt/sources.list.d/*esm* /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure* 2>/dev/null || true
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Languages "none";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99ci-fast >/dev/null
+
+      - name: Install valgrind (memcheck and its client-request header)
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: valgrind
+          version: crypto-${{ runner.arch }}-v1
+
+      - name: Install the hosted reference provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/crypto-venv
+          build/crypto-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Restore the pinned vectors
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/crypto-vectors
+          key: crypto-vectors-cb2308fa39a7451e03405ef4796d62dc9924d82d-c719d09ba78c58c8a2083f0967c23fafb2e088bc-v1
+
+      - name: Fetch Wycheproof and ACVP at their pinned commits (refused unless the digest is the pinned one)
+        run: build/crypto-venv/bin/python tools/crypto/vectors.py --fetch build/crypto-vectors
+
+      - name: Every vector on every provider, and the in-tree units against the references
+        run: >-
+          build/crypto-venv/bin/python tools/crypto/vectors.py --run build/crypto-vectors
+          --require openssl,hacl,intree-c,intree-python --json-out build/crypto-vectors-report.json
+
+      - name: Constant time on every in-tree secret path (valgrind taint required, then dudect)
+        run: build/crypto-venv/bin/python tools/crypto/constant_time.py --require-valgrind --json-out build/constant-time-report.json
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-crypto-reports
+          path: |
+            build/crypto-vectors-report.json
+            build/constant-time-report.json
+          if-no-files-found: warn
+
+      - name: The gates leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   mlir-rail-validate:
     name: BCIR MLIR rail (LLVM ${{ matrix.llvm }})
     runs-on: ubuntu-24.04

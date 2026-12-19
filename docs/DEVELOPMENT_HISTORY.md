@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-19: the cryptographic provider contract** (`bcir/crypto/`, Stage E's first slice).
+  - **The registry and the policy.** Every algorithm a provider may run is named once: digests
+    (SHA-2, SHA-3), HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519, ECDSA P-256/P-384,
+    RSA-PSS and PKCS #1 v1.5, ML-DSA and ML-KEM, each with its OID and standard. The key policy:
+    RSA moduli of 2048 to 8192 bits with a FIPS 186-5 exponent, 96-bit AEAD nonces and full tags,
+    PSS salts no longer than the digest with MGF1 over it, and every input bounded at entry. Its
+    digest covers every field and is recorded with each verification.
+  - **The contract.** Every public method admits the algorithm, checks each length and range the
+    algorithm defines, and only then calls the backend. A failure the adapter did not translate is
+    `provider-error`, never an acceptance. ECDSA signatures are read in DER only. A successful
+    verification is a `Verified` record naming the provider's identity (implementation, version,
+    a digest of the binary or sources) and the policy's digest.
+  - **The providers.**
+    - OpenSSL through pyca/cryptography: hosted, the reference.
+    - HACL\* as CPython builds it in: SHA-2, SHA-3 and, from 3.14, HMAC with HKDF over it.
+    - BCIR's own SHA-256, HMAC-SHA256 and Ed25519: the C units on one rail, the oracle's Ed25519 on
+      the other.
+
+    HACL\*'s other libraries (AEAD, X25519, Ed25519, P-256, RSA-PSS) need a build of its pinned
+    `dist/gcc-compatible`, which waits on the owner's approval to run that build here. libcrux's
+    ML-KEM and ML-DSA likewise.
+  - **The vector gate** (`tools/crypto/vectors.py`). Wycheproof and NIST's ACVP sample vectors are
+    fetched by commit and held to one digest: 15,957 vectors. No invalid case may be accepted, and
+    no valid one refused except by a declared policy reason. Every algorithm a provider declares is
+    exercised. The in-tree units equal every reference on seeded inputs.
+    - The first run found a defect in the runner itself: `"sha384".startswith("sha3")` sent
+      SHA-384's Monte Carlo test down SHA-3's procedure.
+    - A malleable C verifier, injected, accepts five Wycheproof invalid cases, and the run fails.
+  - **The constant-time gate** (`tools/crypto/constant_time.py`, `runtime/c/test_ct_secret.c`).
+    Every in-tree secret path runs under valgrind with its secrets marked undefined (the ctgrind
+    method), and through a dudect-style t-test below |t| 10, on gcc and clang 23. An early-exit
+    compare, injected, is a memcheck error and reaches |t| in the thousands.
+  - **Faults.** `crypto.json` (32). One of them first showed the provider reading a failed build of
+    the tree's own units as an absent compiler. It now raises `BuildFailed`.
 - **2026-12-19 — IF-11: the contract registry and the native BCIR JSON contract/value frontend**
   (`bcir/contract/`, UDSI-0 and UDSI-1).
   - **The typed model.** Bounded integers of any size, booleans, sized bytes and text,
