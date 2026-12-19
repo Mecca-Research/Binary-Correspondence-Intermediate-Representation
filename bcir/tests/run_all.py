@@ -463,6 +463,7 @@ _MODULES = [
     "bcir.tests.test_xdr",
     "bcir.tests.test_protobuf",
     "bcir.tests.test_xml10",
+    "bcir.tests.test_contract",
     "bcir.tests.test_asn1_canonical_bytes",
     "bcir.tests.test_execution_scope",
     "bcir.tests.test_gemplus_baseline",

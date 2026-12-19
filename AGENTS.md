@@ -48,7 +48,8 @@ IF-6 and IF-7 have landed too. ABNF (IF-12) has landed as the ten slices of the 
 §3.1 (`bcir/frontends/abnf/`, its corpus `tools/abnf/corpus.py` and qualification
 `tools/abnf/qualify.py`, GSER `bcir/asn1/gser.py`, the BCIR-GEN import `native.py`); IF-14 (XDR),
 IF-15 (CBOR, CDDL), IF-16 (Protocol Buffers), IF-17 (XML 1.0) and IF-18 (MessagePack, SDXF) have
-landed in `bcir/formats/`; the rest of Stage D (IF-13, IF-11) is next. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+landed in `bcir/formats/`, and IF-11 (the contract registry and native BCIR JSON frontend) in
+`bcir/contract/`; IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.

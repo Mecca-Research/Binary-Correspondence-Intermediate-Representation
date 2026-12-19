@@ -1,0 +1,194 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_contract:test_compatibility_is_value_set_inclusion_with_a_witness",
+  "bcir.tests.test_contract:test_si01_every_provider_gives_back_every_value_it_admits",
+  "bcir.tests.test_contract:test_si01_what_a_provider_cannot_map_is_refused_whole",
+  "bcir.tests.test_contract:test_si02_bounds_and_refusals",
+  "bcir.tests.test_contract:test_si02_the_documents_refuse_what_has_no_one_meaning",
+  "bcir.tests.test_contract:test_si04_digests_are_deterministic_and_move_with_every_bound",
+  "bcir.tests.test_contract:test_si04_the_contract_is_its_asn1_authored_equivalent",
+  "bcir.tests.test_contract:test_si04_the_generated_c_binding_encodes_what_the_der_provider_encodes",
+  "bcir.tests.test_contract:test_si04_the_native_frontend_needs_no_asn1_module",
+  "bcir.tests.test_contract:test_si05_direct_and_loopback_answer_alike_on_every_provider",
+  "bcir.tests.test_contract:test_the_registry_admits_revisions_by_policy"
+ ],
+ "faults": [
+  {
+   "label": "C-1 an integer past its bounds admitted",
+   "old": "or not t.lo <= v <= t.hi:",
+   "new": ":",
+   "expects": "test_si02_bounds_and_refusals",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-2 a boolean admitted as an integer",
+   "old": "if not isinstance(v, int) or isinstance(v, bool) or",
+   "new": "if not isinstance(v, int) or",
+   "expects": "test_si02_bounds_and_refusals",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-3 a record's unknown field admitted",
+   "old": "            if extra:\n                raise ContractError(f\"{path}: {extra[0]!r} is no field of the record\")\n",
+   "new": "",
+   "expects": "test_si02_bounds_and_refusals",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-4 a required field's absence admitted",
+   "old": "                elif not f.optional:\n",
+   "new": "                elif False:\n",
+   "expects": "test_si02_bounds_and_refusals",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-5 a surrogate admitted in text",
+   "old": "            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in v):\n",
+   "new": "            if False:\n",
+   "expects": "test_si02_bounds_and_refusals",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-6 a type with no finite value admitted",
+   "old": "        if name not in finite:\n",
+   "new": "        if False:\n",
+   "expects": "test_si02_the_documents_refuse_what_has_no_one_meaning",
+   "path": "bcir/contract/model.py"
+  },
+  {
+   "label": "C-7 non-canonical base64 read",
+   "old": "        if base64.b64encode(raw).decode(\"ascii\") != j:\n",
+   "new": "        if False:\n",
+   "expects": "test_si02_the_documents_refuse_what_has_no_one_meaning",
+   "path": "bcir/contract/document.py"
+  },
+  {
+   "label": "C-8 -0 read as an integer",
+   "old": " or v == \"-0\":",
+   "new": ":",
+   "expects": "test_si02_the_documents_refuse_what_has_no_one_meaning",
+   "path": "bcir/contract/document.py"
+  },
+  {
+   "label": "C-9 an unknown document member ignored",
+   "old": "    if extra:\n        raise ContractError(",
+   "new": "    if False:\n        raise ContractError(",
+   "expects": "test_si02_the_documents_refuse_what_has_no_one_meaning",
+   "path": "bcir/contract/document.py"
+  },
+  {
+   "label": "C-10 a value bound to another contract's digest",
+   "old": "    if d[\"digest\"] != contract_digest(c):\n",
+   "new": "    if False:\n",
+   "expects": "test_si02_the_documents_refuse_what_has_no_one_meaning",
+   "path": "bcir/contract/document.py"
+  },
+  {
+   "label": "C-11 the contract's types written in document order",
+   "old": "for name in sorted(c.types)",
+   "new": "for name in c.types",
+   "expects": "test_si04_digests_are_deterministic_and_move_with_every_bound",
+   "path": "bcir/contract/document.py"
+  },
+  {
+   "label": "C-12 a duplicate JSON member kept",
+   "old": "                    if name in container:\n",
+   "new": "                    if False:\n",
+   "expects": "test_si02_the_documents_refuse_what_has_no_one_meaning",
+   "path": "bcir/contract/jsontext.py"
+  },
+  {
+   "label": "C-13 an enumeration crossing the bridge by name",
+   "old": "    return _map(c, t, v, lambda e, x: dict(e.items)[x])\n",
+   "new": "    return _map(c, t, v, lambda e, x: x)\n",
+   "expects": "test_si01_every_provider_gives_back_every_value_it_admits",
+   "path": "bcir/contract/asn1_bridge.py"
+  },
+  {
+   "label": "C-14 members written without their ID tags",
+   "old": "f\"{f.name} [{f.id}] {_asn1_type(f.type)}\" + (\" OPTIONAL\"",
+   "new": "f\"{f.name} {_asn1_type(f.type)}\" + (\" OPTIONAL\"",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py"
+  },
+  {
+   "label": "C-15 DEFAULT read into a contract",
+   "old": "                if comp.default is not schema._NO_DEFAULT:\n",
+   "new": "                if False:\n",
+   "expects": "test_si04_the_contract_is_its_asn1_authored_equivalent",
+   "path": "bcir/contract/asn1_bridge.py"
+  },
+  {
+   "label": "C-16 an absent XDR optional read as present",
+   "old": "                if x is not None or not f.optional:\n",
+   "new": "                if True:\n",
+   "expects": "test_si01_every_provider_gives_back_every_value_it_admits",
+   "path": "bcir/contract/providers.py"
+  },
+  {
+   "label": "C-17 an optional list without its Protocol Buffers wrapper",
+   "old": "            if in_oneof or label == \"optional\":\n",
+   "new": "            if in_oneof:\n",
+   "expects": "test_si01_every_provider_gives_back_every_value_it_admits",
+   "path": "bcir/contract/providers.py"
+  },
+  {
+   "label": "C-18 an ASN.1 encode without the contract's check",
+   "old": "        name, t = _named(c, type_name)\n        check(c, t, value)\n        return tool.encode(",
+   "new": "        name, t = _named(c, type_name)\n        return tool.encode(",
+   "expects": "test_si02_bounds_and_refusals",
+   "path": "bcir/contract/providers.py"
+  },
+  {
+   "label": "C-19 a writer's integer below the reader's",
+   "old": "            if w.lo < r.lo:\n",
+   "new": "            if False:\n",
+   "expects": "test_compatibility_is_value_set_inclusion_with_a_witness",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-20 a field the reader requires and the writer never sends",
+   "old": "                if g.id not in wids and not g.optional:\n",
+   "new": "                if False:\n",
+   "expects": "test_the_registry_admits_revisions_by_policy",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-21 an enumeration item the reader lacks",
+   "old": "                if item not in r.items:\n",
+   "new": "                if False:\n",
+   "expects": "test_compatibility_is_value_set_inclusion_with_a_witness",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-22 a taken name and revision reused",
+   "old": "        if key in self._by_key and contract_digest(self._by_key[key]) != d:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_registry_admits_revisions_by_policy",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-23 a revision admitted without its policy",
+   "old": "        for w, r in checks:\n",
+   "new": "        for w, r in []:\n",
+   "expects": "test_the_registry_admits_revisions_by_policy",
+   "path": "bcir/contract/registry.py"
+  },
+  {
+   "label": "C-24 a retry run again",
+   "old": "        if seq in self.answered:\n            return self.answered[seq]\n",
+   "new": "",
+   "expects": "test_si05_direct_and_loopback_answer_alike_on_every_provider",
+   "path": "bcir/contract/service.py"
+  },
+  {
+   "label": "C-25 a refused response answered as ok",
+   "old": "            return (\"bad-response\", None)\n",
+   "new": "            return (\"ok\", response)\n",
+   "expects": "test_si05_direct_and_loopback_answer_alike_on_every_provider",
+   "path": "bcir/contract/service.py"
+  }
+ ]
+}

@@ -289,6 +289,38 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-11: the contract registry and the native BCIR JSON contract/value frontend**
+  (`bcir/contract/`, UDSI-0 and UDSI-1).
+  - **The typed model.** Bounded integers of any size, booleans, sized bytes and text,
+    enumerations, lists, records with field IDs and presence, choices, and references.
+    `validate` refuses names, IDs and bounds that are not, and a type with no finite value (a least
+    fixed point, no recursion over reference chains). `check` refuses a value by path.
+  - **Three identities.** A contract's digest, a typed value's, and a provider's wire octets'.
+  - **The native documents** (`document`, over a strict RFC 8259 reader). A contract, and a value
+    bound to its contract by name, revision and digest. Schema-known shorthand with one spelling:
+    integers as decimal strings, bytes as canonical base64. Duplicate and unknown members, and
+    fractions where integers are meant, are refused.
+    - It loads no ASN.1 module: a fresh interpreter holds that.
+  - **The ASN.1 bridge, both ways.** Member IDs are context tags.
+    - The hand-authored ASN.1 equivalent reads back equal.
+    - What a contract cannot say is refused by name: an untagged component, DEFAULT, an extension
+      marker, an unbounded type.
+    - The one value difference, an enumeration held as its number, is mapped.
+  - **Seven providers**, each with a mapping ledger (exact, validated, or unsupported with its
+    reason): BCIR JSON, DER, canonical JER, UPER, COER, XDR and Protocol Buffers. A contract a
+    provider cannot map is refused whole.
+    - The first runs found three defects. A Protocol Buffers optional list lost its absence; it is
+      now wrapped. XDR value paths through a type alias missed their definitions. The C binding's
+      value writer was created once per value.
+  - **The generated C binding.** cgen over the bridged types encodes, octet for octet, what the DER
+    provider does.
+  - **The registry.** Compatibility is value-set inclusion. Every incompatibility returns a witness
+    value that the writer admits and the reader refuses, and random pairs hold both directions.
+    `evolve` admits a revision under a backward, forward or full policy.
+  - **Service.** Methods are called directly and through a serialized loopback, whose frame is
+    itself a contract encoded by the same provider. Traces agree on every provider: retries,
+    unknown methods, malformed requests, and failing or misbehaving handlers.
+  - **Faults.** `contract.json` (25).
 - **2026-12-19 — IF-17: XML 1.0 (Fifth Edition) with Namespaces in XML 1.0** (`bcir/formats/xml10.py`),
   a general bounded reader and writer beside XER.
   - **The reader** is a non-validating processor over the document entity.
