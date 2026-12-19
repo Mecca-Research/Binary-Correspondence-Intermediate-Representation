@@ -1493,6 +1493,53 @@ jobs:
       - name: The gate leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  tls-interop:
+    # IF-23: the TLS 1.3 engine replays RFC 8448's five traces octet for octet in both roles
+    # (the RFC fetched by pin from rfc-editor.org, never vendored), refuses what RFC 8446 refuses,
+    # and interoperates with the runner's OpenSSL (s_server and s_client over loopback) in both
+    # roles. OpenSSL and the hosted provider are required here (L2); test_tls holds this job.
+    name: TLS 1.3 (IF-23, RFC 8448 + OpenSSL both ways)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the hosted provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/tls-venv
+          build/tls-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Restore the pinned RFC
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/tls-sources
+          key: tls-sources-6564d1376d1ec744-v1
+
+      - name: Fetch RFC 8448 (refused unless it is the pinned digest)
+        run: build/tls-venv/bin/python tools/tls/interop.py --fetch build/tls-sources
+
+      - name: The traces in both roles, the refusals, and OpenSSL both ways
+        run: >-
+          build/tls-venv/bin/python tools/tls/interop.py --run build/tls-sources
+          --require-openssl --json-out build/tls-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-tls-report
+          path: build/tls-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   mlir-rail-validate:
     name: BCIR MLIR rail (LLVM ${{ matrix.llvm }})
     runs-on: ubuntu-24.04

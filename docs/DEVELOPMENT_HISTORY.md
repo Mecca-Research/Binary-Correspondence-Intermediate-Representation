@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-23: TLS 1.3 as a sans-I/O engine** (`bcir/tls/`, RFC 8446; research-grade until
+  an external review, so the production path stays the hosted provider's TLS).
+  - **The codecs** (`wire.py`): one reader holds every vector to the bounds RFC 8446's presentation
+    language gives it, and one table holds every extension to the messages §4.2 allows.
+  - **The key schedule** (`schedule.py`) runs over IF-19's contract, which gained HKDF-Extract and
+    HKDF-Expand apart, and ECDH over P-256 and P-384, for it.
+  - **The record layer** (`record.py`) checks bounds before a body is buffered.
+  - **The client and server** (`engine.py`): the full handshake, HelloRetryRequest with or without a
+    cookie, PSK resumption with (EC)DHE, 0-RTT accepted (single use, its age checked) or rejected
+    and skipped up to a bound, client authentication, compatibility mode, KeyUpdate, ALPN, SNI,
+    record_size_limit and the exporter; certificates through IF-20, which now marks an RSASSA-PSS
+    key apart from an rsaEncryption one, as TLS 1.3's schemes need. Every refusal sends RFC 8446's
+    alert and closes.
+  - **The gate** (`tools/tls/interop.py`, RFC 8448 by pin and digest):
+    - all five traces replayed in both roles: 41 records octet for octet, 124 secrets derived;
+    - the randomized signatures go through a signer that first verifies the RFC's signature over
+      the content the engine computed;
+    - the RFC's 1024-bit RSA key is used under a policy that differs from the production one only
+      in that floor;
+    - 29 refusals made from the traces;
+    - OpenSSL's `s_server` and `s_client` in both roles, 19 cases each.
+  - **What the first runs found.**
+    - RFC 8448's "construct a ClientHello" step shows the hello before its binders, so NSS's
+      padding is the plain pad-to-512 rule.
+    - RFC 8448 derives the early exporter secret beside the early traffic secret, and so does the
+      engine now.
+    - A recognized extension in the wrong message is illegal_parameter (§4.2), not
+      unsupported_extension.
+    - OpenSSL answers a requested KeyUpdate only on its next write.
+    - OpenSSL refuses `-early_data` with `-www`, so the 0-RTT case uses s_server's interactive
+      mode.
+  - **The unit tests** run everywhere against a labeled test double for the state machine, and over
+    OpenSSL where pyca/cryptography is installed.
+  - **Faults.** `tls.json` (75).
 - **2026-12-19 — IF-19 widened for TLS 1.3, and the hosted provider on an older pyca/cryptography.**
   - **HKDF in two steps.** `hkdf_extract` and `hkdf_expand` join the contract, since RFC 8446's key
     schedule runs RFC 5869's two steps apart. A PRK shorter than HashLen is refused. Every

@@ -449,7 +449,9 @@ def public_key(spki: dict) -> PublicKey:
         n, e = int(value["modulus"]), int(value["publicExponent"])
         if n <= 0 or e <= 0:
             raise PkixError("der", "an RSA modulus and exponent are positive")
-        return PublicKey("rsa", RsaPublicKey(n, e), bits=n.bit_length())
+        # an RSASSA-PSS key (RFC 4055) signs only with PSS; TLS 1.3 tells it apart (§4.2.3)
+        name = "rsa-pss" if alg.oid == RSASSA_PSS else None
+        return PublicKey("rsa", RsaPublicKey(n, e), name=name, bits=n.bit_length())
     if alg.oid == EC_PUBLIC_KEY:
         if alg.parameters is None or not alg.parameters.startswith(b"\x06"):
             raise PkixError(

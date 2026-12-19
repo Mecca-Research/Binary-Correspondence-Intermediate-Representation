@@ -52,8 +52,9 @@ landed in `bcir/formats/`, and IF-11 (the contract registry and native BCIR JSON
 `bcir/contract/`; Stage E's IF-19 (the cryptographic provider contract, `bcir/crypto/`, gated by
 `tools/crypto/vectors.py` and `tools/crypto/constant_time.py`) has landed too, and IF-20 (X.509 and PKIX path
 validation, `bcir/pkix/`, gated by `tools/pkix/conformance.py` over x509-limbo and NIST PKITS), IF-21 (CMS and
-the PKCS formats, `bcir/cms/`, gated by `tools/cms/interop.py` against OpenSSL) and IF-22 (S/MIME 4.0 over MIME,
-`bcir/smime/`, gated by `tools/smime/interop.py` over RFC 9216, RFC 4134 and OpenSSL); IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+the PKCS formats, `bcir/cms/`, gated by `tools/cms/interop.py` against OpenSSL), IF-22 (S/MIME 4.0 over MIME,
+`bcir/smime/`, gated by `tools/smime/interop.py` over RFC 9216, RFC 4134 and OpenSSL) and IF-23 (TLS 1.3 as a
+sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` over RFC 8448 and OpenSSL); IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
