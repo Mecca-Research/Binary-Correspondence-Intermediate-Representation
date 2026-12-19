@@ -180,6 +180,23 @@ def test_udp_and_io_uring_carry_datagrams():
         raise AssertionError("a datagram came from nowhere")
     a.close()
     b.close()
+    for bad in (0, 3, 8192):
+        try:
+            uring.Ring(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"a ring of {bad} entries was set up")
+    host = uring.HOST
+    uring.HOST = "win32"
+    try:
+        uring.Ring(8)
+    except uring.Unavailable as exc:
+        assert "win32" in str(exc)
+    else:
+        raise AssertionError("a ring was looked for on a host that is not Linux")
+    finally:
+        uring.HOST = host
     try:
         ring = uring.Ring(8)
     except uring.Unavailable:
@@ -213,13 +230,6 @@ def test_udp_and_io_uring_carry_datagrams():
         ring.close()
         x.close()
         y.close()
-    for bad in (0, 3, 8192):
-        try:
-            uring.Ring(bad)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"a ring of {bad} entries was set up")
 
 
 def test_ci_runs_the_transport_gate():

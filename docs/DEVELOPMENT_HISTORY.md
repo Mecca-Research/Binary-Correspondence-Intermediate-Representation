@@ -324,7 +324,7 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       `--noproxy '*'`.
     - The fault sweep found two checks the grammars already make: a bare CR inside a line, and a
       chunk size past 15 digits (the body's bound refuses it). They went, with their faults.
-  - **Faults.** `http.json` (47).
+  - **Faults.** `http.json` (48).
 - **2026-12-19 — IF-24: packet and name codecs** (`bcir/net/`, Stage F's first slice).
   - **Written by ECN.** Nine encoding definition modules (`bcir/net/ecn/`) write Ethernet II,
     IPv4 with its options, IPv6, UDP, TCP, ICMP and ICMPv6. Each checksum goes through IF-7's

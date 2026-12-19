@@ -340,6 +340,13 @@
    "new": "                length = 0\n",
    "expects": "test_udp_and_io_uring_carry_datagrams",
    "path": "bcir/hosted/net/uring.py"
+  },
+  {
+   "label": "UR-4 a ring looked for on a host that is not Linux",
+   "old": "        if not HOST.startswith(\"linux\"):\n",
+   "new": "        if False:\n",
+   "expects": "test_udp_and_io_uring_carry_datagrams",
+   "path": "bcir/hosted/net/uring.py"
   }
  ]
 }

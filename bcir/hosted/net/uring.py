@@ -8,7 +8,8 @@ ring is published by the `io_uring_enter` system call that follows it, and every
 from the completion queue follows the system call that waited for it.
 
 Where the kernel refuses a ring (an older kernel, `kernel.io_uring_disabled`, a seccomp policy),
-`Ring` raises `Unavailable` with the kernel's reason; a caller that requires io_uring says so.
+`Ring` raises `Unavailable` with the kernel's reason, and on a host that is not Linux it raises
+`Unavailable` before it looks for a C library; a caller that requires io_uring says so.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import ctypes
 import mmap
 import os
 import struct
+import sys
 
 SYS_SETUP, SYS_ENTER = 425, 426  # the same number on every Linux architecture since 5.1
 OP_NOP, OP_SEND, OP_RECV = 0, 26, 27
@@ -24,6 +26,7 @@ ENTER_GETEVENTS = 1
 FEAT_SINGLE_MMAP = 1
 OFF_SQ_RING, OFF_CQ_RING, OFF_SQES = 0, 0x8000000, 0x10000000
 SQE_SIZE, CQE_SIZE = 64, 16
+HOST = sys.platform  # read once; io_uring is looked for only where it is "linux"
 
 
 class Unavailable(RuntimeError):
@@ -51,6 +54,8 @@ class Ring:
     def __init__(self, entries: int = 64) -> None:
         if entries < 1 or entries > 4096 or entries & (entries - 1):
             raise ValueError("a ring's entries are a power of two from 1 to 4096")
+        if not HOST.startswith("linux"):
+            raise Unavailable(f"io_uring is a Linux interface; this host is {HOST}")
         self.libc = ctypes.CDLL(None, use_errno=True)
         self.libc.syscall.restype = ctypes.c_long
         params = _Params()
