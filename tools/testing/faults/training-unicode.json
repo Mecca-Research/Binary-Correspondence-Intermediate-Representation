@@ -645,7 +645,7 @@
       "expects": "langref",
       "label": "document the wrong generation profile",
       "new": "| Profile | latin-v1 |",
-      "old": "| Profile | latin-v3 |",
+      "old": "| Profile | latin-v4 |",
       "path": "training/UNICODE_LANGREF.md"
     },
     {
@@ -884,6 +884,132 @@
       "label": "misstate the number of security mappings",
       "new": "| confusables.txt | 6564 |",
       "old": "| confusables.txt | 6565 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "idna-pins",
+      "label": "ignore a changed TestV2 column",
+      "new": "False and columns != [",
+      "old": "columns != [",
+      "path": "training/tools/unicode/idna.py"
+    },
+    {
+      "expects": "idna-pins",
+      "label": "admit a surrogate in an IDNA mapping",
+      "new": "or False",
+      "old": "or not all(casing.SCALAR.fullmatch(t) for t in tokens)",
+      "path": "training/tools/unicode/idna.py"
+    },
+    {
+      "expects": "idna-pins",
+      "label": "allow overlapping joining ranges",
+      "new": "pass",
+      "old": "tuple(properties.runs(JOINING, {\"jt\": spans}, totals, ROWS[JOINING]))",
+      "path": "training/tools/unicode/idna.py"
+    },
+    {
+      "expects": "punycode",
+      "label": "alter initial Punycode encoder bias",
+      "new": "n, delta, bias = 128, 0, 36",
+      "old": "n, delta, bias = 128, 0, 72",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "punycode",
+      "label": "decode a surrogate delta",
+      "new": "n > 0x10FFFF",
+      "old": "n > 0x10FFFF or 0xD800 <= n <= 0xDFFF",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "punycode",
+      "label": "fail to enforce 32-bit Punycode deltas",
+      "new": "_MAX = 0xFFFFFFFFFF",
+      "old": "_MAX = 0xFFFFFFFF",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "apply the transitional deviation mapping",
+      "new": "status in (\"mapped\", \"ignored\", \"deviation\")",
+      "old": "status in (\"mapped\", \"ignored\")",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "accept a leading combining mark",
+      "new": "",
+      "old": "or ord(label[0]) in self.marks",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "disable the domain-wide Bidi check",
+      "new": "if False:",
+      "old": "if options.check_bidi and not failed:",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "admit joiners without ContextJ",
+      "new": "and False:",
+      "old": "and not self._context(label, i):",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "fail to skip transparent joining marks",
+      "new": "if True:",
+      "old": "if kind != \"T\":",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "accept a decoded all-ASCII A-label",
+      "new": "if False:",
+      "old": "if label.isascii():",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "admit a 64-byte DNS label",
+      "new": "len(label) <= 64",
+      "old": "len(label) <= 63",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "return failed ASCII candidates",
+      "new": "if False:",
+      "old": "if result.failed:",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "schema",
+      "label": "admit a missing IDNA mapping",
+      "new": "elif False:",
+      "old": "elif (status == \"mapped\") != bool(mapping):",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "build",
+      "label": "reverse multiple IDNA targets",
+      "new": "for c in reversed(domain.mapping))",
+      "old": "for c in domain.mapping)",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "generation",
+      "label": "open security generations with the IDNA table",
+      "new": "(fetch.SECURITY_PROFILES, schema_unicode.UNICODE_TABLE)",
+      "old": "(fetch.SECURITY_PROFILES, schema_unicode.SECURITY_TABLE)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the IDNA test count",
+      "new": "| IdnaTestV2.txt | 6390 |",
+      "old": "| IdnaTestV2.txt | 6391 |",
       "path": "training/UNICODE_LANGREF.md"
     }
   ]

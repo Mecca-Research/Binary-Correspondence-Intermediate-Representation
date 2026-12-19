@@ -11,7 +11,7 @@
     "alphabetic", "math", "pattern_syntax", "white_space", "dash", "quotation_mark",
     "terminal_punctuation", "ideographic", "unified_ideograph", "default_ignorable", "utf8_length",
     "uca_primary", "uca_secondary", "uca_tertiary", "uca_variable",
-    "confusable_class", "identifier_status", "identifier_type",
+    "confusable_class", "identifier_status", "identifier_type", "idna_status", "idna_mapping",
     "name", "name_aliases", "decomposition", "case_upper", "case_lower", "case_title", "properties"
   ],
   "properties": {
@@ -107,6 +107,12 @@
     "identifier_type": {
       "type": "array", "x-role": "text", "minItems": 1, "maxItems": 3, "uniqueItems": true,
       "items": {"enum": ["Default_Ignorable", "Deprecated", "Exclusion", "Inclusion", "Limited_Use", "Not_Character", "Not_NFKC", "Not_XID", "Obsolete", "Recommended", "Technical", "Uncommon_Use"]}
+    },
+    "idna_status": {"type": "string", "x-role": "indexed", "enum": ["valid", "ignored", "mapped", "deviation", "disallowed"]},
+    "idna_mapping": {
+      "type": "string",
+      "x-role": "text",
+      "pattern": "^(?:(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})(?: (?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})){0,17})?$"
     },
     "name": {"type": ["string", "null"], "x-role": "text", "pattern": "^(?:<control>|[A-Z0-9][A-Z0-9 -]*)$"},
     "name_aliases": {

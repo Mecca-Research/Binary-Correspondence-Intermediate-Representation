@@ -28,6 +28,7 @@ import ucd
 if TYPE_CHECKING:
     import collate
     import security
+    from bcir.hosted.training.unicode_idna import IDNA
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING.parent))
@@ -48,6 +49,7 @@ ROOTS = {
     "normalization": UCD / "normalization" / VERSION,
     "collation": UCD.parent / "uca" / VERSION,
     "security": UCD.parent / "security" / VERSION,
+    "idna": UCD.parent / "idna" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
@@ -65,6 +67,8 @@ PARTITIONS = {
     "IdentifierType.txt": (2, 4096),
     "confusables.txt": (2, 5120),
     "confusablesSummary.txt": (2, 9216),
+    "IdnaMappingTable.txt": (2, 5120),
+    "IdnaTestV2.txt": (2, 3264),
     **{name: (6, 40960) for name in SHORT},
 }
 BASE = f"https://www.unicode.org/Public/{VERSION}/ucd/"
@@ -143,6 +147,20 @@ PROFILES = {
             name: Source(UCA + ARCHIVE + "#CollationTest/" + name, "# " + name, 2560 * 1024)
             for name in SHORT
         },
+        "LICENSE": NOTICE,
+    },
+    "idna": {
+        **{
+            name: Source(
+                f"https://www.unicode.org/Public/{VERSION}/idna/{name}", "# " + name, 800 * 1024
+            )
+            for name in ("IdnaMappingTable.txt", "IdnaTestV2.txt")
+        },
+        "DerivedJoiningType.txt": Source(
+            BASE + "extracted/DerivedJoiningType.txt",
+            f"# DerivedJoiningType-{VERSION}.txt",
+            48 * 1024,
+        ),
         "LICENSE": NOTICE,
     },
     "security": {
@@ -296,7 +314,8 @@ def case_index(root: Path | None = None) -> casing.CaseIndex:
 
 BASE_PROFILES = ("blocks", "characters", "aliases", "scripts", "core", "proplist", "case")
 COLLATION_PROFILES = (*BASE_PROFILES, "normalization", "collation")
-LATIN_PROFILES = (*COLLATION_PROFILES, "security")
+SECURITY_PROFILES = (*COLLATION_PROFILES, "security")
+LATIN_PROFILES = (*SECURITY_PROFILES, "idna")
 
 
 class LatinInput(NamedTuple):
@@ -305,6 +324,7 @@ class LatinInput(NamedTuple):
     notice: bytes
     collator: collate.Collator
     security: security.Security
+    idna: IDNA
 
 
 def _join(admitted):
@@ -332,8 +352,9 @@ def _join(admitted):
 
 
 def latin_input() -> LatinInput:
-    """Bind the join and all engines to one read of the same ten manifests."""
+    """Bind the join and all engines to one read of the same eleven manifests."""
     import collate
+    import idna
     import normalize
     import security
 
@@ -347,8 +368,14 @@ def latin_input() -> LatinInput:
     identifiers = security.from_sources(
         admitted["security"][1], normalizer, flags, script_index, characters
     )
+    domains = idna.from_sources(admitted["idna"][1], normalizer, characters)
     return LatinInput(
-        rows, tuple(raw for raw, _ in admitted.values()), characters["LICENSE"], engine, identifiers
+        rows,
+        tuple(raw for raw, _ in admitted.values()),
+        characters["LICENSE"],
+        engine,
+        identifiers,
+        domains,
     )
 
 
@@ -383,6 +410,10 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         import security
 
         security.parse(files)
+    elif profile == "idna":
+        import idna
+
+        idna.parse(files)
     return raw, files
 
 

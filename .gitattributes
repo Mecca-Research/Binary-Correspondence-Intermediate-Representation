@@ -75,3 +75,7 @@ training/formats/unicode/ucd/normalization/17.0.0/CompositionExclusions.txt whit
 training/formats/unicode/security/17.0.0/confusables-00[01].txt whitespace=-blank-at-eol,-blank-at-eof
 training/formats/unicode/security/17.0.0/confusablesSummary-001.txt whitespace=-blank-at-eof
 training/formats/unicode/security/17.0.0/intentional.txt whitespace=-blank-at-eof
+
+# Unicode 17 IDNA: preserve the final blank line and trailing spaces in upstream comments.
+training/formats/unicode/idna/17.0.0/IdnaMappingTable-001.txt whitespace=-blank-at-eof
+training/formats/unicode/idna/17.0.0/IdnaTestV2-000.txt whitespace=-blank-at-eol

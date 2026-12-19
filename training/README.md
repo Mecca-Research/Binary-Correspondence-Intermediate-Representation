@@ -46,7 +46,9 @@ default full folding and NFKC_Casefold. [UC-5](UNICODE_LANGREF.md#8-default-coll
 default Unicode collation and four queryable fields.
 [UC-6a](UNICODE_LANGREF.md#9-confusables-and-identifiers) adds logical
 confusable classes, identifier status and type, and script and decimal
-checks. The [Unicode roadmap](UNICODE_ROADMAP.md) continues with UC-6b (IDNA and Punycode),
+checks. [UC-6b](UNICODE_LANGREF.md#10-idna-and-punycode) adds the nontransitional
+IDNA engine, Punycode, status postings and mapping projections. The
+[Unicode roadmap](UNICODE_ROADMAP.md) continues with UC-7 (host table replacement),
 DER records and segmentation. This is reference data; `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.

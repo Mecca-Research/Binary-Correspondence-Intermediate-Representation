@@ -9,6 +9,7 @@ import blocks
 import collate
 import fetch
 import generation
+import idna
 import normalize
 import records
 import schema_unicode
@@ -87,6 +88,7 @@ def check(groups):
         [[name, str(n), str(n - 1)] for name, n in collate.SUITES.items()],
     )
     table("9", ["Source", "Data rows"], [[name, str(n)] for name, n in security.ROWS.items()])
+    table("10", ["Source", "Data rows"], [[name, str(n)] for name, n in idna.ROWS.items()])
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

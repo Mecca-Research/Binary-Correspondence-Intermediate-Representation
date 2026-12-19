@@ -27,6 +27,7 @@ import collate
 import core
 import fetch
 import generation
+import idna
 import normalize
 import proplist
 import records
@@ -35,6 +36,13 @@ import scripts
 import security
 import ucd
 import verify_unicode_langref
+from bcir.hosted.training.unicode_idna import (
+    Entry,
+    Options,
+    Result,
+    punycode_decode,
+    punycode_encode,
+)
 from db import analytics, engine, relational, retrieval
 
 catalog = blocks.catalog
@@ -427,7 +435,13 @@ def check_profile(directory: Path, profile: str, name: str, old: bytes, new: byt
             refuses(fetch.verified, root, profile)
             path.write_bytes(data)
         if filename != "LICENSE":
-            stale = original.replace(b"17.0.0", b"16.0.0", 1)
+            # Check the declared header even when the version lives elsewhere.
+            header = fetch.PROFILES[profile][filename].header.encode()
+            stale = (
+                original.replace(b"17.0.0", b"16.0.0", 1)
+                if b"17.0.0" in header
+                else b"!" + original[1:]
+            )
             pin = dict(json.loads(raw)["files"][filename], sha256=hashlib.sha256(stale).hexdigest())
             refuses(fetch.checked, filename, stale, pin, fetch.PROFILES[profile][filename])
     (root / "unlisted").touch()
@@ -1253,7 +1267,7 @@ def check_schema(directory: Path):
         and twin["additionalProperties"] is False
         and twin["x-order-by"] == table.order_by == "code_point"
         and twin["required"] == list(twin["properties"]) == list(table.by_name)
-        and len(table.columns) == 39
+        and len(table.columns) == 41
         and all(c.required for c in table.columns)
         and table.license_id == fetch.LICENSE
         and characters.VERSION == fetch.VERSION,
@@ -1317,7 +1331,8 @@ def check_schema(directory: Path):
     record = fetch.latin_records()[65]
     weights = collate.Weights(0x23EC, 32, 8, False)
     fields = security.Fields(65, "Allowed", ("Recommended",))
-    row = characters.row_of(record, weights, fields)
+    domain = Entry("mapped", "a")
+    row = characters.row_of(record, weights, fields, domain)
     require(row["record_id"] == "U+0041" and list(row) == list(table.by_name), "projection drift")
 
     def reject(bad):
@@ -1351,6 +1366,14 @@ def check_schema(directory: Path):
         {"identifier_type": ["Recommended", "Not_XID"]},
         {"identifier_type": ["Foreign"], "identifier_status": "Restricted"},
         {"identifier_type": ["Technical", "Not_XID"], "identifier_status": "Restricted"},
+        {"idna_status": "valid"},
+        {"idna_status": "unknown"},
+        {"idna_status": "deviation"},
+        {"idna_mapping": ""},
+        {"idna_mapping": "D800"},
+        {"idna_mapping": "110000"},
+        {"idna_mapping": "0041 "},
+        {"idna_mapping": " ".join(["0041"] * 19)},
         {"script": "Xxxx"},
         {"general_category": "Co"},
         {"case_upper": "D800"},
@@ -1372,7 +1395,7 @@ def check_schema(directory: Path):
         reject({**row, **changes})
     source.write_text('{"name":"duplicate",' + blocks.canonical_json(row)[1:], encoding="utf-8")
     refuses(catalog.build, directory, table, error=catalog.CatalogError)
-    signed = characters.row_of(record._replace(numeric=(-1, 2)), weights, fields)
+    signed = characters.row_of(record._replace(numeric=(-1, 2)), weights, fields, domain)
     table.check_row(signed)
     require((signed["numeric_num"], signed["numeric_den"]) == (-1, 2), "lost signed fraction")
 
@@ -1387,6 +1410,7 @@ def check_order(directory: Path):
             template._replace(code_point=point, name=None, block="Example"),
             collate.Weights(0, 0, 0, False),
             security.Fields(point, "Restricted", ("Not_XID",)),
+            Entry("valid", ""),
         )
 
     for cp in (0xD800, 0xE000, 0xFDD0, 0xFFFF, 0x10FFFF):
@@ -1466,7 +1490,7 @@ def check_build(directory: Path):
         and len(rows) == db.rows_total == 2285
         and hashlib.sha256(stream).hexdigest()
         == receipt["rows_sha256"]
-        == "16b68ca382f74bf72fe84b0a4a54a545b360ede59cee49c0be20444dfc90a823",
+        == "0691414678da3cb6705cafcc2d305530f535103037b7a3205519ee42813efb6d",
         "character JSONL or partition drift",
     )
     admission = fetch.latin_input()
@@ -1474,7 +1498,10 @@ def check_build(directory: Path):
         rows
         == [
             characters.row_of(
-                r, admission.collator.weights(r.code_point), admission.security.fields(r.code_point)
+                r,
+                admission.collator.weights(r.code_point),
+                admission.security.fields(r.code_point),
+                admission.idna.lookup(r.code_point),
             )
             for r in admission.characters
         ]
@@ -1496,6 +1523,14 @@ def check_build(directory: Path):
         db,
         ["identifier_type=Inclusion"],
         error=engine.planner().PlanError,
+    )
+    require(
+        db.distinct("idna_status")
+        == {"valid": 1704, "mapped": 516, "disallowed": 48, "ignored": 14, "deviation": 3},
+        "IDNA status inventory",
+    )
+    refuses(
+        relational.resolve_selection, db, ["idna_mapping=0061"], error=engine.planner().PlanError
     )
     for name in db.table.indexed:
         counts = Counter(r[name] for r in rows)
@@ -1525,6 +1560,7 @@ def check_build(directory: Path):
         (["code_point>=127", "code_point<=128"], lambda r: 127 <= r["code_point"] <= 128),
         (["ideographic=1"], lambda r: r["ideographic"] == "1"),
         (["identifier_status=Allowed"], lambda r: r["identifier_status"] == "Allowed"),
+        (["idna_status=deviation"], lambda r: r["idna_status"] == "deviation"),
         (["confusable_class>=49", "confusable_class<=49"], lambda r: r["confusable_class"] == 49),
         (["uca_variable=1"], lambda r: r["uca_variable"] == "1"),
         (["uca_primary>=9196", "uca_primary<=9196"], lambda r: r["uca_primary"] == 9196),
@@ -1640,16 +1676,24 @@ def check_legacy_generation(root: Path, data: Path, profile: str, original: str,
         replay = generation.open_generation(root, key, expected_digest=original)
         require(
             len(replay.catalog.table.columns) == width
-            and ("uca_primary" in replay.catalog.table.by_name) == (width == 36)
-            and not set(characters.SECURITY_FIELDS).intersection(replay.catalog.table.by_name),
+            and ("uca_primary" in replay.catalog.table.by_name) == (width >= 36)
+            and ("identifier_status" in replay.catalog.table.by_name) == (width >= 39)
+            and not set(characters.IDNA_FIELDS).intersection(replay.catalog.table.by_name),
             "legacy projection changed",
         )
         refuses(
             relational.resolve_selection,
             replay.catalog,
-            ["identifier_status=Allowed"],
+            ["idna_status=valid"],
             error=engine.planner().PlanError,
         )
+        if width < 39:
+            refuses(
+                relational.resolve_selection,
+                replay.catalog,
+                ["identifier_status=Allowed"],
+                error=engine.planner().PlanError,
+            )
 
 
 def check_generation(directory: Path):
@@ -1662,14 +1706,14 @@ def check_generation(directory: Path):
     data = first_dir / "data"
     require(
         first.parent is None
-        and first.digest == "5ebc6830e8de871c1f273938262c6be0fb2b33908ac4dce64b294b84549ad34e"
-        and first.generation_id == "g-5ebc6830e8de871c"
-        and first.pins_sha256 == "13f1fddd89754be3634c1df042b3eee52ac88e7a666886fd944284f856cf0060"
-        and first.catalog.set_dir.name == "57dc011713431789ced599762aee1846"
+        and first.digest == "79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff"
+        and first.generation_id == "g-79ef3ca326b15891"
+        and first.pins_sha256 == "35b889104dcd4a2f1840356d2fc2de1bba3b0c4d6641ac3a6d3d01b75b076dac"
+        and first.catalog.set_dir.name == "91fed2c9c897a0bd324b851b986c058d"
         and current.read_bytes() == (first.generation_id + "\n").encode(),
         "host-dependent generation, pins or catalog",
     )
-    # An explicit profile pins all ten receipts in declaration order.
+    # An explicit profile pins all eleven receipts in declaration order.
     for name in fetch.LATIN_PROFILES:
         path = fetch.ROOTS[name]
         require(
@@ -1691,6 +1735,13 @@ def check_generation(directory: Path):
         "latin-v2",
         "19e012f4af1037bea3fc5438995efade5d4018efb8fe8b66cd59f7421717d972",
         36,
+    )
+    check_legacy_generation(
+        directory / "independent",
+        data,
+        "latin-v3",
+        "5ebc6830e8de871c1f273938262c6be0fb2b33908ac4dce64b294b84549ad34e",
+        39,
     )
     # The short id alone cannot enforce the full digest.
     outer = first_dir / history.MANIFEST_FILE
@@ -1854,6 +1905,7 @@ def check_generation(directory: Path):
         ("profile", "future"),
         ("profile", "latin-v1"),
         ("profile", "latin-v2"),
+        ("profile", "latin-v3"),
         ("ucd_version", "18.0.0"),
         ("order_by", "record_id"),
         ("columns_sha256", "0" * 64),
@@ -1865,6 +1917,7 @@ def check_generation(directory: Path):
     readdress(lambda copy: (copy / "extra").touch())
     readdress(lambda copy: (copy / "pins/collation.json").unlink())
     readdress(lambda copy: (copy / "pins/security.json").unlink())
+    readdress(lambda copy: (copy / "pins/idna.json").unlink())
     readdress(lambda copy: (copy / "pins/normalization.json").unlink())
     readdress(lambda copy: (copy / "LICENSE").write_bytes(b"wrong notice\n"))
     readdress(lambda copy: (copy / "catalog/CURRENT").write_bytes(b"../escape\n"))
@@ -2340,6 +2393,184 @@ def check_security(directory: Path):
     )
 
 
+def check_idna_pins(directory: Path):
+    # Re-pin a malformed file so the header, not a hash mismatch, must stop it.
+    check_profile(directory, "idna", idna.TESTS, b"Column 6: toAsciiT", b"Column 6: toAsciiN")
+    files = fetch.verified(profile="idna")[1]
+    for name, old, new in (
+        (idna.TABLE, b"0000..002C", b"0001..002D"),
+        (idna.TABLE, b"0041          ; mapped", b"0040          ; mapped"),
+        (idna.TABLE, b"valid      ;      ; NV8", b"valid      ;      ; NV9"),
+        (idna.TABLE, b"mapped     ; 0061", b"mapped     ; D800"),
+        (idna.TABLE, b"mapped     ; 0061", b"mapped     ; "),
+        (idna.TABLE, b"mapped     ; 0061", b"mapped     ; 110000"),
+        (idna.TABLE, b"ignored ", b"unknown "),
+        (idna.TABLE, b"Version: 17", b"Version: 16"),
+        (idna.TESTS, b"Version: 17", b"Version: 16"),
+        (idna.JOINING, b"Non_Joining\n", b"Left_Joining\n"),
+        (idna.JOINING, b"0640          ; C", b"07FA          ; C"),
+        (idna.JOINING, b"0640          ; C", b"0640          ; Z"),
+        (idna.TESTS, b"fass.de; ; ; ; ; ;", b"fass.de; ; ; ; ;"),
+        (idna.TESTS, b"; [B5, B6];", b"; [B5, B7];"),
+        (idna.TESTS, rb"\u05D0", rb"\u05X0"),
+    ):
+        changed = files[name].replace(old, new, 1)
+        require(changed != files[name], f"missing IDNA witness {old!r}")
+        refuses(idna.parse, {**files, name: changed})
+    require(idna._text(r"\x{1F600}", "escape") == "\U0001f600", "hex escape drift")
+
+
+def check_punycode(directory: Path):
+    # RFC 3492 §7.1 A–S. I has an optional uppercase annotation in the
+    # delta stream. Preserve literal case and use canonical lowercase digits.
+    vectors = (
+        (
+            "\u0644\u064a\u0647\u0645\u0627\u0628\u062a\u0643\u0644\u0645\u0648\u0634\u0639\u0631\u0628\u064a\u061f",
+            "egbpdaj6bu4bxfgehfvwxn",
+        ),
+        ("他们为什么不说中文", "ihqwcrb4cv8a8dqg056pqjye"),
+        ("他們爲什麽不說中文", "ihqwctvzc91f659drss3x8bo0yb"),
+        ("Pročprostěnemluvíčesky", "Proprostnemluvesky-uyb24dma41a"),
+        (
+            "\u05dc\u05de\u05d4\u05d4\u05dd\u05e4\u05e9\u05d5\u05d8\u05dc\u05d0\u05de\u05d3\u05d1\u05e8\u05d9\u05dd\u05e2\u05d1\u05e8\u05d9\u05ea",
+            "4dbcagdahymbxekheh6e0a7fei0b",
+        ),
+        ("यहलोगहिन्दीक्योंनहींबोलसकतेहैं", "i1baa7eci9glrd9b2ae1bj0hfcgg6iyaf8o0a1dig0cd"),
+        ("なぜみんな日本語を話してくれないのか", "n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa"),
+        (
+            "세계의모든사람들이한국어를이해한다면얼마나좋을까",
+            "989aomsvi5e83db1d2a355cv1e0vak1dwrv93d5xbh15a0dt30a5jpsd879ccm6fea98c",
+        ),
+        ("почемужеонинеговорятпорусски", "b1abfaaepdrnnbgefbaDotcwatmq2g4l"),
+        (
+            "PorquénopuedensimplementehablarenEspañol",
+            "PorqunopuedensimplementehablarenEspaol-fmd56a",
+        ),
+        ("TạisaohọkhôngthểchỉnóitiếngViệt", "TisaohkhngthchnitingVit-kjcr8268qyxafd2f1b9g"),
+        ("3年B組金八先生", "3B-ww4c5e180e575a65lsy2b"),
+        ("安室奈美恵-with-SUPER-MONKEYS", "-with-SUPER-MONKEYS-pc58ag80a8qai00g7n9n"),
+        ("Hello-Another-Way-それぞれの場所", "Hello-Another-Way--fc4qua05auwb3674vfr0b"),
+        ("ひとつ屋根の下2", "2-u9tlzr9756bt3uc0v"),
+        ("MajiでKoiする5秒前", "MajiKoi5-783gue6qz075azm5e"),
+        ("パフィーdeルンバ", "de-jg4avhby1noc0d"),
+        ("そのスピードで", "d9juau41awczczp"),
+        ("-> $1.00 <-", "-> $1.00 <--"),
+    )
+    require(len(vectors) == 19, "incomplete RFC 3492 sample set")
+    for source, wire in vectors:
+        encoded = punycode_encode(source)
+        basic, delim, digits = wire.rpartition("-")
+        require(
+            encoded == basic + delim + digits.lower()
+            and punycode_decode(wire) == source
+            and punycode_decode(encoded) == source,
+            f"RFC 3492: {wire}",
+        )
+    for text in ("", "a-", "A", "a-b", "\x00", "\x80", "\U0010ffff", "fféé", "ü-ø-ü"):
+        require(punycode_decode(punycode_encode(text)) == text, "Punycode boundary failed")
+    for bad in ("-", "a-0", "é", "!", "ib9b", "en32g", "9" * 24, "a" * 4097 + "-", "a" * 4097):
+        refuses(punycode_decode, bad)
+    for bad in ("\ud800", "x" * 4097, "a" * 4000 + "\U0010ffff"):
+        refuses(punycode_encode, bad)
+    print(f"RFC 3492: {len(vectors)} samples, scalar, digit, size and overflow checks")
+
+
+def check_idna(directory: Path):
+    from dataclasses import replace
+
+    domain = idna.build()
+    opts = Options(
+        use_std3_ascii_rules=True, check_hyphens=True, check_bidi=True, check_joiners=True
+    )
+    convert = partial(domain.to_ascii, verify_dns_length=True)
+    files = fetch.verified(profile="idna")[1]
+    vectors = idna.parse(files)[-1]
+    unicode_ok = ascii_ok = ill_formed = 0
+    for line, source, u, a in vectors:
+        if any(0xD800 <= ord(c) <= 0xDFFF for c in source):
+            # The only non-scalar rows explicitly require two failures.
+            require(
+                u.failed and a.failed and "\ud900" in u.text and "\ud900" in a.text,
+                "bad surrogate vector",
+            )
+            refuses(domain.to_unicode, source, opts)
+            refuses(convert, source, opts)
+            ill_formed += 1
+            continue
+        result = domain.to_unicode(source, opts)
+        wire = domain.ascii_result(source, opts, verify_dns_length=True)
+        require(
+            (result, wire) == (u, a),
+            f"{idna.TESTS}:{line}: got {result!a}, {wire!a}, expected {u!a}, {a!a}",
+        )
+        unicode_ok += not u.failed
+        ascii_ok += not a.failed
+    require(
+        (len(vectors), unicode_ok, ascii_ok, ill_formed) == (6391, 661, 549, 2),
+        "IDNA conformance coverage",
+    )
+
+    for flag, text in (
+        ("use_std3_ascii_rules", "\uff3fabc"),
+        ("check_hyphens", "ab--cd"),
+        ("check_hyphens", "-abc"),
+        ("check_joiners", "a\u200cb"),
+        ("check_joiners", "a\u200db"),
+        ("check_bidi", "0.xn--4db"),
+        ("check_bidi", "\u05d0\u06600"),
+    ):
+        refuses(convert, text, opts)
+        relaxed = replace(opts, **{flag: False})
+        require(
+            convert(text, relaxed).isascii() and not domain.to_unicode(text, relaxed).failed, flag
+        )
+        refuses(replace, opts, error=TypeError, **{flag: 0})
+    for text in (
+        "a\u094d\u200d",
+        "a\u094d\u200c",
+        "\u0628\u064e\u200c\u064e\u0628",
+        "a\u00b7a",
+        "faß.de",
+    ):
+        require(
+            domain.to_unicode(convert(text, opts), opts) == Result(text, False),
+            "ContextJ or deviation drift",
+        )
+    for text in (
+        "\u0301a",
+        "\u0903a",
+        "xn--",
+        "xn--abc-",
+        "xn--0",
+        "xn--é",
+        "xn--e-xbb",
+        "a..b",
+        "a\u200c",
+        "\u200da",
+        "a\u200c\u0628",
+        "\u0628\u200d\u0628",
+    ):
+        refuses(convert, text, opts)
+    # When CheckHyphens is off V4 still rejects a nested ACE prefix.
+    refuses(convert, "xn--xn---epa", replace(opts, check_hyphens=False))
+    require(convert("Fa\u00adẞ\u3002DE", opts) == "xn--fa-hia.de", "IDNA map or deviation drift")
+    longest = ".".join(["a" * 63] * 3 + ["a" * 61])
+    require(
+        convert(longest, opts) == longest and len(convert("ü" * 57, opts)) == 63, "valid DNS limit"
+    )
+    for bad in (longest + "a", "x" * 64, "ü" * 58, "a."):
+        refuses(convert, bad, opts)
+        domain.to_ascii(bad, opts, verify_dns_length=False)
+    refuses(domain.to_ascii, "valid", opts, verify_dns_length=1, error=TypeError)
+    refuses(domain.to_unicode, "a", None, error=TypeError)
+    require(domain.to_unicode("a.", opts) == Result("a.", False), "Unicode root dot")
+    for bad_point in (-1, True, 0x110000):
+        refuses(domain.lookup, bad_point)
+    print(
+        f"UTS #46: {len(vectors)} rows, {unicode_ok} ToUnicode and {ascii_ok} ToASCII successes, {ill_formed} non-scalar refusals; nontransitional"
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -2364,6 +2595,8 @@ CHECKS = {
     "case": check_case,
     "grammar": check_grammar,
     "records": check_records,
+    "idna-pins": check_idna_pins,
+    "punycode": check_punycode,
     "schema": check_schema,
     "character-order": check_order,
     "normalization-pins": check_normalization_pins,
@@ -2371,6 +2604,7 @@ CHECKS = {
     "collation-pins": check_collation_pins,
     "security-pins": check_security_pins,
     "security": check_security,
+    "idna": check_idna,
     "build": check_build,
     "collate": check_collate,
     "generation": check_generation,

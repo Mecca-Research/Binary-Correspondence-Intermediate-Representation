@@ -1,12 +1,12 @@
-# Unicode database reference — UC-1a through UC-6a
+# Unicode database reference — UC-1a through UC-6b
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
 [Latin character join](#4-latin-character-records),
 [ordered character catalog](#5-character-table-and-ordered-catalog) and
 [profile-bound generations](#6-profile-bound-generations), and for
-[normalization](#7-normalization-and-folding), [collation](#8-default-collation)
-and [identifier security](#9-confusables-and-identifiers).
+[normalization](#7-normalization-and-folding), [collation](#8-default-collation),
+[identifier security](#9-confusables-and-identifiers) and [IDNA](#10-idna-and-punycode).
 The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
@@ -21,8 +21,9 @@ The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [proplist](formats/unicode/ucd/proplist/17.0.0/PINS.json),
 [case](formats/unicode/ucd/case/17.0.0/PINS.json),
 [normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json),
-[collation](formats/unicode/uca/17.0.0/PINS.json) and
-[security](formats/unicode/security/17.0.0/PINS.json) manifests
+[collation](formats/unicode/uca/17.0.0/PINS.json),
+[security](formats/unicode/security/17.0.0/PINS.json) and
+[idna](formats/unicode/idna/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -62,6 +63,10 @@ Retain it with copies. Limits below are in bytes per logical input.
 | security | confusables.txt | 17.0.0 | 745683 | 786432 |
 | security | confusablesSummary.txt | 17.0.0 | 754370 | 786432 |
 | security | intentional.txt | 17.0.0 | 6569 | 8192 |
+| idna | DerivedJoiningType.txt | 17.0.0 | 40635 | 49152 |
+| idna | IdnaMappingTable.txt | 17.0.0 | 787378 | 819200 |
+| idna | IdnaTestV2.txt | 17.0.0 | 775973 | 819200 |
+| idna | LICENSE | Unicode-3.0 | 1995 | 32768 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -77,6 +82,7 @@ python3 training/tools/unicode/fetch.py --profile case
 python3 training/tools/unicode/fetch.py --profile normalization
 python3 training/tools/unicode/fetch.py --profile collation
 python3 training/tools/unicode/fetch.py --profile security
+python3 training/tools/unicode/fetch.py --profile idna
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -90,6 +96,7 @@ python3 training/tools/unicode/fetch.py --profile case --fetch build/training/ca
 python3 training/tools/unicode/fetch.py --profile normalization --fetch build/training/normalization-reproduction
 python3 training/tools/unicode/fetch.py --profile collation --fetch build/training/uca-reproduction
 python3 training/tools/unicode/fetch.py --profile security --fetch build/training/security-reproduction
+python3 training/tools/unicode/fetch.py --profile idna --fetch build/training/idna-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -537,6 +544,8 @@ between fields, including identity, path, flag membership and reduced fractions.
 | confusable_class | integer | numeric | no | Least scalar with this logical key |
 | identifier_status | string | indexed | no | Allowed or Restricted |
 | identifier_type | array | text | no | Sorted distinct set of one to three identifier types |
+| idna_status | string | indexed | no | valid, ignored, mapped, deviation or disallowed |
+| idna_mapping | string | text | no | Source hex targets, empty when none (§10) |
 | name | string | text | yes | Literal name, null for a nameless range member |
 | name_aliases | array | text | no | Ordered objects with name and kind |
 | decomposition | string | text | no | Space-separated hex targets, empty for None |
@@ -553,10 +562,10 @@ when script extensions or conditional casing are needed.
 Write one canonical UTF-8 JSONL file per block under `chunks/`, named by the
 six-digit uppercase first admitted point followed by `.chunks.jsonl`.
 Every row ends with LF; concatenation in filename order has SHA-256
-`16b68ca382f74bf72fe84b0a4a54a545b360ede59cee49c0be20444dfc90a823`.
+`0691414678da3cb6705cafcc2d305530f535103037b7a3205519ee42813efb6d`.
 Sort numerically within files and refuse interleaving, ties or duplicate
 keys across files. In particular, U+FFFD precedes U+10000. The 16 files
-yield 2,285 rows in 21 parts, 18 indexed columns and nine numeric columns.
+yield 2,285 rows in 21 parts, 19 indexed columns and nine numeric columns.
 
 The catalog binds the ordered declarations, constraints and `code_point`
 order. The chunk and block declarations cannot open it. Keep the receipt
@@ -569,8 +578,8 @@ This command builds a standalone catalog. Use §6 for immutable history.
 | Contract | Value |
 |---|---|
 | Generation schema | bcir-training/unicode-generation/v1 |
-| Profile | latin-v3 |
-| Source order | blocks, characters, aliases, scripts, core, proplist, case, normalization, collation, security |
+| Profile | latin-v4 |
+| Source order | blocks, characters, aliases, scripts, core, proplist, case, normalization, collation, security, idna |
 | Generation ID hex digits | 16 |
 | Row order | code_point |
 
@@ -585,12 +594,12 @@ python3 training/tools/search_chunks.py --table unicode-character \
   --generation-root build/training/unicode/generations \
   --where script=Latn --where general_category=Lu --count --group-by block
 python3 training/tools/search_chunks.py --table unicode-character \
-  --generation-root build/training/unicode/generations --generation g-5ebc6830e8de871c \
+  --generation-root build/training/unicode/generations --generation g-79ef3ca326b15891 \
   --order-by code_point --select record_id,name --top-k 3
 ```
 
 **Address.** A generation contains `manifest.json` and `data/`. The latter
-contains the complete §5 output, the ten raw `pins/<source>.json` files
+contains the complete §5 output, the eleven raw `pins/<source>.json` files
 captured at admission and `profile.json`. The profile binds the generation
 schema, profile, release, license, ordered sources, SHA-256 of their raw
 manifests concatenated in the order above, ordered block names, SHA-256 of
@@ -603,15 +612,16 @@ Hash the generation schema followed by NUL, then for each file under
 with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
 Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
 pointers end in LF. For the checked-in profiles the digest is
-`5ebc6830e8de871c1f273938262c6be0fb2b33908ac4dce64b294b84549ad34e`.
+`79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff`.
 The name is `g-` plus its first 16 digits. The outer manifest records the
 schema, name, full digest and first publication's parent ID (null at the
 root). Parentage is history, outside the content hash. Reuse requires a
 full digest match and never rewrites the original parent.
 
-**Compatibility.** Publish only `latin-v3` (ten manifests, 39 columns).
+**Compatibility.** Publish only `latin-v4` (eleven manifests, 41 columns).
 The reader binds `latin-v1` to the first seven manifests and 32 columns,
-`latin-v2` to the first nine and 36 columns. Replaying either requires its
+`latin-v2` to the first nine and 36 columns, and `latin-v3` to the first ten
+and 39 columns. Replaying any earlier snapshot requires its
 original column and constraint digest. Reject queries for later fields,
 never fill them from the live release. Parent snapshots are immutable.
 
@@ -849,6 +859,78 @@ assert checker.check_identifier("BCIR_17") == "ASCII-Only"
 assert checker.fields(0x0410).confusable_class == 65
 ```
 
+## 10. IDNA and Punycode
+
+[UTS #46 revision 35](https://www.unicode.org/reports/tr46/tr46-35.html)
+defines compatibility processing. Use Unicode 17's
+[IDNA data](https://www.unicode.org/Public/17.0.0/idna/) and
+[derived joining types](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt).
+The [table reader](tools/unicode/idna.py) supplies immutable data to
+[one IR implementation](../bcir/hosted/training/unicode_idna.py).
+It uses §7 NFC, UnicodeData categories and bidi classes, and no host codec.
+
+| Source | Data rows |
+|---|---:|
+| IdnaMappingTable.txt | 9262 |
+| IdnaTestV2.txt | 6391 |
+| DerivedJoiningType.txt | 542 |
+
+Partition the first two files after 5,120 and 3,264 lines respectively
+(§1.1). Require contiguous closed ranges from 0000 through 10FFFF,
+including disallowed surrogates. Store the original status and uppercase
+hex mapping. A mapped entry has 1–18 scalar targets. A deviation is sharp s
+(0073 0073), final sigma (03C3), or a joiner (empty mapping). All other
+entries have empty mappings. NV8 and XV8 are annotations on valid rows.
+Joining_Type defaults to U; reject overlaps even between different types.
+
+**Conversion.** Use nontransitional processing only. Map once, remove ignored
+characters, preserve deviations, normalize to NFC and split on U+002E.
+Decode ASCII `xn--` labels before validation. Never map or normalize a decoded
+label again. Record malformed Punycode, empty or ASCII-only decodings,
+non-NFC, dots, leading marks and prohibited statuses as errors. The four
+boolean options are required: STD3 checks ASCII after mapping, hyphen checks
+cover the ends and positions 3–4 (if disabled, still reject a nested ACE
+prefix), [ContextJ](https://www.rfc-editor.org/rfc/rfc5892#appendix-A)
+checks joiners, and [Bidi](https://www.rfc-editor.org/rfc/rfc5893#section-2)
+checks every label if any decoded label contains R, AL or AN. ContextO and
+registry policy are separate.
+
+`to_unicode` returns text and a failure bit. Flag an empty name or an empty
+interior label (X4_2); allow a trailing root dot. `to_ascii` raises on failure.
+The diagnostic `ascii_result` preserves failed candidates for conformance
+testing only. Require a boolean `verify_dns_length`: when enabled, check
+1–63 bytes per ASCII label and 1–253 bytes for the name, refusing an empty
+root label. Thus `a.` passes ToUnicode but fails strict ToASCII.
+
+[RFC 3492](https://www.rfc-editor.org/rfc/rfc3492#section-6) encode/decode
+operate on bare payloads without the prefix. Preserve literal ASCII case,
+emit lowercase delta digits, accept either digit case. Reject invalid digits,
+truncation, non-scalars and overflow of unsigned 32-bit arithmetic. Bound
+the quadratic codec to 4,096 decoded points per label, even with DNS checks
+off. Test every §7.1 example including the mixed-case annotation in I.
+
+**Test grammar.** Require seven semicolon fields in the declared order and
+parse literal UTF-8, backslash-u, braced hex escapes and explicit empty strings.
+Resolve blank expected values and status inheritance; an explicit `[]` clears
+errors. Compare both text and error presence for ToUnicode and nontransitional
+ToASCII, including failed candidates. For the two lone-surrogate rows require
+both calls to refuse before normalization. Validate the grammar of the last
+two columns; deprecated transitional results are outside this profile.
+
+From `training/tools/unicode/`:
+
+```python
+import idna
+from bcir.hosted.training.unicode_idna import Options
+
+domains = idna.build()
+options = Options(use_std3_ascii_rules=True, check_hyphens=True,
+                  check_bidi=True, check_joiners=True)
+assert domains.to_ascii("Faß。DE", options, verify_dns_length=True) == "xn--fa-hia.de"
+assert domains.to_unicode("xn--fa-hia.de", options) == ("faß.de", False)
+assert domains.to_unicode("\u0301a", options).failed
+```
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -875,6 +957,8 @@ assert checker.fields(0x0410).confusable_class == 65
 | case | Status alternatives, conditional and empty mappings, base coverage, simple mapping agreement and replay |
 | grammar | The join rejects rehashed bad hex, missing delimiter and unmatched First outside the stage, identifying the source and line |
 | records | Independent exact membership, defaults, all-field replay, age-bounded host comparison and exact exceptions |
+| idna-pins | IDNA profile, closed ranges, joining types, escapes, TestV2 grammar and reproduction |
+| punycode | All RFC samples, invalid digits, scalar, size and overflow boundaries |
 | schema | Character projection, release vocabulary, JSON twin, malformed and incomplete rows |
 | character-order | Cross-plane numeric sort, locators, file order, schema and order identity |
 | normalization-pins | All parts and notice, malformed defaults, ranges, folds and vectors, interrupted and complete reproduction |
@@ -882,6 +966,7 @@ assert checker.fields(0x0410).confusable_class == 65
 | collation-pins | Archive and member digests, exact inventory, bounded extraction, malformed DUCET and vector refusal |
 | security-pins | Closed inventory, status/type agreement, re-pinned invalid rows, summary classes, intentional pairs and reproduction |
 | security | All mappings and assigned minima, logical keys, LTR boundary, six levels, script and decimal mixing, negative identifiers |
+| idna | Nontransitional Unicode and ASCII results, error bits, flags, decoded Bidi domains, ContextJ and DNS limits |
 | build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages, primary order vs full keys and stale inputs |
 | collate | Both SHORT suites, contraction blocking, expansions, shifted runs and every implicit-weight family |
 | generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |

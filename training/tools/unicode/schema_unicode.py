@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collate import Weights
     from records import CharacterRecord
     from security import Fields
+    from bcir.hosted.training.unicode_idna import Entry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from db import engine
@@ -87,6 +88,8 @@ MAXIMUM = {
 UCA_MAXIMUM = {"uca_primary": 0xFFFFFFFF, "uca_secondary": 0xFFFF, "uca_tertiary": 0xFFFF}
 COLLATION_MAXIMUM = MAXIMUM | UCA_MAXIMUM
 ALL_MAXIMUM = COLLATION_MAXIMUM | {"confusable_class": 0x10FFFF}
+IDNA_FIELDS = ("idna_status", "idna_mapping")
+IDNA_PATTERNS = {**PATTERNS, "idna_mapping": PATTERNS["decomposition"]}
 SECURITY_FIELDS = ("confusable_class", "identifier_status", "identifier_type")
 TYPE_NAMES = frozenset(
     "Not_Character Deprecated Default_Ignorable Not_NFKC Not_XID Exclusion Obsolete "
@@ -125,9 +128,13 @@ class CharacterTable(schema.Table):
             return ALL_MAXIMUM
         return COLLATION_MAXIMUM if "uca_primary" in self.by_name else MAXIMUM
 
+    @property
+    def patterns(self):
+        return IDNA_PATTERNS if "idna_mapping" in self.by_name else PATTERNS
+
     def constraints(self) -> dict:
         rules = {
-            "patterns": PATTERNS,
+            "patterns": self.patterns,
             "maximum": self.limits,
             "properties": sorted(PROPERTIES),
             "flags": FLAGS,
@@ -145,7 +152,7 @@ class CharacterTable(schema.Table):
         def invalid(field):
             raise schema.SchemaError(f"{row['record_id']}: invalid character field {field}")
 
-        for key, pattern in PATTERNS.items():
+        for key, pattern in self.patterns.items():
             if row[key] is not None and not re.fullmatch(pattern, row[key]):
                 invalid(key)
         for key, limit in self.limits.items():
@@ -177,6 +184,13 @@ class CharacterTable(schema.Table):
             representative = row["confusable_class"]
             if representative > cp or 0xD800 <= representative <= 0xDFFF:
                 invalid("confusable_class")
+        if "idna_status" in self.by_name:
+            status, mapping = row["idna_status"], row["idna_mapping"]
+            if status == "deviation":
+                if {0xDF: "0073 0073", 0x3C2: "03C3", 0x200C: "", 0x200D: ""}.get(cp) != mapping:
+                    invalid("idna_mapping")
+            elif (status == "mapped") != bool(mapping):
+                invalid("idna_mapping")
         props = row["properties"]
         if any(not isinstance(p, str) or p not in PROPERTIES for p in props) or props != sorted(
             set(props)
@@ -222,6 +236,13 @@ UNICODE_TABLE = CharacterTable(
         Column("confusable_class", "integer", "numeric", minimum=0),
         Column("identifier_status", "string", "indexed", domain=("Allowed", "Restricted")),
         Column("identifier_type", "array", "text"),
+        Column(
+            "idna_status",
+            "string",
+            "indexed",
+            domain=("valid", "ignored", "mapped", "deviation", "disallowed"),
+        ),
+        Column("idna_mapping", "string", "text"),
         Column("name", "string", "text", nullable=True),
         Column("name_aliases", "array", "text"),
         Column("decomposition", "string", "text"),
@@ -236,8 +257,13 @@ UNICODE_TABLE = CharacterTable(
 
 
 # Replay each archived profile with the exact declaration its digest binds.
+SECURITY_TABLE = CharacterTable(
+    tuple(c for c in UNICODE_TABLE.columns if c.name not in IDNA_FIELDS),
+    license_id=UNICODE_TABLE.license_id,
+    order_by=UNICODE_TABLE.order_by,
+)
 COLLATION_TABLE = CharacterTable(
-    tuple(c for c in UNICODE_TABLE.columns if c.name not in SECURITY_FIELDS),
+    tuple(c for c in SECURITY_TABLE.columns if c.name not in SECURITY_FIELDS),
     license_id=UNICODE_TABLE.license_id,
     order_by=UNICODE_TABLE.order_by,
 )
@@ -248,7 +274,7 @@ LEGACY_TABLE = CharacterTable(
 )
 
 
-def row_of(record: CharacterRecord, weights: Weights, fields: Fields) -> dict:
+def row_of(record: CharacterRecord, weights: Weights, fields: Fields, domain: Entry) -> dict:
     """Project a joined record without reading any source files or host tables."""
     block = record.block.replace(" ", "-").lower()
     props = record.properties
@@ -277,6 +303,8 @@ def row_of(record: CharacterRecord, weights: Weights, fields: Fields) -> dict:
         "confusable_class": fields.confusable_class,
         "identifier_status": fields.identifier_status,
         "identifier_type": list(fields.identifier_type),
+        "idna_status": domain.status,
+        "idna_mapping": " ".join(f"{ord(c):04X}" for c in domain.mapping),
         "name": record.name,
         "name_aliases": [{"name": a.name, "kind": a.kind} for a in record.name_aliases],
         "decomposition": " ".join(f"{cp:04X}" for cp in record.decomposition),

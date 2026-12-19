@@ -220,7 +220,7 @@ def from_sources(
     )
 
 
-def _inputs():
+def inputs():
     files = fetch._profile(None, "normalization")[1]
     characters = fetch.verified(profile="characters")[1]
     case = fetch._profile(None, "case")[1]
@@ -231,7 +231,7 @@ def _inputs():
 
 def build() -> Normalizer:
     """Construct read-only tables from the three verified profiles, entirely offline."""
-    return from_sources(*_inputs())
+    return from_sources(*inputs())
 
 
 # Zero-based expected column for each input column, per the suite header.
@@ -291,7 +291,7 @@ def check() -> Normalizer:
     """Exercise both paths, then compare with the host strictly as an oracle."""
     import unicodedata
 
-    source, characters, case = _inputs()
+    source, characters, case = inputs()
     engine = from_sources(source, characters, case)
     # Same common repertoire on every supported interpreter. UAX #15 stability
     # gives an empty exception list: any differing result is a failure.
