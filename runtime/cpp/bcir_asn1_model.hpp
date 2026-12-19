@@ -435,7 +435,7 @@ inline void put_val_key(S &out, const Val *v) {
 
 // --- constraints (constraints.py) ----------------------------------------------------------------------------------
 
-enum class CK : std::uint8_t { TypeRef, Single, Range, Size, From, Union, Inter, Ext };
+enum class CK : std::uint8_t { TypeRef, Single, Range, Size, From, Union, Inter, Ext, Real };
 
 struct Con : Obj {
   Con(CK kind, Mem *m) : k(kind), name(m), parts(m) {}
@@ -447,6 +447,7 @@ struct Con : Obj {
   Con *inner = nullptr;                  // Size, From
   V<Con *> parts;                        // Union, Inter
   Con *root = nullptr, *additions = nullptr;  // Ext
+  Val *elo = nullptr, *ehi = nullptr;    // Real: the exponent's bounds (lo, hi: the mantissa's)
 };
 
 inline void put_con(S &out, const Con *c);
@@ -528,6 +529,26 @@ inline void put_con(S &out, const Con *c) {
       }
       out.push_back(')');
       return;
+    case CK::Real: {
+      // `RealComponents.__str__`: a bound pair as `(v)` when both ends are one value, else `(lo..hi)`
+      auto span = [&](const Val *lo, const Val *hi) {
+        out.push_back('(');
+        if (lo) put_render(out, lo);
+        else out += "MIN";
+        if (!(lo && hi && lo->s == hi->s)) {
+          out += "..";
+          if (hi) put_render(out, hi);
+          else out += "MAX";
+        }
+        out.push_back(')');
+      };
+      out += "(WITH COMPONENTS {mantissa ";
+      span(c->lo, c->hi);
+      out += ", base (2), exponent ";
+      span(c->elo, c->ehi);
+      out += "})";
+      return;
+    }
   }
 }
 // `lower._key(constraint)`: the dataclass, field by field.
@@ -580,6 +601,17 @@ inline void put_con_key(S &out, const Con *c) {
       if (c->additions) put_con_key(out, c->additions);
       else out += "null";
       out.push_back(')');
+      return;
+    case CK::Real:
+      out += "RealComponents(mantissa=[";
+      val(c->lo);
+      out.push_back(',');
+      val(c->hi);
+      out += "],exponent=[";
+      val(c->elo);
+      out.push_back(',');
+      val(c->ehi);
+      out += "])";
       return;
   }
 }
@@ -869,6 +901,7 @@ inline void references(const Con *c, V<const S *> &out) {
       references(c->root, out);
       if (c->additions) references(c->additions, out);
       return;
+    case CK::Real: return;  // its bounds are integer literals (`_real_components`)
   }
 }
 // `without_extension` (X.680 50.11).
@@ -1254,6 +1287,13 @@ inline Con *con_of(const Node *x, Pool &pool) {
       c->root = con_of(x->p, pool);
       if (x->q) c->additions = con_of(x->q, pool);
       break;
+    case T::CReal:
+      c = pool.make<Con>(CK::Real, m);
+      if (x->a != "MIN") c->lo = endpoint_val(x->a, pool);
+      if (x->b != "MAX") c->hi = endpoint_val(x->b, pool);
+      if (x->c != "MIN") c->elo = endpoint_val(x->c, pool);
+      if (x->ss[0] != "MAX") c->ehi = endpoint_val(x->ss[0], pool);
+      break;
     default:  // CTypeRef
       c = pool.make<Con>(CK::TypeRef, m);
       c->name = x->a;
@@ -1432,6 +1472,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::CInter:
     case T::CExt:
     case T::CTypeRef:
+    case T::CReal:
       n = lnode(A::Constraint, pool);
       n->con = con_of(x, pool);
       return n;

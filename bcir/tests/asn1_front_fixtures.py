@@ -224,6 +224,20 @@ CONSTRUCTS = (
     ("a letter of another script", H + "ét INTEGER ::= 1\nEND"),
     ("an astral character", H + "T ::= INTEGER \U0001f600\nEND"),
     ("white space in a bstring", H + "v Ty ::= '0\t1\v0\f1\r0'B\nw Ty ::= '0 1'B\nEND"),
+    (
+        "REAL's inner subtype constraint, modelled and not",
+        H
+        + "F ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })\n"
+        "D ::= REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
+        "exponent (-1074..971) })\nU ::= REAL\nI ::= U (WITH COMPONENTS { mantissa (5), base (2..2), "
+        "exponent (MIN..3) })\nB ::= REAL (WITH COMPONENTS { mantissa (1..2), base (10), exponent (0..1) })\n"
+        "P ::= REAL (WITH COMPONENTS { mantissa (1..2) PRESENT, base (2) })\n"
+        "Q ::= INTEGER (WITH COMPONENTS { mantissa (1..2), base (2) })\n"
+        "X ::= REAL (WITH COMPONENTS { mantissa (1<..2), base (2) })\n"
+        "Y ::= REAL (WITH COMPONENTS { mantissa (a..2), base (2) })\nZ ::= REAL (WITH COMPONENTS { base (2), base (2) })\n"
+        "W ::= REAL (WITH COMPONENTS { base (2), mantissa })\n"
+        "V ::= REAL (WITH COMPONENTS { base (2) } ^ WITH COMPONENTS { base (2) })\na INTEGER ::= 3\nEND",
+    ),
 )
 
 # A module of the notation's grammar, generated: every construct the printer writes, nested, combined and named in

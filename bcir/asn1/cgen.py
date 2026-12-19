@@ -231,6 +231,8 @@ class CType:
     #: seq: a primitive root's codec type, the one member `value` (CModel.root_type).
     wrapper: bool = False
     additions: int = 0  # seq: the extension additions' slots, a version bracket one slot
+    #: real: the C arguments naming its WITH COMPONENTS bounds, `mlo, mhi, elo, ehi`.
+    bounds: str = ""
 
     @property
     def is_struct(self) -> bool:
@@ -495,6 +497,8 @@ class CModel:
             # X.680 46.1 and 47.1: VisibleString underneath, held to DER's spelling (X.690
             # 11.7, 11.8) on the canonical rules every codec here writes.
             return CType("time", kind)
+        if u == Universal.REAL:
+            return self._real(kind, hint)
         if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
             # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
             # after a length (X.696 §17 and §18, X.691 §24 and §25): a decoder hands back a
@@ -504,8 +508,36 @@ class CModel:
         raise Asn1Error(
             f"cgen: {hint} is a {getattr(kind, 'name', '') or Universal(u).name}; "
             f"this compiler translates INTEGER, ENUMERATED, BOOLEAN, NULL, BIT STRING, OCTET "
-            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, the restricted character string and the "
-            f"useful time primitives"
+            f"STRING, OBJECT IDENTIFIER, RELATIVE-OID, REAL within IEEE 754 bounds, the restricted "
+            f"character string and the useful time primitives"
+        )
+
+    def _real(self, kind, hint: str) -> CType:
+        """A REAL whose WITH COMPONENTS constraint fits IEEE 754 binary32 or binary64 (X.696
+        12.2, 12.3) as a C float or double; any other REAL has values no C scalar holds."""
+        from .constraints import Intersection, RealComponents, ieee_width
+
+        width = ieee_width(kind.constraint)
+        parts = (
+            [kind.constraint]
+            if isinstance(kind.constraint, RealComponents)
+            else [p for p in getattr(kind.constraint, "parts", ()) if isinstance(p, RealComponents)]
+            if isinstance(kind.constraint, Intersection)
+            else []
+        )
+        if width is None or len(parts) != 1:
+            raise Asn1Error(
+                f"cgen: {hint} is a REAL; this compiler translates a REAL only under one WITH "
+                f"COMPONENTS constraint within IEEE 754 binary32 or binary64's bounds (X.696 12.2, "
+                f"12.3), whose values a C float or double holds exactly"
+            )
+        (mlo, mhi), (elo, ehi) = parts[0].mantissa, parts[0].exponent
+        return CType(
+            "real",
+            kind,
+            ctype="float" if width == 4 else "double",
+            size=width,
+            bounds=f"{_c_int(mlo)}, {_c_int(mhi)}, {elo}, {ehi}",
         )
 
     # -- ordering -------------------------------------------------------------------------------
@@ -794,6 +826,178 @@ static inline P_HOT unsigned P_soctets(int64_t v) { /* minimal two's complement 
     n++;
   }
   return n;
+}
+"""
+
+_REAL_IO = r"""
+/* --- REAL (X.680 21, X.690 8.5 and 11.3.1, X.696 12, X.691 15) ------------------------------- */
+/* A REAL this compiler translates is bounded by a WITH COMPONENTS constraint that fits IEEE 754
+ * binary32 or binary64 (X.696 12.2, 12.3): its C value is a float or a double, and a value of the
+ * type is a finite M x 2^E with M and E within the bounds (constraints.real_components_admit).
+ * No special value -- an infinity, a NaN, minus zero -- is one. Nothing here calls libm. */
+
+/* A finite, non-zero binary64 value's bits as S x M x 2^E with M odd: X.690 11.3.1's spelling. */
+static void P_real_split(uint64_t b, uint64_t *m, int *e, int *neg) {
+  int x = (int)((b >> 52) & 0x7FFu);
+  *neg = (int)(b >> 63);
+  *m = b & 0xFFFFFFFFFFFFFull;
+  if (x) *m |= 1ull << 52;
+  *e = x ? x - 1075 : -1074;
+  while (!(*m & 1u)) { *m >>= 1; ++*e; }
+}
+
+/* Whether S x M x 2^E (M odd) is M' x 2^E' for some M' within [mlo, mhi] and E' within [elo, ehi]:
+ * every other spelling is M x 2^k, E - k for k >= 0, and |M'| grows with k, so the least k that
+ * brings E within ehi is the only one to try. Every bound is past 2^53 by nothing (X.696 12.3). */
+static int P_real_admit(uint64_t m, int e, int neg, int64_t mlo, int64_t mhi, int elo, int ehi) {
+  int k = e > ehi ? e - ehi : 0, bits = 0;
+  uint64_t t = m;
+  int64_t s;
+  if (e - k < elo) return 0;
+  while (t) { bits++; t >>= 1; }
+  if (bits + k > 62) return 0;
+  s = (int64_t)(m << k);
+  if (neg) s = -s;
+  return s >= mlo && s <= mhi;
+}
+
+/* Whether `v` is a value of the type: not minus zero, and admitted by its bounds. An infinity's
+ * or a NaN's bits split as a value of 2^1024 or more, past every bound this compiler takes, so
+ * admission refuses them with no test of their own. */
+static int P_real_ok(double v, int64_t mlo, int64_t mhi, int elo, int ehi) {
+  uint64_t b, m;
+  int e, neg;
+  memcpy(&b, &v, 8u);
+  if ((b << 1) == 0u) return !(b >> 63) && mlo <= 0 && mhi >= 0;
+  P_real_split(b, &m, &e, &neg);
+  return P_real_admit(m, e, neg, mlo, mhi, elo, ehi);
+}
+
+/* S x M x 2^E as a binary64 (M odd, and the value one P_real_admit held to binary64's bounds). */
+static double P_real_make(uint64_t m, int e, int neg) {
+  int bits = 0, top;
+  uint64_t t = m, b;
+  double v;
+  while (t) { bits++; t >>= 1; }
+  top = e + bits - 1;
+  if (top >= -1022) b = ((uint64_t)(top + 1023) << 52) | ((m << (53 - bits)) & 0xFFFFFFFFFFFFFull);
+  else b = m << (e + 1074);
+  if (neg) b |= 1ull << 63;
+  memcpy(&v, &b, 8u);
+  return v;
+}
+
+/* X.690 8.5.7 under 11.3.1: an admitted value's contents octets, none for plus zero; at most 10. */
+static size_t P_real_put(double v, uint8_t *out) {
+  uint64_t b, m;
+  int e, neg;
+  size_t n = 0u, k = 0u;
+  uint8_t mant[8];
+  memcpy(&b, &v, 8u);
+  if ((b << 1) == 0u) return 0u;
+  P_real_split(b, &m, &e, &neg);
+  out[n++] = (uint8_t)(0x80u | (neg ? 0x40u : 0u) | (e >= -128 && e <= 127 ? 0u : 1u));
+  if (e >= -128 && e <= 127) {
+    out[n++] = (uint8_t)(e & 0xFF);
+  } else {
+    out[n++] = (uint8_t)(((unsigned)e >> 8) & 0xFFu);
+    out[n++] = (uint8_t)(e & 0xFF);
+  }
+  while (m) { mant[k++] = (uint8_t)(m & 0xFFu); m >>= 8; }
+  while (k) out[n++] = mant[--k];
+  return n;
+}
+
+/* X.690 8.5.7 under 11.3.1, as PER (X.691 15) and OER (X.696 12.1) send it: plus zero as no
+ * octets, or the binary form -- base 2, F = 0, the exponent and an odd mantissa in the fewest
+ * octets. A value of the type is base 2, so 11.3.1 gives it no other spelling: a decimal or a
+ * special encoding is P_E_MALFORMED, as is a canonical one of no value of the type. */
+static int P_real_get(const uint8_t *p, size_t n, double *v, int64_t mlo, int64_t mhi, int elo, int ehi) {
+  size_t pos, count, i;
+  uint64_t m = 0u;
+  int e;
+  if (n == 0u) {
+    if (mlo > 0 || mhi < 0) return P_E_MALFORMED;
+    *v = 0.0;
+    return P_OK;
+  }
+  if (!(p[0] & 0x80u) || (p[0] & 0x3Cu)) return P_E_MALFORMED;
+  /* 8.5.7.4 d)'s counted exponent reads here as four exponent octets, which the checks below
+   * refuse: it is a second spelling of three octets or fewer, and past them |E| >= 2^23 */
+  count = (size_t)(p[0] & 3u) + 1u;
+  pos = 1u;
+  if (count > n - pos) return P_E_MALFORMED;
+  if (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||
+                     (p[pos] == 0xFFu && (p[pos + 1u] & 0x80u))))
+    return P_E_MALFORMED;
+  if (count > 2u) return P_E_MALFORMED; /* canonical, but |E| >= 2^15: no value of the type */
+  e = count == 1u ? (int)(int8_t)p[pos] : (int)(int16_t)(uint16_t)((p[pos] << 8) | p[pos + 1u]);
+  pos += count;
+  if (pos == n || p[pos] == 0x00u || !(p[n - 1u] & 1u)) return P_E_MALFORMED;
+  if (n - pos > 7u) return P_E_MALFORMED; /* an odd mantissa past 2^56: no binary64 value */
+  for (i = pos; i < n; i++) m = (m << 8) | p[i];
+  if (!P_real_admit(m, e, (p[0] & 0x40u) != 0u, mlo, mhi, elo, ehi)) return P_E_MALFORMED;
+  *v = P_real_make(m, e, (p[0] & 0x40u) != 0u);
+  return P_OK;
+}
+
+/* X.690 8.5.7 as BER reads it (DER out, BER in): base 2, 8 or 16, any F, any exponent and mantissa
+ * octets, the same value held to the same bounds. A SpecialRealValue is no value of the type
+ * (P_E_MALFORMED); a decimal encoding (8.5.8) is a spelling this compiler does not read
+ * (P_E_LIMIT), since holding a decimal to binary bounds exactly needs arithmetic it does not carry. */
+static int P_real_get_ber(const uint8_t *p, size_t n, double *v, int64_t mlo, int64_t mhi, int elo, int ehi) {
+  size_t pos, count, end, i;
+  uint64_t m = 0u;
+  int64_t e, x;
+  unsigned base;
+  int neg, k;
+  if (n == 0u) {
+    if (mlo > 0 || mhi < 0) return P_E_MALFORMED;
+    *v = 0.0;
+    return P_OK;
+  }
+  if (!(p[0] & 0x80u)) return (p[0] & 0x40u) ? P_E_MALFORMED : P_E_LIMIT;
+  base = (p[0] >> 4) & 3u;
+  if (base == 3u) return P_E_MALFORMED;
+  k = base == 0u ? 1 : base == 1u ? 3 : 4;
+  neg = (p[0] & 0x40u) != 0u;
+  if ((p[0] & 3u) == 3u) {
+    if (n < 2u || p[1] == 0u) return P_E_MALFORMED;
+    count = p[1];
+    pos = 2u;
+    if (count >= 2u && n >= 4u && ((p[2] == 0x00u && !(p[3] & 0x80u)) || (p[2] == 0xFFu && (p[3] & 0x80u))))
+      return P_E_MALFORMED; /* 8.5.7.4 d): the first nine bits all zeros or all ones */
+  } else {
+    count = (size_t)(p[0] & 3u) + 1u;
+    pos = 1u;
+  }
+  if (count > n - pos) return P_E_MALFORMED;
+  i = pos + count; /* the mantissa: past its leading zero octets and its trailing ones */
+  end = n;
+  while (i < end && p[i] == 0u) i++;
+  if (i == end) {
+    if (neg || mlo > 0 || mhi < 0) return P_E_MALFORMED; /* minus zero, or zero out of bounds */
+    *v = 0.0;
+    return P_OK;
+  }
+  x = 0;
+  while (p[end - 1u] == 0u) { end--; x += 8; }
+  if (end - i > 8u) return P_E_MALFORMED; /* an odd mantissa past 2^57: no binary64 value */
+  for (; i < end; i++) m = (m << 8) | p[i];
+  while (!(m & 1u)) { m >>= 1; x++; }
+  while (count > 1u && ((p[pos] == 0x00u && !(p[pos + 1u] & 0x80u)) ||
+                        (p[pos] == 0xFFu && (p[pos + 1u] & 0x80u)))) {
+    pos++;
+    count--;
+  }
+  if (count > 4u) return P_E_MALFORMED; /* |E| >= 2^31: no value of the type */
+  e = (p[pos] & 0x80u) ? -1 : 0;
+  for (i = 0u; i < count; i++) e = (int64_t)((uint64_t)e << 8 | p[pos + i]);
+  e = e * k + ((p[0] >> 2) & 3u) + x;
+  if (e < -100000 || e > 100000) return P_E_MALFORMED;
+  if (!P_real_admit(m, (int)e, neg, mlo, mhi, elo, ehi)) return P_E_MALFORMED;
+  *v = P_real_make(m, (int)e, neg);
+  return P_OK;
 }
 """
 
@@ -2856,6 +3060,15 @@ class _Emitter:
                 + f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 + f"  w->p += {lv}.n;\n"
             )
+        if k.kind == "real":  # X.696 12.2, 12.3: IEEE 754 binary32 or binary64, network order
+            t = self.t()
+            bits = "uint32_t" if k.size == 4 else "uint64_t"
+            return (
+                f"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_VALUE;\n"
+                + self._need(k.size)
+                + f"  {{\n    {bits} {t};\n    memcpy(&{t}, &{lv}, {k.size}u);\n"
+                + f"    P_store_be(w->p, {t}, {k.size}u);\n    w->p += {k.size};\n  }}\n"
+            )
         if k.kind == "bool":
             return self._need(1) + f"  *w->p++ = {lv} ? 0xFFu : 0x00u;\n"
         if k.kind == "enum":
@@ -2956,6 +3169,15 @@ class _Emitter:
                 f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
                 + _oid_check(k, lv, "P_E_MALFORMED")
+            )
+        if k.kind == "real":  # X.696 12.2, 12.3: no special value is one of the type
+            u = self.t()
+            bits = "uint32_t" if k.size == 4 else "uint64_t"
+            return (
+                self._have(k.size)
+                + f"  {{\n    {bits} {u} = ({bits})P_load_be(r->p, {k.size}u);\n"
+                + f"    memcpy(&{lv}, &{u}, {k.size}u);\n    r->p += {k.size};\n  }}\n"
+                + f"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_MALFORMED;\n"
             )
         if k.kind == "bool":
             return (
@@ -3079,6 +3301,16 @@ class _Emitter:
                 _oid_check(k, lv, "P_E_VALUE")
                 + f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
                 + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
+            )
+        if (
+            k.kind == "real"
+        ):  # X.691 15: X.690 11.3.1's contents octets after an unconstrained length
+            c, n = self.t(), self.t()
+            return (
+                f"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_VALUE;\n"
+                f"  {{\n    uint8_t {c}[12];\n    size_t {n} = P_real_put((double){lv}, {c});\n"
+                f"    st = P_put_ulen(w, {n});\n    if (st != P_OK) return st;\n"
+                f"    st = P_put_octets(w, {c}, {n});\n    if (st != P_OK) return st;\n  }}\n"
             )
         if k.kind == "bool":
             return f"  st = P_put(w, {lv} ? 1u : 0u, 1u);\n  if (st != P_OK) return st;\n"
@@ -3332,6 +3564,16 @@ class _Emitter:
                 + f"    {lv}.p = {t};\n  }}\n"
                 + _oid_check(k, lv, "P_E_MALFORMED")
             )
+        if k.kind == "real":  # X.691 15: copied, since an unaligned field has no octet slice
+            c, n, d = self.t(), self.t(), self.t()
+            return (
+                f"  {{\n    size_t {n};\n    uint8_t {c}[12];\n    double {d};\n"
+                f"    st = P_get_ulen(r, &{n});\n    if (st != P_OK) return st;\n"
+                f"    if ({n} > 12u) return P_E_MALFORMED;\n"
+                f"    st = P_get_octets(r, {c}, {n});\n    if (st != P_OK) return st;\n"
+                f"    st = P_real_get({c}, {n}, &{d}, {k.bounds});\n    if (st != P_OK) return st;\n"
+                f"    {lv} = ({k.ctype}){d};\n  }}\n"
+            )
         if k.kind == "bool":
             return (
                 f"  {{\n    uint64_t {t};\n    st = P_get(r, 1u, &{t});\n"
@@ -3441,7 +3683,7 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits"):
+        if k.kind in ("oid", "str", "time", "bits", "real"):
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -3481,7 +3723,7 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits"):
+        if k.kind in ("oid", "str", "time", "bits", "real"):
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -4090,6 +4332,8 @@ class ValueWriter:
                 f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
             )
             return f"{{{sym}, {len(data)}u}}"
+        if k.kind == "real":  # C99's hexadecimal floating constant: the value exactly
+            return f"{float(value).hex()}{'f' if k.ctype == 'float' else ''}"
         if k.kind == "bool":
             return "1" if value else "0"
         if k.kind in ("int", "enum"):
@@ -4192,7 +4436,7 @@ def generate(
         + f"#endif /* {guard} */\n"
     )
     library = _PRELUDE.replace("P_arena", f"{prefix}arena").replace("@MAXDEPTH@", str(MAX_DEPTH))
-    library += _BYTE_IO + _COER_IO + _UPER_IO
+    library += _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
     if der:
         library += DER_IO
     byte_rules = [r for r in rules if isinstance(r, ByteRule)]

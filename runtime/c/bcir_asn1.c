@@ -379,7 +379,7 @@ static int canonical_real(const uint8_t *p, size_t n) {
   if (p[0] & 0x80u) {
     if (p[0] & 0x3Cu) return 0;                  /* base 2, F = 0 */
     if ((p[0] & 3u) == 3u) {                     /* 8.5.7.4 d) */
-      if (n < 2u || p[1] == 0u) return 0;
+      if (n < 2u || p[1] <= 3u) return 0;        /* a count of 3 or fewer: a) to c)'s spelling */
       count = p[1];
       pos = 2u;
     } else {

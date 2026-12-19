@@ -423,7 +423,7 @@ enum class T : std::uint8_t {
   // values
   VInt, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VField, VNamed,
   // constraints (X.680 49-51, X.682 9 and 11)
-  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CTypeRef, CContents, CUser,
+  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CTypeRef, CContents, CUser, CReal,
   // the rest
   NamedNum, Arc, ActName, ActBraced, Table, Field,
   TypeAssign, ValueAssign, ClassAssign, ObjAssign, ParamAssign, Import,
@@ -1949,6 +1949,19 @@ class Parser {
     Depth d(depth_);
     if (at_punct("(") && (at_word("CONTAINING", 1) || at_word("ENCODED", 1))) return contents_constraint();
     if (at_punct("(") && at_word("CONSTRAINED", 1)) return user_defined_constraint();
+    if (at_punct("(") && at_word("WITH", 1) && at_word("COMPONENTS", 2) && at_punct("{", 3)) {
+      std::size_t start = i_;
+      Node *found = nullptr;
+      try {
+        found = real_components();
+      } catch (const Syntax &) {
+        found = nullptr;
+      }
+      if (found) return found;
+      i_ = start;
+      consume_constraint();
+      return nullptr;
+    }
     bool is_size = false, is_alphabet = false;
     if (at_word("SIZE")) {
       take();
@@ -1977,6 +1990,51 @@ class Parser {
       return n;
     }
     return inner;
+  }
+  // `_real_components`: `( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a CReal node (a, b
+  // the mantissa's bounds, c and ss[0] the exponent's, MIN / MAX where unstated), or nullptr for every other inner
+  // subtype constraint: another component, a presence constraint, a bound that is not an integer literal, or a base
+  // other than exactly 2.
+  Node *real_components() {
+    expect_punct("(");
+    take();  // WITH
+    take();  // COMPONENTS
+    expect_punct("{");
+    auto integral = [](std::string_view t) { return !t.empty() && (t[0] == '-' || (t[0] >= '0' && t[0] <= '9')); };
+    S lo[3] = {S("MIN", m_), S("MIN", m_), S("MIN", m_)};
+    S hi[3] = {S("MAX", m_), S("MAX", m_), S("MAX", m_)};
+    bool seen[3] = {false, false, false};
+    while (true) {
+      if (!at_kind(K::Ident)) fail("expected identifier");  // caught by `constraint`, which consumes it unmodelled
+      std::string_view name = take().text;
+      int slot = name == "mantissa" ? 0 : name == "base" ? 1 : name == "exponent" ? 2 : -1;
+      if (slot < 0 || seen[slot]) return nullptr;
+      if (!at_punct("(")) return nullptr;  // a presence constraint alone, or nothing: not a bound
+      Node *inner = element_set_specs();
+      if (inner && inner->t == T::CSingle && integral(inner->a)) {
+        lo[slot] = inner->a;
+        hi[slot] = inner->a;
+      } else if (inner && inner->t == T::CRange && !inner->f && !inner->g &&
+                 (inner->a == "MIN" || integral(inner->a)) && (inner->b == "MAX" || integral(inner->b))) {
+        lo[slot] = inner->a;
+        hi[slot] = inner->b;
+      } else {
+        return nullptr;
+      }
+      seen[slot] = true;
+      if (at_word("PRESENT") || at_word("ABSENT") || at_word("OPTIONAL")) return nullptr;
+      if (accept_punct(",")) continue;
+      break;
+    }
+    expect_punct("}");
+    expect_punct(")");
+    if (!seen[1] || lo[1] != "2" || hi[1] != "2") return nullptr;
+    Node *n = node(T::CReal);
+    n->a = lo[0];
+    n->b = hi[0];
+    n->c = lo[2];
+    n->ss.push_back(hi[2]);
+    return n;
   }
   Node *contents_constraint() {
     expect_punct("(");

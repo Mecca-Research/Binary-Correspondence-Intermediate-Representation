@@ -22,7 +22,7 @@ import os
 import random
 import tempfile
 
-from bcir.asn1.cgen import COER, UPER, ByteRule, generate
+from bcir.asn1.cgen import APER, COER, UPER, ByteRule, generate
 from bcir.asn1.tags import Asn1Error
 from bcir.frontends.asn1 import compile_module
 
@@ -822,3 +822,132 @@ def test_the_harness_refuses_what_is_not_hex():
             return
         out = nat.run(binary, [f"dec coer {bad}" for bad in ("abc", "0g", "+f", "0x12", "f")])
     assert out == ["ERR hex"] * 5, out
+
+
+_IEEE = (
+    "F ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })\n"
+    "D ::= REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
+    "exponent (-1074..971) })\n"
+    "N ::= REAL (WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })\n"
+)
+
+
+def _real_rules(kind, value) -> dict:
+    """The oracle's octets for `value` under each rule cgen builds a REAL for."""
+    from bcir.asn1 import per
+    from bcir.asn1.oer import encode_oer
+    from bcir.asn1.tlv import encode_tlv
+
+    return {
+        "coer": encode_oer(kind, value).hex(),
+        "uper": per.encode_per(kind, value).hex(),
+        "aper": per.encode_per(kind, value, variant=per.PerVariant.ALIGNED).hex(),
+        "der": encode_tlv(kind.encode(value)).hex(),
+    }
+
+
+def test_a_real_within_ieee_bounds_is_the_oracles_on_every_rule():
+    """X.696 12.2 and 12.3: a REAL whose WITH COMPONENTS constraint fits IEEE 754 binary32 or
+    binary64 is a C float or double, sent by COER as those four or eight octets and by UPER, APER
+    and DER as X.690 11.3.1's binary contents. Held to the oracle's octets both ways over generated
+    values and the extremes (the least subnormal, the greatest finite, each sign); a value outside
+    the bounds or minus zero is refused by every encoder."""
+    import struct
+
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.generate import random_value
+
+    text = _HEAD + _IEEE + "S ::= SEQUENCE { f F, d D, n N, l SEQUENCE OF F }\nEND"
+    kind = _types(text)["S"]
+    f32max = struct.unpack(">f", bytes.fromhex("7f7fffff"))[0]
+    values = [random_value(kind, seed) for seed in range(60)]
+    values += [
+        {"f": 1.401298464324817e-45, "d": 5e-324, "n": 0.0, "l": [f32max, -f32max, 0.0]},
+        {"f": -f32max, "d": 1.7976931348623157e308, "n": 800.0, "l": []},
+        {"f": 0.5, "d": -2.2250738585072014e-308, "n": 0.125, "l": [1.0, -1.5]},
+    ]
+    refused = [  # minus zero, and what the narrow bounds refuse: 101 x 2^0, 1 x 2^-4, 128 x 2^3
+        {"f": -0.0, "d": 0.0, "n": 0.0, "l": []},
+        {"f": 0.0, "d": 0.0, "n": 101.0, "l": []},
+        {"f": 0.0, "d": 0.0, "n": 0.0625, "l": []},
+        {"f": 0.0, "d": 0.0, "n": 1024.0, "l": []},
+    ]
+    run = _schema_codec(text, "S", [COER, UPER, APER, DER], values + refused)
+    if run is None:
+        return
+    rules = ("coer", "uper", "aper", "der")
+    want = [_real_rules(kind, v) for v in values]
+    got = run([f"enc {r} {i}" for i in range(len(values)) for r in rules])
+    assert got == [f"OK {w[r]}" for w in want for r in rules], next(
+        (g, w) for g, w in zip(got, [f"OK {w[r]}" for w in want for r in rules]) if g != w
+    )
+    got = run(
+        [
+            f"dec {r} {_ARENA} {w['der' if r == 'der!' else r]}"
+            for w in want
+            for r in rules + ("der!",)
+        ]
+    )
+    expect = [w["der" if r == "der!" else r] for w in want for r in rules + ("der!",)]
+    assert [line.split()[0] for line in got] == ["OK"] * len(expect), got[:4]
+    assert [line.split()[-1] for line in got] == expect
+    got = run([f"enc {r} {len(values) + i}" for i in range(len(refused)) for r in rules])
+    assert got == ["ERR 4"] * (len(refused) * len(rules)), got
+
+
+def test_a_real_decoder_refuses_every_spelling_but_the_one():
+    """Every other spelling of a REAL within IEEE bounds is refused by the decoders the oracle
+    refuses it on: under COER the IEEE patterns of an infinity, a NaN and minus zero; under UPER
+    and APER a decimal or special encoding, and a second binary spelling (base 16, F, an even or
+    padded mantissa, a padded exponent), since X.690 11.3.1 spells a base-2 value once; and a value
+    past binary32 sent to a float. DER's decoder reads BER (DER out, BER in), so the binary
+    respellings decode there and re-encode to DER's one, as the oracle's BER decoder reads them,
+    and DER alone refuses them; a decimal spelling is a limit of this compiler (P_E_LIMIT) under
+    both, since NR3's `5.E-1` is DER's spelling of a base-10 0.5."""
+    from bcir.asn1 import oer, per
+    from bcir.asn1.cgen_der import DER
+
+    text = _HEAD + _IEEE + "END"
+    types = _types(text)
+    f_kind, d_kind = types["F"], types["D"]
+    run = _schema_codec(text, "F", [COER, UPER, APER, DER], [0.5])
+    if run is None:
+        return
+    for pattern in ("7f800000", "ff800000", "7fc00000", "80000000"):
+        try:
+            oer.decode_oer(f_kind, bytes.fromhex(pattern))
+        except Asn1Error:
+            pass
+        else:
+            raise AssertionError(f"the oracle read the IEEE pattern {pattern}")
+    assert (
+        run([f"dec coer {_ARENA} {p}" for p in ("7f800000", "ff800000", "7fc00000", "80000000")])
+        == ["ERR 3"] * 4
+    )
+    # 0.5's one binary spelling is 80 FF 01; each of these spells it, or nothing of the type, otherwise
+    respelled = ["a0ff08", "90ff04", "8cfc01", "80fe02", "80ff0001", "81ffff01", "8301ff01"]
+    others = ["03352e452d31", "40", "43", "800000"]
+    past = per.encode_per(d_kind, 0.1)  # binary64's nearest 0.1: no binary32 value
+    for content in respelled + others:
+        octets = bytes([len(content) // 2]) + bytes.fromhex(content)
+        try:
+            per.decode_per(octets, f_kind)
+        except Asn1Error:
+            pass
+        else:
+            raise AssertionError(f"the oracle's UPER read {content}")
+    lines = [f"dec uper {_ARENA} {len(c) // 2:02x}{c}" for c in respelled + others]
+    lines += [f"dec aper {_ARENA} {len(c) // 2:02x}{c}" for c in respelled + others]
+    lines += [f"dec uper {_ARENA} {past.hex()}"]
+    assert run(lines) == ["ERR 3"] * len(lines), run(lines)
+    der = "0903" + "80ff01"
+    ber = [f"09{len(c) // 2:02x}{c}" for c in respelled]
+    got = run([f"dec der {_ARENA} {b}" for b in ber])
+    assert [line.split()[-1] for line in got] == [der] * len(ber), got
+    assert [line.split()[0] for line in got] == ["OK"] * len(ber), got
+    assert run([f"dec der {_ARENA} 0906" + "03352e452d31"]) == ["ERR 5"]
+    assert run([f"dec der {_ARENA} 090140", f"dec der {_ARENA} 090143"]) == ["ERR 3"] * 2
+    # 8.5.7.4 d): a counted exponent's first nine bits all zeros is no BER either
+    assert run([f"dec der {_ARENA} 09058302007f01"]) == ["ERR 3"]
+    got = run([f"dec der! {_ARENA} {b}" for b in ber + ["090603352e452d31"]])
+    assert got == ["ERR 3"] * len(ber) + ["ERR 5"], got  # NR3's 5.E-1 is DER: a limit there too

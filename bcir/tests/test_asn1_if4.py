@@ -223,6 +223,91 @@ def test_a_real_has_one_spelling_on_every_rule():
     assert encode_real(2.0**-128).hex() == "808001"
 
 
+_IEEE_MODULE = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+F ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
+D ::= REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), exponent (-1074..971) })
+N ::= REAL (WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })
+U ::= REAL
+I ::= U (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
+B ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (10), exponent (-149..104) })
+Q ::= INTEGER (WITH COMPONENTS { mantissa (1..2), base (2) })
+W ::= REAL (WITH COMPONENTS { base (2) })
+END"""
+
+
+def test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer():
+    """X.696 12.2 and 12.3: a REAL whose WITH COMPONENTS constraint holds base to 2 and its
+    mantissa and exponent within binary32's (or binary64's) bounds is four (eight) octets of IEEE
+    754 in network order, as asn1c sends it. The parser used to consume every inner subtype
+    constraint unmodelled, and so sent such a value as a length and X.690 contents. Through a
+    reference too; not with base 10, whose values are no IEEE form's, and not on an INTEGER."""
+    from bcir.asn1.constraints import RealComponents, ieee_width, real_components_admit
+
+    types = compile_module(_IEEE_MODULE, "ieee.asn1").module.types
+    assert [ieee_width(getattr(types[n], "constraint", None)) for n in "FDNUIBQ"] == [
+        4, 8, 4, None, 4, None, None
+    ]  # fmt: skip
+    assert isinstance(types["F"].constraint, RealComponents) and types["Q"].constraint is None
+    for value, f32 in ((0.5, "3f000000"), (-1.5, "bfc00000"), (2.0**-149, "00000001")):
+        assert oer.encode_oer(types["F"], value).hex() == f32
+        assert oer.decode_oer(types["F"], bytes.fromhex(f32)) == value
+    assert oer.encode_oer(types["D"], 0.1).hex() == "3fb999999999999a"
+    assert oer.encode_oer(types["U"], 0.5).hex() == "0380ff01"  # 12.1: unconstrained
+    # the admission predicate: some spelling M x 2^E within both bounds, never a special value
+    assert real_components_admit((0, 100), (-3, 3), 800.0)  # 100 x 2^3
+    assert not real_components_admit((0, 100), (-3, 3), 0.0625)  # 1 x 2^-4: no E within -3..3
+    assert not real_components_admit((0, 100), (-3, 3), 1024.0)  # 1 x 2^10 is 128 x 2^3: M past 100
+    assert not real_components_admit((0, 100), (-3, 3), 101.0) and not real_components_admit(
+        (0, 100), (-3, 3), -1.0
+    )
+    for special in (float("inf"), float("-inf"), float("nan"), -0.0):
+        assert not real_components_admit((-1, 1), (-1, 1), special), special
+
+
+def test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule():
+    """Every rule refuses a value outside a REAL's WITH COMPONENTS bounds both ways: an encoder
+    the value, a decoder the octets -- an IEEE infinity, NaN or minus zero under OER, a
+    binary64 value sent to a binary32 type under PER, and under PER and OER's general form any
+    spelling but the binary one, since X.690 11.3.1 spells a base-2 value in it alone. The
+    checker admits what the bounds admit, and the generator draws only such values."""
+    from bcir.asn1.admit import violations
+
+    types = compile_module(_IEEE_MODULE, "ieee.asn1").module.types
+    f, d, n = types["F"], types["D"], types["N"]
+    for kind, value in ((f, 0.1), (f, float("inf")), (f, -0.0), (n, 101.0), (d, float("nan"))):
+        for rule, encode, _decode in _rules(kind):
+            _refused(lambda e=encode, v=value: e(v), f"{rule} writing {value!r}")
+    for octets in ("7f800000", "ff800000", "7fc00000", "80000000"):
+        _refused(lambda o=octets: oer.decode_oer(f, bytes.fromhex(o)), f"COER reading {octets}")
+    past = per.encode_per(d, 0.1)
+    _refused(lambda: per.decode_per(past, f), "UPER reading binary64's 0.1 as binary32")
+    decimal = bytes.fromhex("06" + "03352e452d31")  # NR3's 5.E-1, a base-10 0.5
+    for rule, _encode, decode in _rules(f):
+        if rule.endswith("OER"):
+            continue
+        assert "11.3.1" in _refused(lambda dec=decode: dec(decimal), f"{rule} reading 5.E-1")
+    w = types["W"]  # base 2 and nothing else: no IEEE form, so OER's general one (12.1)
+    assert "11.3.1" in _refused(lambda: oer.decode_oer(w, decimal), "COER reading 5.E-1 as W")
+    assert oer.decode_oer(w, bytes.fromhex("0380ff01")) == 0.5
+    assert per.decode_per(decimal, types["U"]) == 0.5  # unconstrained: any canonical spelling
+    # 8.5.7.4 d): a counted exponent's first nine bits are not all zeros or all ones, under BER too
+    padded = b"\x09\x05\x83\x02\x00\x7f\x01"  # +127 in two octets: nine zeros
+    assert "8.5.7.4" in _refused(
+        lambda: from_tlv(decode_one(padded), strictness=Strictness.BER), "BER"
+    )
+    assert from_tlv(decode_one(b"\x09\x04\x83\x01\xff\x01"), strictness=Strictness.BER) == 0.5
+    assert list(violations(n, 101.0)) and not list(violations(n, 800.0))
+    drawn = [random_value(f, seed) for seed in range(300)]
+    for value in drawn:
+        assert (
+            list(violations(f, value)) == []
+            and oer.decode_oer(f, oer.encode_oer(f, value)) == value
+        )
+    # drawn within the bounds, not filtered from other draws: binary32's subnormals and its far end
+    assert any(0.0 < abs(v) < 2.0**-126 for v in drawn) and any(abs(v) > 2.0**80 for v in drawn)
+    assert len({random_value(n, seed) for seed in range(100)}) > 20  # the narrow bounds too
+
+
 def test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback():
     """This model carries a REAL as a binary64. BER admits values past it: one is refused by
     name, where it raised OverflowError (exponent 2000) or read as -0.0 (2^-1078)."""
@@ -1189,6 +1274,8 @@ _DER_REALS = (
     ("80ff02", False), ("800000", False), ("8000", False), ("81000101", False),
     ("81ff8001", False), ("900101", False), ("840001", False), ("8300", False), ("8200", False),
     ("44", False), ("4000", False), ("0331", False), ("02312e35", False),
+    # 8.5.7.4 d)'s counted exponent: DER's for four octets and more, a second spelling below that
+    ("83040100000001", True), ("8301ff01", False), ("830300000101", False), ("830200ff01", False),
 )  # fmt: skip
 _DER_DECIMALS = (
     ("1.E1", True), ("15.E-1", True), ("123.E+0", True), ("-25.E-1", True), ("5.E-324", True),

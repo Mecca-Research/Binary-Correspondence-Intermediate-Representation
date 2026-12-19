@@ -156,6 +156,8 @@ def _admits(constraint, value) -> bool:
         return isinstance(value, str) and all(_char_admits(constraint.inner, ch) for ch in value)
     if isinstance(constraint, _c.SingleValue):
         return _same_single(constraint.value, value)
+    if isinstance(constraint, _c.RealComponents):
+        return constraint.permits(value)
     if isinstance(constraint, _c.ValueRange):
         if not _number(value):
             return False

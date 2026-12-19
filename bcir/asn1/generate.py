@@ -193,7 +193,7 @@ class _Gen:
         if u == Universal.NULL:
             return NULL
         if u == Universal.REAL:
-            return self.real()
+            return self.real(kind.constraint)
         if u == Universal.BIT_STRING:
             if kind.contains is not None:
                 return BitString(self.contained(kind.contains, context), 0)
@@ -398,8 +398,11 @@ class _Gen:
             octets[-1] &= 0xFF ^ ((1 << unused) - 1)
         return BitString(bytes(octets), unused)
 
-    def real(self) -> float:
+    def real(self, constraint=None) -> float:
         rng = self.rng
+        parts = _c.real_parts(constraint)
+        if parts:
+            return self._real_within(constraint, parts)
         roll = rng.random()
         if roll < 0.15:
             specials = (0.0, -0.0, 1.0, -1.0, 0.5, float("inf"), float("-inf"), float("nan"))
@@ -410,6 +413,35 @@ class _Gen:
             tiny = (5e-324, 2.2250738585072014e-308, 1.7976931348623157e308)
             return tiny[rng.randrange(len(tiny))] * (1 if rng.random() < 0.5 else -1)
         return rng.uniform(-1e6, 1e6) * 2.0 ** rng.randrange(-60, 60)
+
+    def _real_within(self, constraint, parts) -> float:
+        """A value a REAL's WITH COMPONENTS constraint admits: a mantissa and an exponent drawn
+        within the first part's bounds (each end of each now and then), so a binary32 bound
+        yields binary32 values from the least subnormal to the greatest finite; a draw some
+        other part refuses is drawn again, and zero is the value of last resort."""
+        import math
+
+        from .constraints import real_admitted
+
+        rng = self.rng
+        (m_low, m_high), (e_low, e_high) = parts[0].mantissa, parts[0].exponent
+        m_low = -(1 << 24) if m_low is None else m_low
+        m_high = (1 << 24) if m_high is None else m_high
+        e_low = -60 if e_low is None else e_low
+        e_high = 60 if e_high is None else e_high
+        for _ in range(64):
+            ends = rng.random() < 0.2
+            m = rng.choice((m_low, m_high)) if ends else rng.randint(m_low, m_high)
+            e = rng.choice((e_low, e_high)) if rng.random() < 0.2 else rng.randint(e_low, e_high)
+            try:
+                value = math.ldexp(float(m), e)
+            except OverflowError:
+                continue
+            if real_admitted(constraint, value):
+                return value
+        if real_admitted(constraint, 0.0):
+            return 0.0
+        raise Asn1Error(f"no REAL value found within {constraint}")
 
     def arcs(self, *, relative: bool) -> list[int]:
         rng = self.rng

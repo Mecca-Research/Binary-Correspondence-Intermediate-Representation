@@ -168,7 +168,16 @@ def _require_der_real(content: bytes) -> None:
         return  # §8.5.2: plus zero
     first = content[0]
     if first & 0x80:
-        _require_der_binary(*_real_binary_fields(content))
+        fields = _real_binary_fields(content)
+        if first & 0b11 == 0b11 and len(fields[2]) <= 3:
+            # §8.5.7.4 a) to c) spell an exponent of up to three octets; d)'s count octet is a
+            # second spelling of it, which DER does not have (11.3.1): `83 01 FF 01` is 0.5,
+            # whose one spelling is `80 FF 01`.
+            raise Asn1Error(
+                "an exponent of at most three octets takes X.690 8.5.7.4 a)-c), not d)'s count "
+                "octet: a second spelling (X.690 11.3.1)"
+            )
+        _require_der_binary(*fields)
         return
     if first & 0x40:
         _decode_real_special(content)
@@ -215,6 +224,18 @@ def _real_binary_fields(content: bytes) -> tuple[int, int, bytes, bytes]:
         if count < 1:
             raise Asn1Error("real exponent octet count must be >= 1 (X.690 8.5.7.4 d)")
         pos = 2
+        if (
+            count >= 2
+            and len(content) >= 4
+            and (
+                (content[2] == 0x00 and not content[3] & 0x80)
+                or (content[2] == 0xFF and content[3] & 0x80)
+            )
+        ):
+            raise Asn1Error(
+                "the first nine bits of a counted exponent are all zeros or all ones "
+                "(X.690 8.5.7.4 d)"
+            )
     else:
         count = form + 1
     if pos + count > len(content):

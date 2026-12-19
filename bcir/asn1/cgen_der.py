@@ -768,6 +768,13 @@ class DerEmitter(_Emitter):
                 + f"  st = P_der_bits(w, {lit}, {n}u, {lv}.p, {lv}.n);\n"
                 + done
             )
+        if k.kind == "real":  # 8.5 under 11.3.1: primitive, the contents octets P_real_put spells
+            c, z = self.t(), self.t()
+            return (
+                f"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_VALUE;\n"
+                f"  {{\n    uint8_t {c}[12];\n    size_t {z} = P_real_put((double){lv}, {c});\n"
+                f"    st = P_der_bytes(w, {lit}, {n}u, {c}, {z});\n" + done + "  }\n"
+            )
         nonnull = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
         if k.kind == "octvar":
             check = self._size_check(k, lv, "P_E_VALUE")
@@ -968,6 +975,15 @@ class DerEmitter(_Emitter):
                 + fits
                 + f"    {lv} = ({k.ctype}){t};\n  }}\n"
                 + check
+            )
+        if k.kind == "real":  # 8.5: primitive; every binary spelling BER permits is read
+            d = self.t()
+            return (
+                f"  if ({cur}.constructed) return P_E_MALFORMED;\n"
+                f"  {{\n    double {d};\n"
+                f"    st = P_real_get_ber({cur}.content, {cur}.content_len, &{d}, {k.bounds});\n  "
+                + done
+                + f"    {lv} = ({k.ctype}){d};\n  }}\n"
             )
         if k.kind == "oid":  # 8.19.1, 8.20.1: primitive; viewed in the input once checked
             return (

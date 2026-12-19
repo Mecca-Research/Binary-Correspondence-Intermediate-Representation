@@ -34,10 +34,17 @@ tomorrow's values.
 
 from __future__ import annotations
 
+import struct as _struct
 from enum import Enum
 
 from .codec import NULL, require_null
-from .constraints import effective_size_constraint, effective_value_constraint
+from .constraints import (
+    effective_size_constraint,
+    effective_value_constraint,
+    ieee_width,
+    real_admitted,
+    real_binary_only,
+)
 from .schema import (
     Asn1Type,
     Choice,
@@ -407,12 +414,20 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     if universal == Universal.BIT_STRING:  # §13
         return _encode_bitstring(kind, value)
 
-    if universal == Universal.REAL:  # §12: the CER contents octets after a length determinant
+    if universal == Universal.REAL:  # §12
         from .values import encode_real
 
         if not isinstance(value, float):
             raise Asn1Error(f"{kind.name}: expected float, got {type(value).__name__}")
-        octets = encode_real(value)
+        if not real_admitted(kind.constraint, value):
+            raise Asn1Error(
+                f"{kind.name}: {value!r} is not a value of its WITH COMPONENTS constraint "
+                f"(X.680 51.8)"
+            )
+        width = ieee_width(kind.constraint)
+        if width is not None:  # §12.2, §12.3: IEEE 754 binary32 or binary64, network order
+            return _struct.pack(">f" if width == 4 else ">d", value)
+        octets = encode_real(value)  # §12.1: CER's contents octets after a length determinant
         return encode_length(len(octets)) + octets
 
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):  # §25 via the useful types
@@ -583,13 +598,37 @@ def _decode_primitive(
     if universal == Universal.REAL:  # §12
         from .values import decode_real
 
+        width = ieee_width(kind.constraint)
+        if width is not None:  # §12.2, §12.3
+            end = offset + width
+            if end > len(data):
+                raise Asn1Error("truncated REAL", offset)
+            value = _struct.unpack(">f" if width == 4 else ">d", data[offset:end])[0]
+            if not real_admitted(kind.constraint, value):
+                raise Asn1Error(
+                    f"{kind.name}: the IEEE 754 octets {data[offset:end].hex()} are no value of "
+                    f"its WITH COMPONENTS constraint (an infinity, a NaN, minus zero or out of "
+                    f"its bounds)",
+                    offset,
+                )
+            return value, end
         length, cursor = decode_length(data, offset, rules)
         end = cursor + length
         if end > len(data):
             raise Asn1Error("truncated REAL", offset)
         # §12 sends CER's contents octets on both rules, BASIC included: X.690 §11.3's one
         # spelling of a value, so a second spelling is malformed rather than BASIC's choice.
-        return decode_real(data[cursor:end], der=True), end
+        if not real_binary_only(kind.constraint, data[cursor:end]):
+            raise Asn1Error(
+                f"{kind.name}: a base-2 value is spelt in the binary form only (X.690 11.3.1)",
+                offset,
+            )
+        value = decode_real(data[cursor:end], der=True)
+        if not real_admitted(kind.constraint, value):
+            raise Asn1Error(
+                f"{kind.name}: {value!r} is outside its WITH COMPONENTS constraint", offset
+            )
+        return value, end
 
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
         from .values import decode_generalizedtime, decode_utctime

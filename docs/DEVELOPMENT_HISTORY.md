@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-8a: REAL within IEEE 754 bounds, on every rail** (`bcir/asn1/constraints.py`,
+  the front end and its C++ twin, `cgen.py`, `cgen_der.py`; the first part of IF-8, whose datasets
+  are mostly floats).
+  - **The oracle was wrong on the wire.** X.696 12.2 and 12.3 send a REAL whose WITH COMPONENTS
+    constraint holds base to 2 and its mantissa and exponent within IEEE 754 binary32's (or
+    binary64's) bounds as those four (eight) octets, as asn1c does. The parser consumed every inner
+    subtype constraint unmodelled, on the argument that an unmodelled constraint leaves OER in its
+    length-prefixed form, which carries every value. For REAL that form is a different encoding.
+  - **The model.** `RealComponents` keeps the mantissa and exponent bounds of a base-2 constraint.
+    Any other inner subtype constraint stays unmodelled, as do a base other than 2 and a bound
+    that is not an integer literal. A value is admitted when some spelling M x 2^E meets both
+    bounds (`real_components_admit`; X.680 21.1 makes the number the value, not its spelling). No
+    special value is admitted. `ieee_width` names the form, and the C++ front end
+    (`bcir_asn1_parse.hpp`, `bcir_asn1_model.hpp`, `bcir_asn1_lower.cpp`) models it the same way,
+    held by the census and tree parity.
+  - **Every rule holds the value set.** OER sends the IEEE octets and refuses an infinity, a NaN
+    and minus zero. PER, and OER's general form, refuse a value outside the bounds both ways. They
+    also refuse any spelling but X.690 11.3.1's binary one, since a base-2 value has no other. The
+    IF-3 checker admits by the bounds, and the generator draws a mantissa and an exponent within
+    them.
+  - **cgen translates such a REAL** as a C float or double. COER writes the IEEE octets, UPER and
+    APER write the canonical contents after a length, and DER writes them in a TLV. The DER rule
+    reads BER's every binary spelling (base 8 and 16, F, an unnormalized mantissa) as the oracle
+    reads them, and refuses a decimal spelling as a limit (`E_LIMIT`). Exact decimal arithmetic
+    is not carried, and that refusal is stated in the code. Nothing calls libm: the helpers split
+    and build a binary64 from its bits. Held to the oracle's octets both ways over generated
+    values and the extremes.
+  - **What the work found.** `83 01 FF 01` is 0.5 spelt with X.690 8.5.7.4 d)'s exponent count,
+    a second spelling of `80 FF 01`. The DER predicate and its C twin both read it, and both now
+    refuse a counted exponent of three octets or fewer. BER's own rule for that form (its first
+    nine bits not all zeros or all ones) was read by neither BER reader; both hold it now. The
+    sweep found a special-value test in cgen's value check that admission already makes, since an
+    infinity's bits split as a value past every bound. It went, with its fault.
+  - **Faults.** `real-ieee.json` (26); two of `if4.json`'s REAL faults re-anchored.
 - **2026-12-19 — IF-25: hosted transports and HTTP/1.1** (`bcir/net/http.py`, `bcir/hosted/net/`;
   Stage F is complete).
   - **HTTP/1.1, sans I/O, on IF-12's grammar.**

@@ -64,8 +64,8 @@
       "label": "IF4-P4 PER reading a REAL's second spelling",
       "expects": "test_a_real_has_one_spelling_on_every_rule",
       "path": "bcir/asn1/per.py",
-      "old": "        return decode_real(_decode_octet_run(reader), der=True)\n",
-      "new": "        return decode_real(_decode_octet_run(reader), der=False)\n"
+      "old": "        value = decode_real(content, der=True)\n",
+      "new": "        value = decode_real(content, der=False)\n"
     },
     {
       "label": "IF4-P5 a PER RELATIVE-OID's arcs written out of order",
@@ -127,8 +127,8 @@
       "label": "IF4-O4 OER reading a REAL's second spelling",
       "expects": "test_a_real_has_one_spelling_on_every_rule",
       "path": "bcir/asn1/oer.py",
-      "old": "        return decode_real(data[cursor:end], der=True), end\n",
-      "new": "        return decode_real(data[cursor:end], der=rules is OerRules.CANONICAL), end\n"
+      "old": "        value = decode_real(data[cursor:end], der=True)\n",
+      "new": "        value = decode_real(data[cursor:end], der=rules is OerRules.CANONICAL)\n"
     },
     {
       "label": "IF4-R1 the DER rail reading a REAL's second spelling",

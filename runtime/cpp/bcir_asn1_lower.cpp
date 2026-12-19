@@ -669,6 +669,7 @@ const char *py_type_name(const LNode *x) {
         case CK::Union: return "Union";
         case CK::Inter: return "Intersection";
         case CK::Ext: return "Extensible";
+        case CK::Real: return "RealComponents";
       }
   }
   return "object";
@@ -1183,6 +1184,14 @@ class Lowerer : public Obj {
       for (S &a : arcs) copy->encoded_by.push_back(std::move(a));
       built = copy;
     }
+    if (!(built->k == TK::Primitive && built->universal == 9)) {
+      // REAL's mantissa, base and exponent are the only components the model reads (X.680 21.5); on any other
+      // type the inner subtype constraint stays unmodelled
+      V<const LNode *> kept(m_);
+      for (const LNode *c : applied)
+        if (!(c && c->k == A::Constraint && c->con && c->con->k == CK::Real)) kept.push_back(c);
+      applied = std::move(kept);
+    }
     if (applied.empty()) return built;
     V<Con *> parts(m_);
     for (const LNode *c : applied) parts.push_back(const_cast<Con *>(resolve_constraint(c ? c->con : nullptr, built, label)));
@@ -1268,6 +1277,7 @@ class Lowerer : public Obj {
         n->additions = const_cast<Con *>(additions);
         return n;
       }
+      case CK::Real: return c;  // integer literals only: nothing to resolve
     }
     return c;
   }

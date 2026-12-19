@@ -37,7 +37,13 @@ from __future__ import annotations
 from enum import Enum
 
 from .codec import NULL, Asn1Error, require_null
-from .constraints import UNBOUNDED, root_size_bounds, root_value_bounds
+from .constraints import (
+    UNBOUNDED,
+    real_admitted,
+    real_binary_only,
+    root_size_bounds,
+    root_value_bounds,
+)
 from .schema import (
     Asn1Type,
     Choice,
@@ -1148,6 +1154,11 @@ def _encode_primitive(
 
         if not isinstance(value, float):
             raise Asn1Error(f"{kind.name}: expected float, got {type(value).__name__}")
+        if not real_admitted(kind.constraint, value):
+            raise Asn1Error(
+                f"{kind.name}: {value!r} is not a value of its WITH COMPONENTS constraint "
+                f"(X.680 51.8)"
+            )
         octets = encode_real(value)
         _encode_length_and_payload(
             writer,
@@ -1244,7 +1255,15 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
         from .values import decode_real
 
         # §15 sends CER's contents octets on every PER, BASIC included: §11.3's one spelling
-        return decode_real(_decode_octet_run(reader), der=True)
+        content = _decode_octet_run(reader)
+        if not real_binary_only(kind.constraint, content):
+            raise Asn1Error(
+                f"{kind.name}: a base-2 value is spelt in the binary form only (X.690 11.3.1)"
+            )
+        value = decode_real(content, der=True)
+        if not real_admitted(kind.constraint, value):
+            raise Asn1Error(f"{kind.name}: {value!r} is outside its WITH COMPONENTS constraint")
+        return value
     if universal in _TIME_STRINGS:
         from .values import decode_generalizedtime, decode_utctime
 

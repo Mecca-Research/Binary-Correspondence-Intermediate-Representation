@@ -1474,6 +1474,22 @@ class Parser:
             return self._contents_constraint()
         if self.at_punct("(") and self.at_word("CONSTRAINED", 1):
             return self._user_defined_constraint()
+        if (
+            self.at_punct("(")
+            and self.at_word("WITH", 1)
+            and self.at_word("COMPONENTS", 2)
+            and self.at_punct("{", 3)
+        ):
+            start = self.index
+            try:
+                found = self._real_components()
+            except Asn1SyntaxError:
+                found = None
+            if found is not None:
+                return found
+            self.index = start
+            self._consume_constraint()
+            return None
         is_size = is_alphabet = False
         if self.at_word("SIZE"):
             self.take()
@@ -1501,6 +1517,57 @@ class Parser:
         if is_alphabet:
             return constraints.PermittedAlphabet(inner)
         return inner
+
+    def _real_components(self):
+        """`( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a
+        `constraints.RealComponents`, or None for any other inner subtype constraint: a
+        component other than these three, a presence constraint, a bound that is not an integer
+        literal, or a base other than exactly 2 (with base 10 admitted the IEEE forms of X.696
+        §12.2 and §12.3 do not apply, and the base-2 value set is not the type's). Every other
+        inner subtype constraint is consumed unmodelled, as it always was."""
+        self.expect_punct("(")
+        self.take()  # WITH
+        self.take()  # COMPONENTS
+        self.expect_punct("{")
+        seen: dict[str, tuple] = {}
+        while True:
+            name = self.expect("identifier").text
+            if name in seen or name not in ("mantissa", "base", "exponent"):
+                return None
+            if not self.at_punct("("):
+                return None  # a presence constraint alone, or nothing: not a bound
+            inner = self._element_set_specs()
+            if isinstance(inner, constraints.SingleValue):
+                low = high = inner.value
+            elif isinstance(inner, constraints.ValueRange) and not (
+                inner.lower_open or inner.upper_open
+            ):
+                low, high = inner.lower, inner.upper
+            else:
+                return None
+            if any(
+                v is not None and (isinstance(v, bool) or not isinstance(v, int))
+                for v in (low, high)
+            ):
+                return None
+            seen[name] = (low, high)
+            if (
+                self.at("reserved", "PRESENT")
+                or self.at("reserved", "ABSENT")
+                or self.at("reserved", "OPTIONAL")
+            ):
+                return None
+            if self.accept("punct", ","):
+                continue
+            break
+        self.expect_punct("}")
+        self.expect_punct(")")
+        if seen.get("base") != (2, 2):
+            return None
+        return constraints.RealComponents(
+            mantissa=seen.get("mantissa", constraints.UNBOUNDED),
+            exponent=seen.get("exponent", constraints.UNBOUNDED),
+        )
 
     def _contents_constraint(self):
         """X.682 §11.1: `( CONTAINING Type [ENCODED BY Value] )` or `( ENCODED BY Value )`."""

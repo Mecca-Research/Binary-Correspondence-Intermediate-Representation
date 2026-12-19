@@ -496,6 +496,12 @@ class Lowerer:
                 ),
                 encoded_by=self._encoded_by(spec.encoded_by, label),
             )
+        from bcir.asn1.constraints import RealComponents
+
+        if not (isinstance(built, Primitive) and built.universal == Universal.REAL):
+            # REAL's mantissa, base and exponent are the only components the model reads
+            # (X.680 §21.5); on any other type the inner subtype constraint stays unmodelled.
+            applied = [c for c in applied if not isinstance(c, RealComponents)]
         if not applied:
             return built
         applied = [self._resolve_constraint(c, built, label) for c in applied]

@@ -332,6 +332,133 @@ class Extensible(Constraint):
         return f"({root}, ..., {_inner(self.additions, (Extensible,))})"
 
 
+@dataclass(frozen=True)
+class RealComponents(Constraint):
+    """§51.8's inner subtype constraint on REAL: `REAL (WITH COMPONENTS { mantissa (a..b),
+    base (2), exponent (c..d) })`, read through REAL's associated type (X.680 §21.5:
+    `SEQUENCE { mantissa INTEGER, base INTEGER (2|10), exponent INTEGER }`).
+
+    A REAL's abstract value is the number, not its spelling (X.680 §21.1): `{1, 2, 0}` and
+    `{2, 2, -1}` are one value. So the constraint admits a value when SOME spelling
+    M x 2^E meets all three bounds. Only base 2 is modelled -- the parser leaves any other
+    spelling of the constraint unmodelled, as it always did -- and no special value
+    (PLUS-INFINITY, MINUS-INFINITY, NOT-A-NUMBER, minus zero) is a SEQUENCE value, so none
+    is admitted.
+
+    It is the one inner subtype constraint the model keeps, because it is the one that changes
+    an encoding: X.696 §12.2 and §12.3 send a REAL whose bounds fit IEEE 754 binary32 or
+    binary64 as those four or eight octets instead of a length and X.690 contents
+    (`ieee_width`). Dropping it, as the parser did, sent such a value in the other form.
+    Each bound is (lower, upper) with None for MIN or MAX, as `Bounds` everywhere."""
+
+    mantissa: Bounds = UNBOUNDED
+    exponent: Bounds = UNBOUNDED
+
+    def value_bounds(self) -> Bounds:
+        return UNBOUNDED
+
+    def permits(self, value) -> bool:
+        return real_components_admit(self.mantissa, self.exponent, value)
+
+    def __str__(self) -> str:
+        def span(bounds: Bounds) -> str:
+            low, high = bounds
+            low_s = "MIN" if low is None else str(low)
+            high_s = "MAX" if high is None else str(high)
+            return f"({low_s})" if low == high and low is not None else f"({low_s}..{high_s})"
+
+        return (
+            f"(WITH COMPONENTS {{mantissa {span(self.mantissa)}, base (2), "
+            f"exponent {span(self.exponent)}}})"
+        )
+
+
+def _within(bounds: Bounds, n: int) -> bool:
+    low, high = bounds
+    return (low is None or n >= low) and (high is None or n <= high)
+
+
+def real_components_admit(mantissa: Bounds, exponent: Bounds, value) -> bool:
+    """Whether the float `value` is M x 2^E for some M within `mantissa` and E within
+    `exponent` (`RealComponents`). A finite non-zero float is M0 x 2^E0 with M0 odd in
+    exactly one way, and every other spelling is M0 x 2^k, E0 - k for k >= 0; |M| grows with
+    k, so the smallest k that brings E within its upper bound is the only one to try."""
+    import math
+
+    if isinstance(value, bool) or not isinstance(value, float) or not math.isfinite(value):
+        return False
+    if value == 0.0:
+        if math.copysign(1.0, value) < 0:
+            return False  # minus zero is a special value (X.680 §21.5), not a SEQUENCE value
+        low, high = exponent
+        return _within(mantissa, 0) and (low is None or high is None or low <= high)
+    fraction, e = math.frexp(abs(value))
+    m0, e0 = int(fraction * (1 << 53)), e - 53
+    while not m0 & 1:
+        m0 >>= 1
+        e0 += 1
+    low_e, high_e = exponent
+    k = 0 if high_e is None else max(0, e0 - high_e)
+    if low_e is not None and e0 - k < low_e:
+        return False
+    return _within(mantissa, (-m0 if value < 0 else m0) << k)
+
+
+def real_parts(constraint: Constraint | None) -> tuple:
+    """The `RealComponents` parts of a REAL's constraint, alone or in an intersection."""
+    if isinstance(constraint, RealComponents):
+        return (constraint,)
+    if isinstance(constraint, Intersection):
+        return tuple(p for p in constraint.parts if isinstance(p, RealComponents))
+    return ()
+
+
+def real_admitted(constraint: Constraint | None, value) -> bool:
+    """Whether a REAL value meets every `RealComponents` part of `constraint` (true with none):
+    the one value-set check the PER and OER rules make of a REAL, read only from the inner
+    subtype constraint so a value range or a single value on a REAL keeps its old reading."""
+    return all(p.permits(value) for p in real_parts(constraint))
+
+
+def real_binary_only(constraint: Constraint | None, content: bytes) -> bool:
+    """Whether X.690 contents octets are a spelling a REAL of `constraint` may take under PER
+    (X.691 15) and OER (X.696 12.1): with a `RealComponents` part every value is base 2, and
+    X.690 11.3.1 spells a base-2 value in the binary form only -- plus zero as no octets -- so
+    a decimal or a special spelling is no encoding of the type, whatever number it names."""
+    return not real_parts(constraint) or not content or bool(content[0] & 0x80)
+
+
+#: X.696 §12.2 and §12.3: the bounds within which a base-2 REAL is IEEE 754 binary32 and
+#: binary64 (|M| < 2^24 and 2^53, E from the least subnormal's to the greatest finite's).
+IEEE_FORMS = (
+    (4, (-(2**24 - 1), 2**24 - 1), (-149, 104)),
+    (8, (-(2**53 - 1), 2**53 - 1), (-1074, 971)),
+)
+
+
+def ieee_width(constraint: Constraint | None) -> int | None:
+    """4 or 8 when X.696 §12.2 or §12.3 sends a REAL of this constraint as IEEE 754 binary32 or
+    binary64, else None (§12.1: a length and X.690 contents). The constraint must be a
+    `RealComponents`, or an intersection holding one, whose mantissa and exponent bounds are
+    both stated and lie within the form's; an extensible constraint is not OER-visible
+    (§8.2.2 g)), so it never narrows the form."""
+    parts: tuple = ()
+    if isinstance(constraint, RealComponents):
+        parts = (constraint,)
+    elif isinstance(constraint, Intersection):
+        parts = tuple(p for p in constraint.parts if isinstance(p, RealComponents))
+    best = None
+    for part in parts:
+        for width, (m_low, m_high), (e_low, e_high) in IEEE_FORMS:
+            (ml, mh), (el, eh) = part.mantissa, part.exponent
+            if None in (ml, mh, el, eh):
+                continue
+            if m_low <= ml and mh <= m_high and e_low <= el and eh <= e_high:
+                best = width if best is None else min(best, width)
+                break
+    return best
+
+
 def _root_bounds(constraint: Constraint, dimension: str) -> tuple[Bounds, bool]:
     """The EXTENSION ROOT's bounds along `dimension`, and whether a marker was found.
 
