@@ -8,5 +8,7 @@
 * `xdr` -- IF-14: XDR (RFC 4506), the language read into a schema and a bounded codec, held to
   libtirpc both ways;
 * `protobuf` -- IF-16: Protocol Buffers, the `.proto` language (proto2, proto3, editions 2023 and
-  2024) and the binary wire format, held to the official conformance suite and to upb.
+  2024) and the binary wire format, held to the official conformance suite and to upb;
+* `xml10` -- IF-17: XML 1.0 (Fifth Edition) with Namespaces in XML 1.0, a bounded reader and
+  writer beside XER, held to the W3C XML Conformance Test Suite.
 """

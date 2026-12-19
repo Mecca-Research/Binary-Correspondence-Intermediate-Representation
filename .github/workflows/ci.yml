@@ -1266,6 +1266,33 @@ jobs:
       - name: The gates leave the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  xml-conformance:
+    # IF-17: the W3C XML Conformance Test Suite over bcir/formats/xml10.py, from the copy Qt's
+    # qtbase carries (W3C Software License), fetched by commit and held to a digest of its files.
+    # The one job that fetches it, so the one place it runs (L2); test_xml10 holds this job to the
+    # pins tools/formats/xml_conformance.py names.
+    name: XML conformance (IF-17, the W3C suite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the pinned suite
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/xml-conformance
+          key: xml-conformance-4dcd32c560b846cc07e4a837450a1d97681742be-v1
+
+      - name: Fetch the suite at the pinned commit (refused unless its digest is the pinned one)
+        run: python3 tools/formats/xml_conformance.py --fetch build/xml-conformance
+
+      - name: The suite over the declared subset
+        run: python3 tools/formats/xml_conformance.py --run build/xml-conformance
+
+      - name: The suite leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   mlir-rail-validate:
     name: BCIR MLIR rail (LLVM ${{ matrix.llvm }})
     runs-on: ubuntu-24.04

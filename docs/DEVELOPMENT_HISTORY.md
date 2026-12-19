@@ -289,6 +289,39 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-17: XML 1.0 (Fifth Edition) with Namespaces in XML 1.0** (`bcir/formats/xml10.py`),
+  a general bounded reader and writer beside XER.
+  - **The reader** is a non-validating processor over the document entity.
+    - It reads UTF-8 and UTF-16 (with its byte order mark), and US-ASCII and ISO-8859-1. A
+      declaration that contradicts the octets is a fatal error.
+    - Every production and well-formedness constraint the document entity can break is refused
+      by name and line.
+    - The internal subset's declarations are checked, its attribute defaults applied and attribute
+      values normalized by declared type, as §5.1 requires.
+  - **The profile's line.** Only the five predefined entities and character references are
+    expanded. Every other entity is refused with a reason code: declared, external, parameter, or
+    declared nowhere read. So billion-laughs and XXE inputs are refused before anything is
+    expanded or fetched. Namespaces in XML 1.0 are checked after well-formedness.
+  - **Bounds.** Octets, element depth (an explicit stack: 100,000 levels end in a refusal), content-model
+    depth, attributes and nodes. Adjacent text pieces are joined once, not concatenated: a witness
+    holds the time linear.
+  - **The writer** round-trips random trees. `canonical()` is James Clark's form, the suite's
+    expected outputs.
+  - **The gate: the W3C XML Conformance Test Suite.** www.w3.org is not reachable from this
+    host, so the suite comes from the copy Qt's qtbase carries (W3C Software License), fetched by
+    commit and held to a digest of its files. Qt keeps James Clark's tests zipped, and they are
+    extracted with zip-slip and size guards. `tools/formats/xml_conformance.py` runs it, and a new
+    CI job, `xml-conformance`, owns it.
+    - The declared subset has 1650 tests: those needing no external entity, of XML 1.0 and
+      Namespaces 1.0.
+    - No not-well-formed document is accepted, and 837 are refused. No valid or invalid document
+      is refused. All 228 expected outputs are given octet for octet. Every refusal outside the
+      profile carries a declared reason.
+    - Two rules come from the suite's own revisions. IBM's Appendix B tests check the Fourth
+      Edition's character classes, which the Fifth Edition replaced, so they are counted apart.
+      `xmltest_updates`' corrected outputs are the expectation for four tests with notations, and
+      the first run's second canonical form matched them octet for octet.
+  - **Faults.** `xml10.json` (38).
 - **2026-12-12 — IF-16: Protocol Buffers** (`bcir/formats/protobuf.py`).
   - **The language.** proto2, proto3 and editions 2023 and 2024 are read into a pool by one
     reader, following their imports and resolving names by the specification's scoping rule.
