@@ -67,6 +67,8 @@ WYCHEPROOF_FILES = tuple(
         "hkdf_sha384_test.json",
         "hkdf_sha512_test.json",
         "x25519_test.json",
+        "ecdh_secp256r1_ecpoint_test.json",
+        "ecdh_secp384r1_ecpoint_test.json",
         "ed25519_test.json",
         "ecdsa_secp256r1_sha256_test.json",
         "ecdsa_secp256r1_sha256_p1363_test.json",
@@ -128,7 +130,7 @@ ACVP_FILES = tuple(
 ) + ("README.md",)
 
 #: SHA-256 over the fetched files (`_digest`).
-DIGEST = "fdef594b6a2c0834734491fa611db6b9ae7071afffc95a204de76ff168553897"
+DIGEST = "1645ceaffe94a480b49a09133bbf5763376bf9884b4d6ee2769b8127e98c0d91"
 PROVIDERS = ("openssl", "hacl", "intree-c", "intree-python")
 #: Executed vectors (pass + policy) each provider must reach when it runs.
 FLOORS = {"openssl": 8000, "hacl": 1500, "intree-c": 1500, "intree-python": 200}

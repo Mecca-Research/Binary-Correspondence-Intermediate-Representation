@@ -135,6 +135,10 @@ ALGORITHMS: dict[str, Algorithm] = {
             padding="oaep",
         ),
         _alg("x25519", "kex", "1.3.101.110", "RFC 7748", size=32),
+        # ECDH over the NIST curves (TLS 1.3's secp256r1 and secp384r1), named by the curve's
+        # OID; `size` is the shared secret's length, the x-coordinate (SEC 1 §3.3.1)
+        _alg("ecdh-p256", "kex", "1.2.840.10045.3.1.7", "NIST SP 800-56A", size=32, curve="P-256"),
+        _alg("ecdh-p384", "kex", "1.3.132.0.34", "NIST SP 800-56A", size=48, curve="P-384"),
         _alg("ed25519", "signature", "1.3.101.112", "RFC 8032", size=32),
         _alg(
             "ecdsa-p256-sha256",

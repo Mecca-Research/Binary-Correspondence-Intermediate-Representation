@@ -115,6 +115,8 @@ class OpenSSL(Provider):
             "aes-256-gcm",
             "chacha20-poly1305",
             "x25519",
+            "ecdh-p256",
+            "ecdh-p384",
             "ed25519",
             "ecdsa-p256-sha256",
             "ecdsa-p384-sha384",
@@ -222,6 +224,21 @@ class OpenSSL(Provider):
 
         key = x25519.X25519PrivateKey.from_private_bytes(private).public_key()
         return key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+    def _ecdh(self, alg, private, public) -> bytes:
+        curve = _CURVES[alg.curve]()
+        try:
+            peer = ec.EllipticCurvePublicKey.from_encoded_point(curve, public)
+        except ValueError:
+            raise CryptoError("invalid-key", f"the peer's point is not on {alg.curve}") from None
+        key = ec.derive_private_key(int.from_bytes(private, "big"), curve)
+        return key.exchange(ec.ECDH(), peer)
+
+    def _ecdh_public(self, alg, private) -> bytes:
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        key = ec.derive_private_key(int.from_bytes(private, "big"), _CURVES[alg.curve]())
+        return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
 
     # signatures
     def _rsa_private(self, key: RsaPrivateKey):

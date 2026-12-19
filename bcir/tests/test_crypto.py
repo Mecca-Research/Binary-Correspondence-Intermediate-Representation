@@ -26,6 +26,7 @@ from bcir.crypto.intree import InTreePython, Unavailable
 from bcir.crypto.policy import (
     ALGORITHMS,
     CODES,
+    CURVES,
     DEFAULT_POLICY,
     KINDS,
     CryptoError,
@@ -103,8 +104,14 @@ def test_the_registry_names_each_algorithm_once_with_its_kind_oid_and_standard()
         "1.2.840.113549.1.1.7": ["rsa-oaep-sha256", "rsa-oaep-sha384", "rsa-oaep-sha512"],
     }
     for name, alg in ALGORITHMS.items():
-        if alg.kind in ("mac", "kdf") or alg.curve or alg.padding:
+        if alg.kind in ("mac", "kdf", "signature") and (alg.curve or alg.padding):
             assert ALGORITHMS[alg.digest].kind == "digest", name
+        if alg.kind in ("mac", "kdf"):
+            assert ALGORITHMS[alg.digest].kind == "digest", name
+    # ECDH is named by its curve, carries no digest, and its secret is the field's length
+    ecdh = {n: a for n, a in ALGORITHMS.items() if a.kind == "kex" and a.curve}
+    assert sorted(ecdh) == ["ecdh-p256", "ecdh-p384"]
+    assert all(a.digest is None and a.size == CURVES[a.curve][0] for a in ecdh.values())
     assert _code(algorithm, "md5") == "unknown-algorithm"
     try:
         CryptoError("bogus")
@@ -162,7 +169,15 @@ class _Fake(Provider):
 
     def algorithms(self):
         return frozenset(
-            {"sha256", "ed25519", "x25519", "aes-128-gcm", "hmac-sha256", "hkdf-sha256"}
+            {
+                "sha256",
+                "ed25519",
+                "x25519",
+                "ecdh-p256",
+                "aes-128-gcm",
+                "hmac-sha256",
+                "hkdf-sha256",
+            }
         )
 
     def _answer(self, key, *args):
@@ -183,8 +198,22 @@ class _Fake(Provider):
     def _x25519(self, alg, private, public):
         return self._answer("x25519")
 
+    def _ecdh(self, alg, private, public):
+        return self._answer("ecdh")
+
     def _open(self, alg, key, nonce, aad, sealed):
         return self._answer("open")
+
+
+class _StdlibHmac(_Fake):
+    """The contract's default HKDF composition over the standard library's HMAC."""
+
+    identity = ProviderIdentity("stdlib-hmac", "test", "0", "0" * 64, False)
+
+    def _mac(self, alg, key, data):
+        import hmac as _stdlib_hmac
+
+        return _stdlib_hmac.new(key, data, alg.digest).digest()
 
 
 def test_the_contract_fails_closed_around_any_backend():
@@ -734,6 +763,146 @@ def test_wycheproof_and_acvp_documents_read_into_cases_that_run():
         ran = "pass" if hacl.supports("sha256") else "unsupported"
         assert [o.verdict for o in shas] == [ran, ran, "out-of-contract", "out-of-contract"]
         assert [o.verdict for o in vectors.run(vectors.read_acvp(acvp384), hacl)] == [ran]
+
+
+# RFC 5869 A.1 and A.3 (salt, IKM, PRK, info, OKM), and RFC 5903 §8.1's P-256 exchange
+_RFC5869 = (
+    (
+        bytes(range(13)),
+        b"\x0b" * 22,
+        "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5",
+        bytes(range(0xF0, 0xFA)),
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+    ),
+    (
+        b"",
+        b"\x0b" * 22,
+        "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04",
+        b"",
+        "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8",
+    ),
+)
+_RFC5903_I = "c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433"
+_RFC5903_GI = (
+    "04dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c3772581180"
+    "5271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3"
+)
+_RFC5903_R = "c6ef9c5d78ae012a011164acb397ce2088685d8f06bf9be0b283ab46476bee53"
+_RFC5903_GR = (
+    "04d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf63"
+    "56fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab"
+)
+_RFC5903_SHARED = "d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de"
+
+
+def test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point():
+    """TLS 1.3's key schedule runs HKDF-Extract and HKDF-Expand apart (RFC 8446 §7.1), and its
+    secp256r1 and secp384r1 shares need ECDH with the peer's point checked (§4.2.8.2)."""
+    ran = 0
+    for p in [_StdlibHmac(), *_providers()]:
+        if not p.supports("hkdf-sha256"):
+            continue
+        for salt, ikm, prk, info, okm in _RFC5869:
+            assert p.hkdf_extract("hkdf-sha256", salt, ikm).hex() == prk, p.identity.name
+            assert p.hkdf_expand("hkdf-sha256", bytes.fromhex(prk), info, 42).hex() == okm
+        ran += 1
+        assert _code(p.hkdf_expand, "hkdf-sha256", bytes(31), b"", 32) == "invalid-input"
+        assert _code(p.hkdf_expand, "hkdf-sha256", bytes(32), b"", 0) == "invalid-input"
+        assert _code(p.hkdf_expand, "hkdf-sha256", bytes(32), b"", 255 * 32 + 1) == "invalid-input"
+    assert ran >= 1  # the contract's own composition over the standard library's HMAC
+    # the contract around any backend
+    n = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+    point = bytes.fromhex(_RFC5903_GR)
+    good = bytes.fromhex(_RFC5903_I)
+    fake = _Fake(ecdh=bytes(32))
+    assert _code(fake.ecdh, "ecdh-p256", good, point) == "ok"
+    assert _code(fake.ecdh, "ecdh-p256", good, b"\x02" + point[1:33]) == "invalid-key"
+    assert _code(fake.ecdh, "ecdh-p256", good, b"\x00") == "invalid-key"
+    assert _code(fake.ecdh, "ecdh-p256", good, b"\x03" + point[1:]) == "invalid-key"
+    for scalar in (bytes(32), n.to_bytes(32, "big"), good[1:]):
+        assert _code(fake.ecdh, "ecdh-p256", scalar, point) == "invalid-key", scalar.hex()
+    assert _code(_Fake(ecdh=bytes(31)).ecdh, "ecdh-p256", good, point) == "provider-error"
+    assert _code(_Fake(ecdh=bytes(32)).ecdh, "ecdh-p384", good, point) == "unsupported"
+    o = _openssl()
+    if o is None:
+        return
+    assert o.ecdh_public("ecdh-p256", good).hex() == _RFC5903_GI
+    assert o.ecdh_public("ecdh-p256", bytes.fromhex(_RFC5903_R)).hex() == _RFC5903_GR
+    assert o.ecdh("ecdh-p256", good, point).hex() == _RFC5903_SHARED
+    assert o.ecdh("ecdh-p256", bytes.fromhex(_RFC5903_R), bytes.fromhex(_RFC5903_GI)).hex() == (
+        _RFC5903_SHARED
+    )
+    off_curve = point[:-1] + bytes([point[-1] ^ 1])
+    assert _code(o.ecdh, "ecdh-p256", good, off_curve) == "invalid-key"
+    a, b = bytes(47) + b"\x05", bytes(47) + b"\x07"
+    assert o.ecdh("ecdh-p384", a, o.ecdh_public("ecdh-p384", b)) == o.ecdh(
+        "ecdh-p384", b, o.ecdh_public("ecdh-p384", a)
+    )
+    # the two shapes the vector runner reads for these families
+    with tempfile.TemporaryDirectory() as tmp:
+        salt, ikm, _, info, okm = _RFC5869[0]
+        hk = _write(
+            tmp,
+            "h.json",
+            {
+                "algorithm": "HKDF-SHA-256",
+                "testGroups": [
+                    {
+                        "type": "HkdfTest",
+                        "keySize": 176,
+                        "tests": [
+                            {
+                                "tcId": 1,
+                                "ikm": ikm.hex(),
+                                "salt": salt.hex(),
+                                "info": info.hex(),
+                                "size": 42,
+                                "okm": okm,
+                                "result": "valid",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        cases = vectors.read_wycheproof(hk)
+        assert sorted(c.family for c in cases) == ["HkdfExtractExpand", "HkdfTest"]
+        assert [o.verdict for o in vectors.run(cases, o)] == ["pass", "pass"]
+        ec = _write(
+            tmp,
+            "e.json",
+            {
+                "algorithm": "ECDH",
+                "testGroups": [
+                    {
+                        "type": "EcdhEcpointTest",
+                        "curve": "secp256r1",
+                        "encoding": "ecpoint",
+                        "tests": [
+                            {
+                                "tcId": 1,
+                                "public": _RFC5903_GR,
+                                "private": "00" + _RFC5903_I,
+                                "shared": _RFC5903_SHARED,
+                                "result": "valid",
+                                "flags": [],
+                            },
+                            {
+                                "tcId": 2,
+                                "public": off_curve.hex(),
+                                "private": _RFC5903_I,
+                                "shared": _RFC5903_SHARED,
+                                "result": "invalid",
+                                "flags": ["InvalidCurveAttack"],
+                            },
+                        ],
+                    }
+                ],
+            },
+        )
+        out = vectors.run(vectors.read_wycheproof(ec), o)
+        assert [x.verdict for x in out] == ["pass", "pass"], [x.detail for x in out]
+        assert out[1].detail == "refused: invalid-key"
 
 
 # --- BCIR's own units, the C rail, the constant-time harness ---------------------------------

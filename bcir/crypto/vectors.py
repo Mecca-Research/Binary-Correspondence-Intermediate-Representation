@@ -162,6 +162,15 @@ def _wycheproof_group(path: str, doc: dict, group: dict) -> Iterator[Case]:
             def check(p, alg=alg, ikm=ikm, salt=salt, info=info, size=size, okm=okm):
                 return p.hkdf(alg, ikm, salt, info, size) == okm
 
+            def split(p, alg=alg, ikm=ikm, salt=salt, info=info, size=size, okm=okm):
+                # the same vector through RFC 5869's two steps, as TLS 1.3's key schedule runs them
+                return p.hkdf_expand(alg, p.hkdf_extract(alg, salt, ikm), info, size) == okm
+
+            if alg in ALGORITHMS:
+                yield Case(
+                    "wycheproof", name, tc, "HkdfExtractExpand", alg, expect, split, None, flags
+                )
+
         elif kind == "XdhComp" and group.get("curve") == "curve25519":
             alg = "x25519"
             private, public, shared = (
@@ -172,6 +181,24 @@ def _wycheproof_group(path: str, doc: dict, group: dict) -> Iterator[Case]:
 
             def check(p, private=private, public=public, shared=shared):
                 return p.x25519(private, public) == shared
+
+        elif kind == "EcdhEcpointTest":
+            curve = _CURVE.get(group.get("curve"))
+            alg = f"ecdh-{curve}" if curve else None
+            private, public, shared = (
+                _hex(t.get("private")),
+                _hex(t.get("public")),
+                _hex(t.get("shared")),
+            )
+            if curve:
+                # Wycheproof writes the scalar as a signed big-endian integer; the contract's is
+                # the field's length, so the octets are the same integer, re-spelled
+                field = {"p256": 32, "p384": 48}[curve]
+                value = int.from_bytes(private, "big")
+                private = value.to_bytes(field, "big") if value < 1 << (8 * field) else private
+
+            def check(p, alg=alg, private=private, public=public, shared=shared):
+                return p.ecdh(alg, private, public) == shared
 
         elif kind == "EddsaVerify" and group["publicKey"].get("curve") == "edwards25519":
             alg = "ed25519"

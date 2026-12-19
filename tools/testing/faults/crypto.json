@@ -13,6 +13,7 @@
   "bcir.tests.test_crypto:test_ci_runs_the_vector_and_constant_time_gates_with_every_provider_required",
   "bcir.tests.test_crypto:test_ecdsa_signatures_are_read_in_der_only",
   "bcir.tests.test_crypto:test_every_available_provider_gives_the_standards_known_answers",
+  "bcir.tests.test_crypto:test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
   "bcir.tests.test_crypto:test_the_constant_time_harness_runs_every_path_and_knows_its_answers",
   "bcir.tests.test_crypto:test_the_contract_fails_closed_around_any_backend",
   "bcir.tests.test_crypto:test_the_core_imports_nothing_hosted",
@@ -158,8 +159,8 @@
   },
   {
    "label": "CF-20 HKDF past 255 blocks",
-   "old": "if not 0 < length <= 255 * size:",
-   "new": "if not 0 < length:",
+   "old": "        alg = self._enter(name, \"kdf\", ikm, salt, info)\n        size = DIGEST_SIZE[alg.digest]\n        if not 0 < length <= 255 * size:",
+   "new": "        alg = self._enter(name, \"kdf\", ikm, salt, info)\n        size = DIGEST_SIZE[alg.digest]\n        if not 0 < length:",
    "expects": "test_the_contract_fails_closed_around_any_backend",
    "path": "bcir/crypto/provider.py"
   },
@@ -288,6 +289,48 @@
    "new": "        except KeyError:\n            raise CryptoError(\"auth-failed\", \"the padding does not verify\")",
    "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
    "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-39 an HKDF PRK shorter than HashLen expanded",
+   "old": "        if len(prk) < size:\n",
+   "new": "        if False:\n",
+   "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-40 the ECDH peer point taken unchecked",
+   "old": "        point = ecdsa_point(alg, public)\n",
+   "new": "        point = bytes(public)\n",
+   "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-41 the ECDH private scalar taken unchecked",
+   "old": "        self._check_private(alg, private)\n        point = ecdsa_point(alg, public)\n",
+   "new": "        point = ecdsa_point(alg, public)\n",
+   "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-42 OpenSSL's off-curve refusal untranslated",
+   "old": "            raise CryptoError(\"invalid-key\", f\"the peer's point is not on {alg.curve}\") from None\n",
+   "new": "            raise\n",
+   "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-43 the HKDF vectors' two-step run dropped",
+   "old": "            if alg in ALGORITHMS:\n                yield Case(",
+   "new": "            if False:\n                yield Case(",
+   "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
+   "path": "bcir/crypto/vectors.py"
+  },
+  {
+   "label": "CF-44 HKDF-Expand's counter starting at zero",
+   "old": "        out, block, counter = b\"\", b\"\", 1\n",
+   "new": "        out, block, counter = b\"\", b\"\", 0\n",
+   "expects": "test_hkdf_runs_in_two_steps_and_ecdh_checks_the_peer_point",
+   "path": "bcir/crypto/provider.py"
   }
  ]
 }

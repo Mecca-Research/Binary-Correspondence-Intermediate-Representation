@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-19 widened for TLS 1.3, and the hosted provider on an older pyca/cryptography.**
+  - **HKDF in two steps.** `hkdf_extract` and `hkdf_expand` join the contract, since RFC 8446's key
+    schedule runs RFC 5869's two steps apart. A PRK shorter than HashLen is refused. Every
+    Wycheproof HKDF vector now runs a second time through the two steps, and RFC 5869's A.1 and A.3
+    run through the contract's own composition on every host.
+  - **ECDH over P-256 and P-384** (`ecdh-p256`, `ecdh-p384`, named by the curve's OID) for TLS 1.3's
+    secp256r1 and secp384r1 shares. The peer's point must be uncompressed and on the curve
+    (RFC 8446 §4.2.8.2), and the scalar must be in [1, n-1]. These are held to Wycheproof's ECDH
+    point vectors and RFC 5903 §8.1. The vector gate now holds 27,232 vectors with 0 failures.
+  - **An older pyca/cryptography.** The hosted provider imported ML-KEM and ML-DSA unconditionally,
+    so on a distribution's pyca/cryptography (41.0.7 on the CI runners) the whole provider failed
+    to import, and four tests with it. Those four came from IF-21 and IF-22, and the runs that
+    would have shown them were cancelled by the next push. Now an older release serves every other
+    family, and the provider declares neither ML-KEM nor ML-DSA there.
+  - **Faults.** `crypto.json` CF-39 to CF-44.
 - **2026-12-19 — IF-22: S/MIME 4.0** (`bcir/smime/`, RFC 8551).
   - **MIME** (`mime.py`), read and written:
     - RFC 5322 header fields unfolded; the 998-octet line limit; field names and values held to

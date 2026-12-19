@@ -15,8 +15,9 @@ says which implementation checked it and under which policy.
 Key encodings are fixed by the contract, one per family:
 
 * Ed25519, X25519: the raw 32-octet keys of RFC 8032 and RFC 7748;
-* ECDSA: an uncompressed SEC1 point (``04 || X || Y``) and a big-endian private scalar of the
-  field's length; signatures in DER (``ECDSA-Sig-Value``, read strictly here) or IEEE P1363;
+* ECDSA and ECDH: an uncompressed SEC1 point (``04 || X || Y``) and a big-endian private scalar
+  of the field's length; signatures in DER (``ECDSA-Sig-Value``, read strictly here) or IEEE
+  P1363; an ECDH shared secret is the x-coordinate of the shared point;
 * RSA: `RsaPublicKey` / `RsaPrivateKey` integers;
 * ML-KEM: the encapsulation key, and the 64-octet seed ``d || z`` as the private key;
 * ML-DSA: the public key, and the 32-octet seed as the private key.
@@ -194,7 +195,7 @@ def ecdsa_point(alg: Algorithm, point: bytes) -> bytes:
     field = CURVES[alg.curve][0]
     point = bytes(point)
     if len(point) != 1 + 2 * field or point[0] != 0x04:
-        raise CryptoError("invalid-key", f"an ECDSA key on {alg.curve} is an uncompressed point")
+        raise CryptoError("invalid-key", f"an EC key on {alg.curve} is an uncompressed point")
     return point
 
 
@@ -265,6 +266,29 @@ class Provider:
             )
         return self._sized(
             self._call(self._hkdf, alg, bytes(ikm), bytes(salt), bytes(info), length), length, name
+        )
+
+    def hkdf_extract(self, name: str, salt: bytes, ikm: bytes) -> bytes:
+        """RFC 5869 §2.2: PRK = HMAC-Hash(salt, IKM), an empty salt read as HashLen zeros."""
+        alg = self._enter(name, "kdf", salt, ikm)
+        size = DIGEST_SIZE[alg.digest]
+        return self._sized(self._call(self._hkdf_extract, alg, bytes(salt), bytes(ikm)), size, name)
+
+    def hkdf_expand(self, name: str, prk: bytes, info: bytes, length: int) -> bytes:
+        """RFC 5869 §2.3: OKM of `length` octets from a PRK of at least HashLen octets."""
+        alg = self._enter(name, "kdf", prk, info)
+        size = DIGEST_SIZE[alg.digest]
+        if len(prk) < size:
+            raise CryptoError(
+                "invalid-input",
+                f"an HKDF-{alg.digest} PRK is at least {size} octets, not {len(prk)}",
+            )
+        if not 0 < length <= 255 * size:
+            raise CryptoError(
+                "invalid-input", f"HKDF-{alg.digest} derives 1..{255 * size} octets, not {length}"
+            )
+        return self._sized(
+            self._call(self._hkdf_expand, alg, bytes(prk), bytes(info), length), length, name
         )
 
     # AEAD
@@ -395,6 +419,22 @@ class Provider:
             raise CryptoError("invalid-input", "an X25519 private key is 32 octets")
         return self._sized(self._call(self._x25519_public, alg, bytes(private)), 32, "x25519")
 
+    def ecdh(self, name: str, private: bytes, public: bytes) -> bytes:
+        """The x-coordinate of `private` times the peer's point, which the backend checks is on
+        the curve (SP 800-56A §5.6.2.3.4, required by RFC 8446 §4.2.8.2)."""
+        alg = self._enter(name, "kex", private, public)
+        self._check_private(alg, private)
+        point = ecdsa_point(alg, public)
+        return self._sized(self._call(self._ecdh, alg, bytes(private), point), alg.size, name)
+
+    def ecdh_public(self, name: str, private: bytes) -> bytes:
+        alg = self._enter(name, "kex", private)
+        self._check_private(alg, private)
+        out = self._sized(
+            self._call(self._ecdh_public, alg, bytes(private)), 1 + 2 * alg.size, name
+        )
+        return ecdsa_point(alg, out)
+
     # signatures
     def public_key(self, name: str, private):
         alg = self._enter(name, "signature")
@@ -485,7 +525,7 @@ class Provider:
             field, order = CURVES[alg.curve]
             if len(private) != field or not 0 < int.from_bytes(private, "big") < order:
                 raise CryptoError(
-                    "invalid-key", f"an ECDSA private key on {alg.curve} is a scalar in [1, n-1]"
+                    "invalid-key", f"an EC private key on {alg.curve} is a scalar in [1, n-1]"
                 )
         elif alg.padding is not None:
             if not isinstance(private, RsaPrivateKey):
@@ -523,14 +563,19 @@ class Provider:
         return self._sized(self._call(self._kem_decaps, alg, bytes(seed), bytes(ct)), 32, name)
 
     # the backend's half; HKDF defaults to RFC 5869's construction over the provider's HMAC
-    def _hkdf(self, alg: Algorithm, ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+    def _hkdf_mac(self, alg: Algorithm) -> Algorithm:
         mac = self.policy.admit("hmac-" + alg.digest)
         if mac.name not in self.algorithms():
             raise CryptoError(
                 "unsupported", f"{self.identity.name} has no {mac.name} to build HKDF on"
             )
-        size = DIGEST_SIZE[alg.digest]
-        prk = self._mac(mac, salt or bytes(size), ikm)
+        return mac
+
+    def _hkdf_extract(self, alg: Algorithm, salt: bytes, ikm: bytes) -> bytes:
+        return self._mac(self._hkdf_mac(alg), salt or bytes(DIGEST_SIZE[alg.digest]), ikm)
+
+    def _hkdf_expand(self, alg: Algorithm, prk: bytes, info: bytes, length: int) -> bytes:
+        mac = self._hkdf_mac(alg)
         out, block, counter = b"", b"", 1
         while len(out) < length:
             block = self._mac(mac, prk, block + info + bytes([counter]))
@@ -538,9 +583,13 @@ class Provider:
             counter += 1
         return out[:length]
 
+    def _hkdf(self, alg: Algorithm, ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+        return self._hkdf_expand(alg, self._hkdf_extract(alg, salt, ikm), info, length)
+
     def _unsupported(self, *_args):
         raise CryptoError("unsupported", f"{self.identity.name} implements no such family")
 
     _digest = _mac = _seal = _open = _x25519 = _x25519_public = _unsupported
+    _ecdh = _ecdh_public = _unsupported
     _encrypt = _decrypt = _wrap = _unwrap = _rsa_encrypt = _rsa_decrypt = _unsupported
     _public_key = _sign = _verify = _kem_keygen = _kem_encaps = _kem_decaps = _unsupported
