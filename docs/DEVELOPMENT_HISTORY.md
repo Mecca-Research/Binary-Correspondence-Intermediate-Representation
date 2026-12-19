@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-8b: the comparator harness** (`bcir/compare/`, `tools/compare/`; CI `compare-harness`
+  on x86-64 and aarch64).
+  - **The values.** The four datasets of the Rust serialization benchmark (log, mesh, minecraft save
+    data, mk48; MIT) are made by the benchmark's own generator at a pinned commit.
+    `tools/compare/rsb_dump` serializes each through serde as a *value tape*: leaves in declaration
+    order, floats by their bits. Each tape's size and SHA-256 are pinned, so every host measures one
+    set of values. `bcir.compare.schema` mirrors the Rust structs field for field. Its reader is the
+    proof of the mirror: it consumes every octet of each tape and writes it back identically.
+  - **One schema, every comparator's.** `idl` writes each comparator's schema language from the
+    neutral one with one mapping per field type: ASN.1 (the IF-8a REALs), proto3, FlatBuffers,
+    Cap'n Proto and XDR. `drivers` writes each driver: BCIR's generated codecs on COER, UPER, APER and
+    DER; Protocol Buffers (its message object); FlatBuffers and Cap'n Proto (built from plain C
+    structs, as the benchmark builds them from Rust's); msgpack-c and tinycbor (a struct as an array);
+    XDR through rpcgen and libtirpc; yyjson writing and reading, and simdjson reading (serde_json's
+    shape).
+  - **The same work, or no row.** Every decode is folded field by field into the fold `schema.fold`
+    defines (`tools/compare/driver.h`) and written back as a tape. Both must equal the dataset's: the
+    fold on every timed decode, the tape once. All 46 (dataset, codec) rows pass. Two are refused,
+    pinned by the census: mesh under UPER and APER, whose 125,000-element list needs X.691 11.9.3.8's
+    fragmentation, which cgen does not build. Every size matches the benchmark's own published size
+    where it has one (protobuf, FlatBuffers, Cap'n Proto, MessagePack and JSON on log; protobuf on
+    mesh). That is independent evidence the drivers carry the benchmark's values.
+  - **The measurement.** A timed row is paired: BCIR's reference rule (its smallest encoding of the
+    dataset), the comparator, then the reference again as the A/A control, in an order that
+    alternates by round. `bcir.compare.stats` gives the geometric-mean ratio, a Student-t interval
+    computed rather than tabled, and a verdict. The verdict is valid only with the control's interval
+    inside 1 +/- 5%. Decode is timed as a whole process (read, decode, consume), encode inside the
+    driver, sizes exactly. `stats.claim` is §4.3's rule: same work, a whole process, both host
+    classes resolved one way, and a scoped sentence or the reason there is none.
+  - **What the work found.** tinycbor 0.6 needs `cbor_value_begin_string_iteration` and `finish`
+    around the chunk calls; its doc example omits them, and without them a string's end corrupted
+    the iterator. Cap'n Proto's mesh is twice its float payload, as the benchmark's own schema makes
+    it: a struct-valued field is a pointer.
+  - **Faults.** `compare.json` (23).
 - **2026-12-19 — IF-8a: REAL within IEEE 754 bounds, on every rail** (`bcir/asn1/constraints.py`,
   the front end and its C++ twin, `cgen.py`, `cgen_der.py`; the first part of IF-8, whose datasets
   are mostly floats).

@@ -1,0 +1,54 @@
+{
+ "comparators": {
+  "capnproto": {
+   "commit": "b34ec28cceaf15b1082b74b50f03f770873c3636",
+   "license": "MIT",
+   "repo": "https://github.com/capnproto/capnproto"
+  },
+  "flatbuffers": {
+   "commit": "1c514626e83c20fffa8557e75641848e1e15cd5e",
+   "license": "Apache-2.0",
+   "repo": "https://github.com/google/flatbuffers"
+  },
+  "libtirpc": {
+   "license": "BSD-3-Clause",
+   "sha256": "bbd26a8f0df5690a62a47f6aa30f797f3ef8d02560d1bc449a83066b5a1d3508",
+   "url": "https://sourceforge.net/projects/libtirpc/files/libtirpc/1.3.6/libtirpc-1.3.6.tar.bz2/download"
+  },
+  "msgpack-c": {
+   "commit": "445880108a1d171f755ff6ac77e03fbebbb23729",
+   "license": "BSL-1.0",
+   "repo": "https://github.com/msgpack/msgpack-c"
+  },
+  "protobuf": {
+   "commit": "0ff1aa5eaf4fca1b1c1c6c857182328d02c475b3",
+   "license": "BSD-3-Clause",
+   "repo": "https://github.com/protocolbuffers/protobuf"
+  },
+  "rpcsvc-proto": {
+   "license": "BSD-3-Clause",
+   "sha256": "81c3aa27edb5d8a18ef027081ebb984234d5b5860c65bd99d4ac8f03145a558b",
+   "url": "https://github.com/thkukuk/rpcsvc-proto/releases/download/v1.4.4/rpcsvc-proto-1.4.4.tar.xz"
+  },
+  "simdjson": {
+   "commit": "e341c8b43861b43de29c48ab65f292d997096953",
+   "license": "Apache-2.0",
+   "repo": "https://github.com/simdjson/simdjson"
+  },
+  "tinycbor": {
+   "commit": "d393c16f3eb30d0c47e6f9d92db62272f0ec4dc7",
+   "license": "MIT",
+   "repo": "https://github.com/intel/tinycbor"
+  },
+  "yyjson": {
+   "commit": "6447536015f3d600f3d65323b10976103b337ca7",
+   "license": "MIT",
+   "repo": "https://github.com/ibireme/yyjson"
+  }
+ },
+ "rsb": {
+  "commit": "c7420bc1bae55402cd4594602be20c585e9cecec",
+  "license": "MIT",
+  "repo": "https://github.com/djkoloski/rust_serialization_benchmark"
+ }
+}

@@ -58,7 +58,8 @@ sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` ov
 IF-24 (packet and name codecs as ECN modules, `bcir/net/`, gated by `tools/net/captures.py` over tcpdump's
 captures, dpkt and dnspython) and IF-25 (HTTP/1.1 on IF-12's grammar, `bcir/net/http.py`, and the hosted
 transports and io_uring, `bcir/hosted/net/`, gated by `tools/net/transports.py` against curl and OpenSSL) have
-landed; IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
+landed; IF-8's comparator harness (`tools/compare/compare.py` over `bcir/compare/`, CI `compare-harness` on both
+host classes) runs ten comparators beside BCIR's codecs, with asn1c and asn1scc to come; IF-13 (CSN.1, which needs the 3GPP specifications) completes Stage D. The foundation phase that §3.1 sizes follows it, beginning with Unicode UC-1, and then the
 driver order resumes. §3.2 says what
 sends work back to drivers; §3.3 says how the database, Unicode and the laboratory become one
 system. Read `.claude/context/BCIR_DIGEST.md` first.
@@ -79,6 +80,11 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   recognizer, and the corpus under `testdata/corpus/`, re-checked by `python3 tools/abnf/corpus.py
   --check`; `--sources DIR --fetch --update` after a change that moves a census row). No claim that ASN.1 is faster or smaller than
   another format passes outside a measurement record unless that roadmap's §4.3 rule holds.
+- Measuring BCIR against other codecs (IF-8, IF-9) → `tools/compare/compare.py` over `bcir/compare/`: the
+  neutral schemas and value tapes (`schema.py`), each comparator's schema (`idl.py`) and driver
+  (`drivers.py`) emitted from them, the paired ratio and §4.3's claim rule (`stats.py`). Pins live in
+  `tools/compare/pins.json` (the CI cache key). A row that does not fold to the dataset's fold and write
+  back its tape is no row, and a refusal outside the harness's `CENSUS` fails it.
 - Building the grammar compiler, BCIR-GEN (GEN-n, migration rungs M0–M10) → [`docs/languages/BCIR_GENERATOR_ROADMAP.md`](docs/languages/BCIR_GENERATOR_ROADMAP.md)
   §4. The language is [`docs/languages/BCIR_GRAMMAR_LANGREF.md`](docs/languages/BCIR_GRAMMAR_LANGREF.md),
   the generated C's contract [`docs/languages/BCIR_GRAMMAR_ABI.md`](docs/languages/BCIR_GRAMMAR_ABI.md).

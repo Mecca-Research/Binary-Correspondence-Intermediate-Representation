@@ -1,0 +1,180 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_compare:test_every_dataset_reads_and_writes_its_own_tapes",
+  "bcir.tests.test_compare:test_a_tape_that_is_no_value_of_its_schema_is_refused",
+  "bcir.tests.test_compare:test_the_fold_is_the_one_driver_h_computes",
+  "bcir.tests.test_compare:test_the_t_quantile_and_the_paired_ratio",
+  "bcir.tests.test_compare:test_a_rows_verdict_needs_its_control_inside_the_band",
+  "bcir.tests.test_compare:test_a_claim_needs_every_condition_of_section_4_3",
+  "bcir.tests.test_compare:test_every_comparators_schema_and_driver_is_emitted_for_every_dataset",
+  "bcir.tests.test_compare:test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+  "bcir.tests.test_compare:test_the_harness_holds_the_census_and_its_floors",
+  "bcir.tests.test_compare:test_the_harness_measures_only_the_tapes_it_pins",
+  "bcir.tests.test_compare:test_ci_runs_the_comparator_harness"
+ ],
+ "faults": [
+  {
+   "label": "CM-1 a bool past 1 read from a tape",
+   "old": "            if value > 1:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-2 an option flag past 1 read",
+   "old": "        if flag > 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-3 an enum past its variants read",
+   "old": "        if index >= len(t.variants):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-4 octets past the value's end read",
+   "old": "    if r.pos != len(r.data):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-5 an integer out of its range written",
+   "old": "            if not bounds[0] <= value <= bounds[1]:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-6 a list's count left out of the fold",
+   "old": "        h = _mix(h, len(value))\n        for item in value:\n            h = _fold(h, t.of, item)\n",
+   "new": "        for item in value:\n            h = _fold(h, t.of, item)\n",
+   "expects": "test_the_fold_is_the_one_driver_h_computes",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-7 an absent option left out of the fold",
+   "old": "            return _mix(h, 0)\n",
+   "new": "            return h\n",
+   "expects": "test_the_fold_is_the_one_driver_h_computes",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-8 a string folded four octets at a time",
+   "old": "    for i in range(0, len(raw), 8):\n",
+   "new": "    for i in range(0, len(raw), 4):\n",
+   "expects": "test_the_fold_is_the_one_driver_h_computes",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-9 the normal quantile for Student's t",
+   "old": "    half = t_quantile(0.975, n - 1) * math.sqrt(var / n)\n",
+   "new": "    half = 1.96 * math.sqrt(var / n)\n",
+   "expects": "test_the_t_quantile_and_the_paired_ratio",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-10 a paired ratio of two rounds",
+   "old": "    if len(numerator) < 3:\n",
+   "new": "    if len(numerator) < 2:\n",
+   "expects": "test_the_t_quantile_and_the_paired_ratio",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-11 an A/A control that only contains 1",
+   "old": "    return aa.low >= 1.0 / (1.0 + band) and aa.high <= 1.0 + band\n",
+   "new": "    return aa.low <= 1.0 <= aa.high\n",
+   "expects": "test_a_rows_verdict_needs_its_control_inside_the_band",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-12 the verdict's direction reversed",
+   "old": "    if ratio.low > 1.0:\n        return \"bcir-faster\"\n",
+   "new": "    if ratio.low > 1.0:\n        return \"comparator-faster\"\n",
+   "expects": "test_a_rows_verdict_needs_its_control_inside_the_band",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-13 a claim on one host class",
+   "old": "        if missing:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_claim_needs_every_condition_of_section_4_3",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-14 a claim on other values",
+   "old": "    if not all(r.same_work for r in mine):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_claim_needs_every_condition_of_section_4_3",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-15 a refusal outside the census passed",
+   "old": "        if key not in CENSUS:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-16 a census entry no codec refuses passed",
+   "old": "        if key not in seen and any((x[\"dataset\"], x[\"codec\"]) == key for x in rows):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-17 a row of other values passed",
+   "old": "        elif not row.get(\"same_work\"):\n",
+   "new": "        elif False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-18 a run short of its floors passed",
+   "old": "    short = {k: (counts[k], v) for k, v in FLOORS.items() if counts[k] < v}\n",
+   "new": "    short = {}\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-19 a missing comparator skipped where it is required",
+   "old": "        if require:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-20 a tape off its pin measured",
+   "old": "        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_measures_only_the_tapes_it_pins",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-21 a string's last octets left out of the C fold",
+   "old": "  if (i < n) {\n",
+   "new": "  if (0) {\n",
+   "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "tools/compare/driver.h"
+  },
+  {
+   "label": "CM-22 an option's presence left out of BCIR's fold",
+   "old": "                f.append(f\"  h = dr_fold(h, x->has_{m.field});\\n  if (x->has_{m.field}) {{\\n\")\n",
+   "new": "                f.append(f\"  if (x->has_{m.field}) {{\\n\")\n",
+   "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-23 the harness run without --require-comparators",
+   "old": "python3 tools/compare/compare.py --work build/compare --run --require-comparators",
+   "new": "python3 tools/compare/compare.py --work build/compare --run",
+   "expects": "test_ci_runs_the_comparator_harness",
+   "path": ".github/workflows/ci.yml"
+  }
+ ]
+}

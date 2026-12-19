@@ -1,0 +1,797 @@
+#!/usr/bin/env python3
+"""IF-8: the comparator harness (docs/BCIR_INTERFACE_PHASE_ROADMAP.md §4, IF-8).
+
+Independent implementations are built from pinned revisions and run beside BCIR's generated codecs
+on the same abstract values; none is ever linked into BCIR. The values are the four datasets of the
+Rust serialization benchmark (MIT): `tools/compare/rsb_dump` runs the benchmark's own generator at
+its pinned commit and writes each as a value tape (`bcir.compare.schema`), whose size and SHA-256
+are pinned here, so every machine measures the same values.
+
+  --fetch   clone each comparator at its pinned commit (libtirpc: a release by its SHA-256)
+  --build   build each comparator and the dataset tapes (cargo builds the generator)
+  --run     emit, compile and run every driver (`bcir.compare.drivers`) on every dataset
+
+Every row is "the same work" or it is refused: a comparator's decoded value is folded field by field
+into the fold `bcir.compare.schema.fold` defines and written back as a tape, and both must equal the
+dataset's -- the fold on every timed decode, the tape once. A codec the census below says refuses a
+dataset must refuse it, by its own status, and nothing else may refuse.
+
+Each timed row is paired: a round runs BCIR's reference rule (its smallest encoding of the dataset),
+the comparator and the reference again (the A/A control), alternating the order between rounds, and
+`bcir.compare.stats` turns the rounds into a geometric-mean ratio with a 95% interval and a verdict.
+The decode is timed as a whole process (read the encoding, decode and consume it), the encode inside
+the driver; sizes are exact.
+
+Every exit is a verdict (PASS / FAIL / INVALID-VACUOUS / UNAVAILABLE-SKIPPED). `--require-comparators`
+(CI) makes a comparator that cannot be fetched or built a failure rather than a skip.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from bcir.compare import drivers, schema, stats  # noqa: E402
+
+#: The pins (`tools/compare/pins.json`, the CI cache's key): the datasets' generator -- the benchmark
+#: at a pinned commit (MIT; built, never vendored) -- and each comparator at a pinned revision, its
+#: license reviewed before use (a release tarball by its SHA-256 where the project has no git host).
+with open(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "pins.json"), encoding="utf-8"
+) as _fh:
+    _PINS = json.load(_fh)
+RSB = _PINS["rsb"]
+PINS = _PINS["comparators"]
+#: Each dataset's tape: its size and SHA-256, as rsb_dump writes it at RSB's commit.
+TAPES = {
+    "log": (885780, "a2a0cb3848b0ec963c06cddbf1dca1674ed17a3f57ae04e7c23ecd9dd37520d1"),
+    "mesh": (6000004, "9e619988e8757630baa8466fa2123446e6e273330ba5dde99a7a88cb14de21eb"),
+    "minecraft_savedata": (
+        449595,
+        "2f37d997e1432326f31164b327d1ab53ac63ad91b581ab6b0876a8f20168cb52",
+    ),
+    "mk48": (1584734, "8acac08400844b4d5dcda6cbebc404508c201772e86b3ee7094b648b413cb574"),
+}
+#: Every codec a dataset runs through, and the comparator builds it needs.
+CODECS = {
+    "bcir-coer": (), "bcir-uper": (), "bcir-aper": (), "bcir-der": (),
+    "protobuf": ("protobuf",), "flatbuffers": ("flatbuffers",), "capnp": ("capnproto",),
+    "msgpack": ("msgpack-c",), "cbor": ("tinycbor",), "xdr": ("rpcsvc-proto", "libtirpc"),
+    "yyjson": ("yyjson",), "simdjson": ("simdjson", "yyjson"),
+}  # fmt: skip
+#: What a codec refuses, by dataset, and the status it refuses with. A refusal outside this census
+#: fails the gate; so does a census entry no codec reaches any more.
+CENSUS = {
+    ("mesh", "bcir-uper"): "encode status 5: a count past 16K takes X.691 11.9.3.8's fragmentation, which cgen does not build",
+    ("mesh", "bcir-aper"): "encode status 5: a count past 16K takes X.691 11.9.3.8's fragmentation, which cgen does not build",
+}  # fmt: skip
+#: simdjson parses only: its driver writes with yyjson, so no encode time is simdjson's.
+DECODE_ONLY = frozenset({"simdjson"})
+#: What a run must have examined before PASS means anything (L2).
+FLOORS = {"datasets": 4, "codecs": 12, "same-work": 46, "refused": 2, "timed": 40}
+
+CFLAGS = ["-O2", "-DNDEBUG"]
+
+
+class Unavailable(Exception):
+    """A comparator that cannot be fetched or built on this host."""
+
+
+def _run(cmd, cwd=None, env=None, timeout=3600, log=None) -> subprocess.CompletedProcess:
+    try:
+        done = subprocess.run(
+            cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unavailable(f"{cmd[0]}: {exc}") from exc
+    if log is not None:
+        with open(log, "a", newline="\n") as fh:
+            fh.write(f"$ {' '.join(cmd)}\n{done.stdout}{done.stderr}\n")
+    return done
+
+
+def _check(done: subprocess.CompletedProcess, what: str) -> None:
+    if done.returncode:
+        tail = (done.stderr or done.stdout)[-1500:]
+        raise Unavailable(f"{what} failed (exit {done.returncode}): {tail}")
+
+
+# --- fetch -------------------------------------------------------------------------------------------
+
+
+def _git_at(src: str, repo: str, commit: str) -> None:
+    if os.path.isdir(os.path.join(src, ".git")):
+        head = _run(["git", "-C", src, "rev-parse", "HEAD"])
+        if head.stdout.strip() == commit:
+            return
+        shutil.rmtree(src)
+    os.makedirs(src, exist_ok=True)
+    _check(_run(["git", "init", "-q", src]), f"git init {src}")
+    _check(
+        _run(["git", "-C", src, "fetch", "-q", "--depth", "1", repo, commit], timeout=1800),
+        f"git fetch {repo}",
+    )
+    _check(_run(["git", "-C", src, "checkout", "-q", "FETCH_HEAD"]), f"git checkout {commit}")
+    head = _run(["git", "-C", src, "rev-parse", "HEAD"]).stdout.strip()
+    if head != commit:
+        raise Unavailable(f"{repo} checked out at {head}, not the pinned {commit}")
+
+
+def _tarball(src: str, url: str, sha256: str) -> None:
+    import urllib.request
+
+    marker = os.path.join(src, ".sha256")
+    if os.path.exists(marker) and open(marker).read().strip() == sha256:
+        return
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    try:
+        with urllib.request.urlopen(url, timeout=300) as r:  # noqa: S310 -- a pinned https URL
+            data = r.read(64 << 20)
+    except OSError as exc:
+        raise Unavailable(f"{url}: {exc}") from exc
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise Unavailable(
+            f"{url}: SHA-256 {hashlib.sha256(data).hexdigest()}, not the pinned {sha256}"
+        )
+    path = os.path.join(src, "archive.tar")  # bzip2 or xz: tarfile reads either
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+    def keep(member, dest):
+        # the data filter refuses a link out of the tree; a release's convenience link to the host's
+        # automake files (libtirpc's INSTALL) is dropped rather than followed, everything else kept
+        if member.issym() and os.path.isabs(member.linkname):
+            return None
+        return tarfile.data_filter(member, dest)
+
+    try:
+        with tarfile.open(path) as tar:
+            tar.extractall(src, filter=keep)
+    except (tarfile.TarError, OSError) as exc:
+        raise Unavailable(f"{url}: {exc}") from exc
+    with open(marker, "w", newline="\n") as fh:
+        fh.write(sha256 + "\n")
+
+
+def fetch(work: str, names) -> dict:
+    out = {}
+    for name in ["rsb", *names]:
+        src = os.path.join(work, "src", name)
+        try:
+            if name == "rsb":
+                _git_at(src, RSB["repo"], RSB["commit"])
+            elif "url" in PINS[name]:
+                _tarball(src, PINS[name]["url"], PINS[name]["sha256"])
+            else:
+                _git_at(src, PINS[name]["repo"], PINS[name]["commit"])
+            out[name] = "fetched"
+        except Unavailable as exc:
+            out[name] = f"unavailable: {exc}"
+    return out
+
+
+# --- build -------------------------------------------------------------------------------------------
+
+
+def _jobs() -> str:
+    return os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")
+
+
+def _cmake(src: str, build: str, flags: list, targets: list, log: str) -> None:
+    _check(
+        _run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", *flags], log=log),
+        f"cmake {src}",
+    )
+    _check(
+        _run(
+            ["cmake", "--build", build, "-j", _jobs(), "--target", *targets], timeout=7200, log=log
+        ),
+        f"cmake --build {build}",
+    )
+
+
+def _build_one(work: str, name: str, log: str) -> dict:
+    src = os.path.join(work, "src", name)
+    b = os.path.join(work, "build", name)
+    os.makedirs(b, exist_ok=True)
+    if name == "protobuf":
+        if not os.path.exists(os.path.join(b, "libprotobuf.a")):
+            _cmake(src, b, ["-Dprotobuf_BUILD_TESTS=OFF", "-Dprotobuf_BUILD_CONFORMANCE=OFF",
+                            "-Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON", "-Dprotobuf_INSTALL=OFF"],
+                   ["libprotobuf", "protoc"], log)  # fmt: skip
+        absl = sorted(
+            glob.glob(os.path.join(b, "_deps", "absl-build", "**", "libabsl_*.a"), recursive=True)
+        )
+        utf8 = [
+            os.path.join(b, "third_party", "utf8_range", f"lib{n}.a")
+            for n in ("utf8_validity", "utf8_range")
+        ]
+        return {
+            "tool": os.path.join(b, "protoc"),
+            "inc": [
+                os.path.join(src, "src"),
+                os.path.join(b, "_deps", "absl-src"),
+                os.path.join(src, "third_party", "utf8_range"),
+            ],  # fmt: skip
+            "libs": [
+                os.path.join(b, "libprotobuf.a"),
+                "-Wl,--start-group",
+                *absl,
+                "-Wl,--end-group",
+                *utf8,
+                "-lpthread",
+            ],
+        }
+    if name == "flatbuffers":
+        if not os.path.exists(os.path.join(b, "flatc")):
+            _cmake(src, b, ["-DFLATBUFFERS_BUILD_TESTS=OFF", "-DFLATBUFFERS_BUILD_FLATLIB=OFF",
+                            "-DFLATBUFFERS_BUILD_FLATHASH=OFF"], ["flatc"], log)  # fmt: skip
+        return {"tool": os.path.join(b, "flatc"), "inc": [os.path.join(src, "include")], "libs": []}
+    if name == "capnproto":
+        if not os.path.exists(os.path.join(b, "src", "capnp", "capnp")):
+            _cmake(os.path.join(src, "c++"), b, ["-DBUILD_TESTING=OFF", "-DWITH_OPENSSL=OFF", "-DWITH_ZLIB=OFF"],
+                   ["capnp_tool", "capnpc_cpp", "capnp", "kj"], log)  # fmt: skip
+        return {
+            "tool": os.path.join(b, "src", "capnp", "capnp"),
+            "plugin": os.path.join(b, "src", "capnp", "capnpc-c++"),
+            "inc": [os.path.join(src, "c++", "src")],
+            "libs": [
+                os.path.join(b, "src", "capnp", "libcapnp.a"),
+                os.path.join(b, "src", "kj", "libkj.a"),
+                "-lpthread",
+            ],
+        }
+    if name == "msgpack-c":
+        if not glob.glob(os.path.join(b, "libmsgpack-c*.a")):
+            _cmake(src, b, ["-DMSGPACK_BUILD_TESTS=OFF", "-DMSGPACK_BUILD_EXAMPLES=OFF", "-DBUILD_SHARED_LIBS=OFF",
+                            "-DMSGPACK_ENABLE_SHARED=OFF", "-DMSGPACK_ENABLE_STATIC=ON"], ["msgpack-c-static"]
+                   if False else ["all"], log)  # fmt: skip
+        lib = sorted(glob.glob(os.path.join(b, "libmsgpack-c*.a")))
+        if not lib:
+            raise Unavailable("msgpack-c built no static library")
+        # zone.h names the generated sysdep.h by itself: its directory is on the path too
+        inc = [
+            os.path.join(src, "include"),
+            os.path.join(b, "include"),
+            os.path.join(b, "include", "msgpack"),
+        ]
+        return {"inc": inc, "libs": [lib[0]]}
+    if name == "tinycbor":
+        lib = os.path.join(src, "lib", "libtinycbor.a")
+        if not os.path.exists(lib):
+            _check(
+                _run(["make", "-C", src, "-j", _jobs(), "lib/libtinycbor.a"], log=log),
+                "make tinycbor",
+            )
+        return {"inc": [os.path.join(src, "src")], "libs": [lib]}
+    if name == "yyjson":
+        return {
+            "inc": [os.path.join(src, "src")],
+            "srcs": [os.path.join(src, "src", "yyjson.c")],
+            "libs": [],
+        }
+    if name == "simdjson":
+        obj = os.path.join(b, "simdjson.o")
+        if not os.path.exists(obj):
+            _check(_run(["c++", *CFLAGS, "-std=c++17", "-c", os.path.join(src, "singleheader", "simdjson.cpp"),
+                         "-o", obj], log=log), "build simdjson")  # fmt: skip
+        return {"inc": [os.path.join(src, "singleheader")], "libs": [obj]}
+    if name == "rpcsvc-proto":
+        root = next(iter(glob.glob(os.path.join(src, "rpcsvc-proto-*"))), None)
+        if root is None:
+            raise Unavailable("no rpcsvc-proto tree")
+        tool = os.path.join(root, "rpcgen", "rpcgen")
+        if not os.path.exists(tool):
+            _check(_run(["./configure"], cwd=root, log=log), "configure rpcsvc-proto")
+            _check(_run(["make", "-j", _jobs()], cwd=root, log=log), "make rpcsvc-proto")
+        return {"tool": tool, "libs": []}
+    if name == "libtirpc":
+        root = next(iter(glob.glob(os.path.join(src, "libtirpc-*"))), None)
+        if root is None:
+            raise Unavailable("no libtirpc tree")
+        lib = os.path.join(root, "src", ".libs", "libtirpc.a")
+        if not os.path.exists(lib):
+            _check(
+                _run(["./configure", "--disable-gssapi", "--disable-shared"], cwd=root, log=log),
+                "configure libtirpc",
+            )
+            _check(_run(["make", "-j", _jobs()], cwd=root, log=log), "make libtirpc")
+        return {"inc": [os.path.join(root, "tirpc")], "libs": [lib, "-lpthread"]}
+    raise Unavailable(f"no build for {name}")
+
+
+def build(work: str, names, log: str) -> dict:
+    out = {}
+    for name in names:
+        try:
+            out[name] = _build_one(work, name, log)
+        except Unavailable as exc:
+            out[name] = {"unavailable": str(exc)}
+    return out
+
+
+def build_tapes(work: str, log: str) -> dict:
+    """The dataset tapes: rsb_dump built against the benchmark (its own Cargo.lock) and run."""
+    tapes = os.path.join(work, "tapes")
+    if all(os.path.exists(os.path.join(tapes, f"{n}.tape")) for n in TAPES):
+        return {"tapes": tapes}
+    rsb = os.path.join(work, "src", "rsb")
+    crate = os.path.join(work, "rsb_dump")
+    os.makedirs(crate, exist_ok=True)
+    shutil.copy(
+        os.path.join(REPO_ROOT, "tools", "compare", "rsb_dump", "main.rs"),
+        os.path.join(crate, "main.rs"),
+    )
+    shutil.copy(os.path.join(rsb, "Cargo.lock"), os.path.join(crate, "Cargo.lock"))
+    with open(os.path.join(crate, "Cargo.toml"), "w", newline="\n") as fh:
+        fh.write(
+            '[package]\nname = "rsb_dump"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n\n'
+            '[[bin]]\nname = "rsb_dump"\npath = "main.rs"\n\n[dependencies]\n'
+            f'rust_serialization_benchmark = {{ path = "{rsb}", default-features = false }}\n'
+            'rand_pcg = "0.3.1"\nserde = "1"\n\n[workspace]\n'
+        )
+    _check(
+        _run(["cargo", "build", "--release", "-j", _jobs()], cwd=crate, timeout=3600, log=log),
+        "cargo build rsb_dump",
+    )
+    os.makedirs(tapes, exist_ok=True)
+    _check(_run([os.path.join(crate, "target", "release", "rsb_dump"), tapes], log=log), "rsb_dump")
+    return {"tapes": tapes}
+
+
+def check_tapes(tapes: str) -> list:
+    """Each tape's size and digest against its pin, and its schema read to the last octet."""
+    problems = []
+    for name, (size, digest) in TAPES.items():
+        path = os.path.join(tapes, f"{name}.tape")
+        try:
+            data = open(path, "rb").read()
+        except OSError as exc:
+            problems.append(f"{name}: {exc}")
+            continue
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            problems.append(
+                f"{name}: {len(data)} octets, SHA-256 {hashlib.sha256(data).hexdigest()}; pinned {size}, {digest}"
+            )
+            continue
+        try:
+            schema.read(schema.DATASETS[name], data)
+        except schema.TapeError as exc:
+            problems.append(f"{name}: {exc}")
+    return problems
+
+
+# --- drivers -----------------------------------------------------------------------------------------
+
+
+def _write(d: str, files: dict) -> None:
+    os.makedirs(d, exist_ok=True)
+    for name, text in files.items():
+        with open(os.path.join(d, name), "w", newline="\n") as fh:
+            fh.write(text)
+
+
+def compile_driver(work: str, dataset: str, codec: str, built: dict, log: str) -> str:
+    """Emit, generate and compile one driver; its executable's path."""
+    d = os.path.join(work, "drivers", dataset, codec)
+    shutil.rmtree(d, ignore_errors=True)
+    inc = ["-I", os.path.join(REPO_ROOT, "tools", "compare"), "-I", d]
+    exe = os.path.join(d, "driver")
+    cc, cxx = os.environ.get("CC", "cc"), os.environ.get("CXX", "c++")
+    if codec.startswith("bcir-"):
+        rule = drivers.BCIR_RULES.index(codec[5:])
+        text, files = drivers.bcir_source(dataset)
+        links = files.pop("links")
+        _write(d, {"driver.c": text, **files})
+        runtime = [os.path.join(REPO_ROOT, "runtime", "c", unit) for unit in links]
+        cmd = [cc, *CFLAGS, "-std=c11", f"-DBCIR_RULE={rule}", "-D_POSIX_C_SOURCE=200809L", *inc,
+               "-I", os.path.join(REPO_ROOT, "runtime", "c"), os.path.join(d, "driver.c"),
+               os.path.join(d, "b_codec.c"), *runtime, "-o", exe]  # fmt: skip
+        _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+        return exe
+    need = [built[n] for n in CODECS[codec]]
+    incs = [f"-I{p}" for b in need for p in b.get("inc", [])]
+    libs = [p for b in need for p in b.get("libs", [])]
+    srcs = [p for b in need for p in b.get("srcs", [])]
+    if codec == "protobuf":
+        text, files = drivers.protobuf_source(dataset)
+        _write(d, {"driver.cc": text, **files})
+        _check(
+            _run(
+                [need[0]["tool"], f"-I{d}", f"--cpp_out={d}", os.path.join(d, f"{dataset}.proto")],
+                log=log,
+            ),
+            "protoc",
+        )
+        units = [os.path.join(d, "driver.cc"), os.path.join(d, f"{dataset}.pb.cc")]
+    elif codec == "flatbuffers":
+        text, files = drivers.flatbuffers_source(dataset)
+        _write(d, {"driver.cc": text, **files})
+        _check(
+            _run(
+                [
+                    need[0]["tool"],
+                    "--cpp",
+                    "--gen-mutable",
+                    "-o",
+                    d,
+                    os.path.join(d, f"{dataset}.fbs"),
+                ],
+                log=log,
+            ),
+            "flatc",
+        )
+        units = [os.path.join(d, "driver.cc")]
+    elif codec == "capnp":
+        text, files = drivers.capnp_source(dataset)
+        _write(d, {"driver.cc": text, **files})
+        b = need[0]
+        _check(_run([b["tool"], "compile", f"-I{b['inc'][0]}", f"-o{b['plugin']}:{d}", f"--src-prefix={d}",
+                     os.path.join(d, f"{dataset}.capnp")], log=log), "capnp compile")  # fmt: skip
+        units = [os.path.join(d, "driver.cc"), os.path.join(d, f"{dataset}.capnp.c++")]
+    elif codec == "xdr":
+        text, files = drivers.xdr_source(dataset)
+        _write(d, {"driver.c": text, **files})
+        x = os.path.join(d, f"{dataset}_xdr.x")
+        rpcgen = need[0]["tool"]
+        _check(
+            _run([rpcgen, "-h", "-o", os.path.join(d, f"{dataset}_xdr.h"), x], cwd=d, log=log),
+            "rpcgen -h",
+        )
+        _check(
+            _run([rpcgen, "-c", "-o", os.path.join(d, f"{dataset}_xdr_xdr.c"), x], cwd=d, log=log),
+            "rpcgen -c",
+        )
+        cmd = [cc, *CFLAGS, "-std=gnu11", *inc, *incs, os.path.join(d, "driver.c"),
+               os.path.join(d, f"{dataset}_xdr_xdr.c"), *libs, "-o", exe]  # fmt: skip
+        _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+        return exe
+    elif codec in ("msgpack", "cbor"):
+        text, files = (drivers.msgpack_source if codec == "msgpack" else drivers.tinycbor_source)(
+            dataset
+        )
+        _write(d, {"driver.c": text, **files})
+        cmd = [
+            cc,
+            *CFLAGS,
+            "-std=gnu11",
+            *inc,
+            *incs,
+            os.path.join(d, "driver.c"),
+            *libs,
+            "-o",
+            exe,
+        ]
+        _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+        return exe
+    elif codec in ("yyjson", "simdjson"):
+        text, files = drivers.json_source(dataset, codec)
+        if codec == "yyjson":
+            _write(d, {"driver.c": text, **files})
+            cmd = [
+                cc,
+                *CFLAGS,
+                "-std=gnu11",
+                *inc,
+                *incs,
+                os.path.join(d, "driver.c"),
+                *srcs,
+                *libs,
+                "-o",
+                exe,
+            ]
+            _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+            return exe
+        _write(d, {"driver.cc": text, **files})
+        yy = os.path.join(d, "yyjson.o")
+        _check(_run([cc, *CFLAGS, "-c", *incs, *srcs, "-o", yy], log=log), "compile yyjson")
+        units = [os.path.join(d, "driver.cc"), yy]
+        libs = [p for p in libs]
+    else:
+        raise Unavailable(f"no driver for {codec}")
+    cmd = [cxx, *CFLAGS, "-std=c++17", *inc, *incs, *units, *libs, "-o", exe]
+    _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+    return exe
+
+
+def _driver(exe: str, args: list, timeout: int = 1800) -> dict:
+    """One driver call's JSON line; `{"error": ...}` for any failure, never a traceback."""
+    try:
+        done = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"error": f"{exc}"}
+    lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
+    try:
+        out = json.loads(lines[-1]) if lines else {"error": done.stderr[-300:] or "no output"}
+    except json.JSONDecodeError:
+        return {"error": f"undecodable output {done.stdout[-200:]!r}"}
+    if done.returncode and "error" not in out:
+        out = {"error": f"exit {done.returncode}"}
+    return out
+
+
+def _timed(exe: str, args: list) -> float | None:
+    """A whole process's wall time in nanoseconds, or None when it failed."""
+    t0 = time.perf_counter_ns()
+    try:
+        done = subprocess.run([exe, *args], capture_output=True, timeout=1800)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    elapsed = time.perf_counter_ns() - t0
+    return float(elapsed) if done.returncode == 0 else None
+
+
+# --- run ---------------------------------------------------------------------------------------------
+
+
+def run(
+    work: str, built: dict, codecs: list, datasets: list, rounds: int, target_ms: float, log: str
+) -> dict:
+    rows, refused, unavailable = [], [], []
+    tapes = os.path.join(work, "tapes")
+    for ds in datasets:
+        tape = os.path.join(tapes, f"{ds}.tape")
+        value = schema.read(schema.DATASETS[ds], open(tape, "rb").read())
+        want = schema.fold(schema.DATASETS[ds], value)
+        tape_bytes = open(tape, "rb").read()
+        per = {}
+        for codec in codecs:
+            missing = [
+                n
+                for n in CODECS[codec]
+                if "unavailable" in built.get(n, {"unavailable": "not built"})
+            ]
+            if missing:
+                unavailable.append({"dataset": ds, "codec": codec, "missing": missing})
+                continue
+            try:
+                exe = compile_driver(work, ds, codec, built, log)
+            except Unavailable as exc:
+                rows.append({"dataset": ds, "codec": codec, "error": f"build: {exc}"[:600]})
+                continue
+            d = os.path.dirname(exe)
+            enc_src = exe
+            if codec in DECODE_ONLY:
+                enc_src = per.get("yyjson", {}).get("exe", exe)
+            enc = _driver(enc_src, ["encode", tape, os.path.join(d, "enc"), "5", "1"])
+            if "error" in enc:
+                refused.append({"dataset": ds, "codec": codec, "reason": f"encode {enc}"})
+                continue
+            check = _driver(exe, ["verify", os.path.join(d, "enc"), os.path.join(d, "tape")])
+            same = (
+                "error" not in check
+                and check.get("fold") == want
+                and os.path.exists(os.path.join(d, "tape"))
+                and open(os.path.join(d, "tape"), "rb").read() == tape_bytes
+            )
+            dec = _driver(exe, ["decode", os.path.join(d, "enc"), "3", "1"])
+            row = {
+                "dataset": ds, "codec": codec, "size": enc.get("size"), "same_work": same,
+                "fold": check.get("fold"), "encode_ns": None if codec in DECODE_ONLY else min(enc["ns"]),
+                "decode_ns": min(dec["ns"]) if "ns" in dec else None,
+                "error": dec.get("error") or check.get("error"),
+            }  # fmt: skip
+            rows.append(row)
+            per[codec] = {"exe": exe, "enc": os.path.join(d, "enc"), "row": row}
+        # the reference: BCIR's smallest encoding of the dataset
+        bcir = [c for c in per if c.startswith("bcir-") and per[c]["row"]["same_work"]]
+        if not bcir:
+            continue
+        ref = min(bcir, key=lambda c: (per[c]["row"]["size"], c))
+        for codec, entry in per.items():
+            entry["row"]["reference"] = ref
+            if codec == ref or not entry["row"]["same_work"]:
+                continue
+            entry["row"]["timing"] = _pair(
+                per[ref], entry, codec in DECODE_ONLY, tape, rounds, target_ms
+            )
+    return {"rows": rows, "refused": refused, "unavailable": unavailable}
+
+
+def _pair(
+    ref: dict, comp: dict, decode_only: bool, tape: str, rounds: int, target_ms: float
+) -> dict:
+    """The paired rounds of one row: decode as a whole process, encode inside the driver."""
+    slow = max(ref["row"]["decode_ns"] or 1, comp["row"]["decode_ns"] or 1)
+    reps = max(1, int(target_ms * 1e6 / slow))
+    a, b, c = [], [], []
+    for r in range(rounds):
+        order = (
+            [("a", ref), ("b", comp), ("c", ref)]
+            if r % 2 == 0
+            else [("b", comp), ("a", ref), ("c", ref)]
+        )
+        got = {}
+        for key, who in order:
+            got[key] = _timed(who["exe"], ["process", who["enc"], str(reps)])
+        if None in got.values():
+            return {"error": "a timed decode failed"}
+        a.append(got["a"])
+        b.append(got["b"])
+        c.append(got["c"])
+    ratio, aa = stats.paired_ratio(b, a), stats.paired_ratio(c, a)
+    out = {
+        "reps": reps, "rounds": rounds,
+        "decode_process": {"ratio": [ratio.mean, ratio.low, ratio.high], "aa": [aa.mean, aa.low, aa.high],
+                           "verdict": stats.verdict(ratio, aa)},
+    }  # fmt: skip
+    if not decode_only:
+        slow = max(ref["row"]["encode_ns"] or 1, comp["row"]["encode_ns"] or 1)
+        ereps = max(1, int(target_ms * 1e6 / slow))
+        ea, eb, ec = [], [], []
+        for r in range(rounds):
+            order = (
+                [("a", ref), ("b", comp), ("c", ref)]
+                if r % 2 == 0
+                else [("b", comp), ("a", ref), ("c", ref)]
+            )
+            got = {}
+            for key, who in order:
+                res = _driver(who["exe"], ["encode", tape, who["enc"] + ".t", "1", str(ereps)])
+                got[key] = (
+                    float(res["ns"][0]) if "ns" in res and res["ns"] and res["ns"][0] > 0 else None
+                )
+            if None in got.values():
+                out["encode"] = {"error": "a timed encode failed"}
+                break
+            ea.append(got["a"])
+            eb.append(got["b"])
+            ec.append(got["c"])
+        else:
+            er, eaa = stats.paired_ratio(eb, ea), stats.paired_ratio(ec, ea)
+            out["encode"] = {"ratio": [er.mean, er.low, er.high], "aa": [eaa.mean, eaa.low, eaa.high],
+                             "verdict": stats.verdict(er, eaa), "reps": ereps}  # fmt: skip
+    return out
+
+
+# --- the verdict -------------------------------------------------------------------------------------
+
+
+def verdict(report: dict, require: bool) -> tuple[str, list]:
+    problems = []
+    rows, refused = report["rows"], report["refused"]
+    if report["unavailable"]:
+        if require:
+            problems.append(f"comparators unavailable: {report['unavailable'][:4]}")
+        else:
+            return "UNAVAILABLE-SKIPPED", [
+                f"{len(report['unavailable'])} codec runs had no comparator"
+            ]
+    seen = {(r["dataset"], r["codec"]) for r in refused}
+    for r in refused:
+        key = (r["dataset"], r["codec"])
+        if key not in CENSUS:
+            problems.append(f"{key}: refused outside the census: {r['reason'][:200]}")
+    for key in CENSUS:
+        if key not in seen and any((x["dataset"], x["codec"]) == key for x in rows):
+            problems.append(f"{key}: in the census but no longer refused")
+    for row in rows:
+        if row.get("error") and not row.get("same_work"):
+            problems.append(f"{row['dataset']}/{row['codec']}: {row['error'][:300]}")
+        elif not row.get("same_work"):
+            problems.append(
+                f"{row['dataset']}/{row['codec']}: decoded other values (fold {row.get('fold')})"
+            )
+        timing = row.get("timing", {})
+        if "error" in timing:
+            problems.append(f"{row['dataset']}/{row['codec']}: {timing['error']}")
+    counts = {
+        "datasets": len({r["dataset"] for r in rows}),
+        "codecs": len({r["codec"] for r in rows} | {r["codec"] for r in refused}),
+        "same-work": sum(1 for r in rows if r.get("same_work")),
+        "refused": len(refused),
+        "timed": sum(1 for r in rows if "decode_process" in r.get("timing", {})),
+    }
+    report["counts"] = counts
+    short = {k: (counts[k], v) for k, v in FLOORS.items() if counts[k] < v}
+    if problems:
+        return "FAIL", problems
+    if short:
+        return "INVALID-VACUOUS", [
+            f"{k}: {got} examined, the floor is {floor}" for k, (got, floor) in short.items()
+        ]
+    return "PASS", []
+
+
+def _host() -> dict:
+    model = ""
+    try:
+        for line in open("/proc/cpuinfo", encoding="utf-8", errors="replace"):
+            if line.lower().startswith(("model name", "cpu model", "hardware")):
+                model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    machine = platform.machine()
+    host_class = (
+        "x86-64"
+        if machine in ("x86_64", "AMD64")
+        else "aarch64"
+        if machine in ("aarch64", "arm64")
+        else machine
+    )
+    return {"machine": machine, "class": host_class, "cpu": model, "python": platform.python_version(),
+            "cores": os.cpu_count()}  # fmt: skip
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--work", default=os.path.join(REPO_ROOT, "build", "compare"))
+    ap.add_argument("--fetch", action="store_true")
+    ap.add_argument("--build", action="store_true")
+    ap.add_argument("--run", action="store_true")
+    ap.add_argument("--codecs", default=",".join(CODECS))
+    ap.add_argument("--datasets", default=",".join(TAPES))
+    ap.add_argument("--rounds", type=int, default=7)
+    ap.add_argument("--target-ms", type=float, default=60.0, help="a timed process's work, roughly")
+    ap.add_argument("--require-comparators", action="store_true")
+    ap.add_argument("--json-out")
+    args = ap.parse_args(argv)
+    try:
+        codecs = [c for c in args.codecs.split(",") if c]
+        datasets = [d for d in args.datasets.split(",") if d]
+        bad = [c for c in codecs if c not in CODECS] + [d for d in datasets if d not in TAPES]
+        if bad or args.rounds < 3:
+            print(f"compare: FAIL usage: unknown {bad} or fewer than 3 rounds", file=sys.stderr)
+            return 1
+        work = os.path.abspath(args.work)
+        os.makedirs(work, exist_ok=True)
+        log = os.path.join(work, "build.log")
+        names = sorted({n for c in codecs for n in CODECS[c]})
+        report: dict = {
+            "pins": PINS,
+            "rsb": RSB,
+            "host": _host(),
+            "codecs": codecs,
+            "datasets": datasets,
+        }
+        if args.fetch:
+            report["fetch"] = fetch(work, names)
+        built = {}
+        if args.build or args.run:
+            built = build(work, names, log)
+            try:
+                build_tapes(work, log)
+            except Unavailable as exc:
+                report["tapes"] = f"unavailable: {exc}"
+        problems = check_tapes(os.path.join(work, "tapes"))
+        if problems:
+            result, why = (
+                ("UNAVAILABLE-SKIPPED" if not args.require_comparators else "FAIL"),
+                problems,
+            )
+        elif args.run:
+            report.update(run(work, built, codecs, datasets, args.rounds, args.target_ms, log))
+            result, why = verdict(report, args.require_comparators)
+        else:
+            result, why = "PASS", ["fetched and built; nothing run"]
+        report["verdict"], report["problems"] = result, why
+    except Exception as exc:  # L1: every exit a verdict, never a traceback in place of a report
+        result, why, report = "FAIL", [f"{type(exc).__name__}: {exc}"], {"verdict": "FAIL"}
+    if args.json_out:
+        with open(args.json_out, "w", newline="\n") as fh:
+            json.dump(report, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+    counts = report.get("counts", {})
+    print(f"compare: {result} " + " ".join(f"{k}={v}" for k, v in counts.items()))
+    for line in why[:20]:
+        print(f"  {line}")
+    return 0 if result in ("PASS", "UNAVAILABLE-SKIPPED") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
