@@ -25,6 +25,7 @@ below.
 | `bcir` | 22 | 5 | 0 | 0 | 5 | 0 |
 | `bcir.abi` | 14 | 11 | 0 | 0 | 11 | 2 |
 | `bcir.asn1` | 55 | 11 | 2 | 0 | 12 | 0 |
+| `bcir.cms` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.codegen` | 4 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.contract` | 9 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.crypto` | 6 | 0 | 0 | 0 | 0 | 0 |
@@ -40,7 +41,7 @@ below.
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.pkix` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **381** | **67** | **19** | **21** | **103** | **13** |
+| **all** | **386** | **67** | **19** | **21** | **103** | **13** |
 
 ## Hot paths
 
@@ -196,6 +197,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir` (17): `bcir`, `bcir._artifact_json`, `bcir._collector`, `bcir.api`, `bcir.bench`, `bcir.channel_plugin`, `bcir.clang_compare`, `bcir.examples`, `bcir.perf_budget`, `bcir.performance_audit`, `bcir.registry_tool`, `bcir.run`, `bcir.signal_registry`, `bcir.signal_table`, `bcir.silicon`, `bcir.telemetry_replay`, `bcir.toolchain`
 - `bcir.abi` (3): `bcir.abi`, `bcir.abi.embed`, `bcir.abi.q8_tables`
 - `bcir.asn1` (43): `bcir.asn1.admit`, `bcir.asn1.artifact_bundle`, `bcir.asn1.calibration`, `bcir.asn1.certified`, `bcir.asn1.cgen`, `bcir.asn1.cgen_der`, `bcir.asn1.cgen_ecn`, `bcir.asn1.codec`, `bcir.asn1.constraints`, `bcir.asn1.control_plane`, `bcir.asn1.der`, `bcir.asn1.dialect`, `bcir.asn1.ecn`, `bcir.asn1.ecn_bcir`, `bcir.asn1.ecn_encode`, `bcir.asn1.ecn_link`, `bcir.asn1.ecn_mapping`, `bcir.asn1.ecn_param`, `bcir.asn1.ecn_syntax`, `bcir.asn1.encode_plan`, `bcir.asn1.execution_plan`, `bcir.asn1.generate`, `bcir.asn1.graph`, `bcir.asn1.gser`, `bcir.asn1.its_native`, `bcir.asn1.its_security`, `bcir.asn1.its_study`, `bcir.asn1.jer`, `bcir.asn1.jer_bounds`, `bcir.asn1.layout`, `bcir.asn1.length`, `bcir.asn1.manifest`, `bcir.asn1.native_bench`, `bcir.asn1.program`, `bcir.asn1.realization`, `bcir.asn1.selection`, `bcir.asn1.simd_hosts`, `bcir.asn1.staged`, `bcir.asn1.surface`, `bcir.asn1.tags`, `bcir.asn1.tlv`, `bcir.asn1.tool`, `bcir.asn1.values`
+- `bcir.cms` (5): `bcir.cms`, `bcir.cms.enveloped`, `bcir.cms.keys`, `bcir.cms.modules`, `bcir.cms.signed`
 - `bcir.codegen` (4): `bcir.codegen`, `bcir.codegen.artifact_bundle`, `bcir.codegen.codegen`, `bcir.codegen.targets`
 - `bcir.contract` (9): `bcir.contract`, `bcir.contract.asn1_bridge`, `bcir.contract.cbind`, `bcir.contract.document`, `bcir.contract.jsontext`, `bcir.contract.model`, `bcir.contract.providers`, `bcir.contract.registry`, `bcir.contract.service`
 - `bcir.crypto` (6): `bcir.crypto`, `bcir.crypto.hacl`, `bcir.crypto.intree`, `bcir.crypto.policy`, `bcir.crypto.provider`, `bcir.crypto.vectors`

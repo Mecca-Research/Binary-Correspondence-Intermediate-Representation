@@ -50,6 +50,12 @@ WYCHEPROOF_FILES = tuple(
     "testvectors_v1/" + f
     for f in (
         "aes_gcm_test.json",
+        "aes_cbc_pkcs5_test.json",
+        "aes_wrap_test.json",
+        "rsa_oaep_2048_sha256_mgf1sha256_test.json",
+        "rsa_oaep_2048_sha384_mgf1sha384_test.json",
+        "rsa_oaep_2048_sha512_mgf1sha512_test.json",
+        "rsa_oaep_3072_sha256_mgf1sha256_test.json",
         "chacha20_poly1305_test.json",
         "hmac_sha256_test.json",
         "hmac_sha384_test.json",
@@ -109,6 +115,8 @@ ACVP_FILES = tuple(
         "HMAC-SHA2-384-2.0",
         "HMAC-SHA3-256-2.0",
         "ACVP-AES-GCM-1.0",
+        "ACVP-AES-CBC-1.0",
+        "ACVP-AES-KW-1.0",
         "ECDSA-SigVer-FIPS186-5",
         "EDDSA-SigVer-1.0",
         "RSA-SigVer-FIPS186-5",
@@ -120,7 +128,7 @@ ACVP_FILES = tuple(
 ) + ("README.md",)
 
 #: SHA-256 over the fetched files (`_digest`).
-DIGEST = "c0cd11f7d3c6784683bd315014ccdbc3488720caa94dd832099ff79a4256c500"
+DIGEST = "fdef594b6a2c0834734491fa611db6b9ae7071afffc95a204de76ff168553897"
 PROVIDERS = ("openssl", "hacl", "intree-c", "intree-python")
 #: Executed vectors (pass + policy) each provider must reach when it runs.
 FLOORS = {"openssl": 8000, "hacl": 1500, "intree-c": 1500, "intree-python": 200}

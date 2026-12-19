@@ -96,9 +96,11 @@ def test_the_registry_names_each_algorithm_once_with_its_kind_oid_and_standard()
         assert alg.oid and all(part.isdigit() for part in alg.oid.split("."))
         oids.setdefault(alg.oid, []).append(name)
     shared = {oid: names for oid, names in oids.items() if len(names) > 1}
-    # RSASSA-PSS has one OID; its digest is a parameter (RFC 4055). Nothing else shares one.
+    # RSASSA-PSS and RSAES-OAEP have one OID each; the digest is a parameter (RFC 4055, RFC
+    # 8017). Nothing else shares one.
     assert shared == {
-        "1.2.840.113549.1.1.10": ["rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512"]
+        "1.2.840.113549.1.1.10": ["rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512"],
+        "1.2.840.113549.1.1.7": ["rsa-oaep-sha256", "rsa-oaep-sha384", "rsa-oaep-sha512"],
     }
     for name, alg in ALGORITHMS.items():
         if alg.kind in ("mac", "kdf") or alg.curve or alg.padding:
@@ -490,6 +492,30 @@ def test_the_hosted_provider_signs_and_verifies_every_family_it_declares():
             assert isinstance(p.verify(name, point, b"m", sig, encoding=encoding), Verified)
         off_curve = point[:-1] + bytes([point[-1] ^ 1])
         assert _code(p.verify, name, off_curve, b"m", p.sign(name, sk, b"m")) == "invalid-key"
+    for name in ("aes-128-cbc", "aes-256-cbc"):
+        key = bytes(range(int(name[4:7]) // 8))
+        for message in (b"", b"x" * 15, b"x" * 16, b"y" * 33):
+            sealed = p.encrypt(name, key, bytes(16), message)
+            assert len(sealed) % 16 == 0 and p.decrypt(name, key, bytes(16), sealed) == message
+        assert _code(p.encrypt, name, key, bytes(15), b"m") == "invalid-input"
+        assert _code(p.encrypt, name, key, bytes(16), b"m", padded=False) == "invalid-input"
+        assert (
+            _code(p.decrypt, name, key, bytes(16), sealed[:-1] + bytes([sealed[-1] ^ 1]))
+            == "auth-failed"
+        )
+    wrapped = p.wrap("aes-256-kw", bytes(32), bytes(range(32)))
+    assert p.unwrap("aes-256-kw", bytes(32), wrapped) == bytes(range(32))
+    assert (
+        _code(p.unwrap, "aes-256-kw", bytes(32), wrapped[:-1] + bytes([wrapped[-1] ^ 1]))
+        == "auth-failed"
+    )
+    assert _code(p.wrap, "aes-256-kw", bytes(32), bytes(12)) == "invalid-input"
+    sealed = p.rsa_encrypt("rsa-oaep-sha256", private.public(), b"content key", label=b"L")
+    assert p.rsa_decrypt("rsa-oaep-sha256", private, sealed, label=b"L") == b"content key"
+    assert (
+        _code(p.rsa_decrypt, "rsa-oaep-sha256", private, sealed) == "auth-failed"
+    )  # another label
+    assert _code(p.rsa_encrypt, "rsa-oaep-sha256", private.public(), bytes(191)) == "invalid-input"
     for name in sorted(n for n in p.algorithms() if n.startswith("ml-kem")):
         ek, seed = p.kem_keygen(name, bytes(range(64)))
         ct, ss = p.kem_encaps(name, ek)

@@ -32,7 +32,7 @@ import os
 from collections.abc import Callable, Iterator
 
 from bcir.crypto.policy import ALGORITHMS, CryptoError
-from bcir.crypto.provider import Provider, RsaPublicKey, ecdsa_der_encode
+from bcir.crypto.provider import Provider, RsaPrivateKey, RsaPublicKey, ecdsa_der_encode
 
 VERDICTS = ("pass", "policy", "unsupported", "out-of-contract", "fail")
 
@@ -214,6 +214,49 @@ def _wycheproof_group(path: str, doc: dict, group: dict) -> Iterator[Case]:
             def check(p, alg=alg, key=key, msg=msg, sig=sig, salt=salt, mgf=mgf):
                 return p.verify(alg, key, msg, sig, salt_length=salt, mgf_digest=mgf) is not None
 
+        elif kind == "IndCpaTest" and doc["algorithm"] == "AES-CBC-PKCS5":
+            alg = f"aes-{group['keySize']}-cbc"
+            if group.get("ivSize") != 128:
+                scope = f"a {group.get('ivSize')}-bit IV"
+            key, iv, msg, ct = (
+                _hex(t.get("key")),
+                _hex(t.get("iv")),
+                _hex(t.get("msg")),
+                _hex(t.get("ct")),
+            )
+
+            def check(p, alg=alg, key=key, iv=iv, msg=msg, ct=ct, valid=expect == "valid"):
+                if valid and p.encrypt(alg, key, iv, msg) != ct:
+                    return False
+                return p.decrypt(alg, key, iv, ct) == msg
+
+        elif kind == "KeywrapTest" and doc["algorithm"] == "AES-WRAP":
+            alg = f"aes-{group['keySize']}-kw"
+            key, msg, ct = _hex(t.get("key")), _hex(t.get("msg")), _hex(t.get("ct"))
+
+            def check(p, alg=alg, key=key, msg=msg, ct=ct, valid=expect == "valid"):
+                if valid and p.wrap(alg, key, msg) != ct:
+                    return False
+                return p.unwrap(alg, key, ct) == msg
+
+        elif kind == "RsaesOaepDecrypt":
+            digest = _SHA.get(group["sha"])
+            alg = f"rsa-oaep-{digest}" if digest else None
+            if group.get("mgf") != "MGF1" or group.get("mgfSha") != group["sha"]:
+                scope = "MGF1 over a digest other than the message digest"
+            k = group["privateKey"]
+            key = RsaPrivateKey(
+                int(k["modulus"], 16),
+                int(k["publicExponent"], 16),
+                int(k["privateExponent"], 16),
+                int(k["prime1"], 16),
+                int(k["prime2"], 16),
+            )
+            ct, msg, label = _hex(t.get("ct")), _hex(t.get("msg")), _hex(t.get("label"))
+
+            def check(p, alg=alg, key=key, ct=ct, msg=msg, label=label):
+                return p.rsa_decrypt(alg, key, ct, label=label) == msg
+
         elif kind == "MLKEMTest":
             alg = group["parameterSet"].lower()
             seed, ek, c, k = (
@@ -376,6 +419,37 @@ def _acvp_cases(path: str, doc: dict) -> Iterator[Case]:
 
                 def check(p, alg=alg, key=key, msg=msg, mac=mac):
                     return p.mac(alg, key, msg)[: len(mac)] == mac
+
+            elif algorithm == "ACVP-AES-CBC":
+                alg = f"aes-{group['keyLen']}-cbc"
+                if ttype != "AFT":
+                    scope = "the CBC Monte Carlo test"
+                key, iv, pt, ct = (
+                    _hex(t.get("key")),
+                    _hex(t.get("iv")),
+                    _hex(t.get("pt")),
+                    _hex(t.get("ct")),
+                )
+                encrypting = group.get("direction") == "encrypt"
+
+                def check(p, alg=alg, key=key, iv=iv, pt=pt, ct=ct, encrypting=encrypting):
+                    if encrypting:
+                        return p.encrypt(alg, key, iv, pt, padded=False) == ct
+                    return p.decrypt(alg, key, iv, ct, padded=False) == pt
+
+            elif algorithm == "ACVP-AES-KW":
+                alg = f"aes-{group['keyLen']}-kw"
+                if group.get("kwCipher") != "cipher":
+                    scope = "key wrap with the inverse cipher"
+                elif int(group.get("payloadLen", 0)) % 64:
+                    scope = "a payload that is not a whole number of 64-bit blocks"
+                key, pt, ct = _hex(t.get("key")), _hex(t.get("pt")), _hex(t.get("ct"))
+                encrypting = group.get("direction") == "encrypt"
+
+                def check(p, alg=alg, key=key, pt=pt, ct=ct, encrypting=encrypting):
+                    if encrypting:
+                        return p.wrap(alg, key, pt) == ct
+                    return p.unwrap(alg, key, ct) == pt
 
             elif algorithm == "ACVP-AES-GCM":
                 alg = f"aes-{group['keyLen']}-gcm"

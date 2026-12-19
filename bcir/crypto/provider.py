@@ -282,6 +282,100 @@ class Provider:
         out = self._call(self._open, alg, bytes(key), bytes(nonce), bytes(aad), bytes(sealed))
         return self._sized(out, len(sealed) - self.policy.aead_tag_size, name)
 
+    # block cipher (CBC, with PKCS #7 padding unless `padded` is False) and key wrap
+    def encrypt(
+        self, name: str, key: bytes, iv: bytes, data: bytes, *, padded: bool = True
+    ) -> bytes:
+        alg = self._enter(name, "cipher", key, iv, data)
+        self._cipher_inputs(alg, key, iv, data, padded)
+        out = self._call(self._encrypt, alg, bytes(key), bytes(iv), bytes(data), padded)
+        size = (len(data) // 16 + 1) * 16 if padded else len(data)
+        return self._sized(out, size, name)
+
+    def decrypt(
+        self, name: str, key: bytes, iv: bytes, data: bytes, *, padded: bool = True
+    ) -> bytes:
+        alg = self._enter(name, "cipher", key, iv, data)
+        self._cipher_inputs(alg, key, iv, data, False)
+        if padded and not data:
+            raise CryptoError("auth-failed", "a padded ciphertext has at least one block")
+        out = bytes(self._call(self._decrypt, alg, bytes(key), bytes(iv), bytes(data), padded))
+        if (
+            padded
+            and not len(data) - 16 <= len(out) < len(data)
+            or not padded
+            and len(out) != len(data)
+        ):
+            raise CryptoError(
+                "provider-error", "the plaintext's length does not fit the ciphertext's"
+            )
+        return out
+
+    def _cipher_inputs(
+        self, alg: Algorithm, key: bytes, iv: bytes, data: bytes, padded: bool
+    ) -> None:
+        if len(key) != alg.size:
+            raise CryptoError("invalid-input", f"{alg.name} takes a {alg.size}-octet key")
+        if len(iv) != 16:
+            raise CryptoError("invalid-input", "a CBC initialization vector is 16 octets")
+        if not padded and len(data) % 16:
+            raise CryptoError("invalid-input", "unpadded CBC data is a whole number of blocks")
+
+    def wrap(self, name: str, kek: bytes, key: bytes) -> bytes:
+        """RFC 3394's key wrap of `key` (a whole number of 64-bit blocks, at least two)."""
+        alg = self._enter(name, "keywrap", kek, key)
+        if len(kek) != alg.size:
+            raise CryptoError(
+                "invalid-input", f"{alg.name} takes a {alg.size}-octet key-encryption key"
+            )
+        if len(key) < 16 or len(key) % 8:
+            raise CryptoError(
+                "invalid-input", "a wrapped key is at least 16 octets, in 8-octet blocks"
+            )
+        return self._sized(self._call(self._wrap, alg, bytes(kek), bytes(key)), len(key) + 8, name)
+
+    def unwrap(self, name: str, kek: bytes, wrapped: bytes) -> bytes:
+        alg = self._enter(name, "keywrap", kek, wrapped)
+        if len(kek) != alg.size:
+            raise CryptoError(
+                "invalid-input", f"{alg.name} takes a {alg.size}-octet key-encryption key"
+            )
+        if len(wrapped) < 24 or len(wrapped) % 8:
+            raise CryptoError(
+                "auth-failed", "a wrapped key is at least 24 octets, in 8-octet blocks"
+            )
+        return self._sized(
+            self._call(self._unwrap, alg, bytes(kek), bytes(wrapped)), len(wrapped) - 8, name
+        )
+
+    # RSA encryption (RSAES-OAEP, MGF1 over the same digest)
+    def rsa_encrypt(
+        self, name: str, public: RsaPublicKey, message: bytes, *, label: bytes = b""
+    ) -> bytes:
+        alg = self._enter(name, "encryption", message, label)
+        if not isinstance(public, RsaPublicKey):
+            raise CryptoError("invalid-key", "an RSA key is an RsaPublicKey")
+        self.policy.admit_rsa(public.n, public.e)
+        k = (public.n.bit_length() + 7) // 8
+        if len(message) > k - 2 * DIGEST_SIZE[alg.digest] - 2:
+            raise CryptoError(
+                "invalid-input", f"a message past {k - 2 * DIGEST_SIZE[alg.digest] - 2} octets"
+            )
+        return self._sized(
+            self._call(self._rsa_encrypt, alg, public, bytes(message), bytes(label)), k, name
+        )
+
+    def rsa_decrypt(
+        self, name: str, private: RsaPrivateKey, ciphertext: bytes, *, label: bytes = b""
+    ) -> bytes:
+        alg = self._enter(name, "encryption", ciphertext, label)
+        if not isinstance(private, RsaPrivateKey):
+            raise CryptoError("invalid-key", "an RSA private key is an RsaPrivateKey")
+        self.policy.admit_rsa(private.n, private.e)
+        if len(ciphertext) != (private.n.bit_length() + 7) // 8:
+            raise CryptoError("auth-failed", "an RSAES-OAEP ciphertext is as long as the modulus")
+        return bytes(self._call(self._rsa_decrypt, alg, private, bytes(ciphertext), bytes(label)))
+
     # key exchange
     def x25519(self, private: bytes, public: bytes) -> bytes:
         alg = self._enter("x25519", "kex", private, public)
@@ -448,4 +542,5 @@ class Provider:
         raise CryptoError("unsupported", f"{self.identity.name} implements no such family")
 
     _digest = _mac = _seal = _open = _x25519 = _x25519_public = _unsupported
+    _encrypt = _decrypt = _wrap = _unwrap = _rsa_encrypt = _rsa_decrypt = _unsupported
     _public_key = _sign = _verify = _kem_keygen = _kem_encaps = _kem_decaps = _unsupported

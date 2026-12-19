@@ -17,7 +17,8 @@ import cryptography
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.backends.openssl import backend as _backend
 from cryptography.hazmat.bindings import _rust
-from cryptography.hazmat.primitives import hashes, hmac
+from cryptography.hazmat.primitives import hashes, hmac, keywrap
+from cryptography.hazmat.primitives import padding as block_padding
 from cryptography.hazmat.primitives.asymmetric import (
     ec,
     ed25519,
@@ -28,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric import (
     utils,
     x25519,
 )
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 
 from bcir.crypto.policy import CURVES, Algorithm, CryptoError
@@ -113,6 +115,15 @@ class OpenSSL(Provider):
             "rsa-pkcs1-sha256",
             "rsa-pkcs1-sha384",
             "rsa-pkcs1-sha512",
+            "aes-128-cbc",
+            "aes-192-cbc",
+            "aes-256-cbc",
+            "aes-128-kw",
+            "aes-192-kw",
+            "aes-256-kw",
+            "rsa-oaep-sha256",
+            "rsa-oaep-sha384",
+            "rsa-oaep-sha512",
         }
         names |= {name for name, cls in _MLKEM.items() if cls is not None}
         names |= {name for name, (cls, _) in _MLDSA.items() if cls is not None}
@@ -143,6 +154,51 @@ class OpenSSL(Provider):
             raise CryptoError("auth-failed", "the AEAD tag does not verify") from None
 
     # X25519
+    # CBC and key wrap
+    def _encrypt(self, alg, key, iv, data, padded) -> bytes:
+        if padded:
+            padder = block_padding.PKCS7(128).padder()
+            data = padder.update(data) + padder.finalize()
+        enc = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+        return enc.update(data) + enc.finalize()
+
+    def _decrypt(self, alg, key, iv, data, padded) -> bytes:
+        dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+        out = dec.update(data) + dec.finalize()
+        if not padded:
+            return out
+        try:
+            unpadder = block_padding.PKCS7(128).unpadder()
+            return unpadder.update(out) + unpadder.finalize()
+        except ValueError:
+            raise CryptoError("auth-failed", "the padding does not verify") from None
+
+    def _wrap(self, alg, kek, key) -> bytes:
+        return keywrap.aes_key_wrap(kek, key)
+
+    def _unwrap(self, alg, kek, wrapped) -> bytes:
+        try:
+            return keywrap.aes_key_unwrap(kek, wrapped)
+        except keywrap.InvalidUnwrap:
+            raise CryptoError("auth-failed", "the key wrap's integrity check fails") from None
+
+    def _oaep(self, alg, label):
+        return padding.OAEP(
+            mgf=padding.MGF1(_HASHES[alg.digest]()),
+            algorithm=_HASHES[alg.digest](),
+            label=label or None,
+        )
+
+    def _rsa_encrypt(self, alg, public, message, label) -> bytes:
+        key = rsa.RSAPublicNumbers(public.e, public.n).public_key()
+        return key.encrypt(message, self._oaep(alg, label))
+
+    def _rsa_decrypt(self, alg, private, ciphertext, label) -> bytes:
+        try:
+            return self._rsa_private(private).decrypt(ciphertext, self._oaep(alg, label))
+        except ValueError:
+            raise CryptoError("auth-failed", "the RSAES-OAEP decryption fails") from None
+
     def _x25519(self, alg, private, public) -> bytes:
         key = x25519.X25519PrivateKey.from_private_bytes(private)
         try:

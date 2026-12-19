@@ -289,6 +289,34 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-21: CMS, PKCS #8, PKCS #1 and PKCS #10** (`bcir/cms/`, UDSI-7).
+  - **SignedData**, verified and signed:
+    - over RFC 5911's module from IF-1's corpus;
+    - the outer structure read as BER, as CMS allows; the signed attributes held to DER and
+      signed as a SET (§5.4);
+    - contentType and messageDigest once each, and checked;
+    - signers found by issuer and serial number or by key identifier;
+    - RSA PKCS #1 and PSS, ECDSA, Ed25519 (RFC 8419) and ML-DSA through IF-19's providers;
+    - the signer's certificate path through IF-20.
+
+    A syntax-only read and a verification are reported apart.
+  - **EnvelopedData** (AES-CBC) and **AuthEnvelopedData** (AES-GCM, its authenticated attributes
+    under the same DER rule) to RSAES-OAEP and KEK recipients. Every failure to open is one refusal.
+    Key-agreement and password recipients are not yet implemented.
+  - **Key formats.** RFC 5958 key packages for every key family IF-19 registers, each octet for
+    octet with OpenSSL's and pyca's. PKCS #1 RSA keys with their CRT values checked. PKCS #10
+    requests with their proof of possession. The formats the corpus lacks are an attributed excerpt
+    (`BCIR-KeyFormats.asn1`), since RFC 8017's own module has the source defect IF-2's census
+    records.
+  - **IF-19 widened.** AES-CBC, AES key wrap and RSAES-OAEP, each under the vector gate (now 25,835
+    vectors), with five more faults in `crypto.json`.
+  - **SI-09** (`tools/cms/interop.py`), both ways against OpenSSL. 13 fixtures verified, 6 envelopes
+    opened, 33 negatives refused by their codes, 15 of this implementation's outputs accepted.
+    - The first run found three things on OpenSSL's side:
+      - its default PSS salt is past IF-19's policy (refused, now a negative);
+      - its 3.0 `cms` has no EdDSA (a declared skip there);
+      - its 3.0 `pkey` writes PKCS #1 and SEC 1, not PKCS #8.
+  - **Faults.** `cms.json` (16).
 - **2026-12-19 — IF-20: X.509 and PKIX path validation** (`bcir/pkix/`).
   - **Read by the compiled backend.** RFC 5912's seven PKIX modules, from IF-1's corpus under its
     pins, decode certificates and CRLs under DER. Each is re-encoded, so a BER-only spelling is

@@ -1338,7 +1338,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/crypto-vectors
-          key: crypto-vectors-cb2308fa39a7451e03405ef4796d62dc9924d82d-c719d09ba78c58c8a2083f0967c23fafb2e088bc-v1
+          key: crypto-vectors-cb2308fa39a7451e03405ef4796d62dc9924d82d-c719d09ba78c58c8a2083f0967c23fafb2e088bc-v2
 
       - name: Fetch Wycheproof and ACVP at their pinned commits (refused unless the digest is the pinned one)
         run: build/crypto-venv/bin/python tools/crypto/vectors.py --fetch build/crypto-vectors
@@ -1408,6 +1408,42 @@ jobs:
           if-no-files-found: warn
 
       - name: The suites leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  cms-interop:
+    # IF-21 (SI-09): CMS SignedData, EnvelopedData and AuthEnvelopedData, PKCS #8, PKCS #1 and
+    # PKCS #10 against the runner's OpenSSL, both ways, with every negative fixture refused by
+    # its code; fixtures are made at run time, nothing is vendored. OpenSSL and the hosted
+    # provider are required here (L2); test_cms holds this job to the tool.
+    name: CMS and PKCS interoperability (IF-21, SI-09, OpenSSL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the hosted provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/cms-venv
+          build/cms-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: SI-09 both ways against OpenSSL (openssl cms, genpkey, req)
+        run: build/cms-venv/bin/python tools/cms/interop.py --require-openssl --json-out build/cms-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-cms-report
+          path: build/cms-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
   mlir-rail-validate:

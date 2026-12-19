@@ -27,7 +27,18 @@ CODES = {
     "provider-error": "the provider failed; the operation is refused (fail closed)",
 }
 
-KINDS = ("digest", "mac", "kdf", "aead", "kex", "signature", "kem")
+KINDS = (
+    "digest",
+    "mac",
+    "kdf",
+    "aead",
+    "cipher",
+    "keywrap",
+    "encryption",
+    "kex",
+    "signature",
+    "kem",
+)
 
 
 class CryptoError(Exception):
@@ -69,7 +80,7 @@ _PKCS1 = "1.2.840.113549.1.1."
 _SMIME_ALG = "1.2.840.113549.1.9.16.3."
 
 #: The registry. OIDs: RFC 5754 / NIST CSOR (hashes), RFC 4231 / RFC 8702 (HMAC), RFC 8619
-#: (HKDF), RFC 5084 / RFC 8103 (AEAD), RFC 8410 (X25519, Ed25519), RFC 5758 (ECDSA), RFC 8017 /
+#: (HKDF), RFC 5084 / RFC 8103 (AEAD), RFC 3565 (AES-CBC, AES key wrap), RFC 8017 (OAEP), RFC 8410 (X25519, Ed25519), RFC 5758 (ECDSA), RFC 8017 /
 #: RFC 4055 (RSA), RFC 9881 / RFC 9935 and NIST CSOR (ML-DSA, ML-KEM).
 ALGORITHMS: dict[str, Algorithm] = {
     a.name: a
@@ -93,6 +104,36 @@ ALGORITHMS: dict[str, Algorithm] = {
         _alg("aes-192-gcm", "aead", "2.16.840.1.101.3.4.1.26", "NIST SP 800-38D", size=24),
         _alg("aes-256-gcm", "aead", "2.16.840.1.101.3.4.1.46", "NIST SP 800-38D", size=32),
         _alg("chacha20-poly1305", "aead", _SMIME_ALG + "18", "RFC 8439", size=32),
+        _alg("aes-128-cbc", "cipher", "2.16.840.1.101.3.4.1.2", "NIST SP 800-38A", size=16),
+        _alg("aes-192-cbc", "cipher", "2.16.840.1.101.3.4.1.22", "NIST SP 800-38A", size=24),
+        _alg("aes-256-cbc", "cipher", "2.16.840.1.101.3.4.1.42", "NIST SP 800-38A", size=32),
+        _alg("aes-128-kw", "keywrap", "2.16.840.1.101.3.4.1.5", "RFC 3394", size=16),
+        _alg("aes-192-kw", "keywrap", "2.16.840.1.101.3.4.1.25", "RFC 3394", size=24),
+        _alg("aes-256-kw", "keywrap", "2.16.840.1.101.3.4.1.45", "RFC 3394", size=32),
+        _alg(
+            "rsa-oaep-sha256",
+            "encryption",
+            _PKCS1 + "7",
+            "RFC 8017",
+            digest="sha256",
+            padding="oaep",
+        ),
+        _alg(
+            "rsa-oaep-sha384",
+            "encryption",
+            _PKCS1 + "7",
+            "RFC 8017",
+            digest="sha384",
+            padding="oaep",
+        ),
+        _alg(
+            "rsa-oaep-sha512",
+            "encryption",
+            _PKCS1 + "7",
+            "RFC 8017",
+            digest="sha512",
+            padding="oaep",
+        ),
         _alg("x25519", "kex", "1.3.101.110", "RFC 7748", size=32),
         _alg("ed25519", "signature", "1.3.101.112", "RFC 8032", size=32),
         _alg(

@@ -253,6 +253,41 @@
    "new": "if not self.rsa_min_bits <= bits <= self.rsa_max_bits:",
    "expects": "test_the_policy_refuses_what_it_declares_and_its_digest_covers_every_field",
    "path": "bcir/crypto/policy.py"
+  },
+  {
+   "label": "CF-34 a key wrap of a key that is not whole blocks sent on",
+   "old": "        if len(key) < 16 or len(key) % 8:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-35 a failed unwrap left untranslated",
+   "old": "        except keywrap.InvalidUnwrap:\n",
+   "new": "        except KeyError:\n",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/hosted/crypto/openssl.py"
+  },
+  {
+   "label": "CF-36 an OAEP message past its bound sent on",
+   "old": "        if len(message) > k - 2 * DIGEST_SIZE[alg.digest] - 2:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-37 a CBC IV of any length sent on",
+   "old": "        if len(iv) != 16:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/crypto/provider.py"
+  },
+  {
+   "label": "CF-38 a padding failure left untranslated",
+   "old": "        except ValueError:\n            raise CryptoError(\"auth-failed\", \"the padding does not verify\")",
+   "new": "        except KeyError:\n            raise CryptoError(\"auth-failed\", \"the padding does not verify\")",
+   "expects": "test_the_hosted_provider_signs_and_verifies_every_family_it_declares",
+   "path": "bcir/hosted/crypto/openssl.py"
   }
  ]
 }
