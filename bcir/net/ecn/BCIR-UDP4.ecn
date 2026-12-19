@@ -1,0 +1,33 @@
+-- BCIR-UDP4.ecn: a UDP datagram (RFC 768) behind its IPv4 pseudo-header, which the writer strips
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIRUDP4 ENCODING-DEFINITIONS ::= BEGIN
+#Addr ::= #INT
+#Zero8 ::= #INT
+#Proto ::= #INT
+#Length16 ::= #INT
+#Port ::= #INT
+#Length ::= #INT
+#Checksum ::= #BCIR-CHECKSUM
+#Payload ::= #OCTETS
+#Pdu ::= #CONCATENATION
+Pdu-structure ::= #Pdu { src #Addr, dst #Addr, zero #Zero8, protocol #Proto,
+  upperLength #Length16, srcPort #Port, dstPort #Port, length #Length, checksum #Checksum,
+  payload #Payload }
+w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
+w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
+w32 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 32 MULTIPLE OF bit ENCODING positive-int }
+addrObj #Addr ::= { ENCODING w32 }
+zero8Obj #Zero8 ::= { ENCODING w8 }
+protoObj #Proto ::= { ENCODING w8 }
+length16Obj #Length16 ::= { ENCODING w16 }
+portObj #Port ::= { ENCODING w16 }
+lengthObj #Length ::= { ENCODING w16 }
+checksumObj #Checksum ::= { ALGORITHM internet-checksum }
+rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
+payloadObj #Payload ::= { REPETITION-ENCODING rest }
+pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+END

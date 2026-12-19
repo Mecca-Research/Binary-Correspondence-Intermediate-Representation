@@ -39,11 +39,12 @@ below.
 | `bcir.lower` | 19 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
+| `bcir.net` | 4 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.pkix` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.smime` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.tls` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **394** | **67** | **19** | **21** | **103** | **13** |
+| **all** | **398** | **67** | **19** | **21** | **103** | **13** |
 
 ## Hot paths
 
@@ -213,6 +214,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.lower` (19): `bcir.lower`, `bcir.lower.alias_facts`, `bcir.lower.artifact_bundle`, `bcir.lower.autodiff_kernel`, `bcir.lower.c_kernel`, `bcir.lower.inference`, `bcir.lower.jit`, `bcir.lower.jvm_class`, `bcir.lower.layout_kernel`, `bcir.lower.llvm`, `bcir.lower.memory_model`, `bcir.lower.mlir`, `bcir.lower.optimizers`, `bcir.lower.poison`, `bcir.lower.specialist`, `bcir.lower.stackify`, `bcir.lower.sycl_dispatch`, `bcir.lower.transform`, `bcir.lower.wasm`
 - `bcir.make` (6): `bcir.make`, `bcir.make.__main__`, `bcir.make.grammar`, `bcir.make.laws`, `bcir.make.plan`, `bcir.make.run`
 - `bcir.model` (2): `bcir.model`, `bcir.model.opcodes`
+- `bcir.net` (4): `bcir.net`, `bcir.net.dns`, `bcir.net.packets`, `bcir.net.pcap`
 - `bcir.pkix` (5): `bcir.pkix`, `bcir.pkix.modules`, `bcir.pkix.path`, `bcir.pkix.suites`, `bcir.pkix.x509`
 - `bcir.smime` (3): `bcir.smime`, `bcir.smime.mime`, `bcir.smime.smime`
 - `bcir.tls` (5): `bcir.tls`, `bcir.tls.engine`, `bcir.tls.record`, `bcir.tls.schedule`, `bcir.tls.wire`

@@ -289,6 +289,40 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-19 — IF-24: packet and name codecs** (`bcir/net/`, Stage F's first slice).
+  - **Written by ECN.** Nine encoding definition modules (`bcir/net/ecn/`) write Ethernet II,
+    IPv4 with its options, IPv6, UDP, TCP, ICMP and ICMPv6. Each checksum goes through IF-7's
+    `#BCIR-CHECKSUM`. UDP, TCP and ICMPv6 sit behind their pseudo-headers, so the checksum covers
+    what RFC 768, 9293 and 8200 say, and the writer strips the pseudo-header. A trailing
+    `#OCTETS` whose repetition space is "not needed" carries options and payload.
+  - **Read by bounded readers** (`packets.py`, `pcap.py`). These cover VLAN tags, IPv6
+    extension headers and fragments, libpcap and pcapng, and Ethernet, Linux cooked, loopback and
+    raw IP. A checksum is reported, and refused only when read strictly, since captures carry
+    the ones their senders' hardware fills in later. A checksum this side cannot compute (a
+    first fragment's, IPv4 UDP's zero) is written back as read.
+  - **DNS by hand** (`dns.py`), since a compression pointer is not an ECN construct:
+    - every pointer must point before the run of labels it ends, so a loop or a forward pointer
+      is refused (RFC 1035 §4.1.4's "prior occurrence"), and a chain is bounded;
+    - names are held to 255 octets and extended label types are refused;
+    - RDATA names are expanded for RFC 1035's types and SRV, and compressed only for RFC 1035's
+      (RFC 3597 §4);
+    - EDNS's OPT placement is checked.
+  - **The gate** (`tools/net/captures.py`) reads tcpdump 4.99.5's 696 test captures, by commit
+    and digest:
+    - every one of 9,571 frames is decoded or refused by a code, never a crash;
+    - 2,317 are written again octet for octet;
+    - 4,561 agree with dpkt field for field;
+    - 70 DNS messages agree with dnspython and are written again;
+    - 23 refusals.
+  - **What the first runs found.**
+    - A first fragment's UDP length is the reassembled datagram's, so the reader had refused
+      57 fragments of AFS and NFS traffic as truncated.
+    - A length octet of 64 is an extended label type, not a long label: a label past 63 can
+      only be written, never read.
+  - **Fewer checks.** The fault sweep found checks that a later bound always repeats: UDP's
+    `length < 8`, a DNS label past the message, a name past its RDATA, a short DNS header, a
+    short pcap record header and a short capture. They went, with their faults.
+  - **Faults.** `net.json` (60).
 - **2026-12-19 — IF-23: TLS 1.3 as a sans-I/O engine** (`bcir/tls/`, RFC 8446; research-grade until
   an external review, so the production path stays the hosted provider's TLS).
   - **The codecs** (`wire.py`): one reader holds every vector to the bounds RFC 8446's presentation

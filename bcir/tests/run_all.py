@@ -469,6 +469,7 @@ _MODULES = [
     "bcir.tests.test_cms",
     "bcir.tests.test_smime",
     "bcir.tests.test_tls",
+    "bcir.tests.test_net",
     "bcir.tests.test_asn1_canonical_bytes",
     "bcir.tests.test_execution_scope",
     "bcir.tests.test_gemplus_baseline",

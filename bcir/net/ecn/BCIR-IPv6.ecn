@@ -1,0 +1,35 @@
+-- BCIR-IPv6.ecn: an IPv6 fixed header (RFC 8200 section 3), each address as two 64-bit halves, then the rest
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIRIPv6 ENCODING-DEFINITIONS ::= BEGIN
+#Version ::= #INT
+#TrafficClass ::= #INT
+#FlowLabel ::= #INT
+#Length ::= #INT
+#Proto ::= #INT
+#HopLimit ::= #INT
+#Half ::= #INT
+#Payload ::= #OCTETS
+#Pdu ::= #CONCATENATION
+Pdu-structure ::= #Pdu { version #Version, trafficClass #TrafficClass, flowLabel #FlowLabel,
+  payloadLength #Length, nextHeader #Proto, hopLimit #HopLimit, srcHi #Half, srcLo #Half,
+  dstHi #Half, dstLo #Half, payload #Payload }
+w4 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 4 MULTIPLE OF bit ENCODING positive-int }
+w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
+w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
+w20 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 20 MULTIPLE OF bit ENCODING positive-int }
+w64 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 64 MULTIPLE OF bit ENCODING positive-int }
+versionObj #Version ::= { ENCODING w4 }
+trafficclassObj #TrafficClass ::= { ENCODING w8 }
+flowlabelObj #FlowLabel ::= { ENCODING w20 }
+lengthObj #Length ::= { ENCODING w16 }
+protoObj #Proto ::= { ENCODING w8 }
+hoplimitObj #HopLimit ::= { ENCODING w8 }
+halfObj #Half ::= { ENCODING w64 }
+rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
+payloadObj #Payload ::= { REPETITION-ENCODING rest }
+pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+END
