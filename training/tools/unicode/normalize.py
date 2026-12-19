@@ -287,10 +287,8 @@ def _check_folds(engine: Normalizer, case: casing.CaseIndex) -> None:
         raise ValueError("incomplete folding coverage")
 
 
-def check() -> Normalizer:
+def check(unicodedata) -> Normalizer:
     """Exercise both paths, then compare with the host strictly as an oracle."""
-    import unicodedata
-
     source, characters, case = inputs()
     engine = from_sources(source, characters, case)
     # Same common repertoire on every supported interpreter. UAX #15 stability

@@ -1614,7 +1614,8 @@ jobs:
           python -m pip install --disable-pip-version-check --no-input build==1.6.0
           python -m build --wheel --outdir dist/
           python -m pip install --disable-pip-version-check --no-input dist/*.whl
-          cd "$RUNNER_TEMP" && python -c "import bcir; print('imported', bcir.__name__)"
+          cd "$RUNNER_TEMP"
+          python -I -m bcir.tests.test_unicode_training
 
   python-newer:
     name: Declared Python versions above the floor (${{ matrix.python }})
@@ -1677,7 +1678,8 @@ jobs:
           python -m pip install --disable-pip-version-check --no-input build==1.6.0
           python -m build --wheel --outdir dist/
           python -m pip install --disable-pip-version-check --no-input dist/*.whl
-          cd "$RUNNER_TEMP" && python -c "import bcir; print('imported', bcir.__name__)"
+          cd "$RUNNER_TEMP"
+          python -I -m bcir.tests.test_unicode_training
 
   security-assurance:
     name: Security assurance (secrets, inventory, campaigns, review contract)

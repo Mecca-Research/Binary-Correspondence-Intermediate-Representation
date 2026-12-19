@@ -390,6 +390,7 @@ _MODULES = [
     "bcir.tests.test_model_serve",
     "bcir.tests.test_hosted_model_spec",
     "bcir.tests.test_hosted_training_pipeline",
+    "bcir.tests.test_unicode_training",
     "bcir.tests.test_paged_kv",
     "bcir.tests.test_decode_c_kernels",
     "bcir.tests.test_recurrent",

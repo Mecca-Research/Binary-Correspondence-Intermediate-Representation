@@ -547,6 +547,9 @@ A provider declares its own `semantics`, so no consumer has to find that out by
 experiment: `lexical-hash-v1` declares `semantics = "lexical"`, a sentence
 transformer declares `"learned"`. Both declare `normalize = "l2"`.
 
+The lexical provider records revision `2` for [Unicode 17 normalization](UNICODE_LANGREF.md#11-packaged-training-tables).
+Rebuild older sets before querying; the manifest schema stays at v1.
+
 ### 8.2 The Q15 code space
 
 Codes are BCIR's symmetric Q15: signed `int16`, `Q15_SCALE` = `32767`, with `-32768`

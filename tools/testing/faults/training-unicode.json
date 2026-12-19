@@ -1011,6 +1011,97 @@
       "new": "| IdnaTestV2.txt | 6390 |",
       "old": "| IdnaTestV2.txt | 6391 |",
       "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "training-imports",
+      "label": "reintroduce a host Unicode import in data",
+      "new": "import shutil\nimport unicodedata",
+      "old": "import shutil",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "ship tables from a different generation",
+      "new": "GENERATION_SHA256 = \"09ef",
+      "old": "GENERATION_SHA256 = \"79ef",
+      "path": "bcir/hosted/training/unicode_tables.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "alter an installed combining class",
+      "new": "[768,229],[769,230]",
+      "old": "[768,230],[769,230]",
+      "path": "bcir/hosted/training/unicode_tables.json"
+    },
+    {
+      "expects": "training-tables",
+      "label": "skip table digest verification",
+      "new": "if False:",
+      "old": "if hashlib.sha256(raw.encode(\"utf-8\")).hexdigest() != pins.TABLES_SHA256:",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "ignore a different source pin in the package",
+      "new": "        data[\"pins\"],",
+      "old": "        pins.PINS_SHA256,",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "lose a quick check range endpoint",
+      "new": "p in range(start, stop)",
+      "old": "p in range(start, stop + 1)",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "forget normalization in the corpus policy",
+      "new": "asdict(self)",
+      "old": "{**asdict(self), \"normalization\": normalization_id()}",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "drop the policy from the corpus address",
+      "new": "corpus_payload",
+      "old": "{\"policy_sha256\": policy, \"documents\": corpus_payload}",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "pass through C1 controls",
+      "new": "ord(character) < 32",
+      "old": "character in tables.controls",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "silently encode with an unversioned tokenizer",
+      "new": "if False:\n            raise ValueError",
+      "old": "if self.unversioned:\n            raise ValueError",
+      "path": "bcir/hosted/training/bpe.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "train merges before NFC and LF folding",
+      "new": "text.encode(\"utf-8\")] for text in texts",
+      "old": "_normalize(text).encode(\"utf-8\")] for text in texts",
+      "path": "bcir/hosted/training/bpe.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "omit lexical folding",
+      "new": "engine.normalize(\"NFKC\", text)",
+      "old": "engine.casefold(engine.normalize(\"NFKC\", text))",
+      "path": "training/tools/embed_chunks.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "mix revision one queries with revision two",
+      "new": "if False:",
+      "old": "if revision is not None and revision != LexicalHashProvider.revision:",
+      "path": "training/tools/embed_chunks.py"
     }
   ]
 }

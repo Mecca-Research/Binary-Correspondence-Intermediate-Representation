@@ -47,9 +47,11 @@ default Unicode collation and four queryable fields.
 [UC-6a](UNICODE_LANGREF.md#9-confusables-and-identifiers) adds logical
 confusable classes, identifier status and type, and script and decimal
 checks. [UC-6b](UNICODE_LANGREF.md#10-idna-and-punycode) adds the nontransitional
-IDNA engine, Punycode, status postings and mapping projections. The
-[Unicode roadmap](UNICODE_ROADMAP.md) continues with UC-7 (host table replacement),
-DER records and segmentation. This is reference data; `formats/` lessons
+IDNA engine, Punycode, status postings and mapping projections.
+[UC-7](UNICODE_LANGREF.md#11-packaged-training-tables) pins corpus and BPE
+v2 and lexical revision 2 to Unicode 17 in the installed package.
+The [Unicode roadmap](UNICODE_ROADMAP.md) continues with DER character
+records (UC-8a) and segmentation (UC-8b). This is reference data; `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.
 The dependency runs from the model to Unicode, never the reverse.

@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from types import MappingProxyType
+
+from ..._artifact_json import read_bounded_text, strict_json_loads
 
 FORMS = ("NFC", "NFD", "NFKC", "NFKD")
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
@@ -142,3 +148,64 @@ class Normalizer:
         """Unicode §3.13 R5: map NFKC_CF, then NFC across mapping boundaries."""
         _validate(text)
         return self.normalize("NFC", text.translate(self.nfkc_cf))
+
+
+@dataclass(frozen=True)
+class TrainingTables:
+    engine: Normalizer
+    normalization: str
+    controls: frozenset[str]
+    whitespace: str
+
+
+@cache
+def packaged() -> TrainingTables:
+    """Verify the wheel's data before parsing. Never substitute host mappings."""
+    from . import unicode_tables as pins
+
+    raw = read_bounded_text(
+        Path(__file__).with_name("unicode_tables.json"), "Unicode tables", max_bytes=512 * 1024
+    )
+    if hashlib.sha256(raw.encode("utf-8")).hexdigest() != pins.TABLES_SHA256:
+        raise ValueError("Unicode table digest mismatch")
+    data = strict_json_loads(raw, "Unicode tables")
+    if (data["version"], data["generation"], data["pins"]) != (
+        pins.VERSION,
+        pins.GENERATION_SHA256,
+        pins.PINS_SHA256,
+    ):
+        raise ValueError("Unicode table generation or source pins mismatch")
+
+    def strings(name):
+        return MappingProxyType({p: "".join(map(chr, seq)) for p, *seq in data[name]})
+
+    qc = {
+        form: MappingProxyType(
+            {p: value for start, stop, value in data[form] for p in range(start, stop + 1)}
+        )
+        for form in FORMS
+    }
+    engine = Normalizer(
+        pins.VERSION,
+        MappingProxyType(dict(data["combining"])),
+        MappingProxyType({p: tuple(seq) for p, *seq in data["decomposition"]}),
+        frozenset(data["compatibility"]),
+        MappingProxyType({(a, b): p for a, b, p in data["composition"]}),
+        MappingProxyType(qc),
+        strings("folding"),
+        strings("nfkc_cf"),
+    )
+    return TrainingTables(
+        engine,
+        f"NFC+LF@{engine.version}:{pins.GENERATION_SHA256}",
+        frozenset(map(chr, data["control"])),
+        "".join(map(chr, data["whitespace"])),
+    )
+
+
+def normalization_id() -> str:
+    return packaged().normalization
+
+
+def nfc_lf(text: str) -> str:
+    return packaged().engine.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))

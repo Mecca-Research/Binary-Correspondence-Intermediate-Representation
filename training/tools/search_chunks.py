@@ -364,9 +364,7 @@ def embed_query_float(text: str, embedding_set: EmbeddingSet) -> list[float]:
         _EMBED = engine.load("embed_chunks")
 
     manifest = embedding_set.manifest
-    provider = _EMBED.build_provider(
-        manifest["model"], dim=embedding_set.dim, revision=manifest["revision"]
-    )
+    provider = _EMBED.query_provider(manifest, dim=embedding_set.dim)
     if provider.dim != embedding_set.dim:
         raise SystemExit(
             f"search_chunks: {manifest['model']} reports dim {provider.dim}, "

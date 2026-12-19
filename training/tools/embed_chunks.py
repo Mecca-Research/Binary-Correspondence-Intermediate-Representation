@@ -49,10 +49,10 @@ import json
 import math
 import re
 import sys
-import unicodedata
 from array import array
 from collections import Counter
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Iterable, Protocol
 
@@ -125,6 +125,17 @@ _WORD_RE = re.compile(r"[a-z0-9_]+", re.ASCII)
 _CHAR_NGRAM = 4
 
 
+@cache
+def _lexical_tables():
+    import bcir_native
+
+    tables = bcir_native.load_hosted_training("unicode_normalize")["unicode_normalize"].packaged()
+    # Preserve split()'s four extra information separators without consulting
+    # the host's whitespace or case tables.
+    spaces = re.compile("[" + re.escape(tables.whitespace + "\x1c\x1d\x1e\x1f") + "]+")
+    return tables.engine, spaces
+
+
 class LexicalHashProvider:
     """Signed-hash n-gram embedding: specified, dependency-free, reproducible.
 
@@ -158,7 +169,7 @@ class LexicalHashProvider:
     """
 
     name = "lexical-hash-v1"
-    revision = "1"
+    revision = "2"
     normalize = "l2"
     semantics = "lexical"
     deterministic = True
@@ -170,7 +181,9 @@ class LexicalHashProvider:
 
     @staticmethod
     def _normalize_text(text: str) -> str:
-        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+        engine, spaces = _lexical_tables()
+        folded = engine.casefold(engine.normalize("NFKC", text))
+        return spaces.sub(" ", folded).strip(" ")
 
     @classmethod
     def word_tokens(cls, text: str) -> list[str]:
@@ -183,8 +196,8 @@ class LexicalHashProvider:
         after this normalization: `_WORD_RE` has no `>` in it, so the `" > "` the
         chunk joins its trail with and the `"[subject]"` prefix are not words, and
         the query's word sequence is a contiguous run inside the heading line's.
-        A second definition of this would let the two drift apart silently, which
-        is why `_features` calls it too.
+        A second definition of this would let the two drift apart silently, so
+        both paths share the same normalizer and word expression.
         """
         return _WORD_RE.findall(cls._normalize_text(text))
 
@@ -193,7 +206,7 @@ class LexicalHashProvider:
         norm = cls._normalize_text(text)
         counts: Counter[str] = Counter()
 
-        tokens = cls.word_tokens(text)
+        tokens = _WORD_RE.findall(norm)
         for token in tokens:
             counts[f"w:{token}"] += 1
         for left, right in zip(tokens, tokens[1:]):
@@ -297,8 +310,20 @@ class SentenceTransformerProvider:
         return [[float(value) for value in row] for row in vectors]
 
 
+def query_provider(manifest: dict, *, dim: int) -> Provider:
+    """A null revision may select defaults at build time, never on replay."""
+    revision = manifest.get("revision")
+    if not isinstance(revision, str) or not revision.strip():
+        raise SystemExit("missing embedding revision; rebuild the set or index memory")
+    return build_provider(manifest["model"], dim=dim, revision=revision)
+
+
 def build_provider(model: str, *, dim: int, revision: str | None) -> Provider:
     if model == LexicalHashProvider.name:
+        if revision is not None and revision != LexicalHashProvider.revision:
+            raise SystemExit(
+                f"{model}: unsupported revision {revision!r}; rebuild the embedding set"
+            )
         return LexicalHashProvider(dim=dim)
     if model.startswith("sentence-transformers/") or "/" in model:
         return SentenceTransformerProvider(model, revision=revision)

@@ -70,15 +70,14 @@ The proposal describes the model as if it began from nothing. It does not. The
 inventory below was read out of the tree for this document (file and line for
 every item); §3–§5 wire into it, and the slice ladder in §6 names what is missing.
 
-### 1.1 Four text-entry rails, none of them Unicode-versioned
+### 1.1 Four text-entry rails and their normalization contracts
 
 - `bcir/hosted/training/bpe.py` — `BytePairTokenizer`: four specials
   (`<pad>=0, <bos>=1, <eos>=2, <unk>=3`) plus 256 byte tokens (id = byte + 4),
-  canonical merges, NFC+LF normalization *by the host interpreter*, canonical
-  JSON under schema `bcir.byte_bpe.v1` with a closed key set (`from_json`
-  refuses any other), content-addressed by `sha256` of that JSON, and threaded
-  through `token_source_from_corpus` → `CorpusManifest.tokenizer_sha256` →
-  checkpoint → export → the BCIRQ8 header (`weights_io.py`, bytes 184..216).
+  canonical merges and [UC-7 normalization](UNICODE_LANGREF.md#11-packaged-training-tables).
+  New `bcir.byte_bpe.v2` files bind NFC+LF to a Unicode generation. Legacy
+  v1 is inspectable and decodable but unversioned. The token source and model export
+  both bind that JSON, using the distinct byte conventions in §3.1.
 - `bcir/kbcir/byte_latent.py` — `ByteVocabularySpec` (260 ids: octets 0..255,
   `bos=256, eos=257, pad=258, mask=259`, frozen), `encode_raw_sequence` (strict
   UTF-8, **no normalization**, per-scalar `UnicodeByteReference` spans),
@@ -495,16 +494,19 @@ lookup.
 The SLM's tokens are the repository's own byte-fallback BPE ids, under a new
 schema `bcir.byte_bpe.v2`, and **beside** every token travels a row of exact
 character features read from the Unicode generation. The tokenizer stays a
-tokenizer; the substrate is a side channel bound to it by content address. This
-is the design that keeps the whole existing provenance chain —
-the tokenizer file's bytes (`sha256(to_json() + "\n")`, `bpe.py:189` — not
-`BytePairTokenizer.digest`, which hashes the JSON without the newline) →
-`token_source_from_corpus` → `CorpusManifest.tokenizer_sha256` → checkpoint → `export_hf_checkpoint` → the
-BCIRQ8 header — intact, and it is the one member of the F1 portfolio that this
-roadmap adds; it does not declare itself the base of every model.
+tokenizer; the substrate is a side channel bound to it by content address. This keeps two distinct existing byte contracts:
+`token_source_from_corpus` records `sha256(to_json() + "\n")` in
+`CorpusManifest.tokenizer_sha256`. The lab builder writes exact canonical
+JSON without LF and uses that file's digest (`BytePairTokenizer.digest`)
+in the model card and BCIRQ8 header. Both cover the generation; compare
+each against its own bytes. The record profile is one F1 candidate.
 
-`bcir.byte_bpe.v2` differs from v1 in exactly four declared ways, and
-`from_json` keeps refusing any other key set:
+The v2 **base** shipped in UC-7 changes only normalization. It has exactly
+the v1 keys and does not guarantee aligned spans. SLM-1 adds a distinct
+**record profile** with all three additional fields together, gated by
+the record interface. Keep the base readable as a base and refuse it at
+that interface. Never infer alignment or fabricate a record digest.
+The target record profile differs from v1 in these four ways:
 
 | Field | v1 | v2 |
 |---|---|---|
@@ -765,7 +767,7 @@ failure (L15).
 
 `UnicodeRecordInterface` in `bcir/kbcir/sequence_interfaces.py`: strict UTF-8
 through `encode_raw_sequence`, NFC by the generation's tables, record lookup in
-`records.der`, scalar-aligned BPE under the v2 schema, one feature row per
+`records.der`, scalar-aligned BPE under the v2 record profile, one feature row per
 token (§3.3). The v1 layout of specials is kept; `from_json` refuses v1 for
 this interface by name (`alignment` absent). A Latin fixture of records ships
 as package data so the tests run from the wheel.

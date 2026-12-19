@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import io
 import json
@@ -10,7 +11,6 @@ import os
 import shutil
 import sys
 import tempfile
-import unicodedata
 import zipfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -1122,8 +1122,16 @@ def check_grammar(directory: Path):
         part.write_bytes(original)
 
 
+def _host_ucd():
+    """The only host Unicode import: supply the two differential witnesses."""
+    import unicodedata
+
+    return unicodedata
+
+
 def check_differential(rows):
     """Compare the host's single-character answers, never use them to fill a record."""
+    unicodedata = _host_ucd()
     host = tuple(map(int, unicodedata.unidata_version.split(".")[:2]))
     # U+226D changed Bidi_Mirrored in 17.0. The capital of U+019B was
     # introduced in 16.0. Require both values of every difference, not a skip.
@@ -1990,7 +1998,7 @@ def check_normalization_pins(directory: Path):
 
 
 def check_normalize(directory: Path):
-    engine = normalize.check()
+    engine = normalize.check(_host_ucd())
     for operation in (engine.normalize, engine.quick_check, engine.is_normalized):
         refuses(operation, "nfc", "ASCII")
         refuses(operation, "NFC", "\u0340\ud800")  # even after a definite No
@@ -2571,6 +2579,87 @@ def check_idna(directory: Path):
     )
 
 
+def check_training_imports(directory: Path):
+    from bcir.tests.test_unicode_training import test_host_unicode_only_in_differential
+
+    test_host_unicode_only_in_differential()
+
+
+def check_training_tables(directory: Path):
+    from dataclasses import replace
+
+    import package_tables
+    from bcir.hosted.training import unicode_normalize, unicode_tables
+
+    source = fetch.latin_input()
+    snapshot = generation._publish(directory, source)
+    expected = package_tables.render(source, snapshot)
+    for name, raw in expected.items():
+        require((package_tables.PACKAGE / name).read_bytes() == raw, f"stale package: {name}")
+    refuses(package_tables.render, source, replace(snapshot, pins_sha256="0" * 64))
+    # Both a pin-only generation change and damage to the installed bytes
+    # must fail, including when the caller only needs the ASCII fast path.
+    load = unicode_normalize.packaged
+    try:
+        for field in ("GENERATION_SHA256", "PINS_SHA256", "TABLES_SHA256"):
+            with patch.object(unicode_tables, field, "0" * 64):
+                load.cache_clear()
+                refuses(unicode_normalize.nfc_lf, "ASCII")
+    finally:
+        load.cache_clear()
+    tables = load()
+    require(tables.engine == source.collator.normalizer, "packaged mappings differ from UC-4")
+    require(
+        set(map(ord, tables.whitespace))
+        == {
+            *range(9, 14),
+            32,
+            0x85,
+            0xA0,
+            0x1680,
+            *range(0x2000, 0x200B),
+            0x2028,
+            0x2029,
+            0x202F,
+            0x205F,
+            0x3000,
+        },
+        "White_Space membership drift",
+    )
+    print(
+        f"Packaged Unicode {tables.engine.version}: {snapshot.generation_id}, {len(expected['unicode_tables.json'])} bytes, SHA-256 {unicode_tables.TABLES_SHA256}"
+    )
+
+
+def check_training_text(directory: Path):
+    from types import SimpleNamespace
+
+    from bcir.tests import test_unicode_training as witness
+
+    witness.test_pinned_training_bytes()
+    witness.test_v1_remains_unversioned_and_mixed_pins_refuse()
+    witness.test_pinned_controls_and_whitespace()
+    embed = engine.load("embed_chunks")
+    provider = embed.build_provider("lexical-hash-v1", dim=64, revision=None)
+    require(provider.revision == "2", "unversioned lexical tables")
+    search = engine.load("search_chunks")
+    memory = engine.load("build_index_memory")
+    for project in (search.embed_query_float, memory.project_query):
+        saved = SimpleNamespace(dim=64, manifest={"model": provider.name, "revision": "2"})
+        require(len(project("sample", saved)) == 64, "pinned query failed")
+        for stale in ("1", None, "", 2):
+            saved.manifest["revision"] = stale
+            refuses(project, "sample", saved, error=SystemExit)
+    original = "\u3000ＦＩ\u001cStraße\u00a0\u2028\ua7ce\u00ad\t"
+    folded = "fi strasse \ua7cf\u00ad"
+    require(provider._normalize_text(original) == folded, "wrong NFKC, fold or whitespace")
+    a, b = provider.encode([original, folded])
+    require(a == b and any(a), "lexical features bypass packaged normalization")
+    print(
+        f"Training text: corpus {witness._fixture().digest}, byte_bpe.v2, {provider.name} rev {provider.revision}"
+    )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -2608,6 +2697,9 @@ CHECKS = {
     "build": check_build,
     "collate": check_collate,
     "generation": check_generation,
+    "training-imports": check_training_imports,
+    "training-tables": check_training_tables,
+    "training-text": check_training_text,
     "langref": check_langref,
 }
 
@@ -2615,13 +2707,19 @@ CHECKS = {
 def main():
     if not CHECKS:
         sys.exit("Unicode gate: FAILED\n  - groups: no checks")
-    for group, check in CHECKS.items():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--group", choices=CHECKS, help="isolate one witness for local fault injection"
+    )
+    args = parser.parse_args()
+    selected = CHECKS if args.group is None else {args.group: CHECKS[args.group]}
+    for group, check in selected.items():
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 check(Path(tmp))
         except Exception as error:
             sys.exit(f"Unicode gate: FAILED\n  - {group}: {error}")
-    print(f"Unicode gate: PASSED ({', '.join(CHECKS)})")
+    print(f"Unicode gate: PASSED ({', '.join(selected)})")
 
 
 if __name__ == "__main__":

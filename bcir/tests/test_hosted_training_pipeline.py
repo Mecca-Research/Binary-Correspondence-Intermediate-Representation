@@ -82,7 +82,7 @@ def test_data_preparation_is_deterministic_deduplicated_and_atomic():
         target = Path(td) / "corpus"
         write_prepared_corpus(first, target)
         manifest = json.loads((target / "manifest.json").read_text("utf-8"))
-        assert manifest["schema"] == "bcir.prepared_corpus.v1"
+        assert manifest["schema"] == "bcir.prepared_corpus.v2"
         assert set(manifest["files"]) == {"train.jsonl", "validation.jsonl"}
         _must_refuse(lambda: write_prepared_corpus(first, target), "replace")
 
@@ -192,7 +192,7 @@ def test_byte_bpe_roundtrips_utf8_and_builds_indexed_token_source():
     assert tokenizer.decode(tokenizer.encode("e\u0301\r\nline")) == "\u00e9\nline"
     assert BytePairTokenizer.from_json(tokenizer.to_json()) == tokenizer
     duplicate = tokenizer.to_json().replace(
-        '"schema":"bcir.byte_bpe.v1"', '"schema":"bcir.byte_bpe.v1","schema":"bcir.byte_bpe.v1"', 1
+        '"schema":"bcir.byte_bpe.v2"', '"schema":"bcir.byte_bpe.v2","schema":"bcir.byte_bpe.v2"', 1
     )
     _must_refuse(lambda: BytePairTokenizer.from_json(duplicate), "duplicate")
     _must_refuse(lambda: BytePairTokenizer.from_json(tokenizer.to_json() + "\n"), "canonical")

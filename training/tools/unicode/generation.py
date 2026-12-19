@@ -202,12 +202,15 @@ def open_generation(
 
 def publish(root: Path = DEFAULT_ROOT) -> Snapshot:
     """Single-writer publish. Never mutate an existing generation or its parent link."""
+    return _publish(root, fetch.latin_input())
+
+
+def _publish(root: Path, source: fetch.LatinInput) -> Snapshot:
     root.mkdir(parents=True, exist_ok=True)
     pointer = root / history.CURRENT_FILE
     parent = (
         open_generation(root).generation_id if pointer.exists() or pointer.is_symlink() else None
     )
-    source = fetch.latin_input()
     with tempfile.TemporaryDirectory(dir=root, prefix=".staging-") as tmp:
         stage = Path(tmp)
         data = stage / "data"

@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-6b
+# Unicode database reference — UC-1a through UC-7
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -6,7 +6,8 @@ Normative for the **blocks** catalog and the **characters**, **aliases**,
 [ordered character catalog](#5-character-table-and-ordered-catalog) and
 [profile-bound generations](#6-profile-bound-generations), and for
 [normalization](#7-normalization-and-folding), [collation](#8-default-collation),
-[identifier security](#9-confusables-and-identifiers) and [IDNA](#10-idna-and-punycode).
+[identifier security](#9-confusables-and-identifiers), [IDNA](#10-idna-and-punycode)
+and [packaged training tables](#11-packaged-training-tables).
 The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
@@ -662,8 +663,8 @@ assert u.nfkc_casefold("Ａ\u00ad\u030a") == "å"
 The [table builder](tools/unicode/normalize.py) admits the characters, case
 and normalization profiles and supplies read-only tables to the
 [shared engine](../bcir/hosted/training/unicode_normalize.py). Normalization
-does not change the seven manifests of `latin-v1`. Packaging generated tables
-and switching corpus, BPE and lexical provider revisions belong to UC-7.
+does not change the seven manifests of `latin-v1`. The [packaged tables](#11-packaged-training-tables)
+use the full normalization data bound by the eleven manifests of `latin-v4`.
 
 The logical digests cover the unmodified upstream bytes. Join
 `DerivedNormalizationProps-000.txt` through `-003.txt` (4,096 lines per full
@@ -931,6 +932,51 @@ assert domains.to_unicode("xn--fa-hia.de", options) == ("faß.de", False)
 assert domains.to_unicode("\u0301a", options).failed
 ```
 
+## 11. Packaged training tables
+
+Run `python3 training/tools/unicode/package_tables.py` offline to verify the
+three installed files. Use `--write` to regenerate them together after an
+intentional pin change. A single verified input supplies both a fresh §6
+publication and the sparse §7 tables. The wheel carries these files under
+`bcir/hosted/training/`:
+
+- `unicode_tables.py`: Unicode version, full generation and ordered source
+  digests, and SHA-256 of the JSON payload.
+- `unicode_tables.json`: the same identity and all four forms' mappings and
+  quick checks, both folding tables, the 65 Cc controls and 25 White_Space
+  values. Integer code points; inclusive runs for non-default quick checks.
+  For `g-79ef3ca326b15891` the file is 320,796 bytes, SHA-256
+  `98222aa758ce0b0a5de24d51e48c49790043d1ea7ac9b936a711100985e334c4`.
+- `LICENSE-UNICODE.txt`: the unmodified Unicode notice from the publication.
+
+On first use, read at most 512 KiB plus one overflow byte. Verify the payload
+digest and all three identity fields before exposing read-only tables, even
+for ASCII. Fail on missing, corrupt or mixed data. Use the same engine as §7;
+the catalog's Latin scope does not restrict the input text.
+
+Corpus and tokenizer share `NFC+LF@17.0.0:79ef3ca326b1589119dd1cc4549d40954cf5668334e1ae06a77ce4fc5017cdff`.
+Map CRLF and lone CR to LF before NFC. Only corpus cleaning then treats
+Cc except LF and TAB as controls: reject the document if configured, otherwise
+substitute spaces. Trim trailing spaces and tabs per line, then White_Space
+at the document edges.
+
+- `bcir.prepared_corpus.v2` records this string as `report.normalization`.
+  Hash the canonical preparation specification plus that field for
+  `policy_sha256`. Hash the canonical object with `policy_sha256` and the
+  ordered `documents` list for `corpus_sha256`. Per-document content hashes
+  remain SHA-256 of cleaned UTF-8. Regenerate old corpora from their sources.
+- `bcir.byte_bpe.v2` requires exactly `schema`, `normalization`, `special_tokens`
+  and `merges`. Keep byte IDs and merge semantics. Require canonical JSON
+  and the current pin. The token source hashes the JSON **plus LF** and
+  rejects a different corpus pin. The v1 spelling `NFC+LF` is unversioned:
+  preserve its bytes and support decoding; refuse encoding and training
+  joins. Retrain to produce v2. Scalar alignment and records await SLM-1.
+- `lexical-hash-v1` revision `2` applies NFKC then default full folding,
+  preserving default ignorables such as soft hyphen. Collapse runs of
+  White_Space or U+001C..U+001F to one space and trim edge spaces. This is
+  distinct from NFKC_Casefold. Rebuild revision 1 sets and index memories;
+  never reuse their vectors or project queries against them as revision 2.
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -970,4 +1016,7 @@ assert domains.to_unicode("\u0301a", options).failed
 | build | Reproducible catalog, full scan vs postings, statistics, groups, CLI pages, primary order vs full keys and stale inputs |
 | collate | Both SHORT suites, contraction blocking, expansions, shifted runs and every implicit-weight family |
 | generation | Exact identity, pin-only update, interrupted promotion, reader spanning a publish, parent and CLI replay, incompatible or partial sets |
+| training-imports | Only the differential oracle imports host Unicode data |
+| training-tables | Byte-exact regeneration from a fresh publication, complete mapping equality, whitespace, stale and mixed pin refusals |
+| training-text | Pinned corpus, policy and tokenizer bytes, unversioned v1, control handling, lexical revision and query mismatch |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

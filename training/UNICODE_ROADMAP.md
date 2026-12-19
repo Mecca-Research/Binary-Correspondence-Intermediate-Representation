@@ -1,9 +1,10 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-19 · UC-1a through UC-6b implemented on #846; UC-7 next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the nine profiles,
+> **2026-12-19 · UC-1a through UC-7 implemented on #846; UC-8a next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the eleven profiles,
 > block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
-> and the normalization, folding and collation engines. See the
+> and the engines for normalization, folding, collation, security, IDNA and
+> training text. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -84,27 +85,23 @@ characters. §7 gives the staging with what each stage adds and what gates it.
 
 ## 2. What exists today
 
-### 2.1 Interpreter drift is still a dependency
+### 2.1 Interpreter drift removed from training
 
-The Python floor is 3.11; its Unicode tables are 14.0. On 3.12 they are
-15.0, on 3.13 15.1, on 3.14 16.0 and on 3.15 17.0. Record the actual
-`unidata_version` in each differential. Pinning block ranges changes none
-of these host normalization paths; UC-4 and UC-7 own that replacement.
+The Python 3.11 floor carries Unicode 14.0, 3.12 carries 15.0, and 3.15
+carries 17.0. Before UC-7, the sequence U+105D2 U+0307 failed to compose
+on 3.12, and U+A7CE did not fold. The pinned engine produces U+105C9
+and U+A7CF respectively on all three. The interpreter is now used only
+for the differential (§3.2).
 
-Three call sites depend on those tables:
-
-| Site | What it does | Why it matters |
+| Consumer | Normalization | Identity |
 |---|---|---|
-| `bcir/hosted/training/data.py:129,133` | `unicodedata.normalize("NFC", ...)` and `unicodedata.category(ch) == "Cc"` on every corpus document | the prepared corpus's content address (`sha256` of the UTF-8 bytes) depends on which NFC ran |
-| `bcir/hosted/training/bpe.py:26` | NFC before byte-fallback BPE; the tokenizer JSON records `"normalization": "NFC+LF"` with no version | `CorpusManifest.tokenizer_sha256` and the BCIRQ8 header's `tokenizer_sha256` vouch for a tokenizer whose normalization is host-defined |
-| `training/tools/embed_chunks.py:173` | `unicodedata.normalize("NFKC", ...)` + casefold in `LexicalHashProvider._normalize_text` | the provider declares `deterministic = True` and "bit-identical across runs and hosts" while its NFKC tables are the interpreter's |
+| `bcir/hosted/training/data.py` | NFC+LF, Cc control policy and White_Space edges | v2 policy and corpus digests |
+| `bcir/hosted/training/bpe.py` | NFC+LF in both training and encoding | v2 normalization field and tokenizer file digest |
+| `training/tools/embed_chunks.py` | NFKC, full folding and explicit whitespace collapse | `lexical-hash-v1` revision 2 |
 
-The byte-native rail is the one place that already has this right:
-`bcir/kbcir/byte_latent.py` (`encode_raw_sequence`) refuses to normalize and
-records each scalar's exact UTF-8 span, and the ML roadmap states the rule that
-every rail should follow — "no implicit normalization" (§1.7) and "Unicode
-normalization is not inferred" (§1.8). This roadmap makes normalization an
-explicit, versioned, repository-owned operation everywhere (§8).
+The byte-native rail remains raw: `bcir/kbcir/byte_latent.py`
+(`encode_raw_sequence`) records each scalar's exact UTF-8 span. No rail
+infers a normalization policy from an input string.
 
 ### 2.2 A block database is not a character database
 
@@ -462,7 +459,7 @@ built over one generation cannot serve another; the check is structural.
 | `bcir/asn1/BCIR-Unicode.asn1`, `bcir/asn1/unicode_record.py` | the DER module and its hand-bound twin (UC-8) | yes |
 | `bcir/hosted/training/unicode_idna.py` | the one UTS #46 and RFC 3492 Punycode implementation, IR-side because the interface phase's protocols need it; `training/` imports it, never the reverse (UC-6) | yes |
 | `bcir/hosted/training/unicode_normalize.py` | the one UAX #15 implementation, dependency-free, reading the generated tables; `training/` imports it, never the reverse (UC-4, §8) | yes |
-| `bcir/hosted/training/unicode_tables.py` (generated, Latin-stage sized) and the Latin record fixture | the package-data tables `bcir/` may use without importing `training/` (UC-7) | yes — generated, digest-recorded |
+| `bcir/hosted/training/unicode_tables.py`, its JSON payload and notice | the package-data tables `bcir/` may use without importing `training/` (UC-7) | yes — generated, digest-recorded |
 | `tools/testing/faults/training-unicode.json` | the RED-sweep fault table | yes |
 
 ## 6. Algorithms — dependency-free, oracle first, gated by the standard's own tests
@@ -642,46 +639,30 @@ of `docs/BCIR_NATIVE_OBJECT_GATE.md` before any byte of it is read.
 
 ## 8. Replacing the host tables, and putting the version into every digest
 
-The three call sites of §2.1 are replaced in one slice (UC-7), by one
-implementation of the algorithm and one set of generated tables, in the only
-direction the import rule allows. NFC is an algorithm, not a table (UAX #15:
-canonical decomposition, canonical ordering, composition with the exclusions,
-the Hangul arithmetic), so the one implementation lives under `bcir/` —
-`bcir/hosted/training/unicode_normalize.py`, dependency-free, reading the
-*generated* package-data tables `bcir/hosted/training/unicode_tables.py`
-(built from the generation, digest-recorded). The two `bcir/hosted` files
-(`data.py`, `bpe.py`) call it directly, and `training/tools/unicode/normalize.py`
-— the builder of those tables and the owner of the conformance gate — imports
-the same function from `bcir`, because `training/` may import `bcir/` and
-never the reverse (`training/tools/bcir_native.py:13`). One algorithm, one
-table set, three files (L14). From that slice on:
+[UC-7](UNICODE_LANGREF.md#11-packaged-training-tables) packages the sparse
+UC-4 engine inputs from the same verified source read that publishes the
+Latin generation. The generated `unicode_tables.py` pins the payload,
+the generation and the ordered manifests. The wheel also includes the
+JSON data and notice. On first use `unicode_normalize.py` verifies the
+pins before constructing immutable tables. Only the offline builder needs
+the source tree. All consumers use one implementation under `bcir/`.
 
-- `bcir.byte_bpe.v1` is superseded by `bcir.byte_bpe.v2`, whose `normalization`
-  field names the form *and* the Unicode generation digest (`"NFC+LF@<ucd_version>:<generation digest>"`, the one spelling SLM_ROADMAP §3.1
-  declares — the `+LF` keeps the line-ending fold v1 records);
-  `from_json` continues to refuse any other key set, so a v1 tokenizer is read as
-  what it is — normalized by an unrecorded table — and never silently promoted.
-- `DataPreparationReport.policy_sha256`, which is `DataPreparationSpec.digest`
-  (`bcir/hosted/training/data.py:90, 215`), folds the generation digest into
-  the policy, so a prepared corpus's content
-  address changes when its normalization tables do, which is the point.
-- The embedding-set manifest (`bcir-training/embedding-set/v1`) gains no field: a
-  provider whose normalization tables changed is a new provider *revision*, which
-  the manifest already records; `LexicalHashProvider` becomes revision 2 the day
-  it reads repository tables, and its "bit-identical across hosts" claim becomes
-  true.
-- The BCIRQ8 header's `tokenizer_sha256` needs no change: it vouches for the
-  tokenizer JSON, which now vouches for the tables.
-
-`unicodedata` remains importable in exactly one place, the differential gate of
-§3.2. A `bcir/tests/` witness asserts that no module under `bcir/hosted/training/`
-or `training/tools/` imports it anywhere else — the same shape as
-`test_hot_cold.py`'s import law.
+- `bcir.byte_bpe.v2` records `NFC+LF@<ucd_version>:<generation digest>`.
+  Legacy v1 loads as unversioned, preserves its JSON and can decode
+  existing IDs. Encoding and training joins require matching v2 pins.
+  The BCIRQ8 lab header hashes the exact canonical tokenizer file;
+  the token source hashes canonical JSON plus LF (SLM_ROADMAP §3.1).
+  The record interface and alignment contract remain SLM-1 work.
+- `bcir.prepared_corpus.v2` includes the same normalization identity in
+  the report and in `DataPreparationSpec.digest`. The corpus address
+  binds that policy even when the cleaned document bytes do not change.
+- The embedding-set schema stays v1. Rebuild older lexical sets for revision
+  2. A revision mismatch forbids vector reuse and query projection.
 
 ## 9. What this roadmap refuses to claim
 
 - That UC-4 changes existing content addresses. The shared engine uses
-  Unicode 17.0; the three consumers in §2.1 still use the host until UC-7.
+  Unicode 17.0; UC-7 versions the three consumers in §2.1.
 - That vendored sizes, character totals, or block ranges quoted here are facts.
   They are expectations that the pin gate asserts; the gate's output is the fact.
 - That any engine is fast. The engines are oracles, gated for correctness against
@@ -815,8 +796,9 @@ import `training/` (§8) — with `training/tools/unicode/normalize.py` as the
 table builder and gate owner importing it; the quick-check fast path verified
 against the full algorithm, the `NormalizationTest.txt` gate, the `unicodedata`
 differential for normalization, and case folding — full folding from
-`CaseFolding.txt` and `NFKC_Casefold` from `DerivedNormalizationProps.txt`,
-which UC-6's UTS #46 and UC-7's lexical provider consume.
+`CaseFolding.txt` and `NFKC_Casefold` from `DerivedNormalizationProps.txt`.
+UC-6b uses NFC after IDNA mapping. UC-7 lexical processing uses NFKC then
+full folding; it does not delete default ignorables via `NFKC_Casefold`.
 
 *Gate:* check group `normalize` — every test line, all four forms, all implied
 identities; the Part-1 invariant walk over the whole admitted repertoire;
@@ -871,17 +853,16 @@ UC-4, and the catalog columns stay corpus-side.
 
 *Gates:* `idna-pins`, `punycode` and `idna` (§6.4). *RED:* accept a leading
 mark, use transitional mappings, ignore Bidi or allow a 64-byte label.
-*Depends on:* UC-3, UC-4. **Next: UC-7.**
+*Depends on:* UC-3, UC-4.
 
 ### UC-7 — replacing the host tables
 
-`bcir/hosted/training/unicode_tables.py` generated from the generation
-(Latin-stage sized, digest-recorded) and consumed through
-`unicode_normalize.py` (UC-4) by `data.py` and `bpe.py`;
-`embed_chunks.LexicalHashProvider` at revision 2 reading `normalize.py`;
-`bcir.byte_bpe.v2`; the import witness that no module under
-`bcir/hosted/training/` or `training/tools/` imports `unicodedata` outside the
-differential gate; the generation digest folded into `policy_sha256`.
+**Implemented on #846.** See [the package contract](UNICODE_LANGREF.md#11-packaged-training-tables).
+`training-imports` enforces the differential boundary, `training-tables`
+checks the generation and generated bytes, and `training-text` checks
+the migrated consumers. Quick and installed-wheel witnesses pin the
+fixture corpus, policy and tokenizer digests. **Next: UC-8a, DER character
+records.** Segment graphemes and words in UC-8b.
 
 *Payoff:* the same corpus normalizes to the same bytes on 3.11 and 3.12, and
 every digest says which tables did it.
@@ -890,7 +871,7 @@ repository, asserted in both the python-floor job (3.11, tables 14.0) and the
 host-portability job (3.12, tables 15.0) — two interpreters with different
 `unidata_version` reaching one pinned digest; the import witness; a v1
 tokenizer JSON still loads as v1 and is reported as unversioned; the
-generated tables' digest matches the generation's. *RED:* put `import
+generated package binds the full generation digest and matches a fresh rebuild. *RED:* put `import
 unicodedata` back in `data.py` — the witness fires; regenerate the tables from
 a different generation — the digest gate fires. *Depends on:* UC-4, which
 owns casefold and `NFKC_Casefold` alongside normalization (the case files are
@@ -970,6 +951,11 @@ does not list. *Depends on:* UC-10.
 | the `unicodedata` differential | `records` and `normalize` in every Unicode gate, including the 3.12 and 3.15 portability matrix; also run locally on the 3.11 floor | — |
 | `python -m bcir.tests.run_all` witnesses (import law, record-module A1–A5, layout literal witness) | the oracle shards | — |
 | RED sweep | local before every PR, `tools/testing/red_sweep.py --faults tools/testing/faults/training-unicode.json`, output in the PR body | — |
+
+For isolated fault runs, `verify_unicode.py --group NAME` selects exactly
+one registered witness. Establish a clean full control and a clean control
+for each selected group before using `red_sweep.Sweep` with that group.
+The default command and all CI jobs run every group.
 
 Local runs stay bounded: two workers, heavy gates serialized. The Han stage's
 build is the one step that may be slow; it is measured, and the measurement is

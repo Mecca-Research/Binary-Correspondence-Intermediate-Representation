@@ -71,6 +71,7 @@ include = ["bcir*"]
 # installs a package whose own tests cannot run. `*.ecn` is the same for X.692's encoding
 # definition modules: `BCIR-FrameHeader.ecn` is the specification the ECN gate encodes.
 [tool.setuptools.package-data]
+"bcir.hosted.training" = ["unicode_tables.json", "LICENSE-UNICODE.txt"]
 "bcir.asn1" = ["*.asn1", "*.ecn"]
 "bcir.frontends.asn1" = ["testdata/*.asn1", "testdata/corpus/*.json", "testdata/corpus/*.txt", "testdata/corpus/*/*.asn1"]
 # The calibrated microbenchmark tables are LIBRARY data, not fixtures:

@@ -78,7 +78,7 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-6b implemented on #846. Next: UC-7, replace host tables.**
+**Handoff: UC-1a through UC-7 implemented on #846. Next: UC-8a, DER character records.**
 The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
 is `g-79ef3ca326b15891` (`latin-v4`). Eleven manifests bind the 41-column
 catalog to the UCD, normalization, collation, security and IDNA inputs.
@@ -88,7 +88,7 @@ replay all 2,285 rows with their original columns and digests.
 [UC-4](../training/UNICODE_LANGREF.md#7-normalization-and-folding) adds a separate
 normalization profile and one shared engine. All 20,034 rows, 4,379,912
 other scalar identities and 1,524,756 comparisons on the common repertoire
-pass. The corpus, BPE and lexical provider switch together at UC-7.
+pass.
 [UC-5](../training/UNICODE_LANGREF.md#8-default-collation) checks 437,928 adjacent
 pairs in both SHORT suites and all 1,265 primary groups in the catalog.
 [UC-6a](../training/UNICODE_LANGREF.md#9-confusables-and-identifiers) checks
@@ -98,6 +98,10 @@ negative identifiers. Its 2,004 logical classes are lookup candidates.
 nontransitional IDNA vectors including two scalar refusals and 19 RFC 3492
 examples. Status postings narrow candidates; only the string engine can
 validate a complete domain.
+[UC-7](../training/UNICODE_LANGREF.md#11-packaged-training-tables) binds
+corpus and BPE v2 to that same generation. The installed wheel must reproduce
+the fixture corpus and tokenizer digests. Lexical revision 2 consumes the
+same tables. Rebuild revision 1 sets before querying.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -116,8 +120,8 @@ validate a complete domain.
 | UC-5 · implemented | UC-4 + DUCET → collation keys | Both SHORT suites; contractions, levels, catalog order and an implicit-weight witness. Full Han ordering deferred to UC-10. |
 | UC-6a · implemented | UC-4 → confusables and identifier checks | Verify raw classes, both normalized keys per pair, scalar minima, identifier policy and v1/v2 replay. |
 | UC-6b · implemented | UC-4 + IDNA profile → UTS #46 and Punycode | IdnaTestV2, invalid labels and overflow cases. Protocol consumers qualify independently. |
-| **UC-7 · next** | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
-| UC-8a | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
+| UC-7 · implemented | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
+| **UC-8a · next** | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
 | UC-8b | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
 | SLM-1 | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
 | SLM-2 | Generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
