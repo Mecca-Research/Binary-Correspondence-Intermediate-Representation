@@ -373,3 +373,8 @@ the driver ladder (driver roadmap §5.6) and are not slices here.
   with its corpus-side twin as the oracle.
 - **No code from a project under confidentiality terms is used**, and no external dataset is
   admitted without its license review and a pinned revision (UNICODE_ROADMAP §7.4's rule).
+- **No agent may change what verifies it.** The proposed
+  [language and systems roadmap](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) (2026-12-11) refines
+  AIS-8's loop into typed program deltas (PTS-7) and proposes candidate law PTL17: no
+  transformation may modify the verifier, the governing security policy or the proposing agent's
+  own permissions. It is a proposal, not yet a law, and changes no slice here.

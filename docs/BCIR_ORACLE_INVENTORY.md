@@ -32,12 +32,12 @@ below.
 | `bcir.gem` | 18 | 5 | 4 | 5 | 13 | 6 |
 | `bcir.gen` | 12 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.hosted` | 29 | 3 | 0 | 0 | 3 | 0 |
-| `bcir.kbcir` | 96 | 11 | 10 | 15 | 35 | 3 |
+| `bcir.kbcir` | 98 | 12 | 10 | 15 | 36 | 3 |
 | `bcir.lower` | 19 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.make` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.model` | 4 | 2 | 0 | 0 | 2 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **357** | **66** | **19** | **21** | **102** | **13** |
+| **all** | **359** | **67** | **19** | **21** | **103** | **13** |
 
 ## Hot paths
 
@@ -102,6 +102,7 @@ modules on each rail.
 | `bcir_kplan.c` | `bcir.abi.planner_abi`, `bcir.gem.streampack`, `bcir.kbcir.realize` | control_plane, handoff, kplan, rcsp, ring, ring_tsan, serve | fuzz_control_plane, fuzz_handoff, fuzz_kplan, fuzz_ring |
 | `bcir_make.c` | `bcir.model.graph`, `bcir.make` (the package) | — | — |
 | `bcir_microbench.c` | `bcir.kbcir.microbench` | — | — |
+| `bcir_mpa.c` | `bcir.kbcir.mpa` | mpa | — |
 | `bcir_oer.c` | `bcir.asn1.oer` | artifact_bundle, asn1_emit, asn1bench, asn1fast, devman, jer, oer, per, per_plan, tokenizer, xer | fuzz_asn1, fuzz_asn1_streampack, fuzz_bpe, fuzz_devman, fuzz_emit, fuzz_jer, fuzz_oer, fuzz_per, fuzz_per_plan, fuzz_spm, fuzz_xer |
 | `bcir_pack_cli.c` | `bcir.abi.streampack_tool` | sp_listing | — |
 | `bcir_per.c` | `bcir.asn1.per` | artifact_bundle, asn1_emit, asn1bench, asn1fast, devman, jer, oer, per, per_plan, tokenizer, xer | fuzz_asn1, fuzz_asn1_streampack, fuzz_bpe, fuzz_devman, fuzz_emit, fuzz_jer, fuzz_oer, fuzz_per, fuzz_per_plan, fuzz_spm, fuzz_xer |
@@ -129,7 +130,7 @@ modules on each rail.
 A unit that names a package mirrors it as a whole, and is not counted against any one
 of its modules above. The units that name no oracle module are native-only (the model
 loaders and kernels, the quarantine, the driver hooks, the shared digests) or speak
-through another unit's interface: `bcir_ai_microbench.c`, `bcir_asn1_bench.c`, `bcir_digest_hw.c`, `bcir_llama.c`, `bcir_llama_cli.c`, `bcir_per_plan.c`, `bcir_plan.c`, `bcir_q8_model.c`, `bcir_qualify_cli.c`, `bcir_quarantine.c`, `bcir_quarantine_recover.c`, `bcir_runtime_channel.c`, `bcir_sha256.c`, `bcir_tensor.c`.
+through another unit's interface: `bcir_ai_microbench.c`, `bcir_asm_avx2.c`, `bcir_asn1_bench.c`, `bcir_digest_hw.c`, `bcir_llama.c`, `bcir_llama_cli.c`, `bcir_per_plan.c`, `bcir_plan.c`, `bcir_q8_model.c`, `bcir_qualify_cli.c`, `bcir_quarantine.c`, `bcir_quarantine_recover.c`, `bcir_runtime_channel.c`, `bcir_sha256.c`, `bcir_tensor.c`.
 
 ## C++ twins
 
@@ -199,7 +200,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.gem` (5): `bcir.gem`, `bcir.gem.concurrency`, `bcir.gem.delta_chain`, `bcir.gem.delta_pack`, `bcir.gem.execution_plan`
 - `bcir.gen` (12): `bcir.gen`, `bcir.gen.__main__`, `bcir.gen.analysis`, `bcir.gen.automata`, `bcir.gen.cemit`, `bcir.gen.compiler`, `bcir.gen.gir`, `bcir.gen.lexer`, `bcir.gen.lr`, `bcir.gen.notation`, `bcir.gen.parser`, `bcir.gen.regex`
 - `bcir.hosted` (26): `bcir.hosted`, `bcir.hosted.cpsat`, `bcir.hosted.models`, `bcir.hosted.models.checkpoint`, `bcir.hosted.models.export`, `bcir.hosted.models.model`, `bcir.hosted.models.native`, `bcir.hosted.models.native_choose`, `bcir.hosted.models.native_layouts`, `bcir.hosted.models.spec`, `bcir.hosted.models.train`, `bcir.hosted.training`, `bcir.hosted.training.adaptive_transformer`, `bcir.hosted.training.architecture_spec`, `bcir.hosted.training.architectures`, `bcir.hosted.training.bpe`, `bcir.hosted.training.byte_latent`, `bcir.hosted.training.contracts`, `bcir.hosted.training.data`, `bcir.hosted.training.hardware_policy`, `bcir.hosted.training.hardware_policy_spec`, `bcir.hosted.training.pipeline`, `bcir.hosted.training.providers`, `bcir.hosted.training.reasoning`, `bcir.hosted.training.sequence_interfaces`, `bcir.hosted.training.stages`
-- `bcir.kbcir` (61): `bcir.kbcir`, `bcir.kbcir.accel`, `bcir.kbcir.adaptive_transformer`, `bcir.kbcir.autodiff`, `bcir.kbcir.autodiff_program`, `bcir.kbcir.bayescal`, `bcir.kbcir.byte_latent`, `bcir.kbcir.calibloop`, `bcir.kbcir.calibrate`, `bcir.kbcir.calling_side`, `bcir.kbcir.cerf_kernels`, `bcir.kbcir.channel_prior`, `bcir.kbcir.classical`, `bcir.kbcir.delta`, `bcir.kbcir.differential`, `bcir.kbcir.egraph`, `bcir.kbcir.events`, `bcir.kbcir.fft`, `bcir.kbcir.fft2`, `bcir.kbcir.fuzz`, `bcir.kbcir.gsl_kernels`, `bcir.kbcir.ham`, `bcir.kbcir.ham_tool`, `bcir.kbcir.hardware_rl`, `bcir.kbcir.linear_layout`, `bcir.kbcir.linsolve`, `bcir.kbcir.losses`, `bcir.kbcir.mapping`, `bcir.kbcir.measured`, `bcir.kbcir.memory`, `bcir.kbcir.moegate`, `bcir.kbcir.movement`, `bcir.kbcir.native_ai`, `bcir.kbcir.numerical_providers`, `bcir.kbcir.ols`, `bcir.kbcir.operad`, `bcir.kbcir.optimization_memory`, `bcir.kbcir.pca`, `bcir.kbcir.polyhedral`, `bcir.kbcir.portfolio`, `bcir.kbcir.precision`, `bcir.kbcir.precision_contracts`, `bcir.kbcir.realize_reference`, `bcir.kbcir.regret`, `bcir.kbcir.schedule_artifact`, `bcir.kbcir.semiring`, `bcir.kbcir.sequence_interfaces`, `bcir.kbcir.softdp`, `bcir.kbcir.sycl_reduce`, `bcir.kbcir.sycl_saxpy`, `bcir.kbcir.telemetry_metrics`, `bcir.kbcir.throttle`, `bcir.kbcir.tile_prior`, `bcir.kbcir.training`, `bcir.kbcir.transformer`, `bcir.kbcir.tropical`, `bcir.kbcir.twotruth`, `bcir.kbcir.unsupervised`, `bcir.kbcir.vecmath`, `bcir.kbcir.weights`, `bcir.kbcir.workload`
+- `bcir.kbcir` (62): `bcir.kbcir`, `bcir.kbcir.accel`, `bcir.kbcir.adaptive_transformer`, `bcir.kbcir.autodiff`, `bcir.kbcir.autodiff_program`, `bcir.kbcir.bayescal`, `bcir.kbcir.byte_latent`, `bcir.kbcir.calibloop`, `bcir.kbcir.calibrate`, `bcir.kbcir.calling_side`, `bcir.kbcir.cerf_kernels`, `bcir.kbcir.channel_prior`, `bcir.kbcir.classical`, `bcir.kbcir.delta`, `bcir.kbcir.differential`, `bcir.kbcir.egraph`, `bcir.kbcir.events`, `bcir.kbcir.fft`, `bcir.kbcir.fft2`, `bcir.kbcir.fuzz`, `bcir.kbcir.geometric_growth`, `bcir.kbcir.gsl_kernels`, `bcir.kbcir.ham`, `bcir.kbcir.ham_tool`, `bcir.kbcir.hardware_rl`, `bcir.kbcir.linear_layout`, `bcir.kbcir.linsolve`, `bcir.kbcir.losses`, `bcir.kbcir.mapping`, `bcir.kbcir.measured`, `bcir.kbcir.memory`, `bcir.kbcir.moegate`, `bcir.kbcir.movement`, `bcir.kbcir.native_ai`, `bcir.kbcir.numerical_providers`, `bcir.kbcir.ols`, `bcir.kbcir.operad`, `bcir.kbcir.optimization_memory`, `bcir.kbcir.pca`, `bcir.kbcir.polyhedral`, `bcir.kbcir.portfolio`, `bcir.kbcir.precision`, `bcir.kbcir.precision_contracts`, `bcir.kbcir.realize_reference`, `bcir.kbcir.regret`, `bcir.kbcir.schedule_artifact`, `bcir.kbcir.semiring`, `bcir.kbcir.sequence_interfaces`, `bcir.kbcir.softdp`, `bcir.kbcir.sycl_reduce`, `bcir.kbcir.sycl_saxpy`, `bcir.kbcir.telemetry_metrics`, `bcir.kbcir.throttle`, `bcir.kbcir.tile_prior`, `bcir.kbcir.training`, `bcir.kbcir.transformer`, `bcir.kbcir.tropical`, `bcir.kbcir.twotruth`, `bcir.kbcir.unsupervised`, `bcir.kbcir.vecmath`, `bcir.kbcir.weights`, `bcir.kbcir.workload`
 - `bcir.lower` (19): `bcir.lower`, `bcir.lower.alias_facts`, `bcir.lower.artifact_bundle`, `bcir.lower.autodiff_kernel`, `bcir.lower.c_kernel`, `bcir.lower.inference`, `bcir.lower.jit`, `bcir.lower.jvm_class`, `bcir.lower.layout_kernel`, `bcir.lower.llvm`, `bcir.lower.memory_model`, `bcir.lower.mlir`, `bcir.lower.optimizers`, `bcir.lower.poison`, `bcir.lower.specialist`, `bcir.lower.stackify`, `bcir.lower.sycl_dispatch`, `bcir.lower.transform`, `bcir.lower.wasm`
 - `bcir.make` (6): `bcir.make`, `bcir.make.__main__`, `bcir.make.grammar`, `bcir.make.laws`, `bcir.make.plan`, `bcir.make.run`
 - `bcir.model` (2): `bcir.model`, `bcir.model.opcodes`

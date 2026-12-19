@@ -43,6 +43,8 @@ _COLD_KBCIR = (
     "allocator",
     "sensing",
     "precision",
+    "precision_contracts",
+    "geometric_growth",
     "autodiff",
     "lowbit",
     "schedule_artifact",
@@ -53,6 +55,7 @@ _COLD_KBCIR = (
     "native_ai",
     "adaptive_transformer",
     "arch_ops",
+    "mpa",
     "byte_latent",
     "sequence_interfaces",
 )

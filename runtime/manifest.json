@@ -150,6 +150,13 @@
       "link": ["m", "pthread"],
       "options": ["-ffp-contract=off", "-fno-math-errno", "-O3"]
     },
+    "bcir_asm_avx2": {
+      "class": "hosted_tool",
+      "sources": ["bcir_asm_avx2.c"],
+      "libraries": ["bcir_decoder_training"],
+      "link": ["m", "pthread"],
+      "options": ["-ffp-contract=off", "-fno-math-errno", "-O3"]
+    },
     "bcir_decoder_pack": {
       "class": "hosted_tool",
       "sources": ["bcir_decoder_pack.c"],
@@ -160,6 +167,10 @@
       "sources": ["bcir_arch_ops.c"],
       "link": ["m"],
       "options": ["-ffp-contract=off"]
+    },
+    "bcir_mpa": {
+      "class": "hosted_tool",
+      "sources": ["bcir_mpa.c"]
     },
     "bcir_channel": {
       "class": "hosted_tool",
@@ -225,7 +236,9 @@
   },
   "harnesses": {
     "test_decoder_train": {"sources": ["test_decoder_train.c"], "libraries": ["bcir_decoder_training"], "options": ["-ffp-contract=off"]},
+    "test_asm_avx2": {"sources": ["test_asm_avx2.c"], "libraries": ["bcir_asm_avx2"], "link": ["m", "pthread"], "options": ["-ffp-contract=off"]},
     "test_arch_ops": {"sources": ["test_arch_ops.c"], "libraries": ["bcir_arch_ops"], "link": ["m"], "options": ["-ffp-contract=off"]},
+    "test_mpa": {"sources": ["test_mpa.c"], "libraries": ["bcir_mpa"]},
     "test_runtime": {"sources": ["test_runtime.c"], "libraries": ["bcir_base"]},
     "test_sha256": {"sources": ["test_sha256.c"], "libraries": ["bcir_base"]},
     "test_execution_plan": {"sources": ["test_execution_plan.c"], "libraries": ["bcir_base"]},
@@ -369,6 +382,7 @@
     "test_decoder_train_c11": {"of": "test_decoder_train", "standard": 11},
     "test_decoder_train_portable": {"of": "test_decoder_train", "options": ["-DBCIR_TENSOR_NO_DISPATCH"]},
     "test_decoder_train_avx2": {"of": "test_decoder_train", "options": ["-DBCIR_TENSOR_MAX_VARIANT=2"]},
+    "test_asm_avx2_portable": {"of": "test_asm_avx2", "options": ["-DBCIR_ASM_AVX2_PORTABLE_ONLY"]},
     "test_decoder_train_tsan": {"of": "test_decoder_train", "standard": 11, "sanitizer": "thread", "options": ["-O1", "-g", "-DBCIR_ATT_CONTIG_FROM=1", "-DBCIR_ATT_STRIP_FROM=1", "-DBCIR_MM_KSPLIT_BLOCKS=1"]},
     "test_decoder_train_race": {
       "of": "test_decoder_train",
@@ -439,6 +453,8 @@
     "decoder_train": {"script": "tools/c/sections/decoder_train.sh", "harnesses": ["test_decoder_train_c11", "test_decoder_train", "test_decoder_train_portable", "test_decoder_train_avx2"]},
     "decoder_train_tsan": {"script": "tools/c/sections/decoder_train_tsan.sh", "harnesses": ["test_decoder_train_tsan", "test_decoder_train_race"]},
     "arch_ops": {"script": "tools/c/sections/arch_ops.sh", "harnesses": ["test_arch_ops"]},
+    "mpa": {"script": "tools/c/sections/mpa.sh", "harnesses": ["test_mpa"]},
+    "asm_avx2": {"script": "tools/c/sections/asm_avx2.sh", "harnesses": ["test_asm_avx2", "test_asm_avx2_portable"]},
     "freestanding": {"script": "tools/c/sections/freestanding.sh", "harnesses": [], "compiler_only": true},
     "x86_interrupt": {"script": "tools/c/sections/x86_interrupt.sh", "harnesses": ["test_x86_interrupt_c11", "test_x86_interrupt"]},
     "runtime": {"script": "tools/c/sections/runtime.sh", "harnesses": ["test_runtime"]},

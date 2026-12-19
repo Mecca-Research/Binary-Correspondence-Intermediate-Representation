@@ -276,3 +276,9 @@ Every HAM change must retain deterministic tests for:
 Physical promotion additionally requires direct-versus-staged parity, measured bandwidth/latency
 intervals, CPU utilization, power/thermal impact, IOMMU/isolation evidence, cancellation and peer
 death, and rollback on every supported target. No simulated result promotes a live route or shard.
+
+A proposed extension, federated and resource-centric memory (a resource and capability registry,
+bounded leases lowered to plain loads and stores, phase-lifetime reuse and encoded inactive
+resources), is sequenced as FMEM-1 to FMEM-5 in
+[`../BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](../BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) §4.5. It
+changes none of the gates above.
