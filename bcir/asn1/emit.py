@@ -112,8 +112,14 @@ class _Reader:
 
 
 def _int_octets(value: int) -> bytes:
-    """The abstract integer as X.690 §8.3.2 minimal two's complement — never empty."""
-    length = max(1, (value.bit_length() + 8) // 8)
+    """The abstract integer as X.690 §8.3.2 minimal two's complement — never empty.
+
+    The width is that of `value` for a non-negative integer and of `~value` for a negative one:
+    `(-128).bit_length()` is 8, which made -128 two octets (`ff 80`) where §8.3.2 permits one
+    (`80`) -- every negative power of two was written one octet long, a non-minimal DER INTEGER
+    and a COER integer of a different width than the oracle's (IF-3's generator reaches the
+    powers of two; the plan rail's own corpus never held one)."""
+    length = max(1, ((value if value >= 0 else ~value).bit_length() + 8) // 8)
     return value.to_bytes(length, "big", signed=True)
 
 
@@ -151,6 +157,9 @@ def _flatten_node(node: EncodeNode, value, writer: _Writer, path: str) -> None:
     elif kind == "string":
         writer.blob(str(value).encode("utf-8"))
     elif kind == "oid":
+        from .values import encode_oid
+
+        encode_oid(value)  # the oracle's predicate: a stream never carries an identifier it refuses
         writer.blob(".".join(str(arc) for arc in value).encode("ascii"))
     elif kind == "sequence":
         for member in node.members:
@@ -286,19 +295,15 @@ def _tlv(
 
 
 def _oid_octets(text: str) -> bytes:
-    arcs = [int(part) for part in text.split(".")]
-    if len(arcs) < 2:
-        raise Asn1Error("an OBJECT IDENTIFIER has at least two arcs (X.690 §8.19.3)")
-    # §8.19.4: the first two arcs are combined into one subidentifier.
-    body = bytearray()
-    for value in [40 * arcs[0] + arcs[1], *arcs[2:]]:
-        chunk = [value & 0x7F]
-        value >>= 7
-        while value:
-            chunk.append((value & 0x7F) | 0x80)
-            value >>= 7
-        body += bytes(reversed(chunk))
-    return bytes(body)
+    """§8.19's contents octets of the dotted arcs -- the oracle's own `values.encode_oid`, so the
+    plan rail refuses what the oracle refuses. Its own packing accepted a first arc past 2 and a
+    second past 39 under arc 0 or 1, and `40 * 3 + 1` reads back as 2.41: an encoding of
+    another identifier (IF-3's C differential found it in the twin, which shared the packing)."""
+    from .values import encode_oid
+
+    if not text or not all(part.isascii() and part.isdigit() for part in text.split(".")):
+        raise Asn1Error(f"{text!r} is not a dotted OBJECT IDENTIFIER")
+    return encode_oid([int(part) for part in text.split(".")])
 
 
 def _emit_x690(node: EncodeNode, reader: _Reader, *, indefinite: bool) -> bytes:
@@ -433,6 +438,12 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
     if kind == "null":
         return "null"
     if kind == "octetstring":
+        if node.contains:
+            raise Asn1Error(
+                "X.697 §25.4 writes a contents-constrained octet string as its contained value "
+                '(`{"containing": ...}`), which the value stream does not carry; the plan rail '
+                "refuses it rather than write the hex of a different JER value"
+            )
         # §21: an OCTET STRING is an upper-case hexadecimal string.
         return '"' + reader.blob().hex().upper() + '"'
     if kind == "string":
@@ -527,6 +538,25 @@ def _oer_fixed_size(node: EncodeNode) -> int | None:
     return constraint.size_low if constraint.size_low == constraint.size_high else None
 
 
+def _oer_hold(node: EncodeNode, value: int) -> None:
+    """X.696 10 and 11: an INTEGER inside the effective value bounds its OER encoding is
+    shaped by, and a non-extensible ENUMERATED one of its enumerators -- oer.py's
+    `_value_violation`, which the C twin's `oer_hold` spells. This wrote 21 as `INTEGER
+    (10..20)` and 3 as a three-item ENUMERATED, octets the oracle's OER decoder refuses."""
+    if node.kind == "enumerated":
+        numbers = {n for _name, n in node.enumeration}
+        if not node.extensible and numbers and value not in numbers:
+            raise Asn1Error(f"{value} names none of this ENUMERATED's enumerators (X.696 §11)")
+        return
+    constraint = node.constraint
+    low = None if constraint is None else constraint.value_low
+    high = None if constraint is None else constraint.value_high
+    if (low is not None and value < low) or (high is not None and value > high):
+        raise Asn1Error(
+            f"{value} is outside {low}..{high}, the bounds OER reads (X.696 §10.3/§10.4)"
+        )
+
+
 def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
     kind = node.kind
     if kind == "boolean":
@@ -534,6 +564,7 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         return b"\xff" if reader.u8() else b"\x00"
     if kind == "integer":
         octets = reader.take(reader.u8())
+        _oer_hold(node, int.from_bytes(octets, "big", signed=True))
         width, signed = _oer_integer_form(node)
         if width is None:
             # §10.3 e) / §10.4 e): length-prefixed. The stream carries the minimal *signed*
@@ -556,6 +587,7 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         # 128, else a long form whose count octet has the top bit set. It is NOT §10's
         # integer, which is why this no longer shares a branch with it.
         value = int.from_bytes(reader.take(reader.u8()), "big", signed=True)
+        _oer_hold(node, value)
         if 0 <= value < 0x80:
             return bytes((value,))  # §11.3
         octets = _int_octets(value)  # §11.4 long form: SIGNED
@@ -729,6 +761,28 @@ def _per_size_bounds(node: EncodeNode) -> tuple[int, int | None, bool]:
     return low, high, constraint.size_extensible
 
 
+def _per_size_hold(writer, node: EncodeNode, count: int) -> tuple[int, int | None]:
+    """The count held to the SIZE's own root and the length's range §11.9 can use, as per.py's
+    `_size_extension_bit` holds them: an extensible SIZE takes its bit (§16.6, §17.3, §20.4,
+    §30.4), zero inside the root and one outside it, and then reads as unconstrained; a count
+    outside a SIZE with no marker is refused; and an upper bound at or past 64K is no range for
+    a length (§11.9.1, §11.9.3.3's constrained form is for one below it), though the count was
+    held to it first. The plan rail passed that bound to the constrained form, so `SIZE
+    (0..65536)` wrote a 17-bit length where the oracle writes the unconstrained one, and the C
+    twin (`per_size_hold`) did the same."""
+    from .per import _64K
+
+    lower, upper, extensible = _per_size_bounds(node)
+    inside = count >= lower and (upper is None or count <= upper)
+    if extensible:
+        writer.put_bit(0 if inside else 1)
+        if not inside:
+            return 0, None
+    elif not inside:
+        raise Asn1Error(f"PER 11.9: {count} unit(s) is outside the SIZE ({lower}..{upper})")
+    return lower, (upper if upper is not None and upper < _64K else None)
+
+
 def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
     """One node's field-list. `writer` is `per.BitWriter`, whose variant carries the padding rule."""
     # §11.9.3.4's normally small LENGTH is deliberately absent: it spells §19.8's extension
@@ -836,12 +890,7 @@ def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
         return
     if kind == "sequence-of":
         count = reader.u32()
-        lower, upper, extensible = _per_size_bounds(node)
-        if extensible:
-            inside = count >= lower and (upper is None or count <= upper)
-            writer.put_bit(0 if inside else 1)  # §20.4
-            if not inside:
-                lower, upper = 0, None
+        lower, upper = _per_size_hold(writer, node, count)  # §20.4, §11.9.1
         if upper is not None and lower == upper and upper < _64K:
             if count != upper:
                 raise Asn1Error(f"expected exactly {upper} components (X.691 §20.5)")
@@ -911,13 +960,8 @@ def _per_octets(writer, node: EncodeNode, data: bytes) -> None:
     """§17: octet strings. A fixed short length stays unaligned; the rest take a length."""
     from .per import _64K, _encode_length_and_payload
 
-    lower, upper, extensible = _per_size_bounds(node)
     count = len(data)
-    if extensible:
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)  # §17.3
-        if not inside:
-            lower, upper = 0, None
+    lower, upper = _per_size_hold(writer, node, count)  # §17.3, §11.9.1
     if upper is not None and lower == upper:
         if count != upper:
             raise Asn1Error(f"octet string is {count} octets, fixed size is {upper}")
@@ -941,28 +985,27 @@ def _per_octets(writer, node: EncodeNode, data: bytes) -> None:
 
 def _per_known_multiplier(writer, node: EncodeNode, text: str) -> None:
     """§30.5: one of the known-multiplier character types."""
-    from .per import _64K, _encode_length_and_payload, char_bits_for, default_alphabet
+    from .per import _64K, _encode_length_and_payload, char_bits_for, char_code, default_alphabet
 
     alphabet = node.constraint.alphabet if node.constraint else ""
     effective = alphabet or default_alphabet(node.universal)
     bits, forward, _ = char_bits_for(node.universal, effective, writer.variant)
-    lower, upper, extensible = _per_size_bounds(node)
     count = len(text)
-    if extensible:
-        # §30.4. The permitted ALPHABET still applies outside the root: §10.3.11 makes an
-        # extensible alphabet not PER-visible at all, and a non-extensible one is unaffected
-        # by a SIZE marker.
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §30.4. The permitted ALPHABET still applies outside the root: §10.3.11 makes an
+    # extensible alphabet not PER-visible at all, and a non-extensible one is unaffected by a
+    # SIZE marker.
+    lower, upper = _per_size_hold(writer, node, count)
 
     def emit_range(start: int, stop: int) -> None:
         # §30.5.6/§30.5.7: align only when the whole field could exceed 16 bits.
         if upper is None or upper * bits > 16:
             writer.align()
         for character in text[start:stop]:
-            writer.put_bits(forward[character] if forward else ord(character), bits)
+            # §30.5.4: the one check every PER writer makes (per.char_code): an unlisted
+            # character raised KeyError here, and a natural code went unchecked
+            writer.put_bits(
+                char_code(node.universal, effective, forward, character, "string"), bits
+            )
 
     if upper is not None and lower == upper and upper < _64K:
         if count != upper:

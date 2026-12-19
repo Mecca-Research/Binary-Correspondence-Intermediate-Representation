@@ -430,6 +430,8 @@ enum class T : std::uint8_t {
   // X.681's objects as the lowering reads them: an object set's assignment, a field setting, the setting of an object,
   // object set or value set field (ObjectsSetting), an object written in place among a set's elements
   ObjSetAssign, Setting, ObjsSetting, Inline,
+  // X.681 15: `obj.&field[.&field...]` as an object set element (ObjectFromObject, ObjectSetFromObjects)
+  ObjField,
 };
 
 struct Node {
@@ -1245,13 +1247,34 @@ class Parser {
     expect_punct("}");
     return extensible;
   }
-  // A defined object or object set (ActName), or a parameterized one (X.683 9.2, ParamRef).
+  // `_object_reference`: a DefinedObject or DefinedObjectSet (X.681 11.1, 12.1), or X.680 14.6's external reference
+  // `modulereference.reference`, kept as `Module.Name` -- no ASN.1 reference contains a dot, so the spelling is
+  // unambiguous and the lowerer resolves it in the named module.
+  S object_reference() {
+    S name(take().text, m_);
+    if (at_punct(".") && (at_kind(K::TypeRef, 1) || at_kind(K::Ident, 1))) {
+      take();
+      name += '.';
+      name += take().text;
+    }
+    return name;
+  }
+  // `_set_element_reference`: a defined object or object set (ActName, possibly external), a parameterized one
+  // (X.683 9.2, ParamRef), or an object field of an object (X.681 15, ObjField: the fields in `ss`, each with its `&`).
   Node *set_reference() {
     Node *e = node(T::ActName);
-    e->a = take().text;
+    e->a = object_reference();
     if (at_punct("{")) {
       e->xs = actual_parameter_list();
       e->t = T::ParamRef;
+      return e;
+    }
+    if (at_punct(".") && peek(1).kind == K::FieldRef) {
+      e->t = T::ObjField;
+      while (at_punct(".") && peek(1).kind == K::FieldRef) {
+        take();
+        e->ss.push_back(S(take().text, m_));
+      }
     }
     return e;
   }

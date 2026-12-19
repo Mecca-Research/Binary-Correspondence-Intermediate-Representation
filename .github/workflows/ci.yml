@@ -66,10 +66,12 @@ jobs:
         # libfftw3-dev puts FFTW's libraries on the runner, so the B2 wraps' linked paths
         # (test_fftw / test_fftw2) run here with the flags BCIR derives -- `-lfftw3f` for the
         # single-precision wrap -- instead of self-skipping on every host (FFTW-PRECISION).
+        # libtirpc-dev and rpcsvc-proto (rpcgen) put the XDR comparator on the runner, so IF-14's
+        # libtirpc round trip and differential (test_xdr) run here, required below (L2).
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
-          packages: clang lld llvm libclang-rt-18-dev mono-devel libfftw3-dev
-          version: train-${{ runner.arch }}-v3
+          packages: clang lld llvm libclang-rt-18-dev mono-devel libfftw3-dev libtirpc-dev rpcsvc-proto
+          version: train-${{ runner.arch }}-v4
 
       - name: Node.js LTS for the WASM tests (replaces apt's end-of-life 18 line; 2026-09-04 audit F6)
         # The WASM lowering tests execute the emitted module under `node`. Ubuntu's `nodejs`
@@ -104,7 +106,8 @@ jobs:
         # bound by the pool width, not by any single test (the longest is ~15s).
         # BCIR_REQUIRE_LLVM: this job installs clang/llvm for the suite, so the alias rows LLVM
         # itself judges (test_alias_facts) must run here -- their absence fails, never skips (L2).
-        run: BCIR_THOROUGH=1 BCIR_REQUIRE_LLVM=1 python3 -m bcir.tests.run_all -j0 --shard ${{ matrix.shard }}/2
+        # BCIR_REQUIRE_TIRPC: likewise libtirpc and rpcgen, for test_xdr's interoperability rail.
+        run: BCIR_THOROUGH=1 BCIR_REQUIRE_LLVM=1 BCIR_REQUIRE_TIRPC=1 python3 -m bcir.tests.run_all -j0 --shard ${{ matrix.shard }}/2
 
       # The campaigns below are whole-suite work, not per-test, so they run ONCE on shard 1
       # rather than being duplicated. Guarding them also keeps the artifact names unique.
@@ -1226,6 +1229,362 @@ jobs:
           if-no-files-found: error
 
       - name: The qualification leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  protobuf-conformance:
+    # IF-16: Protocol Buffers' own conformance suite over bcir/formats/protobuf.py, and a
+    # differential against upb. The one job that installs the runner, so the one place its gates
+    # run (L2); test_protobuf holds this job to the pins tools/formats/protobuf_conformance.py names.
+    name: Protocol Buffers conformance (IF-16, protobuf v37.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the pinned runner's build
+        # Keyed by the pinned commit: ~25 minutes cold, seconds warm. A new pin is a new key.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/protobuf-conformance
+          key: protobuf-conformance-${{ runner.arch }}-0ff1aa5eaf4fca1b1c1c6c857182328d02c475b3-v1
+
+      - name: Build the conformance runner at the pinned commit (BSD-3-Clause, built, never vendored)
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+        run: python3 tools/formats/protobuf_conformance.py --build build/protobuf-conformance
+
+      - name: The official suite over the declared binary subset (fails on any binary skip)
+        run: python3 tools/formats/protobuf_conformance.py --run build/protobuf-conformance
+
+      - name: The differential against upb (the protobuf package of the same release)
+        run: |
+          python3 -m venv build/upb-venv
+          build/upb-venv/bin/python -m pip install --disable-pip-version-check --no-input protobuf==7.37.0
+          build/upb-venv/bin/python tools/formats/protobuf_conformance.py --differential build/protobuf-conformance
+
+      - name: The gates leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  xml-conformance:
+    # IF-17: the W3C XML Conformance Test Suite over bcir/formats/xml10.py, from the copy Qt's
+    # qtbase carries (W3C Software License), fetched by commit and held to a digest of its files.
+    # The one job that fetches it, so the one place it runs (L2); test_xml10 holds this job to the
+    # pins tools/formats/xml_conformance.py names.
+    name: XML conformance (IF-17, the W3C suite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the pinned suite
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/xml-conformance
+          key: xml-conformance-4dcd32c560b846cc07e4a837450a1d97681742be-v1
+
+      - name: Fetch the suite at the pinned commit (refused unless its digest is the pinned one)
+        run: python3 tools/formats/xml_conformance.py --fetch build/xml-conformance
+
+      - name: The suite over the declared subset
+        run: python3 tools/formats/xml_conformance.py --run build/xml-conformance
+
+      - name: The suite leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  crypto-providers:
+    # IF-19: Wycheproof and NIST ACVP vectors on every provider -- OpenSSL through
+    # pyca/cryptography, HACL* as CPython 3.15 builds it in (SHA-2, SHA-3 and HMAC), and BCIR's own
+    # SHA-256, HMAC-SHA256 and Ed25519 on both rails -- fetched by commit and held to one digest,
+    # then the constant-time gate over every in-tree secret path (valgrind secret taint and a
+    # dudect-style t-test). The one job that installs the providers and valgrind, so every
+    # provider and the taint run are required here (L2); test_crypto holds this job to it.
+    name: Cryptographic providers (IF-19, Wycheproof + ACVP, constant time)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15 (HACL*'s HMAC is CPython 3.14's and later)
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Harden apt (timeouts + retries; drop slow ESM/Pro sources)
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*ubuntu-pro* /etc/apt/sources.list.d/*esm* /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure* 2>/dev/null || true
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Languages "none";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99ci-fast >/dev/null
+
+      - name: Install valgrind (memcheck and its client-request header)
+        # Plain apt with retries: the apt cache action reported success on 2026-12-19 when a
+        # mirror 404 had left valgrind uninstalled, so the step itself checks what it installed.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind && break
+            sleep $((attempt * 15))
+          done
+          valgrind --version
+          test -f /usr/include/valgrind/memcheck.h
+
+      - name: Install the hosted reference provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/crypto-venv
+          build/crypto-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Restore the pinned vectors
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/crypto-vectors
+          key: crypto-vectors-cb2308fa39a7451e03405ef4796d62dc9924d82d-c719d09ba78c58c8a2083f0967c23fafb2e088bc-v3
+
+      - name: Fetch Wycheproof and ACVP at their pinned commits (refused unless the digest is the pinned one)
+        run: build/crypto-venv/bin/python tools/crypto/vectors.py --fetch build/crypto-vectors
+
+      - name: Every vector on every provider, and the in-tree units against the references
+        run: >-
+          build/crypto-venv/bin/python tools/crypto/vectors.py --run build/crypto-vectors
+          --require openssl,hacl,intree-c,intree-python --json-out build/crypto-vectors-report.json
+
+      - name: Constant time on every in-tree secret path (valgrind taint required, then dudect)
+        run: build/crypto-venv/bin/python tools/crypto/constant_time.py --require-valgrind --json-out build/constant-time-report.json
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-crypto-reports
+          path: |
+            build/crypto-vectors-report.json
+            build/constant-time-report.json
+          if-no-files-found: warn
+
+      - name: The gates leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  pkix-conformance:
+    # IF-20: x509-limbo (9,780 cases in the declared subset) and NIST PKITS (232) over
+    # bcir/pkix, every suite fetched by pin and held to one digest; signatures through IF-19's
+    # OpenSSL provider, required here (L2). test_pkix holds this job to the tool's pins.
+    name: X.509 path validation (IF-20, x509-limbo + NIST PKITS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the hosted provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/pkix-venv
+          build/pkix-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Restore the pinned suites
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/pkix-suites
+          key: pkix-suites-5a527272010712a5f27ba70eaacb3cc3e72f30cd-9892c0d6b6e32d3ac089715c163ae4e752ed02dc-50.0.1-v1
+
+      - name: Fetch x509-limbo, certvalidator's PKITS table and PKITS (refused unless the digest is the pinned one)
+        run: build/pkix-venv/bin/python tools/pkix/conformance.py --fetch build/pkix-suites
+
+      - name: Every case of the declared subset, every expected rejection rejected
+        run: >-
+          build/pkix-venv/bin/python tools/pkix/conformance.py --run build/pkix-suites
+          --require-openssl --json-out build/pkix-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-pkix-report
+          path: build/pkix-report.json
+          if-no-files-found: warn
+
+      - name: The suites leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  cms-interop:
+    # IF-21 (SI-09): CMS SignedData, EnvelopedData and AuthEnvelopedData, PKCS #8, PKCS #1 and
+    # PKCS #10 against the runner's OpenSSL, both ways, with every negative fixture refused by
+    # its code; fixtures are made at run time, nothing is vendored. OpenSSL and the hosted
+    # provider are required here (L2); test_cms holds this job to the tool.
+    name: CMS and PKCS interoperability (IF-21, SI-09, OpenSSL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the hosted provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/cms-venv
+          build/cms-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: SI-09 both ways against OpenSSL (openssl cms, genpkey, req)
+        run: build/cms-venv/bin/python tools/cms/interop.py --require-openssl --json-out build/cms-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-cms-report
+          path: build/cms-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  smime-interop:
+    # IF-22: S/MIME 4.0 with RFC 9216's example identities and RFC 4134's example messages
+    # (fetched by pin from rfc-editor.org, never vendored), MIME held to RFC 2045's grammar by
+    # IF-12's recognizer, and round trips both ways with the runner's OpenSSL. OpenSSL and the
+    # hosted provider are required here (L2); test_smime holds this job to the tool.
+    name: S/MIME interoperability (IF-22, RFC 9216 + RFC 4134 + OpenSSL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the hosted provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/smime-venv
+          build/smime-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Restore the pinned RFCs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/smime-sources
+          key: smime-sources-06fbf1ed1fe5975a-9d54ad3f23e8d478-v1
+
+      - name: Fetch RFC 9216, RFC 4134, RFC 2045 and RFC 5322 (refused unless each is its pinned digest)
+        run: build/smime-venv/bin/python tools/smime/interop.py --fetch build/smime-sources
+
+      - name: The identities, the messages, the grammar, and OpenSSL both ways
+        run: >-
+          build/smime-venv/bin/python tools/smime/interop.py --run build/smime-sources
+          --require-openssl --json-out build/smime-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-smime-report
+          path: build/smime-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  tls-interop:
+    # IF-23: the TLS 1.3 engine replays RFC 8448's five traces octet for octet in both roles
+    # (the RFC fetched by pin from rfc-editor.org, never vendored), refuses what RFC 8446 refuses,
+    # and interoperates with the runner's OpenSSL (s_server and s_client over loopback) in both
+    # roles. OpenSSL and the hosted provider are required here (L2); test_tls holds this job.
+    name: TLS 1.3 (IF-23, RFC 8448 + OpenSSL both ways)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the hosted provider (pyca/cryptography, pinned)
+        run: |
+          python -m venv build/tls-venv
+          build/tls-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
+
+      - name: Restore the pinned RFC
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/tls-sources
+          key: tls-sources-6564d1376d1ec744-v1
+
+      - name: Fetch RFC 8448 (refused unless it is the pinned digest)
+        run: build/tls-venv/bin/python tools/tls/interop.py --fetch build/tls-sources
+
+      - name: The traces in both roles, the refusals, and OpenSSL both ways
+        run: >-
+          build/tls-venv/bin/python tools/tls/interop.py --run build/tls-sources
+          --require-openssl --json-out build/tls-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-tls-report
+          path: build/tls-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  net-captures:
+    # IF-24: the packet and name codecs over tcpdump's test captures (fetched at tcpdump 4.99.5's
+    # commit and held to a digest, never vendored): every frame decoded or refused by a code, the
+    # decoded ones written again octet for octet by the ECN modules, and dpkt and dnspython as
+    # independent readers. The comparators are required here (L2); test_net holds this job.
+    name: Packet and name codecs (IF-24, tcpdump captures + dpkt + dnspython)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install the comparators (pinned)
+        run: |
+          python -m venv build/net-venv
+          build/net-venv/bin/python -m pip install --disable-pip-version-check dpkt==1.9.8 dnspython==2.7.0
+
+      - name: Restore the pinned captures
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/net-sources
+          key: net-sources-b979ecb9e78bb39a-08b462386bc1869e-v1
+
+      - name: Fetch tcpdump's captures (refused unless they are the pinned digest)
+        run: build/net-venv/bin/python tools/net/captures.py --fetch build/net-sources
+
+      - name: Every frame, the round trips, the comparators and the refusals
+        run: >-
+          build/net-venv/bin/python tools/net/captures.py --run build/net-sources
+          --require-comparators --json-out build/net-report.json
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bcir-net-report
+          path: build/net-report.json
+          if-no-files-found: warn
+
+      - name: The gate leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
   mlir-rail-validate:

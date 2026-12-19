@@ -128,6 +128,17 @@ class FieldValue:
     fields: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ObjectFieldRef:
+    """`object.&field`, or `object.&obj.&field`, as an ELEMENT of an object set: X.681 §15's
+    ObjectFromObject and ObjectSetFromObjects, the object or object set an object field of an
+    object holds. RFC 5911 builds every `SMimeCaps` set this way
+    (`{ kwa-aes128-wrap.&smimeCaps | ... }`)."""
+
+    object: str
+    fields: tuple[str, ...]
+
+
 # --- types (X.680 clauses 16-31) ------------------------------------------------------
 
 

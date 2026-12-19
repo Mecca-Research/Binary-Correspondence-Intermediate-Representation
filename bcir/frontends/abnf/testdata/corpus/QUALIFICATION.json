@@ -1,0 +1,59 @@
+{
+ "schema": "bcir.abnf.qualification/1",
+ "about": "ABNF-9's qualification: words of each pinned grammar's root, sampled from the RFC's own grammar, read by an independent implementation (python3 tools/abnf/qualify.py --sources DIR --update). The calibration is wall time, INDICATIVE, never a gate.",
+ "rows": [
+  {
+   "grammar": "rfc3986",
+   "root": "URI-reference",
+   "comparator": "urllib.parse.urlsplit",
+   "checked": 200,
+   "agreed": 200,
+   "sampled": 200
+  },
+  {
+   "grammar": "rfc5322",
+   "root": "addr-spec (dot-atom-text @ dot-atom-text)",
+   "comparator": "email.utils.parseaddr",
+   "checked": 200,
+   "agreed": 200,
+   "sampled": 200
+  },
+  {
+   "grammar": "rfc2045",
+   "root": "content",
+   "comparator": "email.message.Message.get_content_type",
+   "checked": 200,
+   "agreed": 200,
+   "sampled": 200
+  },
+  {
+   "grammar": "rfc9112",
+   "root": "HTTP-message (framing, RFC 3986's rules)",
+   "comparator": "the framing corpus (bcir/tests/test_abnf_qualify.py)",
+   "checked": 81,
+   "agreed": 81,
+   "sampled": 81
+  }
+ ],
+ "calibration": {
+  "class": "wall",
+  "status": "INDICATIVE",
+  "host": "x86_64 Linux",
+  "rows": [
+   {
+    "realization": "ABNF-3 chart (Python)",
+    "root": "chunked-body",
+    "octets": 6499,
+    "seconds": 0.188724,
+    "octets_per_second": 34436
+   },
+   {
+    "realization": "ABNF-8 generated C",
+    "root": "chunked-body",
+    "octets": 1299800,
+    "seconds": 0.004626,
+    "octets_per_second": 280954553
+   }
+  ]
+ }
+}

@@ -74,6 +74,15 @@ PLAN_VERSION = 5
 #: is version 5, byte for byte, and a version-5 reader refuses this one (§5.1: unknown required
 #: descriptor features fail closed).
 PLAN_VERSION_TAGGED = 6
+#: The version a plan carries when a node is a contents-constrained octet string (X.682 §11,
+#: `OCTET STRING (CONTAINING T)` without ENCODED BY): its node says so on a `contains` line.
+#: BER, DER, OER and PER carry such a value's octets as they are, and the plan emits them so;
+#: X.697 §25.4 makes JER write the CONTAINED value instead, which the value stream does not
+#: carry, so the JER emitter refuses the node by name. Before this the plan wrote hex there --
+#: a JER document of a different value, silently (IF-3's differential found it). A plan with
+#: no such node keeps version 5 or 6, byte for byte; a version-5 or -6 reader refuses this
+#: one (§5.1: unknown required descriptor features fail closed).
+PLAN_VERSION_CONTAINING = 7
 PLAN_COMPILER = "bcir-encode-plan/1"
 
 #: The longest DEFAULT value recorded, in neutral-stream octets. Stated rather than
@@ -236,6 +245,8 @@ class EncodeNode:
     #: type is folded into the member, where version 5 already put it, so this holds only
     #: what version 5 could not say. Version 6.
     tags: tuple[tuple[str, int, bool], ...] = ()
+    #: X.682 §11's contents constraint without ENCODED BY, on an octet string. Version 7.
+    contains: bool = False
 
 
 @dataclass(frozen=True)
@@ -297,6 +308,8 @@ def _serialize_node(node: EncodeNode, path: str, out: list[str]) -> None:
     if node.tags:
         layers = " ".join(f"{cls}:{number}:{'1' if exp else '0'}" for cls, number, exp in node.tags)
         out.append(f"tags {here} {layers}")
+    if node.contains:
+        out.append(f"contains {here}")
     for member in node.members:
         out.append(
             f"member {here} {member.index} name={member.name} id={member.identifier} "
@@ -352,8 +365,22 @@ def compile_encode_plan(
         type_name=type_name,
         source_sha256=hashlib.sha256(source).hexdigest(),
         root=root,
-        plan_version=PLAN_VERSION_TAGGED if _has_node_tags(root) else PLAN_VERSION,
+        plan_version=(
+            PLAN_VERSION_CONTAINING
+            if _has_contains(root)
+            else PLAN_VERSION_TAGGED
+            if _has_node_tags(root)
+            else PLAN_VERSION
+        ),
         _kind=kind,
+    )
+
+
+def _has_contains(node: EncodeNode) -> bool:
+    if node.contains:
+        return True
+    return any(_has_contains(m.node) for m in node.members) or (
+        node.element is not None and _has_contains(node.element)
     )
 
 
@@ -399,6 +426,7 @@ def _compile_untagged(kind: Asn1Type, path: str, depth: int) -> EncodeNode:
             constraint=constraint,
             enumeration=_record_enumeration(kind, path),
             extensible=bool(getattr(kind, "enum_extensible", False)),
+            contains=kind.contains is not None and kind.encoded_by is None,
         )
     if isinstance(kind, Sequence):
         return EncodeNode(

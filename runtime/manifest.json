@@ -243,6 +243,7 @@
     "test_sha256": {"sources": ["test_sha256.c"], "libraries": ["bcir_base"]},
     "test_execution_plan": {"sources": ["test_execution_plan.c"], "libraries": ["bcir_base"]},
     "test_plan_sign": {"sources": ["test_plan_sign.c"], "libraries": ["bcir_base"]},
+    "test_ct_secret": {"sources": ["test_ct_secret.c"], "libraries": ["bcir_base"], "link": ["m"]},
     "test_exec": {"sources": ["test_exec.c"], "libraries": ["bcir_streampack", "bcir_base"]},
     "test_decoder_gem": {"sources": ["test_decoder_gem.c"], "libraries": ["bcir_models"], "options": ["-ffp-contract=off"]},
     "test_encode": {"sources": ["test_encode.c"], "libraries": ["bcir_streampack", "bcir_base"]},

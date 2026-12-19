@@ -1,0 +1,48 @@
+-- BCIR-IPv4.ecn: an IPv4 header (RFC 791 section 3.1, DSCP and ECN per RFC 2474 and RFC 3168), options last
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIRIPv4 ENCODING-DEFINITIONS ::= BEGIN
+#Version ::= #INT
+#Ihl ::= #INT
+#Dscp ::= #INT
+#Ecn ::= #INT
+#Length ::= #INT
+#Id ::= #INT
+#Flags ::= #INT
+#FragOffset ::= #INT
+#Ttl ::= #INT
+#Proto ::= #INT
+#Checksum ::= #BCIR-CHECKSUM
+#Addr ::= #INT
+#Options ::= #OCTETS
+#Pdu ::= #CONCATENATION
+Pdu-structure ::= #Pdu { version #Version, ihl #Ihl, dscp #Dscp, ecn #Ecn, totalLength #Length,
+  id #Id, flags #Flags, fragOffset #FragOffset, ttl #Ttl, protocol #Proto, checksum #Checksum,
+  src #Addr, dst #Addr, options #Options }
+w2 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 2 MULTIPLE OF bit ENCODING positive-int }
+w3 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 3 MULTIPLE OF bit ENCODING positive-int }
+w4 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 4 MULTIPLE OF bit ENCODING positive-int }
+w6 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 6 MULTIPLE OF bit ENCODING positive-int }
+w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
+w13 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 13 MULTIPLE OF bit ENCODING positive-int }
+w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
+w32 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 32 MULTIPLE OF bit ENCODING positive-int }
+versionObj #Version ::= { ENCODING w4 }
+ihlObj #Ihl ::= { ENCODING w4 }
+dscpObj #Dscp ::= { ENCODING w6 }
+ecnObj #Ecn ::= { ENCODING w2 }
+lengthObj #Length ::= { ENCODING w16 }
+idObj #Id ::= { ENCODING w16 }
+flagsObj #Flags ::= { ENCODING w3 }
+fragoffsetObj #FragOffset ::= { ENCODING w13 }
+ttlObj #Ttl ::= { ENCODING w8 }
+protoObj #Proto ::= { ENCODING w8 }
+checksumObj #Checksum ::= { ALGORITHM internet-checksum }
+addrObj #Addr ::= { ENCODING w32 }
+rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
+optionsObj #Options ::= { REPETITION-ENCODING rest }
+pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+END

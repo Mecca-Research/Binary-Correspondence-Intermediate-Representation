@@ -380,6 +380,127 @@ def test_the_cpp_tree_is_the_oracles():
     assert read >= len(bases) // 2, read
 
 
+# IF-3's object set elements -- X.680 14.6's `Module.Name` (a set and an object, of another module and of this one),
+# X.681 15's `obj.&field` (an object field, an object set field, one through another, one left unset) and a set in an
+# imported class's syntax -- and its open types bound behind CONTAINING and SEQUENCE OF, each refusal included. The
+# corpus reaches them only through RFC 5911/5912's modules, so each gets its own case here; the inventory carries the
+# contents constraint, so a CONTAINING open type bound differently on the two rails differs in it.
+_IF3_LIB = """Lib DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+ALG ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Params OPTIONAL } WITH SYNTAX { IDENTIFIER &id [PARAMS &Params] }
+alg-a ALG ::= { IDENTIFIER { 1 2 3 } PARAMS INTEGER }
+alg-b ALG ::= { IDENTIFIER { 1 2 4 } }
+LibSet ALG ::= { alg-a, ... }
+END
+"""
+_IF3_HEAD = """User DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+IMPORTS ALG, LibSet FROM Lib;
+CAP ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL } WITH SYNTAX { CAP-ID &id [TYPE &Type] }
+HOLDER ::= CLASS { &id INTEGER, &cap CAP OPTIONAL } WITH SYNTAX { NUM &id [CAP &cap] }
+holder HOLDER ::= { NUM 1 CAP { CAP-ID { 1 2 7 } TYPE INTEGER } }
+HOLDER2 ::= CLASS { &id INTEGER, &Caps CAP OPTIONAL, &other CAP OPTIONAL, &h HOLDER OPTIONAL }
+cap-x CAP ::= { CAP-ID { 1 2 11 } TYPE BOOLEAN }
+holder2 HOLDER2 ::= { &id 2, &Caps { { CAP-ID { 1 2 10 } } | cap-x, ... }, &h holder }
+alg-local ALG ::= { IDENTIFIER { 1 2 8 } }
+"""
+_IF3_USER = (
+    _IF3_HEAD
+    + """ViaExternal ALG ::= { Lib.LibSet, ... }
+Inline ALG ::= { { IDENTIFIER { 1 2 9 } PARAMS BOOLEAN } | alg-local }
+ViaExternalOnly ALG ::= { Lib.LibSet }
+ViaObject ALG ::= { Lib.alg-b }
+ViaSelf ALG ::= { User.alg-local | User.Inline }
+FromObject CAP ::= { holder.&cap, ... }
+FromSetField CAP ::= { holder2.&Caps }
+FromNested CAP ::= { holder2.&h.&cap }
+FromUnset CAP ::= { holder2.&other, ... }
+A ::= SEQUENCE { id ALG.&id({ViaExternal}), p ALG.&Params({ViaExternal}{@id}) OPTIONAL }
+B ::= SEQUENCE { id ALG.&id({Inline}), p ALG.&Params({Inline}{@id}) OPTIONAL }
+C ::= SEQUENCE { id CAP.&id({FromObject}), t CAP.&Type({FromObject}{@id}) OPTIONAL }
+D ::= SEQUENCE { id ALG.&id({ViaExternal}), v OCTET STRING (CONTAINING ALG.&Params({ViaExternal}{@id})) }
+E ::= SEQUENCE { id ALG.&id({ViaObject}), p ALG.&Params({ViaObject}{@id}) OPTIONAL }
+F ::= SEQUENCE { id ALG.&id({ViaSelf}), p ALG.&Params({ViaSelf}{@id}) OPTIONAL }
+G ::= SEQUENCE { id CAP.&id({FromSetField}), t CAP.&Type({FromSetField}{@id}) OPTIONAL }
+H ::= SEQUENCE { id CAP.&id({FromNested}), t CAP.&Type({FromNested}{@id}) OPTIONAL }
+I ::= SEQUENCE { id CAP.&id({FromUnset}), t CAP.&Type({FromUnset}{@id}) OPTIONAL }
+J ::= SEQUENCE { id ALG.&id({ViaExternal}), ps SEQUENCE OF ALG.&Params({ViaExternal}{@id}) }
+K ::= OCTET STRING (CONTAINING INTEGER ENCODED BY { 2 1 2 1 })
+L ::= SEQUENCE { id ALG.&id({ViaExternalOnly}), p ALG.&Params({ViaExternalOnly}{@id}) OPTIONAL }
+END
+"""
+)
+# What each type's open type resolves to on the oracle: its rows' &id, its extension marker, its governing column.
+_IF3_TABLES = {
+    "A": ([(1, 2, 3)], True),  # `{ Lib.LibSet, ... }`
+    "B": ([(1, 2, 9), (1, 2, 8)], False),  # a set in an imported class's syntax, re-read
+    "C": ([(1, 2, 7)], True),  # `holder.&cap`
+    "D": ([(1, 2, 3)], True),  # behind CONTAINING
+    "E": ([(1, 2, 4)], False),  # `Lib.alg-b`, an object of another module
+    # `User.alg-local | User.Inline`: this module's own
+    "F": ([(1, 2, 8), (1, 2, 9), (1, 2, 8)], False),
+    "G": ([(1, 2, 10), (1, 2, 11)], True),  # `holder2.&Caps`, an object set field and its marker
+    "H": ([(1, 2, 7)], False),  # `holder2.&h.&cap`, one object field through another
+    "I": ([], True),  # `holder2.&other`, an OPTIONAL field left unset
+    "J": ([(1, 2, 3)], True),  # the element of a SEQUENCE OF
+    "L": ([(1, 2, 3)], True),  # `{ Lib.LibSet }`: the marker is the referenced set's alone
+}
+_IF3_REFUSED = (  # (the set, the class it is used through, the clause its refusal names)
+    ("S ALG ::= { Other.Set }", "ALG", "names a module this one does not import (X.680 14.6)"),
+    (
+        "S ALG ::= { Lib.NoSuch, ... }",
+        "ALG",
+        "Lib assigns no object or object set 'NoSuch' (X.680 14.6)",
+    ),
+    (
+        "S CAP ::= { holder.&id }",
+        "CAP",
+        "&id is not an object or object set field of HOLDER (X.681 15.2)",
+    ),
+    (
+        "S CAP ::= { holder2.&Caps.&cap }",
+        "CAP",
+        "a field of an object set is not an object (X.681 15.3)",
+    ),
+    ("S CAP ::= { nosuch.&cap }", "CAP", "'nosuch' is not an information object (X.681 15)"),
+)
+
+
+def test_if3s_set_elements_lower_on_the_oracle_as_x681_says():
+    """The oracle's tables for each case, pinned: the parity below holds the C++ to the oracle, and this holds the
+    oracle to X.680 14.6 and X.681 12.5 and 15 (each case's own line says which)."""
+    from bcir.asn1.schema import OpenType
+    from bcir.frontends.asn1.lower import lower_modules
+
+    lib = lower_modules({"Lib": parse_module(_IF3_LIB, "lib")})["Lib"]
+    types = lower_modules({"User": parse_module(_IF3_USER, "user")}, {"Lib": lib})[
+        "User"
+    ].module.types
+    got = {}
+    for name in _IF3_TABLES:
+        kind = types[name].components[1].type
+        kind = getattr(kind, "contains", None) or getattr(kind, "element", None) or kind
+        assert isinstance(kind, OpenType) and kind.governing_fields == ("&id",), (name, kind)
+        got[name] = ([tuple(row["&id"]) for row in kind.table.rows], kind.table.extensible)
+    assert got == _IF3_TABLES, got
+
+
+def test_the_cpp_census_is_the_oracles_over_if3s_set_elements():
+    lib = asn1_corpus.Module("s", "Lib", _IF3_LIB)
+    cases = [([lib, asn1_corpus.Module("s", "User", _IF3_USER)], None)]
+    for line, cls, why in _IF3_REFUSED:
+        field = "&Params" if cls == "ALG" else "&Type"
+        text = f"{_IF3_HEAD}{line}\nT ::= SEQUENCE {{ id {cls}.&id({{S}}), p {cls}.{field}({{S}}{{@id}}) OPTIONAL }}\nEND\n"
+        cases.append(([lib, asn1_corpus.Module("s", "User", text)], None))
+        row = asn1_corpus.census(*cases[-1])["s/User"]  # the oracle's verdict, pinned on every tier
+        assert row["status"] == "refused" and row["message"].endswith(why), (line, row)
+    row = asn1_corpus.census(*cases[0])["s/User"]
+    assert row["status"] == "compiled" and row["types"] == 12, row
+    exe = _build()
+    if exe is None:
+        return
+    seen = _parity(exe, cases)
+    assert seen == {"compiled": 7, "refused": 5}, seen
+
+
 def _chain(depth: int) -> str:
     body = "".join(f"A{k} ::= SEQUENCE {{ x A{k + 1} }}\n" for k in range(depth))
     return f"M DEFINITIONS ::= BEGIN\n{body}A{depth} ::= INTEGER\nEND\n"

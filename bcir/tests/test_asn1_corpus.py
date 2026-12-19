@@ -436,6 +436,7 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
     base = (
         "A ::= SEQUENCE { a [1] INTEGER, b BOOLEAN OPTIONAL, c SEQUENCE { z INTEGER } OPTIONAL,"
         " d INTEGER DEFAULT 3, ... }\nE ::= ENUMERATED { x(0), y(1) }\nL ::= SEQUENCE OF A"
+        "\nO ::= OCTET STRING (CONTAINING INTEGER)"
     )
     variants = (
         base.replace("z INTEGER", "z BOOLEAN"),  # an inline type is in the inventory in full
@@ -448,6 +449,10 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
         base.replace("y(1)", "y(2)"),
         base.replace("SEQUENCE OF A", "SEQUENCE OF E"),
         base.replace("b BOOLEAN", "c BOOLEAN"),
+        # X.682 11: a contents constraint is no subtype constraint, and was in no inventory at all
+        base.replace("CONTAINING INTEGER", "CONTAINING BOOLEAN"),
+        base.replace(" (CONTAINING INTEGER)", ""),
+        base.replace("INTEGER)", "INTEGER ENCODED BY { 2 1 2 1 })"),
     )
     reference = _digest(base)
     assert _digest(base) == reference  # stable

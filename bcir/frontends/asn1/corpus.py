@@ -239,7 +239,12 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
             root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
             enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
             enum += ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
-        return f"{head}U{int(kind.universal)}{enum}"
+        # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
+        # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
+        # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
+        contains = "" if kind.contains is None else f"<{sub(kind.contains)}>"
+        encoded = "" if kind.encoded_by is None else "/" + ".".join(map(str, kind.encoded_by))
+        return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
     if isinstance(kind, (s.SequenceOf, s.SetOf)):
         return f"{head}of({sub(kind.element)})"
     if isinstance(kind, s.OpenType):
@@ -367,14 +372,20 @@ def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
 # --- the census ---------------------------------------------------------------------------------------------------
 
 
-def census(modules: list[Module], order: list[str] | None = None) -> dict[str, dict]:
+def census(
+    modules: list[Module], order: list[str] | None = None, lowered_out: dict | None = None
+) -> dict[str, dict]:
     """Each module compiled against the modules it imports: a module whose import resolves to
     no corpus module, or to a refused one, is refused for that. An import resolves to the
     module of that name in the same source first, then in the latest source of `order` (the
     manifest's order) that has one. Modules that import one another, directly or around a
     longer cycle, are lowered together (`sibling_lowerers`), as X.680 allows them to be.
     Returns, per `source/name`: `{"status": "compiled", "types": N, "digest": ...}` or
-    `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1)."""
+    `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1).
+
+    `lowered_out`, when given, receives every compiled module's `LoweredModule` by the same
+    key, so a consumer of the compiled corpus (IF-3's value generator) reads the modules the
+    census compiled rather than compiling them a second, possibly different, way."""
     from .lexer import Asn1SyntaxError
     from .lower import Asn1SemanticError, SiblingRefused, lower, sibling_lowerers
     from .parser import parse_module
@@ -560,7 +571,20 @@ def census(modules: list[Module], order: list[str] | None = None) -> dict[str, d
 
     for key, notes in renamed.items():  # an import whose name is not its module's, recorded
         rows[key] = {**rows[key], "resolved_by_oid": sorted(set(notes))}
+    if lowered_out is not None:
+        lowered_out.update(
+            (m.key, lowered[m.key]) for m in modules if rows[m.key]["status"] == "compiled"
+        )
     return {m.key: rows[m.key] for m in modules}
+
+
+def compiled_vendored(root: str = CORPUS_DIR) -> dict:
+    """Every vendored module the census compiles, as `LoweredModule` by `source/name`: the
+    corpus IF-3's generator draws values from and the fuzz seeds are made of. Compiled the way
+    the census compiles them (`census(..., lowered_out=...)`), never a second way."""
+    lowered: dict = {}
+    census(load_vendored(root), [s["id"] for s in load_manifest(root)["sources"]], lowered)
+    return lowered
 
 
 # --- naming the construct a refusal stands on ----------------------------------------------------------------------

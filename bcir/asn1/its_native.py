@@ -488,7 +488,10 @@ _FUZZ = r"""
  * The first octet picks the codec; the rest is the encoding. Besides memory safety the target
  * checks the canonical-only property: whatever a decoder accepts must re-encode to exactly the
  * octets it was given, or there are two spellings of one value -- an abort, so the fuzzer
- * reports it as a crash. */
+ * reports it as a crash. The ITS types are extensible, and since cgen builds extension additions
+ * (IF-4f) their decoders also read another version's encoding -- an addition a newer version
+ * added, skipped -- which the encoders write in this version's spelling, as the oracle does. Such
+ * an input is held to the fixed point instead: what the codec writes, it reads back to itself. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -497,43 +500,54 @@ _FUZZ = r"""
 #include "itst_codec.h"
 
 static uint8_t arena_mem[1 << 16];
-static uint8_t out[1 << 15];
+static uint8_t out[1 << 15], once[1 << 15];
+
+/* Decode `in` with codec `codec` and re-encode it into `dst`: 1 when the decoder refuses, -1
+ * when the encoder refuses what its decoder accepted, 0 otherwise. */
+static int roundtrip(unsigned codec, const uint8_t *in, size_t n, uint8_t *dst, size_t cap,
+                     size_t *len) {
+  int re;
+  if (codec < 3u) {
+    itsv_SecuredMessage v;
+    itsv_arena a;
+    int st;
+    a.base = arena_mem; a.cap = sizeof(arena_mem); a.used = 0;
+    st = codec == 0u ? itsv_v111_decode_SecuredMessage(in, n, &v, &a)
+       : codec == 1u ? itsv_coer_decode_SecuredMessage(in, n, &v, &a)
+                     : itsv_uper_decode_SecuredMessage(in, n, &v, &a);
+    if (st != 0) return 1;
+    re = codec == 0u ? itsv_v111_encode_SecuredMessage(&v, dst, cap, len)
+       : codec == 1u ? itsv_coer_encode_SecuredMessage(&v, dst, cap, len)
+                     : itsv_uper_encode_SecuredMessage(&v, dst, cap, len);
+  } else {
+    itst_arena a;
+    a.base = arena_mem; a.cap = sizeof(arena_mem); a.used = 0;
+    if (codec == 3u) {
+      itst_SecuredMessage v;
+      if (itst_coer_decode_SecuredMessage(in, n, &v, &a) != 0) return 1;
+      re = itst_coer_encode_SecuredMessage(&v, dst, cap, len);
+    } else {
+      itst_SecuredMessagePer v;
+      if (itst_uper_decode_SecuredMessagePer(in, n, &v, &a) != 0) return 1;
+      re = itst_uper_encode_SecuredMessagePer(&v, dst, cap, len);
+    }
+  }
+  return re == 0 ? 0 : -1;
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  size_t len = 0;
-  int st, re;
+  size_t len = 0, len2 = 0;
+  unsigned codec;
+  int r;
   if (size < 1u) return 0;
-  {
-    unsigned codec = data[0] % 5u;
-    const uint8_t *in = data + 1;
-    size_t n = size - 1u;
-    if (codec < 3u) {
-      itsv_SecuredMessage v;
-      itsv_arena a;
-      a.base = arena_mem; a.cap = sizeof(arena_mem); a.used = 0;
-      st = codec == 0u ? itsv_v111_decode_SecuredMessage(in, n, &v, &a)
-         : codec == 1u ? itsv_coer_decode_SecuredMessage(in, n, &v, &a)
-                       : itsv_uper_decode_SecuredMessage(in, n, &v, &a);
-      if (st != 0) return 0;
-      re = codec == 0u ? itsv_v111_encode_SecuredMessage(&v, out, sizeof(out), &len)
-         : codec == 1u ? itsv_coer_encode_SecuredMessage(&v, out, sizeof(out), &len)
-                       : itsv_uper_encode_SecuredMessage(&v, out, sizeof(out), &len);
-    } else {
-      itst_arena a;
-      a.base = arena_mem; a.cap = sizeof(arena_mem); a.used = 0;
-      if (codec == 3u) {
-        itst_SecuredMessage v;
-        if (itst_coer_decode_SecuredMessage(in, n, &v, &a) != 0) return 0;
-        re = itst_coer_encode_SecuredMessage(&v, out, sizeof(out), &len);
-      } else {
-        itst_SecuredMessagePer v;
-        if (itst_uper_decode_SecuredMessagePer(in, n, &v, &a) != 0) return 0;
-        re = itst_uper_encode_SecuredMessagePer(&v, out, sizeof(out), &len);
-      }
-      st = 0;
-    }
-    if (re != 0 || len != n || memcmp(out, in, n) != 0) abort();
-  }
+  codec = data[0] % 5u;
+  r = roundtrip(codec, data + 1, size - 1u, out, sizeof(out), &len);
+  if (r == 1) return 0;
+  if (r != 0) abort();
+  if (len == size - 1u && memcmp(out, data + 1, len) == 0) return 0;
+  memcpy(once, out, len);  /* another version's spelling: this version's must be a fixed point */
+  r = roundtrip(codec, once, len, out, sizeof(out), &len2);
+  if (r != 0 || len2 != len || memcmp(out, once, len) != 0) abort();
   return 0;
 }
 """

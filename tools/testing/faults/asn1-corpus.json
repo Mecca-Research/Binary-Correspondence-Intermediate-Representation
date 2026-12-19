@@ -213,6 +213,13 @@
    "path": "bcir/frontends/asn1/corpus.py",
    "old": "    if isinstance(kind, s.OpenType):\n",
    "new": "    if False:\n"
+  },
+  {
+   "label": "the inventory without its contents constraint (X.682 11)",
+   "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return f\"{head}U{int(kind.universal)}{enum}{contains}{encoded}\"\n",
+   "new": "        return f\"{head}U{int(kind.universal)}{enum}\"\n"
   }
  ]
 }

@@ -30,6 +30,8 @@ _SEED = 20261009
 #: The host C compiler the compiled tests build with, or None: `tools/testing/faults/its.json`
 #: requires it, since without one those tests return before examining anything.
 _CC = __import__("bcir.toolchain", fromlist=["host_c_compiler"]).host_c_compiler()
+#: Where a codec's `links` (the one UTF-8 rail) live.
+_RUNTIME_C = os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c")
 
 
 def _types(text: str) -> dict:
@@ -52,13 +54,9 @@ def test_a_construct_the_compiler_does_not_build_is_refused_by_name():
     values that use it, and the parity test would report an unexplained byte."""
     head = "T DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
     cases = {
-        "DEFAULT": "S ::= SEQUENCE { a INTEGER (0..7) DEFAULT 3 }",
-        "extension addition": "S ::= SEQUENCE { a INTEGER (0..7), ..., b INTEGER (0..7) }",
-        "extension alternative": "S ::= CHOICE { a INTEGER (0..7), ..., b NULL }",
-        "SET": "S ::= SET { a INTEGER (0..7) }",
-        "UTF8String": "S ::= SEQUENCE { a UTF8String }",
+        "is a NULL": "S ::= NULL",
+        "REAL": "S ::= SEQUENCE { a REAL }",
         "SEQUENCE OF NULL": "S ::= SEQUENCE OF NULL",
-        "0..127": "S ::= SEQUENCE { e ENUMERATED { a(0), b(200) } }",
     }
     for name, body in cases.items():
         assert name in _refusal(head + body + "\nEND", "S"), name
@@ -502,7 +500,8 @@ def _schema_codec(text: str, root: str, rules, values=()):
     running driver lines, or None without a C compiler. Lines are `enc <rule> <i>` -- the i-th
     of `values` -> `OK <hex>` | `ERR <status>` -- and `dec <rule> <cap> <hex>` -- a decode into
     a `cap`-octet arena -> `OK <arena octets> <hex of the re-encoding>` | `ERR <status>`. The
-    arena's memory is 64-aligned; `decat <rule> <off> <cap> <hex>` starts it `off` octets in."""
+    arena's memory is 64-aligned; `decat <rule> <off> <cap> <hex>` starts it `off` octets in.
+    With the `der` rule, `der` decodes BER and `der!` reads DER alone."""
     import subprocess
 
     from bcir.asn1.cgen import CModel, ValueWriter, _rule_name
@@ -512,7 +511,7 @@ def _schema_codec(text: str, root: str, rules, values=()):
     types = _types(text)
     out = generate(types, [root], prefix="t_", rules=list(rules))
     model = CModel(types, [root], "t_")
-    cname = model.ctype_of(types[root], root).cname
+    cname = model.root_type(root).cname
     writer = ValueWriter(model)
     decls = ""
     for i, value in enumerate(values):
@@ -526,6 +525,10 @@ def _schema_codec(text: str, root: str, rules, values=()):
     dec = "".join(
         f'  if (!strcmp(rule, "{n}")) return t_{n}_decode_{cname}(in, len, v, a);\n' for n in names
     )
+    if "der" in names:  # `der` decodes BER; `der!` reads DER alone (IF-5b)
+        enc += f'  if (!strcmp(rule, "der!")) return t_der_encode_{cname}(v, out, cap, len);\n'
+        dec += f'  if (!strcmp(rule, "der!")) return t_der_decode_der_{cname}(in, len, v, a);\n'
+
     driver = f"""#include <stdio.h>
 #include <string.h>
 #include "t_codec.h"
@@ -608,8 +611,9 @@ int main(void) {{
             f.write(body)
     binary = os.path.join(tmp, "codec")
     proc = subprocess.run(
-        [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp,
-         os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"), "-o", binary],
+        [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp, "-I", _RUNTIME_C,
+         os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"),
+         *(os.path.join(_RUNTIME_C, n) for n in out.links), "-o", binary],
         capture_output=True, text=True, timeout=600,
     )  # fmt: skip
     assert proc.returncode == 0, proc.stderr[-3000:]

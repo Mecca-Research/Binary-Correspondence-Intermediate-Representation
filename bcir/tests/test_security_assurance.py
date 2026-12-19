@@ -4860,6 +4860,12 @@ def test_ci_owns_the_installed_audit() -> None:
     assert owner.index("setuptools==") < owner.index("torch==2."), (
         "setuptools is pinned before torch is installed"
     )
+    # torch's `filelock` is unbounded as well, and the audit has found open advisories on both
+    # the PyTorch index's choice (3.32.3, 2026-10-23) and a stale pin of ours (4.2.4, 2026-12-05).
+    assert "filelock==" in owner, "filelock is pinned as part of the audited environment"
+    assert owner.index("filelock==") < owner.index("torch==2."), (
+        "filelock is pinned before torch is installed"
+    )
     # the audit runs AFTER the environment is installed and BEFORE the gates use it
     install = owner.index("Install pinned hosted-model CPU environment")
     audit = owner.index("audit_dependencies.py --installed")

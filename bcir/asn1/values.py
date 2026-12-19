@@ -112,7 +112,9 @@ def encode_real(value: float) -> bytes:
         mantissa_int >>= 1
         exponent += 1
 
-    exponent_octets = exponent.to_bytes((exponent.bit_length() // 8) + 1, "big", signed=True)
+    # §11.3.1's fewest octets, by the one two's-complement predicate: `bit_length() // 8 + 1`
+    # gave -128 (2^-128's exponent) two octets, `FF 80`, which the DER decoder then refused.
+    exponent_octets = encode_integer(exponent)
     first = 0x80  # §8.5.6 a): binary encoding
     if math.copysign(1.0, value) < 0:
         first |= 0x40  # §8.5.7.1: S = -1
@@ -135,14 +137,48 @@ def decode_real(content: bytes, *, der: bool = False) -> float:
     keep accepting what §8.5 permits -- the point of checking is to say which clause an
     arriving encoding broke, not to refuse to read it.
     """
+    if der:
+        _require_der_real(content)
     if not content:
         return 0.0  # §8.5.2: plus zero
     first = content[0]
     if first & 0x80:
-        return _decode_real_binary(content, der=der)
+        return _decode_real_binary(content)
     if first & 0x40:
         return _decode_real_special(content)
-    return _decode_real_decimal(content, der=der)
+    return _decode_real_decimal(content)
+
+
+def real_der_violation(content: bytes) -> str | None:
+    """Why `content` is not X.690 §11.3's one spelling of a REAL, or None: the predicate the
+    DER decoder (`decode_real(der=True)`) and both DER checkers (`der.is_der`, and
+    `bcir_asn1_check_der_node` in `runtime/c/bcir_asn1.c`) share. It answers about the
+    spelling only. A value this model cannot hold, past binary64, is still DER; the decoder
+    refuses it on its own. `is_der` used to ask the decoder, and so called 2^2000's one
+    spelling not DER, while the C checker held a REAL to no clause-11 rule at all."""
+    try:
+        _require_der_real(content)
+    except Asn1Error as exc:
+        return str(exc)
+    return None
+
+
+def _require_der_real(content: bytes) -> None:
+    if not content:
+        return  # §8.5.2: plus zero
+    first = content[0]
+    if first & 0x80:
+        _require_der_binary(*_real_binary_fields(content))
+        return
+    if first & 0x40:
+        _decode_real_special(content)
+        return
+    form, raw = _real_decimal_field(content)
+    if raw != raw.strip(" "):  # §11.3.2.2 forbids SPACE outright; ISO 6093 permits it
+        raise Asn1Error(f"decimal real {raw!r} contains SPACE; DER forbids it (X.690 11.3.2.2)")
+    if not _NR_GRAMMAR[form].match(raw):
+        raise Asn1Error(f"{raw!r} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
+    _require_der_nr3(form, raw)
 
 
 def _decode_real_special(content: bytes) -> float:
@@ -161,14 +197,13 @@ def _decode_real_special(content: bytes) -> float:
     raise Asn1Error(f"0x{octet:02x} is reserved in the SpecialRealValue space (X.690 8.5.9)")
 
 
-def _decode_real_binary(content: bytes, *, der: bool = False) -> float:
-    """§8.5.7: sign, base, binary scaling factor F, and one of four exponent forms."""
+def _real_binary_fields(content: bytes) -> tuple[int, int, bytes, bytes]:
+    """§8.5.7's fields of a binary encoding: the base bits, F, the exponent's octets and the
+    mantissa's."""
     first = content[0]
-    sign = -1.0 if first & 0x40 else 1.0
     base_bits = (first >> 4) & 0b11
     if base_bits == 0b11:
         raise Asn1Error("real base bits 11 are reserved (X.690 8.5.7.2)")
-    base = (2, 8, 16)[base_bits]
     scale = (first >> 2) & 0b11  # §8.5.7.3
     form = first & 0b11  # §8.5.7.4
 
@@ -184,14 +219,48 @@ def _decode_real_binary(content: bytes, *, der: bool = False) -> float:
         count = form + 1
     if pos + count > len(content):
         raise Asn1Error("truncated real exponent octets (X.690 8.5.7.4)")
-    exp_octets = content[pos : pos + count]
-    man_octets = content[pos + count :]
+    return base_bits, scale, content[pos : pos + count], content[pos + count :]
+
+
+def _decode_real_binary(content: bytes) -> float:
+    """§8.5.7: sign, base, binary scaling factor F, and one of four exponent forms."""
+    sign = -1.0 if content[0] & 0x40 else 1.0
+    base_bits, scale, exp_octets, man_octets = _real_binary_fields(content)
     exponent = int.from_bytes(exp_octets, "big", signed=True)
     mantissa = int.from_bytes(man_octets, "big") if man_octets else 0
-    if der:
-        _require_der_binary(base_bits, scale, exp_octets, man_octets)
-    # §8.5.7: M = S x N x 2^F, and the encoded value is M x B'^E.
-    return sign * mantissa * (2**scale) * (float(base) ** exponent)
+    # §8.5.7: M = S x N x 2^F, and the encoded value is M x B'^E -- with B' = 2^k, the value
+    # N x 2^(F + kE), computed exactly and held to binary64 rather than through float powers,
+    # which raised OverflowError past 2^1024 (a traceback on a BER peer's input) and rounded
+    # below 2^-1074 to a zero the encoder then spelled differently.
+    return _binary64(sign < 0, mantissa, scale + (1, 3, 4)[base_bits] * exponent)
+
+
+def _binary64(negative: bool, mantissa: int, exponent: int) -> float:
+    """The float that is exactly N x 2^E, or a refusal: this model carries a REAL as a binary64,
+    and a value with more than 53 significant bits or outside 2^-1074..2^1024 is not one. X.680
+    admits it; the oracle refuses it by name rather than reading a different value."""
+    if mantissa == 0:
+        return -0.0 if negative else 0.0
+    shift = (mantissa & -mantissa).bit_length() - 1  # N odd, so its bits are its precision
+    mantissa >>= shift
+    exponent += shift
+    width = mantissa.bit_length()
+    why = (
+        "a bit below 2^-1074"
+        if exponent < -1074
+        else "a bit at or past 2^1024"
+        if exponent + width - 1 > 1023
+        else f"{width} significant bits, past 53"
+        if width > 53
+        else ""
+    )
+    if why:
+        raise Asn1Error(
+            f"the REAL value is not a binary64 number ({why}); this model carries a REAL as "
+            f"one and refuses a value it would round"
+        )
+    value = math.ldexp(float(mantissa), exponent)
+    return -value if negative else value
 
 
 def _require_der_binary(base_bits: int, scale: int, exp_octets: bytes, man_octets: bytes) -> None:
@@ -251,14 +320,8 @@ _NR3 = re.compile(r"\A[+-]?(?:[0-9]+[.,][0-9]*|[0-9]*[.,][0-9]+)[Ee][+-]?[0-9]+\
 _NR_GRAMMAR = {0b000001: _NR1, 0b000010: _NR2, 0b000011: _NR3}
 
 
-def _decode_real_decimal(content: bytes, *, der: bool = False) -> float:
-    """§8.5.8: an ISO 6093 NR1/NR2/NR3 field in the octets after the first.
-
-    The declared form is enforced, not merely recorded. Reading the selector and then
-    handing the field to a general number parser meant `NR1` -- ISO 6093's *integer* form --
-    accepted `1.5e3`, so the selector carried no information and a peer had three spellings
-    where the clause gives one.
-    """
+def _real_decimal_field(content: bytes) -> tuple[int, str]:
+    """§8.5.8: the declared ISO 6093 form and its field, the octets after the first, as text."""
     form = content[0] & 0b111111
     if form not in _NR_FORMS:
         raise Asn1Error(
@@ -272,20 +335,51 @@ def _decode_real_decimal(content: bytes, *, der: bool = False) -> float:
         ) from exc
     if not raw:
         raise Asn1Error("decimal real has an empty ISO 6093 field (X.690 8.5.8)")
+    return form, raw
 
-    # §11.3.2.2 forbids SPACE outright; ISO 6093 permits leading SPACE otherwise.
-    text = raw if der else raw.lstrip(" ")
-    if der and raw != raw.strip(" "):
-        raise Asn1Error(f"decimal real {raw!r} contains SPACE; DER forbids it (X.690 11.3.2.2)")
+
+def _decode_real_decimal(content: bytes) -> float:
+    """§8.5.8: an ISO 6093 NR1/NR2/NR3 field in the octets after the first.
+
+    The declared form is enforced, not merely recorded. Reading the selector and then
+    handing the field to a general number parser meant `NR1` -- ISO 6093's *integer* form --
+    accepted `1.5e3`, so the selector carried no information and a peer had three spellings
+    where the clause gives one.
+    """
+    form, raw = _real_decimal_field(content)
+    text = raw.lstrip(" ")  # ISO 6093 permits leading SPACE; DER does not (§11.3.2.2)
     if not _NR_GRAMMAR[form].match(text):
         raise Asn1Error(f"{text!r} is not an ISO 6093 {_NR_FORMS[form]} field (X.690 8.5.8)")
-    if der:
-        _require_der_nr3(form, text)
-    return float(text.replace(",", "."))  # ISO 6093 allows the comma
+    value = float(text.replace(",", "."))  # ISO 6093 allows the comma
+    # The nearest binary64 stands for a decimal value; one past its range does not. `1E999`
+    # read as infinity and `1E-999` as zero, values §8.5.9 and §8.5.2 spell otherwise.
+    if math.isinf(value) or (value == 0.0 and any(c in "123456789" for c in _significand(text))):
+        raise Asn1Error(
+            f"the decimal REAL {text!r} is outside binary64's range; this model carries a REAL "
+            f"as one and refuses a value it would turn into infinity or zero"
+        )
+    return value
+
+
+def _significand(text: str) -> str:
+    """An ISO 6093 field's digits before its exponent."""
+    upper = text.upper()
+    return upper.split("E", 1)[0]
+
+
+#: X.690 §11.3.2's one decimal spelling: NR3 (11.3.2.1), no SPACE (11.3.2.2), a MINUS SIGN or
+#: a digit first (11.3.2.3), a mantissa of digits neither the first nor the last of which is 0
+#: (11.3.2.4), its last digit followed by FULL STOP and then the exponent mark E (11.3.2.5),
+#: and an exponent of no PLUS SIGN and no leading zero, or `+0` (11.3.2.6): `15.E-1` is 1.5.
+_DER_NR3 = re.compile(r"-?[1-9](?:[0-9]*[1-9])?\.E(?:\+0|-?[1-9][0-9]*)", re.ASCII)
 
 
 def _require_der_nr3(form: int, text: str) -> None:
-    """§11.3.2's five restrictions on the decimal form a DER encoder may write."""
+    """§11.3.2's restrictions on the decimal form a DER encoder may write. This read the
+    mantissa as digits, FULL STOP, digits, and asked for a fractional digit: it refused
+    `1.E+1`, the spelling `encode_real_decimal` writes and 11.3.2.5 asks for, and admitted
+    `1.5E-1`, whose last mantissa digit is followed by E, and a COMMA where 11.3.2.5 names
+    FULL STOP."""
     if form != 0b000011:
         raise Asn1Error(
             f"DER uses the ISO 6093 NR3 form; this encoding declares "
@@ -295,24 +389,11 @@ def _require_der_nr3(form: int, text: str) -> None:
         raise Asn1Error(
             "a non-negative decimal real begins with a digit, not PLUS SIGN (X.690 11.3.2.3)"
         )
-    mantissa, _, exponent = text.replace(",", ".").partition("E" if "E" in text else "e")
-    digits = mantissa.lstrip("-")
-    whole, _, frac = digits.partition(".")
-    if not whole or whole[0] == "0" or not frac or frac[-1] == "0":
+    if not _DER_NR3.fullmatch(text):
         raise Asn1Error(
-            f"neither the first nor the last digit of the mantissa may be 0, and the "
-            f"last mantissa digit is immediately followed by FULL STOP; got "
-            f"{mantissa!r} (X.690 11.3.2.4/11.3.2.5)"
-        )
-    if exponent == "+0":
-        return  # §11.3.2.6: the one legal "+0"
-    if exponent.startswith("+"):
-        raise Asn1Error(
-            f"a non-zero exponent does not use PLUS SIGN; got {exponent!r} (X.690 11.3.2.6)"
-        )
-    if exponent.lstrip("-")[0] == "0":
-        raise Asn1Error(
-            f"a non-zero exponent's first digit is not zero; got {exponent!r} (X.690 11.3.2.6)"
+            f"a DER decimal REAL is the mantissa's digits, neither the first nor the last a 0, "
+            f"then FULL STOP and E, then an exponent with no PLUS SIGN or leading zero unless "
+            f"it is +0; got {text!r} (X.690 11.3.2.4-11.3.2.6)"
         )
 
 
@@ -376,14 +457,47 @@ class BitString:
         return (self.octets[index // 8] >> (7 - index % 8)) & 1
 
 
+def padding_set(value: BitString) -> bool:
+    """Whether a bit past `value`'s last is set. No value has one: X.690 11.2.1, X.696 13 and
+    X.697 24 write those bits zero, and a value carrying one is two values to the rails --
+    DER and PER cleared it, OER and the constraint checker refused it, and JER wrote it into
+    its hex. Every encoder and the checker refuse it now (one predicate, laws.md L14); every
+    decoder hands back the bits with it clear, or, on a canonical rule, refuses the octets."""
+    return bool(value.unused and value.octets and value.octets[-1] & ((1 << value.unused) - 1))
+
+
+def clear_padding(octets: bytes, unused: int) -> bytes:
+    """`octets` with the last one's `unused` low bits clear: the value a BASIC decoder reads."""
+    if not unused or not octets:
+        return bytes(octets)
+    return bytes(octets[:-1]) + bytes([octets[-1] & (0xFF << unused) & 0xFF])
+
+
+def set_of_order_break(encodings) -> int | None:
+    """Where a SET OF's element encodings leave the canonical order, or None: ascending as octet
+    strings, the shorter padded at its trailing end with zeros -- X.690 §11.6's order, which
+    X.696 §31.8 and CANONICAL-PER take too. The index returned is the first element that sorts
+    below the one before it. One comparison for every canonical rail's decoder: OER held a SET
+    OF to it and PER held none, so CANONICAL-PER read `[2, 1]` as a second spelling of the
+    `[1, 2]` it writes (IF-4c)."""
+    previous = None
+    for index, octets in enumerate(encodings):
+        if previous is not None:
+            pad = max(len(previous), len(octets))
+            if octets.ljust(pad, b"\x00") < previous.ljust(pad, b"\x00"):
+                return index
+        previous = octets
+    return None
+
+
 def encode_bitstring(value: BitString) -> bytes:
-    """§8.6.2 + §11.2.1: the initial unused-bit octet, with unused bits set to zero."""
+    """§8.6.2 + §11.2.1: the initial unused-bit octet, then the bits; a value with a padding
+    bit set is no value (`padding_set`), and is refused rather than cleared."""
     if not value.octets:
         return b"\x00"  # §8.6.2.3
-    body = bytearray(value.octets)
-    if value.unused:  # §11.2.1
-        body[-1] &= (0xFF << value.unused) & 0xFF
-    return bytes([value.unused]) + bytes(body)
+    if padding_set(value):
+        raise Asn1Error("a BIT STRING value has a padding bit set (X.690 11.2.1)")
+    return bytes([value.unused]) + bytes(value.octets)
 
 
 def decode_bitstring(tlv: Tlv, *, der: bool = False) -> BitString:
@@ -436,7 +550,7 @@ def decode_bitstring(tlv: Tlv, *, der: bool = False) -> BitString:
         raise Asn1Error(
             "DER requires each unused bit in the final octet to be zero (X.690 11.2.1)", tlv.offset
         )
-    return BitString(body, unused)
+    return BitString(clear_padding(body, unused), unused)  # BER: the bits, padding clear
 
 
 # --- 8.7 octetstring, 8.8 null -----------------------------------------------------
@@ -674,21 +788,31 @@ def decode_string(tlv: Tlv, *, der: bool = False) -> str:
     # applies verbatim: the segment tags "are always universal class, number 4". That is
     # exactly what §8.23.5's own worked example encodes (`3a09 04034a6f6e 04026573`).
     octets = tlv.flatten_content(Universal.OCTET_STRING) if tlv.constructed else tlv.content
+    return decode_string_octets(number, octets, offset=tlv.offset)
+
+
+def decode_string_octets(number: int, octets: bytes, *, offset: int = -1) -> str:
+    """A restricted character string's value from its §8.23.5 octets -- the inverse of
+    `encode_string`, and the one reading every rule that carries those octets shares (BER and
+    DER, and JER's §38.2 hex of them)."""
+    codec = _STRING_CODECS.get(number)
+    if codec is None:
+        raise Asn1Error(f"UNIVERSAL {number} is not a restricted character string", offset)
     if number in (Universal.UNIVERSAL_STRING, Universal.BMP_STRING):
         width = 4 if number == Universal.UNIVERSAL_STRING else 2
         if len(octets) % width:
             raise Asn1Error(
                 f"{Universal(number).name} contents must be a multiple of {width} "
                 f"octets (X.690 8.23.{7 if width == 4 else 8})",
-                tlv.offset,
+                offset,
             )
     try:
-        value = octets.decode(codec)
+        value = bytes(octets).decode(codec)
     except UnicodeDecodeError as exc:
         raise Asn1Error(
-            f"{Universal(number).name} contents are not valid {codec}: {exc}", tlv.offset
+            f"{Universal(number).name} contents are not valid {codec}: {exc}", offset
         ) from exc
-    _check_repertoire(number, value, offset=tlv.offset)
+    _check_repertoire(number, value, offset=offset)
     return value
 
 
@@ -707,28 +831,169 @@ def _check_repertoire(number: int, value: str, offset: int = -1) -> None:
                 f"character(s) {bad!r} are outside the NumericString repertoire (X.680 41.2)",
                 offset,
             )
-    elif number in (Universal.IA5_STRING, Universal.VISIBLE_STRING):
-        limit = 128
-        bad = sorted({c for c in value if ord(c) >= limit})
+    elif number in _RANGED_REPERTOIRES:
+        bad = sorted({c for c in value if not char_admitted(number, ord(c))})
         if bad:
             raise Asn1Error(
                 f"character(s) {bad!r} are outside the {Universal(number).name} repertoire", offset
             )
 
 
+#: The restricted string types whose repertoire is a range of code points (X.680 41, Table 8).
+_RANGED_REPERTOIRES = frozenset(
+    {
+        Universal.IA5_STRING,
+        Universal.VISIBLE_STRING,
+        Universal.BMP_STRING,
+        Universal.UNIVERSAL_STRING,
+    }
+)
+
+
+def char_admitted(number: int, code: int) -> bool:
+    """Whether code point `code` is a character of restricted string type `number`, as every rail
+    reads it: IA5String 0..127; VisibleString 32..126, the ISO 646 graphics and SPACE; BMPString
+    U+0000..U+FFFF and UniversalString U+0000..U+10FFFF, never a surrogate (none is a
+    character); PrintableString and NumericString their X.680 sets. The X.690 rail held
+    VisibleString to 0..127 and BMPString to whatever UTF-16 decodes, so DER carried `\x01` and an
+    astral character through a surrogate pair that PER refused; PER read a lone surrogate into
+    either and raised ValueError on a UniversalString code past U+10FFFF (IF-4e). One predicate
+    for both now."""
+    if number == Universal.PRINTABLE_STRING:
+        return chr(code) in _PRINTABLE if 0 <= code < 128 else False
+    if number == Universal.NUMERIC_STRING:
+        return chr(code) in _NUMERIC if 0 <= code < 128 else False
+    if number == Universal.IA5_STRING:
+        return 0 <= code <= 127
+    if number == Universal.VISIBLE_STRING:
+        return 32 <= code <= 126
+    if 0xD800 <= code <= 0xDFFF or code < 0:
+        return False
+    if number == Universal.BMP_STRING:
+        return code <= 0xFFFF
+    if number == Universal.UNIVERSAL_STRING:
+        return code <= 0x10FFFF
+    return True
+
+
 # --- 8.25 useful types: UTCTime and GeneralizedTime --------------------------------
 
-_UTCTIME_DER = re.compile(r"^\d{12}Z$")
-_GENTIME_DER = re.compile(r"^\d{14}(\.\d+)?Z$")
+#: X.690 §11.8 and §11.7's spellings, matched WHOLE (`fullmatch`) and over ASCII digits only:
+#: `$` also matches before a trailing newline, so `991231235959Z\n` passed as DER -- a second
+#: spelling of one instant -- and `\d` without `re.ASCII` admits every Unicode digit, which the
+#: encoder then failed to encode with a UnicodeEncodeError instead of refusing (laws.md L1).
+_UTCTIME_DER = re.compile(r"\d{12}Z", re.ASCII)
+_GENTIME_DER = re.compile(r"\d{14}(\.\d+)?Z", re.ASCII)
+#: X.680 §47.3 and §46.3, the spellings BER admits: a decoder of a peer's BER still reads a
+#: time, not any ASCII text.
+_UTCTIME_BER = re.compile(r"\d{10}(\d\d)?(Z|[+-]\d{4})", re.ASCII)
+_GENTIME_BER = re.compile(r"\d{10}(\d\d(\d\d)?)?([.,]\d+)?(Z|[+-]\d\d(\d\d)?)?", re.ASCII)
+
+
+_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _day_ok(year: int | None, month: int, day: int) -> bool:
+    if not 1 <= month <= 12 or day < 1:
+        return False
+    if month == 2 and day == 29 and year is not None:
+        return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    return day <= _DAYS[month - 1]
+
+
+_UTC = re.compile(r"(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?(Z|[+-]\d{4})", re.ASCII)
+_GENERALIZED = re.compile(
+    r"(\d{4})(\d\d)(\d\d)(\d\d)(?:(\d\d)(?:(\d\d))?)?(?:[.,](\d+))?(Z|[+-]\d{2}(?:\d{2})?)?",
+    re.ASCII,
+)
+_DATE = re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII)
+_TIME_OF_DAY = re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII)
+_DATE_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", re.ASCII)
+
+
+def _zone_ok(zone: str | None) -> bool:
+    if not zone or zone == "Z":
+        return True
+    hours = int(zone[1:3])
+    minutes = int(zone[3:5]) if len(zone) == 5 else 0
+    return hours <= 23 and minutes <= 59
+
+
+def time_violation(universal: int, text: str) -> str | None:
+    """The one calendar predicate every rail holds a time to (laws.md L14): the codecs' decoders
+    and encoders, XER and JER, and the constraint checker. X.680 §46 (GeneralizedTime), §47 (UTCTime) and §38's DATE, TIME-OF-DAY and DATE-TIME:
+    the syntax, and the calendar the digits name. `re.ASCII` throughout: a Unicode digit is
+    not a time digit (laws.md, never a host-language parser on wire text)."""
+    if universal == Universal.UTC_TIME:
+        m = _UTC.fullmatch(text)
+        if m is None:
+            return f"{text!r} is not YYMMDDhhmm[ss] with Z or a +-hhmm offset (X.680 47.3)"
+        yy, mo, dd, hh, mi, ss, zone = m.groups()
+        year = 2000 + int(yy) if int(yy) < 50 else 1900 + int(yy)  # leap years agree either way
+        if not (
+            _day_ok(year, int(mo), int(dd))
+            and int(hh) <= 23
+            and int(mi) <= 59
+            and (ss is None or int(ss) <= 59)
+            and _zone_ok(zone)
+        ):
+            return f"{text!r} names no instant of the calendar (X.680 47.3)"
+        return None
+    if universal == Universal.GENERALIZED_TIME:
+        m = _GENERALIZED.fullmatch(text)
+        if m is None:
+            return f"{text!r} is not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]"
+        yyyy, mo, dd, hh, mi, ss, _frac, zone = m.groups()
+        if not (
+            _day_ok(int(yyyy), int(mo), int(dd))
+            and int(hh) <= 23
+            and (mi is None or int(mi) <= 59)
+            and (ss is None or int(ss) <= 59)
+            and _zone_ok(zone)
+        ):
+            return f"{text!r} names no instant of the calendar (X.680 46.3)"
+        return None
+    if universal == Universal.DATE:
+        m = _DATE.fullmatch(text)
+        if m is None or not _day_ok(int(m[1]), int(m[2]), int(m[3])):
+            return f"{text!r} is not a DATE (X.680 38.4.1, YYYY-MM-DD)"
+        return None
+    if universal == Universal.TIME_OF_DAY:
+        m = _TIME_OF_DAY.fullmatch(text)
+        if m is None or int(m[1]) > 23 or int(m[2]) > 59 or int(m[3]) > 59:
+            return f"{text!r} is not a TIME-OF-DAY (X.680 38.4.2, hh:mm:ss)"
+        return None
+    if universal == Universal.DATE_TIME:
+        m = _DATE_TIME.fullmatch(text)
+        if (
+            m is None
+            or not _day_ok(int(m[1]), int(m[2]), int(m[3]))
+            or int(m[4]) > 23
+            or int(m[5]) > 59
+            or int(m[6]) > 59
+        ):
+            return f"{text!r} is not a DATE-TIME (X.680 38.4.3, YYYY-MM-DDThh:mm:ss)"
+        return None
+    return f"{Universal(universal).name}: no value model in this checker (X.680 38 settings)"
+
+
+def _hold_calendar(universal: int, value: str) -> None:
+    """A time's digits name an instant, or the value is refused. Every codec checked only the
+    spelling: `991331235959Z` (month 13) and `20240230000000Z` (30 February) passed DER, PER,
+    OER, XER and JER, while the constraint checker refused them -- two predicates (L14)."""
+    problem = time_violation(universal, value)
+    if problem:
+        raise Asn1Error(problem)
 
 
 def encode_utctime(value: str) -> bytes:
     """§8.25 + §11.8: YYMMDDHHMMSSZ — seconds always present, always UTC."""
-    if not _UTCTIME_DER.match(value):
+    if not isinstance(value, str) or not _UTCTIME_DER.fullmatch(value):
         raise Asn1Error(
             f"DER UTCTime must be YYMMDDHHMMSSZ with seconds present "
             f"(X.690 11.8.1-11.8.2), got {value!r}"
         )
+    _hold_calendar(Universal.UTC_TIME, value)
     return value.encode("ascii")
 
 
@@ -737,14 +1002,19 @@ def decode_utctime(content: bytes, *, der: bool = False) -> str:
         value = content.decode("ascii")
     except UnicodeDecodeError as exc:
         raise Asn1Error(f"UTCTime contents are not ASCII: {exc}") from exc
-    if der and not _UTCTIME_DER.match(value):
+    if der and not _UTCTIME_DER.fullmatch(value):
         raise Asn1Error(f"DER UTCTime must be YYMMDDHHMMSSZ (X.690 11.8), got {value!r}")
+    if not _UTCTIME_BER.fullmatch(value):
+        raise Asn1Error(
+            f"UTCTime contents are not X.680 47.3's YYMMDDhhmm[ss](Z|+-hhmm): {value!r}"
+        )
+    _hold_calendar(Universal.UTC_TIME, value)
     return value
 
 
 def encode_generalizedtime(value: str) -> bytes:
     """§8.25 + §11.7: seconds present, "Z" terminated, no trailing fractional zeros."""
-    if not _GENTIME_DER.match(value):
+    if not isinstance(value, str) or not _GENTIME_DER.fullmatch(value):
         raise Asn1Error(
             f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7.1-11.7.2), got {value!r}"
         )
@@ -753,6 +1023,7 @@ def encode_generalizedtime(value: str) -> bytes:
             f"DER GeneralizedTime omits trailing fractional zeros and the bare decimal "
             f"point (X.690 11.7.3), got {value!r}"
         )
+    _hold_calendar(Universal.GENERALIZED_TIME, value)
     return value.encode("ascii")
 
 
@@ -762,7 +1033,7 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
     except UnicodeDecodeError as exc:
         raise Asn1Error(f"GeneralizedTime contents are not ASCII: {exc}") from exc
     if der:
-        if not _GENTIME_DER.match(value):
+        if not _GENTIME_DER.fullmatch(value):
             raise Asn1Error(
                 f"DER GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z (X.690 11.7), got {value!r}"
             )
@@ -770,6 +1041,12 @@ def decode_generalizedtime(content: bytes, *, der: bool = False) -> str:
             raise Asn1Error(
                 f"DER GeneralizedTime omits trailing fractional zeros (X.690 11.7.3), got {value!r}"
             )
+    if not _GENTIME_BER.fullmatch(value):
+        raise Asn1Error(
+            f"GeneralizedTime contents are not X.680 46.3's YYYYMMDDhh[mm[ss]][.f][Z|+-hh[mm]]: "
+            f"{value!r}"
+        )
+    _hold_calendar(Universal.GENERALIZED_TIME, value)
     return value
 
 
@@ -831,6 +1108,7 @@ __all__ = [
     "decode_relative_oid",
     "decode_relative_oid_iri",
     "decode_string",
+    "decode_string_octets",
     "decode_time",
     "decode_utctime",
     "encode_bitstring",

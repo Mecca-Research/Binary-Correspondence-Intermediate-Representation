@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import Tlv
-from .values import decode_generalizedtime, decode_real, decode_utctime
+from .values import decode_generalizedtime, decode_utctime, real_der_violation
 
 
 @dataclass(frozen=True)
@@ -60,20 +60,27 @@ _STRING_TAGS = frozenset(
 )
 
 
-def der_violations(tlv: Tlv) -> list[Violation]:
-    """Every clause 10/11 violation in `tlv`, deepest-first within each subtree."""
+def der_violations(tlv: Tlv, *, schema: bool = False) -> list[Violation]:
+    """Every clause 10/11 violation in `tlv`, deepest-first within each subtree.
+
+    A universal SET is a SET OF to the schema-free value mapping (`codec.from_tlv` reads it as
+    one), so its components must ascend as 11.6 says. Under a schema (`schema=True`) the same
+    tag also closes a SET, whose components ascend by TAG (10.3): the walk then refuses only
+    an order that is neither, and the schema-directed decode holds each to its own rule
+    (`schema.Set.decode`, `schema.SetOf.decode`) -- including a SET OF under an IMPLICIT tag,
+    whose tag this walk cannot see."""
     out: list[Violation] = []
-    _walk(tlv, out)
+    _walk(tlv, out, schema)
     return out
 
 
-def is_der(tlv: Tlv) -> bool:
-    return not der_violations(tlv)
+def is_der(tlv: Tlv, *, schema: bool = False) -> bool:
+    return not der_violations(tlv, schema=schema)
 
 
-def require_der(tlv: Tlv) -> None:
+def require_der(tlv: Tlv, *, schema: bool = False) -> None:
     """Raise `Asn1Error` naming the first violation, or return cleanly."""
-    bad = der_violations(tlv)
+    bad = der_violations(tlv, schema=schema)
     if bad:
         raise Asn1Error(
             f"encoding is not DER: {bad[0]}"
@@ -82,7 +89,28 @@ def require_der(tlv: Tlv) -> None:
         )
 
 
-def _walk(tlv: Tlv, out: list[Violation]) -> None:
+def tag_ordered(children) -> bool:
+    """X.690 10.3: a SET's components in X.680 8.6's canonical order of their tags --
+    universal, application, context-specific, private, each class by ascending number. The
+    constructed bit takes no part (8.6 orders TAGS, not identifier octets), so the 11.6 order
+    of the octets is not this one: `[0] SEQUENCE` (A0) precedes `[1] INTEGER` (81). An untagged
+    CHOICE sits where its chosen alternative's tag puts it (10.3's NOTE)."""
+    keys = [(int(c.tag.cls), c.tag.number) for c in children]
+    return all(a < b for a, b in zip(keys, keys[1:]))
+
+
+def set_of_ordered(children) -> bool:
+    """X.690 11.6: a SET OF's components ascending as octet strings, the shorter padded with
+    trailing zero octets for the comparison only."""
+    if len(children) < 2:
+        return True
+    encoded = [_reencode(child) for child in children]
+    width = max(len(e) for e in encoded)
+    padded = [e.ljust(width, b"\x00") for e in encoded]
+    return all(a <= b for a, b in zip(padded, padded[1:]))
+
+
+def _walk(tlv: Tlv, out: list[Violation], schema: bool = False) -> None:
     # 10.1 — the definite form, in the minimum number of octets.
     if tlv.indefinite:
         out.append(
@@ -102,13 +130,13 @@ def _walk(tlv: Tlv, out: list[Violation]) -> None:
         )
 
     if tlv.tag.is_universal:
-        _walk_universal(tlv, out)
+        _walk_universal(tlv, out, schema)
 
     for child in tlv.children:
-        _walk(child, out)
+        _walk(child, out, schema)
 
 
-def _walk_universal(tlv: Tlv, out: list[Violation]) -> None:
+def _walk_universal(tlv: Tlv, out: list[Violation], schema: bool = False) -> None:
     number = tlv.tag.number
 
     # 10.2 — no constructed strings.
@@ -146,12 +174,10 @@ def _walk_universal(tlv: Tlv, out: list[Violation]) -> None:
             )
 
     # 11.6 — SET OF components appear in ascending octet order, shorter encodings
-    # padded with trailing zero octets for the comparison only.
+    # padded with trailing zero octets for the comparison only. Under a schema the tag may
+    # close a SET instead (10.3's tag order), which the schema-directed decode tells apart.
     if number == Universal.SET and tlv.constructed and len(tlv.children) > 1:
-        encoded = [_reencode(child) for child in tlv.children]
-        width = max(len(e) for e in encoded)
-        padded = [e.ljust(width, b"\x00") for e in encoded]
-        if padded != sorted(padded):
+        if not set_of_ordered(tlv.children) and not (schema and tag_ordered(tlv.children)):
             out.append(
                 Violation("11.6", "set-of components are not in ascending order", tlv.offset)
             )
@@ -170,14 +196,14 @@ def _walk_universal(tlv: Tlv, out: list[Violation]) -> None:
 
     # 11.3 — the canonical REAL. Clause 8.5 grants a sender three bases, a scaling factor,
     # a choice of mantissa normalization and three ISO 6093 forms; 11.3 removes all of it.
-    # Checked through the value decoder for the same reason the times are: the restrictions
-    # are stated over the *decoded* fields, and re-implementing them here would give the
-    # checker and the decoder two chances to disagree.
+    # Checked through the predicate the value decoder holds itself to, for the same reason the
+    # times are: re-implementing the restrictions here would give the checker and the decoder
+    # two chances to disagree. The predicate answers about the spelling, not about whether
+    # this model's binary64 holds the value: 2^2000's one spelling is DER.
     if number == Universal.REAL and not tlv.constructed:
-        try:
-            decode_real(tlv.content, der=True)
-        except Asn1Error as exc:
-            out.append(Violation("11.3", str(exc), tlv.offset))
+        problem = real_der_violation(tlv.content)
+        if problem:
+            out.append(Violation("11.3", problem, tlv.offset))
 
 
 def _reencode(tlv: Tlv) -> bytes:
@@ -234,4 +260,12 @@ def to_der(tlv: Tlv) -> Tlv:
     return Tlv(tlv.tag, b"", children, offset=tlv.offset)
 
 
-__all__ = ["Violation", "der_violations", "is_der", "require_der", "to_der"]
+__all__ = [
+    "Violation",
+    "der_violations",
+    "is_der",
+    "require_der",
+    "set_of_ordered",
+    "tag_ordered",
+    "to_der",
+]

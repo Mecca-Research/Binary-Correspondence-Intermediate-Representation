@@ -1,0 +1,148 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_if5:test_cgen_writes_der_as_the_oracle_does",
+    "bcir.tests.test_asn1_if5:test_cgens_ber_decoder_reads_what_the_oracle_reads",
+    "bcir.tests.test_asn1_if5:test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input",
+    "bcir.tests.test_asn1_if5:test_a_der_set_is_ordered_by_tag_not_by_its_octets",
+    "bcir.tests.test_asn1_if5:test_a_set_of_under_an_implicit_tag_is_held_to_its_order",
+    "bcir.tests.test_asn1_if5:test_a_constructed_null_is_no_null",
+    "bcir.tests.test_c_asn1:test_rails_agree_on_the_x690_worked_examples_and_malformed_input"
+  ],
+  "faults": [
+    {
+      "label": "IF5-B1 DER's long-form length leaving the contents where they were",
+      "old": "  memmove(at + 1 + k, at + 1, n);\n  *at = (uint8_t)(0x80u | k);\n",
+      "new": "  *at = (uint8_t)(0x80u | k);\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B2 a DER SET left in its static order",
+      "old": "            out.append(\"  P_der_sort(set_at, w->p, 1);\\n\")\n",
+      "new": "            pass\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B3 a DER SET OF left unsorted",
+      "old": "            out.append(\"  P_der_sort(set_at, w->p, 0);\\n\")\n",
+      "new": "            pass\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B4 DER's unsigned INTEGER without its sign octet",
+      "old": "  unsigned k = P_uoctets(v), lead = (unsigned)(v >> (8u * k - 1u)) & 1u;\n",
+      "new": "  unsigned k = P_uoctets(v), lead = 0u;\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B5 an IMPLICIT tag dropping the constructed bit",
+      "old": "            tags[0] = Tag(cls, number, tags[0].constructed)\n",
+      "new": "            tags[0] = Tag(cls, number, False)\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B6 an absent DEFAULT not filled in",
+      "old": "            return f\"    v->{m.field} = {m.default_sym};\\n\"\n",
+      "new": "            return \"\"\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B7 BER's BIT STRING padding kept",
+      "old": "  if (octets) buf[octets - 1u] &= (uint8_t)(0xFFu << unused);\n",
+      "new": "",
+      "expects": "test_cgens_ber_decoder_reads_what_the_oracle_reads",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B8 DER in skipping the comparison",
+      "old": "                f\"  return n == len && memcmp(s, in, len) == 0 ? P_OK : P_E_MALFORMED;\\n}}\\n\"\n",
+      "new": "                f\"  (void)n;\\n  return P_OK;\\n}}\\n\"\n",
+      "expects": "test_cgens_ber_decoder_reads_what_the_oracle_reads",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B9 DER out writing any open type octets",
+      "old": "  if (p == NULL || bcir_asn1_validate_der_typed(p, n, P_TLV_DEPTH) != BCIR_ASN1_OK)\n    return P_E_VALUE;\n",
+      "new": "  if (p == NULL) return P_E_VALUE;\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B10 an EXPLICIT tag holding two encodings",
+      "old": "  st = P_ber_next(b, t, &more);\n  if (st == P_OK) return P_E_MALFORMED;\n",
+      "new": "  st = P_ber_next(b, t, &more);\n  if (st == P_OK) return P_OK;\n",
+      "expects": "test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B11 BER's UTCTime read without its calendar",
+      "old": "  return P_calendar_ok(yy < 50u ? 2000u + yy : 1900u + yy, p + 2, k == 12u ? 5u : 4u);\n",
+      "new": "  return yy < 100u;\n",
+      "expects": "test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B12 a string segment of any tag",
+      "old": "    if (c.cls != BCIR_ASN1_UNIVERSAL || c.number != 4u) return P_E_MALFORMED;\n",
+      "new": "",
+      "expects": "test_cgens_der_decoders_give_the_oracles_verdict_on_damaged_input",
+      "path": "bcir/asn1/cgen_der.py"
+    },
+    {
+      "label": "IF5-B13 the oracle's DER SET sorted as a SET OF",
+      "old": "        children.sort(key=lambda c: (int(c.tag.cls), c.tag.number))\n        tlv = Tlv(self.untagged_tag(), b\"\", children)\n",
+      "new": "        tlv = Tlv(self.untagged_tag(), b\"\", _sorted_set_of(children))\n",
+      "expects": "test_a_der_set_is_ordered_by_tag_not_by_its_octets",
+      "path": "bcir/asn1/schema.py"
+    },
+    {
+      "label": "IF5-B14 the oracle's strict SET read in any order",
+      "old": "        if strictness is Strictness.DER and not tag_ordered(tlv.children):\n",
+      "new": "        if False:\n",
+      "expects": "test_a_der_set_is_ordered_by_tag_not_by_its_octets",
+      "path": "bcir/asn1/schema.py"
+    },
+    {
+      "label": "IF5-B15 the oracle's strict SET OF read unsorted under an IMPLICIT tag",
+      "old": "        if strictness is Strictness.DER and not set_of_ordered(tlv.children):\n",
+      "new": "        if False:\n",
+      "expects": "test_a_set_of_under_an_implicit_tag_is_held_to_its_order",
+      "path": "bcir/asn1/schema.py"
+    },
+    {
+      "label": "IF5-B16 a constructed NULL read",
+      "old": "    if clause is not None and tlv.constructed:\n",
+      "new": "    if clause is not None and tlv.constructed and number != Universal.NULL:\n",
+      "expects": "test_a_constructed_null_is_no_null",
+      "path": "bcir/asn1/codec.py"
+    },
+    {
+      "label": "IF5-B17 the schema-free walk taking any SET order under a schema",
+      "old": "        if not set_of_ordered(tlv.children) and not (schema and tag_ordered(tlv.children)):\n",
+      "new": "        if not set_of_ordered(tlv.children) and not schema:\n",
+      "expects": "test_a_der_set_is_ordered_by_tag_not_by_its_octets",
+      "path": "bcir/asn1/der.py"
+    },
+    {
+      "label": "IF5-B18 the C walk taking any SET order under a schema",
+      "old": "        if (der == 1 ? (broken[depth] & 1u) != 0u : broken[depth] == 3u)\n",
+      "new": "        if (der == 1 && (broken[depth] & 1u) != 0u)\n",
+      "expects": "test_rails_agree_on_the_x690_worked_examples_and_malformed_input",
+      "path": "runtime/c/bcir_asn1.c"
+    },
+    {
+      "label": "IF5-B19 the oracle's DER out writing an open type's octets as given",
+      "old": "        bad = der_violations(tlv, schema=True)\n",
+      "new": "        bad = []\n",
+      "expects": "test_cgen_writes_der_as_the_oracle_does",
+      "path": "bcir/asn1/schema.py"
+    }
+  ]
+}

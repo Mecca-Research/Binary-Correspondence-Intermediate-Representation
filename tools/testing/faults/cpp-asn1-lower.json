@@ -9,6 +9,7 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_generated_modules",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_mutants",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_tree_is_the_oracles",
   "bcir.tests.test_cpp_asn1_lower:test_the_depth_bound_is_declared_where_it_falls",
@@ -280,6 +281,69 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "        if (t->k == TK::SetOf) sort_set_of(children);",
    "new": "        (void)0;"
+  },
+  {
+   "label": "AL39 an external set element's extension marker dropped",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        bool inner_ext = external_set_element(ename, label, rows);\n",
+   "new": "        bool inner_ext = (external_set_element(ename, label, rows), false);\n"
+  },
+  {
+   "label": "AL40 an object field of an object contributes no row",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        rows.push_back(owner->row(owner->settings_of(obj, label), governor, label));\n",
+   "new": ""
+  },
+  {
+   "label": "AL41 an object set field of an object contributes no row",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        bool extensible = owner->reparse_object_set(raw, label, governor, elements);\n",
+   "new": "        bool extensible = owner->reparse_object_set(raw, label, governor, elements);\n        elements.clear();\n"
+  },
+  {
+   "label": "AL42 a set in an imported class's syntax taken as empty",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!assignment->l1.empty() || assignment->f1 || body.empty() || body[0] != '{' || compact == \"{}\") {\n",
+   "new": "    if (true) {\n"
+  },
+  {
+   "label": "AL43 an open type behind CONTAINING left unbound",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (kind->k == TK::Primitive && kind->contains) {\n        const Ty *contains = self(self, kind->contains);\n",
+   "new": "      if (false) {\n        const Ty *contains = self(self, kind->contains);\n"
+  },
+  {
+   "label": "AL44 an open type in a SEQUENCE OF left unbound",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if ((kind->k == TK::SequenceOf || kind->k == TK::SetOf) && kind->element && kind->element->k != TK::Forward) {\n",
+   "new": "      if (false) {\n"
+  },
+  {
+   "label": "AL45 the inventory without its contents constraint",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (t->contains) {  // X.682 11: the contents constraint, which `constraint` does not hold\n",
+   "new": "        if (false) {\n"
+  },
+  {
+   "label": "AL46 an external reference read without its module",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      name += '.';\n      name += take().text;\n",
+   "new": "      name = S(take().text, m_);\n"
+  },
+  {
+   "label": "AL47 an object's field taken as the object",
+   "expects": "test_the_cpp_census_is_the_oracles_over_if3s_set_elements",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      e->t = T::ObjField;\n",
+   "new": ""
   }
  ]
 }

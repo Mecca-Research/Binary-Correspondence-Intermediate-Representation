@@ -388,7 +388,7 @@ def _typed_decode(kind, octets: bytes, strictness):
 
     tlv = decode_one(octets)
     if strictness is Strictness.DER:
-        require_der(tlv)
+        require_der(tlv, schema=True)
     return kind.decode(tlv, strictness=strictness)
 
 

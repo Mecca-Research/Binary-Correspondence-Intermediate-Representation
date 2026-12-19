@@ -832,9 +832,23 @@ static int oid_octets(emit_ctx *c, const uint8_t *text, size_t len, int measure_
     if (!have_digit) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
     arcs_seen++;
     if (arcs_seen == 1) {
+      /* X.690 8.19.4 NOTE: the first arc is 0, 1 or 2. Past it, 40 * first + second reads back
+       * as another identifier (3.1 as 2.41), the oracle's values.encode_oid refuses it, and so
+       * does this. */
+      if (arc > 2u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       first = arc;
     } else {
-      uint32_t value = (arcs_seen == 2) ? (40u * first + arc) : arc;
+      uint32_t value;
+      if (arcs_seen == 2) {
+        /* Under arc 0 or 1 the second arc is 0..39 (8.19.4 NOTE); under arc 2 the combined
+         * subidentifier must still fit 32 bits. `40u * first + arc` wrapped silently: 2.4294967295
+         * came out as 06 01 4f, another identifier (found by IF-3's differential). */
+        if ((first < 2u && arc > 39u) || arc > 0xFFFFFFFFu - 40u * first)
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+        value = 40u * first + arc;
+      } else {
+        value = arc;
+      }
       uint32_t rest = value;
       uint8_t group[5];
       int n = 0, k;
@@ -1844,6 +1858,56 @@ typedef struct oer_frame {
 
 /* One pass on an explicit stack, where it had recursed per constructed value (R18): a frame per open SEQUENCE or
  * SEQUENCE OF, one per depth; a CHOICE's alternative takes the CHOICE's place. A 0 from anywhere is the pass's 0. */
+static int per_int_magnitude(emit_ctx *c, const uint8_t *data, size_t len, int *negative,
+                             uint64_t *magnitude);
+static int per_compare(int a_neg, uint64_t a_mag, int b_neg, uint64_t b_mag);
+
+/* X.696 10 and 11: the value an OER encoding is shaped by -- an INTEGER inside its effective
+ * value bounds (the extensible ones excluded, as `value_low`/`value_high` record them), a
+ * non-extensible ENUMERATED one of its enumerators -- emit.py's `_oer_hold`, as oer.py's
+ * `_value_violation`. This wrote 21 as `INTEGER (10..20)` and 3 as a three-item ENUMERATED,
+ * octets the oracle's OER decoder refuses. */
+static int oer_hold(emit_ctx *c, const bcir_emit_node *node, const uint8_t *data, size_t len) {
+  int negative = 0;
+  uint64_t magnitude = 0;
+  if (node->kind == BCIR_EMIT_ENUMERATED) {
+    uint32_t k;
+    int64_t value;
+    if (node->extensible || node->enum_count == 0) return 1; /* none listed: no set to hold */
+    if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
+    if (magnitude > (negative ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX))
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    value = negative ? (int64_t)(0u - magnitude) : (int64_t)magnitude;
+    for (k = 0; k < node->enum_count; k++)
+      if (c->plan->enums[node->first_enum + k].number == value) return 1;
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  if (node->constraint < 0) return 1;
+  {
+    const bcir_emit_constraint *k = &c->plan->constraints[node->constraint];
+    if (!k->value_low.present && !k->value_high.present) return 1;
+    if (len == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+    /* A value past 64 bits is past every bound the plan can record, on its own side only:
+     * `INTEGER (0..MAX)` holds 2^70 (IF-3's differential found it refused). */
+    if (len > 9 || (len == 9 && data[0] != ((data[0] & 0x80u) ? 0xFFu : 0x00u)) ||
+        (len == 9 && data[0] == 0xFFu && data[1] == 0x00u && (data[2] | data[3] | data[4] |
+         data[5] | data[6] | data[7] | data[8]) == 0u)) {
+      int below = (data[0] & 0x80u) != 0u;
+      if (below ? k->value_low.present : k->value_high.present)
+        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      return 1;
+    }
+    if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
+    if (k->value_low.present &&
+        per_compare(negative, magnitude, k->value_low.negative, k->value_low.magnitude) < 0)
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    if (k->value_high.present &&
+        per_compare(negative, magnitude, k->value_high.negative, k->value_high.magnitude) > 0)
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  return 1;
+}
+
 static int oer_node(emit_ctx *c, uint32_t root) {
   oer_frame f[EMIT_FRAMES];
   uint32_t n = 0, node = root, depth = 0;
@@ -1871,6 +1935,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           unsigned width = 0;
           int is_signed = 1;
           if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          if (!oer_hold(c, node_p, data, byte)) return 0;
           oer_integer_form(c, node_p, &width, &is_signed);
           if (width != 0) {
             if (!oer_fixed_word(c, data, byte, width, is_signed)) return 0;
@@ -1878,9 +1943,12 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           }
           if (!is_signed) {
             /* 10.3 e) is UNSIGNED, and the stream carries the minimal SIGNED form -- which
-             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. */
-            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
+             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. A
+             * NEGATIVE value is the one whose signed form has its top bit set, so that is read
+             * before the zero is dropped: read after it, every value whose magnitude fills its
+             * top octet (128, 32768, 2^55) was refused as negative (IF-3's differential). */
             if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
           }
           put_oer_length(c, byte);
           put_bytes(c, data, byte);
@@ -1894,6 +1962,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
            * enumerated ever encoded through this plan. */
           if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
           if (byte == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+          if (!oer_hold(c, node_p, data, byte)) return 0;
           if (byte == 1 && data[0] < 0x80u) { put(c, data[0]); break; }      /* 11.3 */
           if (byte > 0x7Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);       /* 11.4 */
           put(c, (uint8_t)(0x80u | byte));
@@ -2177,6 +2246,10 @@ static int per_int_magnitude(emit_ctx *c, const uint8_t *data, size_t len, int *
     /* Two's complement to magnitude, within the width the octets actually occupy. */
     uint64_t mask = (len >= 8) ? 0xFFFFFFFFFFFFFFFFull : ((1ull << (8u * len)) - 1u);
     value = ((~value) & mask) + 1u;
+    /* -2^64 (`FF` and eight zero octets) has a magnitude one past uint64_t, which wrapped to
+     * 0: a constrained PER integer then wrote the offset of 0 for it, where the Python rail
+     * refuses the value. */
+    if (value == 0u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
   }
   *magnitude = value;
   return 1;
@@ -2245,6 +2318,25 @@ static void per_size_bounds(const emit_ctx *c, const bcir_emit_node *node, uint6
     *upper = k->root_size_high.magnitude;
   }
   *extensible = k->size_extensible;
+}
+
+/* 11.9.1 with 16.6, 17.3, 20.4 and 30.4, per.py's `_size_extension_bit` and emit.py's `_per_size_hold`: the count held
+ * to the SIZE's own root -- an extensible SIZE writes its bit, zero inside the root and one outside it, and then reads
+ * as unconstrained; a count outside a SIZE with no marker is refused -- and then the length's range made one 11.9 can
+ * use: an upper bound at or past 64K is none (11.9.3.3's constrained form is for one below it). This passed every
+ * upper bound to the constrained form, so `SIZE (0..65536)` wrote a 17-bit length where the oracle writes the
+ * unconstrained one; and it held no count below the lower bound on the unconstrained path. */
+static int per_size_hold(emit_ctx *c, uint64_t count, uint64_t *lower, int *has_upper, uint64_t *upper,
+                         int extensible) {
+  int inside = count >= *lower && (!*has_upper || count <= *upper);
+  if (extensible) {
+    put_bit(c, inside ? 0 : 1);
+    if (!inside) { *lower = 0; *has_upper = 0; }
+  } else if (!inside) {
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  if (*has_upper && *upper >= PER_64K) *has_upper = 0;
+  return 1;
 }
 
 /* 23.2's sort key for one CHOICE alternative: its outer tag, class first. An untagged alternative uses its type's own
@@ -2338,6 +2430,12 @@ typedef struct per_payload {
   unsigned char_bits;       /* 30.5's bits per character */
   const uint8_t *char_map;  /* 30.5.4 b)'s renumbering, or null for the natural code */
   unsigned char_map_len;
+  /* The natural code's check: the type's range, then the effective alphabet when there is one
+   * (a PrintableString's 74 characters, a FROM constraint's) -- per.py's `char_code`. The
+   * natural path checked neither, so a VisibleString carried DEL and a PrintableString `!`. */
+  unsigned char_low, char_high;
+  const uint8_t *alphabet;
+  unsigned alphabet_len;
   int align_chars;          /* 30.5.6/30.5.7's alignment decision, made by the caller */
 } per_payload;
 
@@ -2359,6 +2457,14 @@ static int per_emit_payload(emit_ctx *c, const per_payload *pay, uint64_t start,
         if (pay->char_map[k] == pay->data[i]) { found = k; break; }
       if (found == pay->char_map_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       value = found;
+    } else {
+      if (value < pay->char_low || value > pay->char_high) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      if (pay->alphabet) {
+        unsigned k;
+        for (k = 0; k < pay->alphabet_len; k++)
+          if (pay->alphabet[k] == pay->data[i]) break;
+        if (k == pay->alphabet_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      }
     }
     if (!put_bits(c, (uint64_t)value, pay->char_bits)) return 0;
   }
@@ -2429,11 +2535,12 @@ static int per_known_multiplier(uint32_t universal, unsigned *low, unsigned *hig
  * a) keeps the natural code value when it fits in `b` bits; b) renumbers the permitted
  * characters 0..N-1 in canonical order. Doing the fit test explicitly is what makes
  * IA5String cost 7 bits unaligned while a FROM("0".."9") alphabet costs 4. */
-static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, unsigned *bits,
-                          const uint8_t **map, unsigned *map_len) {
+static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, per_payload *pay) {
   unsigned low = 0, high = 0, count, widest = 0, i;
   const char *alphabet = 0;
   unsigned alphabet_len = 0;
+  unsigned *bits = &pay->char_bits, *map_len = &pay->char_map_len;
+  const uint8_t **map = &pay->char_map;
 
   *map = 0;
   *map_len = 0;
@@ -2449,6 +2556,10 @@ static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, unsigne
     alphabet_len = (unsigned)(sizeof(per_printable_alphabet) - 1u);
   }
 
+  pay->char_low = low;
+  pay->char_high = high;
+  pay->alphabet = (const uint8_t *)alphabet;
+  pay->alphabet_len = alphabet_len;
   count = alphabet ? alphabet_len : (high - low + 1u);
   *bits = bits_for_range((uint64_t)count);
   if (c->per_aligned && *bits) {
@@ -2602,11 +2713,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           per_payload pay;
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);                      /* 17.3 */
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;   /* 17.3, 11.9.1 */
           if (has_upper && lower == upper) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
             if (upper == 0) break;                        /* 17.5 */
@@ -2616,6 +2723,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           pay.kind = PER_PAY_OCTETS;
           pay.data = data;
           pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
           { if (!per_length_and_payload(c, count, lower, has_upper, upper, &pay)) return 0; break; }   /* 17.8 */
         }
         case BCIR_EMIT_STRING: {
@@ -2630,20 +2738,16 @@ static int per_node(emit_ctx *c, uint32_t root) {
             pay.kind = PER_PAY_OCTETS;
             pay.data = data;
             pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
             { if (!per_length_and_payload(c, count, 0, 0, 0, &pay)) return 0; break; }
           }
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            /* 30.4. The permitted ALPHABET still applies outside the root: 10.3.11 makes an
-             * extensible alphabet not PER-visible at all, and a non-extensible one is
-             * unaffected by a SIZE marker. */
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          /* 30.4. The permitted ALPHABET still applies outside the root: 10.3.11 makes an extensible alphabet not
+           * PER-visible at all, and a non-extensible one is unaffected by a SIZE marker. */
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;
           pay.kind = PER_PAY_CHARS;
           pay.data = data;
-          per_char_bits(c, node_p, &pay.char_bits, &pay.char_map, &pay.char_map_len);
+          per_char_bits(c, node_p, &pay);
           /* 30.5.6/30.5.7: align only when the whole field could exceed 16 bits. */
           pay.align_chars = (!has_upper) || (upper * pay.char_bits > 16u);
           if (has_upper && lower == upper && upper < PER_64K) {
@@ -2676,6 +2780,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
             pay.kind = PER_PAY_OCTETS;
             pay.data = body;
             pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
             { if (!per_length_and_payload(c, (uint64_t)size, 0, 0, 0, &pay)) return 0; break; }
           }
         }
@@ -2710,11 +2815,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           if (node_p->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
           if (!bound_elements(c, (uint32_t)node_p->element, count)) return 0;
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);                      /* 20.4 */
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;   /* 20.4, 11.9.1 */
           if (has_upper && lower == upper && upper < PER_64K) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);   /* 20.5: no determinant */
             stop = count;

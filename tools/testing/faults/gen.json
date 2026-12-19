@@ -1,0 +1,283 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_gen_regex:test_a_doubling_fragment_chain_is_refused_before_any_walk_of_it",
+  "bcir.tests.test_gen_automata:test_backup_bound_is_exact_and_tight",
+  "bcir.tests.test_gen_parser:test_budgets_are_limit_never_syntax",
+  "bcir.tests.test_gen_parser:test_dangling_else_is_refused_until_precedence_decides_it",
+  "bcir.tests.test_gen_lexer:test_encoding_is_reported_at_the_foreign_octet",
+  "bcir.tests.test_gen_regex:test_equivalent_spellings_share_one_normal_form",
+  "bcir.tests.test_gen_regex:test_every_refusal_names_its_reason",
+  "bcir.tests.test_gen_gir:test_every_semantic_change_moves_the_digest",
+  "bcir.tests.test_gen_lexer:test_gl11_random_splits_of_longer_inputs",
+  "bcir.tests.test_gen_gir:test_gl12_typed_linear_actions",
+  "bcir.tests.test_gen_gir:test_gl13_unicode_profiles_are_declared_refusals",
+  "bcir.tests.test_gen_automata:test_gl16_the_generators_own_budgets_refuse_cleanly",
+  "bcir.tests.test_gen_gir:test_gl1_identities",
+  "bcir.tests.test_gen_gir:test_gl2_references",
+  "bcir.tests.test_gen_automata:test_gl3_a_shadowed_rule_is_refused_with_its_shadow",
+  "bcir.tests.test_gen_parser:test_json_trees_are_the_values_python_reads",
+  "bcir.tests.test_gen_automata:test_minimization_is_minimal_and_language_preserving",
+  "bcir.tests.test_gen_lexer:test_modes_push_pop_and_replace",
+  "bcir.tests.test_gen_parser:test_nonassoc_makes_the_pair_a_syntax_error",
+  "bcir.tests.test_gen_parser:test_nullable_first_and_follow_on_the_textbook_grammar",
+  "bcir.tests.test_gen_parser:test_precedence_is_semantics_arithmetic_agrees_with_python",
+  "bcir.tests.test_gen_parser:test_reduce_reduce_and_unresolved_shift_reduce_are_refused",
+  "bcir.tests.test_gen_lexer:test_stale_windows_and_generations_are_refused",
+  "bcir.tests.test_gen_lexer:test_terminal_statuses_are_sticky_and_need_input_is_not",
+  "bcir.tests.test_gen_parser:test_the_analysis_refuses_what_no_strategy_can_serve",
+  "bcir.tests.test_gen_automata:test_the_dfa_scan_is_the_reference_scan",
+  "bcir.tests.test_gen_automata:test_the_partition_is_the_coarsest_refinement_with_canonical_ids",
+  "bcir.tests.test_gen_asn1_lexical:test_the_three_unusual_rules_case_by_case",
+  "bcir.tests.test_gen_lexer:test_token_bytes_reads_at_most_the_budget_from_a_tokens_start",
+  "bcir.tests.test_gen_cli:test_tokenize_and_parse_print_the_verdict"
+ ],
+ "faults": [
+  {
+   "label": "G-RX1 stacked repetition admitted",
+   "expects": "test_every_refusal_names_its_reason",
+   "path": "bcir/gen/regex.py",
+   "old": "        if pos < len(text) and text[pos] in \"*+?{\":\n            raise RegexError(pos, \"repetition operators do not stack",
+   "new": "        if False:\n            raise RegexError(pos, \"repetition operators do not stack"
+  },
+  {
+   "label": "G-RX2 alternation arms keep their written order",
+   "expects": "test_equivalent_spellings_share_one_normal_form",
+   "path": "bcir/gen/regex.py",
+   "old": "        ordered = [unique[k] for k in sorted(unique)]\n",
+   "new": "        ordered = list(unique.values())\n"
+  },
+  {
+   "label": "G-RX3 the inlined-size bound gone",
+   "expects": "test_a_doubling_fragment_chain_is_refused_before_any_walk_of_it",
+   "path": "bcir/gen/regex.py",
+   "old": "    if size > MAX_EXPANDED:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "G-GIR1 associativity outside the digest",
+   "expects": "test_every_semantic_change_moves_the_digest",
+   "path": "bcir/gen/gir.py",
+   "old": "            \"precedence\": [[p.assoc, list(p.names)] for p in self.precedence],\n",
+   "new": "            \"precedence\": [[list(p.names)] for p in self.precedence],\n"
+  },
+  {
+   "label": "G-GIR2 a body value used twice (GL12)",
+   "expects": "test_gl12_typed_linear_actions",
+   "path": "bcir/gen/gir.py",
+   "old": "    if len(refs) != len(set(refs)):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "G-GIR3 a token declared twice (GL1)",
+   "expects": "test_gl1_identities",
+   "path": "bcir/gen/gir.py",
+   "old": "        if t.name in seen:\n            raise GrammarError(\"GL1\", f\"`{t.name}` is declared twice\", t.line)\n",
+   "new": "        if False:\n            raise GrammarError(\"GL1\", f\"`{t.name}` is declared twice\", t.line)\n"
+  },
+  {
+   "label": "G-GIR4 an undeclared body symbol admitted (GL2)",
+   "expects": "test_gl2_references",
+   "path": "bcir/gen/gir.py",
+   "old": "            raise GrammarError(\"GL2\", f\"`{sym}` is neither a token nor a nonterminal\", p.line)\n",
+   "new": "            continue\n"
+  },
+  {
+   "label": "G-GIR5 a Unicode profile admitted before the database (GL13)",
+   "expects": "test_gl13_unicode_profiles_are_declared_refusals",
+   "path": "bcir/gen/notation.py",
+   "old": "            if enc in (\"UTF8\", \"UTF16\", \"UTF32\"):\n",
+   "new": "            if enc in ():\n"
+  },
+  {
+   "label": "G-A1 octet class ids not canonical",
+   "expects": "test_the_partition_is_the_coarsest_refinement_with_canonical_ids",
+   "path": "bcir/gen/automata.py",
+   "old": "    blocks.sort(key=lambda b: (b & -b).bit_length())\n",
+   "new": "    blocks.sort(key=lambda b: -(b & -b).bit_length())\n"
+  },
+  {
+   "label": "G-A2 the later-declared rule wins a tie",
+   "expects": "test_the_dfa_scan_is_the_reference_scan",
+   "path": "bcir/gen/automata.py",
+   "old": "    accept = tuple(min(kinds[k]) if kinds[k] else 0 for k in range(len(order)))\n",
+   "new": "    accept = tuple(max(kinds[k]) if kinds[k] else 0 for k in range(len(order)))\n"
+  },
+  {
+   "label": "G-A3 minimization ignores token kinds (GL15)",
+   "expects": "test_minimization_is_minimal_and_language_preserving",
+   "path": "bcir/gen/automata.py",
+   "old": "    block = list(dfa.accept)\n",
+   "new": "    block = [int(a != 0) for a in dfa.accept]\n"
+  },
+  {
+   "label": "G-A4 a shadowed rule admitted (GL3)",
+   "expects": "test_gl3_a_shadowed_rule_is_refused_with_its_shadow",
+   "path": "bcir/gen/automata.py",
+   "old": "            if rule.kind not in labelled:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "G-A5 the backup bound one short",
+   "expects": "test_backup_bound_is_exact_and_tight",
+   "path": "bcir/gen/automata.py",
+   "old": "            memo[s] = 1 + max((memo[t] for t in succ), default=0)\n",
+   "new": "            memo[s] = max((memo[t] for t in succ), default=0)\n"
+  },
+  {
+   "label": "G-A6 the subset construction's budget checked only when it is done (GL16)",
+   "expects": "test_gl16_the_generators_own_budgets_refuse_cleanly",
+   "path": "bcir/gen/automata.py",
+   "old": "                if len(order) >= limit:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "G-L1 shortest match",
+   "expects": "test_the_dfa_scan_is_the_reference_scan",
+   "path": "bcir/gen/lexer.py",
+   "old": "                if t.accept[nxt]:\n                    self.last_rule = t.accept[nxt]\n                    self.last_accept = self.cursor\n",
+   "new": "                if t.accept[nxt]:\n                    self.last_rule = t.accept[nxt]\n                    self.last_accept = self.cursor\n                    break\n"
+  },
+  {
+   "label": "G-L2 the token budget admits one more octet",
+   "expects": "test_token_bytes_reads_at_most_the_budget_from_a_tokens_start",
+   "path": "bcir/gen/lexer.py",
+   "old": "                if self.cursor - self.token_begin >= limits[\"token_bytes\"]:\n",
+   "new": "                if self.cursor - self.token_begin > limits[\"token_bytes\"]:\n"
+  },
+  {
+   "label": "G-L3 ENCODING reported at the token's start",
+   "expects": "test_encoding_is_reported_at_the_foreign_octet",
+   "path": "bcir/gen/lexer.py",
+   "old": "                    return self._fail(Status.ENCODING, self.cursor)\n",
+   "new": "                    return self._fail(Status.ENCODING, self.token_begin)\n"
+  },
+  {
+   "label": "G-L4 a window may drop the token in progress (GL11)",
+   "expects": "test_gl11_random_splits_of_longer_inputs",
+   "path": "bcir/gen/lexer.py",
+   "old": "        return self.token_begin if self.state else self.cursor\n",
+   "new": "        return self.cursor\n"
+  },
+  {
+   "label": "G-L5 a terminal status is not sticky",
+   "expects": "test_terminal_statuses_are_sticky_and_need_input_is_not",
+   "path": "bcir/gen/lexer.py",
+   "old": "        if self.status not in (Status.OK, Status.NEED_INPUT):\n            return self.status, None\n",
+   "new": "        if False:\n            return self.status, None\n"
+  },
+  {
+   "label": "G-L6 one push past mode_depth",
+   "expects": "test_modes_push_pop_and_replace",
+   "path": "bcir/gen/lexer.py",
+   "old": "                if len(self.stack) >= limits[\"mode_depth\"]:\n",
+   "new": "                if len(self.stack) > limits[\"mode_depth\"]:\n"
+  },
+  {
+   "label": "G-L7 any generation accepted (STALE)",
+   "expects": "test_stale_windows_and_generations_are_refused",
+   "path": "bcir/gen/lexer.py",
+   "old": "        if (self.generation if generation is None else generation) != self.generation:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "G-P1 FOLLOW drops a nullable symbol's trailer",
+   "expects": "test_nullable_first_and_follow_on_the_textbook_grammar",
+   "path": "bcir/gen/analysis.py",
+   "old": "                trailer = trailer | first[s] if s in nullable else set(first[s])\n",
+   "new": "                trailer = set(first[s])\n"
+  },
+  {
+   "label": "G-P2 a derivation cycle that consumes nothing admitted (GL10)",
+   "expects": "test_the_analysis_refuses_what_no_strategy_can_serve",
+   "path": "bcir/gen/analysis.py",
+   "old": "    if cycles:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "G-P3 the lower precedence wins",
+   "expects": "test_precedence_is_semantics_arithmetic_agrees_with_python",
+   "path": "bcir/gen/lr.py",
+   "old": "            if rule[0] > tok[0]:\n",
+   "new": "            if rule[0] < tok[0]:\n"
+  },
+  {
+   "label": "G-P4 left and right exchanged",
+   "expects": "test_precedence_is_semantics_arithmetic_agrees_with_python",
+   "path": "bcir/gen/lr.py",
+   "old": "                verdict = {\"left\": \"reduce\", \"right\": \"shift\", \"nonassoc\": \"error\"}[tok[1]]\n",
+   "new": "                verdict = {\"left\": \"shift\", \"right\": \"reduce\", \"nonassoc\": \"error\"}[tok[1]]\n"
+  },
+  {
+   "label": "G-P5 nonassoc reduces",
+   "expects": "test_nonassoc_makes_the_pair_a_syntax_error",
+   "path": "bcir/gen/lr.py",
+   "old": "                verdict = {\"left\": \"reduce\", \"right\": \"shift\", \"nonassoc\": \"error\"}[tok[1]]\n",
+   "new": "                verdict = {\"left\": \"reduce\", \"right\": \"shift\", \"nonassoc\": \"reduce\"}[tok[1]]\n"
+  },
+  {
+   "label": "G-P6 reduce/reduce takes the earlier production (GL5)",
+   "expects": "test_reduce_reduce_and_unresolved_shift_reduce_are_refused",
+   "path": "bcir/gen/lr.py",
+   "old": "            if len(prods) > 1 or (row[col] and decode(row[col])[0] == ACCEPT):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "G-P7 an unresolved shift/reduce shifts (GL5)",
+   "expects": "test_dangling_else_is_refused_until_precedence_decides_it",
+   "path": "bcir/gen/lr.py",
+   "old": "            if tok is None or rule is None:\n",
+   "new": "            if tok is None or rule is None:\n                continue\n            if False:\n"
+  },
+  {
+   "label": "G-P8 the stack budget reported as SYNTAX",
+   "expects": "test_budgets_are_limit_never_syntax",
+   "path": "bcir/gen/parser.py",
+   "old": "                if len(self.states) - 1 >= t.limits[\"stack_depth\"]:\n                    return self._fail(Status.LIMIT, token.begin)\n                self.states.append(x)\n",
+   "new": "                if len(self.states) - 1 >= t.limits[\"stack_depth\"]:\n                    return self._fail(Status.SYNTAX, token.begin)\n                self.states.append(x)\n"
+  },
+  {
+   "label": "G-P9 append prepends",
+   "expects": "test_json_trees_are_the_values_python_reads",
+   "path": "bcir/gen/parser.py",
+   "old": "    node.children.extend(children)\n",
+   "new": "    node.children[:0] = children\n"
+  },
+  {
+   "label": "G-P10 a span costs no record",
+   "expects": "test_budgets_are_limit_never_syntax",
+   "path": "bcir/gen/parser.py",
+   "old": "        if not isinstance(v, Node):\n            if records >= budget:\n",
+   "new": "        if False:\n            if records >= budget:\n"
+  },
+  {
+   "label": "G-M3 an encoded surrogate admitted in a JSON string",
+   "expects": "test_encoding_is_reported_at_the_foreign_octet",
+   "path": "bcir/gen/grammars/json.bgr",
+   "old": "                    | \"\\xed\" [\\x80-\\x9f] [\\x80-\\xbf];\n",
+   "new": "                    | \"\\xed\" [\\x80-\\xbf] [\\x80-\\xbf];\n"
+  },
+  {
+   "label": "G-M4a a `--` comment that runs past the next `--`",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "    skip LINE_COMMENT = \"--\" ([^\\n\\-] | \"-\" [^\\n\\-])* (\"--\" | \"-\")?;\n",
+   "new": "    skip LINE_COMMENT = \"--\" [^\\n]*;\n"
+  },
+  {
+   "label": "G-M4b block comments that do not nest",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "        skip BLOCK_NEST  = \"/*\" -> push(BLOCK);\n",
+   "new": ""
+  },
+  {
+   "label": "G-CLI1 a rejected input exits 0",
+   "expects": "test_tokenize_and_parse_print_the_verdict",
+   "path": "bcir/gen/__main__.py",
+   "old": "        return 0 if status == Status.COMPLETE else 1\n    if c.parse is None:",
+   "new": "        return 0\n    if c.parse is None:"
+  }
+ ]
+}

@@ -80,6 +80,7 @@ from .codec import NULL, Strictness, require_null
 from .schema import (
     Asn1Type,
     Choice,
+    Contained,
     Component,
     Module,
     OpenType,
@@ -91,6 +92,8 @@ from .schema import (
     SetOf,
     _resolve_open_type,
     through,
+    unknown_components,
+    holds_default,
 )
 
 # X.680 §25.1: a version bracket's members are each their own XML element (`flat_components`).
@@ -98,7 +101,7 @@ from .schema import bracket_violation
 from .schema import flat_components as _flatten
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import decode_one, encode_tlv
-from .values import BitString, is_ascii_digits, is_number_form
+from .values import BitString, is_ascii_digits, is_number_form, padding_set, time_violation
 
 #: §40.2 — the object identifiers that name these encoding rules.
 BASIC_XER_OID: tuple[int, ...] = (2, 1, 5, 0)
@@ -403,6 +406,15 @@ def canonical_realnumber(value: float) -> str:
     return ("-" + body) if value < 0 else body  # §9.2.5: no "+"
 
 
+def _hold_time(kind, universal: int, text: str) -> str:
+    """X.680 46.3/47.3: XER carries a time as its value notation, and held it to nothing on
+    either side -- `991331235959Z` was read and written, while the octet rails refused it."""
+    problem = time_violation(universal, text)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
+    return text
+
+
 def _canonical_time(text: str, universal: int) -> str:
     """§9.10/§9.11 — the canonical spelling of a GeneralizedTime or UTCTime.
 
@@ -562,6 +574,14 @@ def _xml_value(
     if isinstance(kind, Choice):
         return _choice_value(kind, value, rules, names)
     if isinstance(kind, OpenType):
+        if isinstance(value, Contained):  # the typed value, as every rule writes it (IF-4g)
+            contained = kind.resolve(_governing_context(kind, context))
+            if contained is None:
+                raise Asn1Error(
+                    f"{kind.name}: a Contained value names no type -- the open type's table "
+                    f"selects no single row (X.682 10.19-10.21)"
+                )
+            return _typed(xml_type_name(contained, names), contained, value.value, rules, names)
         if not isinstance(value, (bytes, bytearray)):
             raise Asn1Error(
                 f"{kind.name}: an open type value is the contained value's complete "
@@ -610,6 +630,7 @@ def _primitive_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+        _hold_time(kind, universal, value)
         if rules is XerRules.CANONICAL:
             return _canonical_time(value, universal)
         return escape_xmlcstring(value)
@@ -688,6 +709,8 @@ def _bitstring_value(kind: Primitive, value, rules: XerRules, names: XerTypeName
         return _contained_typed(kind, bytes(value.octets), rules, names)
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    if padding_set(value):
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.690 11.2.1)")
     # X.680 §12.11's `xmlbstring`, with no white-space (§9.1.2/§9.3.1).
     return "".join(str(value[index]) for index in range(value.bit_length))
 
@@ -722,10 +745,9 @@ def _components_value(kind, value, rules: XerRules, names: XerTypeNames | None) 
     if not isinstance(value, dict):
         raise Asn1Error(f"{kind.name}: expected a dict, got {type(value).__name__}")
     components = _ordered(kind, rules)
-    known = {comp.name for comp in components}
-    unknown = {name for name in value if name not in known and not name.endswith(".resolved")}
+    unknown = unknown_components(components, value)
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown component(s) {sorted(unknown)}")
+        raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
     violation = bracket_violation(kind.name, kind.components, value)
     if violation:
         raise Asn1Error(violation)
@@ -735,7 +757,7 @@ def _components_value(kind, value, rules: XerRules, names: XerTypeNames | None) 
             item = value[comp.name]
             # §9.5/§9.6.3 invert X.690 §11.5: a component holding its DEFAULT is present
             # under CXER, and omitted under BASIC exactly as DER omits it.
-            if comp.has_default and item == comp.default and rules is XerRules.BASIC:
+            if holds_default(comp, item) and rules is XerRules.BASIC:
                 continue
         elif comp.has_default:
             if rules is not XerRules.CANONICAL:
@@ -1272,10 +1294,14 @@ def _decode_primitive(
         return _parse_hex(reader, reader.read_plain_text(name))
 
     if universal in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-        return _parse_oid(reader, reader.read_plain_text(name))
+        # An `Oid` or `RelativeOid`, the value model's on every rail (see per.py's decoder).
+        from .codec import Oid, RelativeOid
+
+        arcs = _parse_oid(reader, reader.read_plain_text(name))
+        return (Oid if universal == Universal.OBJECT_IDENTIFIER else RelativeOid)(arcs)
 
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
-        return reader.read_plain_text(name)
+        return _hold_time(kind, universal, reader.read_plain_text(name))
 
     if universal in _TIME_UNIVERSALS:
         return reader.read_plain_text(name)

@@ -662,9 +662,11 @@ def test_the_directed_field_tables_read_the_constraint_the_plan_records():
         "0400000100000000"  # ssp: optional, length-prefixed (14.2)
         "0000010000000000"  # n: unconstrained, variable-size signed (10.4 e)
     )
+    # `ssp` carries its SIZE whole -- `lb` 1 and, under CONSTRAINED, `ub` 31 -- beside 11.9.3.3's
+    # constrained-length bound in the `fixed` slot, so the decoder holds the SIZE on every form.
     assert (
         per_fields_for(plan)
-        == "0:2:0:255:0:0,0:2:-300:300:0:0,3:0:0:0:32:0,4:0:1:0:31:1,0:0:0:0:0:0"
+        == "0:2:0:255:0:0,0:2:-300:300:0:0,3:0:0:0:32:0,4:2:1:31:31:1,0:0:0:0:0:0"
     )
     if not native_available():
         return

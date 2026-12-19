@@ -1,0 +1,20 @@
+{
+  "case": "per-plan-aligned-short-string",
+  "class": "false rejection",
+  "unit": "harnesses/test_per_plan",
+  "fixed_in": "7cbfc5cc",
+  "stdin": [
+    "sequence b43480 1 0 1:0:0:0:0:0,3:0:0:0:2:0"
+  ],
+  "expect": {
+    "stdout": [
+      "OK 17 2 1:1:-1:0:0 1:0:-1:2:1"
+    ],
+    "exit": 0
+  },
+  "pre_fix": {
+    "path": "runtime/c/bcir_per_plan.c",
+    "old": "    out->bit_offset = here;\n",
+    "new": "    if (aligned && here % 8u != 0u) return BCIR_PER_MALFORMED;\n    out->bit_offset = here;\n"
+  }
+}

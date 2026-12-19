@@ -787,11 +787,7 @@ class Parser:
             elif self.at_punct("{"):
                 elements.append(tuple(self._parse_object_body(cls)))
             elif self.at("typereference") or self.at("identifier"):
-                name = self.take().text  # a defined object / object set
-                if self.at_punct("{"):  # X.683 §9.2 a parameterized one
-                    elements.append(ast.ParameterizedRef(name, self._actual_parameter_list()))
-                else:
-                    elements.append(name)
+                elements.append(self._set_element_reference())  # a defined object / object set
             else:
                 raise self.error(
                     "an object set element must be an object, a reference or '...' (X.681 12.3)"
@@ -800,6 +796,38 @@ class Parser:
                 break
         self.expect_punct("}")
         return elements, extensible
+
+    def _object_reference(self) -> str:
+        """A DefinedObject or DefinedObjectSet (X.681 §11.1, §12.1): a reference, or X.680
+        §14.6's external reference `modulereference.reference`, kept as `"Module.Name"` -- no
+        ASN.1 reference contains a dot, so the spelling is unambiguous and the lowerer resolves
+        it in the named module. The external form used to fail the set's body, and the
+        fallback recorded the set with neither its elements nor its extension marker: RFC
+        5911's `DigestAlgorithmSet ::= { CryptographicMessageSyntaxAlgorithms-2009.
+        MessageDigestAlgs, ... }` lowered as an EMPTY, INEXTENSIBLE set, so every CMS digest
+        algorithm's parameters admitted no value at all (found by IF-3's value checker)."""
+        name = self.take().text
+        if self.at_punct(".") and (
+            self.at("typereference", offset=1) or self.at("identifier", offset=1)
+        ):
+            self.take()
+            name = f"{name}.{self.take().text}"
+        return name
+
+    def _set_element_reference(self):
+        """An object set element written as a reference: a defined object or set (possibly
+        external, `_object_reference`), a parameterized one (X.683 §9.2), or an object field of
+        an object (X.681 §15, `obj.&field`)."""
+        name = self._object_reference()
+        if self.at_punct("{"):  # X.683 §9.2 a parameterized object (set)
+            return ast.ParameterizedRef(name, self._actual_parameter_list())
+        if self.at_punct(".") and self.peek(1).kind == "fieldreference":
+            fields = []
+            while self.at_punct(".") and self.peek(1).kind == "fieldreference":
+                self.take()
+                fields.append(self.take().text)
+            return ast.ObjectFieldRef(name, tuple(fields))
+        return name
 
     def _parse_table_constraint(self, class_name: str | None = None):
         """X.682 §10.3/§10.7, when the next tokens are `({ObjectSet} [{@...}])`.
@@ -874,11 +902,7 @@ class Parser:
             elif self.at_punct("{"):
                 elements.append(tuple(self._parse_object_body(cls)))
             elif self.at("typereference") or self.at("identifier"):
-                name = self.take().text
-                if self.at_punct("{"):  # X.683 §9.2 a parameterized object (set)
-                    elements.append(ast.ParameterizedRef(name, self._actual_parameter_list()))
-                else:
-                    elements.append(name)
+                elements.append(self._set_element_reference())
             else:
                 return None
             if self.at_word("UNION"):

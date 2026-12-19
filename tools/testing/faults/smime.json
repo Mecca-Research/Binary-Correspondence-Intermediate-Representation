@@ -1,0 +1,136 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_smime:_PYCA",
+  "bcir.tests.test_smime:test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+  "bcir.tests.test_smime:test_ci_runs_the_interop_gate",
+  "bcir.tests.test_smime:test_content_type_parameters_are_tokens_or_quoted_strings",
+  "bcir.tests.test_smime:test_envelopes_name_their_kind_and_open_for_their_recipient",
+  "bcir.tests.test_smime:test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+  "bcir.tests.test_smime:test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+  "bcir.tests.test_smime:test_transfer_encodings_are_held_to_their_alphabets"
+ ],
+ "faults": [
+  {
+   "label": "SM-1 bare LF left as it is",
+   "old": "    return re.sub(rb\"\\r\\n|\\r|\\n\", b\"\\r\\n\", data)\n",
+   "new": "    return data\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-2 a header line past 998 octets read",
+   "old": "        if len(line) > MAX_LINE:\n",
+   "new": "        if False:\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-3 a fold before any field read",
+   "old": "            if not fields:\n",
+   "new": "            if False:\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-4 a field name outside its set read",
+   "old": "        if not colon or not _FIELD_NAME.match(name):\n",
+   "new": "        if not colon:\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-5 a non-ASCII field read",
+   "old": "        raise MimeError(\"syntax\", \"a header field that is not US-ASCII (RFC 5322 \u00a72.2)\") from None\n",
+   "new": "        decoded = []\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-6 a field twice read as one",
+   "old": "        if len(found) > 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_header_fields_unfold_and_refuse_what_rfc_5322_forbids",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-7 a parameter twice read",
+   "old": "        if name in params:\n",
+   "new": "        if False:\n",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-8 an unterminated quoted value read",
+   "old": "            if i >= len(rest):\n",
+   "new": "            if False:\n",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-9 a boundary past 70 characters read",
+   "old": "    if not boundary or len(boundary) > 70 or boundary.endswith(\" \"):\n",
+   "new": "    if not boundary:\n",
+   "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-10 the CRLF before a delimiter given to the part",
+   "old": "    delimiter = b\"\\r\\n--\" + boundary.encode(\"ascii\")\n",
+   "new": "    delimiter = b\"--\" + boundary.encode(\"ascii\")\n",
+   "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-11 a multipart without its close delimiter read",
+   "old": "        if nxt < 0:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-13 a lower-case quoted-printable escape read",
+   "old": "                if len(pair) != 2 or not re.fullmatch(rb\"[0-9A-F]{2}\", pair):\n",
+   "new": "                if len(pair) != 2 or not re.fullmatch(rb\"[0-9A-Fa-f]{2}\", pair):\n",
+   "expects": "test_transfer_encodings_are_held_to_their_alphabets",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-14 a soft line break kept",
+   "old": "        if not soft and k < len(lines) - 1:\n",
+   "new": "        if k < len(lines) - 1:\n",
+   "expects": "test_transfer_encodings_are_held_to_their_alphabets",
+   "path": "bcir/smime/mime.py"
+  },
+  {
+   "label": "SM-15 a micalg naming another digest accepted",
+   "old": "        if micalg not in wanted:\n",
+   "new": "        if False:\n",
+   "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-16 a multipart/signed of another protocol read",
+   "old": "        if protocol not in (\"application/pkcs7-signature\", \"application/x-pkcs7-signature\"):\n",
+   "new": "        if False:\n",
+   "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-17 the signed part taken decoded rather than as it stands",
+   "old": "content=content.raw,",
+   "new": "content=content.body,",
+   "expects": "test_signed_messages_verify_in_both_forms_and_refuse_every_change",
+   "path": "bcir/smime/smime.py"
+  },
+  {
+   "label": "SM-18 an smime-type that names other content accepted",
+   "old": "        elif kind != found:\n",
+   "new": "        elif False:\n",
+   "expects": "test_envelopes_name_their_kind_and_open_for_their_recipient",
+   "path": "bcir/smime/smime.py"
+  }
+ ]
+}

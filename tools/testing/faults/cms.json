@@ -1,0 +1,130 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cms:_PYCA",
+  "bcir.tests.test_cms:test_a_request_proves_possession_of_its_key",
+  "bcir.tests.test_cms:test_a_signed_message_verifies_attached_and_detached_and_names_its_provider",
+  "bcir.tests.test_cms:test_a_signer_found_by_its_key_identifier_and_its_path_checked",
+  "bcir.tests.test_cms:test_ci_runs_the_interop_gate_with_openssl_required",
+  "bcir.tests.test_cms:test_envelopes_open_for_each_recipient_and_fail_uniformly",
+  "bcir.tests.test_cms:test_every_change_to_content_attributes_or_parameters_is_detected",
+  "bcir.tests.test_cms:test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
+  "bcir.tests.test_cms:test_syntax_only_and_verified_results_are_reported_apart"
+ ],
+ "faults": [
+  {
+   "label": "CM-1 signed attributes read though not DER",
+   "old": "    if canonical != der:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-2 a signed attribute read twice",
+   "old": "        if key in out:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-3 the messageDigest unchecked",
+   "old": "if bytes(_value(\"MessageDigest\", md[0])) != digest:",
+   "new": "if False:",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-4 the contentType attribute unchecked",
+   "old": "if oid(_value(\"ContentType\", ct[0])) != message.content_type:",
+   "new": "if False:",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-5 a digest outside digestAlgorithms used",
+   "old": "if DIGEST_OIDS[signer.digest] not in message.digest_algorithms:",
+   "new": "if False:",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-6 the provider's verdict skipped",
+   "old": "        record = provider.verify(name, cert.key.key, signed, signer.signature, salt_length=salt)\n",
+   "new": "        record = None\n",
+   "expects": "test_syntax_only_and_verified_results_are_reported_apart",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-7 any certificate taken for the signer",
+   "old": "            if cert.issuer.matches(name) and cert.serial == serial:\n",
+   "new": "            if True:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-8 the signer's path unchecked",
+   "old": "        if not chain.valid:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_signer_found_by_its_key_identifier_and_its_path_checked",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-9 a SignerInfo's version unchecked",
+   "old": "        if int(si[\"version\"]) != expected_version:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-10 content offered twice accepted",
+   "old": "    if message.content is not None and content is not None:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-11 a detached signature without content read",
+   "old": "    if data is None:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_signed_message_verifies_attached_and_detached_and_names_its_provider",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CE-1 a failure to open told apart from another",
+   "old": "return CmsError(\"decrypt\", \"the message does not open with this recipient's key\")",
+   "new": "return CmsError(\"syntax\", \"the message does not open with this recipient's key\")",
+   "expects": "test_envelopes_open_for_each_recipient_and_fail_uniformly",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "CE-2 a KEK recipient taken for another",
+   "old": "            if bytes(ri[\"kekid\"][\"keyIdentifier\"]) != recipient.key_id:\n",
+   "new": "            if False:\n",
+   "expects": "test_envelopes_open_for_each_recipient_and_fail_uniformly",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "CE-3 a key-transport recipient taken for another",
+   "old": "                named = (\n                    x509._name(rid[\"issuer\"]).matches(cert.issuer)\n                    and int(rid[\"serialNumber\"]) == cert.serial\n                )\n",
+   "new": "                named = True\n",
+   "expects": "test_envelopes_open_for_each_recipient_and_fail_uniformly",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "CK-1 an RSA key whose CRT values are not its primes' read",
+   "old": "    if (\n        p * q != n\n        or int(v[\"exponent1\"]) != d % (p - 1)\n        or int(v[\"exponent2\"]) != d % (q - 1)\n        or int(v[\"coefficient\"]) != pow(q, -1, p)\n    ):\n",
+   "new": "    if False:\n",
+   "expects": "test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
+   "path": "bcir/cms/keys.py"
+  },
+  {
+   "label": "CK-2 a request whose signature fails read",
+   "old": "    except CryptoError as exc:\n        return Request(subject, key, None, attributes, \"signature\"",
+   "new": "    except KeyError as exc:\n        return Request(subject, key, None, attributes, \"signature\"",
+   "expects": "test_a_request_proves_possession_of_its_key",
+   "path": "bcir/cms/keys.py"
+  }
+ ]
+}

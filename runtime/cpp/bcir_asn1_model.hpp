@@ -1105,7 +1105,7 @@ enum class A : std::uint8_t {
   ParameterizedAssignment, ParameterizedRef, ContentsConstraint, UserConstraint, TableConstraint, BracedActual,
   ObjectSetSpec, PreLowered, SequenceOfType, SetOfType, ComponentNode, SelectionType, ComponentsOf, ExtensionMarker,
   ExtensionGroup, SequenceType, SetType, ChoiceType, TypeAssignment, ValueAssignment, SymbolsFromModule, ModuleNode,
-  Constraint,
+  Constraint, ObjectFieldRef,
 };
 
 // What a dummy reference stands for (X.683 8.3-8.4), and a PreLowered actual's kind.
@@ -1134,7 +1134,7 @@ inline const char *pk_name(PK k) {
 //   PreLowered s(kind) s2(key) payload tag | SequenceOfType/SetOfType c1 s?h1 | ComponentNode s c1 f1 c2 f2 |
 //   SelectionType s c1 | ComponentsOf c1 | ExtensionGroup l1 | SequenceType/SetType/ChoiceType l1 |
 //   TypeAssignment s c1 | ValueAssignment s c1 c2 | SymbolsFromModule ss s c1 s2?h2 s3?h3 |
-//   ModuleNode s c1 s2 f1 l1 ss?hss l2 | Constraint con
+//   ModuleNode s c1 s2 f1 l1 ss?hss l2 | Constraint con | ObjectFieldRef s ss
 struct LNode : Obj {
   LNode(A kind, Mem *m) : k(kind), s(m), s2(m), s3(m), s4(m), n(m), l1(m), l2(m), l3(m), ss(m), tag_num(m) {}
   A k;
@@ -1454,6 +1454,11 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::Name, pool);
       n->s = x->a;
       return n;
+    case T::ObjField:
+      n = lnode(A::ObjectFieldRef, pool);
+      n->s = x->a;
+      for (const S &f : x->ss) n->ss.push_back(f);
+      return n;
     case T::ActBraced:
       n = lnode(A::BracedActual, pool);
       n->s = x->a;
@@ -1673,6 +1678,9 @@ inline void put_key(S &out, const LNode *x) {
       open("OpenTypeValue"), key_node(out, "type", x->c1), comma(), key_node(out, "value", x->c2);
       break;
     case A::FieldValue: open("FieldValue"), key_str(out, "object", x->s), comma(), key_strs(out, "fields", x->ss); break;
+    case A::ObjectFieldRef:
+      open("ObjectFieldRef"), key_str(out, "object", x->s), comma(), key_strs(out, "fields", x->ss);
+      break;
     case A::TypeRef: open("TypeRef"), key_str(out, "name", x->s), comma(), key_str(out, "module", x->s2, x->h2); break;
     case A::Builtin:
       open("Builtin"), key_str(out, "name", x->s), comma(), key_list(out, "named", x->l1), comma(),
