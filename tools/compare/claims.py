@@ -11,8 +11,10 @@ encoding, or for asn1c the same rule, whose octets are BCIR's own. BCIR's other 
 record, never comparators a claim names.
 
 Metrics: `size` (exact octets; BCIR's reference rule against the comparator), `decode` (decode and
-full consumption, timed as a whole process: the only metric §4.3's third condition admits for a time
-claim), and `encode` (inside the driver: recorded, never claimed).
+full consumption, timed as a whole process), `select` (selected-field access: one field of every
+element after whatever decode the format needs, timed as a whole process; decode and select are the
+metrics §4.3's third condition admits for a time claim), and `encode` (inside the driver: recorded,
+never claimed).
 
   claims.py --jobs X64_JOB_ID ARM64_JOB_ID --out docs/research/RECORD.md
   claims.py --logs x64.log arm64.log --out RECORD.md
@@ -205,8 +207,9 @@ the dataset's fold and writes its value tape back (same work, §4.3's first cond
 encoding's octets against BCIR's reference rule for the dataset (its smallest encoding; for asn1c,
 the same rule, whose octets equal BCIR's); `decode` is decode and full consumption timed as a whole
 process, in paired rounds with an A/A control (`bcir/compare/stats.py`); `encode` is timed inside
-the driver, so it is recorded and never claimed (§4.3's third condition). §4.2's selected-field
-access, a separate task, is not measured in this record.""",
+the driver, so it is recorded and never claimed (§4.3's third condition). `select` is §4.2's
+selected-field access, a task of its own: one field of every element (`bcir.compare.schema.SELECT`),
+read after whatever decode the format needs, timed as a whole process the same way.""",
     "s1ap": """**What was measured.** §4.2's telecom control plane: S1AP (3GPP TS 36.413 v14.4.0, from
 asn1c's pinned checkout, never vendored), `bcir/compare/telecom.py` in `tools/compare/compare.py`.
 The tape, pinned by digest, is nine nextepc APER captures and 2,000 messages from IF-3's generator
