@@ -776,6 +776,13 @@ failure (L15).
 
 ### SLM-1 — the record interface and `bcir.byte_bpe.v2`
 
+Begin once the [UC-8b native port](../docs/research/BCIR_UNICODE_NATIVE_UC8.md) merges.
+Freeze the UC-8b receipts for the §7 controls while UC-9 and database
+work proceed separately. Run the unchanged Python pipeline first. For a
+native comparison require the same corpus, merges, IDs, batches and spans
+before changing a feature or architecture. The port times preprocessing
+only. The raw-to-normalized alignment proof still belongs to SLM-1.
+
 `UnicodeRecordInterface` in `bcir/kbcir/sequence_interfaces.py`: strict UTF-8
 through `encode_raw_sequence`, NFC by the generation's tables, record lookup in
 `records.der`, scalar-aligned BPE under the v2 record profile, one feature row per

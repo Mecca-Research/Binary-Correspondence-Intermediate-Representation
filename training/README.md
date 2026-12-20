@@ -52,7 +52,8 @@ IDNA engine, Punycode, status postings and mapping projections.
 v2 and lexical revision 2 to Unicode 17 in the installed package.
 [UC-8a](UNICODE_LANGREF.md#12-der-character-records) adds DER records.
 [UC-8b](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries) adds streaming
-grapheme and word segmentation. SLM-1 is the next step.
+grapheme and word segmentation. The [native compiler and test instructions](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
+cover UC-1 through UC-8b. SLM-1 follows the native merge.
 The data is available for reference. The `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.

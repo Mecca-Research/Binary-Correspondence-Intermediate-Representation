@@ -218,6 +218,24 @@
     "bcir_train.c": {
       "verdict": "clean"
     },
+    "bcir_uc_bpe.c": {
+      "verdict": "clean"
+    },
+    "bcir_uc_catalog.c": {
+      "verdict": "clean"
+    },
+    "bcir_uc_idna.c": {
+      "verdict": "clean"
+    },
+    "bcir_uc_segment.c": {
+      "verdict": "clean"
+    },
+    "bcir_uc_source.c": {
+      "verdict": "clean"
+    },
+    "bcir_unicode.c": {
+      "verdict": "clean"
+    },
     "bcir_verify.c": {
       "verdict": "clean"
     },

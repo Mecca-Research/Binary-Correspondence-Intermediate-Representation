@@ -1,6 +1,8 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-19 · UC-1a through UC-8b implemented on #846. SLM-1 is next.**
+> **2026-12-19 · UC-1a through UC-8b implemented on #846.**
+> The [C/C++ compiler, results and follow-ups](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
+> cover the same profiles. SLM-1 starts after the port merges.
 > The [Unicode reference](UNICODE_LANGREF.md) governs the twelve profiles,
 > block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
 > and the engines for normalization, folding, collation, security, IDNA,
@@ -14,11 +16,9 @@
 > repository's: LangRef → generated evidence and implementation → current-state
 > audit → master roadmap → companion roadmaps (this one) → research notes.
 >
-> **Scope in the foundation phase (2026-11-08, `docs/BCIR_MASTER_ROADMAP.md`
-> §3.1): UC-1 to UC-8 run before the drivers resume. UC-9 to UC-11 are deferred
-> and interleave with the drivers afterwards.** Stopping at UC-7 would leave the
-> SLM blocked: UC-8 (the DER record and UAX #29) is the last slice that adds a
-> mechanism, and SLM-1 needs it. UC-9 to UC-11 add repertoire, not mechanisms.
+> **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
+> After native parity and merge, the database and UC-9 through UC-11
+> proceed by priority alongside experiments pinned to UC-8b.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures

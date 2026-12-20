@@ -899,6 +899,9 @@ jobs:
       - name: Unicode sources, block catalog and LangRef (offline)
         run: python3 training/tools/unicode/verify_unicode.py
 
+      - name: Compile native Unicode and compare C/C++ against the pinned Python oracle
+        run: python3 training/tools/unicode/verify_native.py
+
       # BCIR's hosted training contracts are tensor-framework free, so this
       # runner has them by checking out the repository: absence would be a
       # broken tree, not an expected local condition.

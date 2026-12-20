@@ -78,7 +78,9 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-8b implemented on #846. SLM-1 is next.**
+**UC-1a through UC-8b landed in #846.** The [C and C++ port](research/BCIR_UNICODE_NATIVE_UC8.md)
+keeps its pins. After the port merges, SLM-1 can test the architecture
+recipes independently of the next database and repertoire changes.
 The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
 is `g-10d1b427d12456d1` (`latin-v5`). Eleven manifests bind the 41-column
 catalog to the UCD, normalization, collation, security and IDNA inputs.
@@ -131,7 +133,8 @@ The raw and normalized offsets need independent witnesses.
 | UC-7 · implemented | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
 | UC-8a · implemented | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
 | UC-8b · implemented | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
-| **SLM-1 · next** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
+| [UC-1 through UC-8b native execution](research/BCIR_UNICODE_NATIVE_UC8.md) | Verified profiles → C11 tables and kernels, C++23 compiler and byte-pair fit | Compare full results, registry invalidation, both encoders, manifests and batches. Keep the Python control. |
+| **SLM-1 · after the native merge** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
 | SLM-2 | Generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
 | SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |
 | SLM-4 | Lookup → DER envelope | Replay against fixed inputs and reject altered pins. |
@@ -157,7 +160,10 @@ A ~50M test needs paired seeds, sufficient exposure, a memory budget, exact
 resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
-After UC-8 and SLM-7, resume the driver order and interleave:
+After the native merge, schedule database work and UC-9 onward by
+priority. Freeze the UC-8b input generation for independent SLM-1 controls.
+SLM-2 through SLM-5 retain their own dependencies. Driver work and later
+model experiments keep the master roadmap's order.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke
   spaces and a measured exact-vs-approximate decision, then full release
