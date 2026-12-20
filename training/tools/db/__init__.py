@@ -17,6 +17,7 @@ the catalog, and almost nothing they need from it overlaps:
                  columns of the ones it returns
     ingest       the canonical row order, what a part is, and which parts moved
                  -- `embed_chunks`, and anything else that rebuilds a derived set
+    sources      offline source revisions, policy decisions, replay and scoped catalog reads
     history      generations: publish, read, verify (`generations.py`, unchanged --
                  it was already exactly this shape)
 

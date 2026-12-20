@@ -50,6 +50,12 @@ shipped on main. Recheck the merged support matrix before using a provider.
 The comparison/JSON and registry work stays with IF-8–11. UC-1a imports
 none of those branch-only modules.
 
+The [later #838 checkpoint](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/2cfe3f6f23f187298b8516385401cccd5b374bca/docs/BCIR_INTERFACE_PHASE_ROADMAP.md)
+also records IF-10a. Recheck IF-11 before binding a BCIR-JSON provider
+and IF-24/25 before enabling hosted web ingestion. Local canonical JSON
+is an audit format for registry events. It makes no codec performance
+claim.
+
 Use the proposed [BENCH-1–4 program](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md)
 from [#842](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/842)
 for cross-format comparisons once its harness is available. Until then keep
@@ -79,7 +85,7 @@ of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
 **UC-1a through UC-8b landed in #846.** The [C and C++ port](research/BCIR_UNICODE_NATIVE_UC8.md)
-keeps its pins. After the port merges, SLM-1 can test the architecture
+landed in #850 with the same pins. SLM-1 can test the architecture
 recipes independently of the next database and repertoire changes.
 The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
 is `g-10d1b427d12456d1` (`latin-v5`). Eleven manifests bind the 41-column
@@ -134,8 +140,9 @@ The raw and normalized offsets need independent witnesses.
 | UC-8a · implemented | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
 | UC-8b · implemented | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
 | [UC-1 through UC-8b native execution](research/BCIR_UNICODE_NATIVE_UC8.md) | Verified profiles → C11 tables and kernels, C++23 compiler and byte-pair fit | Compare full results, registry invalidation, both encoders, manifests and batches. Keep the Python control. |
-| **SLM-1 · after the native merge** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
-| SLM-2 | Generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
+| **SLM-1 · independent** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
+| Data foundation extension | Distributed sources → one offline registry | Prove provenance, policy intersection, revocation, current catalog scope and historical replay. |
+| SLM-2 | Admitted generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
 | SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |
 | SLM-4 | Lookup → DER envelope | Replay against fixed inputs and reject altered pins. |
 | SLM-5 | Frozen hidden state → query projection | Check projection digest, alignment and exact reference. |
@@ -149,6 +156,42 @@ rollback. A missing corpus, zero cases or skipped required engine blocks the
 corresponding claim. The [Unicode verification commands](../training/UNICODE_LANGREF.md)
 run offline; no crawler, model weights or new service is needed.
 
+### Database delivery tracker
+
+This table sets the order across roadmaps as of 2026-12-20. SLM-1 runs
+independently on the frozen Latin generation. SLM-6 and SLM-7 keep their
+own dependencies. After each build, record the closing evidence in its row,
+move the single **next** marker forward and name that slice in the PR.
+Split a multi-build row into named substeps before starting it, including
+each script chosen for UC-9. Preserve the completed rows.
+Run `python3 training/tools/verify_database.py --sources-only` to check
+the handoff. The full gate also checks admission on the real chunk catalog.
+
+| Slice | State | Evidence or exit test |
+|---|---|---|
+| Data foundation extension | complete | [Registry contract](../training/TRAINING_LANGREF.md#source-registry) verified against a real catalog. The [fault sweep](../tools/testing/faults/database-sources.json) caught all 16 injected defects. The canonical fixture generation starts with `74f74a7005ddb690`. |
+| SLM-2 | next | Bind the admitted rows and source receipt to LookupRequest. Trip all six new rules. Hot and cool pricing must see the same legal plans. |
+| SLM-3 | queued | Prove exact sharded Q15 fusion around 65,536 rows on synthetic data. |
+| SLM-4 | queued | Replay DER LookupEnvelope with source, policy and catalog pins. Reject a substituted pin and noncanonical output. |
+| Initial offline RAG | queued | Cite exact spans from a file, download and saved web snapshot. Change a fact with fixed weights. Deny revoked sources and abstain without eligible evidence. |
+| UC-9 | queued | Add scripts individually. Measure segmentation, join coverage and retrieval drift against the frozen control. |
+| SLM-5 | queued | Compare a frozen Q8 query projection against the exact reference on admitted rows. |
+| AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
+| AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
+| AIS-3 | queued | Compare batches with individual requests. Prevent cache reuse across epochs or eligibility changes. |
+| AIS-4 | queued | Verify joins against a nested-loop reference and reject incompatible keys. |
+| UC-10 | queued | Repeat exact fusion on real Han radical and stroke spaces. Benchmark approximation against exact search before any adoption. |
+| UC-11 | queued | Reconcile the full Unicode 17 release and conformance counts. |
+| Online synchronization | queued | Qualify the web provider, refresh budgets, offline fallback and reproducible citations across page changes. |
+| Organizational federation | queued | Test authenticated identity, policy updates, revocation and deletion across replicas. |
+| Opt-in learning | queued | Bind approved revisions to model lineage. Prove withdrawal blocks reuse and demonstrate rollback. |
+
+The [database roadmap](../training/DATABASE_ROADMAP.md#one-interface-for-distributed-memory)
+defines memory roles and the online boundary. No offline step requires
+unmerged #838 code. Qualify BCIR-JSON, provider mappings and live transport
+against their own merged interface gates before using them. Driver, kernel,
+HAM and hardware tuning stay deferred.
+
 ## 4. Model selection and the next handoff
 
 The [SLM evidence table and experimental design](../training/SLM_ROADMAP.md#7-evaluation)
@@ -160,10 +203,9 @@ A ~50M test needs paired seeds, sufficient exposure, a memory budget, exact
 resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
-After the native merge, schedule database work and UC-9 onward by
-priority. Freeze the UC-8b input generation for independent SLM-1 controls.
-SLM-2 through SLM-5 retain their own dependencies. Driver work and later
-model experiments keep the master roadmap's order.
+Keep UC-8b fixed for independent SLM-1 controls. The tracker schedules
+the offline retrieval trial before expanding the repertoire. Driver work
+and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke
   spaces and a measured exact-vs-approximate decision, then full release

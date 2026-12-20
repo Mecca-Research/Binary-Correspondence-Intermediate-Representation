@@ -125,34 +125,40 @@ flowchart TD
     K --> L["Scalable model and accelerator packages"]
 ```
 
-After UART, two phases run before deep driver and kernel work, by the owner's direction. First
-the **interface phase** (§3.4): the ASN.1 compiler's backend, the peer notations and formats, the
-cryptographic standards and networking over hosted transports. Then the **foundation phase**: the hybrid database, the Unicode infrastructure and the small-language-model laboratory
-with its initial lessons (the corpus-side roadmaps under `training/`); the device order that
-follows is the driver roadmap's §5.6. §3.1 sizes the phase and §3.2 says what sends the work back
-to drivers.
+After UART, two tracks run before deep driver and kernel work. The
+**interface phase** (§3.4) covers the ASN.1 compiler backend, peer formats,
+cryptographic standards and hosted networking. The **foundation phase**
+(§3.1) covers the hybrid database, Unicode and the small-language-model
+laboratory. Offline builds can proceed concurrently. Consumers of new
+codecs or transports wait for the corresponding interface gates. §3.2
+and the driver roadmap's §5.6 govern the return to device work.
 
 The driver and ML programs share compiler, runtime, telemetry, artifact, and validation
 machinery. Neither may bypass the other's prerequisites: model acceleration needs real device
 packages; learned driver optimization needs stable direct behavior and trace identity.
 
-### 3.1 The foundation phase, sized (updated 2026-12-15)
+### 3.1 The foundation phase, sized (updated 2026-12-20)
 
 [Unified build order and acceptance gates](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
-PR #846 carries the offline Unicode slices alongside #838. They consume no
-unmerged interfaces. The protocol handoffs and phase exit stay the same.
+PRs #846 and #850 delivered the offline Unicode slices alongside #838.
+The data foundation extension also uses only merged interfaces.
 
 | Program | Ladder | Landed | Open |
 |---|---|---|---|
-| Hybrid database: the training catalog and retrieval rail ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)) | S1–S19 and the performance suite's P1–P4 | All of it: content-addressed sets behind generations, postings with exact joint statistics, sorted numeric indexes with zone maps, a ten-operator predicate language, a legality-first planner priced on the K_BCIR cost vector, the native Q15 top-k under a predicate mask, one transaction per publish, a stored derived column. The hybrid SQL/vector path already runs end to end. #846 adds the block and character declarations and a profile-bound character generation. | No second vector space per row, no exact fusion of two rankings, no sharding above the kernel's 65,536-row ceiling and no replayable lookup certificate. Those are SLM-2 to SLM-5. |
-| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-8b on #846: block lookup, a replayable 41-column catalog of 2,285 Latin-stage characters, normalization, folding, collation, confusables, identifier checks, nontransitional IDNA, Punycode and packaged tables for corpus and BPE v2 and lexical revision 2. DER records reconstruct all 41 columns. UAX #29 returns scalar and byte boundaries. | UC-9 through UC-11 deferred. |
+| Hybrid database: the training catalog and retrieval rail ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)) | S1–S19, P1–P4 and the data foundation extension | All of it: content-addressed sets behind generations, postings with exact joint statistics, sorted numeric indexes with zone maps, a ten-operator predicate language, a legality-first planner priced on the K_BCIR cost vector, the native Q15 top-k under a predicate mask, one transaction per publish, a stored derived column. The hybrid SQL/vector path already runs end to end. #846 adds the block and character declarations and a profile-bound character generation. The offline source registry binds revisions, user permissions and organization policy to catalog rows. | No second vector space per row, no exact fusion of two rankings, no sharding above the kernel's 65,536-row ceiling and no replayable lookup certificate. Those are SLM-2 to SLM-5. |
+| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-8b on #846: block lookup, a replayable 41-column catalog of 2,285 Latin-stage characters, normalization, folding, collation, confusables, identifier checks, nontransitional IDNA, Punycode and packaged tables for corpus and BPE v2 and lexical revision 2. DER records reconstruct all 41 columns. UAX #29 returns scalar and byte boundaries. | UC-9 follows the offline retrieval trial. UC-10 and UC-11 follow the first system integrations. |
 | Small-language-model laboratory ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md)) | SLM-1–SLM-13 | None of its slices. What it builds on has landed: the native decoder trainer (`runtime/c/bcir_decoder_train.c` over `bcir_tensor.c`) gives complete dense Llama/SwiGLU training in C, bit-identical at every thread count under declared GEMM, exponential, reduction and bf16 contracts. Around it: the NDT ladder of [`research/BCIR_TRAINING_ACCELERATION_ROADMAP.md`](research/BCIR_TRAINING_ACCELERATION_ROADMAP.md); the train rail (TRAIN-RAIL: the `BCIR-Corpus-860K` recipe trained on CI); the hosted stage pipeline; and BCIRQ8 → C inference parity. | Every slice. Nothing in `SLM-*` starts before UC-3, and SLM-1 needs UC-7 and UC-8. |
 
-**The phase's exit:** fifteen numbered milestones. Split them into independently
-testable PRs as the joint plan specifies. The [native Unicode pass](research/BCIR_UNICODE_NATIVE_UC8.md)
-follows UC-8b. After it merges, SLM-1 can use the frozen generation and the
-architecture recipes while database work and UC-9 onward proceed by priority.
-The three outcomes are:
+The [native Unicode pass](research/BCIR_UNICODE_NATIVE_UC8.md) merged in #850.
+SLM-1 can use the frozen UC-8b generation and the architecture recipes
+independently. Follow the [database delivery tracker](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+for each handoff. The source registry precedes SLM-2 to SLM-4, then an
+offline RAG trial, UC-9, SLM-5, AIS-1 to AIS-4 and the remaining repertoire.
+The offline sequence can run alongside #838. Keep live ingestion and
+BCIR-JSON experiments behind the relevant merged interface gates.
+Hardware optimization remains deferred.
+
+The foundation has three outcomes.
 
 1. **Unicode UC-1 to UC-8, the whole Latin stage.** Stopping at UC-7 would leave SLM-1 blocked:
    UC-8 (the DER character record and UAX #29 segmentation) is the last slice that adds a
@@ -169,7 +175,7 @@ The three outcomes are:
    SLM-7 makes curriculum phase 1 (orthographic grounding) a content-addressed stage. SLM-7b stays
    optional.
 
-**Independent repertoire work after the native merge**
+**Repertoire work under the joint delivery order**
 
 - UC-9, the other scripts.
 - UC-10, Han. The vendored data triples and the row count rises about a hundredfold. That meets the
@@ -254,12 +260,12 @@ The three foundation programs are one system, not three. [`BCIR_AI_SYSTEM_ROADMA
   are mapped read-only; batch buffers move by lease. The workloads are learning-database building
   and query, language processing and agent coding.
 
-Its slices, AIS-1 to AIS-9, start after §3.1's exit and alternate with the driver order. AIS-1 to
-AIS-6 need no driver; AIS-7 waits for DMA's lease laws.
+AIS-1 to AIS-4 join the offline sequence in §3.1. AIS-5 and AIS-6
+can alternate with drivers. AIS-7 waits for DMA's lease laws.
 
-### 3.4 The interface phase comes first (2026-11-08)
+### 3.4 The interface phase and its consumers (2026-12-20)
 
-The database, the Unicode work and the laboratory went ahead of the compiler backend. The owner's
+For protocols and interchange that need a new codec or transport, the owner's
 direction is to finish the backend first. [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md)
 sizes the phase at twenty-five slices, IF-1 to IF-25, in six stages:
 
@@ -459,6 +465,10 @@ protobuf, gRPC, BMC, or UART delivery. Normative details live in
 
 ## 5. Program milestones
 
+For the interface and foundation rows below, §3.1 supersedes the original
+serial schedule. #838 owns interface progress. The [delivery tracker](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+owns offline progress, including the source registry and independent SLM-1.
+
 | Milestone | Current state | Exit evidence |
 |---|---|---|
 | Foundation law/parity | Landed | R1–R25 negative coverage, generated differentials, deterministic replay |
@@ -597,7 +607,10 @@ History explains past decisions but does not reopen superseded sequencing.
 
 ## 11. Immediate priority queue
 
-1. **Start here: the interface phase, §3.4's slices in order.** IF-1, the real-world ASN.1 grammar
+The first two tracks run concurrently. Interface status here reflects
+merged work. Check #838 for work in progress before starting an IF slice.
+
+1. **Interface track, §3.4.** IF-1, the real-world ASN.1 grammar
    corpus, and IF-2, which closed the refusals its census found, have landed
    ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); **IF-3**, schema-driven
    random values, is next. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
@@ -605,14 +618,15 @@ History explains past decisions but does not reopen superseded sequencing.
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).
-2. **Foundation, §3.1.** UC-1a through UC-8b provide block lookup, immutable Latin-stage
+2. **Parallel offline foundation, §3.1.** UC-1a through UC-8b provide block lookup, immutable Latin-stage
    character generations, normalization, folding, collation, UTS #39 checks,
    UTS #46 IDNA, RFC 3492 Punycode and versioned corpus, tokenizer and lexical
    processing. UC-8 adds DER character records and segmentation
    ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md) §10).
-   After the native pass merges, continue at **SLM-1** and work through SLM-7
-   ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md) §6). Track each #846 slice by
-   commit, with RED before GREEN, gated where that roadmap's §11 or §10 places it.
+   Follow §3.1 for the offline source, lookup, repertoire and AIS-1 to AIS-4
+   sequence. Run SLM-1 separately on frozen inputs. SLM-6 and SLM-7 follow
+   [their own prerequisites](../training/SLM_ROADMAP.md). Track each build
+   by commit and update the joint tracker with its verification and successor.
    All of it stays under the one-way corpus law (`AGENTS.md`). Build each slice so that the
    unified system of §3.3 can use it: generations and digests, not ad-hoc state. Interface consumers
    keep ASCII limits until each protocol qualifies the relevant UC-4 and UC-6 operations.
@@ -625,8 +639,8 @@ History explains past decisions but does not reopen superseded sequencing.
    event timers and DMA, whose blueprints exist; virtio-net, and with it native networking, comes
    with row 3. Alternate the drivers one slice at a time with the deferred work:
    - the interface phase's deferred formats and protocols;
-   - §3.1's deferred Unicode and SLM slices;
-   - the AI system's AIS-1 … AIS-9 ([`BCIR_AI_SYSTEM_ROADMAP.md`](BCIR_AI_SYSTEM_ROADMAP.md) §6–§7).
+   - §3.1's remaining SLM slices;
+   - the AI system's AIS-5 … AIS-9 ([`BCIR_AI_SYSTEM_ROADMAP.md`](BCIR_AI_SYSTEM_ROADMAP.md) §6–§7).
 
    Grow the deep-learning and modeling work with each driver's traces. A measured bottleneck goes
    to the layer that owns it (§3.2).
