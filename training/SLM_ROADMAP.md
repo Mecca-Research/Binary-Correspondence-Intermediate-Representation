@@ -776,6 +776,14 @@ failure (L15).
 
 ### SLM-1 — the record interface and `bcir.byte_bpe.v2`
 
+The [paired B1 study](tools/slm/README.md) exercises this interface in
+the offline laboratory on three seeds. Its scalar tokenizer, raw spans,
+DER features, model input and KV path are reproducible study components.
+The installed interface, wheel fixture, general-purpose control-token
+handling and training ledger remain open. The [study protocol](tools/slm/protocol.json)
+defines the comparison. Only identical examples, clocks and metric
+definitions support a direct comparison with another runner.
+
 The [UC-8b native port](../docs/research/BCIR_UNICODE_NATIVE_UC8.md) merged in #850.
 Freeze the UC-8b receipts for the §7 controls while UC-9 and database
 work proceed separately. Run the unchanged Python pipeline first. For a

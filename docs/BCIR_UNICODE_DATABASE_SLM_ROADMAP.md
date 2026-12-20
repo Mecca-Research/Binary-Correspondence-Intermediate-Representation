@@ -140,7 +140,7 @@ The raw and normalized offsets need independent witnesses.
 | UC-8a · implemented | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
 | UC-8b · implemented | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
 | [UC-1 through UC-8b native execution](research/BCIR_UNICODE_NATIVE_UC8.md) | Verified profiles → C11 tables and kernels, C++23 compiler and byte-pair fit | Compare full results, registry invalidation, both encoders, manifests and batches. Keep the Python control. |
-| **SLM-1 · independent** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
+| **[SLM-1 · independent B1 study](../training/tools/slm/README.md)** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
 | Data foundation extension | Distributed sources → one offline registry | Prove provenance, policy intersection, revocation, current catalog scope and historical replay. |
 | SLM-2 | Admitted generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
 | SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |

@@ -2809,6 +2809,81 @@ def check_segment(directory: Path):
         )
 
 
+def check_slm1(directory: Path):
+    """Offline SLM-1 study profile. Does not require the archived trainer or NumPy."""
+    slm = Path(__file__).resolve().parents[1] / "slm"
+    sys.path.insert(0, str(slm))
+    try:
+        import record_profile as rp
+    finally:
+        sys.path.pop(0)
+    from bcir.hosted.training.bpe import BytePairTokenizer
+
+    generation.publish(directory)
+    rows = rp.records(directory)
+    prefix, _, _ = rp.alphabet(rows)
+    profile = rp.UnicodeRecordInterface(
+        rp.learn(["abc abc abc café café\n"] * 3, rows, 260 + len(prefix) + 2), rows
+    )
+    raw = profile.to_json()
+    loaded = rp.UnicodeRecordInterface.from_json(raw, rows)
+    require(
+        loaded.digest == profile.digest and loaded.features == profile.features, "profile replay"
+    )
+    require(
+        loaded.bpe.pad_token_id == 0
+        and loaded.bpe.bos_token_id == 1
+        and loaded.bpe.eos_token_id == 2,
+        "special token layout",
+    )
+    # Exercise every stable scalar, including each of the 16 admitted blocks.
+    stable = [chr(cp) for cp in sorted(rows) if rp.nfc_lf(chr(cp)) == chr(cp)]
+    require(len({rows[ord(c)]["block"] for c in stable}) == 16, "missing block")
+    text = " ".join(stable)
+    require(loaded.bpe.decode(loaded.encode(text.encode())) == text, "scalar round trip")
+    for part in ("café", "cafe\u0301", "A\u0315\u0300", "\u0344", "a\r\nb", "abc", "abc→"):
+        tokens = list(loaded.aligned(part.encode()))
+        for tok, (start, end), origins, row in tokens:
+            actual = rp.nfc_lf(part).encode()[start:end].decode("utf-8")
+            require(
+                actual == loaded.payload[tok].decode() and rp.reduce_token(actual, rows) == row,
+                "feature drift",
+            )
+            require(all(part.encode()[a:b].decode() for a, b in origins), "incomplete raw scalar")
+
+    def mapping(text):
+        return [item[2] for item in loaded.aligned(text.encode())]
+
+    require(mapping("e\u0301") == [((0, 1), (1, 3))], "composition origin")
+    require(mapping("\r\n") == [((0, 2),)], "CRLF origin")
+    require(mapping("\u0344") == [((0, 2),), ((0, 2),)], "expansion origin")
+    require(mapping("A\u0315\u0300") == [((0, 1), (3, 5)), ((1, 3),)], "reordered mark origin")
+    require(rp.reduce_token("A→", rows)["script"] == "MIXED", "mixed script")
+    require(rp.reduce_token("A\u0315", rows)["ccc"] == 232, "lost combining class")
+    require(rp.reduce_token("a\u2024", rows)["idna"] == "disallowed", "weaker domain status")
+    refuses(loaded.encode, b"\xe2\x82", error=UnicodeDecodeError)
+    refuses(loaded.encode, "漢".encode())
+    refuses(rp.UnicodeRecordInterface.from_json, loaded.bpe.to_json(), rows)
+    refuses(
+        rp.UnicodeRecordInterface.from_json,
+        BytePairTokenizer((), normalization="NFC+LF").to_json(),
+        rows,
+    )
+    for pin in (rp.GENERATION, rp.RECORDS):
+        try:
+            rp.UnicodeRecordInterface.from_json(raw.replace(pin, "0" * 64), rows)
+        except ValueError as exc:
+            require("digest mismatch" in str(exc), "wrong refusal for substituted pin")
+        else:
+            raise ValueError("accepted substituted pin")
+    invalid = BytePairTokenizer(tuple(prefix + [(69, 199, 260 + len(prefix))]))
+    refuses(rp.UnicodeRecordInterface, invalid, rows)
+    # A trailing unfinished word spanning whitespace is not an admitted candidate.
+    i = 260 + len(prefix)
+    bad = BytePairTokenizer(tuple(prefix + [(69, 36, i), (i, 70, i + 1)]))
+    refuses(rp.UnicodeRecordInterface, bad, rows)
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -2852,6 +2927,7 @@ CHECKS = {
     "records-der": check_records_der,
     "segment-pins": check_segment_pins,
     "segment": check_segment,
+    "slm-1": check_slm1,
     "langref": check_langref,
 }
 

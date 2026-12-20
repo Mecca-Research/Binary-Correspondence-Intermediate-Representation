@@ -1075,6 +1075,16 @@ unit of lookahead and retain the last raw class across ignored runs.
 These are default boundaries without language-specific dictionary or
 sentence segmentation.
 
+## Experimental SLM-1 consumer
+
+The [record profile](tools/slm/README.md) reads the immutable Latin DER
+generation. It keeps the installed base v2 tokenizer separate. Its
+additional fields are scalar alignment, the records digest and an empty
+control-token list. Normalization binds the full UC-8b generation digest.
+The strict input path refuses invalid UTF-8 and missing records. The
+study keeps raw contributor ranges for normalization and complete scalar
+boundaries for output tokens. Use the study only with trusted inputs.
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -1120,4 +1130,5 @@ sentence segmentation.
 | records-der | X.680 and hand-bound DER, BER normalization, bounds, fixture, receipt and every projected column |
 | segment-pins | Closed inventory, rehashed malformed ranges and vectors, version checks and atomic reproduction |
 | segment | Default grapheme and word vectors at every scalar and byte split, final flush and installed data parity |
+| slm-1 | Experimental scalar BPE and DER features, all admitted blocks, raw origins, strict refusals and receipt replay. The model study is separate from conformance. |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |
