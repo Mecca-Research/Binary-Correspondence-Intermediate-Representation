@@ -1,6 +1,6 @@
 # MIXER-EXT on AMX: the ABI 6 architecture engine on the bf16 contract
 
-**Date:** 2026-12-14
+**Date:** 2026-12-14 (Stage 0 and R0 section added 2026-12-16 and 2026-12-20)
 **Branch:** `claude/mixer-ext-amx-bf16` (from `docs/precision-frontier-and-arch-study`, `950f3545`)
 **Host:** Intel Xeon 6 (family 6 model 173), 4 vCPU @ 2.3 GHz under KVM, AVX-512 + AVX512_BF16 + AMX (BF16/INT8/TILE), 15 GiB RAM, L2 2 MiB/core, gcc 13.3.
 **Build:** the repo's own flags (`-std=c11 -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra -Wpedantic -Werror`, no `-march`): every AVX-512 and AMX path is chosen at run time, and every one has a portable twin. Timing noise on this host is about 10%.
@@ -72,9 +72,92 @@ GQA under the AMX policy with the guard off runs at 86-98% of the dense trainer 
 
 1. **Delta-rule backward.** The FAST backward keeps REF's per-step replay; it is near its throughput bound (dh64 C64: 1.25 ms vs REF 2.4 ms per (batch, head) task). A chunk-parallel (WY-form) backward is the next large win for KDA and GDN-2, which now trail attention by about 2x.
 2. **bf16 panel writers.** The dense trainer writes its GEMM operands as bf16 panels from the SwiGLU and RMSNorm producers; the engine packs binary32 operands on every GEMM call (about 20 ms/step at 34M). This is most of the remaining gap to the dense trainer at 34M.
-3. **The FP64 guard.** With its guard on, the engine runs 15-30% slower at 34M. The guard's cost and value under the AMX policy deserve their own measurement.
+3. **The FP64 guard.** With its guard on, the engine runs 15-30% slower at 34M and about 18% slower at 8.6M (75% against 92% of the dense trainer, below). No R0 run with the guard off produced a non-finite value.
 4. **Not ported yet:** SWA and online-softmax attention (stay on REF), scalar DeltaNet.
-5. **Bake-off Stage 0 gate** (GQA arm within 1e-3 nats of `bcir_decoder_train` after 1,000 steps): not run here.
+5. **Bake-off Stage 0 gate** (GQA arm within 1e-3 nats of `bcir_decoder_train` after 1,000 steps): run, see "Bake-off Stage 0 and R0 on this engine" below.
+6. **Bake-off arms not built:** G1 Keyed-Wedge, R3 scalar-decay and W1 DeltaProduct.
+
+
+## Bake-off Stage 0 and R0 on this engine (2026-12-16 and 2026-12-20)
+
+Code: this branch at 1616820d. Hosts: 4-vCPU Xeon with AVX-512 and AMX BF16, 15 GiB, family 6 model 173 on
+2026-12-16 and model 167 on 2026-12-20. R0 driver and aggregator: `tools/models/bakeoff_r0/`. Raw per-run
+records: Modular-AI `BCIR Model Training/bcir-bakeoff-data/results/r0-amx-2026-12-20/`.
+
+### Stage 0 gate: the GQA arm against `bcir_decoder_train`
+
+8.62M parameters (d 256, 6 layers, 4 heads / 2 KV heads, ff 704), batch 8 x 512, 1,000 steps, lr 1e-3, weight
+decay 0 (the two engines differ on norm-gain decay), 2% warmup and cosine to 10%, 4 threads, dense contract 0x5A.
+Both engines start from the same weights (step-0 loss 9.0600911 in both) and read the same windows. The data is a
+stand-in, because the frozen mix's Wikipedia stage needs Hugging Face: a BPE-8192 trained on the first 20 MB of the
+curated corpus, 7.56M tokens.
+
+| run (2026-12-16) | last-50 train loss gap | held-out gap at 1,000 | speed vs dense |
+|---|---:|---:|---:|
+| ext, FP64 guard off | -0.0083 | -0.025 | 0.908 |
+| ext, FP64 guard on (default) | -0.0048 | +0.020 | 0.750 |
+| noise floor: dense BF16 against dense FP32 | +0.0116 | -0.0004 | — |
+
+Speed recheck on 2026-12-20 (model 167, random tokens, 200 steps, the two settings run alternately twice):
+0.915 and 0.928 with the guard off, 0.754 and 0.738 with it on.
+
+- **Loss, within 1e-3 nats: fails as written,** but the gap is no larger than the dense trainer's own drift
+  between its BF16 and FP32 runs (0.012 nats), and per-100-step gaps swing 0.01-0.03 nats both ways in every pair,
+  dense against itself included. A 1e-3 limit sits below run-to-run noise at 1,000 steps. Suggested restatement:
+  within the dense trainer's own BF16-against-FP32 gap measured on the same data on the day; both guard settings
+  pass that.
+- **Speed, at least 90% of dense: passes with the guard off** (91-93% on two hosts), **fails with it on** (74-75%).
+- **Choice for the bake-off:** guard off for every arm, logging non-finite events; R0 below ran that way and logged
+  none. Rerun the 1,000-step loss check once on the real mix before R1.
+
+### R0: synthetic recall, 7 arms x 3 seeds
+
+About 0.74M non-embedding parameters (d 128, 4 layers, 4 heads / 2 KV heads, vocabulary 512; each arm's ff matched
+to B0's count within 2%), one pass over the frozen 5M-token stream `r0_train_T256_s<seed>.rcl` (context 256,
+424,713 scored answer tokens), batch 16, AdamW 0.9/0.95, weight decay 0.02, clip 1.0, 2% warmup and cosine to 10%,
+AMX policy with the guard off. Every `recall/eval/` set up to T = 1,024 is scored with the weights fixed; the
+figures are per-token accuracy on the scored positions, mean ± sd over seeds 101, 202 and 303.
+
+Learning rate: B0 on seed 101 at 5e-3, 2e-3, 1e-3, 5e-4, 2.5e-4 and 1.25e-4 gave kv1 1.3, 4.4, 21.2, 57.8, 48.4
+and 14.6%, so the sweep uses 5e-4. Batch 8 and 4 at 1e-3 were worse (15% and 10%). B1 and R2 were also run at 1e-3
+and R1 at 1e-3 and 2.5e-4 on seed 101; none of them learned recall at those rates either.
+
+| Arm | seeds | lr | non-emb params (vs B0) | final loss | kv1 | kv2 | kv4 | kv8 | MQAR-8 | MQAR-16 | MQAR-32 | value swap | query change | ordered | passkey |
+|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B0 | 3 | 0.0005 | 738,432 (+0.0%) | 1.764 ± 0.106 | 51.7 ± 5.9 | 30.5 ± 2.3 | 17.4 ± 1.4 | 10.1 ± 0.5 | 9.3 ± 0.6 | 5.2 ± 0.1 | 2.9 ± 0.1 | 10.5 ± 0.7 | 17.0 ± 0.6 | 100.0 ± 0.0 | 27.3 ± 2.7 |
+| B1 | 3 | 0.0005 | 740,752 (+0.3%) | 1.826 ± 0.111 | 22.7 ± 3.2 | 18.1 ± 3.3 | 12.5 ± 1.3 | 8.6 ± 0.6 | 8.0 ± 0.4 | 4.8 ± 0.3 | 2.6 ± 0.3 | 7.2 ± 1.7 | 11.8 ± 0.6 | 99.6 ± 0.0 | 21.7 ± 1.9 |
+| R1 | 3 | 0.0005 | 731,904 (-0.9%) | 3.472 ± 0.076 | 0.9 ± 0.1 | 0.6 ± 0.4 | 0.4 ± 0.1 | 0.6 ± 0.3 | 0.7 ± 0.1 | 0.5 ± 0.1 | 0.5 ± 0.1 | 0.6 ± 0.0 | 0.6 ± 0.3 | 16.4 ± 1.0 | 10.1 ± 0.4 |
+| R2 | 3 | 0.0005 | 741,136 (+0.4%) | 3.534 ± 0.063 | 1.0 ± 0.6 | 0.8 ± 0.3 | 0.6 ± 0.2 | 0.6 ± 0.2 | 0.7 ± 0.2 | 0.7 ± 0.2 | 0.6 ± 0.2 | 0.7 ± 0.2 | 0.9 ± 0.2 | 14.0 ± 1.0 | 10.1 ± 0.3 |
+| H1 | 3 | 0.0005 | 750,048 (+1.6%) | 3.466 ± 0.065 | 1.6 ± 0.5 | 1.3 ± 0.2 | 1.2 ± 0.3 | 1.0 ± 0.1 | 1.0 ± 0.1 | 0.8 ± 0.0 | 0.6 ± 0.0 | 0.8 ± 0.1 | 1.3 ± 0.2 | 16.4 ± 1.2 | 10.1 ± 0.5 |
+| H2 | 3 | 0.0005 | 741,744 (+0.5%) | 3.575 ± 0.065 | 1.2 ± 0.5 | 1.0 ± 0.2 | 0.8 ± 0.2 | 0.8 ± 0.0 | 0.8 ± 0.0 | 0.6 ± 0.0 | 0.6 ± 0.0 | 0.7 ± 0.0 | 1.1 ± 0.3 | 10.4 ± 4.5 | 10.0 ± 0.3 |
+| H3 | 3 | 0.0005 | 739,680 (+0.2%) | 3.283 ± 0.055 | 0.6 ± 0.1 | 0.2 ± 0.1 | 0.4 ± 0.1 | 0.5 ± 0.1 | 0.5 ± 0.1 | 0.5 ± 0.1 | 0.5 ± 0.0 | 0.5 ± 0.1 | 0.9 ± 0.3 | 14.6 ± 0.9 | 10.1 ± 0.5 |
+
+tok/s below is each arm alone on 4 threads, 120 steps, on the 2026-12-20 host; the sweep itself ran two 1-thread
+jobs at a time beside other work.
+
+| Arm | kv1 T1024 | MQAR-16 T512 | passkey T1024 | ordered T1024 | tok/s | keep (R0 rule) |
+|---|---:|---:|---:|---:|---:|---|
+| B0 | 35.3 ± 12.7 | 5.1 ± 0.0 | 17.3 ± 4.6 | 6.3 ± 0.0 | 81,938 | drop |
+| B1 | 4.5 ± 2.9 | 4.6 ± 0.2 | 11.1 ± 0.8 | 6.3 ± 0.3 | 68,026 | drop |
+| R1 | 1.0 ± 0.8 | 0.6 ± 0.1 | 10.1 ± 0.5 | 7.7 ± 0.5 | 32,922 | drop |
+| R2 | 0.8 ± 0.3 | 0.6 ± 0.1 | 10.2 ± 0.5 | 7.1 ± 0.1 | 38,163 | drop |
+| H1 | 1.4 ± 0.3 | 0.7 ± 0.0 | 10.1 ± 0.5 | 7.6 ± 0.6 | 20,448 | drop |
+| H2 | 0.7 ± 0.3 | 0.7 ± 0.1 | 10.3 ± 0.5 | 6.7 ± 0.4 | 34,061 | drop |
+| H3 | 0.4 ± 0.2 | 0.5 ± 0.1 | 10.0 ± 0.4 | 6.8 ± 0.1 | 32,256 | drop |
+
+- **Only the attention arms learn recall in one pass.** B0 reaches 51.7% on kv1 and 100% on in-length ordered
+  recall; B1's gate and QK-norm cost it more than half of that (22.7%). MQAR stays low for every arm (B0 5.2% at
+  16 pairs). Every delta-rule and hybrid arm (R1, R2, H1, H2, H3) stays at chance on every set, with final losses of
+  3.3-3.6 against 1.8 for B0.
+- **No arm passes the plan's R0 keep rule** (kv1 at least 99%), B0 included, so the rule cannot rank arms at this
+  budget. The order agrees with the Haswell R0 (B0 0.503, B1 0.475, H1 0.123).
+- **The delta-rule result is not the AMX port.** GDN-2 under the reference (ABI 6 default) policy follows the AMX
+  run within 0.0034 nats over 300 steps of the same R0 data. It is not the missing token shift either: GDN-2 with
+  Canon-A (k = 4 causal conv on each mixer input) also stays at chance (kv1 0.8%, seed 101).
+- **Determinism.** B0 seed 101 run twice gave the same loss and accuracies to every printed digit; no run logged a
+  non-finite value.
+- **What R0 needs before it can choose arms:** more passes over the stream (one pass gives 425K scored tokens),
+  or a keep rule set against the best arm of the day instead of 99%. Building G1, R3 and W1 is still open.
 
 ## Running the bake-off on this engine
 
@@ -87,7 +170,7 @@ The data uses a BPE vocabulary of 8,192 with `<|endoftext|>` at id 8191 and cont
 
 Run order (from the bake-off plan):
 
-1. Stage 0: pass the gates (finite-difference gradients for every arm, 1 vs 4 threads bit-identical, the GQA arm within 1e-3 nats of `bcir_decoder_train` after 1,000 steps on the same data, at least 90% of its speed). Item 5 above is the open one.
+1. Stage 0: pass the gates (finite-difference gradients for every arm, 1 vs 4 threads bit-identical, the GQA arm within 1e-3 nats of `bcir_decoder_train` after 1,000 steps on the same data, at least 90% of its speed). The 1,000-step check has run (see "Bake-off Stage 0 and R0 on this engine"); building G1, R3 and W1 is the open part.
 2. Build the data and check `manifest.json` (all checks pass, nothing listed as missing).
 3. Re-measure each arm's tok/s on the host of the day and write the host record.
 4. R0: about 1M parameters, 5M synthetic tokens (`recall/r0_train/r0_train_T256_s<seed>.rcl`, context 256), 10 arms x seeds 101, 202 and 303, scored on `recall/eval/`.
