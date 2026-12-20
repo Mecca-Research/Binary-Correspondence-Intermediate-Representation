@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-8a
+# Unicode database reference — UC-1a through UC-8b
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -7,8 +7,9 @@ Normative for the **blocks** catalog and the **characters**, **aliases**,
 [profile-bound generations](#6-profile-bound-generations), and for
 [normalization](#7-normalization-and-folding), [collation](#8-default-collation),
 [identifier security](#9-confusables-and-identifiers), [IDNA](#10-idna-and-punycode),
-[packaged training tables](#11-packaged-training-tables) and
-[DER character records](#12-der-character-records).
+[packaged training tables](#11-packaged-training-tables),
+[DER character records](#12-der-character-records) and
+[segmentation](#13-grapheme-and-word-boundaries).
 The [Unicode roadmap](UNICODE_ROADMAP.md)
 specifies future profiles. [The database reference](TRAINING_LANGREF.md)
 governs the shared planner, predicates and sidecar formats.
@@ -24,8 +25,9 @@ The [blocks](formats/unicode/ucd/17.0.0/PINS.json),
 [case](formats/unicode/ucd/case/17.0.0/PINS.json),
 [normalization](formats/unicode/ucd/normalization/17.0.0/PINS.json),
 [collation](formats/unicode/uca/17.0.0/PINS.json),
-[security](formats/unicode/security/17.0.0/PINS.json) and
-[idna](formats/unicode/idna/17.0.0/PINS.json) manifests
+[security](formats/unicode/security/17.0.0/PINS.json),
+[idna](formats/unicode/idna/17.0.0/PINS.json) and
+[segment](formats/unicode/ucd/segment/17.0.0/PINS.json) manifests
 fix separate inventories, release URLs, sizes, SHA-256 values and pin dates.
 Each profile includes the same [Unicode-3.0 notice](formats/unicode/ucd/17.0.0/LICENSE).
 Retain it with copies. Limits below are in bytes per logical input.
@@ -69,6 +71,12 @@ Retain it with copies. Limits below are in bytes per logical input.
 | idna | IdnaMappingTable.txt | 17.0.0 | 787378 | 819200 |
 | idna | IdnaTestV2.txt | 17.0.0 | 775973 | 819200 |
 | idna | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| segment | GraphemeBreakProperty.txt | 17.0.0 | 99377 | 114688 |
+| segment | GraphemeBreakTest.txt | 17.0.0 | 126570 | 147456 |
+| segment | LICENSE | Unicode-3.0 | 1995 | 32768 |
+| segment | WordBreakProperty.txt | 17.0.0 | 114445 | 131072 |
+| segment | WordBreakTest.txt | 17.0.0 | 322136 | 360448 |
+| segment | emoji-data.txt | 17.0.0 | 107324 | 131072 |
 
 Run from the repository root. All commands except the optional reproduction
 read local files only. Each output must be a fresh directory.
@@ -85,6 +93,7 @@ python3 training/tools/unicode/fetch.py --profile normalization
 python3 training/tools/unicode/fetch.py --profile collation
 python3 training/tools/unicode/fetch.py --profile security
 python3 training/tools/unicode/fetch.py --profile idna
+python3 training/tools/unicode/fetch.py --profile segment
 python3 training/tools/unicode/blocks.py --out build/training/blocks --lookup U+0041 --lookup U+2FE0
 python3 training/tools/unicode/verify_unicode.py
 # Optional: reproduce the reviewed bytes without changing the tracked pins.
@@ -99,6 +108,7 @@ python3 training/tools/unicode/fetch.py --profile normalization --fetch build/tr
 python3 training/tools/unicode/fetch.py --profile collation --fetch build/training/uca-reproduction
 python3 training/tools/unicode/fetch.py --profile security --fetch build/training/security-reproduction
 python3 training/tools/unicode/fetch.py --profile idna --fetch build/training/idna-reproduction
+python3 training/tools/unicode/fetch.py --profile segment --fetch build/training/segment-reproduction
 ```
 
 The reviewed pin file is the trust root. Manifests are bounded to 32 KiB.
@@ -1018,6 +1028,53 @@ when the publisher has recomputed all file digests. The gate compares every
 column, exercises the independent compiler and verifies old snapshots
 without consulting live UCD files.
 
+## 13. Grapheme and word boundaries
+
+| Source | Data rows |
+|---|---:|
+| GraphemeBreakProperty.txt | 1429 |
+| GraphemeBreakTest.txt | 766 |
+| WordBreakProperty.txt | 1432 |
+| WordBreakTest.txt | 1944 |
+| emoji-data.txt | 1226 |
+
+[UAX #29 revision 47](https://www.unicode.org/reports/tr29/tr29-47.html)
+defines the Unicode 17 default extended grapheme and word rules. The
+[builder](tools/unicode/segment.py) checks the two Other defaults, disjoint
+ranges within each property, version, row and per-value scalar counts.
+It admits all six emoji properties and uses Extended_Pictographic for
+GB11 and WB3c. GB9c gets Indic_Conjunct_Break from the verified core
+profile. Test vectors alternate boundary markers and scalar values. A
+surrogate, malformed marker or incomplete vector fails admission.
+
+The [installed engine](../bcir/hosted/training/unicode_segment.py) reads
+3,297 change points from `unicode_breaks.json` (129,002 bytes, limit
+256 KiB). Its companion `unicode_breaks.py` pins the payload and the
+ordered alias, core and segment manifests. The §11 command regenerates
+both. This is a separate full-range property table. It leaves the
+Latin-stage catalog, training normalization pin and tokenizer IDs unchanged.
+A consumer using boundaries must retain the segmentation receipt alongside
+the generation it reads.
+
+```python
+from bcir.hosted.training.unicode_segment import packaged
+
+engine = packaged()
+assert list(engine.utf8_boundaries([b"e\xcc", b"\x81"], kind="grapheme")) == [(0, 0), (2, 3)]
+assert list(engine.boundaries(["can", "'t"], kind="word")) == [(0, 0), (5, 5)]
+```
+
+Offsets are pairs of scalar and UTF-8 byte positions in the original
+input. Consecutive pairs delimit half-open spans, including punctuation
+and whitespace for word boundaries. Nonempty streams include both ends.
+Empty streams have no spans or boundaries. Do not normalize while counting.
+The text interface refuses surrogates. The byte interface validates UTF-8
+incrementally and refuses truncated final scalars. Consume the iterator to
+completion before accepting the result. Word rules use one significant
+unit of lookahead and retain the last raw class across ignored runs.
+These are default boundaries without language-specific dictionary or
+sentence segmentation.
+
 ## 16. Gates
 
 `training/tools/unicode/verify_unicode.py` runs every group offline.
@@ -1061,4 +1118,6 @@ without consulting live UCD files.
 | training-tables | Byte-exact regeneration from a fresh publication, complete mapping equality, whitespace, stale and mixed pin refusals |
 | training-text | Pinned corpus, policy and tokenizer bytes, unversioned v1, control handling, lexical revision and query mismatch |
 | records-der | X.680 and hand-bound DER, BER normalization, bounds, fixture, receipt and every projected column |
+| segment-pins | Closed inventory, rehashed malformed ranges and vectors, version checks and atomic reproduction |
+| segment | Default grapheme and word vectors at every scalar and byte split, final flush and installed data parity |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

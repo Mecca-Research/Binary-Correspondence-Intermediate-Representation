@@ -11,6 +11,7 @@ from pathlib import Path
 
 import fetch
 import generation
+import segment
 import wire
 
 PACKAGE = fetch.TRAINING.parent / "bcir" / "hosted" / "training"
@@ -79,7 +80,7 @@ def build(root: Path) -> dict[str, bytes]:
     source = fetch.latin_input()
     tables = render(source, generation._publish(root, source))
     fixture = wire.der.encode_records([wire.value_of(source, r) for r in source.characters[:256]])
-    return {**tables, "unicode-latin.der": fixture}
+    return {**tables, **segment.render(), "unicode-latin.der": fixture}
 
 
 if __name__ == "__main__":

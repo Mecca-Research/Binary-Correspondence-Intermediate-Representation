@@ -590,6 +590,13 @@ the installed wheel (L21) without the full table.
 
 ### 3.3 From bytes to tokens with features
 
+[UC-8b](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries) exposes default
+grapheme and word boundaries through `unicode_segment.packaged()`. Each
+offset describes its own input. If normalization changes the length,
+SLM-1 must retain the mapping back to raw spans. The character lookup
+must check the generation's `records_sha256` and handle missing records
+outside the Latin stage explicitly. The installed sample is for tests.
+
 ```
 bytes  --strict UTF-8 (decode_raw_bytes(errors="strict"), then encode_raw_sequence(str);
         encode_raw_sequence copies bytes input unvalidated, so the decode is SLM-1's)-->  scalars with spans

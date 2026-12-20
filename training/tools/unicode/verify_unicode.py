@@ -34,6 +34,7 @@ import records
 import schema_unicode as characters
 import scripts
 import security
+import segment
 import ucd
 import verify_unicode_langref
 from bcir.hosted.training.unicode_idna import (
@@ -2726,6 +2727,88 @@ def check_records_der(directory: Path):
     )
 
 
+def check_segment_pins(directory: Path):
+    check_profile(directory, "segment", segment.GCB, b"0600..0605", b"0600..0600")
+    files = fetch.verified(profile="segment")[1]
+    for name, old, new in (
+        (segment.GCB, b"0600..0605", b"0600..0604"),
+        (segment.GCB, b"0600..0605", b"0600..060x"),
+        (segment.GCB, b"0000..10FFFF; Other", b"0000..10FFFF; None"),
+        (segment.GCB, b"; Prepend", b"; Unknown"),
+        (segment.WB, b"1F1E6..1F1FF", b"110000..110001"),
+        (segment.WB, b"1F1E6..1F1FF", b"0000..0019"),
+        (segment.EMOJI, b"# Version: 17.0", b"# Version: 16.0"),
+        (segment.EMOJI, b"; Extended_Pictographic#", b"; Extended_Pictographic;#"),
+        (segment.GT, "÷ 000D ÷ 000D ÷".encode(), "× 000D ÷ 000D ÷".encode()),
+        (segment.WT, "÷ 000D ÷ 000D ÷".encode(), "÷ 000D ÷ 000D ×".encode()),
+        (segment.WT, "÷ 000D ÷".encode(), "÷ D800 ÷".encode()),
+        (segment.GT, "÷ 000D ÷".encode(), "÷ 00gD ÷".encode()),
+    ):
+        changed = files[name].replace(old, new, 1)
+        require(changed != files[name], f"missing segmentation witness {old!r}")
+        refuses(segment.parse, {**files, name: changed})
+    for name in (segment.GT, segment.WT):
+        refuses(segment.parse, {**files, name: b"# empty\n"})
+
+
+def check_segment(directory: Path):
+    from bcir.hosted.training import unicode_breaks, unicode_segment
+    from bcir.tests.test_unicode_training import test_packaged_segmentation
+
+    profile = segment.parse(fetch.verified(profile="segment")[1])
+    engine = segment.from_sources(profile, fetch.core_index())
+    for name, raw in segment.render().items():
+        require(Path(unicode_segment.__file__).with_name(name).read_bytes() == raw, f"stale {name}")
+    load = unicode_segment.packaged
+    try:
+        for field in ("TABLES_SHA256", "PINS_SHA256"):
+            with patch.object(unicode_breaks, field, "0" * 64):
+                load.cache_clear()
+                refuses(load)
+    finally:
+        load.cache_clear()
+    require(engine == load() and len(engine.starts) == 3297, "installed segmentation mismatch")
+    test_packaged_segmentation()
+    for bad in (-1, True, 0xD800, 0x110000):
+        refuses(engine.lookup, bad)
+    for kind, name, vectors in (
+        ("grapheme", segment.GT, profile.grapheme_tests),
+        ("word", segment.WT, profile.word_tests),
+    ):
+        scalars = octets = 0
+        for line, text, breaks in vectors:
+            at = f"{name}:{line}"
+            data = text.encode()
+            expected = [(i, len(text[:i].encode())) for i in breaks]
+            require(list(engine.boundaries([text], kind=kind)) == expected, f"{at}: boundaries")
+            for i in range(len(text) + 1):
+                chunks = (text[:i], "", text[i:])
+                require(
+                    list(engine.boundaries(chunks, kind=kind)) == expected,
+                    f"{at}: scalar split {i}",
+                )
+                scalars += 1
+            for i in range(len(data) + 1):
+                pieces = (data[:i], b"", data[i:])
+                require(
+                    list(engine.utf8_boundaries(pieces, kind=kind)) == expected,
+                    f"{at}: byte split {i}",
+                )
+                octets += 1
+        require(
+            len(vectors) == segment.ROWS[name] and octets >= scalars > 0, "missing break vectors"
+        )
+        print(f"{name}: {len(vectors)} rows, {scalars} scalar splits, {octets} UTF-8 splits")
+    # Long ignored runs must preserve lookahead and GB9c state over many chunks.
+    marks = "\u0308" * 8192
+    for kind, chunks in (("word", ["a.", marks, "b"]), ("grapheme", ["क्", marks, "ष"])):
+        text = "".join(chunks)
+        require(
+            list(engine.boundaries(chunks, kind=kind)) == [(0, 0), (len(text), len(text.encode()))],
+            f"{kind}: lost state across nonstarters",
+        )
+
+
 def check_langref(directory: Path):
     verify_unicode_langref.check(CHECKS)
 
@@ -2767,6 +2850,8 @@ CHECKS = {
     "training-tables": check_training_tables,
     "training-text": check_training_text,
     "records-der": check_records_der,
+    "segment-pins": check_segment_pins,
+    "segment": check_segment,
     "langref": check_langref,
 }
 

@@ -80,3 +80,7 @@ training/formats/unicode/security/17.0.0/intentional.txt whitespace=-blank-at-eo
 # Unicode 17 IDNA: preserve the final blank line and trailing spaces in upstream comments.
 training/formats/unicode/idna/17.0.0/IdnaMappingTable-001.txt whitespace=-blank-at-eof
 training/formats/unicode/idna/17.0.0/IdnaTestV2-000.txt whitespace=-blank-at-eol
+
+# Preserve trailing spaces in the upstream Unicode 17 break-test and emoji comments.
+training/formats/unicode/ucd/segment/17.0.0/*BreakTest.txt whitespace=-blank-at-eol
+training/formats/unicode/ucd/segment/17.0.0/emoji-data.txt whitespace=-blank-at-eol

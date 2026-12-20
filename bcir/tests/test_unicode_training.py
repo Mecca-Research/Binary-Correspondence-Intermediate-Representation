@@ -131,8 +131,42 @@ def test_host_unicode_only_in_differential():
     assert found == [("training/tools/unicode/verify_unicode.py", "_host_ucd")], found
 
 
+def test_packaged_segmentation():
+    from bcir.hosted.training.unicode_segment import packaged as breaks
+
+    engine = breaks()
+    # A combining mark, flag, ZWJ sequence, Indic conjunct and CRLF.
+    text = "e\u0301🇨🇦👩🏽\u200d💻क्\u200dष\r\n"
+    data = text.encode()
+    expected = [(0, 0), (2, 3), (4, 11), (8, 26), (12, 38), (14, 40)]
+    assert list(engine.boundaries(text, kind="grapheme")) == expected
+    assert list(engine.utf8_boundaries((bytes([b]) for b in data), kind="grapheme")) == expected
+    assert list(engine.boundaries(["can", "'", "t 3.", "14"], kind="word")) == [
+        (0, 0),
+        (5, 5),
+        (6, 6),
+        (10, 10),
+    ]
+    assert list(engine.boundaries(['א"', "ב"], kind="word")) == [(0, 0), (3, 5)]
+    # WB3c/d use the adjacent raw class, before WB4 ignores marks and joiners.
+    assert list(engine.boundaries(["a", "\u200d", "💻"], kind="word")) == [(0, 0), (3, 8)]
+    assert list(engine.boundaries([" ", "\u0308", " "], kind="word")) == [(0, 0), (2, 3), (3, 4)]
+    assert list(engine.boundaries(["👩", "\u0308", "\u200d", "💻"], kind="grapheme")) == [
+        (0, 0),
+        (4, 13),
+    ]
+    for kind in ("grapheme", "word"):
+        assert list(engine.boundaries(["", ""], kind=kind)) == []
+        assert list(engine.utf8_boundaries([b"", b""], kind=kind)) == []
+        _refuse(list, engine.boundaries(["a", "\ud800"], kind=kind))
+        for invalid in (b"\x80", b"\xc0\x80", b"\xed\xa0\x80", b"\xf0\x9f\x91"):
+            _refuse(list, engine.utf8_boundaries([invalid], kind=kind))
+    _refuse(list, engine.boundaries([], kind="sentence"))
+
+
 if __name__ == "__main__":
     test_pinned_training_bytes()
     test_v1_remains_unversioned_and_mixed_pins_refuse()
     test_pinned_controls_and_whitespace()
+    test_packaged_segmentation()
     print("UC-7 installed training tables:", _fixture().digest)

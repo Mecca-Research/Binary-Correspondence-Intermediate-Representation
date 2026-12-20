@@ -16,6 +16,7 @@ import normalize
 import records
 import schema_unicode
 import security
+import segment
 import verify_langref
 
 
@@ -147,6 +148,7 @@ def check(groups):
             ["Byte limit", str(generation.wire.der.MAX_BYTES)],
         ],
     )
+    table("13", ["Source", "Data rows"], [[name, str(n)] for name, n in segment.ROWS.items()])
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 

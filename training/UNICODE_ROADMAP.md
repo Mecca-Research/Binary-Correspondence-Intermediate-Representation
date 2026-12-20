@@ -1,10 +1,10 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **2026-12-19 · UC-1a through UC-8a implemented on #846. UC-8b is next.**
-> The [Unicode reference](UNICODE_LANGREF.md) governs the eleven profiles,
+> **2026-12-19 · UC-1a through UC-8b implemented on #846. SLM-1 is next.**
+> The [Unicode reference](UNICODE_LANGREF.md) governs the twelve profiles,
 > block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
-> and the engines for normalization, folding, collation, security, IDNA and
-> training text. See the
+> and the engines for normalization, folding, collation, security, IDNA,
+> training text and segmentation. See the
 > [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
 > prerequisites, interface handoffs and the evidence required per PR.
 >
@@ -451,7 +451,8 @@ built over one generation cannot serve another; the check is structural.
 | `training/tools/unicode/security.py` | UTS #39 logical keys, script and decimal checks, restriction levels and class minima | yes |
 | `training/formats/unicode/idna/17.0.0/` | mapping and test parts, derived joining types, notice and manifest | yes — pinned bytes |
 | `training/tools/unicode/idna.py` | UTS #46 profile, TestV2 grammar and IR table construction | yes |
-| `training/tools/unicode/{segment,lookup,providers_unicode}.py` | planned algorithms and providers | yes |
+| `training/tools/unicode/segment.py`, `bcir/hosted/training/unicode_segment.py` | break data, interval build and streaming UAX #29 engine | yes |
+| `training/tools/unicode/{lookup,providers_unicode}.py` | planned lookup and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
@@ -879,7 +880,12 @@ records from UC-2).
 
 **UC-8a implemented.** The [DER stream](UNICODE_LANGREF.md#12-der-character-records)
 reconstructs every column in `latin-v5`. Its generation pin changes from
-v4 even though the catalog bytes are identical. UC-8b covers segmentation.
+v4 even though the catalog bytes are identical.
+
+**UC-8b implemented.** [Default boundaries](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries)
+pass all 766 grapheme and 1,944 word vectors, with 11,243 scalar splits
+and 17,346 byte splits. The installed engine returns both offsets.
+SLM-1 owns alignment across normalization and the join to token IDs.
 
 `bcir/asn1/BCIR-Unicode.asn1` and `unicode_record.py` (the sketch in
 SLM_ROADMAP §3.2, made exact), `records.der` in the generation, the A1–A5

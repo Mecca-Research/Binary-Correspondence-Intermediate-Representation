@@ -1172,6 +1172,139 @@
       "new": "| Byte limit | 4096 |",
       "old": "| Byte limit | 1048576 |",
       "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "admit a rehashed malformed break range",
+      "new": "        pass",
+      "old": "        segment.parse(files)",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "drop the emoji version check",
+      "new": "if False and raw.split",
+      "old": "if emoji and raw.split",
+      "path": "training/tools/unicode/segment.py"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "admit a surrogate in the break vectors",
+      "new": "if False:",
+      "old": "if 0xD800 <= point <= 0xDFFF:",
+      "path": "training/tools/unicode/segment.py"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "accept a non-boundary at end of a vector",
+      "new": ":",
+      "old": " or i == len(tokens) - 1:",
+      "path": "training/tools/unicode/segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "break before extending marks",
+      "new": "or g == \"ZWJ\"",
+      "old": "or g in (\"Extend\", \"ZWJ\")",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "drop GB9c conjunct links",
+      "new": "conjunct == 3 and prop.incb",
+      "old": "conjunct == 2 and prop.incb",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "forget pictographs across Extend before ZWJ",
+      "new": "False",
+      "old": "pict_run and g == \"Extend\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "split the second regional indicator",
+      "new": "ri % 2 == 0 and g == _RI",
+      "old": "ri % 2 == 1 and g == _RI",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "forget the last raw class before a pictograph",
+      "new": "previous.kind == \"ZWJ\"",
+      "old": "previous.last == \"ZWJ\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "apply word whitespace joining across Extend",
+      "new": "previous.kind == \"WSegSpace\"",
+      "old": "previous.last == \"WSegSpace\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "drop lookahead at a letter medial",
+      "new": "and b in _LETTER_MID and False",
+      "old": "and b in _LETTER_MID and after in _AH",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "split a quoted Hebrew pair",
+      "new": "if False and b == \"Double_Quote\"",
+      "old": "if a == \"Hebrew_Letter\" and b == \"Double_Quote\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "break before a numeric separator",
+      "new": "and b in _NUMBER_MID and False",
+      "old": "and b in _NUMBER_MID and after == \"Numeric\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "reset the byte offset at a chunk boundary",
+      "new": "for chunk in chunks:\n                byte = 0\n                if not isinstance(chunk, str):",
+      "old": "for chunk in chunks:\n                if not isinstance(chunk, str):",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "forget an incomplete final UTF-8 scalar",
+      "new": "yield decoder.decode(b\"\", final=False)",
+      "old": "yield decoder.decode(b\"\", final=True)",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "count byte offsets as scalar positions",
+      "new": "byte += 1",
+      "old": "byte += len(char.encode(\"utf-8\"))",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "ignore a stale installed segment digest",
+      "new": "if False:",
+      "old": "if hashlib.sha256(raw.encode(\"utf-8\")).hexdigest() != pins.TABLES_SHA256:",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "accept unbound segmentation source pins",
+      "new": ":",
+      "old": " or data[\"pins\"] != pins.PINS_SHA256:",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the WordBreakTest row count",
+      "new": "| WordBreakTest.txt | 1943 |",
+      "old": "| WordBreakTest.txt | 1944 |",
+      "path": "training/UNICODE_LANGREF.md"
     }
   ]
 }

@@ -78,7 +78,7 @@ unless a prerequisite is explicitly independent. A parent closes only when all
 of its gates pass. Each step in #846 is a separate commit. Update this table
 and the PR verification record together; stop at the next marked step.
 
-**Handoff: UC-1a through UC-8a implemented on #846. UC-8b segmentation is next.**
+**Handoff: UC-1a through UC-8b implemented on #846. SLM-1 is next.**
 The [Latin generation](../training/UNICODE_LANGREF.md#6-profile-bound-generations)
 is `g-10d1b427d12456d1` (`latin-v5`). Eleven manifests bind the 41-column
 catalog to the UCD, normalization, collation, security and IDNA inputs.
@@ -104,6 +104,12 @@ the fixture corpus and tokenizer digests. Lexical revision 2 consumes the
 same tables. Rebuild revision 1 sets before querying.
 [UC-8a](../training/UNICODE_LANGREF.md#12-der-character-records) adds the DER
 receipt and preserves the catalog. Regenerate training artifacts for v5.
+[UC-8b](../training/UNICODE_LANGREF.md#13-grapheme-and-word-boundaries) supplies
+default boundaries in scalar and UTF-8 byte coordinates. Its separate
+table covers all scalar values. The character record set still covers
+the Latin stage. For SLM-1, bind the generation, DER and segmentation
+receipts before joining record features to normalized token spans.
+The raw and normalized offsets need independent witnesses.
 
 | Slice | Input → result | Test that decides the next step |
 |---|---|---|
@@ -124,8 +130,8 @@ receipt and preserves the catalog. Regenerate training artifacts for v5.
 | UC-6b · implemented | UC-4 + IDNA profile → UTS #46 and Punycode | IdnaTestV2, invalid labels and overflow cases. Protocol consumers qualify independently. |
 | UC-7 · implemented | Engines → versioned corpus and tokenizer policy | Same output across Python versions and installed wheel. Mixed pins refuse; old v1 artifacts remain identifiable. |
 | UC-8a · implemented | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
-| **UC-8b · next** | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
-| SLM-1 | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
+| UC-8b · implemented | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
+| **SLM-1 · next** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
 | SLM-2 | Generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
 | SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |
 | SLM-4 | Lookup → DER envelope | Replay against fixed inputs and reject altered pins. |

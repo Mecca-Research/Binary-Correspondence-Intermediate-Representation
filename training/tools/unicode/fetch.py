@@ -50,6 +50,7 @@ ROOTS = {
     "collation": UCD.parent / "uca" / VERSION,
     "security": UCD.parent / "security" / VERSION,
     "idna": UCD.parent / "idna" / VERSION,
+    "segment": UCD / "segment" / VERSION,
 }
 MANIFEST = "PINS.json"
 MAX_BYTES = 32 * 1024
@@ -161,6 +162,19 @@ PROFILES = {
             f"# DerivedJoiningType-{VERSION}.txt",
             48 * 1024,
         ),
+        "LICENSE": NOTICE,
+    },
+    "segment": {
+        **{
+            name: Source(BASE + "auxiliary/" + name, f"# {name[:-4]}-{VERSION}.txt", kib * 1024)
+            for name, kib in (
+                ("GraphemeBreakProperty.txt", 112),
+                ("GraphemeBreakTest.txt", 144),
+                ("WordBreakProperty.txt", 128),
+                ("WordBreakTest.txt", 352),
+            )
+        },
+        "emoji-data.txt": Source(BASE + "emoji/emoji-data.txt", "# emoji-data.txt", 128 * 1024),
         "LICENSE": NOTICE,
     },
     "security": {
@@ -414,6 +428,10 @@ def verified(root: Path | None = None, profile: str = "blocks") -> tuple[bytes, 
         import idna
 
         idna.parse(files)
+    elif profile == "segment":
+        import segment
+
+        segment.parse(files)
     return raw, files
 
 
