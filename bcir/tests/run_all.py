@@ -476,6 +476,7 @@ _MODULES = [
     "bcir.tests.test_transport",
     "bcir.tests.test_compare",
     "bcir.tests.test_jsonfmt",
+    "bcir.tests.test_jsondocs",
     "bcir.tests.test_asn1_canonical_bytes",
     "bcir.tests.test_execution_scope",
     "bcir.tests.test_gemplus_baseline",

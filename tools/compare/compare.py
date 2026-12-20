@@ -45,7 +45,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from bcir.compare import drivers, its, schema, stats, telecom  # noqa: E402
+from bcir.compare import drivers, its, jsondocs, schema, stats, telecom  # noqa: E402
 
 #: The pins (`tools/compare/pins.json`, the CI cache's key): the datasets' generator -- the benchmark
 #: at a pinned commit (MIT; built, never vendored) -- and each comparator at a pinned revision, its
@@ -56,6 +56,9 @@ with open(
     _PINS = json.load(_fh)
 RSB = _PINS["rsb"]
 PINS = _PINS["comparators"]
+#: The JSON corpora IF-10's H2 and IF-9's JSON workload read (`bcir.compare.jsondocs`): simdjson-data
+#: at a pinned commit, fetched and never vendored (it states no license for them).
+DOCS = _PINS["documents"]
 #: Each dataset's tape: its size and SHA-256, as rsb_dump writes it at RSB's commit.
 TAPES = {
     "log": (885780, "a2a0cb3848b0ec963c06cddbf1dca1674ed17a3f57ae04e7c23ecd9dd37520d1"),
@@ -65,7 +68,14 @@ TAPES = {
         "2f37d997e1432326f31164b327d1ab53ac63ad91b581ab6b0876a8f20168cb52",
     ),
     "mk48": (1584734, "8acac08400844b4d5dcda6cbebc404508c201772e86b3ee7094b648b413cb574"),
+    # The JSON corpora under their contracts (`jsondocs.tape`), built from the pinned corpora: a
+    # contract change that moves one is a deliberate re-pin.
+    "twitter": (238624, "01ef6e840b76b46c40f59625d6caebfcefb9cab2dffaf3fde846e5caf75aeaa2"),
+    "citm_catalog": (181628, "a4d60fdbcaebfef395257cf877a389c4da63bfdd98bbcbc9af845147db59441b"),
+    "canada": (890960, "cd54cad81e77c50f3b898cded642e6325ab87c670109a957f62d5d27cf0c1579"),
 }
+#: The benchmark's datasets, whose tapes rsb_dump writes.
+RSB_SETS = tuple(schema.DATASETS)
 #: IF-9's workloads beyond the datasets, and the codecs each runs: S1AP's control plane (TS 36.413),
 #: its module and captures read from asn1c's pinned checkout and its tape built by the oracle
 #: (`bcir.compare.telecom`). Its tape is pinned like a dataset's: a generator or encoder change that
@@ -105,17 +115,19 @@ CENSUS = {
     ("mesh", "asn1c-uper"): _UPER_DECODE,
     ("minecraft_savedata", "asn1c-uper"): _UPER_DECODE,
     ("mk48", "asn1c-uper"): _UPER_DECODE,
+    ("citm_catalog", "asn1c-uper"): _UPER_DECODE,
+    ("canada", "asn1c-uper"): _UPER_DECODE,
 }  # fmt: skip
 #: simdjson parses only: its driver writes with yyjson, so no encode time is simdjson's.
 DECODE_ONLY = frozenset({"simdjson"})
 #: What a run must have examined before PASS means anything (L2).
 FLOORS = {
-    "datasets": 6,
+    "datasets": 9,
     "codecs": 17,
-    "same-work": 61,
-    "refused": 7,
-    "timed": 52,
-    "octets-equal": 11,
+    "same-work": 107,
+    "refused": 9,
+    "timed": 95,
+    "octets-equal": 21,
 }
 
 CFLAGS = ["-O2", "-DNDEBUG"]
@@ -204,11 +216,13 @@ def _tarball(src: str, url: str, sha256: str) -> None:
 
 def fetch(work: str, names) -> dict:
     out = {}
-    for name in ["rsb", *(n for n in names if n in PINS)]:
-        src = os.path.join(work, "src", name)
+    for name in ["rsb", "documents", *(n for n in names if n in PINS)]:
+        src = os.path.join(work, "src", "simdjson-data" if name == "documents" else name)
         try:
             if name == "rsb":
                 _git_at(src, RSB["repo"], RSB["commit"])
+            elif name == "documents":
+                _git_at(src, DOCS["repo"], DOCS["commit"])
             elif "url" in PINS[name]:
                 _tarball(src, PINS[name]["url"], PINS[name]["sha256"])
             else:
@@ -447,11 +461,36 @@ def build_workloads(work: str) -> None:
         fh.write(telecom.tape(msgs))
 
 
+def build_documents(work: str) -> None:
+    """The JSON corpora's tapes under their contracts (`jsondocs.tape`), each kept while it is the
+    pinned one and rebuilt from its pinned corpus otherwise; a corpus off its pin builds none."""
+    tapes = os.path.join(work, "tapes")
+    os.makedirs(tapes, exist_ok=True)
+    for name in jsondocs.DATASETS:
+        path = os.path.join(tapes, f"{name}.tape")
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                if _off_pin(name, fh.read(), *TAPES[name]) is None:
+                    continue
+        corpus = os.path.join(work, "src", "simdjson-data", "jsonexamples", f"{name}.json")
+        try:
+            with open(corpus, "rb") as fh:
+                text = fh.read()
+        except OSError:
+            continue  # not fetched: check_tapes reports the tape missing (L2)
+        if _off_pin(f"{name}.json", text, *jsondocs.CORPORA[name]) is not None:
+            continue  # a corpus off its pin is no corpus: check_tapes reports its tape missing
+        with open(path, "wb") as fh:
+            fh.write(jsondocs.tape(name, text))
+
+
 def build_tapes(work: str, log: str) -> dict:
-    """The dataset tapes: rsb_dump built against the benchmark (its own Cargo.lock) and run."""
+    """The dataset tapes: rsb_dump built against the benchmark (its own Cargo.lock) and run, and
+    the JSON corpora's under their contracts."""
     tapes = os.path.join(work, "tapes")
     build_workloads(work)
-    if all(os.path.exists(os.path.join(tapes, f"{n}.tape")) for n in TAPES):
+    build_documents(work)
+    if all(os.path.exists(os.path.join(tapes, f"{n}.tape")) for n in RSB_SETS):
         return {"tapes": tapes}
     rsb = os.path.join(work, "src", "rsb")
     crate = os.path.join(work, "rsb_dump")
@@ -520,7 +559,7 @@ def check_tapes(tapes: str, workloads=()) -> list:
             problems.append(off)
             continue
         try:
-            schema.read(schema.DATASETS[name], data)
+            schema.read(schema.root(name), data)
         except schema.TapeError as exc:
             problems.append(f"{name}: {exc}")
     return problems
@@ -668,7 +707,7 @@ def _asn1c_driver(work: str, dataset: str, codec: str, b: dict, log: str) -> str
     code and skeletons archived), the rule's driver linked against it."""
     lib_dir = os.path.join(work, "drivers", dataset, "asn1c-lib")
     lib = os.path.join(lib_dir, "libasn1c.a")
-    files = {f"{dataset}.asn1": drivers.idl.asn1("RSB", drivers.s.DATASETS[dataset])}
+    files = {f"{dataset}.asn1": drivers.idl.asn1("RSB", drivers.s.root(dataset))}
     cc = os.environ.get("CC", "cc")
     if not os.path.exists(lib):
         shutil.rmtree(lib_dir, ignore_errors=True)
@@ -823,7 +862,7 @@ def run(
             want = open(_fold_path(tapes, ds), encoding="utf-8").read().strip()
         else:
             tape_bytes = open(tape, "rb").read()
-            want = schema.fold(schema.DATASETS[ds], schema.read(schema.DATASETS[ds], tape_bytes))
+            want = schema.fold(schema.root(ds), schema.read(schema.root(ds), tape_bytes))
         per = {}
         for codec in runs:
             if ds in WORKLOADS:  # each codec's own tape where it signs its own octets (ITS)

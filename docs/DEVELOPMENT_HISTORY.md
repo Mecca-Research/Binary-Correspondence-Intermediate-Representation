@@ -289,6 +289,55 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-10b: the JSON corpora under contracts, in the harness; H3 measured**
+  (`bcir/compare/jsondocs.py`, `tools/compare/jsonfmt.py --h3`).
+  - **The contracts (H2's construction, §5's BCIR JSON contract).** Each corpus gets one, stating:
+    - which members an object has, and which may be absent and which null (one option each);
+    - each value's type at the width its source documents (Twitter's ids Int64, counts Int);
+    - each closed set of strings, as an enumeration;
+    - and, for GeoJSON, each object's one constant `type`.
+
+    Nothing is read off the values. Each contract compiles to the harness's neutral schema, inside
+    the shapes every comparator there takes: a fixed array as a struct, an array that may be absent
+    or sits in another array as a struct of one list, and a keyed object as a list of key and value.
+    The tape is held to carry the whole document back. A member the contract does not name, a
+    missing one, a null where none is allowed, or a value of another type or width is refused.
+  - **The JSON workload.** twitter, citm_catalog and canada are harness datasets. Their tapes are
+    built from simdjson-data, now pinned in `pins.json` and never vendored. They run against every
+    comparator on both host classes, and a local run is `PASS datasets=9 codecs=17 same-work=107
+    refused=9 timed=98 octets-equal=21`.
+    - Two names had to change for the comparators: Cap'n Proto refuses an underscore in an
+      enumerant, and Protocol Buffers' C++ lowercases accessors. So a field is the key in snake
+      case and an enumerant the string in camel case, with the JSON key and string kept in the
+      contract.
+    - asn1c's UPER decoder refuses its own octets, which equal BCIR's, on citm_catalog and canada
+      as on three of the benchmark's datasets; the census records both.
+    - Uncompressed, BCIR's smallest rule is the smallest encoding on twitter and canada; on
+      citm_catalog the contract's int64 costs it eight octets an integer.
+    - JSON text with zstd at level 19 is smaller than every uncompressed encoding on all three
+      corpora. H2's size condition therefore cannot hold; its record waits on CI's two jobs, and
+      `jsonfmt.py --h2-jobs` writes it. That tool requires one size per encoding on both hosts,
+      each of the same work. It also judges §5's time condition: a resolved loss to Protocol
+      Buffers, or a control out of its band, shows no "no slower".
+  - **H3, a STOP** ([`research/BCIR_IF10_INFERRED_CONSTRAINTS_2026-12-20.md`](research/BCIR_IF10_INFERRED_CONSTRAINTS_2026-12-20.md)).
+    - **Method.** Each corpus is split in alternating halves. The inferer proposes each integer
+      field's range and each list's size from the first half only, and each goes behind an
+      extension marker (`idl.asn1`'s new `refine`; without it the comparators' module is unchanged).
+    - **Measurement.** The oracle encodes the held-out half under H2's profile and H3's on COER,
+      UPER and APER, and decodes every encoding back: zero lossy cases.
+    - **Result.** The 10% margin, stated in advance, is met on citm_catalog alone (-64.21%). It is
+      not met on twitter (-2.67%), whose text dominates, or on canada (+0.00%), whose binary64
+      REALs have nothing to infer.
+    - **Aligned PER.** It is the smaller rule on citm_catalog: X.691 13.2.6 writes a value in a
+      range wider than 64K as its offset's minimum octets, and the ids crowd their lower bounds.
+      This was checked by hand against the clause.
+  - **Faults.** `jsonfmt.json` grows to 41:
+    - JF-19 to JF-29 for the contracts and the corpus pins;
+    - JF-30 to JF-37 for H3;
+    - JF-38 to JF-41 for H2's record.
+
+    Each is RED. JF-27 and JF-37 needed a witness that substitutes a lossy inverse.
+
 - **2026-12-20 — IF-10a: the compiled JSON investigation's H1 and H4** (`bcir/compare/jsonfmt.py`,
   `tools/compare/jsonfmt.py`).
   - **The value.** A JSON value has one normal spelling here, I-JSON's (RFC 7493): a number is a

@@ -215,6 +215,165 @@ def test_a_corpus_off_its_pin_is_refused_and_none_is_vacuous():
             assert "pinned" in str(exc)
 
 
+def _h2_log(sizes: dict, verdict: str = "unresolved", same: bool = True) -> str:
+    """A harness log's rows for the three corpora: every shown codec at `sizes`, Protocol Buffers'
+    decode paired against BCIR's UPER with `verdict`."""
+    tool = _tool()
+    lines = []
+    for ds in tool.CORPORA:
+        for codec in tool.SHOWN:
+            line = f"row {ds} {codec} size={sizes[codec]} same={same} ref=bcir-uper"
+            if codec == "protobuf":
+                line += f" decode_process=1.1[1.05,1.15] aa=[0.99,1.01] {verdict}"
+            lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def test_h2s_rule_and_its_rows():
+    """H2 is a GO only where BCIR's best rule is smaller than Protocol Buffers, CBOR and JSON with
+    zstd on two corpora and no row shows its decode slower than Protocol Buffers'; its rows are one
+    size per encoding on both host classes, each of the same work, or there is no record."""
+    tool = _tool()
+    if tool is None:
+        return
+    import claims  # beside the tool, on the path `_tool` set
+
+    sizes = dict.fromkeys(tool.SHOWN, 200) | {"bcir-uper": 90}
+    texts = dict.fromkeys(tool.CORPORA, (1000, 100))
+    hosts = {h: claims.parse(_h2_log(sizes)) for h in ("x86-64", "aarch64")}
+    assert tool.verdict2(tool.h2(hosts, texts))[:2] == ("GO", 3)
+    assert tool.verdict2(tool.h2(hosts, dict.fromkeys(tool.CORPORA, (1000, 90))))[:2] == ("STOP", 0)
+    slow = {"x86-64": hosts["x86-64"], "aarch64": claims.parse(_h2_log(sizes, "comparator-faster"))}
+    verdict, wins, where = tool.verdict2(tool.h2(slow, texts))
+    assert (verdict, wins) == ("STOP", 3) and len(where) == 3 and all("aarch64" in w for w in where)
+    noisy = {"x86-64": claims.parse(_h2_log(sizes, "invalid-aa")), "aarch64": hosts["aarch64"]}
+    assert tool.verdict2(tool.h2(noisy, texts))[0] == "STOP"  # a control out of band shows nothing
+    for bad in (
+        {"x86-64": hosts["x86-64"], "aarch64": claims.parse(_h2_log(sizes | {"cbor": 201}))},
+        {h: claims.parse(_h2_log(sizes, same=False)) for h in ("x86-64", "aarch64")},
+        {"x86-64": hosts["x86-64"]},
+    ):
+        try:
+            tool.h2(bad, texts)
+        except SystemExit:
+            continue
+        raise AssertionError(
+            "H2 measured rows that are not one size of the same work on both hosts"
+        )
+
+
+def test_the_committed_h2_record_is_the_tools_output():
+    """The H2 record is `jsonfmt.py --h2-jobs`'s output: its tables read back give its text."""
+    tool = _tool()
+    path = _RECORD.replace("COMPILED_JSON", "SCHEMA_BOUND_JSON")
+    if tool is None or not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    head = text.splitlines()[2]
+    sources = {
+        "x86-64": head.split("x86-64: ")[1].split(",")[0],
+        "aarch64": head.split("aarch64: ")[1].split(";")[0],
+    }
+    version = text.split("its zstd is ")[1].split(" at level")[0]
+    rows = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if cells[0] not in tool.CORPORA:
+            continue
+        if len(cells) == len(tool.SHOWN) + 4:
+            n = [int(c.replace(",", "")) for c in cells[1:-1]]
+            rows[cells[0]] = {
+                "sizes": dict(zip(tool.SHOWN, n)),
+                "json": n[-2],
+                "zstd": n[-1],
+                "time": {},
+            }
+        elif len(cells) == 6:
+            ratio, interval = cells[3].split(" ", 1)
+            low, high = (float(x) for x in interval.strip("[]").split(", "))
+            aa = tuple(float(x) for x in cells[4].strip("[]").split(", "))
+            rows[cells[0]]["time"][cells[1]] = {
+                "ratio": (float(ratio), low, high), "aa": aa, "verdict": cells[5], "reference": cells[2],
+            }  # fmt: skip
+    assert list(rows) == list(tool.CORPORA) and all(len(r["time"]) == 2 for r in rows.values())
+    assert tool.record2(rows, sources, version) == text
+
+
+def test_h3s_rule_needs_its_margin_on_two_corpora_and_no_lossy_case():
+    tool = _tool()
+    if tool is None:
+        return
+    h2 = {f"h2_{x}": 100 for x in tool.RULES3}
+
+    def row(best3, lossy=0):
+        return {**h2, **{f"h3_{x}": 120 for x in tool.RULES3}, "h3_uper": best3, "lossy": lossy}
+
+    assert tool.H3_MARGIN == 0.10  # stated before the measurement; a change is a new hypothesis
+    assert tool.verdict3({"a": row(90), "b": row(90), "c": row(100)}) == ("GO", 2)
+    assert tool.verdict3({"a": row(90), "b": row(91), "c": row(100)}) == (
+        "STOP",
+        1,
+    )  # 9% is not 10%
+    assert tool.verdict3({"a": row(90), "b": row(90, lossy=1), "c": row(90)}) == ("STOP", 3)
+
+
+def test_h3_infers_from_one_half_and_measures_the_other():
+    """`measure3` on a small collection of two rings, nine points and twelve: the size inferred
+    from the first half's ring is held to the second's, so one held-out size is outside it, and
+    every held-out encoding decodes back."""
+    tool = _tool()
+    if tool is None:
+        return
+
+    def ring(n):
+        return [[float(i), float(-i)] for i in range(n)]
+
+    doc = {
+        "type": "FeatureCollection",
+        "features": [{"type": "Feature", "properties": {"name": "x"},
+                      "geometry": {"type": "Polygon", "coordinates": [ring(9), ring(12)]}}],
+    }  # fmt: skip
+    row = tool.measure3("canada", doc)
+    assert row["outside"] == 1 and row["lossy"] == 0, row
+    assert all(row[f"{p}_{x}"] > 0 for p in ("h2", "h3") for x in tool.RULES3)
+    # Every encoding is decoded back: a decoder that loses the value makes every one lossy.
+    real = tool._codec
+
+    def losing(rule):
+        encode, _decode = real(rule)
+        return encode, lambda kind, data: {}
+
+    tool._codec = losing
+    try:
+        assert tool.measure3("canada", doc)["lossy"] == 2 * len(tool.RULES3)
+    finally:
+        tool._codec = real
+
+
+def test_the_committed_h3_record_is_the_tools_output():
+    """The H3 record is `jsonfmt.py --h3`'s output: its table read back gives the record's text."""
+    tool = _tool()
+    path = _RECORD.replace("COMPILED_JSON", "INFERRED_CONSTRAINTS")
+    if tool is None or not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    keys = [f"{p}_{x}" for p in ("h2", "h3") for x in tool.RULES3]
+    rows = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) == 11 and cells[0] in tool.CORPORA:
+            sizes = [int(c.replace(",", "")) for c in cells[1:7]]
+            rows[cells[0]] = {
+                "constraints": int(cells[8]), "outside": int(cells[9]), "lossy": int(cells[10]),
+                **dict(zip(keys, sizes)),
+            }  # fmt: skip
+    assert list(rows) == list(tool.CORPORA), rows
+    assert all(r["lossy"] == 0 for r in rows.values())
+    assert tool.record3(rows, *tool.verdict3(rows)) == text
+
+
 def test_the_committed_record_is_the_tools_output():
     """The IF-10 record is `jsonfmt.py`'s output, never edited by hand: its H1 table read back and
     a fresh H4 census give the record's text exactly."""

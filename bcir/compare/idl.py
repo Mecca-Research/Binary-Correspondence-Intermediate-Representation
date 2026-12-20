@@ -74,9 +74,54 @@ def _asn1_type(t, named: dict, hint: str) -> str:
     raise TypeError(f"no ASN.1 type for {t!r}")
 
 
-def asn1(module: str, root) -> str:
-    """The ASN.1 module of `root`: one named type per struct, enum, list and array."""
+def asn1_value(t, v):
+    """A tape value of `t` as the oracle's value of the ASN.1 type `asn1` writes for it."""
+    if isinstance(t, s.Struct):
+        out = {}
+        for name, f in t.fields:
+            if isinstance(f, s.Opt):
+                if v[name] is not None:
+                    out[asn1_name(name)] = asn1_value(f.of, v[name])
+            else:
+                out[asn1_name(name)] = asn1_value(f, v[name])
+        return out
+    if isinstance(t, (s.List, s.Array)):
+        return [asn1_value(t.of, x) for x in v]
+    if isinstance(t, s.Scalar) and t.name in ("f32", "f64"):
+        return float(v)
+    if isinstance(t, s.Octets):
+        return bytes(v)
+    return v
+
+
+def _extensible(bounds: tuple) -> str:
+    """An inferred range behind an extension marker: a value outside it still encodes (X.680 49)."""
+    return f"({bounds[0]}..{bounds[1]}, ...)"
+
+
+def _refined(t, named: dict, hint: str, refine: dict, key: tuple) -> str:
+    """`t`'s type with what `refine` infers for it at `key` -- an integer's range at `key`, a list's
+    size at `key + ("size",)` and its elements' at `key + ("item",)` -- each extensible."""
+    if isinstance(t, s.Scalar) and t.name in _ASN1_INT and key in refine:
+        return f"INTEGER {_extensible(refine[key])}"
+    if isinstance(t, s.List) and (key + ("size",) in refine or key + ("item",) in refine):
+        name = f"{hint}List"
+        size = (
+            f"(SIZE {_extensible(refine[key + ('size',)])}) " if key + ("size",) in refine else ""
+        )
+        item = _refined(t.of, named, hint + "Item", refine, key + ("item",))
+        named.setdefault(name, f"SEQUENCE {size}OF {item}")
+        return name
+    return _asn1_type(t, named, hint)
+
+
+def asn1(module: str, root, refine: dict | None = None) -> str:
+    """The ASN.1 module of `root`: one named type per struct, enum, list and array. `refine` (IF-10's
+    H3) adds inferred constraints, each behind an extension marker: a range for an integer field at
+    `(struct, field)`, and for a list field a size at `(struct, field, "size")` and its integers' range
+    at `(struct, field, "item")`. Without it the module is the comparators' own."""
     named: dict[str, str] = {}
+    refine = refine or {}
     lines = []
     for t in s.structs(root):
         if isinstance(t, s.Enum):
@@ -89,9 +134,12 @@ def asn1(module: str, root) -> str:
         for fname, ftype in t.fields:
             hint = t.name + asn1_name(fname)[:1].upper() + asn1_name(fname)[1:]
             if isinstance(ftype, s.Opt):
-                comps.append(f"{asn1_name(fname)} {_asn1_type(ftype.of, named, hint)} OPTIONAL")
+                typ = _refined(ftype.of, named, hint, refine, (t.name, fname))
+                comps.append(f"{asn1_name(fname)} {typ} OPTIONAL")
             else:
-                comps.append(f"{asn1_name(fname)} {_asn1_type(ftype, named, hint)}")
+                comps.append(
+                    f"{asn1_name(fname)} {_refined(ftype, named, hint, refine, (t.name, fname))}"
+                )
         lines.append(f"{t.name} ::= SEQUENCE {{ {', '.join(comps)} }}")
     extra = [f"{name} ::= {body}" for name, body in named.items()]
     return (

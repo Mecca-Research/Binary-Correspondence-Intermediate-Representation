@@ -191,6 +191,18 @@ DATASETS = {
 }
 
 
+def root(name: str):
+    """Dataset `name`'s root schema: one of the benchmark's four, or a JSON corpus's under its
+    contract (`bcir.compare.jsondocs`, IF-10's H2), whose tapes the harness builds from the corpus."""
+    if name in DATASETS:
+        return DATASETS[name]
+    from . import jsondocs
+
+    if name in jsondocs.DATASETS:
+        return jsondocs.DATASETS[name]
+    raise KeyError(f"no dataset {name!r}")
+
+
 def structs(root) -> list[Struct]:
     """Every struct and enum `root` reaches, each once, leaves before the types that hold them."""
     out: list = []

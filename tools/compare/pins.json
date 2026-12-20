@@ -51,6 +51,11 @@
    "repo": "https://github.com/ibireme/yyjson"
   }
  },
+ "documents": {
+  "commit": "4197c425e857f0ec38e89822fdd0bd9ea21f4daf",
+  "license": "none stated: each corpus is fetched by commit, held to its SHA-256 (bcir/compare/jsondocs.py) and never vendored",
+  "repo": "https://github.com/simdjson/simdjson-data"
+ },
  "rsb": {
   "commit": "c7420bc1bae55402cd4594602be20c585e9cecec",
   "license": "MIT",

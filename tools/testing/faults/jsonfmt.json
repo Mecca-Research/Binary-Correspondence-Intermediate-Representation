@@ -12,7 +12,19 @@
   "bcir.tests.test_jsonfmt:test_h1s_rule_needs_two_of_three_corpora",
   "bcir.tests.test_jsonfmt:test_h4s_rule_needs_values_no_failure_and_jcss_partition",
   "bcir.tests.test_jsonfmt:test_a_corpus_off_its_pin_is_refused_and_none_is_vacuous",
-  "bcir.tests.test_jsonfmt:test_the_committed_record_is_the_tools_output"
+  "bcir.tests.test_jsonfmt:test_the_committed_record_is_the_tools_output",
+  "bcir.tests.test_jsondocs:test_every_contract_compiles_to_shapes_every_comparator_takes",
+  "bcir.tests.test_jsondocs:test_a_document_round_trips_through_its_tape",
+  "bcir.tests.test_jsondocs:test_absent_and_null_stay_apart",
+  "bcir.tests.test_jsondocs:test_a_document_the_contract_does_not_describe_is_refused",
+  "bcir.tests.test_jsondocs:test_the_harness_pins_the_corpora_and_their_tapes",
+  "bcir.tests.test_jsondocs:test_h3s_halves_part_every_element_and_stay_documents",
+  "bcir.tests.test_jsondocs:test_h3s_inferred_ranges_go_behind_extension_markers",
+  "bcir.tests.test_jsonfmt:test_h3s_rule_needs_its_margin_on_two_corpora_and_no_lossy_case",
+  "bcir.tests.test_jsonfmt:test_h3_infers_from_one_half_and_measures_the_other",
+  "bcir.tests.test_jsonfmt:test_the_committed_h3_record_is_the_tools_output",
+  "bcir.tests.test_jsonfmt:test_h2s_rule_and_its_rows",
+  "bcir.tests.test_jsonfmt:test_the_committed_h2_record_is_the_tools_output"
  ],
  "faults": [
   {
@@ -140,6 +152,167 @@
    "new": "    if False:",
    "expects": "test_the_attribution_of_uper_against_cbor_is_exact",
    "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-19 a member the contract does not name dropped",
+   "old": "        if stray:\n            raise ContractError",
+   "new": "        if False:\n            raise ContractError",
+   "expects": "test_a_document_the_contract_does_not_describe_is_refused",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-20 a missing member taken as absent",
+   "old": "                if not m.absent:\n",
+   "new": "                if False:\n",
+   "expects": "test_a_document_the_contract_does_not_describe_is_refused",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-21 a null taken where none is allowed",
+   "old": "                if not m.null:\n",
+   "new": "                if False:\n",
+   "expects": "test_a_document_the_contract_does_not_describe_is_refused",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-22 an absent member written back as null",
+   "old": "            if x is None and m.absent:\n                continue\n",
+   "new": "",
+   "expects": "test_absent_and_null_stay_apart",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-23 a JSON key kept as a field name",
+   "old": "    return Member(name or snake(key), key, t, absent, null)",
+   "new": "    return Member(name or key, key, t, absent, null)",
+   "expects": "test_every_contract_compiles_to_shapes_every_comparator_takes",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-24 a closed set's strings kept as enumerants",
+   "old": "            names = tuple(variant(v) for v in t.values)",
+   "new": "            names = tuple(t.values)",
+   "expects": "test_every_contract_compiles_to_shapes_every_comparator_takes",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-25 an integer past 2**53 taken as a binary64 number",
+   "old": "            if isinstance(j, int) and x != j:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_document_the_contract_does_not_describe_is_refused",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-26 a Tuple of another length taken",
+   "old": "        if not isinstance(j, list) or len(j) != len(t.places):",
+   "new": "        if not isinstance(j, list):",
+   "expects": "test_a_document_the_contract_does_not_describe_is_refused",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-27 a document carried back unchecked",
+   "old": "    if document(contract, s.read(root, data)) != doc:",
+   "new": "    if False:",
+   "expects": "test_a_document_round_trips_through_its_tape",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-28 an option of a list let into a contract",
+   "old": "            out = s.Struct(t.name, ((t.field, neutral(t.of, made)),))",
+   "new": "            out = neutral(t.of, made)",
+   "expects": "test_every_contract_compiles_to_shapes_every_comparator_takes",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-29 a corpus off its pin built into a tape",
+   "old": "        if _off_pin(f\"{name}.json\", text, *jsondocs.CORPORA[name]) is not None:",
+   "new": "        if False:",
+   "expects": "test_the_harness_pins_the_corpora_and_their_tapes",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "JF-30 H3's margin loosened to any saving",
+   "old": "        if min(r[f\"h3_{x}\"] for x in RULES3) <= (1 - H3_MARGIN) * min(r[f\"h2_{x}\"] for x in RULES3)",
+   "new": "        if min(r[f\"h3_{x}\"] for x in RULES3) < min(r[f\"h2_{x}\"] for x in RULES3)",
+   "expects": "test_h3s_rule_needs_its_margin_on_two_corpora_and_no_lossy_case",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-31 H3 a GO over a lossy case",
+   "old": "    lossless = all(r[\"lossy\"] == 0 for r in rows.values())",
+   "new": "    lossless = True",
+   "expects": "test_h3s_rule_needs_its_margin_on_two_corpora_and_no_lossy_case",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-32 an inferred range without its extension marker",
+   "old": "    return f\"({bounds[0]}..{bounds[1]}, ...)\"",
+   "new": "    return f\"({bounds[0]}..{bounds[1]})\"",
+   "expects": "test_h3s_inferred_ranges_go_behind_extension_markers",
+   "path": "bcir/compare/idl.py"
+  },
+  {
+   "label": "JF-33 H3 inferring from the held-out half",
+   "old": "    refine = jsondocs.infer(root, jsondocs.value(contract, first))",
+   "new": "    refine = jsondocs.infer(root, jsondocs.value(contract, second))",
+   "expects": "test_h3_infers_from_one_half_and_measures_the_other",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-34 a single element left in one half",
+   "old": "        if len(items) == 1:\n            k, x =",
+   "new": "        if False:\n            k, x =",
+   "expects": "test_h3s_halves_part_every_element_and_stay_documents",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-35 a held-out value outside a range not counted",
+   "old": "        if not refine[k][0] <= x <= refine[k][1]",
+   "new": "        if not refine[k][0] <= x <= refine[k][1] and False",
+   "expects": "test_h3s_inferred_ranges_go_behind_extension_markers",
+   "path": "bcir/compare/jsondocs.py"
+  },
+  {
+   "label": "JF-36 a list's integers left unrefined",
+   "old": "        item = _refined(t.of, named, hint + \"Item\", refine, key + (\"item\",))",
+   "new": "        item = _asn1_type(t.of, named, hint + \"Item\")",
+   "expects": "test_h3s_inferred_ranges_go_behind_extension_markers",
+   "path": "bcir/compare/idl.py"
+  },
+  {
+   "label": "JF-37 H3's round trip unchecked",
+   "old": "            if decode(kind, octets) != want:\n                row[\"lossy\"] += 1",
+   "new": "            if False:\n                row[\"lossy\"] += 1",
+   "expects": "test_h3_infers_from_one_half_and_measures_the_other",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-38 H2 sizes taken that differ between hosts",
+   "old": "            if len(got) != 1 or len(per) != 2 or any(codec not in r for r in per.values()):",
+   "new": "            if False:",
+   "expects": "test_h2s_rule_and_its_rows",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-39 H2 a row of other work measured",
+   "old": "            if not same:\n",
+   "new": "            if False:\n",
+   "expects": "test_h2s_rule_and_its_rows",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-40 JSON text with zstd left out of H2's rivals",
+   "old": "if min(r[\"sizes\"][c] for c in BCIR) < min(*(r[\"sizes\"][c] for c in RIVALS), r[\"zstd\"])",
+   "new": "if min(r[\"sizes\"][c] for c in BCIR) < min(r[\"sizes\"][c] for c in RIVALS)",
+   "expects": "test_h2s_rule_and_its_rows",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-41 a control out of band taken as no slower",
+   "old": "        if t[\"verdict\"] not in (\"bcir-faster\", \"unresolved\")",
+   "new": "        if t[\"verdict\"] == \"comparator-faster\"",
+   "expects": "test_h2s_rule_and_its_rows",
+   "path": "tools/compare/jsonfmt.py"
   }
  ]
 }

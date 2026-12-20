@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import sys
 
@@ -33,18 +34,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from bcir.compare import jsonfmt  # noqa: E402
+from bcir.compare import jsondocs, jsonfmt  # noqa: E402
 
-#: simdjson-data at a pinned commit, and each corpus's octets.
-DATA = {
-    "repo": "https://github.com/simdjson/simdjson-data",
-    "commit": "4197c425e857f0ec38e89822fdd0bd9ea21f4daf",
-}
-CORPORA = {
-    "twitter": (631515, "30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200"),
-    "citm_catalog": (1727204, "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059"),
-    "canada": (2251051, "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78"),
-}
+#: simdjson-data at a pinned commit, and each corpus's octets (one pin, IF-10's and the harness's).
+DATA, CORPORA = jsondocs.DATA, jsondocs.CORPORA
 #: H4's generated corpus.
 SEED, COUNT, VARIANTS = 20261220, 20000, 6
 FORMS = ("json", "cbor", "msgpack", "coer", "uper")
@@ -190,10 +183,308 @@ def record(rows: dict, where: dict, verdict1: str, wins: int, census: dict, verd
     return "\n".join(lines)
 
 
+# --- H2: schema-bound --------------------------------------------------------------------------
+
+#: H2's comparators by §5: Protocol Buffers, CBOR (the harness's, schema-shaped) and JSON text with
+#: zstd at this level; the other encodings are context, and the record shows them.
+ZSTD_LEVEL = 19
+RIVALS = ("protobuf", "cbor")
+BCIR = ("bcir-coer", "bcir-uper", "bcir-aper", "bcir-der")
+SHOWN = (*BCIR, "protobuf", "cbor", "msgpack", "flatbuffers", "capnp", "xdr")
+_SHOWN_HEAD = ("COER", "UPER", "APER", "DER", "Protocol Buffers", "CBOR", "MessagePack",
+               "FlatBuffers", "Cap'n Proto", "XDR")  # fmt: skip
+
+
+def compressor():
+    """zstd at `ZSTD_LEVEL` and its version: Python's own (3.14 on) or the zstandard package."""
+    try:
+        from compression import zstd
+
+        version = ".".join(map(str, zstd.zstd_version_info))
+        return (lambda b: zstd.compress(b, level=ZSTD_LEVEL)), f"zstd {version}"
+    except ImportError:
+        pass
+    try:
+        import zstandard
+
+        c = zstandard.ZstdCompressor(level=ZSTD_LEVEL)
+        return (
+            c.compress,
+            f"zstd {zstandard.ZSTD_VERSION[0]}.{zstandard.ZSTD_VERSION[1]}.{zstandard.ZSTD_VERSION[2]}",
+        )
+    except ImportError:
+        raise SystemExit(
+            "jsonfmt: UNAVAILABLE-SKIPPED H2 needs zstd: Python 3.14's compression.zstd or the "
+            "zstandard package"
+        ) from None
+
+
+def texts(work: str, compress) -> dict:
+    """Each corpus's document as minified JSON text, and that text under zstd: octets of each."""
+    out = {}
+    for name in CORPORA:
+        doc = jsondocs.parse(read_corpus(work, name))
+        text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        out[name] = (len(text), len(compress(text)))
+    return out
+
+
+def h2(hosts: dict, sizes_of_text: dict) -> dict:
+    """Each corpus's H2 row from both host classes' harness rows (`claims.parse`): every shown
+    encoding's octets -- one count on both hosts, and only where it did the same work -- the JSON
+    text's with and without zstd, and Protocol Buffers' decode time against BCIR's reference rule
+    on each host."""
+    rows = {}
+    for name in CORPORA:
+        per = {
+            h: {r["codec"]: r for r in p["rows"] if r["dataset"] == name} for h, p in hosts.items()
+        }
+        sizes = {}
+        for codec in SHOWN:
+            got = {(r[codec]["size"], r[codec]["same_work"]) for r in per.values() if codec in r}
+            if len(got) != 1 or len(per) != 2 or any(codec not in r for r in per.values()):
+                raise SystemExit(
+                    f"jsonfmt: FAIL {name}/{codec}: not one measured size on both hosts ({got})"
+                )
+            size, same = got.pop()
+            if not same:
+                raise SystemExit(f"jsonfmt: FAIL {name}/{codec}: not the same work")
+            sizes[codec] = size
+        time = {}
+        for host, r in per.items():
+            d = r["protobuf"].get("decode_process")
+            if d is None:
+                raise SystemExit(
+                    f"jsonfmt: FAIL {name}: no decode time for Protocol Buffers on {host}"
+                )
+            time[host] = {"ratio": d["ratio"], "aa": d["aa"], "verdict": d["verdict"],
+                          "reference": r["protobuf"]["reference"]}  # fmt: skip
+        json_text, zstd_text = sizes_of_text[name]
+        rows[name] = {"sizes": sizes, "json": json_text, "zstd": zstd_text, "time": time}
+    return rows
+
+
+def verdict2(rows: dict) -> tuple[str, int, list]:
+    """H2's rule (§5): GO only if BCIR's best rule is smaller than Protocol Buffers, CBOR and JSON
+    text with zstd on two of the three corpora, and its decode is no slower than Protocol Buffers'
+    on either host class on any corpus -- a resolved loss or a control out of its band shows no
+    such thing. Returns the verdict, the size wins, and where time fails."""
+    wins = sum(
+        1
+        for r in rows.values()
+        if min(r["sizes"][c] for c in BCIR) < min(*(r["sizes"][c] for c in RIVALS), r["zstd"])
+    )
+    slow = [
+        f"{name} on {host}"
+        for name, r in rows.items()
+        for host, t in r["time"].items()
+        if t["verdict"] not in ("bcir-faster", "unresolved")
+    ]
+    return ("GO" if wins >= 2 and not slow else "STOP"), wins, slow
+
+
+def record2(rows: dict, sources: dict, zstd_version: str) -> str:
+    verdict, wins, slow = verdict2(rows)
+    how = " ".join(sources[h].split()[-1] for h in ("x86-64", "aarch64"))
+    lines = [
+        "# IF-10 measurement record: the minimal compiled JSON format, H2",
+        "",
+        f"Generated by `tools/compare/jsonfmt.py --h2-jobs` from x86-64: {sources['x86-64']}, "
+        f"aarch64: {sources['aarch64']}; regenerate it with",
+        "",
+        f"    python3 tools/compare/jsonfmt.py --work build/compare --h2-jobs {how} --out <this file>",
+        "",
+        f"The corpora are simdjson-data at `{DATA['commit']}`, each held to its pinned SHA-256, each",
+        "under its contract (`bcir/compare/jsondocs.py`): which members an object has, which may be",
+        "absent and which null, each value's type at the width its source documents, and each closed",
+        "set of strings -- nothing read off the values. Every encoding below is the comparator",
+        "harness's (`tools/compare/compare.py`, CI's two `compare-harness` jobs), emitted from the",
+        "contract's neutral schema and held to carry the same values; the JSON text is the document",
+        f"minified, and its zstd is {zstd_version} at level {ZSTD_LEVEL}.",
+        "",
+        f"## H2, schema-bound: **{verdict}**",
+        "",
+        "Octets of each corpus in each encoding:",
+        "",
+        "| Corpus | "
+        + " | ".join(_SHOWN_HEAD)
+        + " | JSON text | JSON text + zstd | best BCIR vs best of Protocol Buffers, CBOR, JSON + zstd |",
+        "|---|" + "---|" * (len(SHOWN) + 3),
+    ]
+    for name, r in rows.items():
+        best = min(r["sizes"][c] for c in BCIR)
+        rival = min(*(r["sizes"][c] for c in RIVALS), r["zstd"])
+        cells = " | ".join(f"{r['sizes'][c]:,}" for c in SHOWN)
+        lines.append(
+            f"| {name} | {cells} | {r['json']:,} | {r['zstd']:,} | "
+            f"{best - rival:+,} ({100.0 * (best - rival) / rival:+.2f}%) |"
+        )
+    lines += [
+        "",
+        f"BCIR's best rule is smaller than all three on {wins} of the 3 corpora; GO needs two.",
+        "",
+        "Protocol Buffers' decode and full consumption, timed as a whole process, as a multiple of",
+        "BCIR's reference rule's (the dataset's smallest BCIR encoding), in paired rounds beside an",
+        "A/A control:",
+        "",
+        "| Corpus | Host | BCIR's rule | Protocol Buffers' time / BCIR's [95%] | A/A [95%] | verdict |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, r in rows.items():
+        for host, t in r["time"].items():
+            ratio, low, high = t["ratio"]
+            lines.append(
+                f"| {name} | {host} | {t['reference']} | {ratio:.3f} [{low:.3f}, {high:.3f}] | "
+                f"[{t['aa'][0]:.3f}, {t['aa'][1]:.3f}] | {t['verdict']} |"
+            )
+    lines += [
+        "",
+        (
+            "No corpus on either host class shows BCIR's decode slower than Protocol Buffers'."
+            if not slow
+            else "These rows do not show BCIR's decode at least as fast as Protocol "
+            f"Buffers' (a resolved loss, or a control out of its band): {', '.join(slow)}."
+        ),  # fmt: skip
+        "",
+        "JSON text is repetitive -- keys, URLs, colours and digits recur -- and a general-purpose",
+        "compressor takes out what a schema cannot: the values' own redundancy. The table holds the",
+        "encodings uncompressed, as §5 names its comparators; a schema-bound encoding under the same",
+        "compressor is another question, which no hypothesis here asks.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# --- H3: inferred constraints ------------------------------------------------------------------
+
+#: H3's rule, stated before it was measured: GO only if, over each corpus's held-out half, the
+#: inferred profile's best rule is at least this much smaller than H2's best rule on two of the
+#: three corpora, and every held-out value encodes and decodes back under every rule.
+H3_MARGIN = 0.10
+RULES3 = ("coer", "uper", "aper")
+
+
+def _codec(rule: str):
+    from bcir.asn1 import per
+    from bcir.asn1.oer import decode_oer, encode_oer
+
+    if rule == "coer":
+        return encode_oer, lambda kind, data: decode_oer(kind, data)
+    variant = per.PerVariant.ALIGNED if rule == "aper" else per.PerVariant.UNALIGNED
+    return (
+        lambda kind, v: per.encode_per(kind, v, variant=variant),
+        lambda kind, data: per.decode_per(data, kind, variant=variant),
+    )
+
+
+def measure3(name: str, doc) -> dict:
+    """One corpus's H3 row: its contract's halves, the constraints inferred from the first, and
+    the second half's octets under H2's profile and H3's on each rule, every encoding decoded back
+    (a value that does not come back is a lossy case)."""
+    from bcir.compare import idl
+    from bcir.frontends.asn1 import compile_module
+
+    contract, root = jsondocs.CONTRACTS[name], jsondocs.DATASETS[name]
+    first, second = jsondocs.halves(contract, doc)
+    refine = jsondocs.infer(root, jsondocs.value(contract, first))
+    held = jsondocs.value(contract, second)
+    want = idl.asn1_value(root, held)
+    row = {"constraints": len(refine), "outside": jsondocs.outside(root, held, refine), "lossy": 0}
+    for profile, ref in (("h2", None), ("h3", refine)):
+        kind = compile_module(idl.asn1("IF10", root, ref), f"{name}.asn1").module.types[root.name]
+        for rule in RULES3:
+            encode, decode = _codec(rule)
+            octets = encode(kind, want)
+            row[f"{profile}_{rule}"] = len(octets)
+            if decode(kind, octets) != want:
+                row["lossy"] += 1
+    return row
+
+
+def verdict3(rows: dict) -> tuple[str, int]:
+    """H3's rule (`H3_MARGIN`): GO only with no lossy case, and the inferred profile's best rule
+    at least the margin smaller than H2's on two of the three corpora; and on how many it is."""
+    wins = sum(
+        1
+        for r in rows.values()
+        if min(r[f"h3_{x}"] for x in RULES3) <= (1 - H3_MARGIN) * min(r[f"h2_{x}"] for x in RULES3)
+    )
+    lossless = all(r["lossy"] == 0 for r in rows.values())
+    return ("GO" if wins >= 2 and lossless else "STOP"), wins
+
+
+def record3(rows: dict, verdict: str, wins: int) -> str:
+    def best(r, p):
+        return min(r[f"{p}_{x}"] for x in RULES3)
+
+    lines = [
+        "# IF-10 measurement record: the minimal compiled JSON format, H3",
+        "",
+        "Generated by `tools/compare/jsonfmt.py --h3`; regenerate it with",
+        "",
+        "    python3 tools/compare/jsonfmt.py --work build/compare --fetch --h3 --out <this file>",
+        "",
+        f"The corpora are simdjson-data at `{DATA['commit']}`, each held to its pinned SHA-256, under",
+        "the contracts of `bcir/compare/jsondocs.py` (IF-10's H2). The interface roadmap's §5 states",
+        "the hypothesis; its margin was stated before the measurement (`H3_MARGIN`).",
+        "",
+        f"## H3, inferred constraints: **{verdict}**",
+        "",
+        "Each corpus is split in two (`jsondocs.halves`: an array's and a keyed object's elements",
+        "alternate between the halves). The inferer (`jsondocs.infer`) proposes, from the first half",
+        "only, each integer field's range and each list's size, every one behind an extension marker",
+        "(`idl.asn1`'s `refine`), so a value outside it still encodes: the encoder is the checker. The",
+        "second, held-out half is encoded under H2's profile (the contract's types alone) and under",
+        "H3's, by the oracle, on each rule, and every encoding is decoded back.",
+        "",
+        "| Corpus | H2 COER | H2 UPER | H2 APER | H3 COER | H3 UPER | H3 APER | best H3 vs best H2 | constraints | held-out values outside them | lossy |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for name, r in rows.items():
+        b2, b3 = best(r, "h2"), best(r, "h3")
+        cells = " | ".join(f"{r[f'{p}_{x}']:,}" for p in ("h2", "h3") for x in RULES3)
+        lines.append(
+            f"| {name} | {cells} | {b3 - b2:+,} ({100.0 * (b3 - b2) / b2:+.2f}%) | "
+            f"{r['constraints']} | {r['outside']} | {r['lossy']} |"
+        )
+    lines += [
+        "",
+        f"The inferred profile is at least {100 * H3_MARGIN:.0f}% smaller than H2's on {wins} of the 3",
+        "corpora; GO needs two, and no lossy case. Under canonical OER an extensible range is not",
+        "OER-visible (X.696 8.2.2), so an inferred integer takes its length-prefixed form, shorter",
+        "than the eight octets an int64 takes; under PER it takes the bits of its range and one more.",
+        "A held-out value outside an inferred range or size takes the extension's form and decodes",
+        "back like any other. Strings and numbers that are not integers have nothing inferred: a",
+        "UTF8String's size is not PER-visible, and a binary64 REAL is eight octets whatever its range.",
+        "",
+    ]
+    aligned = [n for n, r in rows.items() if r["h3_aper"] < r["h3_uper"]]
+    if aligned:
+        lines += [
+            f"Aligned PER is the smaller H3 rule on {', '.join(aligned)}. That is X.691 13.2.6: in",
+            "the ALIGNED variant a range wider than 64K is encoded as the value's offset in its",
+            "minimum octets behind a two-bit length, where the UNALIGNED variant always spends the",
+            "range's full width, so ids crowded near an inferred lower bound take fewer octets aligned.",
+            "",
+        ]
+    lines += [
+        "## Not inferred here",
+        "",
+        "- **Enumerations.** An extensible ENUMERATED cannot carry a string outside its root, so an",
+        "  inferred set is no constraint behind an extension marker; it would be a change of type",
+        "  (a CHOICE of the set and a string), which H3 does not propose.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--work", default=os.path.join(REPO_ROOT, "build", "compare"))
     ap.add_argument("--fetch", action="store_true")
+    ap.add_argument("--h3", action="store_true", help="measure H3 and write its record")
+    ap.add_argument("--h2-jobs", nargs=2, metavar=("X64", "ARM64"), help="H2 from two CI jobs")
+    ap.add_argument("--h2-logs", nargs=2, metavar=("X64", "ARM64"), help="H2 from two logs")
     ap.add_argument("--out")
     args = ap.parse_args(argv)
     if args.fetch:
@@ -211,6 +502,35 @@ def main(argv=None) -> int:
     if missing:
         print(f"jsonfmt: FAIL no corpus {', '.join(missing)} under {args.work} (pass --fetch)")
         return 1
+    if args.h2_jobs or args.h2_logs:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import claims
+
+        if args.h2_jobs:
+            logs = [claims._fetch(j) for j in args.h2_jobs]
+            sources = {h: f"CI job {j}" for h, j in zip(("x86-64", "aarch64"), args.h2_jobs)}
+        else:
+            logs = [open(p, encoding="utf-8").read() for p in args.h2_logs]
+            sources = {h: f"log {p}" for h, p in zip(("x86-64", "aarch64"), args.h2_logs)}
+        hosts = {h: claims.parse(text) for h, text in zip(("x86-64", "aarch64"), logs)}
+        compress, version = compressor()
+        rows2 = h2(hosts, texts(args.work, compress))
+        verdict, wins2, slow = verdict2(rows2)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(record2(rows2, sources, version))
+        print(f"jsonfmt: PASS h2={verdict} ({wins2}/3) slow={slow}")
+        return 0
+    if args.h3:
+        rows3 = {n: measure3(n, jsondocs.parse(read_corpus(args.work, n))) for n in CORPORA}
+        verdict, wins3 = verdict3(rows3)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(record3(rows3, verdict, wins3))
+        for name, r in rows3.items():
+            print(f"h3 {name} " + " ".join(f"{k}={v}" for k, v in r.items()))
+        print(f"jsonfmt: PASS h3={verdict} ({wins3}/3)")
+        return 0
     rows, where, verdict_1, wins = h1(args.work)
     census, verdict4 = h4()
     if not census["values"]:

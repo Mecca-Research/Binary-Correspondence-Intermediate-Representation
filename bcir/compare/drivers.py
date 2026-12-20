@@ -76,7 +76,7 @@ class CStruct:
         from bcir.frontends.asn1 import compile_module
 
         self.dataset, self.P = dataset, prefix
-        self.root = s.DATASETS[dataset]
+        self.root = s.root(dataset)
         types = compile_module(idl.asn1("RSB", self.root), f"{dataset}.asn1").module.types
         self.out = generate(types, [self.root.name], prefix=prefix, rules=[COER, UPER, APER, DER])
         self.model = CModel(types, [self.root.name], prefix)
@@ -245,7 +245,7 @@ def protobuf_source(dataset: str, package: str = "rsb") -> tuple[str, dict]:
     """The Protocol Buffers driver for `dataset`, and the `.proto` it is generated against. The
     decode is `ParseFromArray` into one message reused across calls (its storage kept, as a
     server's would be); the encode `SerializeToArray` after `ByteSizeLong`."""
-    root = s.DATASETS[dataset]
+    root = s.root(dataset)
     fresh = _Counter()
     funcs: list[str] = []
     done: set = set()
@@ -1353,7 +1353,7 @@ def xdr_source(dataset: str) -> tuple[str, dict]:
     Protocol Buffers'), built from the tape untimed; the encode is `xdr_<Root>` over an `xdrmem`
     stream into the output, and the decode the same over the input, which allocates as rpcgen's
     routines do (the previous decode's value freed first, `xdr_free`, inside the timed call)."""
-    root = s.DATASETS[dataset]
+    root = s.root(dataset)
     fresh = _Counter()
     funcs: list[str] = []
     done: set = set()
@@ -1941,7 +1941,7 @@ def asn1c_source(dataset: str, pointers: frozenset = frozenset()) -> tuple[str, 
     rule at build time): its value built from the tape into asn1c's structs, `asn_encode_to_buffer`
     and `asn_decode` (the previous value freed first, inside the timed call, as asn1c allocates).
     `pointers` names the mandatory members asn1c holds by pointer (`asn1c_pointers`)."""
-    root = s.DATASETS[dataset]
+    root = s.root(dataset)
     fresh = _Counter()
     funcs: list[str] = []
     done: set = set()

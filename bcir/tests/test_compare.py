@@ -71,10 +71,19 @@ def _value(t, rng: random.Random, depth: int = 0):
     raise TypeError(t)
 
 
+def _every_root() -> dict:
+    """Every dataset's root schema: the benchmark's four and the JSON corpora's under their
+    contracts (`bcir.compare.jsondocs`), each reached through `schema.root` as the harness does."""
+    from bcir.compare import jsondocs
+
+    names = [*schema.DATASETS, *jsondocs.DATASETS]
+    return {name: schema.root(name) for name in names}
+
+
 def test_every_dataset_reads_and_writes_its_own_tapes():
     """The tape codec both ways over random values of every dataset: `read` returns what `write`
     wrote, and the fold of one value is one string."""
-    for name, root in schema.DATASETS.items():
+    for name, root in _every_root().items():
         rng = random.Random(name)
         for _ in range(40):
             value = _value(root, rng)
@@ -229,7 +238,7 @@ def test_every_comparators_schema_and_driver_is_emitted_for_every_dataset():
     from bcir.asn1.cgen_der import DER
     from bcir.frontends.asn1 import compile_module
 
-    for name, root in schema.DATASETS.items():
+    for name, root in _every_root().items():
         types = compile_module(idl.asn1("RSB", root), f"{name}.asn1").module.types
         generate(types, [root.name], prefix="b_", rules=[COER, UPER, APER, DER])
         structs = [t.name for t in schema.structs(root)]
@@ -267,30 +276,11 @@ def test_asn1cs_pointer_members_are_read_from_its_headers():
     assert "x->e1 = dr_alloc(1, sizeof *x->e1);" in text
 
 
-def _asn1_value(t, v):
-    """A tape value as the oracle's value of the ASN.1 type `idl.asn1` writes for it."""
-    if isinstance(t, schema.Struct):
-        out = {}
-        for name, f in t.fields:
-            if isinstance(f, schema.Opt):
-                if v[name] is not None:
-                    out[idl.asn1_name(name)] = _asn1_value(f.of, v[name])
-            else:
-                out[idl.asn1_name(name)] = _asn1_value(f, v[name])
-        return out
-    if isinstance(t, (schema.List, schema.Array)):
-        return [_asn1_value(t.of, x) for x in v]
-    if isinstance(t, schema.Scalar) and t.name in ("f32", "f64"):
-        return float(v)
-    if isinstance(t, schema.Octets):
-        return bytes(v)
-    return v
-
-
 def test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets():
-    """BCIR's driver, compiled on random values of three datasets under COER and UPER: the encoding
-    it writes is the oracle's octet for octet, and decoding it reaches the value's fold and writes
-    back its tape -- the two checks every comparator's row must pass in CI."""
+    """BCIR's driver, compiled on random values of four datasets (a JSON corpus's among them) under
+    COER and UPER: the encoding it writes is the oracle's octet for octet, and decoding it reaches
+    the value's fold and writes back its tape -- the two checks every comparator's row must pass
+    in CI."""
     if _CC is None or not os.path.isfile(os.path.join(_COMPARE, "driver.h")):
         return
     from bcir.asn1 import per
@@ -298,8 +288,8 @@ def test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets():
     from bcir.frontends.asn1 import compile_module
 
     runtime = os.path.join(_ROOT, "runtime", "c")
-    for name in ("log", "minecraft_savedata", "mk48"):
-        root = schema.DATASETS[name]
+    for name in ("log", "minecraft_savedata", "mk48", "twitter"):
+        root = schema.root(name)
         kind = compile_module(idl.asn1("RSB", root), f"{name}.asn1").module.types[root.name]
         text, files = drivers.bcir_source(name)
         links = files.pop("links")
@@ -313,8 +303,8 @@ def test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets():
                 fh.write(schema.write(root, value))
             want = schema.fold(root, value)
             oracle = {
-                0: encode_oer(kind, _asn1_value(root, value)),
-                1: per.encode_per(kind, _asn1_value(root, value)),
+                0: encode_oer(kind, idl.asn1_value(root, value)),
+                1: per.encode_per(kind, idl.asn1_value(root, value)),
             }
             for rule in (0, 1):
                 exe = os.path.join(tmp, f"d{rule}")
