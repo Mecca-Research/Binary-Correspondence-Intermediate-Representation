@@ -476,7 +476,7 @@ lit-gated aggregate checks them. The other subjects are scoped and planned.
 
 ## 5. Model experiments — what is being tested
 
-This section is a snapshot as of 2026-12-16. The experiments put architecture, arithmetic and kernel
+This section is a snapshot as of 2026-12-20. The experiments put architecture, arithmetic and kernel
 choices side by side on the hardware at hand, to find the cheapest design that keeps quality on
 each host. Three limits apply to every result below:
 
@@ -496,8 +496,9 @@ each host. Three limits apply to every result below:
 |---|---|---|
 | Ten-arm architecture bake-off on Haswell: R0 recall, R1 (~4.8M), R2 (~11.5M), MoE and F16C AdamW | Landed (#845) | [report](docs/research/BCIR_ASM_XEON_TRAINING_AND_ARCHITECTURE_REPORT_2026-12-14.md) |
 | Arch-7d studies (10M to 200M, long context) and the MIXER-EXT ABI 6 engine (GQA, SWA, DeltaNet, KDA, GDN-2, MLA, Canon, mHC) | On branch `docs/precision-frontier-and-arch-study` only. [#833](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/833) merged into that branch, not into `main` | [10M](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/950f354567403a84366c691bd4f7484689aaa90b/docs/research/BCIR_ARCH7D_10M_PERFORMANCE_REPORT_2026-11-27.md), [100M–200M](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/950f354567403a84366c691bd4f7484689aaa90b/docs/research/BCIR_ARCH7D_100M_200M_LONGCTX_REPORT_2026-11-28.md), [precision and architecture](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/950f354567403a84366c691bd4f7484689aaa90b/docs/research/BCIR_PRECISION_FRONTIER_AND_ARCH_STUDY_2026-11-22.md) |
-| MIXER-EXT on the AMX bf16 contract | In progress: draft [#844](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/844), based on that branch | [AMX port report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/1616820d6cbe4c725a2878d4f22875dfa1f7351b/docs/research/BCIR_MIXER_EXT_AMX_PORT_2026-12-14.md) |
+| MIXER-EXT on the AMX bf16 contract, with the bake-off's Stage 0 gate and R0 | In progress: draft [#844](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/844), based on that branch | [AMX port report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/d80d86f868bd18aa281084a2bc2a83f7d1cda89d/docs/research/BCIR_MIXER_EXT_AMX_PORT_2026-12-14.md) |
 | The bake-off's frozen data: recall sets, curated and Wikipedia text, BPE-8192 shards | In progress: draft [Modular-AI #241](https://github.com/Mecca-Research/Modular-AI/pull/241) | its `README` |
+| 4.8M memory ablation: learned memory against structured retrieval, with follow-up runs | In progress: draft [#848](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/848) and Modular-AI draft [#242](https://github.com/Mecca-Research/Modular-AI/pull/242) | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/2a244f8ce60e4b883cc86677f94bfd7c39c4b672/docs/research/BCIR_MEMORY_ABLATION_4P8M_REPORT_2026-12-16.md) |
 | Numerical contracts NC-1–NC-5, graph-aware precision (G5), geometric growth, BCIR-MPA, the 400M floating-point and MX study | Landed (#834, #841, #843) | [contracts](docs/research/BCIR_NUMERICAL_CONTRACT_AND_PRECISION_PROPAGATION_2026-11-23.md), [G5](docs/research/BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md), [MPA](docs/research/BCIR_MPA_MULTIPLE_PRECISION_ARCHITECTURE_REPORT_2026-12-10.md), [400M FP](docs/research/BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md) |
 | 600M–1B studies: the 17-paper kernels, throughput, BCIR-HAM | Landed (#835, #837, #839; #840 corrects #839) | [17-paper](docs/research/BCIR_17PAPER_600M_TO_1B_ARCHITECTURE_AND_OPTIMIZATION_REPORT_2026-12-06.md), [600M systems](docs/research/BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) |
 | BCIR-TinyStories-32M, the qualification model | Specified and pinned; not trained | [ML / AI roadmap](docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md) |
@@ -534,8 +535,16 @@ is better; ± is the spread between seeds.
   34M parameters on four threads, GQA reaches 5,290 tok/s (86% of the dense trainer) and the
   3×GDN-2 + MLA hybrid 2,850 tok/s, 2–7× the engine's earlier best, with 300-step losses
   unchanged within noise. Still open there: a chunk-parallel delta-rule backward, bf16 panel
-  writers, the FP64 guard's cost, SWA and DeltaNet, and the Stage 0 gate (the GQA arm within
-  1e-3 nats of `bcir_decoder_train` after 1,000 steps).
+  writers, SWA and DeltaNet, and the G1, R3 and W1 arms.
+- **Stage 0 gate.** Over 1,000 steps at 8.6M, the GQA arm's loss gap to `bcir_decoder_train`
+  (0.005–0.008 nats) misses the plan's 1e-3 limit but sits inside the dense trainer's own
+  BF16-against-FP32 drift (0.012 nats). It runs at 91–93% of the dense trainer's speed with the
+  FP64 guard off and 74–75% with it on, so the bake-off runs with the guard off.
+- **R0, synthetic recall** (7 built arms × 3 seeds, ~0.74M non-embedding parameters, one pass
+  over 5M tokens). Only the attention arms learn recall: kv1 51.7 ± 5.9% for B0 and
+  22.7 ± 3.2% for B1. Every delta-rule and hybrid arm stays at chance, under the reference
+  precision policy and with Canon-A too. No arm meets the plan's kv1 ≥ 99% rule, so R0 needs
+  more passes or a relative rule before it can choose arms.
 - **The data.** Modular-AI draft #241 builds the frozen data with one command: a 500M-token
   training stream (80% Wikipedia, 20% curated text), held-out sets, recall sets and a fact probe.
   Its Wikipedia stage needs a host that can reach Hugging Face; the data itself is never committed.
@@ -543,6 +552,17 @@ is better; ± is the spread between seeds.
   each arm on the day's host; R0 (~1M parameters, 5M synthetic tokens, 10 arms × 3 seeds); an R1
   learning-rate sweep, then R1 (~8M, 100M tokens, 3 seeds); R2 (~34M, 200M tokens, 2 seeds); R3
   (~98M, 500M tokens, 1 seed with the baseline rerun).
+
+### Learned memory against structured retrieval (4.8M)
+
+- **Structured retrieval answers what the weights cannot.** With exact joins outside attention,
+  unseen-entity two-hop questions score 96.8 ± 5.6%, against 15.8% for a BM25 text control and
+  under 5% for plain and learned-memory backbones; it follows changed facts with the weights fixed
+  and abstains correctly. Learned memory (Titans MAG) gave no reliable gain.
+- **Follow-ups.** Training with shuffled records removes the readout's record-position shortcut.
+  A per-hop path readout answers a never-trained path (born_in → in_country) 82.5 ± 29.0% of the
+  time, against 2% before. The answer readout still matches the answer's type rather than the
+  relation, which is the next fix.
 
 ### Precision and arithmetic
 
@@ -566,7 +586,8 @@ kernel library (`bcir_arch_ops`), real-prefill MLA KV measurements and the BCIR-
 
 ### Next
 
-1. Close #844's Stage 0 gate, then run the bake-off ladder R0 → R3 on the AMX host.
+1. Settle #844's Stage 0 limits (restate the loss limit, guard off) and R0's rule, then run R1 → R3
+   on the AMX host once the Wikipedia data is built.
 2. Finish the bake-off data on a host that can reach Hugging Face (Modular-AI #241).
 3. Bring the MIXER-EXT engine and the Arch-7d reports from `docs/precision-frontier-and-arch-study`
    to `main`.
