@@ -67,6 +67,15 @@ def parse(text: str) -> dict:
     return {"rows": rows, "refused": refused, "verdict": verdict}
 
 
+def only(parsed: dict, datasets: set) -> dict:
+    """`parsed` cut to the rows and refusals of `datasets`: one workload's record."""
+    return {
+        "rows": [r for r in parsed["rows"] if r["dataset"] in datasets],
+        "refused": [r for r in parsed["refused"] if r["dataset"] in datasets],
+        "verdict": parsed["verdict"],
+    }
+
+
 def stats_rows(parsed: dict, host: str) -> list:
     """One host class's rows as `stats.Row`s: size against the dataset's reference, decode as a
     whole process, encode inside the driver (never whole-process, so never claimable)."""
@@ -228,6 +237,7 @@ def main(argv=None) -> int:
     src.add_argument("--logs", nargs=2, metavar=("X64", "ARM64"))
     ap.add_argument("--out")
     ap.add_argument("--title", default="general serialization")
+    ap.add_argument("--datasets", help="only these datasets or workloads, comma-separated")
     args = ap.parse_args(argv)
     names = ("x86-64", "aarch64")
     if args.jobs:
@@ -239,11 +249,16 @@ def main(argv=None) -> int:
         }
         sources = {h: os.path.basename(p) for h, p in zip(names, args.logs)}
     hosts = {h: parse(t) for h, t in texts.items()}
+    if args.datasets:
+        keep = set(args.datasets.split(","))
+        hosts = {h: only(p, keep) for h, p in hosts.items()}
     empty = [h for h, p in hosts.items() if not p["rows"]]
     if empty:
         print(f"claims: INVALID-VACUOUS no rows from {', '.join(empty)}")
         return 1
     how = f"--jobs {' '.join(args.jobs)}" if args.jobs else ""
+    if args.datasets:
+        how += f" --datasets {args.datasets} --title '{args.title}'"
     text = record(hosts, sources, args.title, how)
     if args.out:
         with open(args.out, "w", newline="\n") as fh:

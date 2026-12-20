@@ -788,6 +788,14 @@ def _size_extension_bit(writer: BitWriter, kind, count: int, extensible: bool) -
     return False
 
 
+def _enum_additions(kind) -> list[int]:
+    """§14.1: an extensible ENUMERATED's additions, by enumeration index -- the order they are
+    defined in, which X.680 20.3 makes ascending -- or none."""
+    if not kind.enum_extensible:
+        return []
+    return [number for _name, number in kind.enum_extension or ()]
+
+
 def _encode_integer_root(writer: BitWriter, value: int, low, high) -> None:
     """§13.2: the three non-extensible cases, chosen by what the constraint pins down."""
     if low is not None and high is not None:
@@ -1094,20 +1102,16 @@ def _encode_primitive(
             raise Asn1Error(f"{kind.name}: expected int, got {type(value).__name__}")
         if value not in indices:
             # §14.3 gives an item declared after the `...` its own encoding: the extension bit
-            # is ONE and the value is a normally small index into the additions, not a §14.2
-            # index into the root. The lowering used to put both halves in one list, so `b` in
-            # `ENUMERATED { a(0), ..., b(1) }` was encoded with a zero extension bit and the
-            # root index 1 -- octets whose abstract meaning is a different enumerator. The two
-            # lists are separate now, and until §14.3's form is built this is a refusal by
-            # name rather than an encoding that is quietly wrong. The decoder already refuses
-            # the mirror case, so neither direction invents an answer.
-            for name, number in kind.enum_extension or ():
-                if number == value:
-                    raise Asn1Error(
-                        f"{kind.name}: {name}({number}) is an extension addition; X.691 14.3's "
-                        f"encoding for one is not built, and encoding it as a root value would "
-                        f"mean a different enumerator"
-                    )
+            # is ONE and the value is a normally small number (§11.6), its index among the
+            # additions in the order they are defined (§14.1, which X.680 makes ascending), not
+            # a §14.2 index into the root. The lowering once put both halves in one list, so `b`
+            # in `ENUMERATED { a(0), ..., b(1) }` was encoded with a zero extension bit and the
+            # root index 1 -- octets whose abstract meaning is a different enumerator.
+            additions = _enum_additions(kind)
+            if value in additions:
+                writer.put_bit(1)
+                _encode_normally_small(writer, additions.index(value))
+                return
             raise Asn1Error(f"{kind.name}: {value} is not an enumeration value of this type")
         index = indices[value]
         if kind.enum_extensible:  # §14.3
@@ -1219,8 +1223,15 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
         return _decode_integer(reader, kind)
     if universal == Universal.ENUMERATED:
         indices = kind.enum_indices()
-        if kind.enum_extensible and reader.get_bit():
-            raise Asn1Error(f"{kind.name}: extension-addition enumeration values are not supported")
+        if kind.enum_extensible and reader.get_bit():  # §14.3: an addition, by its index
+            index = _decode_normally_small(reader)
+            additions = _enum_additions(kind)
+            if index >= len(additions):
+                raise Asn1Error(
+                    f"{kind.name}: enumeration addition {index} is one a newer version added; this "
+                    f"version has {len(additions)}"
+                )
+            return additions[index]
         index = _decode_constrained(reader, 0, len(indices) - 1)
         for number, position in indices.items():
             if position == index:

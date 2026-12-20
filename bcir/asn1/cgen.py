@@ -681,6 +681,13 @@ class CModel:
         self.order = ordered
 
 
+def _enum_additions(k: "CType") -> list[int]:
+    """X.691 14.1: an extensible ENUMERATED's additions by index, as `per._enum_additions`."""
+    from .per import _enum_additions as additions
+
+    return additions(k.asn1) if k.extensible else []
+
+
 def _signed(low) -> bool:
     return low is None or low < 0
 
@@ -2518,14 +2525,7 @@ class _Emitter:
             if c.extensible:
                 out.append(f"    st = P_get(r, 1u, &{t});\n    if (st != P_OK) return st;\n")
                 out.append(f"    if ({t}) {{\n")
-                out.append(
-                    f"      st = P_get(r, 1u, &{t});\n      if (st != P_OK) return st;\n"
-                    f"      if ({t} == 0u) {{\n        st = P_get(r, 6u, &{t});\n"
-                    f"        if (st != P_OK) return st;\n      }} else {{\n"
-                    f"        st = P_get_uvar(r, &{t});\n        if (st != P_OK) return st;\n"
-                    f"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\n"
-                    f"      }}\n      switch ({t}) {{\n"
-                )
+                out.append(self._nsmall_get(t) + f"      switch ({t}) {{\n")
                 for i, m in enumerate(c.members):
                     if m.ext_alt:
                         out.append(f"      case {ext_index[m.name]}u: v->tag = {i}u; break;\n")
@@ -3621,15 +3621,33 @@ class _Emitter:
                     f"X.691 11.5.7's octet-aligned form, which this compiler does not build"
                 )
             width = (len(numbers) - 1).bit_length() if len(numbers) > 1 else 0
-            out = [self._enum_check(k, lv)]
             index = self._enum_index_expr(numbers, lv, k)
             total = width + (1 if k.extensible else 0)
-            if total:
-                out.append(
-                    f"  st = P_put(w, (uint64_t)({index}), {total}u);\n"
-                    f"  if (st != P_OK) return st;\n"
-                )
-            return "".join(out)
+            root = (
+                f"  st = P_put(w, (uint64_t)({index}), {total}u);\n  if (st != P_OK) return st;\n"
+                if total
+                else ""
+            )
+            additions = _enum_additions(k)
+            if not additions:
+                return self._enum_check(k, lv) + root
+            # 14.3: an addition is the extension bit, then its index among the additions as a
+            # normally small number (11.6), as the oracle writes it (`per._enum_additions`)
+            x = self.t()
+            pick = "UINT64_MAX"
+            for i, n in reversed(list(enumerate(additions))):
+                pick = f"({lv} == {_enum_literal(k, n)} ? {i}u : {pick})"
+            return (
+                f"  if ({self._enum_in(k, numbers, lv)}) {{\n"
+                + _indent(root)
+                + f"  }} else {{\n    const uint64_t {x} = {pick};\n"
+                f"    if ({x} == UINT64_MAX) return P_E_VALUE;\n"
+                "    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n"
+                f"    if ({x} <= 63u) {{\n      st = P_put(w, {x}, 7u);\n"
+                "      if (st != P_OK) return st;\n    } else {\n"
+                "      st = P_put(w, 1u, 1u);\n      if (st != P_OK) return st;\n"
+                f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n  }}\n"
+            )
         if k.kind == "octfix":  # 17.6/17.7: no length; UNALIGNED never aligns
             _uper_bare_size(k)
             return self._align_if(k.size > 2) + (
@@ -3900,20 +3918,30 @@ class _Emitter:
         if k.kind == "enum":
             numbers = sorted(n for _name, n in k.asn1.enumeration)
             width = (len(numbers) - 1).bit_length() if len(numbers) > 1 else 0
-            total = width + (1 if k.extensible else 0)
             out = [f"  {{\n    uint64_t {t} = 0;\n"]
-            if total:
-                out.append(f"    st = P_get(r, {total}u, &{t});\n    if (st != P_OK) return st;\n")
-            if k.extensible:
+            if k.extensible:  # 14.3: the bit first; an addition by its normally small index
+                additions = _enum_additions(k)
                 out.append(
-                    f"    if (({t} >> {width}) & 1u) return P_E_LIMIT; "
-                    f"/* an extension enumerator: not built */\n"
+                    f"    st = P_get(r, 1u, &{t});\n    if (st != P_OK) return st;\n"
+                    f"    if ({t}) {{\n"
+                    + self._nsmall_get(t)
+                    + f"      switch ({t}) {{\n"
+                    + "".join(
+                        f"      case {i}u: {lv} = {_enum_literal(k, n)}; break;\n"
+                        for i, n in enumerate(additions)
+                    )
+                    + "      default: return P_E_LIMIT; /* an enumerator a newer version added */\n"
+                    "      }\n    } else {\n"
                 )
-            mask = (1 << width) - 1 if width else 0
-            out.append(f"    {t} &= {mask}u;\n    switch ({t}) {{\n")
+            if width:
+                out.append(f"    st = P_get(r, {width}u, &{t});\n    if (st != P_OK) return st;\n")
+            out.append(f"    switch ({t}) {{\n")
             for i, n in enumerate(numbers):
                 out.append(f"    case {i}u: {lv} = {_enum_literal(k, n)}; break;\n")
-            out.append("    default: return P_E_MALFORMED;\n    }\n  }\n")
+            out.append("    default: return P_E_MALFORMED;\n    }\n")
+            if k.extensible:
+                out.append("    }\n")
+            out.append("  }\n")
             return "".join(out)
         if k.kind == "octfix":
             _uper_bare_size(k)
@@ -4110,6 +4138,26 @@ class _Emitter:
             return f"  if ({lv} >= {len(numbers)}u) return {status};\n"
         cases = " && ".join(f"{lv} != {_enum_literal(k, n)}" for n in numbers)
         return f"  if ({cases}) return {status};\n"
+
+    @staticmethod
+    def _nsmall_get(t: str) -> str:
+        """X.691 11.6: a normally small number read into `t`, six spaces in -- a CHOICE's
+        extension index (23.8) and an ENUMERATED's addition (14.3) both -- its 11.6.2 form
+        refused for a number 11.6.1's six bits spell, as the oracle refuses it."""
+        return (
+            f"      st = P_get(r, 1u, &{t});\n      if (st != P_OK) return st;\n"
+            f"      if ({t} == 0u) {{\n        st = P_get(r, 6u, &{t});\n"
+            f"        if (st != P_OK) return st;\n      }} else {{\n"
+            f"        st = P_get_uvar(r, &{t});\n        if (st != P_OK) return st;\n"
+            f"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\n"
+            f"      }}\n"
+        )
+
+    def _enum_in(self, k: CType, numbers: list[int], lv: str) -> str:
+        """C true when `lv` is one of the root's `numbers` (`_enum_check`'s test, the other way)."""
+        if numbers == list(range(len(numbers))) and k.ctype != "int64_t":
+            return f"{lv} < {len(numbers)}u"
+        return " || ".join(f"{lv} == {_enum_literal(k, n)}" for n in numbers)
 
     def _enum_index_expr(self, numbers: list[int], lv: str, k: CType | None = None) -> str:
         if numbers == list(range(len(numbers))) and (k is None or k.ctype != "int64_t"):

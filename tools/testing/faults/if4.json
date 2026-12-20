@@ -685,7 +685,7 @@
     },
     {
       "label": "IF4-X7 cgen reading a long extension index a short one spells",
-      "old": "                    f\"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\\n\"\n",
+      "old": "            f\"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\\n\"\n",
       "new": "",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"

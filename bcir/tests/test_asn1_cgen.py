@@ -1145,3 +1145,51 @@ def test_an_extensible_size_is_the_oracles_inside_and_outside_its_root():
         for rule in variants:
             got = lone_run([f"dec {rule} {_ARENA} {second[name, rule].hex()}"])
             assert got == ["ERR 3"], (name, rule, got)
+
+
+def test_an_enumerated_addition_is_the_oracles_on_every_rule():
+    """X.691 14.3 in the generated C: an extensible ENUMERATED's addition is the extension bit and
+    its index among the additions as a normally small number -- the oracle's octets under UPER and
+    APER both ways, the 63rd addition the last in 11.6.1's six bits and the 64th taking 11.6.2's form -- a root value keeps the bit zero, an
+    index past this version's additions is a limit (`P_E_LIMIT`, an enumerator a newer version
+    added), a 6-bit index written in 11.6.2's form is refused, and COER and DER, which carry the
+    number, write the oracle's octets for the same values."""
+    from bcir.asn1 import per
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.oer import encode_oer
+    from bcir.asn1.tlv import encode_tlv
+
+    adds = ", ".join(f"x{i}({100 + i})" for i in range(70))
+    text = (
+        _HEAD
+        + f"E ::= ENUMERATED {{ a(0), z(9), ..., {adds} }}\nS ::= SEQUENCE {{ e E, f BOOLEAN }}\nEND"
+    )
+    kind = _types(text)["S"]
+    values = [{"e": e, "f": e % 2 == 0} for e in (0, 9, 100, 101, 163, 164, 169)]
+    run = _schema_codec(text, "S", [COER, UPER, APER, DER], values)
+    variants = {"uper": per.PerVariant.UNALIGNED, "aper": per.PerVariant.ALIGNED}
+    want = {r: [per.encode_per(kind, v, variant=x) for v in values] for r, x in variants.items()}
+    want["coer"] = [encode_oer(kind, v) for v in values]
+    want["der"] = [encode_tlv(kind.encode(v)) for v in values]
+    # the 70th addition is past a 69-addition version's: its encoding, read by a decoder without it
+    past = _types(_HEAD + f"E ::= ENUMERATED {{ a(0), z(9), ..., {adds}, x70(170) }}\n"
+                  "S ::= SEQUENCE { e E, f BOOLEAN }\nEND")["S"]  # fmt: skip
+    newer = {r: per.encode_per(past, {"e": 170, "f": True}, variant=x) for r, x in variants.items()}
+    long_six = {}  # index 5 in 11.6.2's form: 1, then 1, then a semi-constrained 5
+    for rule, variant in variants.items():
+        w = per.BitWriter(variant)
+        w.put_bit(1)
+        w.put_bit(1)
+        per._encode_semi_constrained(w, 5, 0)
+        w.put_bit(1)  # f
+        long_six[rule] = w.to_bytes()
+    if run is None:
+        return
+    for rule, octets in want.items():
+        got = run([f"enc {rule} {i}" for i in range(len(values))])
+        assert got == [f"OK {w.hex()}" for w in octets], (rule, got)
+        lines = run([f"dec {rule} {_ARENA} {w.hex()}" for w in octets])
+        assert [ln.split()[2] for ln in lines] == [w.hex() for w in octets], (rule, lines)
+    for rule in variants:
+        assert run([f"dec {rule} {_ARENA} {newer[rule].hex()}"]) == ["ERR 5"], rule
+        assert run([f"dec {rule} {_ARENA} {long_six[rule].hex()}"]) == ["ERR 3"], rule

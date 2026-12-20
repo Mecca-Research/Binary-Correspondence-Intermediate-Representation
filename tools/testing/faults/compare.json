@@ -16,7 +16,12 @@
   "bcir.tests.test_compare:test_ci_runs_the_comparator_harness",
   "bcir.tests.test_compare:test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
   "bcir.tests.test_compare:test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule",
-  "bcir.tests.test_compare:test_the_committed_record_claims_exactly_its_claiming_rows"
+  "bcir.tests.test_compare:test_the_committed_record_claims_exactly_its_claiming_rows",
+  "bcir.tests.test_compare:test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it",
+  "bcir.tests.test_compare:test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes",
+  "bcir.tests.test_compare:test_the_s1ap_tape_is_framed_and_refused_whole_when_it_is_not",
+  "bcir.tests.test_compare:test_a_cached_workload_tape_is_used_only_while_it_is_the_pinned_one",
+  "bcir.tests.test_compare:test_the_harness_runs_every_workload_by_default"
  ],
  "faults": [
   {
@@ -154,8 +159,8 @@
   },
   {
    "label": "CM-20 a tape off its pin measured",
-   "old": "        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:\n",
-   "new": "        if False:\n",
+   "old": "    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:\n",
+   "new": "    if False:\n",
    "expects": "test_the_harness_measures_only_the_tapes_it_pins",
    "path": "tools/compare/compare.py"
   },
@@ -234,6 +239,69 @@
    "path": "tools/compare/claims.py",
    "old": "    if rule not in RULES or metric not in METRICS:\n",
    "new": "    if False:\n",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
+  },
+  {
+   "label": "CM-32 the oracle's fold calls every procedure resolved",
+   "path": "bcir/compare/telecom.py",
+   "old": "        h = _f(h, 0 if resolved is None else 1)\n",
+   "new": "        h = _f(h, 1)\n",
+   "expects": "test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it"
+  },
+  {
+   "label": "CM-33 BCIR's handler calls every IE resolved",
+   "path": "bcir/compare/telecom.py",
+   "old": "\"x->protocolIEs.v[i].value_sel != 0u\" if item is not None and item.keys else \"0u\"",
+   "new": "\"1u\"",
+   "expects": "test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it"
+  },
+  {
+   "label": "CM-34 asn1c's unknown IE counted resolved",
+   "path": "bcir/compare/telecom.py",
+   "old": "(int)(x)->protocolIEs.list.array[i_]->value.present != (int)(unknown)); \\\\\\n\"",
+   "new": "1); \\\\\\n\"",
+   "expects": "test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes"
+  },
+  {
+   "label": "CM-35 a PrivateMessage's IEs walked as protocol IEs",
+   "path": "bcir/compare/telecom.py",
+   "old": "            if not held:\n                procs.append((name, None, None))\n                continue\n",
+   "new": "            if not held:\n                procs.append((name, header, \"0\"))\n                continue\n",
+   "expects": "test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes"
+  },
+  {
+   "label": "CM-36 octets after the last message framed",
+   "path": "bcir/compare/telecom.py",
+   "old": "    if pos != len(data):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_s1ap_tape_is_framed_and_refused_whole_when_it_is_not"
+  },
+  {
+   "label": "CM-37 a cached workload tape kept off its pin",
+   "path": "tools/compare/compare.py",
+   "old": "            if _off_pin(\"s1ap\", fh.read(), *WORKLOAD_TAPES[\"s1ap\"]) is None:\n",
+   "new": "            if True:\n",
+   "expects": "test_a_cached_workload_tape_is_used_only_while_it_is_the_pinned_one"
+  },
+  {
+   "label": "CM-38 the IE definitions left out of asn1c's driver",
+   "path": "bcir/compare/telecom.py",
+   "old": "            [*(h for outcome in procs.values() for _name, h, _u in outcome if h), *ies]",
+   "new": "            [*(h for outcome in procs.values() for _name, h, _u in outcome if h)]",
+   "expects": "test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes"
+  },
+  {
+   "label": "CM-39 the workload left out of the default datasets",
+   "path": "tools/compare/compare.py",
+   "old": "    ap.add_argument(\"--datasets\", default=\",\".join([*TAPES, *WORKLOADS]))\n",
+   "new": "    ap.add_argument(\"--datasets\", default=\",\".join(TAPES))\n",
+   "expects": "test_the_harness_runs_every_workload_by_default"
+  },
+  {
+   "label": "CM-40 one workload's record holding another's rows",
+   "path": "tools/compare/claims.py",
+   "old": "        hosts = {h: only(p, keep) for h, p in hosts.items()}\n",
+   "new": "        pass\n",
    "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
   }
  ]

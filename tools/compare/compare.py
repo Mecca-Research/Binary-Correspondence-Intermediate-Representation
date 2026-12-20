@@ -45,7 +45,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from bcir.compare import drivers, schema, stats  # noqa: E402
+from bcir.compare import drivers, schema, stats, telecom  # noqa: E402
 
 #: The pins (`tools/compare/pins.json`, the CI cache's key): the datasets' generator -- the benchmark
 #: at a pinned commit (MIT; built, never vendored) -- and each comparator at a pinned revision, its
@@ -65,6 +65,14 @@ TAPES = {
         "2f37d997e1432326f31164b327d1ab53ac63ad91b581ab6b0876a8f20168cb52",
     ),
     "mk48": (1584734, "8acac08400844b4d5dcda6cbebc404508c201772e86b3ee7094b648b413cb574"),
+}
+#: IF-9's workloads beyond the datasets, and the codecs each runs: S1AP's control plane (TS 36.413),
+#: its module and captures read from asn1c's pinned checkout and its tape built by the oracle
+#: (`bcir.compare.telecom`). Its tape is pinned like a dataset's: a generator or encoder change that
+#: moves it is a deliberate re-pin.
+WORKLOADS = {"s1ap": ("bcir-aper", "asn1c-aper")}
+WORKLOAD_TAPES = {
+    "s1ap": (179825, "3dd5307444c8ef0f568c61154320ea3194b83cf56d877ca236b205944886b4d4")
 }
 #: Every codec a dataset runs through, and the comparator builds it needs.
 CODECS = {
@@ -92,12 +100,12 @@ CENSUS = {
 DECODE_ONLY = frozenset({"simdjson"})
 #: What a run must have examined before PASS means anything (L2).
 FLOORS = {
-    "datasets": 4,
+    "datasets": 5,
     "codecs": 16,
-    "same-work": 57,
+    "same-work": 59,
     "refused": 7,
-    "timed": 50,
-    "octets-equal": 10,
+    "timed": 51,
+    "octets-equal": 11,
 }
 
 CFLAGS = ["-O2", "-DNDEBUG"]
@@ -348,9 +356,31 @@ def build(work: str, names, log: str) -> dict:
     return out
 
 
+def build_workloads(work: str) -> None:
+    """IF-9's workload tapes, where their sources were fetched: S1AP's from asn1c's checkout, and
+    beside it the fold the oracle's decode of it gives (`telecom.fold`)."""
+    tapes = os.path.join(work, "tapes")
+    asn1c = os.path.join(work, "src", "asn1c")
+    path = os.path.join(tapes, "s1ap.tape")
+    if not os.path.isdir(asn1c):
+        return
+    if os.path.exists(path) and os.path.exists(path + ".fold"):
+        with open(path, "rb") as fh:
+            if _off_pin("s1ap", fh.read(), *WORKLOAD_TAPES["s1ap"]) is None:
+                return  # a cached tape is used only while it is the pinned one; else rebuilt
+    os.makedirs(tapes, exist_ok=True)
+    types = telecom.load(asn1c)
+    msgs = telecom.messages(asn1c, types)
+    with open(path + ".fold", "w", newline="\n") as fh:
+        fh.write(telecom.fold(types, msgs) + "\n")
+    with open(path, "wb") as fh:
+        fh.write(telecom.tape(msgs))
+
+
 def build_tapes(work: str, log: str) -> dict:
     """The dataset tapes: rsb_dump built against the benchmark (its own Cargo.lock) and run."""
     tapes = os.path.join(work, "tapes")
+    build_workloads(work)
     if all(os.path.exists(os.path.join(tapes, f"{n}.tape")) for n in TAPES):
         return {"tapes": tapes}
     rsb = os.path.join(work, "src", "rsb")
@@ -377,9 +407,37 @@ def build_tapes(work: str, log: str) -> dict:
     return {"tapes": tapes}
 
 
-def check_tapes(tapes: str) -> list:
-    """Each tape's size and digest against its pin, and its schema read to the last octet."""
+def _off_pin(name: str, data: bytes, size: int, digest: str) -> str | None:
+    """A tape's problem when it is not the pinned octets -- every tape's, one predicate -- or None."""
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        got = hashlib.sha256(data).hexdigest()
+        return f"{name}: {len(data)} octets, SHA-256 {got}; pinned {size}, {digest}"
+    return None
+
+
+def check_tapes(tapes: str, workloads=()) -> list:
+    """Each tape's size and digest against its pin, and its schema read to the last octet; each
+    workload's (`workloads`) against its pin, framed to the last octet, with its fold beside it."""
     problems = []
+    for name in workloads:
+        size, digest = WORKLOAD_TAPES[name]
+        path = os.path.join(tapes, f"{name}.tape")
+        try:
+            data = open(path, "rb").read()
+            fold = open(path + ".fold", encoding="utf-8").read().strip()
+        except OSError as exc:
+            problems.append(f"{name}: {exc}")
+            continue
+        off = _off_pin(name, data, size, digest)
+        if off:
+            problems.append(off)
+            continue
+        try:
+            telecom.frames(data)
+        except telecom.TelecomError as exc:
+            problems.append(f"{name}: {exc}")
+        if len(fold) != 16:
+            problems.append(f"{name}: no fold beside the tape")
     for name, (size, digest) in TAPES.items():
         path = os.path.join(tapes, f"{name}.tape")
         try:
@@ -387,10 +445,9 @@ def check_tapes(tapes: str) -> list:
         except OSError as exc:
             problems.append(f"{name}: {exc}")
             continue
-        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-            problems.append(
-                f"{name}: {len(data)} octets, SHA-256 {hashlib.sha256(data).hexdigest()}; pinned {size}, {digest}"
-            )
+        off = _off_pin(name, data, size, digest)
+        if off:
+            problems.append(off)
             continue
         try:
             schema.read(schema.DATASETS[name], data)
@@ -416,6 +473,8 @@ def compile_driver(work: str, dataset: str, codec: str, built: dict, log: str) -
     inc = ["-I", os.path.join(REPO_ROOT, "tools", "compare"), "-I", d]
     exe = os.path.join(d, "driver")
     cc, cxx = os.environ.get("CC", "cc"), os.environ.get("CXX", "c++")
+    if dataset in WORKLOADS:
+        return _workload_driver(work, dataset, codec, built, log)
     if codec.startswith("bcir-"):
         rule = drivers.BCIR_RULES.index(codec[5:])
         text, files = drivers.bcir_source(dataset)
@@ -571,6 +630,68 @@ def _asn1c_driver(work: str, dataset: str, codec: str, b: dict, log: str) -> str
     return exe
 
 
+def _workload_driver(work: str, dataset: str, codec: str, built: dict, log: str) -> str:
+    """S1AP's two drivers: BCIR's APER codec generated by cgen, and asn1c's generated from the same
+    module (archived once, its 1300-odd units compiled in parallel), each with the typed handler."""
+    d = os.path.join(work, "drivers", dataset, codec)
+    shutil.rmtree(d, ignore_errors=True)
+    exe = os.path.join(d, "driver")
+    cc = os.environ.get("CC", "cc")
+    asn1c = os.path.join(work, "src", "asn1c")
+    inc = ["-I", os.path.join(REPO_ROOT, "tools", "compare"), "-I", d]
+    if codec == "bcir-aper":
+        text, files = telecom.bcir_source(telecom.load(asn1c))
+        links = files.pop("links")
+        _write(d, {"driver.c": text, **files})
+        runtime = [os.path.join(REPO_ROOT, "runtime", "c", unit) for unit in links]
+        cmd = [cc, *CFLAGS, "-std=c11", "-D_POSIX_C_SOURCE=200809L", *inc, "-I",
+               os.path.join(REPO_ROOT, "runtime", "c"), os.path.join(d, "driver.c"),
+               os.path.join(d, "s1_codec.c"), *runtime, "-o", exe]  # fmt: skip
+        _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+        return exe
+    b = built["asn1c"]
+    lib_dir = os.path.join(work, "drivers", dataset, "asn1c-lib")
+    lib, gen = os.path.join(lib_dir, "libasn1c.a"), os.path.join(lib_dir, "gen")
+    if not os.path.exists(lib):
+        shutil.rmtree(lib_dir, ignore_errors=True)
+        os.makedirs(gen)
+        _check(_run([b["tool"], "-S", b["skeletons"], "-D", gen, "-fcompound-names", "-findirect-choice",
+                     "-fno-include-deps", "-no-gen-example", "-pdu=S1AP-PDU", os.path.join(asn1c, telecom.MODULE)], log=log),
+               "asn1c s1ap")  # fmt: skip
+        units = sorted(glob.glob(os.path.join(gen, "*.c")))
+        procs = []
+        for unit in units:  # two at a time: the workstation's bound and CI's
+            procs.append(subprocess.Popen([cc, *CFLAGS, "-std=gnu11", "-w", "-I", gen, "-c", unit,
+                                           "-o", unit[:-2] + ".o"], stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.PIPE))  # fmt: skip
+            if len(procs) >= int(_jobs()):
+                bad = [p for p in procs if p.wait() != 0]
+                if bad:
+                    raise Unavailable(
+                        f"asn1c's S1AP does not compile: {bad[0].stderr.read()[-300:]!r}"
+                    )
+                procs = []
+        if [p for p in procs if p.wait() != 0]:
+            raise Unavailable("asn1c's S1AP does not compile")
+        _check(_run(["ar", "rcs", lib, *[u[:-2] + ".o" for u in units]], log=log), "ar asn1c s1ap")
+    _write(d, {"driver.c": telecom.asn1c_source(gen)})
+    cmd = [
+        cc,
+        *CFLAGS,
+        "-std=gnu11",
+        *inc,
+        "-I",
+        gen,
+        os.path.join(d, "driver.c"),
+        lib,
+        "-lm",
+        "-o",
+        exe,
+    ]
+    _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+    return exe
+
+
 def _driver(exe: str, args: list, timeout: int = 1800) -> dict:
     """One driver call's JSON line; `{"error": ...}` for any failure, never a traceback."""
     try:
@@ -608,11 +729,15 @@ def run(
     tapes = os.path.join(work, "tapes")
     for ds in datasets:
         tape = os.path.join(tapes, f"{ds}.tape")
-        value = schema.read(schema.DATASETS[ds], open(tape, "rb").read())
-        want = schema.fold(schema.DATASETS[ds], value)
         tape_bytes = open(tape, "rb").read()
+        if ds in WORKLOADS:
+            want = open(tape + ".fold", encoding="utf-8").read().strip()
+            runs = [c for c in codecs if c in WORKLOADS[ds]]
+        else:
+            want = schema.fold(schema.DATASETS[ds], schema.read(schema.DATASETS[ds], tape_bytes))
+            runs = codecs
         per = {}
-        for codec in codecs:
+        for codec in runs:
             missing = [
                 n
                 for n in CODECS[codec]
@@ -840,7 +965,7 @@ def main(argv=None) -> int:
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--codecs", default=",".join(CODECS))
-    ap.add_argument("--datasets", default=",".join(TAPES))
+    ap.add_argument("--datasets", default=",".join([*TAPES, *WORKLOADS]))
     ap.add_argument("--rounds", type=int, default=7)
     ap.add_argument("--target-ms", type=float, default=60.0, help="a timed process's work, roughly")
     ap.add_argument("--require-comparators", action="store_true")
@@ -849,14 +974,19 @@ def main(argv=None) -> int:
     try:
         codecs = [c for c in args.codecs.split(",") if c]
         datasets = [d for d in args.datasets.split(",") if d]
-        bad = [c for c in codecs if c not in CODECS] + [d for d in datasets if d not in TAPES]
+        bad = [c for c in codecs if c not in CODECS] + [
+            d for d in datasets if d not in TAPES and d not in WORKLOADS
+        ]
         if bad or args.rounds < 3:
             print(f"compare: FAIL usage: unknown {bad} or fewer than 3 rounds", file=sys.stderr)
             return 1
         work = os.path.abspath(args.work)
         os.makedirs(work, exist_ok=True)
         log = os.path.join(work, "build.log")
-        names = sorted({n for c in codecs for n in CODECS[c]})
+        names = sorted(
+            {n for c in codecs for n in CODECS[c]}
+            | ({"asn1c"} if any(d in WORKLOADS for d in datasets) else set())
+        )  # S1AP's module and captures are asn1c's checkout's, whichever codec reads them
         report: dict = {
             "pins": PINS,
             "rsb": RSB,
@@ -873,7 +1003,7 @@ def main(argv=None) -> int:
                 build_tapes(work, log)
             except Unavailable as exc:
                 report["tapes"] = f"unavailable: {exc}"
-        problems = check_tapes(os.path.join(work, "tapes"))
+        problems = check_tapes(os.path.join(work, "tapes"), [d for d in datasets if d in WORKLOADS])
         if problems:
             result, why = (
                 ("UNAVAILABLE-SKIPPED" if not args.require_comparators else "FAIL"),

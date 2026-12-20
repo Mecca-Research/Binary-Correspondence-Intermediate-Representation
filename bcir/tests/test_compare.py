@@ -349,6 +349,8 @@ def test_the_harness_holds_the_census_and_its_floors():
     def good():
         rows = [{"dataset": d, "codec": c, "same_work": True, "timing": {"decode_process": {}}}
                 for d in compare.TAPES for c in compare.CODECS if (d, c) not in compare.CENSUS]  # fmt: skip
+        rows += [{"dataset": d, "codec": c, "same_work": True, "timing": {"decode_process": {}}}
+                 for d, codecs in compare.WORKLOADS.items() for c in codecs]  # fmt: skip
         for row in rows:
             twin = "bcir-" + row["codec"][6:]
             if row["codec"].startswith("asn1c-") and (row["dataset"], twin) not in compare.CENSUS:
@@ -387,7 +389,8 @@ def test_the_harness_holds_the_census_and_its_floors():
 
 
 def test_the_harness_measures_only_the_tapes_it_pins():
-    """A tape off its pinned size or digest is refused before anything is measured."""
+    """A tape off its pinned size or digest is refused before anything is measured; so is a workload's
+    tape off its pin, or one with no fold beside it."""
     compare = _harness()
     if compare is None:
         return
@@ -395,8 +398,16 @@ def test_the_harness_measures_only_the_tapes_it_pins():
         with open(os.path.join(tmp, "log.tape"), "wb") as fh:
             fh.write(b"\x00\x00\x00\x00")
         problems = compare.check_tapes(tmp)
-    assert len(problems) == len(compare.TAPES), problems
-    assert any("log" in p and "pinned" in p for p in problems)
+        assert len(problems) == len(compare.TAPES), problems
+        assert any("log" in p and "pinned" in p for p in problems)
+        with open(os.path.join(tmp, "s1ap.tape"), "wb") as fh:
+            fh.write(b"\x00\x00\x00\x00")
+        workload = [p for p in compare.check_tapes(tmp, ["s1ap"]) if p.startswith("s1ap")]
+        assert len(workload) == 1 and "No such file" in workload[0], workload  # no fold beside it
+        with open(os.path.join(tmp, "s1ap.tape.fold"), "w", encoding="utf-8") as fh:
+            fh.write("0123456789abcdef\n")
+        workload = [p for p in compare.check_tapes(tmp, ["s1ap"]) if p.startswith("s1ap")]
+        assert len(workload) == 1 and "pinned" in workload[0], workload
 
 
 def test_ci_runs_the_comparator_harness():
@@ -514,6 +525,10 @@ def test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rul
         with open(full, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(_log([("d", "cbor", 150, "bcir-aper", "bcir-faster", "0.99,1.01")]))
         assert claims.main(["--logs", empty, full]) == 1
+        # one workload's record: another dataset's rows are no rows of it
+        out = os.path.join(tmp, "r.md")
+        assert claims.main(["--logs", full, full, "--datasets", "s1ap", "--out", out]) == 1
+        assert claims.main(["--logs", full, full, "--datasets", "d", "--out", out]) == 0
     try:
         claims.scoped("BCIR's ASN.1 is faster than x by decode.", "d", "x", "decode", "bcir-xyz")
         raise AssertionError("a claim named a rule the record does not know")
@@ -544,3 +559,209 @@ def test_the_committed_record_claims_exactly_its_claiming_rows():
     assert all(
         ln.endswith(", on x86-64 and on aarch64.") and "BCIR's generated" in ln for ln in made
     )
+
+
+#: S1AP's shape in a few lines (`bcir.compare.telecom` reads TS 36.413's own module): a PDU CHOICE of
+#: outcomes, each an elementary procedure's code, criticality and message as an open type its table
+#: selects, a message a container of protocol IEs, each IE an id, a criticality and a value its own
+#: table selects -- and one message without protocol IEs, as S1AP's PrivateMessage is.
+_S1AP_SHAPE = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Criticality ::= ENUMERATED { reject, ignore, notify }
+IES ::= CLASS { &id INTEGER (0..65535) UNIQUE, &criticality Criticality, &Value }
+  WITH SYNTAX { ID &id CRITICALITY &criticality TYPE &Value }
+Field { IES : Set } ::= SEQUENCE { id IES.&id ({Set}), criticality IES.&criticality ({Set}{@id}),
+  value IES.&Value ({Set}{@id}) }
+Container { IES : Set } ::= SEQUENCE (SIZE (0..16)) OF Field {{Set}}
+SetupIEs IES ::= { { ID 1 CRITICALITY reject TYPE INTEGER (0..1000) } |
+  { ID 2 CRITICALITY ignore TYPE OCTET STRING (SIZE (1..40, ...)) }, ... }
+Setup ::= SEQUENCE { protocolIEs Container {{SetupIEs}}, ... }
+Private ::= SEQUENCE { privateIEs SEQUENCE (SIZE (0..4)) OF INTEGER (0..9), ... }
+PROC ::= CLASS { &Msg, &code INTEGER (0..255) UNIQUE, &criticality Criticality }
+  WITH SYNTAX { MESSAGE &Msg CODE &code CRITICALITY &criticality }
+Procs PROC ::= { { MESSAGE Setup CODE 1 CRITICALITY reject } | { MESSAGE Private CODE 2 CRITICALITY ignore }, ... }
+InitiatingMessage ::= SEQUENCE { procedureCode PROC.&code ({Procs}),
+  criticality PROC.&criticality ({Procs}{@procedureCode}), value PROC.&Msg ({Procs}{@procedureCode}) }
+SuccessfulOutcome ::= SEQUENCE { procedureCode PROC.&code ({Procs}),
+  criticality PROC.&criticality ({Procs}{@procedureCode}), value PROC.&Msg ({Procs}{@procedureCode}) }
+UnsuccessfulOutcome ::= SEQUENCE { procedureCode PROC.&code ({Procs}),
+  criticality PROC.&criticality ({Procs}{@procedureCode}), value PROC.&Msg ({Procs}{@procedureCode}) }
+S1AP-PDU ::= CHOICE { initiatingMessage InitiatingMessage, successfulOutcome SuccessfulOutcome,
+  unsuccessfulOutcome UnsuccessfulOutcome, ... }
+END
+"""
+
+
+def test_the_s1ap_tape_is_framed_and_refused_whole_when_it_is_not():
+    from bcir.compare import telecom
+
+    msgs = [b"\x00\x01", b"", b"\xff" * 300]
+    data = telecom.tape(msgs)
+    assert telecom.frames(data) == msgs
+    for bad in (b"", data[:-1], data + b"\x00", b"\x02\x00\x00\x00\x01\x00\x00\x00\x00"):
+        try:
+            telecom.frames(bad)
+            raise AssertionError(f"framed {bad[:12].hex()}")
+        except telecom.TelecomError:
+            pass
+
+
+def test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it():
+    """IF-9's telecom handler on S1AP's shape: BCIR's generated APER driver (`telecom.bcir_source`)
+    decodes each message with its open types resolved, and its fold -- alternative, procedure code,
+    criticality and resolution, then every IE's id, criticality and resolution -- is the one
+    `telecom.fold` reads from the oracle's decode, on a procedure with IEs, one without, an IE no row
+    names (left unresolved on both) and a procedure no row names; its written-back tape is the
+    tape, octet for octet."""
+    from bcir.asn1 import per
+    from bcir.asn1.schema import Contained
+    from bcir.compare import telecom
+    from bcir.frontends.asn1 import compile_module
+
+    types = compile_module(_S1AP_SHAPE, "T").types
+    pdu = types["S1AP-PDU"]
+
+    def ie(i, crit, v):
+        return {"id": i, "criticality": crit, "value": v}
+
+    setup = {
+        "protocolIEs": [ie(1, 0, Contained(700)), ie(2, 1, Contained(b"abc")), ie(9, 2, b"\x01")]
+    }
+    values = [
+        ("initiatingMessage", {"procedureCode": 1, "criticality": 0, "value": Contained(setup)}),
+        ("successfulOutcome", {"procedureCode": 2, "criticality": 1,
+                               "value": Contained({"privateIEs": [1, 2]})}),
+        ("unsuccessfulOutcome", {"procedureCode": 1, "criticality": 0,
+                                 "value": Contained({"protocolIEs": []})}),
+        ("initiatingMessage", {"procedureCode": 77, "criticality": 2, "value": b"\x00\x00"}),
+    ]  # fmt: skip
+    msgs = [per.encode_per(pdu, v, variant=per.PerVariant.ALIGNED) for v in values]
+    want = telecom.fold(types, msgs)
+    tape = telecom.tape(msgs)
+    if _CC is None:
+        return
+    text, files = telecom.bcir_source(types)
+    links = files.pop("links")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in {"driver.c": text, **files}.items():
+            with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(body)
+        exe = os.path.join(tmp, "driver")
+        runtime = [os.path.join(_ROOT, "runtime", "c", u) for u in links]
+        done = subprocess.run(
+            [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-D_POSIX_C_SOURCE=200809L",
+             "-I", _COMPARE, "-I", tmp, "-I", os.path.join(_ROOT, "runtime", "c"),
+             os.path.join(tmp, "driver.c"), os.path.join(tmp, "s1_codec.c"), *runtime, "-o", exe],
+            capture_output=True, text=True, timeout=600,
+        )  # fmt: skip
+        assert done.returncode == 0, done.stderr[-3000:]
+        tape_path, back = os.path.join(tmp, "t"), os.path.join(tmp, "back")
+        with open(tape_path, "wb") as fh:
+            fh.write(tape)
+        done = subprocess.run(
+            [exe, "verify", tape_path, back], capture_output=True, text=True, timeout=60
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert json.loads(done.stdout.splitlines()[-1])["fold"] == want
+        with open(back, "rb") as fh:
+            assert fh.read() == tape
+
+
+def test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes():
+    """asn1c's side of the telecom handler (`telecom.asn1c_source`), over headers spelled as asn1c
+    writes them: each outcome's procedures from its `__value_PR_` enumerators; a procedure's IE
+    walk only where its struct holds `protocolIEs` (a PrivateMessage's `privateIEs` is no
+    procedure's IEs); an IE counted resolved only when asn1c resolved it -- not `NOTHING`, and not
+    the `asn1cUnknown` alternative asn1c adds to an extensible IE set for ids it does not name; and
+    every header defining an IE struct included, since `-fno-include-deps` only declares them."""
+    from bcir.compare import telecom
+
+    headers = {
+        "InitiatingMessage.h": "typedef enum InitiatingMessage__value_PR {\n"
+        "  InitiatingMessage__value_PR_NOTHING,\n  InitiatingMessage__value_PR_Setup,\n"
+        "  InitiatingMessage__value_PR_PrivateMessage\n} InitiatingMessage__value_PR;\n",
+        "SuccessfulOutcome.h": "typedef enum SuccessfulOutcome__value_PR {\n"
+        "  SuccessfulOutcome__value_PR_NOTHING,\n  SuccessfulOutcome__value_PR_SetupAck\n"
+        "} SuccessfulOutcome__value_PR;\n",
+        "UnsuccessfulOutcome.h": "typedef enum UnsuccessfulOutcome__value_PR {\n"
+        "  UnsuccessfulOutcome__value_PR_NOTHING,\n  UnsuccessfulOutcome__value_PR_SetupFailure\n"
+        "} UnsuccessfulOutcome__value_PR;\n",
+        "Setup.h": "typedef struct Setup {\n\tProtocolIE_Container_1P0_t\t protocolIEs;\n} Setup_t;\n",
+        "SetupAck.h": "typedef struct SetupAck {\n\tProtocolIE_Container_1P1_t\t protocolIEs;\n} SetupAck_t;\n",
+        "SetupFailure.h": "typedef struct SetupFailure {\n\tProtocolIE_Container_1P2_t protocolIEs;\n} SetupFailure_t;\n",
+        "PrivateMessage.h": "typedef struct PrivateMessage {\n\tPrivateIE_Container_2P0_t privateIEs;\n} PrivateMessage_t;\n",
+        "ProtocolIE-Container.h": "typedef struct ProtocolIE_Container_1P0 {\n"
+        "\tA_SEQUENCE_OF(struct SetupIEs) list;\n} ProtocolIE_Container_1P0_t;\n"
+        "typedef struct ProtocolIE_Container_1P1 {\n\tA_SEQUENCE_OF(struct SetupAckIEs) list;\n"
+        "} ProtocolIE_Container_1P1_t;\ntypedef struct ProtocolIE_Container_1P2 {\n"
+        "\tA_SEQUENCE_OF(struct SetupFailureIEs) list;\n} ProtocolIE_Container_1P2_t;\n",
+        "ProtocolIE-Field.h": "typedef enum SetupIEs__value_PR {\n  SetupIEs__value_PR_NOTHING,\n"
+        "  SetupIEs__value_PR_Cause,\n  SetupIEs__value_PR_asn1cUnknown\n} SetupIEs__value_PR;\n"
+        "typedef struct SetupIEs {\n\tlong id;\n} SetupIEs_t;\n"
+        "typedef struct SetupAckIEs {\n\tlong id;\n} SetupAckIEs_t;\n"
+        "typedef enum SetupFailureIEs__value_PR {\n  SetupFailureIEs__value_PR_NOTHING,\n"
+        "  SetupFailureIEs__value_PR_asn1cUnknown2\n} SetupFailureIEs__value_PR;\n"
+        "typedef struct SetupFailureIEs {\n\tlong id;\n} SetupFailureIEs_t;\n",
+    }
+    with tempfile.TemporaryDirectory() as gen:
+        for name, text in headers.items():
+            with open(os.path.join(gen, name), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        procs = telecom.asn1c_messages(gen)
+        assert procs["InitiatingMessage"] == [
+            ("Setup", "Setup.h", "SetupIEs__value_PR_asn1cUnknown"),
+            ("PrivateMessage", None, None),
+        ], procs
+        assert procs["SuccessfulOutcome"] == [("SetupAck", "SetupAck.h", "0")], procs
+        assert procs["UnsuccessfulOutcome"] == [
+            ("SetupFailure", "SetupFailure.h", "SetupFailureIEs__value_PR_asn1cUnknown2")
+        ]
+        assert procs["_ies"] == ["ProtocolIE-Field.h"]
+        source = telecom.asn1c_source(gen)
+        assert "WALK(m->value.choice.Setup, SetupIEs__value_PR_asn1cUnknown)" in source
+        assert "WALK(m->value.choice.SetupAck, 0)" in source
+        assert "PrivateMessage" not in source  # no procedure's IEs to walk
+        assert '#include "ProtocolIE-Field.h"' in source and "!= (int)(unknown)" in source
+        with open(os.path.join(gen, "ProtocolIE-Container.h"), "w", encoding="utf-8") as fh:
+            fh.write("/* asn1c wrote no container */\n")
+        try:
+            telecom.asn1c_messages(gen)
+            raise AssertionError("a procedure whose IE struct asn1c did not write was walked")
+        except telecom.TelecomError as exc:
+            assert "holds no IE struct" in str(exc)
+
+
+def test_a_cached_workload_tape_is_used_only_while_it_is_the_pinned_one():
+    """CI caches the tapes keyed on the pins alone, so a tape the generator or the encoders have
+    since moved is rebuilt from the module, never measured as found (`build_workloads`): here the
+    rebuild is attempted, and refused, since the checkout holds no module to build it from."""
+    compare = _harness()
+    if compare is None:
+        return
+    from bcir.compare import telecom
+
+    with tempfile.TemporaryDirectory() as work:
+        os.makedirs(os.path.join(work, "src", "asn1c"))
+        os.makedirs(os.path.join(work, "tapes"))
+        with open(os.path.join(work, "tapes", "s1ap.tape"), "wb") as fh:
+            fh.write(b"\x00\x00\x00\x00")
+        with open(os.path.join(work, "tapes", "s1ap.tape.fold"), "w", encoding="utf-8") as fh:
+            fh.write("0" * 16 + "\n")
+        try:
+            compare.build_workloads(work)
+            raise AssertionError("a tape off its pin was kept")
+        except telecom.TelecomError as exc:
+            assert "s1ap-14.4.0.asn1" in str(exc), exc
+
+
+def test_the_harness_runs_every_workload_by_default():
+    """A run names no datasets in CI, so the default is every dataset and every workload: one left
+    out of it would leave the telecom workload unmeasured, with nothing but the floors to notice."""
+    compare = _harness()
+    if compare is None:
+        return
+    with tempfile.TemporaryDirectory() as work:
+        report = os.path.join(work, "r.json")
+        compare.main(["--work", work, "--json-out", report])
+        with open(report, encoding="utf-8") as fh:
+            datasets = json.load(fh)["datasets"]
+    assert datasets == [*compare.TAPES, *compare.WORKLOADS] and "s1ap" in datasets, datasets

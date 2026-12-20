@@ -15,7 +15,7 @@ or a value the ASN.1 type does not contain was accepted and encoded as one that 
   * §14.3 -- an ENUMERATED item after the `...` is an extension addition with its own
     encoding. The front-end put both halves of the marker in one root list, so such an item
     was encoded with a zero extension bit and a ROOT index: octets meaning a different
-    enumerator.
+    enumerator. §14.3's form is built now: the bit, then the addition's index.
   * §30.5.4 a) -- the natural-code character path checked only that a code fit the bit-field,
     never that it was in the type's repertoire, so an unconstrained VisibleString carried
     control characters and DEL.
@@ -132,22 +132,35 @@ def test_an_enumeration_extension_item_is_not_a_root_value() -> None:
 
     The front-end flattened both halves of the marker into one list, so `b` in
     `ENUMERATED { a(0), ..., b(1) }` was encoded with a zero extension bit and root index 1 --
-    octets whose abstract meaning is a different enumerator. The two lists are separate now
-    and §14.3's form is not built, so this is a refusal BY NAME rather than a wrong encoding;
-    the decoder already refused the mirror case, so neither direction invents an answer.
+    octets whose abstract meaning is a different enumerator. The two lists are separate, and
+    an addition is the extension bit ONE and its index among the additions as a normally small
+    number (§11.6): `b` is `1 0 000000`, `c(5)` the index 1; a root value keeps the bit ZERO and
+    its root index. An index past this version's additions is one a newer version added, and is
+    refused rather than read as some enumerator; so is a value in neither list.
     """
-    module = compile_module("M DEFINITIONS ::= BEGIN E ::= ENUMERATED { a(0), ..., b(1) } END")
+    module = compile_module(
+        "M DEFINITIONS ::= BEGIN E ::= ENUMERATED { a(0), z(9), ..., b(10), c(15) } END"
+    )
     kind = module.types["E"]
-    assert kind.enumeration == (("a", 0),), "the root holds only what precedes the marker"
-    assert kind.enum_extension == (("b", 1),)
+    assert kind.enumeration == (("a", 0), ("z", 9)), "the root holds only what precedes the marker"
+    assert kind.enum_extension == (("b", 10), ("c", 15))
     assert kind.enum_extensible is True
 
     for variant in _VARIANTS:
-        assert "extension addition" in _refused(
-            lambda v=variant: encode_per(kind, 1, variant=v),
-            "an extension-addition enumerator encoded as a root value",
+        assert encode_per(kind, 10, variant=variant) == b"\x80"  # 1, then 0 in 7 bits
+        assert encode_per(kind, 15, variant=variant) == b"\x81"  # 1, then 1
+        assert encode_per(kind, 9, variant=variant) == b"\x40"  # 0, then root index 1
+        for value in (0, 9, 10, 15):
+            assert (
+                decode_per(encode_per(kind, value, variant=variant), kind, variant=variant) == value
+            )
+        assert "newer version" in _refused(
+            lambda v=variant: decode_per(b"\x82", kind, variant=v),
+            "an addition this version does not have, read as one",
         )
-        assert decode_per(encode_per(kind, 0, variant=variant), kind, variant=variant) == 0
+        assert "not an enumeration value" in _refused(
+            lambda v=variant: encode_per(kind, 3, variant=v), "a value in neither list encoded"
+        )
 
     # A non-extensible enumeration keeps every item in the root, and still round-trips.
     plain = compile_module(

@@ -289,6 +289,39 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-9b: the telecom workload, S1AP against asn1c** (`bcir/compare/telecom.py`,
+  `tools/compare/compare.py`, `bcir/asn1/per.py`, `bcir/asn1/cgen.py`).
+  - **X.691 14.3, on the oracle and in cgen.** IF-3's generated S1AP values carry ENUMERATED
+    extension additions, and so does real S1AP traffic. The oracle's PER refused one by name, and
+    cgen's decoder called one a limit. An addition is now the extension bit and its index among the
+    additions as a normally small number (11.6), held to the oracle under UPER and APER both ways:
+    - the 64th addition takes 11.6.2's form;
+    - an index past this version's additions is one a newer version added, and is refused;
+    - a 6-bit index spelled long is refused, through one reader shared with CHOICE's extension
+      index.
+
+    The plan rail (`emit.py`) still refuses an addition by name; it writes no wrong octets.
+  - **The workload** is a tape pinned by digest, 179,825 octets: the nine nextepc captures, then
+    2,000 messages from IF-3's generator, each with every open type resolved (written as DER, read
+    back by the oracle's DER, wrapped as `Contained`). Each message is framed and in canonical
+    APER.
+  - **The work is decode plus dispatch to a typed handler** (§4.2). Every open type is resolved,
+    the procedure and each of its protocol IEs. The handler folds the alternative, the procedure
+    code, the criticality and whether it resolved, then each IE's id, criticality and resolution.
+    - **BCIR's handler** is a `switch` over cgen's `value_sel`.
+    - **asn1c's** is a `switch` over `value.present`, read from the headers asn1c writes.
+  - **Same work.** Both folds equal the oracle's over all 2,009 messages, and each driver writes
+    the tape back octet for octet. asn1c's canonical APER equals BCIR's.
+  - **Two of asn1c's habits are read rather than predicted:**
+    - It gives every extensible IE set an `asn1cUnknown` alternative for an id the set does not
+      name. That IE is unresolved, as BCIR's `_sel` 0 is.
+    - Its headers only declare the IE structs under `-fno-include-deps`, the flag its own S1AP
+      example builds with to break an include cycle.
+  - **Not measured yet.** This host's A/A control left its band, so there is no local verdict. CI's
+    `compare-harness` runs the workload on both host classes, and its record follows from their
+    logs (`claims.py --datasets s1ap`).
+  - **Faults.** `telecom.json` grows to 35 with 14.3's eight. IF-9a's TC-28 is renumbered TC-36.
+    `compare.json` grows to 40 with the workload's nine. All are RED.
 - **2026-12-20 — IF-9a: the general-serialization record, and what a telecom workload needs first**
   (`tools/compare/claims.py`, `bcir/asn1/cgen.py`, `bcir/frontends/asn1/lower.py`,
   `runtime/cpp/bcir_asn1_lower.cpp`).

@@ -9,7 +9,9 @@
   "bcir.tests.test_asn1_corpus:test_a_class_field_type_resolves_where_the_class_is_written",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
   "bcir.tests.test_asn1_cgen:test_an_open_type_decodes_as_the_type_its_table_selects",
-  "bcir.tests.test_asn1_cgen:test_an_extensible_size_is_the_oracles_inside_and_outside_its_root"
+  "bcir.tests.test_asn1_cgen:test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+  "bcir.tests.test_asn1_per_value_model:test_an_enumeration_extension_item_is_not_a_root_value",
+  "bcir.tests.test_asn1_cgen:test_an_enumerated_addition_is_the_oracles_on_every_rule"
  ],
  "faults": [
   {
@@ -195,7 +197,63 @@
    "path": "bcir/asn1/cgen.py"
   },
   {
-   "label": "TC-28 the extension's form with the root's length",
+   "label": "TC-28 an addition written with the root's zero bit",
+   "path": "bcir/asn1/per.py",
+   "old": "                writer.put_bit(1)\n                _encode_normally_small(writer, additions.index(value))\n",
+   "new": "                writer.put_bit(0)\n                _encode_normally_small(writer, additions.index(value))\n",
+   "expects": "test_an_enumeration_extension_item_is_not_a_root_value"
+  },
+  {
+   "label": "TC-29 an addition's index counted from one",
+   "path": "bcir/asn1/per.py",
+   "old": "_encode_normally_small(writer, additions.index(value))",
+   "new": "_encode_normally_small(writer, additions.index(value) + 1)",
+   "expects": "test_an_enumeration_extension_item_is_not_a_root_value"
+  },
+  {
+   "label": "TC-30 an addition a newer version added read as an index",
+   "path": "bcir/asn1/per.py",
+   "old": "            if index >= len(additions):\n                raise Asn1Error(\n                    f\"{kind.name}: enumeration addition {index} is one a newer version added; this \"\n",
+   "new": "            if index >= len(additions) + 99:\n                raise Asn1Error(\n                    f\"{kind.name}: enumeration addition {index} is one a newer version added; this \"\n",
+   "expects": "test_an_enumeration_extension_item_is_not_a_root_value"
+  },
+  {
+   "label": "TC-31 no additions known to the oracle",
+   "path": "bcir/asn1/per.py",
+   "old": "    if not kind.enum_extensible:\n        return []\n    return [number for _name, number in kind.enum_extension or ()]\n",
+   "new": "    return []\n",
+   "expects": "test_an_enumeration_extension_item_is_not_a_root_value"
+  },
+  {
+   "label": "TC-32 cgen writing an addition without its extension bit",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if ({x} == UINT64_MAX) return P_E_VALUE;\\n\"\n                \"    st = P_put(w, 1u, 1u);\\n    if (st != P_OK) return st;\\n\"\n",
+   "new": "                f\"    if ({x} == UINT64_MAX) return P_E_VALUE;\\n\"\n                \"    st = P_put(w, 0u, 1u);\\n    if (st != P_OK) return st;\\n\"\n",
+   "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
+  },
+  {
+   "label": "TC-33 cgen's 64th addition in the 6-bit form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if ({x} <= 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
+   "new": "                f\"    if ({x} <= 64u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
+   "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
+  },
+  {
+   "label": "TC-34 cgen reading a newer version's addition as malformed",
+   "path": "bcir/asn1/cgen.py",
+   "old": "default: return P_E_LIMIT; /* an enumerator a newer version added */",
+   "new": "default: return P_E_MALFORMED;",
+   "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
+  },
+  {
+   "label": "TC-35 cgen reading a 6-bit index in 11.6.2's form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"        if ({t} <= 63u) return P_E_MALFORMED; /* 11.6.1's 6-bit form */\\n\"\n",
+   "new": "",
+   "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
+  },
+  {
+   "label": "TC-36 the extension's form with the root's length",
    "old": "        if mode == \"ext\":\n            return 0, None, False\n",
    "new": "        if mode == \"ext\":\n            return low, high, False\n",
    "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
