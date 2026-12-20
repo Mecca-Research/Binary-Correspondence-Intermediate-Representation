@@ -525,9 +525,9 @@ class Selection:
 def estimate(catalog, predicate: Predicate) -> tuple[int, bool]:
     """How many rows a single predicate admits, and whether that count is exact."""
     if predicate.op == "prefix":
-        if predicate.column != catalog_module.PATH_COLUMN:
+        if predicate.column != catalog.table.path:
             raise PlanError(
-                f"prefix is only defined on {catalog_module.PATH_COLUMN}, not {predicate.column!r}"
+                f"prefix is only defined on {catalog.table.path}, not {predicate.column!r}"
             )
         return catalog.count_prefix(predicate.values[0])
     if predicate.op == "eq":
@@ -595,7 +595,7 @@ def _presence_rows(catalog, predicate: Predicate) -> list[int]:
 
 
 def _unindexed(catalog, column: str) -> str:
-    indexed = ", ".join(catalog.indexed_columns()) + f", {catalog_module.PATH_COLUMN}"
+    indexed = ", ".join(catalog.indexed_columns()) + f", {catalog.table.path}"
     return f"column {column!r} is not indexed; the catalog indexes {indexed}"
 
 

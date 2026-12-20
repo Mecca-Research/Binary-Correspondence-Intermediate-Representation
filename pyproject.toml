@@ -72,7 +72,8 @@ include = ["bcir*"]
 # installs a package whose own tests cannot run. `*.ecn` is the same for X.692's encoding
 # definition modules: `BCIR-FrameHeader.ecn` is the specification the ECN gate encodes.
 [tool.setuptools.package-data]
-"bcir.asn1" = ["*.asn1", "*.ecn"]
+"bcir.hosted.training" = ["unicode_tables.json", "unicode_breaks.json", "LICENSE-UNICODE.txt"]
+"bcir.asn1" = ["*.asn1", "*.ecn", "unicode-latin.der"]
 "bcir.frontends.asn1" = ["testdata/*.asn1", "testdata/corpus/*.json", "testdata/corpus/*.txt", "testdata/corpus/*/*.asn1"]
 # ABNF-0's pinned RFC grammar corpus: the census test and `corpus.load_vendored` read it.
 "bcir.frontends.abnf" = ["testdata/corpus/*.json", "testdata/corpus/*.abnf", "testdata/corpus/*.txt"]

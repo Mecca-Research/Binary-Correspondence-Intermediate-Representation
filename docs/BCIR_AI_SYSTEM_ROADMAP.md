@@ -63,7 +63,7 @@
 | Content-addressed generations, one transaction per publish, a `CURRENT` pointer | S6, S13 | `training/tools/generations.py`, `catalog.py` |
 | The Q15 top-k under a predicate mask; Q8 matvec and row dots | native AI ABI v1 | `runtime/c/bcir_ai_kernels.c` |
 | The lookup's legality rules, price, DER certificate and L0–L3 placement | specified, not landed | SLM_ROADMAP §2.7–§2.11 (SLM-2–SLM-5) |
-| The Unicode generation: pinned UCD, records, the one UAX #15 implementation | specified, not landed | UNICODE_ROADMAP §5, §10 |
+| The Unicode generation: pinned UCD, records, the one UAX #15 implementation | UC-1a through UC-3b provide block lookup and a profile-bound generation of 2,285 ordered Latin-stage characters. The full digest binds the source pins even for identical rows. UC-4 normalizes and folds from pinned tables. UC-5 binds collation to a nine-manifest generation. UC-6a adds confusable classes and identifier checks in a ten-manifest generation. UC-6b adds nontransitional IDNA and Punycode with an eleventh manifest. UC-7 binds corpus and tokenizer v2 and lexical revision 2 to this generation. UC-8a adds canonical DER and catalog parity. UC-8b provides grapheme and word boundaries. SLM-1 is next. | UNICODE_ROADMAP §5, §10 |
 | The native training step as a K_BCIR-planned, GEM-hydrated StreamPack program, run from data, its memory placed by lifetime | NDT-GEM, PX-1 to PX-5 | `research/BCIR_GEMPLUS_ROADMAP.md` §9 |
 | Control records, the live SPSC ring, the data-plane hand-off of borrowed views | G14, G15, G16 | [`kernel/BCIR_CONTROL_PLANE_ABI.md`](kernel/BCIR_CONTROL_PLANE_ABI.md), [`kernel/BCIR_LIVE_RING_ABI.md`](kernel/BCIR_LIVE_RING_ABI.md) |
 | Exact solvers and lower bounds (TMSAO-1/2), joint schedule × memory, expected cost, SDF and timed regions, I/O bounds, value-priced optimization depth, signed plans | G4, G28, G22, G23/G24, G25/G26, G27, G21 | `bcir/kbcir/`, `bcir/gem/` |
@@ -86,7 +86,7 @@
    service the OS runs is IR-side, so each engine the services need gains an IR-side twin. It
    lives in `bcir/` with a `runtime/c` form where the hot path needs it, and is proven equal by
    a parity gate that lives corpus-side: `training/tools` may import `bcir`, never the reverse.
-   UC-4 is specified in this shape for normalization (`bcir/hosted/training/unicode_normalize.py`).
+   UC-4 implements normalization in this direction (`bcir/hosted/training/unicode_normalize.py`).
    The corpus data crosses as data.
 
 ## 3. The unified system
@@ -97,7 +97,7 @@ A **knowledge epoch** is one DER record binding the generations that every resul
 
 ```
 KnowledgeEpochV1 ::= SEQUENCE {
-  unicode      GenerationRef,     -- the UCD generation (UC-1..UC-8; version in `extra`)
+  unicode      GenerationRef,     -- UC-3..8: version, profile, pins, schema and ordered rows bound to identity
   catalogs     SEQUENCE OF GenerationRef,   -- the chunk table, the character table (UC-3), ...
   sets         SEQUENCE OF SetRef,          -- embedding sets bound by ids-in-order
   tokenizer    Digest,            -- bcir.byte_bpe.v2 (SLM-1)
@@ -351,8 +351,9 @@ the driver ladder (driver roadmap §5.6) and are not slices here.
 
 ## 7. Order, relative to everything else
 
-1. **Now: the interface phase** (master roadmap §3.4, starting at IF-1), **then the foundation
-   phase's fifteen slices** (§3.1, starting at UC-1). AIS-0 is the only AIS slice in either.
+1. **Interface first** (master roadmap §3.4), with the offline Unicode
+   work in parallel. The [joint foundation sequence](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md)
+   continues at SLM-1 through SLM-7. AIS-0 is the only AIS slice in either.
 2. **Then the driver order resumes** with the event timers, DMA and the virtio queue proof,
    alternating one slice at a time with AIS-1 to AIS-6. Those six need no driver; AIS-7 waits for
    DMA's lease laws.

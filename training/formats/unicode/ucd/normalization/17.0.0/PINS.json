@@ -1,0 +1,29 @@
+{
+  "files": {
+    "CompositionExclusions.txt": {
+      "bytes": 9007,
+      "sha256": "2f239196ef3b5b61db5cc476e9bd80f534d15aa1b74e1be1dea5d042a344c85f",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/CompositionExclusions.txt"
+    },
+    "DerivedNormalizationProps.txt": {
+      "bytes": 1377582,
+      "sha256": "71fd6a206a2c0cdd41feb6b7f656aa31091db45e9cedc926985d718397f9e488",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/DerivedNormalizationProps.txt"
+    },
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    },
+    "NormalizationTest.txt": {
+      "bytes": 2827429,
+      "sha256": "5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-18",
+  "profile": "normalization",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}

@@ -10,21 +10,21 @@ from __future__ import annotations
 
 import hashlib
 import heapq
-import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..._artifact_json import strict_json_loads
 from ..models.spec import CorpusManifest, SequenceTokenSource
 from .contracts import canonical_json, require_int, sha256_text
 from .data import PreparedCorpus
+from .unicode_normalize import nfc_lf as _normalize, normalization_id
 
 
 _SPECIALS = ("<pad>", "<bos>", "<eos>", "<unk>")
 _BASE_VOCAB = len(_SPECIALS) + 256
 
 
-def _normalize(text: str) -> str:
-    return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
+_V1 = "bcir.byte_bpe.v1"
+_V2 = "bcir.byte_bpe.v2"
 
 
 def _merge_sequence(sequence: list[int], pair: tuple[int, int], token: int) -> list[int]:
@@ -100,9 +100,22 @@ def _encode_by_rank(
 
 @dataclass(frozen=True)
 class BytePairTokenizer:
+    """v2 binds normalization. Legacy v1 may be inspected and decoded only."""
+
     merges: tuple[tuple[int, int, int], ...]
+    normalization: str = field(default_factory=normalization_id)
+
+    @property
+    def schema(self) -> str:
+        return _V1 if self.normalization == "NFC+LF" else _V2
+
+    @property
+    def unversioned(self) -> bool:
+        return self.schema == _V1
 
     def __post_init__(self) -> None:
+        if not self.unversioned and self.normalization != normalization_id():
+            raise ValueError("unsupported tokenizer normalization")
         expected = _BASE_VOCAB
         known = set(range(_BASE_VOCAB))
         for index, row in enumerate(self.merges):
@@ -188,6 +201,8 @@ class BytePairTokenizer:
         return ranks
 
     def encode(self, text: str, *, add_bos: bool = False, add_eos: bool = False) -> list[int]:
+        if self.unversioned:
+            raise ValueError("unversioned v1 tokenizer: cannot reproduce its normalization")
         if not isinstance(text, str):
             raise ValueError("text must be a string")
         sequence = [byte + len(_SPECIALS) for byte in _normalize(text).encode("utf-8")]
@@ -215,8 +230,8 @@ class BytePairTokenizer:
 
     def to_dict(self) -> dict:
         return {
-            "schema": "bcir.byte_bpe.v1",
-            "normalization": "NFC+LF",
+            "schema": self.schema,
+            "normalization": self.normalization,
             "special_tokens": list(_SPECIALS),
             "merges": [list(row) for row in self.merges],
         }
@@ -234,13 +249,16 @@ class BytePairTokenizer:
         if (
             not isinstance(value, dict)
             or set(value) != {"schema", "normalization", "special_tokens", "merges"}
-            or value["schema"] != "bcir.byte_bpe.v1"
-            or value["normalization"] != "NFC+LF"
+            or not isinstance(value["merges"], list)
+            or value["schema"] not in (_V1, _V2)
+            or value["normalization"]
+            != ("NFC+LF" if value["schema"] == _V1 else normalization_id())
             or value["special_tokens"] != list(_SPECIALS)
         ):
             raise ValueError("unsupported or malformed tokenizer contract")
         tokenizer = cls(
-            tuple(tuple(row) if isinstance(row, list) else row for row in value["merges"])
+            tuple(tuple(row) if isinstance(row, list) else row for row in value["merges"]),
+            normalization=value["normalization"],
         )
         if tokenizer.to_json() != text:
             raise ValueError("tokenizer JSON is not canonical")
@@ -252,6 +270,8 @@ def token_source_from_corpus(
 ) -> SequenceTokenSource:
     if not isinstance(corpus, PreparedCorpus) or not isinstance(tokenizer, BytePairTokenizer):
         raise ValueError("corpus and tokenizer have invalid types")
+    if tokenizer.normalization != corpus.report.normalization:
+        raise ValueError("corpus and tokenizer normalization mismatch")
     documents = corpus.split(split)
     if not documents:
         raise ValueError(f"prepared corpus has no {split} documents")

@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bcir.dev/schemas/training/unicode-character-v1.json",
+  "title": "BCIR Unicode 17 character catalog row",
+  "type": "object",
+  "additionalProperties": false,
+  "x-order-by": "code_point",
+  "required": [
+    "schema", "ucd_version", "record_id", "source_path", "code_point", "general_category", "script",
+    "block", "bidi_class", "decomposition_type", "age", "ccc", "numeric_num", "numeric_den",
+    "alphabetic", "math", "pattern_syntax", "white_space", "dash", "quotation_mark",
+    "terminal_punctuation", "ideographic", "unified_ideograph", "default_ignorable", "utf8_length",
+    "uca_primary", "uca_secondary", "uca_tertiary", "uca_variable",
+    "confusable_class", "identifier_status", "identifier_type", "idna_status", "idna_mapping",
+    "name", "name_aliases", "decomposition", "case_upper", "case_lower", "case_title", "properties"
+  ],
+  "properties": {
+    "schema": {"type": "string", "x-role": "structural", "enum": ["bcir-training/unicode-character/v1"]},
+    "ucd_version": {"type": "string", "x-role": "structural", "enum": ["17.0.0"]},
+    "record_id": {
+      "type": "string",
+      "x-role": "key",
+      "pattern": "^U\\+(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})$"
+    },
+    "source_path": {"type": "string", "x-role": "path", "pattern": "^blocks/(?:[0-9]|1[0-6])/[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "code_point": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 1114111},
+    "general_category": {
+      "type": "string",
+      "x-role": "indexed",
+      "enum": [
+        "Cc", "Cf", "Ll", "Lm", "Lo", "Lt", "Lu", "Mc", "Me", "Mn", "Nd", "Nl", "No", "Pc", "Pd", "Pe",
+        "Pf", "Pi", "Po", "Ps", "Sc", "Sk", "Sm", "So", "Zl", "Zp", "Zs"
+      ]
+    },
+    "script": {
+      "type": "string",
+      "x-role": "indexed",
+      "enum": [
+        "Adlm", "Aghb", "Ahom", "Arab", "Armi", "Armn", "Avst", "Bali", "Bamu", "Bass", "Batk", "Beng",
+        "Berf", "Bhks", "Bopo", "Brah", "Brai", "Bugi", "Buhd", "Cakm", "Cans", "Cari", "Cham", "Cher",
+        "Chrs", "Copt", "Cpmn", "Cprt", "Cyrl", "Deva", "Diak", "Dogr", "Dsrt", "Dupl", "Egyp", "Elba",
+        "Elym", "Ethi", "Gara", "Geor", "Glag", "Gong", "Gonm", "Goth", "Gran", "Grek", "Gujr", "Gukh",
+        "Guru", "Hang", "Hani", "Hano", "Hatr", "Hebr", "Hira", "Hluw", "Hmng", "Hmnp", "Hung", "Ital",
+        "Java", "Kali", "Kana", "Kawi", "Khar", "Khmr", "Khoj", "Kits", "Knda", "Krai", "Kthi", "Lana",
+        "Laoo", "Latn", "Lepc", "Limb", "Lina", "Linb", "Lisu", "Lyci", "Lydi", "Mahj", "Maka", "Mand",
+        "Mani", "Marc", "Medf", "Mend", "Merc", "Mero", "Mlym", "Modi", "Mong", "Mroo", "Mtei", "Mult",
+        "Mymr", "Nagm", "Nand", "Narb", "Nbat", "Newa", "Nkoo", "Nshu", "Ogam", "Olck", "Onao", "Orkh",
+        "Orya", "Osge", "Osma", "Ougr", "Palm", "Pauc", "Perm", "Phag", "Phli", "Phlp", "Phnx", "Plrd",
+        "Prti", "Rjng", "Rohg", "Runr", "Samr", "Sarb", "Saur", "Sgnw", "Shaw", "Shrd", "Sidd", "Sidt",
+        "Sind", "Sinh", "Sogd", "Sogo", "Sora", "Soyo", "Sund", "Sunu", "Sylo", "Syrc", "Tagb", "Takr",
+        "Tale", "Talu", "Taml", "Tang", "Tavt", "Tayo", "Telu", "Tfng", "Tglg", "Thaa", "Thai", "Tibt",
+        "Tirh", "Tnsa", "Todr", "Tols", "Toto", "Tutg", "Ugar", "Vaii", "Vith", "Wara", "Wcho", "Xpeo",
+        "Xsux", "Yezi", "Yiii", "Zanb", "Zinh", "Zyyy"
+      ]
+    },
+    "block": {"type": "string", "x-role": "indexed", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "bidi_class": {
+      "type": "string",
+      "x-role": "indexed",
+      "enum": [
+        "AL", "AN", "B", "BN", "CS", "EN", "ES", "ET", "FSI", "L", "LRE", "LRI", "LRO", "NSM", "ON",
+        "PDF", "PDI", "R", "RLE", "RLI", "RLO", "S", "WS"
+      ]
+    },
+    "decomposition_type": {
+      "type": "string",
+      "x-role": "indexed",
+      "enum": [
+        "Can", "Com", "Enc", "Fin", "Font", "Fra", "Init", "Iso", "Med", "Nar", "Nb", "None", "Sml",
+        "Sqr", "Sub", "Sup", "Vert", "Wide"
+      ]
+    },
+    "age": {
+      "type": "string",
+      "x-role": "indexed",
+      "enum": [
+        "1.1", "2.0", "2.1", "3.0", "3.1", "3.2", "4.0", "4.1", "5.0", "5.1", "5.2", "6.0", "6.1",
+        "6.2", "6.3", "7.0", "8.0", "9.0", "10.0", "11.0", "12.0", "12.1", "13.0", "14.0", "15.0",
+        "15.1", "16.0", "17.0"
+      ]
+    },
+    "ccc": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 255},
+    "numeric_num": {
+      "type": ["integer", "null"],
+      "x-role": "numeric",
+      "minimum": -9223372036854775807,
+      "maximum": 9223372036854775807
+    },
+    "numeric_den": {"type": ["integer", "null"], "x-role": "numeric", "minimum": 1, "maximum": 9223372036854775807},
+    "alphabetic": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "Alpha"},
+    "math": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "Math"},
+    "pattern_syntax": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "Pat_Syn"},
+    "white_space": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "WSpace"},
+    "dash": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "Dash"},
+    "quotation_mark": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "QMark"},
+    "terminal_punctuation": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "Term"},
+    "ideographic": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "Ideo"},
+    "unified_ideograph": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "UIdeo"},
+    "default_ignorable": {"type": "string", "x-role": "indexed", "enum": ["0", "1"], "x-property": "DI"},
+    "utf8_length": {"type": "integer", "x-role": "numeric", "minimum": 1, "maximum": 4},
+    "uca_primary": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 4294967295},
+    "uca_secondary": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 65535},
+    "uca_tertiary": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 65535},
+    "uca_variable": {"type": "string", "x-role": "indexed", "enum": ["0", "1"]},
+    "confusable_class": {"type": "integer", "x-role": "numeric", "minimum": 0, "maximum": 1114111},
+    "identifier_status": {"type": "string", "x-role": "indexed", "enum": ["Allowed", "Restricted"]},
+    "identifier_type": {
+      "type": "array", "x-role": "text", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+      "items": {"enum": ["Default_Ignorable", "Deprecated", "Exclusion", "Inclusion", "Limited_Use", "Not_Character", "Not_NFKC", "Not_XID", "Obsolete", "Recommended", "Technical", "Uncommon_Use"]}
+    },
+    "idna_status": {"type": "string", "x-role": "indexed", "enum": ["valid", "ignored", "mapped", "deviation", "disallowed"]},
+    "idna_mapping": {
+      "type": "string",
+      "x-role": "text",
+      "pattern": "^(?:(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})(?: (?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})){0,17})?$"
+    },
+    "name": {"type": ["string", "null"], "x-role": "text", "pattern": "^(?:<control>|[A-Z0-9][A-Z0-9 -]*)$"},
+    "name_aliases": {
+      "type": "array",
+      "x-role": "text",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Z][A-Z0-9]*(?:(?: |-[ ]?)[A-Z0-9]+)*$"},
+          "kind": {"enum": ["abbreviation", "alternate", "control", "correction", "figment"]}
+        }
+      }
+    },
+    "decomposition": {
+      "type": "string",
+      "x-role": "text",
+      "pattern": "^(?:(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})(?: (?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})){0,17})?$"
+    },
+    "case_upper": {
+      "type": "string",
+      "x-role": "text",
+      "pattern": "^(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})$"
+    },
+    "case_lower": {
+      "type": "string",
+      "x-role": "text",
+      "pattern": "^(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})$"
+    },
+    "case_title": {
+      "type": "string",
+      "x-role": "text",
+      "pattern": "^(?:[0-9A-CEF][0-9A-F]{3}|D[0-7][0-9A-F]{2}|[1-9A-F][0-9A-F]{4}|10[0-9A-F]{4})$"
+    },
+    "properties": {
+      "type": "array",
+      "x-role": "text",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "AHex", "Alpha", "Bidi_C", "CI", "CWCF", "CWCM", "CWL", "CWT", "CWU", "Cased", "DI", "Dash",
+          "Dep", "Dia", "Ext", "Gr_Base", "Gr_Ext", "Gr_Link", "Hex", "Hyphen", "IDC", "IDS", "IDSB",
+          "IDST", "IDSU", "ID_Compat_Math_Continue", "ID_Compat_Math_Start", "Ideo", "Join_C", "LOE",
+          "Lower", "MCM", "Math", "NChar", "OAlpha", "ODI", "OGr_Ext", "OIDC", "OIDS", "OLower",
+          "OMath", "OUpper", "PCM", "Pat_Syn", "Pat_WS", "QMark", "RI", "Radical", "SD", "STerm",
+          "Term", "UIdeo", "Upper", "VS", "WSpace", "XIDC", "XIDS"
+        ]
+      }
+    }
+  }
+}
