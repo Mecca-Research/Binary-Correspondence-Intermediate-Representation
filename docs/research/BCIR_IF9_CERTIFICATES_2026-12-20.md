@@ -58,4 +58,3 @@ Harness verdict: `PASS datasets=10 codecs=18 same-work=109 refused=9 timed=99 oc
 |---|---|---|---|---|---|---|---|---|
 | certs | bcir-der | 120422 | yes | bcir-der | - | - | - | - |
 | certs | openssl-x509 | 120422 | yes | bcir-der | 1.028 [1.024, 1.031] | [0.994, 1.002] | 0.785 [0.782, 0.788] | - |
-

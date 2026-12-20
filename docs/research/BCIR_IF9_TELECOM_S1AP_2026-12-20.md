@@ -54,4 +54,3 @@ Harness verdict: `PASS datasets=5 codecs=16 same-work=59 refused=7 timed=54 octe
 |---|---|---|---|---|---|---|---|---|
 | s1ap | bcir-aper | 179825 | yes | bcir-aper | - | - | - | - |
 | s1ap | asn1c-aper | 179825 | yes, octets = BCIR's | bcir-aper | 6.130 [6.094, 6.165] | [1.000, 1.008] | 6.483 [6.416, 6.551] | - |
-

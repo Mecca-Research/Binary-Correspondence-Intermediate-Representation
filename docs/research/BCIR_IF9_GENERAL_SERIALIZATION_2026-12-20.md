@@ -366,4 +366,3 @@ Refused: mesh / asn1c-uper — decode {'error': 'decode', 'detail': 1}
 Refused: minecraft_savedata / asn1c-uper — decode {'error': 'decode', 'detail': 1}
 
 Refused: mk48 / asn1c-uper — decode {'error': 'decode', 'detail': 1}
-

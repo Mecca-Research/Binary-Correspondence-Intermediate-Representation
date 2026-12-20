@@ -53,4 +53,3 @@ Harness verdict: `PASS datasets=6 codecs=17 same-work=61 refused=7 timed=55 octe
 |---|---|---|---|---|---|---|---|---|
 | its | bcir-coer | 193754 | yes | bcir-coer | - | - | - | - |
 | its | its-v111 | 199254 | yes | bcir-coer | 1.003 [1.002, 1.004] | [0.998, 1.002] | 2.163 [2.129, 2.197] | - |
-

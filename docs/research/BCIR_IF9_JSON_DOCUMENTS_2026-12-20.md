@@ -292,4 +292,3 @@ Harness verdict: `PASS datasets=10 codecs=18 same-work=109 refused=9 timed=99 oc
 Refused: citm_catalog / asn1c-uper — decode {'error': 'decode', 'detail': 1}
 
 Refused: canada / asn1c-uper — decode {'error': 'decode', 'detail': 1}
-

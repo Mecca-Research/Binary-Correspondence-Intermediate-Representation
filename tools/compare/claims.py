@@ -342,9 +342,9 @@ def record(
         + "\n\n## Verdicts by host class\n\n"
         + "\n".join(lines)
         + "\n\n## Rows\n\n"
-        + "\n".join(detail)
+        + "\n".join(detail).rstrip("\n")
         + "\n"
-    )
+    )  # one newline at the end, no blank line (`git diff --check`)
 
 
 def main(argv=None) -> int:
