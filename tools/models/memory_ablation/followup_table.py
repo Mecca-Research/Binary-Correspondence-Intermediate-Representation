@@ -95,7 +95,7 @@ def main() -> None:
     for t in TAGS[:7]:
         print(f"| {t} | " + " | ".join(fmt(table[n][t + "_path_acc"]) for n in names) + " |")
     if a.json_out:
-        json.dump(table, open(a.json_out, "w", encoding="utf-8"), indent=1)
+        json.dump(table, open(a.json_out, "w", encoding="utf-8", newline="\n"), indent=1)
 
 
 if __name__ == "__main__":
