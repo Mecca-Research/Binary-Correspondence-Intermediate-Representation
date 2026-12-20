@@ -194,8 +194,15 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
+**The next independent training experiment is H2-A1.** The
+[paired mixer screen](../training/tools/slm/H2_NEXT.md) reproduced the
+four-layer recall controls but no candidate reached both 50% recall
+and 4× state compression. Calibrate depth and width before selecting
+a hybrid. The database tracker above continues at SLM-2. Test synthetic
+lookup before expanding to UC-9 scripts and UC-10 Han records.
+
 The [SLM evidence table and experimental design](../training/SLM_ROADMAP.md#7-evaluation)
-pin the [latest reviewed runs](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training)
+pin the [earlier Xeon runs](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training)
 to a revision. Reproduce an unmodified control first. At ~4.8M and ~11.5M
 compare H1 for general loss and memory with B1 for technical loss and decode
 and B0 for recall. Separate tokenizer, lookup, routing and precision changes.

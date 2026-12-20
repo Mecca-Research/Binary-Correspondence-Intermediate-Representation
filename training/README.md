@@ -56,6 +56,8 @@ grapheme and word segmentation. The [native compiler and test instructions](../d
 cover UC-1 through UC-8b in #850. The [B1 comparison template](tools/slm/README.md)
 trains a conventional transformer, the same decoder with UC-8b features
 and a shuffled-feature control. It is an independent SLM-1 experiment.
+The [H2 recall study and next training step](tools/slm/H2_NEXT.md)
+compare the mixer schedules and define the depth and width controls.
 The [offline source registry](TRAINING_LANGREF.md#source-registry) tracks
 revisions, eligibility and replay. Run `python3 training/tools/verify_database.py --sources-only`
 from the repository root for the focused checks and

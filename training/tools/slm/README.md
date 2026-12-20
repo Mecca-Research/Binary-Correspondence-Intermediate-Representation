@@ -109,6 +109,13 @@ training coverage and reserve a multilingual test before drawing conclusions
 about language support. See the archive for the individual predictions,
 exposure counts, both timing series and decision thresholds.
 
+## Next training step
+
+[H2-A0 results and the H2-A1 training command](H2_NEXT.md) cover the
+separate mixer experiment using the engine from Modular-AI #243. The
+2:1 configuration passed the state target and failed recall. Test the
+width and depth controls before enabling staged feature training.
+
 ## Reproduce
 
 Use the complete BCIR tree with commit `1b2f645b82ce7d80688c19f99cac8663624c507a`
