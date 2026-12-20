@@ -42,13 +42,29 @@ def main():
         default=0.35,
         help="share of rows drawn from the recall streams (1.0 = continuity track)",
     )
+    ap.add_argument(
+        "--shuffle-records",
+        action="store_true",
+        help="struct arms: put the returned records in random order in training (no position shortcut)",
+    )
+    ap.add_argument(
+        "--hop-readout",
+        action="store_true",
+        help="struct arms: per-hop relation readout over question words, with a stop decision",
+    )
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
     tag = f"{a.arm}_s{a.seed}"
     spec = ARMS[a.arm]
-    cfg = Cfg(vocab=VOCAB, ff=480, memory=spec["memory"], readouts=spec["retrieval"] == "struct")
+    cfg = Cfg(
+        vocab=VOCAB,
+        ff=480,
+        memory=spec["memory"],
+        readouts=spec["retrieval"] == "struct",
+        hop_readout=a.hop_readout and spec["retrieval"] == "struct",
+    )
     model = Model(cfg)
     fwd = model if a.no_compile else torch.compile(model)
     env = Env()
@@ -60,6 +76,7 @@ def main():
         a.batch,
         [f"data/r0mix_T{a.time}_s{a.seed}.rcl", f"{R0_DIR}/r0_train_T256_s{a.seed}.rcl"],
         p_recall=a.p_recall,
+        shuffle_recs=a.shuffle_records,
     )
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and "emb" not in n]
     other = [p for n, p in model.named_parameters() if not (p.dim() >= 2 and "emb" not in n)]
@@ -106,7 +123,7 @@ def main():
             T = X.shape[1]
             pos = torch.arange(T)
             qmask = (pos[None, :] >= r[:, 2:3]) & (pos[None, :] < (r[:, 2:3] + r[:, 3:4]))
-            ptr, l1, l2 = model.readout(h.float(), r[:, 0], r[:, 1], qmask)
+            ptr, l1, l2 = model.readout(h.float(), r[:, 0], r[:, 1], qmask, X)
             rl = (
                 F.cross_entropy(ptr, r[:, 4])
                 + F.cross_entropy(l1, r[:, 5])
@@ -155,6 +172,7 @@ def main():
         tokens=tokens,
         lr=a.lr,
         p_recall=a.p_recall,
+        shuffle_records=a.shuffle_records,
         params=n_params(model),
         cfg=cfg.__dict__,
         train_wall_s=wall,

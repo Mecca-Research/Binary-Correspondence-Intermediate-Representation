@@ -1,6 +1,6 @@
 # 4.8M memory ablation: learned memory against structured retrieval
 
-Date: 2026-12-16/17. Host: Claude Duet cloud session (4-vCPU Intel Xeon 6, AVX-512 and AMX, 15 GiB RAM).
+Date: 2026-12-16/17, follow-up runs 2026-12-20. Host: Claude Duet cloud session (4-vCPU Intel Xeon 6, AVX-512 and AMX, 15 GiB RAM).
 Code: `tools/models/memory_ablation/`. Data and raw results: Modular-AI,
 `BCIR Model Training/memory-ablation-4.8m-study/`.
 
@@ -296,13 +296,83 @@ Store build cost (CPU, size): struct DB 0.51 ms, 104,527 bytes; BM25 text store 
 - The recall data are the bake-off's frozen sets (Modular-AI PR #241), plus three 1,024-token training mixes made
   with its `recall_gen`.
 
+## Follow-up runs (2026-12-20): shuffled records and a per-hop path readout
+
+Same host type (4-vCPU Xeon with AVX-512 and AMX, family 6 model 167 that day), same code, data, budget
+(1,000 steps of 8 x 1,024 tokens) and tests as the main track; only the struct arm was retrained. Two changes,
+both flags of `train.py`:
+
+- `--shuffle-records`: the returned records go into the training sequence in random order, so the answer
+  readout cannot use a record's position.
+- `--hop-readout`: one attention per hop over the question's words picks the word that names that hop's
+  relation, and one classifier, shared by both hops, maps the picked word (its embedding plus a projection of
+  its hidden state) to a relation; a stop head decides whether a second hop exists. It adds 202,054 parameters
+  (4.99M in all).
+
+Runs: shuffled records alone on seed 101 only (scaled down to save compute), and shuffled records plus the
+per-hop readout on seeds 101, 202 and 303. Each run is scored with the records in join order and, with
+`--shuffle-evidence`, in random order. "original" is the main track's struct arm.
+
+##### Answer accuracy, %: records in join order -> shuffled at test time
+
+| test | original (3 seeds) | shuffled_records (1 seed) | shuffled_records+hop_readout (3 seeds) |
+|---|---|---|---|
+| onehop | 65.8 ± 20.9 -> 28.0 ± 9.5 | 64.8 -> 73.0 | 56.6 ± 3.5 -> 63.2 ± 4.3 |
+| twohop_seen | 95.0 ± 8.7 -> 80.8 ± 20.3 | 100.0 -> 100.0 | 100.0 ± 0.0 -> 100.0 ± 0.0 |
+| twohop_unseen_entity | 96.8 ± 5.6 -> 83.3 ± 17.4 | 100.0 -> 100.0 | 100.0 ± 0.0 -> 100.0 ± 0.0 |
+| twohop_unseen_path | 2.0 ± 2.0 -> 2.0 ± 2.0 | 0.0 -> 0.0 | 82.5 ± 29.0 -> 82.5 ± 29.0 |
+| changed_near | 71.1 ± 13.2 -> 54.0 ± 10.0 | 78.7 -> 81.3 | 71.8 ± 4.4 -> 75.3 ± 4.2 |
+| changed_mid | 76.2 ± 12.3 -> 57.3 ± 11.2 | 80.0 -> 82.0 | 73.1 ± 4.1 -> 75.6 ± 5.6 |
+| changed_far | 72.2 ± 15.5 -> 51.8 ± 13.5 | 76.0 -> 79.3 | 69.3 ± 4.7 -> 72.4 ± 4.3 |
+| abstain_unknown | 100.0 ± 0.0 -> 100.0 ± 0.0 | 100.0 -> 100.0 | 100.0 ± 0.0 -> 100.0 ± 0.0 |
+| abstain_missing | 100.0 ± 0.0 -> 100.0 ± 0.0 | 100.0 -> 100.0 | 100.0 ± 0.0 -> 100.0 ± 0.0 |
+
+##### One-hop accuracy by relation, %: in order -> shuffled
+
+| relation | original | shuffled_records | shuffled_records+hop_readout |
+|---|---|---|---|
+| lives_in | 84.5 ± 23.3 -> 36.4 ± 9.8 | 58.9 -> 69.5 | 58.9 ± 5.4 -> 66.0 ± 7.6 |
+| born_in | 84.3 ± 24.9 -> 33.3 ± 10.5 | 46.5 -> 58.3 | 39.4 ± 11.4 -> 50.0 ± 7.3 |
+| works_for | 13.7 ± 19.6 -> 8.6 ± 12.5 | 98.1 -> 98.1 | 76.8 ± 17.2 -> 77.1 ± 16.5 |
+
+##### Relation path readout correct, % (records in order)
+
+| test | original | shuffled_records | shuffled_records+hop_readout |
+|---|---|---|---|
+| onehop | 100.0 ± 0.0 | 100.0 | 100.0 ± 0.0 |
+| twohop_seen | 99.8 ± 0.3 | 100.0 | 100.0 ± 0.0 |
+| twohop_unseen_entity | 100.0 ± 0.0 | 100.0 | 100.0 ± 0.0 |
+| twohop_unseen_path | 0.5 ± 0.9 | 0.0 | 83.0 ± 29.4 |
+| changed_near | 100.0 ± 0.0 | 100.0 | 100.0 ± 0.0 |
+| changed_mid | 100.0 ± 0.0 | 100.0 | 100.0 ± 0.0 |
+| changed_far | 100.0 ± 0.0 | 100.0 | 100.0 ± 0.0 |
+
+What this settles:
+
+1. **The position shortcut is gone.** Trained with shuffled records, the struct arm no longer loses accuracy when
+   the records are shuffled at test time (one-hop 64.8% in order, 73.0% shuffled, against 65.8% falling to 28.0%
+   before; two-hop and changed facts hold or rise). The shuffle caveat in the main results no longer applies to a
+   model trained this way.
+2. **The answer readout still does not match the relation.** Without the position cue, one-hop questions with two
+   city-valued records (lives_in, born_in) sit near a coin flip (39-70%), while works_for, whose answer is the only
+   company in the records, rose from 14% to 77-98%. The reader picks the record whose answer has the right type.
+   This is now the one weak spot of the struct arm, and it is a reading problem, not a retrieval one (the evidence
+   holds the answer 100% of the time).
+3. **The per-hop readout composes an unseen path.** born_in then in_country, never asked in training, is answered
+   82.5 ± 29.0% (100%, 49% and 98.5% by seed) against 2.0% before, and the path readout is right about as often,
+   (83.0%), so the exact join does the rest. One seed in three got it only about half the time; it is a large gain, not
+   a solved case. The readout stays 100% right on every seen path, entity link and change test.
+4. **Cost.** Training CPU was 3,437 s for shuffled records (seed 101) and 4,090-4,629 s with the per-hop readout,
+   against 3,458 ± 247 s for the original struct arm, all at 2 threads; these runs shared the 4 cores with another
+   job, so their timings are less clean than the main table's. Peak training RAM was about 3.0 GB.
+
 ## What to run next
 
-1. **Train struct with shuffled records** (and score in order and shuffled). This removes the position shortcut and
-   tells whether the answer readout can match the relation in a record. About 2 CPU hours for three seeds here.
-2. **A compositional path readout.** The unseen path (born_in then in_country) fails because the relation readout is
-   a classifier over the paths it was trained on. Predicting one relation per hop, with a stop decision, would let a
-   new composition through. The join itself already handles any path.
+1. ~~Train struct with shuffled records~~ and ~~a compositional path readout~~: done, see "Follow-up runs"
+   above.
+2. **Make the answer readout match the relation.** For example, put the question's predicted relation next to the
+   records and supervise which record holds the answer, or train on questions whose evidence holds two records of
+   the same type. Score in order and shuffled.
 3. **Longer recall training for continuity.** Neither arm learned passkey or key-value recall in 9.8M recall-only
    tokens at this size. A 20-40M-token recall run of plain against memory, on the C engine with AMX, is the
    cheaper way to get a non-chance answer before comparing them.

@@ -34,6 +34,7 @@ class Cfg:
     mem_lr_max: float = 0.5
     readouts: bool = False  # structured-retrieval readouts
     n_rel: int = 5
+    hop_readout: bool = False  # per-hop relation readout over question words, with a stop decision
     canon: bool = True  # Canon-A: causal depthwise conv (k=4) on each block's mixer input
 
 
@@ -296,6 +297,16 @@ class Model(nn.Module):
             self.ptr_q = nn.Linear(c.d, c.d, bias=False)
             self.r1 = nn.Linear(c.d, c.n_rel)
             self.r2 = nn.Linear(c.d, c.n_rel + 1)
+            if c.hop_readout:
+                # One attention per hop picks the question word that names that hop's relation; one
+                # classifier, shared by both hops, maps the picked word (its embedding plus a projection of
+                # its hidden state) to a relation. A stop head on the question's end decides whether a
+                # second hop exists. A new composition of known relation words can then be read out.
+                self.hop_q = nn.Linear(c.d, 2 * c.d, bias=False)
+                self.hop_k = nn.Linear(c.d, c.d, bias=False)
+                self.hop_v = nn.Linear(c.d, c.d, bias=False)
+                self.hop_rel = nn.Linear(c.d, c.n_rel)
+                self.hop_stop = nn.Linear(c.d, 1)
         for n, p in self.named_parameters():
             if p.dim() == 2 and "emb" not in n:
                 nn.init.normal_(p, std=0.02)
@@ -309,13 +320,26 @@ class Model(nn.Module):
         h = self.norm(x)
         return h, h @ self.emb.weight.t()
 
-    def readout(self, h, qend_b, qend_t, qmask):
+    def readout(self, h, qend_b, qend_t, qmask, x=None):
         """h: (B,T,d). qend_b/qend_t: index of each question's QEND. qmask: (Q,T) bool, the question's tokens.
-        Returns pointer logits over positions (Q,T), r1 logits, r2 logits."""
+        x: (B,T) token ids (needed by the per-hop readout).
+        Returns pointer logits over positions (Q,T), r1 logits, r2 logits (index 0 = no second hop)."""
         hq = h[qend_b, qend_t]  # (Q,d)
         ptr = torch.einsum("qd,qtd->qt", self.ptr_q(hq), h[qend_b]) / math.sqrt(self.c.d)
         ptr = ptr.masked_fill(~qmask, float("-inf"))
-        return ptr, self.r1(hq), self.r2(hq)
+        if not self.c.hop_readout:
+            return ptr, self.r1(hq), self.r2(hq)
+        hb = h[qend_b]  # (Q,T,d)
+        keys = self.hop_k(hb)
+        vals = self.emb(x[qend_b]).to(hb.dtype) + self.hop_v(hb)
+        q1, q2 = self.hop_q(hq).chunk(2, dim=-1)
+        outs = []
+        for q in (q1, q2):
+            s = torch.einsum("qd,qtd->qt", q, keys) / math.sqrt(self.c.d)
+            a = torch.softmax(s.masked_fill(~qmask, float("-inf")), dim=-1)
+            outs.append(self.hop_rel(torch.einsum("qt,qtd->qd", a, vals)))
+        l2 = torch.cat([self.hop_stop(hq), outs[1]], dim=-1)
+        return ptr, outs[0], l2
 
 
 def n_params(m: nn.Module) -> int:

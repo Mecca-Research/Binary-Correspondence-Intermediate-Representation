@@ -21,6 +21,7 @@ from kb import (
     N_CO,
     N_PEOPLE,
     QA,
+    REC,
     SEEN_PATHS_TWOHOP,
     StructDB,
     TextStore,
@@ -105,7 +106,23 @@ def pick_update(env: Env, rng, p: int):
     return None
 
 
-def build_seq(env: Env, arm: str, rng: random.Random, T: int, readout_rows: list, b: int):
+def shuffle_records(ev: list, rng: random.Random) -> list:
+    """Struct evidence with its records in random order (REC starts each record)."""
+    cut = [j for j, t in enumerate(ev) if t == REC] + [len(ev)]
+    recs = [ev[cut[j] : cut[j + 1]] for j in range(len(cut) - 1)]
+    rng.shuffle(recs)
+    return [t for r in recs for t in r]
+
+
+def build_seq(
+    env: Env,
+    arm: str,
+    rng: random.Random,
+    T: int,
+    readout_rows: list,
+    b: int,
+    shuffle_recs: bool = False,
+):
     """One KB training sequence of T+1 tokens with per-position loss weights."""
     w = env.w
     toks = [BOS]
@@ -147,6 +164,8 @@ def build_seq(env: Env, arm: str, rng: random.Random, T: int, readout_rows: list
         else:
             qa, overlay = sample_train_qa(env, rng), None
         ev = env.evidence(arm, qa, overlay, rng)
+        if shuffle_recs and ARMS[arm]["retrieval"] == "struct":
+            ev = shuffle_records(ev, rng)
         qt, qoff, qend, ansi = qa_tokens(qa, ev)
         base = len(toks)
         if base + len(qt) > T + 1:
@@ -199,8 +218,19 @@ def sample_train_qa(env: Env, rng: random.Random) -> QA:
 
 
 class Batcher:
-    def __init__(self, env: Env, arm: str, seed: int, T: int, B: int, rcl_paths, p_recall=0.35):
+    def __init__(
+        self,
+        env: Env,
+        arm: str,
+        seed: int,
+        T: int,
+        B: int,
+        rcl_paths,
+        p_recall=0.35,
+        shuffle_recs=False,
+    ):
         self.env, self.arm, self.T, self.B, self.p_recall = env, arm, T, B, p_recall
+        self.shuffle_recs = shuffle_recs
         self.rng = random.Random(seed * 7919 + 17)
         # Each recall source: examples of length t <= T, packed T // t to a row.
         self.src = []
@@ -233,7 +263,7 @@ class Batcher:
                 Y[b] = np.where(tg == IGN, 0, tg)
                 Wt[b] = 3.0 * (tg != IGN).astype(np.float32)  # class 3 = recall target
             else:
-                toks, wts = build_seq(self.env, self.arm, self.rng, T, rows, b)
+                toks, wts = build_seq(self.env, self.arm, self.rng, T, rows, b, self.shuffle_recs)
                 X[b] = toks[:T]
                 Y[b] = toks[1:]
                 Wt[b] = wts[1:]

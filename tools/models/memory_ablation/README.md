@@ -31,6 +31,7 @@ gets no credit merely for seeing the answer: BM25 also returns the answer senten
 | `ev_hit.py` | how often each arm's evidence holds the answer (`runs/evidence_hit.json`) |
 | `export_data.py` | writes the world and the frozen KB eval set as plain JSON (`world.json`, `eval_kb.jsonl`) |
 | `run_job.sh` | train then evaluate one run; `main` track or `cont` (continuity) track |
+| `followup_table.py` | struct follow-up runs against the original struct arm, records in order and shuffled |
 
 ## The two readouts (struct and both arms)
 
@@ -54,6 +55,20 @@ The shared backbone reads the question once. At the question's end token:
 - Long-context continuity: six recall sets from the frozen bake-off data (passkey at 1,024, 2,048 and 4,096 tokens;
   kv4, kv8, value_swap), with no evidence for any arm. A separate continuity track trains `plain` and `memory` on
   recall rows only.
+
+## Follow-up flags (2026-12-20)
+
+`train.py --shuffle-records` puts the struct arms' returned records in random order during training.
+`train.py --hop-readout` replaces the two path classifiers with a per-hop readout: one attention per hop over
+the question's words and one relation classifier shared by both hops, plus a stop head for the second hop.
+`evaluate.py` reads the flag from the run's `.train.json`. Results are in the report's "Follow-up runs" section.
+
+```
+python train.py --arm struct --seed 101 --steps 1000 --p-recall 0.35 --out runs_hop --shuffle-records --hop-readout
+python evaluate.py --arm struct --seed 101 --runs runs_hop
+python evaluate.py --arm struct --seed 101 --runs runs_hop --shuffle-evidence
+python followup_table.py --run original=runs --run hop=runs_hop
+```
 
 ## Reproduce
 

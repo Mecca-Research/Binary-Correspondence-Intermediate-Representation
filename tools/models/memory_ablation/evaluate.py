@@ -71,8 +71,20 @@ def main():
     tag = f"{a.arm}_s{a.seed}"
     out_tag = tag + (".shuf" if a.shuffle_evidence else "")
     spec = ARMS[a.arm]
+    train_rec = f"{a.runs}/{tag}.train.json"
+    hop_readout = False
+    if os.path.exists(train_rec):
+        hop_readout = bool(
+            json.load(open(train_rec, encoding="utf-8"))["cfg"].get("hop_readout", False)
+        )
     model = Model(
-        Cfg(vocab=VOCAB, ff=480, memory=spec["memory"], readouts=spec["retrieval"] == "struct")
+        Cfg(
+            vocab=VOCAB,
+            ff=480,
+            memory=spec["memory"],
+            readouts=spec["retrieval"] == "struct",
+            hop_readout=hop_readout,
+        )
     )
     model.load_state_dict(torch.load(f"{a.runs}/{tag}.pt"))
     model.eval()
@@ -97,7 +109,11 @@ def main():
             qmask[0, qstart : L - 1] = True
             with torch.no_grad():
                 ptr, l1, l2 = model.readout(
-                    h.float()[None], torch.tensor([0]), torch.tensor([L - 1]), qmask
+                    h.float()[None],
+                    torch.tensor([0]),
+                    torch.tensor([L - 1]),
+                    qmask,
+                    torch.tensor(seqs[i])[None],
                 )
             return int(ptr.argmax(-1)) - qstart, int(l1.argmax(-1)), int(l2.argmax(-1))
 
