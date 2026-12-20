@@ -27,7 +27,7 @@ below.
 | `bcir.asn1` | 56 | 11 | 2 | 0 | 12 | 0 |
 | `bcir.cms` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.codegen` | 4 | 0 | 0 | 0 | 0 | 0 |
-| `bcir.compare` | 7 | 0 | 0 | 0 | 0 | 0 |
+| `bcir.compare` | 8 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.contract` | 9 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.crypto` | 6 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.etl` | 5 | 4 | 0 | 0 | 4 | 0 |
@@ -45,7 +45,7 @@ below.
 | `bcir.smime` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.tls` | 5 | 0 | 0 | 0 | 0 | 0 |
 | `bcir.verify` | 5 | 1 | 0 | 1 | 1 | 1 |
-| **all** | **415** | **67** | **19** | **21** | **103** | **13** |
+| **all** | **416** | **67** | **19** | **21** | **103** | **13** |
 
 ## Hot paths
 
@@ -203,7 +203,7 @@ next twin ([`research/BCIR_NATIVE_PORT_AUDIT_2026-11-09.md`](research/BCIR_NATIV
 - `bcir.asn1` (44): `bcir.asn1.admit`, `bcir.asn1.artifact_bundle`, `bcir.asn1.calibration`, `bcir.asn1.certified`, `bcir.asn1.cgen`, `bcir.asn1.cgen_der`, `bcir.asn1.cgen_ecn`, `bcir.asn1.codec`, `bcir.asn1.constraints`, `bcir.asn1.control_plane`, `bcir.asn1.der`, `bcir.asn1.dialect`, `bcir.asn1.ecn`, `bcir.asn1.ecn_bcir`, `bcir.asn1.ecn_encode`, `bcir.asn1.ecn_link`, `bcir.asn1.ecn_mapping`, `bcir.asn1.ecn_param`, `bcir.asn1.ecn_syntax`, `bcir.asn1.encode_plan`, `bcir.asn1.execution_plan`, `bcir.asn1.generate`, `bcir.asn1.graph`, `bcir.asn1.gser`, `bcir.asn1.its_native`, `bcir.asn1.its_security`, `bcir.asn1.its_study`, `bcir.asn1.jer`, `bcir.asn1.jer_bounds`, `bcir.asn1.layout`, `bcir.asn1.length`, `bcir.asn1.manifest`, `bcir.asn1.native_bench`, `bcir.asn1.program`, `bcir.asn1.realization`, `bcir.asn1.selection`, `bcir.asn1.simd_hosts`, `bcir.asn1.staged`, `bcir.asn1.surface`, `bcir.asn1.tags`, `bcir.asn1.tlv`, `bcir.asn1.tool`, `bcir.asn1.unicode_record`, `bcir.asn1.values`
 - `bcir.cms` (5): `bcir.cms`, `bcir.cms.enveloped`, `bcir.cms.keys`, `bcir.cms.modules`, `bcir.cms.signed`
 - `bcir.codegen` (4): `bcir.codegen`, `bcir.codegen.artifact_bundle`, `bcir.codegen.codegen`, `bcir.codegen.targets`
-- `bcir.compare` (7): `bcir.compare`, `bcir.compare.drivers`, `bcir.compare.idl`, `bcir.compare.its`, `bcir.compare.schema`, `bcir.compare.stats`, `bcir.compare.telecom`
+- `bcir.compare` (8): `bcir.compare`, `bcir.compare.drivers`, `bcir.compare.idl`, `bcir.compare.its`, `bcir.compare.jsonfmt`, `bcir.compare.schema`, `bcir.compare.stats`, `bcir.compare.telecom`
 - `bcir.contract` (9): `bcir.contract`, `bcir.contract.asn1_bridge`, `bcir.contract.cbind`, `bcir.contract.document`, `bcir.contract.jsontext`, `bcir.contract.model`, `bcir.contract.providers`, `bcir.contract.registry`, `bcir.contract.service`
 - `bcir.crypto` (6): `bcir.crypto`, `bcir.crypto.hacl`, `bcir.crypto.intree`, `bcir.crypto.policy`, `bcir.crypto.provider`, `bcir.crypto.vectors`
 - `bcir.etl` (1): `bcir.etl`

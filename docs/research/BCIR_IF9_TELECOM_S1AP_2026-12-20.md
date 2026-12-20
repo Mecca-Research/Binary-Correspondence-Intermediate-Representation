@@ -25,7 +25,7 @@ time; this record holds one workload.
 
 ## Claims
 
-- On the s1ap workload, BCIR's generated canonical aligned PER codec is faster than asn1c-aper by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
+- On the s1ap workload, BCIR's generated canonical aligned PER codec is faster than asn1c-aper by decode and full consumption, dispatch to a typed handler included, timed as a whole process, on x86-64 and on aarch64: asn1c-aper takes 4.325x BCIR's time on x86-64 (95% [4.238, 4.414]) and 6.130x on aarch64 (95% [6.094, 6.165]).
 
 ## Verdicts by host class
 

@@ -51,12 +51,30 @@ class ItsError(Exception):
 
 
 def _crypto():
+    """pyca/cryptography's modules, refused unless it signs RFC 6979's deterministic ECDSA (its
+    `deterministic_signing`, from release 44 over OpenSSL 3.2): a randomized signature would give
+    a tape no pin could hold."""
     try:
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec, utils
     except ImportError as exc:  # pragma: no cover - the hosted provider is an extra
         raise ItsError(f"pyca/cryptography is needed to sign the ITS tape: {exc}") from None
+    try:
+        ec.ECDSA(hashes.SHA256(), deterministic_signing=True)
+    except (TypeError, ValueError) as exc:
+        raise ItsError(
+            f"this pyca/cryptography has no RFC 6979 deterministic ECDSA: {exc}"
+        ) from None
     return hashes, ec, utils
+
+
+def available() -> bool:
+    """Whether a provider is here that can sign the ITS tapes (`_crypto`)."""
+    try:
+        _crypto()
+    except ItsError:
+        return False
+    return True
 
 
 def key():

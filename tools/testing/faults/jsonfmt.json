@@ -1,0 +1,145 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_jsonfmt:test_a_json_value_has_one_normal_spelling",
+  "bcir.tests.test_jsonfmt:test_jcs_numbers_are_ecmascripts",
+  "bcir.tests.test_jsonfmt:test_jcs_strings_and_member_order",
+  "bcir.tests.test_jsonfmt:test_the_canonical_form_round_trips_and_ignores_member_order",
+  "bcir.tests.test_jsonfmt:test_canonical_identity_holds_over_an_adversarial_corpus",
+  "bcir.tests.test_jsonfmt:test_every_h1_form_carries_the_same_values",
+  "bcir.tests.test_jsonfmt:test_the_attribution_of_uper_against_cbor_is_exact",
+  "bcir.tests.test_jsonfmt:test_h1s_rule_needs_two_of_three_corpora",
+  "bcir.tests.test_jsonfmt:test_h4s_rule_needs_values_no_failure_and_jcss_partition",
+  "bcir.tests.test_jsonfmt:test_a_corpus_off_its_pin_is_refused_and_none_is_vacuous",
+  "bcir.tests.test_jsonfmt:test_the_committed_record_is_the_tools_output"
+ ],
+ "faults": [
+  {
+   "label": "JF-1 an integral double kept a float",
+   "old": "    if x == int(x) and -SAFE <= x <= SAFE:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_json_value_has_one_normal_spelling",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-2 an integer past 2**53 kept exact",
+   "old": "        x = float(x)  # past 2**53",
+   "new": "        return x  # past 2**53",
+   "expects": "test_a_json_value_has_one_normal_spelling",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-3 an object's members left in their order",
+   "old": "    members = sorted(value.items(), key=lambda kv: kv[0].encode(\"utf-8\"))",
+   "new": "    members = list(value.items())",
+   "expects": "test_the_canonical_form_round_trips_and_ignores_member_order",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-4 a duplicate key accepted",
+   "old": "        if key in seen:\n            raise JsonFormatError",
+   "new": "        if False:\n            raise JsonFormatError",
+   "expects": "test_a_json_value_has_one_normal_spelling",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-5 a lone surrogate accepted",
+   "old": "            raise JsonFormatError(\"a lone surrogate is no Unicode string (RFC 7493 2.1)\") from None",
+   "new": "            return value",
+   "expects": "test_a_json_value_has_one_normal_spelling",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-6 JCS writing 10**21 without an exponent",
+   "old": "    if k <= n <= 21:",
+   "new": "    if k <= n <= 22:",
+   "expects": "test_jcs_numbers_are_ecmascripts",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-7 JCS members in UTF-8 order",
+   "old": "    members = sorted(value.items(), key=lambda kv: kv[0].encode(\"utf-16-be\"))",
+   "new": "    members = sorted(value.items(), key=lambda kv: kv[0].encode(\"utf-8\"))",
+   "expects": "test_jcs_strings_and_member_order",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-8 JCS without its \\b escape",
+   "old": "\"\\\\\\\\\", \"\\b\": \"\\\\b\", ",
+   "new": "\"\\\\\\\\\", ",
+   "expects": "test_jcs_strings_and_member_order",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-9 a form measured without decoding back",
+   "old": "        if back[form](octets) != value:",
+   "new": "        if False:",
+   "expects": "test_every_h1_form_carries_the_same_values",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-10 a repeated map key folded into one member",
+   "old": "            if not isinstance(k, str) or k in out:",
+   "new": "            if not isinstance(k, str):",
+   "expects": "test_every_h1_form_carries_the_same_values",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-11 H1 a GO on one corpus",
+   "old": "    return (\"GO\" if wins >= 2 else \"STOP\"), wins",
+   "new": "    return (\"GO\" if wins >= 1 else \"STOP\"), wins",
+   "expects": "test_h1s_rule_needs_two_of_three_corpora",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-12 a corpus read off its pin",
+   "old": "    if len(data) != size or got != digest:",
+   "new": "    if False:",
+   "expects": "test_a_corpus_off_its_pin_is_refused_and_none_is_vacuous",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-13 H4 a GO on no values",
+   "old": " and census[\"values\"] > 0\n",
+   "new": "\n",
+   "expects": "test_h4s_rule_needs_values_no_failure_and_jcss_partition",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-14 H4 a GO where digests and JCS partition differently",
+   "old": " and census[\"digests\"] == census[\"jcs\"]",
+   "new": "",
+   "expects": "test_h4s_rule_needs_values_no_failure_and_jcss_partition",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-15 H4 a GO over failures",
+   "old": "    ok = not census[\"failures\"] and census[\"digests\"]",
+   "new": "    ok = True and census[\"digests\"]",
+   "expects": "test_h4s_rule_needs_values_no_failure_and_jcss_partition",
+   "path": "tools/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-16 an integer's length octet left out of the attribution",
+   "old": "            bits[\"integer\"] += 3 + _per_length(octets) + 8 * octets",
+   "new": "            bits[\"integer\"] += 3 + 8 * octets",
+   "expects": "test_the_attribution_of_uper_against_cbor_is_exact",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-17 a length determinant's fragments left uncounted",
+   "old": "        bits += 8\n        n -= min(4, n // 16384) * 16384",
+   "new": "        n -= min(4, n // 16384) * 16384",
+   "expects": "test_the_attribution_of_uper_against_cbor_is_exact",
+   "path": "bcir/compare/jsonfmt.py"
+  },
+  {
+   "label": "JF-18 an attribution that does not sum taken",
+   "old": "    if (8 * octets[\"cbor\"] + sum(bits.values()) + 7) // 8 != octets[\"uper\"]:",
+   "new": "    if False:",
+   "expects": "test_the_attribution_of_uper_against_cbor_is_exact",
+   "path": "bcir/compare/jsonfmt.py"
+  }
+ ]
+}

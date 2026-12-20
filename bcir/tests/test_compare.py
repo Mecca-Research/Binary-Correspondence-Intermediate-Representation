@@ -442,13 +442,14 @@ def _claims():
     return claims
 
 
-def _log(rows: list[tuple]) -> str:
-    """A harness log's row lines: (dataset, codec, size, ref, decode verdict, aa) each."""
+def _log(rows: list[tuple], ratio: str = "1.2[1.1,1.3]") -> str:
+    """A harness log's row lines: (dataset, codec, size, ref, decode verdict, aa) each, every
+    decode at `ratio`."""
     out = ["2026-12-20T00:00:00Z compare: PASS datasets=1 codecs=4"]
     for ds, codec, size, ref, verdict, aa in rows:
         line = f"2026-12-20T00:00:00Z row {ds} {codec} size={size} same=True ref={ref}"
         if verdict:
-            line += f" decode_process=1.2[1.1,1.3] aa=[{aa}] {verdict}"
+            line += f" decode_process={ratio} aa=[{aa}] {verdict}"
             line += " encode=1.2[1.1,1.3] aa=[0.99,1.01] bcir-faster"
         out.append(line)
     out.append("2026-12-20T00:00:00Z refused d proto-x encode status 5")
@@ -460,12 +461,16 @@ def test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve():
     the comparator was paired with, the comparator and the metric as it was measured; a decode is
     claimed only where both host classes resolve it the same way with their controls in band, an
     encode never (it is timed inside the driver), a size wherever it is smaller, BCIR's own rules
-    are never comparators, and every loss is in the verdict table beside the wins."""
+    are never comparators, and every loss is in the verdict table beside the wins. Each claim says
+    how large its difference is, each host class's own ratio, and a time claim on ITS says the
+    signature is in it."""
     claims = _claims()
     if claims is None:
         return
     x64 = _log(
         [
+            ("its", "bcir-coer", 193, "bcir-coer", "", ""),
+            ("its", "its-v111", 199, "bcir-coer", "bcir-faster", "0.99,1.01"),
             ("d", "bcir-aper", 100, "bcir-aper", "", ""),
             ("d", "bcir-uper", 101, "bcir-aper", "bcir-faster", "0.99,1.01"),
             ("d", "cbor", 150, "bcir-aper", "bcir-faster", "0.99,1.01"),
@@ -476,13 +481,16 @@ def test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve():
     )
     arm = _log(
         [
+            ("its", "bcir-coer", 193, "bcir-coer", "", ""),
+            ("its", "its-v111", 199, "bcir-coer", "bcir-faster", "0.99,1.01"),
             ("d", "bcir-aper", 100, "bcir-aper", "", ""),
             ("d", "bcir-uper", 101, "bcir-aper", "bcir-faster", "0.99,1.01"),
             ("d", "cbor", 150, "bcir-aper", "bcir-faster", "0.99,1.01"),
             ("d", "capnp", 180, "bcir-aper", "comparator-faster", "0.99,1.01"),
             ("d", "msgpack", 120, "bcir-aper", "invalid-aa", "0.80,1.30"),
             ("d", "asn1c-aper", 100, "bcir-aper", "unresolved", "0.99,1.01"),
-        ]
+        ],
+        ratio="1.4[1.3,1.5]",
     )
     hosts = {"x86-64": claims.parse(x64), "aarch64": claims.parse(arm)}
     text = claims.record(hosts, {"x86-64": "x.log", "aarch64": "a.log"})
@@ -493,13 +501,20 @@ def test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve():
     ]
     assert made == [
         "On the d workload, BCIR's generated canonical aligned PER codec is smaller than capnp by "
-        "encoded size, on x86-64 and on aarch64.",
+        "encoded size, on x86-64 and on aarch64: 100 octets against 180, 44.44% fewer.",
         "On the d workload, BCIR's generated canonical aligned PER codec is faster than cbor by decode "
-        "and full consumption, timed as a whole process, on x86-64 and on aarch64.",
+        "and full consumption, timed as a whole process, on x86-64 and on aarch64: cbor takes "
+        "1.200x BCIR's time on x86-64 (95% [1.100, 1.300]) and 1.400x on aarch64 (95% [1.300, 1.500]).",
         "On the d workload, BCIR's generated canonical aligned PER codec is smaller than cbor by "
-        "encoded size, on x86-64 and on aarch64.",
+        "encoded size, on x86-64 and on aarch64: 100 octets against 150, 33.33% fewer.",
         "On the d workload, BCIR's generated canonical aligned PER codec is smaller than msgpack by "
-        "encoded size, on x86-64 and on aarch64.",
+        "encoded size, on x86-64 and on aarch64: 100 octets against 120, 16.67% fewer.",
+        "On the its workload, BCIR's generated canonical OER codec is faster than its-v111 by decode "
+        "and full consumption, signature verification included, timed as a whole process, on x86-64 "
+        "and on aarch64: its-v111 takes 1.200x BCIR's time on x86-64 (95% [1.100, 1.300]) and "
+        "1.400x on aarch64 (95% [1.300, 1.500]).",
+        "On the its workload, BCIR's generated canonical OER codec is smaller than its-v111 by "
+        "encoded size, on x86-64 and on aarch64: 193 octets against 199, 3.02% fewer.",
     ], made
     table = text.split("## Verdicts by host class")[1].split("## Rows")[0]
     assert (
@@ -533,6 +548,23 @@ def test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rul
         out = os.path.join(tmp, "r.md")
         assert claims.main(["--logs", full, full, "--datasets", "s1ap", "--out", out]) == 1
         assert claims.main(["--logs", full, full, "--datasets", "d", "--out", out]) == 0
+    # A size claim is one pair of octet counts: tapes are pinned, so hosts that read different
+    # sizes measured different work, and no claim states either.
+    one = claims.parse(
+        _log(
+            [("d", "bcir-aper", 100, "bcir-aper", "", ""), ("d", "cbor", 150, "bcir-aper", "", "")]
+        )
+    )
+    two = claims.parse(
+        _log(
+            [("d", "bcir-aper", 100, "bcir-aper", "", ""), ("d", "cbor", 151, "bcir-aper", "", "")]
+        )
+    )
+    try:
+        claims.record({"x86-64": one, "aarch64": two}, {"x86-64": "x", "aarch64": "a"})
+        raise AssertionError("a size claim was made over two different sizes")
+    except SystemExit as exc:
+        assert "sizes differ" in str(exc), exc
     try:
         claims.scoped("BCIR's ASN.1 is faster than x by decode.", "d", "x", "decode", "bcir-xyz")
         raise AssertionError("a claim named a rule the record does not know")
@@ -543,8 +575,13 @@ def test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rul
 def test_the_committed_record_claims_exactly_its_claiming_rows():
     """Every IF-9 record in docs/research is `claims.py`'s output, never edited by hand: its Claims
     section holds one sentence per verdict row marked `claims`, each a sentence `claims.scoped`
-    writes, and every row the table marks `claims` resolved the same way on both host classes."""
+    writes, and every row the table marks `claims` resolved the same way on both host classes.
+    Each claim states how large its difference is in the record's own rows -- the comparator's time
+    ratio and interval on each host class, or the two encodings' octets -- and a time claim on a
+    workload whose decode holds more than the codec (ITS's signatures) says so."""
     import glob
+
+    claims = _claims()
 
     paths = sorted(glob.glob(os.path.join(_ROOT, "docs", "research", "BCIR_IF9_*.md")))
     if not os.path.isdir(os.path.join(_ROOT, "docs", "research")):
@@ -564,10 +601,33 @@ def test_the_committed_record_claims_exactly_its_claiming_rows():
         for row in rows:
             assert row[3] == row[4] and row[3] in ("bcir-faster", "bcir-smaller"), (path, row)
             assert row[2] in ("decode", "size"), (path, row)  # never an encode
-        assert all(
-            ln.endswith(", on x86-64 and on aarch64.") and "BCIR's generated" in ln for ln in made
-        )
+        assert all(", on x86-64 and on aarch64: " in ln and "BCIR's generated" in ln for ln in made)
         assert "Generated by `tools/compare/claims.py`" in text, path
+        measured = {}  # host -> (dataset, codec) -> (octets, decode ratio [95%], reference)
+        for part in text.split("\n### ")[1:]:
+            host = part.split(" ", 1)[0]
+            for ln in part.splitlines():
+                cells = [c.strip() for c in ln.strip("|").split("|")]
+                if len(cells) == 8 and cells[2].isdigit():
+                    measured.setdefault(host, {})[cells[0], cells[1]] = (
+                        int(cells[2]),
+                        cells[5],
+                        cells[4],
+                    )
+        assert set(measured) == {"x86-64", "aarch64"}, (path, set(measured))
+        for claim, row in zip(made, rows):
+            ds, comp, metric = row[0].lstrip("| "), row[1], row[2]
+            if metric == "size":
+                octets = {(m[ds, m[ds, comp][2]][0], m[ds, comp][0]) for m in measured.values()}
+                assert len(octets) == 1, (path, ds, comp, octets)
+                ours, theirs = octets.pop()
+                assert f": {ours:,} octets against {theirs:,}, " in claim, (path, claim)
+                continue
+            for host, of in (("x86-64", " BCIR's time"), ("aarch64", "")):
+                ratio, interval = measured[host][ds, comp][1].split(" ", 1)
+                assert f"{ratio}x{of} on {host} (95% {interval})" in claim, (path, host, claim)
+            if claims is not None and ds in claims.INCLUDES:
+                assert f", {claims.INCLUDES[ds]}, " in claim, (path, claim)
 
 
 #: S1AP's shape in a few lines (`bcir.compare.telecom` reads TS 36.413's own module): a PDU CHOICE of
@@ -791,13 +851,12 @@ def test_each_dataset_runs_its_own_codecs():
 
 
 def _its():
-    try:
-        import cryptography  # noqa: F401
-    except ImportError:
-        return None
+    """`bcir.compare.its` where a provider can sign its tapes, else None (a documented skip: the
+    compare-harness job installs the pinned provider and runs the workload with
+    `--require-comparators`)."""
     from bcir.compare import its
 
-    return its
+    return its if its.available() else None
 
 
 def test_the_its_tapes_are_signed_over_each_encoding_less_its_signature():
@@ -825,6 +884,35 @@ def test_the_its_tapes_are_signed_over_each_encoding_less_its_signature():
             der = utils.encode_dss_signature(int.from_bytes(r, "big"), int.from_bytes(s, "big"))
             public.verify(der, m[: -its.SUFFIX[codec]], ec.ECDSA(hashes.SHA256()))
     assert tapes["bcir-coer"] != tapes["its-v111"]
+
+
+def test_a_provider_without_deterministic_ecdsa_signs_no_its_tape():
+    """A pyca/cryptography older than RFC 6979's `deterministic_signing` (an Ubuntu system package,
+    say) is no provider for the ITS tapes: its signatures would be random and no pin could hold
+    the tape. It is refused as absent, before any message is signed."""
+    its = _its()
+    if its is None:
+        return
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    real = ec.ECDSA
+
+    class Older(real):  # the constructor as releases before 44 spell it
+        def __init__(self, algorithm):
+            super().__init__(algorithm)
+
+    ec.ECDSA = Older
+    try:
+        assert not its.available()
+        try:
+            its.build(1)
+        except its.ItsError as exc:
+            assert "deterministic" in str(exc), exc
+        else:
+            raise AssertionError("an ITS tape was signed without RFC 6979")
+    finally:
+        ec.ECDSA = real
+    assert its.available()
 
 
 def test_the_its_drivers_verify_every_signature_and_fold_as_the_reference():

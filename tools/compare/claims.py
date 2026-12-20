@@ -121,17 +121,54 @@ METRICS = {
 }
 
 
-def scoped(sentence: str, dataset: str, comparator: str, metric: str, rule: str) -> str:
+#: What a workload's timed decode holds beyond the codec, said in every time claim on it (§4.3's
+#: losses: on ITS the signature dominates, so a claim that hid it would mislead).
+INCLUDES = {
+    "its": "signature verification included",
+    "s1ap": "dispatch to a typed handler included",
+}
+
+
+def magnitude(hosts: dict, dataset: str, comparator: str, metric: str, reference: str) -> str:
+    """How large a claimed difference is, from the rows themselves: the comparator's time as a
+    multiple of BCIR's with its interval on each host class, or the two encodings' octets."""
+    rows = {
+        host: {(r["dataset"], r["codec"]): r for r in parsed["rows"]}
+        for host, parsed in hosts.items()
+    }
+    if metric == "size":
+        sizes = {
+            (rows[h][dataset, reference]["size"], rows[h][dataset, comparator]["size"])
+            for h in rows
+        }
+        if len(sizes) != 1:
+            raise SystemExit(f"claims: FAIL {dataset}'s sizes differ between host classes: {sizes}")
+        ours, theirs = sizes.pop()
+        return f"{ours:,} octets against {theirs:,}, {100.0 * (theirs - ours) / theirs:.2f}% fewer"
+    parts = []
+    for host, of in (("x86-64", " BCIR's time"), ("aarch64", "")):
+        ratio, low, high = rows[host][dataset, comparator]["decode_process"]["ratio"]
+        parts.append(f"{ratio:.3f}x{of} on {host} (95% [{low:.3f}, {high:.3f}])")
+    return f"{comparator} takes {parts[0]} and {parts[1]}"
+
+
+def scoped(
+    sentence: str, dataset: str, comparator: str, metric: str, rule: str, size: str = ""
+) -> str:
     """`stats.claim`'s sentence with BCIR's side named as the codec it measured -- the generated
-    codec of `rule` -- and the metric as it was measured, on both host classes."""
+    codec of `rule` -- and the metric as it was measured (with what the workload's decode holds),
+    on both host classes, then how large the difference is (`magnitude`)."""
     if rule not in RULES or metric not in METRICS:
         raise SystemExit(
             f"claims: FAIL a claim names no rule or metric it can scope: {rule} {metric}"
         )
     word = "smaller" if " smaller " in sentence else "faster"
+    how = METRICS[metric]
+    if metric == "decode" and dataset in INCLUDES:
+        how = how.replace(", timed", f", {INCLUDES[dataset]}, timed")
     return (
         f"On the {dataset} workload, BCIR's generated {RULES[rule]} codec is {word} than "
-        f"{comparator} by {METRICS[metric]}, on x86-64 and on aarch64."
+        f"{comparator} by {how}, on x86-64 and on aarch64" + (f": {size}." if size else ".")
     )
 
 
@@ -219,7 +256,8 @@ def record(
         }
         sentence, why = stats.claim(rows, ds, comp, metric)
         if sentence:
-            claims.append(scoped(sentence, ds, comp, metric, refs[ds, comp]))
+            how_much = magnitude(hosts, ds, comp, metric, refs[ds, comp])
+            claims.append(scoped(sentence, ds, comp, metric, refs[ds, comp], how_much))
         lines.append(f"| {ds} | {comp} | {metric} | {per.get('x86-64', '-')} | {per.get('aarch64', '-')} | "
                      f"{'claims' if sentence else why} |")  # fmt: skip
     detail = []

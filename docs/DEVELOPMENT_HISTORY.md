@@ -289,6 +289,53 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-10a: the compiled JSON investigation's H1 and H4** (`bcir/compare/jsonfmt.py`,
+  `tools/compare/jsonfmt.py`).
+  - **The value.** A JSON value has one normal spelling here, I-JSON's (RFC 7493): a number is a
+    double, so an integral value within 2^53 is an integer (`1.0`, `1e0` and `-0` included), any
+    other a binary64 REAL, and an integer past 2^53 the double nearest it. A duplicate key, a lone
+    surrogate and a non-finite number are refused. `JsonValue` is the schemaless type, a CHOICE of
+    null, boolean, integer, a binary64-bounded REAL, string, array and object; an object's members
+    are sorted by their keys' UTF-8 octets, so its canonical OER is one octet string per value.
+  - **The corpora.** simdjson-data's `twitter.json`, `citm_catalog.json` and `canada.json`, fetched
+    at a pinned commit and held to their SHA-256. They are read as data and never vendored.
+  - **H1, a STOP, as §5 expected.** Each form must decode back to the value it measures, or it is no
+    row. `JsonValue` under one of its rules is smaller than both CBOR and MessagePack on one corpus of
+    three: twitter, by 22 octets under unaligned PER. It is larger on citm_catalog (+3.59%) and canada
+    (+10.70%). The record says where, by an attribution of PER's octets against CBOR's that sums
+    exactly (`uper_over_cbor`). citm_catalog's loss is a length octet per integer and three choice
+    bits plus a length octet per container, where CBOR's one head octet carries kind and count;
+    canada's is mostly its 111,080 REALs, a length octet and X.690's contents each.
+  - **H4, a GO.** 20,000 generated values are respelled six ways each: members shuffled, every number
+    spelling RFC 8259 allows, optional and surrogate-pair escapes, and whitespace. Every value's texts
+    reach one digest. The digests (5,683) partition the values exactly as JCS's serializations do,
+    with keys chosen so UTF-8 and UTF-16 orders differ. JCS (RFC 8785) is implemented beside it:
+    ECMAScript's number serialization and RFC 8785's escapes.
+  - **The record** is the tool's output, never edited, and a test rebuilds it from its own H1 table
+    and a fresh H4 census.
+  - **Faults.** `jsonfmt.json` holds eighteen, all RED.
+  - **Also fixed.** CI's oracle runner has a system pyca/cryptography older than RFC 6979's
+    `deterministic_signing`. It is now refused as no provider for the ITS tapes (`its.available`),
+    rather than failing mid-build; CM-48 holds it.
+- **2026-12-20 — IF-9: the ITS workload measured, and every claim with its magnitude**
+  (`tools/compare/claims.py`).
+  - **The ITS record**, [`research/BCIR_IF9_ITS_SIGNED_2026-12-20.md`](research/BCIR_IF9_ITS_SIGNED_2026-12-20.md),
+    is written by `claims.py --datasets its` from CI's two `compare-harness` jobs on IF-9c.
+    - **Size:** BCIR's canonical OER on the TMSAO schema is 2.76% smaller than the study's V1.1.1
+      binary control (193,754 octets against 199,254).
+    - **Time:** decode with each signature verified, timed as a whole process. The control takes
+      1.003x BCIR's time on x86-64 (95% [1.001, 1.005]) and 1.003x on aarch64 ([1.002, 1.004]),
+      with A/A in band on both. As written down in advance, the signature dominates: the
+      difference resolves, and it is three parts in a thousand.
+  - **Every claim states its magnitude.** §4.3's rule decides whether a sentence may be written;
+    how large the difference is was left to the reader to find in the rows. Each claim now carries
+    its magnitude from the record's own rows: the comparator's ratio and interval on each host
+    class, or the two encodings' octets. A time claim on a workload whose decode holds more than
+    the codec names it: ITS's signature verification, S1AP's dispatch.
+    - The three records were regenerated from their recorded jobs; only their claim lines changed.
+    - A size claim over two hosts' different sizes is refused.
+    - `compare.json` grows to 52 with CM-49 to CM-52, all RED.
+
 - **2026-12-20 — IF-9c: S1AP measured, and the ITS workload with signatures** (`bcir/compare/its.py`,
   `tools/compare/its_verify.h`, `tools/compare/claims.py`).
   - **The S1AP record**, [`research/BCIR_IF9_TELECOM_S1AP_2026-12-20.md`](research/BCIR_IF9_TELECOM_S1AP_2026-12-20.md),

@@ -24,6 +24,7 @@
   "bcir.tests.test_compare:test_the_harness_runs_every_workload_by_default",
   "bcir.tests.test_compare:test_each_dataset_runs_its_own_codecs",
   "bcir.tests.test_compare:test_the_its_tapes_are_signed_over_each_encoding_less_its_signature",
+  "bcir.tests.test_compare:test_a_provider_without_deterministic_ecdsa_signs_no_its_tape",
   "bcir.tests.test_compare:test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
  ],
  "faults": [
@@ -355,6 +356,41 @@
    "old": "        run: build/compare-venv/bin/python tools/compare/compare.py --work build/compare --fetch --build --require-comparators\n",
    "new": "        run: python3 tools/compare/compare.py --work build/compare --fetch --build --require-comparators\n",
    "expects": "test_ci_runs_the_comparator_harness"
+  },
+  {
+   "label": "CM-48 an ITS tape signed by a provider without RFC 6979",
+   "old": "    try:\n        ec.ECDSA(hashes.SHA256(), deterministic_signing=True)\n    except (TypeError, ValueError) as exc:\n",
+   "new": "    try:\n        pass\n    except (TypeError, ValueError) as exc:\n",
+   "expects": "test_a_provider_without_deterministic_ecdsa_signs_no_its_tape",
+   "path": "bcir/compare/its.py"
+  },
+  {
+   "label": "CM-49 one host class's ratio claimed for both",
+   "old": "        ratio, low, high = rows[host][dataset, comparator][\"decode_process\"][\"ratio\"]",
+   "new": "        ratio, low, high = rows[\"x86-64\"][dataset, comparator][\"decode_process\"][\"ratio\"]",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-50 a time claim on ITS without its signatures",
+   "old": "    if metric == \"decode\" and dataset in INCLUDES:",
+   "new": "    if False:",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-51 a size saving as a share of BCIR's octets",
+   "old": "{100.0 * (theirs - ours) / theirs:.2f}% fewer",
+   "new": "{100.0 * (theirs - ours) / ours:.2f}% fewer",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-52 a size claim over two hosts' different sizes",
+   "old": "        if len(sizes) != 1:\n            raise SystemExit(f\"claims: FAIL {dataset}'s sizes differ",
+   "new": "        if False:\n            raise SystemExit(f\"claims: FAIL {dataset}'s sizes differ",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule",
+   "path": "tools/compare/claims.py"
   }
  ]
 }

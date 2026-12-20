@@ -25,59 +25,59 @@ time; this record holds one workload.
 
 ## Claims
 
-- On the log workload, BCIR's generated canonical OER codec is faster than asn1c-coer by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated DER codec is faster than asn1c-der by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than capnp by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is faster than cbor by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than cbor by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is faster than msgpack by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is faster than protobuf by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is faster than simdjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is faster than xdr by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than xdr by encoded size, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is faster than yyjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the log workload, BCIR's generated canonical aligned PER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than asn1c-aper by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is faster than asn1c-coer by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than capnp by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is faster than cbor by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than cbor by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is faster than msgpack by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is faster than simdjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is faster than yyjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mesh workload, BCIR's generated canonical OER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than asn1c-coer by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated DER codec is faster than asn1c-der by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than capnp by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than cbor by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than cbor by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than simdjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than xdr by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than xdr by encoded size, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than yyjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than capnp by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than cbor by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is faster than msgpack by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is faster than protobuf by decode and full consumption, timed as a whole process, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than xdr by encoded size, on x86-64 and on aarch64.
-- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64.
+- On the log workload, BCIR's generated canonical OER codec is faster than asn1c-coer by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: asn1c-coer takes 5.921x BCIR's time on x86-64 (95% [5.889, 5.954]) and 8.067x on aarch64 (95% [8.024, 8.110]).
+- On the log workload, BCIR's generated DER codec is faster than asn1c-der by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: asn1c-der takes 1.496x BCIR's time on x86-64 (95% [1.489, 1.504]) and 2.161x on aarch64 (95% [2.157, 2.166]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than capnp by encoded size, on x86-64 and on aarch64: 734,100 octets against 1,443,216, 49.13% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is faster than cbor by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: cbor takes 3.721x BCIR's time on x86-64 (95% [3.702, 3.741]) and 6.785x on aarch64 (95% [6.745, 6.824]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than cbor by encoded size, on x86-64 and on aarch64: 734,100 octets against 817,830, 10.24% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64: 734,100 octets against 1,276,368, 42.49% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is faster than msgpack by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: msgpack takes 1.711x BCIR's time on x86-64 (95% [1.706, 1.717]) and 1.728x on aarch64 (95% [1.717, 1.740]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64: 734,100 octets against 784,997, 6.48% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is faster than protobuf by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: protobuf takes 1.689x BCIR's time on x86-64 (95% [1.584, 1.801]) and 1.471x on aarch64 (95% [1.467, 1.476]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64: 734,100 octets against 884,628, 17.02% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is faster than simdjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: simdjson takes 2.314x BCIR's time on x86-64 (95% [2.292, 2.337]) and 2.735x on aarch64 (95% [2.728, 2.741]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64: 734,100 octets against 1,827,461, 59.83% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is faster than xdr by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: xdr takes 2.456x BCIR's time on x86-64 (95% [2.448, 2.463]) and 2.573x on aarch64 (95% [2.557, 2.590]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than xdr by encoded size, on x86-64 and on aarch64: 734,100 octets against 1,111,776, 33.97% fewer.
+- On the log workload, BCIR's generated canonical aligned PER codec is faster than yyjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: yyjson takes 2.092x BCIR's time on x86-64 (95% [2.084, 2.100]) and 1.887x on aarch64 (95% [1.883, 1.891]).
+- On the log workload, BCIR's generated canonical aligned PER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64: 734,100 octets against 1,827,461, 59.83% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than asn1c-aper by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 8,970,538, 33.11% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is faster than asn1c-coer by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: asn1c-coer takes 1.451x BCIR's time on x86-64 (95% [1.442, 1.461]) and 1.736x on aarch64 (95% [1.664, 1.811]).
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than capnp by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 12,000,032, 50.00% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is faster than cbor by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: cbor takes 2.256x BCIR's time on x86-64 (95% [2.246, 2.265]) and 4.668x on aarch64 (95% [4.592, 4.745]).
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than cbor by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 8,125,006, 26.15% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 6,000,024, 0.00% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is faster than msgpack by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: msgpack takes 1.337x BCIR's time on x86-64 (95% [1.327, 1.347]) and 1.566x on aarch64 (95% [1.256, 1.953]).
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 8,125,006, 26.15% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 8,750,000, 31.43% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is faster than simdjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: simdjson takes 2.228x BCIR's time on x86-64 (95% [2.203, 2.252]) and 2.637x on aarch64 (95% [2.616, 2.658]).
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 26,192,883, 77.09% fewer.
+- On the mesh workload, BCIR's generated canonical OER codec is faster than yyjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: yyjson takes 2.151x BCIR's time on x86-64 (95% [2.139, 2.164]) and 2.332x on aarch64 (95% [2.313, 2.352]).
+- On the mesh workload, BCIR's generated canonical OER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64: 6,000,004 octets against 26,192,883, 77.09% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than asn1c-coer by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: asn1c-coer takes 6.503x BCIR's time on x86-64 (95% [6.449, 6.559]) and 8.912x on aarch64 (95% [8.874, 8.949]).
+- On the minecraft_savedata workload, BCIR's generated DER codec is faster than asn1c-der by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: asn1c-der takes 1.801x BCIR's time on x86-64 (95% [1.785, 1.817]) and 2.281x on aarch64 (95% [2.248, 2.315]).
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than capnp by encoded size, on x86-64 and on aarch64: 357,770 octets against 821,296, 56.44% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than cbor by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: cbor takes 5.415x BCIR's time on x86-64 (95% [5.397, 5.432]) and 11.412x on aarch64 (95% [11.338, 11.485]).
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than cbor by encoded size, on x86-64 and on aarch64: 357,770 octets against 426,773, 16.17% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64: 357,770 octets against 846,304, 57.73% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64: 357,770 octets against 416,025, 14.00% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64: 357,770 octets against 523,053, 31.60% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than simdjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: simdjson takes 3.429x BCIR's time on x86-64 (95% [3.408, 3.452]) and 5.061x on aarch64 (95% [5.045, 5.077]).
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64: 357,770 octets against 1,623,191, 77.96% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than xdr by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: xdr takes 2.757x BCIR's time on x86-64 (95% [2.722, 2.792]) and 3.663x on aarch64 (95% [3.653, 3.674]).
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than xdr by encoded size, on x86-64 and on aarch64: 357,770 octets against 645,236, 44.55% fewer.
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is faster than yyjson by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: yyjson takes 3.256x BCIR's time on x86-64 (95% [3.242, 3.270]) and 3.797x on aarch64 (95% [3.784, 3.810]).
+- On the minecraft_savedata workload, BCIR's generated canonical OER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64: 357,770 octets against 1,623,191, 77.96% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than capnp by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 3,010,040, 60.76% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than cbor by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 1,585,140, 25.49% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than flatbuffers by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 2,296,580, 48.57% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is faster than msgpack by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: msgpack takes 7.186x BCIR's time on x86-64 (95% [7.088, 7.285]) and 9.548x on aarch64 (95% [8.774, 10.390]).
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than msgpack by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 1,583,207, 25.40% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is faster than protobuf by decode and full consumption, timed as a whole process, on x86-64 and on aarch64: protobuf takes 1.742x BCIR's time on x86-64 (95% [1.731, 1.752]) and 2.153x on aarch64 (95% [2.124, 2.183]).
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than protobuf by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 1,737,141, 32.01% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than simdjson by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 9,390,461, 87.42% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than xdr by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 3,002,104, 60.66% fewer.
+- On the mk48 workload, BCIR's generated canonical unaligned PER codec is smaller than yyjson by encoded size, on x86-64 and on aarch64: 1,181,020 octets against 9,390,461, 87.42% fewer.
 
 ## Verdicts by host class
 
