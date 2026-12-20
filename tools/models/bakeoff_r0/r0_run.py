@@ -207,7 +207,7 @@ def main() -> None:
     rec["eval"] = results
     rec["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
     path = out_dir / f"{args.arm}_s{args.seed}.json"
-    path.write_text(json.dumps(rec, indent=1) + "\n")
+    path.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n")
     kv1 = results.get("kv1_T256", {}).get("acc")
     m16 = results.get("mqar16_T256", {}).get("acc")
     print(

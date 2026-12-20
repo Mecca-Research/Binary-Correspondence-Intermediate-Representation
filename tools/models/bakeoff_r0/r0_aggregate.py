@@ -116,7 +116,9 @@ def main() -> None:
             + f" | {sp:,.0f} | {'keep' if s['keep'] else 'drop'} |"
         )
     if a.json_out:
-        Path(a.json_out).write_text(json.dumps(summ, indent=1) + "\n")
+        Path(a.json_out).write_text(
+            json.dumps(summ, indent=1) + "\n", encoding="utf-8", newline="\n"
+        )
 
 
 if __name__ == "__main__":
