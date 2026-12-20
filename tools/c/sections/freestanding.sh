@@ -30,7 +30,7 @@ done
 echo "  PASS freestanding (C11 + C23; ABI static_assert holds)"
 
 for std in c11 "${c23}"; do
-  for unit in bcir_artifact_bundle.c bcir_sha256.c bcir_ed25519.c bcir_plan_sign.c bcir_sp_listing.c bcir_ab_listing.c; do
+  for unit in bcir_unicode.c bcir_uc_segment.c bcir_uc_catalog.c bcir_uc_source.c bcir_uc_idna.c bcir_uc_bpe.c bcir_artifact_bundle.c bcir_sha256.c bcir_ed25519.c bcir_plan_sign.c bcir_sp_listing.c bcir_ab_listing.c; do
     "${CC}" -ffreestanding -nostdlib -std=${std} -Wall -Wextra -Werror -I "${C}" \
       -c "${C}/${unit}" -o /dev/null \
       || { echo "  FAIL: ${unit} not freestanding-clean under -std=${std}"; exit 1; }
