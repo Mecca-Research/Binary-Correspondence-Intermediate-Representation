@@ -223,6 +223,14 @@ TMSAO schema (`bcir-coer`) against the study's binary control, the V1.1.1 byte r
 same compiler (`its-v111`). `decode` is decode, the signer's key rebuilt from the decoded
 certificate, and the signature verified by one OpenSSL function both drivers call, timed as a whole
 process. `size` is the two tapes' octets; `encode` is timed inside the driver and never claimed.""",
+    "twitter,citm_catalog,canada": """**What was measured.** §4.2's JSON documents: simdjson-data's
+twitter, citm_catalog and canada (fetched by commit, never vendored), each under its BCIR JSON
+contract (`bcir/compare/jsondocs.py`, IF-10's H2), its tape built from the corpus and held to carry
+the whole document back. Every comparator's schema and driver is emitted from the contract's neutral
+schema, so a row exists only where its decode folds to the corpus's values and writes the tape back.
+`decode` is bytes in to typed values out with full consumption, timed as a whole process; for
+simdjson and yyjson it is the contract-shaped JSON text parsed. `size` is each encoding's octets;
+`encode` is timed inside the driver and never claimed.""",
     "certs": """**What was measured.** §4.2's certificates: Mozilla's CA roots as certifi bundles them
 (MPL-2.0, its sdist pinned by SHA-256, never vendored), `bcir/compare/certs.py` in
 `tools/compare/compare.py`. `decode` is each certificate parsed whole -- version, serial number,
@@ -243,6 +251,10 @@ unaligned PER loses time to octet-aligned rules where keys sit at bit offsets.""
 is equal by construction.""",
     "its": """signature verification dominates the time, so the decode ratio is expected to sit near
 one, and any time claim must say the crypto is in it.""",
+    "twitter,citm_catalog,canada": """a contract states types at their documented widths, so an
+int64 costs canonical OER eight octets where a varint takes fewer (IF-10's H3 measures the ranges a
+corpus would allow); JSON text parsers read text, so their size loss is expected and their time is
+the question.""",
     "certs": """signature verification -- RSA and ECDSA -- dominates the time, so the decode ratio is
 expected to sit near one, and any time claim must say the crypto is in it; the two sides' octets are
 one DER, so size is equal by construction.""",

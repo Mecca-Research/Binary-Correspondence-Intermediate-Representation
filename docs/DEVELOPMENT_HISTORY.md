@@ -289,6 +289,29 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-10 decided, and IF-9's certificate and JSON records** (from CI's two
+  `compare-harness` jobs on `238b3884`).
+  - **H2, a STOP** ([`research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md`](research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md)).
+    - **Size:** JSON text with zstd at level 19 is smaller than every uncompressed encoding on all
+      three corpora. Twitter's is 35,774 octets against BCIR UPER's 216,389. Uncompressed, BCIR's
+      best rule is the smallest encoding on twitter and canada.
+    - **Time:** Protocol Buffers decodes faster on twitter (0.894x and 0.933x BCIR's time) and
+      canada (0.527x and 0.633x), and slower on citm_catalog (2.062x and 2.885x). Each is resolved,
+      with A/A in band.
+    - **The outcome:** with H1, H2 and H3 STOP and H4 a GO, IF-10 is decided. No named BCIR profile
+      follows, and H4's canonical identity stands on its own.
+  - **The certificate workload**
+    ([`research/BCIR_IF9_CERTIFICATES_2026-12-20.md`](research/BCIR_IF9_CERTIFICATES_2026-12-20.md)):
+    OpenSSL's `d2i_X509` and `X509_verify` take 1.022x BCIR's time on x86-64 and 1.028x on aarch64.
+    Signature verification and validity are included, and A/A is in band; the crypto dominates, as
+    written down in advance. It is one claim, stated with its magnitude.
+  - **The JSON workload**
+    ([`research/BCIR_IF9_JSON_DOCUMENTS_2026-12-20.md`](research/BCIR_IF9_JSON_DOCUMENTS_2026-12-20.md)):
+    46 claims, each with its magnitude, and the losses beside them in the verdict table.
+    - simdjson takes 1.75x to 9.06x BCIR's time and yyjson 1.63x to 5.91x, by corpus and host.
+    - asn1c's canonical OER takes 23.4x on citm_catalog.
+    - Protocol Buffers wins twitter and canada on time.
+
 - **2026-12-20 — IF-9: selected-field access** (`bcir/compare/schema.py`, `drivers.py`,
   `tools/compare/driver.h`, `compare.py`, `claims.py`).
   - **The path.** Each benchmark dataset names one field of every element of its root list
