@@ -755,6 +755,11 @@ class DerEmitter(_Emitter):
                 f"  {{\n  const uint8_t {t} = {lv} ? 0xFFu : 0x00u; /* 11.1 */\n"
                 f"  st = P_der_bytes(w, {lit}, {n}u, &{t}, 1u);\n" + done + "  }\n"
             )
+        if k.kind == "bigint":  # 8.3: the contents octets are the two's complement octets
+            return (
+                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n"
+                f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\n" + done
+            )
         if k.kind == "int":
             check = self._int_check(k, lv)
             if k.signed:
@@ -942,6 +947,11 @@ class DerEmitter(_Emitter):
             return (
                 f"  if ({cur}.constructed || {cur}.content_len != 1u) return P_E_MALFORMED;\n"
                 f"  {lv} = {cur}.content[0] ? 1u : 0u;\n"
+            )
+        if k.kind == "bigint":  # 8.3: primitive, the fewest octets under BER too (8.3.2); zero copy
+            return (
+                f"  if ({cur}.constructed || !P_int_minimal({cur}.content, {cur}.content_len)) "
+                f"return P_E_MALFORMED;\n  {lv}.p = {cur}.content;\n  {lv}.n = {cur}.content_len;\n"
             )
         if k.kind == "int":
             t = self.t()

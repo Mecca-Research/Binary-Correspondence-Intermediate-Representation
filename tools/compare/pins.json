@@ -1,4 +1,10 @@
 {
+ "certificates": {
+  "license": "MPL-2.0 (Mozilla's certdata.txt as certifi bundles it): fetched by SHA-256, never vendored",
+  "member": "certifi-2026.11.20/certifi/cacert.pem",
+  "sha256": "af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e",
+  "url": "https://files.pythonhosted.org/packages/51/33/4cd27639502f010084bcef7a2036391dd637439901341ce1a530f36f6e51/certifi-2026.11.20.tar.gz"
+ },
  "comparators": {
   "asn1c": {
    "commit": "2483a0168f2c6854f7cd59f39fd18fd9f19a8487",

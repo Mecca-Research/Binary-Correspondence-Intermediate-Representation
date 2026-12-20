@@ -289,6 +289,47 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-9: the certificate workload, and cgen's wide INTEGER** (`bcir/compare/certs.py`,
+  `tools/compare/cert_check.h`, `bcir/asn1/cgen.py`, `cgen_der.py`).
+  - **The wide INTEGER.** An X.509 serial number may take twenty octets; cgen carried every
+    unconstrained INTEGER as `int64_t`, and 93 of a CA bundle's 120 certificates stopped at
+    `E_LIMIT`. With `generate(..., wide=True)` an unconstrained INTEGER is `P_octets`: its minimal
+    two's complement octets, zero-copy where the rule allows.
+    - **Rules:** written and read on COER (X.696 10.4), UPER and APER (X.691 12.2.6, with APER's
+      alignment from the one `_aligned_calls` rewrite) and DER (X.690 8.3).
+    - **Held to the oracle:** for values past 64 bits, negative values and every octet boundary.
+    - **Refused:** a spelling with an octet too many, or none, is refused both ways (X.696 31.4
+      under canonical OER, X.690 8.3.2 under BER and DER).
+    - **Without `wide`:** a module's C is unchanged.
+    - **On real certificates:** every certificate in the bundle, and all 113 of Mozilla's roots,
+      decodes and re-encodes octet for octet.
+  - **The workload** (§4.2's certificates). The corpus is Mozilla's CA roots as certifi 2026.11.20
+    bundles them (MPL-2.0, its sdist pinned by SHA-256, never vendored), and the tape is the bundle
+    framed.
+    - **The work:** each certificate is parsed whole: version, serial, both signature algorithms,
+      issuer and subject by name attribute, validity, the key, and every extension. It is then
+      validated as far as a root is: its two algorithms are held equal, its signature is verified
+      under its own key, and its validity is judged at 2026-12-20T00:00Z.
+    - **BCIR's side** is cgen's DER decoder of RFC 5912's `Certificate`, verifying through
+      `cert_check.h` over libcrypto under the algorithm the signed part names, and over the signed
+      octets as received.
+    - **OpenSSL's side** is `d2i_X509` and `X509_verify`.
+    - **Same work:** both folds equal one the oracle's decode and pyca/cryptography compute, so
+      three readings are held to one and the verdicts are identical.
+    - **Scope:** path validation past a root stays IF-20's oracle's work.
+    - **Locally:** `compare: PASS datasets=10 codecs=18 same-work=109 refused=9 timed=99
+      octets-equal=21`. The record comes from CI's two jobs.
+  - **Witnesses.**
+    - A synthetic corpus made with pyca reaches every verdict: a twenty-octet serial, a
+      multi-valued RDN, a pre-2000 UTCTime, a GeneralizedTime past 2049, an expired root, a changed
+      signature octet, and two different signature algorithms.
+    - BCIR's driver verifies under the inner algorithm, so a dropped equality check would show.
+  - **Faults.** `certs.json` holds 17, all RED.
+    - The sweep found that APER's explicit alignment duplicated the shared rewrite: an equivalent
+      mutant, now removed.
+    - It found that the test's DER spellings used the universal INTEGER tag where AUTOMATIC TAGS
+      give `[0]`: a vacuous refusal, now corrected.
+
 - **2026-12-20 — IF-10b: the JSON corpora under contracts, in the harness; H3 measured**
   (`bcir/compare/jsondocs.py`, `tools/compare/jsonfmt.py --h3`).
   - **The contracts (H2's construction, §5's BCIR JSON contract).** Each corpus gets one, stating:

@@ -125,6 +125,7 @@ METRICS = {
 #: losses: on ITS the signature dominates, so a claim that hid it would mislead).
 INCLUDES = {
     "its": "signature verification included",
+    "certs": "signature verification and validity included",
     "s1ap": "dispatch to a typed handler included",
 }
 
@@ -217,6 +218,18 @@ TMSAO schema (`bcir-coer`) against the study's binary control, the V1.1.1 byte r
 same compiler (`its-v111`). `decode` is decode, the signer's key rebuilt from the decoded
 certificate, and the signature verified by one OpenSSL function both drivers call, timed as a whole
 process. `size` is the two tapes' octets; `encode` is timed inside the driver and never claimed.""",
+    "certs": """**What was measured.** §4.2's certificates: Mozilla's CA roots as certifi bundles them
+(MPL-2.0, its sdist pinned by SHA-256, never vendored), `bcir/compare/certs.py` in
+`tools/compare/compare.py`. `decode` is each certificate parsed whole -- version, serial number,
+both signature algorithms, issuer and subject by name attribute, validity, the subject's key, every
+extension -- and validated as far as a root is: its two signature algorithms held equal, its
+signature verified under its issuer's key (its own), and its validity judged at one instant; timed as
+a whole process. BCIR's side is the generated DER decoder of RFC 5912's `Certificate` with its wide
+INTEGERs, verifying through `tools/compare/cert_check.h` over libcrypto; OpenSSL's is `d2i_X509`
+and `X509_verify`. Both folds equal one computed by the oracle's decode and pyca/cryptography, so the
+verdicts are identical. Path validation past a root is IF-20's oracle's, not measured here. Both
+sides read and write the same DER, so `size` is equal; `encode` is timed inside the driver and never
+claimed.""",
 }
 _LOSSES = {
     "": """FlatBuffers and Cap'n Proto do not decode, so they win access and may win decode-and-consume;
@@ -225,6 +238,9 @@ unaligned PER loses time to octet-aligned rules where keys sit at bit offsets.""
 is equal by construction.""",
     "its": """signature verification dominates the time, so the decode ratio is expected to sit near
 one, and any time claim must say the crypto is in it.""",
+    "certs": """signature verification -- RSA and ECDSA -- dominates the time, so the decode ratio is
+expected to sit near one, and any time claim must say the crypto is in it; the two sides' octets are
+one DER, so size is equal by construction.""",
 }
 
 

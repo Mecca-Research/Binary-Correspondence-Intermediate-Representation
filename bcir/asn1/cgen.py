@@ -23,7 +23,9 @@ encoder and a V1.1.1-binary encoder of the transcription module start from ident
 memory, and a difference in their cost is a difference of encoding rule -- never of data model.
 
 * INTEGER: the narrowest `uintN_t`/`intN_t` holding the type's value set (`uint64_t` for a
-  semi-constrained one, `int64_t` for an unconstrained or extensible one).
+  semi-constrained one, `int64_t` for an unconstrained or extensible one). With `wide`, an
+  unconstrained INTEGER, which no bound limits, is `P_octets` instead: its minimal two's
+  complement octets, big-endian (X.690 8.3.2), any length -- an X.509 serial number's twenty.
 * ENUMERATED: `uint32_t`, the enumerator's NUMBER (BCIR's value convention on every rail).
 * OCTET STRING: `prefix_octN` (an `N`-octet array in a struct) when the SIZE is fixed, else
   `prefix_octets`, a `(pointer, length)` view. A byte-aligned decoder points the view INTO the
@@ -266,8 +268,9 @@ def _c_ident(name: str) -> str:
 class CModel:
     """The C types of everything reachable from `roots`, in a definable order."""
 
-    def __init__(self, types: dict, roots, prefix: str):
+    def __init__(self, types: dict, roots, prefix: str, wide: bool = False):
         self.prefix = prefix
+        self.wide = wide
         self.types = types
         self.roots = list(roots)
         self._by_id: dict[int, CType] = {}
@@ -557,6 +560,8 @@ class CModel:
             )
         if u == Universal.INTEGER:
             constraint = getattr(kind, "constraint", None)
+            if constraint is None and self.wide:  # no bound: its octets, however many
+                return CType("bigint", kind)
             if isinstance(constraint, Extensible) or constraint is None:
                 return CType("int", kind, ctype="int64_t", signed=True)
             low, high = constraint.value_bounds()
@@ -925,6 +930,12 @@ static inline P_HOT unsigned P_uoctets(uint64_t v) { /* minimal octets of an uns
   unsigned n = 1;
   while (n < 8u && (v >> (8u * n)) != 0u) n++;
   return n;
+}
+static inline P_HOT int P_int_minimal(const uint8_t *p, size_t n) { /* X.690 8.3.2 */
+  if (n == 0u || p == NULL) return 0;          /* one octet at least */
+  if (n == 1u) return 1;
+  /* the first nine bits are not all one bit: fewer octets would spell the same number */
+  return !((p[0] == 0x00u && (p[1] & 0x80u) == 0u) || (p[0] == 0xFFu && (p[1] & 0x80u) != 0u));
 }
 static inline P_HOT unsigned P_soctets(int64_t v) { /* minimal two's complement octets, >= 1 */
   unsigned n = 1;
@@ -3256,7 +3267,7 @@ class _Emitter:
         k = m.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             return f"{self.P}{k.cname}"
-        if k.kind in ("octvar", "oid", "str", "time"):
+        if k.kind in ("octvar", "oid", "str", "time", "bigint"):
             return f"{self.P}octets"
         if k.kind == "bits":
             return f"{self.P}bits"
@@ -3394,6 +3405,12 @@ class _Emitter:
                 + f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 + f"  w->p += {lv}.n;\n"
             )
+        if k.kind == "bigint":  # X.696 10.4 e): a length, then the two's complement octets
+            return (
+                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n"
+                f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  P_NEED(w, {lv}.n);\n  memcpy(w->p, {lv}.p, {lv}.n);\n  w->p += {lv}.n;\n"
+            )
         if k.kind == "int":
             width, signed = _integer_form(k.asn1)
             check = self._int_check(k, lv)
@@ -3512,6 +3529,12 @@ class _Emitter:
                 f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
                 + self._size_check(k, lv, "P_E_MALFORMED")
+            )
+        if k.kind == "bigint":  # zero copy, and the fewest octets or no canonical encoding
+            return (
+                f"  st = P_oer_get_len(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
+                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
             )
         if k.kind == "int":
             width, signed = _integer_form(k.asn1)
@@ -3679,6 +3702,13 @@ class _Emitter:
                 + self._per_put_length(f"{lv}.n", low, high)
                 + self._align_if(True, f"{lv}.n")
                 + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
+            )
+        if k.kind == "bigint":  # 12.2.6, 11.8: an unconstrained length (APER's aligned by
+            # `_aligned_calls`, as every such length is), then the octets
+            return (
+                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n"
+                f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
             )
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
@@ -3986,6 +4016,17 @@ class _Emitter:
                 + f"    {lv}.p = {t};\n  }}\n"
                 + self._size_check(k, lv, "P_E_MALFORMED")
             )
+        if k.kind == "bigint":  # copied, as an unaligned octet string is
+            return (
+                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
+                f"  if ({lv}.n == 0u) return P_E_MALFORMED;\n"
+                f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
+                f"  {{\n    uint8_t *{t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
+                f"    if ({t} == NULL) return P_E_LIMIT;\n"
+                f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
+                f"    {lv}.p = {t};\n  }}\n"
+                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
+            )
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
             if ext:
@@ -4049,7 +4090,7 @@ class _Emitter:
     def _enc_prim_byte(self, k: CType, lv: str) -> str:
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits", "real"):
+        if k.kind in ("oid", "str", "time", "bits", "real", "bigint"):
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -4089,7 +4130,7 @@ class _Emitter:
         t = self.t()
         if k.kind == "null":
             return ""
-        if k.kind in ("oid", "str", "time", "bits", "real"):
+        if k.kind in ("oid", "str", "time", "bits", "real", "bigint"):
             raise Asn1Error(
                 f"cgen: {self.rname} is a byte rule, which has no {k.asn1.name or k.kind} "
                 f"encoding; this compiler builds one for COER and UPER"
@@ -4286,6 +4327,10 @@ def _value_octets(k: CType, value) -> bytes:
 
     if k.kind == "octvar":
         return bytes(value)
+    if k.kind == "bigint":
+        return int(value).to_bytes(
+            max(1, (int(value) + (int(value) < 0)).bit_length() // 8 + 1), "big", signed=True
+        )
     if k.kind == "oid":
         return _oid_octets(k, value)
     if k.kind == "str":
@@ -4471,7 +4516,7 @@ def _member_decl(model: CModel, m: CMember) -> str:
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         star = "*" if m.pointer else ""
         return f"{P}{k.cname} {star}{m.field};"
-    if k.kind in ("octvar", "oid", "str", "time"):
+    if k.kind in ("octvar", "oid", "str", "time", "bigint"):
         return f"{P}octets {m.field};"
     if k.kind == "bits":
         return f"{P}bits {m.field};"
@@ -4487,7 +4532,7 @@ def _struct_def(model: CModel, c: CType) -> str:
         k = elem.kind
         if k.kind in ("seq", "choice", "seqof", "octfix"):
             et = f"{P}{k.cname}"
-        elif k.kind in ("octvar", "oid", "str", "time"):
+        elif k.kind in ("octvar", "oid", "str", "time", "bigint"):
             et = f"{P}octets"
         elif k.kind == "bits":
             et = f"{P}bits"
@@ -4580,7 +4625,7 @@ def _member_ctype(model: CModel, m: CMember) -> str:
     k = m.kind
     if k.kind in ("seq", "choice", "seqof", "octfix"):
         return f"{model.prefix}{k.cname}"
-    if k.kind in ("octvar", "oid", "str", "time"):
+    if k.kind in ("octvar", "oid", "str", "time", "bigint"):
         return f"{model.prefix}octets"
     if k.kind == "bits":
         return f"{model.prefix}bits"
@@ -4634,7 +4679,7 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return ""
     if k.kind == "octfix":
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
-    if k.kind in ("octvar", "oid", "str", "time"):
+    if k.kind in ("octvar", "oid", "str", "time", "bigint"):
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
     if k.kind == "bits":
         return (
@@ -4739,7 +4784,7 @@ class ValueWriter:
                 f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
             )
             return f"{{{sym}, {value.bit_length}u}}"
-        if k.kind in ("octvar", "oid", "str", "time"):
+        if k.kind in ("octvar", "oid", "str", "time", "bigint"):
             data = _value_octets(k, value)
             if not data:
                 return "{NULL, 0u}"
@@ -4779,16 +4824,24 @@ class CSource:
 
 
 def generate(
-    types: dict, roots, *, prefix: str, rules, equality: bool = False, sinks=None
+    types: dict,
+    roots,
+    *,
+    prefix: str,
+    rules,
+    equality: bool = False,
+    sinks=None,
+    wide: bool = False,
 ) -> CSource:
     """Compile `roots` (type names in `types`) to C for every rule in `rules`. `sinks` maps a
     root that is a SEQUENCE OF INTEGER to a C integer type: each PER and COER rule then also
-    decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c)."""
+    decodes it straight into a caller's array of that type (`<rule>_decode_<T>_into`, IF-5c).
+    `wide` carries every unconstrained INTEGER as its octets (`P_octets`), with no 64-bit bound."""
     if not prefix or not prefix.replace("_", "").isalnum():
         raise Asn1Error(f"cgen: prefix {prefix!r} is not a C identifier prefix")
     from .cgen_der import DER, DER_IO, DerEmitter
 
-    model = CModel(types, roots, prefix)
+    model = CModel(types, roots, prefix, wide=wide)
     emitters = [DerEmitter(model) if rule == DER else _Emitter(model, rule) for rule in rules]
     der = any(isinstance(e, DerEmitter) for e in emitters)
     names = [e.rname for e in emitters]

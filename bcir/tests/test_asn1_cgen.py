@@ -496,7 +496,14 @@ def test_libfuzzer_finds_no_crash_and_no_second_spelling():
 
 
 def _schema_codec(
-    text: str, root: str, rules, values=(), probe: str = "", mutate: str = "", sanitize=False
+    text: str,
+    root: str,
+    rules,
+    values=(),
+    probe: str = "",
+    mutate: str = "",
+    sanitize=False,
+    wide: bool = False,
 ):
     """`root` of the module `text`, generated for `rules` and compiled with a driver: a function
     running driver lines, or None without a C compiler. Lines are `enc <rule> <i>` -- the i-th
@@ -515,8 +522,8 @@ def _schema_codec(
     if _CC is None:
         return None
     types = _types(text)
-    out = generate(types, [root], prefix="t_", rules=list(rules))
-    model = CModel(types, [root], "t_")
+    out = generate(types, [root], prefix="t_", rules=list(rules), wide=wide)
+    model = CModel(types, [root], "t_", wide=wide)
     cname = model.root_type(root).cname
     writer = ValueWriter(model)
     decls = ""
@@ -1193,3 +1200,89 @@ def test_an_enumerated_addition_is_the_oracles_on_every_rule():
     for rule in variants:
         assert run([f"dec {rule} {_ARENA} {newer[rule].hex()}"]) == ["ERR 5"], rule
         assert run([f"dec {rule} {_ARENA} {long_six[rule].hex()}"]) == ["ERR 3"], rule
+
+
+_WIDE = """W ::= SEQUENCE { a INTEGER, b INTEGER OPTIONAL, c SEQUENCE OF INTEGER, d INTEGER (0..255) }
+V ::= SEQUENCE { a INTEGER }
+"""
+
+
+def test_a_wide_integer_is_the_oracles_on_every_rule():
+    """`wide`: an unconstrained INTEGER, which no bound limits, as its minimal two's complement
+    octets -- an X.509 serial number's twenty, or more. On COER, UPER, APER and DER the generated
+    codecs write the oracle's octets for values past 64 bits, negative ones and each octet
+    boundary, and read them back; a constrained INTEGER keeps its C integer. A spelling with more
+    octets than the value needs, or none, is refused on the way in as the oracle refuses it, and a
+    value so held is refused on the way out (X.690 8.3.2, X.691 12.2.6, X.696 10.4 and 31.4)."""
+    from bcir.asn1 import per
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.codec import Strictness
+    from bcir.asn1.tlv import decode_one, encode_tlv
+    from bcir.asn1.oer import OerRules, decode_oer, encode_oer
+
+    text = _HEAD + _WIDE + "END"
+    kinds = _types(text)
+    edges = [0, -1, 127, 128, -128, -129, 2**63 - 1, 2**63, -(2**63), -(2**63) - 1, 2**64]
+    values = [
+        {"a": 2**159 + 12345, "b": -(2**100), "c": edges, "d": 7},
+        {"a": 0, "c": [], "d": 255},
+        {"a": -(2**1000), "b": 2**1000, "c": [2**4000], "d": 0},
+    ]
+    variants = {"uper": per.PerVariant.UNALIGNED, "aper": per.PerVariant.ALIGNED}
+    want = {
+        r: [per.encode_per(kinds["W"], v, variant=x) for v in values] for r, x in variants.items()
+    }
+    want["coer"] = [encode_oer(kinds["W"], v) for v in values]
+    want["der"] = [encode_tlv(kinds["W"].encode(v)) for v in values]
+    header = generate(kinds, ["W"], prefix="t_", rules=[COER], wide=True).header
+    assert "t_octets a;" in header and "uint8_t d;" in header
+    narrow = generate(kinds, ["W"], prefix="t_", rules=[COER]).header
+    assert "int64_t a;" in narrow  # without `wide`, the bounded C integer it was
+    # Non-minimal and empty spellings of V's one INTEGER, rule by rule; the oracle refuses each.
+    loose = {
+        "coer": ["020001", "02ff80", "00"],
+        "uper": ["020001", "02ff80", "00"],
+        "aper": ["020001", "02ff80", "00"],
+        "der": ["300480020001", "30048002ff80", "30028000"],  # AUTOMATIC TAGS: [0]
+    }
+    oracle_reads = {
+        "coer": lambda b: decode_oer(kinds["V"], b, rules=OerRules.CANONICAL),  # X.696 31.4
+        "uper": lambda b: per.decode_per(b, kinds["V"], variant=variants["uper"]),
+        "aper": lambda b: per.decode_per(b, kinds["V"], variant=variants["aper"]),
+        "der": lambda b: kinds["V"].decode(
+            decode_one(b), strictness=Strictness.BER
+        ),  # 8.3.2 binds BER too
+    }
+    for rule, read in oracle_reads.items():
+        for spelling in loose[rule]:
+            try:
+                read(bytes.fromhex(spelling))
+            except Asn1Error:
+                continue
+            raise AssertionError(f"the oracle read {spelling} under {rule}")
+    run = _schema_codec(text, "W", [COER, UPER, APER, DER], values, wide=True)
+    if run is None:
+        return
+    for rule, octets in want.items():
+        got = run([f"enc {rule} {i}" for i in range(len(values))])
+        assert got == [f"OK {w.hex()}" for w in octets], (rule, got)
+        lines = run([f"dec {rule} {_ARENA} {w.hex()}" for w in octets])
+        assert [ln.split()[0] for ln in lines] == ["OK"] * len(octets), (rule, lines)
+        assert [ln.split()[2] for ln in lines] == [w.hex() for w in octets], rule
+    lone = _schema_codec(_HEAD + _WIDE + "END", "V", [COER, UPER, APER, DER], [{"a": 5}], wide=True)
+    for rule, spellings in loose.items():
+        assert lone([f"dec {rule} {_ARENA} {x}" for x in spellings]) == ["ERR 3"] * len(
+            spellings
+        ), rule
+    for statement in ("m.a.n = 0u;", "static const uint8_t z[2] = {0, 1}; m.a.p = z; m.a.n = 2u;"):
+        held = _schema_codec(
+            _HEAD + _WIDE + "END",
+            "V",
+            [COER, UPER, APER, DER],
+            [{"a": 5}],
+            mutate=statement,
+            wide=True,
+        )
+        assert held([f"encm {r} 0" for r in ("coer", "uper", "aper", "der")]) == ["ERR 4"] * 4, (
+            statement
+        )

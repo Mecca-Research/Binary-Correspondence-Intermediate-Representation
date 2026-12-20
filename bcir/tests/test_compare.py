@@ -9,6 +9,7 @@ fold, the tape and the oracle's octets.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -955,3 +956,144 @@ def test_the_its_drivers_verify_every_signature_and_fold_as_the_reference():
                 json.loads(ln).get("fold") for ln in out.stdout.splitlines() if ln.startswith("{")
             ]
             assert folds and folds[-1] != want, (codec, out.stdout)
+
+
+def _certs():
+    """`bcir.compare.certs` where pyca/cryptography is here to make and verify certificates."""
+    from bcir.compare import certs
+
+    return certs if certs.available() else None
+
+
+def _test_certificates() -> list[bytes]:
+    """Five self-issued certificates that reach every verdict: an RSA root with a twenty-octet
+    serial number and a multi-valued RDN of UTF8 and printable strings, valid at `certs.AT` into
+    the GeneralizedTime years; an ECDSA root expired before it; the first with one signature octet
+    changed; the first with its outer signature algorithm made other than its inner one; and an
+    ECDSA P-256 root, valid since 1999, a UTCTime of the last century."""
+    import datetime
+
+    from cryptography import x509 as cx
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    from cryptography.hazmat.primitives.serialization import Encoding
+    from cryptography.x509.oid import NameOID
+
+    def root(key, digest, serial, before, after, name):
+        builder = (
+            cx.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(serial)
+            .not_valid_before(before)
+            .not_valid_after(after)
+            .add_extension(cx.BasicConstraints(ca=True, path_length=None), critical=True)
+            .add_extension(
+                cx.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False
+            )
+        )
+        return builder.sign(key, digest).public_bytes(Encoding.DER)
+
+    utc = datetime.UTC
+    name = cx.Name([
+        cx.RelativeDistinguishedName([cx.NameAttribute(NameOID.COUNTRY_NAME, "GB"),
+                                      cx.NameAttribute(NameOID.ORGANIZATION_NAME, "Éxample Ltd")]),
+        cx.RelativeDistinguishedName([cx.NameAttribute(NameOID.COMMON_NAME, "IF-9 root")]),
+    ])  # fmt: skip
+    rsa_root = root(rsa.generate_private_key(public_exponent=65537, key_size=2048), hashes.SHA256(),
+                    2**159 - 12345, datetime.datetime(2020, 1, 1, tzinfo=utc),
+                    datetime.datetime(2060, 1, 1, tzinfo=utc), name)  # fmt: skip
+    expired = root(ec.generate_private_key(ec.SECP384R1()), hashes.SHA384(), 1,
+                   datetime.datetime(2001, 1, 1, tzinfo=utc), datetime.datetime(2020, 1, 1, tzinfo=utc),
+                   cx.Name([cx.NameAttribute(NameOID.COMMON_NAME, "expired")]))  # fmt: skip
+    p256 = root(ec.generate_private_key(ec.SECP256R1()), hashes.SHA256(), 2**63,
+                datetime.datetime(1999, 1, 1, tzinfo=utc), datetime.datetime(2030, 1, 1, tzinfo=utc),
+                cx.Name([cx.NameAttribute(NameOID.COMMON_NAME, "p256")]))  # fmt: skip
+    flipped = bytearray(rsa_root)
+    flipped[-1] ^= 0x01  # the signature's last octet
+    other = bytearray(rsa_root)
+    sha256_rsa = bytes.fromhex("06092a864886f70d01010b")  # the outer AlgorithmIdentifier's OID
+    at = other.rfind(sha256_rsa)
+    other[at + len(sha256_rsa) - 1] = 0x0C  # sha384WithRSAEncryption, outside the signed part
+    return [rsa_root, expired, bytes(flipped), bytes(other), p256]
+
+
+def test_the_certificate_bundle_reads_strictly_and_the_harness_pins_it():
+    """`certs.certificates` reads a PEM bundle in its order and refuses a block that is no strict
+    base64 or a bundle with none; the tape frames them; and the harness fetches the bundle at the
+    sdist `certs.CORPUS` pins (`pins.json`, the CI cache's key) and runs the workload's own two
+    codecs, OpenSSL's parser among the codecs only a workload runs."""
+    from bcir.compare import certs, telecom
+
+    ders = [b"\x30\x03\x02\x01\x01", b"\x30\x00"]
+    pem = b"".join(
+        b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(d) + b"-----END CERTIFICATE-----\n"
+        for d in ders
+    )
+    assert certs.certificates(b"# a comment\n" + pem) == ders
+    assert telecom.frames(certs.tape(ders)) == ders
+    for bad in (b"", b"-----BEGIN CERTIFICATE-----\nQUJD!\n-----END CERTIFICATE-----\n"):
+        try:
+            certs.certificates(bad)
+        except certs.CertError:
+            continue
+        raise AssertionError(f"{bad!r} read as a bundle")
+    compare = _harness()
+    if compare is None:
+        return
+    for key in ("url", "sha256", "member"):
+        assert compare.CERTS[key] == certs.CORPUS[key], key
+    assert compare.WORKLOADS["certs"] == certs.CODECS
+    assert "openssl-x509" in compare.WORKLOAD_ONLY
+    assert compare.codecs_for("certs", list(compare.CODECS)) == list(certs.CODECS)
+    assert "openssl-x509" not in compare.codecs_for("log", list(compare.CODECS))
+
+
+def test_the_certificate_drivers_reach_the_references_fold_and_verdicts():
+    """Both certificate drivers -- BCIR's generated DER decoder with `cert_check.h`, and OpenSSL's
+    `d2i_X509` and `X509_verify` -- parse every certificate and fold what they read and the two
+    verdicts exactly as `certs.fold` reads them with the oracle and pyca/cryptography, three
+    readings held to one; each writes its tape back. The reference tells the five certificates
+    apart: one verifies and is valid, one is expired, a changed signature octet and two different
+    signature algorithms each fail to verify -- the verdicts are measured, not assumed."""
+    certs = _certs()
+    if certs is None:
+        return
+    ders = _test_certificates()
+    assert [certs.verdicts(d) for d in ders] == [(2, 1), (2, 0), (1, 1), (1, 1), (2, 1)]
+    want = certs.fold(ders)
+    if _CC is None:
+        return
+    data = certs.tape(ders)
+    with tempfile.TemporaryDirectory() as tmp:
+        for codec in certs.CODECS:
+            text, files = certs.driver_source(codec)
+            links = files.pop("links")
+            d = os.path.join(tmp, codec)
+            os.makedirs(d)
+            for name, body in {"driver.c": text, **files}.items():
+                with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(body)
+            exe = os.path.join(d, "driver")
+            units = [os.path.join(d, n) for n in files if n.endswith(".c")]
+            runtime = [os.path.join(_ROOT, "runtime", "c", u) for u in links]
+            done = subprocess.run(
+                [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-D_POSIX_C_SOURCE=200809L",
+                 "-I", _COMPARE, "-I", d, "-I", os.path.join(_ROOT, "runtime", "c"),
+                 os.path.join(d, "driver.c"), *units, *runtime, "-lcrypto", "-o", exe],
+                capture_output=True, text=True, timeout=600,
+            )  # fmt: skip
+            if done.returncode and "openssl" in done.stderr.lower():
+                return  # no OpenSSL development files here: CI's compare job installs them
+            assert done.returncode == 0, done.stderr[-2000:]
+            tape, back = os.path.join(d, "t"), os.path.join(d, "back")
+            with open(tape, "wb") as fh:
+                fh.write(data)
+            out = subprocess.run(
+                [exe, "verify", tape, back], capture_output=True, text=True, timeout=120
+            )
+            assert out.returncode == 0, (codec, out.stdout, out.stderr)
+            assert json.loads(out.stdout.splitlines()[-1])["fold"] == want, (codec, out.stdout)
+            with open(back, "rb") as fh:
+                assert fh.read() == data, codec

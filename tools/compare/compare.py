@@ -45,7 +45,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from bcir.compare import drivers, its, jsondocs, schema, stats, telecom  # noqa: E402
+from bcir.compare import certs, drivers, its, jsondocs, schema, stats, telecom  # noqa: E402
 
 #: The pins (`tools/compare/pins.json`, the CI cache's key): the datasets' generator -- the benchmark
 #: at a pinned commit (MIT; built, never vendored) -- and each comparator at a pinned revision, its
@@ -59,6 +59,8 @@ PINS = _PINS["comparators"]
 #: The JSON corpora IF-10's H2 and IF-9's JSON workload read (`bcir.compare.jsondocs`): simdjson-data
 #: at a pinned commit, fetched and never vendored (it states no license for them).
 DOCS = _PINS["documents"]
+#: The certificate workload's corpus: Mozilla's roots as certifi's sdist bundles them, by SHA-256.
+CERTS = _PINS["certificates"]
 #: Each dataset's tape: its size and SHA-256, as rsb_dump writes it at RSB's commit.
 TAPES = {
     "log": (885780, "a2a0cb3848b0ec963c06cddbf1dca1674ed17a3f57ae04e7c23ecd9dd37520d1"),
@@ -80,17 +82,22 @@ RSB_SETS = tuple(schema.DATASETS)
 #: its module and captures read from asn1c's pinned checkout and its tape built by the oracle
 #: (`bcir.compare.telecom`). Its tape is pinned like a dataset's: a generator or encoder change that
 #: moves it is a deliberate re-pin.
-WORKLOADS = {"s1ap": ("bcir-aper", "asn1c-aper"), "its": ("bcir-coer", "its-v111")}
+WORKLOADS = {
+    "s1ap": ("bcir-aper", "asn1c-aper"),
+    "its": ("bcir-coer", "its-v111"),
+    "certs": ("bcir-der", "openssl-x509"),
+}
 #: Each workload tape's pin, by `_workload_tape`'s name: S1AP's one tape, and ITS's one per codec
 #: (each codec signs its own encoding, `bcir.compare.its`).
 WORKLOAD_TAPES = {
     "s1ap": (179825, "3dd5307444c8ef0f568c61154320ea3194b83cf56d877ca236b205944886b4d4"),
     "its.bcir-coer": (193754, "5f4278a0b55ff4faf96d6d7e40060bc8ff32c2a8db3e2a377c56ecd0be829eef"),
     "its.its-v111": (199254, "0b0574c5375dc814de96d310888c22ae29ae3fe8566d61952df7d684b6710028"),
+    "certs": (120422, "1f4458426c5b9b484c63a1dcd552d089623586df126c11255218958cde6f1c08"),
 }
 #: What a workload's tape and drivers need beyond the comparators: the ITS workload signs with
 #: pyca/cryptography and verifies with the system's libcrypto (`libcrypto` in `build`).
-WORKLOAD_NEEDS = {"s1ap": ("asn1c",), "its": ("libcrypto",)}
+WORKLOAD_NEEDS = {"s1ap": ("asn1c",), "its": ("libcrypto",), "certs": ("libcrypto",)}
 #: Every codec a dataset runs through, and the comparator builds it needs.
 CODECS = {
     "bcir-coer": (), "bcir-uper": (), "bcir-aper": (), "bcir-der": (),
@@ -98,10 +105,11 @@ CODECS = {
     "msgpack": ("msgpack-c",), "cbor": ("tinycbor",), "xdr": ("rpcsvc-proto", "libtirpc"),
     "yyjson": ("yyjson",), "simdjson": ("simdjson", "yyjson"),
     "asn1c-coer": ("asn1c",), "asn1c-uper": ("asn1c",), "asn1c-aper": ("asn1c",), "asn1c-der": ("asn1c",),
-    "its-v111": ("libcrypto",),
+    "its-v111": ("libcrypto",), "openssl-x509": ("libcrypto",),
 }  # fmt: skip
-#: Codecs only a workload runs (the ITS study's binary control): no dataset's schema has them.
-WORKLOAD_ONLY = frozenset({"its-v111"})
+#: Codecs only a workload runs (the ITS study's binary control, OpenSSL's X.509 parser): no
+#: dataset's schema has them.
+WORKLOAD_ONLY = frozenset({"its-v111", "openssl-x509"})
 #: What a codec refuses, by dataset, and the status it refuses with. A refusal outside this census
 #: fails the gate; so does a census entry no codec reaches any more.
 _U64_PER = "encode status 1: asn1c's PER encoder refuses INTEGER (0..18446744073709551615), log's u64, a range its PER arithmetic does not hold"
@@ -122,11 +130,11 @@ CENSUS = {
 DECODE_ONLY = frozenset({"simdjson"})
 #: What a run must have examined before PASS means anything (L2).
 FLOORS = {
-    "datasets": 9,
-    "codecs": 17,
-    "same-work": 107,
+    "datasets": 10,
+    "codecs": 18,
+    "same-work": 109,
     "refused": 9,
-    "timed": 95,
+    "timed": 96,
     "octets-equal": 21,
 }
 
@@ -216,13 +224,16 @@ def _tarball(src: str, url: str, sha256: str) -> None:
 
 def fetch(work: str, names) -> dict:
     out = {}
-    for name in ["rsb", "documents", *(n for n in names if n in PINS)]:
-        src = os.path.join(work, "src", "simdjson-data" if name == "documents" else name)
+    for name in ["rsb", "documents", "certificates", *(n for n in names if n in PINS)]:
+        here = {"documents": "simdjson-data", "certificates": "certifi"}.get(name, name)
+        src = os.path.join(work, "src", here)
         try:
             if name == "rsb":
                 _git_at(src, RSB["repo"], RSB["commit"])
             elif name == "documents":
                 _git_at(src, DOCS["repo"], DOCS["commit"])
+            elif name == "certificates":
+                _tarball(src, CERTS["url"], CERTS["sha256"])
             elif "url" in PINS[name]:
                 _tarball(src, PINS[name]["url"], PINS[name]["sha256"])
             else:
@@ -439,10 +450,33 @@ def build_its(work: str) -> None:
         fh.write(fold + "\n")
 
 
+def build_certs(work: str) -> None:
+    """The certificate workload's tape, Mozilla's roots from certifi's pinned sdist, and the fold
+    its drivers must reach (`certs.build`); kept while it is the pinned one."""
+    tapes = os.path.join(work, "tapes")
+    path, fold = _workload_tape(tapes, "certs", "bcir-der"), _fold_path(tapes, "certs")
+    if os.path.exists(path) and os.path.exists(fold):
+        with open(path, "rb") as fh:
+            if _off_pin("certs", fh.read(), *WORKLOAD_TAPES["certs"]) is None:
+                return
+    bundle = os.path.join(work, "src", "certifi", *CERTS["member"].split("/"))
+    if not os.path.exists(bundle) or not certs.available():
+        return  # not fetched, or no provider for the reference: check_tapes reports the tape (L2)
+    with open(bundle, "rb") as fh:
+        data, want = certs.build(fh.read())
+    os.makedirs(tapes, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    with open(fold, "w", newline="\n") as fh:
+        fh.write(want + "\n")
+
+
 def build_workloads(work: str) -> None:
     """IF-9's workload tapes, where their sources were fetched: S1AP's from asn1c's checkout, and
-    beside it the fold the oracle's decode of it gives (`telecom.fold`); ITS's (`build_its`)."""
+    beside it the fold the oracle's decode of it gives (`telecom.fold`); ITS's (`build_its`); the
+    certificates' (`build_certs`)."""
     build_its(work)
+    build_certs(work)
     tapes = os.path.join(work, "tapes")
     asn1c = os.path.join(work, "src", "asn1c")
     path = os.path.join(tapes, "s1ap.tape")
@@ -748,8 +782,8 @@ def _workload_driver(work: str, dataset: str, codec: str, built: dict, log: str)
     cc = os.environ.get("CC", "cc")
     asn1c = os.path.join(work, "src", "asn1c")
     inc = ["-I", os.path.join(REPO_ROOT, "tools", "compare"), "-I", d]
-    if dataset == "its":
-        text, files = its.driver_source(codec)
+    if dataset in ("its", "certs"):
+        text, files = (its if dataset == "its" else certs).driver_source(codec)
         links = files.pop("links")
         _write(d, {"driver.c": text, **files})
         units = [os.path.join(d, n) for n in files if n.endswith(".c")]
