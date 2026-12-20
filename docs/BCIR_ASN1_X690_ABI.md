@@ -77,6 +77,30 @@ X.692 ECN, X.693 XER, X.696 OER, and X.697 JER. Their implementations do not exp
 what this document's DER/BER projection claims. A type the X.690 schema projection
 cannot express is a type this rail does not silently approximate.
 
+### 2.3 BCIR module identifiers
+
+The final arc follows `1.3.6.1.4.1.62596`. The Unicode LangRef gate checks
+every module declaration and reserved projection identifier in `bcir/asn1/`
+against this inventory. Arc 5 was the first free positive arc.
+
+| Arc | Declaration |
+|---:|---|
+| 1 | streampack.py |
+| 2 | artifact_bundle.py |
+| 3 | execution_plan.py |
+| 4 | control_plane.py |
+| 5 | unicode_record.py |
+| 32 | dialect.py |
+| 33 | manifest.py |
+| 34 | graph.py |
+
+[BCIR-Unicode](../bcir/asn1/BCIR-Unicode.asn1) carries an ordered sequence of
+character records. The [wire contract](../training/UNICODE_LANGREF.md#12-der-character-records)
+defines its limits and checks. The [R24 fixture](../mlir/test/passes/unicode_records.mlir)
+declares an additive projection and distinguishes DER output from BER input.
+The C oracle compares X.690 structure and verdicts. Semantic character checks
+run in the typed Python reader and the catalog gate.
+
 ## 3. The BCIR-StreamPack module
 
 The native StreamPack wire format ([`BCIR_STREAMPACK_ABI.md`](kernel/BCIR_STREAMPACK_ABI.md))

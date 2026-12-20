@@ -1,0 +1,1310 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py"
+  ],
+  "faults": [
+    {
+      "expects": "pins",
+      "label": "one byte changes without moving the source size",
+      "new": "0000..007F; Basic LatiX",
+      "old": "0000..007F; Basic Latin",
+      "path": "training/formats/unicode/ucd/17.0.0/Blocks.txt"
+    },
+    {
+      "expects": "ranges",
+      "label": "accept an incomplete final column",
+      "new": "or False",
+      "old": "or last % 16 != 15",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "block-catalog",
+      "label": "drop the first code point in each interval",
+      "new": "f\"first<{point}\"",
+      "old": "f\"first<={point}\"",
+      "path": "training/tools/unicode/blocks.py"
+    },
+    {
+      "expects": "block-catalog",
+      "label": "silently accept interleaved file partitions",
+      "new": "if False and position and row[order_by] <=",
+      "old": "if binding and position and row[order_by] <=",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "character-pins",
+      "label": "ignore physical line boundaries on reconstruction",
+      "new": "if False and lines > limit:",
+      "old": "if lines > limit or (part != names[-1] and lines != limit):",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "character-pins",
+      "label": "accept stale DerivedAge release with a recomputed digest",
+      "new": "if False and source.header is not None and not data.decode(",
+      "old": "if source.header is not None and not data.decode(",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "unicode-data",
+      "label": "admit combining class 256",
+      "new": "if int(fields[3]) > 256:",
+      "old": "if int(fields[3]) > 255:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "unicode-data",
+      "label": "allow an explicit key without an age",
+      "new": "if slot == len(ages):",
+      "old": "if slot == len(ages) or ages[slot][0] > point:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "ages",
+      "label": "admit a shared endpoint across age groups",
+      "new": "if right[0] < left[1]:",
+      "old": "if right[0] <= left[1]:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "accept a mismatched range label",
+      "new": "if not end[1].endswith(b\", Last>\"):",
+      "old": "if end[1] != b\"<\" + stem + b\", Last>\":",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "compare only the category of range endpoints",
+      "new": "if end[2] != fields[2]:",
+      "old": "if end[2:] != fields[2:]:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "carry the first age through the entire range",
+      "new": "stop = source.last + 1",
+      "old": "stop = min(source.last, end) + 1",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "expansion",
+      "label": "emit only the first point of each age segment",
+      "new": "for point in points[:1]:",
+      "old": "for point in points:",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "alias-pins",
+      "label": "accept a rehashed alias file without parsing",
+      "new": "elif False and profile == \"aliases\":",
+      "old": "elif profile == \"aliases\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "ignore a conflicting property alias",
+      "new": "if False and key in properties:",
+      "old": "if key in properties:",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "look up AL in the wrong property",
+      "new": "return self.values.get((\"bc\" if key == \"al\" else scope.short, key))",
+      "old": "return self.values.get((scope.short, key))",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "allow unknown name alias types",
+      "new": "if False and kind not in TYPES:",
+      "old": "if kind not in TYPES:",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "keep only the last name per code point",
+      "new": "by_point[point] = [entry]",
+      "old": "by_point.setdefault(point, []).append(entry)",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "aliases",
+      "label": "report the field start instead of the bad byte",
+      "new": "start += 0",
+      "old": "start += prefix.end()",
+      "path": "training/tools/unicode/aliases.py"
+    },
+    {
+      "expects": "script-pins",
+      "label": "admit a rehashed unknown script",
+      "new": "elif False and profile == \"scripts\":",
+      "old": "elif profile == \"scripts\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "allow script ranges to share an endpoint",
+      "new": "if right.first < left.last:",
+      "old": "if right.first <= left.last:",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "silently deduplicate extension members",
+      "new": "if False and code in codes:",
+      "old": "if code in codes:",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "validate only the first primary script in a set range",
+      "new": "for point in (span.first,):",
+      "old": "for point in range(span.first, span.last + 1):",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "ignore singleton script overrides",
+      "new": "override if override and len(override) > 1 else primary)",
+      "old": "override or primary)",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "scripts",
+      "label": "assign Common instead of Unknown to script gaps",
+      "new": "or (\"Zyyy\",)",
+      "old": "or (\"Zzzz\",)",
+      "path": "training/tools/unicode/scripts.py"
+    },
+    {
+      "expects": "core-pins",
+      "label": "admit rehashed malformed derived properties",
+      "new": "elif False and profile == \"core\":",
+      "old": "elif profile == \"core\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "core",
+      "label": "allow a value on a binary flag",
+      "new": "if False and third:",
+      "old": "if third:",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "let two InCB values share an endpoint",
+      "new": "if first <= previous and prop != \"InCB\":",
+      "old": "if first <= previous:",
+      "path": "training/tools/unicode/properties.py"
+    },
+    {
+      "expects": "core",
+      "label": "ignore a missing InCB value alias",
+      "new": "if False and (value is None or value.short != label):",
+      "old": "if value is None or value.short != label:",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "default missing InCB to Extend",
+      "new": "active.get(\"InCB\", \"Extend\")",
+      "old": "active.get(\"InCB\", \"None\")",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "core",
+      "label": "lose coexisting binary properties",
+      "new": "row = CoreInfo(flags[:1],",
+      "old": "row = CoreInfo(flags,",
+      "path": "training/tools/unicode/core.py"
+    },
+    {
+      "expects": "proplist-pins",
+      "label": "accept rehashed malformed PropList input",
+      "new": "elif False and profile == \"proplist\":",
+      "old": "elif profile == \"proplist\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "admit an explicit PropList binary value",
+      "new": "if False and third:",
+      "old": "if third:",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "let PropList ranges share an endpoint",
+      "new": "if first <= previous and source != \"PropList.txt\":",
+      "old": "if first <= previous:",
+      "path": "training/tools/unicode/properties.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "ignore a missing false alias",
+      "new": "for code in (\"Y\",):",
+      "old": "for code in (\"Y\", \"N\"):",
+      "path": "training/tools/unicode/properties.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "drop concurrent PropList flags",
+      "new": "flags = tuple(sorted(active))[:1]",
+      "old": "flags = tuple(sorted(active))",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "treat pattern whitespace as whitespace",
+      "new": "flags = tuple(sorted(active)) + ((\"WSpace\",) if \"Pat_WS\" in active and \"WSpace\" not in active else ())",
+      "old": "flags = tuple(sorted(active))",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "proplist",
+      "label": "make empty PropList gaps default to a flag",
+      "new": "records.append(flags or (\"Pat_Syn\",))",
+      "old": "records.append(flags)",
+      "path": "training/tools/unicode/proplist.py"
+    },
+    {
+      "expects": "case-pins",
+      "label": "accept rehashed malformed special casing",
+      "new": "elif False and profile == \"case\":",
+      "old": "elif profile == \"case\":",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "case-pins",
+      "label": "skip validation of folding targets against UnicodeData",
+      "new": "if False and needed:",
+      "old": "if needed:",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "accept a one-point full fold",
+      "new": "row.sequence(2, 1, 3)",
+      "old": "row.sequence(2, 2, 3)",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "let a duplicate folding status overwrite a mapping",
+      "new": "if statuses not in (\"CC\", \"C\", \"F\", \"FS\", \"CT\", \"FT\"):",
+      "old": "if statuses not in (\"C\", \"F\", \"FS\", \"CT\", \"FT\"):",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "lose a simple or Turkic alternative",
+      "new": "tuple(folds.get(point, ()))[:1],",
+      "old": "tuple(folds.get(point, ())),",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "allow repeated locale and context rules",
+      "new": "if False and any(entry.conditions == conditions for entry in entries):",
+      "old": "if any(entry.conditions == conditions for entry in entries):",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "turn an empty lower mapping into an identity",
+      "new": "SpecialCase(_points(lower) or (point,),",
+      "old": "SpecialCase(_points(lower),",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "case",
+      "label": "drop negation from a casing context",
+      "new": "condition.decode(\"ascii\").replace(\"Not_\", \"\").split()",
+      "old": "condition.decode(\"ascii\").split()",
+      "path": "training/tools/unicode/casing.py"
+    },
+    {
+      "expects": "grammar",
+      "label": "hide the line number of an unmatched First",
+      "new": "UnicodeData.txt: First without Last",
+      "old": "UnicodeData.txt:{line}: First without Last",
+      "path": "training/tools/unicode/ucd.py"
+    },
+    {
+      "expects": "records",
+      "label": "admit private-use code points as characters",
+      "new": "category not in (b\"Cn\", b\"Cs\")",
+      "old": "category not in (b\"Cn\", b\"Cs\", b\"Co\")",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "exclude controls from the Latin stage",
+      "new": "if point < 32 or block is None or not eligible",
+      "old": "if block is None or not eligible",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "infer primary script from the stage",
+      "new": "script=\"Latn\",",
+      "old": "script=script,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "replace the extension set with the primary script",
+      "new": "script_extensions=(script,),",
+      "old": "script_extensions=extensions,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "retain only the first typed alias",
+      "new": "name_aliases=vocabulary.names(point)[:1],",
+      "old": "name_aliases=vocabulary.names(point),",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "truncate the exact numeric value",
+      "new": "(int(Fraction(num.decode(\"ascii\"))), 1)",
+      "old": "Fraction(num.decode(\"ascii\")).as_integer_ratio()",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "drop overlapping PropList flags",
+      "new": "proplist_flags=prop_index.lookup(point)[:1],",
+      "old": "proplist_flags=prop_index.lookup(point),",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "lose conditional case alternatives at the join",
+      "new": "special=tuple(rule for rule in special if not rule.conditions),",
+      "old": "special=special,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "records",
+      "label": "make the differential vacuous",
+      "new": "if True:",
+      "old": "if tuple(map(int, row.age.split(\".\"))) > host:",
+      "path": "training/tools/unicode/verify_unicode.py"
+    },
+    {
+      "expects": "records",
+      "label": "ignore a spurious version exception",
+      "new": "expected = {(0x41, \"category\"): (\"Lu\", \"Ll\")}\n    if host < (17, 0):",
+      "old": "expected = {}\n    if host < (17, 0):",
+      "path": "training/tools/unicode/verify_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "change only the JSON order declaration",
+      "new": "\"x-order-by\": \"record_id\"",
+      "old": "\"x-order-by\": \"code_point\"",
+      "path": "training/schema/unicode-character-v1.json"
+    },
+    {
+      "expects": "schema",
+      "label": "accept a repeated JSON key",
+      "new": "if False:",
+      "old": "if len(record) != len(pairs):",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "schema",
+      "label": "accept mismatched display IDs",
+      "new": "if (",
+      "old": "if row[\"record_id\"] != f\"U+{cp:04X}\" or (",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "admit an unreduced character fraction",
+      "new": "False",
+      "old": "math.gcd(num, den) != 1",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "forget the property behind an indexed flag",
+      "new": "if False:",
+      "old": "if row[column] != (\"1\" if flag in props else \"0\"):",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "schema",
+      "label": "let a scalar mapping target a surrogate",
+      "new": "D[0-9A-F][0-9A-F]{2}",
+      "old": "D[0-7][0-9A-F]{2}",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "character-order",
+      "label": "sort character labels lexically",
+      "new": "scanned.sort(key=lambda r: r[\"fields\"][table.key])",
+      "old": "scanned.sort(key=lambda r: r[\"fields\"][order_by])",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "character-order",
+      "label": "compare file partitions by label",
+      "new": "key <= rows[position - 1][table.key]",
+      "old": "row[order_by] <= rows[position - 1][order_by]",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "character-order",
+      "label": "omit character constraints from identity",
+      "new": "rules = {}",
+      "old": "rules = table.constraints()",
+      "path": "training/tools/catalog.py"
+    },
+    {
+      "expects": "build",
+      "label": "confuse titlecase with uppercase",
+      "new": "\"case_title\": f\"{record.case_upper:04X}\"",
+      "old": "\"case_title\": f\"{record.case_title:04X}\"",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "build",
+      "label": "skip projection checks on an empty page",
+      "new": "if False:",
+      "old": "if name not in retrieval.projectable(catalog):",
+      "path": "training/tools/search_chunks.py"
+    },
+    {
+      "expects": "build",
+      "label": "open characters with the chunk declaration",
+      "new": "args.chunks, table=module.schema_module.TABLE",
+      "old": "args.chunks, table=UNICODE_TABLE",
+      "path": "training/tools/search_chunks.py"
+    },
+    {
+      "expects": "generation",
+      "label": "forget raw pins in the generation profile",
+      "new": "\"pins_sha256\": \"0\" * 64",
+      "old": "\"pins_sha256\": hashlib.sha256(pins).hexdigest()",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "ignore a different full receipt under the same prefix",
+      "new": "",
+      "old": "or (expected_digest is not None and digest != expected_digest)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "ignore a foreign source receipt",
+      "new": "if False:",
+      "old": "if expected_pins is not None and pins != expected_pins:",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "trust a changed generation tree",
+      "new": "if False:",
+      "old": "if history.tree_digest(data, schema=SCHEMA) != digest:",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "accept a rehashed incompatible character profile",
+      "new": "if False:",
+      "old": "if _read(data / \"profile.json\") != profile:",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "defer stale locator detection to a later query",
+      "new": "",
+      "old": "or hashlib.sha256(payloads[filename]).hexdigest() != entry[\"sha256\"]",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "drop the parent on a pin-only update",
+      "new": "\"parent\": None,",
+      "old": "\"parent\": parent,",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "switch CURRENT before installing the generation",
+      "new": "history._point_at(root, generation_id)\n        history.promote(stage, destination, matches)",
+      "old": "history.promote(stage, destination, matches)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "generation",
+      "label": "query CURRENT instead of the requested generation",
+      "new": "open_generation(args.generation_root)",
+      "old": "open_generation(args.generation_root, args.generation)",
+      "path": "training/tools/search_chunks.py"
+    },
+    {
+      "expects": "generation",
+      "label": "let a chunk writer replace a foreign root",
+      "new": "parent = None",
+      "old": "parent = current(root).generation_id if pointer.exists() or pointer.is_symlink() else None",
+      "path": "training/tools/generations.py"
+    },
+    {
+      "expects": "normalization-pins",
+      "label": "admit Maybe in a decomposition quick check",
+      "new": "if name.endswith(\"C_QC\") else (b\"N\", b\"M\")",
+      "old": "if name.endswith(\"C_QC\") else (b\"N\",)",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalization-pins",
+      "label": "accept an empty conformance column",
+      "new": "(_sequence(field, at) if field else \"\") for field in fields[:-1]",
+      "old": "_sequence(field, at) for field in fields[:-1]",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "drop the composition exclusions",
+      "new": "else:",
+      "old": "elif point not in excluded:",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "treat Maybe as a normalization shortcut",
+      "new": "if self.quick_check(form, text) != \"N\":",
+      "old": "if self.quick_check(form, text) == \"Y\":",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "reorder equal combining classes",
+      "new": "sorted(reversed(points[start:i]),",
+      "old": "sorted(points[start:i],",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "let equal classes compose through a blocker",
+      "new": "previous == 0 or previous <= cc",
+      "old": "previous == 0 or previous < cc",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "drop the trailing Hangul Jamo",
+      "new": "if False:",
+      "old": "if index % _T_COUNT:",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "use tagged decompositions for NFC",
+      "new": "False",
+      "old": "not compat and point in self.compatibility",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "select simple instead of full case folding",
+      "new": "if fold.status in (\"C\", \"S\")",
+      "old": "if fold.status in (\"C\", \"F\")",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "omit NFC after NFKC_CF mapping",
+      "new": "return text.translate(self.nfkc_cf)",
+      "old": "return self.normalize(\"NFC\", text.translate(self.nfkc_cf))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "normalize",
+      "label": "skip the final scalar invariant",
+      "new": "for point in range(0x10FFFF):",
+      "old": "for point in range(0x110000):",
+      "path": "training/tools/unicode/normalize.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the final conformance part",
+      "new": "| 5 | 37 |",
+      "old": "| 5 | 38 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "langref",
+      "label": "document the wrong generation profile",
+      "new": "| Profile | latin-v1 |",
+      "old": "| Profile | latin-v5 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "langref",
+      "label": "declare a nullable numerator as not null",
+      "new": "| numeric_num | integer | numeric | no |",
+      "old": "| numeric_num | integer | numeric | yes |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "langref",
+      "label": "document a reserved gap as a character",
+      "new": "| General Punctuation | 112 |",
+      "old": "| General Punctuation | 111 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "langref",
+      "label": "document a numeric column as text",
+      "new": "| first | integer | text |",
+      "old": "| first | integer | numeric |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "collation-pins",
+      "label": "discard the variable grammar marker",
+      "new": "b\"[\", b\".\", *_WEIGHT",
+      "old": "b\"[\", b\".*\", *_WEIGHT",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collation-pins",
+      "label": "trust an altered archive",
+      "new": "pass",
+      "old": "checked(ARCHIVE, data, manifest[\"archive\"], TEST_ARCHIVE)",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "collation-pins",
+      "label": "skip extracted member digest",
+      "new": "members[name] = stream.read(pin[\"bytes\"] + 1)",
+      "old": "members[name] = checked(name, stream.read(pin[\"bytes\"] + 1), pin, source)",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "collate",
+      "label": "swap secondary and tertiary levels",
+      "new": "primary + [0] + tertiary + [0] + secondary",
+      "old": "primary + [0] + secondary + [0] + tertiary",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "drop a shifted variable primary",
+      "new": "pass",
+      "old": "fourth.append(p)",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "retain marks following a shifted variable",
+      "new": "if False:",
+      "old": "if not p and after_variable:",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "replace longest contraction by singleton",
+      "new": "while False and probe in prefixes and",
+      "old": "while probe in prefixes and",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "disable discontiguous matching",
+      "new": "if False:",
+      "old": "if key in prefixes:",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "let an equal combining class pass a blocker",
+      "new": "if previous <= cc and key",
+      "old": "if previous < cc and key",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "change the core Han base",
+      "new": "0xFB41 if core else 0xFB80",
+      "old": "0xFB40 if core else 0xFB80",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "apply script weights to unassigned holes",
+      "new": "lo <= point <= hi",
+      "old": "lo <= point <= hi and point in self.assigned",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "collate",
+      "label": "discard the second implicit primary",
+      "new": "first.primary",
+      "old": "(first.primary << 16) | elements[1].primary",
+      "path": "training/tools/unicode/collate.py"
+    },
+    {
+      "expects": "build",
+      "label": "publish secondary as tertiary",
+      "new": "\"uca_tertiary\": weights.secondary",
+      "old": "\"uca_tertiary\": weights.tertiary",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "generation",
+      "label": "open a legacy generation with the new table",
+      "new": "(fetch.BASE_PROFILES, schema_unicode.UNICODE_TABLE)",
+      "old": "(fetch.BASE_PROFILES, schema_unicode.LEGACY_TABLE)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "document the wrong shifted pair count",
+      "new": "| 229860 | 229858 |",
+      "old": "| 229860 | 229859 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "security-pins",
+      "label": "ignore a changed raw summary class",
+      "new": "False",
+      "old": "any(classes.get(a) != classes[b] for a, b in mapping.items())",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security-pins",
+      "label": "allow inconsistent identifier status and type",
+      "new": "if False:",
+      "old": "if allowed != derived:",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security-pins",
+      "label": "skip intentional pair membership",
+      "new": "False",
+      "old": "any(classes.get(a) is None or classes[a] != classes.get(b) for a, b in intentional)",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "skip the second NFD in a skeleton",
+      "new": "return mapped",
+      "old": "return normalizer.normalize(\"NFD\", mapped)",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "retain default ignorables in a logical key",
+      "new": " if True",
+      "old": " if \"DI\" not in flags.lookup(ord(c)).flags",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "use the first mapped scalar instead of the least",
+      "new": "point = point",
+      "old": "point = min(point, ord(key))",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "substitute logical order for display-sensitive text",
+      "new": "if False:",
+      "old": "if not all(self.ltr[ord(c)] for c in text):",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "use script instead of script extensions",
+      "new": "extensions = (index.lookup(ord(c)).script,)",
+      "old": "extensions = index.lookup(ord(c)).extensions",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "drop Japanese and Korean script augmentation",
+      "new": "pass",
+      "old": "augmented.update(_AUGMENT.get(code, ()))",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "let a digit start a name",
+      "new": "prop = \"XIDC\"",
+      "old": "prop = \"XIDC\" if i else \"XIDS\"",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "allow Greek at the moderate restriction level",
+      "new": "_RECOMMENDED - {\"Cyrl\"}",
+      "old": "_RECOMMENDED - {\"Cyrl\", \"Grek\"}",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "security",
+      "label": "let mixed decimal systems pass policy",
+      "new": "if False:",
+      "old": "if self.mixed_numbers(text):",
+      "path": "training/tools/unicode/security.py"
+    },
+    {
+      "expects": "schema",
+      "label": "admit contradictory identifier fields",
+      "new": "if False:",
+      "old": "if row[\"identifier_status\"] != status_of(types):",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "build",
+      "label": "publish code points instead of class minima",
+      "new": "\"confusable_class\": record.code_point",
+      "old": "\"confusable_class\": fields.confusable_class",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "generation",
+      "label": "open collation generations with the security table",
+      "new": "(fetch.COLLATION_PROFILES, schema_unicode.UNICODE_TABLE)",
+      "old": "(fetch.COLLATION_PROFILES, schema_unicode.COLLATION_TABLE)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the number of security mappings",
+      "new": "| confusables.txt | 6564 |",
+      "old": "| confusables.txt | 6565 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "idna-pins",
+      "label": "ignore a changed TestV2 column",
+      "new": "False and columns != [",
+      "old": "columns != [",
+      "path": "training/tools/unicode/idna.py"
+    },
+    {
+      "expects": "idna-pins",
+      "label": "admit a surrogate in an IDNA mapping",
+      "new": "or False",
+      "old": "or not all(casing.SCALAR.fullmatch(t) for t in tokens)",
+      "path": "training/tools/unicode/idna.py"
+    },
+    {
+      "expects": "idna-pins",
+      "label": "allow overlapping joining ranges",
+      "new": "pass",
+      "old": "tuple(properties.runs(JOINING, {\"jt\": spans}, totals, ROWS[JOINING]))",
+      "path": "training/tools/unicode/idna.py"
+    },
+    {
+      "expects": "punycode",
+      "label": "alter initial Punycode encoder bias",
+      "new": "n, delta, bias = 128, 0, 36",
+      "old": "n, delta, bias = 128, 0, 72",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "punycode",
+      "label": "decode a surrogate delta",
+      "new": "n > 0x10FFFF",
+      "old": "n > 0x10FFFF or 0xD800 <= n <= 0xDFFF",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "punycode",
+      "label": "fail to enforce 32-bit Punycode deltas",
+      "new": "_MAX = 0xFFFFFFFFFF",
+      "old": "_MAX = 0xFFFFFFFF",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "apply the transitional deviation mapping",
+      "new": "status in (\"mapped\", \"ignored\", \"deviation\")",
+      "old": "status in (\"mapped\", \"ignored\")",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "accept a leading combining mark",
+      "new": "",
+      "old": "or ord(label[0]) in self.marks",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "disable the domain-wide Bidi check",
+      "new": "if False:",
+      "old": "if options.check_bidi and not failed:",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "admit joiners without ContextJ",
+      "new": "and False:",
+      "old": "and not self._context(label, i):",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "fail to skip transparent joining marks",
+      "new": "if True:",
+      "old": "if kind != \"T\":",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "accept a decoded all-ASCII A-label",
+      "new": "if False:",
+      "old": "if label.isascii():",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "admit a 64-byte DNS label",
+      "new": "len(label) <= 64",
+      "old": "len(label) <= 63",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "idna",
+      "label": "return failed ASCII candidates",
+      "new": "if False:",
+      "old": "if result.failed:",
+      "path": "bcir/hosted/training/unicode_idna.py"
+    },
+    {
+      "expects": "schema",
+      "label": "admit a missing IDNA mapping",
+      "new": "elif False:",
+      "old": "elif (status == \"mapped\") != bool(mapping):",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "build",
+      "label": "reverse multiple IDNA targets",
+      "new": "for c in reversed(domain.mapping))",
+      "old": "for c in domain.mapping)",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "generation",
+      "label": "open security generations with the IDNA table",
+      "new": "(fetch.SECURITY_PROFILES, schema_unicode.UNICODE_TABLE)",
+      "old": "(fetch.SECURITY_PROFILES, schema_unicode.SECURITY_TABLE)",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the IDNA test count",
+      "new": "| IdnaTestV2.txt | 6390 |",
+      "old": "| IdnaTestV2.txt | 6391 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "training-imports",
+      "label": "reintroduce a host Unicode import in data",
+      "new": "import shutil\nimport unicodedata",
+      "old": "import shutil",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "ship tables from a different generation",
+      "new": "GENERATION_SHA256 = \"09ef",
+      "old": "GENERATION_SHA256 = \"10d1",
+      "path": "bcir/hosted/training/unicode_tables.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "alter an installed combining class",
+      "new": "[768,229],[769,230]",
+      "old": "[768,230],[769,230]",
+      "path": "bcir/hosted/training/unicode_tables.json"
+    },
+    {
+      "expects": "training-tables",
+      "label": "skip table digest verification",
+      "new": "if False:",
+      "old": "if hashlib.sha256(raw.encode(\"utf-8\")).hexdigest() != pins.TABLES_SHA256:",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "ignore a different source pin in the package",
+      "new": "        data[\"pins\"],",
+      "old": "        pins.PINS_SHA256,",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "training-tables",
+      "label": "lose a quick check range endpoint",
+      "new": "p in range(start, stop)",
+      "old": "p in range(start, stop + 1)",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "forget normalization in the corpus policy",
+      "new": "asdict(self)",
+      "old": "{**asdict(self), \"normalization\": normalization_id()}",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "drop the policy from the corpus address",
+      "new": "corpus_payload",
+      "old": "{\"policy_sha256\": policy, \"documents\": corpus_payload}",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "pass through C1 controls",
+      "new": "ord(character) < 32",
+      "old": "character in tables.controls",
+      "path": "bcir/hosted/training/data.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "silently encode with an unversioned tokenizer",
+      "new": "if False:\n            raise ValueError",
+      "old": "if self.unversioned:\n            raise ValueError",
+      "path": "bcir/hosted/training/bpe.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "train merges before NFC and LF folding",
+      "new": "text.encode(\"utf-8\")] for text in texts",
+      "old": "_normalize(text).encode(\"utf-8\")] for text in texts",
+      "path": "bcir/hosted/training/bpe.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "omit lexical folding",
+      "new": "engine.normalize(\"NFKC\", text)",
+      "old": "engine.casefold(engine.normalize(\"NFKC\", text))",
+      "path": "training/tools/embed_chunks.py"
+    },
+    {
+      "expects": "training-text",
+      "label": "mix revision one queries with revision two",
+      "new": "if False:",
+      "old": "if revision is not None and revision != LexicalHashProvider.revision:",
+      "path": "training/tools/embed_chunks.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "reorder the first two character components",
+      "new": "generalCategory   [1] Category,\n    codePoint         [0] Scalar,",
+      "old": "codePoint         [0] Scalar,\n    generalCategory   [1] Category,",
+      "path": "bcir/asn1/BCIR-Unicode.asn1"
+    },
+    {
+      "expects": "records-der",
+      "label": "read BER by default",
+      "new": "strictness: Strictness = Strictness.BER",
+      "old": "strictness: Strictness = Strictness.DER",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "accept a different record file receipt",
+      "new": "",
+      "old": "or hashlib.sha256(raw).hexdigest() != records_sha256",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "permit reversed code points",
+      "new": "if cp == previous:",
+      "old": "if cp <= previous:",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "accept a surrogate mapping target",
+      "new": "elif False:",
+      "old": "elif kind is _POINT and 0xD800 <= value <= 0xDFFF:",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "admit an unknown category ordinal",
+      "new": "value <= len(kind.enumeration)",
+      "old": "value < len(kind.enumeration)",
+      "path": "bcir/asn1/unicode_record.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "lose the denominator on the return projection",
+      "new": "\"numeric_den\": numeric.get(\"num\"),",
+      "old": "\"numeric_den\": numeric.get(\"den\"),",
+      "path": "training/tools/unicode/wire.py"
+    },
+    {
+      "expects": "records-der",
+      "label": "accept swapped DER after recomputing receipts",
+      "new": "if False:",
+      "old": "if wire.projected_digest(raw) != rows.hexdigest():",
+      "path": "training/tools/unicode/generation.py"
+    },
+    {
+      "expects": "langref",
+      "label": "publish the wrong module arc in the ABI",
+      "new": "| 6 | unicode_record.py |",
+      "old": "| 5 | unicode_record.py |",
+      "path": "docs/BCIR_ASN1_X690_ABI.md"
+    },
+    {
+      "expects": "langref",
+      "label": "omit the DER byte limit in the LangRef",
+      "new": "| Byte limit | 4096 |",
+      "old": "| Byte limit | 1048576 |",
+      "path": "training/UNICODE_LANGREF.md"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "admit a rehashed malformed break range",
+      "new": "        pass",
+      "old": "        segment.parse(files)",
+      "path": "training/tools/unicode/fetch.py"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "drop the emoji version check",
+      "new": "if False and raw.split",
+      "old": "if emoji and raw.split",
+      "path": "training/tools/unicode/segment.py"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "admit a surrogate in the break vectors",
+      "new": "if False:",
+      "old": "if 0xD800 <= point <= 0xDFFF:",
+      "path": "training/tools/unicode/segment.py"
+    },
+    {
+      "expects": "segment-pins",
+      "label": "accept a non-boundary at end of a vector",
+      "new": ":",
+      "old": " or i == len(tokens) - 1:",
+      "path": "training/tools/unicode/segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "break before extending marks",
+      "new": "or g == \"ZWJ\"",
+      "old": "or g in (\"Extend\", \"ZWJ\")",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "drop GB9c conjunct links",
+      "new": "conjunct == 3 and prop.incb",
+      "old": "conjunct == 2 and prop.incb",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "forget pictographs across Extend before ZWJ",
+      "new": "False",
+      "old": "pict_run and g == \"Extend\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "split the second regional indicator",
+      "new": "ri % 2 == 0 and g == _RI",
+      "old": "ri % 2 == 1 and g == _RI",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "forget the last raw class before a pictograph",
+      "new": "previous.kind == \"ZWJ\"",
+      "old": "previous.last == \"ZWJ\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "apply word whitespace joining across Extend",
+      "new": "previous.kind == \"WSegSpace\"",
+      "old": "previous.last == \"WSegSpace\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "drop lookahead at a letter medial",
+      "new": "and b in _LETTER_MID and False",
+      "old": "and b in _LETTER_MID and after in _AH",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "split a quoted Hebrew pair",
+      "new": "if False and b == \"Double_Quote\"",
+      "old": "if a == \"Hebrew_Letter\" and b == \"Double_Quote\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "break before a numeric separator",
+      "new": "and b in _NUMBER_MID and False",
+      "old": "and b in _NUMBER_MID and after == \"Numeric\"",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "reset the byte offset at a chunk boundary",
+      "new": "for chunk in chunks:\n                byte = 0\n                if not isinstance(chunk, str):",
+      "old": "for chunk in chunks:\n                if not isinstance(chunk, str):",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "forget an incomplete final UTF-8 scalar",
+      "new": "yield decoder.decode(b\"\", final=False)",
+      "old": "yield decoder.decode(b\"\", final=True)",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "count byte offsets as scalar positions",
+      "new": "byte += 1",
+      "old": "byte += len(char.encode(\"utf-8\"))",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "ignore a stale installed segment digest",
+      "new": "if False:",
+      "old": "if hashlib.sha256(raw.encode(\"utf-8\")).hexdigest() != pins.TABLES_SHA256:",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "segment",
+      "label": "accept unbound segmentation source pins",
+      "new": ":",
+      "old": " or data[\"pins\"] != pins.PINS_SHA256:",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "langref",
+      "label": "misstate the WordBreakTest row count",
+      "new": "| WordBreakTest.txt | 1943 |",
+      "old": "| WordBreakTest.txt | 1944 |",
+      "path": "training/UNICODE_LANGREF.md"
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+"""UC-2b: immutable character records from admitted Unicode 17 sources."""
+
+from __future__ import annotations
+
+from collections import Counter
+from fractions import Fraction
+from typing import NamedTuple
+
+import aliases
+import casing
+import core
+import proplist
+import scripts
+import ucd
+
+# Exact Blocks.txt names in code-point order. Counts are eligible records,
+# not interval widths. The source of assignment remains UnicodeData.
+LATIN_BLOCKS = {
+    "Basic Latin": 128,
+    "Latin-1 Supplement": 128,
+    "Latin Extended-A": 128,
+    "Latin Extended-B": 208,
+    "Combining Diacritical Marks": 112,
+    "Latin Extended Additional": 256,
+    "General Punctuation": 111,
+    "Currency Symbols": 34,
+    "Letterlike Symbols": 80,
+    "Number Forms": 60,
+    "Arrows": 112,
+    "Mathematical Operators": 256,
+    "Box Drawing": 128,
+    "Geometric Shapes": 96,
+    "Miscellaneous Symbols": 256,
+    "Dingbats": 192,
+}
+
+
+class CharacterRecord(NamedTuple):
+    code_point: int
+    block: str
+    age: str
+    name: str | None
+    unicode_1_name: str | None
+    name_aliases: tuple[aliases.NameAlias, ...]
+    general_category: str
+    ccc: int
+    bidi_class: str
+    bidi_mirrored: bool
+    decomposition_type: str
+    decomposition: tuple[int, ...]
+    decimal: int | None
+    digit: int | None
+    numeric: tuple[int, int] | None
+    script: str
+    script_extensions: tuple[str, ...]
+    core_flags: tuple[str, ...]
+    proplist_flags: tuple[str, ...]
+    incb: str
+    case_upper: int
+    case_lower: int
+    case_title: int
+    folds: tuple[casing.Fold, ...]
+    special: tuple[casing.SpecialCase, ...]
+
+    @property
+    def record_id(self) -> str:
+        return f"U+{self.code_point:04X}"
+
+    @property
+    def properties(self) -> tuple[str, ...]:
+        return tuple(sorted(self.core_flags + self.proplist_flags))
+
+    @property
+    def utf8_length(self) -> int:
+        return len(chr(self.code_point).encode("utf-8"))
+
+
+def unicode_row_sort_key(record: CharacterRecord) -> tuple[int]:
+    return (record.code_point,)
+
+
+def eligible(category: bytes) -> bool:
+    return category not in (b"Cn", b"Cs", b"Co")
+
+
+def _decomposition(raw: bytes, vocabulary: aliases.AliasIndex) -> tuple[str, tuple[int, ...]]:
+    parts = raw.split()
+    kind = "Canonical" if parts else "None"
+    if raw.startswith(b"<"):
+        kind = parts.pop(0)[1:-1].decode("ascii")
+    symbol = vocabulary.value("dt", kind)
+    if symbol is None:
+        raise ValueError(f"PropertyValueAliases.txt: missing decomposition type {kind}")
+    return symbol.short, tuple(int(p, 16) for p in parts)
+
+
+def join(
+    characters: dict[str, bytes],
+    blocks: list[tuple[int, int, str]],
+    vocabulary: aliases.AliasIndex,
+    script_index: scripts.ScriptIndex,
+    core_index: core.CoreIndex,
+    prop_index: proplist.PropListIndex,
+    case_index: casing.CaseIndex,
+) -> tuple[CharacterRecord, ...]:
+    """Join verified inputs in source order. Never restrict mapping targets to the stage."""
+    selected = [(lo, hi, name) for lo, hi, name in blocks if name in LATIN_BLOCKS]
+    if [name for _, _, name in selected] != list(LATIN_BLOCKS):
+        raise ValueError("Blocks.txt: missing or misordered Latin-stage block")
+    candidates = {p: name for lo, hi, name in selected for p in range(lo, hi + 1)}
+    result = []
+    for base in ucd.expanded_rows(characters):
+        point = base.point
+        if point > selected[-1][1]:  # Admission already validated the entire release.
+            break
+        block = candidates.get(point)
+        if block is None or not eligible(base.source.properties[0]):
+            continue
+        gc, ccc, bidi, raw, dec, digit, num, mirrored, old, _, upper, lower, title = (
+            base.source.properties
+        )
+        kind, mapping = _decomposition(raw, vocabulary)
+        script, extensions = script_index.lookup(point)
+        if script == "Zzzz":
+            raise ValueError(f"Scripts.txt: no script for U+{point:04X}")
+        flags, incb = core_index.lookup(point)
+        folds, special = case_index.lookup(point)
+        simple_upper = int(upper, 16) if upper else point
+        result.append(
+            CharacterRecord(
+                code_point=point,
+                block=block,
+                age=base.age.decode("ascii"),
+                name=base.source.name.decode("ascii") if base.source.name else None,
+                unicode_1_name=old.decode("ascii") if old else None,
+                name_aliases=vocabulary.names(point),
+                general_category=gc.decode("ascii"),
+                ccc=int(ccc),
+                bidi_class=bidi.decode("ascii"),
+                bidi_mirrored=mirrored == b"Y",
+                decomposition_type=kind,
+                decomposition=mapping,
+                decimal=int(dec) if dec else None,
+                digit=int(digit) if digit else None,
+                numeric=Fraction(num.decode("ascii")).as_integer_ratio() if num else None,
+                script=script,
+                script_extensions=extensions,
+                core_flags=flags,
+                proplist_flags=prop_index.lookup(point),
+                incb=incb,
+                case_upper=simple_upper,
+                case_lower=int(lower, 16) if lower else point,
+                case_title=int(title, 16) if title else simple_upper,
+                folds=folds,
+                special=special,
+            )
+        )
+    if Counter(row.block for row in result) != LATIN_BLOCKS:
+        raise ValueError("UnicodeData.txt: incomplete Latin-stage repertoire")
+    return tuple(result)

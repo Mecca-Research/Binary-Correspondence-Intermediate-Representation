@@ -1,0 +1,29 @@
+{
+  "files": {
+    "DerivedJoiningType.txt": {
+      "bytes": 40635,
+      "sha256": "f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt"
+    },
+    "IdnaMappingTable.txt": {
+      "bytes": 787378,
+      "sha256": "87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382",
+      "url": "https://www.unicode.org/Public/17.0.0/idna/IdnaMappingTable.txt"
+    },
+    "IdnaTestV2.txt": {
+      "bytes": 775973,
+      "sha256": "beb5d0be20e896189b03209a82fdc34f06351502bbd4b8e2523583fc2954d9cf",
+      "url": "https://www.unicode.org/Public/17.0.0/idna/IdnaTestV2.txt"
+    },
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-19",
+  "profile": "idna",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}

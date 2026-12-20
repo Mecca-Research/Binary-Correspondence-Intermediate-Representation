@@ -7,12 +7,12 @@ import json
 import os
 import shutil
 import tempfile
-import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
 from .contracts import canonical_json, require_int, require_sha256, sha256_text
+from .unicode_normalize import nfc_lf, normalization_id, packaged
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ class DataPreparationSpec:
 
     @property
     def digest(self) -> str:
-        return sha256_text(canonical_json(asdict(self)))
+        return sha256_text(canonical_json({**asdict(self), "normalization": normalization_id()}))
 
 
 @dataclass(frozen=True)
@@ -88,6 +88,7 @@ class DataPreparationReport:
     input_sha256: str
     corpus_sha256: str
     policy_sha256: str
+    normalization: str
 
     def __post_init__(self) -> None:
         for field in (
@@ -103,6 +104,8 @@ class DataPreparationReport:
             require_int(getattr(self, field), field)
         for field in ("input_sha256", "corpus_sha256", "policy_sha256"):
             require_sha256(getattr(self, field), field)
+        if self.normalization != normalization_id():
+            raise ValueError("prepared corpus normalization mismatch")
         if self.accepted != self.train_documents + self.validation_documents:
             raise ValueError("accepted count does not match split counts")
 
@@ -126,19 +129,21 @@ class PreparedCorpus:
 
 
 def _clean_text(text: str) -> tuple[str, bool]:
-    text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
+    tables = packaged()
+    text = nfc_lf(text)
     found_control = False
     output = []
     for character in text:
-        category = unicodedata.category(character)
-        if category == "Cc" and character not in "\n\t":
+        if character in tables.controls and character not in "\n\t":
             found_control = True
             output.append(" ")
         else:
             output.append(character)
     # Trailing horizontal whitespace is not semantic training data.  Preserve line
     # boundaries and interior spaces; canonicalize only the unstable edge.
-    cleaned = "\n".join(line.rstrip(" \t") for line in "".join(output).split("\n")).strip()
+    cleaned = "\n".join(line.rstrip(" \t") for line in "".join(output).split("\n")).strip(
+        tables.whitespace
+    )
     return cleaned, found_control
 
 
@@ -203,7 +208,8 @@ def prepare_corpus(documents: Iterable[RawDocument], spec: DataPreparationSpec) 
         )
     rows.sort(key=lambda row: (row.split, row.content_sha256, row.document_id))
     corpus_payload = [row.to_dict() for row in rows]
-    corpus_sha = sha256_text(canonical_json(corpus_payload))
+    policy = spec.digest
+    corpus_sha = sha256_text(canonical_json({"policy_sha256": policy, "documents": corpus_payload}))
     train = sum(row.split == "train" for row in rows)
     validation = len(rows) - train
     report = DataPreparationReport(
@@ -212,7 +218,8 @@ def prepare_corpus(documents: Iterable[RawDocument], spec: DataPreparationSpec) 
         validation_documents=validation,
         input_sha256=input_digest.hexdigest(),
         corpus_sha256=corpus_sha,
-        policy_sha256=spec.digest,
+        policy_sha256=policy,
+        normalization=normalization_id(),
         **counts,
     )
     return PreparedCorpus(tuple(rows), report)
@@ -243,7 +250,7 @@ def write_prepared_corpus(corpus: PreparedCorpus, output_dir: os.PathLike | str)
                 os.fsync(stream.fileno())
             files[path.name] = {"bytes": byte_count, "sha256": digest.hexdigest()}
         manifest = {
-            "schema": "bcir.prepared_corpus.v1",
+            "schema": "bcir.prepared_corpus.v2",
             "files": files,
             "report": corpus.report.to_dict(),
         }

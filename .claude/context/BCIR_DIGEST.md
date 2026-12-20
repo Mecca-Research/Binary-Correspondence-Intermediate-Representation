@@ -56,13 +56,13 @@ After the interface phase comes the **foundation phase**, owned by `docs/BCIR_MA
 
 | Program | Landed | Before the drivers resume |
 |---|---|---|
-| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4 | UC-3 (a second declared table), SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | nothing | UC-1–UC-8, the Latin stage; UC-9–UC-11 deferred |
+| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4; UC-3b (character generation) | SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846 | UC-9–UC-11 deferred |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | none of its slices; the native decoder trainer and the train rail it builds on have | SLM-1, SLM-6, SLM-7; SLM-8–SLM-13 deferred |
 
-**The foundation phase starts at UC-1**: the Unicode pins, the fetch tool and the source tree
-(`training/UNICODE_ROADMAP.md` §10). Then UC-2 … UC-8, then SLM-1 … SLM-7. Each is one PR, RED
-before GREEN, under the one-way corpus law (`AGENTS.md`).
+**Next is SLM-1**, the scalar-aligned token and character feature bridge. The live handoff is in
+`docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md` §3. One commit per requested slice on
+this PR, RED before GREEN, under the one-way corpus law (`AGENTS.md`).
 
 After those fifteen, the driver order resumes (`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md` §5.6:
 timers, DMA, virtio first, on a schedule), alternating one slice at a time with the deferred
@@ -89,9 +89,8 @@ slice landed). It has:
 Its AIS-1–AIS-9 follow the foundation exit and alternate with the drivers. Build UC-n and SLM-n so
 the system can use them: state lives in generations and digests.
 
-UC-1's fetch tool downloads the pinned UCD 17.0 files from `www.unicode.org`. The shared default
-cloud environment refuses that host; the repository's own environment allows it, so start the
-session there. Never stand vendored bytes in for a refused fetch.
+UC-1's default verification is offline. For an independent refetch, use the commands in
+`training/UNICODE_LANGREF.md` on a host with access to `www.unicode.org`.
 
 The host is 4 vCPUs, 16 GB, no GPU and no PMU. Work at two workers with heavy gates serialized, and
 run `python3 tools/local/latest_toolchain.py status` before a PR.

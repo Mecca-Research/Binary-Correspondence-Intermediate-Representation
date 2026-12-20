@@ -295,9 +295,7 @@ def project_query(text: str, memory: "IndexMemory") -> array:
     and the ranking becomes arithmetic over nothing.
     """
     embed = load_tool("embed_chunks")
-    provider = embed.build_provider(
-        memory.manifest["model"], dim=memory.dim, revision=memory.manifest["revision"]
-    )
+    provider = embed.query_provider(memory.manifest, dim=memory.dim)
     if provider.dim != memory.dim:
         raise SystemExit(
             f"build_index_memory: {memory.manifest['model']} reports dim "

@@ -12,7 +12,7 @@ the corpus -- which is the whole of late materialization from the caller's side.
 
 from __future__ import annotations
 
-from . import engine, relational
+from . import relational
 
 
 def eligible(catalog, terms):
@@ -30,7 +30,7 @@ def records(catalog, rows):
     """Row -> its chunk record, read by seeking the recorded spans.
 
     For `k` results this reads `k` spans rather than the corpus. The catalog verifies
-    each fetched row against the chunk_id it recorded, so a stale locator refuses
+    each fetched row against the key it recorded, so a stale locator refuses
     instead of returning a neighbouring row's text.
     """
     return catalog.fetch(list(rows))
@@ -42,5 +42,4 @@ def projectable(catalog) -> tuple[str, ...]:
     Taken from the catalog rather than listed here: a third hand-written copy of a
     column list is how the first two came to disagree (`docs/security/laws.md` L15).
     """
-    module = engine.catalog()
-    return tuple(catalog.indexed_columns()) + catalog.numeric_columns() + (module.PATH_COLUMN,)
+    return catalog.table.projectable

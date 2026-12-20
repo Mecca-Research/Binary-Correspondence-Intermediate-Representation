@@ -136,24 +136,26 @@ The driver and ML programs share compiler, runtime, telemetry, artifact, and val
 machinery. Neither may bypass the other's prerequisites: model acceleration needs real device
 packages; learned driver optimization needs stable direct behavior and trace identity.
 
-### 3.1 The foundation phase, sized (review of 2026-11-08, `main` after #825)
+### 3.1 The foundation phase, sized (updated 2026-12-15)
 
-It runs after §3.4's interface phase. The sizing below is unchanged by that order.
+[Unified build order and acceptance gates](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
+PR #846 carries the offline Unicode slices alongside #838. They consume no
+unmerged interfaces. The protocol handoffs and phase exit stay the same.
 
 | Program | Ladder | Landed | Open |
 |---|---|---|---|
-| Hybrid database: the training catalog and retrieval rail ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)) | S1–S19 and the performance suite's P1–P4 | All of it: content-addressed sets behind generations, postings with exact joint statistics, sorted numeric indexes with zone maps, a ten-operator predicate language, a legality-first planner priced on the K_BCIR cost vector, the native Q15 top-k under a predicate mask, one transaction per publish, a stored derived column. The hybrid SQL/vector path already runs end to end. | It is one-table-shaped (the three generalizations of [`UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md) §5.3). It has no second vector space per row, no exact fusion of two rankings, no sharding above the kernel's 65,536-row ceiling and no replayable lookup certificate. Those are UC-3 and SLM-2 to SLM-5. |
-| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | None. | All of it. The tree still normalizes text with the interpreter's own tables, a different Unicode version on each interpreter the suite runs: 14.0 on 3.11, 15.0 on 3.12, 17.0 on 3.15. |
+| Hybrid database: the training catalog and retrieval rail ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)) | S1–S19 and the performance suite's P1–P4 | All of it: content-addressed sets behind generations, postings with exact joint statistics, sorted numeric indexes with zone maps, a ten-operator predicate language, a legality-first planner priced on the K_BCIR cost vector, the native Q15 top-k under a predicate mask, one transaction per publish, a stored derived column. The hybrid SQL/vector path already runs end to end. #846 adds the block and character declarations and a profile-bound character generation. | No second vector space per row, no exact fusion of two rankings, no sharding above the kernel's 65,536-row ceiling and no replayable lookup certificate. Those are SLM-2 to SLM-5. |
+| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-8b on #846: block lookup, a replayable 41-column catalog of 2,285 Latin-stage characters, normalization, folding, collation, confusables, identifier checks, nontransitional IDNA, Punycode and packaged tables for corpus and BPE v2 and lexical revision 2. DER records reconstruct all 41 columns. UAX #29 returns scalar and byte boundaries. | UC-9 through UC-11 deferred. |
 | Small-language-model laboratory ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md)) | SLM-1–SLM-13 | None of its slices. What it builds on has landed: the native decoder trainer (`runtime/c/bcir_decoder_train.c` over `bcir_tensor.c`) gives complete dense Llama/SwiGLU training in C, bit-identical at every thread count under declared GEMM, exponential, reduction and bf16 contracts. Around it: the NDT ladder of [`research/BCIR_TRAINING_ACCELERATION_ROADMAP.md`](research/BCIR_TRAINING_ACCELERATION_ROADMAP.md); the train rail (TRAIN-RAIL: the `BCIR-Corpus-860K` recipe trained on CI); the hosted stage pipeline; and BCIRQ8 → C inference parity. | Every slice. Nothing in `SLM-*` starts before UC-3, and SLM-1 needs UC-7 and UC-8. |
 
-**The phase's exit (build this much before the drivers resume): fifteen slices, one PR each, in
-this order.**
+**The phase's exit:** fifteen numbered milestones. Split them into independently
+testable PRs as the joint plan specifies. Complete UC-1…8 then SLM-1…7.
+The three outcomes are:
 
 1. **Unicode UC-1 to UC-8, the whole Latin stage.** Stopping at UC-7 would leave SLM-1 blocked:
    UC-8 (the DER character record and UAX #29 segmentation) is the last slice that adds a
-   mechanism, and SLM-1 needs it. UC-9 to UC-11 add repertoire, not mechanisms. UC-3 is also the
-   database's next slice: it makes the catalog hold a second declared table, additively, with the
-   chunk table byte-identical. UC-7 is the traceability payoff: tables pinned to 17.0 replace the
+   mechanism, and SLM-1 needs it. UC-9 to UC-11 add repertoire, not mechanisms. UC-3 makes the
+   character table a replayable generation, with the chunk table byte-identical. UC-7 is the traceability payoff: tables pinned to 17.0 replace the
    interpreter's, so one corpus reaches one digest on every supported Python.
 2. **The rest of the database: SLM-2 to SLM-5.** SLM-2 is the lookup request: six appended
    legality rules and its price. SLM-3 is exact sharded fusion, on synthetic sets until UC-10
@@ -165,15 +167,12 @@ this order.**
    SLM-7 makes curriculum phase 1 (orthographic grounding) a content-addressed stage. SLM-7b stays
    optional.
 
-In numbering order that is UC-1 … UC-8, then SLM-1 … SLM-7: every slice's dependencies land
-before it.
-
 **Deferred, then interleaved with the drivers one slice at a time:**
 - UC-9, the other scripts.
 - UC-10, Han. The vendored data triples and the row count rises about a hundredfold. That meets the
   catalog's declared ceilings and the database's reopening condition for approximate nearest
   neighbours at about 50,000 rows, so it is a measured decision.
-- UC-11, the rest of 17.0 and the LangRef made normative.
+- UC-11, the rest of 17.0 and the LangRef extended to the full repertoire.
 - SLM-8 to SLM-13: tree-constrained attention, the recursive cell, the lexical graph behind its
   GO/STOP, the curriculum ledger, the evaluation harness and the scale GO/STOP.
 
@@ -461,7 +460,7 @@ protobuf, gRPC, BMC, or UART delivery. Normative details live in
 | Pre-driver machine edge | Partial landed | Ordinary x86 edge and MC1/MC2 baselines; paranoid/reset and hardware binding remain explicit |
 | UART direct package | Partial landed | U0 on every rail, U1 on the oracle, U2's polled driver against the simulated 16550 linked from both rails' emit; U1's law-rail half and the event-driven slices remain for D0–D2's cancellation, saturation and replay |
 | Interface phase | Open, first: before the foundation phase; sized in §3.4 (ASN.1 encoding rules and ECN landed; IF-1's grammar corpus and IF-2's closures landed; `cgen` study-scale; no peer format, CMS/PKCS/S/MIME/TLS or networking) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
-| Foundation phase | Open, after the interface phase and before deep driver work; sized in §3.1 (database S1–S19 landed; Unicode and the SLM's own slices not started) | The fifteen slices of §3.1, each at its own roadmap's gates: UC-1–UC-8 (UC-3 the database's second table), SLM-2–SLM-5 (the rest of the database), SLM-1, SLM-6, SLM-7 (the initial lessons) |
+| Foundation phase | UC-1 through UC-8b (character generation, normalization, folding, collation, identifiers, IDNA, pinned training tables, DER and segmentation) beside the interface work; S1–S19 and P1–P4 landed; SLM-1 next | §3.1: UC-1–UC-8, SLM-1–SLM-7, each at its own gates before deep driver work |
 | UART Linux adapter | Open | D3 direct/adapter behavioral parity and unload/restart safety |
 | virtio queue proof | Open | Character/event plus block/DMA lifecycle, reset and saturation evidence |
 | BCIR UAPI v1 | Gated | UART + virtio-blk evidence, generated ABI tests, compatibility and failure matrix |
@@ -600,14 +599,17 @@ History explains past decisions but does not reopen superseded sequencing.
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).
-2. **Then the foundation phase, §3.1's fifteen slices in order.** Begin with **UC-1**, the
-   Unicode pins, the fetch tool and the source tree ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)
-   §10). Then UC-2 … UC-8, then SLM-1 … SLM-7
-   ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md) §6). Each slice is one PR with its
-   slice id in the title and RED before GREEN, gated where that roadmap's §11 or §10 places it.
+2. **Foundation, §3.1.** UC-1a through UC-8b provide block lookup, immutable Latin-stage
+   character generations, normalization, folding, collation, UTS #39 checks,
+   UTS #46 IDNA, RFC 3492 Punycode and versioned corpus, tokenizer and lexical
+   processing. UC-8 adds DER character records and segmentation
+   ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md) §10).
+   Continue at **SLM-1** and work through SLM-7
+   ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md) §6). Track each #846 slice by
+   commit, with RED before GREEN, gated where that roadmap's §11 or §10 places it.
    All of it stays under the one-way corpus law (`AGENTS.md`). Build each slice so that the
-   unified system of §3.3 can use it: generations and digests, not ad-hoc state. UC-4 and UC-6
-   lift the interface phase's ASCII-first refusals when they land.
+   unified system of §3.3 can use it: generations and digests, not ad-hoc state. Interface consumers
+   keep ASCII limits until each protocol qualifies the relevant UC-4 and UC-6 operations.
 3. Optionally finish UART's U1 law-rail half (the five laws as `-bcir-verify` clauses and the C
    twin's form), the one UART slice left open across rails. It can ride between slices of either
    phase, and so can the native port audit's small slices: PORT-0 (the inventory counts C++ and
