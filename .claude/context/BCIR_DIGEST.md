@@ -57,16 +57,17 @@ After the interface phase comes the **foundation phase**, owned by `docs/BCIR_MA
 | Program | Landed | Before the drivers resume |
 |---|---|---|
 | Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4; UC-3b (character generation) | SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846 | UC-9–UC-11 deferred |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846, plus the opt-in C/C++ backend | UC-9–UC-11 by priority after the native merge |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | none of its slices; the native decoder trainer and the train rail it builds on have | SLM-1, SLM-6, SLM-7; SLM-8–SLM-13 deferred |
 
-**Next is SLM-1**, the scalar-aligned token and character feature bridge. The live handoff is in
+**SLM-1 starts after the native merge** with UC-8b frozen. Database and UC-9 work
+can proceed independently by priority. See `docs/research/BCIR_UNICODE_NATIVE_UC8.md`
+for the build, checks and measurement limits. The live handoff is in
 `docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md` §3. One commit per requested slice on
 this PR, RED before GREEN, under the one-way corpus law (`AGENTS.md`).
 
 After those fifteen, the driver order resumes (`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md` §5.6:
-timers, DMA, virtio first, on a schedule), alternating one slice at a time with the deferred
-Unicode and SLM slices. A measured bottleneck goes to the layer that owns it (master §3.2):
+timers, DMA, virtio first, on a schedule), alternating one slice at a time with deferred SLM work. A measured bottleneck goes to the layer that owns it (master §3.2):
 in-process memory pressure is user-space work; device transfers, datasets past the page cache,
 page and NUMA policy, inter-process copies, jitter and missing counters are driver and kernel work.
 
