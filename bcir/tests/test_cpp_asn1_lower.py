@@ -326,6 +326,23 @@ def test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another():
     assert seen.get("compiled", 0) >= 80 and seen.get("refused", 0) >= 80, seen
 
 
+def test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written():
+    """S1AP's shape: an object set of a class whose value fields' types only the class's own module imports, censused
+    whole and with that module's type renamed away, so both the compiled rows and the refusal are the oracle's."""
+    exe = _build()
+    if exe is None:
+        return
+    whole = [asn1_corpus.Module("s", n, t) for n, t in lf.CLASS_HOME_MODULES]
+    renamed = [
+        asn1_corpus.Module("s", n, t.replace("Crit ::= ENUMERATED", "Crit2 ::= ENUMERATED"))
+        for n, t in lf.CLASS_HOME_MODULES
+    ]
+    # and a class field's CHOICE read before it is built, across two modules that import each other
+    cycle = [asn1_corpus.Module("s", n, t) for n, t in lf.CLASS_HOME_CYCLE]
+    seen = _parity(exe, [(whole, None), (renamed, None), (cycle, None)])
+    assert seen == {"compiled": 7, "refused": 1}, seen
+
+
 def test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does():
     """An import resolves to its own source's module first, then to the latest source in `order` that has one, or by
     module identifier (the first module of one keeps it, and an import of another name is noted); a key that holds a

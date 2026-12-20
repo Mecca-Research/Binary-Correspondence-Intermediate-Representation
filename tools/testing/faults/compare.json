@@ -13,7 +13,10 @@
   "bcir.tests.test_compare:test_the_harness_holds_the_census_and_its_floors",
   "bcir.tests.test_compare:test_the_harness_measures_only_the_tapes_it_pins",
   "bcir.tests.test_compare:test_asn1cs_pointer_members_are_read_from_its_headers",
-  "bcir.tests.test_compare:test_ci_runs_the_comparator_harness"
+  "bcir.tests.test_compare:test_ci_runs_the_comparator_harness",
+  "bcir.tests.test_compare:test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+  "bcir.tests.test_compare:test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule",
+  "bcir.tests.test_compare:test_the_committed_record_claims_exactly_its_claiming_rows"
  ],
  "faults": [
   {
@@ -197,6 +200,41 @@
    "new": "python3 tools/compare/compare.py --work build/compare --run",
    "expects": "test_ci_runs_the_comparator_harness",
    "path": ".github/workflows/ci.yml"
+  },
+  {
+   "label": "CM-27 a size claim called faster",
+   "path": "tools/compare/claims.py",
+   "old": "    word = \"smaller\" if \" smaller \" in sentence else \"faster\"\n",
+   "new": "    word = \"faster\"\n",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve"
+  },
+  {
+   "label": "CM-28 BCIR's own rule taken as a comparator",
+   "path": "tools/compare/claims.py",
+   "old": "        if r[\"codec\"] == r[\"reference\"] or r[\"codec\"].startswith(\"bcir-\"):\n",
+   "new": "        if r[\"codec\"] == r[\"reference\"]:\n",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve"
+  },
+  {
+   "label": "CM-29 an encode timed as a whole process",
+   "path": "tools/compare/claims.py",
+   "old": "r[\"encode\"][\"verdict\"], r[\"same_work\"], False))",
+   "new": "r[\"encode\"][\"verdict\"], r[\"same_work\"], True))",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve"
+  },
+  {
+   "label": "CM-30 a host with no rows recorded",
+   "path": "tools/compare/claims.py",
+   "old": "    if empty:\n        print(f\"claims: INVALID-VACUOUS no rows from {', '.join(empty)}\")\n        return 1\n",
+   "new": "",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
+  },
+  {
+   "label": "CM-31 a claim scoped to a rule the record does not know",
+   "path": "tools/compare/claims.py",
+   "old": "    if rule not in RULES or metric not in METRICS:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
   }
  ]
 }

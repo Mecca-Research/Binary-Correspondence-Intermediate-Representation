@@ -26,6 +26,7 @@ import tempfile
 
 from bcir.frontends.asn1 import compile_module
 from bcir.frontends.asn1 import corpus as C
+from bcir.tests import asn1_lower_fixtures as lf
 
 
 def _refused(text: str) -> dict:
@@ -409,6 +410,40 @@ def test_modules_that_import_one_another_are_lowered_together():
     assert rows["s/B"]["message"] == "imports O (s/O), which is refused", rows
     for key in ("s/A", "s/C"):  # refused before the group is lowered: no member lowers without B
         assert rows[key]["stage"] == "import" and "(s/B)" in rows[key]["message"], rows
+
+
+def test_a_class_field_type_resolves_where_the_class_is_written():
+    """X.681 9.5: a value field's declared type is a reference in the class's own module. Contents imports IES and
+    Container but neither Id, Crit nor Pick: its objects' `ID 1`, `CRIT reject` and `PICK a : 4` are read against
+    them as Containers resolves them, `IES.&id` written in Contents is Id's INTEGER (0..65535), `IES.&pick` is
+    Pick's CHOICE -- so AUTOMATIC TAGS make its tag explicit (X.680 31.2.7) -- and a field type named nowhere is
+    still refused."""
+    rows = C.census([C.Module("s", n, t) for n, t in lf.CLASS_HOME_MODULES])
+    assert all(r["status"] == "compiled" for r in rows.values()), rows
+    lowered = {}
+    C.census([C.Module("s", n, t) for n, t in lf.CLASS_HOME_MODULES], lowered_out=lowered)
+    probe = lowered["s/Contents"].types["Probe"]
+    ident, pick = probe.components
+    assert (ident.type.constraint.lower, ident.type.constraint.upper) == (0, 65535), ident.type
+    assert pick.explicit and pick.type.alternatives[0].name == "a", pick
+    column = lowered["s/Contents"].types["Setup"].components[0].type.element.components[1].type
+    assert column.table_values == (0, 1) and column.enumeration[2] == ("notify", 2), (
+        column
+    )  # CRIT read as Crit
+    broken = [
+        (n, t.replace("Crit ::= ENUMERATED", "Crit2 ::= ENUMERATED"))
+        for n, t in lf.CLASS_HOME_MODULES
+    ]
+    rows = C.census([C.Module("s", n, t) for n, t in broken])
+    # named in the module the class is written in, which lacks it
+    want = "module Containers: type 'Crit' is referenced but never assigned, and no IMPORTS provides it"
+    assert rows["s/Contents"]["message"] == want, rows
+    # a field type read before it is built is read where the class is written too: Containers'
+    # CHOICE, not Contents' own INTEGER `Pick`, so A's tag on B is EXPLICIT
+    lowered = {}
+    rows = C.census([C.Module("s", n, t) for n, t in lf.CLASS_HOME_CYCLE], lowered_out=lowered)
+    assert all(r["status"] == "compiled" for r in rows.values()), rows
+    assert lowered["s/Contents"].types["A"].components[0].explicit
 
 
 def test_an_import_with_an_object_identifier_finds_its_module_by_it():

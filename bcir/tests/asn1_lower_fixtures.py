@@ -597,6 +597,56 @@ class LowerGen:
         return head + exports + imports + "\n".join(self.lines) + "\nEND\n"
 
 
+#: S1AP's shape (TS 36.413 as asn1c's examples carry it): a class written in one module, whose value fields' types
+#: only that module imports, and object sets of that class written in a module that imports the class alone.
+CLASS_HOME_MODULES = (
+    (
+        "Common",
+        "Common DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+        "Id ::= INTEGER (0..65535)\nCrit ::= ENUMERATED { reject, ignore, notify }\n"
+        "Pick ::= CHOICE { a INTEGER, b BOOLEAN }\nEND\n",
+    ),
+    (
+        "Containers",
+        "Containers DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS Id, Crit, Pick FROM Common;\n"
+        "IES ::= CLASS { &id Id UNIQUE, &crit Crit, &pick Pick OPTIONAL, &Value }"
+        " WITH SYNTAX { ID &id CRIT &crit [PICK &pick] TYPE &Value }\n"
+        "Field { IES : Set } ::= SEQUENCE { id IES.&id ({Set}), crit IES.&crit ({Set}{@id}),"
+        " value IES.&Value ({Set}{@id}) }\n"
+        "Container { IES : Set } ::= SEQUENCE (SIZE (0..16)) OF Field {{Set}}\nEND\n",
+    ),
+    (
+        "Contents",
+        "Contents DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS IES, Container FROM Containers;\n"
+        "Setup ::= SEQUENCE { ies Container {{SetupIEs}}, ... }\n"
+        "SetupIEs IES ::= { { ID 1 CRIT reject PICK a : 4 TYPE INTEGER } |"
+        " { ID 2 CRIT ignore TYPE BOOLEAN }, ... }\n"
+        "Probe ::= SEQUENCE { id IES.&id ({SetupIEs}), pick IES.&pick ({SetupIEs}{@id}) OPTIONAL }\n"
+        "END\n",
+    ),
+)
+
+
+#: A class whose field type is a CHOICE still being built when a module that imports the class tags
+#: it: Contents' B is the field, A tags B, and the CHOICE holds an A (the two modules import each
+#: other). Contents names a `Pick` of its own, an INTEGER: the field's type is Containers' CHOICE, so
+#: A's IMPLICIT-environment tag on B is EXPLICIT (X.680 31.2.7), read from Containers' definition.
+CLASS_HOME_CYCLE = (
+    (
+        "Containers",
+        "Containers DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nIMPORTS A FROM Contents;\n"
+        "Pick ::= CHOICE { a INTEGER, c A }\n"
+        "IES ::= CLASS { &id INTEGER UNIQUE, &pick Pick OPTIONAL } WITH SYNTAX { ID &id [PICK &pick] }\n"
+        "END\n",
+    ),
+    (
+        "Contents",
+        "Contents DEFINITIONS IMPLICIT TAGS ::= BEGIN\nIMPORTS IES FROM Containers;\n"
+        "B ::= IES.&pick\nA ::= SEQUENCE { x [0] B OPTIONAL }\nPick ::= INTEGER\nEND\n",
+    ),
+)
+
+
 def modules(count: int, seed: int) -> list[tuple[str, str]]:
     """`count` single modules, each about a dozen assignments."""
     rng = random.Random(seed)

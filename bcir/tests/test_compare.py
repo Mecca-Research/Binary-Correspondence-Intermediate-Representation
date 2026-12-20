@@ -414,3 +414,133 @@ def test_ci_runs_the_comparator_harness():
     for step in steps:  # every step that runs the harness requires its comparators (L2)
         assert "--require-comparators" in step, step
     assert "actions/upload-artifact" in job
+
+
+def _claims():
+    """`tools/compare/claims.py` as a module, or None outside a source checkout."""
+    if not os.path.isfile(os.path.join(_COMPARE, "claims.py")):
+        return None
+    if _COMPARE not in sys.path:
+        sys.path.insert(0, _COMPARE)
+    import claims
+
+    return claims
+
+
+def _log(rows: list[tuple]) -> str:
+    """A harness log's row lines: (dataset, codec, size, ref, decode verdict, aa) each."""
+    out = ["2026-12-20T00:00:00Z compare: PASS datasets=1 codecs=4"]
+    for ds, codec, size, ref, verdict, aa in rows:
+        line = f"2026-12-20T00:00:00Z row {ds} {codec} size={size} same=True ref={ref}"
+        if verdict:
+            line += f" decode_process=1.2[1.1,1.3] aa=[{aa}] {verdict}"
+            line += " encode=1.2[1.1,1.3] aa=[0.99,1.01] bcir-faster"
+        out.append(line)
+    out.append("2026-12-20T00:00:00Z refused d proto-x encode status 5")
+    return "\n".join(out) + "\n"
+
+
+def test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve():
+    """IF-9's record (`claims.record`): a claim names the dataset, BCIR's generated codec of the rule
+    the comparator was paired with, the comparator and the metric as it was measured; a decode is
+    claimed only where both host classes resolve it the same way with their controls in band, an
+    encode never (it is timed inside the driver), a size wherever it is smaller, BCIR's own rules
+    are never comparators, and every loss is in the verdict table beside the wins."""
+    claims = _claims()
+    if claims is None:
+        return
+    x64 = _log(
+        [
+            ("d", "bcir-aper", 100, "bcir-aper", "", ""),
+            ("d", "bcir-uper", 101, "bcir-aper", "bcir-faster", "0.99,1.01"),
+            ("d", "cbor", 150, "bcir-aper", "bcir-faster", "0.99,1.01"),
+            ("d", "capnp", 180, "bcir-aper", "comparator-faster", "0.99,1.01"),
+            ("d", "msgpack", 120, "bcir-aper", "bcir-faster", "0.99,1.01"),
+            ("d", "asn1c-aper", 100, "bcir-aper", "bcir-faster", "0.99,1.01"),
+        ]
+    )
+    arm = _log(
+        [
+            ("d", "bcir-aper", 100, "bcir-aper", "", ""),
+            ("d", "bcir-uper", 101, "bcir-aper", "bcir-faster", "0.99,1.01"),
+            ("d", "cbor", 150, "bcir-aper", "bcir-faster", "0.99,1.01"),
+            ("d", "capnp", 180, "bcir-aper", "comparator-faster", "0.99,1.01"),
+            ("d", "msgpack", 120, "bcir-aper", "invalid-aa", "0.80,1.30"),
+            ("d", "asn1c-aper", 100, "bcir-aper", "unresolved", "0.99,1.01"),
+        ]
+    )
+    hosts = {"x86-64": claims.parse(x64), "aarch64": claims.parse(arm)}
+    text = claims.record(hosts, {"x86-64": "x.log", "aarch64": "a.log"})
+    made = [
+        ln[2:]
+        for ln in text.split("## Claims")[1].split("## Verdicts")[0].splitlines()
+        if ln.startswith("- ")
+    ]
+    assert made == [
+        "On the d workload, BCIR's generated canonical aligned PER codec is smaller than capnp by "
+        "encoded size, on x86-64 and on aarch64.",
+        "On the d workload, BCIR's generated canonical aligned PER codec is faster than cbor by decode "
+        "and full consumption, timed as a whole process, on x86-64 and on aarch64.",
+        "On the d workload, BCIR's generated canonical aligned PER codec is smaller than cbor by "
+        "encoded size, on x86-64 and on aarch64.",
+        "On the d workload, BCIR's generated canonical aligned PER codec is smaller than msgpack by "
+        "encoded size, on x86-64 and on aarch64.",
+    ], made
+    table = text.split("## Verdicts by host class")[1].split("## Rows")[0]
+    assert (
+        "| d | capnp | decode | comparator-faster | comparator-faster | the row is comparator-faster |"
+        in table
+    )
+    assert (
+        "| d | msgpack | decode | bcir-faster | invalid-aa | the A/A control left its band on some host |"
+        in table
+    )
+    assert "| d | asn1c-aper | decode | bcir-faster | unresolved | the hosts disagree" in table
+    assert "| d | asn1c-aper | size | equal | equal | the row is equal |" in table
+    assert "| bcir-uper |" not in table  # a BCIR rule is a row of the record, never a comparator
+    assert "| d | bcir-uper | 101 |" in text  # ... where it is a row
+    assert "the workload was not timed as a whole process" in table  # every encode row
+    assert "Refused: d / proto-x" in text
+
+
+def test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule():
+    claims = _claims()
+    if claims is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        empty, full = os.path.join(tmp, "x.log"), os.path.join(tmp, "a.log")
+        with open(empty, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("compare: PASS\n")
+        with open(full, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(_log([("d", "cbor", 150, "bcir-aper", "bcir-faster", "0.99,1.01")]))
+        assert claims.main(["--logs", empty, full]) == 1
+    try:
+        claims.scoped("BCIR's ASN.1 is faster than x by decode.", "d", "x", "decode", "bcir-xyz")
+        raise AssertionError("a claim named a rule the record does not know")
+    except SystemExit as exc:
+        assert "names no rule or metric" in str(exc)
+
+
+def test_the_committed_record_claims_exactly_its_claiming_rows():
+    """The IF-9 record in docs/research is `claims.py`'s output, never edited by hand: its Claims
+    section holds one sentence per verdict row marked `claims`, each a sentence `claims.scoped`
+    writes, and every row the table marks `claims` resolved the same way on both host classes."""
+    path = os.path.join(_ROOT, "docs", "research", "BCIR_IF9_GENERAL_SERIALIZATION_2026-12-20.md")
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    made = [
+        ln
+        for ln in text.split("## Claims")[1].split("## Verdicts")[0].splitlines()
+        if ln.startswith("- ")
+    ]
+    rows = [ln.split(" | ") for ln in text.split("## Verdicts by host class")[1].split("## Rows")[0].splitlines()
+            if ln.endswith("| claims |")]  # fmt: skip
+    assert made and len(made) == len(rows), (len(made), len(rows))
+    for row in rows:
+        assert row[3] == row[4] and row[3] in ("bcir-faster", "bcir-smaller"), row
+        assert row[2] in ("decode", "size"), row  # never an encode
+    assert all(
+        ln.endswith(", on x86-64 and on aarch64.") and "BCIR's generated" in ln for ln in made
+    )

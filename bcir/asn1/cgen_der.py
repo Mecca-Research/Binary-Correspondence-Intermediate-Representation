@@ -550,6 +550,7 @@ class DerEmitter(_Emitter):
         self.R = "P_ber"
         self._tmp = 0
         self._xhelpers = []
+        self._size_mode = {}  # X.690 sees no PER SIZE extensibility: never set here
         #: Each member's schema type and component, for its tags: an element's has no component.
         self._types: dict[int, tuple] = {}
         for c in model.structs():
@@ -590,7 +591,10 @@ class DerEmitter(_Emitter):
         return out
 
     def _structs(self) -> list[CType]:
-        return [c for c in self.m.structs() if c.kind != "octfix" and not c.wrapper]
+        reached = self.m.uncontained()  # a contained value's type is the other rules' to code
+        return [
+            c for c in self.m.structs() if c.kind != "octfix" and not c.wrapper and id(c) in reached
+        ]
 
     # -- prototypes, bodies, entry points --------------------------------------------------------
 
@@ -826,6 +830,9 @@ class DerEmitter(_Emitter):
             )
         if sort:
             out.append("  uint8_t *const set_at = w->p;\n")
+        # An open type's contained value (`CModel._contained`) is the PER and OER rules' to
+        # encode: this rule carries the open type as the octets of its TLV, never a `_sel`.
+        out += [f"  if (v->{m.field}_sel != 0u) return P_E_VALUE;\n" for m in members if m.keys]
         for m in members:
             code = (
                 self._enc_tlv(m, f"v->{m.field}") if m.kind.kind != "null" else self._enc_tlv(m, "")
@@ -1068,6 +1075,11 @@ class DerEmitter(_Emitter):
                 )
             out.append(f"  if (more == P_OK) return {unknown}; /* a component no member takes */\n")
         out.append(self._brackets(c, "P_E_MALFORMED"))
+        out += [
+            f"  v->{m.field}_sel = 0u; /* the TLV's octets, unresolved */\n"
+            for m in c.members
+            if m.keys
+        ]
         return "".join(out)
 
     def _der_dec_seqof(self, c: CType) -> str:

@@ -1,0 +1,205 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "--require",
+  "bcir.tests.test_cpp_asn1_lower:_CXX",
+  "bcir.tests.test_asn1_corpus:test_a_class_field_type_resolves_where_the_class_is_written",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
+  "bcir.tests.test_asn1_cgen:test_an_open_type_decodes_as_the_type_its_table_selects",
+  "bcir.tests.test_asn1_cgen:test_an_extensible_size_is_the_oracles_inside_and_outside_its_root"
+ ],
+ "faults": [
+  {
+   "label": "TC-1 a row's value field read in the module that names the class",
+   "old": "                    home._type(field.type, label)\n",
+   "new": "                    self._type(field.type, label)\n",
+   "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
+   "path": "bcir/frontends/asn1/lower.py"
+  },
+  {
+   "label": "TC-2 CLASS.&id's declared type read where it is written",
+   "old": "                built = home._type(field.type, label)\n",
+   "new": "                built = self._type(field.type, label)\n",
+   "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
+   "path": "bcir/frontends/asn1/lower.py"
+  },
+  {
+   "label": "TC-3 a field type's CHOICE read where it is written",
+   "old": "                if home is not self:  # the field's type is a reference where the class is written\n                    return home._reads_as_choice_or_open(field.type, {}, seen)\n",
+   "new": "",
+   "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
+   "path": "bcir/frontends/asn1/lower.py"
+  },
+  {
+   "label": "TC-4 an imported class without its home",
+   "old": "                return imported[1]._class_home(name, _via + (name,))\n",
+   "new": "                return imported[1]._class(name, _via + (name,)), self\n",
+   "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
+   "path": "bcir/frontends/asn1/lower.py"
+  },
+  {
+   "label": "TC-5 C++: a row's value field read in the module that names the class",
+   "old": "        const Ty *governor = field && field->c1 ? home->type(field->c1, label) : nullptr;\n",
+   "new": "        const Ty *governor = field && field->c1 ? type(field->c1, label) : nullptr;\n",
+   "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp"
+  },
+  {
+   "label": "TC-6 C++: CLASS.&id's declared type read where it is written",
+   "old": "        const Ty *built = home->type(field->c1, label);\n",
+   "new": "        const Ty *built = type(field->c1, label);\n",
+   "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp"
+  },
+  {
+   "label": "TC-7 C++: a field type's CHOICE read where it is written",
+   "old": "        if (home.second != this) return home.second->reads_as_choice_or_open(field->c1, none, seen);\n",
+   "new": "",
+   "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp"
+  },
+  {
+   "label": "TC-8 C++: an imported class without its home",
+   "old": "      if (imp.first) return imp.second->class_home(name, extended(name));\n",
+   "new": "      if (imp.first) return {imp.second->class_(name, extended(name)), this};\n",
+   "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp"
+  },
+  {
+   "label": "TC-9 no open type resolved",
+   "old": "            if not kind.governing or len(kind.governing) != len(kind.governing_fields):\n                continue\n",
+   "new": "            if True:\n                continue\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-10 an ambiguous key resolved to its first row",
+   "old": "                held = rows[0].get(kind.field) if len(rows) == 1 else None\n",
+   "new": "                held = rows[0].get(kind.field)\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-11 COER: a contained encoding with octets after it",
+   "old": "            whole = f\"if ({cs} == P_OK && {r}.p != {r}.end) {cs} = P_E_MALFORMED;\\n\"\n",
+   "new": "            whole = \"\"\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-12 PER: a contained encoding with octets after it",
+   "old": "            whole = f\"if ({cs} == P_OK) {cs} = P_complete(&{r});\\n\"\n",
+   "new": "            whole = \"\"\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-13 a failed attempt keeps its arena",
+   "old": "a->used = {mark}; /* nothing the attempt allocated is held */",
+   "new": "(void){mark};",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-14 a contained value under another row's key",
+   "old": "            code = f\"if (!({test})) return P_E_VALUE;\\n\"\n",
+   "new": "            code = \"\"\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-15 the encoder ignores the contained value",
+   "old": "            if m.keys:\n                code = self._contained_enc(m, code)\n",
+   "new": "            if False:\n                code = self._contained_enc(m, code)\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-16 DER handed a contained value",
+   "old": "        out += [f\"  if (v->{m.field}_sel != 0u) return P_E_VALUE;\\n\" for m in members if m.keys]\n",
+   "new": "        out += []\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen_der.py"
+  },
+  {
+   "label": "TC-17 DER leaves _sel as it found it",
+   "old": "f\"  v->{m.field}_sel = 0u; /* the TLV's octets, unresolved */\\n\"",
+   "new": "\"\"",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen_der.py"
+  },
+  {
+   "label": "TC-18 a NULL row never resolves",
+   "old": "            return f\"if ({empty}) v->{f}_sel = {sel}u;\\n\"\n",
+   "new": "            return \"\"\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-19 an unresolved open type keeps a stale _sel",
+   "old": "        return f\"  v->{f}_sel = 0u;\\n\" + _indent(chain)\n",
+   "new": "        return _indent(chain)\n",
+   "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-20 an extensible SIZE written as its root",
+   "old": "        if not self.per or id(k) in self._size_mode or not _size_bounds(k.asn1)[2]:\n",
+   "new": "        if True:\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-21 a string's count inside the root after the bit",
+   "old": "            + f\"      if ({inside}) return P_E_MALFORMED;\\n    }} else {{\\n\"\n",
+   "new": "            + \"    } else {\\n\"\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-22 a SEQUENCE OF inside its root takes the bit",
+   "old": "                f\"  if ({self._inside_root(c, 'v->n')}) {{\\n    st = P_put(w, 0u, 1u);\\n\"\n",
+   "new": "                f\"  if ({self._inside_root(c, 'v->n')}) {{\\n    st = P_put(w, 1u, 1u);\\n\"\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-23 a SEQUENCE OF's count inside the root after the bit",
+   "old": "                + f\"      if ({self._inside_root(c, n)}) return P_E_MALFORMED;\\n    }} else {{\\n\"\n",
+   "new": "                + \"    } else {\\n\"\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-24 a fixed root of two octets aligned on write",
+   "old": "                    + self._align_if(high > 2)\n",
+   "new": "                    + self._align_if(True)\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-25 a fixed root of two octets aligned on read",
+   "old": "                    + self._ralign_if(high > 2)\n",
+   "new": "                    + self._ralign_if(True)\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-26 COER holds a SEQUENCE OF to an extensible root",
+   "old": "        if ext:\n            pass  # a count outside the root is a value of the type (X.682's extensibility)\n",
+   "new": "        if False:\n            pass\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "TC-28 the extension's form with the root's length",
+   "old": "        if mode == \"ext\":\n            return 0, None, False\n",
+   "new": "        if mode == \"ext\":\n            return low, high, False\n",
+   "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
+   "path": "bcir/asn1/cgen.py"
+  }
+ ]
+}

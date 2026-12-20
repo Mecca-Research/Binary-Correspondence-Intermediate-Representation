@@ -495,13 +495,19 @@ def test_libfuzzer_finds_no_crash_and_no_second_spelling():
 # to the oracle or to its own encoder. Every one failed on the generator before its fix.
 
 
-def _schema_codec(text: str, root: str, rules, values=()):
+def _schema_codec(
+    text: str, root: str, rules, values=(), probe: str = "", mutate: str = "", sanitize=False
+):
     """`root` of the module `text`, generated for `rules` and compiled with a driver: a function
     running driver lines, or None without a C compiler. Lines are `enc <rule> <i>` -- the i-th
     of `values` -> `OK <hex>` | `ERR <status>` -- and `dec <rule> <cap> <hex>` -- a decode into
     a `cap`-octet arena -> `OK <arena octets> <hex of the re-encoding>` | `ERR <status>`. The
     arena's memory is 64-aligned; `decat <rule> <off> <cap> <hex>` starts it `off` octets in.
-    With the `der` rule, `der` decodes BER and `der!` reads DER alone."""
+    With the `der` rule, `der` decodes BER and `der!` reads DER alone; `decx` decodes into a
+    struct filled with 0xA5 first, so a field the decoder leaves unset shows. `probe`, a C expression of
+    the decoded value `v` (an unsigned number), is printed after a decode's re-encoding; `encm
+    <rule> <i>` encodes a copy `m` of the i-th value after the C statement `mutate`. `sanitize`
+    builds it under ASan and UBSan with clang when the thorough tier runs the C twins."""
     import subprocess
 
     from bcir.asn1.cgen import CModel, ValueWriter, _rule_name
@@ -529,6 +535,7 @@ def _schema_codec(text: str, root: str, rules, values=()):
         enc += f'  if (!strcmp(rule, "der!")) return t_der_encode_{cname}(v, out, cap, len);\n'
         dec += f'  if (!strcmp(rule, "der!")) return t_der_decode_der_{cname}(in, len, v, a);\n'
 
+    probe_c = f'printf(" %u", (unsigned)({probe}));' if probe else ""
     driver = f"""#include <stdio.h>
 #include <string.h>
 #include "t_codec.h"
@@ -556,9 +563,15 @@ int main(void) {{
     long i = 0;
     int st;
     if (sscanf(line, "%7s %31s", op, rule) != 2) {{ puts("ERR usage"); continue; }}
-    if (!strcmp(op, "enc")) {{
+    if (!strcmp(op, "enc") || !strcmp(op, "encm")) {{
       if (sscanf(line, "%*s %*s %ld", &i) != 1 || i < 0 || i >= N_VALUES) {{ puts("ERR usage"); continue; }}
-      st = enc(rule, VALUES[i], out, sizeof out, &len);
+      if (!strcmp(op, "encm")) {{
+        t_{cname} m = *VALUES[i];
+        {mutate}
+        st = enc(rule, &m, out, sizeof out, &len);
+      }} else {{
+        st = enc(rule, VALUES[i], out, sizeof out, &len);
+      }}
     }} else {{
       t_{cname} v;
       t_arena a;
@@ -567,6 +580,8 @@ int main(void) {{
       arg[0] = 0;
       if (!strcmp(op, "decat"))
         got = sscanf(line, "%*s %*s %ld %ld %32767s", &off, &cap, arg) - 1;
+      else if (strcmp(op, "dec") && strcmp(op, "decx"))
+        got = 0;
       else
         got = sscanf(line, "%*s %*s %ld %32767s", &cap, arg);
       if (got != 2 || off < 0 || off > 63 || cap < 0 || cap > (long)sizeof arena_mem - off) {{
@@ -581,7 +596,7 @@ int main(void) {{
       }}
       if (arg[k]) {{ puts("ERR hex"); continue; }}
       a.base = arena_mem + off; a.cap = (size_t)cap; a.used = 0;
-      memset(&v, 0, sizeof v);
+      memset(&v, strcmp(op, "decx") ? 0 : 0xA5, sizeof v);
       st = dec(rule, in, n, &v, &a);
       if (st == 0) {{
         size_t used = a.used;
@@ -589,6 +604,7 @@ int main(void) {{
         if (st != 0) {{ printf("REENCODE %d\\n", st); continue; }}
         printf("OK %zu ", used);
         for (k = 0; k < len; k++) printf("%02x", out[k]);
+        {probe_c}
         puts("");
         continue;
       }}
@@ -610,8 +626,14 @@ int main(void) {{
         with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(body)
     binary = os.path.join(tmp, "codec")
+    cc, extra = _CC, []
+    if sanitize and os.environ.get("BCIR_THOROUGH") == "1":
+        import shutil
+
+        cc = shutil.which("clang") or _CC
+        extra = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
     proc = subprocess.run(
-        [_CC, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp, "-I", _RUNTIME_C,
+        [cc, *extra, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp, "-I", _RUNTIME_C,
          os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"),
          *(os.path.join(_RUNTIME_C, n) for n in out.links), "-o", binary],
         capture_output=True, text=True, timeout=600,
@@ -951,3 +973,175 @@ def test_a_real_decoder_refuses_every_spelling_but_the_one():
     assert run([f"dec der {_ARENA} 09058302007f01"]) == ["ERR 3"]
     got = run([f"dec der! {_ARENA} {b}" for b in ber + ["090603352e452d31"]])
     assert got == ["ERR 3"] * len(ber) + ["ERR 5"], got  # NR3's 5.E-1 is DER: a limit there too
+
+
+#: An open type whose table selects its type from an INTEGER sibling: one row per kind a contained
+#: value can take (a primitive, a SEQUENCE long enough to pass PER's open-type gap, NULL, 300
+#: octets), a row with no type (5), an ambiguous key (6, twice) and, past `...`, keys no row has.
+_CONTAINED = (
+    "C ::= CLASS { &id INTEGER (0..255), &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }\n"
+    "Rows C ::= { { ID 1 TYPE INTEGER (0..1000) } | { ID 2 TYPE Inner } | { ID 3 TYPE NULL } |"
+    " { ID 4 TYPE OCTET STRING } | { ID 5 } | { ID 6 TYPE BOOLEAN } | { ID 6 TYPE INTEGER }, ... }\n"
+    "Inner ::= SEQUENCE { a BOOLEAN, b UTF8String (SIZE (0..40)), c SEQUENCE (SIZE (0..4)) OF"
+    " INTEGER (0..9) }\n"
+    "S ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}), tail BOOLEAN }\n"
+)
+
+
+def test_an_open_type_decodes_as_the_type_its_table_selects():
+    """X.682 10.19 in the generated C (`CModel._contained`): an open type whose table selects its
+    type from an INTEGER sibling is decoded into `v_sel` and `v_val` -- under COER, UPER and APER,
+    exactly where the oracle's decoder resolves it (`v.resolved`) -- and an encoder handed the
+    contained value writes the oracle's octets for `Contained` of it. A key with no type, an
+    ambiguous key, a key past the set's `...` and octets the selected type does not decode stay the
+    octets they are (`v_sel` 0); a contained value whose key selects another row is refused
+    (`P_E_VALUE`). Every decode re-encodes to its input -- from the contained value when resolved,
+    which is the encoder's typed path -- and the 30- and 300-octet values cross PER's open-type gap
+    (`P_open_gap`), whose copy back over itself is a memmove (it was a memcpy of overlapping
+    ranges)."""
+    from bcir.asn1 import per
+    from bcir.asn1.codec import NULL
+    from bcir.asn1.oer import decode_oer, encode_oer
+    from bcir.asn1.schema import Contained
+
+    text = _HEAD + _CONTAINED + "END"
+    kind = _types(text)["S"]
+    inner = {"a": True, "b": "x" * 30, "c": [1, 2, 3]}
+    contained = [
+        {"id": 1, "v": Contained(700), "tail": True},
+        {"id": 2, "v": Contained(inner), "tail": False},
+        {"id": 3, "v": Contained(NULL), "tail": True},
+        {"id": 4, "v": Contained(bytes(range(256)) + bytes(44)), "tail": False},
+    ]
+    sels = [1, 2, 3, 4]  # the distinct row types, in row order
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.tlv import decode_one, encode_tlv
+
+    run = _schema_codec(
+        text,
+        "S",
+        [COER, UPER, APER, DER],
+        contained,
+        probe="v.v_sel",
+        mutate='m.id = 2; m.v.p = (const uint8_t *)"\\x02\\x01\\x05"; m.v.n = 3u;',
+        sanitize=True,
+    )
+    oracle = {
+        "coer": (lambda v: encode_oer(kind, v), lambda b: decode_oer(kind, b)),
+        "uper": (lambda v: per.encode_per(kind, v), lambda b: per.decode_per(b, kind)),
+        "aper": (
+            lambda v: per.encode_per(kind, v, variant=per.PerVariant.ALIGNED),
+            lambda b: per.decode_per(b, kind, variant=per.PerVariant.ALIGNED),
+        ),
+    }
+    for rule, (encode, decode) in oracle.items():
+        want = [encode(v) for v in contained]
+        assert all("v.resolved" in decode(w) for w in want)  # the oracle resolves each
+        five = decode(encode({"id": 1, "v": Contained(5), "tail": True}))["v"]  # INTEGER 5's octets
+        unresolved = [  # octets as they are: no type (5), ambiguous (6), no row (9), not the type
+            encode({"id": 5, "v": five + b"\x00", "tail": True}),
+            encode({"id": 6, "v": {"coer": b"\xff"}.get(rule, b"\x80"), "tail": True}),  # TRUE
+            encode({"id": 9, "v": b"\xff" * 40, "tail": False}),
+            encode({"id": 1, "v": b"\xff\xff\xff\xff", "tail": True}),
+            encode({"id": 1, "v": five + b"\x00", "tail": True}),  # a whole encoding, then more
+        ]
+        assert not any("v.resolved" in decode(w) for w in unresolved), rule
+        if run is None:
+            continue
+        got = run([f"enc {rule} {i}" for i in range(len(contained))])
+        assert got == [f"OK {w.hex()}" for w in want], (rule, got)
+        lines = run([f"decx {rule} {_ARENA} {w.hex()}" for w in want + unresolved])
+        assert [ln.split()[0] for ln in lines] == ["OK"] * len(lines), (rule, lines)
+        assert [ln.split()[2] for ln in lines] == [w.hex() for w in want + unresolved], rule
+        assert [int(ln.split()[3]) for ln in lines] == sels + [0] * len(unresolved), (rule, lines)
+        # the attempt on the last allocated nothing it kept: the arena is the no-type case's
+        assert lines[-1].split()[1] == lines[len(want)].split()[1], (rule, lines)
+        assert run([f"encm {rule} 0"]) == ["ERR 4"], rule  # INTEGER's row under key 2 (Inner's)
+    if run is None:
+        return
+    # DER carries the open type as its TLV and never a contained value: an encoder handed one
+    # refuses it, and a decode -- into a struct whose `v_sel` starts as garbage -- leaves `v_sel` 0
+    assert run([f"enc der {i}" for i in range(len(contained))]) == ["ERR 4"] * len(contained)
+    assert run(["encm der 0"]) == ["ERR 4"]  # a TLV beside the contained value: still refused
+    for v in contained:
+        der = encode_tlv(kind.encode(v))
+        line = run([f"decx der {_ARENA} {der.hex()}"])[0].split()
+        assert line[0] == "OK" and line[2] == der.hex() and line[3] == "0", line
+        assert decode_one(der)  # the oracle's DER, read back whole
+
+
+#: X.691 16.6, 17.3, 20.4 and 30.4: one extensible SIZE of each kind PER writes a count for, a
+#: fixed root among them (17.6's two octets, written bare inside the root).
+_EXT_SIZES = (
+    "E ::= SEQUENCE { b BIT STRING (SIZE (1..8, ...)), o OCTET STRING (SIZE (2, ...)),"
+    " p PrintableString (SIZE (1..5, ...)), l SEQUENCE (SIZE (1..3, ...)) OF INTEGER (0..7),"
+    " q OCTET STRING (SIZE (0..3, ...)) }\n"
+)
+
+
+def test_an_extensible_size_is_the_oracles_inside_and_outside_its_root():
+    """The extension bit, then the root's form inside the root and the unconstrained form outside
+    it, for a BIT STRING, an OCTET STRING (a fixed root among them), a known-multiplier string and a
+    SEQUENCE OF: the generated UPER and APER codecs write the oracle's octets and read them back,
+    and refuse a count inside the root written after the bit -- a second spelling the oracle
+    refuses (`per._size_verdict`). COER, which no SIZE extensibility reaches (X.696 8.3.?), writes
+    the oracle's octets for the same values."""
+    from bcir.asn1 import per
+    from bcir.asn1.oer import encode_oer
+    from bcir.asn1.values import BitString
+
+    text = _HEAD + _EXT_SIZES + "END"
+    kind = _types(text)["E"]
+    inside = {"b": BitString(b"\xa0", 5), "o": b"\x01\x02", "p": "abc", "l": [1, 2], "q": b"\x09"}
+    values = [
+        inside,
+        {**inside, "b": BitString(b"\xff\xf0", 4)},
+        {**inside, "o": b"\x01\x02\x03\x04\x05"},
+        {**inside, "p": "abcdefghi"},
+        {**inside, "l": [1, 2, 3, 4, 5]},
+        {**inside, "q": bytes(300)},
+        {"b": BitString(b"\x80", 7), "o": b"", "p": "", "l": [], "q": b""},
+    ]
+    run = _schema_codec(text, "E", [COER, UPER, APER], values)
+    variants = {"uper": per.PerVariant.UNALIGNED, "aper": per.PerVariant.ALIGNED}
+    want = {r: [per.encode_per(kind, v, variant=x) for v in values] for r, x in variants.items()}
+    want["coer"] = [encode_oer(kind, v) for v in values]
+    # a count inside the root written after the extension bit, with a free length -- two octets
+    # of an OCTET STRING, two elements of a SEQUENCE OF: values the root takes, so no canonical
+    # encoding spells them this way
+    lone = {
+        "X": "X ::= OCTET STRING (SIZE (1..4, ...))",
+        "Y": "Y ::= SEQUENCE (SIZE (1..4, ...)) OF BOOLEAN",
+    }
+    second = {}
+    for name, line in lone.items():
+        kind1 = _types(_HEAD + line + "\nEND")[name]
+        for rule, variant in variants.items():
+            w = per.BitWriter(variant)
+            w.put_bit(1)
+            w.align()
+            w.put_octets(b"\x02")
+            if name == "X":
+                w.put_octets(b"\x01\x02")
+            else:
+                w.put_bit(1)
+                w.put_bit(0)
+            second[name, rule] = w.to_bytes()
+            try:
+                per.decode_per(second[name, rule], kind1, variant=variant)
+                raise AssertionError(f"the oracle read {second[name, rule].hex()} as {name}")
+            except Asn1Error:
+                pass
+    if run is None:
+        return
+    for rule, octets in want.items():
+        got = run([f"enc {rule} {i}" for i in range(len(values))])
+        assert got == [f"OK {w.hex()}" for w in octets], (rule, got)
+        lines = run([f"dec {rule} {_ARENA} {w.hex()}" for w in octets])
+        assert [ln.split()[0] for ln in lines] == ["OK"] * len(octets), (rule, lines)
+        assert [ln.split()[2] for ln in lines] == [w.hex() for w in octets], rule
+    for name, line in lone.items():
+        lone_run = _schema_codec(_HEAD + line + "\nEND", name, [UPER, APER])
+        for rule in variants:
+            got = lone_run([f"dec {rule} {_ARENA} {second[name, rule].hex()}"])
+            assert got == ["ERR 3"], (name, rule, got)

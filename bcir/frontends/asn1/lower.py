@@ -609,7 +609,7 @@ class Lowerer:
         into opaque octets.
         """
         if node.object_class is not None:
-            declared = self._class(node.object_class)
+            declared, home = self._class_home(node.object_class)
             if declared is None:
                 raise Asn1SemanticError(
                     f"{label}: information object class {node.object_class!r} is "
@@ -633,7 +633,7 @@ class Lowerer:
                         f"{label}: {node.object_class}{node.field} is a value field with "
                         f"no declared type, so it has no encoding"
                     )
-                built = self._type(field.type, label)
+                built = home._type(field.type, label)
                 if table is not None and isinstance(built, Primitive):
                     # X.682 §10.6 b): a value field is restricted to its column. This rides
                     # on `table_values`, NOT `constraint` -- X.691 §10.3.4 makes a table
@@ -759,11 +759,18 @@ class Lowerer:
         """A class definition visible here: this module's, an imported module's, or one of
         X.681's useful classes. An alias the parser could not fill in (`POLICY ::= ATTRIBUTE`
         of an imported ATTRIBUTE) is the class it names, under its own name (X.681 9.1)."""
+        return self._class_home(name, _via)[0]
+
+    def _class_home(self, name: str, _via: tuple = ()):
+        """`_class`'s definition, with the lowerer of the module that wrote its fields: a value
+        field's declared type is a reference in THAT module (X.680 13.?, X.681 9.5) -- S1AP's
+        `&id ProtocolIE-ID` is written in S1AP-Containers, which imports ProtocolIE-ID; a module
+        that only imports the class need not import the field's type, and may not see it."""
         found = self.classes.get(name)
         if found is None and name not in _via:
             imported = self._imported_assignment(name, ast.ClassAssignment)
             if imported is not None:  # resolved in the module that defines it, aliases and all
-                return imported[1]._class(name, _via + (name,))
+                return imported[1]._class_home(name, _via + (name,))
         if found is None:
             from .parser import predefined_classes
 
@@ -773,9 +780,11 @@ class Lowerer:
                 raise Asn1SemanticError(
                     f"class {name} is defined in terms of itself: {' -> '.join(_via + (name,))}"
                 )
-            target = self._class(found.alias, _via + (name,))
-            return None if target is None else replace(target, name=name, alias=found.alias)
-        return found
+            target, home = self._class_home(found.alias, _via + (name,))
+            if target is None:
+                return None, self
+            return replace(target, name=name, alias=found.alias), home
+        return found, self
 
     def _bind(self, template, actuals, label: str) -> dict:
         """One binding per dummy, each checked against what its dummy stands for (§9.6)."""
@@ -1320,7 +1329,7 @@ class Lowerer:
         That asymmetry is §13.1's, not an implementation shortcut -- the columns of a class
         genuinely hold different kinds of thing.
         """
-        declared = self._class(class_name)
+        declared, home = self._class_home(class_name)
         by_name = {f.name: f for f in declared.fields} if declared else {}
         row: dict = {}
         for setting in settings:
@@ -1336,7 +1345,7 @@ class Lowerer:
                 row[setting.name] = self._type(setting.value, f"{label}.{setting.name}")
             else:
                 governor = (
-                    self._type(field.type, label)
+                    home._type(field.type, label)
                     if field is not None and field.type is not None
                     else None
                 )
@@ -1753,12 +1762,16 @@ class Lowerer:
             elif isinstance(node, ast.OpenTypeNode):
                 # `ANY` and `CLASS.&Type` are open; `CLASS.&id` is the type the class
                 # declared for that value field, as `_open_type` builds it.
-                declared = self._class(node.object_class) if node.object_class else None
+                declared, home = (
+                    self._class_home(node.object_class) if node.object_class else (None, self)
+                )
                 field = next(
                     (f for f in getattr(declared, "fields", ()) if f.name == node.field), None
                 )
                 if field is None or field.is_type_field or field.type is None:
                     return True
+                if home is not self:  # the field's type is a reference where the class is written
+                    return home._reads_as_choice_or_open(field.type, {}, seen)
                 node, dummies = field.type, {}
             elif isinstance(node, ast.PreLowered):
                 if node.kind != _TYPE or node.tag is not None:  # a tagged actual is tagged

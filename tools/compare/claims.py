@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""IF-9: the comparator harness's rows from both host classes, and what §4.3 lets them claim.
+
+`compare-harness` runs on x86-64 and aarch64 and prints every row to its log (`compare.table`).
+This reads those lines -- from a CI job's log, fetched through the GitHub API, or from files -- and
+writes the measurement record: for each (dataset, comparator, metric) the verdict on each host class,
+and the sentence `bcir.compare.stats.claim` allows, or the reason it allows none.
+
+Each comparator is held to the BCIR rule the harness paired it with (`ref=`): the dataset's smallest
+encoding, or for asn1c the same rule, whose octets are BCIR's own. BCIR's other rules are rows of the
+record, never comparators a claim names.
+
+Metrics: `size` (exact octets; BCIR's reference rule against the comparator), `decode` (decode and
+full consumption, timed as a whole process: the only metric §4.3's third condition admits for a time
+claim), and `encode` (inside the driver: recorded, never claimed).
+
+  claims.py --jobs X64_JOB_ID ARM64_JOB_ID --out docs/research/RECORD.md
+  claims.py --logs x64.log arm64.log --out RECORD.md
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from bcir.compare import stats  # noqa: E402
+
+_ROW = re.compile(
+    r"\brow (\S+) (\S+) size=(\d+|None) same=(True|False)(?: octets_equal=(True|False))? ref=(\S+)(.*)$"
+)
+_METRIC = re.compile(
+    r"(decode_process|encode)=([\d.]+)\[([\d.]+),([\d.]+)\] aa=\[([\d.]+),([\d.]+)\] (\S+)"
+)
+_REFUSED = re.compile(r"\brefused (\S+) (\S+) (.*)$")
+_VERDICT = re.compile(r"\bcompare: (\S+)(.*)$")
+
+
+def parse(text: str) -> dict:
+    """The rows, refusals and verdict a harness log holds."""
+    rows, refused, verdict = [], [], None
+    for line in text.splitlines():
+        m = _ROW.search(line)
+        if m:
+            ds, codec, size, same, octets, ref, rest = m.groups()
+            row = {"dataset": ds, "codec": codec, "size": None if size == "None" else int(size),
+                   "same_work": same == "True", "reference": ref,
+                   "octets_equal": None if octets is None else octets == "True"}  # fmt: skip
+            for metric, mean, low, high, alow, ahigh, v in _METRIC.findall(rest):
+                row[metric] = {"ratio": (float(mean), float(low), float(high)),
+                               "aa": (float(alow), float(ahigh)), "verdict": v}  # fmt: skip
+            rows.append(row)
+            continue
+        m = _REFUSED.search(line)
+        if m:
+            refused.append({"dataset": m.group(1), "codec": m.group(2), "reason": m.group(3)})
+            continue
+        m = _VERDICT.search(line)
+        if m and m.group(2).strip():
+            verdict = (m.group(1), m.group(2).strip())
+    return {"rows": rows, "refused": refused, "verdict": verdict}
+
+
+def stats_rows(parsed: dict, host: str) -> list:
+    """One host class's rows as `stats.Row`s: size against the dataset's reference, decode as a
+    whole process, encode inside the driver (never whole-process, so never claimable)."""
+    out = []
+    sizes = {(r["dataset"], r["codec"]): r["size"] for r in parsed["rows"]}
+    for r in parsed["rows"]:
+        if r["codec"] == r["reference"] or r["codec"].startswith("bcir-"):
+            continue  # BCIR's own rules are rows of the record, never a comparator a claim names
+        ref_size = sizes.get((r["dataset"], r["reference"]))
+        if ref_size and r["size"]:
+            out.append(stats.Row(r["dataset"], r["codec"], "size", host,
+                                 stats.size_verdict(ref_size, r["size"]), r["same_work"], False))  # fmt: skip
+        if "decode_process" in r:
+            out.append(stats.Row(r["dataset"], r["codec"], "decode", host,
+                                 r["decode_process"]["verdict"], r["same_work"], True))  # fmt: skip
+        if "encode" in r:
+            out.append(stats.Row(r["dataset"], r["codec"], "encode", host,
+                                 r["encode"]["verdict"], r["same_work"], False))  # fmt: skip
+    return out
+
+
+def _fetch(job: str) -> str:
+    done = subprocess.run(
+        ["gh", "api", f"repos/mecca-research/binary-correspondence-intermediate-representation/actions/jobs/{job}/logs"],
+        capture_output=True, text=True, timeout=300,
+    )  # fmt: skip
+    if done.returncode:
+        raise SystemExit(f"claims: FAIL cannot fetch job {job}: {done.stderr[-300:]}")
+    return done.stdout
+
+
+#: How a claim names BCIR's side: the generated codec of the rule the harness paired it with.
+RULES = {
+    "bcir-coer": "canonical OER",
+    "bcir-uper": "canonical unaligned PER",
+    "bcir-aper": "canonical aligned PER",
+    "bcir-der": "DER",
+}
+#: How a claim names its metric (§4.3's fourth condition: scoped).
+METRICS = {
+    "size": "encoded size",
+    "decode": "decode and full consumption, timed as a whole process",
+}
+
+
+def scoped(sentence: str, dataset: str, comparator: str, metric: str, rule: str) -> str:
+    """`stats.claim`'s sentence with BCIR's side named as the codec it measured -- the generated
+    codec of `rule` -- and the metric as it was measured, on both host classes."""
+    if rule not in RULES or metric not in METRICS:
+        raise SystemExit(
+            f"claims: FAIL a claim names no rule or metric it can scope: {rule} {metric}"
+        )
+    word = "smaller" if " smaller " in sentence else "faster"
+    return (
+        f"On the {dataset} workload, BCIR's generated {RULES[rule]} codec is {word} than "
+        f"{comparator} by {METRICS[metric]}, on x86-64 and on aarch64."
+    )
+
+
+_HEADER = """# IF-9 measurement record: {title}
+
+Generated by `tools/compare/claims.py` from {sources}; regenerate it with
+
+    python3 tools/compare/claims.py {how} --out <this file>
+
+**What was measured.** `tools/compare/compare.py` (IF-8) over the four datasets of the Rust
+serialization benchmark it pins, each comparator emitted from one neutral schema
+(`bcir/compare/schema.py`) and held to it: a row exists only where the comparator's output folds to
+the dataset's fold and writes its value tape back (same work, §4.3's first condition). `size` is the
+encoding's octets against BCIR's reference rule for the dataset (its smallest encoding; for asn1c,
+the same rule, whose octets equal BCIR's); `decode` is decode and full consumption timed as a whole
+process, in paired rounds with an A/A control (`bcir/compare/stats.py`); `encode` is timed inside
+the driver, so it is recorded and never claimed (§4.3's third condition). §4.2's selected-field
+access, a separate task, is not measured in this record.
+
+**Where.** GitHub's hosted `ubuntu-24.04` (x86-64) and `ubuntu-24.04-arm` (aarch64) runners:
+shared, virtualized, without performance counters. Every time here is a `ratio` row of this harness
+on those runners (TMSAO-4), and a row whose A/A control left its band says so instead of a verdict.
+
+**Losses written down in advance** (§4.3): FlatBuffers and Cap'n Proto do not decode, so they win
+access and may win decode-and-consume; unaligned PER loses time to octet-aligned rules where keys sit
+at bit offsets. The verdicts below state every loss beside the wins. "Superior" is claimed only when
+one encoding wins three of §4.2's five workloads on size and on time; this record holds one workload.
+
+"""
+
+
+def record(hosts: dict, sources: dict, title: str = "general serialization", how: str = "") -> str:
+    """The measurement record, as Markdown."""
+    rows = [row for host, parsed in hosts.items() for row in stats_rows(parsed, host)]
+    keys = sorted({(r.workload, r.comparator, r.metric) for r in rows})
+    refs = {
+        (r["dataset"], r["codec"]): r["reference"]
+        for parsed in hosts.values()
+        for r in parsed["rows"]
+    }
+    lines = [
+        "| Dataset | Comparator | Metric | x86-64 | aarch64 | §4.3 |",
+        "|---|---|---|---|---|---|",
+    ]
+    claims = []
+    for ds, comp, metric in keys:
+        per = {
+            r.host: r.verdict
+            for r in rows
+            if (r.workload, r.comparator, r.metric) == (ds, comp, metric)
+        }
+        sentence, why = stats.claim(rows, ds, comp, metric)
+        if sentence:
+            claims.append(scoped(sentence, ds, comp, metric, refs[ds, comp]))
+        lines.append(f"| {ds} | {comp} | {metric} | {per.get('x86-64', '-')} | {per.get('aarch64', '-')} | "
+                     f"{'claims' if sentence else why} |")  # fmt: skip
+    detail = []
+    for host, parsed in hosts.items():
+        detail.append(f"### {host} ({sources[host]})\n")
+        verdict = parsed["verdict"]
+        detail.append(
+            f"Harness verdict: `{verdict[0]} {verdict[1]}`\n" if verdict else "No verdict line.\n"
+        )
+        detail.append(
+            "| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] |"
+        )
+        detail.append("|---|---|---|---|---|---|---|---|")
+        for r in parsed["rows"]:
+            d, e = r.get("decode_process"), r.get("encode")
+            dtxt = f"{d['ratio'][0]:.3f} [{d['ratio'][1]:.3f}, {d['ratio'][2]:.3f}]" if d else "-"
+            atxt = f"[{d['aa'][0]:.3f}, {d['aa'][1]:.3f}]" if d else "-"
+            etxt = f"{e['ratio'][0]:.3f} [{e['ratio'][1]:.3f}, {e['ratio'][2]:.3f}]" if e else "-"
+            same = "yes" if r["same_work"] else "NO"
+            if r["octets_equal"] is not None:
+                same += ", octets = BCIR's" if r["octets_equal"] else ", octets DIFFER"
+            detail.append(
+                f"| {r['dataset']} | {r['codec']} | {r['size']} | {same} | {r['reference']} | {dtxt} | {atxt} | {etxt} |"
+            )
+        for r in parsed["refused"]:
+            detail.append(f"\nRefused: {r['dataset']} / {r['codec']} — {r['reason']}")
+        detail.append("")
+    names = ", ".join(f"{h}: {sources[h]}" for h in hosts)
+    return (
+        _HEADER.format(title=title, sources=names, how=how or "--logs X64.log ARM64.log")
+        + "## Claims\n\n"
+        + (
+            "\n".join(f"- {c}" for c in claims)
+            if claims
+            else "None: no row met every condition of §4.3."
+        )
+        + "\n\n## Verdicts by host class\n\n"
+        + "\n".join(lines)
+        + "\n\n## Rows\n\n"
+        + "\n".join(detail)
+        + "\n"
+    )
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--jobs", nargs=2, metavar=("X64", "ARM64"))
+    src.add_argument("--logs", nargs=2, metavar=("X64", "ARM64"))
+    ap.add_argument("--out")
+    ap.add_argument("--title", default="general serialization")
+    args = ap.parse_args(argv)
+    names = ("x86-64", "aarch64")
+    if args.jobs:
+        texts = {h: _fetch(j) for h, j in zip(names, args.jobs)}
+        sources = {h: f"CI job {j}" for h, j in zip(names, args.jobs)}
+    else:
+        texts = {
+            h: open(p, encoding="utf-8", errors="replace").read() for h, p in zip(names, args.logs)
+        }
+        sources = {h: os.path.basename(p) for h, p in zip(names, args.logs)}
+    hosts = {h: parse(t) for h, t in texts.items()}
+    empty = [h for h, p in hosts.items() if not p["rows"]]
+    if empty:
+        print(f"claims: INVALID-VACUOUS no rows from {', '.join(empty)}")
+        return 1
+    how = f"--jobs {' '.join(args.jobs)}" if args.jobs else ""
+    text = record(hosts, sources, args.title, how)
+    if args.out:
+        with open(args.out, "w", newline="\n") as fh:
+            fh.write(text)
+    claimed = text.split("## Claims")[1].split("## Verdicts")[0].count("\n- ")
+    print(f"claims: PASS rows={sum(len(p['rows']) for p in hosts.values())} claims={claimed}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

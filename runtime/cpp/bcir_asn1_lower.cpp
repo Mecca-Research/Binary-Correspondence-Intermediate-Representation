@@ -1347,7 +1347,7 @@ class Lowerer : public Obj {
   // `_open_type`: `ANY [DEFINED BY x]` and `CLASS.&field` (X.681 14, 15).
   const Ty *open_type(const LNode *x, std::string_view label) {
     if (x->h2) {
-      const LNode *declared = class_(x->s2);
+      auto [declared, home] = class_home(x->s2);
       if (!declared)
         refuse(cat(m_, {label, ": information object class ", repr_of(x->s2, m_),
                         " is referenced but never defined in this module"}));
@@ -1365,7 +1365,7 @@ class Lowerer : public Obj {
         }
         if (!field->c1)
           refuse(cat(m_, {label, ": ", x->s2, x->s3, " is a value field with no declared type, so it has no encoding"}));
-        const Ty *built = type(field->c1, label);
+        const Ty *built = home->type(field->c1, label);
         if (table && built->k == TK::Primitive) {
           // X.682 10.6 b): a value field restricted to its column, on `table_values`, never `constraint`
           V<Cell> column(m_);
@@ -1506,7 +1506,11 @@ class Lowerer : public Obj {
 
   // `_class`: a class definition visible here -- this module's, an imported module's, or one of X.681's useful
   // classes; an alias the parser could not fill in is the class it names, under its own name (X.681 9.1).
-  const LNode *class_(std::string_view name, const V<S> *via = nullptr) {
+  const LNode *class_(std::string_view name, const V<S> *via = nullptr) { return class_home(name, via).first; }
+
+  // `_class_home`: `class_`'s definition with the lowerer of the module that wrote its fields -- a value field's
+  // declared type is a reference in that module (S1AP's `&id ProtocolIE-ID`, written in S1AP-Containers).
+  std::pair<const LNode *, Lowerer *> class_home(std::string_view name, const V<S> *via = nullptr) {
     auto in_via = [&](std::string_view n) {
       if (via)
         for (const S &v : *via)
@@ -1524,7 +1528,7 @@ class Lowerer : public Obj {
     const LNode *found = own ? *own : nullptr;
     if (!found && !in_via(name)) {
       std::pair<const LNode *, Lowerer *> imp = imported_assignment(name, A::ClassAssignment);
-      if (imp.first) return imp.second->class_(name, extended(name));
+      if (imp.first) return imp.second->class_home(name, extended(name));
     }
     if (!found) {
       const LNode *const *p = run_.predefined.find(name);
@@ -1541,15 +1545,15 @@ class Lowerer : public Obj {
         msg += name;
         refuse(std::move(msg));
       }
-      const LNode *target = class_(found->s2, extended(name));
-      if (!target) return nullptr;
-      LNode *copy = copy_node(target, run_.pool);
+      std::pair<const LNode *, Lowerer *> target = class_home(found->s2, extended(name));
+      if (!target.first) return {nullptr, this};
+      LNode *copy = copy_node(target.first, run_.pool);
       copy->s = name;
       copy->s2 = found->s2;
       copy->h2 = true;
-      return copy;
+      return {copy, target.second};
     }
-    return found;
+    return {found, this};
   }
   struct VS : Obj, V<S> {
     explicit VS(Mem *m) : V<S>(m) {}
@@ -2403,7 +2407,7 @@ class Lowerer : public Obj {
 
   // `_row`: one row of the associated table, field name -> cell (X.681 13.4 a)).
   const Row *row(const V<LNode *> &settings, std::string_view class_name, std::string_view label) {
-    const LNode *declared = class_(class_name);
+    auto [declared, home] = class_home(class_name);
     Row *r = run_.pool.make<Row>(m_);
     for (const LNode *setting : settings) {
       const LNode *field = nullptr;  // `by_name`: a dict, a field named twice is the later one
@@ -2416,7 +2420,7 @@ class Lowerer : public Obj {
       if (is_type) {
         r->set(setting->s, Cell{type(value, cat(m_, {label, ".", setting->s})), nullptr});
       } else {
-        const Ty *governor = field && field->c1 ? type(field->c1, label) : nullptr;
+        const Ty *governor = field && field->c1 ? home->type(field->c1, label) : nullptr;
         r->set(setting->s, Cell{nullptr, this->value(value, governor, cat(m_, {label, ".", setting->s}))});
       }
     }
@@ -2910,7 +2914,8 @@ class Lowerer : public Obj {
       } else if (x->k == A::ChoiceType) {
         return true;
       } else if (x->k == A::OpenTypeNode) {
-        const LNode *declared = x->h2 ? class_(x->s2) : nullptr;
+        std::pair<const LNode *, Lowerer *> home = x->h2 ? class_home(x->s2) : std::pair<const LNode *, Lowerer *>{nullptr, this};
+        const LNode *declared = home.first;
         const LNode *field = nullptr;
         if (declared)
           for (const LNode *f : declared->l1)
@@ -2919,6 +2924,7 @@ class Lowerer : public Obj {
               break;
             }
         if (!field || field->f1 || !field->c1) return true;
+        if (home.second != this) return home.second->reads_as_choice_or_open(field->c1, none, seen);
         x = field->c1;
         dummies = &none;
       } else if (x->k == A::PreLowered) {

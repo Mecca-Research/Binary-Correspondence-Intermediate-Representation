@@ -289,6 +289,47 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-9a: the general-serialization record, and what a telecom workload needs first**
+  (`tools/compare/claims.py`, `bcir/asn1/cgen.py`, `bcir/frontends/asn1/lower.py`,
+  `runtime/cpp/bcir_asn1_lower.cpp`).
+  - **The record.** `claims.py` reads the `row` lines both `compare-harness` jobs print and writes
+    [`research/BCIR_IF9_GENERAL_SERIALIZATION_2026-12-20.md`](research/BCIR_IF9_GENERAL_SERIALIZATION_2026-12-20.md):
+    a verdict per dataset, comparator, metric and host class, and a sentence only where §4.3's
+    rule (`stats.claim`) allows one. A sentence names the dataset, BCIR's generated codec of the
+    rule the comparator was paired with, the comparator, and the metric as it was measured. The
+    record holds 53 such claims, each resolved the same way on x86-64 and aarch64.
+  - **The losses sit beside the wins.**
+    - FlatBuffers and Cap'n Proto decode and consume faster wherever both hosts resolve, as §4.3
+      expected.
+    - Protocol Buffers and XDR decode mesh faster.
+    - aarch64's A/A control leaves its band on the smaller datasets, and the record says so instead
+      of giving a verdict.
+    - Selected-field access is not measured.
+  - **The telecom workload: which module.** asn1c's examples carry 3GPP modules. RRC 7.1.0 says
+    "further use is strictly prohibited", so it is not used. S1AP 14.4.0 (TS 36.413) and nine real
+    APER captures from nextepc are read from asn1c's pinned checkout and never vendored.
+  - **Three things stood between S1AP and cgen:**
+    - **Class field types were resolved in the wrong module** (X.681 9.5). The front end resolved a
+      class's value-field type in the module that uses the class, not the one that defines it.
+      S1AP-PDU-Contents never imports ProtocolIE-ID. Fixed on both rails (`_class_home`). The
+      census holds on all 62 modules.
+    - **cgen carried every open type as octets.** A table-constrained open type keyed by INTEGER
+      siblings now decodes into `<field>_sel` and `<field>_val` exactly where the oracle resolves
+      it. Octets the selected type does not decode stay octets, and the attempt gives back its
+      arena. An encoder handed the contained value writes the oracle's octets. DER carries the TLV
+      and refuses a contained value.
+    - **cgen refused every extensible SIZE under PER** (X.691 16.6, 17.3, 20.4, 30.4), and every
+      3GPP module uses one. It is now built for BIT STRING, OCTET STRING, known-multiplier strings
+      and SEQUENCE OF, and held to the oracle inside and outside the root, with the second spelling
+      refused. COER's SEQUENCE OF no longer refuses one either, since OER does not see it.
+  - **Found on the way by ASan.** PER open types copied their encoding back over itself with
+    `memcpy`, and the ranges overlap past `P_open_gap`'s 24 octets. That is undefined for every
+    longer open type, extension additions included. It is now a `memmove`, and the contained-type
+    test holds it under the sanitizers.
+  - **Where S1AP stands.** cgen generates the whole S1AP-PDU for APER: 3.5 MB of C that compiles
+    under `-Werror`. All nine captures decode with their procedure resolved and re-encode octet for
+    octet under ASan and UBSan. Faults: `telecom.json` (27, all RED) and five more in
+    `compare.json`.
 - **2026-12-20 — IF-8c: asn1c, the other ASN.1 compiler, octet for octet** (`bcir/compare/drivers.py`,
   `tools/compare/compare.py`).
   - **asn1c** (the maintained fork, BSD-2-Clause) compiles the same module BCIR compiles. It runs on

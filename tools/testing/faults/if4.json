@@ -169,8 +169,8 @@
       "label": "IF4-C2 cgen's list checks reading 11.9's pair, which forgets 64K",
       "expects": "test_cgens_codecs_hold_a_size_at_or_past_64k_too",
       "path": "bcir/asn1/cgen.py",
-      "old": "        return _size_root(c.asn1)[1]\n",
-      "new": "        return _size_root(c.asn1)[1] if False else None\n"
+      "old": "        return None if self._size_mode.get(id(c)) == \"ext\" else _size_root(c.asn1)[1]\n",
+      "new": "        return None\n"
     },
     {
       "label": "IF4-G1 cgen's OID check taking a leading 0x80 group",
@@ -316,8 +316,8 @@
       "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "                if (mm.name in value or mm.default) and mm.kind.kind != \"null\":\n",
-      "new": "                if mm.name in value and mm.kind.kind != \"null\":\n"
+      "old": "                elif (mm.name in value or mm.default) and mm.kind.kind != \"null\":\n",
+      "new": "                elif mm.name in value and mm.kind.kind != \"null\":\n"
     },
     {
       "label": "IF4-D5 cgen comparing a BOOLEAN DEFAULT as a number",
