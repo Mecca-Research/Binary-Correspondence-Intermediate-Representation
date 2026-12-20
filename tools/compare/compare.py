@@ -16,8 +16,9 @@ into the fold `bcir.compare.schema.fold` defines and written back as a tape, and
 dataset's -- the fold on every timed decode, the tape once. A codec the census below says refuses a
 dataset must refuse it, by its own status, and nothing else may refuse.
 
-Each timed row is paired: a round runs BCIR's reference rule (its smallest encoding of the dataset),
-the comparator and the reference again (the A/A control), alternating the order between rounds, and
+Each timed row is paired: a round runs BCIR's reference rule (its smallest encoding of the dataset,
+or for asn1c the same rule, whose octets are asn1c's), the comparator and the reference again (the
+A/A control), alternating the order between rounds, and
 `bcir.compare.stats` turns the rounds into a geometric-mean ratio with a 95% interval and a verdict.
 The decode is timed as a whole process (read the encoding, decode and consume it), the encode inside
 the driver; sizes are exact.
@@ -71,17 +72,33 @@ CODECS = {
     "protobuf": ("protobuf",), "flatbuffers": ("flatbuffers",), "capnp": ("capnproto",),
     "msgpack": ("msgpack-c",), "cbor": ("tinycbor",), "xdr": ("rpcsvc-proto", "libtirpc"),
     "yyjson": ("yyjson",), "simdjson": ("simdjson", "yyjson"),
+    "asn1c-coer": ("asn1c",), "asn1c-uper": ("asn1c",), "asn1c-aper": ("asn1c",), "asn1c-der": ("asn1c",),
 }  # fmt: skip
 #: What a codec refuses, by dataset, and the status it refuses with. A refusal outside this census
 #: fails the gate; so does a census entry no codec reaches any more.
+_U64_PER = "encode status 1: asn1c's PER encoder refuses INTEGER (0..18446744073709551615), log's u64, a range its PER arithmetic does not hold"
+_UPER_DECODE = ("decode status 1: asn1c's unaligned PER decoder refuses its own encoding -- on mk48 octet for octet "
+                "BCIR's canonical one; a bisection reads 200 updates and refuses 201, whichever 201")  # fmt: skip
 CENSUS = {
     ("mesh", "bcir-uper"): "encode status 5: a count past 16K takes X.691 11.9.3.8's fragmentation, which cgen does not build",
     ("mesh", "bcir-aper"): "encode status 5: a count past 16K takes X.691 11.9.3.8's fragmentation, which cgen does not build",
+    ("log", "asn1c-uper"): _U64_PER,
+    ("log", "asn1c-aper"): _U64_PER,
+    ("mesh", "asn1c-uper"): _UPER_DECODE,
+    ("minecraft_savedata", "asn1c-uper"): _UPER_DECODE,
+    ("mk48", "asn1c-uper"): _UPER_DECODE,
 }  # fmt: skip
 #: simdjson parses only: its driver writes with yyjson, so no encode time is simdjson's.
 DECODE_ONLY = frozenset({"simdjson"})
 #: What a run must have examined before PASS means anything (L2).
-FLOORS = {"datasets": 4, "codecs": 12, "same-work": 46, "refused": 2, "timed": 40}
+FLOORS = {
+    "datasets": 4,
+    "codecs": 16,
+    "same-work": 57,
+    "refused": 7,
+    "timed": 50,
+    "octets-equal": 10,
+}
 
 CFLAGS = ["-O2", "-DNDEBUG"]
 
@@ -299,6 +316,13 @@ def _build_one(work: str, name: str, log: str) -> dict:
             _check(_run(["./configure"], cwd=root, log=log), "configure rpcsvc-proto")
             _check(_run(["make", "-j", _jobs()], cwd=root, log=log), "make rpcsvc-proto")
         return {"tool": tool, "libs": []}
+    if name == "asn1c":
+        tool = os.path.join(src, "asn1c", "asn1c")
+        if not os.path.exists(tool):
+            _check(_run(["autoreconf", "-iv"], cwd=src, log=log), "autoreconf asn1c")
+            _check(_run(["./configure"], cwd=src, log=log), "configure asn1c")
+            _check(_run(["make", "-j", _jobs()], cwd=src, timeout=7200, log=log), "make asn1c")
+        return {"tool": tool, "skeletons": os.path.join(src, "skeletons"), "libs": []}
     if name == "libtirpc":
         root = next(iter(glob.glob(os.path.join(src, "libtirpc-*"))), None)
         if root is None:
@@ -407,6 +431,8 @@ def compile_driver(work: str, dataset: str, codec: str, built: dict, log: str) -
     incs = [f"-I{p}" for b in need for p in b.get("inc", [])]
     libs = [p for b in need for p in b.get("libs", [])]
     srcs = [p for b in need for p in b.get("srcs", [])]
+    if codec.startswith("asn1c-"):
+        return _asn1c_driver(work, dataset, codec, need[0], log)
     if codec == "protobuf":
         text, files = drivers.protobuf_source(dataset)
         _write(d, {"driver.cc": text, **files})
@@ -508,6 +534,43 @@ def compile_driver(work: str, dataset: str, codec: str, built: dict, log: str) -
     return exe
 
 
+def _asn1c_driver(work: str, dataset: str, codec: str, b: dict, log: str) -> str:
+    """asn1c's driver for one rule: the module compiled by asn1c once per dataset (its generated
+    code and skeletons archived), the rule's driver linked against it."""
+    lib_dir = os.path.join(work, "drivers", dataset, "asn1c-lib")
+    lib = os.path.join(lib_dir, "libasn1c.a")
+    files = {f"{dataset}.asn1": drivers.idl.asn1("RSB", drivers.s.DATASETS[dataset])}
+    cc = os.environ.get("CC", "cc")
+    if not os.path.exists(lib):
+        shutil.rmtree(lib_dir, ignore_errors=True)
+        gen = os.path.join(lib_dir, "gen")
+        os.makedirs(gen)
+        _write(lib_dir, files)
+        _check(_run([b["tool"], "-S", b["skeletons"], "-D", gen, "-fcompound-names", "-no-gen-example",
+                     os.path.join(lib_dir, f"{dataset}.asn1")], log=log), f"asn1c {dataset}")  # fmt: skip
+        objs = []
+        for unit in sorted(glob.glob(os.path.join(gen, "*.c"))):
+            obj = unit[:-2] + ".o"
+            _check(
+                _run([cc, *CFLAGS, "-std=gnu11", "-w", "-I", gen, "-c", unit, "-o", obj], log=log),
+                f"compile {unit}",
+            )
+            objs.append(obj)
+        _check(_run(["ar", "rcs", lib, *objs], log=log), "ar asn1c")
+    text, _files = drivers.asn1c_source(
+        dataset, drivers.asn1c_pointers(os.path.join(lib_dir, "gen"))
+    )
+    d = os.path.join(work, "drivers", dataset, codec)
+    shutil.rmtree(d, ignore_errors=True)
+    _write(d, {"driver.c": text})
+    rule = [r for r, _ in drivers.ASN1C_RULES].index(codec[6:])
+    exe = os.path.join(d, "driver")
+    cmd = [cc, *CFLAGS, "-std=gnu11", f"-DASN1C_RULE={rule}", "-I", os.path.join(REPO_ROOT, "tools", "compare"),
+           "-I", os.path.join(lib_dir, "gen"), os.path.join(d, "driver.c"), lib, "-lm", "-o", exe]  # fmt: skip
+    _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+    return exe
+
+
 def _driver(exe: str, args: list, timeout: int = 1800) -> dict:
     """One driver call's JSON line; `{"error": ...}` for any failure, never a traceback."""
     try:
@@ -572,6 +635,9 @@ def run(
                 refused.append({"dataset": ds, "codec": codec, "reason": f"encode {enc}"})
                 continue
             check = _driver(exe, ["verify", os.path.join(d, "enc"), os.path.join(d, "tape")])
+            if "error" in check:
+                refused.append({"dataset": ds, "codec": codec, "reason": f"decode {check}"})
+                continue
             same = (
                 "error" not in check
                 and check.get("fold") == want
@@ -587,17 +653,27 @@ def run(
             }  # fmt: skip
             rows.append(row)
             per[codec] = {"exe": exe, "enc": os.path.join(d, "enc"), "row": row}
+        # another ASN.1 compiler's canonical octets are BCIR's, or one of the two is wrong
+        for codec, entry in per.items():
+            twin = "bcir-" + codec[6:] if codec.startswith("asn1c-") else None
+            if twin in per:
+                entry["row"]["octets_equal"] = (
+                    open(entry["enc"], "rb").read() == open(per[twin]["enc"], "rb").read()
+                )
         # the reference: BCIR's smallest encoding of the dataset
         bcir = [c for c in per if c.startswith("bcir-") and per[c]["row"]["same_work"]]
         if not bcir:
             continue
         ref = min(bcir, key=lambda c: (per[c]["row"]["size"], c))
         for codec, entry in per.items():
-            entry["row"]["reference"] = ref
-            if codec == ref or not entry["row"]["same_work"]:
+            # asn1c is timed against BCIR on its own rule: the octets are one, so only the code differs
+            twin = "bcir-" + codec[6:] if codec.startswith("asn1c-") else None
+            pair = twin if twin in per and per[twin]["row"]["same_work"] else ref
+            entry["row"]["reference"] = pair
+            if codec == pair or not entry["row"]["same_work"]:
                 continue
             entry["row"]["timing"] = _pair(
-                per[ref], entry, codec in DECODE_ONLY, tape, rounds, target_ms
+                per[pair], entry, codec in DECODE_ONLY, tape, rounds, target_ms
             )
     return {"rows": rows, "refused": refused, "unavailable": unavailable}
 
@@ -686,6 +762,10 @@ def verdict(report: dict, require: bool) -> tuple[str, list]:
             problems.append(
                 f"{row['dataset']}/{row['codec']}: decoded other values (fold {row.get('fold')})"
             )
+        if row.get("octets_equal") is False:
+            problems.append(
+                f"{row['dataset']}/{row['codec']}: its canonical octets differ from BCIR's on the same rule"
+            )
         timing = row.get("timing", {})
         if "error" in timing:
             problems.append(f"{row['dataset']}/{row['codec']}: {timing['error']}")
@@ -695,6 +775,7 @@ def verdict(report: dict, require: bool) -> tuple[str, list]:
         "same-work": sum(1 for r in rows if r.get("same_work")),
         "refused": len(refused),
         "timed": sum(1 for r in rows if "decode_process" in r.get("timing", {})),
+        "octets-equal": sum(1 for r in rows if r.get("octets_equal")),
     }
     report["counts"] = counts
     short = {k: (counts[k], v) for k, v in FLOORS.items() if counts[k] < v}
@@ -705,6 +786,30 @@ def verdict(report: dict, require: bool) -> tuple[str, list]:
             f"{k}: {got} examined, the floor is {floor}" for k, (got, floor) in short.items()
         ]
     return "PASS", []
+
+
+def table(report: dict) -> list:
+    """The report's rows as lines a CI log keeps: the measurement record IF-9 reads, since a job's
+    log is readable where its artifacts may not be."""
+    out = []
+    for r in report.get("rows", []):
+        t = r.get("timing", {})
+        line = [f"row {r['dataset']} {r['codec']} size={r.get('size')} same={r.get('same_work')}"]
+        if "octets_equal" in r:
+            line.append(f"octets_equal={r['octets_equal']}")
+        line.append(f"ref={r.get('reference')}")
+        for metric in ("decode_process", "encode"):
+            m = t.get(metric)
+            if m and "ratio" in m:
+                mean, low, high = m["ratio"]
+                amean, alow, ahigh = m["aa"]
+                line.append(
+                    f"{metric}={mean:.4f}[{low:.4f},{high:.4f}] aa=[{alow:.4f},{ahigh:.4f}] {m['verdict']}"
+                )
+        out.append(" ".join(line))
+    for r in report.get("refused", []):
+        out.append(f"refused {r['dataset']} {r['codec']} {r['reason'][:160]}")
+    return out
 
 
 def _host() -> dict:
@@ -787,6 +892,8 @@ def main(argv=None) -> int:
             json.dump(report, fh, indent=1, sort_keys=True)
             fh.write("\n")
     counts = report.get("counts", {})
+    for line in table(report):
+        print(line)
     print(f"compare: {result} " + " ".join(f"{k}={v}" for k, v in counts.items()))
     for line in why[:20]:
         print(f"  {line}")

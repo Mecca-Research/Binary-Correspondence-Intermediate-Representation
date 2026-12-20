@@ -12,6 +12,7 @@
   "bcir.tests.test_compare:test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
   "bcir.tests.test_compare:test_the_harness_holds_the_census_and_its_floors",
   "bcir.tests.test_compare:test_the_harness_measures_only_the_tapes_it_pins",
+  "bcir.tests.test_compare:test_asn1cs_pointer_members_are_read_from_its_headers",
   "bcir.tests.test_compare:test_ci_runs_the_comparator_harness"
  ],
  "faults": [
@@ -167,6 +168,27 @@
    "old": "                f.append(f\"  h = dr_fold(h, x->has_{m.field});\\n  if (x->has_{m.field}) {{\\n\")\n",
    "new": "                f.append(f\"  if (x->has_{m.field}) {{\\n\")\n",
    "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-24 asn1c's canonical octets passed unequal to BCIR's",
+   "old": "        if row.get(\"octets_equal\") is False:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-25 asn1c's pointer members left unread",
+   "old": "                found.add((name, member))\n",
+   "new": "                pass\n",
+   "expects": "test_asn1cs_pointer_members_are_read_from_its_headers",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-26 a member asn1c holds by pointer built in place",
+   "old": "            if not isinstance(ft, s.Opt) and (t.name, idl.asn1_name(name)) in pointers:\n",
+   "new": "            if False:\n",
+   "expects": "test_asn1cs_pointer_members_are_read_from_its_headers",
    "path": "bcir/compare/drivers.py"
   },
   {

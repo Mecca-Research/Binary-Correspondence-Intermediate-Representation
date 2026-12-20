@@ -289,6 +289,30 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-8c: asn1c, the other ASN.1 compiler, octet for octet** (`bcir/compare/drivers.py`,
+  `tools/compare/compare.py`).
+  - **asn1c** (the maintained fork, BSD-2-Clause) compiles the same module BCIR compiles. It runs on
+    canonical OER, unaligned and aligned canonical PER, and DER. The harness compares its octets with
+    BCIR's on the same rule, and they are equal on every row where both encode. That is 10 rows:
+    COER and DER on all four datasets, and APER on minecraft and mk48, IF-8a's IEEE and DER REALs
+    included. An independent compiler confirms BCIR's encoders.
+  - **asn1c's own limits, recorded in the census, not counted against it silently.**
+    - Its PER encoder refuses `INTEGER (0..18446744073709551615)` (log's u64) on both PER rules.
+    - Its unaligned PER decoder refuses its own encoding of mesh, minecraft and mk48. On mk48 that
+      encoding is octet for octet BCIR's canonical one. A bisection reads 200 updates and refuses
+      201, whichever 201 they are.
+    - Its COER and DER decoders keep TRUE as its octet, 0xFF, in a `BOOLEAN_t`, where APER keeps 1.
+      Both are TRUE in C, and the driver reads them so.
+  - **asn1c holds some mandatory members by pointer** (`struct Entity *e1`) by rules of its own.
+    The driver reads which from the headers asn1c writes (`asn1c_pointers`) rather than predict
+    them.
+  - **asn1scc is not built.** It allocates statically, so it needs a SIZE bound on every list and
+    string. That is another schema, and PER's octets with it; BCIR would have to run that schema too
+    for a fair row. Its release is an x86-64 .NET bundle, and running that downloaded binary was not
+    permitted in this session. It remains IF-8's open comparator.
+  - The harness prints every row to the job's log as well, since a CI log is readable where its
+    artifacts may not be.
+  - **Faults.** `compare.json` (26).
 - **2026-12-19 — IF-8b: the comparator harness** (`bcir/compare/`, `tools/compare/`; CI `compare-harness`
   on x86-64 and aarch64).
   - **The values.** The four datasets of the Rust serialization benchmark (log, mesh, minecraft save

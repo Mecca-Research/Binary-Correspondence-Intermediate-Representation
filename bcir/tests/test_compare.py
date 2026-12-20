@@ -247,6 +247,24 @@ def test_every_comparators_schema_and_driver_is_emitted_for_every_dataset():
             assert "dr_main" in text and "fold_" in text, (emit.__name__, name)
         for reader in ("yyjson", "simdjson"):
             assert "jr_f_" in drivers.json_source(name, reader)[0]
+        assert "asn_decode" in drivers.asn1c_source(name)[0]
+
+
+def test_asn1cs_pointer_members_are_read_from_its_headers():
+    """asn1c holds an OPTIONAL member, and a mandatory one it chose to reference, by pointer; the
+    driver allocates exactly those, read from the headers asn1c wrote (`asn1c_pointers`)."""
+    header = (
+        "typedef struct Vehicle {\n\tVehicleE0Array_t\t e0;\n\tstruct Entity\t*e1;\n"
+        "\tasn_struct_ctx_t _asn_ctx;\n} Vehicle_t;\n"
+        "typedef struct Contact {\n\tlong\t damage;\n\tEntityType_t\t*entityType;\t/* OPTIONAL */\n"
+        "} Contact_t;\n"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "x.h"), "w", newline="\n") as fh:
+            fh.write(header)
+        assert drivers.asn1c_pointers(tmp) == {("Vehicle", "e1"), ("Contact", "entityType")}
+    text, _files = drivers.asn1c_source("minecraft_savedata", frozenset({("Vehicle", "e1")}))
+    assert "x->e1 = dr_alloc(1, sizeof *x->e1);" in text
 
 
 def _asn1_value(t, v):
@@ -331,6 +349,10 @@ def test_the_harness_holds_the_census_and_its_floors():
     def good():
         rows = [{"dataset": d, "codec": c, "same_work": True, "timing": {"decode_process": {}}}
                 for d in compare.TAPES for c in compare.CODECS if (d, c) not in compare.CENSUS]  # fmt: skip
+        for row in rows:
+            twin = "bcir-" + row["codec"][6:]
+            if row["codec"].startswith("asn1c-") and (row["dataset"], twin) not in compare.CENSUS:
+                row["octets_equal"] = True
         refused = [
             {"dataset": d, "codec": c, "reason": "encode status 5"} for d, c in compare.CENSUS
         ]
@@ -341,7 +363,9 @@ def test_the_harness_holds_the_census_and_its_floors():
     report["refused"].append({"dataset": "log", "codec": "protobuf", "reason": "x"})
     assert compare.verdict(report, True)[0] == "FAIL"
     report = good()
-    report["refused"].pop()
+    report["refused"] = [
+        r for r in report["refused"] if (r["dataset"], r["codec"]) != ("mesh", "bcir-aper")
+    ]
     report["rows"].append({"dataset": "mesh", "codec": "bcir-aper", "same_work": True})
     assert compare.verdict(report, True)[0] == "FAIL"
     report = good()
@@ -350,6 +374,12 @@ def test_the_harness_holds_the_census_and_its_floors():
     report = good()
     report["rows"] = report["rows"][:10]
     assert compare.verdict(report, True)[0] == "INVALID-VACUOUS"
+    report = good()
+    next(r for r in report["rows"] if "octets_equal" in r)["octets_equal"] = False
+    assert compare.verdict(report, True)[0] == "FAIL"  # asn1c's canonical octets are BCIR's
+    assert any(
+        line.startswith("row ") and "octets_equal=True" in line for line in compare.table(good())
+    )
     report = good()
     report["unavailable"] = [{"dataset": "log", "codec": "capnp", "missing": ["capnproto"]}]
     assert compare.verdict(report, False)[0] == "UNAVAILABLE-SKIPPED"

@@ -1653,7 +1653,7 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 install -y --no-install-recommends cmake make pkg-config
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 install -y --no-install-recommends cmake make pkg-config autoconf automake libtool flex bison
           if ! command -v cargo >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf -o "$RUNNER_TEMP/rustup.sh" https://sh.rustup.rs
             sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal

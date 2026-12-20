@@ -1902,3 +1902,226 @@ int main(int argc, char **argv) {{
 }}
 """
     return driver, cs.files()
+
+
+# --- asn1c: the same ASN.1 module, compiled by another ASN.1 compiler -------------------------------
+
+#: asn1c's transfer syntaxes for the rules BCIR builds, encoding and decoding: each a canonical rule,
+#: so asn1c's octets and BCIR's must be equal (the harness compares them).
+ASN1C_RULES = (
+    ("coer", "ATS_CANONICAL_OER"),
+    ("uper", "ATS_UNALIGNED_CANONICAL_PER"),
+    ("aper", "ATS_ALIGNED_CANONICAL_PER"),
+    ("der", "ATS_DER"),
+)
+#: The scalars asn1c holds natively (`long`, or `unsigned long` past 2^31): a 64-bit range is its
+#: bignum `INTEGER_t`, written and read through asn1c's own conversions.
+_ASN1C_WIDE = frozenset({"u64", "i64"})
+
+
+def asn1c_pointers(gen_dir: str) -> frozenset:
+    """The (type, member) pairs asn1c's generated headers hold by pointer: every OPTIONAL member,
+    and a mandatory one asn1c chose to reference (`struct Entity *e1`), which it decides by rules
+    of its own -- so they are read from what it wrote rather than predicted."""
+    import glob
+    import os
+    import re
+
+    found = set()
+    for header in glob.glob(os.path.join(gen_dir, "*.h")):
+        text = open(header, encoding="utf-8", errors="replace").read()
+        for name, body in re.findall(r"typedef struct (\w+) \{(.*?)\} \1_t;", text, re.S):
+            for member in re.findall(r"^\s*(?:struct\s+)?\w+\s*\*\s*(\w+);", body, re.M):
+                found.add((name, member))
+    return frozenset(found)
+
+
+def asn1c_source(dataset: str, pointers: frozenset = frozenset()) -> tuple[str, dict]:
+    """The asn1c driver for `dataset` over the ASN.1 module BCIR compiles (`ASN1C_RULE` picks the
+    rule at build time): its value built from the tape into asn1c's structs, `asn_encode_to_buffer`
+    and `asn_decode` (the previous value freed first, inside the timed call, as asn1c allocates).
+    `pointers` names the mandatory members asn1c holds by pointer (`asn1c_pointers`)."""
+    root = s.DATASETS[dataset]
+    fresh = _Counter()
+    funcs: list[str] = []
+    done: set = set()
+
+    def build(t, lv: str) -> str:
+        if isinstance(t, s.Scalar):
+            if t.name in _ASN1C_WIDE:
+                fn = "asn_umax2INTEGER" if t.name.startswith("u") else "asn_imax2INTEGER"
+                return f"  if ({fn}(&{lv}, {_read_scalar(t.name)})) r->bad = 1;\n"
+            return f"  {lv} = {_read_scalar(t.name)};\n"
+        if isinstance(t, s.Enum):
+            return f"  {lv} = (long)dr_u32(r);\n"
+        if isinstance(t, (s.Text, s.Octets)):
+            return f"  {{ size_t n; const uint8_t *p = dr_bytes(r, &n); {lv}.buf = (uint8_t *)p; {lv}.size = n; }}\n"
+        if isinstance(t, s.Struct):
+            ensure(t)
+            return f"  build_{t.name}(r, &{lv});\n"
+        if isinstance(t, (s.List, s.Array)):
+            i = fresh()
+            count = f"{t.n}u" if isinstance(t, s.Array) else "dr_u32(r)"
+            return (
+                f"  {{ uint32_t {i}n = {count};\n"
+                f"  {lv}.list.array = dr_alloc({i}n, sizeof *{lv}.list.array);\n"
+                f"  {lv}.list.count = {lv}.list.size = (int){i}n;\n"
+                f"  for (uint32_t {i} = 0; {i} < {i}n && !r->bad; {i}++) {{\n"
+                f"    {lv}.list.array[{i}] = dr_alloc(1, sizeof *{lv}.list.array[{i}]);\n"
+                + _indent(build(t.of, f"(*{lv}.list.array[{i}])"), 4)
+                + "  }\n  }\n"
+            )
+        raise TypeError(t)
+
+    def wide(t, e: str, then: str) -> str:
+        """`then` with `v` the 64-bit value of asn1c's INTEGER_t `e`."""
+        if t.name.startswith("u"):
+            return f"  {{ uintmax_t v = 0; if (asn_INTEGER2umax(&{e}, &v)) BAD = 1; {then} }}\n"
+        return f"  {{ intmax_t v = 0; if (asn_INTEGER2imax(&{e}, &v)) BAD = 1; {then} }}\n"
+
+    def fold(t, e: str) -> str:
+        if isinstance(t, s.Scalar):
+            if t.name in _ASN1C_WIDE:
+                return wide(t, e, "h = dr_fold(h, (uint64_t)v);")
+            if (
+                t.name == "bool"
+            ):  # asn1c's BOOLEAN_t is any non-zero for TRUE (OER and DER keep the octet)
+                return f"  h = dr_fold(h, {e} != 0);\n"
+            return "  " + _fold_scalar(t.name, e)
+        if isinstance(t, s.Enum):
+            return f"  h = dr_fold(h, (uint64_t){e});\n"
+        if isinstance(t, (s.Text, s.Octets)):
+            return f"  h = dr_fold_bytes(h, {e}.buf, {e}.size);\n"
+        if isinstance(t, s.Struct):
+            ensure(t)
+            return f"  h = fold_{t.name}(h, &{e});\n"
+        if isinstance(t, (s.List, s.Array)):
+            i = fresh()
+            head = (
+                "" if isinstance(t, s.Array) else f"  h = dr_fold(h, (uint64_t){e}.list.count);\n"
+            )
+            return head + (
+                f"  for (int {i} = 0; {i} < {e}.list.count; {i}++) {{\n"
+                + _indent(fold(t.of, f"(*{e}.list.array[{i}])"), 4)
+                + "  }\n"
+            )
+        raise TypeError(t)
+
+    def tape(t, e: str) -> str:
+        if isinstance(t, s.Scalar):
+            if t.name in _ASN1C_WIDE:
+                return wide(t, e, "dr_put_le(o, (uint64_t)v, 8);")
+            if t.name in ("f32", "f64"):
+                return "  " + _put_scalar(t.name, e)
+            if t.name == "bool":
+                return f"  dr_put_le(o, {e} != 0, 1);\n"
+            return f"  dr_put_le(o, (uint64_t){e}, {_WIDTH[t.name]});\n"
+        if isinstance(t, s.Enum):
+            return f"  dr_put_le(o, (uint64_t){e}, 4);\n"
+        if isinstance(t, (s.Text, s.Octets)):
+            return f"  dr_put_bytes(o, {e}.buf, {e}.size);\n"
+        if isinstance(t, s.Struct):
+            ensure(t)
+            return f"  tape_{t.name}(o, &{e});\n"
+        if isinstance(t, (s.List, s.Array)):
+            i = fresh()
+            head = (
+                "" if isinstance(t, s.Array) else f"  dr_put_le(o, (uint64_t){e}.list.count, 4);\n"
+            )
+            return head + (
+                f"  for (int {i} = 0; {i} < {e}.list.count; {i}++) {{\n"
+                + _indent(tape(t.of, f"(*{e}.list.array[{i}])"), 4)
+                + "  }\n"
+            )
+        raise TypeError(t)
+
+    def ensure(t) -> None:
+        if t.name in done:
+            return
+        done.add(t.name)
+        b, f, w = [], [], []
+        for name, ft in t.fields:
+            lv = f"x->{idl.asn1_name(name)}"
+            if not isinstance(ft, s.Opt) and (t.name, idl.asn1_name(name)) in pointers:
+                b.append(f"  {lv} = dr_alloc(1, sizeof *{lv});\n" + build(ft, f"(*{lv})"))
+                f.append(fold(ft, f"(*{lv})"))
+                w.append(tape(ft, f"(*{lv})"))
+                continue
+            if isinstance(ft, s.Opt):
+                b.append(
+                    f"  if (dr_bool(r)) {{\n    {lv} = dr_alloc(1, sizeof *{lv});\n"
+                    + _indent(build(ft.of, f"(*{lv})"), 4)
+                    + "  }\n"
+                )
+                f.append(
+                    f"  h = dr_fold(h, {lv} != NULL);\n  if ({lv}) {{\n"
+                    + _indent(fold(ft.of, f"(*{lv})"), 4)
+                    + "  }\n"
+                )
+                w.append(
+                    f"  dr_put_le(o, {lv} != NULL, 1);\n  if ({lv}) {{\n"
+                    + _indent(tape(ft.of, f"(*{lv})"), 4)
+                    + "  }\n"
+                )
+            else:
+                b.append(build(ft, lv))
+                f.append(fold(ft, lv))
+                w.append(tape(ft, lv))
+        funcs.append(
+            f"static void build_{t.name}(dr_in *r, {t.name}_t *x) {{\n{''.join(b)}}}\n"
+            f"static uint64_t fold_{t.name}(uint64_t h, const {t.name}_t *x) {{\n{''.join(f)}  return h;\n}}\n"
+            f"static void tape_{t.name}(dr_out *o, const {t.name}_t *x) {{\n{''.join(w)}}}\n"
+        )
+
+    protos = [
+        f"static uint64_t fold_{t.name}(uint64_t h, const {t.name}_t *x);\n"
+        for t in s.structs(root) if isinstance(t, s.Struct)
+    ]  # fmt: skip
+    ensure(root)
+    R = root.name
+    rules = "\n".join(
+        f'#if ASN1C_RULE == {n}\n#define ASN1C_ATS {ats}\n#define ASN1C_NAME "asn1c-{rule}"\n#endif'
+        for n, (rule, ats) in enumerate(ASN1C_RULES)
+    )
+    includes = "".join(f'#include "{t.name}.h"\n' for t in s.structs(root))
+    driver = f"""/* IF-8: asn1c on {dataset} -- emitted by bcir.compare.drivers. */
+#include "driver.h"
+{includes}#ifndef ASN1C_RULE
+#error "ASN1C_RULE picks the rule: 0 COER, 1 UPER, 2 APER, 3 DER"
+#endif
+{rules}
+static {R}_t V;
+static {R}_t *D;
+static int BAD;
+{"".join(protos)}{"".join(funcs)}
+static int a_build(const uint8_t *tape, size_t n) {{
+  dr_in r = {{tape, n, 0, 0}};
+  build_{R}(&r, &V);
+  return r.bad || r.pos != n;
+}}
+static int a_encode(uint8_t *out, size_t cap, size_t *len) {{
+  asn_enc_rval_t er = asn_encode_to_buffer(NULL, ASN1C_ATS, &asn_DEF_{R}, &V, out, cap);
+  if (er.encoded < 0 || (size_t)er.encoded > cap) return 1;
+  *len = (size_t)er.encoded;
+  return 0;
+}}
+static int a_decode(const uint8_t *in, size_t n) {{
+  asn_dec_rval_t rv;
+  if (D) ASN_STRUCT_FREE(asn_DEF_{R}, D);
+  D = NULL;
+  rv = asn_decode(NULL, ASN1C_ATS, &asn_DEF_{R}, (void **)&D, in, n);
+  return rv.code == RC_OK ? 0 : 1;
+}}
+static uint64_t a_consume(void) {{
+  uint64_t h;
+  BAD = 0;
+  h = fold_{R}(DR_FOLD_INIT, D);
+  return BAD ? ~h : h;
+}}
+static void a_tape(dr_out *o) {{ tape_{R}(o, D); }}
+int main(int argc, char **argv) {{
+  dr_codec c = {{ASN1C_NAME, a_build, a_encode, a_decode, a_consume, a_tape}};
+  return dr_main(argc, argv, &c);
+}}
+"""
+    return driver, {f"{dataset}.asn1": idl.asn1("RSB", root)}

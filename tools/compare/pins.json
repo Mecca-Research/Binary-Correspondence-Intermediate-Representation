@@ -1,5 +1,10 @@
 {
  "comparators": {
+  "asn1c": {
+   "commit": "2483a0168f2c6854f7cd59f39fd18fd9f19a8487",
+   "license": "BSD-2-Clause",
+   "repo": "https://github.com/mouse07410/asn1c"
+  },
   "capnproto": {
    "commit": "b34ec28cceaf15b1082b74b50f03f770873c3636",
    "license": "MIT",
