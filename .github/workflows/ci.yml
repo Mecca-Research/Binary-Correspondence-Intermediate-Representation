@@ -1305,6 +1305,41 @@ jobs:
       - name: The suite leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
+  csn1-corpus:
+    # IF-13: CSN.1 over the 3GPP specifications it is read from -- TS 44.060 and TS 24.008, each an
+    # archive pinned by length and SHA-256 and fetched from 3GPP, never vendored (3GPP reserves
+    # reproduction) -- and osmo-pcu's published decoder results, three test files pinned the same way
+    # and read as data (nothing of osmo-pcu is built or run here). The one job that fetches them, so
+    # the one place both censuses are re-derived and test_csn1's source-bound tests run, required
+    # (L2); test_csn1 holds this job to the pins.
+    name: CSN.1 corpus (IF-13, TS 44.060 and TS 24.008)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the pinned sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/csn1-sources
+          key: csn1-sources-${{ hashFiles('bcir/frontends/csn1/testdata/corpus/MANIFEST.json', 'bcir/frontends/csn1/independent.py') }}-v1
+
+      - name: Fetch the specifications and the oracle's files, then hold both censuses
+        run: python3 tools/csn1/corpus.py --sources build/csn1-sources --fetch --check
+
+      - name: The source-bound tests (the censuses, the bit-exact fixtures, the oracle)
+        env:
+          BCIR_CSN1_SOURCES: build/csn1-sources
+        run: >-
+          python3 tools/testing/check_tests.py --require bcir.tests.test_csn1:_SOURCES
+          bcir.tests.test_csn1:test_both_censuses_are_rederived_from_the_pinned_sources
+          bcir.tests.test_csn1:test_fixtures_derived_from_44060s_descriptions_are_bit_exact
+          bcir.tests.test_csn1:test_the_independent_census_holds_against_the_oracles_published_results
+
+      - name: The corpus leaves the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
   crypto-providers:
     # IF-19: Wycheproof and NIST ACVP vectors on every provider -- OpenSSL through
     # pyca/cryptography, HACL* as CPython 3.15 builds it in (SHA-2, SHA-3 and HMAC), and BCIR's own

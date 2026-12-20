@@ -459,6 +459,7 @@ _MODULES = [
     "bcir.tests.test_abnf_bind",
     "bcir.tests.test_abnf_native",
     "bcir.tests.test_abnf_qualify",
+    "bcir.tests.test_csn1",
     "bcir.tests.test_cbor",
     "bcir.tests.test_cddl",
     "bcir.tests.test_msgpack_sdxf",

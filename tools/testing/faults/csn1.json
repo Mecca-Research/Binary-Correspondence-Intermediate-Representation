@@ -1,0 +1,276 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_csn1:test_44060s_constructions_bind_as_its_descriptions_use_them",
+  "bcir.tests.test_csn1:test_a_24008_description_in_csn1_paragraphs_is_read_too",
+  "bcir.tests.test_csn1:test_a_description_is_read_out_of_its_table_as_it_is_printed",
+  "bcir.tests.test_csn1:test_a_message_round_trips_with_padding_relative_to_its_offset",
+  "bcir.tests.test_csn1:test_a_reference_resolves_by_block_then_clause_then_source_then_everywhere",
+  "bcir.tests.test_csn1:test_a_span_reads_its_body_over_exactly_the_bits_it_spans",
+  "bcir.tests.test_csn1:test_a_spare_bit_is_received_as_either_and_sent_as_zero",
+  "bcir.tests.test_csn1:test_a_truncated_group_reads_zeros_past_the_end_and_is_sent_cut",
+  "bcir.tests.test_csn1:test_an_archive_is_held_to_its_pin_and_its_bounds",
+  "bcir.tests.test_csn1:test_an_erratum_applies_exactly_as_often_as_it_says",
+  "bcir.tests.test_csn1:test_an_error_branch_and_a_part_never_sent_are_taken_last",
+  "bcir.tests.test_csn1:test_ci_fetches_the_pinned_sources_and_requires_them",
+  "bcir.tests.test_csn1:test_definitions_end_at_the_next_definition_and_comments_at_the_line",
+  "bcir.tests.test_csn1:test_every_construction_the_reader_does_not_know_is_a_refusal_naming_it",
+  "bcir.tests.test_csn1:test_exclude_equals_and_val_hold_their_values",
+  "bcir.tests.test_csn1:test_l_and_h_are_the_patterns_bit_at_their_position_and_its_other_value",
+  "bcir.tests.test_csn1:test_labels_and_exponents_read_as_rules_a1_and_a2_say",
+  "bcir.tests.test_csn1:test_names_compare_as_rule_b5_says",
+  "bcir.tests.test_csn1:test_prose_after_a_texts_last_description_is_counted_and_csn1_after_it_refused",
+  "bcir.tests.test_csn1:test_random_members_of_the_sent_set_decode_and_reencode_to_the_same_parts",
+  "bcir.tests.test_csn1:test_the_census_names_what_a_message_cannot_reach",
+  "bcir.tests.test_csn1:test_the_oracles_published_trace_is_read_as_its_fields",
+  "bcir.tests.test_csn1:test_the_search_is_bounded"
+ ],
+ "faults": [
+  {
+   "label": "CS-R1 comments not stripped (G1)",
+   "expects": "test_definitions_end_at_the_next_definition_and_comments_at_the_line",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "return re.sub(r\"--[^\\n]*\", lambda m: \" \" * len(m.group(0)), text)",
+   "new": "return text"
+  },
+  {
+   "label": "CS-R2 names compared with their case (B5)",
+   "expects": "test_names_compare_as_rule_b5_says",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "return \" \".join(name.split()).lower()",
+   "new": "return \" \".join(name.split())"
+  },
+  {
+   "label": "CS-R3 exclude looser than concatenation",
+   "expects": "test_44060s_constructions_bind_as_its_descriptions_use_them",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "node = Exclude(node, self.postfix())",
+   "new": "node = Exclude(node, self.concat())"
+  },
+  {
+   "label": "CS-R4 a spaced '::=' not a definition",
+   "expects": "test_definitions_end_at_the_next_definition_and_comments_at_the_line",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "_START = re.compile(r\"<([^<>]*)>\\s*:\\s*:\\s*=\")",
+   "new": "_START = re.compile(r\"<([^<>]*)>\\s*::=\")"
+  },
+  {
+   "label": "CS-R5 CSN.1 after a last ';' read as prose",
+   "expects": "test_prose_after_a_texts_last_description_is_counted_and_csn1_after_it_refused",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "return m is not None and m.group(1) not in (\"null\", \"bit\", \"octet\", \"L\", \"H\", \"val\", \"exclude\")",
+   "new": "return True"
+  },
+  {
+   "label": "CS-R6 a function in an exponent read as a name",
+   "expects": "test_every_construction_the_reader_does_not_know_is_a_refusal_naming_it",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "            raise Csn1Error(\n                f\"a function in an exponent, {m.group(0)}(...): defined in prose\", self.i\n            )",
+   "new": "            return Val(m.group(0))"
+  },
+  {
+   "label": "CS-R7 val(N + 1) read as a name",
+   "expects": "test_labels_and_exponents_read_as_rules_a1_and_a2_say",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "return BinOp(m.group(2), Val(\" \".join(m.group(1).split())), Num(int(m.group(3))))",
+   "new": "return Val(\" \".join(name.split()))"
+  },
+  {
+   "label": "CS-R8 a sized set repeats the set, not its unit",
+   "expects": "test_labels_and_exponents_read_as_rules_a1_and_a2_say",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "return Repeat(Ref(_UNIT.get(base, base)), count)",
+   "new": "return Repeat(Ref(base), count)"
+  },
+  {
+   "label": "CS-R9 a name starting with 'bit' read as a description",
+   "expects": "test_names_compare_as_rule_b5_says",
+   "path": "bcir/frontends/csn1/notation.py",
+   "old": "            self.i = after + 1  # \"< bit pair >\"",
+   "new": "            raise Csn1Error('bit')\n            self.i = after + 1  # \"< bit pair >\""
+  },
+  {
+   "label": "CS-S1 a Symbol-font brace dropped",
+   "expects": "test_a_description_is_read_out_of_its_table_as_it_is_printed",
+   "path": "bcir/frontends/csn1/spec.py",
+   "old": "_SYMBOL = {\"F07B\": \"{\",",
+   "new": "_SYMBOL = {\"F07B\": \" \","
+  },
+  {
+   "label": "CS-S2 a line break read as a space",
+   "expects": "test_a_description_is_read_out_of_its_table_as_it_is_printed",
+   "path": "bcir/frontends/csn1/spec.py",
+   "old": "        elif tag in (\"w:br\", \"w:cr\"):\n            para.append(\"\\n\")",
+   "new": "        elif tag in (\"w:br\", \"w:cr\"):\n            para.append(\" \")"
+  },
+  {
+   "label": "CS-S3 every cell of a table read as CSN.1",
+   "expects": "test_a_description_is_read_out_of_its_table_as_it_is_printed",
+   "path": "bcir/frontends/csn1/spec.py",
+   "old": "joined = \"\\n\".join(t for c, n, t in cells if (c, n) in places)",
+   "new": "joined = \"\\n\".join(t for c, n, t in cells)"
+  },
+  {
+   "label": "CS-S4 an archive's digest unchecked",
+   "expects": "test_an_archive_is_held_to_its_pin_and_its_bounds",
+   "path": "bcir/frontends/csn1/spec.py",
+   "old": "if sha256 is not None and hashlib.sha256(archive).hexdigest() != sha256:",
+   "new": "if False:"
+  },
+  {
+   "label": "CS-S5 prose after a CSN.1 paragraph run kept",
+   "expects": "test_a_24008_description_in_csn1_paragraphs_is_read_too",
+   "path": "bcir/frontends/csn1/spec.py",
+   "old": "text_ = \"\\n\".join(run[:kept])",
+   "new": "text_ = \"\\n\".join(run)"
+  },
+  {
+   "label": "CS-C1 error branches as early as any other",
+   "expects": "test_an_error_branch_and_a_part_never_sent_are_taken_last",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "for errors in (False, True):",
+   "new": "for errors in (True,):"
+  },
+  {
+   "label": "CS-C2 a part never sent read in the first pass",
+   "expects": "test_an_error_branch_and_a_part_never_sent_are_taken_last",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "if self.errors or self.g.sendable(node.sent, scope):",
+   "new": "if True:"
+  },
+  {
+   "label": "CS-C3 the padding pattern's phase ignores the offset",
+   "expects": "test_a_message_round_trips_with_padding_relative_to_its_offset",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "return self.pattern[(pos + self.offset) % len(self.pattern)]",
+   "new": "return self.pattern[pos % len(self.pattern)]"
+  },
+  {
+   "label": "CS-C4 H read as L",
+   "expects": "test_l_and_h_are_the_patterns_bit_at_their_position_and_its_other_value",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "            if node.which == \"H\":\n                want = \"1\" if want == \"0\" else \"0\"",
+   "new": "            if False:\n                want = \"1\" if want == \"0\" else \"0\""
+  },
+  {
+   "label": "CS-C5 a spare bit sent as 1",
+   "expects": "test_a_spare_bit_is_received_as_either_and_sent_as_zero",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "        elif key in (\"bit\", \"spare bit\"):\n            yield out + \"0\", k, env",
+   "new": "        elif key in (\"bit\", \"spare bit\"):\n            yield out + \"1\", k, env"
+  },
+  {
+   "label": "CS-C6 a span's body read past the span",
+   "expects": "test_a_span_reads_its_body_over_exactly_the_bits_it_spans",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "                inner = _Frame(fr.bits, p)\n                for q, e2 in self._dec(node.body, scope, pos, e, inner):\n                    if q == p:\n                        yield p, e2",
+   "new": "                inner = _Frame(fr.bits, fr.end)\n                for q, e2 in self._dec(node.body, scope, pos, e, inner):\n                    if True:\n                        yield q, e2"
+  },
+  {
+   "label": "CS-C7 no bits '0' assumed past a '//' group's end",
+   "expects": "test_a_truncated_group_reads_zeros_past_the_end_and_is_sent_cut",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "cut = _Frame(fr.bits, fr.end, fr.end + (1 << 16))",
+   "new": "cut = _Frame(fr.bits, fr.end)"
+  },
+  {
+   "label": "CS-C8 a '//' group never sent cut",
+   "expects": "test_a_truncated_group_reads_zeros_past_the_end_and_is_sent_cut",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "if len(o) > target and \"1\" not in o[target:]:",
+   "new": "if False:"
+  },
+  {
+   "label": "CS-C9 exclude ignored",
+   "expects": "test_exclude_equals_and_val_hold_their_values",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "if not self._member(node.excluded, scope, pos, p, env, fr):",
+   "new": "if True:"
+  },
+  {
+   "label": "CS-C10 '==' unchecked in decoding",
+   "expects": "test_exclude_equals_and_val_hold_their_values",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "                if fr.read(pos, p - pos) == node.value:",
+   "new": "                if True:"
+  },
+  {
+   "label": "CS-C11 val() one more than the field",
+   "expects": "test_exclude_equals_and_val_hold_their_values",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "        return e.int()\n    if t is BinOp:",
+   "new": "        return e.int() + 1\n    if t is BinOp:"
+  },
+  {
+   "label": "CS-C12 the clause's earlier block before its later one",
+   "expects": "test_a_reference_resolves_by_block_then_clause_then_source_then_everywhere",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "        if after:\n            return min(after)",
+   "new": "        if False:\n            return min(after)"
+  },
+  {
+   "label": "CS-C13 a name with two descriptions resolved to one",
+   "expects": "test_a_reference_resolves_by_block_then_clause_then_source_then_everywhere",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "        if len(found) > 1:\n            raise Csn1Error(\n                f\"< {name} > has",
+   "new": "        if False:\n            raise Csn1Error(\n                f\"< {name} > has"
+  },
+  {
+   "label": "CS-C14 a val() no part answers not in the census",
+   "expects": "test_the_census_names_what_a_message_cannot_reach",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "for v in sorted(vals - labels):",
+   "new": "for v in []:"
+  },
+  {
+   "label": "CS-C15 the search unbounded",
+   "expects": "test_the_search_is_bounded",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "if self.steps > self.limit:",
+   "new": "if False:"
+  },
+  {
+   "label": "CS-C16 a span's length never written back by the sampler",
+   "expects": "test_random_members_of_the_sent_set_decode_and_reencode_to_the_same_parts",
+   "path": "bcir/frontends/csn1/codec.py",
+   "old": "                return self.patch(span.count, got)",
+   "new": "                return False"
+  },
+  {
+   "label": "CS-K1 an erratum applied however often it occurs",
+   "expects": "test_an_erratum_applies_exactly_as_often_as_it_says",
+   "path": "bcir/frontends/csn1/corpus.py",
+   "old": "if len(hits) != want:",
+   "new": "if len(hits) < 1:"
+  },
+  {
+   "label": "CS-K2 an erratum matched character for character",
+   "expects": "test_an_erratum_applies_exactly_as_often_as_it_says",
+   "path": "bcir/frontends/csn1/corpus.py",
+   "old": "return re.compile(r\"\\s+\".join(parts))",
+   "new": "return re.compile(re.escape(printed))"
+  },
+  {
+   "label": "CS-I1 a union's choice index read as a field",
+   "expects": "test_the_oracles_published_trace_is_read_as_its_fields",
+   "path": "bcir/frontends/csn1/independent.py",
+   "old": "            continue  # a union's choice index, before the member it chose",
+   "new": "            pass  # a union's choice index, before the member it chose"
+  },
+  {
+   "label": "CS-I2 presence flags read as fields",
+   "expects": "test_the_oracles_published_trace_is_read_as_its_fields",
+   "path": "bcir/frontends/csn1/independent.py",
+   "old": "if last.startswith(\"Exist\") or last.startswith(\"Choice\") or last.startswith(\"0x\"):",
+   "new": "if last.startswith(\"Choice\") or last.startswith(\"0x\"):"
+  },
+  {
+   "label": "CS-CI1 the source-bound tests run without their sources required",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "python3 tools/testing/check_tests.py --require bcir.tests.test_csn1:_SOURCES",
+   "new": "python3 tools/testing/check_tests.py"
+  }
+ ]
+}

@@ -289,6 +289,35 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-13: CSN.1, a bit-layout front end over TS 44.060 and TS 24.008**
+  (`bcir/frontends/csn1/`, `tools/csn1/corpus.py`, CI `csn1-corpus`; the record,
+  [`research/BCIR_IF13_CSN1_2026-12-20.md`](research/BCIR_IF13_CSN1_2026-12-20.md)).
+  - **The reader** reads TS 24.007 Annex B's rules and the constructions TS 44.060 adds:
+    - `=` and `< no string >`;
+    - `!`, `&`, `exclude`, `==`, `//` and `val()`.
+    It accepts the specifications' spellings of a definition. A construction it does not know,
+    such as a function in an exponent defined in prose, is a refusal naming it.
+  - **The extraction** reads the descriptions out of 3GPP's published archives:
+    - braces drawn from the Symbol font;
+    - descriptions continued over table rows, with bit diagrams and explanations beside them left out;
+    - TS 24.008's CSN.1 paragraphs outside any table.
+  - **The corpus**, fetched by pin and never vendored, has 19 errata quoting the printed text and a
+    supplement for what the specifications define in prose.
+    - 447 of 44.060's 535 definitions read, and 25 of 24.008's 26.
+    - 14 of 20 uplink and 24 of 48 downlink RLC/MAC messages resolve to the end.
+  - **The codec** decodes a message as a member of the received set and encodes over the sent set.
+    - It takes an error branch, or a part received but never sent, only when no other parse exists.
+    - It pads relative to the pattern and the message's offset, and cuts `//` groups on sending.
+    - Random members of every resolved message's sent set decode, re-encode and decode again to
+      the same parts.
+  - **The evidence:**
+    - Three fixtures are derived by hand from the descriptions and are bit-exact; one is octet for
+      octet the block osmo-pcu's own test decodes.
+    - Against osmo-pcu's published decoder results (read as data, never run), 375 fields agree and
+      none differ. 24 of 26 verdicts agree: the two others are BCIR refusing a prose function and a
+      vector osmo-pcu's own test calls malformed.
+    - The fault table `csn1.json` has 35 faults, all RED.
+
 - **2026-12-20 — IF-10 decided, and IF-9's certificate and JSON records** (from CI's two
   `compare-harness` jobs on `238b3884`).
   - **H2, a STOP** ([`research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md`](research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md)).

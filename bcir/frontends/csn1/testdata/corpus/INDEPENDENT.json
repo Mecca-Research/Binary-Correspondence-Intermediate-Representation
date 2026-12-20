@@ -1,0 +1,249 @@
+{
+ "schema": "bcir.csn1.independent/1",
+ "oracle": {
+  "repo": "https://github.com/osmocom/osmo-pcu",
+  "commit": "eb58155efded36bb6900c8d00da01f18a13618da",
+  "tag": "1.5.3",
+  "license": "GPL-2.0-or-later: fetched by pin and read as data, never vendored, built or run"
+ },
+ "vectors": 26,
+ "verdicts_agree": 24,
+ "fields_agree": 375,
+ "fields_differ": 0,
+ "rows": [
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "4e082500e3f1a81d080820800b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 14,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "48282407a6a07422720100032b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 15,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "47240c00400000000000000079eb2ac9402b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 7,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "47283c367513ba333004242b2b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 13,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "400820001a3904df0680efb3300b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 15,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "40284f0000001009810c826f4406809dcecb2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 15,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "4024030f2f0000000087b0042b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 14,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "4913e00850884013a8048b2b2b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "error",
+   "ours": "erroneous",
+   "verdicts_agree": true,
+   "fields_agree": 2,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "412430007fffffffffffffffefd19c7ba12b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "part ignored",
+   "verdicts_agree": true,
+   "fields_agree": 7,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "41942b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "ok",
+   "verdicts_agree": true,
+   "fields_agree": 2,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacDownlink",
+   "vector": "40883c1493120000000012002b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 4,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "400e1e61d11d2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 1,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "400b8020000000000000002480e0032b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 7,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "4016713dc094270ca2ae57ef909006aa0fc0001f80222b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 35,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "401673c87f24af2632b25964200600000091000b780080",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 39,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "40200ffc0021ec010b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "refused: no definition of < EGPRS Packet Downlink Ack/Nack message content >",
+   "verdicts_agree": false,
+   "fields_agree": 0,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "400a9020000000000000003010012a0800132b2b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 12,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "4117ea1b903eaeb2686564b2330820078000102b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 24,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "40167e49f7f8ef2632b2596620060000806d00541c0080",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 39,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "4017787174d92eba686564b2ccc30800a000040b2b2b2b",
+   "theirs": "ok",
+   "ours": "earlier release",
+   "verdicts_agree": true,
+   "fields_agree": 24,
+   "fields_differ": []
+  },
+  {
+   "test": "testRlcMacUplink",
+   "vector": "4017e5b2cd5a2eca68655e44aec84880139300412b2b2b",
+   "theirs": "error",
+   "ours": "refused: not a member of the received set of < Uplink RLC/MAC control message >",
+   "verdicts_agree": true,
+   "fields_agree": 0,
+   "fields_differ": []
+  },
+  {
+   "test": "testRAcap",
+   "vector": "1365146230",
+   "theirs": "ok",
+   "ours": "ok",
+   "verdicts_agree": true,
+   "fields_agree": 9,
+   "fields_differ": []
+  },
+  {
+   "test": "testMalformedRAcap",
+   "vector": "13a5146200",
+   "theirs": "ok",
+   "ours": "refused: not a member of the received set of < MS RA capability value part >",
+   "verdicts_agree": false,
+   "fields_agree": 0,
+   "fields_differ": []
+  },
+  {
+   "test": "testRAcap2",
+   "vector": "1933432b37159ef90879cba28c6421e72688b190879c00",
+   "theirs": "ok",
+   "ours": "ok",
+   "verdicts_agree": true,
+   "fields_agree": 25,
+   "fields_differ": []
+  },
+  {
+   "test": "testRAcap3",
+   "vector": "1af3432b25964240100000006efa319090040000001a3e2c64240100000004",
+   "theirs": "ok",
+   "ours": "ok",
+   "verdicts_agree": true,
+   "fields_agree": 31,
+   "fields_differ": []
+  },
+  {
+   "test": "testRAcap4",
+   "vector": "17b3432b25966200019a42c6620001ba48c662000100",
+   "theirs": "ok",
+   "ours": "ok",
+   "verdicts_agree": true,
+   "fields_agree": 21,
+   "fields_differ": []
+  }
+ ]
+}

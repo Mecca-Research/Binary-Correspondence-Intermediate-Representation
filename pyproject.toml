@@ -77,6 +77,8 @@ include = ["bcir*"]
 "bcir.frontends.asn1" = ["testdata/*.asn1", "testdata/corpus/*.json", "testdata/corpus/*.txt", "testdata/corpus/*/*.asn1"]
 # ABNF-0's pinned RFC grammar corpus: the census test and `corpus.load_vendored` read it.
 "bcir.frontends.abnf" = ["testdata/corpus/*.json", "testdata/corpus/*.abnf", "testdata/corpus/*.txt"]
+# IF-13's pins, errata, supplement and censuses (the 3GPP specifications themselves are fetched).
+"bcir.frontends.csn1" = ["testdata/corpus/*.json", "testdata/corpus/*.csn"]
 # IF-15's RFC 8949 vectors (tools/formats/cbor_vectors.py extracts them from the pinned RFC).
 "bcir.formats" = ["testdata/*.json"]
 # IF-21's private key formats the corpus does not carry (attributed RFC excerpts).
