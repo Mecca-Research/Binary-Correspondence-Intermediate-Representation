@@ -17,7 +17,7 @@
 > benchmark suites), 8 visually inspected 300-DPI figures, and SHA-256 manifest (`39` verified files)
 > archived in `Mecca-Research/Modular-AI`
 > ([PR #240](https://github.com/Mecca-Research/Modular-AI/pull/240), pinned commit
-> `6a258a473ea90da79409195ddd0a9c7c486779b7`, directory
+> `3135a3307ddb556b02811ad1efde17d64d268d84`, merged as `6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842`, directory
 > `BCIR Model Training/bcir-asm-xeon-training-study/`).
 >
 > Companion BCIR documents:
@@ -204,23 +204,23 @@ caches, including true compressed-latent MLA caching on `H1`):
 
 | Rank | Arm | Best LR | ΔParams vs B0 | Train `tok/s` | Val Gen BPB (3-Seed Mean ± SD) | Val Tech BPB | 2× / 4× NLL | Fact NLL (Top-5) | Real B=1 Decode C / ASM / F16C (`tok/s`) | 4K State (`KiB`) |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **1** | **`H1` (BCIR Arch-7d)** | `2.0e-3` | `-0.55%` | **`1,011.7`** | **`2.7050 ± 0.0131`** | `3.5385` | `5.871 / 5.944` | `8.732` (`0.0%`) | `454.2 / 901.9 / 1,263.3` (`cos=1.00000`) | **`3,230`** (`-87%`) |
-| 2 | `W1` (Rank-2 DeltaProduct) | `3.5e-3` | `+1.05%` | `875.9` | `2.7168 ± 0.0527` | `3.5203` | **`5.745 / 5.833`** | `8.749` (`0.2%`) | `488.4 / 988.2 / 1,492.1` (`cos=1.00000`) | **`210`** (`-99%`) |
-| 3 | `B1` (Gated GQA + QK-Norm) | `2.0e-3` | `+0.02%` | `842.2` | `2.7193 ± 0.0198` | **`3.5094`** | `5.896 / 5.985` | **`8.720`** (`0.2%`) | `469.9 / 964.8 / 1,468.5` (`cos=1.00000`) | `24,576` (`0%`) |
-| 4 | `H2` (3:1 GDN-2 + Gated GQA) | `2.0e-3` | `+0.58%` | **`1,027.0`** | `2.7268 ± 0.0113` | `3.5617` | `5.906 / 5.980` | `8.864` (`0.2%`) | `467.4 / 936.5 / 1,542.7` (`cos=1.00000`) | `6,302` (`-74%`) |
-| 5 | `R3` (Pure GLA) | `2.0e-3` | `+0.77%` | `981.9` | `2.7814 ± 0.0297` | `3.5834` | `5.937 / 6.028` | `8.790` (`0.0%`) | `511.8 / 1,128.1 / 1,799.9` (`cos=1.00000`) | **`210`** (`-99%`) |
-| 6 | `B0` (Vanilla GQA) | `1.0e-3` | `+0.00%` | `867.2` | `2.7825 ± 0.0124` | `3.5671` | `6.058 / 6.160` | `8.905` (`0.0%`) | `488.8 / 964.6 / 1,508.1` (`cos=1.00000`) | `24,576` (`0%`) |
+| **1** | **`H1` (BCIR Arch-7d)** | `2.0e-3` | `-0.55%` | **`1,011.7`** | **`2.7050 ± 0.0131`** | `3.5385` | `5.871 / 5.944` | `8.756` (`0.0%`) | `418.3 / 823.0 / 1,296.0` (`cos=1.00000`) | **`3,230`** (`-87%`) |
+| 2 | `W1` (Rank-2 DeltaProduct) | `3.5e-3` | `+1.05%` | `875.9` | `2.7168 ± 0.0527` | `3.5203` | **`5.745 / 5.833`** | `8.783` (`0.2%`) | `436.6 / 712.8 / 1,369.0` (`cos=1.00000`) | **`210`** (`-99%`) |
+| 3 | `B1` (Gated GQA + QK-Norm) | `2.0e-3` | `+0.02%` | `842.2` | `2.7193 ± 0.0198` | **`3.5094`** | `5.896 / 5.985` | **`8.755`** (`0.2%`) | `433.5 / 771.9 / 1,449.7` (`cos=1.00000`) | `24,576` (`0%`) |
+| 4 | `H2` (3:1 GDN-2 + Gated GQA) | `2.0e-3` | `+0.58%` | **`1,027.0`** | `2.7268 ± 0.0113` | `3.5617` | `5.906 / 5.980` | `8.887` (`0.2%`) | `435.8 / 835.1 / 1,492.4` (`cos=1.00000`) | `6,302` (`-74%`) |
+| 5 | `R3` (Pure GLA) | `2.0e-3` | `+0.77%` | `981.9` | `2.7814 ± 0.0297` | `3.5834` | `5.937 / 6.028` | `8.814` (`0.0%`) | `456.4 / 969.7 / 1,695.2` (`cos=1.00000`) | **`210`** (`-99%`) |
+| 6 | `B0` (Vanilla GQA) | `1.0e-3` | `+0.00%` | `867.2` | `2.7825 ± 0.0124` | `3.5671` | `6.058 / 6.160` | `8.925` (`0.0%`) | `449.6 / 917.5 / 1,395.0` (`cos=1.00000`) | `24,576` (`0%`) |
 
 Key R1 observations:
 - **`H1` (BCIR Arch-7d)** won #1 overall with tight seed variance (`±0.0131`), **`+20.1%` faster training
   than `B1`**, **`-86.9%` smaller 4K KV cache**, and beat `H2` by `-0.0218 BPB` while halving `H2`'s 4K state
   (`3,230` vs `6,302 KiB`). Under true compressed-latent MLA caching (`v_cache = NULL`, linear `W_uv`
   absorption on V, on-the-fly 32-token chunked `W_uk` reconstruction for nonlinear `k_norm`), `H1` trades
-  `-14.0%` short-context F16C decode throughput vs `B1` (`1,263.3` vs `1,468.5 tok/s`) to achieve `-86.9%`
+  `-10.6%` short-context F16C decode throughput vs `B1` (`1,296.0` vs `1,449.7 tok/s`) to achieve `-86.9%`
   long-context state reduction — an honest compute-vs-memory tradeoff because per-head `k_norm` prevents
   absorbing `W_uk` linearly into `W_q`.
 - **`W1` (Rank-2 DeltaProduct)** achieved the single strongest seed (`2.6727`, `4×=5.833`) and beat `B1` on
-  3-seed mean with constant `210 KiB` state (`-99.1%`) and `1,492.1 tok/s` F16C decode, but showed `4×`
+  3-seed mean with constant `210 KiB` state (`-99.1%`) and `1,369.0 tok/s` F16C decode, but showed `4×`
   higher seed variance (`±0.0527`) at its high optimal LR (`3.5e-3`).
 
 ### 4.4 Stage 3: R2 Scale-Up (`~11.5M`), MoE Second Axis & Haswell F16C Optimizer Axis
@@ -229,23 +229,23 @@ Key R1 observations:
 
 | Arm | Params | Train `tok/s` | R1 Gen BPB (`~4.8M`) | R2 Gen BPB (`~11.5M`) | R2 Tech BPB | R2 `2× / 4×` NLL | Fact NLL (Top-5) | R2 F16C Decode (`tok/s`) | 4K State (`KiB`) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`H1` (BCIR Arch-7d)** | `11,459,656` | **`531.0`** (`+16.5%` vs `B1`) | `2.7050` | **`2.7392`** (`-0.0412` vs `B1`) | `3.5772` | **`5.900 / 5.974`** | **`8.808`** (`0.0%`) | `523.0` (compressed MLA) | **`5,382`** (`-87%`) |
-| `B1` (Gated GQA + QK-Norm) | `11,433,792` | `455.8` | `2.7193` | `2.7803` | **`3.5648`** | `6.044 / 6.110` | `8.875` (`0.0%`) | **`587.7`** | `40,960` (`0%`) |
-| `B0` (Vanilla GQA) | `11,474,240` | `471.2` | `2.7825` | `2.8309` | `3.6216` | `6.148 / 6.235` | `9.094` (`0.0%`) | `583.9` | `40,960` (`0%`) |
+| **`H1` (BCIR Arch-7d)** | `11,459,656` | **`531.0`** (`+16.5%` vs `B1`) | `2.7050` | **`2.7392`** (`-0.0412` vs `B1`) | `3.5772` | **`5.900 / 5.974`** | **`8.835`** (`0.0%`) | `470.3` (compressed MLA) | **`5,382`** (`-87%`) |
+| `B1` (Gated GQA + QK-Norm) | `11,433,792` | `455.8` | `2.7193` | `2.7803` | **`3.5648`** | `6.044 / 6.110` | `8.913` (`0.0%`) | **`530.0`** | `40,960` (`0%`) |
+| `B0` (Vanilla GQA) | `11,474,240` | `471.2` | `2.7825` | `2.8309` | `3.6216` | `6.148 / 6.235` | `9.119` (`0.0%`) | `509.0` | `40,960` (`0%`) |
 
 Scaling `2.4×` from `4.8M` to `11.5M` **nearly tripled `H1`'s BPB advantage over `B1`** (`-0.0143 -> -0.0412 BPB`),
-gave `H1` the lowest R2 joint-BPE fact-probe NLL (`8.808` vs `8.875` / `9.094`), and widened its lead over
+gave `H1` the lowest R2 joint-BPE fact-probe NLL (`8.835` vs `8.913` / `9.119`), and widened its lead over
 `B0` to **`-0.0917 BPB`**, while training `+16.5%` faster and cutting 4K state by `-86.9%` (`5,382` vs `40,960 KiB`)
-at an `-11.0%` short-context F16C decode compute cost (`523.0` vs `587.7 tok/s`) from on-the-fly `W_uk` key
+at an `-11.3%` short-context F16C decode compute cost (`470.3` vs `530.0 tok/s`) from on-the-fly `W_uk` key
 projection through nonlinear `k_norm`.
 
 2. **MoE Second Axis on `H1` (`1 Shared + 8 Routed Top-2` Aux-Loss-Free, 3 seeds):**
    - Total params `8,353,560`, active params `4,814,616` (`+0.26%` active match vs dense `H1`).
    - **Improved Val Gen BPB by `-0.01766`** (`2.7050 -> 2.6873 ± 0.0081`) and Val Tech BPB by **`-0.0098`**
      (`3.5385 -> 3.5287`) at **`936.4 tok/s`** (only `-7.4%` overhead vs dense `H1`, still `+11.2%` faster than
-     dense `B1`!; real compressed-MLA F16C decode `1,206.4 tok/s`, fact-probe NLL `8.775`, top-5 `0.2%`).
+     dense `B1`!; real compressed-MLA F16C decode `1,171.5 tok/s`, fact-probe NLL `8.801`, top-5 `0.2%`).
 3. **Haswell F16C Block-64 AdamW Axis on `H1` (3 seeds):**
-   - **Optimizer state cut `-48.44%`** (`8.0 -> 4.125 B/param`, process RSS `628.1 -> 592.3 MiB`).
+   - **Optimizer state cut `-48.44%`** (`8.0 -> 4.125 B/param`, matched isolated training RSS `610.0 -> 592.3 MiB`, `-17.7 MiB` vs `-17.75 MiB` theoretical).
    - **End-to-end training speed increased `+5.4%`** (`1,011.7 -> 1,066.5 tok/s`) due to halving optimizer
      DRAM traffic across the 18.44 GB/s memory bus.
    - **Quality parity:** `2.7050 -> 2.7095` (`ΔBPB = +0.00455`, well inside the `±0.0131` seed SD, zero NaN/Inf).
@@ -275,11 +275,13 @@ projection through nonlinear `k_norm`.
    0-ULP bit-exact training (`1.00×–2.02×` across all shapes, zero regression on compact `NN` squares),
    **`bcir_asm_avx2_f16c_adamw_pool`** for `-48.4%` optimizer RAM and `+5.4%` faster training, and
    **`bcir_asm_avx2_f16c_gemv_pool`** for `4.81×–7.64×` `B=1` decode speedup (`cos = 1.00000`).
-3. **Evaluation & Provenance Discipline:** All 500 closed-book fact-probe prompts are jointly BPE-encoded
-   (`prefix + target` through `bcir_bpe.c`, `500/500` exact BPE boundaries, `0` standalone trailing space
-   tokens, scoring natural space-prefixed continuations such as `" BCIR"` = token `1114`). At `123K–164K`
-   training tokens (`< 0.02` epochs over the `10.97M`-token shard), top-5 exact match on rare factual words
-   is `0.0%–0.2%`, while continuous joint-BPE fact-probe NLL (`8.720–8.905` at R1, `8.808–9.094` at R2)
-   ranks the architectures consistently with held-out validation BPB. All stage runners build
-   `bcir_xeon_bakeoff` reproducibly via `src/build_engine.py` and reject cached-run provenance mismatches
-   rather than silently reusing or overwriting engine digests.
+3. **Evaluation & Provenance Discipline:** All 500 closed-book fact-probe prompts (`211` `bcir_tech` +
+   `289` `gpt_general`) are extracted strictly verbatim from documents included in `train.txt` and jointly
+   BPE-encoded (`prefix + target` through `bcir_bpe.c`, `500/500` exact BPE boundaries, `0` standalone
+   trailing space tokens, scoring natural space-prefixed continuations such as `" BCIR"` = token `1114`).
+   At `123K–164K` training tokens (`< 0.02` epochs over the `10.97M`-token shard), top-5 exact match on
+   rare factual words is `0.0%–0.2%`, while continuous joint-BPE fact-probe NLL (`8.755–8.925` at R1,
+   `8.835–9.119` at R2) ranks the architectures consistently with held-out validation BPB. All stage
+   runners build `bcir_xeon_bakeoff` reproducibly via `src/build_engine.py`, capture isolated pre-eval
+   `train_rss_mib`, and reject cached-run provenance mismatches rather than silently reusing or
+   overwriting engine digests.
