@@ -121,7 +121,7 @@ bcir_asn1_status bcir_asn1_decode_exact(const uint8_t *BCIR_ASN1_RESTRICT data,
                                         size_t len, bcir_asn1_tlv *out);
 
 /* Iterate the children of a constructed encoding. `first_child` seeds `child` from
- * `parent`; `next` advances in place. Both return BCIR_ASN1_ERR_EOC when the parent
+ * `parent`; `next` advances in place. Both return BCIR_ASN1_END when the parent
  * is exhausted, which is the loop's normal termination. */
 bcir_asn1_status bcir_asn1_first_child(const uint8_t *BCIR_ASN1_RESTRICT data,
                                        size_t len, const bcir_asn1_tlv *parent,

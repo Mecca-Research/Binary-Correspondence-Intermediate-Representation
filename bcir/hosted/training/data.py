@@ -147,9 +147,18 @@ def _clean_text(text: str) -> tuple[str, bool]:
     return cleaned, found_control
 
 
-def prepare_corpus(documents: Iterable[RawDocument], spec: DataPreparationSpec) -> PreparedCorpus:
+def prepare_corpus(
+    documents: Iterable[RawDocument], spec: DataPreparationSpec, *, native=None
+) -> PreparedCorpus:
     if not isinstance(spec, DataPreparationSpec):
         raise ValueError("spec must be a DataPreparationSpec")
+    cleaner = _clean_text
+    if native is not None:
+        from .unicode_native import NativeUnicode
+
+        if not isinstance(native, NativeUnicode):
+            raise ValueError("expected a bound Unicode backend")
+        cleaner = native.clean
     rows = []
     input_digest = hashlib.sha256()
     seen_ids: set[str] = set()
@@ -172,7 +181,7 @@ def prepare_corpus(documents: Iterable[RawDocument], spec: DataPreparationSpec) 
         if document.license not in spec.allowed_licenses:
             counts["rejected_license"] += 1
             continue
-        cleaned, found_control = _clean_text(document.text)
+        cleaned, found_control = cleaner(document.text)
         if found_control and spec.reject_control_characters:
             counts["rejected_control"] += 1
             continue

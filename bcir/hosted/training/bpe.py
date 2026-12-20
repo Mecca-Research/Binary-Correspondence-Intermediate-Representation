@@ -154,7 +154,9 @@ class BytePairTokenizer:
         return table
 
     @classmethod
-    def train(cls, texts, *, vocab_size: int, min_frequency: int = 2) -> "BytePairTokenizer":
+    def train(
+        cls, texts, *, vocab_size: int, min_frequency: int = 2, native=None
+    ) -> "BytePairTokenizer":
         require_int(vocab_size, "vocab_size", minimum=_BASE_VOCAB, maximum=65535)
         require_int(min_frequency, "min_frequency", minimum=1)
         if (
@@ -163,6 +165,12 @@ class BytePairTokenizer:
             or any(not isinstance(text, str) or not text for text in texts)
         ):
             raise ValueError("texts must be a nonempty sequence of nonempty strings")
+        if native is not None:
+            from .unicode_native import NativeUnicode
+
+            if not isinstance(native, NativeUnicode):
+                raise ValueError("expected a bound Unicode backend")
+            return native.fit(texts, vocab_size=vocab_size, min_frequency=min_frequency)
         sequences = [
             [byte + len(_SPECIALS) for byte in _normalize(text).encode("utf-8")] for text in texts
         ]
@@ -266,7 +274,7 @@ class BytePairTokenizer:
 
 
 def token_source_from_corpus(
-    corpus: PreparedCorpus, tokenizer: BytePairTokenizer, *, split: str = "train"
+    corpus: PreparedCorpus, tokenizer: BytePairTokenizer, *, split: str = "train", native=None
 ) -> SequenceTokenSource:
     if not isinstance(corpus, PreparedCorpus) or not isinstance(tokenizer, BytePairTokenizer):
         raise ValueError("corpus and tokenizer have invalid types")
@@ -275,9 +283,16 @@ def token_source_from_corpus(
     documents = corpus.split(split)
     if not documents:
         raise ValueError(f"prepared corpus has no {split} documents")
+    encoder = tokenizer
+    if native is not None:
+        from .unicode_native import NativeUnicode
+
+        if not isinstance(native, NativeUnicode):
+            raise ValueError("expected a bound Unicode backend")
+        encoder = native.tokenizer(tokenizer)
     token_ids = []
     for document in documents:
-        token_ids.extend(tokenizer.encode(document.text, add_bos=True, add_eos=True))
+        token_ids.extend(encoder.encode(document.text, add_bos=True, add_eos=True))
     tokenizer_sha = hashlib.sha256((tokenizer.to_json() + "\n").encode("utf-8")).hexdigest()
     manifest = CorpusManifest(
         name="bcir-prepared-corpus",

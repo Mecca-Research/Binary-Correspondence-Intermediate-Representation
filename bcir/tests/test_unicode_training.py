@@ -95,6 +95,18 @@ def test_pinned_controls_and_whitespace():
     _refuse(BytePairTokenizer(()).encode, "\ud800")
 
 
+def test_native_unicode_requires_an_explicit_bound_backend():
+    """No fallback or library discovery, including when no compiler is installed."""
+    from bcir.hosted.training.unicode_native import NativeUnicode, library
+
+    _refuse(library, "libbcir_unicode.so")
+    _refuse(NativeUnicode, None, b"abcd", "0" * 64)
+    _refuse(NativeUnicode, None, b"abcd", hashlib.sha256(b"abcd").hexdigest())
+    _refuse(prepare_corpus, [], DataPreparationSpec(("CC0",)), native=object())
+    _refuse(BytePairTokenizer.train, ["a"], vocab_size=260, native=object())
+    _refuse(token_source_from_corpus, _fixture(), BytePairTokenizer(()), native=object())
+
+
 def test_host_unicode_only_in_differential():
     """No module-level allowance: the one named oracle function owns the import."""
     root = Path(__file__).resolve().parents[2]

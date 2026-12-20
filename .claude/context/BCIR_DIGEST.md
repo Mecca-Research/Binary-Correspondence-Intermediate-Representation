@@ -57,16 +57,17 @@ After the interface phase comes the **foundation phase**, owned by `docs/BCIR_MA
 | Program | Landed | Before the drivers resume |
 |---|---|---|
 | Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4; UC-3b (character generation) | SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846 | UC-9–UC-11 deferred |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846, plus the opt-in C/C++ backend | UC-9–UC-11 by priority after the native merge |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | none of its slices; the native decoder trainer and the train rail it builds on have | SLM-1, SLM-6, SLM-7; SLM-8–SLM-13 deferred |
 
-**Next is SLM-1**, the scalar-aligned token and character feature bridge. The live handoff is in
+**SLM-1 starts after the native merge** with UC-8b frozen. Database and UC-9 work
+can proceed independently by priority. See `docs/research/BCIR_UNICODE_NATIVE_UC8.md`
+for the build, checks and measurement limits. The live handoff is in
 `docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md` §3. One commit per requested slice on
 this PR, RED before GREEN, under the one-way corpus law (`AGENTS.md`).
 
 After those fifteen, the driver order resumes (`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md` §5.6:
-timers, DMA, virtio first, on a schedule), alternating one slice at a time with the deferred
-Unicode and SLM slices. A measured bottleneck goes to the layer that owns it (master §3.2):
+timers, DMA, virtio first, on a schedule), alternating one slice at a time with deferred SLM work. A measured bottleneck goes to the layer that owns it (master §3.2):
 in-process memory pressure is user-space work; device transfers, datasets past the page cache,
 page and NUMA policy, inter-process copies, jitter and missing counters are driver and kernel work.
 
@@ -325,11 +326,11 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 ### STATUS.md counts (generated source of truth)
 | Metric | Value |
 |---|---|
-| Static Python `test_*` function inventory | **5622** across 410 files |
+| Static Python `test_*` function inventory | **5623** across 410 files |
 | Static MLIR ODS op-definition inventory (`mlir/include/BCIR/*.td`) | **134** |
 | Static registered-pass inventory | **37** |
 | Static MLIR fixture inventory (`mlir/test/`) | **135** files; 421 `expected-error` markers |
-| Static runtime C source/header inventory (`runtime/c/`) | **501** files |
+| Static runtime C source/header inventory (`runtime/c/`) | **510** files |
 | Verifier-law negative-fixture tag inventory | **R1–R25** (25/25 present) |
 | Registered hardware-channel inventory | **9** (cpu, fpga, gpu, memory, storage) |
 | R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15 | R16 | R17 | R18 | R19 | R20 | R21 | R22 | R23 | R24 | R25 |
@@ -359,13 +360,13 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/BCIR_LANGREF.md** (1540L): 0. Stance · 1. The multi-level IR · 2. Central equation · 3–9. Laws (summary) · 10. Verifier laws (R1–R25) · 11. Rewrite laws (the building-blocks engine) · 12. Lowering contracts · 13. Learning placement (normative policy) · 14. The two-truth separation (MOPC) · 15. The enriched-operad memory interface (the higher intelli · 16. BCIRQ8 v1 decoder-artifact contract · 17. ASN.1 in BCIR · 18. Conformance profiles and external-contract boundary
 - **docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md** (760L): 1. The answer in brief · 2. One architecture, eight responsibilities · 3. Status ledger · 4. The programs · 5. Dependencies · 6. Suggested order (proposal for the owner, not a decision) · 7. Where the design pages and the repository disagree · 8. Risks · 9. What this roadmap does not claim · Sources
 - **docs/BCIR_MACHINE_CODE_HAL_ISA_AUDIT.md** (219L): 0. Executive verdicts · 1. The machine model as built (the "BCIR ISA") · 2. The toolchain as built · 3. What the research docs add to the frame · 4. HAL/ABI as built · 5. The ABI ledger (what is frozen today) · 6. The gap register — the MC-track (code-backed) · 7. Standing positions this audit confirms (no change needed)
-- **docs/BCIR_MASTER_ROADMAP.md** (655L): 1. Mission and non-negotiable invariants · 2. Architecture and current baseline · 3. Dependency order · 4. Active workstreams · 5. Program milestones · 6. Release policy · 7. Validation and publication gate · 8. Decision boundaries · 9. Risk register · 10. Document ownership · 11. Immediate priority queue
+- **docs/BCIR_MASTER_ROADMAP.md** (661L): 1. Mission and non-negotiable invariants · 2. Architecture and current baseline · 3. Dependency order · 4. Active workstreams · 5. Program milestones · 6. Release policy · 7. Validation and publication gate · 8. Decision boundaries · 9. Risk register · 10. Document ownership · 11. Immediate priority queue
 - **docs/BCIR_NATIVE_OBJECT_GATE.md** (152L): 1. The decision · 2. The warranted slice (done): real native objects end-to-en · 3. GO criteria — what would warrant BCIR-native isel · 4. STOP criteria — if a native-isel experiment is taken · 5. Current verdict and evidence boundary
 - **docs/BCIR_ORACLE_INVENTORY.md** (223L): Summary · Hot paths · C twins · C++ twins · MLIR twins · Python-only, by package
 - **docs/BCIR_QUALIFICATION.md** (299L): The model: BCIR-Docs-860K · The pipeline and its checks · Results · Reproduce · What is not claimed
 - **docs/BCIR_Repo_Structure.md** (239L): 1. Top-level ownership · 2. Oracle package (`bcir/`) · 3. Law rail (`mlir/`) · 4. C and C++ runtime classes · 5. Contract ownership · 6. Documentation taxonomy · 7. Build and validation entry points · 8. Change-placement rules
 - **docs/BCIR_TARGET_ACCESS.md** (133L): 1. Privilege is not capability · 2. What the two available hosts actually provide · 3. What each open phase needs · 4. The bare-metal targets that would unblock it · 5. How to record a new host
-- **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (175L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
+- **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (181L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
 - **docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md** (627L): 1. Reuse the implemented foundation · 2. Four compatibility contracts · 3. Interface description and registry design · 4. Provider and frontend portfolio · 5. IPC: the service contract above the selected transport · 6. ABNF and internet protocol interfaces · 7. Cryptographic syntax and provider integration · 8. Compiler, ML and TMSAO integration · 9. Gateable implementation order · 10. Conformance and performance qualification · 11. The 2026-12-11 blueprint: feature import, tiers and mini · Source ledger
 - **docs/DEVELOPMENT_HISTORY.md** (13787L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
 - **docs/ONBOARDING_DEEP_DIVE.md** (320L): 1. Read this first · 2. The three implementation rails · 3. From source to execution · 4. Core semantic and optimizer packages · 5. Frontends, lowering, and machine boundary · 6. Runtime memory and ownership · 7. Models, training, and BCIRQ8 · 8. Drivers, kernel, telemetry, and IPC · 9. Current evidence boundary · 10. Validation workflow · 11. Reading and change-placement map
@@ -460,6 +461,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/research/BCIR_TRAINING_STRATEGY_AND_OPTIMIZATION_ROADMAP_2026-11-21.md** (614L): Part A. Training Strategy & Optimization Hygiene (`TRAIN-OPT · Part B. Native C Kernel, Memory & Hardware-Efficiency Optimi · Part C. Formalizing Weight-Space Engineering & Circuit Compi · Part D. Post-Training Sub-1-Bit Compression & Deployment Gui · Part E. BCIR Precision Policy v0.1 (`P1–P6`) & Controlled Pr · Priority Execution Matrix · 2026-12-01 Empirical Precision Calibration (`BCIR-FP` 400M, · 2026-12-02 600M Tokens/Second Optimization Ladder (`BCIR-Opt
 - **docs/research/BCIR_TRITON_COMPARATIVE_ANALYSIS.md** (499L): 1. Evidence boundary and version pins · 2. Where optimization happens · 3. The differences that matter beyond vendor support · 4. What has changed on the BCIR side · 5. Comparison dimensions that remain unmeasured · 6. Executed pilot: native C vs experimental Triton-CPU · 7. What the pilot suggests, and what to improve · 8. Integration blueprint: make the two optimization levels c · 9. Prioritized work, with acceptance evidence · 10. Deferred full-training protocol · Sources and implementation anchors
 - **docs/research/BCIR_TRITON_PYTORCH_ARCHITECTURE_2026-10-19.md** (528L): 1. Evidence, versions and scope · 2. Compare the actual optimization layers · 3. How advanced is Triton's MLIR implementation compared wit · 4. What PyTorch does instead of a mandatory MLIR middle laye · 5. Advantages and limits of Triton's MLIR-heavy approach · 6. Drivers, protection boundaries and hardware intimacy · 7. What the small-workload speedups imply about TMSAO · 8. Current directions and what they suggest for BCIR · 9. A gateable architectural update blueprint · 10. Make competitive assessment continuous and diagnostic · Sources and implementation anchors
+- **docs/research/BCIR_UNICODE_NATIVE_UC8.md** (259L): Build and reproduce · Coverage of the merged slices · Binding and training · Host measurements · Interface and hardware follow-ups · SLM-1 handoff after merge
 - **docs/research/CLANG_COMPARISON.md** (98L): The fair frame · Results · Where we WIN · Where we MATCH · Where we LOSE (honest) · Bottom line
 - **docs/research/measurements/2026-10-19/triton-cpu/README.md** (101L): Reproduce · Protocol and limits
 - **docs/security/DEPENDENCY_AUDIT_2026-09-03.md** (233L): 1. Verdict · 2. Inventory and currency · 3. The advisory scan — method and result · 4. What the rail enforces from this slice on · 5. What this audit does not cover · 6. Recommendations

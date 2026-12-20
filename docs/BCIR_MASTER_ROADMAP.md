@@ -149,7 +149,9 @@ unmerged interfaces. The protocol handoffs and phase exit stay the same.
 | Small-language-model laboratory ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md)) | SLM-1–SLM-13 | None of its slices. What it builds on has landed: the native decoder trainer (`runtime/c/bcir_decoder_train.c` over `bcir_tensor.c`) gives complete dense Llama/SwiGLU training in C, bit-identical at every thread count under declared GEMM, exponential, reduction and bf16 contracts. Around it: the NDT ladder of [`research/BCIR_TRAINING_ACCELERATION_ROADMAP.md`](research/BCIR_TRAINING_ACCELERATION_ROADMAP.md); the train rail (TRAIN-RAIL: the `BCIR-Corpus-860K` recipe trained on CI); the hosted stage pipeline; and BCIRQ8 → C inference parity. | Every slice. Nothing in `SLM-*` starts before UC-3, and SLM-1 needs UC-7 and UC-8. |
 
 **The phase's exit:** fifteen numbered milestones. Split them into independently
-testable PRs as the joint plan specifies. Complete UC-1…8 then SLM-1…7.
+testable PRs as the joint plan specifies. The [native Unicode pass](research/BCIR_UNICODE_NATIVE_UC8.md)
+follows UC-8b. After it merges, SLM-1 can use the frozen generation and the
+architecture recipes while database work and UC-9 onward proceed by priority.
 The three outcomes are:
 
 1. **Unicode UC-1 to UC-8, the whole Latin stage.** Stopping at UC-7 would leave SLM-1 blocked:
@@ -167,12 +169,16 @@ The three outcomes are:
    SLM-7 makes curriculum phase 1 (orthographic grounding) a content-addressed stage. SLM-7b stays
    optional.
 
-**Deferred, then interleaved with the drivers one slice at a time:**
+**Independent repertoire work after the native merge**
+
 - UC-9, the other scripts.
 - UC-10, Han. The vendored data triples and the row count rises about a hundredfold. That meets the
   catalog's declared ceilings and the database's reopening condition for approximate nearest
   neighbours at about 50,000 rows, so it is a measured decision.
 - UC-11, the rest of 17.0 and the LangRef extended to the full repertoire.
+
+**Deferred model work interleaved with the drivers**
+
 - SLM-8 to SLM-13: tree-constrained attention, the recursive cell, the lexical graph behind its
   GO/STOP, the curriculum ledger, the evaluation harness and the scale GO/STOP.
 
@@ -618,7 +624,7 @@ History explains past decisions but does not reopen superseded sequencing.
    UTS #46 IDNA, RFC 3492 Punycode and versioned corpus, tokenizer and lexical
    processing. UC-8 adds DER character records and segmentation
    ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md) §10).
-   Continue at **SLM-1** and work through SLM-7
+   After the native pass merges, continue at **SLM-1** and work through SLM-7
    ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md) §6). Track each #846 slice by
    commit, with RED before GREEN, gated where that roadmap's §11 or §10 places it.
    All of it stays under the one-way corpus law (`AGENTS.md`). Build each slice so that the
