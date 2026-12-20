@@ -776,7 +776,7 @@ failure (L15).
 
 ### SLM-1 — the record interface and `bcir.byte_bpe.v2`
 
-Begin once the [UC-8b native port](../docs/research/BCIR_UNICODE_NATIVE_UC8.md) merges.
+The [UC-8b native port](../docs/research/BCIR_UNICODE_NATIVE_UC8.md) merged in #850.
 Freeze the UC-8b receipts for the §7 controls while UC-9 and database
 work proceed separately. Run the unchanged Python pipeline first. For a
 native comparison require the same corpus, merges, IDs, batches and spans
@@ -802,6 +802,14 @@ alignment gate fires; point the JSON at a stale generation — the digest gate
 fires. *Depends on:* UC-7, UC-8.
 
 ### SLM-2 — the lookup request, six appended legality rules, and the price
+
+For a protected lookup, require the [registry](TRAINING_LANGREF.md#source-registry)
+generation, purpose and current row mask before planning or pricing.
+All candidates must obey the same mask at every temperature. Refuse
+an engine that cannot restrict scoring up front. Recheck before delivery.
+SLM-4 carries the proof in its envelope. Retrieval never authorizes learning.
+Use the [joint tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+for the offline RAG trial and the order of UC-9 and SLM-5.
 
 `LookupRequest` and `candidates_for / choose / run / explain` in
 `training/tools/unicode/lookup.py`; `plan.LEGALITY_RULES` extended append-only

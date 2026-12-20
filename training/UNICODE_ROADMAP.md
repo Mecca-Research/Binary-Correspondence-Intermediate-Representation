@@ -2,7 +2,7 @@
 
 > **2026-12-19 · UC-1a through UC-8b implemented on #846.**
 > The [C/C++ compiler, results and follow-ups](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
-> cover the same profiles. SLM-1 starts after the port merges.
+> cover the same profiles in #850. SLM-1 can run on frozen UC-8b.
 > The [Unicode reference](UNICODE_LANGREF.md) governs the twelve profiles,
 > block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
 > and the engines for normalization, folding, collation, security, IDNA,
@@ -17,8 +17,9 @@
 > audit → master roadmap → companion roadmaps (this one) → research notes.
 >
 > **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
-> After native parity and merge, the database and UC-9 through UC-11
-> proceed by priority alongside experiments pinned to UC-8b.
+> The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+> puts UC-9 after the initial offline RAG trial. UC-10 and UC-11 follow
+> SLM-5 and AIS-1–4. Keep the UC-8b control generation reproducible.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures

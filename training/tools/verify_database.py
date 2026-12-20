@@ -4535,6 +4535,19 @@ def build_workspace(root: Path) -> tuple[Path, Path, Path]:
     return chunk_dir, sets[0], catalog_dir
 
 
+def check_sources(report, catalog=None):
+    import source_checks
+
+    report.run("source-lifecycle", source_checks.lifecycle, report)
+    report.run("source-policy", source_checks.policy, report)
+    report.run("source-storage", source_checks.storage, report)
+    report.run("source-scope", source_checks.scope, report)
+    if catalog is not None:
+        report.run("source-catalog", source_checks.scope, report, catalog)
+    report.run("source-cli", source_checks.cli, report)
+    report.run("source-tracker", source_checks.tracker, report)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -4548,6 +4561,11 @@ def main(argv: list[str] | None = None) -> int:
         help="fail instead of skipping when the native rail cannot be built",
     )
     parser.add_argument("--keep", type=Path, help="also write the verified build here")
+    parser.add_argument(
+        "--sources-only",
+        action="store_true",
+        help="run offline source fixtures and check the delivery tracker",
+    )
     args = parser.parse_args(argv)
 
     given = [args.embedding_set, args.chunks, args.catalog]
@@ -4561,6 +4579,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     report = Report()
+    if args.sources_only:
+        if args.require_native or args.keep or any(path is not None for path in given):
+            parser.error("--sources-only cannot be combined with full database options")
+        check_sources(report)
+        return verdict(report, None)
+
     search = load_tool("search_chunks")
     catalog_module = load_tool("catalog")
     plan = load_tool("plan")
@@ -4690,6 +4714,7 @@ def _run(report: Report, search, catalog_module, plan, generations, args) -> int
     )
     report.run("durability", check_durability, report, catalog_module, generations, args.chunks)
     report.run("S18", check_plan_baseline, report, catalog)
+    check_sources(report, catalog)
 
     if args.require_native and report.skips:
         report.require(
@@ -4697,6 +4722,10 @@ def _run(report: Report, search, catalog_module, plan, generations, args) -> int
             "--require-native but these halves were skipped: " + "; ".join(report.skips),
         )
 
+    return verdict(report, catalog)
+
+
+def verdict(report, catalog):
     if report.failures:
         print("database gate: FAILED", file=sys.stderr)
         for failure in report.failures[:40]:
@@ -4707,6 +4736,9 @@ def _run(report: Report, search, catalog_module, plan, generations, args) -> int
         print(f"[note]    {observation}")
     for reason in report.skips:
         print(f"[skip]    {reason}")
+    if catalog is None:
+        print(f"source gate: PASSED ({report.checks} checks)")
+        return 0
     print(
         f"database gate: PASSED ({report.checks} checks over {catalog.rows_total} rows, "
         f"{len(report.skips)} honest skip(s), {len(report.notes)} host note(s))"

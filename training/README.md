@@ -53,7 +53,11 @@ v2 and lexical revision 2 to Unicode 17 in the installed package.
 [UC-8a](UNICODE_LANGREF.md#12-der-character-records) adds DER records.
 [UC-8b](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries) adds streaming
 grapheme and word segmentation. The [native compiler and test instructions](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
-cover UC-1 through UC-8b. SLM-1 follows the native merge.
+cover UC-1 through UC-8b in #850. SLM-1 can run independently.
+The [offline source registry](TRAINING_LANGREF.md#source-registry) tracks
+revisions, eligibility and replay. Run `python3 training/tools/verify_database.py --sources-only`
+from the repository root for the focused checks and
+[next database build](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker).
 The data is available for reference. The `formats/` lessons
 remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
 the model's lookup, training controls and evidence from the archived runs.
