@@ -1662,12 +1662,17 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 install -y --no-install-recommends cmake make pkg-config autoconf automake libtool flex bison
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 install -y --no-install-recommends cmake make pkg-config autoconf automake libtool flex bison libssl-dev
           if ! command -v cargo >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf -o "$RUNNER_TEMP/rustup.sh" https://sh.rustup.rs
             sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
+
+      - name: Install the hosted provider the ITS workload signs with (pyca/cryptography, pinned)
+        run: |
+          python3 -m venv build/compare-venv
+          build/compare-venv/bin/python -m pip install --disable-pip-version-check cryptography==50.0.1
 
       - name: Restore the pinned comparators' builds
         # Keyed by the pins and the tape writer: cold, the comparators take most of an hour; warm, seconds.
@@ -1682,11 +1687,11 @@ jobs:
       - name: Fetch and build every comparator at its pinned revision (built, never vendored)
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
-        run: python3 tools/compare/compare.py --work build/compare --fetch --build --require-comparators
+        run: build/compare-venv/bin/python tools/compare/compare.py --work build/compare --fetch --build --require-comparators
 
       - name: Every codec on every dataset, the same work, timed in pairs beside an A/A control
         run: >-
-          python3 tools/compare/compare.py --work build/compare --run --require-comparators
+          build/compare-venv/bin/python tools/compare/compare.py --work build/compare --run --require-comparators
           --rounds 9 --target-ms 150 --json-out build/compare-report-${{ runner.arch }}.json
 
       - name: Keep the report (IF-9 reads both host classes)

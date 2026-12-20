@@ -45,7 +45,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from bcir.compare import drivers, schema, stats, telecom  # noqa: E402
+from bcir.compare import drivers, its, schema, stats, telecom  # noqa: E402
 
 #: The pins (`tools/compare/pins.json`, the CI cache's key): the datasets' generator -- the benchmark
 #: at a pinned commit (MIT; built, never vendored) -- and each comparator at a pinned revision, its
@@ -70,10 +70,17 @@ TAPES = {
 #: its module and captures read from asn1c's pinned checkout and its tape built by the oracle
 #: (`bcir.compare.telecom`). Its tape is pinned like a dataset's: a generator or encoder change that
 #: moves it is a deliberate re-pin.
-WORKLOADS = {"s1ap": ("bcir-aper", "asn1c-aper")}
+WORKLOADS = {"s1ap": ("bcir-aper", "asn1c-aper"), "its": ("bcir-coer", "its-v111")}
+#: Each workload tape's pin, by `_workload_tape`'s name: S1AP's one tape, and ITS's one per codec
+#: (each codec signs its own encoding, `bcir.compare.its`).
 WORKLOAD_TAPES = {
-    "s1ap": (179825, "3dd5307444c8ef0f568c61154320ea3194b83cf56d877ca236b205944886b4d4")
+    "s1ap": (179825, "3dd5307444c8ef0f568c61154320ea3194b83cf56d877ca236b205944886b4d4"),
+    "its.bcir-coer": (193754, "5f4278a0b55ff4faf96d6d7e40060bc8ff32c2a8db3e2a377c56ecd0be829eef"),
+    "its.its-v111": (199254, "0b0574c5375dc814de96d310888c22ae29ae3fe8566d61952df7d684b6710028"),
 }
+#: What a workload's tape and drivers need beyond the comparators: the ITS workload signs with
+#: pyca/cryptography and verifies with the system's libcrypto (`libcrypto` in `build`).
+WORKLOAD_NEEDS = {"s1ap": ("asn1c",), "its": ("libcrypto",)}
 #: Every codec a dataset runs through, and the comparator builds it needs.
 CODECS = {
     "bcir-coer": (), "bcir-uper": (), "bcir-aper": (), "bcir-der": (),
@@ -81,7 +88,10 @@ CODECS = {
     "msgpack": ("msgpack-c",), "cbor": ("tinycbor",), "xdr": ("rpcsvc-proto", "libtirpc"),
     "yyjson": ("yyjson",), "simdjson": ("simdjson", "yyjson"),
     "asn1c-coer": ("asn1c",), "asn1c-uper": ("asn1c",), "asn1c-aper": ("asn1c",), "asn1c-der": ("asn1c",),
+    "its-v111": ("libcrypto",),
 }  # fmt: skip
+#: Codecs only a workload runs (the ITS study's binary control): no dataset's schema has them.
+WORKLOAD_ONLY = frozenset({"its-v111"})
 #: What a codec refuses, by dataset, and the status it refuses with. A refusal outside this census
 #: fails the gate; so does a census entry no codec reaches any more.
 _U64_PER = "encode status 1: asn1c's PER encoder refuses INTEGER (0..18446744073709551615), log's u64, a range its PER arithmetic does not hold"
@@ -100,11 +110,11 @@ CENSUS = {
 DECODE_ONLY = frozenset({"simdjson"})
 #: What a run must have examined before PASS means anything (L2).
 FLOORS = {
-    "datasets": 5,
-    "codecs": 16,
-    "same-work": 59,
+    "datasets": 6,
+    "codecs": 17,
+    "same-work": 61,
     "refused": 7,
-    "timed": 51,
+    "timed": 52,
     "octets-equal": 11,
 }
 
@@ -194,7 +204,7 @@ def _tarball(src: str, url: str, sha256: str) -> None:
 
 def fetch(work: str, names) -> dict:
     out = {}
-    for name in ["rsb", *names]:
+    for name in ["rsb", *(n for n in names if n in PINS)]:
         src = os.path.join(work, "src", name)
         try:
             if name == "rsb":
@@ -229,7 +239,27 @@ def _cmake(src: str, build: str, flags: list, targets: list, log: str) -> None:
     )
 
 
+def _libcrypto(work: str, log: str) -> dict:
+    """The system's libcrypto and pyca/cryptography, for the ITS workload's signatures: available
+    when a program including `openssl/evp.h` links `-lcrypto` and `cryptography` imports."""
+    try:
+        import cryptography  # noqa: F401
+    except ImportError as exc:
+        raise Unavailable(f"pyca/cryptography is not installed: {exc}") from None
+    d = os.path.join(work, "build", "libcrypto")
+    os.makedirs(d, exist_ok=True)
+    probe = os.path.join(d, "probe.c")
+    with open(probe, "w", newline="\n") as fh:
+        fh.write("#include <openssl/evp.h>\nint main(void) { return EVP_sha256() == 0; }\n")
+    cmd = [os.environ.get("CC", "cc"), probe, "-lcrypto", "-o", os.path.join(d, "probe")]
+    if _run(cmd, log=log).returncode:
+        raise Unavailable("no libcrypto to link (the OpenSSL development package)")
+    return {"libs": ["-lcrypto"]}
+
+
 def _build_one(work: str, name: str, log: str) -> dict:
+    if name == "libcrypto":
+        return _libcrypto(work, log)
     src = os.path.join(work, "src", name)
     b = os.path.join(work, "build", name)
     os.makedirs(b, exist_ok=True)
@@ -356,9 +386,49 @@ def build(work: str, names, log: str) -> dict:
     return out
 
 
+def _workload_tape(tapes: str, dataset: str, codec: str) -> str:
+    """A workload tape's path: S1AP's one for both codecs, each ITS codec's own."""
+    return os.path.join(tapes, f"{dataset}.{codec}.tape" if dataset == "its" else f"{dataset}.tape")
+
+
+def _fold_path(tapes: str, dataset: str) -> str:
+    return os.path.join(tapes, "its.fold" if dataset == "its" else f"{dataset}.tape.fold")
+
+
+def _tape_names(dataset: str) -> list:
+    """(pin name, codec) of each tape a workload measures: one for S1AP, one per ITS codec."""
+    if dataset == "its":
+        return [(f"its.{c}", c) for c in WORKLOADS["its"]]
+    return [(dataset, WORKLOADS[dataset][0])]
+
+
+def build_its(work: str) -> None:
+    """The ITS workload's tapes, signed with pyca/cryptography (`its.build`), and its fold; kept
+    while they are the pinned ones."""
+    tapes = os.path.join(work, "tapes")
+    paths = {c: _workload_tape(tapes, "its", c) for c in WORKLOADS["its"]}
+    if os.path.exists(_fold_path(tapes, "its")) and all(
+        os.path.exists(p)
+        and _off_pin(f"its.{c}", open(p, "rb").read(), *WORKLOAD_TAPES[f"its.{c}"]) is None
+        for c, p in paths.items()
+    ):
+        return
+    try:
+        built, fold = its.build()
+    except its.ItsError:
+        return  # no provider to sign with: check_tapes reports the tapes missing (L2)
+    os.makedirs(tapes, exist_ok=True)
+    for codec, path in paths.items():
+        with open(path, "wb") as fh:
+            fh.write(built[codec])
+    with open(_fold_path(tapes, "its"), "w", newline="\n") as fh:
+        fh.write(fold + "\n")
+
+
 def build_workloads(work: str) -> None:
     """IF-9's workload tapes, where their sources were fetched: S1AP's from asn1c's checkout, and
-    beside it the fold the oracle's decode of it gives (`telecom.fold`)."""
+    beside it the fold the oracle's decode of it gives (`telecom.fold`); ITS's (`build_its`)."""
+    build_its(work)
     tapes = os.path.join(work, "tapes")
     asn1c = os.path.join(work, "src", "asn1c")
     path = os.path.join(tapes, "s1ap.tape")
@@ -419,12 +489,12 @@ def check_tapes(tapes: str, workloads=()) -> list:
     """Each tape's size and digest against its pin, and its schema read to the last octet; each
     workload's (`workloads`) against its pin, framed to the last octet, with its fold beside it."""
     problems = []
-    for name in workloads:
+    for name, dataset, codec in [(n, d, c) for d in workloads for n, c in _tape_names(d)]:
         size, digest = WORKLOAD_TAPES[name]
-        path = os.path.join(tapes, f"{name}.tape")
+        path = _workload_tape(tapes, dataset, codec)
         try:
             data = open(path, "rb").read()
-            fold = open(path + ".fold", encoding="utf-8").read().strip()
+            fold = open(_fold_path(tapes, dataset), encoding="utf-8").read().strip()
         except OSError as exc:
             problems.append(f"{name}: {exc}")
             continue
@@ -639,6 +709,17 @@ def _workload_driver(work: str, dataset: str, codec: str, built: dict, log: str)
     cc = os.environ.get("CC", "cc")
     asn1c = os.path.join(work, "src", "asn1c")
     inc = ["-I", os.path.join(REPO_ROOT, "tools", "compare"), "-I", d]
+    if dataset == "its":
+        text, files = its.driver_source(codec)
+        links = files.pop("links")
+        _write(d, {"driver.c": text, **files})
+        units = [os.path.join(d, n) for n in files if n.endswith(".c")]
+        runtime = [os.path.join(REPO_ROOT, "runtime", "c", unit) for unit in links]
+        cmd = [cc, *CFLAGS, "-std=c11", "-D_POSIX_C_SOURCE=200809L", *inc, "-I",
+               os.path.join(REPO_ROOT, "runtime", "c"), os.path.join(d, "driver.c"), *units,
+               *runtime, "-lcrypto", "-o", exe]  # fmt: skip
+        _check(_run(cmd, log=log), f"compile {dataset}/{codec}")
+        return exe
     if codec == "bcir-aper":
         text, files = telecom.bcir_source(telecom.load(asn1c))
         links = files.pop("links")
@@ -722,6 +803,14 @@ def _timed(exe: str, args: list) -> float | None:
 # --- run ---------------------------------------------------------------------------------------------
 
 
+def codecs_for(dataset: str, codecs: list) -> list:
+    """The codecs of `codecs` that run on `dataset`: a workload's own, or every codec a dataset's
+    neutral schema has (none that only a workload runs)."""
+    if dataset in WORKLOADS:
+        return [c for c in codecs if c in WORKLOADS[dataset]]
+    return [c for c in codecs if c not in WORKLOAD_ONLY]
+
+
 def run(
     work: str, built: dict, codecs: list, datasets: list, rounds: int, target_ms: float, log: str
 ) -> dict:
@@ -729,15 +818,17 @@ def run(
     tapes = os.path.join(work, "tapes")
     for ds in datasets:
         tape = os.path.join(tapes, f"{ds}.tape")
-        tape_bytes = open(tape, "rb").read()
+        runs = codecs_for(ds, codecs)
         if ds in WORKLOADS:
-            want = open(tape + ".fold", encoding="utf-8").read().strip()
-            runs = [c for c in codecs if c in WORKLOADS[ds]]
+            want = open(_fold_path(tapes, ds), encoding="utf-8").read().strip()
         else:
+            tape_bytes = open(tape, "rb").read()
             want = schema.fold(schema.DATASETS[ds], schema.read(schema.DATASETS[ds], tape_bytes))
-            runs = codecs
         per = {}
         for codec in runs:
+            if ds in WORKLOADS:  # each codec's own tape where it signs its own octets (ITS)
+                tape = _workload_tape(tapes, ds, codec)
+                tape_bytes = open(tape, "rb").read()
             missing = [
                 n
                 for n in CODECS[codec]
@@ -777,7 +868,7 @@ def run(
                 "error": dec.get("error") or check.get("error"),
             }  # fmt: skip
             rows.append(row)
-            per[codec] = {"exe": exe, "enc": os.path.join(d, "enc"), "row": row}
+            per[codec] = {"exe": exe, "enc": os.path.join(d, "enc"), "row": row, "tape": tape}
         # another ASN.1 compiler's canonical octets are BCIR's, or one of the two is wrong
         for codec, entry in per.items():
             twin = "bcir-" + codec[6:] if codec.startswith("asn1c-") else None
@@ -842,7 +933,10 @@ def _pair(
             )
             got = {}
             for key, who in order:
-                res = _driver(who["exe"], ["encode", tape, who["enc"] + ".t", "1", str(ereps)])
+                res = _driver(
+                    who["exe"],
+                    ["encode", who.get("tape", tape), who["enc"] + ".t", "1", str(ereps)],
+                )
                 got[key] = (
                     float(res["ns"][0]) if "ns" in res and res["ns"] and res["ns"][0] > 0 else None
                 )
@@ -985,7 +1079,7 @@ def main(argv=None) -> int:
         log = os.path.join(work, "build.log")
         names = sorted(
             {n for c in codecs for n in CODECS[c]}
-            | ({"asn1c"} if any(d in WORKLOADS for d in datasets) else set())
+            | {n for d in datasets if d in WORKLOADS for n in WORKLOAD_NEEDS[d]}
         )  # S1AP's module and captures are asn1c's checkout's, whichever codec reads them
         report: dict = {
             "pins": PINS,

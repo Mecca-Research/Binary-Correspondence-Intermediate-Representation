@@ -21,7 +21,10 @@
   "bcir.tests.test_compare:test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes",
   "bcir.tests.test_compare:test_the_s1ap_tape_is_framed_and_refused_whole_when_it_is_not",
   "bcir.tests.test_compare:test_a_cached_workload_tape_is_used_only_while_it_is_the_pinned_one",
-  "bcir.tests.test_compare:test_the_harness_runs_every_workload_by_default"
+  "bcir.tests.test_compare:test_the_harness_runs_every_workload_by_default",
+  "bcir.tests.test_compare:test_each_dataset_runs_its_own_codecs",
+  "bcir.tests.test_compare:test_the_its_tapes_are_signed_over_each_encoding_less_its_signature",
+  "bcir.tests.test_compare:test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
  ],
  "faults": [
   {
@@ -201,8 +204,8 @@
   },
   {
    "label": "CM-23 the harness run without --require-comparators",
-   "old": "python3 tools/compare/compare.py --work build/compare --run --require-comparators",
-   "new": "python3 tools/compare/compare.py --work build/compare --run",
+   "old": "tools/compare/compare.py --work build/compare --run --require-comparators",
+   "new": "tools/compare/compare.py --work build/compare --run",
    "expects": "test_ci_runs_the_comparator_harness",
    "path": ".github/workflows/ci.yml"
   },
@@ -303,6 +306,55 @@
    "old": "        hosts = {h: only(p, keep) for h, p in hosts.items()}\n",
    "new": "        pass\n",
    "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
+  },
+  {
+   "label": "CM-41 an ITS signature taken as one octet shorter than it is",
+   "path": "bcir/compare/its.py",
+   "old": "SUFFIX = {\"bcir-coer\": 66, \"its-v111\": 67}",
+   "new": "SUFFIX = {\"bcir-coer\": 65, \"its-v111\": 67}",
+   "expects": "test_the_its_tapes_are_signed_over_each_encoding_less_its_signature"
+  },
+  {
+   "label": "CM-42 an ITS signature counted verified unchecked",
+   "path": "bcir/compare/its.py",
+   "old": "      ok = its_verify(key, F_[i], L_[i] - @SUFFIX@u, r, s) == 1;",
+   "new": "      ok = 1;",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-43 the digest-signed profile verified without its named key",
+   "path": "bcir/compare/its.py",
+   "old": "    if (kind == 0u) memcpy(key, KNOWN_, 33);\n",
+   "new": "",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-44 the ITS reference fold without the signer's kind",
+   "path": "bcir/compare/its.py",
+   "old": "        h = _f(h, 1 if headers[\"signerInfo\"][0] == \"certificate\" else 0)\n",
+   "new": "",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-45 a dataset running the ITS study's binary control",
+   "path": "tools/compare/compare.py",
+   "old": "    return [c for c in codecs if c not in WORKLOAD_ONLY]\n",
+   "new": "    return list(codecs)\n",
+   "expects": "test_each_dataset_runs_its_own_codecs"
+  },
+  {
+   "label": "CM-46 r and s swapped in the shared verifier",
+   "path": "tools/compare/its_verify.h",
+   "old": "  br = BN_bin2bn(r, 32, NULL);\n  bs = BN_bin2bn(s, 32, NULL);\n",
+   "new": "  br = BN_bin2bn(s, 32, NULL);\n  bs = BN_bin2bn(r, 32, NULL);\n",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-47 the harness run without the ITS workload's signing provider",
+   "path": ".github/workflows/ci.yml",
+   "old": "        run: build/compare-venv/bin/python tools/compare/compare.py --work build/compare --fetch --build --require-comparators\n",
+   "new": "        run: python3 tools/compare/compare.py --work build/compare --fetch --build --require-comparators\n",
+   "expects": "test_ci_runs_the_comparator_harness"
   }
  ]
 }

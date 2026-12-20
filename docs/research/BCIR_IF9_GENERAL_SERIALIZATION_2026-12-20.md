@@ -18,10 +18,10 @@ access, a separate task, is not measured in this record.
 shared, virtualized, without performance counters. Every time here is a `ratio` row of this harness
 on those runners (TMSAO-4), and a row whose A/A control left its band says so instead of a verdict.
 
-**Losses written down in advance** (§4.3): FlatBuffers and Cap'n Proto do not decode, so they win
-access and may win decode-and-consume; unaligned PER loses time to octet-aligned rules where keys sit
-at bit offsets. The verdicts below state every loss beside the wins. "Superior" is claimed only when
-one encoding wins three of §4.2's five workloads on size and on time; this record holds one workload.
+**Losses written down in advance** (§4.3): FlatBuffers and Cap'n Proto do not decode, so they win access and may win decode-and-consume;
+unaligned PER loses time to octet-aligned rules where keys sit at bit offsets. The verdicts below state every loss beside the
+wins. "Superior" is claimed only when one encoding wins three of §4.2's five workloads on size and on
+time; this record holds one workload.
 
 ## Claims
 
