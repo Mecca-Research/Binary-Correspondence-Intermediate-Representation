@@ -315,7 +315,7 @@ def driver_source(codec: str) -> tuple[str, dict]:
         "  for (i = 0; i < N_; i++)\n"
         f"    if ((st = {prefix}{r}_decode_SecuredMessage(F_[i], L_[i], &M_[i], &A_)) != 0) return st;\n"
         "  return 0;\n}\n" + handler + "int main(int argc, char **argv) {\n"
-        f'  dr_codec c = {{"{codec}", s1_build, s1_encode, s1_decode, s1_consume, s1_tape}};\n'
+        f'  dr_codec c = {{"{codec}", s1_build, s1_encode, s1_decode, s1_consume, s1_tape, NULL}};\n'
         "  return dr_main(argc, argv, &c);\n}\n"
     )
     return driver, {"links": out.links, out.header_name: out.header, f"{prefix}codec.c": out.source}

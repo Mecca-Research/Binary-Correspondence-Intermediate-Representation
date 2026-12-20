@@ -40,17 +40,17 @@ time; this record holds one workload.
 
 Harness verdict: `PASS datasets=6 codecs=17 same-work=61 refused=7 timed=55 octets-equal=11`
 
-| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] |
-|---|---|---|---|---|---|---|---|
-| its | bcir-coer | 193754 | yes | bcir-coer | - | - | - |
-| its | its-v111 | 199254 | yes | bcir-coer | 1.003 [1.001, 1.005] | [0.999, 1.002] | 1.706 [1.692, 1.719] |
+| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] | select ratio [95%], A/A |
+|---|---|---|---|---|---|---|---|---|
+| its | bcir-coer | 193754 | yes | bcir-coer | - | - | - | - |
+| its | its-v111 | 199254 | yes | bcir-coer | 1.003 [1.001, 1.005] | [0.999, 1.002] | 1.706 [1.692, 1.719] | - |
 
 ### aarch64 (CI job 156117060362)
 
 Harness verdict: `PASS datasets=6 codecs=17 same-work=61 refused=7 timed=55 octets-equal=11`
 
-| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] |
-|---|---|---|---|---|---|---|---|
-| its | bcir-coer | 193754 | yes | bcir-coer | - | - | - |
-| its | its-v111 | 199254 | yes | bcir-coer | 1.003 [1.002, 1.004] | [0.998, 1.002] | 2.163 [2.129, 2.197] |
+| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] | select ratio [95%], A/A |
+|---|---|---|---|---|---|---|---|---|
+| its | bcir-coer | 193754 | yes | bcir-coer | - | - | - | - |
+| its | its-v111 | 199254 | yes | bcir-coer | 1.003 [1.002, 1.004] | [0.998, 1.002] | 2.163 [2.129, 2.197] | - |
 

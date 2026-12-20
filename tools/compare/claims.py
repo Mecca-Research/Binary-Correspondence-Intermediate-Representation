@@ -36,7 +36,7 @@ _ROW = re.compile(
     r"\brow (\S+) (\S+) size=(\d+|None) same=(True|False)(?: octets_equal=(True|False))? ref=(\S+)(.*)$"
 )
 _METRIC = re.compile(
-    r"(decode_process|encode)=([\d.]+)\[([\d.]+),([\d.]+)\] aa=\[([\d.]+),([\d.]+)\] (\S+)"
+    r"(decode_process|encode|select_process)=([\d.]+)\[([\d.]+),([\d.]+)\] aa=\[([\d.]+),([\d.]+)\] (\S+)"
 )
 _REFUSED = re.compile(r"\brefused (\S+) (\S+) (.*)$")
 _VERDICT = re.compile(r"\bcompare: (\S+)(.*)$")
@@ -94,6 +94,9 @@ def stats_rows(parsed: dict, host: str) -> list:
         if "encode" in r:
             out.append(stats.Row(r["dataset"], r["codec"], "encode", host,
                                  r["encode"]["verdict"], r["same_work"], False))  # fmt: skip
+        if "select_process" in r:  # IF-9's selected-field access: decode, then one field, a process
+            out.append(stats.Row(r["dataset"], r["codec"], "select", host,
+                                 r["select_process"]["verdict"], r["same_work"], True))  # fmt: skip
     return out
 
 
@@ -118,6 +121,7 @@ RULES = {
 METRICS = {
     "size": "encoded size",
     "decode": "decode and full consumption, timed as a whole process",
+    "select": "selected-field access (one field of every element, after whatever decode the format needs), timed as a whole process",
 }
 
 
@@ -148,7 +152,8 @@ def magnitude(hosts: dict, dataset: str, comparator: str, metric: str, reference
         return f"{ours:,} octets against {theirs:,}, {100.0 * (theirs - ours) / theirs:.2f}% fewer"
     parts = []
     for host, of in (("x86-64", " BCIR's time"), ("aarch64", "")):
-        ratio, low, high = rows[host][dataset, comparator]["decode_process"]["ratio"]
+        key = "select_process" if metric == "select" else "decode_process"
+        ratio, low, high = rows[host][dataset, comparator][key]["ratio"]
         parts.append(f"{ratio:.3f}x{of} on {host} (95% [{low:.3f}, {high:.3f}])")
     return f"{comparator} takes {parts[0]} and {parts[1]}"
 
@@ -284,19 +289,25 @@ def record(
             f"Harness verdict: `{verdict[0]} {verdict[1]}`\n" if verdict else "No verdict line.\n"
         )
         detail.append(
-            "| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] |"
+            "| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] | select ratio [95%], A/A |"
         )
-        detail.append("|---|---|---|---|---|---|---|---|")
+        detail.append("|---|---|---|---|---|---|---|---|---|")
         for r in parsed["rows"]:
-            d, e = r.get("decode_process"), r.get("encode")
+            d, e, sel = r.get("decode_process"), r.get("encode"), r.get("select_process")
             dtxt = f"{d['ratio'][0]:.3f} [{d['ratio'][1]:.3f}, {d['ratio'][2]:.3f}]" if d else "-"
             atxt = f"[{d['aa'][0]:.3f}, {d['aa'][1]:.3f}]" if d else "-"
             etxt = f"{e['ratio'][0]:.3f} [{e['ratio'][1]:.3f}, {e['ratio'][2]:.3f}]" if e else "-"
+            stxt = (
+                f"{sel['ratio'][0]:.3f} [{sel['ratio'][1]:.3f}, {sel['ratio'][2]:.3f}], "
+                f"[{sel['aa'][0]:.3f}, {sel['aa'][1]:.3f}]"
+                if sel
+                else "-"
+            )
             same = "yes" if r["same_work"] else "NO"
             if r["octets_equal"] is not None:
                 same += ", octets = BCIR's" if r["octets_equal"] else ", octets DIFFER"
             detail.append(
-                f"| {r['dataset']} | {r['codec']} | {r['size']} | {same} | {r['reference']} | {dtxt} | {atxt} | {etxt} |"
+                f"| {r['dataset']} | {r['codec']} | {r['size']} | {same} | {r['reference']} | {dtxt} | {atxt} | {etxt} | {stxt} |"
             )
         for r in parsed["refused"]:
             detail.append(f"\nRefused: {r['dataset']} / {r['codec']} — {r['reason']}")

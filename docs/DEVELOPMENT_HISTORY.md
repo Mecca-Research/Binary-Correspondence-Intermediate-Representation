@@ -289,6 +289,28 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-20 — IF-9: selected-field access** (`bcir/compare/schema.py`, `drivers.py`,
+  `tools/compare/driver.h`, `compare.py`, `claims.py`).
+  - **The path.** Each benchmark dataset names one field of every element of its root list
+    (`schema.SELECT`): a log's size, a triangle's normal's z, a player's score, an update's score.
+    The path is resolved against the schema, so one that ends anywhere but at a scalar is refused.
+  - **The work.** A driver's new `select` mode decodes, then folds that field of each element: the
+    count, then each value.
+    - BCIR's rules, Protocol Buffers, FlatBuffers and Cap'n Proto emit the walk.
+    - Cap'n Proto's walk reads the list once, since each read is charged to its traversal limit.
+    - FlatBuffers' walk takes a struct field as a pointer or a reference with one helper.
+  - **Same work and timing.** Each selection is held to `schema.select_fold`, and a different
+    fold fails the run. Each is then paired against BCIR's reference rule as a whole process
+    (`select_process`), with its own A/A control.
+  - **The record.** `claims.py` reads the metric, scopes a claim to it with its magnitude, and
+    keeps the loss the roadmap wrote down in advance (formats that read in place win) as verdict
+    rows.
+  - **Locally:** `compare: PASS datasets=10 codecs=18 same-work=109 refused=9 timed=99 selected=22
+    octets-equal=21`.
+  - **A defect the sweep found.** `dr_codec`'s new slot left every other driver's initializer one
+    field short, an error under `-Wextra -Werror`. Every emitter now spells it.
+  - **Faults.** `compare.json` grows to 57 with CM-53 to CM-57, all RED.
+
 - **2026-12-20 — IF-9: the certificate workload, and cgen's wide INTEGER** (`bcir/compare/certs.py`,
   `tools/compare/cert_check.h`, `bcir/asn1/cgen.py`, `cgen_der.py`).
   - **The wide INTEGER.** An X.509 serial number may take twenty octets; cgen carried every

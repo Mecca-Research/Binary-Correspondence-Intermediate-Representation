@@ -187,12 +187,45 @@ class CStruct:
         return {self.out.header_name: self.out.header, f"{self.P}codec.c": self.out.source}
 
 
+def _select(dataset: str, name: str, count: str, element: str, step, bind: str = "") -> str:
+    """A driver's `select` (IF-9's selected-field access, `schema.SELECT`): the root list's count,
+    then the one scalar of each element, folded as `schema.select_fold` folds them. `count` and
+    `element` are the codec's spellings of the list's size and its `i`-th element, `step(e,
+    field)` one step down a path, and `bind` a statement before both: the list read once, as a
+    reader would (Cap'n Proto charges each read of a list to its traversal limit). A dataset with
+    nothing selected has no select (`NULL`)."""
+    if dataset not in s.SELECT:
+        return ""
+    _head, path, scalar = s.selected(dataset)
+    expr = element
+    for field in path:
+        expr = step(expr, field)
+    return (
+        f"static uint64_t {name}(void) {{\n{bind}  uint64_t h = dr_fold(DR_FOLD_INIT, (uint64_t)({count}));\n"
+        f"  for (size_t i = 0; i < (size_t)({count}); i++) {{\n  "
+        + _fold_scalar(scalar.name, expr)
+        + "  }\n  return h;\n}\n"
+    )
+
+
 def bcir_source(dataset: str, prefix: str = "b_") -> tuple[str, dict]:
     """The BCIR driver for `dataset` (all four rules; `BCIR_RULE` picks one at build time) and the
     generated codec's files, `{name: text}`, the driver includes, with `links`: the runtime/c
     units the codec names."""
     c = CStruct(dataset, prefix)
     P, R = prefix, c.top.cname
+    sel = ""
+    if dataset in s.SELECT:
+        head, path, _scalar = s.selected(dataset)
+        lm = c.member(c.top, head)
+        kinds = [lm.kind.element.kind]
+
+        def down(e, field):
+            m = c.member(kinds[-1], field)
+            kinds.append(m.kind)
+            return f"{e}.{m.field}"
+
+        sel = _select(dataset, "bcir_select", f"D.{lm.field}.n", f"D.{lm.field}.v[i]", down)
     calls = "\n".join(
         f"#if BCIR_RULE == {n}\n#define BCIR_ENC {P}{r}_encode_{R}\n"
         f"#define BCIR_DEC {P}{r}_decode{'_der' if r == 'der' else ''}_{R}\n#endif"
@@ -225,8 +258,9 @@ static int bcir_decode(const uint8_t *in, size_t n) {{
 }}
 static uint64_t bcir_consume(void) {{ return fold_{R}(DR_FOLD_INIT, &D); }}
 static void bcir_tape(dr_out *o) {{ tape_{R}(o, &D); }}
-int main(int argc, char **argv) {{
-  dr_codec c = {{NAMES[BCIR_RULE], bcir_build, bcir_encode, bcir_decode, bcir_consume, bcir_tape}};
+{sel}int main(int argc, char **argv) {{
+  dr_codec c = {{NAMES[BCIR_RULE], bcir_build, bcir_encode, bcir_decode, bcir_consume, bcir_tape,
+                {"bcir_select" if sel else "NULL"}}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -368,6 +402,10 @@ def protobuf_source(dataset: str, package: str = "rsb") -> tuple[str, dict]:
 
     ensure(root)
     R = root.name
+    head = s.SELECT.get(dataset, ("",))[0]
+    sel = _select(
+        dataset, "pb_select", f"D.{head}_size()", f"D.{head}((int)i)", lambda e, f: f"{e}.{f}()"
+    )
     driver = f"""// IF-8: Protocol Buffers (C++) on {dataset} -- emitted by bcir.compare.drivers.
 #include "driver.h"
 #include "{dataset}.pb.h"
@@ -387,8 +425,8 @@ static int pb_encode(uint8_t *out, size_t cap, size_t *len) {{
 static int pb_decode(const uint8_t *in, size_t n) {{ return D.ParseFromArray(in, (int)n) ? 0 : 1; }}
 static uint64_t pb_consume(void) {{ return fold_{R}(DR_FOLD_INIT, D); }}
 static void pb_tape(dr_out *o) {{ tape_{R}(o, D); }}
-int main(int argc, char **argv) {{
-  dr_codec c = {{"protobuf", pb_build, pb_encode, pb_decode, pb_consume, pb_tape}};
+{sel}int main(int argc, char **argv) {{
+  dr_codec c = {{"protobuf", pb_build, pb_encode, pb_decode, pb_consume, pb_tape, {"pb_select" if sel else "NULL"}}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -632,6 +670,19 @@ def flatbuffers_source(dataset: str, ns: str = "rsb") -> tuple[str, dict]:
     enc_table(root, cs.top)
     acc(root, False)
     R = root.name
+    head = s.SELECT.get(dataset, ("",))[0]
+    sel = _select(
+        dataset,
+        "fb_select",
+        f"(fx_ref(D).{head}() ? fx_ref(D).{head}()->size() : 0u)",
+        f"fx_ref(fx_ref(D).{head}()->Get((flatbuffers::uoffset_t)i))",
+        lambda e, f: f"fx_ref(fx_ref({e}).{f}())",
+    )
+    if sel:  # a table's struct field is a pointer, a struct's a reference: one spelling for both
+        sel = (
+            "template <class T> static inline const T &fx_ref(const T &x) { return x; }\n"
+            "template <class T> static inline const T &fx_ref(const T *x) { return *x; }\n" + sel
+        )
     driver = f"""// IF-8: FlatBuffers (C++) on {dataset} -- emitted by bcir.compare.drivers.
 #include <vector>
 #include "driver.h"
@@ -667,8 +718,8 @@ static int fb_decode(const uint8_t *in, size_t n) {{
 }}
 static uint64_t fb_consume(void) {{ return fold_{R}(DR_FOLD_INIT, D); }}
 static void fb_tape(dr_out *o) {{ tape_{R}(o, D); }}
-int main(int argc, char **argv) {{
-  dr_codec c = {{"flatbuffers", fb_build, fb_encode, fb_decode, fb_consume, fb_tape}};
+{sel}int main(int argc, char **argv) {{
+  dr_codec c = {{"flatbuffers", fb_build, fb_encode, fb_decode, fb_consume, fb_tape, {"fb_select" if sel else "NULL"}}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -838,6 +889,15 @@ def capnp_source(dataset: str, ns: str = "rsb") -> tuple[str, dict]:
     acc(root)
     R = root.name
     file_id = int.from_bytes(hashlib.sha256(f"bcir-compare-{dataset}".encode()).digest()[:8], "big")
+    head = _camel_up(s.SELECT.get(dataset, ("x",))[0])
+    sel = _select(
+        dataset,
+        "cp_select",
+        "L.size()",
+        "L[(unsigned)i]",
+        lambda e, f: f"{e}.get{_camel_up(f)}()",
+        bind=f"  auto L = D.get{head}();\n",
+    )
     driver = f"""// IF-8: Cap'n Proto (C++) on {dataset} -- emitted by bcir.compare.drivers.
 #include <optional>
 #include <capnp/message.h>
@@ -880,8 +940,8 @@ static int cp_decode(const uint8_t *in, size_t n) {{
 }}
 static uint64_t cp_consume(void) {{ return fold_{R}(DR_FOLD_INIT, D); }}
 static void cp_tape(dr_out *o) {{ tape_{R}(o, D); }}
-int main(int argc, char **argv) {{
-  dr_codec c = {{"capnp", cp_build, cp_encode, cp_decode, cp_consume, cp_tape}};
+{sel}int main(int argc, char **argv) {{
+  dr_codec c = {{"capnp", cp_build, cp_encode, cp_decode, cp_consume, cp_tape, {"cp_select" if sel else "NULL"}}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -1108,7 +1168,7 @@ static uint64_t mp_consume(void) {{
 }}
 static void mp_tape(dr_out *o) {{ tape_mp_{R}(o, &U.data); }}
 int main(int argc, char **argv) {{
-  dr_codec c = {{"msgpack", mp_build, mp_encode, mp_decode, mp_consume, mp_tape}};
+  dr_codec c = {{"msgpack", mp_build, mp_encode, mp_decode, mp_consume, mp_tape, NULL}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -1333,7 +1393,7 @@ static void cb_tape(dr_out *o) {{
   walk_t_{R}(o, &it);
 }}
 int main(int argc, char **argv) {{
-  dr_codec c = {{"cbor", cb_build, cb_encode, cb_decode, cb_consume, cb_tape}};
+  dr_codec c = {{"cbor", cb_build, cb_encode, cb_decode, cb_consume, cb_tape, NULL}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -1516,7 +1576,7 @@ static int x_decode(const uint8_t *in, size_t n) {{
 static uint64_t x_consume(void) {{ return fold_{R}(DR_FOLD_INIT, &D); }}
 static void x_tape(dr_out *o) {{ tape_{R}(o, &D); }}
 int main(int argc, char **argv) {{
-  dr_codec c = {{"xdr", x_build, x_encode, x_decode, x_consume, x_tape}};
+  dr_codec c = {{"xdr", x_build, x_encode, x_decode, x_consume, x_tape, NULL}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -1897,7 +1957,7 @@ static uint64_t j_consume(void) {{
 }}
 static void j_tape(dr_out *o) {{ jr_t_{R}(o, {root_arg}); }}
 int main(int argc, char **argv) {{
-  dr_codec c = {{"{"simdjson" if simd else "yyjson"}", j_build, j_encode, j_decode, j_consume, j_tape}};
+  dr_codec c = {{"{"simdjson" if simd else "yyjson"}", j_build, j_encode, j_decode, j_consume, j_tape, NULL}};
   return dr_main(argc, argv, &c);
 }}
 """
@@ -2120,7 +2180,7 @@ static uint64_t a_consume(void) {{
 }}
 static void a_tape(dr_out *o) {{ tape_{R}(o, D); }}
 int main(int argc, char **argv) {{
-  dr_codec c = {{ASN1C_NAME, a_build, a_encode, a_decode, a_consume, a_tape}};
+  dr_codec c = {{ASN1C_NAME, a_build, a_encode, a_decode, a_consume, a_tape, NULL}};
   return dr_main(argc, argv, &c);
 }}
 """

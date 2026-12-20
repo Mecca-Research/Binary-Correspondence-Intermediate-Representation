@@ -327,6 +327,37 @@ def test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets():
                 assert open(os.path.join(tmp, "back"), "rb").read() == open(tape, "rb").read()
                 assert call("decode", enc, "3", "2")["fold"] == want
                 assert call("process", enc, "2")["fold"] == want
+                if name in schema.SELECT:  # IF-9's selected-field access: one field of each element
+                    assert call("select", enc, "2")["fold"] == schema.select_fold(name, value), name
+
+
+def test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk():
+    """IF-9's selected-field access (`schema.SELECT`): each benchmark dataset names a path from its
+    root list to one scalar, resolved against the schema (a path to a struct, an option or no
+    field is refused); its fold is the count, then each element's field; and BCIR, Protocol
+    Buffers, FlatBuffers and Cap'n Proto each emit a `select` for exactly those datasets."""
+    assert set(schema.SELECT) == set(schema.DATASETS)
+    value = {"logs": [{"size": 7}, {"size": 2**64 - 1}]}
+    h = schema._mix(schema._mix(schema._mix(schema.FOLD_INIT, 2), 7), 2**64 - 1)
+    assert schema.select_fold("log", value) == f"{h:016x}"
+    real = dict(schema.SELECT)
+    try:
+        for bad in (("logs", "address"), ("logs", "nothing"), ("address",)):
+            schema.SELECT["log"] = bad
+            try:
+                schema.selected("log")
+            except (TypeError, KeyError):
+                continue
+            raise AssertionError(f"a selected path {bad} was taken")
+    finally:
+        schema.SELECT.clear()
+        schema.SELECT.update(real)
+    for emit, fn in ((drivers.protobuf_source, "pb_select"), (drivers.flatbuffers_source, "fb_select"),
+                     (drivers.capnp_source, "cp_select")):  # fmt: skip
+        assert f"static uint64_t {fn}(void)" in emit("mk48")[0], fn
+        assert f"static uint64_t {fn}(void)" not in emit("twitter")[0], fn
+    assert "static uint64_t bcir_select(void)" in drivers.bcir_source("log")[0]
+    assert "bcir_select" not in drivers.bcir_source("twitter")[0]
 
 
 def test_the_harness_holds_the_census_and_its_floors():
@@ -346,6 +377,10 @@ def test_the_harness_holds_the_census_and_its_floors():
             twin = "bcir-" + row["codec"][6:]
             if row["codec"].startswith("asn1c-") and (row["dataset"], twin) not in compare.CENSUS:
                 row["octets_equal"] = True
+            if row["dataset"] in schema.SELECT and row["codec"] in compare.SELECTS:
+                row["select_same"] = True
+                row["timing"]["select_process"] = {"ratio": [1.0, 1.0, 1.0], "aa": [1.0, 1.0, 1.0],
+                                                   "verdict": "unresolved"}  # fmt: skip
         refused = [
             {"dataset": d, "codec": c, "reason": "encode status 5"} for d, c in compare.CENSUS
         ]
@@ -364,6 +399,13 @@ def test_the_harness_holds_the_census_and_its_floors():
     report = good()
     report["rows"][0]["same_work"] = False
     assert compare.verdict(report, True)[0] == "FAIL"
+    report = good()  # a selected field other than the schema's: no row
+    next(r for r in report["rows"] if r.get("select_same"))["select_same"] = False
+    assert compare.verdict(report, True)[0] == "FAIL"
+    report = good()  # fewer selections than the floor: vacuous
+    for r in report["rows"]:
+        r["timing"].pop("select_process", None)
+    assert compare.verdict(report, True)[0] == "INVALID-VACUOUS"
     report = good()
     report["rows"] = report["rows"][:10]
     assert compare.verdict(report, True)[0] == "INVALID-VACUOUS"
@@ -524,6 +566,44 @@ def test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve():
     assert "Refused: d / proto-x" in text
 
 
+def test_selected_field_access_is_a_whole_process_metric_with_its_losses_in_the_table():
+    """IF-9's selected-field access in the record (`claims.py`): a `select_process` row is read, a
+    resolved win on both host classes is a claim scoped to the metric with its magnitude, and the
+    expected loss -- a format that reads in place, faster -- stays a verdict row, never a claim."""
+    claims = _claims()
+    if claims is None:
+        return
+
+    def log(protobuf: str, flat: str) -> str:
+        head = "2026-12-20T00:00:00Z "
+        return (
+            f"{head}compare: PASS datasets=1 codecs=3\n"
+            f"{head}row d bcir-aper size=100 same=True ref=bcir-aper\n"
+            f"{head}row d protobuf size=150 same=True ref=bcir-aper select_process={protobuf} aa=[0.99,1.01] bcir-faster\n"
+            f"{head}row d flatbuffers size=180 same=True ref=bcir-aper select_process={flat} aa=[0.99,1.01] comparator-faster\n"
+        )
+
+    hosts = {
+        "x86-64": claims.parse(log("1.5[1.4,1.6]", "0.3[0.2,0.4]")),
+        "aarch64": claims.parse(log("1.7[1.6,1.8]", "0.2[0.1,0.3]")),
+    }
+    text = claims.record(hosts, {"x86-64": "x", "aarch64": "a"})
+    made = [
+        ln[2:]
+        for ln in text.split("## Claims")[1].split("## Verdicts")[0].splitlines()
+        if ln.startswith("- ")
+    ]
+    assert any(
+        "faster than protobuf by selected-field access" in c and "1.500x BCIR's time on x86-64" in c
+        for c in made
+    ), made
+    assert not any("flatbuffers" in c and "select" in c for c in made), made
+    assert (
+        "| d | flatbuffers | select | comparator-faster | comparator-faster | the row is comparator-faster |"
+        in text
+    )
+
+
 def test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule():
     claims = _claims()
     if claims is None:
@@ -591,19 +671,20 @@ def test_the_committed_record_claims_exactly_its_claiming_rows():
         assert len(made) == len(rows), (path, len(made), len(rows))
         for row in rows:
             assert row[3] == row[4] and row[3] in ("bcir-faster", "bcir-smaller"), (path, row)
-            assert row[2] in ("decode", "size"), (path, row)  # never an encode
+            assert row[2] in ("decode", "size", "select"), (path, row)  # never an encode
         assert all(", on x86-64 and on aarch64: " in ln and "BCIR's generated" in ln for ln in made)
         assert "Generated by `tools/compare/claims.py`" in text, path
-        measured = {}  # host -> (dataset, codec) -> (octets, decode ratio [95%], reference)
+        measured = {}  # host -> (dataset, codec) -> (octets, decode ratio, reference, select ratio)
         for part in text.split("\n### ")[1:]:
             host = part.split(" ", 1)[0]
             for ln in part.splitlines():
                 cells = [c.strip() for c in ln.strip("|").split("|")]
-                if len(cells) == 8 and cells[2].isdigit():
+                if len(cells) == 9 and cells[2].isdigit():
                     measured.setdefault(host, {})[cells[0], cells[1]] = (
                         int(cells[2]),
                         cells[5],
                         cells[4],
+                        cells[8].split("], ")[0] + "]" if cells[8] != "-" else "-",
                     )
         assert set(measured) == {"x86-64", "aarch64"}, (path, set(measured))
         for claim, row in zip(made, rows):
@@ -615,7 +696,8 @@ def test_the_committed_record_claims_exactly_its_claiming_rows():
                 assert f": {ours:,} octets against {theirs:,}, " in claim, (path, claim)
                 continue
             for host, of in (("x86-64", " BCIR's time"), ("aarch64", "")):
-                ratio, interval = measured[host][ds, comp][1].split(" ", 1)
+                cell = measured[host][ds, comp][3 if metric == "select" else 1]
+                ratio, interval = cell.split(" ", 1)
                 assert f"{ratio}x{of} on {host} (95% {interval})" in claim, (path, host, claim)
             if claims is not None and ds in claims.INCLUDES:
                 assert f", {claims.INCLUDES[ds]}, " in claim, (path, claim)

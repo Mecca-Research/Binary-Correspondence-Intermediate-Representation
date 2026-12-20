@@ -25,7 +25,9 @@
   "bcir.tests.test_compare:test_each_dataset_runs_its_own_codecs",
   "bcir.tests.test_compare:test_the_its_tapes_are_signed_over_each_encoding_less_its_signature",
   "bcir.tests.test_compare:test_a_provider_without_deterministic_ecdsa_signs_no_its_tape",
-  "bcir.tests.test_compare:test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  "bcir.tests.test_compare:test_the_its_drivers_verify_every_signature_and_fold_as_the_reference",
+  "bcir.tests.test_compare:test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk",
+  "bcir.tests.test_compare:test_selected_field_access_is_a_whole_process_metric_with_its_losses_in_the_table"
  ],
  "faults": [
   {
@@ -366,8 +368,8 @@
   },
   {
    "label": "CM-49 one host class's ratio claimed for both",
-   "old": "        ratio, low, high = rows[host][dataset, comparator][\"decode_process\"][\"ratio\"]",
-   "new": "        ratio, low, high = rows[\"x86-64\"][dataset, comparator][\"decode_process\"][\"ratio\"]",
+   "old": "        ratio, low, high = rows[host][dataset, comparator][key][\"ratio\"]",
+   "new": "        ratio, low, high = rows[\"x86-64\"][dataset, comparator][key][\"ratio\"]",
    "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
    "path": "tools/compare/claims.py"
   },
@@ -391,6 +393,41 @@
    "new": "        if False:\n            raise SystemExit(f\"claims: FAIL {dataset}'s sizes differ",
    "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule",
    "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-53 a selection folded without its count",
+   "old": "    h = _mix(FOLD_INIT, len(items))",
+   "new": "    h = FOLD_INIT",
+   "expects": "test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-54 a selected path ending at a struct taken",
+   "old": "    if not isinstance(t, Scalar):\n        raise TypeError(f\"{name}: the selected path ends at",
+   "new": "    if False:\n        raise TypeError(f\"{name}: the selected path ends at",
+   "expects": "test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-55 a selection of other values kept as a row",
+   "old": "        if row.get(\"select_same\") is False:",
+   "new": "        if False:",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-56 selected-field access taken as no whole process",
+   "old": "                                 r[\"select_process\"][\"verdict\"], r[\"same_work\"], True))  # fmt: skip",
+   "new": "                                 r[\"select_process\"][\"verdict\"], r[\"same_work\"], False))  # fmt: skip",
+   "expects": "test_selected_field_access_is_a_whole_process_metric_with_its_losses_in_the_table",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-57 BCIR's select stopping a step short",
+   "old": "    for field in path:\n        expr = step(expr, field)",
+   "new": "    for field in path[:-1]:\n        expr = step(expr, field)",
+   "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "bcir/compare/drivers.py"
   }
  ]
 }

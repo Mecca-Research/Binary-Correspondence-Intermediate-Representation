@@ -298,7 +298,7 @@ def bcir_source(types: dict, prefix: str = "s1_") -> tuple[str, dict]:
         "static uint64_t s1_consume(void) {\n  uint64_t h = DR_FOLD_INIT;\n  size_t i;\n"
         "  for (i = 0; i < N_; i++) h = s1_one(&M_[i], h);\n  return h;\n}\n"
         "int main(int argc, char **argv) {\n"
-        '  dr_codec c = {"bcir-aper", s1_build, s1_encode, s1_decode, s1_consume, s1_tape};\n'
+        '  dr_codec c = {"bcir-aper", s1_build, s1_encode, s1_decode, s1_consume, s1_tape, NULL};\n'
         "  return dr_main(argc, argv, &c);\n}\n"
     )
     return driver, {"links": out.links, out.header_name: out.header, f"{prefix}codec.c": out.source}
@@ -419,6 +419,6 @@ def asn1c_source(gen: str) -> str:
         "static uint64_t s1_consume(void) {\n  uint64_t h = DR_FOLD_INIT;\n  size_t i;\n"
         "  for (i = 0; i < N_; i++) h = s1_one(M_[i], h);\n  return h;\n}\n"
         "int main(int argc, char **argv) {\n"
-        '  dr_codec c = {"asn1c-aper", s1_build, s1_encode, s1_decode, s1_consume, s1_tape};\n'
+        '  dr_codec c = {"asn1c-aper", s1_build, s1_encode, s1_decode, s1_consume, s1_tape, NULL};\n'
         "  return dr_main(argc, argv, &c);\n}\n"
     )

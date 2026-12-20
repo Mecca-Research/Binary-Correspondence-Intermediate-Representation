@@ -190,6 +190,7 @@ typedef struct {
   int (*decode)(const uint8_t *in, size_t n);                 /* an encoding decoded: 0 or a status */
   uint64_t (*consume)(void);                                  /* every decoded field, folded */
   void (*to_tape)(dr_out *tape);                              /* the decoded value as a tape */
+  uint64_t (*select)(void); /* one field of every element folded (`schema.SELECT`), or NULL */
 } dr_codec;
 
 static int dr_fail(const char *what, long detail) {
@@ -262,7 +263,20 @@ static inline int dr_main(int argc, char **argv, const dr_codec *c) {
     printf("{\"codec\": \"%s\", \"fold\": \"%016llx\"}\n", c->name, (unsigned long long)h);
     return 0;
   }
-  return dr_fail("usage: encode TAPE OUT ROUNDS REPS | decode IN ROUNDS REPS | verify IN TAPE | process IN REPS", 0);
+  if (!strcmp(mode, "select") && argc == 4) { /* IF-9: decode, then read the one field selected */
+    uint64_t h = 0;
+    if (!c->select) return dr_fail("this codec selects no field", 0);
+    reps = atol(argv[3]);
+    if (reps < 1) return dr_fail("reps are at least 1", 0);
+    if (!(in = dr_read_file(argv[2], &n))) return dr_fail("cannot read the encoding", 0);
+    for (k = 0; k < reps; k++) {
+      if ((st = c->decode(in, n)) != 0) return dr_fail("decode", st);
+      h = c->select();
+    }
+    printf("{\"codec\": \"%s\", \"fold\": \"%016llx\"}\n", c->name, (unsigned long long)h);
+    return 0;
+  }
+  return dr_fail("usage: encode TAPE OUT ROUNDS REPS | decode IN ROUNDS REPS | verify IN TAPE | process IN REPS | select IN REPS", 0);
 }
 
 #ifdef __cplusplus

@@ -107,6 +107,9 @@ CODECS = {
     "asn1c-coer": ("asn1c",), "asn1c-uper": ("asn1c",), "asn1c-aper": ("asn1c",), "asn1c-der": ("asn1c",),
     "its-v111": ("libcrypto",), "openssl-x509": ("libcrypto",),
 }  # fmt: skip
+#: The codecs IF-9's selected-field access runs (§4.2, `schema.SELECT`): BCIR's rules, which decode
+#: before a field is read, against the two that read in place and Protocol Buffers, which parses.
+SELECTS = ("bcir-coer", "bcir-uper", "bcir-aper", "bcir-der", "protobuf", "flatbuffers", "capnp")
 #: Codecs only a workload runs (the ITS study's binary control, OpenSSL's X.509 parser): no
 #: dataset's schema has them.
 WORKLOAD_ONLY = frozenset({"its-v111", "openssl-x509"})
@@ -135,6 +138,7 @@ FLOORS = {
     "same-work": 109,
     "refused": 9,
     "timed": 96,
+    "selected": 22,
     "octets-equal": 21,
 }
 
@@ -964,7 +968,55 @@ def run(
             entry["row"]["timing"] = _pair(
                 per[pair], entry, codec in DECODE_ONLY, tape, rounds, target_ms
             )
+        if ds in schema.SELECT:  # IF-9's selected-field access, beside the decode it is not
+            _select_rows(per, ref, schema.select_fold(ds, schema.read(schema.root(ds), tape_bytes)),
+                         rounds, target_ms)  # fmt: skip
     return {"rows": rows, "refused": refused, "unavailable": unavailable}
+
+
+def _select_rows(per: dict, ref: str, want: str, rounds: int, target_ms: float) -> None:
+    """Each selecting codec's one field of every element, held to `want` (`select_same`), and
+    paired against BCIR's reference rule as a whole process (`select_process`)."""
+    for codec, entry in per.items():
+        if codec in SELECTS and entry["row"]["same_work"]:
+            got = _driver(entry["exe"], ["select", entry["enc"], "1"])
+            entry["row"]["select_same"] = got.get("fold") == want
+    if not per[ref]["row"].get("select_same"):
+        return
+    for codec, entry in per.items():
+        if codec == ref or not entry["row"].get("select_same"):
+            continue
+        entry["row"].setdefault("timing", {})["select_process"] = _pair_select(
+            per[ref], entry, rounds, target_ms
+        )
+
+
+def _pair_select(ref: dict, comp: dict, rounds: int, target_ms: float) -> dict:
+    """Selected-field access's paired rounds: decode and one field read, a whole process each,
+    the repetitions sized from one timed run so the slower side takes `target_ms`."""
+    reps0 = max(
+        1, int(target_ms * 1e6 / max(ref["row"]["decode_ns"] or 1, comp["row"]["decode_ns"] or 1))
+    )
+    probe = [_timed(w["exe"], ["select", w["enc"], str(reps0)]) for w in (ref, comp)]
+    if None in probe:
+        return {"error": "a timed select failed"}
+    reps = max(1, min(reps0 * 1000, int(reps0 * target_ms * 1e6 / max(probe))))
+    a, b, c = [], [], []
+    for r in range(rounds):
+        order = (
+            [("a", ref), ("b", comp), ("c", ref)]
+            if r % 2 == 0
+            else [("b", comp), ("a", ref), ("c", ref)]
+        )
+        got = {key: _timed(who["exe"], ["select", who["enc"], str(reps)]) for key, who in order}
+        if None in got.values():
+            return {"error": "a timed select failed"}
+        a.append(got["a"])
+        b.append(got["b"])
+        c.append(got["c"])
+    ratio, aa = stats.paired_ratio(b, a), stats.paired_ratio(c, a)
+    return {"ratio": [ratio.mean, ratio.low, ratio.high], "aa": [aa.mean, aa.low, aa.high],
+            "verdict": stats.verdict(ratio, aa), "reps": reps}  # fmt: skip
 
 
 def _pair(
@@ -1061,12 +1113,21 @@ def verdict(report: dict, require: bool) -> tuple[str, list]:
         timing = row.get("timing", {})
         if "error" in timing:
             problems.append(f"{row['dataset']}/{row['codec']}: {timing['error']}")
+        if row.get("select_same") is False:
+            problems.append(
+                f"{row['dataset']}/{row['codec']}: selected another field than the schema's"
+            )
+        if "error" in timing.get("select_process", {}):
+            problems.append(f"{row['dataset']}/{row['codec']}: {timing['select_process']['error']}")
     counts = {
         "datasets": len({r["dataset"] for r in rows}),
         "codecs": len({r["codec"] for r in rows} | {r["codec"] for r in refused}),
         "same-work": sum(1 for r in rows if r.get("same_work")),
         "refused": len(refused),
         "timed": sum(1 for r in rows if "decode_process" in r.get("timing", {})),
+        "selected": sum(
+            1 for r in rows if "ratio" in r.get("timing", {}).get("select_process", {})
+        ),
         "octets-equal": sum(1 for r in rows if r.get("octets_equal")),
     }
     report["counts"] = counts
@@ -1090,7 +1151,7 @@ def table(report: dict) -> list:
         if "octets_equal" in r:
             line.append(f"octets_equal={r['octets_equal']}")
         line.append(f"ref={r.get('reference')}")
-        for metric in ("decode_process", "encode"):
+        for metric in ("decode_process", "encode", "select_process"):
             m = t.get(metric)
             if m and "ratio" in m:
                 mean, low, high = m["ratio"]

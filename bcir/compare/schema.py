@@ -191,6 +191,49 @@ DATASETS = {
 }
 
 
+#: IF-9's selected-field access (§4.2): for each benchmark dataset, the root's list and the path,
+#: inside each of its elements, to the one scalar a reader wants -- a log's size, a triangle's
+#: normal's z, a player's score, an update's score.
+SELECT = {
+    "log": ("logs", "size"),
+    "mesh": ("triangles", "normal", "z"),
+    "minecraft_savedata": ("players", "score"),
+    "mk48": ("updates", "score"),
+}
+
+
+def selected(name: str) -> tuple:
+    """`SELECT[name]` resolved against the schema: the list field, the path inside an element, and
+    the scalar at its end -- refused where a step names no field, crosses an option or ends
+    anywhere but at a scalar, so no driver's walk can differ from it."""
+    top = DATASETS[name]
+    head, *path = SELECT[name]
+    t = dict(top.fields)[head]
+    if not isinstance(t, List) or not isinstance(t.of, Struct):
+        raise TypeError(f"{name}.{head} is no list of structs")
+    t = t.of
+    for step in path:
+        if not isinstance(t, Struct) or step not in dict(t.fields):
+            raise TypeError(f"{name}: no field {step!r} on the selected path")
+        t = dict(t.fields)[step]
+    if not isinstance(t, Scalar):
+        raise TypeError(f"{name}: the selected path ends at {t!r}, not a scalar")
+    return head, tuple(path), t
+
+
+def select_fold(name: str, value) -> str:
+    """The fold of the selected field of every element of `value`, as `driver.h`'s `select` mode
+    reaches it: the element count, then each element's field."""
+    head, path, scalar = selected(name)
+    items = value[head]
+    h = _mix(FOLD_INIT, len(items))
+    for item in items:
+        for step in path:
+            item = item[step]
+        h = _fold(h, scalar, item)
+    return f"{h:016x}"
+
+
 def root(name: str):
     """Dataset `name`'s root schema: one of the benchmark's four, or a JSON corpus's under its
     contract (`bcir.compare.jsondocs`, IF-10's H2), whose tapes the harness builds from the corpus."""

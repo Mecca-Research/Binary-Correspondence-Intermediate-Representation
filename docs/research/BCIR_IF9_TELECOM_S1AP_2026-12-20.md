@@ -41,17 +41,17 @@ time; this record holds one workload.
 
 Harness verdict: `PASS datasets=5 codecs=16 same-work=59 refused=7 timed=54 octets-equal=11`
 
-| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] |
-|---|---|---|---|---|---|---|---|
-| s1ap | bcir-aper | 179825 | yes | bcir-aper | - | - | - |
-| s1ap | asn1c-aper | 179825 | yes, octets = BCIR's | bcir-aper | 4.325 [4.238, 4.414] | [0.997, 1.003] | 4.947 [4.871, 5.023] |
+| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] | select ratio [95%], A/A |
+|---|---|---|---|---|---|---|---|---|
+| s1ap | bcir-aper | 179825 | yes | bcir-aper | - | - | - | - |
+| s1ap | asn1c-aper | 179825 | yes, octets = BCIR's | bcir-aper | 4.325 [4.238, 4.414] | [0.997, 1.003] | 4.947 [4.871, 5.023] | - |
 
 ### aarch64 (CI job 156108929454)
 
 Harness verdict: `PASS datasets=5 codecs=16 same-work=59 refused=7 timed=54 octets-equal=11`
 
-| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] |
-|---|---|---|---|---|---|---|---|
-| s1ap | bcir-aper | 179825 | yes | bcir-aper | - | - | - |
-| s1ap | asn1c-aper | 179825 | yes, octets = BCIR's | bcir-aper | 6.130 [6.094, 6.165] | [1.000, 1.008] | 6.483 [6.416, 6.551] |
+| Dataset | Codec | Octets | Same work | Reference | decode ratio [95%] | A/A [95%] | encode ratio [95%] | select ratio [95%], A/A |
+|---|---|---|---|---|---|---|---|---|
+| s1ap | bcir-aper | 179825 | yes | bcir-aper | - | - | - | - |
+| s1ap | asn1c-aper | 179825 | yes, octets = BCIR's | bcir-aper | 6.130 [6.094, 6.165] | [1.000, 1.008] | 6.483 [6.416, 6.551] | - |
 

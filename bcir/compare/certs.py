@@ -415,7 +415,7 @@ def driver_source(codec: str) -> tuple[str, dict]:
         body = _OPENSSL.replace("@COMMON@", _DRIVER_COMMON)
         main = (
             "int main(int argc, char **argv) {\n"
-            '  dr_codec c = {"openssl-x509", s1_build, s1_encode, s1_decode, s1_consume, s1_tape};\n'
+            '  dr_codec c = {"openssl-x509", s1_build, s1_encode, s1_decode, s1_consume, s1_tape, NULL};\n'
             "  return dr_main(argc, argv, &c);\n}\n"
         )
         return head + body + main, {"links": ()}
@@ -445,7 +445,7 @@ def driver_source(codec: str) -> tuple[str, dict]:
         "  for (i = 0; i < N_; i++)\n"
         "    if ((st = xc_der_decode_der_Certificate(F_[i], L_[i], &M_[i], &A_)) != 0) return st;\n"
         "  return 0;\n}\n" + _BCIR + "int main(int argc, char **argv) {\n"
-        '  dr_codec c = {"bcir-der", s1_build, s1_encode, s1_decode, s1_consume, s1_tape};\n'
+        '  dr_codec c = {"bcir-der", s1_build, s1_encode, s1_decode, s1_consume, s1_tape, NULL};\n'
         "  return dr_main(argc, argv, &c);\n}\n"
     )
     return driver, {"links": out.links, out.header_name: out.header, "xc_codec.c": out.source}
