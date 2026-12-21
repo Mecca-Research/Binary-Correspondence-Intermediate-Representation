@@ -1099,10 +1099,15 @@ a reliable accuracy gain for the proposed hybrid. The fresh H2-A0
 recall runs reproduced both four-layer controls. A 2:1 GDN-2 to
 NoPE-MLA schedule saved state but returned one answer ID per seed.
 
-**Run H2-A1 first.** Calibrate the positive control at both widths and
-depths before choosing a ratio. Repair the transfer topology, provenance,
-normalization and partial-token cases and isolate LR, fallback and auxiliary
-labels before testing staged SLM-7 alignment. Keep H2-B with deferred
+**H2-A1 and H2-A2 are complete.** The [training report](tools/slm/H2_RESULTS.md)
+records 24 depth and width fits, 24 paired transfer fits and the
+separate controls. GQA at 4 × 128 retained 61.76% recall. The best
+12-layer GQA mean was 29.60% under the original schedule. Staged
+four-layer H1 reached 71.67% two-choice homoglyph accuracy, below
+the 80% target. Keep the four-layer GQA reference. Test clipping and
+warmup before another ratio sweep. The next implementation slice is
+SLM-2 request legality and pricing. Leave the 50M and stable runtime
+decisions open. Keep H2-B with deferred
 kernel work. H2-C follows the individual legality, replay and verification
 gates. H2-D needs SLM-12 and the SLM-13 decision before stable promotion.
 

@@ -194,12 +194,13 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**The next independent training experiment is H2-A1.** The
-[paired mixer screen](../training/tools/slm/H2_NEXT.md) reproduced the
-four-layer recall controls but no candidate reached both 50% recall
-and 4× state compression. Calibrate depth and width before selecting
-a hybrid. The database tracker above continues at SLM-2. Test synthetic
-lookup before expanding to UC-9 scripts and UC-10 Han records.
+**The next build slice is SLM-2 request eligibility and pricing.**
+The [H2-A1 and H2-A2 experiments](../training/tools/slm/H2_RESULTS.md)
+are complete. Four-layer GQA retained 61.76% macro recall. Neither
+12-layer baseline reached 50%. The staged H1 transfer arm reached
+71.67% on the two-choice homoglyph test. Keep training calibration
+independent of the database build. Test synthetic lookup before
+expanding to UC-9 scripts and UC-10 Han records.
 
 The [SLM evidence table and experimental design](../training/SLM_ROADMAP.md#7-evaluation)
 pin the [earlier Xeon runs](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training)

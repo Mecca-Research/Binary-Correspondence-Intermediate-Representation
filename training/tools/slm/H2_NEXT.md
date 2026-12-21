@@ -1,10 +1,10 @@
 # H2 training decisions after the two UC-8b studies
 
-**Next training step — H2-A1, calibrate recall across depth and width.**
-Keep four-layer B1 as the positive control. The 2:1 mixer saved state but
-predicted a constant answer on each seed. Train the control grid before
-choosing a mixer for Unicode pre-alignment. The independent database
-build still starts at [SLM-2](../../SLM_ROADMAP.md#slm-2--the-lookup-request-six-appended-legality-rules-and-the-price).
+**H2-A1 and H2-A2 are complete.** See the [measured results and
+reproduction steps](H2_RESULTS.md). Neither 12-layer control reached
+the recall gate. Keep four-layer GQA as a reference and test clipping
+and warmup before another mixer sweep. The next independent build
+slice is [SLM-2](../../SLM_ROADMAP.md#slm-2--the-lookup-request-six-appended-legality-rules-and-the-price).
 
 ## H2-A0 · recall and decoder state
 
@@ -55,7 +55,7 @@ contains queries, scores, per-step logs, state counts and model weights.
 ## H2-A1 · run the control grid
 
 Use a Linux x86-64 AVX2/FMA/F16C host with GCC, Python 3.12 and NumPy.
-Set `PEER` to the pinned `bcir-uc8b-slm-vs-opt-study` directory from
+Set `PEER` to the original `7eb94425` revision of the `bcir-uc8b-slm-vs-opt-study` directory from
 [Modular-AI #243](https://github.com/Mecca-Research/Modular-AI/pull/243).
 The runner checks four source digests and builds in a temporary directory.
 Use a fresh output directory for each run. The plan command only prints jobs.
@@ -94,7 +94,7 @@ The final command without `--peer` verifies and re-scores a saved run.
    held-out episodes before scaling. These exploratory thresholds cannot
    authorize stable runtime promotion.
 
-## What the Unicode comparison establishes
+## Original Unicode comparison before the peer revisions
 
 [BCIR #852](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/852) reports
 [Modular-AI #243](https://github.com/Mecca-Research/Modular-AI/tree/7eb944250eb344d4aa719adbce5783c6d4c08fef/BCIR%20Model%20Training/bcir-uc8b-slm-vs-opt-study). [BCIR #853](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/853)
@@ -114,10 +114,12 @@ estimated training bytes/s, with 3.16 MiB mixer state versus SLM-UC's
 ran 4× extrapolation. Its 2.78818 BPB for the hybrid versus 2.79608 for
 SLM-UC is a one-seed result. The zero fields for seed 202 represent skips.
 
-## Before the next Unicode training run
+## A2 controls from the initial review
 
-Keep the original PRs as measured evidence. These checks qualify the next
-run and track the six open review findings at the pinned revisions.
+The table records the six original findings at the initial revisions.
+The [A2 report](H2_RESULTS.md) covers the revised engine, fresh control
+runs and remaining limitations. The [later checkpoint review](https://github.com/Mecca-Research/Modular-AI/pull/243)
+also motivates verifying the fitted model digest before final scoring.
 
 | Finding | Required correction and test |
 |---|---|
@@ -128,7 +130,7 @@ run and track the six open review findings at the pinned revisions.
 | [Tokenizer control](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/852#discussion_r4993389885) | Raw B1 used LR 0.002 and v2 no-feature 0.0035. Repeat both at the same LR, then allow equal development tuning separately. Match exact scored bytes and report any corpus-average estimates separately. |
 | [Feature control](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/852#discussion_r4993389889) | The shuffled path also disables live fallback and changes auxiliary labels. Use the same resolver and true labels on both sides. Permute only completed input rows. Cross this with auxiliary loss on/off. |
 
-## H2-A · staged pre-alignment after the controls
+## H2-A2 · original staged pre-alignment protocol
 
 Use the [SLM-7 contract](../../SLM_ROADMAP.md#slm-7--tabular-pre-alignment-feature-embeddings-the-router-the-stage)
 after SLM-1. Freeze a per-script development and locked test split before

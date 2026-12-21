@@ -109,12 +109,13 @@ training coverage and reserve a multilingual test before drawing conclusions
 about language support. See the archive for the individual predictions,
 exposure counts, both timing series and decision thresholds.
 
-## Next training step
+## Follow-up experiments
 
-[H2-A0 results and the H2-A1 training command](H2_NEXT.md) cover the
-separate mixer experiment using the engine from Modular-AI #243. The
-2:1 configuration passed the state target and failed recall. Test the
-width and depth controls before enabling staged feature training.
+[H2-A0 and the original calibration plan](H2_NEXT.md) lead to
+[H2-A1 and H2-A2 results and reproduction](H2_RESULTS.md).
+The four-layer GQA reference reached 61.76% recall. The staged
+H1 transfer model reached 71.67% on the two-choice homoglyph task.
+Keep the control for further testing. No hybrid met the promotion gates.
 
 ## Reproduce
 
