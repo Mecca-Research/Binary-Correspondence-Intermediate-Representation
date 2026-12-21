@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-20
 - **BCIR Baseline:** `origin/main` (`1b2f645b`, including UC-8b PR #846/#850 and offline `sources.Registry` PR #851; zero edits to stable `runtime/c/`, `DecoderSpec`, `bcir/kbcir/`, or open PR #853)
-- **Companion Archive:** [`Mecca-Research/Modular-AI` PR #245](https://github.com/Mecca-Research/Modular-AI/pull/245), commit `6d9f2e1ac32ac883d0e2e01e608ae7fea287483e` (`BCIR Model Training/bcir-track1-slm2-5-authorized-lookup-study/`, `MANIFEST.json` SHA-256 `51f49a6cf30fcc355b2d49cc8e7e25e9c07308ade922ab65443f53676174074b`, `23/23` files verified, `bad = 0`)
-- **Single Frozen Engine Binary (`bcir_track1_engine`):** `e60a113dbbc8d2f7e23fff2adda0ed0119f154eacc60bff0b09c646ab7de8371` (`gcc -std=c11 -O3 -march=native -ffp-contract=off -Wall -Wextra -Werror`; shared identically across `track1_engine_gradcheck.json`, `stage1_slm2_5_conformance.json`, `stage2_track1_frozen_lookup.json`, and `stage2b_track1_retrieval_transfer.json`)
+- **Companion Archive:** [`Mecca-Research/Modular-AI` PR #245](https://github.com/Mecca-Research/Modular-AI/pull/245), commit `b3bd766d991ede3f636fdc8e82ccb66894100074` (`BCIR Model Training/bcir-track1-slm2-5-authorized-lookup-study/`, `MANIFEST.json` SHA-256 `ead0852b88e9e181d1a5542e2e181fc29f3584a792200ff2cd74d16b8c29fe6c`, `23/23` files verified, `bad = 0`)
+- **Single Frozen Engine Binary (`bcir_track1_engine`):** `29c80e962bf021539bcce7ce6b54ce159d4e2036519c1ba762d71af2ade67b37` (`gcc -std=c11 -O3 -march=native -ffp-contract=off -Wall -Wextra -Werror`; shared identically across `track1_engine_gradcheck.json`, `stage1_slm2_5_conformance.json`, `stage2_track1_frozen_lookup.json`, and `stage2b_track1_retrieval_transfer.json`)
 - **UC-8b Generation Pin:** `g-10d1b427d12456d1` (`unicode.bin` SHA-256 `043430c6f58cdadec68f45e4931f415530ceb4bf2cde7659c695f4ea99f7c1fc`, `records.der` SHA-256 `f3b8819b42e2265fe2dd4ae16fce8694538acdf483df394c00a7a818cf257d8a`)
 - **Host Hardware:** 2-core Intel Xeon Haswell-EP @ 2.3 GHz (AVX2/FMA/F16C/PCLMULQDQ, no AVX-512/AMX), 7.8 GiB RAM, Ubuntu 24.04 (measurements labeled `[wall, indicative]` for host timings and `[exact]` for integer/DER/SHA-256 witnesses)
 
@@ -14,11 +14,11 @@
 This report documents the empirical **Track 1 (SLM-2 through SLM-5)** gate run **strictly before staged `prealign`** (zero curriculum stages, zero SLM-1 control tokens, zero training on `records.der` labels), directly implementing the contracts in [`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) §§2.3–2.10 against BCIR's live modules:
 
 - **SLM-2 (Legality-First Priced Lookup & `Theta` Coupling):** Append-only extension of `training/tools/plan.py` (`LEGALITY_RULES` + 6 rules: `binding`, `space`, `generation`, `bounds`, `fanout`, `engine`), Q8 `theta_factor(Theta)` scaling via `CostVector.couple` (`bcir/kbcir/cost.py`), and live admission/freshness enforcement over `training/tools/db/sources.py` (`Registry`) and `training/tools/catalog.py` before any search backend executes (including `want_text=False`).
-- **SLM-3 (Sharded Exact Q15 Search & Two-Space Fusion):** Multi-shard invocation of C11 `bcir_ai_q15_topk` (`training/tools/bcir_native.py`) across `<= 65,536`-row shards with exact `uint64` tie-breaking merge and two-space `cascade(b=8)` / `sum` fusion.
+- **SLM-3 (Sharded Exact Q15 Search & Two-Space Fusion):** Multi-shard invocation of C11 `bcir_ai_q15_topk` (`training/tools/bcir_native.py`) across `<= 65,536`-row shards with exact `uint64` tie-breaking merge, two-space `cascade(b=8)` / `sum` fusion, and C11 `bcir_ai_q8_rows_dot_f64` execution for unprotected `require_exact=False` Q8 plans.
 - **SLM-4 (Canonical DER `LookupEnvelope`):** Append-only extension of `BCIR-Unicode` (`bcir/asn1/unicode_record.py`, OID `1.3.6.1.4.1.62596.5`), canonical DER out, BER in (Laws A1–A5), pinning `unicodeGeneration`, `unicodeImageSha`, `sourceRegistryHead`, `catalogManifestSha`, `embeddingSetSha` (single-space digest or ordered SHA-256 commitment over all participating fusion spaces), optional `projectionSha`, every candidate's legality/cost vector, and returned `(rowIndex, distance)` hits.
 - **SLM-5 (Frozen `BCIRQ8` Hidden-State Query Projection):** Real final-layer hidden states from frozen checkpoints projected through C11 `bcir_ai_q8_rows_dot_f64` -> unit L2 -> `embed_chunks.quantize_q15` into BCIR's `2,285`-record DER `UNICODE_TABLE`.
 - **Correct Unicode Fallback & Reversible Unsupported-Span Coverage:** `partial_utf8` raw-byte and 34-partial-BPE live causal scalar reassembly (`E2 88 + 89 -> U+2209 ∉`), matched permuted live fallback on `SLM-UC-Shuf`, BCIR `unicode_normalize.nfc_lf` (never host `unicodedata`), and explicit reversible unsupported-span coverage flags replacing destructive Latin-only paragraph dropping.
-- **Transfer Topology & Mandatory Counterfactual Controls:** Full `L=4`/`L=8` mixer preservation across all 6 R1 (`~5.4M`) and 3 R2 (`~13.0M`) frozen checkpoints from Modular-AI PR #243 (`Stage 2A`) plus a matched `+102.4K`-token disjoint retrieval-conditioned continuation across all 6 R1 topologies (`Stage 2B`), evaluated under `no_lookup` vs `exact_lookup` vs length-matched `shuffled_lookup` with query-group UTF-8 byte-denominator parity (`TRK2`), counterfactual `H1-vs-H2` fixed-weight fact updates, revoked/stale zero-byte abstention, balanced 6-order latency replay, and isolated post-exec `VmHWM` peak RSS.
+- **Transfer Topology & Mandatory Counterfactual Controls:** Full `L=4`/`L=8` mixer preservation across all 6 R1 (`~5.4M`) and 3 R2 (`~13.0M`) frozen checkpoints from Modular-AI PR #243 (`Stage 2A`) plus a matched `+102.4K`-token disjoint retrieval-conditioned continuation across all 6 R1 topologies (`Stage 2B`), evaluated under `no_lookup` vs `exact_lookup` vs length-matched `shuffled_lookup` with query-group UTF-8 byte-denominator parity (`TRK2`), counterfactual `H1-vs-H2` fixed-weight fact updates, pre- and post-revocation enterprise/link authorization checks, balanced 6-order latency replay, and isolated post-exec `VmHWM` peak RSS.
 
 ---
 
@@ -26,12 +26,12 @@ This report documents the empirical **Track 1 (SLM-2 through SLM-5)** gate run *
 
 | Track 1 Component | Status | Key Verified Evidence |
 |---|---|---|
-| **SLM-2 Legality, Pricing, `Theta` Coupling & `sources.Registry`** | **PASS (`[exact]`)** | 6/6 isolated rules refused (`0` bytes read); `cool == hot == mem_bound` legality bit-identical; 4 zero axes (`fabric`, `sync`, `reliability`, `security`) strictly `0`; 1,000× cheaper illegal `q8` refused under `protected=True`; missing `live_registry_head`, spoofed old head (`want_text=False`), and missing live `Registry` all refused under `generation` before search (`0` bytes read). |
-| **SLM-3 Sharded C11 `bcir_ai_q15_topk` & Fusion** | **PASS (`[exact]` + `[wall]`)** | 100% bit-identical to pure-Python `uint64` reference across `N ∈ {65,535, 65,536, 65,537, 131,073}` (`1..3` shards); **`75.50×`** speedup at `65,536` and **`75.01×`** at `131,073` on Haswell-EP; `cascade(8)` @ `65,537` exact; `sum(|E|=1024)` legal & exact; `sum(|E|=1025)` native refused (`fanout`), reference legal. |
+| **SLM-2 Legality, Pricing, `Theta` Coupling & `sources.Registry`** | **PASS (`[exact]`)** | 6/6 isolated rules refused (`0` bytes read); `cool == hot == mem_bound` legality bit-identical; 4 zero axes (`fabric`, `sync`, `reliability`, `security`) strictly `0`; 1,000× cheaper illegal `q8` refused under `protected=True` while unprotected `require_exact=False` executes real C11 `q8` on single-space and `cascade`; missing `live_registry_head`, spoofed old head (`want_text=False`), and missing live `Registry` all refused under `generation` before search (`0` bytes read). |
+| **SLM-3 Sharded C11 `bcir_ai_q15_topk` & Fusion** | **PASS (`[exact]` + `[wall]`)** | 100% bit-identical to pure-Python `uint64` reference across `N ∈ {65,535, 65,536, 65,537, 131,073}` (`1..3` shards); **`74.83×`** speedup at `65,536` and **`73.96×`** at `131,073` on Haswell-EP; `cascade(8)` @ `65,537` exact; `sum(|E|=1024)` legal & exact; `sum(|E|=1025)` native refused (`fanout`), reference legal. |
 | **SLM-4 Canonical DER `LookupEnvelope`** | **PASS (`[exact]`)** | `1,273 B` single-space and `1,277 B` two-space `cascade` DER extending `BCIR-Unicode` (`OID 1.3.6.1.4.1.62596.5`, decoding all `2,285` existing UC-8a records alongside envelopes); byte-identical replay; BER→DER canonicalized (Laws A1–A5); **10/10** tamper & pin-substitution attacks refused (including swapped second space, reversed space order, and single-space pin against fusion envelope). |
 | **SLM-5 Frozen `BCIRQ8` Query Projection** | **PASS (`[exact]`)** | Real frozen `R1-OPT-B1` hidden states (`d=192`) via C11 `bcir_ai_q8_rows_dot_f64`: **`max_abs_fp64_err = 0.000e+00`**, **`4,096/4,096`** (Stage 1) and **`12,288/12,288`** (Stage 2A/2B) Q15 codes bit-identical; wrong-dim refused (`space`), wrong-digest refused (`generation`). |
 | **Reversible Unsupported-Span Coverage Policy** | **PASS (`[exact]`)** | **`0.00%`** paragraph drop (100% byte-exact round-trip) vs **`18.37%`** byte loss (`171` paragraphs / `1,080,004 B` from only `453` non-Latin scalars) on 111 BCIR `docs/**/*.md` files and **`7.46%`** loss on 16 `GPT Data` `.md` files. |
-| **Decoupled Offline RAG Retrieval & Zero-Leakage Guard** | **PASS (`[exact]`)** | 120-row Catalog (`96` authorized + `16` enterprise + `8` stale): **`Recall@1 = 100.0%`** (`48/48` RAG, `32/32` H1/H2 facts, `24/24` lexical `UNICODE_TABLE`), **`0` unauthorized hits**, **`0` unauthorized bytes read**, **`12/12` (`100%`)** explicit abstentions after revocation, **`4/4`** stale-head refusals, `14.55 ms/q` mean lookup latency. |
+| **Decoupled Offline RAG Retrieval & Zero-Leakage Guard** | **PASS (`[exact]`)** | 120-row Catalog (`96` authorized + `16` enterprise + `8` stale): **`Recall@1 = 100.0%`** (`48/48` RAG, `32/32` H1/H2 facts, `24/24` lexical `UNICODE_TABLE`), **`0` unauthorized hits**, **`0` unauthorized bytes read**; pre-revocation `admin_only` reads `4/4` enterprise rows (`Recall@1=100%`) and `agent_eval` reads `5/5` `src_link` rows at `H2`, dropping to `0` enterprise (`12/12` explicit abstentions) and `0` link rows (`0` leaks, `Registry.fetch` refused) at `H3` with **`4/4`** stale-head refusals; `15.14 ms/q` mean lookup latency. |
 | **Causal Non-ASCII UC-8b Feature Gain (Stage 2B, Matched `890 B`)** | **PASS (`[measured]`)** | Aggregating complete target answers by query group (`1,182 B` ASCII + `890 B` non-ASCII = `2,072 B` verified bit-identical across `raw_bpe_v1` and `uc8b_scalar_bpe_v2`), `R1-HYBRID-H1-UC-RAG` (`5.874 BPB` non-ASCII; overall best `3.999 BPB` at `3.16 MiB` 4K state) and `R1-SLM-UC-RAG` (`5.928 BPB`) beat `R1-OPT-B1-RAG` (`5.945`), `R1-OPT-H1-RAG` (`6.000`), `R1-SLM-V2-NoFeat-RAG` (`6.043`), and matched permuted live-fallback **`R1-SLM-UC-Shuf-RAG` (`6.032`, `-0.158` / `-0.104 BPB` causal UC-8b gain)**. |
 | **Model-Side `Initial offline RAG` Fixed-Weight Fact-Flip Gate** | **NOT YET MET (`[honest negative]`)** | All 9 frozen PR #243 checkpoints (Stage 2A) and all 6 post-continuation unmasked-LM checkpoints (Stage 2B, `+102.4K` tokens) scored **`0–1/16`** raw and **`0–2/16`** calibrated fixed-weight fact flips (`copy_shift ≈ -0.005..+0.010 BPB`), exposing a `-0.055 BPB` naive length artifact via counterfactual controls and identifying **answer-span-masked retrieval loss** + **relational-Gram distillation** as concrete prerequisites before staged `prealign`. |
 
@@ -60,10 +60,10 @@ Tested across shard size `65,536` (`dim = 64`) with planted duplicate ties acros
 
 | Rows (`N`) | Shards | Bit-Identical (`C11 == Py ref`) | Sparse Native (ms) | Sparse Py Ref (ms) | Dense 80% Native (ms) | Dense 80% Py Ref (ms) | Dense Speedup |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| `65,535` | `1` | `true` | `0.800` | `10.432` | — | — | — |
-| `65,536` | `1` | `true` | `0.733` | `8.808` | `25.260` | `1907.128` | **`75.50×`** |
-| `65,537` | `2` | `true` | `0.839` | `9.092` | — | — | — |
-| `131,073` | `3` | `true` | `0.823` | `9.133` | `51.301` | `3848.257` | **`75.01×`** |
+| `65,535` | `1` | `true` | `0.695` | `9.958` | — | — | — |
+| `65,536` | `1` | `true` | `0.688` | `8.812` | `25.074` | `1876.308` | **`74.83×`** |
+| `65,537` | `2` | `true` | `0.836` | `9.123` | — | — | — |
+| `131,073` | `3` | `true` | `0.754` | `8.914` | `50.620` | `3743.650` | **`73.96×`** |
 
 Two-space fusion parity: `cascade(b=8)` on `65,537` rows (`2` shards) matched bit-identically; `sum` at `|E| = 1024` was legal on both `native` and `reference` and matched bit-identically; `sum` at `|E| = 1025` was refused on `native` by rule `fanout` while remaining legal on `reference`. Two-space `cascade(2)` DER `LookupEnvelope` (`1,277 B`) binds an ordered SHA-256 commitment over all participating spaces (`embedding_set_commitment`) and refuses swapped second-space digests, reversed space order, and single-space pins (`10/10` total DER tamper/pin-substitution attacks refused).
 
@@ -138,16 +138,16 @@ Even a ridge-fit `T_q^s` on `48` calibration characters recovers `83.3%` UCD `Ge
 
 ### 6.2 Balanced 6-Order Uncontended Latency Replay & Isolated Post-Exec Peak RSS (`[wall, indicative]`)
 
-Decoupled SLM-2..4 lookup pipeline mean latency across 48 queries: **`14.546 ms/query`** (`2.338 ms` `Registry.admit` + `8.172 ms` SLM-2/3 Q15 + `Registry.fetch` + `4.036 ms` DER encode/verify). Median model `eval-windows` latency across all 6 permutations of `(no_lookup, exact_lookup, shuffled_lookup)` on 2-core Haswell-EP, with isolated child-process peak memory measured via Linux `/proc/self/status` `VmHWM` (reset at `execve()`):
+Decoupled SLM-2..4 lookup pipeline mean latency across 48 queries: **`15.143 ms/query`** (`2.448 ms` `Registry.admit` + `8.429 ms` SLM-2/3 Q15 + `Registry.fetch` + `4.266 ms` DER encode/verify). Median model `eval-windows` latency across all 6 permutations of `(no_lookup, exact_lookup, shuffled_lookup)` on 2-core Haswell-EP, with isolated child-process peak memory measured via Linux `/proc/self/status` `VmHWM` (reset at `execve()`):
 
 | Checkpoint | `no_lookup` (ms/q) | `exact_lookup` (ms/q) | `shuffled_lookup` (ms/q) | End-to-End `exact` (ms/q) | Post-Exec `VmHWM` RSS (MiB) | 4K Context State (MiB) |
 |---|---:|---:|---:|---:|---:|---:|
-| `R1-OPT-B1` | `15.473` | `39.241` | `38.956` | `53.79` | `76.07` | `24.00` |
-| `R1-OPT-H1` | `14.388` | `31.487` | `31.394` | `46.03` | `76.01` | `3.16` |
-| `R1-SLM-UC` | `16.968` | `39.236` | `39.297` | `53.78` | `74.70` | `24.00` |
-| `R1-HYBRID-H1-UC` | `14.492` | **`30.829`** | `30.944` | **`45.38`** | **`74.64`** | `3.16` |
-| `R2-SLM-UC` | `32.579` | `79.196` | `80.037` | `93.74` | `128.71` | `40.00` |
-| `R2-HYBRID-H1-UC` | `27.905` | **`61.566`** | `61.369` | **`76.11`** | **`128.37`** | `5.26` |
+| `R1-OPT-B1` | `15.496` | `37.778` | `38.377` | `52.92` | `76.07` | `24.00` |
+| `R1-OPT-H1` | `13.911` | `29.999` | `30.403` | `45.14` | `76.01` | `3.16` |
+| `R1-SLM-UC` | `15.738` | `38.700` | `38.211` | `53.84` | `74.70` | `24.00` |
+| `R1-HYBRID-H1-UC` | `14.587` | **`29.894`** | `31.019` | **`45.04`** | **`74.64`** | `3.16` |
+| `R2-SLM-UC` | `34.035` | `76.359` | `76.304` | `91.50` | `128.70` | `40.00` |
+| `R2-HYBRID-H1-UC` | `26.480` | **`58.592`** | `58.832` | **`73.73`** | **`128.37`** | `5.26` |
 
 ---
 
