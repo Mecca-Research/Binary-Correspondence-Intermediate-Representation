@@ -476,7 +476,7 @@ lit-gated aggregate checks them. The other subjects are scoped and planned.
 
 ## 5. Model experiments — what is being tested
 
-This section is a snapshot as of 2026-12-20. The experiments put architecture, arithmetic and kernel
+This section is a snapshot as of 2026-12-22. The experiments put architecture, arithmetic and kernel
 choices side by side on the hardware at hand, to find the cheapest design that keeps quality on
 each host. Three limits apply to every result below:
 
@@ -499,6 +499,9 @@ each host. Three limits apply to every result below:
 | MIXER-EXT on the AMX bf16 contract, with the bake-off's Stage 0 gate and R0 | In progress: draft [#844](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/844), based on that branch | [AMX port report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/d80d86f868bd18aa281084a2bc2a83f7d1cda89d/docs/research/BCIR_MIXER_EXT_AMX_PORT_2026-12-14.md) |
 | The bake-off's frozen data: recall sets, curated and Wikipedia text, BPE-8192 shards | In progress: draft [Modular-AI #241](https://github.com/Mecca-Research/Modular-AI/pull/241) | its `README` |
 | 4.8M memory ablation: learned memory against structured retrieval, with follow-up runs | In progress: draft [#848](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/848) and Modular-AI draft [#242](https://github.com/Mecca-Research/Modular-AI/pull/242) | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/2a244f8ce60e4b883cc86677f94bfd7c39c4b672/docs/research/BCIR_MEMORY_ABLATION_4P8M_REPORT_2026-12-16.md) |
+| SLM-1: the B1 design trained on frozen UC-8b Unicode inputs, real against shuffled, with the H2 recall and transfer follow-ups | In progress: open [#853](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/853) and its archives in Modular-AI [#244](https://github.com/Mecca-Research/Modular-AI/pull/244) | [H2 results](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/4994531c4a4f5efaba46a94effa7e163b891587f/training/tools/slm/H2_RESULTS.md) |
+| SLM-1 on Haswell: SLM mechanisms on the native UC-8b engine against the optimized H1 and a hybrid | In progress: open [#852](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/852) and Modular-AI [#243](https://github.com/Mecca-Research/Modular-AI/pull/243) | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/5b07a0caa05afec4125b5d22e91f77f3f7243d47/docs/research/BCIR_UC8B_SLM_VS_OPT_COMPARATIVE_REPORT_2026-12-20.md) |
+| SLM-2 to SLM-5 lookup evaluated as research: source-authorized priced lookup, reversible unsupported-span coverage | In progress: open [#854](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/854) and Modular-AI [#245](https://github.com/Mecca-Research/Modular-AI/pull/245). On `main`, SLM-2 is still the next build slice | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/d3b27fac53014cded633be58f11cd62bca587ac1/docs/research/BCIR_TRACK1_SLM2_5_AUTHORIZED_LOOKUP_REPORT_2026-12-20.md) |
 | Numerical contracts NC-1–NC-5, graph-aware precision (G5), geometric growth, BCIR-MPA, the 400M floating-point and MX study | Landed (#834, #841, #843) | [contracts](docs/research/BCIR_NUMERICAL_CONTRACT_AND_PRECISION_PROPAGATION_2026-11-23.md), [G5](docs/research/BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md), [MPA](docs/research/BCIR_MPA_MULTIPLE_PRECISION_ARCHITECTURE_REPORT_2026-12-10.md), [400M FP](docs/research/BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md) |
 | 600M–1B studies: the 17-paper kernels, throughput, BCIR-HAM | Landed (#835, #837, #839; #840 corrects #839) | [17-paper](docs/research/BCIR_17PAPER_600M_TO_1B_ARCHITECTURE_AND_OPTIMIZATION_REPORT_2026-12-06.md), [600M systems](docs/research/BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) |
 | BCIR-TinyStories-32M, the qualification model | Specified and pinned; not trained | [ML / AI roadmap](docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md) |
@@ -564,6 +567,33 @@ is better; ± is the spread between seeds.
   time, against 2% before. The answer readout still matches the answer's type rather than the
   relation, which is the next fix.
 
+### Unicode features on a small model (SLM-1)
+
+SLM-1 asks whether the landed Unicode 17 tables (UC-8b, §6) help a small model when they feed it
+character features and segmentation spans. Both studies keep the UC-8b generation frozen and
+compare real features against shuffled ones, so a gain has to come from the features themselves.
+
+- **The B1 study (#853).** Nine runs of the bake-off's B1 design (4,820,672 trainable parameters,
+  three matched seeds, 163,840 training targets each) on a split of BCIR documents. Mean bits per
+  byte were 2.888 plain, 2.863 with real UC-8b inputs and 2.883 shuffled. The top-1 gain was
+  uncertain against both controls, the bits-per-byte gain sat mostly in ASCII targets, no arm put
+  a non-ASCII target in its top five, and decode missed its throughput threshold. B1 stays the
+  comparison point.
+- **Recall and transfer follow-ups (H2, #853).** Four-layer GQA at width 128 reached 61.76% mean
+  recall; the 12-layer GQA controls reached 23.09% and 29.60%, and every 3:1 hybrid stayed near
+  the 6.25% chance level. The staged four-layer H1 averaged 71.67% on two-choice homoglyph
+  transfer, under the 80% target. No hybrid qualified for scaling, and four-layer GQA stays the
+  recall control.
+- **The Haswell study (#852).** Its report finds real UC-8b features ahead of the matched
+  shuffled control on all five evaluation splits over three paired seeds (general text 0.053
+  bits per byte lower). Extrapolating to 2× and 4× context over two seeds, the UC-8b arm scored
+  2.790 bits per byte against 2.842 for the optimized H1. Its numbers come from one 2-core
+  Haswell-EP host.
+- **Lookup as research (#854).** The report evaluates SLM-2 to SLM-5 lookup outside the build
+  ladder: refusals before any bytes are read, revocation, a canonical DER lookup envelope, and a
+  reversible policy for text outside the Latin catalog, which keeps every byte where dropping
+  non-Latin paragraphs lost 18.37% of the bytes in 111 BCIR documents.
+
 ### Precision and arithmetic
 
 - **No format wins everywhere.** The numerical contracts choose a format per role (storage,
@@ -593,10 +623,12 @@ kernel library (`bcir_arch_ops`), real-prefill MLA KV measurements and the BCIR-
    to `main`.
 4. Train BCIR-TinyStories-32M through the qualification harness
    ([`docs/BCIR_QUALIFICATION.md`](docs/BCIR_QUALIFICATION.md)).
-5. After the first Unicode slices, the small language model's matched training ladder: H1, B1 and
-   B0 screened at ~4.8M and ~11.5M, two finalists advanced to ~50M, decided per workload against
-   predeclared margins. It is proposed in open PR
-   [#846](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7cffc734188ba2d8175e047331b33915ec24266c/training/SLM_ROADMAP.md#7-evaluation).
+5. Build SLM-2, the database's next slice: bind source eligibility to each lookup request before
+   legality and pricing ([delivery tracker](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)).
+   SLM-1 stays on the frozen UC-8b generation, independent of that work.
+6. The small language model's matched training ladder: H1, B1 and B0 screened at ~4.8M and
+   ~11.5M, two finalists advanced to ~50M, decided per workload against predeclared margins
+   ([`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md#7-evaluation)).
 
 ---
 
@@ -622,18 +654,25 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
   - The retrieval database (S1–S19 landed) states when it grows next, such as ANN indexing past
     about 50,000 rows, wire protocols and authentication, as reopening conditions in
     [`training/DATABASE_ROADMAP.md`](training/DATABASE_ROADMAP.md).
-  - A repository-owned **Unicode 17.0 database** is planned in
-    [`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md): pinned UCD sources;
-    normalization, collation, security and IDNA engines gated by the standard's own conformance
-    suites. No slice has landed on `main` yet. The build has started in open PR
-    [#846](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/846):
-    UC-1a answers Unicode block queries through the shared database, and UC-1b verifies the first
-    character sources (`UnicodeData.txt`, `DerivedAge.txt`); UC-2a, range expansion, is next. It
-    also adds a [build-order decision record](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/7cffc734188ba2d8175e047331b33915ec24266c/docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md)
-    tying the Unicode, database and SLM roadmaps together.
+  - A repository-owned **Unicode 17.0 database**
+    ([`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)): UC-1a through UC-8b landed
+    in #846 and the native C11 and C++23 port in #850. That covers pinned UCD sources, 2,285
+    Latin-stage character records in one replayable generation, normalization, default collation,
+    identifier checks, IDNA and Punycode, packaged training tables, DER records, and grapheme and
+    word boundaries over the full code space, each gated by the standard's own conformance data
+    ([source contract](training/UNICODE_LANGREF.md)). UC-9 to UC-11 add the other scripts one at
+    a time, then Han, then the full release. The
+    [build-order decision record](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ties the Unicode,
+    database and SLM roadmaps together.
+  - The **data foundation extension** (#851) adds an offline source registry: stable source and
+    object IDs, byte digests, provenance and licenses, organization policy intersected with user
+    grants, and separate approval for training use. Its
+    [delivery tracker](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker) names
+    SLM-2 as the next slice.
   - A **small language model** that consults that database through a hybrid SQL/vector lookup is
-    planned in [`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md). No slice has landed yet; #846
-    revises its evaluation plan around the bake-off results (§5).
+    planned in [`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md), whose evaluation plan #846
+    revised around the bake-off results. No SLM slice has landed on `main`; the SLM-1 studies and
+    the SLM-2 to SLM-5 lookup report are in open PRs (§5).
 - **Drivers**
   ([`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md`](docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md)).
   Every driver climbs the same D0–D7 ladder, from research contract to hardware promotion, and
