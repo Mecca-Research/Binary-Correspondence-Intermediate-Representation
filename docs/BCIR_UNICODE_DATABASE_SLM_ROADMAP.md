@@ -170,8 +170,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | Slice | State | Evidence or exit test |
 |---|---|---|
 | Data foundation extension | complete | [Registry contract](../training/TRAINING_LANGREF.md#source-registry) verified against a real catalog. The [fault sweep](../tools/testing/faults/database-sources.json) caught all 16 injected defects. The canonical fixture generation starts with `74f74a7005ddb690`. |
-| SLM-2 | next | Bind the admitted rows and source receipt to LookupRequest. Trip all six new rules. Hot and cool pricing must see the same legal plans. |
-| SLM-3 | queued | Prove exact sharded Q15 fusion around 65,536 rows on synthetic data. |
+| SLM-2 | complete | [LookupRequest](../training/tools/unicode/LOOKUP.md) rechecks source eligibility through delivery. Six isolated rules, 168 pinned choices and 14 injected defects cover legality and pricing. |
+| SLM-3 | next | Prove exact sharded Q15 fusion around 65,536 rows on synthetic data. |
 | SLM-4 | queued | Replay DER LookupEnvelope with source, policy and catalog pins. Reject a substituted pin and noncanonical output. |
 | Initial offline RAG | queued | Cite exact spans from a file, download and saved web snapshot. Change a fact with fixed weights. Deny revoked sources and abstain without eligible evidence. |
 | UC-9 | queued | Add scripts individually. Measure segmentation, join coverage and retrieval drift against the frozen control. |
@@ -194,7 +194,12 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**The next build slice is SLM-2 request eligibility and pricing.**
+**SLM-3 is next.** Prove exact Q15 shard merges, cascade and sum at the
+65,536-row boundary. Keep DER replay in SLM-4. The
+[staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
+characters. Keep four-layer GQA as the recall baseline. No fresh
+skeleton or primary-weight mean cleared 80%.
+
 The [H2-A1 and H2-A2 experiments](../training/tools/slm/H2_RESULTS.md)
 are complete. Four-layer GQA retained 61.76% macro recall. Neither
 12-layer baseline reached 50%. The staged H1 transfer arm reached

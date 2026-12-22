@@ -165,6 +165,7 @@ def fd(net, train):
 def binding(out):
     # The output root is new for every trial. Even a lone LUT or validation
     # edit must invalidate a reload, including a decode-only replay.
+    seeds = json.loads((out / "protocol.json").read_bytes()).get("seeds", SEEDS)
     files = (
         "engine.json",
         "true.bin",
@@ -173,7 +174,7 @@ def binding(out):
         "split.json",
         "protocol.json",
         "probes.json",
-        *(f"{s}.npy" for s in SEEDS),
+        *(f"{int(s)}.npy" for s in seeds),
     )
     return {name: sha(out / name) for name in files}
 

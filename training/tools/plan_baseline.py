@@ -251,7 +251,10 @@ def _pruned(zone: dict, low: int | None, high: int | None) -> bool:
 
 def record(catalog) -> dict:
     """The whole baseline, as it will be written."""
+    from unicode.lookup_examples import decisions
+
     return {
+        "lookup": decisions(AVAILABILITY),
         "schema": SCHEMA,
         "builder": BUILDER,
         "license": LICENSE,
@@ -294,6 +297,10 @@ def compare(stored: dict, fresh: dict) -> list[str]:
             f"  re-record it: python3 {BUILDER} --record"
         )
     findings = []
+    left, right = (_flatten(b.get("lookup", {})) for b in (stored, fresh))
+    for field in sorted(set(left) | set(right)):
+        if left.get(field) != right.get(field):
+            findings.append(f"lookup.{field}: {left.get(field)} -> {right.get(field)}")
     missing = sorted(set(fresh["queries"]) - set(stored.get("queries", {})))
     removed = sorted(set(stored.get("queries", {})) - set(fresh["queries"]))
     for name in missing:
@@ -355,7 +362,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {finding}", file=sys.stderr)
         print(f"  re-record deliberately: python3 {BUILDER} --record", file=sys.stderr)
         return 1
-    print(f"plan baseline: {len(fresh['queries'])} plan(s) unchanged")
+    print(
+        f"plan baseline: {len(fresh['queries'])} chunk and {len(fresh['lookup'])} lookup cases unchanged"
+    )
     return 0
 
 

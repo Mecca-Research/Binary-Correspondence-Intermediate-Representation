@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "pricing"
+  ],
+  "faults": [
+    {
+      "label": "Q8 kernel cost changes a recorded decision",
+      "old": "ns_per_kmac_q8: int = 4_727",
+      "new": "ns_per_kmac_q8: int = 2_363",
+      "path": "training/tools/plan.py",
+      "expects": "pricing"
+    },
+    {
+      "label": "temperature cannot drop the thermal term",
+      "old": "(\"compute\", \"thermal\", 128)",
+      "new": "(\"compute\", \"thermal\", 0)",
+      "path": "training/tools/plan.py",
+      "expects": "pricing"
+    },
+    {
+      "label": "round each scan independently",
+      "old": "sum((n + 1023) // 1024 for n in products)",
+      "new": "(sum(products) + 1023) // 1024",
+      "path": "training/tools/plan.py",
+      "expects": "pricing"
+    },
+    {
+      "label": "charge the second eligibility mask",
+      "old": "sum(s.rows for s in scans if s.masked)",
+      "new": "0",
+      "path": "training/tools/plan.py",
+      "expects": "pricing"
+    },
+    {
+      "label": "include both stages in the quote",
+      "old": "scans=scans,",
+      "new": "scans=scans[:1],",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "pricing"
+    }
+  ]
+}
