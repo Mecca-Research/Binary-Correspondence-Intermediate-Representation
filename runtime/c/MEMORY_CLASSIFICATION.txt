@@ -11,6 +11,12 @@ freestanding_core bcir_digest_hw.c
 freestanding_core bcir_tokload.c
 freestanding_core bcir_dma.c
 freestanding_core bcir_serve.c
+freestanding_core bcir_unicode.c
+freestanding_core bcir_uc_segment.c
+freestanding_core bcir_uc_catalog.c
+freestanding_core bcir_uc_source.c
+freestanding_core bcir_uc_idna.c
+freestanding_core bcir_uc_bpe.c
 freestanding_core bcir_devman.c
 freestanding_core bcir_prom.c
 freestanding_core bcir_redfish.c

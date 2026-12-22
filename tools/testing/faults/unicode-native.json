@@ -1,0 +1,51 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_native.py",
+    "--probe"
+  ],
+  "faults": [
+    {
+      "expects": "der",
+      "label": "read an adjacent component",
+      "new": "if (c.number == tag + 1)",
+      "old": "if (c.number == tag)",
+      "path": "runtime/c/bcir_uc_catalog.c"
+    },
+    {
+      "expects": "normalize",
+      "label": "suppress nonzero composition",
+      "new": "uint32_t z = compose(v, out->p[starter], cp) & 0u;",
+      "old": "uint32_t z = compose(v, out->p[starter], cp);",
+      "path": "runtime/c/bcir_unicode.c"
+    },
+    {
+      "expects": "segment",
+      "label": "split before an extending mark",
+      "new": "|| b == G_ZWJ",
+      "old": "|| b == G_EXTEND || b == G_ZWJ",
+      "path": "runtime/c/bcir_uc_segment.c"
+    },
+    {
+      "expects": "fold",
+      "label": "substitute canonical decomposition for full fold",
+      "new": "op == BCIR_UC_NFKC_CF ? 5 : 2",
+      "old": "op == BCIR_UC_NFKC_CF ? 5 : 4",
+      "path": "runtime/c/bcir_unicode.c"
+    },
+    {
+      "expects": "rank",
+      "label": "keep the last repeated merge",
+      "new": "if (r[2])",
+      "old": "if (!table[at])",
+      "path": "runtime/c/bcir_uc_bpe.c"
+    },
+    {
+      "expects": "fit",
+      "label": "reverse the byte spelling tie",
+      "new": "return l > r;",
+      "old": "return l < r;",
+      "path": "runtime/cpp/bcir_uc_compiler.cpp"
+    }
+  ]
+}

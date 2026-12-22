@@ -79,6 +79,7 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "regions:bcir_rg_floors bcir_rg_graph_of bcir_rg_verify"
          "movement:bcir_mv_fit bcir_mv_plan bcir_mv_route bcir_mv_spec_digest bcir_mv_transform_of bcir_mv_verify"
          "context_shard:bcir_cs_activation_digest bcir_cs_activation_json bcir_cs_activation_read bcir_cs_catalog_digest bcir_cs_catalog_free bcir_cs_catalog_json bcir_cs_catalog_read bcir_cs_certify bcir_cs_manifest_digest bcir_cs_manifest_json bcir_cs_manifest_read bcir_cs_resolve bcir_cs_verify_payload"
+         "uc_compiler:bcir_uc_pages bcir_uc_fit"
          "asn1_front:bcir_asn1_print_module" "asn1_lower:bcir_asn1_ast_key bcir_asn1_census")
 
 # Builds and runs go through a pool of at most BCIR_SOLVER_JOBS (default 2, the repository's worker cap) at once, each
@@ -145,7 +146,7 @@ library=("${CPP}"/bcir_exact.cpp "${CPP}"/bcir_csp.cpp "${CPP}"/bcir_diff.cpp "$
          "${CPP}"/bcir_dataflow.cpp "${CPP}"/bcir_expectation.cpp "${CPP}"/bcir_dispatch.cpp
          "${CPP}"/bcir_static_memory.cpp "${CPP}"/bcir_joint.cpp "${CPP}"/bcir_objectives.cpp "${CPP}"/bcir_scope.cpp
          "${CPP}"/bcir_regions.cpp "${CPP}"/bcir_movement.cpp "${CPP}"/bcir_context_shard.cpp
-         "${CPP}"/bcir_asn1_front.cpp "${CPP}"/bcir_asn1_lower.cpp)
+         "${CPP}"/bcir_asn1_front.cpp "${CPP}"/bcir_asn1_lower.cpp "${CPP}"/bcir_uc_compiler.cpp)
 
 # The library's one C dependency, the runtime's SHA-256 (bcir_base), built by the C compiler of each C++ one here
 # and linked beside the library's objects (the facade check below reads the library's alone).

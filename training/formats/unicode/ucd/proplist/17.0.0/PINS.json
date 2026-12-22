@@ -1,0 +1,19 @@
+{
+  "files": {
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    },
+    "PropList.txt": {
+      "bytes": 145465,
+      "sha256": "130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/PropList.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-16",
+  "profile": "proplist",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}

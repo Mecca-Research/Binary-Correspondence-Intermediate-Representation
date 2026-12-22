@@ -33,17 +33,36 @@ became a database — measured against nine proven engines, then built out as th
 S1–S19 ladder — and *why* each mechanism is there is
 [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md).
 
-Two further programs have roadmaps here. A repository-owned Unicode 17.0
-database — pinned UCD sources, a second declared table, the normalization,
-collation, security and IDNA engines gated by the standard's own conformance
-suites, Latin first and Han last — is [`UNICODE_ROADMAP.md`](UNICODE_ROADMAP.md).
-The small language model that consults that database through the rail's
-hybrid SQL/vector lookup is [`SLM_ROADMAP.md`](SLM_ROADMAP.md); it depends on
-the database and the database does not depend on it. Neither has landed a slice.
-How much of each runs before the driver work resumes is sized in
-[`docs/BCIR_MASTER_ROADMAP.md`](../docs/BCIR_MASTER_ROADMAP.md) §3.1: UC-1 to
-UC-8, then SLM-1 to SLM-7, starting at UC-1. That phase follows the interface
-phase (§3.4 there), which finishes the compiler backend first.
+Start with the [unified build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md).
+[UC-1a through UC-3b](UNICODE_LANGREF.md) provide offline Unicode 17.0 block
+and script lookup, range expansion with per-point ages, aliases, derived core
+properties, PropList flags and case data. The [Latin join](UNICODE_LANGREF.md#4-latin-character-records)
+returns 2,285 records. [Build and query the character catalog](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+using `build_unicode.py` and `search_chunks.py --table unicode-character`.
+Use [profile-bound generations](UNICODE_LANGREF.md#6-profile-bound-generations)
+to publish the catalog with its source pins and replay a query by ID.
+[UC-4](UNICODE_LANGREF.md#7-normalization-and-folding) adds UAX #15 normalization,
+default full folding and NFKC_Casefold. [UC-5](UNICODE_LANGREF.md#8-default-collation) adds
+default Unicode collation and four queryable fields.
+[UC-6a](UNICODE_LANGREF.md#9-confusables-and-identifiers) adds logical
+confusable classes, identifier status and type, and script and decimal
+checks. [UC-6b](UNICODE_LANGREF.md#10-idna-and-punycode) adds the nontransitional
+IDNA engine, Punycode, status postings and mapping projections.
+[UC-7](UNICODE_LANGREF.md#11-packaged-training-tables) pins corpus and BPE
+v2 and lexical revision 2 to Unicode 17 in the installed package.
+[UC-8a](UNICODE_LANGREF.md#12-der-character-records) adds DER records.
+[UC-8b](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries) adds streaming
+grapheme and word segmentation. The [native compiler and test instructions](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
+cover UC-1 through UC-8b in #850. SLM-1 can run independently.
+The [offline source registry](TRAINING_LANGREF.md#source-registry) tracks
+revisions, eligibility and replay. Run `python3 training/tools/verify_database.py --sources-only`
+from the repository root for the focused checks and
+[next database build](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker).
+The data is available for reference. The `formats/` lessons
+remain planned. The [small language model roadmap](SLM_ROADMAP.md) covers
+the model's lookup, training controls and evidence from the archived runs.
+The dependency runs from the model to Unicode, never the reverse.
+[Master §3.1](../docs/BCIR_MASTER_ROADMAP.md) sets the foundation exit.
 
 A subject brings its own material and its own gates; it does not bring its own
 grader. Grading, dataset export and bounded tool execution live in

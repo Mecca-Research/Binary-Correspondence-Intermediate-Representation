@@ -268,3 +268,16 @@ def test_c_rejects_the_nesting_bomb_the_python_rail_rejects():
             raise AssertionError("the Python rail accepted a 128-deep nesting bomb")
         except Asn1Error:
             pass
+
+
+def test_rails_agree_on_unicode_records():
+    from bcir.tests.test_asn1_unicode import FIXTURE, indefinite
+
+    if _compiler() is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build(tmp)
+        assert exe is not None
+        raw = FIXTURE.read_bytes()
+        for data in (raw, indefinite(raw), raw[:-1], raw + b"\x00"):
+            _compare(exe, tmp, data, "Unicode records")

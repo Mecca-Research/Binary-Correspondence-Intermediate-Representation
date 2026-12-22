@@ -27,6 +27,7 @@ CMakeLists.txt text eol=lf
 
 # Binary artifacts must never be line-ending normalized.
 *.bin binary
+*.der binary
 *.bc binary
 *.o binary
 *.obj binary
@@ -61,3 +62,25 @@ CMakeLists.txt text eol=lf
 
 # A unified diff is data: an unchanged empty line is a context line of one space, so whitespace checks do not apply.
 *.patch text eol=lf -whitespace
+
+# Unicode 17 ships trailing spaces in two header comments. Preserve its pinned SHA-256.
+training/formats/unicode/ucd/aliases/17.0.0/PropertyValueAliases.txt whitespace=-blank-at-eol
+
+# The pinned Unicode 17 SpecialCasing file ends with one blank line after "# EOF".
+training/formats/unicode/ucd/case/17.0.0/SpecialCasing.txt whitespace=-blank-at-eof
+
+# The upstream exclusion list includes a trailing space in a comment.
+training/formats/unicode/ucd/normalization/17.0.0/CompositionExclusions.txt whitespace=-blank-at-eol
+
+# Preserve upstream whitespace in the Unicode 17 security data and its display comments.
+training/formats/unicode/security/17.0.0/confusables-00[01].txt whitespace=-blank-at-eol,-blank-at-eof
+training/formats/unicode/security/17.0.0/confusablesSummary-001.txt whitespace=-blank-at-eof
+training/formats/unicode/security/17.0.0/intentional.txt whitespace=-blank-at-eof
+
+# Unicode 17 IDNA: preserve the final blank line and trailing spaces in upstream comments.
+training/formats/unicode/idna/17.0.0/IdnaMappingTable-001.txt whitespace=-blank-at-eof
+training/formats/unicode/idna/17.0.0/IdnaTestV2-000.txt whitespace=-blank-at-eol
+
+# Preserve trailing spaces in the upstream Unicode 17 break-test and emoji comments.
+training/formats/unicode/ucd/segment/17.0.0/*BreakTest.txt whitespace=-blank-at-eol
+training/formats/unicode/ucd/segment/17.0.0/emoji-data.txt whitespace=-blank-at-eol

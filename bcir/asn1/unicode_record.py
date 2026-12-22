@@ -1,0 +1,245 @@
+"""BCIR-Unicode v1. The record reader needs only the installed X.690 oracle.
+
+The caller supplies the generation's records_sha256. The catalog projection
+and the source files belong to the producer, never to the installed reader.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from pathlib import Path
+
+from .codec import Strictness
+from .constraints import Size, ValueRange
+from .schema import Component, Module, Primitive, Sequence, SequenceOf
+from .tags import Asn1Error, Universal
+from .values import BitString
+
+UNICODE_MODULE_OID = (1, 3, 6, 1, 4, 1, 62596, 5)
+ROOT = "UnicodeRecords"
+MAX_BYTES = 1 << 20
+MAX_RECORDS = 4096
+CATEGORIES = (
+    "Cc Cf Ll Lm Lo Lt Lu Mc Me Mn Nd Nl No Pc Pd Pe Pf Pi Po Ps Sc Sk Sm So Zl Zp Zs".split()
+)
+BIDI = "AL AN B BN CS EN ES ET FSI L LRE LRI LRO NSM ON PDF PDI R RLE RLI RLO S WS".split()
+DECOMPOSITIONS = "Can Com Enc Fin Font Fra Init Iso Med Nar Nb Sml Sqr Sub Sup Vert Wide".split()
+STATUSES = ["Allowed", "Restricted"]
+IDNA = ["valid", "ignored", "mapped", "deviation", "disallowed"]
+ALIASES = ["abbreviation", "alternate", "control", "correction", "figment"]
+
+
+def _enum(name, labels):
+    return Primitive(
+        Universal.ENUMERATED,
+        name,
+        enumeration=tuple((label.lower(), i) for i, label in enumerate(labels)),
+    )
+
+
+def _int(name, high, low=0):
+    return Primitive(Universal.INTEGER, name, ValueRange(low, high))
+
+
+def _sequence(name, *fields):
+    return Sequence(
+        tuple(
+            Component(key, kind, tag=i, optional=any(optional))
+            for i, (key, kind, *optional) in enumerate(fields)
+        ),
+        name,
+    )
+
+
+_POINT = _int("Scalar", 0x10FFFF)
+_U8 = _int("U8", 255)
+_U16 = _int("U16", 65535)
+_U32 = _int("U32", 0xFFFFFFFF)
+_NUM = _int("Numerator", 2**63 - 1, 1 - 2**63)
+_DEN = _int("Denominator", 2**63 - 1, 1)
+_SCRIPT = _int("ScriptIndex", 173)
+_BLOCK = _int("BlockIndex", 345)
+_TEXT = Primitive(Universal.UTF8_STRING, "Label", Size(ValueRange(1, 256)))
+_FLAG = Primitive(Universal.BOOLEAN, "Flag")
+_TYPES = Primitive(Universal.BIT_STRING, "IdentifierBits", Size(ValueRange(12, 12)))
+_PROPS = Primitive(Universal.BIT_STRING, "PropertyBits", Size(ValueRange(57, 57)))
+_CATEGORY = _enum("Category", CATEGORIES)
+_BIDI = _enum("BidiClass", BIDI)
+_KIND = _enum("DecompositionKind", DECOMPOSITIONS)
+_STATUS = _enum("IdentifierStatus", STATUSES)
+_IDNA = _enum("DomainStatus", IDNA)
+_ALIAS_KIND = _enum("AliasKind", ALIASES)
+_MAPPING = SequenceOf(_POINT, "Mapping", Size(ValueRange(1, 18)))
+_ALIAS = _sequence("NameAlias", ("name", _TEXT), ("kind", _ALIAS_KIND))
+_NAMES = SequenceOf(_ALIAS, "Aliases", Size(ValueRange(0, 32)))
+_RATIONAL = _sequence("Rational", ("num", _NUM), ("den", _DEN))
+_UCA = _sequence(
+    "Collation", ("primary", _U32), ("secondary", _U16), ("tertiary", _U16), ("variable", _FLAG)
+)
+_IDENTIFIER = _sequence("Identifier", ("status", _STATUS), ("types", _TYPES))
+_DOMAIN = _sequence("Domain", ("status", _IDNA), ("mapping", _MAPPING, True))
+_AGE = _sequence("Age", ("major", _U8), ("minor", _U8))
+_CASE = _sequence("SimpleCase", ("upper", _POINT), ("lower", _POINT), ("title", _POINT))
+
+# Tag 13 is reserved for the later Han projection. Keep the optional fields
+# explicit here so omitting one cannot renumber any following component.
+RECORD = Sequence(
+    (
+        Component("codePoint", _POINT, tag=0),
+        Component("generalCategory", _CATEGORY, tag=1),
+        Component("script", _SCRIPT, tag=2),
+        Component("block", _BLOCK, tag=3),
+        Component("ccc", _U8, tag=4),
+        Component("bidiClass", _BIDI, tag=5),
+        Component("decomposition", _MAPPING, tag=6, optional=True),
+        Component("decompositionType", _KIND, tag=7, optional=True),
+        Component("numeric", _RATIONAL, tag=8, optional=True),
+        Component("uca", _UCA, tag=9),
+        Component("confusableClass", _POINT, tag=10),
+        Component("identifier", _IDENTIFIER, tag=11),
+        Component("idna", _DOMAIN, tag=12),
+        Component("age", _AGE, tag=14),
+        Component("name", _TEXT, tag=15, optional=True),
+        Component("aliases", _NAMES, tag=16),
+        Component("simpleCase", _CASE, tag=17),
+        Component("properties", _PROPS, tag=18),
+    ),
+    "UnicodeCharacterRecord",
+)
+_TABLE = SequenceOf(RECORD, ROOT, Size(ValueRange(1, MAX_RECORDS)))
+MODULE = Module(
+    "BCIR-Unicode",
+    UNICODE_MODULE_OID,
+    {
+        t.name: t
+        for t in (
+            _POINT,
+            _U8,
+            _U16,
+            _U32,
+            _NUM,
+            _DEN,
+            _SCRIPT,
+            _BLOCK,
+            _TEXT,
+            _FLAG,
+            _TYPES,
+            _PROPS,
+            _CATEGORY,
+            _BIDI,
+            _KIND,
+            _STATUS,
+            _IDNA,
+            _ALIAS_KIND,
+            _MAPPING,
+            _ALIAS,
+            _NAMES,
+            _RATIONAL,
+            _UCA,
+            _IDENTIFIER,
+            _DOMAIN,
+            _AGE,
+            _CASE,
+            RECORD,
+            _TABLE,
+        )
+    },
+)
+
+
+def _check(kind, value):
+    """The generic DER codec checks tags and encoding, not X.680 subtypes."""
+    if isinstance(kind, Sequence):
+        if not isinstance(value, dict) or value.keys() - {c.name for c in kind.components}:
+            raise Asn1Error(f"{kind.name}: unexpected field")
+        for c in kind.components:
+            if c.name in value:
+                _check(c.type, value[c.name])
+            elif not c.optional:
+                raise Asn1Error(f"{kind.name}: missing {c.name}")
+    elif isinstance(kind, SequenceOf):
+        if not isinstance(value, list) or not kind.constraint.permits(value):
+            raise Asn1Error(f"{kind.name}: invalid count")
+        for item in value:
+            _check(kind.element, item)
+    elif kind.universal == Universal.ENUMERATED:
+        if type(value) is not int or not 0 <= value < len(kind.enumeration):
+            raise Asn1Error(f"{kind.name}: invalid enumeration")
+    elif kind.universal == Universal.BIT_STRING:
+        if (
+            not isinstance(value, BitString)
+            or not kind.constraint.inner.permits(value.bit_length)
+            or value.octets[-1] & ((1 << value.unused) - 1)
+        ):
+            raise Asn1Error(f"{kind.name}: invalid bits")
+    elif kind.universal == Universal.BOOLEAN:
+        if type(value) is not bool:
+            raise Asn1Error("invalid Boolean")
+    elif (kind is _TEXT and not isinstance(value, str)) or not kind.constraint.permits(value):
+        raise Asn1Error(f"{kind.name}: out of range")
+    elif kind is _POINT and 0xD800 <= value <= 0xDFFF:
+        raise Asn1Error("surrogate scalar")
+
+
+def _validate(values):
+    _check(_TABLE, values)
+    previous = -1
+    for value in values:
+        cp = value["codePoint"]
+        if cp <= previous:
+            raise Asn1Error("records must be in increasing code-point order")
+        previous = cp
+        if (
+            0xE000 <= cp <= 0xF8FF
+            or 0xFDD0 <= cp <= 0xFDEF
+            or cp >= 0xF0000
+            or cp & 0xFFFF >= 0xFFFE
+            or value["confusableClass"] > cp
+        ):
+            raise Asn1Error("invalid character or representative")
+        if ("decomposition" in value) != ("decompositionType" in value):
+            raise Asn1Error("unpaired decomposition")
+        rational = value.get("numeric")
+        if rational and math.gcd(rational["num"], rational["den"]) != 1:
+            raise Asn1Error("unreduced numeric value")
+        domain = value["idna"]
+        status = IDNA[domain["status"]]
+        if status == "deviation":
+            if {0xDF: [115, 115], 0x3C2: [963], 0x200C: [], 0x200D: []}.get(cp) != domain.get(
+                "mapping", []
+            ):
+                raise Asn1Error("invalid deviation mapping")
+        elif (status == "mapped") != ("mapping" in domain):
+            raise Asn1Error("invalid domain mapping")
+        if not any(value["identifier"]["types"].octets):
+            raise Asn1Error("empty identifier type")
+        names = [item["name"] for item in value["aliases"]]
+        if len(names) != len(set(names)):
+            raise Asn1Error("repeated name alias")
+
+
+def encode_records(values: list[dict]) -> bytes:
+    _validate(values)
+    raw = MODULE.encode(ROOT, values)
+    if len(raw) > MAX_BYTES:
+        raise Asn1Error("Unicode record byte limit")
+    return raw
+
+
+def decode_records(raw: bytes, *, strictness: Strictness = Strictness.DER) -> list[dict]:
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
+        raise Asn1Error("Unicode record byte limit")
+    if strictness is not Strictness.DER and strictness is not Strictness.BER:
+        raise Asn1Error("expected DER or BER")
+    values = MODULE.decode(ROOT, raw, strictness=strictness)
+    _validate(values)
+    return values
+
+
+def load_records(path: Path, *, records_sha256: str) -> list[dict]:
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES or hashlib.sha256(raw).hexdigest() != records_sha256:
+        raise Asn1Error("wrong Unicode record digest or length")
+    return decode_records(raw)

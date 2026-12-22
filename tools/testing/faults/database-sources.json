@@ -1,0 +1,121 @@
+{
+  "command": [
+    "@python",
+    "training/tools/verify_database.py",
+    "--sources-only"
+  ],
+  "faults": [
+    {
+      "expects": "source-lifecycle",
+      "label": "saving a link becomes optional",
+      "new": "pass",
+      "old": "_require(src[\"saved\"], \"save before capture\")",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-lifecycle",
+      "label": "stale content survives its refresh deadline",
+      "new": "at - obj[\"checked\"] > src[\"refresh_after\"]",
+      "old": "at - obj[\"checked\"] >= src[\"refresh_after\"]",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-lifecycle",
+      "label": "an expired capture can be renewed without validation",
+      "new": "at - obj[\"captured\"] <= src[\"retain_for\"]",
+      "old": "at - obj[\"captured\"] < src[\"retain_for\"]",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-lifecycle",
+      "label": "changed provenance reuses approval",
+      "new": "facts[:2] == obj[\"facts\"][:2]",
+      "old": "facts == obj[\"facts\"]",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-policy",
+      "label": "user grant overrides the organization ceiling",
+      "new": "if False:",
+      "old": "if purpose not in self.policies.get(key[0], ()):",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-policy",
+      "label": "user grant ignored",
+      "new": "if False:",
+      "old": "if purpose not in self.grants.get((*key, user), ()):",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-policy",
+      "label": "training uses retrieval permission without explicit approval",
+      "new": "if False:",
+      "old": "if purpose == \"train\" and not obj[\"approved\"]:",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-policy",
+      "label": "revoked source remains readable",
+      "new": "if not src:",
+      "old": "if not src or src[\"revoked\"]:",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-policy",
+      "label": "training accepts different payload bytes",
+      "new": "and True",
+      "old": "and _sha(raw) == obj[\"sha256\"]",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-policy",
+      "label": "receipt accepts boolean substitution by an integer",
+      "new": "receipt == _decision(head, state, **request)",
+      "old": "_encode(receipt) == _encode(_decision(head, state, **request))",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-storage",
+      "label": "damaged generation trusted",
+      "new": "True, \"damaged snapshot\"",
+      "old": "_sha(raw) == head, \"damaged snapshot\"",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-storage",
+      "label": "stale writer allowed",
+      "new": "True, \"stale base\"",
+      "old": "base == self.current(), \"stale base\"",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-scope",
+      "label": "empty scope becomes all rows",
+      "new": "if not permitted or catalog.ids[i] in permitted",
+      "old": "if catalog.ids[i] in permitted",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-scope",
+      "label": "a catalog key can be reassigned to a different revision",
+      "new": "True",
+      "old": "owner == (obj[\"revision\"], digest)",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-scope",
+      "label": "late fetch accepts modified row contents",
+      "new": "True",
+      "old": "_sha(_encode(record)) == permitted[catalog.ids[i]]",
+      "path": "training/tools/db/sources.py"
+    },
+    {
+      "expects": "source-tracker",
+      "label": "two next steps allowed",
+      "new": "if False:",
+      "old": "if states != [\"complete\"] * frontier + [\"next\"] + [\"queued\"] * (len(states) - frontier - 1):",
+      "path": "training/tools/source_checks.py"
+    }
+  ]
+}

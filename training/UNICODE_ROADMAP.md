@@ -1,14 +1,14 @@
 # BCIR Unicode integration roadmap — an independent Unicode 17.0 database
 
-> **Status: planning document, no slice landed.** This roadmap owns the *future* of
-> a repository-owned Unicode 17.0 database: what it is built from, what it looks
-> like on disk, which algorithms it carries, in what order the scripts arrive, and
-> how each slice is gated. When the first slice lands, the normative statements
-> here move into `training/UNICODE_LANGREF.md` and this document keeps only the
-> order of work, the way [`ROADMAP.md`](ROADMAP.md) and
-> [`DATABASE_ROADMAP.md`](DATABASE_ROADMAP.md) relate to
-> [`TRAINING_LANGREF.md`](TRAINING_LANGREF.md). Landing notes go to
-> `docs/DEVELOPMENT_HISTORY.md`, never back into this file.
+> **2026-12-19 · UC-1a through UC-8b implemented on #846.**
+> The [C/C++ compiler, results and follow-ups](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
+> cover the same profiles in #850. SLM-1 can run on frozen UC-8b.
+> The [Unicode reference](UNICODE_LANGREF.md) governs the twelve profiles,
+> block lookup, 2,285 joined Latin-stage records, their profile-bound catalog
+> and the engines for normalization, folding, collation, security, IDNA,
+> training text and segmentation. See the
+> [joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) for
+> prerequisites, interface handoffs and the evidence required per PR.
 >
 > The database is **independent of the small language model** described in
 > [`SLM_ROADMAP.md`](SLM_ROADMAP.md): nothing here depends on it. The SLM depends on
@@ -16,22 +16,18 @@
 > repository's: LangRef → generated evidence and implementation → current-state
 > audit → master roadmap → companion roadmaps (this one) → research notes.
 >
-> **Scope in the foundation phase (2026-11-08, `docs/BCIR_MASTER_ROADMAP.md`
-> §3.1): UC-1 to UC-8 run before the drivers resume. UC-9 to UC-11 are deferred
-> and interleave with the drivers afterwards.** Stopping at UC-7 would leave the
-> SLM blocked: UC-8 (the DER record and UAX #29) is the last slice that adds a
-> mechanism, and SLM-1 needs it. UC-9 to UC-11 add repertoire, not mechanisms.
+> **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
+> The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+> puts UC-9 after the initial offline RAG trial. UC-10 and UC-11 follow
+> SLM-5 and AIS-1–4. Keep the UC-8b control generation reproducible.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
-> rather than assumes. **This roadmap starts at UC-1 (§10)** once the interface
-> phase (`docs/BCIR_INTERFACE_PHASE_ROADMAP.md`) has run; that phase goes first
-> in the master order. The
-> interpreters the suite runs carry three different `unidata_version`s today:
-> 14.0 on 3.11, 15.0 on 3.12, 17.0 on 3.15. That is the drift UC-7 removes.
-> UC-1's fetch needs `www.unicode.org` reachable from the session: the default
-> cloud environment's proxy refuses it, and this repository's own environment
-> allows it.
+> rather than assumes. **UC-1 runs independently alongside
+> [#838](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/838).**
+> Its gate runs offline. Keep the interface handoffs explicit. UC-7
+> removes host drift (14.0 on Python 3.11, 15.0 on
+> 3.12, 17.0 on 3.15) for the paths it migrates.
 >
 > **The Unicode generation is the first member of the system's knowledge epoch**
 > (`docs/BCIR_AI_SYSTEM_ROADMAP.md` §3.1, design). After UC-8 and SLM-1, AIS-5
@@ -70,7 +66,7 @@ columns, packed numeric columns with sorted indexes and zone maps, exact joint
 statistics, a legality-first planner, and a C kernel that ranks Q15 vectors under a
 predicate mask. The database is therefore a **generated, content-addressed
 artifact** built from the pinned UCD files by a deterministic builder — canonical
-JSONL rows through the catalog machinery, plus a canonical DER wire form of each
+JSONL rows through the catalog machinery, plus a UC-8a DER wire form of each
 character record for the one consumer that serializes records (the SLM token
 pipeline). §5 gives the format in full, with the reasons. `.md` is used for
 exactly one thing: the normative document (`UNICODE_LANGREF.md`) that a gate
@@ -90,50 +86,34 @@ characters. §7 gives the staging with what each stage adds and what gates it.
 
 ## 2. What exists today
 
-Everything below was read out of the tree for this document, with the file and
-line the claim rests on. Counts are deliberately absent; they belong to generated
-output.
+### 2.1 Interpreter drift removed from training
 
-### 2.1 The host's Unicode tables are the wrong version, and nothing records it
+The Python 3.11 floor carries Unicode 14.0, 3.12 carries 15.0, and 3.15
+carries 17.0. Before UC-7, the sequence U+105D2 U+0307 failed to compose
+on 3.12, and U+A7CE did not fold. The pinned engine produces U+105C9
+and U+A7CF respectively on all three. The interpreter is now used only
+for the differential (§3.2).
 
-The repository's Python floor is 3.11 (`pyproject.toml:15`). On this host,
-`python3 --version` is 3.11.15 and `unicodedata.unidata_version` is **14.0.0**
-(measured while writing this document). Unicode 17.0 was released in September
-2025; the interpreter tables lag it by three major versions, and they change with
-the interpreter: 3.12 ships 15.0, 3.13 ships 15.1, 3.14 ships 16.0. The suite runs
-under 3.11 and 3.12 in CI (`.github/workflows/ci.yml`, the floor job and the
-portability matrix), so **today two CI jobs normalize text with two different
-Unicode versions and no digest can tell**.
-
-Three call sites depend on those tables:
-
-| Site | What it does | Why it matters |
+| Consumer | Normalization | Identity |
 |---|---|---|
-| `bcir/hosted/training/data.py:129,133` | `unicodedata.normalize("NFC", ...)` and `unicodedata.category(ch) == "Cc"` on every corpus document | the prepared corpus's content address (`sha256` of the UTF-8 bytes) depends on which NFC ran |
-| `bcir/hosted/training/bpe.py:26` | NFC before byte-fallback BPE; the tokenizer JSON records `"normalization": "NFC+LF"` with no version | `CorpusManifest.tokenizer_sha256` and the BCIRQ8 header's `tokenizer_sha256` vouch for a tokenizer whose normalization is host-defined |
-| `training/tools/embed_chunks.py:173` | `unicodedata.normalize("NFKC", ...)` + casefold in `LexicalHashProvider._normalize_text` | the provider declares `deterministic = True` and "bit-identical across runs and hosts" while its NFKC tables are the interpreter's |
+| `bcir/hosted/training/data.py` | NFC+LF, Cc control policy and White_Space edges | v2 policy and corpus digests |
+| `bcir/hosted/training/bpe.py` | NFC+LF in both training and encoding | v2 normalization field and tokenizer file digest |
+| `training/tools/embed_chunks.py` | NFKC, full folding and explicit whitespace collapse | `lexical-hash-v1` revision 2 |
 
-The byte-native rail is the one place that already has this right:
-`bcir/kbcir/byte_latent.py` (`encode_raw_sequence`) refuses to normalize and
-records each scalar's exact UTF-8 span, and the ML roadmap states the rule that
-every rail should follow — "no implicit normalization" (§1.7) and "Unicode
-normalization is not inferred" (§1.8). This roadmap makes normalization an
-explicit, versioned, repository-owned operation everywhere (§8).
+The byte-native rail remains raw: `bcir/kbcir/byte_latent.py`
+(`encode_raw_sequence`) records each scalar's exact UTF-8 span. No rail
+infers a normalization policy from an input string.
 
-### 2.2 There is no Unicode database, and the planned home is empty
+### 2.2 A block database is not a character database
 
-No code point, name, script, general-category, decomposition, collation,
-confusable, or IDNA table exists anywhere in the tree; no UCD file is vendored; no
-Unicode version is pinned. `training/formats/README.md` is the planned subject
-whose scope already names "Unicode: encoding forms, normalisation, collation, and
-the security consequences of confusables", whose reference list names "The
-Unicode Standard and UAX #15, #31, #39", and whose verification plan already says
-the two things this roadmap needs said: parser lessons are "checked against the
-specification's own conformance suites where one exists", and "Never parse a
-format with a host-language parser". It is `PLANNED` with no lessons and no gate,
-and it sits at Phase 5 of the subject ladder, after `low-level/`
-(`training/ROADMAP.md`, "Phases 2–8"). §6 explains how this roadmap opens the
-*data* half of that folder now without pretending the *lesson* half is done.
+UC-1a opens only the data side of `formats/`: 346 ranges over the full
+code-point domain, with explicit handling of gaps. A range may contain
+unassigned points; neither script nor general category follows from its name.
+UC-2b joins the eligible expanded points to 16 named block ranges. Only
+2,285 of 2,304 positions qualify. For example, U+2065 is flagged as default
+ignorable but has no UnicodeData row; U+2126 in Letterlike Symbols has
+Greek as its primary script. There are no
+Unicode lessons, and no change to the Phase 5 subject gate in [ROADMAP.md](ROADMAP.md).
 
 ### 2.3 What can be reused, by name
 
@@ -153,12 +133,11 @@ and it sits at Phase 5 of the subject ladder, after `low-level/`
   `<q` numeric columns with a sorted index and per-part zone maps, exact joint
   statistics over indexed pairs, and the predicate grammar with its declared
   refusals — all in `training/tools/`, all gated by `verify_database.py`, all
-  reconciled against `TRAINING_LANGREF.md` by `verify_langref.py`. §5 names the
-  three places the rail is currently one-table-shaped and what the second table
-  needs from it.
+  reconciled against `TRAINING_LANGREF.md` by `verify_langref.py`. §5 distinguishes the two
+  standalone catalogs from the generation that archives the character table.
 - **Content-addressed generations.** `generations.publish/verify/open_catalog`
-  give an immutable, verifiable snapshot with a parent link; one Unicode
-  *version* is one generation.
+  give the chunk table an immutable, verifiable snapshot with a parent link.
+  UC-3b shares its publication steps and binds the Unicode profile (§5.4).
 - **DER records.** `bcir/asn1/schema.py` declares a type as a module-level
   `Sequence` of tagged `Component`s under `Module(name, (*BCIR_ARC, arc), {...})`;
   `Module.encode` emits DER and `Module.decode` requires DER by default; the X.680
@@ -166,7 +145,7 @@ and it sits at Phase 5 of the subject ladder, after `low-level/`
   hand-bound model (`bcir/frontends/asn1/lower.compile_module`, the
   `BCIR-StreamPack.asn1` precedent). The arcs in use
   under `1.3.6.1.4.1.62596` are read from the `Module(...)` declarations under
-  `bcir/asn1/`, never listed by hand (L15): UC-8 adds a module table to the ABI
+  `bcir/asn1/`, never listed by hand (L15): UC-8a adds a module table to the ABI
   document and a witness that reconciles it against those declarations both
   ways, and allocates its own arc as the smallest one no module holds.
 - **Provenance pattern for third-party inputs.** `docs/machine-learning/THIRD_PARTY_MODELS.md`
@@ -179,11 +158,12 @@ and it sits at Phase 5 of the subject ladder, after `low-level/`
 
 ### 3.1 The machine-readable UCD, pinned
 
-Every file below is fetched from `https://www.unicode.org/Public/` under the
-17.0.0 directories, verified against a pinned SHA-256, and committed under
-`training/formats/unicode/ucd/17.0.0/`. Sizes are approximate (read off the 16.0
-files; 17.0 is slightly larger) and exist only to set the budget in §4 — the
-pinned byte counts are what the gate asserts.
+This is the **target inventory**, not a list of files already admitted.
+The [verified inventory](UNICODE_LANGREF.md#1-inputs) lists the nine shipped
+profiles and links their manifests.
+For each subsequent profile, verify the actual release URL and terms, digest,
+byte count, file grammar and suite before admission. Directory hints and sizes
+below are planning estimates, never trusted fetch rules or coverage evidence.
 
 | File | Directory | What it carries | Consumed by | Conformance suite | ~Size |
 |---|---|---|---|---|---|
@@ -198,9 +178,10 @@ pinned byte counts are what the gate asserts.
 | `CompositionExclusions.txt`, `DerivedNormalizationProps.txt` | `ucd/` | composition exclusions; NFC/NFD/NFKC/NFKD quick-check; Full_Composition_Exclusion; NFKC_Casefold | UAX #15 engine | `NormalizationTest.txt` (2.3 MB) | 0.8 MB |
 | `auxiliary/GraphemeBreakProperty.txt`, `WordBreakProperty.txt`, `SentenceBreakProperty.txt`, `emoji/emoji-data.txt` | `ucd/` | UAX #29 break properties; Extended_Pictographic | grapheme/word segmentation (the SLM's boundary-aware patching) | `auxiliary/*BreakTest.txt` | 0.6 MB |
 | `BidiBrackets.txt`, `BidiMirroring.txt`, `LineBreak.txt`, `EastAsianWidth.txt` | `ucd/` | bracket pairs, mirroring, UAX #14 and UAX #11 classes | punctuation/bracket facets; later stages | `BidiCharacterTest.txt` (later) | 0.6 MB |
-| `allkeys.txt` | `UCA/17.0.0/` | the Default Unicode Collation Element Table (DUCET) | UTS #10 engine | `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt` (~5 MB each), published only inside `CollationTest.zip`: the zip is the fetched, digest-pinned artifact and the two extracted members are the committed, separately pinned files — the rule §3.4 states for `Unihan.zip`. The SHORT files omit the test cases for code points with implicit weights (the reason they are a third of the full files' size), so the Han stage (UC-10) pins the full `CollationTest_NON_IGNORABLE.txt` and `CollationTest_SHIFTED.txt` from the same zip and refuses a Han line count of zero | 2.1 MB |
-| `confusables.txt`, `confusablesSummary.txt`, `IdentifierStatus.txt`, `IdentifierType.txt`, `intentional.txt` | `security/17.0.0/` | UTS #39 confusable mappings, identifier status and types, intentional confusables | skeleton engine; identifier restriction levels | `confusablesSummary.txt` is a derived check of `confusables.txt` | 1.0 MB |
-| `IdnaMappingTable.txt` | `idna/17.0.0/` | UTS #46 status — the five values since revision 31 (Unicode 15.1): valid / ignored / mapped / deviation / disallowed; the STD3 rule became a validity criterion, not a table status — and mappings | IDNA engine | `IdnaTestV2.txt` (0.3 MB) | 0.55 MB |
+| `allkeys.txt` | `17.0.0/uca/` | the Default Unicode Collation Element Table (DUCET) | UTS #10 engine | `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt` (2,263,480 and 2,503,412 bytes), published inside `CollationTest.zip`: the zip is the fetched, digest-pinned artifact and the two extracted members are the committed, separately pinned files — the rule §3.4 states for `Unihan.zip`. The SHORT files sample the implicit ranges. For comprehensive coverage the Han stage (UC-10) pins the full `CollationTest_NON_IGNORABLE.txt` and `CollationTest_SHIFTED.txt` from the same zip and refuses a Han line count of zero | 2.1 MB |
+| `confusables.txt`, `confusablesSummary.txt`, `IdentifierStatus.txt`, `IdentifierType.txt`, `intentional.txt` | `17.0.0/security/` | UTS #39 confusable mappings, identifier status and types, intentional confusables | skeleton engine; identifier restriction levels | compare summary classes on all raw mapping endpoints | 2.18 MB |
+| `IdnaMappingTable.txt` | `17.0.0/idna/` | UTS #46 status: valid / ignored / mapped / deviation / disallowed; STD3 is a validity criterion | IDNA engine and catalog | `IdnaTestV2.txt` (775,973 bytes) | 787,378 bytes |
+| `DerivedJoiningType.txt` | `ucd/extracted/` | Joining_Type, default U | ContextJ | joining and virama cases | 40,635 bytes |
 | `CJKRadicals.txt`, `EquivalentUnifiedIdeograph.txt` | `ucd/` | the 214 Kangxi radicals (U+2F00..) and their primed variants in the CJK Radicals Supplement → unified ideograph; radical/stroke equivalents | Han stage | — | 25 KB |
 | `Unihan_IRGSources.txt`, `Unihan_DictionaryLikeData.txt` (unzipped from `Unihan.zip`) | `ucd/` | `kRSUnicode` and `kTotalStrokes` — both IRG-Sources fields; `Unihan_RadicalStrokeCounts.txt` has carried only `kRSAdobe_Japan1_6` since 15.1 and is not pinned — and the IRG source references; other fields as later stages need them. `kRSUnicode` is a space-separated list of `radical['\|'']?.residual` values with a possibly negative residual: the grammar admits the list, the numeric columns take the first value, and the full string is kept as text | Han stage | — | 12 + 5 MB |
 | `extracted/DerivedNumericValues.txt` | `ucd/` | `Numeric_Value` for every numeric code point, the Unihan-sourced ideograph values included | `numeric_num`/`numeric_den` at the Han stage; the §3.2 differential over `.numeric` | — | 0.1 MB |
@@ -215,31 +196,27 @@ the Han stage builds on.
 
 ### 3.2 `unicodedata` as a differential oracle, not a source
 
-The interpreter's tables are wrong-versioned but not wrong: on every code point
-whose `DerivedAge` is ≤ 14.0 and whose properties did not change between 14.0 and
-17.0, our tables must agree with `unicodedata.category`, `.combining`,
-`.decomposition`, `.numeric`, `.normalize("NFC"/"NFD"/"NFKC"/"NFKD")`. That
-agreement is a gate with two halves: the agreement itself, and an anti-vacuity
-floor on the number of code points compared — the interpreter's version is read
-from `unicodedata.unidata_version` at run time and the comparison set is derived
-from it, so the gate runs honestly on 3.11 (14.0) and on 3.12 (15.0) and compares
-more on the newer one. Properties that *did* change are carried in a pinned,
-explained exception list; the list being empty on a version where changes are
-known is itself a finding. This is the `docs/PARITY.md` posture applied to a
-third-party table: a differential, not an assertion.
+The [record gate](UNICODE_LANGREF.md#4-latin-character-records) reads
+`unicodedata.unidata_version` and compares every row with a compatible
+`DerivedAge`. In this repertoire Python 3.11 (14.0) and 3.12 (15.0)
+both cover 2,284 records; Python 3.15 (17.0) adds U+20C1. Check the entire
+set of differences, including both values. Missing expected differences
+fail just as unexpected ones do. The older tables differ on U+226D
+mirroring and U+019B upper and title mappings. All three hosts must check
+2,532 normalization pairs from the direct decompositions. The host never
+supplies a record field. UC-4 tests our own normalizer separately.
 
 ### 3.3 Fetching is a tool, not a pipe
 
-Fetching runs where there is egress (CI has it; this sandbox does not) and
-follows the lesson `tools/ci/add_llvm_apt_repo.sh` was written for: download to
-a temporary file, retry with backoff, *inspect what came back* (a UCD file begins
-with a recognisable header line and its declared version), verify the SHA-256
-against `PINS.json`, and only then move it into place. No pipeline, no
-`curl | tee`, no partial file ever lands. `PINS.json` records, per file: URL,
-SHA-256, byte count, the Unicode version, and the date of the pin. The repository
-gate (`verify_unicode.py`, UC-1) recomputes every digest over the committed bytes
-and refuses any drift — the vendored tree is the artifact, and its bytes are the
-claim.
+The default is offline verification. [fetch.py](tools/unicode/fetch.py)
+reproduces the exact pin set into a new directory only on explicit request.
+The source profile fixes the URL, cap and header; no partial publish. Future
+profiles need their own ceilings, not a larger universal default.
+For headerless `UnicodeData.txt` use the versioned release path, digest
+and 15-field grammar, never a fabricated header. For archives, bound expansion
+and pin both the container and the specific extracted members. Resolve the
+repository's large-file gate before admission; use an explicit verified cache
+with a required CI input where tracking a file is inappropriate.
 
 ### 3.4 What the repository's own gates will say about vendored data
 
@@ -266,7 +243,7 @@ These are constraints read out of the tools, not preferences:
   consuming package — "a package must contain what it registers" (L21) — and is
   gated from the installed wheel the way `bcir.tests.run_all` already runs from
   one.
-- **Size budget.** The Latin stage vendors about 10 MB of text (UnicodeData,
+- **Size budget.** Through UC-6b the Latin stage vendors 19,125,639 bytes of source text (UnicodeData,
   DerivedCoreProperties, PropList, Scripts, Blocks, aliases, case files,
   normalization props and test, the UCA table and the two SHORT collation tests,
   the security and IDNA files). The Han stage adds about 20 MB of Unihan text
@@ -276,12 +253,11 @@ These are constraints read out of the tools, not preferences:
 
 ### 3.5 License
 
-The UCD, the UCA table and the security and IDNA data are published under the
-Unicode License v3 (permissive; requires the notice). The notice is committed
-verbatim as `training/formats/unicode/ucd/17.0.0/LICENSE` and the dependency
-audit's inventory (`tools/security/audit_dependencies.py`) gains a row for the
-vendored data so that a license the repository redistributes is one the audit
-lists. No file from a copyleft source enters the tree under this roadmap.
+Each profile pins the [Unicode notice](formats/unicode/ucd/17.0.0/LICENSE)
+beside its data under Unicode-3.0. The block build copies the notice.
+The file inventory belongs to the source profile, not the Python package
+dependency list. Check each new data family, test suite and generated distribution
+for its own terms; do not infer permission from a neighbouring file.
 
 ## 4. Constraints, as a checklist
 
@@ -306,22 +282,21 @@ Each row is a rule the tree already enforces and the slice that must satisfy it.
 
 ### 5.1 The decision, with the reasons a reviewer can check
 
-The Unicode database is a **generated, content-addressed artifact** in two
-canonical forms produced by one deterministic builder from the pinned files:
+The [UC-3a catalog](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+is generated deterministically from pinned files. UC-3b publishes the
+generation; UC-8 adds a second canonical form for the same records:
 
 1. **Rows through the catalog.** One canonical-JSON record per assigned code
    point (sorted keys, compact separators, `\n`, no timestamps), written to
    `build/training/unicode/chunks/*.chunks.jsonl` and built by
    `catalog.build(chunk_dir, table=UNICODE_TABLE)` into a catalog set
    (`catalog.json`, `postings.json`, `ids.txt`, `locator.bin`, `numeric.bin`,
-   `order.bin`) behind a `CURRENT` pointer, published as a generation
-   `g-<digest16>`. This is the *queryable* database: postings on the
-   low-cardinality columns, exact joint statistics, packed numeric columns with
-   a sorted index and zone maps, the predicate grammar, the planner, and the C
-   kernel under a predicate mask — all of it already gated.
+   `order.bin`) behind a `CURRENT` pointer. The standalone catalog supports
+   postings, exact joint statistics, packed numeric columns, sorted indexes
+   and zone maps. UC-3b binds this set to a generation `g-<digest16>`.
 2. **Records as DER.** The same records, encoded by a `BCIR-Unicode` ASN.1
    module (an arc beneath `BCIR_ARC`, allocated by UC-8 as the smallest one
-   no `Module(...)` under `bcir/asn1/` holds — `3` today — and recorded in the
+   no `Module(...)` under `bcir/asn1/` holds at allocation time, and recorded in the
    module table UC-8 adds to the ABI document, §2.3) as a DER `SEQUENCE OF
    UnicodeCharacterRecord` in code-point order, `records.der`, with its SHA-256
    in the generation manifest. This is the *wire* form: the one consumer that
@@ -336,17 +311,15 @@ The record is the source and the row is a declared projection of it,
 `numeric_num`/`numeric_den`, `identifier_type` from the bit string) or a
 column derived from the record alone (`record_id`, `source_path`,
 `utf8_length`, the boolean columns from `properties`), and the projection's
-column list is reconciled against the declared schema both ways. A gate
-asserts `row == row_of(decode(records.der)[i])` for every row, so there is
-one truth with two readers, and the dual-rail law (L12) has a witness from
-the first slice.
+column list is reconciled against the declared schema both ways. UC-8a asserts `row == row_of(decode(records.der)[i])` for every row, giving the
+dual-rail law (L12) a witness when the DER reader arrives.
 
 Why not the alternatives, each with the fact that decides it:
 
 - **Markdown or HTML as the database.** A database is what a query engine
-  reads. `search_chunks --where 'script=Latn AND general_category=Lu'
-  --count --group-by block` is a question the catalog answers exactly from
-  statistics without a scan; a Markdown table answers it by a human reading.
+  reads. The [grouped query](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+  counts uppercase Latin characters by block from postings. It needs no
+  row scan; a Markdown table would require a human or another parser.
   Markdown code-chart pages can be *generated from* the generation for the
   `formats/` lessons (they flow through `build_chunks` unchanged, kind
   `table`), and that is their place: a view, derived, never edited by hand.
@@ -364,7 +337,11 @@ Why not the alternatives, each with the fact that decides it:
 
 ### 5.2 The row schema — `bcir-training/unicode-character/v1`
 
-One row per encoded character: every code point whose `General_Category` is
+The table below is the target inventory. The [UC-3a declaration](tools/unicode/schema_unicode.py)
+and [JSON Schema](schema/unicode-character-v1.json) cover the 41 currently
+available columns only. Later sources require an explicit schema update.
+
+One row per encoded character in the admitted repertoire: a point whose `General_Category` is
 not `Cn`, `Cs` or `Co` — the set the release announcement counts, so the UC-11
 row-count gate and the release total agree by construction. Surrogates are
 never rows (`UnicodeByteReference` refuses them, §2.3, and `utf8_length` would
@@ -379,20 +356,20 @@ decides it — and the declaration lives in one place
 | Column | Role | Value | Notes |
 |---|---|---|---|
 | `record_id` | key | `U+XXXX` (4–6 uppercase hex digits) | exact reverse lookup by `Catalog.row_of`; the only identity |
-| `source_path` | path | `blocks/<plane>/<block-slug>` | the hierarchy `^=` and the directory postings understand: `^=blocks/0/` is the BMP, `^=blocks/0/cjk-unified-ideographs` one block. Named `source_path` because readers use the module-level `PATH_COLUMN`; UC-3 decides whether that name becomes a table attribute (§5.4) |
+| `source_path` | path | `blocks/<plane>/<block-slug>` | the hierarchy `^=` and the directory postings understand: `^=blocks/0/` is the BMP, `^=blocks/0/cjk-unified-ideographs` one block. The declared path column controls prefix queries |
 | `code_point` | numeric | 0..1114111 | ranges and ORDER BY; equality spelled as a closed interval; the row order |
-| `general_category` | indexed | the 30 `gc` short values | |
-| `script` | indexed | `Script` short value | ~170 values; joint statistics with `general_category` measured on the Latin slice before `block` joins the indexed set |
+| `general_category` | indexed | 27 character categories after excluding Cn, Cs and Co | |
+| `script` | indexed | `Script` short value | 174 admissible script codes; four observed and 29 (script, category) pairs at UC-3a |
 | `block` | indexed | block name slug | |
 | `bidi_class`, `decomposition_type`, `age`, `east_asian_width`, `line_break` | indexed | UCD short values | low cardinality by role |
 | `ccc` | numeric | 0..255 | |
 | `numeric_num`, `numeric_den` | numeric | the `Numeric_Value` as a reduced rational with a signed numerator (U+0F33 is −1/2) and a positive denominator, absent for non-numerics; for ideographs it comes from `extracted/DerivedNumericValues.txt` (§3.1), because `UnicodeData.txt` leaves their numeric field empty | absence is the null the rail already models |
 | `uca_primary`, `uca_secondary`, `uca_tertiary` | numeric | `uca_primary`: for a character with explicit DUCET elements, the first non-zero level-1 weight, or 0 when every element is level-1 ignorable (combining marks); for a character with implicit weights, the packed pair `(AAAA << 16) \| BBBB` of §6.2, so one column orders every ideograph and every packed value sorts after every explicit primary. `uca_secondary`, `uca_tertiary`: the first element's level-2 and level-3 weights. The column is a coarsening of the level-1 key (expansions tie beyond the first weight), never an inversion of it | the one definition; SLM_ROADMAP §2.6 cites it |
-| `uca_variable` | indexed | `0`/`1` | |
-| `confusable_class` | numeric | the smallest code point with the same UTS #39 skeleton | |
+| `uca_variable` | indexed | `1` if any DUCET element is starred, `0` otherwise | §6.6 |
+| `confusable_class` | numeric | the least scalar with the same UTS #39 internal skeleton | |
 | `identifier_status` | indexed | `Allowed` / `Restricted` | |
 | `idna_status` | indexed | the five UTS #46 statuses (§3.1); a status the grammar does not know is refused, never mapped | |
-| `alphabetic`, `math`, `pattern_syntax`, `white_space`, `dash`, `quotation_mark`, `terminal_punctuation`, `ideographic`, `unified_ideograph`, `default_ignorable` | indexed | `0`/`1` | the booleans a predicate needs; every other boolean property stays in `properties` below. UC-3 measures the manifest's growth per indexed boolean and may demote some to text |
+| `alphabetic`, `math`, `pattern_syntax`, `white_space`, `dash`, `quotation_mark`, `terminal_punctuation`, `ideographic`, `unified_ideograph`, `default_ignorable` | indexed | `0`/`1` | the booleans a predicate needs; every other boolean property stays in `properties` below. UC-3a measures the cost in §5.3 |
 | `han_radical`, `han_residual_strokes`, `han_total_strokes` | numeric | from the first `kRSUnicode` value and `kTotalStrokes`; the residual may be negative; absent outside Han | |
 | `utf8_length` | numeric | 1..4 | |
 | `name`, `name_aliases`, `decomposition`, `case_upper`, `case_lower`, `case_title`, `idna_mapping`, `properties`, `identifier_type` | text | materialized only, never filtered | `decomposition` as `"0041 0301"`; `properties` as the sorted list of every true boolean property; `identifier_type` as the UTS #39 set |
@@ -403,28 +380,34 @@ writer from one module (the row-order law of `TRAINING_LANGREF.md` §4.4,
 applied to a second table). A row with an undeclared field is refused
 (`Table.check_row`); a row missing a NOT NULL column is refused (S17).
 
-### 5.3 What the catalog rail needs before it can hold a second table
+### 5.3 Shared catalog, distinct contracts
 
-The maps of the rail found three places where it is one-table-shaped, and
-UC-3 removes them — additively, with the chunk table's behaviour byte-identical
-before and after (the gate is the existing `verify_database.py` battery plus a
-digest comparison of a catalog built before and after the change):
+UC-1a makes the scan use the declared key and filterable columns, separates
+locator metadata from user fields, and resolves path predicates through the
+table. A non-chunk catalog requires a matching declaration at open. The
+block keys have fixed width. UC-3a uses `record_id` for identity and the
+required integer `code_point` for sorting and file boundaries. U+FFFF is
+not a character; fixtures put U+FFFD before U+10000 and reject interleaved
+files. Changing the ordering or constraints changes the catalog identity.
 
-1. `catalog._scan_chunk_file` projects a hardcoded set of column names plus
-   `table.numeric`; a new *indexed* column would be posted under the null key.
-   The projection becomes `table.projectable` — every declared column.
-2. `Table.__init__` requires exactly one `key` and one `path` column, and the
-   readers (`rows_absent`, `rows_present`, `count_equals`, `plan.estimate`,
-   `_paths_starting_with`) use the module-level `PATH_COLUMN`. Either the
-   Unicode table names its hierarchy column `source_path` (the minimal path,
-   §5.2), or `PATH_COLUMN` becomes `Catalog.table.path` (the generalization).
-   The roadmap recommends the generalization: two tables reading one module
-   global is the "second spelling" L14 exists to remove, and `Catalog.load`
-   already infers columns from `statistics` and can be handed the table.
-3. `Catalog.load` takes no table. It gains `table=` with the chunk table as
-   the default, so every existing caller is unchanged.
+The UC-6b Latin catalog has 21 parts, 19 indexes and 171 indexed column pairs
+in a 65,080-byte manifest. The UC-3a baseline had 16 indexes and 120 pairs.
+Its 47,049-byte manifest includes 20,930 bytes of marginal and joint
+statistics for the ten flags. Incremental bytes in declaration order
+(measured by removing each flag and its pairs in reverse order):
 
-Ceilings the second table will meet, all declared in the LangRef and measured
+| Flag | Added bytes | Flag | Added bytes |
+|---|---:|---|---:|
+| alphabetic | 1,627 | quotation_mark | 2,169 |
+| math | 1,959 | terminal_punctuation | 2,339 |
+| pattern_syntax | 2,095 | ideographic | 2,127 |
+| white_space | 2,047 | unified_ideograph | 2,307 |
+| dash | 1,854 | default_ignorable | 2,406 |
+
+Keep the declared flags filterable, including the two with no positive
+rows yet. Reassess these costs as the repertoire grows.
+
+Ceilings the character table will meet, all declared in the LangRef and measured
 by UC-9/UC-10 rather than assumed: `locator.bin`'s `u16` file index (at most
 65536 chunk files — a character table needs one file per block, well under),
 `MAX_INDEXABLE_ROWS = 2^32−1`, parts of 128 rows listed individually in
@@ -434,9 +417,15 @@ statistics' full cross product of observed index-key pairs per column pair.
 
 ### 5.4 Generations, versions, and the sets bound to them
 
-One Unicode version is one generation. The generation manifest's `extra`
-carries `ucd_version`, the digest of `PINS.json`, the admitted block list of
-the stage (§7), and `records_sha256`. Embedding sets over the character table
+A release may yield many generations. The UC-1a and UC-3a receipts describe
+standalone catalogs. [UC-3b](UNICODE_LANGREF.md#6-profile-bound-generations)
+archives the character catalog, release, profile, raw pin manifests, ordered
+repertoire, schema and row order under one immutable ID. Chunk generation
+`extra` is metadata and cannot carry this identity. The two schemas use
+separate roots but share the durable install and atomic pointer swap.
+Readers retain their resolved directory through later publishes.
+
+Embedding sets over the character table
 (the stroke and radical spaces, UC-10) are ordinary `bcir-training/embedding-set/v1`
 sets, one provider each (`unicode-stroke-v1`, `unicode-radical-v1`, both
 `deterministic = True`, both derived from record fields and never from free
@@ -448,14 +437,30 @@ built over one generation cannot serve another; the check is structural.
 | Path | What | Committed? |
 |---|---|---|
 | `training/formats/unicode/ucd/17.0.0/*.txt`, `LICENSE`, `PINS.json` | the vendored source of truth | yes — pinned bytes |
-| `training/tools/unicode/{fetch,ucd,schema_unicode,build_unicode,normalize,collate,security,idna,segment,lookup,providers_unicode,verify_unicode,verify_unicode_langref}.py` | the rail | yes |
+| `training/formats/unicode/ucd/characters/17.0.0/` | UnicodeData parts, DerivedAge, notice and manifest | yes — pinned bytes |
+| `training/formats/unicode/ucd/aliases/17.0.0/` | PropertyAliases, PropertyValueAliases, NameAliases, notice and manifest | yes — pinned bytes |
+| `training/formats/unicode/ucd/scripts/17.0.0/` | Scripts, ScriptExtensions, notice and manifest | yes — pinned bytes |
+| `training/formats/unicode/ucd/core/17.0.0/` | DerivedCoreProperties parts, notice and manifest | yes — pinned bytes |
+| `training/formats/unicode/ucd/proplist/17.0.0/` | PropList, notice and manifest | yes — pinned bytes |
+| `training/formats/unicode/ucd/case/17.0.0/` | CaseFolding, SpecialCasing, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/{fetch,blocks,ucd,aliases,scripts,core,proplist,casing,records,schema_unicode,build_unicode,generation,verify_unicode,verify_unicode_langref}.py` | admitted sources, catalogs, joined records, snapshots and gates | yes |
+| `training/formats/unicode/ucd/normalization/17.0.0/` | composition exclusions, derived properties, normalization suite, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/normalize.py` | table builder, folding and normalization checks | yes |
+| `training/formats/unicode/uca/17.0.0/` | DUCET, two SHORT suites, notice and manifest with the archive pin | yes — pinned bytes |
+| `training/tools/unicode/collate.py` | UTS #10 element matching, sort keys and catalog weights | yes |
+| `training/formats/unicode/security/17.0.0/` | five security sources, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/security.py` | UTS #39 logical keys, script and decimal checks, restriction levels and class minima | yes |
+| `training/formats/unicode/idna/17.0.0/` | mapping and test parts, derived joining types, notice and manifest | yes — pinned bytes |
+| `training/tools/unicode/idna.py` | UTS #46 profile, TestV2 grammar and IR table construction | yes |
+| `training/tools/unicode/segment.py`, `bcir/hosted/training/unicode_segment.py` | break data, interval build and streaming UAX #29 engine | yes |
+| `training/tools/unicode/{lookup,providers_unicode}.py` | planned lookup and providers | yes |
 | `training/schema/unicode-character-v1.json` | the JSON schema twin of the declaration | yes |
 | `training/UNICODE_LANGREF.md` | the normative document (from UC-1 on) | yes |
 | `build/training/unicode/…` | chunks, catalog set, generations, `records.der`, sets | no — generated |
 | `bcir/asn1/BCIR-Unicode.asn1`, `bcir/asn1/unicode_record.py` | the DER module and its hand-bound twin (UC-8) | yes |
 | `bcir/hosted/training/unicode_idna.py` | the one UTS #46 and RFC 3492 Punycode implementation, IR-side because the interface phase's protocols need it; `training/` imports it, never the reverse (UC-6) | yes |
 | `bcir/hosted/training/unicode_normalize.py` | the one UAX #15 implementation, dependency-free, reading the generated tables; `training/` imports it, never the reverse (UC-4, §8) | yes |
-| `bcir/hosted/training/unicode_tables.py` (generated, Latin-stage sized) and the Latin record fixture | the package-data tables `bcir/` may use without importing `training/` (UC-7) | yes — generated, digest-recorded |
+| `bcir/hosted/training/unicode_tables.py`, its JSON payload and notice | the package-data tables `bcir/` may use without importing `training/` (UC-7) | yes — generated, digest-recorded |
 | `tools/testing/faults/training-unicode.json` | the RED-sweep fault table | yes |
 
 ## 6. Algorithms — dependency-free, oracle first, gated by the standard's own tests
@@ -508,14 +513,21 @@ with `BASE` per UTS #10 Table 16, every bucket reproduced and gated, not just
 the first: `0xFB40` for core Han (`Unified_Ideograph` and block CJK Unified
 Ideographs or CJK Compatibility Ideographs), `0xFB80` for every other
 `Unified_Ideograph` (Extensions A–J), and `0xFBC0` for everything else that has
-no explicit element, unassigned code points included; plus the three
-script-specific schemes — Tangut (`AAAA = 0xFB00`, `BBBB = (cp - 0x17000) |
-0x8000`), Nushu (`0xFB01`, `cp - 0x1B170`) and Khitan Small Script (`0xFB02`,
-`cp - 0x18B00`) — yielding the two-element sequence
-`[AAAA.0020.0002][BBBB.0000.0000]` in every case.
-This is the deterministic "base form" the SLM text asks for: two strings with
-equal level-1 keys differ only in accents, case, or variable characters, and that
-equivalence is computed, not learned.
+no explicit element outside the assigned script ranges below, including
+unassigned holes. [Unicode 17, UTS #10 Table 16](https://www.unicode.org/reports/tr10/tr10-53.html#Implicit_Weights)
+and the six `@implicitweights` directives set four script-specific bases.
+Use `BBBB = (cp - origin) | 0x8000` for these assigned characters:
+
+| Assigned block(s) | AAAA | Origin |
+|---|---|---|
+| Tangut and Tangut Supplement | `0xFB00` | `0x17000` |
+| Tangut Components and Tangut Components Supplement | `0xFB01` | `0x18800` |
+| Nushu | `0xFB02` | `0x1B170` |
+| Khitan Small Script | `0xFB03` | `0x18B00` |
+
+Each implicit mapping yields `[AAAA.0020.0002][BBBB.0000.0000]`.
+For the SLM, compare complete primary sequences for primary equivalence.
+The first-weight catalog projection intentionally ties some distinct sequences.
 
 *Gate:* `CollationTest_NON_IGNORABLE_SHORT.txt` and `CollationTest_SHIFTED_SHORT.txt`
 — consecutive lines must compare `≤` under the respective option, every line —
@@ -524,48 +536,41 @@ weights in the key; the shifted test fails on the first accented pair.
 
 ### 6.3 UTS #39 — security mechanisms
 
-`skeleton(s) = NFD(map_confusables(NFD(s)))`; two strings are confusable when
-their skeletons are equal. Identifier status and type come from
-`IdentifierStatus.txt` / `IdentifierType.txt`; mixed-script detection from
-`Scripts.txt` and `ScriptExtensions.txt`; the six restriction levels (ASCII-only,
-single script, highly restrictive, moderately restrictive, minimally restrictive,
-unrestricted)
-are computed as the report defines them. For the SLM this is the canonical-form
-map that collapses homoglyph attacks and duplicate token representations onto one
-row.
+[UC-6a](UNICODE_LANGREF.md#9-confusables-and-identifiers) follows
+[UTS #39 revision 32](https://www.unicode.org/reports/tr39/tr39-32.html).
+Compute internal skeletons in logical order: NFD, drop default ignorables,
+substitute prototypes once, then NFD. For display comparison use only the
+specified LTR fast path on admitted input. The later Hebrew/Arabic stage
+owns general UAX #9 reordering and mirroring. Keep original record IDs:
+a matching key is a retrieval candidate, not a policy decision.
 
-*Gate:* `confusablesSummary.txt` is a derived rendering of `confusables.txt`; the
-engine regenerates the summary's equivalence classes from the source table and
-they must match — a differential against the standard's own derivation. *RED:*
-skip the second NFD in the skeleton; a class whose prototype decomposes splits in
-two.
+Rebuild the raw source classes and compare them with the summary on their
+common domain. The released summary contains 1,011 extra sequences. Of
+6,565 raw edges, 35 have distinct internal skeletons: for example, U+0227
+decomposes to a plus dot, while its raw prototype U+00E5 decomposes to a
+plus ring. Test all output pairs, not an unconditional equality assertion.
+Check the six restriction levels against XID syntax, Identifier_Status,
+canonical equivalence, Script_Extensions and the recommended scripts
+in [UAX #31 Table 5](https://www.unicode.org/reports/tr31/tr31-43.html#Table_Recommended_Scripts).
+Check decimal systems separately.
 
 ### 6.4 UTS #46 — IDNA compatibility processing, with RFC 3492
 
-Mapping by `IdnaMappingTable.txt` status, NFC, label splitting on U+002E, per-label
-validity as UTS #46 §4.1 lists it (NFC; the hyphen rules under `CheckHyphens`;
-no U+002E; no leading combining mark; every code point valid or deviation; the
-`UseSTD3ASCIIRules` restriction; `CheckJoiners`, which is RFC 5892's ContextJ
-for ZWJ and ZWNJ; `CheckBidi`), Punycode (RFC 3492) decoding of `xn--` labels and
-encoding for ToASCII, with `UseSTD3ASCIIRules`, `CheckHyphens`, `CheckBidi` and
-`CheckJoiners` as explicit flags of the engine, never defaults chosen silently.
-Two things the engine deliberately does not do. Transitional processing: UTS #46
-removed it in revision 31, deviation characters are valid and never mapped, so
-there is one result per label and no transitional/nontransitional pair. RFC
-5892's ContextO rules (middle dot, Greek keraia, Hebrew geresh and gershayim,
-katakana middle dot, digit mixing): they are registry policy outside UTS #46,
-and enforcing them fails the conformance file's lines that expect such labels
-to pass — a caller who wants them gets a separate policy layer that no gate
-here exercises. Punycode is implemented in the repository, dependency-free;
-the transitive `idna 3.19` in the dependency inventory is a hosted-only
-differential oracle at most, never an import in `training/tools/`.
+[UC-6b](UNICODE_LANGREF.md#10-idna-and-punycode) implements the nontransitional
+profile of [UTS #46 revision 35](https://www.unicode.org/reports/tr46/tr46-35.html).
+Map once, NFC, split on full stops, then decode and validate labels. Preserve
+deviations. Require explicit STD3, hyphen, ContextJ and Bidi switches; ToASCII
+also requires the DNS length switch. Reject invalid Punycode and check DNS
+limits after encoding. ContextO belongs to registry policy. Neither the host
+IDNA codec nor a third-party package supplies mappings or decisions.
 
-*Gate:* every line of `IdnaTestV2.txt`, with the columns as the pinned 17.0
-file's header declares them (source, ToUnicode result and status, ToASCII
-result and status); the grammar refuses a header whose column list differs
-from the one the engine was written against. *RED:* accept a leading combining
-mark in a label — every line whose expected status is the leading-combining-mark
-validity error passes when it must fail.
+The released file has seven columns. Transitional processing is deprecated,
+not removed: parse both trailing columns but do not claim that mode. Compare
+ToUnicode and nontransitional ToASCII text plus error presence for all
+6,389 scalar rows. Require both calls to refuse the two unpaired-surrogate
+rows. Test the 19 examples of [RFC 3492 §7.1](https://www.rfc-editor.org/rfc/rfc3492#section-7.1)
+in both directions, including optional digit case, and exercise malformed
+payloads, overflow, leading marks and joiner context.
 
 ### 6.5 UAX #29 — grapheme and word segmentation
 
@@ -600,7 +605,7 @@ a skipped row: it is a FAIL that names itself.
 |---|---|---|---|
 | **Latin** | Basic Latin, Latin-1 Supplement, Latin Extended-A/B/Additional, Combining Diacritical Marks, General Punctuation, Currency, Letterlike, Number Forms, Arrows, Mathematical Operators, Box Drawing, Geometric Shapes, Misc. Symbols, Dingbats (blocks named from `Blocks.txt`, not spelled here) | the full table schema; all six engines; all conformance suites restricted to the admitted repertoire; ASCII punctuation, syntax controls (`Pattern_Syntax`, `Pattern_White_Space`), bracket pairs, math operators (`Math` property) | `verify_unicode.py` PASSED with every conformance suite's admitted subset passing and the anti-vacuity floors met |
 | **Greek, Cyrillic, Armenian, Georgian** | those blocks | nothing mechanical: a repertoire test of the same engines; the first non-Latin confusables (`о`/`o`, `а`/`a`) exercise UTS #39 for real | the same gate, larger admitted subset |
-| **Hebrew, Arabic, Syriac, Thaana, NKo** | those blocks | bidi classes and mirroring used in earnest; joining types (`ArabicShaping.txt`, added at this stage) ; the Bidi rule of UTS #46 | `BidiCharacterTest.txt` added; IDNA Bidi cases |
+| **Hebrew, Arabic, Syriac, Thaana, NKo** | those blocks | bidi classes and mirroring used in earnest; shaping (`ArabicShaping.txt`); UC-6b already uses derived joining types and IDNA Bidi | `BidiCharacterTest.txt` added; retain IDNA Bidi cases |
 | **Devanagari and the Brahmic scripts, Thai, Lao, Tibetan** | those blocks | what Latin's combining marks did not exercise: long non-starter runs, viramas (ccc 9) and nuktas (ccc 7), the script-specific composition exclusions (U+0958–U+095F), the Part 2 canonical-order lines; DUCET's contractions (Tibetan) and the discontiguous steps of §6.2; GB9c conjunct clusters | the full `NormalizationTest.txt` and `GraphemeBreakTest.txt`; the collation tests' contraction lines |
 | **Hangul** | Hangul Jamo, Syllables, Compatibility Jamo | algorithmic decomposition/composition; collation of syllables through decomposition to conjoining jamo (syllables have no DUCET entries of their own) | full collation tests |
 | **CJK Unified Ideographs (Han)** | the URO, Extensions A–J, Compatibility Ideographs, Kangxi and CJK Radicals, IDCs | Unihan (`kRSUnicode`, `kTotalStrokes`, IRG sources), `CJKRadicals.txt`, `EquivalentUnifiedIdeograph.txt`; implicit collation weights; the radical-stroke columns of the table; Extension J, new in 17.0 | the full repertoire under every suite; the radical-stroke columns gated against Unihan; the implicit-weight formula gated against the collation tests' Han lines |
@@ -635,47 +640,30 @@ of `docs/BCIR_NATIVE_OBJECT_GATE.md` before any byte of it is read.
 
 ## 8. Replacing the host tables, and putting the version into every digest
 
-The three call sites of §2.1 are replaced in one slice (UC-7), by one
-implementation of the algorithm and one set of generated tables, in the only
-direction the import rule allows. NFC is an algorithm, not a table (UAX #15:
-canonical decomposition, canonical ordering, composition with the exclusions,
-the Hangul arithmetic), so the one implementation lives under `bcir/` —
-`bcir/hosted/training/unicode_normalize.py`, dependency-free, reading the
-*generated* package-data tables `bcir/hosted/training/unicode_tables.py`
-(built from the generation, digest-recorded). The two `bcir/hosted` files
-(`data.py`, `bpe.py`) call it directly, and `training/tools/unicode/normalize.py`
-— the builder of those tables and the owner of the conformance gate — imports
-the same function from `bcir`, because `training/` may import `bcir/` and
-never the reverse (`training/tools/bcir_native.py:13`). One algorithm, one
-table set, three files (L14). From that slice on:
+[UC-7](UNICODE_LANGREF.md#11-packaged-training-tables) packages the sparse
+UC-4 engine inputs from the same verified source read that publishes the
+Latin generation. The generated `unicode_tables.py` pins the payload,
+the generation and the ordered manifests. The wheel also includes the
+JSON data and notice. On first use `unicode_normalize.py` verifies the
+pins before constructing immutable tables. Only the offline builder needs
+the source tree. All consumers use one implementation under `bcir/`.
 
-- `bcir.byte_bpe.v1` is superseded by `bcir.byte_bpe.v2`, whose `normalization`
-  field names the form *and* the Unicode generation digest (`"NFC+LF@<ucd_version>:<generation digest>"`, the one spelling SLM_ROADMAP §3.1
-  declares — the `+LF` keeps the line-ending fold v1 records);
-  `from_json` continues to refuse any other key set, so a v1 tokenizer is read as
-  what it is — normalized by an unrecorded table — and never silently promoted.
-- `DataPreparationReport.policy_sha256`, which is `DataPreparationSpec.digest`
-  (`bcir/hosted/training/data.py:90, 215`), folds the generation digest into
-  the policy, so a prepared corpus's content
-  address changes when its normalization tables do, which is the point.
-- The embedding-set manifest (`bcir-training/embedding-set/v1`) gains no field: a
-  provider whose normalization tables changed is a new provider *revision*, which
-  the manifest already records; `LexicalHashProvider` becomes revision 2 the day
-  it reads repository tables, and its "bit-identical across hosts" claim becomes
-  true.
-- The BCIRQ8 header's `tokenizer_sha256` needs no change: it vouches for the
-  tokenizer JSON, which now vouches for the tables.
-
-`unicodedata` remains importable in exactly one place, the differential gate of
-§3.2. A `bcir/tests/` witness asserts that no module under `bcir/hosted/training/`
-or `training/tools/` imports it anywhere else — the same shape as
-`test_hot_cold.py`'s import law.
+- `bcir.byte_bpe.v2` records `NFC+LF@<ucd_version>:<generation digest>`.
+  Legacy v1 loads as unversioned, preserves its JSON and can decode
+  existing IDs. Encoding and training joins require matching v2 pins.
+  The BCIRQ8 lab header hashes the exact canonical tokenizer file;
+  the token source hashes canonical JSON plus LF (SLM_ROADMAP §3.1).
+  The record interface and alignment contract remain SLM-1 work.
+- `bcir.prepared_corpus.v2` includes the same normalization identity in
+  the report and in `DataPreparationSpec.digest`. The corpus address
+  binds that policy even when the cleaned document bytes do not change.
+- The embedding-set schema stays v1. Rebuild older lexical sets for revision
+  2. A revision mismatch forbids vector reuse and query projection.
 
 ## 9. What this roadmap refuses to claim
 
-- That the repository's normalization is Unicode 17.0 today. It is the
-  interpreter's, unversioned, and the roadmap's first gate says so before any
-  slice fixes it.
+- That UC-4 changes existing content addresses. The shared engine uses
+  Unicode 17.0; UC-7 versions the three consumers in §2.1.
 - That vendored sizes, character totals, or block ranges quoted here are facts.
   They are expectations that the pin gate asserts; the gate's output is the fact.
 - That any engine is fast. The engines are oracles, gated for correctness against
@@ -690,73 +678,118 @@ or `training/tools/` imports it anywhere else — the same shape as
 
 ## 10. The build slices
 
-One gateable slice per PR, id in the title, RED before GREEN, a fault entry in
+One gateable slice per commit in #846, id in the commit, RED before GREEN, a fault entry in
 `tools/testing/faults/training-unicode.json` per new check, exact gate output
-in the PR body. Every check group named below is registered in
+in the PR body. Every check group below must be registered when implemented in
 `verify_unicode.py`, listed in the gates section of `UNICODE_LANGREF.md` (the
-normative document UC-1 opens, §5.5; its §16 mirrors `TRAINING_LANGREF.md`
+normative document UC-1 opens, §5.5; its §16 follows `TRAINING_LANGREF.md`
 §16), and reconciled both ways by `verify_unicode_langref.py` — the
 `check_check_groups` discipline `verify_langref.py` already enforces for the
 chunk table.
 
-### UC-1 — the pins, the fetch tool, and the source tree
+### UC-1 — admit one source profile at a time
 
-`training/tools/unicode/fetch.py` (temp file, retries, header inspection,
-digest before install — never a pipe), `PINS.json`, the `LICENSE`, the Latin
-stage's files under `training/formats/unicode/ucd/17.0.0/`, the audit row for
-the redistributed license, and `verify_unicode.py` with its first check group.
+**UC-1a · blocks (implemented).** Verify the reviewed 17.0.0 bytes, parse
+the ranges, publish a declared catalog and answer the first and last point
+of every range plus intervening gaps. See [commands and contract](UNICODE_LANGREF.md).
+*Gates:* `pins`, `ranges`, `block-catalog` and `langref`. Corrupt a byte,
+admit an incomplete range, drop an endpoint, interleave files or misstate a
+column role: each must fail its own check. The chunk gate must still pass.
+No IF branch dependency, native codec, tokenizer change or UCD-wide claim.
 
-*Payoff:* the repository owns a Unicode 17.0 source of truth whose bytes are
-the claim.
-*Gate:* check group `pins` — the pin set is non-empty and names every file §3.1
-lists for the admitted stage (the floor: a run over zero pins is refused as
-vacuous, L2); every vendored file's SHA-256 and byte count equal `PINS.json`;
-every pinned file exists; every file's header declares the pinned version;
-the tree is LF; the scanner passes over it. *RED:* flip one byte in a
-vendored file — `pins` names the file; add a file to the tree without a pin —
-`pins` names it as unpinned; empty `PINS.json` — `pins` refuses the run. *Depends on:* nothing.
+**UC-1b · character inputs (implemented).** Verify the full upstream digest of
+headerless UnicodeData after joining the five line-aligned parts; validate its
+15 fields and explicit keys. Verify the DerivedAge header, default, release
+set, non-overlap and coverage of those keys. *Gates:* `character-pins`,
+`unicode-data`, `ages`, `langref`. A moved partition boundary, stale release
+with a matching digest, invalid field, missing age or overlap must fail.
+See the [source contract](UNICODE_LANGREF.md). *Depends on:* UC-1a.
 
 ### UC-2 — line grammars and the character record
 
-`ucd.py`: one grammar per file family (§6.6), refusing by file and line before
-any conversion; the in-memory `CharacterRecord` assembled from `UnicodeData`,
-`DerivedCoreProperties`, `PropList`, `Scripts`, `Blocks`, aliases, case files
-and `DerivedAge`, with `..` ranges and the `<…, First>`/`<…, Last>`
-convention expanded; the Latin repertoire filter as a declared block list.
+**UC-2a · range expansion (implemented).** `ucd.expanded_rows` streams
+299,382 base points, including surrogate and private-use ranges. The
+`expansion` gate checks adjacent, strictly ordered First/Last pairs, their
+labels and properties, every key and age against DerivedAge minus the 66
+noncharacters, and the [field digest](UNICODE_LANGREF.md#12-base-code-points).
+Eligibility under §5.2 remains a separate step. *Depends on:* UC-1b.
 
-*Payoff:* every later slice reads records, not files.
-*Gate:* check group `grammar` — every admitted line of every file parses;
-a corrupted line (a non-hex field, a missing semicolon, a range with `First`
-and no `Last`) is refused naming file and line; check group `records` — the
-`unicodedata` differential of §3.2 with its anti-vacuity floor; the admitted
-block list and the built repertoire agree both ways. *RED:* accept a line
-whose code-point field is `0O41` — the grammar witness fires; drop
-`First/Last` expansion — the Han-range rows vanish and the block gate fires.
-*Depends on:* UC-1.
+**UC-2b.1 · aliases (implemented).** The [alias index](UNICODE_LANGREF.md#13-alias-lookup)
+preserves preferred spellings, alternative names, numeric combining classes
+and ordered typed name lists. The `alias-pins` and `aliases` gates check
+admission, collisions within each property, every lookup and the digest.
+*Depends on:* UC-2a for the source checks.
 
-### UC-3 — the second declared table
+**UC-2b.2 · scripts (implemented).** The [script index](UNICODE_LANGREF.md#14-script-lookup)
+resolves Script and Script_Extensions separately through the Script aliases.
+The `script-pins` and `scripts` gates verify both inputs, strict sets,
+cross-range consistency, equality of explicit coverage with UnicodeData
+excluding Cs and Co, and every lookup including gaps. *Depends on:* UC-2b.1.
 
-The three generalizations of §5.3, `schema_unicode.py` and
-`unicode-character-v1.json`, `unicode_row_sort_key`, `build_unicode.py`
-writing canonical JSONL and building a catalog set, published as a generation
-with `ucd_version` in `extra`.
+**UC-2b.3 · derived core properties (implemented).** The [core index](UNICODE_LANGREF.md#15-derived-core-properties)
+combines 19 binary flags and the independent InCB value at each point.
+The `core-pins` and `core` gates check partitioning, property-scoped
+overlap, flags on reserved positions and a full-domain digest. *Depends on:*
+UC-2b.1 for aliases and UC-2a for the independent character coverage check.
 
-*Payoff:* `search_chunks --catalog build/training/unicode/catalog --where
-'script=Latn AND general_category=Lu' --count --group-by block` answers from
-statistics, exactly.
-*Gate:* check group `schema` — declaration == JSON schema; an undeclared field
-is refused; a NOT NULL column absent is refused; check group `build` — two
-builds give one `publication_id` and one generation id; every indexed column's
-postings sum to `rows_total`, and `rows_total` is at least the row count the
-admitted block list implies (zero rows is a refusal, never a pass); the chunk
-table's existing battery
-(`verify_database.py`) is green and a chunk catalog built before and after the
-generalization has the same publication id. *RED:* build with an indexed
-column outside the old hardcoded projection — its postings land under the
-null key; revert `Catalog.load(table=)` — the Unicode catalog reads
-`source_path` prefixes as file paths. *Depends on:* UC-2.
+**UC-2b.4 · PropList (implemented).** The [PropList index](UNICODE_LANGREF.md#16-proplist)
+returns 38 independent flags over 122,697 points. The `proplist-pins` and
+`proplist` gates check the source, property aliases, endpoints, overlaps,
+false defaults, both whitespace flags and the full lookup digest. Preserve
+reserved positions and noncharacters without inferring assignment.
+*Depends on:* UC-2b.1 for aliases and UC-2a for the base point stream.
+
+**UC-2b.5 · case data (implemented).** The [case index](UNICODE_LANGREF.md#17-case-data)
+preserves 1,618 folding rows and 119 special casing rows, including repeated
+keys, empty mappings and conditional alternatives. The `case-pins` and `case`
+gates verify exact sources, grammar, all referenced characters, simple
+mapping agreement and a complete replay. *Depends on:* UC-2a.
+
+**UC-2b · Latin character record join (implemented).** The
+[record contract](UNICODE_LANGREF.md#4-latin-character-records) makes
+`fetch.latin_records()` the input for later slices. Expand UnicodeData
+and apply §5.2 eligibility to the §7 block list. Join by code point, keeping
+aliases, scripts, property defaults, rational values and all case alternatives.
+The 2,285 records contain 29 distinct (script, general category) pairs.
+
+*Gate:* `grammar` checks rehashed malformed input through the public join,
+including an unmatched First past the last selected block. `records` checks
+membership and age independently, replays every field and runs §3.2.
+*RED:* drop controls, lose a conditional mapping or empty the host comparison.
+*Depends on:* UC-1a, UC-2a and UC-2b.1 through UC-2b.5.
+
+### UC-3 — the character table and its generation
+
+**UC-3a · declared table and ordered catalog (implemented).**
+[Build and query](UNICODE_LANGREF.md#5-character-table-and-ordered-catalog)
+2,285 canonical rows in 16 files. The filtered count for primary Latin
+script and Lu is 350 across seven blocks. Unfiltered groups use statistics;
+filtered groups use postings.
+
+*Gates:* `schema` reconciles the projection, JSON twin and release vocabulary
+and rejects malformed rows. `character-order` verifies numeric order within
+and across files, locator identity and incompatible declarations. `build`
+rebuilds the catalog twice, then compares every row, all postings and numeric
+summaries, filtered groups, empty selections, nulls and CLI pages to a full
+scan. Verify the existing chunk publication ID, plan baseline and
+`verify_database.py`. *RED:* sorting the display labels places U+10000
+before U+FFFD. *Depends on:* UC-2.
+
+**UC-3b · profile-bound generation (implemented).** The original generation
+`g-ed4dcc5d97f5f791` remains readable after UC-6b. Use [the generation CLI](UNICODE_LANGREF.md#6-profile-bound-generations).
+*Gate:* `generation` rebuilds from a second root, changes one pin date,
+interrupts publication and resumes a query across a successful retry.
+It checks old-ID replay, refuses stale or incomplete artifacts and preserves
+chunk identities. *RED:* the old publisher reuses the ID when only
+`extra` changes. *Depends on:* UC-3a.
 
 ### UC-4 — UAX #15 normalization
+
+**Implemented on #846.** The [normalization contract](UNICODE_LANGREF.md#7-normalization-and-folding)
+is independent of the UC-3b Latin generation. `normalization-pins` verifies
+the three new inputs and notice. `normalize` checks all 400,680 identities
+from the six test parts and 4,379,912 more outside Part 1. The stable
+through-14.0 overlap yields 1,524,756 comparisons and no exceptions.
 
 `bcir/hosted/training/unicode_normalize.py` — the one UAX #15 implementation,
 under `bcir/` because two `bcir/hosted` sites need it and `bcir/` may not
@@ -764,8 +797,9 @@ import `training/` (§8) — with `training/tools/unicode/normalize.py` as the
 table builder and gate owner importing it; the quick-check fast path verified
 against the full algorithm, the `NormalizationTest.txt` gate, the `unicodedata`
 differential for normalization, and case folding — full folding from
-`CaseFolding.txt` and `NFKC_Casefold` from `DerivedNormalizationProps.txt`,
-which UC-6's UTS #46 and UC-7's lexical provider consume.
+`CaseFolding.txt` and `NFKC_Casefold` from `DerivedNormalizationProps.txt`.
+UC-6b uses NFC after IDNA mapping. UC-7 lexical processing uses NFKC then
+full folding; it does not delete default ignorables via `NFKC_Casefold`.
 
 *Gate:* check group `normalize` — every test line, all four forms, all implied
 identities; the Part-1 invariant walk over the whole admitted repertoire;
@@ -774,6 +808,13 @@ non-empty-or-explained. *RED:* drop the composition exclusions. *Depends on:*
 UC-2.
 
 ### UC-5 — UTS #10 collation
+
+**Implemented on #846.** [Default collation](UNICODE_LANGREF.md#8-default-collation)
+adds three numeric columns and one indexed flag. The `latin-v2` generation
+`g-19e012f4af1037be` binds all nine source receipts. `collation-pins`
+checks the ZIP and extracted sources. `collate` checks 437,928 consecutive
+pairs. `build` checks the extrema of all 1,265 numeric primary groups against
+complete primary keys, including ties with different expansions.
 
 `collate.py` (§6.2): the `allkeys.txt` grammar, collation elements with
 contractions and expansions, sort keys under both variable-weighting options,
@@ -784,17 +825,26 @@ implicit weights, and the `uca_*` columns written into the table by
 `ORDER BY uca_primary` never inverts the level-1 order of the full key on any
 admitted pair (a coarsening, §5.2, never a contradiction); a pinned-value
 witness for one ideograph's implicit elements (U+4E00 →
-`[FB40.0020.0002][CE00.0000.0000]`), the only Han fact the Latin stage can
-check — the ordering gate over Han lines is UC-10's. *RED:* swap level-2 and
-level-3 weights — the shifted file fails on the first accented pair; drop the
-`*` variable marker from the grammar — every punctuation line is refused;
+`[FB40.0020.0002][CE00.0000.0000]`), plus specific witnesses for every
+other implicit family. Full Han ordering is UC-10's. *RED:* swap level-2 and
+level-3 weights — the shifted suite detects an inversion; drop the
+`*` marker from the grammar — the first variable entry is refused;
 shift the core-Han base to `0xFB41` — the pinned witness fires (the ordering
 test alone cannot see a uniform shift, which is why the witness exists).
 *Depends on:* UC-3, UC-4.
 
 ### UC-6 — UTS #39 and UTS #46, with Punycode
 
-`security.py` and `idna.py` (§6.3–6.4), their columns, and the RFC 3492 codec.
+**UC-6a implemented on #846:** `security.py` (§6.3) and `latin-v3`
+(`g-5ebc6830e8de871c`) with 2,004 classes across 2,285 rows. The
+`security-pins` and `security` gates reconcile the five inputs, check every
+mapping, all 77 intentional pairs, class minima, negative identifiers and
+all six levels. *RED:* omit the final NFD (U+320E), retain an ignorable,
+or accept a digit first. Replay v1 and v2 with their original digests.
+
+**UC-6b implemented on #846:** [IDNA and Punycode](UNICODE_LANGREF.md#10-idna-and-punycode)
+with the status index and projected mapping in `latin-v4` (`g-79ef3ca326b15891`).
+The three earlier snapshots remain readable against their original digests.
 
 *Placement (2026-11-08).* The interface phase's protocol code needs UTS #46 and Punycode IR-side
 (`docs/BCIR_INTERFACE_PHASE_ROADMAP.md` §2): domain names in X.509, DNS, HTTP and TLS. So the
@@ -802,21 +852,17 @@ algorithm lives beside UC-4's, in `bcir/hosted/training/unicode_idna.py`, for th
 (§8). `idna.py` stays the table builder and gate owner that imports it, as `normalize.py` is for
 UC-4, and the catalog columns stay corpus-side.
 
-*Gate:* check group `security` — the summary regenerates from the source
-table; every pair in `confusables.txt` shares a `confusable_class`; check group
-`idna` — every `IdnaTestV2.txt` line; Punycode round-trips the RFC's sample
-strings; a leading combining mark is refused. *RED:* skip the second NFD in
-the skeleton; accept a leading combining mark. *Depends on:* UC-3, UC-4.
+*Gates:* `idna-pins`, `punycode` and `idna` (§6.4). *RED:* accept a leading
+mark, use transitional mappings, ignore Bidi or allow a 64-byte label.
+*Depends on:* UC-3, UC-4.
 
 ### UC-7 — replacing the host tables
 
-`bcir/hosted/training/unicode_tables.py` generated from the generation
-(Latin-stage sized, digest-recorded) and consumed through
-`unicode_normalize.py` (UC-4) by `data.py` and `bpe.py`;
-`embed_chunks.LexicalHashProvider` at revision 2 reading `normalize.py`;
-`bcir.byte_bpe.v2`; the import witness that no module under
-`bcir/hosted/training/` or `training/tools/` imports `unicodedata` outside the
-differential gate; the generation digest folded into `policy_sha256`.
+**Implemented on #846.** See [the package contract](UNICODE_LANGREF.md#11-packaged-training-tables).
+`training-imports` enforces the differential boundary, `training-tables`
+checks the generation and generated bytes, and `training-text` checks
+the migrated consumers. Quick and installed-wheel witnesses pin the
+fixture corpus, policy and tokenizer digests. UC-8a adds the record stream.
 
 *Payoff:* the same corpus normalizes to the same bytes on 3.11 and 3.12, and
 every digest says which tables did it.
@@ -825,13 +871,22 @@ repository, asserted in both the python-floor job (3.11, tables 14.0) and the
 host-portability job (3.12, tables 15.0) — two interpreters with different
 `unidata_version` reaching one pinned digest; the import witness; a v1
 tokenizer JSON still loads as v1 and is reported as unversioned; the
-generated tables' digest matches the generation's. *RED:* put `import
+generated package binds the full generation digest and matches a fresh rebuild. *RED:* put `import
 unicodedata` back in `data.py` — the witness fires; regenerate the tables from
 a different generation — the digest gate fires. *Depends on:* UC-4, which
 owns casefold and `NFKC_Casefold` alongside normalization (the case files are
 records from UC-2).
 
 ### UC-8 — the DER record, and UAX #29
+
+**UC-8a implemented.** The [DER stream](UNICODE_LANGREF.md#12-der-character-records)
+reconstructs every column in `latin-v5`. Its generation pin changes from
+v4 even though the catalog bytes are identical.
+
+**UC-8b implemented.** [Default boundaries](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries)
+pass all 766 grapheme and 1,944 word vectors, with 11,243 scalar splits
+and 17,346 byte splits. The installed engine returns both offsets.
+SLM-1 owns alignment across normalization and the join to token IDs.
 
 `bcir/asn1/BCIR-Unicode.asn1` and `unicode_record.py` (the sketch in
 SLM_ROADMAP §3.2, made exact), `records.der` in the generation, the A1–A5
@@ -886,7 +941,7 @@ on:* UC-9.
 
 Every remaining block (the four scripts new in 17.0, the emoji additions),
 the pinned total from the release matching the row count, `UNICODE_LANGREF.md`
-promoted to normative with `verify_unicode_langref.py` reconciling roles ×
+extended from blocks to the whole repertoire with `verify_unicode_langref.py` reconciling roles ×
 operators, binary formats, artifact names, schema ids, gate names and check
 groups both ways, and a written note to `training/ROADMAP.md` on whether the
 `formats/` *lesson* half opens now that its references are inventoried and
@@ -901,10 +956,15 @@ does not list. *Depends on:* UC-10.
 | Gate | Job | Flag |
 |---|---|---|
 | `training/tools/unicode/verify_unicode.py` | `training-llvm` (beside `verify_database.py`) and `host-portability` (both OSes) | none needed — no native kernel until UC-10's sets, then `--require-native` where the job installs a compiler |
-| `training/tools/unicode/verify_unicode_langref.py` | `host-portability` (beside `verify_langref.py`) | — |
-| the `unicodedata` differential | wherever the Python floor job runs 3.11 and the portability job runs 3.12 — both, so the comparison set differs and the gate proves it reads the version | — |
+| `training/tools/unicode/verify_unicode_langref.py` | `langref` group within the offline gate on all the above jobs and native ARM | also runnable separately |
+| the `unicodedata` differential | `records` and `normalize` in every Unicode gate, including the 3.12 and 3.15 portability matrix; also run locally on the 3.11 floor | — |
 | `python -m bcir.tests.run_all` witnesses (import law, record-module A1–A5, layout literal witness) | the oracle shards | — |
 | RED sweep | local before every PR, `tools/testing/red_sweep.py --faults tools/testing/faults/training-unicode.json`, output in the PR body | — |
+
+For isolated fault runs, `verify_unicode.py --group NAME` selects exactly
+one registered witness. Establish a clean full control and a clean control
+for each selected group before using `red_sweep.Sweep` with that group.
+The default command and all CI jobs run every group.
 
 Local runs stay bounded: two workers, heavy gates serialized. The Han stage's
 build is the one step that may be slow; it is measured, and the measurement is

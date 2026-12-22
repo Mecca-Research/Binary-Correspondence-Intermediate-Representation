@@ -1,0 +1,39 @@
+{
+  "files": {
+    "IdentifierStatus.txt": {
+      "bytes": 147969,
+      "sha256": "617228a16da13850bf8af28b6cd08f5e9b6595d2eb60404fe6eee2c85b4e4a35",
+      "url": "https://www.unicode.org/Public/17.0.0/security/IdentifierStatus.txt"
+    },
+    "IdentifierType.txt": {
+      "bytes": 527366,
+      "sha256": "924ac63faa97ed73420d6ac48d08279d90968c7da0502ab701e08bfbb9683c22",
+      "url": "https://www.unicode.org/Public/17.0.0/security/IdentifierType.txt"
+    },
+    "LICENSE": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt"
+    },
+    "confusables.txt": {
+      "bytes": 745683,
+      "sha256": "091c7f82fc39ef208faf8f94d29c244de99254675e09de163160c810d13ef22a",
+      "url": "https://www.unicode.org/Public/17.0.0/security/confusables.txt"
+    },
+    "confusablesSummary.txt": {
+      "bytes": 754370,
+      "sha256": "74088535e16dd6dcd1e7398ba8fea20c1a56f8a5d95c52b314bf6458094aa3e4",
+      "url": "https://www.unicode.org/Public/17.0.0/security/confusablesSummary.txt"
+    },
+    "intentional.txt": {
+      "bytes": 6569,
+      "sha256": "33738217c15c1a0df0b7a2cc0a0b50b27ebdca119ca11253440ec0102f05626b",
+      "url": "https://www.unicode.org/Public/17.0.0/security/intentional.txt"
+    }
+  },
+  "license": "Unicode-3.0",
+  "pinned_on": "2026-12-18",
+  "profile": "security",
+  "schema": "bcir-training/unicode-pins/v1",
+  "ucd_version": "17.0.0"
+}
