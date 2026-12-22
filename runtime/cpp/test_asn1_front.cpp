@@ -157,7 +157,7 @@ const char kWorkedPrinted[] =
     "EXPORTS ALL;\n"
     "IMPORTS Name FROM Other { 1 4 };\n"
     "\n"
-    "Kind ::= ENUMERATED { a(0), b(5), ..., c(6) }\n"
+    "Kind ::= ENUMERATED { a(0), b(5), ..., c(1) }\n"
     "\n"
     "Pair ::= SEQUENCE {\n"
     "    left INTEGER (0..255),\n"

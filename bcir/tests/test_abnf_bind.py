@@ -22,8 +22,10 @@ import hashlib
 import json
 import math
 import os
+from decimal import Decimal
 
 from bcir.asn1 import admit, gser, schema, tool
+from bcir.asn1.admit import same_value
 from bcir.asn1.codec import NULL, Asn1Error, Oid
 from bcir.asn1.generate import random_value
 from bcir.asn1.values import BitString
@@ -373,7 +375,7 @@ def test_rfc_3641s_own_spellings_read():
     assert v == {
         "b": True,
         "i": -12,
-        "r": 0.15,
+        "r": Decimal("0.15"),
         "o": b"\x0a\x1b",
         "bits": BitString(b"\x50", 4),
         "oid": Oid((1, 2, 840, 113549)),
@@ -388,7 +390,7 @@ def test_rfc_3641s_own_spellings_read():
     assert gser.decode_gser(b"'A'H", m.types["S"].components[4].type) == BitString(b"\xa0", 4)
     r = m.types["S"].components[2].type
     assert gser.decode_gser(b"{ mantissa 3, base 2, exponent -1 }", r) == 1.5
-    assert gser.decode_gser(b"0.015E1", r) == 0.15
+    assert gser.decode_gser(b"0.015E1", r) == Decimal("0.15")
     for bad in (b"01", b"-0", b"1.5e1", b"1.5E01", b"inf", b"1_0"):
         try:
             gser.decode_gser(
@@ -480,10 +482,22 @@ def test_gser_writes_one_spelling_reals_exactly_and_defaults_left_out():
         -123.456,
         2.0**-1074 * 3,
     ):
-        text = gser.encode_gser(real, x)
+        text = gser.encode_gser(real, x)  # a base-2 value: RFC 3641 3.19's SequenceValue
         assert gser.decode_gser(text, real) == x, (x, text)
-        assert b"e" not in text and text.count(b"E") == 1
-    assert gser.encode_gser(real, 0.15) == b"1.5E-1" and gser.encode_gser(real, 120.0) == b"1.2E2"
+        assert b", base 2, " in text and b"E" not in text
+    assert gser.encode_gser(real, 0.375) == b"{ mantissa 3, base 2, exponent -3 }"
+    for written, value in (("1.5E-1", "0.15"), ("1.2E2", "120"), ("-7E-400", "-7E-400")):
+        text = gser.encode_gser(real, Decimal(value))  # "realnumber: positive base 10 REAL value"
+        assert text == written.encode() and same_value(real, gser.decode_gser(text, real), Decimal(value))  # fmt: skip
+    ten = gser.decode_gser(b"{ mantissa 15, base 10, exponent -2 }", real)
+    assert type(ten) is Decimal and same_value(real, ten, Decimal("0.15"))
+    assert not same_value(real, 0.5, Decimal("0.5"))  # X.680 21.5: the base is part of the value
+    for bad in (b"{ mantissa 0, base 2, exponent 1 }", b"{ mantissa 1, base 2, exponent 5000 }"):
+        try:
+            gser.decode_gser(bad, real)
+        except Asn1Error:
+            continue
+        raise AssertionError(bad)
     octets = m.types["Command"].components[4].type
     for bad in (b"'0a'H", b"'0A'h", b"'0A1'H", b"'0A'"):
         try:

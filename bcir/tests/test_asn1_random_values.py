@@ -33,11 +33,13 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from decimal import Decimal
 
 from bcir.asn1 import constraints as C
 from bcir.asn1 import jer, oer, per, xer
@@ -386,8 +388,24 @@ def _oracle_outcomes() -> tuple:
             except Exception as exc:  # noqa: BLE001
                 out.append((rule, "crash", f"decode {type(exc).__name__}: {exc}"[:200], where))
                 continue
-            out.append((rule, "ok" if same_value(kind, value, back) else "mismatch", "", where))
+            same = same_value(kind, value, back)
+            if not same and rule in ("XER", "CXER"):
+                same = same_value(kind, _in_notation(value), _in_notation(back))
+            out.append((rule, "ok" if same else "mismatch", "", where))
     return tuple(out)
+
+
+def _in_notation(value):
+    """A value with each REAL the base-10 one of its XML notation, which does not say a REAL's
+    base (X.680 21.5, 21.7): XER reads a base-2 value back as that one, and differs from the
+    other rules in nothing else."""
+    if isinstance(value, float) and value and math.isfinite(value):
+        return Decimal(repr(value))
+    if isinstance(value, dict):
+        return {name: _in_notation(item) for name, item in value.items()}
+    if type(value) in (list, tuple):
+        return type(value)(_in_notation(item) for item in value)
+    return value
 
 
 def test_every_rule_round_trips_every_value_on_the_oracle():
@@ -964,7 +982,7 @@ def test_a_relative_oid_and_a_real_generate_too():
     for seed in range(30):
         value = random_value(kind, seed)
         assert violations(kind, value) == [], value
-        assert isinstance(value["r"], RelativeOid) and isinstance(value["f"], float)
+        assert isinstance(value["r"], RelativeOid) and isinstance(value["f"], (float, Decimal))
         assert same_value(kind, value, _der_decode(kind, _der_encode(kind, value)))
     assert isinstance(Choice, type)  # the CHOICE value is (alternative, value)
     assert SequenceOf
@@ -1078,6 +1096,22 @@ def test_time_types_round_trip_and_a_second_spelling_is_refused():
         except Asn1Error:
             continue
         raise AssertionError(f"{bad!r} was accepted as DER")
+    for universal, text in (
+        (Universal.UTC_TIME, "991231235959Z"),
+        (Universal.GENERALIZED_TIME, "20240229120000.5Z"),
+        (Universal.DATE, "2024-02-29"),
+        (Universal.TIME_OF_DAY, "23:59:59"),
+        (Universal.DATE_TIME, "2024-02-29T23:59:59"),
+        (Universal.DURATION, "P1Y2M"),
+    ):
+        kind = Primitive(universal, "T")
+        assert _der_decode(kind, _der_encode(kind, text)) == text
+        for bad in (text + "\n", text + " ", text + "Z", " " + text):
+            try:
+                kind.encode(bad)
+            except Asn1Error:
+                continue
+            raise AssertionError(f"{bad!r} was encoded as a {universal!r}")
     try:
         utc.encode("١" * 12 + "Z")
     except Asn1Error:

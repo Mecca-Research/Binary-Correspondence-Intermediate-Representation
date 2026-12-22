@@ -303,7 +303,7 @@ def test_named_bits_named_numbers_and_defined_object_identifier_components():
     assert tuple(types["E"].components[0].default) == (1, 3, 6, 1, 5, 5, 7, 1, 3)
     _refused(
         lambda: _module("B ::= BIT STRING { a(0) }\nT ::= SEQUENCE { b B DEFAULT { z } }"),
-        "named bit 'z'",
+        "'z' is no named bit of BIT STRING",
     )
     _refused(
         lambda: _module("v INTEGER ::= 3\nT ::= SEQUENCE { o OBJECT IDENTIFIER DEFAULT { v 1 } }"),
@@ -556,23 +556,44 @@ def test_a_set_spec_part_keeps_the_parentheses_that_bind_it():
         _round_trips(text)
 
 
-def test_min_or_max_alone_is_no_constraint():
-    # X.680 51.4.4: MIN and MAX are range endpoints, never a single value; alone the element is
-    # outside this model, so the type is unconstrained -- not `(None)`, which re-reads as a type
-    for written in ("(MIN)", "(MAX)", "(MIN | 1)", "(1 ^ MIN)", "(MIN<)"):
+def test_min_or_max_alone_is_refused():
+    # X.680 51.4.4: MIN and MAX are range endpoints, never a single value. Alone they are a syntax
+    # error in the module, which was read as no constraint at all, and `INTEGER (1 ^ MIN)` encoded
+    # as an unconstrained INTEGER; `ALL` alone is the same (50.8)
+    alone = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
+    ends = "MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)"
+    for written, needle in (
+        ("(MIN)", alone),
+        ("(MIN | 1)", alone),
+        ("(1 ^ MIN)", alone),
+        ("(MIN<)", alone),
+        ("(5<)", alone),
+        ("(MAX)", ends),
+        ("(1 | MAX)", ends),
+        ("(MAX..5)", ends),
+        ("(5..MIN)", ends),
+    ):
         text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
-        assert "T ::= INTEGER\n" in _printed(text), (written, _printed(text))
+        _refused(lambda t=text: parse_module(t, "M"), needle)
+    _refused(
+        lambda: parse_module("M DEFINITIONS ::= BEGIN\nT ::= INTEGER (ALL)\nEND\n", "M"),
+        "ALL is a subtype element only in ALL EXCEPT (X.680 50.8)",
+    )
 
 
 def test_a_set_spec_element_outside_the_model_ends_at_its_brace():
-    # X.680 16.7: a value set's spec is braced; an element this model skips (ALL EXCEPT, PATTERN, WITH
+    # X.680 16.7: a value set's spec is braced; an element this model keeps unread (PATTERN, WITH
     # COMPONENTS) ends at the brace closing it, and braces inside the element nest
     text = (
         'M DEFINITIONS ::= BEGIN\nVU INTEGER ::= { ALL EXCEPT 1 }\nVP IA5String ::= { PATTERN "a*" }\n'
         "T ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\nEND\n"
     )
     printed = _printed(text)
-    for line in ("VU ::= INTEGER\n", "VP ::= IA5String\n", "T ::= SEQUENCE {\n"):
+    for line in (
+        "VU ::= INTEGER (ALL EXCEPT 1)\n",
+        'VP ::= IA5String (PATTERN "a*")\n',
+        "T ::= SEQUENCE {\n",
+    ):
         assert line in printed, (line, printed)
     assert _printed(printed) == printed
 
@@ -720,8 +741,12 @@ def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():
     """X.680 51.4.2: a value range applies to integer and real types, and to a permitted alphabet's characters.
     A string range outside FROM had no bounds to compute and raised TypeError (a crash row), and a BOOLEAN bound
     was read as 1."""
+    words = _refusal('T ::= IA5String ("a".."z")')
+    assert (
+        "a value range constrains an INTEGER" in words and "not IA5String (X.680 51.4.2)" in words
+    )
     for body, bound in (
-        ('T ::= IA5String ("a".."z")', "'a'"),
+        ('T ::= INTEGER ("a".."z")', "'a'"),
         ("T ::= INTEGER (TRUE..5)", "True"),
         ('T ::= IA5String (SIZE ("a".."b"))', "'a'"),
         ('T ::= INTEGER (1..5 | "a".."z")', "'a'"),
@@ -759,7 +784,7 @@ def test_a_schema_refusal_met_while_lowering_is_the_modules():
     for body, words in (
         ("C ::= CHOICE { a INTEGER, b INTEGER }", "alternatives share tag ['INTEGER']"),
         ("T ::= INTEGER (10..1)", "permits no value at all"),
-        ('T ::= IA5String ("a".."z")', "bounds a value range by 'a'"),
+        ('T ::= INTEGER ("a".."z")', "bounds a value range by 'a'"),
     ):
         row = census([Module("s", "M", f"M DEFINITIONS ::= BEGIN\n{body}\nEND\n")])["s/M"]
         assert row["stage"] == "lower" and words in row["message"], row
@@ -772,8 +797,8 @@ def test_a_schema_refusal_met_while_lowering_is_the_modules():
 
 def test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module():
     """X.683 9.8: a value set written as an actual of another module's template is lowered where it is written.
-    One the model cannot narrow (`{ ALL EXCEPT 1 }`) stands for MIN..MAX in the template's own module; across
-    modules it was None, a constraint of nothing, and the two inventories differed."""
+    `{ ALL EXCEPT 1 }` stood for MIN..MAX in the template's own module and for None across modules, a constraint
+    of nothing, and the two inventories differed; it is one constraint in both now."""
     template = "T {INTEGER : VS} ::= SEQUENCE { x INTEGER (VS) }"
     same = _module(f"{template}\nU ::= T {{ {{ ALL EXCEPT 1 }} }}")
     nodes = {
@@ -786,4 +811,4 @@ def test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module
     assert [line.split("#")[0] for line in type_inventory(same) if line.startswith("U ")] == [
         line.split("#")[0] for line in type_inventory(across) if line.startswith("U ")
     ]
-    assert str(across.module.types["U"].components[0].type.constraint) == "(MIN..MAX)"
+    assert str(across.module.types["U"].components[0].type.constraint) == "(ALL EXCEPT 1)"

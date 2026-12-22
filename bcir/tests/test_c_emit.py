@@ -652,6 +652,26 @@ def _constrained_cases():
             ),
             {"v": 5},
         ),
+        *(
+            (
+                f"an ENUMERATED's addition {label}",
+                _seq(
+                    Component(
+                        "v",
+                        Primitive(
+                            Universal.ENUMERATED,
+                            "E",
+                            enumeration=_ENUM,
+                            enum_extension=tuple((f"late-{n}", n) for n in range(300, 380)),
+                            enum_extensible=True,
+                        ),
+                    ),
+                    Component("after", _I),  # a wrong width shows in what follows
+                ),
+                {"v": value, "after": -7},
+            )
+            for label, value in (("0", 300), ("63, the last short index", 363), ("64", 364))
+        ),
         (
             "an extensible SEQUENCE",
             Sequence((Component("a", _I),), name="X", extensible=True),

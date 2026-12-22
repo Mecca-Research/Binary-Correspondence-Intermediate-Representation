@@ -18,6 +18,7 @@
 
 #include "bcir_asn1_model.hpp"
 #include "bcir_asn1_parse.hpp"
+#include "bcir_asn1_values.hpp"
 #include "bcir_solver.hpp"
 
 namespace {
@@ -36,19 +37,6 @@ const char *cls_name(int c) {
   }
 }
 
-const char *universal_name(long n) {
-  static const char *const names[] = {
-      "END_OF_CONTENTS", "BOOLEAN",          "INTEGER",          "BIT_STRING",      "OCTET_STRING",
-      "NULL",            "OBJECT_IDENTIFIER", "OBJECT_DESCRIPTOR", "EXTERNAL",        "REAL",
-      "ENUMERATED",      "EMBEDDED_PDV",     "UTF8_STRING",      "RELATIVE_OID",    "TIME",
-      nullptr,           "SEQUENCE",         "SET",              "NUMERIC_STRING",  "PRINTABLE_STRING",
-      "TELETEX_STRING",  "VIDEOTEX_STRING",  "IA5_STRING",       "UTC_TIME",        "GENERALIZED_TIME",
-      "GRAPHIC_STRING",  "VISIBLE_STRING",   "GENERAL_STRING",   "UNIVERSAL_STRING", "CHARACTER_STRING",
-      "BMP_STRING",      "DATE",             "TIME_OF_DAY",      "DATE_TIME",       "DURATION",
-      "OID_IRI",         "RELATIVE_OID_IRI"};
-  return n >= 0 && n <= 36 ? names[n] : nullptr;
-}
-
 const char *tk_name(TK k) {
   switch (k) {
     case TK::Primitive: return "Primitive";
@@ -62,8 +50,6 @@ const char *tk_name(TK k) {
   }
   return "?";
 }
-
-Crash asn1_error(Mem *m, S msg) { return Crash{S("Asn1Error", m), std::move(msg)}; }
 
 // A field-for-field copy (`dataclasses.replace`), the copy's fields then changed by the caller.
 Ty *copy_ty(const Ty *a, Pool &pool) {
@@ -83,6 +69,7 @@ Ty *copy_ty(const Ty *a, Pool &pool) {
   b->has_enum_ext = a->has_enum_ext;
   for (const NamedNum &x : a->enum_extension) b->enum_extension.push_back(NamedNum{S(x.name, m), S(x.number, m)});
   b->enum_extensible = a->enum_extensible;
+  b->named_bits = a->named_bits;
   b->comps.assign(a->comps.begin(), a->comps.end());
   b->extensible = a->extensible;
   b->tags_checked = a->tags_checked;
@@ -179,6 +166,17 @@ const Ty *resolve(const Ty *kind, Mem *m) {
     kind = resolved(kind, m);
   }
   throw asn1_error(m, S("a chain of type references never reaches a type -- a reference cycle", m));
+}
+bool is_asn1_error(const Crash &c) { return c.type == "Asn1Error" || c.type == "IncompleteReference"; }
+// `_resolved`: a recursive reference's target once that is built; any other type itself.
+const Ty *known(const Ty *built, Mem *m) {
+  if (!built || built->k != TK::Forward) return built;
+  try {
+    return resolve(built, m);
+  } catch (const Crash &c) {
+    if (!is_asn1_error(c)) throw;
+    return built;
+  }
 }
 
 Tag base_tag(const Ty *t, Mem *m);
@@ -361,6 +359,7 @@ class Inventory {
         out.push_back('U');
         put_int(out, t->universal);
         if (t->has_enum) enumeration(out, t);
+        if (t->named_bits) out += "{bits}";
         if (t->contains) {  // X.682 11: the contents constraint, which `constraint` does not hold
           out.push_back('<');
           sub(out, t->contains);
@@ -564,6 +563,7 @@ struct Run {
   Pool pool;
   OMap<const LNode *> predefined;
   Ty *integer = nullptr;
+  Ty *external = nullptr, *embedded_pdv = nullptr, *character_string = nullptr;  // `pdv.py`'s, in its order
   Val *null = nullptr;
   int depth = 0;  // how deeply the lowering nests, over every lowerer of the run
 };
@@ -614,6 +614,8 @@ const char *py_type_name(const LNode *x) {
     case A::NamedNumber: return "NamedNumber";
     case A::OidArc: return "OidArc";
     case A::IntValue: return "IntValue";
+    case A::RealNumber: return "RealNumber";
+    case A::SpecialReal: return "SpecialReal";
     case A::StrValue: return "StrValue";
     case A::BoolValue: return "BoolValue";
     case A::NullValue: return "NullValue";
@@ -669,6 +671,8 @@ const char *py_type_name(const LNode *x) {
         case CK::Union: return "Union";
         case CK::Inter: return "Intersection";
         case CK::Ext: return "Extensible";
+        case CK::Except: return "Except";
+        case CK::Unmod: return "Unmodelled";
         case CK::Real: return "RealComponents";
       }
   }
@@ -681,43 +685,14 @@ bool is_value_node(const LNode *x) {
     case A::StrValue:
     case A::BoolValue:
     case A::NullValue:
+    case A::SpecialReal:
+    case A::RealNumber:
     case A::BitsValue:
     case A::OidValue:
     case A::BracedValue:
     case A::RefValue: return true;
     default: return false;
   }
-}
-// The `.name` of a node that has one (TypeRef, Builtin, ParameterizedRef, ...), or the AttributeError Python raises.
-std::string_view node_name(const LNode *x, Mem *m) {
-  if (x) switch (x->k) {
-      case A::Name: break;
-      case A::TypeRef:
-      case A::Builtin:
-      case A::ParameterizedRef:
-      case A::SelectionType:
-      case A::NamedNumber:
-      case A::OidArc:
-      case A::RefValue:
-      case A::NamedValue:
-      case A::ChoiceValue:
-      case A::ClassField:
-      case A::ClassAssignment:
-      case A::FieldSetting:
-      case A::ObjectAssignment:
-      case A::ObjectSetAssignment:
-      case A::ParameterizedAssignment:
-      case A::ComponentNode:
-      case A::TypeAssignment:
-      case A::ValueAssignment:
-      case A::ModuleNode: return x->s;
-      default: break;
-    }
-  if (x && x->k == A::Name) return x->s;
-  S msg("'", m);
-  msg += py_type_name(x);
-  msg += "' object has no attribute 'name'";
-  throw Crash{S("AttributeError", m), std::move(msg)};
 }
 // `_render_name(node)`: the name SEQUENCE OF / SET OF is given for its element.
 void put_render_name(S &out, const LNode *x) {
@@ -741,7 +716,6 @@ std::string_view ty_name(const Ty *t, Mem *m) {
   if (!t) throw Crash{S("AttributeError", m), S("'NoneType' object has no attribute 'name'", m)};
   return t->name;
 }
-bool is_asn1_error(const Crash &c) { return c.type == "Asn1Error" || c.type == "IncompleteReference"; }
 // `_refusing(build)`: a schema-level refusal (`Asn1Error`) met while lowering is the module's, in the same words.
 template <class F> auto refusing(F &&build) -> decltype(build()) {
   try {
@@ -848,6 +822,162 @@ S repr_of(std::string_view s, Mem *m) {
   return out;
 }
 [[noreturn]] void refuse(S msg) { throw SemErr{std::move(msg), S(msg.get_allocator())}; }
+
+// --- a value and the type it is written for (lower.py's `_misfit`, `_held_constraint`) ------------------------------
+
+// How the model holds a type's values (`_HOLDS`), a character string and a time being a Str.
+VK holds(const Ty *t) {
+  switch (t->k) {
+    case TK::Sequence:
+    case TK::Set: return VK::Dict;
+    case TK::SequenceOf:
+    case TK::SetOf: return VK::List;
+    case TK::Choice: return VK::Tuple;
+    case TK::OpenType: return VK::Bytes;  // the encoding of a `Type : Value` (X.681 14.6)
+    default: break;
+  }
+  switch (t->universal) {
+    case 1: return VK::Bool;
+    case 2:
+    case 10: return VK::Int;
+    case 3: return VK::BitStr;
+    case 4: return VK::Bytes;
+    case 5: return VK::Null;
+    case 6: return VK::Oid;
+    case 9: return VK::Real;
+    case 13: return VK::RelOid;
+    default: return VK::Str;
+  }
+}
+// What a value is called where the type it is written for has none such (`_HELD_AS`).
+const char *called(VK k) {
+  switch (k) {
+    case VK::Null: return "NULL";
+    case VK::Bool: return "a BOOLEAN value";
+    case VK::Int: return "an INTEGER value";
+    case VK::Real: return "a REAL value";
+    case VK::Str: return "a character string";
+    case VK::BitStr: return "a BIT STRING value";
+    case VK::Bytes: return "a bstring or hstring";
+    case VK::Oid: return "an OBJECT IDENTIFIER value";
+    case VK::RelOid: return "a RELATIVE-OID value";
+    case VK::Dict: return "a SEQUENCE or SET value";
+    case VK::List: return "a SEQUENCE OF or SET OF value";
+    case VK::Tuple: return "a CHOICE value";
+    case VK::None:
+    case VK::Ref: break;
+  }
+  return "nothing";
+}
+// `_misfit`: why the value is none of `built`'s, or the empty string: the one check a DEFAULT, an assigned value, an
+// actual parameter and an object's field are held to.
+S misfit(const Ty *built, const Val *v, Mem *m) {
+  built = known(built, m);
+  if (!built || built->k == TK::Forward) return S(m);  // no governor is known, or one that is still being built
+  if (v->k != holds(built)) return cat(m, {called(v->k), " is not a value of ", built->name});
+  if (v->k != VK::Str) return S(m);
+  int n = built->universal;
+  if (n == 35 || n == 36) return iri_violation(n, v->s, m);
+  if (!is_restricted_string(n)) return time_violation(n, v->s, m);
+  Alpha held = type_characters(n, m);
+  for (std::size_t i = 0; i < v->s.size();) {
+    std::size_t at = i;
+    if (alpha_has(held, next_cp(v->s, i))) continue;
+    return cat(m, {repr_of(v->s, m), " holds ", repr_of(std::string_view(v->s).substr(at, i - at), m),
+                   ", which is no character of ", built->name, " (X.680 41)"});
+  }
+  return S(m);
+}
+
+// `_held_constraint`: a constraint once every value it writes is one of `built`'s and each of its elements is one that
+// type has (X.680 51); a range no rule here orders is kept by its text alone.
+class HeldConstraint {
+ public:
+  HeldConstraint(const Con *whole, const Ty *built, std::string_view label, Pool &pool)
+      : whole_(whole), built_(built), kind_(known(built, pool.mem())), label_(label), pool_(pool), m_(pool.mem()),
+        universal_(kind_ && kind_->k == TK::Primitive ? kind_->universal : -1),
+        // UTCTime and GeneralizedTime are VisibleStrings by definition (X.680 46, 47)
+        strings_(is_restricted_string(universal_) || universal_ == 23 || universal_ == 24) {}
+  const Con *operator()() { return go(whole_); }
+
+ private:
+  void held(const Val *v) {
+    if (universal_ == 9 && v->k == VK::Int) return;  // a number is a realnumber too
+    S problem = misfit(built_, v, m_);
+    if (!problem.empty()) fail(problem);
+  }
+  void applies(bool applicable, std::string_view what, std::string_view clause) {
+    if (!applicable) fail(cat(m_, {what, ", not ", kind_->name, " (X.680 ", clause, ")"}));
+  }
+  [[noreturn]] void fail(std::string_view words) {
+    S msg = cat(m_, {label_, ": constraint "});
+    put_con(msg, whole_);
+    msg += ": ";
+    msg += words;
+    refuse(std::move(msg));
+  }
+  const Con *go(const Con *c) {
+    if (!c) return nullptr;
+    Con *n = nullptr;
+    switch (c->k) {
+      case CK::Single: held(c->value); return c;
+      case CK::Size:
+        applies((kind_ && (kind_->k == TK::SequenceOf || kind_->k == TK::SetOf)) || strings_ || universal_ == 3 ||
+                    universal_ == 4,
+                "SIZE constrains a string, a SEQUENCE OF or a SET OF", "51.5");
+        return c;
+      case CK::From: applies(strings_, "FROM constrains a restricted character string", "51.7"); return c;
+      case CK::Range: {
+        auto real = [](const Val *end) { return end && end->k == VK::Real; };
+        if ((universal_ >= 31 && universal_ <= 34) || (universal_ == 9 && (real(c->lo) || real(c->hi)))) {
+          for (const Val *end : {c->lo, c->hi})
+            if (end) held(end);
+          S text(m_);
+          put_con(text, c);
+          std::string_view bare = text;
+          if (!bare.empty() && bare.front() == '(') bare.remove_prefix(1);
+          if (!bare.empty() && bare.back() == ')') bare.remove_suffix(1);
+          n = pool_.make<Con>(CK::Unmod, m_);
+          n->name = bare;
+          return n;
+        }
+        if (!closed_every(c))
+          applies(universal_ == 2 || universal_ == 9,
+                  "a value range constrains an INTEGER, a REAL or a DATE, TIME-OF-DAY, DATE-TIME or DURATION", "51.4.2");
+        return c;
+      }
+      case CK::Union:
+      case CK::Inter:
+        n = pool_.make<Con>(c->k, m_);
+        for (const Con *p : c->parts) n->parts.push_back(go(p));
+        return n;
+      case CK::Ext:
+        n = pool_.make<Con>(CK::Ext, m_);
+        n->additions = go(c->additions);
+        n->root = go(c->root);
+        return n;
+      case CK::Except:
+        n = pool_.make<Con>(CK::Except, m_);
+        n->base = go(c->base);
+        n->excluded = go(c->excluded);
+        return n;
+      default: return c;
+    }
+  }
+
+  const Con *whole_;
+  const Ty *built_, *kind_;
+  std::string_view label_;
+  Pool &pool_;
+  Mem *m_;
+  int universal_;
+  bool strings_;
+};
+// `real_parts(constraint)` is not empty: the REAL is held to base 2 (X.680 21.7, X.691 10.3.14).
+bool base2_only(const Con *c) {
+  if (!c || c->k == CK::Real) return c != nullptr;
+  return c->k == CK::Inter && std::any_of(c->parts.begin(), c->parts.end(), [](const Con *p) { return p->k == CK::Real; });
+}
 
 // A set of names (`set[str]`), membership kept by a flag so a name may be added again after it is discarded.
 struct NameSet {
@@ -973,6 +1103,8 @@ class Lowerer : public Obj {
           refuse(std::move(msg));
         }
       }
+    for (Lowerer *l : lowerers)
+      for (const S &message : l->unapplied_) refuse(S(message, m_));
     for (Lowerer *l : lowerers)
       for (auto &d : l->decided_early_)
         if (refusing([&] { return needs_explicit_tag_built(d.first); }) != d.second)
@@ -1158,20 +1290,34 @@ class Lowerer : public Obj {
     refuse(cat(m_, {label, ": unsupported type node ", py_type_name(x)}));
   }
 
+  // `pdv_name`: which of EXTERNAL, EMBEDDED PDV and CHARACTER STRING the type is, under whatever tags; "" for none.
+  std::string_view pdv_name(const Ty *t) const {
+    if (!t || t->k != TK::Sequence || t->tags.empty() || t->tags.back().cls != UNIVERSAL) return {};
+    for (const Ty *pdv : {run_.external, run_.embedded_pdv, run_.character_string})
+      if (t->tags.back().number == pdv->tags[0].number && t->comps == pdv->comps) return pdv->name;
+    return {};
+  }
+
   // `_apply_constraints`: a constraint attached to the type it constrains, checked for satisfiability first.
   const Ty *apply_constraints(const Ty *built, const V<LNode *> &given, std::string_view label) {
+    built = followed(built);
+    // Each constraint in its place in the series, nullptr for one that restricts no value set the model reads: it
+    // still ends the extensibility of the ones before it (X.691 10.3.20).
+    V<const Con *> applied(m_);
     const LNode *contents = nullptr;
-    V<const LNode *> applied(m_);
+    bool read = false;
     for (const LNode *c : given) {
-      if (c && c->k == A::ContentsConstraint) {
-        if (!contents) contents = c;
-        continue;
-      }
-      if (c && c->k == A::UserConstraint) continue;
-      applied.push_back(c);
+      if (!contents && c && c->k == A::ContentsConstraint) contents = c;
+      read = read || !(c && c->k == A::UserConstraint);
+      applied.push_back(c && c->k == A::Constraint ? c->con : nullptr);
     }
+    std::string_view identified = pdv_name(built);
+    if (read && !identified.empty() && identified != "EXTERNAL")
+      refuse(cat(m_, {label, ": a constraint on ", identified,
+                      " can fix its identification, and PER then encodes the data value alone (X.691 10.3.15, 28.1, "
+                      "31.1); this compiler does not read one"}));
     if (contents) {
-      if (built->k != TK::Primitive || (built->universal != 4 && built->universal != 3))
+      if (built->k != TK::Primitive || (built->universal != 4 && built->universal != 3) || built->named_bits)
         refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
                                "NamedBitList (X.682 11.3)"}));
       const Ty *contained = contents->c1 ? type(contents->c1, cat(m_, {label, " CONTAINING"})) : nullptr;
@@ -1184,38 +1330,64 @@ class Lowerer : public Obj {
       for (S &a : arcs) copy->encoded_by.push_back(std::move(a));
       built = copy;
     }
-    if (!(built->k == TK::Primitive && built->universal == 9)) {
+    bool primitive = built->k == TK::Primitive;
+    if (!(primitive && built->universal == 9)) {
       // REAL's mantissa, base and exponent are the only components the model reads (X.680 21.5); on any other
       // type the inner subtype constraint stays unmodelled
-      V<const LNode *> kept(m_);
-      for (const LNode *c : applied)
-        if (!(c && c->k == A::Constraint && c->con && c->con->k == CK::Real)) kept.push_back(c);
-      applied = std::move(kept);
+      for (const Con *&c : applied)
+        if (c && c->k == CK::Real) c = nullptr;
     }
     if (applied.empty()) return built;
-    V<Con *> parts(m_);
-    for (const LNode *c : applied) parts.push_back(const_cast<Con *>(resolve_constraint(c ? c->con : nullptr, built, label)));
-    const Con *combined;
-    if (parts.size() == 1) {
-      combined = parts[0];
-    } else {
-      Con *i = run_.pool.make<Con>(CK::Inter, m_);
-      for (Con *p : parts) i->parts.push_back(p);
-      combined = i;
+    if (built->k == TK::Forward) {
+      // Refused once the module is complete (`finish`): a type that names only itself is that before it is a type
+      // this constraint cannot be read on.
+      auto unread = std::find_if(applied.begin(), applied.end(), [](const Con *c) { return c != nullptr; });
+      if (unread != applied.end()) {
+        S msg = cat(m_, {label, ": constraint "});
+        put_con(msg, *unread);
+        msg += cat(m_, {" is applied to ", built->name, ", a type that contains itself and is still being built here; "
+                                                        "write it where ",
+                        built->name, " is defined"});
+        unapplied_.push_back(std::move(msg));
+        return built;
+      }
     }
-    bool carries = built->k == TK::Primitive || built->k == TK::SequenceOf || built->k == TK::SetOf;
-    if (carries && built->constraint) {
-      // SERIAL APPLICATION (X.680 50.11): the intersection, the parent's extension marker dropped
-      Con *i = run_.pool.make<Con>(CK::Inter, m_);
-      i->parts.push_back(const_cast<Con *>(without_extension(built->constraint, run_.pool)));
-      i->parts.push_back(const_cast<Con *>(combined));
-      combined = i;
+    int characters = primitive && is_restricted_string(built->universal) ? built->universal : -1;
+    V<const Con *> resolved(m_);
+    for (const Con *c : applied) {
+      if (c) {
+        const Con *whole = resolve_constraint(c, built, label);
+        whole = HeldConstraint(whole, built, label, run_.pool)();
+        const Con *before = serial({built->constraint}, resolved, {nullptr}, run_.pool);
+        c = refusing([&] { return ClosedEnds(before, characters, label, run_.pool)(whole); });
+      }
+      resolved.push_back(c);
     }
+    if (primitive && built->universal == 2) {
+      V<const Con *> earlier(m_);
+      for (std::size_t k = 0; k < applied.size(); earlier.push_back(resolved[k++])) {
+        const Con *parent = serial({built->constraint}, earlier, {nullptr}, run_.pool);
+        if (!parent || !applied[k]) continue;
+        // Only the values the constraint itself writes: a contained subtype may be wider than its parent, and then
+        // contributes the values the two share.
+        const Con *written = resolve_constraint(applied[k], built, label, false);
+        if (const S *n = outside_root(parent, written, run_.pool)) {
+          S msg = cat(m_, {label, ": constraint "});
+          put_con(msg, written);
+          msg += cat(m_, {" names ", *n, ", which the type it is applied to does not have in its extension root (X.680 "
+                                         "50.11; X.691 B.3)"});
+          refuse(std::move(msg));
+        }
+      }
+    }
+    const Con *combined = serial({}, resolved, {}, run_.pool);
+    // SERIAL APPLICATION (X.680 50.11): the intersection, the parent's extension marker dropped
+    if (built->constraint) combined = serial({built->constraint, combined}, V<const Con *>(m_), {}, run_.pool);
     refusing([&] {
-      require_satisfiable(combined, label, m_);
+      require_satisfiable(combined, label, characters, run_.pool);
       return 0;
     });
-    if (!carries) return built;
+    if (!primitive && built->k != TK::SequenceOf && built->k != TK::SetOf) return built;
     Ty *copy = copy_ty(built, run_.pool);
     copy->constraint = combined;
     return copy;
@@ -1224,6 +1396,7 @@ class Lowerer : public Obj {
   // `constraints.resolve_references`: a copy with each named element replaced; the same object where nothing is.
   template <class FV, class FS>
   const Con *resolve_refs(const Con *c, FV &value_of, FS &subtype_of, const char *context) {
+    if (!c) return nullptr;
     switch (c->k) {
       case CK::TypeRef: return subtype_of(c, context);
       case CK::Single: {
@@ -1231,7 +1404,7 @@ class Lowerer : public Obj {
         const Val *v = value_of(c->value, context);
         if (v == c->value) return c;
         Con *n = run_.pool.make<Con>(CK::Single, m_);
-        n->value = const_cast<Val *>(v);
+        n->value = v;
         return n;
       }
       case CK::Range: {
@@ -1240,8 +1413,8 @@ class Lowerer : public Obj {
         if (hi && hi->k == VK::Ref) hi = value_of(hi, context);
         if (lo == c->lo && hi == c->hi) return c;
         Con *n = run_.pool.make<Con>(CK::Range, m_);
-        n->lo = const_cast<Val *>(lo);
-        n->hi = const_cast<Val *>(hi);
+        n->lo = lo;
+        n->hi = hi;
         n->lo_open = c->lo_open;
         n->hi_open = c->hi_open;
         return n;
@@ -1251,39 +1424,46 @@ class Lowerer : public Obj {
         const Con *inner = resolve_refs(c->inner, value_of, subtype_of, c->k == CK::Size ? "size" : "alphabet");
         if (inner == c->inner) return c;
         Con *n = run_.pool.make<Con>(c->k, m_);
-        n->inner = const_cast<Con *>(inner);
+        n->inner = inner;
         return n;
       }
       case CK::Union:
       case CK::Inter: {
-        V<Con *> parts(m_);
+        Con *n = run_.pool.make<Con>(c->k, m_);
         bool same = true;
         for (const Con *p : c->parts) {
-          const Con *r = resolve_refs(p, value_of, subtype_of, context);
-          same = same && r == p;
-          parts.push_back(const_cast<Con *>(r));
+          n->parts.push_back(resolve_refs(p, value_of, subtype_of, context));
+          same = same && n->parts.back() == p;
         }
-        if (same) return c;
-        Con *n = run_.pool.make<Con>(c->k, m_);
-        n->parts = std::move(parts);
-        return n;
+        return same ? c : n;
       }
       case CK::Ext: {
         const Con *root = resolve_refs(c->root, value_of, subtype_of, context);
-        const Con *additions = c->additions ? resolve_refs(c->additions, value_of, subtype_of, context) : nullptr;
+        const Con *additions = resolve_refs(c->additions, value_of, subtype_of, context);
         if (root == c->root && additions == c->additions) return c;
         Con *n = run_.pool.make<Con>(CK::Ext, m_);
-        n->root = const_cast<Con *>(root);
-        n->additions = const_cast<Con *>(additions);
+        n->root = root;
+        n->additions = additions;
         return n;
       }
-      case CK::Real: return c;  // integer literals only: nothing to resolve
+      case CK::Except: {
+        const Con *base = resolve_refs(c->base, value_of, subtype_of, context);
+        const Con *excluded = resolve_refs(c->excluded, value_of, subtype_of, context);
+        if (base == c->base && excluded == c->excluded) return c;
+        Con *n = run_.pool.make<Con>(CK::Except, m_);
+        n->base = base;
+        n->excluded = excluded;
+        return n;
+      }
+      case CK::Unmod:
+      case CK::Real: return c;  // text, and integer literals: nothing to resolve
     }
     return c;
   }
 
-  // `_resolve_constraint`: every name a subtype constraint mentions resolved (X.680 51).
-  const Con *resolve_constraint(const Con *c, const Ty *built, std::string_view label) {
+  // `_resolve_constraint`: every name a subtype constraint mentions resolved (X.680 51); not `contained`, a contained
+  // subtype stays the name it is, for a reader of what the constraint itself writes.
+  const Con *resolve_constraint(const Con *c, const Ty *built, std::string_view label, bool contained = true) {
     if (!c) return c;
     V<const S *> named(m_);
     references(c, named);
@@ -1292,7 +1472,7 @@ class Lowerer : public Obj {
       return constraint_value(ref->s, context, built, label);
     };
     auto subtype_of = [&](const Con *ref, const char *context) -> const Con * {
-      return contained_subtype(ref->name, context, built, label);
+      return contained ? contained_subtype(ref->name, context, built, label) : ref;
     };
     return resolve_refs(c, value_of, subtype_of, "value");
   }
@@ -1304,7 +1484,7 @@ class Lowerer : public Obj {
     if (context == "size") {
       if (value->k != VK::Int || big_neg(value->s)) {
         S r(m_);
-        put_py_repr(r, value);
+        put_shown(r, value);
         refuse(cat(m_, {label, ": SIZE bound ", repr_of(name, m_), " is ", r,
                         ", not a non-negative integer (X.680 51.5)"}));
       }
@@ -1314,34 +1494,57 @@ class Lowerer : public Obj {
     } else if (built && built->k == TK::Primitive && built->universal == 2) {
       if (value->k != VK::Int) {
         S r(m_);
-        put_py_repr(r, value);
+        put_shown(r, value);
         refuse(cat(m_, {label, ": value bound ", repr_of(name, m_), " is ", r, ", not an INTEGER value (X.680 51.4)"}));
       }
     }
     return value;
   }
 
-  // `_contained_subtype` (X.680 51.3): every value of the named type -- its constraint, or MIN..MAX.
+  // `_contained_subtype` (X.680 51.3): every value of the type named or written there that the type constrained has
+  // too -- its constraint without its extension (52.4), or MIN..MAX, and between two string types the characters they
+  // share. On an open type it is 51.6's TypeConstraint, which changes no octets.
   const Con *contained_subtype(std::string_view name, std::string_view context, const Ty *built,
                                std::string_view label) {
-    const Ty *target = type_by_name(name);
+    const Ty *target = type(reparse_type(name, label), cat(m_, {label, ".contained"}));
+    const Con *everything = run_.pool.make<Con>(CK::Range, m_);
+    if (built->k == TK::OpenType) return everything;
     if (target->k == TK::Forward) {
       if (!ready(target))
         refuse(cat(m_, {label, ": ", name, " is used as a contained subtype of itself (X.680 51.3)"}));
       target = refusing([&] { return resolve(target, m_); });
     }
-    if (context == "value" && built && built->k == TK::Primitive && target->k == TK::Primitive &&
-        built->universal != target->universal)
-      refuse(cat(m_, {label, ": contained subtype ", name, " is a ", target->name, ", not a subtype of ", built->name,
-                      " (X.680 51.3.1)"}));
-    bool carries = target->k == TK::Primitive || target->k == TK::SequenceOf || target->k == TK::SetOf;
-    const Con *constraint = carries ? target->constraint : nullptr;
-    if (!constraint) return run_.pool.make<Con>(CK::Range, m_);
-    if (context == "alphabet") {
-      if (constraint->k == CK::From) return constraint->inner;
-      refuse(cat(m_, {label, ": contained subtype ", name, " inside FROM states no permitted alphabet"}));
+    bool alphabet = context == "alphabet";
+    const Ty *parent = context == "size" ? run_.integer : built;
+    V<const Con *> parts(m_);
+    auto primitive = [](const Ty *t) { return t->k == TK::Primitive; };
+    if (parent->k != TK::Forward &&
+        (parent->k != target->k || (primitive(parent) && parent->universal != target->universal))) {
+      const Con *shared = nullptr;
+      if (primitive(parent) && primitive(target) && is_restricted_string(parent->universal) &&
+          is_restricted_string(target->universal))
+        shared = contained_characters(parent->universal, target->universal, run_.pool);
+      if (!shared)
+        refuse(cat(m_, {label, ": contained subtype ", name, " is of type ", target->name, ", not a subtype of ",
+                        parent->name, " (X.680 51.3)"}));
+      if (!closed_every(shared)) {
+        if (!alphabet) {
+          Con *from = run_.pool.make<Con>(CK::From, m_);
+          from->inner = shared;
+          shared = from;
+        }
+        parts.push_back(shared);
+      }
     }
-    return constraint;
+    if (target->constraint) {
+      const Con *c = without_extension(target->constraint, run_.pool);
+      parts.push_back(alphabet && c->k == CK::From ? c->inner : c);  // its characters, as FROM itself reads them
+    }
+    if (parts.empty()) return everything;
+    if (parts.size() == 1) return parts[0];
+    Con *both = run_.pool.make<Con>(CK::Inter, m_);
+    both->parts = std::move(parts);
+    return both;
   }
 
   // `_open_type`: `ANY [DEFINED BY x]` and `CLASS.&field` (X.681 14, 15).
@@ -1631,17 +1834,7 @@ class Lowerer : public Obj {
       return b;
     }
     if (kind == PK::ValueSet) {
-      const Con *element = nullptr;
-      if (actual && actual->k == A::BracedActual) {
-        element = reparse_value_set(actual->s, where);
-      } else if (actual && (actual->k == A::Name || actual->k == A::TypeRef)) {
-        Con *c = run_.pool.make<Con>(CK::TypeRef, m_);
-        c->name = actual->s;
-        element = c;
-      } else {
-        refuse(cat(m_, {where, " must be a value set (X.683 9.6)"}));
-      }
-      if (!element) element = run_.pool.make<Con>(CK::Range, m_);  // the model cannot narrow it
+      const Con *element = set_actual(actual, where);
       Binding *b = make_binding(PK::ValueSet);
       b->node = constrained(governor, element);
       b->element = element;
@@ -1657,28 +1850,43 @@ class Lowerer : public Obj {
       b->key = cat(m_, {"class:", actual->s});
       return b;
     }
-    // an object or an object set
-    std::string_view class_name = governor && governor->k == A::TypeRef ? std::string_view(governor->s) : "";
-    bool has_class = governor && governor->k == A::TypeRef;
-    S name(m_);
-    if (actual && actual->k == A::BracedActual) {
-      name = register_inline(kind, actual->s, has_class ? &class_name : nullptr, where);
-    } else if (actual && actual->k == A::ParameterizedRef) {
-      name = object_instance(actual, where);
-    } else if (actual && (actual->k == A::Name || actual->k == A::TypeRef)) {
-      name = actual->s;
-      bool known = kind == PK::ObjectSet ? object_sets.has(name) : objects.has(name);
-      if (!known && !tables_.has(name) && !prebuilt_rows_.has(name))
-        refuse(cat(m_, {where, " must be ", kind == PK::ObjectSet ? "an object set" : "an object", "; ",
-                        repr_of(name, m_), " is not one (X.683 9.6)"}));
-    } else {
-      refuse(cat(m_, {where, " must be an object or object set (X.683 9.6)"}));
-    }
     Binding *b = make_binding(kind);
     b->has_name = true;
-    b->name = name;
-    b->key = cat(m_, {pk_name(kind), ":", name});
+    b->name = object_actual(kind, governor, actual, where);
+    b->key = cat(m_, {pk_name(kind), ":", b->name});
     return b;
+  }
+  // `_spelled`: a reference as the parser keeps one inside a constraint, `Module . Name` for an external one.
+  S spelled(const LNode *reference) {
+    return reference->k == A::TypeRef && reference->h2 ? cat(m_, {reference->s2, " . ", reference->s})
+                                                       : S(reference->s, m_);
+  }
+  // `_set_actual`: the element an actual names or writes for a value set (X.683 9.6).
+  const Con *set_actual(const LNode *actual, std::string_view where) {
+    if (actual && actual->k == A::BracedActual) return reparse_value_set(actual->s, where);
+    if (!actual || (actual->k != A::Name && actual->k != A::TypeRef))
+      refuse(cat(m_, {where, " must be a value set (X.683 9.6)"}));
+    Con *c = run_.pool.make<Con>(CK::TypeRef, m_);
+    c->name = spelled(actual);
+    return c;
+  }
+  // `_object_actual`: the name of the object or object set an actual names or writes in place (X.683 9.6).
+  S object_actual(PK kind, const LNode *governor, const LNode *actual, std::string_view where) {
+    bool set = kind == PK::ObjectSet, has_class = governor && governor->k == A::TypeRef;
+    std::string_view class_name = has_class ? std::string_view(governor->s) : "";
+    const std::string_view *cls = has_class ? &class_name : nullptr;
+    if (actual && actual->k == A::BracedActual) return register_inline(kind, actual->s, cls, where);
+    if (actual && actual->k == A::ParameterizedRef) return object_instance(actual, where);
+    if (!actual || (actual->k != A::Name && actual->k != A::TypeRef))
+      refuse(cat(m_, {where, " must be an object or object set (X.683 9.6)"}));
+    S name = spelled(actual);
+    if (set && name != actual->s)  // another module's set, as `{ Module.Set }` names it
+      return register_inline(kind, cat(m_, {"{ ", name, " }"}), cls, where);
+    if (!(set ? object_sets.has(name) : objects.has(name)) && !tables_.has(name) && !prebuilt_rows_.has(name) &&
+        !imported_assignment(name, set ? A::ObjectSetAssignment : A::ObjectAssignment).first)
+      refuse(cat(m_, {where, " must be ", set ? "an object set" : "an object", "; ", repr_of(name, m_),
+                      " is not one (X.683 9.6)"}));
+    return name;
   }
   LNode *constrained(const LNode *governor, const Con *element) {
     LNode *c = lnode(A::Constrained, run_.pool);
@@ -1789,14 +1997,16 @@ class Lowerer : public Obj {
           }
         }
       }
-      out.push_back(prelower(kind, governor, owner, actual, where));
+      out.push_back(prelower(kind, governor, owner, actual, where, tmpl->ss[index]));
       written.push_back(Written{tmpl->ss[index], kind, actual, out.back()});
     }
   }
 
   // `_prelower`: one actual, lowered in this module for a template of `owner`'s.
-  LNode *prelower(PK kind, const LNode *governor, Lowerer *owner, const LNode *actual, std::string_view label) {
+  LNode *prelower(PK kind, const LNode *governor, Lowerer *owner, const LNode *actual, std::string_view label,
+                  std::string_view dummy) {
     std::string_view here = node->s;
+    S where = cat(m_, {label, ": the actual for ", dummy});
     LNode *pre = lnode(A::PreLowered, run_.pool);
     pre->pk = kind;
     if (kind == PK::Type) {
@@ -1836,15 +2046,7 @@ class Lowerer : public Obj {
       return pre;
     }
     if (kind == PK::ValueSet) {
-      const Con *element;
-      if (actual && actual->k == A::BracedActual) {
-        element = reparse_value_set(actual->s, label);
-      } else {
-        Con *c = run_.pool.make<Con>(CK::TypeRef, m_);
-        c->name = node_name(actual, m_);
-        element = c;
-      }
-      if (!element) element = run_.pool.make<Con>(CK::Range, m_);  // as `_binding` does: the model cannot narrow it
+      const Con *element = set_actual(actual, where);
       element = resolve_constraint(element, owner->type(governor, label), label);
       pre->vset = const_cast<Con *>(element);
       pre->s2 = cat(m_, {here, ":", key_of(element, m_)});
@@ -1863,21 +2065,18 @@ class Lowerer : public Obj {
       pre->s2 = cat(m_, {here, ":class:", actual->s});
       return pre;
     }
-    std::string_view class_name = governor && governor->k == A::TypeRef ? std::string_view(governor->s) : "";
-    bool has_class = governor && governor->k == A::TypeRef;
-    S name(m_);
-    if (actual && actual->k == A::BracedActual) name = register_inline(kind, actual->s, has_class ? &class_name : nullptr, label);
-    else if (actual && actual->k == A::ParameterizedRef) name = object_instance(actual, label);
-    else name = node_name(actual, m_);
+    S name = object_actual(kind, governor, actual, where);
     if (kind == PK::ObjectSet) {
       pre->table = const_cast<Table *>(object_set_table(name, label));
       pre->s2 = cat(m_, {here, ":set:", name});
       return pre;
     }
-    const LNode *const *obj = objects.find(name);
-    if (!obj) refuse(cat(m_, {label, ": ", repr_of(name, m_), " is not an object (X.683 9.6)"}));
-    const LNode *o = *obj;
-    pre->row = row(settings_of(o, label), o->s2, label);
+    if (const Row *const *built = prebuilt_rows_.find(name)) {
+      pre->row = const_cast<Row *>(*built);
+    } else {
+      std::pair<const LNode *, Lowerer *> held = object_named(name, label);
+      pre->row = held.second->row(held.second->settings_of(held.first, label), held.first->s2, label);
+    }
     pre->s2 = cat(m_, {here, ":obj:", name});
     return pre;
   }
@@ -2069,11 +2268,11 @@ class Lowerer : public Obj {
     Held *parser = nullptr;
   };
   [[noreturn]] void not_a(std::string_view label, std::string_view raw, const char *production, const S &why) {
-    refuse(cat(m_, {label, ": the braced actual ", repr_of(raw, m_), " is not a ", production, ": ", why}));
+    refuse(cat(m_, {label, ": ", repr_of(raw, m_), " is not a ", production, ": ", why}));
   }
   void at_end(Reread &r, std::string_view label, std::string_view raw, const char *production) {
     if (r.parser->p.cur().kind != K::End)
-      refuse(cat(m_, {label, ": the braced actual ", repr_of(raw, m_), " has text after the ", production}));
+      refuse(cat(m_, {label, ": ", repr_of(raw, m_), " has text after the ", production}));
   }
   bool reparse_object_set(std::string_view raw, std::string_view label, std::string_view class_name,
                           V<LNode *> &out) {
@@ -2104,14 +2303,21 @@ class Lowerer : public Obj {
     for (const Node *s : settings) out.push_back(from_node(s, run_.pool));
   }
   const LNode *reparse_value(std::string_view raw, std::string_view label) {
+    return reparse_node(raw, label, "value", &Parser::parse_value);
+  }
+  const LNode *reparse_type(std::string_view raw, std::string_view label) {  // a type a constraint writes in place
+    return reparse_node(raw, label, "type", &Parser::parse_type);
+  }
+  const LNode *reparse_node(std::string_view raw, std::string_view label, const char *production,
+                            Node *(Parser::*read)()) {
     Reread r(*this, raw, label);
     const Node *v = nullptr;
     try {
-      v = r.parser->p.parse_value();
+      v = (r.parser->p.*read)();
     } catch (const Syntax &exc) {
-      not_a(label, raw, "value", exc.message);
+      not_a(label, raw, production, exc.message);
     }
-    at_end(r, label, raw, "value");
+    at_end(r, label, raw, production);
     return from_node(v, run_.pool);
   }
   const Con *reparse_value_set(std::string_view raw, std::string_view label) {
@@ -2456,9 +2662,13 @@ class Lowerer : public Obj {
         for (const LNode *n : *l) table->set(n->s, S(n->n, m_));
       enumerations.set(label, table);
     }
+    check_named(x, label);
+    for (const Ty *pdv : {run_.external, run_.embedded_pdv, run_.character_string})
+      if (pdv->name == x->s) return copy_ty(pdv, run_.pool);  // the SEQUENCE that encodes each
     Ty *t = run_.pool.make<Ty>(TK::Primitive, m_);
     t->universal = universal;
     t->name = x->s;
+    t->named_bits = universal == 3 && !x->l1.empty();
     if (universal == 10) {  // ENUMERATED carries its enumeration (X.691 14.1)
       t->has_enum = true;
       for (const LNode *n : x->l1) t->enumeration.push_back(NamedNum{S(n->s, m_), S(n->n, m_)});
@@ -2467,6 +2677,27 @@ class Lowerer : public Obj {
       for (const LNode *n : x->l2) t->enum_extension.push_back(NamedNum{S(n->s, m_), S(n->n, m_)});
     }
     return t;
+  }
+  // `_check_named`: the identifiers of a type's named numbers, items or named bits are distinct and so are their
+  // numbers (X.680 19, 20, 22), and an enumeration's additions ascend (X.691 14.1).
+  void check_named(const LNode *x, std::string_view label) {
+    const char *clause = x->s == "INTEGER" ? "19" : x->s == "ENUMERATED" ? "20" : "22";
+    std::pmr::unordered_map<std::string_view, const LNode *> by_name(m_), by_number(m_);
+    for (const V<LNode *> *l : {&x->l1, &x->l2})
+      for (const LNode *n : *l) {
+        if (!by_name.emplace(n->s, n).second)
+          refuse(cat(m_, {label, ": ", x->s, " names ", repr_of(n->s, m_), " twice (X.680 ", clause, ")"}));
+        auto held = by_number.emplace(n->n, n);
+        if (!held.second)
+          refuse(cat(m_, {label, ": ", x->s, " gives ", repr_of(held.first->second->s, m_), " and ",
+                          repr_of(n->s, m_), " the one value ", n->n, " (X.680 ", clause, ")"}));
+      }
+    for (std::size_t k = 1; k < x->l2.size(); ++k) {
+      const LNode *before = x->l2[k - 1], *n = x->l2[k];
+      if (big_cmp(n->n, before->n) < 0)
+        refuse(cat(m_, {label, ": ENUMERATED's addition ", repr_of(n->s, m_), " has the value ", n->n, ", below the ",
+                        before->n, " of ", repr_of(before->s, m_), " before it (X.680 20, X.691 14.1)"}));
+    }
   }
   static int universal_of(std::string_view name) {
     struct U {
@@ -3017,6 +3248,16 @@ class Lowerer : public Obj {
     return tagged;
   }
 
+  // `_followed`: the type a recursive reference names, once that is built, under the tags the reference was given; any
+  // other type itself.
+  const Ty *followed(const Ty *built) {
+    if (!built || built->k != TK::Forward || known(built, m_)->k == TK::Forward) return built;
+    const Ty *target = followed(resolved(built, m_));
+    for (std::size_t k = built->tags.size(); k-- > 0;)
+      target = with_tag(target, built->tags[k].cls, built->tags[k].number, built->tags[k].ex);
+    return target;
+  }
+
   // `_explicit`: IMPLICIT or EXPLICIT for a tag (31.2.1, 31.2.7).
   bool explicit_(int mode, const Ty *built) {
     if (mode == 2) return true;
@@ -3035,17 +3276,39 @@ class Lowerer : public Obj {
 
   Val *mkval(VK k) { return run_.pool.make<Val>(k, m_); }
 
-  // `value`: a parsed value as the object the encoder model expects.
+  // `value`: a parsed value as the object the encoder model expects, one `built` has.
   const Val *value(const LNode *x, const Ty *built, std::string_view label) {
     Deep deep(run_.depth);
+    built = known(built, m_);
+    const Val *v = value_as(x, built, label);
+    S problem = misfit(built, v, m_);
+    if (!problem.empty()) refuse(cat(m_, {label, ": ", problem}));
+    return v;
+  }
+  // `_value`: `built` is what `known` answers.
+  const Val *value_as(const LNode *x, const Ty *built, std::string_view label) {
     if (x && x->k == A::PreLowered) {
       if (x->pk != PK::Value)
         refuse(cat(m_, {label, ": a ", pk_name(x->pk), " actual is used where a value is required"}));
       return x->val;
     }
+    if (pdv_name(built) == "EXTERNAL" && !(x && x->k == A::RefValue))
+      refuse(cat(m_, {label, ": a value of EXTERNAL is written as X.680 37.5's associated type, not the SEQUENCE that "
+                             "encodes it (X.690 8.18.1), and this compiler does not read one"}));
+    int universal = built && built->k == TK::Primitive ? built->universal : -1;
     if (x && x->k == A::IntValue) {
+      if (universal == 9) return real(x->n, built, label);
+      if (universal == 10)
+        refuse(cat(m_, {label, ": a value of ", built->name, " is one of its identifiers, not the number ", x->n,
+                        " (X.680 20)"}));
       Val *v = mkval(VK::Int);
       v->s = x->n;
+      return v;
+    }
+    if (x && x->k == A::RealNumber) return real(x->s, built, label);
+    if (x && x->k == A::SpecialReal) {
+      Val *v = mkval(VK::Real);
+      v->s = std::string_view(x->s == "PLUS-INFINITY" ? "inf" : x->s == "MINUS-INFINITY" ? "-inf" : "nan");
       return v;
     }
     if (x && x->k == A::StrValue) {
@@ -3058,17 +3321,20 @@ class Lowerer : public Obj {
       v->b = x->f1;
       return v;
     }
-    if (x && x->k == A::NullValue) return run_.null;
-    if (x && x->k == A::BitsValue) {
-      if (built && built->k == TK::Primitive && built->universal == 3) {  // a BIT STRING keeps its length in bits
-        Val *v = mkval(VK::BitStr);
-        v->s = x->s;
-        v->unused = static_cast<int>(static_cast<long>(x->s.size()) * 8 - x->bits);
-        return v;
-      }
+    if (x && x->k == A::NullValue) {
+      if (!built || built->k != TK::OpenType) return run_.null;
+      // `parameters NULL` of X.208's ANY (RFC 3370): the one value that names its type, held as every open type's
+      // value is, by its encoding
       Val *v = mkval(VK::Bytes);
-      v->s = x->s;
+      v->s.assign("\x05\0", 2);
       return v;
+    }
+    if (x && x->k == A::BitsValue) {
+      Val *v = mkval(universal == 3 ? VK::BitStr : VK::Bytes);
+      v->s = x->s;
+      if (universal != 3) return v;
+      v->unused = static_cast<int>(static_cast<long>(x->s.size()) * 8 - x->bits);  // its length is in bits
+      return settled(built, v, label);
     }
     if (x && x->k == A::OidValue) {
       Val *v = mkval(VK::Oid);
@@ -3076,16 +3342,37 @@ class Lowerer : public Obj {
       return v;
     }
     if (x && x->k == A::BracedValue) return braced(x, built, label);
-    if (x && x->k == A::RefValue) return named_value(x->s, built, label, "DEFAULT");
+    if (x && x->k == A::RefValue) return named_value(x->s, built, label);
     if (x && x->k == A::ChoiceValue) return choice_value(x, built, label);
     if (x && x->k == A::OpenTypeValue) return open_type_value(x, label);
     if (x && x->k == A::FieldValue) return field_value(x, built, label);
     refuse(cat(m_, {label, ": unsupported value ", py_type_name(x)}));
   }
+  // What `make` answers, the model's refusal the value's own.
+  template <class F>
+  auto held_to(std::string_view label, F make) {
+    try {
+      return make();
+    } catch (const Crash &c) {
+      if (!is_asn1_error(c)) throw;
+      refuse(cat(m_, {label, ": ", c.message}));
+    }
+  }
+  // `_real` (X.680 21.7): the base-10 value a realnumber writes, or, of a REAL held to base 2, the nearest of base 2.
+  const Val *real(std::string_view text, const Ty *built, std::string_view label) {
+    Val *v = mkval(VK::Real);
+    v->s = held_to(label, [&] {
+      return built && base2_only(built->constraint) ? binary64(text, m_) : base10_value(text, m_);
+    });
+    return v;
+  }
+  // `_settled`: the value that stands for every one that differs from it in trailing 0 bits alone (X.680 22.7).
+  const Val *settled(const Ty *built, const Val *bits, std::string_view label) {
+    return held_to(label, [&] { return settled_bits(built, bits, run_.pool); });
+  }
 
   // `_choice_value` (X.680 29.11): the (alternative, value) pair a CHOICE encodes.
   const Val *choice_value(const LNode *x, const Ty *built, std::string_view label) {
-    built = resolved_or_self(built);
     if (!built || built->k != TK::Choice)
       refuse(cat(m_, {label, ": `", x->s, " : ...` is a CHOICE value, not a ", ty_name(built, m_)}));
     for (const Comp *alt : built->comps)
@@ -3099,19 +3386,6 @@ class Lowerer : public Obj {
       }
     refuse(cat(m_, {label, ": ", repr_of(x->s, m_), " is not an alternative of ", built->name}));
   }
-  // `_resolved`: a recursive reference's target once the module is complete; any other type itself.
-  const Ty *resolved_or_self(const Ty *built) {
-    if (built && built->k == TK::Forward) {
-      try {
-        return resolve(built, m_);
-      } catch (const Crash &c) {
-        if (!is_asn1_error(c)) throw;
-        return built;
-      }
-    }
-    return built;
-  }
-
   // `_open_type_value` (X.681 14.6): `Type : Value`, the complete encoding of the value.
   const Val *open_type_value(const LNode *x, std::string_view label) {
     const Ty *contained = type(x->c1, cat(m_, {label, " (open type value)"}));
@@ -3172,13 +3446,8 @@ class Lowerer : public Obj {
   // `_object_named`: an information object by name, with the lowerer of the module that assigned it.
   std::pair<const LNode *, Lowerer *> object_named(std::string_view name, std::string_view label) {
     if (const LNode *const *o = objects.find(name)) return {*o, this};
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k) {
-        const LNode *inner = mod_node(imported->val(k));
-        if (!inner) continue;
-        if (const LNode *a = first_assignment(inner, A::ObjectAssignment, name))
-          return {a, child(imported->key(k), imported->val(k))};
-      }
+    std::pair<const LNode *, Lowerer *> elsewhere = imported_assignment(name, A::ObjectAssignment);
+    if (elsewhere.first) return elsewhere;
     refuse(cat(m_, {label, ": ", repr_of(name, m_), " is not an information object (X.681 15)"}));
   }
 
@@ -3260,39 +3529,104 @@ class Lowerer : public Obj {
       oid(o, v->arcs);
       return v;
     }
-    const Ty *r = resolved_or_self(built);
-    if (r && (r->k == TK::Sequence || r->k == TK::Set)) return component_values(x, r, label);
+    if (built && (built->k == TK::Sequence || built->k == TK::Set)) return component_values(x, built, label);
     if (built && built->k == TK::Primitive && built->universal == 3) return named_bits(x, built, label);
+    if (built && built->k == TK::Primitive && is_restricted_string(built->universal))
+      return characters(x, built, label);
+    if (built && built->k == TK::Primitive && built->universal == 9) return real_sequence(x, label);
     if (x->p1 && x->l1.empty()) return mkval(VK::Dict);  // `{}` against a constructed type with no element
     refuse(cat(m_, {label, ": a braced value needs a SEQUENCE OF / SET OF or OBJECT IDENTIFIER type, not ",
                     ty_name(built, m_)}));
   }
 
-  // `_named_bits`: a BIT STRING value as the named bits that are one.
+  // `_real_sequence`: X.680 21.5's associated type, the one notation that says which base a value has.
+  const Val *real_sequence(const LNode *x, std::string_view label) {
+    constexpr std::string_view names[] = {"mantissa", "base", "exponent"};
+    bool written = x->p3 && x->l3.size() == 3;
+    for (std::size_t k = 0; written && k < 3; ++k) written = x->l3[k]->s == names[k];
+    if (!written) refuse(cat(m_, {label, ": a REAL in braces is {mantissa M, base B, exponent E} (X.680 21.5)"}));
+    std::string_view parts[3];
+    for (std::size_t k = 0; k < 3; ++k)
+      parts[k] = value(x->l3[k]->c1, run_.integer, cat(m_, {label, ".", names[k]}))->s;
+    if (parts[0] == "0" || (parts[1] != "2" && parts[1] != "10"))
+      refuse(cat(m_, {label, ": a REAL in braces has a mantissa that is not 0 and base 2 or 10 (X.680 21.5), not "
+                             "mantissa ",
+                      parts[0], " and base ", parts[1]}));
+    Val *v = mkval(VK::Real);
+    v->s = held_to(label, [&] {
+      if (parts[1] == "10") return base10_value(cat(m_, {parts[0], "E", parts[2]}), m_);
+      bool negative = parts[0][0] == '-';
+      return exact_binary64(negative, parts[0].substr(negative), parts[2], m_);
+    });
+    return v;
+  }
+
+  // `_characters` (X.680 41.8): a character by its cells, or strings, characters and references end to end.
+  const Val *characters(const LNode *x, const Ty *built, std::string_view label) {
+    std::size_t count = x->p1 ? x->l1.size() : 0, cells = 0;
+    for (std::size_t k = 0; k < count; ++k) cells += x->l1[k] && x->l1[k]->k == A::IntValue;
+    Val *out = mkval(VK::Str);
+    if (cells && cells == count) {
+      bool wide = built->universal == 28 || built->universal == 12 || built->universal == 30;
+      bool found = (wide || built->universal == 22) && count == (wide ? 4 : 2);
+      char32_t code = 0;
+      for (std::size_t k = 0; found && k < count; ++k) {
+        long long cell = -1;
+        found = big_i64(x->l1[k]->n, cell) && cell >= 0 && cell <= (wide ? 255 : k ? 15 : 7);
+        code = wide ? code << 8 | static_cast<char32_t>(cell) : code << 4 | static_cast<char32_t>(cell);
+      }
+      if (!found || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        S listed(m_);
+        for (const LNode *v : x->l1) {
+          if (!listed.empty()) listed += ", ";
+          listed += v->n;
+        }
+        refuse(cat(m_, {label, ": {", listed, "} is no character of ", built->name,
+                        ": a UniversalString, UTF8String or BMPString one is {group, plane, row, cell} and an "
+                        "IA5String one {column, row} (X.680 41.8)"}));
+      }
+      put_utf8(out->s, code);
+      return out;
+    }
+    bool strings = count && !cells;
+    for (std::size_t k = 0; k < count; ++k) {
+      if (x->l1[k] && x->l1[k]->k == A::IntValue) continue;
+      const Val *part = value(x->l1[k], built, label);
+      strings = strings && part->k == VK::Str;
+      out->s += part->s;
+    }
+    if (!strings)
+      refuse(cat(m_, {label, ": a character string value in braces lists strings, characters by their cells and value "
+                             "references (X.680 41.8)"}));
+    return out;
+  }
+
+  // `_named_bits`: a BIT STRING value as the named bits that are one, and no more after the last of them than the
+  // type's SIZE asks for.
   const Val *named_bits(const LNode *x, const Ty *built, std::string_view label) {
     bool all_refs = x->p1;
     if (x->p1)
       for (const LNode *v : x->l1) all_refs = all_refs && v && v->k == A::RefValue;
     if (!all_refs) refuse(cat(m_, {label, ": a BIT STRING value in braces lists named bits, `{ name, ... }`"}));
-    V<long long> positions(m_);
-    for (const LNode *v : x->l1) {
-      const Val *p = named_value(v->s, built, label, "named bit");
-      long long n = 0;
-      if (p->k == VK::Bool) n = p->b ? 1 : 0;
-      else if (p->k != VK::Int || !big_i64(p->s, n) || n > (1LL << 31))
-        throw Crash{S("TypeError", m_), S("a named bit's number is not a small integer", m_)};
-      positions.push_back(n);
-    }
     Val *bits = mkval(VK::BitStr);
-    if (positions.empty()) return bits;
-    long long lo = *std::min_element(positions.begin(), positions.end());
-    long long hi = *std::max_element(positions.begin(), positions.end());
-    if (lo < 0) refuse(cat(m_, {label, ": a named bit has a negative number"}));
-    long long length = hi + 1;
-    bits->s.assign(static_cast<std::size_t>((length + 7) / 8), '\0');
-    for (long long bit : positions) bits->s[static_cast<std::size_t>(bit / 8)] |= static_cast<char>(0x80 >> (bit % 8));
+    long long length = 0;
+    for (const LNode *v : x->l1) {
+      const S *number = item_value(v->s, built, label);
+      if (!number)
+        refuse(cat(m_, {label, ": ", repr_of(v->s, m_), " is no named bit of ", built->name, " (X.680 22)"}));
+      long long bit = 0;
+      if (!big_i64(*number, bit) || bit >= kMaxNamedBits)
+        refuse(cat(m_, {label, ": ", repr_of(v->s, m_), " is bit ", *number,
+                        ", and a value of named bits has at most ", big_of(kMaxNamedBits, m_), " here"}));
+      if (bit < 0) throw Crash{S("IndexError", m_), S("bytearray index out of range", m_)};
+      if (bit >= length) {
+        length = bit + 1;
+        bits->s.resize(static_cast<std::size_t>((length + 7) / 8), '\0');
+      }
+      bits->s[static_cast<std::size_t>(bit / 8)] |= static_cast<char>(0x80 >> (bit % 8));
+    }
     bits->unused = static_cast<int>(static_cast<long long>(bits->s.size()) * 8 - length);
-    return bits;
+    return settled(built, bits, label);
   }
 
   // `_component_values` (X.680 25.18): a SEQUENCE or SET value as the dict the encoder takes.
@@ -3361,18 +3695,14 @@ class Lowerer : public Obj {
     }
   }
 
-  // `_named_value`: a bare identifier as a value -- an ENUMERATED/INTEGER item, or a valuereference.
-  const Val *named_value(std::string_view name, const Ty *built, std::string_view label, const char *what) {
-    auto number = [&](std::string_view n) {
-      Val *v = mkval(VK::Int);
-      v->s = n;
-      return v;
-    };
+  // `_item_value`: the number `built` gives an identifier -- an ENUMERATED's item, an INTEGER's named number or a BIT
+  // STRING's named bit; nullptr where it gives it none.
+  const S *item_value(std::string_view name, const Ty *built, std::string_view label) {
     if (built && built->k == TK::Primitive) {
       for (const NamedNum &n : built->enumeration)
-        if (n.name == name) return number(n.number);
+        if (n.name == name) return &n.number;
       for (const NamedNum &n : built->enum_extension)
-        if (n.name == name) return number(n.number);
+        if (n.name == name) return &n.number;
     }
     V<std::string_view> holders(m_);
     if (built && built->k == TK::Primitive && !built->name.empty()) holders.push_back(built->name);
@@ -3393,13 +3723,13 @@ class Lowerer : public Obj {
     for (std::string_view holder : holders) {
       OMap<S> *const *table = enumerations.find(holder);
       if (table && (*table)->size())
-        if (const S *n = (*table)->find(name)) return number(*n);
+        if (const S *n = (*table)->find(name)) return n;
     }
     for (std::size_t k = 0; k < enumerations.size(); ++k) {
       const S *n = enumerations.val(k)->find(name);
       if (!n) continue;
       Ty **t = types.find(enumerations.key(k));
-      if (t && *t == built) return number(*n);
+      if (t && *t == built) return n;
     }
     if (imported)
       for (std::size_t k = 0; k < imported->size(); ++k) {
@@ -3409,9 +3739,20 @@ class Lowerer : public Obj {
         for (std::size_t j = 0; j < tables->size(); ++j) {
           const S *n = tables->val(j)->find(name);
           if (!n || !types_has(mr, tables->key(j))) continue;
-          if (types_get(mr, tables->key(j)) == built) return number(*n);
+          if (types_get(mr, tables->key(j)) == built) return n;
         }
       }
+    return nullptr;
+  }
+
+  // `_named_value`: a bare identifier as a value, one the type names or a valuereference.
+  const Val *named_value(std::string_view name, const Ty *built, std::string_view label,
+                         std::string_view what = "DEFAULT") {
+    if (const S *n = item_value(name, built, label)) {
+      Val *v = mkval(VK::Int);
+      v->s = *n;
+      return v;
+    }
     if (const LNode *a = last_assignment(node, A::ValueAssignment, name)) return assigned_value(a, label);
     if (imported)
       for (std::size_t k = 0; k < imported->size(); ++k) {
@@ -3419,11 +3760,8 @@ class Lowerer : public Obj {
         const LNode *found = inner ? last_assignment(inner, A::ValueAssignment, name) : nullptr;
         if (found) return child(imported->key(k), imported->val(k))->assigned_value(found, label);
       }
-    std::string_view shown = ty_name(built, m_);
-    if (std::string_view(what) != "DEFAULT")
-      refuse(cat(m_, {label, ": ", what, " ", repr_of(name, m_), ", which is neither an enumeration item of ", shown,
-                      " nor a value assigned in this module or one it imports"}));
-    refuse(cat(m_, {label, ": DEFAULT ", repr_of(name, m_), " is neither an enumeration item of ", shown,
+    refuse(cat(m_, {label, ": ", what, " ", repr_of(name, m_), what == "DEFAULT" ? " is" : ", which is",
+                    " neither an enumeration item of ", ty_name(built, m_),
                     " nor a value assigned in this module or one it imports"}));
   }
 
@@ -3485,6 +3823,10 @@ class Lowerer : public Obj {
     switch (x->k) {
       case A::ParameterizedRef:
         for (LNode *&a : y->l1) a = const_cast<LNode *>(substitute_actual(a, b));
+        return y;
+      case A::FieldValue:
+      case A::ObjectFieldRef:  // `obj.&field` (X.681 15)
+        if (Binding *const *bound = b->find(x->s)) y->s = as_name(*bound, x->s, {PK::Object});
         return y;
       case A::TableConstraint:
         if (Binding *const *bound = b->find(x->s)) y->s = as_name(*bound, x->s, {PK::ObjectSet});
@@ -3553,15 +3895,13 @@ class Lowerer : public Obj {
     };
     auto subtype_of = [&](const Con *ref, const char *) -> const Con * {
       Binding *const *bound = b->find(ref->name);
-      if (!bound) return ref;
-      if ((*bound)->kind == PK::ValueSet) return (*bound)->element;
-      if ((*bound)->kind == PK::Type) {
-        const LNode *a = (*bound)->node;
-        if (!a || a->k != A::TypeRef) return ref;
+      if (!bound || (*bound)->kind == PK::Type) {  // a type written in place may name dummies
         Con *t = run_.pool.make<Con>(CK::TypeRef, m_);
-        t->name = a->s;
+        t->name = substitute_text(ref->name, b);
         return t;
       }
+      if ((*bound)->kind == PK::ValueSet)  // a contained subtype, so without its marker (X.680 52.4)
+        return without_extension((*bound)->element, run_.pool);
       refuse(cat(m_, {"dummy ", ref->name, " stands for a ", pk_name((*bound)->kind),
                       ", but the constraint uses it as a contained subtype (X.683 9.6)"}));
     };
@@ -3571,16 +3911,25 @@ class Lowerer : public Obj {
     n->con = const_cast<Con *>(r);
     return n;
   }
-  // `_substitute_braced`: a braced actual inside a template body, a dummy it names replaced token by token.
+  // `_substitute_braced`: a braced actual inside a template body, its dummies replaced.
   const LNode *substitute_braced(const LNode *a, Bindings *b) {
+    S text = substitute_text(a->s, b);
+    if (text == a->s) return a;
+    LNode *n = lnode(A::BracedActual, run_.pool);
+    n->s = std::move(text);
+    return n;
+  }
+  // `_substitute_text`: a braced actual, or a type a constraint writes in place, kept as tokens inside a template
+  // body: a dummy it names is replaced, the whole token, by the name or literal value it is bound to.
+  S substitute_text(std::string_view raw, Bindings *b) {
     V<char32_t> cps(m_);
-    decode_utf8(reinterpret_cast<const unsigned char *>(a->s.data()), a->s.size(), cps);
+    decode_utf8(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), cps);
     Lexer lex(cps, "<actual>", m_);
     V<Tok> tokens = lex.tokens();
     bool any = false;
     for (const Tok &t : tokens)
       if ((t.kind == K::Ident || t.kind == K::TypeRef) && b->has(t.text)) any = true;
-    if (!any) return a;
+    if (!any) return S(raw, m_);
     S out(m_);
     bool first = true;
     for (const Tok &t : tokens) {
@@ -3599,6 +3948,16 @@ class Lowerer : public Obj {
         out += bd->name;
         continue;
       }
+      if (bd->kind == PK::Type && bd->node && bd->node->k == A::TypeRef) {
+        if (bd->node->h2) out += cat(m_, {bd->node->s2, " . "});
+        out += bd->node->s;
+        continue;
+      }
+      if (bd->kind == PK::Type && bd->node && bd->node->k == A::Builtin && bd->node->l1.empty() &&
+          bd->node->l2.empty() && !bd->node->f1) {
+        out += bd->node->s;
+        continue;
+      }
       const Val *v = bd->kind == PK::Value ? bd->node->val : nullptr;
       if (v && v->k == VK::Bool) {
         out += v->b ? "TRUE" : "FALSE";
@@ -3612,13 +3971,11 @@ class Lowerer : public Obj {
         }
         out += '"';
       } else {
-        refuse(cat(m_, {"the braced actual ", repr_of(a->s, m_), " names dummy ", t.text, ", bound to a ",
-                        pk_name(bd->kind), " that has no single-token spelling; name it instead (X.683 9.7)"}));
+        refuse(cat(m_, {repr_of(raw, m_), " names dummy ", t.text, ", bound to a ", pk_name(bd->kind),
+                        " that has no single-token spelling; name it instead (X.683 9.7)"}));
       }
     }
-    LNode *n = lnode(A::BracedActual, run_.pool);
-    n->s = std::move(out);
-    return n;
+    return out;
   }
 
   // --- state ---------------------------------------------------------------------------------------------------
@@ -3638,6 +3995,7 @@ class Lowerer : public Obj {
   V<Building> building_;
   V<Ty *> forwards_;
   V<Ty *> deferred_choices_;
+  V<S> unapplied_{m_};  // the constraints written on a type still being built, each as its refusal
   V<std::pair<Ty *, bool>> decided_early_;
   NameSet values_in_progress_;
   OMap<PK> dummy_kinds_;
@@ -4080,6 +4438,67 @@ class Census {
 };
 
 // The X.681 useful classes as ast.py's ClassAssignments (`predefined_classes`), and the run's constants.
+// EXTERNAL, EMBEDDED PDV and CHARACTER STRING, as the SEQUENCEs that encode them (pdv.py; X.690 8.17, 8.18, 8.24).
+void prepare_pdvs(Run &run) {
+  Mem *m = run.mem;
+  auto type = [&](TK k, std::string_view name, int universal = 0) {
+    Ty *t = run.pool.make<Ty>(k, m);
+    t->name = name;
+    t->universal = universal;
+    return t;
+  };
+  auto add = [&](Ty *to, std::string_view name, const Ty *kind, int tag = -1, bool ex = false, bool optional = false) {
+    Comp *c = run.pool.make<Comp>(m);
+    c->name = name;
+    c->type = kind;
+    c->has_tag = tag >= 0;
+    if (tag >= 0) c->tag = big_of(tag, m);
+    c->ex = ex;
+    c->optional = optional;
+    to->comps.push_back(c);
+  };
+  auto own = [&](std::string_view name, int universal) {
+    Ty *t = type(TK::Sequence, name);
+    t->tags.push_back(OwnTag{UNIVERSAL, big_of(universal, m), false});
+    return t;
+  };
+  const Ty *oid = type(TK::Primitive, "OBJECT IDENTIFIER", 6), *octets = type(TK::Primitive, "OCTET STRING", 4);
+
+  Ty *syntaxes = type(TK::Sequence, "syntaxes");
+  add(syntaxes, "abstract", oid, 0);
+  add(syntaxes, "transfer", oid, 1);
+  Ty *negotiation = type(TK::Sequence, "context-negotiation");
+  add(negotiation, "presentation-context-id", run.integer, 0);
+  add(negotiation, "transfer-syntax", oid, 1);
+  Ty *identification = type(TK::Choice, "identification");
+  add(identification, "syntaxes", syntaxes, 0);
+  add(identification, "syntax", oid, 1);
+  add(identification, "presentation-context-id", run.integer, 2);
+  add(identification, "context-negotiation", negotiation, 3);
+  add(identification, "transfer-syntax", oid, 4);
+  add(identification, "fixed", type(TK::Primitive, "NULL", 5), 5);
+
+  run.embedded_pdv = own("EMBEDDED PDV", 11);
+  add(run.embedded_pdv, "identification", identification, 0, true);
+  add(run.embedded_pdv, "data-value", octets, 2);
+  run.character_string = own("CHARACTER STRING", 29);
+  add(run.character_string, "identification", identification, 0, true);
+  add(run.character_string, "string-value", octets, 2);
+
+  Ty *any = type(TK::OpenType, "ABSTRACT-SYNTAX.&Type");
+  any->has_field = true;
+  any->field = std::string_view("&Type");
+  Ty *encoding = type(TK::Choice, "encoding");
+  add(encoding, "single-ASN1-type", any, 0, true);
+  add(encoding, "octet-aligned", octets, 1);
+  add(encoding, "arbitrary", type(TK::Primitive, "BIT STRING", 3), 2);
+  run.external = own("EXTERNAL", 8);
+  add(run.external, "direct-reference", oid, -1, false, true);
+  add(run.external, "indirect-reference", run.integer, -1, false, true);
+  add(run.external, "data-value-descriptor", type(TK::Primitive, "ObjectDescriptor", 7), -1, false, true);
+  add(run.external, "encoding", encoding);
+}
+
 void prepare(Run &run) {
   Mem *m = run.mem;
   S text("X681 DEFINITIONS ::= BEGIN\nTYPE-IDENTIFIER ::= ", m);
@@ -4103,6 +4522,7 @@ void prepare(Run &run) {
   run.integer->universal = 2;
   run.integer->name = std::string_view("INTEGER");
   run.null = run.pool.make<Val>(VK::Null, m);
+  prepare_pdvs(run);
 }
 
 }  // namespace
@@ -4137,64 +4557,14 @@ class Der {
     }
     throw asn1_error(m_, std::move(msg));
   }
-  static const char *type_name(const Val *v) {
-    switch (v->k) {
-      case VK::None: return "NoneType";
-      case VK::Bool: return "bool";
-      case VK::Int: return "int";
-      case VK::Str: return "str";
-      case VK::Bytes: return "bytes";
-      case VK::BitStr: return "BitString";
-      case VK::Oid: return "Oid";
-      case VK::RelOid: return "RelativeOid";
-      case VK::Null: return "Asn1Null";
-      case VK::List: return "list";
-      case VK::Tuple: return "tuple";
-      case VK::Dict: return "dict";
-      case VK::Ref: return "ValueReference";
-    }
-    return "object";
-  }
+  static const char *type_name(const Val *v) { return py_type(v); }
 
-  // --- decimal integers -> octets
-  static unsigned divmod_small(S &mag, unsigned d) {  // mag /= d, in place; the remainder
-    unsigned long long rem = 0;
-    S q(mag.get_allocator());
-    for (char c : mag) {
-      rem = rem * 10 + static_cast<unsigned>(c - '0');
-      q.push_back(static_cast<char>('0' + rem / d));
-      rem %= d;
-    }
-    std::size_t lead = 0;
-    while (lead + 1 < q.size() && q[lead] == '0') ++lead;
-    mag.assign(q, lead);
-    return static_cast<unsigned>(rem);
-  }
-  S base256(std::string_view mag_in) {  // big-endian, at least one octet
-    S mag(mag_in, m_), out(m_);
-    do out.insert(out.begin(), static_cast<char>(divmod_small(mag, 256)));
-    while (mag != "0");
-    return out;
-  }
   void base128(S &out, std::string_view mag_in) {  // a subidentifier
     S mag(mag_in, m_), groups(m_);
-    groups.push_back(static_cast<char>(divmod_small(mag, 128)));
-    while (mag != "0") groups.push_back(static_cast<char>(divmod_small(mag, 128) | 0x80));
+    groups.push_back(static_cast<char>(mag_divmod(mag, 128)));
+    while (mag != "0") groups.push_back(static_cast<char>(mag_divmod(mag, 128) | 0x80));
     for (std::size_t k = groups.size(); k-- > 0;) out.push_back(groups[k]);
   }
-  S integer(std::string_view v) {  // X.690 8.3: two's complement in the fewest octets
-    if (!big_neg(v)) {
-      S b = base256(v);
-      if (static_cast<unsigned char>(b[0]) & 0x80) b.insert(b.begin(), '\0');
-      return b;
-    }
-    S mag = big_step(big_mag(v), -1, m_);  // |v| - 1
-    S b = base256(mag);
-    for (char &c : b) c = static_cast<char>(~static_cast<unsigned char>(c));
-    if (!(static_cast<unsigned char>(b[0]) & 0x80)) b.insert(b.begin(), static_cast<char>(0xFF));
-    return b;
-  }
-
   S tlv(const Enc &e) {  // `encode_tlv`
     S out(m_);
     long long n = 0;
@@ -4290,7 +4660,9 @@ class Der {
       case TK::Set: return sequence(t, v);
       case TK::Choice: {
         if (v->k != VK::Tuple || v->items.size() != 2)
-          fail(cat(m_, {t->name, ": value must be an (alternative, value) pair, got ", type_name(v)}));
+          fail(cat(m_, {t->name, ": a CHOICE value must be an (alternative, value) pair, or a mapping of the one "
+                                 "alternative to it; got ",
+                        type_name(v)}));
         const Val *chosen = v->items[0];
         for (const Comp *alt : t->comps)
           if (chosen->k == VK::Str && alt->name == chosen->s) {
@@ -4398,7 +4770,7 @@ class Der {
       bool carried = false;
       for (const Comp *mbr : c->group) {
         const Val *x = get(mbr->name);
-        carried = carried || (x && !(mbr->has_default && py_eq(x, mbr->def)));
+        carried = carried || (x && !holds_default(mbr, x));
       }
       if (!carried) continue;
       for (const Comp *mbr : c->group)
@@ -4412,24 +4784,57 @@ class Der {
                         repr_of(mbr->name, m_), " (X.680 25.1, X.691 19.9)"}));
         }
     }
-    V<S> children(m_);
+    V<Enc> children(m_);
     for (const Flat &f : comps) {
       const Val *item = get(f.c->name);
       if (!item) {
         if (f.optional || f.c->has_default) continue;
         fail(cat(m_, {t->name, ": component ", repr_of(f.c->name, m_), " is mandatory"}));
       }
-      if (f.c->has_default && py_eq(item, f.c->def)) continue;  // X.690 11.5
-      children.push_back(tlv(apply_tag(f.c, encode_type(f.c->type, item))));
+      if (holds_default(f.c, item)) continue;  // X.690 11.5
+      children.push_back(apply_tag(f.c, encode_type(f.c->type, item)));
     }
-    if (t->k == TK::Set) sort_set_of(children);
+    V<std::size_t> order(m_);
+    for (std::size_t k = 0; k < children.size(); ++k) order.push_back(k);
+    if (t->k == TK::Set)  // X.690 10.3: by tag, an untagged CHOICE by its chosen alternative's
+      std::sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j) {
+        const Tag &a = children[i].tag, &b = children[j].tag;
+        if (a.cls != b.cls) return a.cls < b.cls;
+        int by = big_cmp(a.number, b.number);
+        return by ? by < 0 : i < j;
+      });
     S body(m_);
-    for (const S &c : children) body += c;
+    for (std::size_t k : order) body += tlv(children[k]);
     Enc e = prim(t->k == TK::Set ? 17 : 16, std::move(body), true);
     return t->tags.empty() ? std::move(e) : with_own_tags(t, std::move(e));
   }
 
-  // Python's `==` between two values, for X.690 11.5's DEFAULT.
+  // `holds_default`: whether the value is the component's DEFAULT (X.690 11.5) -- DER being canonical, whether their
+  // DER is one.
+  bool holds_default(const Comp *c, const Val *v) {
+    if (!c->has_default) return false;
+    const Val *own = c->def;
+    if (v->k == own->k) {
+      if (v->k == VK::Bool) return v->b == own->b;
+      if (v->k == VK::Int || v->k == VK::Str || v->k == VK::Bytes) return v->s == own->s;
+      if (v->k == VK::List && v->items.size() != own->items.size()) return false;
+    }
+    S want(m_);
+    try {
+      want = encode(c->type, own);
+    } catch (const Crash &x) {  // a type the DER rail does not carry
+      if (!is_asn1_error(x)) throw;
+      return v->k == own->k && py_eq(v, own);
+    }
+    try {
+      return encode(c->type, v) == want;
+    } catch (const Crash &x) {
+      if (!is_asn1_error(x)) throw;
+      return false;  // a value outside its type, for the encoder to refuse
+    }
+  }
+
+  // Python's `==` between two values, for a DEFAULT DER does not carry.
   bool py_eq(const Val *a, const Val *b) {
     if (a == b) return true;
     auto as_int = [&](const Val *x, S &out) {
@@ -4464,6 +4869,10 @@ class Der {
       case VK::Str:
       case VK::Bytes:
       case VK::Ref: return a->s == b->s;
+      case VK::Real: {
+        auto zero = [](const Val *x) { return x->s == "0" || x->s == "-0"; };
+        return zero(a) && zero(b) ? true : a->s != "nan" && a->s == b->s;
+      }
       case VK::BitStr: return a->s == b->s && a->unused == b->unused;
       case VK::List:
         if (a->items.size() != b->items.size()) return false;
@@ -4484,11 +4893,21 @@ class Der {
   }
 
   Enc primitive(const Ty *t, const Val *v) {
-    static constexpr int kStrings[] = {12, 18, 19, 20, 21, 22, 25, 26, 27, 28, 30, 7};
-    bool is_string = std::find(std::begin(kStrings), std::end(kStrings), t->universal) != std::end(kStrings);
-    if (is_string) {
+    int n_type = t->universal;
+    bool iri = n_type == 35 || n_type == 36, is_string = is_restricted_string(n_type);
+    if (is_string || iri) {
       if (v->k != VK::Str) fail(cat(m_, {t->name, ": expected str, got ", type_name(v)}));
-      Enc e = prim(t->universal, string(t->universal, v->s));
+      if (iri) {
+        S problem = iri_violation(n_type, v->s, m_);
+        if (!problem.empty()) fail(std::move(problem));
+      }
+      Enc e = prim(n_type, iri ? S(v->s, m_) : string(n_type, v->s));
+      return t->tags.empty() ? std::move(e) : with_own_tags(t, std::move(e));
+    }
+    if (n_type == 14 || n_type == 23 || n_type == 24 || (n_type >= 31 && n_type <= 34)) {
+      if (v->k != VK::Str)
+        fail(cat(m_, {"UNIVERSAL ", big_of(n_type, m_), ": a time value is a str, not ", type_name(v)}));
+      Enc e = prim(n_type, time_octets(n_type, v->s, m_));
       return t->tags.empty() ? std::move(e) : with_own_tags(t, std::move(e));
     }
     if (t->universal == 5 && v->k != VK::Null) {  // `require_null`
@@ -4497,6 +4916,7 @@ class Der {
       fail(cat(m_, {t->name, ": the value of a NULL is codec.NULL, not ", r,
                     v->k == VK::None ? "; None means an absent component" : ""}));
     }
+    if (t->named_bits && v->k == VK::BitStr && !padding_set(v)) v = trimmed_bits(v, run_.pool);  // X.690 11.2.2
     Enc e = to_tlv(v);
     long long n = -1;
     big_i64(e.tag.number, n);
@@ -4517,7 +4937,8 @@ class Der {
     switch (v->k) {
       case VK::Null: return prim(5, S(m_));
       case VK::Bool: return prim(1, S(v->b ? "\xff" : std::string_view("\0", 1), m_));
-      case VK::Int: return prim(2, integer(v->s));
+      case VK::Int: return prim(2, integer_octets(v->s, m_));
+      case VK::Real: return prim(9, real_octets(v->s, m_));
       case VK::BitStr: {
         S body(m_);
         if (v->s.empty()) {

@@ -453,18 +453,18 @@ def test_canonical_per_refuses_a_present_addition_its_encoder_omits():
     """§19.5 and §19.9 under CANONICAL-PER: the encoder leaves out an addition equal to its
     DEFAULT and a version bracket whose members are all absent or at their defaults
     (`_supplied`), so either, sent anyway, spells the value without it a second way. The
-    root's presence bits were held to that (§18.2's check in `_decode_sequence`); the
-    additions' bitmap was not. BASIC-PER lets a sender keep a DEFAULT (BCIR's BASIC encoder
-    does), so it reads both spellings as the one value."""
+    root's presence bits were held to that (§19.5's check in `_decode_sequence`); the
+    additions' bitmap was not. BASIC-PER lets a sender keep a composite type's DEFAULT (BCIR's
+    BASIC encoder does), so it reads both spellings as the one value."""
     kind = compile_module(
         """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-      V ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255) DEFAULT 5,
+      V ::= SEQUENCE { a INTEGER (0..255), ..., b SEQUENCE OF INTEGER (0..255) DEFAULT {5},
                        [[ c BOOLEAN OPTIONAL, d INTEGER (0..255) DEFAULT 3 ]],
-                       f INTEGER (0..255) DEFAULT 9 }
+                       f CHOICE { g INTEGER (0..255) } DEFAULT g : 9 }
     END""",
         "t.asn1",
     ).module.types["V"]
-    full = {"a": 1, "b": 5, "d": 3, "f": 9}
+    full = {"a": 1, "b": [5], "d": 3, "f": ("g", 9)}
 
     def refused(octets: bytes) -> str:
         try:
@@ -475,7 +475,7 @@ def test_canonical_per_refuses_a_present_addition_its_encoder_omits():
 
     canonical = encode_per(kind, {"a": 1})
     assert decode_per(canonical, kind) == full
-    for value in ({"a": 1, "b": 5}, {"a": 1, "f": 9}):
+    for value in ({"a": 1, "b": [5]}, {"a": 1, "f": ("g", 9)}):
         basic = encode_per(kind, value, rules=PerRules.BASIC)  # the DEFAULT kept, as sent
         assert basic != canonical
         assert decode_per(basic, kind, rules=PerRules.BASIC) == full

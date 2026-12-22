@@ -15,7 +15,7 @@ a foreign artifact enters a system that digests what it stores.
 
 from __future__ import annotations
 
-import re
+from decimal import Decimal
 from enum import Enum
 
 from .der import require_der, to_der
@@ -29,10 +29,13 @@ from .values import (
     decode_null,
     decode_octetstring,
     decode_oid,
+    decode_oid_iri,
     decode_real,
     decode_relative_oid,
+    decode_relative_oid_iri,
     decode_string,
     decode_generalizedtime,
+    decode_time,
     decode_utctime,
     encode_bitstring,
     encode_boolean,
@@ -41,6 +44,7 @@ from .values import (
     encode_oid,
     encode_real,
     encode_string,
+    encode_time,
     encode_utctime,
 )
 
@@ -121,7 +125,7 @@ def to_tlv(value) -> Tlv:
         return Tlv(_universal(Universal.BOOLEAN), encode_boolean(value))
     if isinstance(value, int):
         return Tlv(_universal(Universal.INTEGER), encode_integer(value))
-    if isinstance(value, float):
+    if isinstance(value, (float, Decimal)):
         return Tlv(_universal(Universal.REAL), encode_real(value))
     if isinstance(value, BitString):
         return Tlv(_universal(Universal.BIT_STRING), encode_bitstring(value))
@@ -154,7 +158,27 @@ _PRIMITIVE_ONLY = {
     Universal.NULL: "8.8.1",
     Universal.OBJECT_IDENTIFIER: "8.19.1",
     Universal.RELATIVE_OID: "8.20.1",
+    Universal.OID_IRI: "8.21.1",
+    Universal.RELATIVE_OID_IRI: "8.22.1",
+    Universal.TIME: "8.26.1.1",
+    Universal.DATE: "8.26.2.1",
+    Universal.TIME_OF_DAY: "8.26.3.1",
+    Universal.DATE_TIME: "8.26.4.1",
+    Universal.DURATION: "8.26.5.1",
 }
+
+#: The time types, each a `str` in its value notation; TIME among them to be refused by name.
+_TIME_TYPES = frozenset(
+    {
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
+        Universal.TIME,
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.DURATION,
+    }
+)
 
 
 def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
@@ -166,7 +190,7 @@ def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
     number = tag.number
     clause = _PRIMITIVE_ONLY.get(number)
     if clause is not None and tlv.constructed:
-        # BER too: only a string or a time may be sent constructed. A constructed NULL
+        # BER too: only a string, a UTCTime or a GeneralizedTime may be sent constructed. A NULL
         # (`25 00`, or `a0 00` for `[0] IMPLICIT NULL`) read as NULL under DER -- a second
         # spelling of the one value -- because its empty contents passed 8.8.2; the C twin's
         # value decoders refused the form from the start (bcir_asn1_boolean, _integer, ...).
@@ -196,6 +220,10 @@ def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
         return Oid(decode_oid(tlv.content))
     if number == Universal.RELATIVE_OID:
         return RelativeOid(decode_relative_oid(tlv.content))
+    if number == Universal.OID_IRI:
+        return decode_oid_iri(tlv.content)
+    if number == Universal.RELATIVE_OID_IRI:
+        return decode_relative_oid_iri(tlv.content)
     if number in _TIME_TYPES:
         return decode_time_value(number, tlv, der=der)
     if number == Universal.SEQUENCE:
@@ -210,60 +238,27 @@ def from_tlv(tlv: Tlv, *, strictness: Strictness = Strictness.DER):
         ) from None
 
 
-# --- the time types (X.680 46-47 and 38; X.690 8.25-8.26, 11.7-11.8) -------------------
-
-#: The time types the schema rail carries, each as a `str` in its value notation.
-_TIME_TYPES = frozenset(
-    {
-        Universal.UTC_TIME,
-        Universal.GENERALIZED_TIME,
-        Universal.DATE,
-        Universal.TIME_OF_DAY,
-        Universal.DATE_TIME,
-    }
-)
-
-#: X.680 38.4's three fixed-settings types: the value notation, and where X.690 §8.26 removes
-#: its separators. Their settings are fixed (Basic=Date Date=YMD; Basic=Time Time=HMS; both),
-#: so the notation is rebuilt from the octets exactly, and an encode/decode pair is a bijection.
-_FIXED_TIME = {
-    Universal.DATE: (re.compile(r"(\d{4})-(\d\d)-(\d\d)", re.ASCII), "{}-{}-{}", 8),
-    Universal.TIME_OF_DAY: (re.compile(r"(\d\d):(\d\d):(\d\d)", re.ASCII), "{}:{}:{}", 6),
-    Universal.DATE_TIME: (
-        re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", re.ASCII),
-        "{}-{}-{}T{}:{}:{}",
-        14,
-    ),
-}
-_FIXED_SPLITS = {8: (4, 6), 6: (2, 4), 14: (4, 6, 8, 10, 12)}
+# --- the time types (X.680 46-47 and 38; X.690 8.25-8.26, 11.7-11.9) -------------------
 
 
 def encode_time_value(number: int, value) -> bytes:
     """The contents octets of a time type's value -- the one spelling every canonical rule
-    carries: X.690 §11.8 and §11.7's for UTCTime and GeneralizedTime, §8.26's separator-free
-    form for DATE, TIME-OF-DAY and DATE-TIME. TIME and DURATION, whose value set X.680 §38
-    builds from property settings this model does not carry, are refused by name."""
+    carries: X.690 §11.8 and §11.7's for UTCTime and GeneralizedTime, §8.26's of the notation
+    §11.9.1 makes canonical for DATE, TIME-OF-DAY, DATE-TIME and DURATION. TIME, whose value set
+    X.680 §38 builds from property settings this model does not carry, is refused by name."""
     if not isinstance(value, str):
         raise Asn1Error(f"UNIVERSAL {number}: a time value is a str, not {type(value).__name__}")
     if number == Universal.UTC_TIME:
         return encode_utctime(value)
     if number == Universal.GENERALIZED_TIME:
         return encode_generalizedtime(value)
-    if number in _FIXED_TIME:
-        pattern, _, _ = _FIXED_TIME[number]
-        match = pattern.fullmatch(value)
-        if match is None:
-            raise Asn1Error(f"{Universal(number).name}: {value!r} is not its X.680 38.4 notation")
-        return "".join(match.groups()).encode("ascii")
-    raise Asn1Error(
-        f"{Universal(number).name}: its value set is built from X.680 38 property settings, "
-        f"which the schema rail does not model"
-    )
+    return encode_time(number, value)
 
 
 def decode_time_value(number: int, tlv: Tlv, *, der: bool) -> str:
-    """A time type's value from its encoding. BER may send one constructed (it is an IMPLICIT
-    VisibleString, X.680 46.1/47.1), as segments of OCTET STRING (X.690 8.23.6); DER may not."""
+    """A time type's value from its encoding. BER may send a UTCTime or a GeneralizedTime
+    constructed (each is an IMPLICIT VisibleString, X.680 46.1/47.1), as segments of OCTET STRING
+    (X.690 8.23.6); DER may not. No rule sends the others so (`_PRIMITIVE_ONLY`)."""
     if tlv.constructed:
         if der:
             raise Asn1Error(
@@ -276,19 +271,7 @@ def decode_time_value(number: int, tlv: Tlv, *, der: bool) -> str:
         return decode_utctime(content, der=der)
     if number == Universal.GENERALIZED_TIME:
         return decode_generalizedtime(content, der=der)
-    pattern, shape, width = _FIXED_TIME[number]
-    try:
-        text = content.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise Asn1Error(
-            f"{Universal(number).name} contents are not ASCII: {exc}", tlv.offset
-        ) from exc
-    if len(text) != width or not all("0" <= ch <= "9" for ch in text):
-        raise Asn1Error(
-            f"{Universal(number).name} contents {text!r} are not its X.690 8.26 form", tlv.offset
-        )
-    cuts = (0, *_FIXED_SPLITS[width], width)
-    return shape.format(*(text[a:b] for a, b in zip(cuts, cuts[1:])))
+    return decode_time(number, content, der=der)
 
 
 # --- the public surface --------------------------------------------------------------

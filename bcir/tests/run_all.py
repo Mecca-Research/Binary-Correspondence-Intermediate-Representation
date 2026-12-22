@@ -493,6 +493,7 @@ _MODULES = [
     "bcir.tests.test_certificate_identity",
     "bcir.tests.test_verify_fail_closed",
     "bcir.tests.test_asn1_per_canonical",
+    "bcir.tests.test_asn1_per_fragments",
     "bcir.tests.test_asn1_per_value_model",
     "bcir.tests.test_asn1_objects",
     "bcir.tests.test_asn1_parameterization",

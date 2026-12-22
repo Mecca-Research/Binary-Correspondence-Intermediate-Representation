@@ -257,12 +257,27 @@ def test_every_constraint_form_the_model_represents_parses_with_the_right_bounds
         assert effective_size_constraint(built) == size_bounds, text
 
 
-def test_a_constraint_form_the_model_cannot_represent_leaves_the_type_unconstrained():
-    """The SAFE direction. An unrepresented constraint must not narrow the encoding: the
-    length-prefixed form carries every value the narrow form could, so falling back is
-    lossless on the wire. Narrowing on a guess would not be."""
-    for text in ("(WITH COMPONENTS { a PRESENT })", '(PATTERN "[0-9]#(3)")', "(0..255 EXCEPT 128)"):
-        assert _parse_constraint(text) is None, text
+def test_a_constraint_the_model_does_not_evaluate_is_kept_and_not_seen():
+    """A constraint an encoding rule does not see is kept by its text, because what is around it
+    decides the encoding a peer uses (X.691 10.3.20, 10.3.21): alone it leaves the type
+    unconstrained, beside a SIZE under `^` it leaves the SIZE, and under `|` it leaves nothing.
+    This parser dropped the whole constraint instead, "the safe direction" -- which it is for a
+    codec that talks to itself, and for no other. EXCEPT is not one of these: its base is seen and
+    what it excludes is ignored (10.3.21), so `(0..255 EXCEPT 128)` is one octet."""
+    from bcir.asn1.constraints import Except, Intersection, Union, Unmodelled
+
+    assert (
+        _parse_constraint("(WITH COMPONENTS { a PRESENT })") is None
+    )  # no such type has a visible one
+    pattern = _parse_constraint('(PATTERN "[0-9]#(3)")')
+    assert pattern == Unmodelled('PATTERN "[0-9]#(3)"')
+    assert effective_value_constraint(pattern) == effective_size_constraint(pattern) == (None, None)
+    both = _parse_constraint('(SIZE (1..4) ^ PATTERN "a*")')
+    assert isinstance(both, Intersection) and effective_size_constraint(both) == (1, 4)
+    either = _parse_constraint('(SIZE (1..4) | PATTERN "a*")')
+    assert isinstance(either, Union) and effective_size_constraint(either) == (None, None)
+    without = _parse_constraint("(0..255 EXCEPT 128)")
+    assert isinstance(without, Except) and effective_value_constraint(without) == (0, 255)
 
 
 def test_constraints_survive_the_round_trip_law():
@@ -351,8 +366,10 @@ _ADDITIONS = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   Y ::= INTEGER (0..7, ...)
   S ::= OCTET STRING (SIZE (8, ..., 9..20))
   Bounded{INTEGER:VS} ::= INTEGER (VS)
-  A ::= Bounded{{0..7, ..., 8..255}}
-  B ::= Bounded{{0..7, ..., 8..100}}
+  Holder{T} ::= SEQUENCE { v T }
+  A ::= Holder{INTEGER (0..7, ..., 8..255)}
+  B ::= Holder{INTEGER (0..7, ..., 8..100)}
+  C ::= Bounded{{0..7, ..., 8..255}}
 END"""
 
 
@@ -364,7 +381,8 @@ def test_an_extensible_constraint_keeps_its_additional_set():
     their additions were one. Now the model carries it, the walkers resolve and report the names
     in it, and this version's value set (root and additions) is what `known` answers -- while
     nothing a codec reads moves: the root bounds PER sees, the absent bounds OER sees, and §50.11's
-    serial application, which drops the marker and the additions together."""
+    serial application, which drops the marker and the additions together. A value set used as a
+    contained subtype gives neither to the type built from it (§52.4), so `C` is `0..7`."""
     from bcir.asn1.constraints import (
         ValueReference,
         references,
@@ -381,8 +399,9 @@ def test_an_extensible_constraint_keeps_its_additional_set():
     x, y = t["X"].constraint, t["Y"].constraint
     assert x == Extensible(ValueRange(0, 7), ValueRange(8, 255)), x  # `ub`, resolved
     assert y == Extensible(ValueRange(0, 7)) and x != y
-    assert str(t["A"].constraint) == "(0..7, ..., 8..255)"
-    assert str(t["B"].constraint) == "(0..7, ..., 8..100)"
+    assert str(t["A"].components[0].type.constraint) == "(0..7, ..., 8..255)"
+    assert str(t["B"].components[0].type.constraint) == "(0..7, ..., 8..100)"
+    assert str(t["C"].constraint) == "(0..7)"
     assert t["S"].constraint == Size(Extensible(SingleValue(8), ValueRange(9, 20)))
     assert [x.known(v) for v in (0, 7, 8, 255, 256, -1)] == [True] * 4 + [False] * 2
     assert [y.known(v) for v in (7, 8)] == [True, False]

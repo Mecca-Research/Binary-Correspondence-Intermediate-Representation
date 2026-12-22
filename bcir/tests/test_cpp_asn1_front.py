@@ -12,9 +12,9 @@ What holds it here:
   `BCIR_ASN1_SOURCES`, a directory of fetched `<id>.txt` sources as `tools/asn1/corpus.py --sources` reads, the
   fetched corpus too), the repository's own modules, a list of constructs each named below, modules generated from
   the notation's grammar, token-level mutants of all of them (a module cut short, a token dropped, doubled or
-  replaced by another of the same module) and character-level texts aimed at the lexer. The one declared boundary
-  is the header's: a refusal whose words quote non-ASCII is the oracle's words with Python's escapes of non-ASCII
-  code points undone.
+  replaced by another of the same module) and character-level texts aimed at the lexer. A character outside ASCII is
+  quoted by its escape on both rails (`ascii`, never `repr`, whose choice is the interpreter's Unicode database's), so
+  the words are one text on every host.
 - **The depth bound.** Each nesting form at BCIR_AF_MAX_DEPTH levels read by both; one past it refused by the ABI
   alone (the oracle still reads it); far past it refused by the ABI and by the oracle's RecursionError.
 - **The facade's contracts** run in `test_asn1_front` itself: a worked module and its refusals pinned, every refusal
@@ -29,7 +29,6 @@ import atexit
 import hashlib
 import os
 import random
-import re
 import shutil
 import subprocess
 import tempfile
@@ -102,20 +101,6 @@ def _oracle(text: str, source: str) -> tuple[int, str]:
         return _DEPTH, ""
 
 
-_ESCAPE = re.compile(r"\\x([0-9a-f]{2})|\\u([0-9a-f]{4})|\\U([0-9a-f]{8})")
-
-
-def _unescaped(words: str) -> str:
-    """The oracle's words with each escape Python's `repr` writes for a NON-ASCII code point undone (the declared
-    boundary: whether `repr` escapes one is the interpreter's Unicode database's call)."""
-
-    def back(match: re.Match) -> str:
-        code = int(match.group(1) or match.group(2) or match.group(3), 16)
-        return chr(code) if code >= 0x80 else match.group(0)
-
-    return _ESCAPE.sub(back, words)
-
-
 def _answers(exe: str, tmp: str, cases: list[tuple[str, str]]) -> list[tuple[int, str]]:
     path = os.path.join(tmp, "cases.txt")
     # LF on every host: the driver reads octets, and a text-mode write on Windows ends each line CRLF
@@ -142,14 +127,10 @@ def _parity(exe: str, tmp: str, cases: list[tuple[str, str]]) -> dict[int, int]:
     a corpus to reading as well as refusing)."""
     got = _answers(exe, tmp, cases)
     seen: dict[int, int] = {}
-    boundary = 0
     for (source, text), (status, words) in zip(cases, got):
         want = _oracle(text, source)
         seen[want[0]] = seen.get(want[0], 0) + 1
         if (status, words) == want:
-            continue
-        if status == want[0] == _SYNTAX and words == _unescaped(want[1]):
-            boundary += 1
             continue
         raise AssertionError(
             f"{source}: the C++ front end answered {status} {words[:400]!r}, the oracle {want[0]} {want[1][:400]!r}"

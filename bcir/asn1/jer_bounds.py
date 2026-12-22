@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from .codec import NULL, BitString
 from .values import clear_padding
-from .constraints import root_alphabet, root_size_bounds, root_value_bounds
+from .constraints import root_size_bounds, root_value_bounds, type_alphabet
 from .schema import (
     Choice,
     OpenType,
@@ -105,13 +105,8 @@ def _repertoire_max(universal: int) -> tuple[int, str] | None:
 
 def _string_char(kind: Primitive) -> tuple[int, str] | None:
     """(the longest one-character spelling a value of `kind` can contain, that character)."""
-    alphabet = root_alphabet(kind.constraint)
+    alphabet = type_alphabet(kind.universal, kind.constraint)
     if alphabet is not None:
-        if kind.universal in _FIXED:
-            alphabet = alphabet & _FIXED[kind.universal]
-        elif kind.universal in _RANGES:
-            low, high = _RANGES[kind.universal]
-            alphabet = frozenset(c for c in alphabet if low <= ord(c) <= high)
         if not alphabet:
             return None
         best = max(sorted(alphabet), key=char_octets)
@@ -199,9 +194,7 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
     if u == Universal.NULL:
         return 4, NULL
     if u == Universal.ENUMERATED:
-        names = [n for n, _v in (kind.enumeration or ())] + [
-            n for n, _v in (kind.enum_extension or ())
-        ]
+        names = [name for name, _number in kind.enum_items()]
         if not names:
             return None
         best = max(names, key=len)

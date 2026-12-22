@@ -25,6 +25,8 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 
+from .pdv import refuse_pdv
+from .per_time import TIME_ENCODINGS
 from .tags import Asn1Error, Universal
 
 #: The rules laid out, and the name each goes by in a selection certificate.
@@ -139,6 +141,10 @@ class _Walk:
         index = len(self.rows)
         self.rows.append(None)  # placeholder: the row is written once its children are known
         if isinstance(kind, (Sequence, Set)):
+            if self.rule == "coer":
+                from .oer import _UNBUILT
+
+                refuse_pdv(kind, _UNBUILT)
             low, high, form = self._sequence(kind, path, depth, stack)
         elif isinstance(kind, Choice):
             low, high, form = self._choice(kind, path, depth, stack)
@@ -224,6 +230,15 @@ class _Walk:
             )
         if u == Universal.REAL:
             return 8, None, "a length, then X.690's contents octets"
+        later = u in TIME_ENCODINGS or u in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI)
+        if later and self.rule == "coer":
+            raise Asn1Error(f"no OER encoding of {Universal(u).name.replace('_', '-')} here")
+        if u in TIME_ENCODINGS:
+            low, high = _Walk(self.rule).node(TIME_ENCODINGS[u], "", 0)
+            return low, high, "a SEQUENCE of small integers (X.691 32)"
+        if later:
+            least = 16 if u == Universal.OID_IRI else 8
+            return 8 + least, None, "a length, then X.690's contents octets (X.691 26, 27)"
         return self._characters(kind)
 
     def _integer(self, kind):
@@ -292,7 +307,14 @@ class _Walk:
     def _characters(self, kind):
         from .cgen import _CGEN_STRINGS
         from .oer import _fixed_size
-        from .per import PerVariant, _alphabet_of, _size_bounds, _size_root, char_bits_for
+        from .per import (
+            PerVariant,
+            _alphabet_of,
+            _size_bounds,
+            _size_root,
+            char_bits_for,
+            characters_aligned,
+        )
 
         u = int(kind.universal)
         width = _CGEN_STRINGS.get(u, 0)
@@ -318,10 +340,13 @@ class _Walk:
         b, _fwd, _back = char_bits_for(u, _alphabet_of(kind), variant)
         if high is not None and low == high and not ext:
             size = low * b
-            pad = 0 if size <= 16 else self._pad()
+            pad = self._pad() if characters_aligned(low, high, b) else 0
             return size, size + pad, f"{low} characters of {b} bits, no length (X.691 30.5.6)"
         lo, hi = self._length(low, high, ext)
-        top = None if hi is None or root_high is None else hi + self._pad() + root_high * b
+        # an extensible SIZE's own characters outside its root are aligned (30.4), so the most a
+        # root value takes is by the root's bounds and the most the type takes is unbounded
+        pad = self._pad() if characters_aligned(low, high, b) else 0
+        top = None if hi is None or root_high is None else hi + pad + root_high * b
         return lo + low * b, top, f"a length, then {b}-bit characters (X.691 30.5.7)"
 
     def _open(self):

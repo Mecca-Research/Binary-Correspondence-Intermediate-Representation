@@ -37,9 +37,9 @@ def _harness():
     return compare
 
 
-def _value(t, rng: random.Random, depth: int = 0):
+def _value(t, rng: random.Random, letters: str = "ab-Zé☃𝄞"):
     """A random value of `t`: every list 0 to 3 long, every option either way, the integer ranges'
-    ends now and then, f32 a binary32 value, strings with non-ASCII characters."""
+    ends now and then, f32 a binary32 value, strings of `letters`, non-ASCII ones among them."""
     if isinstance(t, schema.Scalar):
         if t.name == "bool":
             return rng.random() < 0.5
@@ -56,20 +56,63 @@ def _value(t, rng: random.Random, depth: int = 0):
         low, high = schema.SCALARS[t.name][1]
         return rng.choice((low, high, 0 if low <= 0 else low, rng.randint(low, high)))
     if isinstance(t, schema.Text):
-        return "".join(rng.choice("ab-Zé☃𝄞") for _ in range(rng.randrange(4)))
+        return "".join(rng.choice(letters) for _ in range(rng.randrange(4)))
     if isinstance(t, schema.Octets):
         return bytes(rng.getrandbits(8) for _ in range(rng.randrange(5)))
     if isinstance(t, schema.List):
-        return [_value(t.of, rng, depth + 1) for _ in range(rng.randrange(4))]
+        return [_value(t.of, rng, letters) for _ in range(rng.randrange(4))]
     if isinstance(t, schema.Opt):
-        return _value(t.of, rng, depth + 1) if rng.random() < 0.5 else None
+        return _value(t.of, rng, letters) if rng.random() < 0.5 else None
     if isinstance(t, schema.Array):
-        return [_value(t.of, rng, depth + 1) for _ in range(t.n)]
+        return [_value(t.of, rng, letters) for _ in range(t.n)]
     if isinstance(t, schema.Struct):
-        return {name: _value(f, rng, depth + 1) for name, f in t.fields}
+        return {name: _value(f, rng, letters) for name, f in t.fields}
     if isinstance(t, schema.Enum):
         return rng.randrange(len(t.variants))
     raise TypeError(t)
+
+
+def _bcir_drivers(tmp: str, name: str, rules: tuple, bounds: dict | None = None) -> list[str]:
+    """BCIR's driver for dataset `name` on each of `rules` (`drivers.BCIR_RULES`), built in `tmp`: one
+    codec, compiled once, whose rule the driver picks; with `bounds`, over the bounded twin."""
+    runtime = os.path.join(_ROOT, "runtime", "c")
+    text, files = drivers.bcir_source(name, bounds=bounds)
+    links = files.pop("links")
+    for fname, body in {"driver.c": text, **files}.items():
+        with open(os.path.join(tmp, fname), "w", newline="\n") as fh:
+            fh.write(body)
+    flags = [
+        _CC,
+        "-O1",
+        "-std=c11",
+        "-D_POSIX_C_SOURCE=200809L",
+        "-I",
+        _COMPARE,
+        "-I",
+        tmp,
+        "-I",
+        runtime,
+    ]
+
+    def build(*args) -> None:
+        built = subprocess.run([*flags, *args], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr[-2000:]
+
+    codec = os.path.join(tmp, "b_codec.o")
+    build("-c", os.path.join(tmp, "b_codec.c"), "-o", codec)
+    out = []
+    for rule in rules:
+        out.append(os.path.join(tmp, rule))
+        build(f"-DBCIR_RULE={drivers.BCIR_RULES.index(rule)}", os.path.join(tmp, "driver.c"), codec,
+              *[os.path.join(runtime, u) for u in links], "-o", out[-1])  # fmt: skip
+    return out
+
+
+def _call(exe: str, *args, refused: bool = False) -> dict:
+    """What a driver answers one command with, its last line; `refused`, a run it must fail."""
+    done = subprocess.run([exe, *args], capture_output=True, text=True, timeout=120)
+    assert (done.returncode != 0) == refused, done.stdout + done.stderr
+    return json.loads(done.stdout.splitlines()[-1])
 
 
 def _every_root() -> dict:
@@ -225,10 +268,13 @@ def test_a_claim_needs_every_condition_of_section_4_3():
     for what, rows in cases.items():
         sentence, why = stats.claim(rows, "log", "protobuf", "decode")
         assert sentence is None and why, what
-    sizes = [row("x86-64", "bcir-smaller", metric="size", whole=False)]
+    sizes = [row(h, "bcir-smaller", metric="size", whole=False) for h in stats.HOST_CLASSES]
     assert stats.claim(sizes, "log", "protobuf", "size")[0].endswith(
         "smaller than protobuf by size."
     )
+    # a size too: the sentence names both host classes, and a comparator built for one of them
+    # (asn1scc) has shown nothing on the other
+    assert stats.claim(sizes[:1], "log", "protobuf", "size") == (None, "no row on aarch64")
 
 
 def test_every_comparators_schema_and_driver_is_emitted_for_every_dataset():
@@ -258,6 +304,68 @@ def test_every_comparators_schema_and_driver_is_emitted_for_every_dataset():
         for reader in ("yyjson", "simdjson"):
             assert "jr_f_" in drivers.json_source(name, reader)[0]
         assert "asn_decode" in drivers.asn1c_source(name)[0]
+        assert "_Encode(&V, &bs, &err, TRUE)" in drivers.asn1scc_source(name)[0]
+
+
+def test_the_bounded_twin_holds_every_list_and_text_to_what_the_dataset_holds():
+    """asn1scc allocates every value statically, so it and BCIR compile one bounded module of a
+    dataset (`idl.asn1_bounds`): each list and text no longer than the dataset's longest, text as
+    IA5String. BCIR's driver over it writes the oracle's octets and reaches the dataset's fold and
+    tape, and a value past a bound does not encode; text IA5String cannot hold has no twin."""
+    from bcir.asn1 import per
+    from bcir.frontends.asn1 import compile_module
+
+    for name in ("log", "minecraft_savedata", "mesh"):
+        root = schema.root(name)
+        value = next(
+            v
+            for seed in range(100)
+            for v in [_value(root, random.Random(f"twin-{name}-{seed}"), "ab-Z")]
+            if all(v[f] for f, t in root.fields if isinstance(t, schema.List))
+        )
+        bounds = idl.asn1_bounds(root, value)
+        module = idl.asn1("RSB", root, bounds=bounds)
+        assert "UTF8String" not in module and "SEQUENCE OF" not in module, module
+        assert all(f"(SIZE (0..{n}))" in module for n in bounds.values()), module
+        for fname, ft in root.fields:  # the root's own lists: exactly as long as the value's
+            if isinstance(ft, schema.List):
+                stem = root.name + idl.asn1_name(fname)[:1].upper() + idl.asn1_name(fname)[1:]
+                assert bounds[f"{stem}List"] == len(value[fname]), (name, bounds)
+        plain = idl.asn1("RSB", root, bounds=bounds, plain_real=True)
+        assert "F32 ::= REAL\n" in plain and "WITH COMPONENTS" not in plain
+        kind = compile_module(module, f"{name}.asn1").module.types[root.name]
+        want = per.encode_per(kind, idl.asn1_value(root, value))
+        assert want == per.encode_per(
+            compile_module(plain, "p.asn1").module.types[root.name], idl.asn1_value(root, value)
+        ), name  # no PER encoding sees the constraint asn1scc's parser does not read
+        if _CC is None or not os.path.isfile(os.path.join(_COMPARE, "driver.h")):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            (exe,) = _bcir_drivers(tmp, name, ("uper",), bounds)
+            tape, enc, back = (os.path.join(tmp, n) for n in ("v.tape", "enc", "back"))
+            with open(tape, "wb") as fh:
+                fh.write(schema.write(root, value))
+            assert _call(exe, "encode", tape, enc, "1", "1")["codec"] == "bcir-uper-bounded"
+            assert open(enc, "rb").read() == want, name
+            assert _call(exe, "verify", enc, back)["fold"] == schema.fold(root, value)
+            assert open(back, "rb").read() == open(tape, "rb").read()
+            longest = next(f for f, t in root.fields if isinstance(t, schema.List))
+            with open(tape, "wb") as fh:
+                fh.write(schema.write(root, dict(value, **{longest: value[longest] * 2})))
+            assert "error" in _call(exe, "encode", tape, enc, "1", "1", refused=True), name
+    root = schema.root("log")
+    for text, fits in (("ab-Z\x7f", True), ("é", False), ("a\0b", False)):
+        value = _value(root, random.Random(5), "a")
+        value["logs"] = [
+            dict(_value(schema.root("log").fields[0][1].of, random.Random(1), "a"), identity=text)
+        ]
+        assert idl.ascii_text(root, value) == fits, text
+    try:
+        idl.asn1("RSB", root, refine={("Log", "size"): (0, 1)}, bounds={})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a module was both refined and bounded")
 
 
 def test_asn1cs_pointer_members_are_read_from_its_headers():
@@ -277,58 +385,50 @@ def test_asn1cs_pointer_members_are_read_from_its_headers():
     assert "x->e1 = dr_alloc(1, sizeof *x->e1);" in text
 
 
-def test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets():
-    """BCIR's driver, compiled on random values of four datasets (a JSON corpus's among them) under
-    COER and UPER: the encoding it writes is the oracle's octet for octet, and decoding it reaches
-    the value's fold and writes back its tape -- the two checks every comparator's row must pass
-    in CI."""
+def _hold_driver(name: str) -> None:
+    """BCIR's driver for `name`, compiled, on a random value under COER and UPER: the encoding it
+    writes is the oracle's octet for octet, and decoding it reaches the value's fold and writes back
+    its tape."""
     if _CC is None or not os.path.isfile(os.path.join(_COMPARE, "driver.h")):
         return
     from bcir.asn1 import per
     from bcir.asn1.oer import encode_oer
     from bcir.frontends.asn1 import compile_module
 
-    runtime = os.path.join(_ROOT, "runtime", "c")
-    for name in ("log", "minecraft_savedata", "mk48", "twitter"):
-        root = schema.root(name)
-        kind = compile_module(idl.asn1("RSB", root), f"{name}.asn1").module.types[root.name]
-        text, files = drivers.bcir_source(name)
-        links = files.pop("links")
-        with tempfile.TemporaryDirectory() as tmp:
-            for fname, body in {"driver.c": text, **files}.items():
-                with open(os.path.join(tmp, fname), "w", newline="\n") as fh:
-                    fh.write(body)
-            value = _value(root, random.Random(f"bcir-{name}"))
-            tape = os.path.join(tmp, "v.tape")
-            with open(tape, "wb") as fh:
-                fh.write(schema.write(root, value))
-            want = schema.fold(root, value)
-            oracle = {
-                0: encode_oer(kind, idl.asn1_value(root, value)),
-                1: per.encode_per(kind, idl.asn1_value(root, value)),
-            }
-            for rule in (0, 1):
-                exe = os.path.join(tmp, f"d{rule}")
-                cmd = [_CC, "-O1", "-std=c11", f"-DBCIR_RULE={rule}", "-D_POSIX_C_SOURCE=200809L", "-I", _COMPARE,
-                       "-I", tmp, "-I", runtime, os.path.join(tmp, "driver.c"), os.path.join(tmp, "b_codec.c"),
-                       *[os.path.join(runtime, u) for u in links], "-o", exe]  # fmt: skip
-                built = subprocess.run(cmd, capture_output=True, text=True)
-                assert built.returncode == 0, built.stderr[-2000:]
-                enc = os.path.join(tmp, f"e{rule}")
+    root = schema.root(name)
+    kind = compile_module(idl.asn1("RSB", root), f"{name}.asn1").module.types[root.name]
+    value = _value(root, random.Random(f"bcir-{name}"))
+    want = schema.fold(root, value)
+    oracle = {
+        "coer": encode_oer(kind, idl.asn1_value(root, value)),
+        "uper": per.encode_per(kind, idl.asn1_value(root, value)),
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        tape, enc, back = (os.path.join(tmp, n) for n in ("v.tape", "enc", "back"))
+        with open(tape, "wb") as fh:
+            fh.write(schema.write(root, value))
+        for rule, exe in zip(oracle, _bcir_drivers(tmp, name, tuple(oracle))):
+            assert _call(exe, "encode", tape, enc, "3", "2")["size"] == len(oracle[rule])
+            assert open(enc, "rb").read() == oracle[rule], (name, rule)
+            assert _call(exe, "verify", enc, back)["fold"] == want
+            assert open(back, "rb").read() == open(tape, "rb").read()
+            assert _call(exe, "decode", enc, "3", "2")["fold"] == want
+            assert _call(exe, "process", enc, "2")["fold"] == want
+            if name in schema.SELECT:  # IF-9's selected-field access: one field of each element
+                got = _call(exe, "select", enc, "2")["fold"]
+                assert got == schema.select_fold(name, value), name
 
-                def call(*args, exe=exe):
-                    done = subprocess.run([exe, *args], capture_output=True, text=True, timeout=120)
-                    assert done.returncode == 0, done.stdout + done.stderr
-                    return json.loads(done.stdout.splitlines()[-1])
 
-                assert call("encode", tape, enc, "3", "2")["size"] == len(oracle[rule])
-                assert open(enc, "rb").read() == oracle[rule], (name, rule)
-                assert call("verify", enc, os.path.join(tmp, "back"))["fold"] == want
-                assert open(os.path.join(tmp, "back"), "rb").read() == open(tape, "rb").read()
-                assert call("decode", enc, "3", "2")["fold"] == want
-                assert call("process", enc, "2")["fold"] == want
-                if name in schema.SELECT:  # IF-9's selected-field access: one field of each element
-                    assert call("select", enc, "2")["fold"] == schema.select_fold(name, value), name
+def test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets():
+    """BCIR's driver on three of the benchmark's datasets (`_hold_driver`): the two checks every
+    comparator's row must pass in CI, held here against the oracle's octets too."""
+    for name in ("log", "minecraft_savedata", "mk48"):
+        _hold_driver(name)
+
+
+def test_the_bcir_driver_over_a_json_contract_reproduces_the_same():
+    """... and on a JSON corpus's contract, the widest of the harness's schemas."""
+    _hold_driver("twitter")
 
 
 def test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk():
@@ -363,62 +463,104 @@ def test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_wa
 def test_the_harness_holds_the_census_and_its_floors():
     """`compare.verdict` over made-up reports: a refusal outside the census, a census entry no codec
     refuses any more, a row that decoded other values, and a run short of its floors each fail or
-    are vacuous; an absent comparator is a skip, and with `--require-comparators` a failure."""
+    are vacuous; an absent comparator is a skip, and with `--require-comparators` a failure. The
+    floors are exactly what a complete run examines, on each host class."""
     compare = _harness()
     if compare is None:
         return
 
-    def good():
-        rows = [{"dataset": d, "codec": c, "same_work": True, "timing": {"decode_process": {}}}
-                for d in compare.TAPES for c in compare.CODECS if (d, c) not in compare.CENSUS]  # fmt: skip
-        rows += [{"dataset": d, "codec": c, "same_work": True, "timing": {"decode_process": {}}}
-                 for d, codecs in compare.WORKLOADS.items() for c in codecs]  # fmt: skip
-        for row in rows:
-            twin = "bcir-" + row["codec"][6:]
-            if row["codec"].startswith("asn1c-") and (row["dataset"], twin) not in compare.CENSUS:
-                row["octets_equal"] = True
-            if row["dataset"] in schema.SELECT and row["codec"] in compare.SELECTS:
-                row["select_same"] = True
-                row["timing"]["select_process"] = {"ratio": [1.0, 1.0, 1.0], "aa": [1.0, 1.0, 1.0],
-                                                   "verdict": "unresolved"}  # fmt: skip
-        refused = [
-            {"dataset": d, "codec": c, "reason": "encode status 5"} for d, c in compare.CENSUS
-        ]
-        return {"rows": rows, "refused": refused, "unavailable": []}
+    x64, arm = ("x86_64", "Linux"), ("aarch64", "Linux")
 
-    assert compare.verdict(good(), True) == ("PASS", [])
-    report = good()
-    report["refused"].append({"dataset": "log", "codec": "protobuf", "reason": "x"})
-    assert compare.verdict(report, True)[0] == "FAIL"
-    report = good()
-    report["refused"] = [
-        r for r in report["refused"] if (r["dataset"], r["codec"]) != ("mesh", "bcir-aper")
-    ]
-    report["rows"].append({"dataset": "mesh", "codec": "bcir-aper", "same_work": True})
-    assert compare.verdict(report, True)[0] == "FAIL"
-    report = good()
-    report["rows"][0]["same_work"] = False
-    assert compare.verdict(report, True)[0] == "FAIL"
-    report = good()  # a selected field other than the schema's: no row
-    next(r for r in report["rows"] if r.get("select_same"))["select_same"] = False
-    assert compare.verdict(report, True)[0] == "FAIL"
-    report = good()  # fewer selections than the floor: vacuous
-    for r in report["rows"]:
-        r["timing"].pop("select_process", None)
-    assert compare.verdict(report, True)[0] == "INVALID-VACUOUS"
-    report = good()
-    report["rows"] = report["rows"][:10]
-    assert compare.verdict(report, True)[0] == "INVALID-VACUOUS"
-    report = good()
-    next(r for r in report["rows"] if "octets_equal" in r)["octets_equal"] = False
-    assert compare.verdict(report, True)[0] == "FAIL"  # asn1c's canonical octets are BCIR's
-    assert any(
-        line.startswith("row ") and "octets_equal=True" in line for line in compare.table(good())
+    def good(host=x64):
+        every = [
+            (d, c) for d in compare.TAPES for c in compare.CODECS if c not in compare.WORKLOAD_ONLY
+        ]
+        every += [(d, c) for d, codecs in compare.WORKLOADS.items() for c in codecs]
+        away = compare.excluded_here(host)
+        report = {"rows": [], "refused": [], "unavailable": [], "excluded": []}
+        references = {"s1ap": "bcir-aper", "certs": "bcir-der"}
+        for d, c in every:
+            if set(compare.CODECS[c]) & away:
+                report["excluded"].append({"dataset": d, "codec": c, "host": sorted(away)})
+                continue
+            if (d, c) in compare.CENSUS:
+                report["refused"].append({"dataset": d, "codec": c, "reason": "encode status 5"})
+                continue
+            row = {"dataset": d, "codec": c, "same_work": True, "timing": {}}
+            if c != references.get(d, "bcir-coer") and c not in compare.BOUNDED:
+                row["timing"]["decode_process"] = {}
+                if d in schema.SELECT and c in compare.SELECTS:
+                    row["select_same"] = True
+                    row["timing"]["select_process"] = {"ratio": [1.0, 1.0, 1.0], "aa": [1.0, 1.0, 1.0],
+                                                       "verdict": "unresolved"}  # fmt: skip
+            if (
+                c in compare.TWINS
+                and (d, compare.TWINS[c]) in every
+                and (d, compare.TWINS[c]) not in compare.CENSUS
+            ):
+                row["octets_equal"] = (d, c) not in compare.SPELLINGS
+                if not row["octets_equal"]:
+                    row.update(reads_ours=True, refuses_theirs=3)
+            report["rows"].append(row)
+        return report
+
+    def fails(change, host=x64, want="FAIL"):
+        report = good(host)
+        change(report)
+        got = compare.verdict(report, True, host)
+        assert got[0] == want, got
+        return got[1]
+
+    def one(report, codec, dataset=None):
+        return next(
+            r for r in report["rows"] if r["codec"] == codec and dataset in (None, r["dataset"])
+        )
+
+    for host in (x64, arm):
+        report = good(host)
+        assert compare.verdict(report, True, host) == ("PASS", []), host
+        floors = compare.floors(compare.excluded_here(host))
+        assert {k: report["counts"][k] for k in floors} == floors, host
+    assert compare.excluded_here(x64) == frozenset() and compare.excluded_here(arm) == {"asn1scc"}
+    # an x86-64 run that left asn1scc out is short of a comparator that runs there, not excused
+    report = good(arm)
+    assert compare.verdict(report, True, x64)[0] == "FAIL"
+
+    fails(lambda r: r["refused"].append({"dataset": "log", "codec": "protobuf", "reason": "x"}))
+
+    def answered(report):  # a census entry whose codec refuses no more
+        gone = report["refused"].pop()
+        report["rows"].append(
+            {"dataset": gone["dataset"], "codec": gone["codec"], "same_work": True}
+        )
+
+    fails(answered)
+    fails(lambda r: r["rows"][0].update(same_work=False))
+    # a selected field other than the schema's: no row
+    fails(lambda r: next(x for x in r["rows"] if x.get("select_same")).update(select_same=False))
+    # fewer selections than the floor: vacuous
+    fails(
+        lambda r: [x["timing"].pop("select_process", None) for x in r["rows"]],
+        want="INVALID-VACUOUS",
     )
+    fails(lambda r: r.update(rows=r["rows"][:10]), want="INVALID-VACUOUS")
+    fails(lambda r: r["rows"].remove(one(r, "protobuf")), want="INVALID-VACUOUS")  # one row short
+
+    # another ASN.1 compiler's canonical octets are BCIR's, but where the spellings census says how
+    # they differ; there the comparator reads BCIR's octets, and BCIR refuses the second spelling
+    fails(lambda r: one(r, "asn1c-coer").update(octets_equal=False))
+    fails(lambda r: one(r, "asn1scc-uper", "log").update(octets_equal=False))
+    fails(lambda r: one(r, "asn1scc-uper", "mesh").update(octets_equal=True))
+    fails(lambda r: one(r, "asn1scc-uper", "mesh").update(reads_ours=False))
+    fails(lambda r: one(r, "asn1scc-uper", "mesh").update(refuses_theirs=None))
+    lines = compare.table(good(arm)) + compare.table(good())
+    assert any(ln.startswith("row ") and "octets_equal=True" in ln for ln in lines)
+    assert any("asn1scc-uper" in ln and "reads_ours=True refused_with=3" in ln for ln in lines)
+    assert "excluded mesh asn1scc-uper host-only asn1scc" in lines
     report = good()
     report["unavailable"] = [{"dataset": "log", "codec": "capnp", "missing": ["capnproto"]}]
-    assert compare.verdict(report, False)[0] == "UNAVAILABLE-SKIPPED"
-    assert compare.verdict(report, True)[0] == "FAIL"
+    assert compare.verdict(report, False, x64)[0] == "UNAVAILABLE-SKIPPED"
+    assert compare.verdict(report, True, x64)[0] == "FAIL"
 
 
 def test_the_harness_measures_only_the_tapes_it_pins():
@@ -564,6 +706,30 @@ def test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve():
     assert "| d | bcir-uper | 101 |" in text  # ... where it is a row
     assert "the workload was not timed as a whole process" in table  # every encode row
     assert "Refused: d / proto-x" in text
+
+
+def test_a_comparator_released_for_one_host_class_has_rows_and_carries_no_claim():
+    """asn1scc's release runs on x86-64 only: its rows are in the record, paired with BCIR's codec
+    over the same bounded module, saying how each side reads the other's octets where a REAL is
+    spelled otherwise; aarch64's part says it did not run, and no claim names it, by size or time."""
+    claims = _claims()
+    if claims is None:
+        return
+    ours = ("d", "bcir-uper-bounded", 100, "bcir-uper-bounded", "", "")
+    x64 = _log([ours]) + (
+        "row d asn1scc-uper size=140 same=True octets_equal=False ref=bcir-uper-bounded"
+        " reads_ours=True refused_with=3 decode_process=3.0[2.9,3.1] aa=[0.99,1.01] bcir-faster\n"
+    )
+    arm = _log([ours]) + "excluded d asn1scc-uper host-only asn1scc\n"
+    hosts = {"x86-64": claims.parse(x64), "aarch64": claims.parse(arm)}
+    assert hosts["aarch64"]["excluded"] == [{"dataset": "d", "codec": "asn1scc-uper"}]
+    text = claims.record(hosts, {"x86-64": "x.log", "aarch64": "a.log"})
+    assert "None: no row met every condition of §4.3." in text.split("## Claims")[1]
+    for metric, verdict in (("size", "bcir-smaller"), ("decode", "bcir-faster")):
+        assert f"| d | asn1scc-uper | {metric} | {verdict} | - | no row on aarch64 |" in text, text
+    assert "yes, octets DIFFER: it reads BCIR's, and BCIR refuses its own (status 3)" in text
+    assert text.count("Not run on this host class: d / asn1scc-uper") == 1
+    assert claims.only(hosts["aarch64"], {"e"})["excluded"] == []
 
 
 def test_selected_field_access_is_a_whole_process_metric_with_its_losses_in_the_table():

@@ -235,11 +235,12 @@ def _present(member, reader: _Reader, *, omit_default: bool) -> bool:
     """Read a component's presence octet and apply the candidate's DEFAULT rule.
 
     X.690 §11.5 forbids DER an encoding for a component whose value equals its default;
-    X.696 §31.9 and X.697's CJER say the same, and X.691 §19.5 says it for CANONICAL-PER.
-    **Plain BER and BASIC-PER do not** — they leave it to the sender, which is precisely the
-    implementation freedom the canonical rules exist to remove. So this is not a property of
-    the value and cannot live in the format-neutral stream; every candidate asks it
-    separately, and `omit_default` is which answer this one gives.
+    X.696 §31.9 and X.697's CJER say the same, and X.691 §19.5 says it for CANONICAL-PER and,
+    of a simple type's value, for BASIC-PER. **Plain BER does not**, nor BASIC-PER of a
+    composite type's — they leave it to the sender, which is precisely the implementation
+    freedom the canonical rules exist to remove. So this is not a property of the value and
+    cannot live in the format-neutral stream; every candidate asks it separately, and
+    `omit_default` is which answer this one gives.
 
     When the rule applies and the value matches, the component's octets are *consumed and
     discarded*: the stream still describes it, and leaving it unread would leave a suffix
@@ -249,8 +250,8 @@ def _present(member, reader: _Reader, *, omit_default: bool) -> bool:
         return True
     if not reader.u8():
         return False
-    if not (omit_default and member.has_default and member.default_stream):
-        return True
+    if not (omit_default and member.has_default):
+        return True  # a DEFAULT of no stream octets, NULL's or an empty SEQUENCE's, is one too
     start = reader.at
     _skip_node(member.node, reader)
     if reader.data[start : reader.at] == member.default_stream:
@@ -428,7 +429,7 @@ def _emit_jer(node: EncodeNode, reader: _Reader) -> str:
         # with `integer` emitted `4` where the standard requires `"red"`: a document a JER
         # decoder cannot map back to any enumeration item.
         value = int.from_bytes(reader.take(reader.u8()), "big", signed=True)
-        for name, number in node.enumeration:
+        for name, number in node.enumeration + node.additions:
             if number == value:
                 return _json_string(name)
         raise Asn1Error(
@@ -791,6 +792,7 @@ def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
     from .per import (
         _64K,
         _encode_constrained,
+        _encode_normally_small,
         _encode_integer_root,
         _encode_length_and_payload,
         _KNOWN_MULTIPLIER,
@@ -823,6 +825,11 @@ def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
         # value and not its identifier. Three rules, three different readings of one field.
         numbers = sorted({number for _name, number in node.enumeration})
         if value not in numbers:
+            added = [number for _name, number in node.additions]
+            if value in added:  # §14.3: its index among the additions, normally small (§11.6)
+                writer.put_bit(1)
+                _encode_normally_small(writer, added.index(value))
+                return
             raise Asn1Error(f"{value} is not an enumeration value of this type (X.691 §14.1)")
         if node.extensible:
             writer.put_bit(0)  # §14.3
@@ -877,9 +884,11 @@ def _emit_per(node: EncodeNode, reader: _Reader, writer, rules) -> None:
         for _ in optional:
             writer.put_bit(0)
         for member in node.members:
-            # §19.5 is CANONICAL-PER's, and matches what `_present` already decides for the
-            # canonical X.690/OER rows; BASIC-PER leaves the sender free.
-            here = _present(member, reader, omit_default=_per_canonical(rules))
+            # §19.5: a value equal to its DEFAULT is left out, as `_present` already decides for
+            # the canonical X.690/OER rows. BASIC-PER leaves the sender free with a composite
+            # type's (§3.7.5), and only with that.
+            simple = member.node.kind not in ("sequence", "sequence-of", "choice")
+            here = _present(member, reader, omit_default=simple or _per_canonical(rules))
             if member.optional or member.has_default:
                 if here:
                     writer.bits[bitmap_at + seen] = 1
@@ -985,7 +994,14 @@ def _per_octets(writer, node: EncodeNode, data: bytes) -> None:
 
 def _per_known_multiplier(writer, node: EncodeNode, text: str) -> None:
     """§30.5: one of the known-multiplier character types."""
-    from .per import _64K, _encode_length_and_payload, char_bits_for, char_code, default_alphabet
+    from .per import (
+        _64K,
+        _encode_length_and_payload,
+        char_bits_for,
+        char_code,
+        characters_aligned,
+        default_alphabet,
+    )
 
     alphabet = node.constraint.alphabet if node.constraint else ""
     effective = alphabet or default_alphabet(node.universal)
@@ -997,8 +1013,7 @@ def _per_known_multiplier(writer, node: EncodeNode, text: str) -> None:
     lower, upper = _per_size_hold(writer, node, count)
 
     def emit_range(start: int, stop: int) -> None:
-        # §30.5.6/§30.5.7: align only when the whole field could exceed 16 bits.
-        if upper is None or upper * bits > 16:
+        if characters_aligned(lower, upper, bits):  # §30.5.6, §30.5.7
             writer.align()
         for character in text[start:stop]:
             # §30.5.4: the one check every PER writer makes (per.char_code): an unlisted

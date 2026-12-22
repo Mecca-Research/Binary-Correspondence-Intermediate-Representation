@@ -94,8 +94,8 @@
    "label": "AF16 an identifier endpoint copied onto the global heap",
    "expects": "test_the_cpp_contracts_hold",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (tok.kind == K::Ident) return S(take().text, m_);  // a DefinedValue endpoint, printed as written",
-   "new": "    if (tok.kind == K::Ident) return S(take().text, std::pmr::get_default_resource());"
+   "old": "    if (tok.kind == K::Ident) {  // a DefinedValue, printed as written\n      out = take().text;\n",
+   "new": "    if (tok.kind == K::Ident) {\n      out = S(take().text, std::pmr::get_default_resource());\n"
   },
   {
    "label": "AF17 a printed reference value copied onto the global heap",
@@ -301,11 +301,11 @@
    "new": "      // X.681 11.3's forms this front end cannot read yet: the raw span, which is what is printed."
   },
   {
-   "label": "AP10 the next enumeration number from the last, not the highest",
+   "label": "AP10 the next enumeration number one an item already has",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (!any || cmp(number, high) > 0) high = number;",
-   "new": "        high = number;"
+   "old": "          if (cmp(taken[at], next) == 0) next = plus_one(next);\n",
+   "new": "          if (cmp(taken[at], next) == 0) break;\n"
   },
   {
    "label": "AP11 a negative enumeration's successor one more in magnitude",
@@ -315,25 +315,25 @@
    "new": "  int i = static_cast<int>(x.digits.size()) - 1;  // -(m) + 1 = -(m - 1)\n  while (i >= 0 && x.digits[i] == '9') x.digits[i--] = '0';\n  if (i < 0) x.digits.insert(x.digits.begin(), '1');\n  else ++x.digits[i];"
   },
   {
-   "label": "AP12 minus zero kept",
+   "label": "AP12 minus zero taken",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (neg && digits != \"0\") out += '-';",
-   "new": "    if (neg) out += '-';"
+   "old": "    if (sign && digits == \"0\") fail_at(\"-0 is no SignedNumber (X.680 19.2)\", *sign);\n",
+   "new": ""
   },
   {
    "label": "AP13 MIN alone a value",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      if (lower_open || low_min) return nullptr;",
-   "new": "      if (lower_open) return nullptr;"
+   "old": "      if (lower_open || low == \"MIN\") fail(",
+   "new": "      if (lower_open) fail("
   },
   {
    "label": "AP14 EXCEPT kept as its root",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      constraint_element();\n      return nullptr;",
-   "new": "      constraint_element();"
+   "old": "    n->q = constraint_element();\n    return n;\n",
+   "new": "    n->q = constraint_element();\n    return base ? base : n;\n"
   },
   {
    "label": "AP15 a contents constraint discarded",
@@ -381,8 +381,8 @@
    "label": "AP21 a value set assignment's spec dropped",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (!spec) {\n          ta->p = vt;",
-   "new": "        if (true) {\n          ta->p = vt;"
+   "old": "        if (component_lists_only(spec)) {",
+   "new": "        if (component_lists_only(spec) || true) {"
   },
   {
    "label": "AP22 text after END taken",

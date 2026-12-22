@@ -47,6 +47,9 @@ _FIXTURES: tuple[bytes, ...] = (
     bytes.fromhex("3108a003020101810102"),
     bytes.fromhex("3108810102a003020101"),  # 11.6's order, not 10.3's
     bytes.fromhex("3106810102800101"),  # neither
+    # 10.2 over the two times X.680 defines as a VisibleString: legal BER, never DER.
+    bytes.fromhex("3811040f31393835303630363231303632375a"),
+    bytes.fromhex("370f040d3835303630363231303632375a"),
     bytes.fromhex("0500"),  # NULL
     b"",
     b"\x30",

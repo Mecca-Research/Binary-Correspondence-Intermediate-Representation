@@ -160,8 +160,8 @@
   },
   {
    "label": "RI-23 the C++ twin keeps the components on an INTEGER",
-   "old": "        if (!(c && c->k == A::Constraint && c->con && c->con->k == CK::Real)) kept.push_back(c);\n",
-   "new": "        kept.push_back(c);\n",
+   "old": "        if (c && c->k == CK::Real) c = nullptr;\n",
+   "new": "        (void)c;\n",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },
@@ -174,7 +174,7 @@
   },
   {
    "label": "RI-25 the components kept on an INTEGER",
-   "old": "            applied = [c for c in applied if not isinstance(c, RealComponents)]\n",
+   "old": "            applied = [None if isinstance(c, RealComponents) else c for c in applied]\n",
    "new": "            pass\n",
    "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
    "path": "bcir/frontends/asn1/lower.py"

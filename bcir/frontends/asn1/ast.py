@@ -21,6 +21,20 @@ class NamedNumber:
 
 
 @dataclass(frozen=True)
+class RealNumber:
+    """X.680 12.9's realnumber with its sign, as written: `-1.5E3`, or `-0`, minus zero."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class SpecialReal:
+    """X.680 21.6's SpecialRealValue: PLUS-INFINITY, MINUS-INFINITY or NOT-A-NUMBER."""
+
+    name: str
+
+
+@dataclass(frozen=True)
 class OidArc:
     """One arc of an OBJECT IDENTIFIER value: a number, a name, or `name(number)`."""
 
@@ -564,6 +578,8 @@ __all__ = [
     "ObjectsSetting",
     "OpenTypeValue",
     "SelectionType",
+    "RealNumber",
+    "SpecialReal",
     "BitsValue",
     "BoolValue",
     "BracedActual",

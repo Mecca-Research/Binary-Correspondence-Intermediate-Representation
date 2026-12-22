@@ -175,18 +175,16 @@ def claim(rows: list[Row], workload: str, comparator: str, metric: str) -> tuple
         return None, "no row measured it"
     if not all(r.same_work for r in mine):
         return None, "the comparator's output did not decode to BCIR's abstract values"
-    if metric == "size":
-        verdicts = {r.verdict for r in mine}
-    else:
-        if not all(r.whole_process for r in mine):
-            return None, "the workload was not timed as a whole process"
-        hosts = {r.host for r in mine}
-        missing = [h for h in HOST_CLASSES if h not in hosts]
-        if missing:
-            return None, f"no row on {', '.join(missing)}"
-        verdicts = {r.verdict for r in mine}
-        if "invalid-aa" in verdicts:
-            return None, "the A/A control left its band on some host"
+    if metric != "size" and not all(r.whole_process for r in mine):
+        return None, "the workload was not timed as a whole process"
+    # a size too: the sentence names both host classes, and a comparator built for one of them has
+    # shown nothing on the other
+    missing = [h for h in HOST_CLASSES if h not in {r.host for r in mine}]
+    if missing:
+        return None, f"no row on {', '.join(missing)}"
+    verdicts = {r.verdict for r in mine}
+    if "invalid-aa" in verdicts:
+        return None, "the A/A control left its band on some host"
     if len(verdicts) != 1:
         return None, f"the hosts disagree: {', '.join(sorted(verdicts))}"
     (only,) = verdicts

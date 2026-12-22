@@ -21,6 +21,7 @@ that the parser reads against the grammar in the standard rather than a paraphra
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 #: X.680 §12.38 Table 3 — the reserved words. A word in this set is never a
@@ -82,14 +83,14 @@ class Asn1SyntaxError(Exception):
 
 @dataclass(frozen=True)
 class Token:
-    kind: str  # typereference | identifier | number | bstring | hstring
+    kind: str  # typereference | identifier | number | realnumber | bstring | hstring
     # | cstring | reserved | punct | end
     text: str
     line: int
     column: int
 
     def __repr__(self) -> str:  # pragma: no cover - debug aid
-        return f"{self.kind}({self.text!r})@{self.line}:{self.column}"
+        return f"{self.kind}({self.text!a})@{self.line}:{self.column}"
 
 
 def _is_alnum(ch: str) -> bool:
@@ -106,6 +107,18 @@ def _is_digit(ch: str) -> bool:
     digits (and superscripts), which no ASN.1 number is: the host's notion of a digit is not the
     notation's, so one predicate decides it, here and in the C++ front end alike."""
     return "0" <= ch <= "9"
+
+
+#: The most characters one number has: CPython converts no more than 4300 digits, and a number an
+#: enumeration counts on from one, or a range's open end, stays below that.
+MAX_NUMBER = 4096
+
+#: X.680 12.9's realnumber past its integer part, where it is more than a number: a decimal point
+#: that is no part of `..`, digits after it, and an exponent.
+_REAL_TAIL = re.compile(r"\.(?!\.)[0-9]*(?:[eE]-?[0-9]+)?|[eE]-?[0-9]+")
+
+#: A line end inside a cstring, with the white space around it: no part of the string (X.680 12.14).
+_LINE_END = re.compile(r"[ \t]*[\n\v\f\r][ \t\n\v\f\r]*")
 
 
 class Lexer:
@@ -192,14 +205,28 @@ class Lexer:
         return Token(kind, text, line, col)
 
     def _number(self) -> Token:
-        """§12.8: `0`, or a non-zero digit followed by digits. No leading zeros."""
+        """§12.8's number, `0` or a non-zero digit followed by digits, or §12.9's realnumber, which has
+        a decimal point or an exponent: `1.5`, `2E-3`. `1..5` is a number, `..` and a number."""
         line, col, start = self.line, self.col, self.pos
         while self.pos < len(self.text) and _is_digit(self.text[self.pos]):
             self._advance()
+        tail = _REAL_TAIL.match(self.text, self.pos)
+        if tail is not None:
+            self._advance(len(tail.group()))
         text = self.text[start : self.pos]
+        if len(text) > MAX_NUMBER:
+            raise Asn1SyntaxError(
+                f"a number of {len(text)} characters is longer than the {MAX_NUMBER} this front "
+                f"end reads",
+                line,
+                col,
+                self.source,
+            )
+        if tail is not None:
+            return Token("realnumber", text, line, col)
         if len(text) > 1 and text[0] == "0":
             raise Asn1SyntaxError(
-                f"number {text!r} has a leading zero (X.680 12.8)", line, col, self.source
+                f"number {text!a} has a leading zero (X.680 12.8)", line, col, self.source
             )
         return Token("number", text, line, col)
 
@@ -225,7 +252,7 @@ class Lexer:
             self._advance()
         body = "".join(chunk)
         if quote == '"':
-            return Token("cstring", body, line, col)
+            return Token("cstring", _LINE_END.sub("", body), line, col)
         # A `'...'` literal is bstring or hstring depending on the letter that follows.
         suffix = self.text[self.pos : self.pos + 1].upper()
         stripped = "".join(c for c in body if c not in WHITESPACE)  # X.680 12.10, 12.12
@@ -287,7 +314,7 @@ class Lexer:
                         out.append(Token("punct", punct, line, col))
                         break
                 else:
-                    raise self._error(f"unexpected character {ch!r}")
+                    raise self._error(f"unexpected character {ch!a}")
 
 
 def tokenize(text: str, source: str = "<asn1>") -> list[Token]:

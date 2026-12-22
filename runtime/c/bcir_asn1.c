@@ -443,8 +443,9 @@ bcir_asn1_status bcir_asn1_check_der_node(const bcir_asn1_tlv *tlv) {
   if (tlv->cls != BCIR_ASN1_UNIVERSAL) return BCIR_ASN1_OK;
 
   /* 10.2 applies to bitstring, octetstring, and EVERY restricted character string
-   * type of X.680 41 -- the list must match the Python rail's exactly, or a peer's
-   * artifact passes one rail's DER check and fails the other's. */
+   * type of X.680 41, the two times it defines as a VisibleString among them -- the list
+   * must match the Python rail's exactly, or a peer's artifact passes one rail's DER
+   * check and fails the other's. */
   switch (tlv->number) {
     case BCIR_ASN1_U_BIT_STRING:
     case BCIR_ASN1_U_OCTET_STRING:
@@ -460,6 +461,8 @@ bcir_asn1_status bcir_asn1_check_der_node(const bcir_asn1_tlv *tlv) {
     case BCIR_ASN1_U_GENERAL_STRING:
     case BCIR_ASN1_U_UNIVERSAL_STRING:
     case BCIR_ASN1_U_BMP_STRING:
+    case BCIR_ASN1_U_UTC_TIME:
+    case BCIR_ASN1_U_GENERALIZED_TIME:
       if (tlv->constructed) return BCIR_ASN1_ERR_NOT_DER;     /* 10.2 */
       break;
     default:

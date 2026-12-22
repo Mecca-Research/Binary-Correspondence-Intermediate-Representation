@@ -264,6 +264,17 @@ def test_der_rejects_every_ber_sender_option_it_should():
         assert is_der(decode_one(repaired)), (clause, repaired.hex())
 
 
+def test_der_refuses_the_constructed_form_of_the_two_visiblestring_times():
+    """§10.2 over UTCTime and GeneralizedTime, which X.680 defines as a VisibleString. The value
+    decoder refused the constructed form under DER; the schema-free walk called it DER, and
+    `to_der` left it as it was."""
+    for outer, text in ((0x37, b"850606210627Z"), (0x38, b"19850606210627Z")):
+        inner = bytes([0x04, len(text)]) + text
+        tlv = decode_one(bytes([outer, len(inner)]) + inner)
+        assert [v.clause for v in der_violations(tlv)] == ["10.2"]
+        assert encode_tlv(to_der(tlv)) == bytes([outer & 0xDF, len(text)]) + text
+
+
 def test_non_minimal_length_is_ber_only():
     """§8.1.3.5 NOTE 2 permits it; §10.1 forbids it."""
     raw = bytes.fromhex("1a81054a6f6e6573")

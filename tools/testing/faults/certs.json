@@ -30,15 +30,15 @@
   },
   {
    "label": "WI-4 PER writing a non-minimal wide INTEGER",
-   "old": "                f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\\n\"\n                f\"  st = P_put_ulen(w, {lv}.n);",
-   "new": "                f\"  st = P_put_ulen(w, {lv}.n);",
+   "old": "            return f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\\n\" + self._octets_put(\n                lv\n            )\n",
+   "new": "            return self._octets_put(lv)\n",
    "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
    "path": "bcir/asn1/cgen.py"
   },
   {
    "label": "WI-5 PER reading a non-minimal wide INTEGER",
-   "old": "                f\"    {lv}.p = {t};\\n  }}\\n\"\n                f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\\n\"",
-   "new": "                f\"    {lv}.p = {t};\\n  }}\\n\"",
+   "old": "                self._octets_get(f\"{lv}.p\", f\"{lv}.n\")\n                + f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\\n\"\n",
+   "new": "                self._octets_get(f\"{lv}.p\", f\"{lv}.n\")\n",
    "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
    "path": "bcir/asn1/cgen.py"
   },

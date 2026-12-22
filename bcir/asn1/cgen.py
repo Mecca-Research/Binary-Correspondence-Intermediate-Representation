@@ -84,10 +84,6 @@ from .tags import Asn1Error, Universal
 #: certificate is already further than any security envelope goes.
 MAX_DEPTH = 8
 
-#: The largest count or length the generated PER codec carries without X.691 §11.9.3.8's
-#: fragmentation (16K units). A longer one is refused by name in both directions.
-PER_FRAGMENT_UNIT = 16384
-
 
 def _enum_literal(k: "CType", n: int) -> str:
     """An enumerator's number as a C literal of its type: unsigned in `uint32_t`, signed (and
@@ -95,7 +91,9 @@ def _enum_literal(k: "CType", n: int) -> str:
     return _c_int(n) if k.ctype == "int64_t" else f"{n}u"
 
 
-_ALIGNED_CALL = re.compile(r"\bP_(put|get)_(ulen|uvar|svar|frag)\(|\bP_skip_frag\(")
+_ALIGNED_CALL = re.compile(
+    r"\bP_(put|get)_(ulen|uvar|svar|frag|piece)\(|\bP_(skip_frag|list_more)\("
+)
 
 
 def _aligned_calls(body: str) -> str:
@@ -104,8 +102,30 @@ def _aligned_calls(body: str) -> str:
     octet with zero bits first, and on reading refuses a set pad bit, as the oracle's
     `BitReader.align` does (X.691 11.1.4, 11.7, 11.8, 11.9.3.5-11.9.3.8)."""
     return _ALIGNED_CALL.sub(
-        lambda m: f"P_{m.group(1)}_{m.group(2)}_a(" if m.group(1) else "P_skip_frag_a(", body
+        lambda m: f"P_{m.group(1)}_{m.group(2)}_a(" if m.group(1) else f"P_{m.group(3)}_a(", body
     )
+
+
+def _sizes_of(k: "CType") -> tuple:
+    from .constraints import size_ranges
+
+    return size_ranges(k.asn1.constraint)
+
+
+def _least_size(k: "CType", n: str) -> str:
+    """C that raises `n`, a count of bits, to the least of `k`'s sizes that holds as many: what
+    `constraints.size_carrying` answers."""
+    out, runs = "", _sizes_of(k)
+    if len(runs) == 1:
+        low = runs[0][0]
+        return f"  if ({n} < {low}u) {n} = {low}u;\n" if low else ""
+    for low, high in runs:
+        raised = f"{{ if ({n} < {low}u) {n} = {low}u; }}" if low else "{ }"
+        test = "" if high is None else f"if ({n} <= {high}u) "
+        out += f"{'  else ' if out else '  '}{test}{raised}\n"
+        if high is None:
+            break
+    return out
 
 
 def _bits_check(lv: str) -> str:
@@ -115,34 +135,6 @@ def _bits_check(lv: str) -> str:
         f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
         f"  if (!P_pad_clear({lv}.p, {lv}.n)) return P_E_VALUE;\n"
     )
-
-
-def _uper_bare_bits(k, size: int) -> None:
-    """X.691 16.8-16.10 write a SIZE-fixed BIT STRING bare below 64K bits; at 64K or more 16.11
-    gives it a length determinant, which at that size is fragmented (11.9.3.8)."""
-    from .per import _64K
-
-    if size >= _64K:
-        raise Asn1Error(
-            f"cgen: a SIZE ({size}) BIT STRING takes a fragmented length determinant under "
-            f"UPER (X.691 16.11, 11.9.3.8), which this compiler does not build"
-        )
-
-
-def _uper_bare_size(k) -> None:
-    """X.691 §17.5-§17.7 write a SIZE-fixed OCTET STRING bare only below 64K octets; at 64K or
-    more §17.8 gives it a length determinant like any other, and at that size the determinant
-    is fragmented (§11.9.3.8). The oracle writes SIZE(65536) as 65538 octets starting `c4`; a
-    codec writing the 65536 bare octets is a different wire format, so the generator refuses
-    the type for UPER -- in both directions, at generation -- as it refuses every other
-    fragmented length. COER has no such bound (X.696 §14.1: a fixed size is never prefixed)."""
-    from .per import _64K
-
-    if k.size >= _64K:
-        raise Asn1Error(
-            f"cgen: a SIZE ({k.size}) OCTET STRING takes a fragmented length determinant under "
-            f"UPER (X.691 17.8, 11.9.3.8), which this compiler does not build"
-        )
 
 
 @dataclass(frozen=True)
@@ -445,11 +437,6 @@ class CModel:
                 f"cgen: {where} has a DEFAULT of a {'recursive' if m.pointer else 'NULL'} type, "
                 f"which this compiler does not build"
             )
-        if _holds_set_of(m.kind):
-            raise Asn1Error(
-                f"cgen: {where} has a DEFAULT of a type holding a SET OF, whose C equality "
-                f"would depend on the order its elements are held in; this compiler refuses it"
-            )
         m.default = True
         m.default_value = comp.default
         m.default_sym = f"{self.prefix}dflt_{len(self._defaults)}"
@@ -726,8 +713,14 @@ _PRELUDE = r"""
  * keeps in a local goes through memory on every field. */
 #if defined(__GNUC__)
 #define P_HOT __attribute__((always_inline))
+#define P_APART __attribute__((noinline))
+#define P_COLD __attribute__((noinline, cold))
+#define P_RARE(x) __builtin_expect(!!(x), 0)
 #else
 #define P_HOT
+#define P_APART
+#define P_COLD
+#define P_RARE(x) (x)
 #endif
 
 #ifndef P_MAX_DEPTH
@@ -1005,6 +998,9 @@ static double P_real_make(uint64_t m, int e, int neg) {
   memcpy(&v, &b, 8u);
   return v;
 }
+
+/* Whether two REALs are one value: `==` takes minus zero, which no such type holds, for zero. */
+static int P_real_same(double a, double b) { return memcmp(&a, &b, sizeof a) == 0; }
 
 /* X.690 8.5.7 under 11.3.1: an admitted value's contents octets, none for plus zero; at most 10. */
 static size_t P_real_put(double v, uint8_t *out) {
@@ -1390,6 +1386,29 @@ static inline P_HOT int P_get_octets(P_pr *r, uint8_t *dst, size_t n) {
 static int P_pad_clear(const uint8_t *p, size_t n) {
   return (n & 7u) == 0u || (p[n >> 3] & (0xFFu >> (n & 7u))) == 0u;
 }
+/* X.680 22.7: the trailing 0 bits of a BIT STRING with a NamedBitList say nothing. How many of the
+ * n are left without them; the padding after the n is clear, so octets answer for bits. */
+static size_t P_bits_trim(const uint8_t *p, size_t n) {
+  size_t i = (n >> 3) + ((n & 7u) != 0u), k = 8u;
+  unsigned last;
+  while (i != 0u && p[i - 1u] == 0u) i--;
+  if (i == 0u) return 0u;
+  for (last = p[i - 1u]; !(last & 1u); last >>= 1) k--;
+  return 8u * (i - 1u) + k;
+}
+/* Whether two such values are one: the bits before those trailing 0 bits are the same. */
+static int P_bits_same(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) {
+  an = P_bits_trim(a, an);
+  bn = P_bits_trim(b, bn);
+  return an == bn && (an == 0u || memcmp(a, b, (an >> 3) + ((an & 7u) != 0u)) == 0);
+}
+/* The octets of `want` bits whose first `have` are at p, with 0 bits after them (X.691 16.3). */
+static void P_bits_fill(uint8_t *to, const uint8_t *p, size_t have, size_t want) {
+  size_t h = (have >> 3) + ((have & 7u) != 0u), n = (want >> 3) + ((want & 7u) != 0u);
+  if (h > n) h = n;
+  if (h) memcpy(to, p, h);
+  if (n > h) memset(to + h, 0, n - h);
+}
 /* A BIT STRING's n bits, MSB first, and never its padding (X.691 16). */
 static inline P_HOT int P_put_bitrun(P_pw *w, const uint8_t *p, size_t n) {
   int st = P_put_octets(w, p, n >> 3);
@@ -1425,7 +1444,9 @@ static int P_complete(const P_pr *r) {
 static int P_bit_at(const P_pr *r, size_t pos) { /* the bit at `pos`, which is inside the input */
   return (r->base[pos >> 3] >> (7u - (pos & 7u))) & 1u;
 }
-/* 11.9.3.6/11.9.3.7: an unconstrained length below 16K; longer is fragmentation (refused). */
+/* 11.9.3.6/11.9.3.7: an unconstrained length below 16K. From 16K units 11.9.3.8 fragments, which
+ * is written and read out of line (P_put_frag, P_get_frag): P_E_LIMIT says so, with nothing written
+ * and nothing read, and ends the codec of a field whose length never reaches it (a whole number's). */
 static inline P_HOT int P_put_ulen(P_pw *w, size_t n) {
   if (n < 128u) return P_put(w, n, 8u);
   if (n < 16384u) return P_put(w, 0x8000u | n, 16u);
@@ -1436,7 +1457,7 @@ static inline P_HOT int P_get_ulen(P_pr *r, size_t *n) {
   int st = P_get(r, 8u, &first);
   if (st != P_OK) return st;
   if ((first & 0x80u) == 0u) { *n = (size_t)first; return P_OK; }
-  if ((first & 0x40u) != 0u) return P_E_LIMIT;      /* a fragment: not carried here */
+  if ((first & 0x40u) != 0u) { r->pos -= 8u; return P_E_LIMIT; } /* a fragment's header */
   st = P_get(r, 8u, &second);
   if (st != P_OK) return st;
   *n = (size_t)(((first & 0x3Fu) << 8) | second);
@@ -1461,28 +1482,200 @@ static int P_put_frag(P_pw *w, size_t left, size_t *chunk) {
   *chunk = left;
   return P_put_ulen(w, left);
 }
-/* The headers back. A fragment of fewer than four blocks leaves fewer than 64K units, so only
+/* The headers back. A fragment of fewer than four blocks leaves fewer than 16K units, so only
  * the final length may follow it: another fragment is a second spelling of the count. */
 static int P_get_frag(P_pr *r, size_t *chunk, int *last, int *small) {
-  uint64_t first, second;
-  unsigned m;
-  int st = P_get(r, 8u, &first);
+  uint64_t first;
+  int st = P_get_ulen(r, chunk);
+  *last = 1;
+  if (st != P_E_LIMIT) return st;
+  st = P_get(r, 8u, &first);
   if (st != P_OK) return st;
-  if ((first & 0x80u) == 0u) { *chunk = (size_t)first; *last = 1; return P_OK; }
-  if ((first & 0x40u) == 0u) {
-    st = P_get(r, 8u, &second);
-    if (st != P_OK) return st;
-    *chunk = (size_t)(((first & 0x3Fu) << 8) | second);
-    if (*chunk < 128u) return P_E_MALFORMED;          /* the one-octet form was available */
-    *last = 1;
-    return P_OK;
-  }
-  m = (unsigned)(first & 0x3Fu);
-  if (m < 1u || m > 4u || *small) return P_E_MALFORMED;
-  *chunk = (size_t)m * 16384u;
-  *small = m < 4u;
+  first &= 0x3Fu;
+  if (first < 1u || first > 4u || *small) return P_E_MALFORMED;
+  *chunk = (size_t)first * 16384u;
+  *small = first < 4u;
   *last = 0;
   return P_OK;
+}
+/* `n` octets, or bits, from 16K of them: every fragment, each after its header. */
+static P_APART int P_put_long(P_pw *w, const uint8_t *p, size_t n) {
+  size_t c;
+  do {
+    int st = P_put_frag(w, n, &c);
+    if (st == P_OK) st = P_put_octets(w, p, c);
+    if (st != P_OK) return st;
+    p += c;
+    n -= c;
+  } while (c >= 16384u);
+  return P_OK;
+}
+/* As P_put_bitrun, `want` bits whose first `have` are at p, with 0 bits after them (16.3). */
+static P_APART int P_put_bitpad(P_pw *w, const uint8_t *p, size_t have, size_t want) {
+  int st = P_put_bitrun(w, p, have < want ? have : want);
+  while (st == P_OK && have < want) {
+    unsigned c = want - have < 32u ? (unsigned)(want - have) : 32u;
+    st = P_put(w, 0u, c);
+    have += c;
+  }
+  return st;
+}
+static P_APART int P_put_long_bits(P_pw *w, const uint8_t *p, size_t have, size_t n) {
+  size_t c;
+  do {
+    size_t h;
+    int st = P_put_frag(w, n, &c);
+    if (st == P_OK && c != 0u) st = P_put_bitpad(w, p, have, c);
+    if (st != P_OK) return st;
+    h = have < c ? have : c; /* a whole number of octets, but for the last */
+    if (h != 0u) p += h >> 3;
+    have -= h;
+    n -= c;
+  } while (c >= 16384u);
+  return P_OK;
+}
+/* The fragments back into one run of the arena: its pieces, of an octet's alignment and with
+ * nothing allocated between them, lie end to end. `*n` counts octets, or bits. */
+static P_APART int P_get_long(P_pr *r, P_arena *a, const uint8_t **p, size_t *n) {
+  int last = 0, small = 0;
+  size_t c;
+  *p = NULL;
+  *n = 0u;
+  while (!last) {
+    uint8_t *piece;
+    int st = P_get_frag(r, &c, &last, &small);
+    if (st != P_OK) return st;
+    if (c > (r->len - r->pos) / 8u) return P_E_TRUNC;
+    piece = (uint8_t *)P_alloc(a, c, 1u, 1u);
+    if (piece == NULL) return P_E_LIMIT;
+    if (*p == NULL) *p = piece;
+    st = P_get_octets(r, piece, c);
+    if (st != P_OK) return st;
+    *n += c;
+  }
+  return P_OK;
+}
+/* A fixed SIZE of 64K octets or more (X.691 17.8): its fragments, straight into its `n` octets. */
+static P_APART int P_get_long_into(P_pr *r, uint8_t *to, size_t n) {
+  int last = 0, small = 0;
+  size_t c;
+  while (!last) {
+    int st = P_get_frag(r, &c, &last, &small);
+    if (st != P_OK) return st;
+    if (c > n) return P_E_MALFORMED;
+    st = P_get_octets(r, to, c);
+    if (st != P_OK) return st;
+    to += c;
+    n -= c;
+  }
+  return n == 0u ? P_OK : P_E_MALFORMED;
+}
+static P_APART int P_get_long_bits(P_pr *r, P_arena *a, const uint8_t **p, size_t *n) {
+  int last = 0, small = 0;
+  size_t c;
+  *p = NULL;
+  *n = 0u;
+  while (!last) {
+    uint8_t *piece;
+    int st = P_get_frag(r, &c, &last, &small);
+    if (st != P_OK) return st;
+    if (c > r->len - r->pos) return P_E_TRUNC;
+    piece = (uint8_t *)P_alloc(a, (c >> 3) + ((c & 7u) != 0u), 1u, 1u);
+    if (piece == NULL) return P_E_LIMIT;
+    if (*p == NULL) *p = piece;
+    st = P_get_bitrun(r, piece, c);
+    if (st != P_OK) return st;
+    *n += c;
+  }
+  return P_OK;
+}
+/* A list in fragments, written: a view of each fragment's elements in turn, which the loop over the
+ * elements reads as it would the list, and what is left after it. A view of fewer than 16K is the
+ * last (11.9.3.8.3), so the loop asks nothing more of a list that never fragments. */
+static P_COLD int P_put_piece(P_pw *w, size_t *left, size_t *n) {
+  int st = P_put_frag(w, *left, n);
+  *left -= *n;
+  return st;
+}
+/* A SEQUENCE OF's or SET OF's fragments back into one array, whose length only the last header
+ * tells: each fragment's elements after the last's where the arena still ends with them, else in a
+ * piece of their own, every piece joined before the last length's elements are read. So a list past
+ * 16K elements that use the arena themselves is held in it twice, and the array the loop over the
+ * elements fills always has 16K or more -- the one thing it asks. The state is in the arena, its
+ * address in the word before the array. */
+typedef struct { size_t size, align, bits, low, high; int ext; } P_list_of; /* a list type's constants */
+typedef struct P_piece { struct P_piece *prev; const uint8_t *v; size_t n; } P_piece;
+typedef struct { P_piece *held; size_t count; int last, small, outside; } P_list;
+static uint8_t *P_list_array(P_arena *a, P_list *l, size_t n, const P_list_of *k) {
+  size_t align = k->align > _Alignof(P_list *) ? k->align : _Alignof(P_list *);
+  size_t head = align > sizeof l ? align : sizeof l; /* the word, and the array's alignment kept */
+  uint8_t *at;
+  if (n > (SIZE_MAX - head) / k->size) return NULL;
+  at = (uint8_t *)P_alloc(a, head + n * k->size, 1u, align);
+  if (at == NULL) return NULL;
+  at += head;
+  memcpy(at - sizeof l, &l, sizeof l);
+  return at;
+}
+/* The next length, and room for its elements: `*items` and `*n` the array and its count now, `*i`
+ * the element to go on from. P_DONE where the last length's have been read. */
+#define P_DONE (-1)
+static P_COLD int P_list_more(P_pr *r, P_arena *a, const P_list_of *k, uint8_t **items, size_t *n,
+                               size_t *i) {
+  uint8_t *v = *items, *to;
+  size_t c, had = *n;
+  P_list *l;
+  P_piece *h;
+  int st;
+  memcpy(&l, v - sizeof l, sizeof l);
+  if (l->last) return P_DONE;
+  st = P_get_frag(r, &c, &l->last, &l->small);
+  if (st != P_OK) return st;
+  if (!k->ext && c > k->high - l->count) return P_E_MALFORMED;
+  if (l->last) { /* the count is known: a value of the SIZE, by the form 20.4 gives it */
+    const size_t all = l->count + c;
+    const int inside = all >= k->low && all <= k->high;
+    if (k->ext ? inside == l->outside : !inside) return P_E_MALFORMED;
+  }
+  /* a count the input cannot hold reserves nothing: an element takes `bits` at least */
+  if (k->bits != 0u && c > (r->len - r->pos) / k->bits) return P_E_TRUNC;
+  l->count += c;
+  if ((!l->last || l->held == NULL) && v + had * k->size == a->base + a->used &&
+      c <= (a->cap - a->used) / k->size) {
+    a->used += c * k->size; /* nothing was allocated since: in place */
+    *n = had + c; *i = had;
+    return P_OK;
+  }
+  h = (P_piece *)P_alloc(a, 1u, sizeof *h, _Alignof(P_piece));
+  if (h == NULL) return P_E_LIMIT;
+  h->prev = l->held; h->v = v; h->n = had;
+  l->held = h;
+  if (!l->last) {
+    v = P_list_array(a, l, c, k);
+    if (v == NULL) return P_E_LIMIT;
+    *items = v; *n = c; *i = 0u;
+    return P_OK;
+  }
+  v = P_list_array(a, l, l->count, k);
+  if (v == NULL) return P_E_LIMIT;
+  to = v + (l->count - c) * k->size;
+  for (h = l->held; h != NULL; h = h->prev) {
+    to -= h->n * k->size;
+    memcpy(to, h->v, h->n * k->size);
+  }
+  *items = v; *n = l->count; *i = l->count - c;
+  return P_OK;
+}
+/* The first of a list's fragments, `outside` an extensible SIZE's bit before it. */
+static P_COLD int P_list_first(P_pr *r, P_arena *a, const P_list_of *k, int outside, uint8_t **items,
+                                size_t *n) {
+  size_t i = 0u;
+  P_list *l = (P_list *)P_alloc(a, 1u, sizeof *l, _Alignof(P_list));
+  if (l == NULL) return P_E_LIMIT;
+  l->held = NULL; l->count = 0u; l->last = 0; l->small = 0; l->outside = outside;
+  *n = 0u;
+  *items = P_list_array(a, l, 0u, k);
+  return *items == NULL ? P_E_LIMIT : P_list_more(r, a, k, items, n, &i);
 }
 /* An open type a newer version added: its fragments skipped, octet by octet count. */
 static int P_skip_frag(P_pr *r) {
@@ -1548,9 +1741,11 @@ static inline P_HOT int P_ralign(P_pr *r) {
   if (st != P_OK) return st;
   return v != 0u ? P_E_MALFORMED : P_OK;
 }
-/* The octet-aligned twins APER's bodies call (`_aligned_calls`). */
-static int P_put_ulen_a(P_pw *w, size_t n) { int st = P_align(w); return st != P_OK ? st : P_put_ulen(w, n); }
-static int P_get_ulen_a(P_pr *r, size_t *n) { int st = P_ralign(r); return st != P_OK ? st : P_get_ulen(r, n); }
+/* The octet-aligned twins APER's bodies call (`_aligned_calls`). A length's is forced in line as its
+ * unaligned one is: out of line it took the cursor's address, and every field after it went through
+ * memory. */
+static inline P_HOT int P_put_ulen_a(P_pw *w, size_t n) { int st = P_align(w); return st != P_OK ? st : P_put_ulen(w, n); }
+static inline P_HOT int P_get_ulen_a(P_pr *r, size_t *n) { int st = P_ralign(r); return st != P_OK ? st : P_get_ulen(r, n); }
 static int P_put_uvar_a(P_pw *w, uint64_t v) { int st = P_align(w); return st != P_OK ? st : P_put_uvar(w, v); }
 static int P_get_uvar_a(P_pr *r, uint64_t *v) { int st = P_ralign(r); return st != P_OK ? st : P_get_uvar(r, v); }
 static int P_put_svar_a(P_pw *w, int64_t v) { int st = P_align(w); return st != P_OK ? st : P_put_svar(w, v); }
@@ -1562,6 +1757,15 @@ static int P_put_frag_a(P_pw *w, size_t left, size_t *chunk) {
 static int P_get_frag_a(P_pr *r, size_t *chunk, int *last, int *small) {
   int st = P_ralign(r);
   return st != P_OK ? st : P_get_frag(r, chunk, last, small);
+}
+static P_COLD int P_put_piece_a(P_pw *w, size_t *left, size_t *n) {
+  int st = P_align(w);
+  return st != P_OK ? st : P_put_piece(w, left, n);
+}
+static P_COLD int P_list_more_a(P_pr *r, P_arena *a, const P_list_of *k, uint8_t **items, size_t *n,
+                                 size_t *i) {
+  int st = P_ralign(r);
+  return st != P_OK ? st : P_list_more(r, a, k, items, n, i);
 }
 static int P_skip_frag_a(P_pr *r) {
   size_t chunk;
@@ -1634,6 +1838,15 @@ class _Emitter:
         #: An extensible SIZE's two forms under PER (X.691 16.6, 17.3, 30.4), by C type while
         #: one is written: "root" holds the count to the root's bounds, "ext" to none.
         self._size_mode: dict[int, str] = {}
+        #: The views `_settle` made, each with the count of the caller's own bits when its size may
+        #: pass them (None when it never does).
+        self._settled: dict[str, str | None] = {}
+        if rule == COER:
+            from .oer import _UNBUILT
+            from .pdv import refuse_pdv
+
+            for c in model.order:
+                refuse_pdv(c.asn1, f"cgen: {_UNBUILT}")
 
     def fn(self, verb: str, c: CType) -> str:
         return f"{self.P}{self.rname}_{verb}_{c.cname}"
@@ -1652,7 +1865,9 @@ class _Emitter:
         return tables[table]
 
     def _alpha_tables(self) -> list[str]:
-        return [
+        """The constants the bodies named, for a file to define before them."""
+        kinds = list(self.__dict__.get("_list_kinds", {}).values())
+        return kinds + [
             f"static const uint32_t {sym}[{len(t)}] = {{{', '.join(f'{c}u' for c in t)}}};"
             for t, sym in self.__dict__.get("_alphas", {}).items()
         ]
@@ -1789,26 +2004,56 @@ class _Emitter:
             f"int {public}(const uint8_t *in, size_t len, {sink} *dst, size_t cap, "
             f"size_t *count);\n"
         )
-        elements = self._grouped_ints(c, "dst", "n")
-        if elements is None:
-            elements = (
-                "  for (i = 0; i < n; i++) {\n"
-                + _indent(self._dec_member(c.element, "dst[i]"))
+
+        def elements(array: str, count: str) -> str:
+            grouped = self._grouped_ints(c, array, count)
+            return grouped or (
+                f"  for (i = 0; i < {count}; i++) {{\n"
+                + _indent(self._dec_member(c.element, f"{array}[i]"))
                 + "  }\n"
             )
-        mutable = "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
-        body = (
-            f"static int {inner}({R} *rin, {sink} *dst, size_t cap, size_t *count) {{\n"
-            f"  int st = P_OK;\n  {R} rs = *rin;\n  {R} *r = &rs;\n  size_t i, n = 0;\n"
-            + self._seqof_count(c, "n")
+
+        def function(name: str, extra: str, body: str) -> str:
+            text = (
+                f"static {'P_APART ' if extra is not None else ''}int {name}({R} *rin, {sink} *dst, "
+                f"size_t cap, size_t *count{extra or ''}) {{\n"
+                f"  int st = P_OK;\n  {R} rs = *rin;\n  {R} *r = &rs;\n  size_t i;\n"
+                + body
+                + "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
+                + "  *count = n;\n  (void)i;\n  return st;\n}\n"
+            )
+            return _aligned_calls(text) if self.aligned else text
+
+        long, body = None, ""
+        if self._free_count(c):  # PER's fragments, one after another into the caller's array
+            ext = self._count_bounds(c)[2]
+            sync = "".join(f"rin->{f} = rs.{f}; " for f in self._mutable("dec"))
+            long = {
+                x: f"{sync}\nreturn {inner}_long(rin, dst, cap, count{f', {x}' if x else ''});\n"
+                for x in ("", "0", "1")
+            }
+            body = function(
+                f"{inner}_long",
+                ", int outside" if ext else "",
+                f"  {sink} *items;\n"
+                + self._pieces(
+                    c,
+                    "n",
+                    "chunk",
+                    "  if (chunk > cap - n) return P_E_LIMIT; /* the caller's array is too small */\n"
+                    "  if (dst == NULL) return P_E_LIMIT;\n  items = dst + n;\n"
+                    + elements("items", "chunk"),
+                ),
+            )
+        body += function(
+            inner,
+            None,
+            "  size_t n = 0;\n"
+            + self._seqof_count(c, "n", long)
             + "  if (n > cap) return P_E_LIMIT; /* the caller's array is too small */\n"
             + "  if (n != 0u && dst == NULL) return P_E_LIMIT;\n"
-            + elements
-            + mutable
-            + "  *count = n;\n  (void)i;\n  return st;\n}\n"
+            + elements("dst", "n"),
         )
-        if self.aligned:
-            body = _aligned_calls(body)
         wrapper = self._decode_wrapper(
             f"int {public}(const uint8_t *in, size_t len, {sink} *dst, size_t cap, size_t *count)",
             f"{inner}(&r, dst, cap, &n)",
@@ -1856,8 +2101,13 @@ class _Emitter:
         body = getattr(self, f"_enc_{c.kind}")(c)
         return (
             f"static int {self.fn('enc', c)}({self.W} *win, const {self.P}{c.cname} *v, "
-            f"unsigned depth) {{\n"
-            f"  int st = P_OK;\n  {self.W} ws = *win;\n  {self.W} *w = &ws;\n  (void)depth;\n"
+            f"unsigned depth) " + self._enc_body(body)
+        )
+
+    def _enc_body(self, body: str) -> str:
+        """An encoder function's braces around `body`, its cursor a local written back at the end."""
+        return (
+            f"{{\n  int st = P_OK;\n  {self.W} ws = *win;\n  {self.W} *w = &ws;\n  (void)depth;\n"
             + _unused("w", body)
             + body
             + "".join(f"  win->{f} = ws.{f};\n" for f in self._mutable("enc"))
@@ -1868,8 +2118,13 @@ class _Emitter:
         body = getattr(self, f"_dec_{c.kind}")(c)
         return (
             f"static int {self.fn('dec', c)}({self.R} *rin, {self.P}{c.cname} *v, "
-            f"{self.P}arena *a, unsigned depth) {{\n"
-            f"  int st = P_OK;\n  {self.R} rs = *rin;\n  {self.R} *r = &rs;\n"
+            f"{self.P}arena *a, unsigned depth) " + self._dec_body(body)
+        )
+
+    def _dec_body(self, body: str) -> str:
+        """A decoder function's braces around `body`, its cursor a local written back at the end."""
+        return (
+            f"{{\n  int st = P_OK;\n  {self.R} rs = *rin;\n  {self.R} *r = &rs;\n"
             f"  (void)a; (void)depth;\n"
             + _unused("r", body)
             + body
@@ -2126,42 +2381,81 @@ class _Emitter:
             out.append(f"if ({flags[i]}) {{\n" + _indent(self._open_enc(helper)) + "}\n")
         return "".join(out)
 
-    def _frag_put(self, total: str, put: str) -> str:
-        """X.691 11.9.3.8: `total` units after length determinants, fragmented from 16K units.
-        `put` writes units [{s}, {s} + {c}) and is formatted with the two locals' names."""
-        s, c = self.t(), self.t()
+    def _put_free(self, count: str, hot: str, long: str) -> str:
+        """X.691 11.9.3.5-11.9.3.8: an unconstrained length of `count` units and then the units --
+        below 16K by `hot`, in line and on the function's own cursor, and from 16K, fragmented, by
+        the call `long` on `{cur}`, out of line: the length that never fragments costs what it did
+        before fragments were built (`P_put_ulen` answered P_E_LIMIT, and a branch was there)."""
         return (
-            f"  {{\n    size_t {s} = 0u, {c};\n    for (;;) {{\n"
-            f"      st = P_put_frag(w, {total} - {s}, &{c});\n      if (st != P_OK) return st;\n"
-            f"      if ({c}) {{\n        st = {put.format(s=s, c=c)};\n"
-            f"        if (st != P_OK) return st;\n      }}\n"
-            f"      {s} += {c};\n      if ({c} < 16384u) break;\n    }}\n  }}\n"
+            f"  st = P_put_ulen(w, {count});\n  if (P_RARE(st != P_OK)) {{\n"
+            "    if (st != P_E_LIMIT) return st;\n"
+            + _indent(self._sync_call(long, "enc"))
+            + "  } else {\n"
+            + _indent(hot)
+            + "  }\n"
         )
 
-    def _frag_get(self, lv_p: str, lv_n: str, bits: bool) -> str:
-        """The fragments `_frag_put` writes, read into consecutive arena pieces -- one run, as
-        the arena hands out consecutive allocations of one octet's alignment -- and the run and
-        its count of units put in `lv_p` and `lv_n`."""
-        s, c, last, small, base, piece, nb = (self.t() for _ in range(7))
-        unit = "1u" if bits else "8u"
-        get = f"P_get_bitrun(r, {piece}, {c})" if bits else f"P_get_octets(r, {piece}, {c})"
-        nbytes = f"({c} >> 3) + (({c} & 7u) != 0u)" if bits else c
-        done = f"({s} >> 3)" if bits else s
+    def _get_free(self, count: str, hot: str, long: str) -> str:
+        """`_put_free` read back: the length into `count` and its units by `hot`, or every fragment
+        by the call `long`, which sets `count` and the units itself."""
         return (
-            f"  {{\n    size_t {s} = 0u, {c};\n    int {last} = 0, {small} = 0;\n"
-            f"    uint8_t *{base} = NULL;\n    while (!{last}) {{\n"
-            f"      st = P_get_frag(r, &{c}, &{last}, &{small});\n"
-            f"      if (st != P_OK) return st;\n"
-            f"      if ({c} > (r->len - r->pos) / {unit}) return P_E_TRUNC;\n"
-            f"      if ({c}) {{\n        size_t {nb} = {nbytes};\n"
-            f"        uint8_t *{piece} = (uint8_t *)P_alloc(a, {nb}, 1u, 1u);\n"
-            f"        if ({piece} == NULL) return P_E_LIMIT;\n"
-            f"        if ({base} == NULL) {base} = {piece};\n"
-            f"        else if ({piece} != {base} + {done}) return P_E_LIMIT; /* not one run */\n"
-            f"        st = {get};\n        if (st != P_OK) return st;\n      }}\n"
-            f"      if ({c} > SIZE_MAX - {s}) return P_E_LIMIT;\n      {s} += {c};\n    }}\n"
-            f"    {lv_p} = {base};\n    {lv_n} = {s};\n  }}\n"
+            f"  st = P_get_ulen(r, &{count});\n  if (P_RARE(st != P_OK)) {{\n"
+            "    if (st != P_E_LIMIT) return st;\n"
+            + _indent(self._sync_call(long, "dec"))
+            + "  } else {\n"
+            + _indent(hot)
+            + "  }\n"
         )
+
+    def _octets_put(self, lv: str) -> str:
+        """`lv`'s octets after an unconstrained length."""
+        return self._put_free(
+            f"{lv}.n",
+            f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n",
+            f"P_put_long({{cur}}, {lv}.p, {lv}.n)",
+        )
+
+    def _octets_get(self, p: str, n: str) -> str:
+        """`_octets_put` read back into `p` and `n`: copied, since an unaligned field has no octet
+        slice to point at."""
+        t = self.t()
+        return self._get_free(
+            n,
+            f"  if ({n} > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
+            f"  {{\n    uint8_t *{t} = NULL;\n    if ({n}) {{\n"
+            f"      {t} = (uint8_t *)P_alloc(a, {n}, 1u, 1u);\n"
+            f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+            f"    st = P_get_octets(r, {t}, {n});\n    if (st != P_OK) return st;\n"
+            f"    {p} = {t};\n  }}\n",
+            f"P_get_long({{cur}}, a, &{p}, &{n})",
+        )
+
+    def _chars_long(self, verb: str, body: str) -> str:
+        """The out-of-line function that writes, or reads, a string of 16K characters or more:
+        `body`'s code for each fragment's `units` of them, the string's from `s` on into `w` or the
+        next into the arena at `t`. One for each spelling of a character this rule has."""
+        held = self.__dict__.setdefault("_long_chars", {})
+        if (verb, body) not in held:
+            name = held[verb, body] = f"{self.P}{self.rname}_{verb}_long{len(held)}"
+            if verb == "put":
+                sig = f"static int {name}(P_pw *w, const uint8_t *p, size_t n)"
+                code = (
+                    "  size_t s = 0u, units;\n  int st;\n  do {\n"
+                    "    st = P_put_frag(w, n - s, &units);\n    if (st != P_OK) return st;\n"
+                    + _indent(body)
+                    + "    s += units;\n  } while (units >= 16384u);\n"
+                )
+            else:
+                sig = f"static int {name}(P_pr *r, {self.P}arena *a, const uint8_t **p, size_t *n)"
+                code = (
+                    "  int last = 0, small = 0, st;\n  size_t units;\n  *p = NULL;\n  *n = 0u;\n"
+                    "  while (!last) {\n    uint8_t *t;\n"
+                    "    st = P_get_frag(r, &units, &last, &small);\n    if (st != P_OK) return st;\n"
+                    + _indent(body)
+                    + "  }\n"
+                )
+            self._xhelpers.append((sig + ";", f"{sig} {{\n{code}  return P_OK;\n}}\n"))
+        return held[verb, body]
 
     def _open_enc(self, helper: str, value: str = "v", depth: str = "depth") -> str:
         """`helper`'s encoding of `value` as an open type (X.696 30, X.691 11.2): under COER
@@ -2181,8 +2475,11 @@ class _Emitter:
             f"{t}.start = {t}.p = w->p + {g}; {t}.end = w->end; {t}.acc = 0u; {t}.n = 0u;\n"
             f"st = {helper}(&{t}, {value}, {depth});\nif (st != P_OK) return st;\n"
             f"st = P_pw_finish(&{t});\nif (st != P_OK) return st;\n"
-            + self._frag_put(
-                f"(size_t)({t}.p - {t}.start)", f"P_put_octets(w, {t}.start + {{s}}, {{c}})"
+            + self._put_free(
+                f"(size_t)({t}.p - {t}.start)",
+                f"  st = P_put_octets(w, {t}.start, (size_t)({t}.p - {t}.start));\n"
+                "  if (st != P_OK) return st;\n",
+                f"P_put_long({{cur}}, {t}.start, (size_t)({t}.p - {t}.start))",
             )
         )
 
@@ -2201,7 +2498,7 @@ class _Emitter:
         b, n = self.t(), self.t()
         return (
             f"const uint8_t *{b} = NULL;\nsize_t {n} = 0u;\n{self.R} {t};\n"
-            + self._frag_get(b, n, bits=False)
+            + self._octets_get(b, n)
             + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\n"
             f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
             f"st = P_complete(&{t});\nif (st != P_OK) return st;\n"
@@ -2669,7 +2966,12 @@ class _Emitter:
             raise Asn1Error(
                 f"cgen: {c.cname} has an extensible SIZE, which {self.rname} has no way to spell"
             )
-        out = ["  size_t i;\n  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n"]
+        out = ["  size_t i;\n"]
+        if self._free_count(c) and c.setof:  # where a length's elements end, and if another follows
+            out.append("  size_t stop = v->n;\n  int more = 0;\n")
+        elif self._free_count(c):  # a fragment's elements, read as the list, and what follows them
+            out.append(f"  struct {{ {self.P}{c.cname} list; size_t left; }} part;\n")
+        out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
         root_high = self._root_high(c)
         if ext:
             pass  # a count outside the root is a value of the type (X.682's extensibility)
@@ -2684,13 +2986,13 @@ class _Emitter:
             out.append(
                 f"  if ({self._inside_root(c, 'v->n')}) {{\n    st = P_put(w, 0u, 1u);\n"
                 "    if (st != P_OK) return st;\n"
-                + _indent(self._per_put_length("v->n", low, high))
+                + _indent(self._list_put_length(c, low, high))
                 + "  } else {\n    st = P_put(w, 1u, 1u);\n    if (st != P_OK) return st;\n"
-                + _indent(self._per_put_length("v->n", 0, None))
+                + _indent(self._list_put_length(c, 0, None))
                 + "  }\n"
             )
         elif self.per:  # 20.6 via 11.9
-            out.append(self._per_put_length("v->n", low, high))
+            out.append(self._list_put_length(c, low, high))
         else:  # the byte rule: the body's length in octets, as an IntX, BEFORE the body
             if c.setof:
                 raise Asn1Error(
@@ -2718,10 +3020,57 @@ class _Emitter:
         if c.setof:
             out.append(self._enc_sorted(c))
             return "".join(out)
-        out.append("  for (i = 0; i < v->n; i++) {\n")
-        out.append(_indent(self._enc_member(c.element, "v->v[i]")))
-        out.append("  }\n")
-        return "".join(out)
+        loop = (
+            "  for (i = 0; i < v->n; i++) {\n"
+            + _indent(self._enc_member(c.element, "v->v[i]"))
+            + "  }\n"
+        )
+        if self._free_count(c):  # 11.9.3.8.3: a full fragment is followed by another length
+            loop = (
+                "  for (;;) {\n"
+                + _indent(loop)
+                + "    if (P_RARE(v == &part.list) && v->n >= 16384u) {\n"
+                "      part.list.v += part.list.n;\n"
+                + _indent(_indent(self._next_part()))
+                + "      continue;\n    }\n    break;\n  }\n"
+            )
+        return "".join(out) + loop
+
+    def _free_count(self, c: CType) -> bool:
+        """Whether some count of `c` takes X.691 11.9's unconstrained length, the one 11.9.3.8
+        fragments from 16K elements: a SIZE with no upper bound below 64K, or a count outside an
+        extensible SIZE's root (20.4)."""
+        _low, high, ext = self._count_bounds(c)
+        return self.per and (ext or high is None)
+
+    def _list_put_length(self, c: CType, low: int, high) -> str:
+        """A list's length before its elements (20.5, 20.6): constrained below 64K, else free, and
+        from 16K elements that of the first fragment (11.9.3.8)."""
+        if high is not None:
+            return self._per_put_length("v->n", low, high)
+        begin = (
+            self._next_put("0u")
+            if c.setof
+            else "  part.list = *v;\n  part.left = v->n;\n  v = &part.list;\n" + self._next_part()
+        )
+        return (
+            "  st = P_put_ulen(w, v->n);\n  if (P_RARE(st != P_OK)) {\n"
+            "    if (st != P_E_LIMIT) return st;\n" + _indent(begin) + "  }\n"
+        )
+
+    def _next_part(self) -> str:
+        """The next fragment's length, and `part` the view of its elements (`P_put_piece`)."""
+        return self._sync_call("P_put_piece({cur}, &part.left, &part.list.n)", "enc")
+
+    def _next_put(self, done: str) -> str:
+        """A SET OF's next length in fragments, of the elements from `done` on in its order: `stop`
+        is where it ends, and `more` true while another follows it."""
+        n = self.t()
+        return (
+            f"  {{\n    size_t {n} = 0u;\n"
+            + _indent(self._sync_call(f"P_put_frag({{cur}}, v->n - {done}, &{n})", "enc"))
+            + f"    stop = {done} + {n};\n    more = {n} >= 16384u;\n  }}\n"
+        )
 
     def _enc_sorted(self, c: CType) -> str:
         """A SET OF's elements in the canonical order (X.690 11.6, X.696 31.8, CANONICAL-PER):
@@ -2729,14 +3078,24 @@ class _Emitter:
         the order given -- the oracle's stable sort. An encoder allocates nothing, so this is
         a selection: each round emits the least (encoding, index) above the one emitted last,
         its encodings compared in the output's free tail. The tail must hold two elements'
-        encodings beyond what is written; short of that the encode answers P_E_SPACE."""
+        encodings beyond what is written; short of that the encode answers P_E_SPACE. A
+        fragment's length (11.9.3.8) goes before its first element, the order running over the
+        whole set (X.691 22.1), and a final zero after a full fragment."""
         own = self._own(c)
+        head = tail = ""
+        if self._free_count(c):
+            head = (
+                "      if (more && done == stop) {\n"
+                + _indent(_indent(_indent(self._next_put("done"))))
+                + "      }\n"
+            )
+            tail = "    if (more) {\n" + _indent(_indent(self._next_put("done"))) + "    }\n"
         return (
             "  {\n"
             "    size_t done, best, last = (size_t)-1, len0, len1, len2 = 0;\n"
-            "    uint8_t *base;\n"
-            "    for (done = 0; done < v->n; done++) {\n"
-            "      base = w->p;\n"
+            "    uint8_t *base;\n    for (done = 0; done < v->n; done++) {\n"
+            + head
+            + "      base = w->p;\n"
             "      len0 = 0;\n      len1 = 0;\n"
             "      if (last != (size_t)-1) {\n"
             f"        st = {own}(&v->v[last], base, w->end, &len0, depth);\n"
@@ -2762,8 +3121,7 @@ class _Emitter:
             "      if (best == (size_t)-1) return P_E_VALUE;\n"
             + _indent(_indent(_indent(self._enc_member(c.element, "v->v[best]"))))
             + "      last = best;\n"
-            "    }\n"
-            "  }\n"
+            "    }\n" + tail + "  }\n"
         )
 
     def _dec_seqof(self, c: CType) -> str:
@@ -2853,21 +3211,52 @@ class _Emitter:
                 out.append(f"  if (v->n > {root_high}u) return P_E_MALFORMED;\n")
             out.append("  (void)i;\n")
             return "".join(out)
-        out.append(self._seqof_count(c, "v->n"))
-        out.append(
+        free = self._free_count(c)
+        room = (
             f"  v->v = NULL;\n  if (v->n) {{\n"
             f"    v->v = ({elem} *)P_alloc(a, v->n, sizeof({elem}), _Alignof({elem}));\n"
             f"    if (v->v == NULL) return P_E_LIMIT;\n  }}\n"
         )
-        grouped = self._grouped_ints(c, "v->v", "v->n")
-        if grouped is not None:
-            out.append(grouped)
-            return "".join(out)
-        out.append("  for (i = 0; i < v->n; i++) {\n")
+        # A root of 16K elements or more below 64K has a constrained length, so there a count says
+        # nothing of fragments, and a flag does.
+        _low, high, ext = self._count_bounds(c)
+        flag = free and ext and high is not None and high >= 16384
+        begin = {x: self._first_piece(c, elem, x or "0", flag) for x in ("", "0", "1") if free}
+        if flag:
+            out.append("  int parts = 0;\n")
+        out.append(self._seqof_count(c, "v->n", begin, room))
+
+        def every_piece(elements: str, begin: str = "  i = 0;\n", on: str = "i = {i};") -> str:
+            """`elements` over the one array, or as each fragment comes: `begin` sets where they
+            start, and `on` where they go on from, the element {i}."""
+            if not free:
+                return "".join(out) + elements
+            return (
+                "".join(out)
+                + begin
+                + "  for (;;) {\n"
+                + _indent(elements)
+                + f"    if (P_RARE({'parts' if flag else 'v->n >= 16384u'})) {{\n"
+                + _indent(_indent(_indent(self._next_piece(c, elem, on))))
+                + "    }\n    break;\n  }\n"
+            )
+
+        first = "" if free else "i = 0"
+        if self._group_shape(c) is not None:
+            if not free:
+                return every_piece(self._grouped_ints(c, "v->v", "v->n"))
+            out.insert(0, f"  {elem} *items;\n  size_t many;\n")
+            return every_piece(
+                self._grouped_ints(c, "items", "many"),
+                "  items = v->v;\n  many = v->n;\n",
+                "items = v->v + {i};\n  many = v->n - {i};",
+            )
         if not c.setof:
-            out.append(_indent(self._dec_member(c.element, "v->v[i]")))
-            out.append("  }\n")
-            return "".join(out)
+            return every_piece(
+                f"  for ({first}; i < v->n; i++) {{\n"
+                + _indent(self._dec_member(c.element, "v->v[i]"))
+                + "  }\n"
+            )
         # A canonical SET OF is in one order (X.696 31.8, CANONICAL-PER): an element sorting
         # below the one before it is a second spelling of the set, refused as the oracle does.
         if self.rule == COER:
@@ -2881,14 +3270,101 @@ class _Emitter:
             )
             kind = "size_t "
         out.insert(0, f"  {kind}prev = 0;\n  size_t prev_len = 0;\n")
-        out.append(f"    {{\n      {kind}at = {at};\n      size_t here;\n")
-        out.append(_indent(_indent(_indent(self._dec_member(c.element, "v->v[i]")))))
-        out.append(
-            f"      here = {after};\n"
-            f"      if (i > 0u && {cmp} < 0) return P_E_MALFORMED;\n"
+        # A fragment's first follows the last before it (X.691 22.1); the first of all sorts at or
+        # above no octets, so it needs no test of its own.
+        return every_piece(
+            f"  for ({first}; i < v->n; i++) {{\n"
+            + f"    {{\n      {kind}at = {at};\n      size_t here;\n"
+            + _indent(_indent(_indent(self._dec_member(c.element, "v->v[i]"))))
+            + f"      here = {after};\n"
+            f"      if ({'' if free else 'i > 0u && '}{cmp} < 0) return P_E_MALFORMED;\n"
             "      prev = at;\n      prev_len = here;\n    }\n  }\n"
         )
-        return "".join(out)
+
+    def _list_of(self, c: CType, elem: str) -> str:
+        """The constants of `c` a fragmented list is read with (`P_list_of`): its element's size,
+        alignment and fewest bits, and its SIZE's root."""
+        low, high = (self._count_bounds(c)[0], self._root_high(c))
+        ext = self._count_bounds(c)[2]
+        held = self.__dict__.setdefault("_list_kinds", {})
+        name = f"{self.fn('dec', c)}_of"
+        held[name] = (
+            f"static const P_list_of {name} = {{sizeof({elem}), _Alignof({elem}), "
+            f"{self._min_bits(c.element)}u, {low}u, "
+            f"{'SIZE_MAX' if high is None else f'{high}u'}, {int(ext)}}};"
+        )
+        return name
+
+    def _first_piece(self, c: CType, elem: str, outside: str, flag: bool) -> str:
+        """The first of a list's fragments (11.9.3.8), its elements to be read (`P_list_first`)."""
+        items, n = self.t(), self.t()
+        call = f"P_list_first({{cur}}, a, &{self._list_of(c, elem)}, {outside}, &{items}, &{n})"
+        return (
+            f"{{\n  uint8_t *{items} = NULL;\n  size_t {n} = 0u;\n"
+            + self._sync_call(call, "dec")
+            + f"  v->v = ({elem} *)(void *){items};\n  v->n = {n};\n"
+            + ("  parts = 1;\n" if flag else "")
+            + "}\n"
+        )
+
+    def _next_piece(self, c: CType, elem: str, on: str) -> str:
+        """A step of a list in fragments, its elements up to `v->n` read: the next length's, from
+        the element `on` names, or P_DONE where the last's were. Through locals, so the loop's stay
+        out of memory."""
+        items, n, i = (self.t() for _ in range(3))
+        sync = [f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec")]
+        load = [f"  rs.{f} = rin->{f};\n" for f in self._mutable("dec")]
+        return (
+            f"uint8_t *{items} = (uint8_t *)v->v;\nsize_t {n} = v->n, {i} = 0u;\n"
+            + "".join(line[2:] for line in sync)
+            + f"st = P_list_more(rin, a, &{self._list_of(c, elem)}, &{items}, &{n}, &{i});\n"
+            + "".join(line[2:] for line in load)
+            + "if (st == P_OK) {\n"
+            f"  v->v = ({elem} *)(void *){items};\n  v->n = {n};\n  {on.format(i=i)}\n  continue;\n}}\n"
+            "if (st != P_DONE) return st;\nst = P_OK;\n"
+        )
+
+    def _pieces(self, c: CType, n: str, chunk: str, piece: str) -> str:
+        """Every fragment of a list (11.9.3.8), `piece`'s code run for each: `chunk` elements after
+        the `n` before them, each count held to the SIZE and to the input left before `piece` sees
+        it. The whole count is left in `n`, held to the SIZE when the last length has come."""
+        low, _high, ext = self._count_bounds(c)
+        root_high = self._root_high(c)
+        n1, l1, s1 = (self.t() for _ in range(3))
+        checks = ""
+        if ext:  # a count in the root after the bit is a second spelling of it, and one outside it
+            # without the bit no value (20.4)
+            inside = self._inside_root(c, f"({n} + {chunk})")
+            checks = f"  if (last && (outside != 0) == ({inside})) return P_E_MALFORMED;\n"
+        else:
+            if root_high is not None:
+                checks += f"  if ({chunk} > {root_high}u - {n}) return P_E_MALFORMED;\n"
+            if low > 16384:
+                checks += f"  if (last && {n} + {chunk} < {low}u) return P_E_MALFORMED;\n"
+        self._count_bound(c, None if ext else root_high)
+        if self._min_bits(c.element):
+            checks += f"  if ({chunk} > r->len - r->pos) return P_E_TRUNC;\n"
+        return (
+            f"  size_t {n} = 0u, {chunk};\n  int last = 0, small = 0;\n  while (!last) {{\n"
+            # the length through locals of its own: the loop's stay out of memory
+            f"    {{\n      size_t {n1} = 0u;\n      int {l1} = 0, {s1} = small;\n"
+            + _indent(_indent(self._sync_call(f"P_get_frag({{cur}}, &{n1}, &{l1}, &{s1})", "dec")))
+            + f"      {chunk} = {n1};\n      last = {l1};\n      small = {s1};\n    }}\n"
+            + _indent(checks + piece)
+            + f"    {n} += {chunk};\n  }}\n"
+        )
+
+    def _count_bound(self, c: CType, most) -> None:
+        """A hostile count must not reserve arena memory the input cannot fill. An element of at
+        least one bit (PER) or one octet (COER) bounds a count by the input left. One that can
+        encode in no bits bounds nothing -- ten empty elements are a valid encoding of a count of
+        ten -- so only the SIZE's upper bound `most` can, and without one the type is refused at
+        generation."""
+        if self._min_bits(c.element) == 0 and most is None:
+            raise Asn1Error(
+                f"cgen: {c.cname}'s element can encode in zero bits, so a count "
+                f"is not bounded by the input; this compiler refuses it"
+            )
 
     def _group_shape(self, c: CType):
         """IF-5c's proof that SEQUENCE OF `c`'s elements are one fixed-width field each, read as
@@ -2969,63 +3445,55 @@ class _Emitter:
             f"      }}\n    }}\n    r->pos = pos;\n  }}\n"
         )
 
-    def _seqof_count(self, c: CType, n: str) -> str:
+    def _seqof_count(self, c: CType, n: str, long: "dict | None" = None, then: str = "") -> str:
         """A SEQUENCE OF's count read into `n` (X.696 19.1's quantity, X.691 20.6's length), held
-        to the SIZE and, where an element takes at least one bit, to the input left."""
-        low, high, _ext = self._count_bounds(c)
+        to the SIZE and, where an element takes at least one bit, to the input left, and `then` run.
+        `long` is what the first header of a list in fragments (11.9.3.8) does instead, by the
+        extension bit before it: "0" or "1", or "" where a SIZE has none."""
+        low, high, ext = self._count_bounds(c)
         root_high = self._root_high(c)
-        out = []
-        t = self.t()
+        sizes = (f"  if ({n} < {low}u) return P_E_MALFORMED;\n" if low else "") + (
+            f"  if ({n} > {root_high}u) return P_E_MALFORMED;\n" if root_high is not None else ""
+        )
+        long = long or {}
+        self._count_bound(c, None if ext and self.per else root_high)
+        if self._min_bits(c.element):
+            left = "(size_t)(r->end - r->p)" if self.rule == COER else "r->len - r->pos"
+            then = f"  if ({n} > {left}) return P_E_TRUNC;\n" + then
         if self.rule == COER:
-            out.append(
+            t = self.t()
+            return (
                 f"  {{\n    uint64_t {t};\n    st = P_oer_get_uvar(r, &{t});\n"
                 f"    if (st != P_OK) return st;\n"
                 f"    if ({t} > (uint64_t)SIZE_MAX) return P_E_LIMIT;\n"
-                f"    {n} = (size_t){t};\n  }}\n"
+                f"    {n} = (size_t){t};\n  }}\n" + ("" if ext else sizes) + then
             )
-        elif _ext:  # 20.4: the bit; a free count outside the root, the root's length inside it
+        if ext:  # 20.4: the bit; a free count outside the root, the root's length inside it
             x = self.t()
-            root = (
-                self._per_get_length(n, low, high)
-                + (f"  if ({n} < {low}u) return P_E_MALFORMED;\n" if low else "")
-                + (
-                    f"  if ({n} > {root_high}u) return P_E_MALFORMED;\n"
-                    if root_high is not None
-                    else ""
-                )
-            )
-            out.append(
+            inside = f"  if ({self._inside_root(c, n)}) return P_E_MALFORMED;\n"
+            return (
                 f"  {{\n    uint64_t {x};\n    st = P_get(r, 1u, &{x});\n"
                 f"    if (st != P_OK) return st;\n    if ({x}) {{\n"
-                + _indent(_indent(self._per_get_length(n, 0, None)))
-                + f"      if ({self._inside_root(c, n)}) return P_E_MALFORMED;\n    }} else {{\n"
-                + _indent(_indent(root))
+                + _indent(_indent(self._list_get_length(n, 0, None, long["1"], inside + then)))
+                + "    } else {\n"
+                + _indent(_indent(self._list_get_length(n, low, high, long["0"], sizes + then)))
                 + "    }\n  }\n"
             )
-            high = None  # outside the root, no SIZE bounds the count
-        else:
-            out.append(self._per_get_length(n, low, high))
-        if not _ext:
-            if low:
-                out.append(f"  if ({n} < {low}u) return P_E_MALFORMED;\n")
-            if root_high is not None:
-                out.append(f"  if ({n} > {root_high}u) return P_E_MALFORMED;\n")
-        # A hostile count must not reserve arena memory the input cannot fill. An element of at
-        # least one bit (UPER) or one octet (COER) bounds the count by the input left. One that
-        # can encode in no bits bounds nothing -- ten empty elements are a valid encoding of a
-        # count of ten -- so only the SIZE upper bound checked above can, and without one the
-        # type is refused at generation time.
-        if self._min_bits(c.element) == 0:
-            if high is None:
-                raise Asn1Error(
-                    f"cgen: {c.cname}'s element can encode in zero bits, so a count "
-                    f"is not bounded by the input; this compiler refuses it"
-                )
-        elif self.rule == COER:
-            out.append(f"  if ({n} > (size_t)(r->end - r->p)) return P_E_TRUNC;\n")
-        else:
-            out.append(f"  if ({n} > r->len - r->pos) return P_E_TRUNC;\n")
-        return "".join(out)
+        return self._list_get_length(n, low, high, long.get("", ""), sizes + then)
+
+    def _list_get_length(self, n: str, low: int, high, long: str, then: str) -> str:
+        """`_list_put_length` read back into `n` and `then` run, or `long` where a fragment's header
+        comes first."""
+        if high is not None:
+            return self._per_get_length(n, low, high) + then
+        return (
+            f"  st = P_get_ulen(r, &{n});\n  if (P_RARE(st != P_OK)) {{\n"
+            "    if (st != P_E_LIMIT) return st;\n"
+            + _indent(_indent(long))
+            + "  } else {\n"
+            + _indent(then)
+            + "  }\n"
+        )
 
     # IF-5c: a run of fixed-size fields checked once -------------------------------------------
 
@@ -3234,32 +3702,28 @@ class _Emitter:
             + check
         )
 
-    def _per_put_length(self, expr: str, low: int, high) -> str:
-        if high is not None and high < 65536:  # 11.9.3.3: a constrained whole number
-            if high == low:
-                return ""
-            return self._cnum_put(f"{expr} - {low}u", high - low)
-        return f"  st = P_put_ulen(w, {expr});\n  if (st != P_OK) return st;\n"
+    def _per_put_length(self, expr: str, low: int, high: int) -> str:
+        """11.9.3.3, 11.9.4.1: a length constrained below 64K, a whole number of its range and
+        nothing when the range is one. A free length goes out with its units (`_put_free`)."""
+        return "" if high == low else self._cnum_put(f"{expr} - {low}u", high - low)
 
-    def _per_get_length(self, lvalue: str, low: int, high) -> str:
+    def _per_get_length(self, lvalue: str, low: int, high: int) -> str:
         t = self.t()
-        if high is not None and high < 65536:
-            if high == low:
-                return f"  {lvalue} = {low}u;\n"
-            if self.aligned:
-                return (
-                    f"  {{\n    uint64_t {t};\n"
-                    + _indent(self._cnum_get(t, high - low))
-                    + f"    {lvalue} = (size_t)({t} + {low}u);\n  }}\n"
-                )
-            bits = (high - low).bit_length()
+        if high == low:
+            return f"  {lvalue} = {low}u;\n"
+        if self.aligned:
             return (
-                f"  {{\n    uint64_t {t};\n    st = P_get(r, {bits}u, &{t});\n"
-                f"    if (st != P_OK) return st;\n"
-                f"    if ({t} > {high - low}u) return P_E_MALFORMED;\n"
-                f"    {lvalue} = (size_t)({t} + {low}u);\n  }}\n"
+                f"  {{\n    uint64_t {t};\n"
+                + _indent(self._cnum_get(t, high - low))
+                + f"    {lvalue} = (size_t)({t} + {low}u);\n  }}\n"
             )
-        return f"  st = P_get_ulen(r, &{lvalue});\n  if (st != P_OK) return st;\n"
+        bits = (high - low).bit_length()
+        return (
+            f"  {{\n    uint64_t {t};\n    st = P_get(r, {bits}u, &{t});\n"
+            f"    if (st != P_OK) return st;\n"
+            f"    if ({t} > {high - low}u) return P_E_MALFORMED;\n"
+            f"    {lvalue} = (size_t)({t} + {low}u);\n  }}\n"
+        )
 
     # members ----------------------------------------------------------------------------------
 
@@ -3326,7 +3790,9 @@ class _Emitter:
         if k.kind == "null":
             return ""
         if k.kind == "bits":  # X.696 13
-            out = self._size_check(k, lv, "P_E_VALUE") + _bits_check(lv)
+            if k.asn1.named_bits and lv not in self._settled:
+                return self._settle(k, lv, self._enc_prim_coer)
+            out = self._size_check(k, lv, "P_E_VALUE") + self._bits_check(lv)
             fixed = _fixed_size(k.asn1)
             if fixed is not None:  # 13.1: the bits padded to an octet, nothing else
                 nb = (fixed + 7) // 8
@@ -3334,14 +3800,14 @@ class _Emitter:
                     return out + f"  if ({lv}.n != 0u) return P_E_VALUE;\n"
                 return out + (
                     f"  if ({lv}.n != {fixed}u) return P_E_VALUE;\n  P_NEED(w, {nb}u);\n"
-                    f"  if ({nb}u) memcpy(w->p, {lv}.p, {nb}u);\n  w->p += {nb}u;\n"
+                    f"  {self._bits_copy(lv, f'{nb}u')};\n  w->p += {nb}u;\n"
                 )
             t = self.t()
             return out + (  # 13.2: a length, the unused-bit count, the bits
                 f"  {{\n    size_t {t} = ({lv}.n >> 3) + (({lv}.n & 7u) != 0u);\n"
                 f"    st = P_oer_put_len(w, {t} + 1u);\n    if (st != P_OK) return st;\n"
                 f"    P_NEED(w, {t} + 1u);\n    *w->p++ = (uint8_t)((8u - ({lv}.n & 7u)) & 7u);\n"
-                f"    if ({t}) memcpy(w->p, {lv}.p, {t});\n    w->p += {t};\n  }}\n"
+                f"    {self._bits_copy(lv, t)};\n    w->p += {t};\n  }}\n"
             )
         if k.kind in ("str", "time"):  # X.696 27 (and 25 via VisibleString for the times)
             check = (
@@ -3460,7 +3926,9 @@ class _Emitter:
                 f"    if (r->p[{t} - 1u] & ((1u << r->p[0]) - 1u)) return P_E_MALFORMED;\n"
                 f"    if ({t} - 1u > (SIZE_MAX - 7u) / 8u) return P_E_LIMIT;\n"
                 f"    {lv}.n = ({t} - 1u) * 8u - r->p[0];\n    {lv}.p = r->p + 1;\n"
-                f"    r->p += {t};\n  }}\n" + self._size_check(k, lv, "P_E_MALFORMED")
+                f"    r->p += {t};\n  }}\n"
+                + self._size_check(k, lv, "P_E_MALFORMED")
+                + self._settled_check(k, lv)
             )
         if k.kind in ("str", "time"):  # zero copy, checked as the oracle's decode_string reads it
             check = (
@@ -3586,19 +4054,25 @@ class _Emitter:
         if k.kind == "null":
             return ""
         if k.kind == "bits":  # X.691 16: the bits and never the padding
+            if k.asn1.named_bits and lv not in self._settled:
+                return self._settle(k, lv, self._enc_prim_uper)
             both = self._ext_size(k, lv, "enc", self._enc_prim_uper, f"{lv}.n")
             if both is not None:
                 return both
             low, high, _ext = self._sizes(k)
-            out = _bits_check(lv)
+            out = self._bits_check(lv)
+            run = f"  st = {self._bits_run(lv)};\n  if (st != P_OK) return st;\n"
             if high is not None and low == high:  # 16.8-16.10: no length; UNALIGNED never aligns
-                _uper_bare_bits(k, high)
                 out += f"  if ({lv}.n != {high}u) return P_E_VALUE;\n" + self._align_if(high > 16)
-            elif high is None or high >= 65536:  # 16.11 with 11.9.3.8: fragmented from 16K bits
+            elif high is None:  # 16.11 with 11.9.3.8: fragmented from 16K bits
                 return (
                     out
                     + self._size_check(k, lv, "P_E_VALUE")
-                    + self._frag_put(f"{lv}.n", f"P_put_bitrun(w, {lv}.p + ({{s}} >> 3), {{c}})")
+                    + self._put_free(
+                        f"{lv}.n",
+                        run,
+                        f"P_put_long_bits({{cur}}, {lv}.p, {self._bits_have(lv)}, {lv}.n)",
+                    )
                 )
             else:  # 16.11: a length counting bits
                 out += (
@@ -3606,24 +4080,24 @@ class _Emitter:
                     + self._per_put_length(f"{lv}.n", low, high)
                     + self._align_if(True, f"{lv}.n")
                 )
-            return out + f"  st = P_put_bitrun(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
+            return out + run
         if k.kind == "str":
             return self._enc_str_uper(k, lv)
         if k.kind == "time":  # a VisibleString: an unconstrained length, then 7-bit characters
             return (
                 f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
                 + _time_check(k, lv, "P_E_VALUE")
-                + f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
-                + f"  {{\n    size_t c;\n    for (c = 0; c < {lv}.n; c++) {{\n"
-                + f"      st = P_put(w, {lv}.p[c], {self._time_bits()}u);\n      if (st != P_OK) return st;\n"
-                + "    }\n  }\n"
+                + self._chars_put(
+                    lv,
+                    f"{lv}.n",
+                    lambda p: (
+                        f"    st = P_put(w, {p}[c], {self._time_bits()}u);\n"
+                        "    if (st != P_OK) return st;\n"
+                    ),
+                )
             )
         if k.kind == "oid":  # X.691 §24, §25: an unconstrained length, then the contents octets
-            return (
-                _oid_check(k, lv, "P_E_VALUE")
-                + f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
-                + f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
-            )
+            return _oid_check(k, lv, "P_E_VALUE") + self._octets_put(lv)
         if (
             k.kind == "real"
         ):  # X.691 15: X.690 11.3.1's contents octets after an unconstrained length
@@ -3671,8 +4145,11 @@ class _Emitter:
                 "      st = P_put(w, 1u, 1u);\n      if (st != P_OK) return st;\n"
                 f"      st = P_put_uvar(w, {x});\n      if (st != P_OK) return st;\n    }}\n  }}\n"
             )
-        if k.kind == "octfix":  # 17.6/17.7: no length; UNALIGNED never aligns
-            _uper_bare_size(k)
+        if k.kind == "octfix":  # 17.6/17.7: no length below 64K; UNALIGNED never aligns
+            if k.size >= 65536:  # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE
+                return self._align_if(True) + self._sync_call(
+                    f"P_put_long({{cur}}, {lv}.b, {k.size}u)", "enc"
+                )
             return self._align_if(k.size > 2) + (
                 f"  st = P_put_octets(w, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
             )
@@ -3685,18 +4162,13 @@ class _Emitter:
                 f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n"
             )
             if high is not None and low == high:  # an extensible SIZE's fixed root: 17.5-17.7
-                if high >= 65536:
-                    raise Asn1Error(
-                        f"cgen: a SIZE ({high}, ...) OCTET STRING's root takes a fragmented "
-                        f"length under PER (X.691 17.8, 11.9.3.8), which this compiler does not build"
-                    )
                 return (
                     out
                     + self._align_if(high > 2)
                     + (f"  st = P_put_octets(w, {lv}.p, {high}u);\n  if (st != P_OK) return st;\n")
                 )
-            if high is None or high >= 65536:  # 17.8 with 11.9.3.8: fragmented from 16K
-                return out + self._frag_put(f"{lv}.n", f"P_put_octets(w, {lv}.p + {{s}}, {{c}})")
+            if high is None:  # 17.8 with 11.9.3.8: fragmented from 16K
+                return out + self._octets_put(lv)
             return (
                 out
                 + self._per_put_length(f"{lv}.n", low, high)
@@ -3705,10 +4177,8 @@ class _Emitter:
             )
         if k.kind == "bigint":  # 12.2.6, 11.8: an unconstrained length (APER's aligned by
             # `_aligned_calls`, as every such length is), then the octets
-            return (
-                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n"
-                f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
-                f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
+            return f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\n" + self._octets_put(
+                lv
             )
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
@@ -3744,16 +4214,15 @@ class _Emitter:
         the effective alphabet, or their natural codes held to it (per.char_code) -- after a
         length counting characters; any other string its octets after an unconstrained length
         (30.6)."""
+        from .per import characters_aligned
+
         width, _fixed, bits, table, renumbered = _str_shape(k, self.aligned)
         u = int(k.asn1.universal)
         out = f"  if ({lv}.n != 0u && {lv}.p == NULL) return P_E_VALUE;\n" + _str_check(
             k, lv, "P_E_VALUE"
         )
         if width == 0:
-            return out + (
-                f"  st = P_put_ulen(w, {lv}.n);\n  if (st != P_OK) return st;\n"
-                f"  st = P_put_octets(w, {lv}.p, {lv}.n);\n  if (st != P_OK) return st;\n"
-            )
+            return out + self._octets_put(lv)
         both = self._ext_size(k, lv, "enc", self._enc_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
@@ -3764,50 +4233,94 @@ class _Emitter:
             tests.append(f"{count} > {root_high}u")
         if tests:
             out += f"  if ({' || '.join(tests)}) return P_E_VALUE;\n"
-        if not (high is not None and low == high):
-            out += self._per_put_length(count, low, high)
-        # 30.5.7: the characters octet-aligned when the field may pass 16 bits
-        out += self._align_if(high is None or high * bits > 16, count)
         if table is not None:
             sym = self._alpha_sym(table)
         else:
             sym = None
-        if renumbered:
-            code = (
-                f"      long ix = P_alpha_index({sym}, {len(table)}u, cp);\n"
-                f"      if (ix < 0) return P_E_VALUE;\n"
-                f"      st = P_put(w, (uint64_t)ix, {bits}u);\n"
+
+        def code(p: str) -> str:
+            text = f"    uint32_t cp = P_cp_at({p}, c, {width}u);\n"
+            if renumbered:
+                text += (
+                    f"    long ix = P_alpha_index({sym}, {len(table)}u, cp);\n"
+                    f"    if (ix < 0) return P_E_VALUE;\n"
+                    + (f"    st = P_put(w, (uint64_t)ix, {bits}u);\n" if bits else "")
+                )
+            else:
+                member = f" || P_alpha_index({sym}, {len(table)}u, cp) < 0" if sym else ""
+                text += (
+                    f"    if (!P_char_admitted({u}u, cp){member}) return P_E_VALUE;\n"
+                    f"    st = P_put(w, cp, {bits}u);\n"
+                )
+            # one character in the alphabet has no bits, and is only held to it
+            return text + ("    if (st != P_OK) return st;\n" if bits else "")
+
+        if high is None:  # 30.5.7 with 11.9.3.8: aligned in APER by each length's octets
+            return out + self._chars_put(lv, count, code)
+        if low != high:
+            out += self._per_put_length(count, low, high)
+        aligned = characters_aligned(low, high, bits)  # 30.5.6, 30.5.7
+        return out + self._align_if(aligned, count) + _each_char(count, code(f"{lv}.p"))
+
+    def _chars_put(self, lv: str, count: str, code) -> str:
+        """`count` characters of `lv` after an unconstrained length, `code(p)` writing the one at
+        `c` of the string at `p`."""
+        name = self._chars_long("put", _each_char("s + units", code("p"), "s"))
+        return self._put_free(
+            count, _each_char(count, code(f"{lv}.p")), f"{name}({{cur}}, {lv}.p, {count})"
+        )
+
+    def _chars_get(self, lv: str, bits: int, width: int, decode, most) -> str:
+        """`_chars_put` read back: `decode(p)` holds the character whose `bits` bits are in `raw` to
+        its alphabet and puts it at `c` of `p`, in `width` octets. An alphabet of one character
+        takes no bits, so its count is held to the SIZE's `most` rather than to the input."""
+
+        def chars(into: str, count: str) -> str:
+            return (
+                "  {\n    size_t c;\n"
+                f"    for (c = 0; c < {count}; c++) {{\n      uint64_t raw = 0;\n"
+                f"      st = P_get(r, {bits}u, &raw);\n      if (st != P_OK) return st;\n"
+                + decode(into)
+                + "    }\n  }\n"
             )
-        else:
-            member = f" || P_alpha_index({sym}, {len(table)}u, cp) < 0" if sym else ""
-            code = (
-                f"      if (!P_char_admitted({u}u, cp){member}) return P_E_VALUE;\n"
-                f"      st = P_put(w, cp, {bits}u);\n"
+
+        t, n = self.t(), self.t()
+
+        def bound(count: str, before: str = "") -> str:
+            if bits:
+                return f"  if ({count} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
+            return f"  if ({count} > {most}u{before}) return P_E_MALFORMED;\n"
+
+        name = self._chars_long(
+            "get",
+            bound("units", f" - *n / {width}u")
+            + f"  t = (uint8_t *)P_alloc(a, units, {width}u, 1u);\n  if (t == NULL) return P_E_LIMIT;\n"
+            "  if (*p == NULL) *p = t;\n" + chars("t", "units") + f"  *n += units * {width}u;\n",
+        )
+        return (
+            f"  {{\n    size_t {n} = 0u;\n"
+            + _indent(
+                self._get_free(
+                    n,
+                    bound(n) + f"  {{\n    uint8_t *{t} = NULL;\n"
+                    f"    if ({n}) {{\n      {t} = (uint8_t *)P_alloc(a, {n}, {width}u, 1u);\n"
+                    f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+                    + _indent(chars(t, n))
+                    + f"    {lv}.p = {t};\n    {lv}.n = {n} * {width}u;\n  }}\n",
+                    f"{name}({{cur}}, a, &{lv}.p, &{lv}.n)",
+                )
             )
-        if bits == 0:
-            return out  # one character in the alphabet: none of its bits are written
-        return out + (
-            f"  {{\n    size_t c;\n    for (c = 0; c < {count}; c++) {{\n"
-            f"      uint32_t cp = P_cp_at({lv}.p, c, {width}u);\n"
-            + code
-            + "      if (st != P_OK) return st;\n    }\n  }\n"
+            + "  }\n"
         )
 
     def _dec_str_uper(self, k: CType, lv: str) -> str:
+        from .per import characters_aligned
+
         width, _fixed, bits, table, renumbered = _str_shape(k, self.aligned)
         u = int(k.asn1.universal)
         t = self.t()
         if width == 0:  # 30.6: copied, an unaligned field has no octet slice to point at
-            return (
-                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
-                + f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
-                + f"  {{\n    uint8_t *{t} = NULL;\n"
-                + f"    if ({lv}.n) {{\n      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
-                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
-                + f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
-                + f"    {lv}.p = {t};\n  }}\n"
-                + _str_check(k, lv, "P_E_MALFORMED")
-            )
+            return self._octets_get(f"{lv}.p", f"{lv}.n") + _str_check(k, lv, "P_E_MALFORMED")
         both = self._ext_size(k, lv, "dec", self._dec_str_uper, f"({lv}.n / {width}u)")
         if both is not None:
             return both
@@ -3817,25 +4330,6 @@ class _Emitter:
                 f"cgen: {k.asn1.name}'s alphabet has one character, so its characters take no "
                 f"bits and a count is not bounded by the input; this compiler refuses it"
             )
-        cnt = f"{t}n"
-        out = f"  {{\n    size_t {cnt} = 0, c;\n    uint8_t *{t} = NULL;\n"
-        if high is not None and low == high:
-            out += f"    {cnt} = {high}u;\n"
-        else:
-            out += _indent(_indent(self._per_get_length(cnt, low, high)))
-        tests = [f"{cnt} < {low}u"] if low else []
-        if root_high is not None:
-            tests.append(f"{cnt} > {root_high}u")
-        if tests:
-            out += f"    if ({' || '.join(tests)}) return P_E_MALFORMED;\n"
-        out += _indent(self._ralign_if(high is None or high * bits > 16, cnt))
-        if bits:
-            out += f"    if ({cnt} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
-        out += (
-            f"    if ({cnt}) {{\n"
-            f"      {t} = (uint8_t *)P_alloc(a, {cnt}, {width}u, 1u);\n"
-            f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
-        )
         sym = self._alpha_sym(table) if table is not None else None
         if renumbered:
             decode = (
@@ -3848,14 +4342,40 @@ class _Emitter:
                 f"return P_E_MALFORMED;\n"
                 f"      cp = (uint32_t)raw;\n"
             )
-        out += (
-            f"    for (c = 0; c < {cnt}; c++) {{\n      uint64_t raw = 0;\n      uint32_t cp;\n"
+
+        def put_cp(into: str) -> str:
+            return "      uint32_t cp;\n" + decode + f"      P_cp_put({into}, c, {width}u, cp);\n"
+
+        if high is None:  # 30.5.7 with 11.9.3.8: aligned in APER by each length's octets
+            cnt = f"({lv}.n / {width}u)"
+            tests = [f"{cnt} < {low}u"] if low else []
+            if root_high is not None:
+                tests.append(f"{cnt} > {root_high}u")
+            check = f"  if ({' || '.join(tests)}) return P_E_MALFORMED;\n" if tests else ""
+            return self._chars_get(lv, bits, width, put_cp, root_high) + check
+        cnt = f"{t}n"
+        out = f"  {{\n    size_t {cnt} = 0, c;\n    uint8_t *{t} = NULL;\n"
+        if low == high:
+            out += f"    {cnt} = {high}u;\n"
+        else:
+            out += _indent(_indent(self._per_get_length(cnt, low, high)))
+        tests = [f"{cnt} < {low}u"] if low else []
+        if root_high is not None:
+            tests.append(f"{cnt} > {root_high}u")
+        if tests:
+            out += f"    if ({' || '.join(tests)}) return P_E_MALFORMED;\n"
+        out += _indent(self._ralign_if(characters_aligned(low, high, bits), cnt))
+        if bits:
+            out += f"    if ({cnt} > (r->len - r->pos) / {bits}u) return P_E_TRUNC;\n"
+        return out + (
+            f"    if ({cnt}) {{\n"
+            f"      {t} = (uint8_t *)P_alloc(a, {cnt}, {width}u, 1u);\n"
+            f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+            f"    for (c = 0; c < {cnt}; c++) {{\n      uint64_t raw = 0;\n"
             f"      st = P_get(r, {bits}u, &raw);\n      if (st != P_OK) return st;\n"
-            + decode
-            + f"      P_cp_put({t}, c, {width}u, cp);\n    }}\n"
-            f"    {lv}.p = {t};\n    {lv}.n = {cnt} * {width}u;\n  }}\n"
+            + put_cp(t)
+            + f"    }}\n    {lv}.p = {t};\n    {lv}.n = {cnt} * {width}u;\n  }}\n"
         )
-        return out
 
     def _per_int_root(self, lv: str, low, high) -> str:
         if low is not None and high is not None:  # 13.2.6: a constrained whole number
@@ -3879,57 +4399,46 @@ class _Emitter:
         if k.kind == "bits":  # copied: an unaligned run has no octet slice to point at
             both = self._ext_size(k, lv, "dec", self._dec_prim_uper, f"{lv}.n")
             if both is not None:
-                return both
+                return both + self._settled_check(k, lv)
             low, high, _ext = self._sizes(k)
             if high is not None and low == high:
-                _uper_bare_bits(k, high)
                 out = f"  {lv}.n = {high}u;\n" + self._ralign_if(high > 16)
                 check = ""
-            elif high is None or high >= 65536:  # 16.11 with 11.9.3.8: fragmented from 16K bits
-                return self._frag_get(f"{lv}.p", f"{lv}.n", bits=True) + self._size_check(
-                    k, lv, "P_E_MALFORMED"
-                )
+            elif high is None:  # 16.11 with 11.9.3.8: fragmented from 16K bits
+                out, check = None, self._size_check(k, lv, "P_E_MALFORMED")
             else:
                 out = self._per_get_length(f"{lv}.n", low, high) + self._ralign_if(True, f"{lv}.n")
                 check = self._size_check(k, lv, "P_E_MALFORMED")
-            return (
-                out
-                + f"  if ({lv}.n > r->len - r->pos) return P_E_TRUNC;\n"
-                + f"  {{\n    uint8_t *{t} = NULL;\n    size_t nb = ({lv}.n >> 3) + (({lv}.n & 7u) != 0u);\n"
-                + "    if (nb) {\n"
-                + f"      {t} = (uint8_t *)P_alloc(a, nb, 1u, 1u);\n"
-                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
-                + f"    st = P_get_bitrun(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
-                + f"    {lv}.p = {t};\n  }}\n"
-                + check
+            run = (
+                f"  if ({lv}.n > r->len - r->pos) return P_E_TRUNC;\n"
+                f"  {{\n    uint8_t *{t} = NULL;\n    size_t nb = ({lv}.n >> 3) + (({lv}.n & 7u) != 0u);\n"
+                "    if (nb) {\n"
+                f"      {t} = (uint8_t *)P_alloc(a, nb, 1u, 1u);\n"
+                f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
+                f"    st = P_get_bitrun(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
+                f"    {lv}.p = {t};\n  }}\n"
             )
+            if id(k) not in self._size_mode:
+                check += self._settled_check(k, lv)
+            if out is None:
+                long = f"P_get_long_bits({{cur}}, a, &{lv}.p, &{lv}.n)"
+                return self._get_free(f"{lv}.n", run, long) + check
+            return out + run + check
         if k.kind == "str":
             return self._dec_str_uper(k, lv)
         if k.kind == "time":
-            return (
-                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
-                + f"  if ({lv}.n > (r->len - r->pos) / {self._time_bits()}u) return P_E_TRUNC;\n"
-                + f"  {{\n    uint8_t *{t} = NULL;\n    size_t c;\n"
-                + f"    if ({lv}.n) {{\n      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
-                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
-                + f"    for (c = 0; c < {lv}.n; c++) {{\n      uint64_t ch;\n"
-                + f"      st = P_get(r, {self._time_bits()}u, &ch);\n      if (st != P_OK) return st;\n"
-                + "      if (!P_char_admitted(26u, (uint32_t)ch)) return P_E_MALFORMED;\n"
-                + f"      {t}[c] = (uint8_t)ch;\n    }}\n    {lv}.p = {t};\n  }}\n"
-                + _time_check(k, lv, "P_E_MALFORMED")
-            )
+            return self._chars_get(
+                lv,
+                self._time_bits(),
+                1,
+                lambda into: (
+                    "      if (!P_char_admitted(26u, (uint32_t)raw)) return P_E_MALFORMED;\n"
+                    f"      {into}[c] = (uint8_t)raw;\n"
+                ),
+                None,
+            ) + _time_check(k, lv, "P_E_MALFORMED")
         if k.kind == "oid":  # copied: an unaligned field has no octet slice to point at
-            return (
-                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
-                + f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
-                + f"  {{\n    uint8_t *{t} = NULL;\n"
-                + f"    if ({lv}.n) {{\n"
-                + f"      {t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
-                + f"      if ({t} == NULL) return P_E_LIMIT;\n    }}\n"
-                + f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
-                + f"    {lv}.p = {t};\n  }}\n"
-                + _oid_check(k, lv, "P_E_MALFORMED")
-            )
+            return self._octets_get(f"{lv}.p", f"{lv}.n") + _oid_check(k, lv, "P_E_MALFORMED")
         if k.kind == "real":  # X.691 15: copied, since an unaligned field has no octet slice
             c, n, d = self.t(), self.t(), self.t()
             return (
@@ -3974,7 +4483,10 @@ class _Emitter:
             out.append("  }\n")
             return "".join(out)
         if k.kind == "octfix":
-            _uper_bare_size(k)
+            if k.size >= 65536:  # 17.8 with 11.9.3.8, straight into the value's own octets
+                return self._ralign_if(True) + self._sync_call(
+                    f"P_get_long_into({{cur}}, {lv}.b, {k.size}u)", "dec"
+                )
             return self._ralign_if(k.size > 2) + (
                 f"  st = P_get_octets(r, {lv}.b, {k.size});\n  if (st != P_OK) return st;\n"
             )
@@ -3984,11 +4496,6 @@ class _Emitter:
                 return both
             low, high, _ext = self._sizes(k)
             if high is not None and low == high:  # an extensible SIZE's fixed root: 17.5-17.7
-                if high >= 65536:
-                    raise Asn1Error(
-                        f"cgen: a SIZE ({high}, ...) OCTET STRING's root takes a fragmented "
-                        f"length under PER (X.691 17.8, 11.9.3.8), which this compiler does not build"
-                    )
                 return (
                     f"  {lv}.n = {high}u;\n"
                     + self._ralign_if(high > 2)
@@ -4000,8 +4507,8 @@ class _Emitter:
                     + f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
                     + f"    {lv}.p = {t};\n  }}\n"
                 )
-            if high is None or high >= 65536:  # 17.8 with 11.9.3.8: fragmented from 16K
-                return self._frag_get(f"{lv}.p", f"{lv}.n", bits=False) + self._size_check(
+            if high is None:  # 17.8 with 11.9.3.8: fragmented from 16K
+                return self._octets_get(f"{lv}.p", f"{lv}.n") + self._size_check(
                     k, lv, "P_E_MALFORMED"
                 )
             return (
@@ -4018,14 +4525,8 @@ class _Emitter:
             )
         if k.kind == "bigint":  # copied, as an unaligned octet string is
             return (
-                f"  st = P_get_ulen(r, &{lv}.n);\n  if (st != P_OK) return st;\n"
-                f"  if ({lv}.n == 0u) return P_E_MALFORMED;\n"
-                f"  if ({lv}.n > (r->len - r->pos) / 8u) return P_E_TRUNC;\n"
-                f"  {{\n    uint8_t *{t} = (uint8_t *)P_alloc(a, {lv}.n, 1u, 1u);\n"
-                f"    if ({t} == NULL) return P_E_LIMIT;\n"
-                f"    st = P_get_octets(r, {t}, {lv}.n);\n    if (st != P_OK) return st;\n"
-                f"    {lv}.p = {t};\n  }}\n"
-                f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
+                self._octets_get(f"{lv}.p", f"{lv}.n")
+                + f"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\n"
             )
         if k.kind == "int":
             (low, high), ext = _value_bounds(k.asn1)
@@ -4246,6 +4747,54 @@ class _Emitter:
             return f"  if ({t} > {limit}u) return P_E_LIMIT;\n"
         return ""
 
+    # a BIT STRING with a NamedBitList: the one value its trailing 0 bits leave it, at the least
+    # SIZE that carries it (X.680 22.7, X.691 16.2, 16.3; schema.settled_bits) -------------------
+
+    def _settle(self, k: CType, lv: str, gen) -> str:
+        """`gen(k, s)` for `s`, a view of the caller's `lv` at that size. Only `s.n` can pass the
+        bits `lv` holds, and then what writes `s` writes 0 bits after them (`_bits_have`)."""
+        s = self.t()
+        self._settled[s] = f"{lv}.n" if any(low for low, _ in _sizes_of(k)) else None
+        return (
+            _bits_check(lv)
+            + f"  {{\n    {self.P}bits {s};\n    {s}.p = {lv}.p;\n"
+            + f"    {s}.n = P_bits_trim({lv}.p, {lv}.n);\n"
+            + _indent(_least_size(k, f"{s}.n"))
+            + _indent(gen(k, s))
+            + "  }\n"
+        )
+
+    def _settled_check(self, k: CType, lv: str) -> str:
+        """A canonical decoder reads that one size and no other (X.691 16.2, 16.3)."""
+        from .per import _size_bounds
+
+        runs = _sizes_of(k)
+        fixed = len(runs) == 1 and runs[0][0] == runs[0][1] and not _size_bounds(k.asn1)[2]
+        if fixed or not k.asn1.named_bits:  # one size, and it was read
+            return ""
+        t = self.t()
+        return (
+            f"  {{\n    size_t {t} = P_bits_trim({lv}.p, {lv}.n);\n"
+            + _indent(_least_size(k, t))
+            + f"    if ({t} != {lv}.n) return P_E_MALFORMED;\n  }}\n"
+        )
+
+    def _bits_check(self, lv: str) -> str:
+        return "" if lv in self._settled else _bits_check(lv)
+
+    def _bits_have(self, lv: str) -> str:
+        return self._settled.get(lv) or f"{lv}.n"
+
+    def _bits_run(self, lv: str) -> str:
+        if self._settled.get(lv):
+            return f"P_put_bitpad(w, {lv}.p, {self._settled[lv]}, {lv}.n)"
+        return f"P_put_bitrun(w, {lv}.p, {lv}.n)"
+
+    def _bits_copy(self, lv: str, octets: str) -> str:
+        if self._settled.get(lv):
+            return f"P_bits_fill(w->p, {lv}.p, {self._settled[lv]}, {lv}.n)"
+        return f"if ({octets}) memcpy(w->p, {lv}.p, {octets})"
+
     def _size_check(self, k: CType, lv: str, status: str) -> str:
         low, _high, ext = self._sizes(k)
         if ext:
@@ -4295,17 +4844,6 @@ def _check_sink(c: CType, name: str, sink: str) -> None:
             f"cgen: a {sink} sink for {name} would not hold every element ({lo}..{hi}); "
             f"choose a sink of at least that range"
         )
-
-
-def _holds_set_of(k: CType, seen=None) -> bool:
-    """Whether C type `k` is, or holds by value, a SET OF."""
-    seen = set() if seen is None else seen
-    if id(k) in seen:
-        return False
-    seen.add(id(k))
-    if k.kind == "seqof":
-        return k.setof or _holds_set_of(k.element.kind, seen)
-    return any(_holds_set_of(m.kind, seen) for m in k.members)
 
 
 def _default_eq(model: "CModel", m: CMember, lv: str) -> str:
@@ -4447,6 +4985,15 @@ def _c_int(value: int) -> str:
     if value < 0:
         return f"({value}LL)"
     return f"{value}ULL" if value > (1 << 63) - 1 else f"{value}LL"
+
+
+def _each_char(end: str, code: str, first: str = "0") -> str:
+    """`code` run for each unit `c` in [`first`, `end`): a string's characters, or a fragment's."""
+    return (
+        f"  {{\n    size_t c;\n    for (c = {first}; c < {end}; c++) {{\n"
+        + _indent(code)
+        + "    }\n  }\n"
+    )
 
 
 def _unused(name: str, body: str) -> str:
@@ -4611,8 +5158,18 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
             cond = _eq_member(model, c.element, "x->v[i]", "y->v[i]")
             body.append(
                 "  size_t i;\n  if (x->n != y->n) return 0;\n"
-                f"  for (i = 0; i < x->n; i++) if (!({cond or '1'})) return 0;\n"
+                f"  for (i = 0; i < x->n; i++) if (!({cond or '1'})) "
+                + ("break;\n" if c.setof else "return 0;\n")
             )
+            if c.setof:  # no order: each element as often in the one as in the other
+                own = _eq_member(model, c.element, "x->v[j]", "x->v[i]") or "1"
+                other = _eq_member(model, c.element, "y->v[j]", "x->v[i]") or "1"
+                body.append(
+                    "  if (i == x->n) return 1;\n  for (i = 0; i < x->n; i++) {\n"
+                    "    size_t j, a = 0u, b = 0u;\n    for (j = 0; j < x->n; j++) {\n"
+                    f"      if ({own}) a++;\n      if ({other}) b++;\n    }}\n"
+                    "    if (a != b) return 0;\n  }\n"
+                )
         out.append(
             f"{lead} {P}eq_{c.cname}(const {P}{c.cname} *x, const {P}{c.cname} *y) "
             f"{{\n" + "".join(body) + "  return 1;\n}\n"
@@ -4681,6 +5238,10 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
         return f"memcmp({a}.b, {b}.b, {k.size}) == 0"
     if k.kind in ("octvar", "oid", "str", "time", "bigint"):
         return f"{a}.n == {b}.n && ({a}.n == 0u || memcmp({a}.p, {b}.p, {a}.n) == 0)"
+    if k.kind == "real":
+        return f"P_real_same({a}, {b})"
+    if k.kind == "bits" and k.asn1.named_bits:
+        return f"P_bits_same({a}.p, {a}.n, {b}.p, {b}.n)"
     if k.kind == "bits":
         return (
             f"{a}.n == {b}.n && ({a}.n == 0u || "

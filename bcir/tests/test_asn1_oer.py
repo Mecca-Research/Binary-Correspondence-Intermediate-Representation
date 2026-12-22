@@ -728,7 +728,7 @@ def test_a_value_without_a_mandatory_addition_is_a_value_on_every_rule():
     and `NC` with the later `c` but without `b`: each addition is judged on its own, as its
     presence bit is. The octets are two independent codecs', not a round trip, and so are the
     text spellings the decoders read. A root component stays mandatory on every rule."""
-    from bcir.asn1.jer import decode_jer
+    from bcir.asn1.jer import JerRules, decode_jer
     from bcir.asn1.xer import decode_xer
     from bcir.frontends.asn1 import compile_module
 
@@ -749,8 +749,9 @@ def test_a_value_without_a_mandatory_addition_is_a_value_on_every_rule():
         assert encode(t[type_name], value).hex() == octets, (rail, type_name, value)
         assert decode(t[type_name], bytes.fromhex(octets)) == value, (rail, type_name, octets)
     # pycrate's JER and asn1tools' XER spellings of `N` without `b`.
-    assert decode_jer('{\n "a": 1\n}', t["N"]) == {"a": 1}
-    assert decode_jer('{\n "a": 1,\n "c": 3\n}', t["NC"]) == {"a": 1, "c": 3}
+    basic = JerRules.BASIC
+    assert decode_jer('{\n "a": 1\n}', t["N"], rules=basic) == {"a": 1}
+    assert decode_jer('{\n "a": 1,\n "c": 3\n}', t["NC"], rules=basic) == {"a": 1, "c": 3}
     assert decode_xer(b"<N><a>1</a></N>", t["N"], name="N") == {"a": 1}
 
 
@@ -760,7 +761,7 @@ def test_jer_carries_a_value_without_a_mandatory_addition_in_both_forms():
     the flat view's OPTIONAL stand-in for `b` files a JER instruction under `b` itself
     (`Component.origin`), so a NAME assigned to the component the schema holds still renames
     the member."""
-    from bcir.asn1.jer import Array, JerInstructions, Name, decode_jer, encode_jer
+    from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, decode_jer, encode_jer
     from bcir.asn1.schema import flat_components
     from bcir.frontends.asn1 import compile_module
 
@@ -774,7 +775,9 @@ def test_jer_carries_a_value_without_a_mandatory_addition_in_both_forms():
         array = JerInstructions().assign(t[name], Array())
         assert encode_jer(t[name], value, instructions=array) == octets, (name, value)
         for text in spellings:
-            assert decode_jer(text, t[name], instructions=array) == value, (name, text)
+            basic = decode_jer(text, t[name], rules=JerRules.BASIC, instructions=array)
+            assert basic == value, (name, text)
+        assert decode_jer(octets, t[name], instructions=array) == value, name
     b = t["N"].components[1]
     stand_in = flat_components(t["N"].components)[1]
     assert stand_in is not b and stand_in.origin is b and stand_in.optional and not b.optional

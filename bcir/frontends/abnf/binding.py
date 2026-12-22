@@ -214,7 +214,7 @@ class _Compiler:
                 raise BindingError(
                     f"{where}: `{conv}` needs a values table of 1 to {MAX_TABLE} entries"
                 )
-            names = dict(kind.enumeration or ()) if conv == "enumerated" else {}
+            names = dict(kind.enum_items()) if conv == "enumerated" else {}
             rows = []
             for text, value in values.items():
                 if conv == "boolean" and not isinstance(value, bool):

@@ -177,8 +177,8 @@
       "label": "AD1 the constraint parser drops the additional set",
       "expects": "test_an_extensible_constraint_keeps_its_additional_set",
       "path": "bcir/frontends/asn1/parser.py",
-      "old": "                additions = self._unions()\n        self.expect_punct(\")\")\n",
-      "new": "                self._unions()\n        self.expect_punct(\")\")\n"
+      "old": "                additions = self._unions()\n        self._exception_spec()\n",
+      "new": "                self._unions()\n        self._exception_spec()\n"
     },
     {
       "label": "AD2 the value-set parser drops the additional set",
@@ -226,8 +226,8 @@
       "label": "AD8 PER sees the additions as part of the root",
       "expects": "test_every_rule_encodes_an_extensible_integer_as_if_its_additions_were_not_written",
       "path": "bcir/asn1/constraints.py",
-      "old": "        inner, _ = _root_bounds(constraint.root, dimension)\n        return inner, True\n",
-      "new": "        whole = constraint.root if constraint.additions is None else Union((constraint.root, constraint.additions))\n        inner, _ = _root_bounds(whole, dimension)\n        return inner, True\n"
+      "old": "        return _Seen(root.held, True, True, root.sized)\n",
+      "new": "        held = [root.held]\n        if constraint.additions is not None:\n            held.append(_per_seen(constraint.additions, dimension).held)\n        return _Seen(_either(held), True, True, root.sized)\n"
     },
     {
       "label": "AD9 the generated codecs check the additions as the value set",

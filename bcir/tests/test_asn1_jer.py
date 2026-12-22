@@ -465,8 +465,10 @@ def test_a_string_carries_only_the_escapes_ecma_404_requires():
     assert encode_jer(kind, 'a"b\\c\nd\te') == b'"a\\"b\\\\c\\nd\\te"'
     assert encode_jer(kind, "\x01") == b'"\\u0001"'
     assert encode_jer(kind, "é") == '"é"'.encode()
-    # A conforming peer may escape anything, and the decoder must accept it (§6.3).
-    assert decode_jer(b'"\\u00e9"', kind) == "é"
+    # A conforming peer may escape anything, and a BASIC decoder must accept it (§6.3).
+    for escaped in (b'"\\u00e9"', b'"a\\/b"', b'"\\u000A"'):
+        assert decode_jer(escaped, kind, rules=JerRules.BASIC) in ("é", "a/b", "\n")
+        _refuses(lambda e=escaped: decode_jer(e, kind), "escapes only what JSON must")
     _refuses(lambda: encode_jer(kind, "a\ud800"), "unpaired surrogate")
 
 
@@ -507,7 +509,9 @@ def test_array_encodes_a_sequence_positionally():
     assert encode_jer(kind, {"a": 1, "b": True, "c": 3}, instructions=instructions) == b"[1,true,3]"
     assert encode_jer(kind, {"a": 1, "b": True}) == b'{"a":1,"b":true}'
     assert decode_jer(b"[1,true,3]", kind, instructions=instructions) == {"a": 1, "b": True, "c": 3}
-    assert decode_jer(b"[1,true,null]", kind, instructions=instructions) == {"a": 1, "b": True}
+    padded, basic = b"[1,true,null]", JerRules.BASIC
+    assert decode_jer(padded, kind, rules=basic, instructions=instructions) == {"a": 1, "b": True}
+    _refuses(lambda: decode_jer(padded, kind, instructions=instructions), "CANONICAL-JER writes")
     _refuses(lambda: decode_jer(b"[1,true,3,4]", kind, instructions=instructions), "27.2.1")
 
 

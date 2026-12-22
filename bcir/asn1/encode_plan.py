@@ -60,10 +60,11 @@ from .constraints import (
     Constraint,
     effective_size_constraint,
     effective_value_constraint,
-    root_alphabet,
     root_size_bounds,
     root_value_bounds,
+    type_alphabet,
 )
+from .pdv import refuse_pdv
 from .schema import Asn1Type, Choice, Primitive, Reference, Sequence, SequenceOf
 from .tags import Asn1Error, TagClass, Universal
 
@@ -247,6 +248,10 @@ class EncodeNode:
     tags: tuple[tuple[str, int, bool], ...] = ()
     #: X.682 §11's contents constraint without ENCODED BY, on an octet string. Version 7.
     contains: bool = False
+    #: An ENUMERATED's items after its `...`, in order. X.691 §14.3 writes one as its index among
+    #: them and X.697 §22.2 as its identifier. The `enum=` field has them after a `+`, so a plan
+    #: without any is what it was, and a reader from before them refuses one that has some.
+    additions: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -291,6 +296,8 @@ def _serialize_node(node: EncodeNode, path: str, out: list[str]) -> None:
     # Version 2 was exactly this addition; version 3 adds the optional `constraint` line
     # below, which a node emits only when it has something an encoder would read.
     enumeration = "|".join(f"{name}:{number}" for name, number in node.enumeration)
+    if node.additions:
+        enumeration += "+" + "|".join(f"{name}:{number}" for name, number in node.additions)
     # `type` is LAST because it is the only free-text field on the line. A type name may
     # contain a space — `SEQUENCE OF INTEGER` is an ordinary one — and the descriptor's
     # tokens are space-delimited, so a reader parsing named fields *after* it would split
@@ -425,10 +432,16 @@ def _compile_untagged(kind: Asn1Type, path: str, depth: int) -> EncodeNode:
             type_name=kind.name,
             constraint=constraint,
             enumeration=_record_enumeration(kind, path),
+            additions=_record_items(kind.enum_extension or (), path),
             extensible=bool(getattr(kind, "enum_extensible", False)),
             contains=kind.contains is not None and kind.encoded_by is None,
         )
     if isinstance(kind, Sequence):
+        refuse_pdv(
+            kind,
+            f"{path}: one plan drives DER, OER, JER and PER, and the OER and JER encodings of "
+            f"{{}} are not carried here",
+        )
         return EncodeNode(
             kind="sequence",
             universal=int(Universal.SEQUENCE),
@@ -486,7 +499,8 @@ def _record_constraint(kind, path: str) -> EncodeConstraint | None:
     size_low, size_high = effective_size_constraint(constraint)
     (root_value_low, root_value_high), value_extensible = root_value_bounds(constraint)
     (root_size_low, root_size_high), size_extensible = root_size_bounds(constraint)
-    alphabet = root_alphabet(constraint)
+    universal = getattr(kind, "universal", None)
+    alphabet = None if universal is None else type_alphabet(universal, constraint)
     recorded = EncodeConstraint(
         value_low=value_low,
         value_high=value_high,
@@ -554,15 +568,19 @@ def _record_enumeration(kind: Primitive, path: str) -> tuple[tuple[str, int], ..
             f"be derived from a number alone. One plan drives all four, so it is refused "
             f"here rather than producing a JER document of the wrong shape"
         )
-    for name, _number in enumeration:
-        if not name or any(character in name for character in "|: \n"):
+    return _record_items(enumeration, path)
+
+
+def _record_items(items, path: str) -> tuple[tuple[str, int], ...]:
+    for name, _number in items:
+        if not name or any(character in name for character in "|+: \n"):
             raise Asn1Error(
                 f"{path}: the enumeration identifier {name!r} contains a character the "
                 f"descriptor's `name:number|...` field uses as a separator; X.680 §12.4 "
                 f"gives an identifier no such character, so this is a malformed schema "
                 f"rather than a format limitation"
             )
-    return tuple((str(name), int(number)) for name, number in enumeration)
+    return tuple((str(name), int(number)) for name, number in items)
 
 
 def _compile_members(kind, path: str, depth: int) -> tuple[EncodeMember, ...]:

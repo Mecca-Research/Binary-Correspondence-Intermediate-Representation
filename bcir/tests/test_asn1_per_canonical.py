@@ -99,7 +99,7 @@ def test_sequence_of_and_basic_per_keep_the_order_they_were_given() -> None:
 
 
 def test_canonical_per_refuses_a_present_default_equal_to_its_default() -> None:
-    """§18.2: the canonical form omits it, so its presence is a second spelling.
+    """§19.5: the canonical form omits it, so its presence is a second spelling.
 
     The encoder already omitted such a component; the decoder took the long spelling without
     consulting the rule set, so CANONICAL-PER had two encodings of one abstract value.
@@ -111,13 +111,15 @@ def test_canonical_per_refuses_a_present_default_equal_to_its_default() -> None:
         assert canonical == b"\x00"
         assert decode_per(canonical, kind, variant=variant) == {"x": 0}
 
-        # b"\x80" is the BASIC spelling: presence bit set, then the value 0.
-        assert "18.2" in _refused(
+        # b"\x80" is the long spelling: presence bit set, then the value 0.
+        assert "19.5" in _refused(
             lambda v=variant: decode_per(b"\x80", kind, variant=v, rules=PerRules.CANONICAL),
             "a present DEFAULT equal to its default under CANONICAL-PER",
         )
-        # ... and BASIC-PER still accepts it, because that rule set permits both spellings.
+        # ... and BASIC-PER still reads it, though of a simple type's DEFAULT its own encoder
+        # writes the short one too (§19.5).
         assert decode_per(b"\x80", kind, variant=variant, rules=PerRules.BASIC) == {"x": 0}
+        assert encode_per(kind, {"x": 0}, variant=variant, rules=PerRules.BASIC) == canonical
 
         # A DEFAULT component holding a NON-default value is present in both rule sets.
         for rules in (PerRules.CANONICAL, PerRules.BASIC):

@@ -40,6 +40,7 @@ import hashlib
 from dataclasses import dataclass, field
 
 from .jer import (
+    _UNBUILT,
     Array,
     Base64,
     JerRules,
@@ -54,6 +55,7 @@ from .jer import (
     _Opts,
 )
 from .jer_bounded import JerErrorCode, JerLimits, _fail, decode_bounded
+from .pdv import refuse_pdv
 from .schema import (
     Asn1Type,
     Choice,
@@ -254,7 +256,7 @@ def _bounded(node_kind: str, kind, opts: _Opts) -> int | None:
         text = _instruction_names(opts, kind)
         if "TEXT" in text:
             return None  # a TEXT rewrite is unbounded
-        return max(len(name) for name, _n in kind.enumeration) + 2
+        return max(len(name) for name, _n in kind.enum_items()) + 2
     if node_kind == "bitstring" and kind.contains is None:
         low, high = _bitstring_size(kind)
         if low is not None and low == high:  # §24.2, a fixed-size string
@@ -327,6 +329,8 @@ def _compile_node(
         if node_kind == "bitstring":
             low, high = _bitstring_size(kind)
             constraint = f"size={low}..{high}" if low is not None else "size=variable"
+            if kind.named_bits:
+                constraint += ";named"  # its trailing 0 bits are the encoder's (X.680 22.7)
         if kind.contains is not None and kind.encoded_by is None:
             constraint = (constraint + ";" if constraint else "") + "containing"
         return PlanNode(
@@ -335,10 +339,11 @@ def _compile_node(
             instructions=instructions,
             constraint=constraint,
             bounded_octets=_bounded(node_kind, kind, opts),
-            enumeration=tuple(name for name, _n in (kind.enumeration or ())),
+            enumeration=tuple(name for name, _n in kind.enum_items()),
         )
 
     if isinstance(kind, (Sequence, Set)):
+        refuse_pdv(kind, _UNBUILT)
         members: list[PlanMember] = []
         deepest = 0
         total: int | None = 2  # the braces

@@ -19,8 +19,8 @@
   "faults": [
     {
       "label": "IF7-A1 holds_default blind to a resolved open type",
-      "old": "    if _holds_contained(value) or _holds_contained(default):\n",
-      "new": "    if False:\n",
+      "old": "        return encode_tlv(comp.type.encode(value)) == want\n",
+      "new": "        return _plain(value) == _plain(default)\n",
       "expects": "test_a_default_is_left_out_whichever_spelling_its_open_type_takes",
       "path": "bcir/asn1/schema.py"
     },

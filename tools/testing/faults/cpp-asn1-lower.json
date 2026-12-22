@@ -216,28 +216,28 @@
    "label": "AL29 an intersection's lower bound the looser",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_model.hpp",
-   "old": "  if (part.lo.has && (!acc.lo.has || big_cmp(part.lo.v, acc.lo.v) > 0)) acc.lo.v = S(part.lo.v, m), acc.lo.has = true;",
-   "new": "  if (part.lo.has && !acc.lo.has) acc.lo.v = S(part.lo.v, m), acc.lo.has = true;"
+   "old": "    met.lo = !x.lo ? y.lo : !y.lo ? x.lo : big_cmp(*x.lo, *y.lo) < 0 ? y.lo : x.lo;\n",
+   "new": "    met.lo = !x.lo ? y.lo : !y.lo ? x.lo : big_cmp(*x.lo, *y.lo) < 0 ? x.lo : y.lo;\n"
   },
   {
    "label": "AL30 a union's span the first part's",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_model.hpp",
-   "old": "  else if (big_cmp(part.hi.v, acc.hi.v) > 0) acc.hi.v = S(part.hi.v, m);\n}",
-   "new": "}"
+   "old": "        out.insert(out.end(), one.begin(), one.end());\n      }\n      merge(out, m);\n",
+   "new": "        if (out.empty()) out.insert(out.end(), one.begin(), one.end());\n      }\n      merge(out, m);\n"
   },
   {
    "label": "AL31 an empty value range satisfiable",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_model.hpp",
-   "old": "    if (b.lo.has && b.hi.has && big_cmp(b.lo.v, b.hi.v) > 0) return true;\n  }\n  {",
-   "new": "  }\n  {"
+   "old": "  if (held(c, false, pool).empty()) return true;\n",
+   "new": ""
   },
   {
    "label": "AL32 a negative size satisfiable",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_model.hpp",
-   "old": "    if (c->k == CK::Size && b.lo.has && big_neg(b.lo.v)) return true;\n",
+   "old": "  if (c->k == CK::Size && lengths.front().lo && big_neg(*lengths.front().lo)) return true;  // a negative length\n",
    "new": ""
   },
   {
@@ -257,8 +257,8 @@
   {
    "label": "AL35 a positive integer's sign octet dropped",
    "expects": "test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another",
-   "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (static_cast<unsigned char>(b[0]) & 0x80) b.insert(b.begin(), '\\0');\n",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "    if (static_cast<unsigned char>(b[0]) & 0x80) b.insert(b.begin(), '\\0');\n",
    "new": ""
   },
   {

@@ -29,6 +29,9 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from decimal import Decimal
+
+from bcir.asn1.values import real_key
 
 __all__ = [
     "CONSTRUCTS",
@@ -187,12 +190,17 @@ def _tag(tags) -> str:
 
 
 def _value(v) -> str:
-    """A DEFAULT value, by content: a scalar by its repr, a sequence item by item, an object by
-    its own rendering; never an object's default repr, which carries its address."""
-    if v is None or isinstance(v, (bool, int, float, str, bytes)):
-        return repr(v)
+    """A DEFAULT value, by content: a scalar by its `ascii` (a `repr` escapes a character or not by
+    the interpreter's Unicode tables, and the digest is every interpreter's), a sequence item by
+    item, an object by its own rendering; never an object's default repr, which carries its address."""
+    if isinstance(v, (float, Decimal)):
+        return f"REAL:{real_key(v)}"
+    if v is None or isinstance(v, (bool, int, str, bytes)):
+        return ascii(v)
     if isinstance(v, (tuple, list)):
         return "(" + ",".join(_value(x) for x in v) + ")"
+    if isinstance(v, dict):
+        return "{" + ",".join(f"{name}:{_value(x)}" for name, x in v.items()) + "}"
     own = type(v).__str__ is not object.__str__ or type(v).__repr__ is not object.__repr__
     return f"{type(v).__name__}:{v}" if own else type(v).__name__
 
@@ -239,6 +247,8 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
             root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
             enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
             enum += ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
+        if kind.named_bits:
+            enum = "{bits}"  # a NamedBitList: its trailing 0 bits carry nothing (X.680 22.7)
         # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
         # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
         # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
@@ -300,7 +310,7 @@ def load_manifest(root: str = CORPUS_DIR) -> dict:
     with open(os.path.join(root, MANIFEST), encoding="utf-8") as fh:
         manifest = json.load(fh)
     if manifest.get("schema") != MANIFEST_SCHEMA:
-        raise CorpusError(f"{MANIFEST}: schema {manifest.get('schema')!r} is not {MANIFEST_SCHEMA}")
+        raise CorpusError(f"{MANIFEST}: schema {manifest.get('schema')!a} is not {MANIFEST_SCHEMA}")
     return manifest
 
 
@@ -308,7 +318,7 @@ def load_census(root: str = CORPUS_DIR) -> dict:
     with open(os.path.join(root, CENSUS), encoding="utf-8") as fh:
         doc = json.load(fh)
     if doc.get("schema") != CENSUS_SCHEMA:
-        raise CorpusError(f"{CENSUS}: schema {doc.get('schema')!r} is not {CENSUS_SCHEMA}")
+        raise CorpusError(f"{CENSUS}: schema {doc.get('schema')!a} is not {CENSUS_SCHEMA}")
     return doc
 
 

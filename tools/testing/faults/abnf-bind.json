@@ -96,8 +96,8 @@
   },
   {
    "label": "ABNF7-G3 a realnumber read through binary floating point",
-   "old": "        value = Fraction(int(digits)) * (Fraction(10) ** scale)\n",
-   "new": "        value = int(digits) * 10.0**scale\n",
+   "old": "        return base10_value(f\"{'-' * negative}{m.group().decode('ascii')}\")\n",
+   "new": "        return float(f\"{'-' * negative}{m.group().decode('ascii')}\")\n",
    "expects": "test_gser_writes_one_spelling_reals_exactly_and_defaults_left_out",
    "path": "bcir/asn1/gser.py"
   },

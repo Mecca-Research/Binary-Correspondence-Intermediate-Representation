@@ -33,6 +33,7 @@ from .codec import Strictness, from_tlv, require_null, to_tlv
 from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
+from .values import BitString, padding_set, trimmed_bits, widened_bits
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -294,40 +295,43 @@ def unknown_components(components, value: dict) -> list:
 def holds_default(comp: "Component", value) -> bool:
     """Whether `value` is `comp`'s DEFAULT -- the question X.690 §11.5, X.691 §19.5 and the
     canonical text rules each ask before omitting a component: the one predicate for it (laws.md
-    L14). Two values are one DEFAULT when they are equal once a decoder's `.resolved` enrichment
-    is set aside (a decoded `AlgorithmIdentifier` default carries one, and with it present the
-    DER encoder wrote the DEFAULT out explicitly -- non-canonical DER, found by IF-3), and a
-    BOOLEAN default is never mistaken for an INTEGER one (`True == 1`)."""
+    L14). DER is canonical, so two values are one exactly when their DER is one.
+
+    Comparing the Python objects answered it wrongly both ways, and each wrong answer was DER this
+    module's own strict decoder refuses (X.690 11.5), or a value lost. Unequal objects that are one
+    value: a SET OF in another order; an open type's octets and the `Contained` a reader resolved
+    them to; a decoder's `.resolved` enrichment; a component left out and the same at its DEFAULT;
+    `'1'B` and `'1000'B` where the type has a NamedBitList (X.680 22.7). Equal objects that are
+    two: `0.0 == -0.0`, and `True == 1`."""
     if not comp.has_default:
         return False
     default = comp.default
-    if isinstance(default, bool) != isinstance(value, bool):
+    if type(value) is type(default) and isinstance(value, (bool, int, str, bytes)):
+        return value == default  # one object for one value, whatever the type
+    if isinstance(value, list) and isinstance(default, list) and len(value) != len(default):
         return False
-    if _plain(value) == _plain(default):
-        return True
-    # One value, two spellings of an open type inside it: a reader that resolved it hands back
-    # `Contained(NULL)` where the schema's DEFAULT holds the octets `05 00`, and the DER encoder
-    # wrote `hashFunc` of an RSAES-OAEP-params equal to its DEFAULT (X.690 11.5) -- DER its own
-    # strict decoder refused (IF-7's transcode gate found it). DER is canonical, so two such
-    # values are one DEFAULT exactly when their DER is one.
-    if _holds_contained(value) or _holds_contained(default):
-        try:
-            return encode_tlv(comp.type.encode(value)) == encode_tlv(comp.type.encode(default))
-        except (Asn1Error, RecursionError):
-            return False
-    return False
+    try:
+        want = encode_tlv(comp.type.encode(default))
+    except (Asn1Error, RecursionError):  # a type the DER rail does not carry
+        return type(value) is type(default) and _plain(value) == _plain(default)
+    try:
+        return encode_tlv(comp.type.encode(value)) == want
+    except (Asn1Error, RecursionError):
+        return False  # a value outside its type, for the caller's own encoder to refuse
 
 
-def _holds_contained(value, depth: int = 0) -> bool:
-    if isinstance(value, Contained):
-        return True
-    if depth > MAX_RECURSION:
-        return False
-    if isinstance(value, dict):
-        return any(_holds_contained(v, depth + 1) for v in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(_holds_contained(v, depth + 1) for v in value)
-    return False
+def choice_parts(kind, value) -> tuple[str, object]:
+    """The (alternative, value) pair of a CHOICE value. It is a pair (`Choice`); PER took a
+    single-entry mapping before it was, and both forms stay read, here for every rule that asks."""
+    if isinstance(value, tuple) and len(value) == 2:
+        return value[0], value[1]
+    if isinstance(value, dict) and len(value) == 1:
+        ((name, inner),) = value.items()
+        return name, inner
+    raise Asn1Error(
+        f"{kind.name}: a CHOICE value must be an (alternative, value) pair, or a mapping of the "
+        f"one alternative to it; got {type(value).__name__}"
+    )
 
 
 def _plain(value):
@@ -394,9 +398,12 @@ class Asn1Type:
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        """A dataclass's repr, with `tags` shown only when there are some: an untagged type
-        reprs exactly as it did before types carried tags, and `certified.py` digests it."""
+        """A dataclass's repr, with `tags` and a BIT STRING's `named_bits` shown only when there are
+        some: a type without them reprs as it did before types carried either, and `certified.py`
+        digests it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
+        if getattr(self, "named_bits", False):
+            shown.append("named_bits=True")
         if self.tags:
             shown.append(f"tags={self.tags!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
@@ -581,8 +588,17 @@ class Primitive(Asn1Type):
     #: True when the "Enumerations" production carried an extension marker (X.680 §20.1).
     #: X.691 §10.3.22 a) makes such a type extensible for PER, which adds the §14.3 bit.
     enum_extensible: bool = False
+    #: For BIT STRING: whether it was defined with a NamedBitList. Such a value's trailing 0 bits
+    #: carry nothing (X.680 22.7), and each rule says which of them it writes: X.690 11.2.2 and
+    #: X.693 9.3.2 none, X.691 16.3 as few as the type's SIZE allows (`settled_bits`).
+    named_bits: bool = _field(default=False, repr=False)
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+
+    def enum_items(self) -> tuple[tuple[str, int], ...]:
+        """Every item this version of an ENUMERATED names, the root's and then the additions': what
+        a rule that writes the identifier, or the value itself, carries."""
+        return (self.enumeration or ()) + (self.enum_extension or ())
 
     def enum_indices(self) -> dict[int, int]:
         """X.691 §14.1: enumeration value -> enumeration index, root sorted ascending."""
@@ -619,8 +635,21 @@ class Primitive(Asn1Type):
             tlv = Tlv(self.untagged_tag(), encode_time_value(self.universal, value))
             return _with_own_tags(self, tlv) if self.tags else tlv
 
+        if self.universal in _IRIS:
+            if not isinstance(value, str):
+                raise Asn1Error(f"{self.name}: expected str, got {type(value).__name__}")
+            from .values import encode_oid_iri, encode_relative_oid_iri
+
+            write = (
+                encode_oid_iri if self.universal == Universal.OID_IRI else encode_relative_oid_iri
+            )
+            tlv = Tlv(self.untagged_tag(), write(value))
+            return _with_own_tags(self, tlv) if self.tags else tlv
+
         if self.universal == Universal.NULL:
             require_null(value, self.name)
+        if self.named_bits and isinstance(value, BitString) and not padding_set(value):
+            value = trimmed_bits(value)  # X.690 11.2.2
         tlv = to_tlv(value)
         if tlv.tag.is_universal and tlv.tag.number == self.universal:
             tlv = tlv
@@ -641,7 +670,38 @@ class Primitive(Asn1Type):
         if self.tags:
             tlv = _without_own_tags(self, tlv)
         self.require_tag(tlv)
-        return from_tlv(tlv, strictness=strictness)
+        value = from_tlv(tlv, strictness=strictness)
+        if self.named_bits and isinstance(value, BitString):
+            if strictness is Strictness.DER and trimmed_bits(value) != value:
+                raise Asn1Error(
+                    f"{self.name}: the last bit is 0, and DER writes a BIT STRING with a "
+                    f"NamedBitList without its trailing 0 bits (X.690 11.2.2)",
+                    tlv.offset,
+                )
+            return settled_bits(self, value)
+        return value
+
+
+def settled_bits(kind: "Primitive", value, canonical: str | None = None):
+    """The value that stands for every one a BIT STRING with a NamedBitList has that differs from
+    it in trailing 0 bits alone: the shortest its SIZE allows. PER writes that one (X.691 16.2,
+    16.3), and a DER decoder, which reads none of those bits, hands it back (X.690 11.2.2 NOTE 1);
+    every rail reads it, so one value is one value whichever rule carried it. A value of any other
+    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse.
+    `canonical` names the rule a decoder reads under, which writes that value and no other: read
+    under one, any other is a second spelling, and refused."""
+    if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):
+        return value
+    from .constraints import size_carrying
+
+    short = trimmed_bits(value)
+    settled = widened_bits(short, size_carrying(kind.constraint, short.bit_length))
+    if canonical and settled != value:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and {canonical} carries a BIT STRING with a "
+            f"NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
+        )
+    return settled
 
 
 #: The time types (X.680 §38, §46, §47), each a `str` in its value notation on every rail: the
@@ -659,6 +719,10 @@ _TIME_UNIVERSALS = frozenset(
         Universal.DURATION,
     }
 )
+
+#: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the
+#: schema tells from a UTF8String.
+_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
 
 #: The restricted character string types of X.680 §41, which §8.23.3 unifies as
 #: implicitly-tagged octet strings and which therefore all accept a Python `str`.
@@ -1144,12 +1208,7 @@ class Choice(Asn1Type):
         return tuple(t for alt in self.alternatives for t in alt.expected_tags())
 
     def encode(self, value) -> Tlv:
-        if not (isinstance(value, tuple) and len(value) == 2):
-            raise Asn1Error(
-                f"{self.name}: value must be an (alternative, value) pair, got "
-                f"{type(value).__name__}"
-            )
-        chosen, payload = value
+        chosen, payload = choice_parts(self, value)
         for alt in self.alternatives:
             if alt.name == chosen:
                 tlv = _apply_tag(alt, alt.type.encode(payload))
@@ -1458,6 +1517,7 @@ __all__ = [
     "Asn1Type",
     "as_contained",
     "Choice",
+    "choice_parts",
     "Component",
     "Contained",
     "IncompleteReference",
@@ -1475,6 +1535,7 @@ __all__ = [
     "holds_default",
     "open_type_octets",
     "selected_type",
+    "settled_bits",
     "through",
     "unknown_components",
 ]

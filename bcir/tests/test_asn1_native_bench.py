@@ -77,29 +77,31 @@ def test_the_oracle_ordering_is_inverted_by_the_native_measurement():
     concludes the opposite, by a wide margin. Same values, same encodings, opposite answer
     — which is precisely why J6 refuses to let an oracle table decide a timing objective.
 
+    The candidate is `JER`, read as BASIC-JER. The oracle's decode of the canonical profile
+    also re-encodes the value to prove the document canonical, and the C reader leaves that
+    proof to it, so the two rails do the same work on `JER` alone.
+
     If this test ever fails because the two rails AGREE, that is worth investigating rather
     than relaxing: it would most likely mean the Python DER decoder had been replaced by a
     native one, at which point §2's caveat needs rewriting rather than the test.
     """
     if not native_available():
         return
-    oracle = {
-        m.candidate: m
-        for m in (measure_one(c, _RECORD, _VALUE) for c in _named("DER", "JER-BCIR-CANONICAL"))
-    }
-    assert oracle["JER-BCIR-CANONICAL"].decode_ns < oracle["DER"].decode_ns, (
+    pair = _named("DER", "JER")
+    oracle = {m.candidate: m for m in (measure_one(c, _RECORD, _VALUE) for c in pair)}
+    assert oracle["JER"].decode_ns < oracle["DER"].decode_ns, (
         "the Python harness no longer reports JER as the faster decode; §2's caveat and "
         "this test both need revisiting"
     )
 
-    table = measured_table(_RECORD, _VALUE, target="host", cal_gen=1)
+    table = measured_table(_RECORD, _VALUE, target="host", cal_gen=1, candidates=pair)
     rows = {row.candidate: row for row in table.rows}
-    assert rows["DER"].decode.median < rows["JER-BCIR-CANONICAL"].decode.median, (
+    assert rows["DER"].decode.median < rows["JER"].decode.median, (
         "the native measurement agrees with the oracle; that would be a real change in "
         "the C rail, not a flaky benchmark"
     )
     # And the two are separable, so this is not a coin flip between overlapping intervals.
-    assert not rows["DER"].decode.overlaps(rows["JER-BCIR-CANONICAL"].decode)
+    assert not rows["DER"].decode.overlaps(rows["JER"].decode)
 
 
 def test_a_measured_table_lets_a_timing_objective_be_decided_at_last():

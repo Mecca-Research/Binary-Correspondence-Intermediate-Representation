@@ -70,14 +70,16 @@ class CStruct:
     struct), `fold_<T>` and `tape_<T>` (a struct folded, and written back as a tape) for every
     struct the root reaches."""
 
-    def __init__(self, dataset: str, prefix: str = "b_"):
+    def __init__(self, dataset: str, prefix: str = "b_", bounds: dict | None = None):
         from bcir.asn1.cgen import APER, COER, UPER, CModel, generate
         from bcir.asn1.cgen_der import DER
         from bcir.frontends.asn1 import compile_module
 
         self.dataset, self.P = dataset, prefix
         self.root = s.root(dataset)
-        types = compile_module(idl.asn1("RSB", self.root), f"{dataset}.asn1").module.types
+        # `bounds`: the bounded twin asn1scc compiles (`idl.asn1_bounds`), whose text is IA5String
+        self.module = idl.asn1("RSB", self.root, bounds=bounds)
+        types = compile_module(self.module, f"{dataset}.asn1").module.types
         self.out = generate(types, [self.root.name], prefix=prefix, rules=[COER, UPER, APER, DER])
         self.model = CModel(types, [self.root.name], prefix)
         self.top = self.model.root_type(self.root.name)
@@ -208,11 +210,12 @@ def _select(dataset: str, name: str, count: str, element: str, step, bind: str =
     )
 
 
-def bcir_source(dataset: str, prefix: str = "b_") -> tuple[str, dict]:
+def bcir_source(dataset: str, prefix: str = "b_", bounds: dict | None = None) -> tuple[str, dict]:
     """The BCIR driver for `dataset` (all four rules; `BCIR_RULE` picks one at build time) and the
     generated codec's files, `{name: text}`, the driver includes, with `links`: the runtime/c
-    units the codec names."""
-    c = CStruct(dataset, prefix)
+    units the codec names. With `bounds` the codec is the bounded twin's (`idl.asn1_bounds`), the
+    module asn1scc compiles, and its rows are named `bcir-<rule>-bounded`."""
+    c = CStruct(dataset, prefix, bounds)
     P, R = prefix, c.top.cname
     sel = ""
     if dataset in s.SELECT:
@@ -238,7 +241,7 @@ def bcir_source(dataset: str, prefix: str = "b_") -> tuple[str, dict]:
 #error "BCIR_RULE picks the rule: 0 COER, 1 UPER, 2 APER, 3 DER"
 #endif
 {calls}
-static const char *const NAMES[] = {{"bcir-coer", "bcir-uper", "bcir-aper", "bcir-der"}};
+static const char *const NAMES[] = {{{", ".join(f'"bcir-{r}{"-bounded" if bounds is not None else ""}"' for r in BCIR_RULES)}}};
 static {P}{R} V, D;
 static {P}arena A;
 {c.funcs}
@@ -264,7 +267,7 @@ static void bcir_tape(dr_out *o) {{ tape_{R}(o, &D); }}
   return dr_main(argc, argv, &c);
 }}
 """
-    return driver, {"links": c.out.links, **c.files()}
+    return driver, {"links": c.out.links, **c.files(), f"{dataset}.asn1": c.module}
 
 
 def _indent(code: str, n: int) -> str:
@@ -2185,3 +2188,203 @@ int main(int argc, char **argv) {{
 }}
 """
     return driver, {f"{dataset}.asn1": idl.asn1("RSB", root)}
+
+
+# --- asn1scc: ESA's ASN.1 compiler, on the bounded twin -----------------------------------------------
+
+#: The rule asn1scc builds that BCIR builds too: unaligned PER (its others are ACN and XER).
+ASN1SCC_RULES = ("uper",)
+#: The prefix asn1scc's types take (`-typePrefix`): without one it refuses a component named as a
+#: type is (`pos` and `Pos`), which C's case-sensitive names would allow.
+ASN1SCC_PREFIX = "A_"
+#: The statuses the asn1scc driver's build refuses a tape with, beyond a malformed tape (1): a text
+#: IA5String cannot hold (ASCII without NUL, asn1scc holding a text as a NUL-terminated array), and a
+#: count past the twin's bound (none on the tape the bounds were measured on).
+ASN1SCC_NOT_IA5, ASN1SCC_PAST_BOUND = 2, 3
+
+
+def asn1scc_source(dataset: str) -> tuple[str, dict]:
+    """The asn1scc driver for `dataset` over the bounded twin (`idl.asn1_bounds`): its value built
+    from the tape into asn1scc's statically allocated structs (`nCount` and `arr` for a list, a
+    NUL-terminated array for a text, `exist` for an OPTIONAL), `_Encode` with its constraint check and
+    `_Decode` into a static value. Its sizes are read from asn1scc's own arrays (`sizeof`), so the
+    driver does not restate the bounds the module holds."""
+    root = s.root(dataset)
+    P = ASN1SCC_PREFIX
+    fresh = _Counter()
+    funcs: list[str] = []
+    done: set = set()
+
+    def build(t, lv: str) -> str:
+        if isinstance(t, s.Scalar):
+            if t.name == "bool":
+                return f"  {lv} = dr_bool(r) != 0;\n"
+            if t.name in ("f32", "f64"):
+                return f"  {lv} = (double){_read_scalar(t.name)};\n"
+            return f"  {lv} = {_read_scalar(t.name)};\n"
+        if isinstance(t, s.Enum):
+            return f"  {lv} = ({P}{t.name})dr_u32(r);\n"
+        if isinstance(t, s.Text):
+            return f"  text_in(r, {lv}, sizeof {lv});\n"
+        if isinstance(t, s.Octets):
+            return (
+                f"  {{ size_t n; const uint8_t *p = dr_bytes(r, &n);\n"
+                f"    if (n > sizeof {lv}.arr) {{ ST = {ASN1SCC_PAST_BOUND}; n = 0; }}\n"
+                f"    if (n) memcpy({lv}.arr, p, n);\n    {lv}.nCount = (int)n; }}\n"
+            )
+        if isinstance(t, s.Struct):
+            ensure(t)
+            return f"  build_{t.name}(r, &{lv});\n"
+        if isinstance(t, (s.List, s.Array)):
+            i = fresh()
+            cap = f"(sizeof {lv}.arr / sizeof {lv}.arr[0])"
+            if isinstance(t, s.Array):
+                head = f"  {{ uint32_t {i}n = {t.n}u;\n"
+            else:
+                head = (
+                    f"  {{ uint32_t {i}n = dr_u32(r);\n"
+                    f"  if ({i}n > {cap}) {{ ST = {ASN1SCC_PAST_BOUND}; {i}n = 0; }}\n"
+                    f"  {lv}.nCount = (int){i}n;\n"
+                )
+            return (
+                head
+                + f"  for (uint32_t {i} = 0; {i} < {i}n && !r->bad; {i}++) {{\n"
+                + _indent(build(t.of, f"{lv}.arr[{i}]"), 4)
+                + "  }\n  }\n"
+            )
+        raise TypeError(t)
+
+    def count(t, e: str) -> str:
+        return f"{t.n}" if isinstance(t, s.Array) else f"{e}.nCount"
+
+    def fold(t, e: str) -> str:
+        if isinstance(t, s.Scalar):
+            if t.name == "f32":  # asn1scc holds every REAL as a double: a binary32 widened exactly
+                return f"  h = dr_fold_f32(h, (float){e});\n"
+            if t.name == "bool":
+                return f"  h = dr_fold(h, {e} != 0);\n"
+            return "  " + _fold_scalar(t.name, e)
+        if isinstance(t, s.Enum):
+            return f"  h = dr_fold(h, (uint64_t){e});\n"
+        if isinstance(t, s.Text):
+            return f"  h = dr_fold_bytes(h, (const uint8_t *){e}, strlen({e}));\n"
+        if isinstance(t, s.Octets):
+            return f"  h = dr_fold_bytes(h, {e}.arr, (size_t){e}.nCount);\n"
+        if isinstance(t, s.Struct):
+            ensure(t)
+            return f"  h = fold_{t.name}(h, &{e});\n"
+        if isinstance(t, (s.List, s.Array)):
+            i = fresh()
+            head = "" if isinstance(t, s.Array) else f"  h = dr_fold(h, (uint64_t){e}.nCount);\n"
+            return head + (
+                f"  for (int {i} = 0; {i} < {count(t, e)}; {i}++) {{\n"
+                + _indent(fold(t.of, f"{e}.arr[{i}]"), 4)
+                + "  }\n"
+            )
+        raise TypeError(t)
+
+    def tape(t, e: str) -> str:
+        if isinstance(t, s.Scalar):
+            if t.name == "f32":
+                return f"  dr_put_f32(o, (float){e});\n"
+            if t.name == "bool":
+                return f"  dr_put_le(o, {e} != 0, 1);\n"
+            return "  " + _put_scalar(t.name, e)
+        if isinstance(t, s.Enum):
+            return f"  dr_put_le(o, (uint64_t){e}, 4);\n"
+        if isinstance(t, s.Text):
+            return f"  dr_put_bytes(o, (const uint8_t *){e}, strlen({e}));\n"
+        if isinstance(t, s.Octets):
+            return f"  dr_put_bytes(o, {e}.arr, (size_t){e}.nCount);\n"
+        if isinstance(t, s.Struct):
+            ensure(t)
+            return f"  tape_{t.name}(o, &{e});\n"
+        if isinstance(t, (s.List, s.Array)):
+            i = fresh()
+            head = "" if isinstance(t, s.Array) else f"  dr_put_le(o, (uint64_t){e}.nCount, 4);\n"
+            return head + (
+                f"  for (int {i} = 0; {i} < {count(t, e)}; {i}++) {{\n"
+                + _indent(tape(t.of, f"{e}.arr[{i}]"), 4)
+                + "  }\n"
+            )
+        raise TypeError(t)
+
+    def ensure(t) -> None:
+        if t.name in done:
+            return
+        done.add(t.name)
+        b, f, w = [], [], []
+        for name, ft in t.fields:
+            field = idl.asn1_name(name)
+            lv = f"x->{field}"
+            if isinstance(ft, s.Opt):
+                b.append(f"  x->exist.{field} = dr_bool(r) != 0;\n  if (x->exist.{field}) {{\n"
+                         + _indent(build(ft.of, lv), 4) + "  }\n")  # fmt: skip
+                f.append(f"  h = dr_fold(h, x->exist.{field});\n  if (x->exist.{field}) {{\n"
+                         + _indent(fold(ft.of, lv), 4) + "  }\n")  # fmt: skip
+                w.append(f"  dr_put_le(o, x->exist.{field}, 1);\n  if (x->exist.{field}) {{\n"
+                         + _indent(tape(ft.of, lv), 4) + "  }\n")  # fmt: skip
+            else:
+                b.append(build(ft, lv))
+                f.append(fold(ft, lv))
+                w.append(tape(ft, lv))
+        c = f"{P}{t.name}"
+        funcs.append(
+            f"static void build_{t.name}(dr_in *r, {c} *x) {{\n{''.join(b)}}}\n"
+            f"static uint64_t fold_{t.name}(uint64_t h, const {c} *x) {{\n{''.join(f)}  return h;\n}}\n"
+            f"static void tape_{t.name}(dr_out *o, const {c} *x) {{\n{''.join(w)}}}\n"
+        )
+
+    protos = [
+        f"static uint64_t fold_{t.name}(uint64_t h, const {P}{t.name} *x);\n"
+        for t in s.structs(root) if isinstance(t, s.Struct)
+    ]  # fmt: skip
+    ensure(root)
+    R = root.name
+    driver = f"""/* IF-8: asn1scc on {dataset}'s bounded twin -- emitted by bcir.compare.drivers. */
+#include <string.h>
+#include "driver.h"
+#include "{dataset}.h"
+static {P}{R} V, D; /* static: asn1scc's values hold every list and string at its bound */
+static int ST;
+static void text_in(dr_in *r, char *dst, size_t cap) {{
+  size_t n, i;
+  const uint8_t *p = dr_bytes(r, &n);
+  if (n >= cap) {{ ST = {ASN1SCC_PAST_BOUND}; n = 0; }}
+  for (i = 0; i < n; i++)
+    if (p[i] == 0 || p[i] > 127) ST = {ASN1SCC_NOT_IA5};
+  if (n) memcpy(dst, p, n);
+  dst[n] = 0;
+}}
+{"".join(protos)}{"".join(funcs)}
+static int a_build(const uint8_t *tape, size_t n) {{
+  dr_in r = {{tape, n, 0, 0}};
+  ST = 0;
+  build_{R}(&r, &V);
+  return r.bad || r.pos != n ? 1 : ST;
+}}
+static int a_encode(uint8_t *out, size_t cap, size_t *len) {{
+  /* asn1scc's own usage: a buffer of the type's most octets, zeroed by BitStream_Init (its bit writes
+     OR into the buffer), so the zeroing is the encode's and the harness's larger buffer is not */
+  BitStream bs;
+  int err = 0;
+  if (cap > {P}{R}_REQUIRED_BYTES_FOR_ENCODING) cap = {P}{R}_REQUIRED_BYTES_FOR_ENCODING;
+  BitStream_Init(&bs, out, (long)cap);
+  if (!{P}{R}_Encode(&V, &bs, &err, TRUE)) return err ? err : 1;
+  *len = (size_t)BitStream_GetLength(&bs);
+  return 0;
+}}
+static int a_decode(const uint8_t *in, size_t n) {{
+  BitStream bs;
+  int err = 0;
+  BitStream_AttachBuffer(&bs, (unsigned char *)in, (long)n); /* Init would zero the input */
+  return {P}{R}_Decode(&D, &bs, &err) ? 0 : (err ? err : 1);
+}}
+static uint64_t a_consume(void) {{ return fold_{R}(DR_FOLD_INIT, &D); }}
+static void a_tape(dr_out *o) {{ tape_{R}(o, &D); }}
+int main(int argc, char **argv) {{
+  dr_codec c = {{"asn1scc-uper", a_build, a_encode, a_decode, a_consume, a_tape, NULL}};
+  return dr_main(argc, argv, &c);
+}}
+"""
+    return driver, {}

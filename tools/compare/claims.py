@@ -7,8 +7,10 @@ writes the measurement record: for each (dataset, comparator, metric) the verdic
 and the sentence `bcir.compare.stats.claim` allows, or the reason it allows none.
 
 Each comparator is held to the BCIR rule the harness paired it with (`ref=`): the dataset's smallest
-encoding, or for asn1c the same rule, whose octets are BCIR's own. BCIR's other rules are rows of the
-record, never comparators a claim names.
+encoding, or for asn1c the same rule, whose octets are BCIR's own, or for asn1scc unaligned PER over
+the bounded module both compile. BCIR's other rules are rows of the record, never comparators a claim
+names. A claim, a size one too, needs a row on each host class, so a comparator released for one
+(asn1scc) has rows and carries none.
 
 Metrics: `size` (exact octets; BCIR's reference rule against the comparator), `decode` (decode and
 full consumption, timed as a whole process), `select` (selected-field access: one field of every
@@ -40,13 +42,15 @@ _ROW = re.compile(
 _METRIC = re.compile(
     r"(decode_process|encode|select_process)=([\d.]+)\[([\d.]+),([\d.]+)\] aa=\[([\d.]+),([\d.]+)\] (\S+)"
 )
+_CROSS = re.compile(r" reads_ours=(True|False) refused_with=(\S+)")
 _REFUSED = re.compile(r"\brefused (\S+) (\S+) (.*)$")
+_EXCLUDED = re.compile(r"\bexcluded (\S+) (\S+) host-only (\S+)$")
 _VERDICT = re.compile(r"\bcompare: (\S+)(.*)$")
 
 
 def parse(text: str) -> dict:
-    """The rows, refusals and verdict a harness log holds."""
-    rows, refused, verdict = [], [], None
+    """The rows, refusals, exclusions and verdict a harness log holds."""
+    rows, refused, excluded, verdict = [], [], [], None
     for line in text.splitlines():
         m = _ROW.search(line)
         if m:
@@ -54,6 +58,12 @@ def parse(text: str) -> dict:
             row = {"dataset": ds, "codec": codec, "size": None if size == "None" else int(size),
                    "same_work": same == "True", "reference": ref,
                    "octets_equal": None if octets is None else octets == "True"}  # fmt: skip
+            cross = _CROSS.search(rest)
+            if (
+                cross
+            ):  # the same values spelled otherwise on one rule, each way (`compare._cross_read`)
+                row["reads_ours"] = cross.group(1) == "True"
+                row["refused_with"] = None if cross.group(2) == "None" else cross.group(2)
             for metric, mean, low, high, alow, ahigh, v in _METRIC.findall(rest):
                 row[metric] = {"ratio": (float(mean), float(low), float(high)),
                                "aa": (float(alow), float(ahigh)), "verdict": v}  # fmt: skip
@@ -63,10 +73,14 @@ def parse(text: str) -> dict:
         if m:
             refused.append({"dataset": m.group(1), "codec": m.group(2), "reason": m.group(3)})
             continue
+        m = _EXCLUDED.search(line)
+        if m:
+            excluded.append({"dataset": m.group(1), "codec": m.group(2)})
+            continue
         m = _VERDICT.search(line)
         if m and m.group(2).strip():
             verdict = (m.group(1), m.group(2).strip())
-    return {"rows": rows, "refused": refused, "verdict": verdict}
+    return {"rows": rows, "refused": refused, "excluded": excluded, "verdict": verdict}
 
 
 def only(parsed: dict, datasets: set) -> dict:
@@ -74,6 +88,7 @@ def only(parsed: dict, datasets: set) -> dict:
     return {
         "rows": [r for r in parsed["rows"] if r["dataset"] in datasets],
         "refused": [r for r in parsed["refused"] if r["dataset"] in datasets],
+        "excluded": [r for r in parsed["excluded"] if r["dataset"] in datasets],
         "verdict": parsed["verdict"],
     }
 
@@ -116,6 +131,7 @@ def _fetch(job: str) -> str:
 RULES = {
     "bcir-coer": "canonical OER",
     "bcir-uper": "canonical unaligned PER",
+    "bcir-uper-bounded": "canonical unaligned PER (over the bounded module)",
     "bcir-aper": "canonical aligned PER",
     "bcir-der": "DER",
 }
@@ -205,11 +221,19 @@ serialization benchmark it pins, each comparator emitted from one neutral schema
 (`bcir/compare/schema.py`) and held to it: a row exists only where the comparator's output folds to
 the dataset's fold and writes its value tape back (same work, §4.3's first condition). `size` is the
 encoding's octets against BCIR's reference rule for the dataset (its smallest encoding; for asn1c,
-the same rule, whose octets equal BCIR's); `decode` is decode and full consumption timed as a whole
+the same rule, whose octets equal BCIR's; for asn1scc, unaligned PER over the bounded module both
+compile, `bcir-uper-bounded`); `decode` is decode and full consumption timed as a whole
 process, in paired rounds with an A/A control (`bcir/compare/stats.py`); `encode` is timed inside
 the driver, so it is recorded and never claimed (§4.3's third condition). `select` is §4.2's
 selected-field access, a task of its own: one field of every element (`bcir.compare.schema.SELECT`),
-read after whatever decode the format needs, timed as a whole process the same way.""",
+read after whatever decode the format needs, timed as a whole process the same way.
+
+asn1scc allocates every value statically, so it compiles each dataset's **bounded twin**: the neutral
+module with every list and text held to the most the dataset holds, text as IA5String (asn1scc has no
+UTF8String). Its release has one binary, for x86-64 Linux, so it has no aarch64 row and carries no
+claim. Where its octets differ from BCIR's the values are the same and only a REAL's mantissa is
+spelled otherwise: asn1scc keeps the trailing zero bits that X.690 11.3.1, which X.691 15.2 applies,
+drops. It reads BCIR's octets back to the dataset, and BCIR's decoder refuses its second spelling.""",
     "s1ap": """**What was measured.** §4.2's telecom control plane: S1AP (3GPP TS 36.413 v14.4.0, from
 asn1c's pinned checkout, never vendored), `bcir/compare/telecom.py` in `tools/compare/compare.py`.
 The tape, pinned by digest, is nine nextepc APER captures and 2,000 messages from IF-3's generator
@@ -321,11 +345,15 @@ def record(
             same = "yes" if r["same_work"] else "NO"
             if r["octets_equal"] is not None:
                 same += ", octets = BCIR's" if r["octets_equal"] else ", octets DIFFER"
+            if r.get("reads_ours"):
+                same += f": it reads BCIR's, and BCIR refuses its own (status {r['refused_with']})"
             detail.append(
                 f"| {r['dataset']} | {r['codec']} | {r['size']} | {same} | {r['reference']} | {dtxt} | {atxt} | {etxt} | {stxt} |"
             )
         for r in parsed["refused"]:
             detail.append(f"\nRefused: {r['dataset']} / {r['codec']} — {r['reason']}")
+        for r in parsed["excluded"]:
+            detail.append(f"\nNot run on this host class: {r['dataset']} / {r['codec']}")
         detail.append("")
     names = ", ".join(f"{h}: {sources[h]}" for h in hosts)
     return (

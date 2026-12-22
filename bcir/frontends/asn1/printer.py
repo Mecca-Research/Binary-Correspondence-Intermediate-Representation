@@ -40,6 +40,10 @@ def _value(node) -> str:
         return "TRUE" if node.value else "FALSE"
     if isinstance(node, ast.NullValue):
         return "NULL"
+    if isinstance(node, ast.SpecialReal):
+        return node.name
+    if isinstance(node, ast.RealNumber):
+        return node.text
     if isinstance(node, ast.BitsValue):
         # Print as hstring when the bit count is a whole number of hex digits, so a
         # value written that way survives the round trip in the same form.
@@ -207,6 +211,8 @@ _VALUES = (
     ast.StrValue,
     ast.BoolValue,
     ast.NullValue,
+    ast.SpecialReal,
+    ast.RealNumber,
     ast.BitsValue,
     ast.OidValue,
     ast.BracedValue,

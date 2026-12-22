@@ -31,6 +31,8 @@ local repairs is how there came to be five.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from bcir.asn1.jer import decode_jer, encode_jer
 from bcir.asn1.schema import Primitive
 from bcir.asn1.tags import Universal
@@ -191,7 +193,7 @@ def test_the_text_rails_still_round_trip_everything_they_encode() -> None:
     """The other half: a guard that rejects the encoder's own output is the worse bug."""
     cases = [
         (Universal.INTEGER, "INTEGER", [0, 1, -1, 42, -42, 10**30, -(10**30)]),
-        (Universal.REAL, "REAL", [0.0, 1.5, -1.5, 1e10, 1e-10]),
+        (Universal.REAL, "REAL", [0.0, Decimal("1.5"), Decimal("-1.5e10"), Decimal("1e-10")]),
         (Universal.OBJECT_IDENTIFIER, "OID", [(1, 2, 840, 113549), (2, 0, 1), (0, 0)]),
         (Universal.UTF8_STRING, "UTF8String", ["", "plain", "&<>", "héllo ✓", "٤٢"]),
     ]

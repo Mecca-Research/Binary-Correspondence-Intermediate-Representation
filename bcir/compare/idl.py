@@ -46,7 +46,25 @@ def asn1_name(name: str) -> str:
     return head + "".join(part[:1].upper() + part[1:] for part in rest)
 
 
-def _asn1_type(t, named: dict, hint: str) -> str:
+def _asn1_type(t, named: dict, hint: str, bounds: dict | None = None) -> str:
+    """`t`'s ASN.1 type; with `bounds` (`asn1_bounds`) the bounded twin's: every list a SEQUENCE
+    (SIZE (0..n)) OF, every text an IA5String (SIZE (0..n)), every octet list an OCTET STRING
+    (SIZE (0..n)), `n` the most the dataset holds there."""
+    if bounds is not None:
+        if isinstance(t, s.Text):
+            return f"IA5String (SIZE (0..{bounds[hint]}))"
+        if isinstance(t, s.Octets):
+            return f"OCTET STRING (SIZE (0..{bounds[hint]}))"
+        if isinstance(t, s.List):
+            name = f"{hint}List"
+            item = _asn1_type(t.of, named, hint + "Item", bounds)
+            named.setdefault(name, f"SEQUENCE (SIZE (0..{bounds[name]})) OF {item}")
+            return name
+        if isinstance(t, s.Array):
+            name = f"{hint}Array"
+            item = _asn1_type(t.of, named, hint + "Item", bounds)
+            named.setdefault(name, f"SEQUENCE (SIZE ({t.n})) OF {item}")
+            return name
     if isinstance(t, s.Scalar):
         if t.name == "bool":
             return "BOOLEAN"
@@ -115,12 +133,94 @@ def _refined(t, named: dict, hint: str, refine: dict, key: tuple) -> str:
     return _asn1_type(t, named, hint)
 
 
-def asn1(module: str, root, refine: dict | None = None) -> str:
+def _hint(struct: str, field: str) -> str:
+    """The stem `asn1` names a field's list and item types after."""
+    return struct + asn1_name(field)[:1].upper() + asn1_name(field)[1:]
+
+
+def asn1_bounds(root, value) -> dict:
+    """The bounded twin's sizes (IF-8, asn1scc): for every list type `asn1` names, and every text and
+    octet list, the most elements or octets `value` holds there -- at least 1, so no bound is empty."""
+    out: dict[str, int] = {}
+
+    def walk(t, v, hint: str) -> None:
+        if isinstance(t, s.Struct):
+            for fname, ft in t.fields:
+                inner = ft.of if isinstance(ft, s.Opt) else ft
+                if isinstance(ft, s.Opt) and v[fname] is None:
+                    _touch(inner, _hint(t.name, fname))
+                    continue
+                walk(inner, v[fname], _hint(t.name, fname))
+        elif isinstance(t, s.List):
+            out[f"{hint}List"] = max(out.get(f"{hint}List", 1), len(v))
+            _touch(t.of, hint + "Item")
+            for x in v:
+                walk(t.of, x, hint + "Item")
+        elif isinstance(t, s.Array):
+            _touch(t.of, hint + "Item")
+            for x in v:
+                walk(t.of, x, hint + "Item")
+        elif isinstance(t, (s.Text, s.Octets)):
+            n = len(v.encode("utf-8")) if isinstance(v, str) else len(v)
+            out[hint] = max(out.get(hint, 1), n)
+
+    def _touch(t, hint: str) -> None:
+        """A position the value never reaches still gets a bound (1)."""
+        if isinstance(t, (s.Text, s.Octets)):
+            out.setdefault(hint, 1)
+        elif isinstance(t, (s.List, s.Array)):
+            if isinstance(t, s.List):
+                out.setdefault(f"{hint}List", 1)
+            _touch(t.of, hint + "Item")
+
+    for t in s.structs(root):
+        if isinstance(t, s.Struct):
+            for fname, ft in t.fields:
+                _touch(ft.of if isinstance(ft, s.Opt) else ft, _hint(t.name, fname))
+    walk(root, value, root.name)
+    return out
+
+
+def ascii_text(root, value) -> bool:
+    """Whether every text `value` holds is IA5String's: ASCII, and no NUL (asn1scc holds a text as a
+    NUL-terminated array)."""
+    ok = True
+
+    def walk(t, v) -> None:
+        nonlocal ok
+        if isinstance(t, s.Struct):
+            for fname, ft in t.fields:
+                if isinstance(ft, s.Opt):
+                    if v[fname] is not None:
+                        walk(ft.of, v[fname])
+                else:
+                    walk(ft, v[fname])
+        elif isinstance(t, (s.List, s.Array)):
+            for x in v:
+                walk(t.of, x)
+        elif isinstance(t, s.Text):
+            ok = ok and all(0 < ord(c) < 128 for c in v)
+
+    walk(root, value)
+    return ok
+
+
+def asn1(
+    module: str, root, refine: dict | None = None, bounds: dict | None = None, plain_real=False
+) -> str:
     """The ASN.1 module of `root`: one named type per struct, enum, list and array. `refine` (IF-10's
     H3) adds inferred constraints, each behind an extension marker: a range for an integer field at
     `(struct, field)`, and for a list field a size at `(struct, field, "size")` and its integers' range
-    at `(struct, field, "item")`. Without it the module is the comparators' own."""
+    at `(struct, field, "item")`. Without it the module is the comparators' own.
+
+    `bounds` (`asn1_bounds`) writes the bounded twin instead, the module asn1scc compiles, whose code
+    allocates every list and string statically: each bounded by the dataset's most, and text as
+    IA5String (asn1scc has no UTF8String). `plain_real` drops F32's and F64's WITH COMPONENTS
+    constraint, which asn1scc's parser does not read and no PER encoding sees (X.691 encodes a REAL
+    as its X.690 octets either way)."""
     named: dict[str, str] = {}
+    if refine and bounds is not None:
+        raise ValueError("a module is refined or bounded, not both")
     refine = refine or {}
     lines = []
     for t in s.structs(root):
@@ -132,19 +232,21 @@ def asn1(module: str, root, refine: dict | None = None) -> str:
             continue
         comps = []
         for fname, ftype in t.fields:
-            hint = t.name + asn1_name(fname)[:1].upper() + asn1_name(fname)[1:]
-            if isinstance(ftype, s.Opt):
-                typ = _refined(ftype.of, named, hint, refine, (t.name, fname))
-                comps.append(f"{asn1_name(fname)} {typ} OPTIONAL")
+            hint = _hint(t.name, fname)
+            inner = ftype.of if isinstance(ftype, s.Opt) else ftype
+            if bounds is not None:
+                typ = _asn1_type(inner, named, hint, bounds)
             else:
-                comps.append(
-                    f"{asn1_name(fname)} {_refined(ftype, named, hint, refine, (t.name, fname))}"
-                )
+                typ = _refined(inner, named, hint, refine, (t.name, fname))
+            comps.append(
+                f"{asn1_name(fname)} {typ}" + (" OPTIONAL" if isinstance(ftype, s.Opt) else "")
+            )
         lines.append(f"{t.name} ::= SEQUENCE {{ {', '.join(comps)} }}")
     extra = [f"{name} ::= {body}" for name, body in named.items()]
+    f32, f64 = ("REAL", "REAL") if plain_real else (F32_ASN1, F64_ASN1)
     return (
         f"{module} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
-        f"F32 ::= {F32_ASN1}\nF64 ::= {F64_ASN1}\n" + "\n".join(lines + extra) + "\nEND\n"
+        f"F32 ::= {f32}\nF64 ::= {f64}\n" + "\n".join(lines + extra) + "\nEND\n"
     )
 
 

@@ -19,36 +19,70 @@ import random
 
 from bcir.frontends.asn1.corpus import Module
 
-STRINGS = (
-    "UTF8String",
-    "IA5String",
-    "PrintableString",
-    "VisibleString",
-    "NumericString",
-    "BMPString",
+#: A value each time type holds, and one that is none.
+TIMES = {
+    "UTCTime": ('"991231235959Z"', '"9912312359Z"', '"859906210627Z"'),
+    "GeneralizedTime": ('"20260102030405Z"', '"20260102030405.5Z"', '"20261302030405Z"'),
+    "DATE": ('"2024-02-29"', '"0000-01-01"', '"2023-02-29"'),
+    "TIME-OF-DAY": ('"24:00:00"', '"23:59:60"', '"24:00:01"'),
+    "DATE-TIME": ('"2020-12-31T24:00:00"', '"1999-01-01T00:00:00"', '"2020-12-32T00:00:00"'),
+    "DURATION": ('"P1Y2M3DT4H5M6S"', '"PT0,25H"', '"P1X"'),
+}
+#: Values each restricted character string type holds, by its cells too where X.680 41.8 gives it some.
+TEXTS = {
+    "UTF8String": ('"abc"', '""', '"a""b"', "{ 0, 1, 246, 11 }", '{ "x", "y" }'),
+    "IA5String": ('"abc"', '"Hello, World!"', "{ 1, 11 }", '{ "tab" }'),
+    "PrintableString": ('"Hello World"', '"a=b"', '{ "ab", "cd" }'),
+    "VisibleString": ('"a_b"', '""'),
+    "NumericString": ('"0123"', '"1 2"'),
+    "BMPString": ('"abc"', "{ 0, 0, 32, 172 }"),
+    "GeneralString": ('"abc"', '""'),
+    "UniversalString": ('"abc"', "{ 0, 16, 255, 255 }"),
+}
+#: REAL's value notation (X.680 21), each kind.
+REALS = (
+    "0",
+    "5",
+    "-7",
+    "1.5",
+    "-0.0",
+    "3.14159E0",
+    "1.50E3",
+    "0.001",
+    "PLUS-INFINITY",
+    "MINUS-INFINITY",
+    "NOT-A-NUMBER",
+    "{ mantissa 5, base 10, exponent -1 }",
+    "{ mantissa -3, base 2, exponent 7 }",
+    "{ mantissa 1200, base 10, exponent 0 }",
 )
 
 
 class LowerGen:
-    """One module's assignments, each built only from what the module (or one it imports) assigns."""
+    """One module's assignments, each built only from what the module (or one it imports) assigns.
+
+    `types` is what each assigned type holds, by its kind (int, enum, bits, str, octets, bool, null, oid, roid, real,
+    iri, time, seq, set, choice, seqof, setof, embedded, or opaque where this generator writes no value of it); an
+    inline type is one more entry, under a key no reference names (`#7`)."""
 
     def __init__(
-        self, rng: random.Random, name: str = "M", imports: tuple = (), wrong: float = 0.04
+        self, rng: random.Random, name: str = "M", imports: tuple = (), wrong: float = 0.02
     ):
         self.rng = rng
         self.name = name
         self.wrong = wrong
         self.lines: list[str] = []
-        self.types: dict[
-            str, str
-        ] = {}  # name -> kind: int, enum, bits, str, octets, bool, null, oid, seq, set, choice, seqof
+        self.types: dict[str, str] = {}
+        self.base: dict[str, str] = {}  # the built-in type under a str, iri or time
+        self.ranges: dict[str, tuple[int, int]] = {}  # an INTEGER's root, as far as this knows it
         self.enums: dict[str, list[str]] = {}
         self.bits: dict[str, list[str]] = {}
-        self.seqs: dict[str, list[tuple[str, str]]] = {}  # name -> [(component, its type name)]
+        self.element: dict[str, str] = {}  # a SEQUENCE OF's or SET OF's element
+        self.seqs: dict[str, list[tuple[str, str, bool]]] = {}  # (component, its type, droppable)
         self.choices: dict[str, list[tuple[str, str]]] = {}
         self.values: dict[
             str, tuple[str, str]
-        ] = {}  # value name -> (its type kind, the type it is written with)
+        ] = {}  # value name -> (its kind, its type as written)
         self.imported = imports  # (module, names, kinds) the module may use
         self.counter = 0
 
@@ -62,6 +96,22 @@ class LowerGen:
     def oops(self) -> bool:
         return self.rng.random() < self.wrong
 
+    def hold(self, kind: str, key: str | None = None, **facts) -> str:
+        """What a type written here holds, under `key`, or under one no reference names."""
+        key = key or self.fresh("#")
+        self.types[key] = kind
+        for fact, value in facts.items():
+            getattr(self, fact)[key] = value
+        return key
+
+    def same(self, key: str, name: str, source: "LowerGen | None" = None) -> None:
+        """`name` holds what `key` does, here or in the module `source` writes."""
+        source = source or self
+        self.types[name] = source.types[key]
+        for fact in ("base", "ranges", "enums", "bits", "element", "seqs", "choices"):
+            if key in getattr(source, fact):
+                getattr(self, fact)[name] = getattr(source, fact)[key]
+
     # --- values ---------------------------------------------------------------------------------------------------
 
     def int_value(self) -> str:
@@ -69,30 +119,47 @@ class LowerGen:
         if names and self.chance(0.3):
             return self.rng.choice(names)
         if self.oops():
-            return self.rng.choice(["undefined-value", "TRUE", '"text"'])
+            return self.rng.choice(["undefined-value", "TRUE", '"text"', "1.5"])
         return str(self.rng.choice([0, 1, 2, 3, 7, 64, 255, 1000, -1, -128, 2**40, -(2**70)]))
 
-    def value_of(self, type_name: str, depth: int = 0) -> str:
-        kind = self.types.get(type_name, "int")
+    def value_of(self, key: str, depth: int = 0) -> str | None:
+        """A value of the type `key`, or None where this generator writes none."""
+        kind = self.types.get(key, "opaque")
         if self.oops():
             return self.rng.choice(
-                ["nothing-assigned", "{ 1, 2 }", "NULL", "'0101'B", "x : 1", "{ a 1 }"]
+                ["nothing-assigned", "{ 1, 2 }", "NULL", "'0101'B", "x : 1", "{ a 1 }", "2.5"]
             )
         if kind == "int":
             return self.int_value()
-        if (
-            kind == "enum"
-        ):  # an imported enumeration's items are its module's: `e0` is always one of them
-            return self.rng.choice(self.enums.get(type_name) or ["e0"])
+        if kind == "enum":  # an imported enumeration's items are its module's: `e0` is one of them
+            return self.rng.choice(self.enums.get(key) or ["e0"])
         if kind == "bits":
-            names = self.bits.get(type_name) or []
+            names = self.bits.get(key) or []
             if names and self.chance(0.6):
-                return (
-                    "{ " + ", ".join(self.rng.sample(names, self.rng.randint(0, len(names)))) + " }"
-                )
-            return self.rng.choice(["'1010'B", "'0'B", "''B", "'A5'H", "'F0F'H"])
+                chosen = self.rng.sample(names, self.rng.randint(0, len(names)))
+                return "{ " + ", ".join(chosen) + " }"
+            return self.rng.choice(["'1010'B", "'0'B", "''B", "'A5'H", "'F0F'H", "'1000'B"])
         if kind == "str":
-            return self.rng.choice(['"abc"', '""', '"Hello World"', '"a""b"', '"0123"'])
+            if self.oops():
+                return self.rng.choice(
+                    [
+                        '"\u00e9\t\u20ac"',
+                        "{ 0, 0, 216, 0 }",
+                        "{ 1, 11 }",
+                        '{ "a", { 0, 17, 0, 0 } }',
+                    ]
+                )
+            return self.rng.choice(TEXTS[self.base.get(key, "UTF8String")])
+        if kind == "time":
+            good = TIMES[self.base.get(key, "DATE")]
+            return good[2] if self.oops() else self.rng.choice(good[:2])
+        if kind == "iri":
+            absolute = self.base.get(key) == "OID-IRI"
+            if self.oops():
+                absolute = not absolute
+            return self.rng.choice(['"/ISO/a/1"', '"/2/é"'] if absolute else ['"a/b"', '"17"'])
+        if kind == "real":
+            return "1.5E+3" if self.oops() else self.rng.choice(REALS)
         if kind == "octets":
             return self.rng.choice(["'00FF'H", "''H", "'1'B", "'DEADBEEF'H"])
         if kind == "bool":
@@ -101,20 +168,48 @@ class LowerGen:
             return "NULL"
         if kind == "oid":
             return self.oid_value()
-        if kind == "seqof":
-            return "{ " + ", ".join(self.int_value() for _ in range(self.rng.randint(0, 3))) + " }"
-        if kind in ("seq", "set") and depth < 2:
-            comps = self.seqs.get(type_name, [])
-            chosen = [(n, t) for n, t in comps if self.chance(0.7)]
-            if kind == "seq" and self.chance(0.1):
-                self.rng.shuffle(chosen)  # out of order, now and then
-            return "{ " + ", ".join(f"{n} {self.value_of(t, depth + 1)}" for n, t in chosen) + " }"
-        if kind == "choice" and depth < 2:
-            alts = self.choices.get(type_name, [])
-            if alts:
-                n, t = self.rng.choice(alts)
-                return f"{n} : {self.value_of(t, depth + 1)}"
-        return "{}"
+        if kind == "roid":
+            return self.rng.choice(["{ 8571 3 2 }", "{ 0 }"])
+        if kind == "embedded":
+            data = "string-value" if self.base.get(key) == "CHARACTER STRING" else "data-value"
+            which = self.rng.choice(
+                [
+                    "fixed : NULL",
+                    "syntax : { 1 2 840 }",
+                    "presentation-context-id : -129",
+                    "syntaxes : { abstract { 1 2 3 }, transfer { 2 1 1 } }",
+                    "context-negotiation : { presentation-context-id 3, transfer-syntax { 2 1 1 } }",
+                ]
+            )
+            return f"{{ identification {which}, {data} '00FF'H }}"
+        if kind in ("seqof", "setof") and depth < 3:
+            held = [
+                self.value_of(self.element.get(key, ""), depth + 1)
+                for _ in range(self.rng.randint(0, 3))
+            ]
+            return None if None in held else "{ " + ", ".join(held) + " }"
+        if kind in ("seq", "set") and depth < 3 and key in self.seqs:
+            parts = []
+            for name, held, droppable in self.seqs[key]:
+                if droppable and self.chance(0.5):
+                    continue
+                value = self.value_of(held, depth + 1)
+                if value is None:
+                    if droppable:
+                        continue
+                    return None
+                parts.append(f"{name} {value}")
+            if kind == "set" or self.oops():
+                self.rng.shuffle(parts)  # a SET's in any order; a SEQUENCE's, now and then, wrongly
+            return "{ " + ", ".join(parts) + " }"
+        if kind == "choice" and depth < 3:
+            for name, held in self.rng.sample(
+                self.choices.get(key, []), len(self.choices.get(key, []))
+            ):
+                value = self.value_of(held, depth + 1)
+                if value is not None:
+                    return f"{name} : {value}"
+        return None
 
     def oid_value(self) -> str:
         names = [v for v, (k, _) in self.values.items() if k == "oid"]
@@ -126,34 +221,61 @@ class LowerGen:
 
     # --- constraints ------------------------------------------------------------------------------------------------
 
-    def int_constraint(self) -> str:
-        lo, hi = sorted(self.rng.sample(range(-5, 300), 2))
+    def int_constraint(self, within: tuple[int, int] | None = None) -> tuple[str, tuple[int, int]]:
+        """A constraint on an INTEGER whose root is `within`, and the root it leaves."""
+        least, most = within or (-5, 300)
+        least, most = max(least, -(2**40)), min(most, 2**40)
+        if most - least < 4:
+            return f"({least}..{most})", (least, most)
+        lo, hi = sorted(self.rng.sample(range(least, min(most, least + 400) + 1), 2))
+        mid = (lo + hi) // 2
         forms = [
-            f"({lo}..{hi})",
-            f"({lo}..{hi}, ...)",
-            f"({lo}..{hi}, ..., {hi + 1}..{hi + 9})",
-            f"(MIN..{hi})",
-            f"({lo}..MAX)",
-            f"({lo} | {hi})",
-            f"({lo}<..<{hi})",
-            f"(0..{self.int_value()})",
-            f"(({lo}..{hi}) ^ ({lo + 1}..MAX))",
-            f"(({lo}..{hi}) ^ ({hi + 1}..{hi + 9}))",  # disjoint: refused, whichever part is the lower
-            f"(({hi + 1}..{hi + 9}) ^ ({lo}..{hi}))",
-            f"((({lo}..{lo + 1}) | ({hi}..{hi + 2})) ^ ({hi}..{hi + 5}))",  # a union's span inside an intersection
+            (f"({lo}..{hi})", (lo, hi)),
+            (f"({lo}..{hi}, ...)", (lo, hi)),
+            (f"({lo}..{hi}, ..., {hi + 1}..{hi + 9})", (lo, hi)),
+            (f"(MIN..{hi})", (least, hi)),
+            (f"({lo}..MAX)", (lo, most)),
+            (f"(MIN<..{hi})", (least, hi)),
+            (f"({lo} | {hi})", (lo, hi)),
+            (f"({lo}..<MAX)", (lo, most)),
+            (f"(({lo}..{hi}) ^ ({lo}..MAX))", (lo, hi)),
+            (f"(ALL EXCEPT {mid})", (least, most)),
+            (f"({lo}..{hi} EXCEPT {mid})", (lo, hi)),
+            (f"({lo}..{hi} EXCEPT {lo})", (lo, hi)),
+            (f"(INTEGER ({lo}..{hi}))", (lo, hi)),  # a type written where a contained one is named
+            (f"(INCLUDES INTEGER ({lo}..{hi}, ...))", (lo, hi)),
+            (f"((({lo}..{mid}) | ({hi}..{hi})) ^ ({mid}..{hi}))", (mid, hi)),
+            (f"({lo}..{hi}) (CONSTRAINED BY {{ -- words -- }})", (lo, hi)),
         ]
-        ints = [t for t, k in self.types.items() if k == "int"]
+        ints = [n for n in self.ranges if n[0] != "#" and self.types.get(n) == "int"]
         if ints:
-            forms.append(f"({self.rng.choice(ints)} ^ {lo}..{hi})")
-            forms.append(f"(INCLUDES {self.rng.choice(ints)})")
+            other = self.rng.choice(ints)
+            low, high = self.ranges[other]
+            if low <= most and high >= least:
+                forms.append((f"({other})", (max(low, least), min(high, most))))
+                forms.append((f"(INCLUDES {other})", (max(low, least), min(high, most))))
+                forms.append((f"({other} | {lo}..{hi})", (min(low, lo), max(high, hi))))
         if self.oops():
-            forms = [f"({hi + 10}..{lo})", "(undefined-bound..5)", "(MIN)"]
-        out = self.rng.choice(forms)
-        if self.chance(0.15):
-            out += " " + self.rng.choice(
-                ["(0..1000)", "(1..2)", "(SIZE (1))"]
-            )  # serial application
-        return out
+            forms = [
+                (text, (lo, hi))
+                for text in (
+                    f"({hi + 10}..{lo})",
+                    "(undefined-bound..5)",
+                    "(MIN)",
+                    '("a")',
+                    "(SIZE (1))",
+                    "(1.5..2)",
+                    "(BOOLEAN)",
+                    f"(({lo}..{lo}) ^ ({hi}..{hi}))",  # disjoint: refused, whichever part is the lower
+                    f"(({hi}..{hi}) ^ ({lo}..{lo}))",
+                    f"({lo}..{hi}) ({hi + 1}..{hi + 2})",
+                )
+            ]
+        text, root = self.rng.choice(forms)
+        if self.chance(0.15) and root[1] - root[0] >= 4:  # serial application
+            more, root = self.int_constraint(root)
+            text = f"{text} {more}"
+        return text, root
 
     def size_constraint(self) -> str:
         lo = self.rng.randint(0, 4)
@@ -162,164 +284,289 @@ class LowerGen:
             [
                 f"(SIZE ({lo}..{hi}))",
                 f"(SIZE ({lo}..{hi}, ...))",
-                f"(SIZE ({self.int_value()}))",
+                f"(SIZE ({lo}..MAX, ...))",
+                f"(SIZE ({self.int_value() if self.oops() else hi}))",
                 f"SIZE ({lo}..MAX)",
                 f"(SIZE ({lo}) | SIZE ({hi}))",
+                f"(SIZE ({lo}..{hi} EXCEPT {hi + 1}))",
+                f"(SIZE ({lo}..{hi})) (SIZE ({hi}))",
+                f"(SIZE (MIN..{hi}))",
+                f"(SIZE (INTEGER ({lo}..{hi})))",
             ]
         )
+
+    def text_constraint(self, base: str) -> str:
+        """A constraint on the string type `base`, every character it names one of the type's."""
+        numeric = base == "NumericString"
+        one, two = ('"0".."4"', '"3".."9"') if numeric else ('"a".."m"', '"g".."z"')
+        forms = [
+            "",
+            self.size_constraint(),
+            f"(FROM ({one}))",
+            f"(FROM ({one}), ...)",
+            f"(FROM ({two}) ^ SIZE (1..8))",
+            f"(FROM ({one}) ^ FROM ({two}))",
+            f"(FROM ({one})) (SIZE (2..5))",
+            f"(SIZE (1..5) | FROM ({two}))",
+            f"(FROM ({one} | {two}))",
+            f"(FROM (MIN..{two.split('..')[1]}))",
+            f"(FROM ({one.split('..')[0]}<..MAX))" if base != "UniversalString" else "",
+            f"(FROM (ALL EXCEPT {two}))",
+            f"({TEXTS[base][0]})",
+            f"(SIZE (1..9)) ({TEXTS[base][0]} | {TEXTS[base][0]})",
+        ]
+        if base in ("VisibleString", "IA5String", "UTF8String"):
+            forms += [
+                "(NumericString)",
+                "(FROM (PrintableString))",
+                "(PrintableString (SIZE (1..4)))",
+            ]
+        if self.oops():
+            forms = [
+                '(FROM ("a".."c") ^ FROM ("x".."z"))',
+                "(1..5)",
+                '(FROM ("ab".."c"))',
+                "(BOOLEAN)",
+                '(FROM ("\u20ac" | "\u00e9"))',
+                '("\u65e5\u672c")',
+                "(FROM ({ 0, 0, 216, 0 }))",
+                "(FROM (MIN))",
+                "(SIZE (-1))",
+            ]
+        return self.rng.choice(forms)
 
     # --- types ------------------------------------------------------------------------------------------------------
 
     def reference(self, kinds: tuple[str, ...] | None = None) -> str | None:
-        def fits(k: str) -> bool:
-            return not k.startswith("class") and k != "tmpl" and (kinds is None or k in kinds)
+        def fits(name: str, k: str) -> bool:
+            if name[0] == "#" or k.startswith("class") or k == "tmpl":
+                return False
+            return kinds is None or k in kinds
 
-        names = [t for t, k in self.types.items() if fits(k)]
+        names = [t for t, k in self.types.items() if fits(t, k)]
         imported = [
             (mod, n)
             for mod, names_, kinds_ in self.imported
             for n, k in zip(names_, kinds_)
-            if fits(k)
+            if fits(n, k)
         ]
         if imported and self.chance(0.3):
             mod, n = self.rng.choice(imported)
             return f"{mod}.{n}" if self.chance(0.2) else n
         return self.rng.choice(names) if names else None
 
-    def tag(self) -> str:
+    def tag(self, kind: str = "int") -> str:
         cls = self.rng.choice(["", "", "", "APPLICATION ", "PRIVATE ", "UNIVERSAL "])
         mode = self.rng.choice(["", "", " IMPLICIT", " EXPLICIT"])
-        return f"[{cls}{self.rng.randint(0, 40)}]{mode} "
+        if kind in ("choice", "opaque") and mode == " IMPLICIT" and not self.oops():
+            mode = ""  # X.680 31.2.7
+        return f"[{cls}{self.rng.randint(0, 400)}]{mode} "
 
     def type_of_kind(self, kind: str, depth: int) -> tuple[str, str]:
-        """(type text, kind) for a fresh inline type of `kind`."""
+        """A fresh inline type of `kind`: its text, and the key that says what it holds."""
         if kind == "int":
             named = ""
             if self.chance(0.2):
                 named = " { low(0), high(" + str(self.rng.randint(1, 99)) + ") }"
-            return "INTEGER" + named + (
-                " " + self.int_constraint() if self.chance(0.6) else ""
-            ), "int"
+                if self.oops():
+                    named = self.rng.choice([" { low(0), low(1) }", " { low(0), high(0) }"])
+            if not self.chance(0.6):
+                return "INTEGER" + named, self.hold("int", ranges=(-(2**40), 2**40))
+            text, root = self.int_constraint()
+            return f"INTEGER{named} {text}", self.hold("int", ranges=root)
         if kind == "bool":
-            return "BOOLEAN", "bool"
+            return "BOOLEAN", self.hold("bool")
         if kind == "null":
-            return "NULL", "null"
+            return "NULL", self.hold("null")
         if kind == "oid":
-            return self.rng.choice(["OBJECT IDENTIFIER", "RELATIVE-OID"]) if self.chance(
-                0.15
-            ) else "OBJECT IDENTIFIER", "oid"
+            if self.chance(0.15):
+                return "RELATIVE-OID", self.hold("roid")
+            return "OBJECT IDENTIFIER", self.hold("oid")
+        if kind == "real":
+            forms = [
+                "",
+                "",
+                " (0..10)",
+                " (1.5 | 2.25)",
+                " (-1.5E3..MAX)",
+                " (ALL EXCEPT 1.5)",
+                " (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })",
+                " (WITH COMPONENTS { ..., base (2) }) (0..100)",
+                " (WITH COMPONENTS { ..., mantissa (0..9) })",
+            ]
+            if self.oops():
+                forms = [' ("a")', " (SIZE (3))"]
+            return "REAL" + self.rng.choice(forms), self.hold("real")
+        if kind == "iri":
+            base = self.rng.choice(["OID-IRI", "RELATIVE-OID-IRI"])
+            return base, self.hold("iri", base=base)
+        if kind == "time":
+            base = self.rng.choice(sorted(TIMES))
+            first, second, bad = TIMES[base]
+            forms = ["", "", "", f" ({first})", f" ({first} | {second})"]
+            if base in ("DATE", "TIME-OF-DAY", "DATE-TIME", "DURATION"):
+                forms += [f" ({second}..{first})", f" (MIN..{first})", f" (ALL EXCEPT {first})"]
+            if self.oops():
+                forms = [f" ({bad})", " (5)"]
+            return base + self.rng.choice(forms), self.hold("time", base=base)
+        if kind == "pdv":
+            base = self.rng.choice(["EXTERNAL", "EMBEDDED PDV", "CHARACTER STRING"])
+            text = base
+            if (
+                self.oops()
+            ):  # a constraint on one can fix its identification (X.691 28.1), and is refused
+                text += self.rng.choice([" (WITH COMPONENTS { ..., data-value ABSENT })", " (5)"])
+            elif self.chance(0.2):
+                text += " (CONSTRAINED BY { -- words -- })"
+            held = "opaque" if base == "EXTERNAL" else "embedded"
+            if base == "EXTERNAL" and self.oops():
+                held = "seq"  # a value of it is refused by name
+            return text, self.hold(held, base=base, **({"seqs": []} if held == "seq" else {}))
+        if kind == "bits":
+            names = [f"b{k}" for k in range(self.rng.randint(1, 4))]
+            numbers = self.rng.sample(range(0, 12), len(names))
+            if self.oops():
+                numbers[-1] = self.rng.choice([numbers[0], 2**25])
+            items = ", ".join(f"{n}({k})" for n, k in zip(names, numbers))
+            text = f"BIT STRING {{ {items} }}"
+            if self.chance(0.5):
+                least = max(numbers) + 1
+                text += " " + self.rng.choice(
+                    [
+                        f"(SIZE ({least}))",
+                        f"(SIZE ({least}..{least + 5}))",
+                        f"(SIZE (4..{least + 2}, ...))",
+                        f"(SIZE (2 | {least + 3}))",
+                        "(SIZE (1..MAX))",
+                    ]
+                )
+            return text, self.hold("bits", bits=names)
         if kind == "str":
-            base = self.rng.choice(STRINGS)
-            c = self.rng.choice(
-                [
-                    "",
-                    self.size_constraint(),
-                    '(FROM ("a".."z"))',
-                    '(FROM ("0".."9") ^ SIZE (1..8))',
-                    '(FROM ("a".."m") ^ FROM ("g".."z"))',
-                    '(FROM ("a".."c") ^ FROM ("x".."z"))',
-                ]
-            )
-            return f"{base} {c}".strip(), "str"
+            base = self.rng.choice(sorted(TEXTS))
+            text = f"{base} {self.text_constraint(base)}".strip()
+            return text, self.hold("str", base=base)
         if kind == "octets":
-            return "OCTET STRING" + (
-                " " + self.size_constraint() if self.chance(0.4) else ""
-            ), "octets"
+            text = "OCTET STRING" + (" " + self.size_constraint() if self.chance(0.4) else "")
+            if self.chance(0.1):
+                text = f"OCTET STRING (CONTAINING {self.reference() or 'INTEGER'})"
+            return text, self.hold("octets")
         if kind == "seqof":
-            elem = self.reference(("int",)) or "INTEGER"
             word = self.rng.choice(["SEQUENCE", "SET"])
-            if self.chance(0.4):
-                lo = self.rng.randint(0, 3)
-                bound = self.rng.choice([str(lo + self.rng.randint(0, 9)), "MAX", self.int_value()])
-                ext = ", ..." if self.chance(0.3) else ""
-                return f"{word} (SIZE ({lo}..{bound}{ext})) OF {elem}", "seqof"
-            return f"{word} OF {elem}", "seqof"
-        if kind in ("seq", "set", "choice"):
-            return self.constructed(kind, depth), kind
-        return "INTEGER", "int"
+            elem = self.reference(("int", "str", "bits", "oid", "real", "enum")) or "INTEGER"
+            known = elem.split(".")[-1]
+            held = known if known in self.types else self.hold("int")
+            key = self.hold("setof" if word == "SET" else "seqof", element=held)
+            if not self.chance(0.4):
+                return f"{word} OF {elem}", key
+            lo = self.rng.randint(0, 3)
+            hi = str(lo + self.rng.randint(0, 9))
+            bound = self.int_value() if self.oops() else self.rng.choice([hi, "MAX"])
+            ext = ", ..." if self.chance(0.3) else ""
+            return f"{word} (SIZE ({lo}..{bound}{ext})) OF {elem}", key
+        return self.constructed(kind, depth)
 
-    def constructed(self, kind: str, depth: int, name: str | None = None) -> str:
-        comps: list[tuple[str, str]] = []
+    KINDS = (
+        "int",
+        "int",
+        "bool",
+        "str",
+        "oid",
+        "octets",
+        "null",
+        "seqof",
+        "real",
+        "bits",
+        "iri",
+        "time",
+        "pdv",
+    )
+
+    def constructed(self, kind: str, depth: int, name: str | None = None) -> tuple[str, str]:
+        key = self.hold(kind, name)
+        members: list[tuple[str, str, bool]] = []
         items: list[str] = []
         n = self.rng.randint(0 if kind != "choice" else 1, 5)
-        tagged_all = self.chance(0.6 if kind == "choice" else 0.3)
+        tagged_all = self.chance(0.9 if kind == "choice" else 0.3)
         markers = 0
         for k in range(n):
             cname = f"c{k}"
             ref = self.reference() if self.chance(0.5) else None
+            if ref == name:
+                ref = None  # a type that holds itself is `recursive`'s
             if ref and (depth >= 2 or self.chance(0.6)):
-                tname, tkind = ref, self.types.get(ref.split(".")[-1], "int")
+                text, held = ref, ref.split(".")[-1]
+                if held not in self.types:
+                    held = self.hold("opaque")
             else:
-                tname, tkind = self.type_of_kind(
-                    self.rng.choice(
-                        ["int", "bool", "str", "oid", "octets", "null", "seqof"]
-                        + (["seq", "choice"] if depth < 2 else [])
-                    ),
-                    depth + 1,
-                )
-            text = f"{cname} " + (self.tag() if tagged_all or self.chance(0.2) else "") + tname
+                more = ("seq", "set", "choice") if depth < 2 else ()
+                text, held = self.type_of_kind(self.rng.choice(self.KINDS + more), depth + 1)
+            holds = self.types[held]
+            tag = self.tag(holds) if tagged_all or self.chance(0.2) else ""
+            text = f"{cname} {tag}{text}"
+            droppable = False
             if kind != "choice":
                 if self.chance(0.2):
                     text += " OPTIONAL"
-                elif self.chance(0.25) and ref and tkind in ("seq", "choice", "seqof"):
-                    named = [v for v, (k, t) in self.values.items() if t == ref]
-                    text += " DEFAULT " + (
+                    droppable = True
+                elif self.chance(0.35):
+                    named = [
+                        v for v, (_k, written) in self.values.items() if ref and written == ref
+                    ]
+                    value = (
                         self.rng.choice(named)
                         if named and self.chance(0.5)
-                        else self.value_of(ref.split(".")[-1])
+                        else self.value_of(held)
                     )
-                elif self.chance(0.25) and tkind in (
-                    "int",
-                    "bool",
-                    "str",
-                    "oid",
-                    "null",
-                    "enum",
-                    "bits",
-                    "octets",
-                ):
-                    holder = (
-                        ref.split(".")[-1]
-                        if ref and tkind != "int"
-                        else (ref.split(".")[-1] if ref else "")
-                    )
-                    if holder and holder in self.types:
-                        text += " DEFAULT " + self.value_of(holder)
-                    else:
-                        text += " DEFAULT " + {
-                            "int": self.int_value(),
-                            "bool": "TRUE",
-                            "str": '"x"',
-                            "oid": "{ 1 3 6 }",
-                            "null": "NULL",
-                            "octets": "'00'H",
-                        }.get(tkind, "0")
+                    if value is not None:
+                        text += f" DEFAULT {value}"
+                        droppable = True
             items.append(text)
-            comps.append((cname, ref.split(".")[-1] if ref else ""))
+            members.append((cname, held, droppable or markers == 1))
             if self.chance(0.12) and markers < 2:
                 items.append("...")
                 markers += 1
         if self.chance(0.15):
             optional = kind != "choice"  # a CHOICE's alternatives are never OPTIONAL
             group = ", ".join(
-                f"g{k} INTEGER" + (" OPTIONAL" if optional and self.chance(0.4) else "")
+                f"g{k} [{500 + k}] INTEGER" + (" OPTIONAL" if optional and self.chance(0.4) else "")
                 for k in range(self.rng.randint(1, 3))
             )
             if markers == 0:
                 items.append("...")
             items.append(f"[[ {group} ]]")
         if kind != "choice" and self.chance(0.12):
-            # the type itself now and then (refused: it includes itself), another type of its kind otherwise
-            seqs = [
-                t for t, k in self.types.items() if k == kind and (t != name or self.chance(0.1))
+            # another type of its kind: the type itself is refused, now and then
+            others = [
+                t for t, k in self.types.items() if k == kind and t[0] != "#" and t in self.seqs
             ]
-            if seqs:
-                items.insert(0, f"COMPONENTS OF {self.rng.choice(seqs)}")
-        if name:
-            store = self.choices if kind == "choice" else self.seqs
-            store[name] = [(c, t) for c, t in comps if t]
+            if name and self.oops():
+                others = [name]
+            if others:
+                items.insert(0, f"COMPONENTS OF {self.rng.choice(others)}")
+                self.types[key] = "opaque"  # its component names may be the ones written here
+        if kind == "choice":
+            self.choices[key] = [(c, t) for c, t, _d in members]
+        else:
+            self.seqs[key] = members
         word = {"seq": "SEQUENCE", "set": "SET", "choice": "CHOICE"}[kind]
-        return f"{word} {{ " + ", ".join(items) + " }"
+        return f"{word} {{ " + ", ".join(items) + " }", key
+
+    def enumeration(self) -> tuple[str, list[str]]:
+        """An ENUMERATED: some items numbered, its additions ascending (X.680 20)."""
+        root = [f"e{k}" for k in range(self.rng.randint(1, 5))]
+        spare = self.rng.sample(range(-3, 20), len(root))
+        items = [f"{e}({n})" if self.chance(0.4) else e for e, n in zip(root, spare)]
+        added = [f"x{k}" for k in range(self.rng.randint(0, 3))] if self.chance(0.4) else None
+        if added is not None:
+            numbers = sorted(self.rng.sample(range(30, 60), len(added)))
+            if self.oops():
+                numbers.reverse()
+            items += ["..."] + [
+                f"{e}({n})" if self.chance(0.5) else e for e, n in zip(added, numbers)
+            ]
+        if self.oops():
+            items.insert(0, root[-1])
+        return f"ENUMERATED {{ {', '.join(items)} }}", root + (added or [])
 
     def assignment(self) -> None:
         roll = self.rng.random()
@@ -336,88 +583,118 @@ class LowerGen:
                 arg = "[" + str(self.rng.randint(0, 9)) + "] " + arg
             name = self.fresh("Use")
             self.lines.append(f"{name} ::= {self.rng.choice(imported_templates)} {{ {arg} }}")
-            self.types[name] = "seq"
+            self.types[name] = "opaque"
             return
-        if roll < 0.10:
+        if roll < 0.08:
             name = self.fresh("Enum")
-            items = [
-                f"e{k}" + (f"({self.rng.randint(-3, 20)})" if self.chance(0.4) else "")
-                for k in range(self.rng.randint(1, 5))
-            ]
-            if self.chance(0.3):
-                items.insert(self.rng.randint(1, len(items)), "...")
-            self.lines.append(f"{name} ::= ENUMERATED {{ {', '.join(items)} }}")
-            self.types[name] = "enum"
-            self.enums[name] = [i.split("(")[0] for i in items if i != "..."]
-        elif roll < 0.17:
-            name = self.fresh("Bits")
-            names = [f"b{k}" for k in range(self.rng.randint(1, 4))]
-            numbers = self.rng.sample(range(0, 12), len(names))
-            self.lines.append(
-                f"{name} ::= BIT STRING {{ {', '.join(f'{n}({k})' for n, k in zip(names, numbers))} }}"
-            )
-            self.types[name] = "bits"
-            self.bits[name] = names
-        elif roll < 0.45:
-            name = self.fresh("Int" if self.chance(0.5) else "Str")
-            kind = (
-                "int"
-                if name.startswith("Int")
-                else self.rng.choice(["str", "octets", "bool", "oid", "null", "seqof"])
-            )
-            text, kind = self.type_of_kind(kind, 0)
-            if self.chance(0.15):
-                text = self.tag() + text
+            text, items = self.enumeration()
             self.lines.append(f"{name} ::= {text}")
-            self.types[name] = kind
-        elif roll < 0.75:
+            self.hold("enum", name, enums=items)
+        elif roll < 0.42:
+            kind = self.rng.choice(self.KINDS)
+            name = self.fresh(kind.capitalize() if kind != "int" else "Int")
+            text, held = self.type_of_kind(kind, 0)
+            if self.chance(0.15):
+                text = self.tag(self.types[held]) + text
+            self.lines.append(f"{name} ::= {text}")
+            self.same(held, name)
+        elif roll < 0.68:
             kind = self.rng.choice(["seq", "seq", "set", "choice"])
             name = self.fresh({"seq": "Seq", "set": "Set", "choice": "Choice"}[kind])
-            self.types[name] = kind
-            text = self.constructed(kind, 0, name)
+            text, _held = self.constructed(kind, 0, name)
             if self.chance(0.12):
-                text = self.tag() + text
+                text = self.tag(kind) + text
             self.lines.append(f"{name} ::= {text}")
-        elif roll < 0.79 and self.choices:
-            choice = self.rng.choice(sorted(self.choices))
+        elif roll < 0.71 and any(k[0] != "#" for k in self.choices):
+            choice = self.rng.choice(sorted(k for k in self.choices if k[0] != "#"))
             alts = self.choices[choice] or [("c0", "")]
             name = self.fresh("Sel")
-            alt = self.rng.choice(alts)[0] if not self.oops() else "no-such-alt"
+            alt, held = self.rng.choice(alts)
+            if self.oops():
+                alt = "no-such-alt"
             self.lines.append(f"{name} ::= {alt} < {choice}")
-            self.types[name] = "int"
-        elif roll < 0.82:
+            if held in self.types:
+                self.same(held, name)
+            else:
+                self.types[name] = "opaque"
+        elif roll < 0.77:
+            self.alias()
+        elif roll < 0.84:
             name = self.fresh("v")
-            target = self.reference(
-                ("int", "enum", "bool", "oid", "str", "bits", "seq", "choice", "seqof")
-            )
-            if target:
-                self.lines.append(f"{name} {target} ::= {self.value_of(target.split('.')[-1])}")
-                self.values[name] = (self.types.get(target.split(".")[-1], "int"), target)
+            target = self.reference()
+            held = target.split(".")[-1] if target else ""
+            value = self.value_of(held) if held in self.types else None
+            if value is not None:
+                self.lines.append(f"{name} {target} ::= {value}")
+                self.values[name] = (self.types[held], target)
             else:
                 self.lines.append(f"{name} INTEGER ::= {self.int_value()}")
                 self.values[name] = ("int", "INTEGER")
-        elif roll < 0.86:
+        elif roll < 0.87:
             name = self.fresh("oid")
             self.lines.append(f"{name} OBJECT IDENTIFIER ::= {self.oid_value()}")
             self.values[name] = ("oid", "OBJECT IDENTIFIER")
-        elif roll < 0.90:
-            name = self.fresh("Rec")  # a recursive type, through a constructor or not
-            form = self.rng.choice(
-                [
-                    f"SEQUENCE {{ v INTEGER, next {name} OPTIONAL }}",
-                    f"SEQUENCE {{ kids SEQUENCE OF {name} }}",
-                    f"CHOICE {{ leaf INTEGER, node [0] {name} }}",
-                    f"CHOICE {{ leaf INTEGER, node SEQUENCE OF {name} }}",
-                    f"SEQUENCE {{ a [1] IMPLICIT {name} OPTIONAL }}",
-                    name,  # names only itself: no type
-                ]
-            )
-            self.lines.append(f"{name} ::= {form}")
-            self.types[name] = "seq"
-        elif roll < 0.94:
+        elif roll < 0.91:
+            self.recursive()
+        elif roll < 0.95:
             self.parameterized()
         else:
             self.information_objects()
+
+    def alias(self) -> None:
+        """A type that is another one, constrained once more (X.680 50.11)."""
+        target = self.reference(("int", "str", "octets", "seqof", "setof", "real", "bits"))
+        if target is None:
+            return
+        held = target.split(".")[-1]
+        name = self.fresh("Alias")
+        kind = self.types.get(held, "opaque")
+        text = ""
+        if kind == "int":
+            text, root = self.int_constraint(self.ranges.get(held))
+            self.same(held, name)
+            self.ranges[name] = root
+        elif held in self.types:
+            text = {
+                "str": self.rng.choice(["(SIZE (0..MAX))", "(CONSTRAINED BY { })"]),
+                "octets": "(SIZE (0..MAX, ...))",
+                "seqof": "(SIZE (0..MAX))",
+                "setof": "(SIZE (0..MAX))",
+                "real": self.rng.choice(["(0..100)", "(WITH COMPONENTS { ..., base (2) })"]),
+                "bits": "(SIZE (0..64))",
+            }[kind]
+            self.same(held, name)
+        self.lines.append(f"{name} ::= {target} {text}")
+        self.types.setdefault(name, "opaque")
+
+    def recursive(self) -> None:
+        """A recursive type, and a type that names it: under a tag, or under a constraint its own is applied to once
+        the type it names is built."""
+        name = self.fresh("Rec")
+        self.types[name] = "opaque"
+        form = self.rng.choice(
+            [
+                f"SEQUENCE {{ v INTEGER, next {name} OPTIONAL }}",
+                f"SEQUENCE {{ kids SEQUENCE OF {name} }}",
+                f"CHOICE {{ leaf INTEGER, node [0] {name} }}",
+                f"CHOICE {{ leaf INTEGER, node SEQUENCE OF {name} }}",
+                f"SEQUENCE {{ a [1] IMPLICIT {name} OPTIONAL }}",
+                "",
+            ]
+            + ([name] if self.oops() else [])  # names only itself: no type
+        )
+        if form:
+            self.lines.append(f"{name} ::= {form}")
+            return
+        through = self.fresh("Rec")
+        self.types[through] = "opaque"
+        size = self.rng.choice([" (SIZE (1..2))", " (SIZE (0..MAX, ...))", ""])
+        mutual = [f"{name} ::= SEQUENCE OF {through}", f"{through} ::= {name}{size}"]
+        user = self.fresh("Use")
+        self.types[user] = "opaque"
+        mutual.append(f"{user} ::= {self.rng.choice([self.tag(), ''])}{through} (SIZE (2..9))")
+        self.rng.shuffle(mutual)
+        self.lines += mutual
 
     def parameterized(self) -> None:
         templates = [t for t, k in self.types.items() if k == "tmpl" and t not in self.lines_text()]
@@ -430,7 +707,9 @@ class LowerGen:
             self.lines.append(f"{self.fresh('Use')} ::= {self.rng.choice(templates)} {{ {arg} }}")
             return
         name = self.fresh("Tmpl")
-        form = self.rng.choice(["type-value", "type", "valueset", "class", "nested"])
+        form = self.rng.choice(
+            ["type-value", "type", "valueset", "valueset", "class", "nested", "bounds", "object"]
+        )
         if form == "type-value":
             self.lines.append(
                 f"{name} {{ Elem, INTEGER : ub }} ::= SEQUENCE (SIZE (1..ub)) OF Elem"
@@ -451,10 +730,67 @@ class LowerGen:
                 )
                 self.lines.append(f"{self.fresh('Use')} ::= {name} {{ {arg} }}")
         elif form == "valueset":
-            self.lines.append(
-                f"{name} {{ INTEGER : Allowed }} ::= SEQUENCE {{ x INTEGER (Allowed) }}"
+            body = self.rng.choice(
+                [
+                    "SEQUENCE { x INTEGER (Allowed) }",
+                    "SEQUENCE { x INTEGER (Allowed | 90..99), y INTEGER (0..50) (Allowed) }",
+                    "SEQUENCE OF INTEGER (INTEGER (Allowed))",
+                ]
             )
-            self.lines.append(f"{self.fresh('Use')} ::= {name} {{ {{ 1 | 2 | 3 }} }}")
+            self.lines.append(f"{name} {{ INTEGER : Allowed }} ::= {body}")
+            sets = ["{ 1 | 2 | 3 }", "{ 1..9, ... }", "{ 1..9, ..., 20 }", "{ ALL EXCEPT 5 }"]
+            named = self.reference(("int",))
+            if named:
+                sets += [
+                    named,
+                    f"{{ {named} }}",
+                    f"{self.name}.{named}" if "." not in named else named,
+                ]
+            if self.oops():
+                sets = ["{ }", "{ TRUE }", '{ "a" }', "7", "NoSuchSet"]
+            self.lines.append(f"{self.fresh('Use')} ::= {name} {{ {self.rng.choice(sets)} }}")
+        elif form == "bounds":  # each dummy a value, where a constraint takes one
+            governor, held, first, second = self.rng.choice(
+                [
+                    ("INTEGER", "INTEGER (0..v | w)", "5", "9"),
+                    ("INTEGER", "IA5String (SIZE (1..v)) (SIZE (w))", "7", "3"),
+                    ("IA5String", "IA5String (v | w)", '"ab"', '{ "c", { 1, 11 } }'),
+                    ("IA5String", "IA5String (FROM (v..w))", '"a"', '"f"'),
+                    ("REAL", "REAL (v..w)", "-1.5", "{ mantissa 3, base 10, exponent 1 }"),
+                    ("BOOLEAN", "BOOLEAN (v)", "TRUE", "FALSE"),
+                ]
+            )
+            if self.oops():
+                first = self.rng.choice(["NULL", '"\u00e9"', "TRUE", "2.5"])
+            self.lines.append(
+                f"{name} {{ {governor} : v, {governor} : w }} ::= SEQUENCE {{ x {held} DEFAULT "
+                + ("v }" if self.oops() else ("w }" if governor != "INTEGER" else "3 }"))
+            )
+            self.lines.append(f"{self.fresh('Use')} ::= {name} {{ {first}, {second} }}")
+        elif form == "object":  # an object, and what `.&field` of the dummy that stands for it is
+            cls = self.fresh("CLASS-").upper()
+            self.types[cls] = "class-own"
+            self.lines.append(
+                f"{cls} ::= CLASS {{ &id INTEGER UNIQUE, &Type, &next {cls} OPTIONAL }} WITH SYNTAX "
+                "{ ID &id TYPE &Type [NEXT &next] }"
+            )
+            one, two = self.fresh("obj"), self.fresh("obj")
+            self.lines.append(f"{one} {cls} ::= {{ ID 4 TYPE BOOLEAN }}")
+            self.lines.append(
+                f"{two} {cls} ::= {{ ID 6 TYPE {self.reference() or 'NULL'} NEXT {one} }}"
+            )
+            body = self.rng.choice(
+                [
+                    f"SEQUENCE {{ v {cls}.&Type ({{ob}}), n INTEGER DEFAULT ob.&id }}",
+                    f"SEQUENCE {{ n INTEGER (0..ob.&id), s {cls}.&id ({{ob, ...}}) }}",
+                    f"SEQUENCE {{ i {cls}.&id ({{ob}}), v {cls}.&Type ({{ob}}{{@i}}) }}",
+                ]
+            )
+            self.lines.append(f"{name} {{ {cls} : ob }} ::= {body}")
+            actual = self.rng.choice([one, two, two, "{ ID 9 TYPE INTEGER }"])
+            if self.oops():
+                actual = self.rng.choice(["7", "no-such-object", f"{{ {one} }}"])
+            self.lines.append(f"{self.fresh('Use')} ::= {name} {{ {actual} }}")
         elif form == "class":
             self.information_objects(template=name)
         else:
@@ -671,9 +1007,14 @@ def module_sets(count: int, seed: int) -> list[list[Module]]:
             g.imported = tuple(sources)
             for mod, ns, ks in sources:  # the importer may use what it imports
                 for nm, kd in zip(ns, ks):
-                    g.types.setdefault(nm, kd)
+                    if nm not in g.types:
+                        g.same(nm, nm, gens[names.index(mod)])
             g.text(rng.randint(3, 10))
-            mine = [t for t, kd in g.types.items() if not any(t in ns for _, ns, _ in sources)]
+            mine = [
+                t
+                for t, kd in g.types.items()
+                if t[0] != "#" and not any(t in ns for _, ns, _ in sources)
+            ]
             kinds = [g.types[t] for t in mine]
             made.append((names[j], mine, kinds))
         for j, g in enumerate(gens):

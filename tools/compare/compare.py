@@ -17,7 +17,8 @@ dataset's -- the fold on every timed decode, the tape once. A codec the census b
 dataset must refuse it, by its own status, and nothing else may refuse.
 
 Each timed row is paired: a round runs BCIR's reference rule (its smallest encoding of the dataset,
-or for asn1c the same rule, whose octets are asn1c's), the comparator and the reference again (the
+or for asn1c the same rule, whose octets are asn1c's, and for asn1scc unaligned PER over the same
+bounded twin), the comparator and the reference again (the
 A/A control), alternating the order between rounds, and
 `bcir.compare.stats` turns the rounds into a geometric-mean ratio with a 95% interval and a verdict.
 The decode is timed as a whole process (read the encoding, decode and consume it), the encode inside
@@ -105,8 +106,26 @@ CODECS = {
     "msgpack": ("msgpack-c",), "cbor": ("tinycbor",), "xdr": ("rpcsvc-proto", "libtirpc"),
     "yyjson": ("yyjson",), "simdjson": ("simdjson", "yyjson"),
     "asn1c-coer": ("asn1c",), "asn1c-uper": ("asn1c",), "asn1c-aper": ("asn1c",), "asn1c-der": ("asn1c",),
+    "bcir-uper-bounded": (), "asn1scc-uper": ("asn1scc",),
     "its-v111": ("libcrypto",), "openssl-x509": ("libcrypto",),
 }  # fmt: skip
+#: Each codec another ASN.1 compiler builds, and BCIR's codec of the same rule over the same module:
+#: their canonical octets must be equal, and the pair is timed against each other. asn1scc allocates
+#: statically, so it compiles the bounded twin (`bcir.compare.idl.asn1_bounds`), and BCIR's twin of it
+#: is cgen's unaligned PER over that same module.
+TWINS = {
+    "asn1c-coer": "bcir-coer", "asn1c-uper": "bcir-uper", "asn1c-aper": "bcir-aper",
+    "asn1c-der": "bcir-der", "asn1scc-uper": "bcir-uper-bounded",
+}  # fmt: skip
+#: BCIR's codecs over a twin module rather than the neutral one: never the dataset's reference, and
+#: timed only as their comparator's pair.
+BOUNDED = frozenset({"bcir-uper-bounded"})
+#: Codecs timed only against their twin: asn1scc's module is not the one the other rows encode, so
+#: where its twin refuses a dataset its row is the same work, but no ratio is paired.
+TWIN_ONLY = frozenset({"asn1scc-uper"})
+#: A comparator whose only release runs on one host class, and what that host is: elsewhere its codecs
+#: are excluded by name, not reported unavailable, and the floors drop by what they would add.
+HOST_ONLY = {"asn1scc": ("x86_64", "Linux")}
 #: The codecs IF-9's selected-field access runs (§4.2, `schema.SELECT`): BCIR's rules, which decode
 #: before a field is read, against the two that read in place and Protocol Buffers, which parses.
 SELECTS = ("bcir-coer", "bcir-uper", "bcir-aper", "bcir-der", "protobuf", "flatbuffers", "capnp")
@@ -119,8 +138,6 @@ _U64_PER = "encode status 1: asn1c's PER encoder refuses INTEGER (0..18446744073
 _UPER_DECODE = ("decode status 1: asn1c's unaligned PER decoder refuses its own encoding -- on mk48 octet for octet "
                 "BCIR's canonical one; a bisection reads 200 updates and refuses 201, whichever 201")  # fmt: skip
 CENSUS = {
-    ("mesh", "bcir-uper"): "encode status 5: a count past 16K takes X.691 11.9.3.8's fragmentation, which cgen does not build",
-    ("mesh", "bcir-aper"): "encode status 5: a count past 16K takes X.691 11.9.3.8's fragmentation, which cgen does not build",
     ("log", "asn1c-uper"): _U64_PER,
     ("log", "asn1c-aper"): _U64_PER,
     ("mesh", "asn1c-uper"): _UPER_DECODE,
@@ -129,24 +146,72 @@ CENSUS = {
     ("citm_catalog", "asn1c-uper"): _UPER_DECODE,
     ("canada", "asn1c-uper"): _UPER_DECODE,
 }  # fmt: skip
+#: Why a dataset has no bounded twin: asn1scc has no UTF8String, and the twin's text type, IA5String
+#: (X.680 41.2), holds ASCII; asn1scc holds it NUL-terminated, so no NUL either.
+NO_TWIN = "no bounded twin: the dataset's text is not ASCII, and asn1scc has no UTF8String -- IA5String cannot hold it"
+CENSUS.update(
+    {
+        (ds, c): NO_TWIN
+        for ds in ("twitter", "citm_catalog")
+        for c in ("bcir-uper-bounded", "asn1scc-uper")
+    }
+)
+#: Where another ASN.1 compiler spells a value otherwise than BCIR on the same rule and module, and
+#: why. Such a row must still be the same work both ways the rule allows: the comparator reads BCIR's
+#: octets to the dataset's own tape, and BCIR's decoder refuses the comparator's, since the rule spells
+#: each value once. A row that differs outside this census fails the gate, and so does an entry whose
+#: octets are BCIR's now.
+_EVEN_MANTISSA = (
+    "a REAL's mantissa is the binary64 significand whole, its trailing zeros kept, where X.691 15.2 "
+    "applies X.690 11.3's CER/DER encoding, whose mantissa is 0 or odd and in the fewest octets (11.3.1)"
+)
+SPELLINGS = {
+    (ds, "asn1scc-uper"): _EVEN_MANTISSA for ds in ("mesh", "minecraft_savedata", "mk48", "canada")
+}
 #: simdjson parses only: its driver writes with yyjson, so no encode time is simdjson's.
 DECODE_ONLY = frozenset({"simdjson"})
 #: What a run must have examined before PASS means anything (L2).
 FLOORS = {
     "datasets": 10,
-    "codecs": 18,
-    "same-work": 109,
-    "refused": 9,
-    "timed": 96,
-    "selected": 22,
-    "octets-equal": 21,
+    "codecs": 20,
+    "same-work": 121,
+    "refused": 11,
+    "timed": 106,
+    "selected": 24,
+    "octets-equal": 23,
 }
+#: What a comparator `HOST_ONLY` excludes would have added to each count: on a host it does not run
+#: on, the floors are less by this.
+FLOOR_SHARE = {
+    "asn1scc": {"codecs": 1, "same-work": 5, "refused": 2, "timed": 5, "octets-equal": 1}
+}
+
+
+def excluded_here(host=None) -> frozenset:
+    """The comparators `HOST_ONLY` excludes on `host` (`platform.machine()`, `platform.system()`)."""
+    machine, system = host or (platform.machine(), platform.system())
+    return frozenset(n for n, (m, os_) in HOST_ONLY.items() if (machine, system) != (m, os_))
+
+
+def floors(excluded=frozenset()) -> dict:
+    """`FLOORS`, less what each excluded comparator would have added (`FLOOR_SHARE`)."""
+    out = dict(FLOORS)
+    for name in excluded:
+        for k, v in FLOOR_SHARE[name].items():
+            out[k] -= v
+    return out
+
 
 CFLAGS = ["-O2", "-DNDEBUG"]
 
 
 class Unavailable(Exception):
     """A comparator that cannot be fetched or built on this host."""
+
+
+class Refused(Exception):
+    """A codec no driver can be written for on a dataset, for the reason the census names: a bounded
+    twin whose IA5String cannot hold the dataset's text."""
 
 
 def _run(cmd, cwd=None, env=None, timeout=3600, log=None) -> subprocess.CompletedProcess:
@@ -228,6 +293,9 @@ def _tarball(src: str, url: str, sha256: str) -> None:
 
 def fetch(work: str, names) -> dict:
     out = {}
+    for name in sorted(excluded_here() & set(names)):
+        out[name] = f"excluded on this host: {PINS[name]['host']}"
+    names = [n for n in names if n not in excluded_here()]
     for name in ["rsb", "documents", "certificates", *(n for n in names if n in PINS)]:
         here = {"documents": "simdjson-data", "certificates": "certifi"}.get(name, name)
         src = os.path.join(work, "src", here)
@@ -383,6 +451,15 @@ def _build_one(work: str, name: str, log: str) -> dict:
             _check(_run(["./configure"], cwd=root, log=log), "configure rpcsvc-proto")
             _check(_run(["make", "-j", _jobs()], cwd=root, log=log), "make rpcsvc-proto")
         return {"tool": tool, "libs": []}
+    if name == "asn1scc":
+        tool = os.path.join(src, "asn1scc", "asn1scc")
+        done = _run([tool, "--version"], log=log)
+        _check(done, "asn1scc --version")
+        if PINS["asn1scc"]["version"] not in done.stdout:
+            raise Unavailable(
+                f"asn1scc reports {done.stdout.strip()[:80]!r}, not the pinned {PINS['asn1scc']['version']}"
+            )
+        return {"tool": tool}
     if name == "asn1c":
         tool = os.path.join(src, "asn1c", "asn1c")
         if not os.path.exists(tool):
@@ -408,6 +485,9 @@ def _build_one(work: str, name: str, log: str) -> dict:
 def build(work: str, names, log: str) -> dict:
     out = {}
     for name in names:
+        if name in excluded_here():
+            out[name] = {"excluded": PINS[name]["host"]}
+            continue
         try:
             out[name] = _build_one(work, name, log)
         except Unavailable as exc:
@@ -623,8 +703,11 @@ def compile_driver(work: str, dataset: str, codec: str, built: dict, log: str) -
     if dataset in WORKLOADS:
         return _workload_driver(work, dataset, codec, built, log)
     if codec.startswith("bcir-"):
-        rule = drivers.BCIR_RULES.index(codec[5:])
-        text, files = drivers.bcir_source(dataset)
+        bounded = codec in BOUNDED
+        rule = drivers.BCIR_RULES.index(codec[5:].removesuffix("-bounded"))
+        text, files = drivers.bcir_source(
+            dataset, bounds=_bounds(work, dataset) if bounded else None
+        )
         links = files.pop("links")
         _write(d, {"driver.c": text, **files})
         runtime = [os.path.join(REPO_ROOT, "runtime", "c", unit) for unit in links]
@@ -639,6 +722,8 @@ def compile_driver(work: str, dataset: str, codec: str, built: dict, log: str) -
     srcs = [p for b in need for p in b.get("srcs", [])]
     if codec.startswith("asn1c-"):
         return _asn1c_driver(work, dataset, codec, need[0], log)
+    if codec == "asn1scc-uper":
+        return _asn1scc_driver(work, dataset, need[0], log)
     if codec == "protobuf":
         text, files = drivers.protobuf_source(dataset)
         _write(d, {"driver.cc": text, **files})
@@ -777,6 +862,42 @@ def _asn1c_driver(work: str, dataset: str, codec: str, b: dict, log: str) -> str
     return exe
 
 
+def _bounds(work: str, dataset: str) -> dict:
+    """The bounded twin's sizes (`idl.asn1_bounds`), measured on the dataset's pinned tape: BCIR's
+    twin and asn1scc's read one module. A dataset whose text IA5String cannot hold has no twin."""
+    root = schema.root(dataset)
+    with open(os.path.join(work, "tapes", f"{dataset}.tape"), "rb") as fh:
+        value = schema.read(root, fh.read())
+    if not drivers.idl.ascii_text(root, value):
+        raise Refused(NO_TWIN)
+    return drivers.idl.asn1_bounds(root, value)
+
+
+def _asn1scc_driver(work: str, dataset: str, b: dict, log: str) -> str:
+    """asn1scc's driver: the bounded twin compiled by asn1scc to C with unaligned PER (the module's
+    REALs unconstrained, which no PER encoding sees), its generated units and runtime linked in."""
+    d = os.path.join(work, "drivers", dataset, "asn1scc-uper")
+    shutil.rmtree(d, ignore_errors=True)
+    gen = os.path.join(d, "gen")
+    os.makedirs(gen)
+    root = schema.root(dataset)
+    module = drivers.idl.asn1("RSB", root, bounds=_bounds(work, dataset), plain_real=True)
+    _write(d, {f"{dataset}.asn1": module})
+    # `-fp AUTO`: a component named as an Ada keyword (canada's `type`) is refused even for C unless
+    # conflicting names may be prefixed; no C name the driver reads changes
+    _check(_run([b["tool"], "-c", "-uPER", "-typePrefix", drivers.ASN1SCC_PREFIX, "-fp", "AUTO", "-o", gen,
+                 os.path.join(d, f"{dataset}.asn1")], log=log), f"asn1scc {dataset}")  # fmt: skip
+    text, _files = drivers.asn1scc_source(dataset)
+    _write(d, {"driver.c": text})
+    cc = os.environ.get("CC", "cc")
+    exe = os.path.join(d, "driver")
+    units = sorted(glob.glob(os.path.join(gen, "*.c")))
+    cmd = [cc, *CFLAGS, "-std=gnu11", "-w", "-I", os.path.join(REPO_ROOT, "tools", "compare"), "-I", gen,
+           os.path.join(d, "driver.c"), *units, "-lm", "-o", exe]  # fmt: skip
+    _check(_run(cmd, log=log), f"compile {dataset}/asn1scc-uper")
+    return exe
+
+
 def _workload_driver(work: str, dataset: str, codec: str, built: dict, log: str) -> str:
     """S1AP's two drivers: BCIR's APER codec generated by cgen, and asn1c's generated from the same
     module (archived once, its 1300-odd units compiled in parallel), each with the typed handler."""
@@ -891,7 +1012,7 @@ def codecs_for(dataset: str, codecs: list) -> list:
 def run(
     work: str, built: dict, codecs: list, datasets: list, rounds: int, target_ms: float, log: str
 ) -> dict:
-    rows, refused, unavailable = [], [], []
+    rows, refused, unavailable, excluded = [], [], [], []
     tapes = os.path.join(work, "tapes")
     for ds in datasets:
         tape = os.path.join(tapes, f"{ds}.tape")
@@ -906,6 +1027,10 @@ def run(
             if ds in WORKLOADS:  # each codec's own tape where it signs its own octets (ITS)
                 tape = _workload_tape(tapes, ds, codec)
                 tape_bytes = open(tape, "rb").read()
+            if set(CODECS[codec]) & excluded_here():
+                excluded.append({"dataset": ds, "codec": codec,
+                                 "host": sorted(set(CODECS[codec]) & excluded_here())})  # fmt: skip
+                continue
             missing = [
                 n
                 for n in CODECS[codec]
@@ -916,6 +1041,9 @@ def run(
                 continue
             try:
                 exe = compile_driver(work, ds, codec, built, log)
+            except Refused as exc:
+                refused.append({"dataset": ds, "codec": codec, "reason": f"build: {exc}"})
+                continue
             except Unavailable as exc:
                 rows.append({"dataset": ds, "codec": codec, "error": f"build: {exc}"[:600]})
                 continue
@@ -948,22 +1076,32 @@ def run(
             per[codec] = {"exe": exe, "enc": os.path.join(d, "enc"), "row": row, "tape": tape}
         # another ASN.1 compiler's canonical octets are BCIR's, or one of the two is wrong
         for codec, entry in per.items():
-            twin = "bcir-" + codec[6:] if codec.startswith("asn1c-") else None
+            twin = TWINS.get(codec)
             if twin in per:
                 entry["row"]["octets_equal"] = (
                     open(entry["enc"], "rb").read() == open(per[twin]["enc"], "rb").read()
                 )
-        # the reference: BCIR's smallest encoding of the dataset
-        bcir = [c for c in per if c.startswith("bcir-") and per[c]["row"]["same_work"]]
+                if not entry["row"]["octets_equal"]:
+                    entry["row"].update(_cross_read(entry, per[twin], want, tape_bytes))
+        # the reference: BCIR's smallest encoding of the dataset, over the neutral module
+        bcir = [
+            c
+            for c in per
+            if c.startswith("bcir-") and c not in BOUNDED and per[c]["row"]["same_work"]
+        ]
         if not bcir:
             continue
         ref = min(bcir, key=lambda c: (per[c]["row"]["size"], c))
         for codec, entry in per.items():
-            # asn1c is timed against BCIR on its own rule: the octets are one, so only the code differs
-            twin = "bcir-" + codec[6:] if codec.startswith("asn1c-") else None
-            pair = twin if twin in per and per[twin]["row"]["same_work"] else ref
-            entry["row"]["reference"] = pair
-            if codec == pair or not entry["row"]["same_work"]:
+            # another ASN.1 compiler is timed against BCIR on its own rule and module: the octets are
+            # one, so only the code differs; a bounded twin is only its comparator's pair
+            twin = TWINS.get(codec)
+            if twin in per and per[twin]["row"]["same_work"]:
+                pair = twin
+            else:
+                pair = None if codec in TWIN_ONLY else ref
+            entry["row"]["reference"] = codec if codec in BOUNDED else pair
+            if pair is None or codec == pair or codec in BOUNDED or not entry["row"]["same_work"]:
                 continue
             entry["row"]["timing"] = _pair(
                 per[pair], entry, codec in DECODE_ONLY, tape, rounds, target_ms
@@ -971,7 +1109,24 @@ def run(
         if ds in schema.SELECT:  # IF-9's selected-field access, beside the decode it is not
             _select_rows(per, ref, schema.select_fold(ds, schema.read(schema.root(ds), tape_bytes)),
                          rounds, target_ms)  # fmt: skip
-    return {"rows": rows, "refused": refused, "unavailable": unavailable}
+    return {"rows": rows, "refused": refused, "unavailable": unavailable, "excluded": excluded}
+
+
+def _cross_read(comp: dict, ours: dict, want: str, tape: bytes) -> dict:
+    """What each of two codecs of one rule makes of the other's octets where they differ: whether the
+    comparator reads BCIR's to the dataset's fold and tape (`reads_ours`), and the status BCIR's
+    decoder refuses the comparator's with (`refuses_theirs`, None where it reads them)."""
+    out = os.path.join(os.path.dirname(comp["exe"]), "cross.tape")
+    theirs = _driver(comp["exe"], ["verify", ours["enc"], out])
+    reads = theirs.get("fold") == want and os.path.exists(out)
+    if reads:
+        with open(out, "rb") as fh:
+            reads = fh.read() == tape
+    back = _driver(
+        ours["exe"],
+        ["verify", comp["enc"], os.path.join(os.path.dirname(ours["exe"]), "cross.tape")],
+    )
+    return {"reads_ours": reads, "refuses_theirs": back.get("detail") if "error" in back else None}
 
 
 def _select_rows(per: dict, ref: str, want: str, rounds: int, target_ms: float) -> None:
@@ -1081,7 +1236,28 @@ def _pair(
 # --- the verdict -------------------------------------------------------------------------------------
 
 
-def verdict(report: dict, require: bool) -> tuple[str, list]:
+def _spelling_problems(row: dict) -> list:
+    """What `row`'s octets say against `SPELLINGS`: a difference from BCIR's outside the census, one
+    inside it that is not only a spelling, or an entry whose octets are BCIR's now."""
+    at = f"{row['dataset']}/{row['codec']}"
+    known = (row["dataset"], row["codec"]) in SPELLINGS
+    equal = row.get("octets_equal")
+    if equal is None:
+        return []
+    if equal:
+        return [f"{at}: in the spellings census, but its octets are BCIR's now"] if known else []
+    if not known:
+        return [f"{at}: its canonical octets differ from BCIR's on the same rule"]
+    out = []
+    if row.get("reads_ours") is not True:
+        out.append(f"{at}: does not read BCIR's octets to the dataset's values")
+    if row.get("refuses_theirs") is None:
+        out.append(f"{at}: BCIR's decoder reads a second spelling of the dataset's values")
+    return out
+
+
+def verdict(report: dict, require: bool, host=None) -> tuple[str, list]:
+    """The run's verdict and what it found, on `host` (`excluded_here`; None, this one)."""
     problems = []
     rows, refused = report["rows"], report["refused"]
     if report["unavailable"]:
@@ -1106,10 +1282,7 @@ def verdict(report: dict, require: bool) -> tuple[str, list]:
             problems.append(
                 f"{row['dataset']}/{row['codec']}: decoded other values (fold {row.get('fold')})"
             )
-        if row.get("octets_equal") is False:
-            problems.append(
-                f"{row['dataset']}/{row['codec']}: its canonical octets differ from BCIR's on the same rule"
-            )
+        problems += _spelling_problems(row)
         timing = row.get("timing", {})
         if "error" in timing:
             problems.append(f"{row['dataset']}/{row['codec']}: {timing['error']}")
@@ -1130,8 +1303,13 @@ def verdict(report: dict, require: bool) -> tuple[str, list]:
         ),
         "octets-equal": sum(1 for r in rows if r.get("octets_equal")),
     }
+    # a comparator is left out only on a host its release does not run on: anywhere else it is missing
+    excluded = {n for e in report.get("excluded", []) for n in e["host"]}
+    if excluded - excluded_here(host):
+        problems.append(f"excluded on a host it runs on: {sorted(excluded - excluded_here(host))}")
+    counts["excluded"] = len(report.get("excluded", []))
     report["counts"] = counts
-    short = {k: (counts[k], v) for k, v in FLOORS.items() if counts[k] < v}
+    short = {k: (counts[k], v) for k, v in floors(excluded_here(host)).items() if counts[k] < v}
     if problems:
         return "FAIL", problems
     if short:
@@ -1151,6 +1329,8 @@ def table(report: dict) -> list:
         if "octets_equal" in r:
             line.append(f"octets_equal={r['octets_equal']}")
         line.append(f"ref={r.get('reference')}")
+        if "reads_ours" in r:  # one value, two spellings: how each side reads the other's octets
+            line.append(f"reads_ours={r['reads_ours']} refused_with={r['refuses_theirs']}")
         for metric in ("decode_process", "encode", "select_process"):
             m = t.get(metric)
             if m and "ratio" in m:
@@ -1162,6 +1342,8 @@ def table(report: dict) -> list:
         out.append(" ".join(line))
     for r in report.get("refused", []):
         out.append(f"refused {r['dataset']} {r['codec']} {r['reason'][:160]}")
+    for r in report.get("excluded", []):
+        out.append(f"excluded {r['dataset']} {r['codec']} host-only {','.join(r['host'])}")
     return out
 
 

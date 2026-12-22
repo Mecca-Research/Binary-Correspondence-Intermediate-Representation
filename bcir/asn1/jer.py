@@ -39,7 +39,7 @@ things actually reach the encoder:
 * §7.2.1 a) — a non-extensible SIZE on a **bitstring** type, which chooses between the
   fixed-size string of §24.2 and the `{"value", "length"}` object of §24.3;
 * §7.2.1 b)-d) — constraints on a real type's base, which choose between §23.3's JSON
-  number and §23.4's `{"base10Value": …}` object;
+  number and §23.4's `{"base10Value": …}` object for a base-10 value;
 * §7.2.1 e) — a contents constraint with CONTAINING but without ENCODED BY, which unlocks
   the `{"containing": …}` form of §24.4 and §25.4;
 * §7.2.1 f) — a contained subtype constraint whose constraining type carries one of those.
@@ -74,10 +74,14 @@ from __future__ import annotations
 import base64 as _base64
 import contextvars
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
 
 from .codec import NULL, Strictness, require_null
+from .constraints import real_parts
+from .pdv import refuse_pdv
 from .schema import (
     Asn1Type,
     Choice,
@@ -95,6 +99,7 @@ from .schema import (
     through,
     unknown_components,
     holds_default,
+    settled_bits,
 )
 
 # X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
@@ -102,7 +107,24 @@ from .schema import bracket_violation
 from .schema import flat_components as _flatten
 from .tags import Asn1Error, Universal
 from .tlv import decode_one, encode_tlv
-from .values import BitString, clear_padding, is_number_form, padding_set, time_violation
+from .values import (
+    BitString,
+    base10_parts,
+    base10_value,
+    binary64,
+    canonical_time,
+    clear_padding,
+    decimal_integer,
+    dotted_arcs,
+    encode_generalizedtime,
+    encode_utctime,
+    integer_text,
+    iri_violation,
+    is_number_form,
+    padding_set,
+    real_violation,
+    time_violation,
+)
 
 #: §42.2 — the ONE object identifier X.697 assigns, and its object descriptor.
 JER_OID: tuple[int, ...] = (2, 1, 7)
@@ -121,6 +143,11 @@ class JerRules(Enum):
     * a component holding its DEFAULT is **omitted** — X.697 states no rule either way, so
       this follows X.690 §11.5 and COER rather than CXER §9.5, because JER earns its place
       in the candidate set on size;
+    * a REAL is the shortest number that reads back to it (§23.3 and §23.4 ask for a JSON number
+      denoting the value, and a value has many): `repr`'s for a base-2 value, a binary64 here, and
+      a base-10 value's own digits, with no trailing 0;
+    * a UTCTime, a GeneralizedTime and a DURATION are spelt as X.690 §11.7, §11.8 and §11.9.1 have
+      DER spell them (§40 takes any value notation);
     * hexadecimal digits are upper-case (§24.2.1/§25.3 permit either case);
     * no insignificant white-space anywhere;
     * only the escapes ECMA-404 requires, never a gratuitous `\\uXXXX` (§7.6.3 permits any).
@@ -417,15 +444,15 @@ def _check_text_restriction(target, instruction: Text) -> None:
                 "JER: 18.2.2 requires the NewTextOrKeyword to be a Keyword when the "
                 "IdentifierOrAll is ALL"
             )
-    known = {name for name, _n in (target.enumeration or ())}
+    known = {name for name, _n in target.enum_items()}
     unknown = {name for name in names if name != "ALL" and name not in known}
     if unknown:
         raise Asn1Error(
             f"JER: a TEXT instruction names {sorted(unknown)}, which is not an "
             f"enumeration identifier of {target.name}"
         )
-    if target.enumeration:  # §18.2.3
-        produced = [instruction.applied(name) for name, _n in target.enumeration]
+    if known:  # §18.2.3
+        produced = [instruction.applied(name) for name, _n in target.enum_items()]
         clash = {name for name in produced if produced.count(name) > 1}
         if clash:
             raise Asn1Error(
@@ -440,6 +467,8 @@ class _Opts:
 
     rules: JerRules = JerRules.CANONICAL
     instructions: JerInstructions | None = None
+    #: The members a decode passed over: additions a newer version of a type named.
+    unknown: list = field(default_factory=list, compare=False)
 
 
 #: §23.2 Table 2 — the four real values that are JSON strings rather than numbers.
@@ -544,14 +573,18 @@ def _integer(value: int, where: str) -> str:
     """§21 — "a JSON number denoting the value, with no fractional part and no exponent"."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise Asn1Error(f"{where}: expected int, got {type(value).__name__}")
-    # `str` of a Python int never produces a leading zero, a "+", or "-0", which is exactly
+    # A Python int in decimal never has a leading zero, a "+", or "-0", which is exactly
     # what §21's NOTE forbids.
-    return str(value)
+    return integer_text(value)
 
 
 def _hex(octets: bytes) -> str:
     """§24.2.1/§25.3 — an even number of hexadecimal digits. Case is an encoder's option."""
     return octets.hex().upper()
+
+
+#: X.697 gives each of X.680 36, 37 and 44's types a clause of its own, which has not been read.
+_UNBUILT = "no JER encoding of {} here: X.697 defines it, and this rail does not carry it"
 
 
 # --- encoding ----------------------------------------------------------------------------
@@ -561,6 +594,7 @@ def _encode(kind: Asn1Type, value, opts: "_Opts", context: dict | None = None) -
     if isinstance(kind, Primitive):
         return _encode_primitive(kind, value, opts, context)
     if isinstance(kind, (Sequence, Set)):
+        refuse_pdv(kind, _UNBUILT)
         return _encode_components(kind, value, opts)
     if isinstance(kind, SequenceOf):
         return _encode_list(kind, value, opts, sort=False)
@@ -627,34 +661,53 @@ def _encode_primitive(kind: Primitive, value, opts: "_Opts", context: dict | Non
     if universal in _TIME_STRINGS:  # §40 with §7.4.5
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
-        return _string(_hold_time(kind, universal, value))
+        return _string(_time_text(kind, value, opts.rules))
 
     raise Asn1Error(f"JER: no encoding for UNIVERSAL {int(universal)} in this rail")
 
 
-def _hold_time(kind, universal: int, text: str) -> str:
-    """X.680 46.3/47.3: a UTCTime or GeneralizedTime names an instant of the calendar, on
-    this rail as on the octet rails (one predicate, `values.time_violation`)."""
-    if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
+def _time_text(kind, text: str, rules: JerRules) -> str:
+    """The notation of a `_TIME_STRINGS` value, which this rail writes as the octet rails read it:
+    a time names an instant of the calendar and an IRI is one (one predicate each,
+    `values.time_violation` and `values.iri_violation`), and CANONICAL writes X.690 §11's
+    spelling of a UTCTime or a GeneralizedTime, as CANONICAL-PER does."""
+    universal = kind.universal
+    if universal == Universal.OBJECT_DESCRIPTOR:
+        return text
+    if universal in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
+        problem = iri_violation(universal, text)
+    else:
         problem = time_violation(universal, text)
-        if problem:
-            raise Asn1Error(f"{kind.name}: {problem}")
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
+    if universal == Universal.DURATION:
+        return canonical_time(universal, text)
+    if rules is JerRules.CANONICAL and universal in _X690_SPELT:
+        return _X690_SPELT[universal](text).decode("ascii")
     return text
+
+
+#: X.690 §11.8 and §11.7: the one spelling of each, and a refusal of any other.
+_X690_SPELT = {
+    Universal.UTC_TIME: encode_utctime,
+    Universal.GENERALIZED_TIME: encode_generalizedtime,
+}
 
 
 def _enumeration_identifier(kind: Primitive, value) -> str:
     """§22.2 — the JSON string denotes "the identifier of the chosen enumeration item"."""
-    if not kind.enumeration:
+    items = kind.enum_items()
+    if not items:
         raise Asn1Error(
             f"{kind.name}: ENUMERATED has no enumeration; JER encodes the identifier "
             f"(22.2), which -- unlike BER's value (X.690 8.4) -- cannot be derived from "
             f"the number alone"
         )
     if isinstance(value, str):
-        if value not in {name for name, _n in kind.enumeration}:
+        if value not in {name for name, _n in items}:
             raise Asn1Error(f"{kind.name}: {value!r} is not an enumeration identifier")
         return value
-    for name, number in kind.enumeration:
+    for name, number in items:
         if number == value:
             return name
     raise Asn1Error(
@@ -664,16 +717,23 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
 
 
 def _encode_real(kind: Primitive, value) -> str:
-    """§23. A Python float is a base-2 value, which §23.1.2 sends straight to §23.3.
+    """§23. A float is a base-2 value, which §23.1.2 sends straight to §23.3, and a Decimal a
+    base-10 one, which §23.4's `{"base10Value": …}` object tells from it.
 
-    §23.1.3-§23.1.5 route a base-10 value to §23.4's `{"base10Value": …}` object depending
-    on the effective value constraint of the *base* — a constraint this rail cannot express,
-    since `Primitive` carries no `WITH COMPONENTS { base (10) }` inner type constraint. The
-    branch is therefore unreachable rather than wrong, and is documented instead of faked.
+    §23.1.3-§23.1.5 leave the object out where the effective value constraint of the *base*
+    admits base 10 alone — a constraint this model does not carry, since `RealComponents` is the
+    base-2 one.
     """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise Asn1Error(f"{kind.name}: expected a number, got {type(value).__name__}")
-    number = float(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = binary64(integer_text(value))
+    problem = real_violation(value)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
+    if isinstance(value, Decimal):  # §23.4
+        negative, digits, exponent = base10_parts(value)
+        number = Decimal((int(negative), tuple(map(int, digits)), exponent))
+        return "{" + _string("base10Value") + ":" + str(number) + "}"
+    number = value
     if number != number:  # §23.1.1 with Table 2
         return _string("NaN")
     if number == float("inf"):
@@ -709,6 +769,7 @@ def _encode_bitstring(kind: Primitive, value, opts: "_Opts", context: dict | Non
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
     if padding_set(value):  # it wrote the bit into its hex: a second spelling under CJER
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.697 24, X.690 11.2.1)")
+    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
     low, high = _bitstring_size(kind)
     if low is not None and low == high:  # §24.1 a) -> §24.2
         if value.bit_length != low:
@@ -768,7 +829,7 @@ def _encode_octetstring(kind: Primitive, value, opts: "_Opts", context: dict | N
 def _oid_text(kind: Primitive, value) -> str:
     """§32/§33 — the `XMLObjectIdentifierValue` production, i.e. dot-separated numbers."""
     if isinstance(value, str):
-        arcs = tuple(int(part) for part in value.split(".") if part != "")
+        arcs = dotted_arcs(kind.name, value)
     elif isinstance(value, (tuple, list)):
         arcs = tuple(value)
     else:
@@ -778,7 +839,7 @@ def _oid_text(kind: Primitive, value) -> str:
     for arc in arcs:
         if isinstance(arc, bool) or not isinstance(arc, int) or arc < 0:
             raise Asn1Error(f"{kind.name}: {arc!r} is not an arc number")
-    return ".".join(str(arc) for arc in arcs)
+    return ".".join(map(integer_text, arcs))
 
 
 def _encode_components(kind, value, opts: "_Opts") -> str:
@@ -844,14 +905,15 @@ def _encode_array(kind, value, opts: "_Opts") -> str:
     root = [comp for comp in components if not comp.extension]
     additions = [comp for comp in components if comp.extension]
     elements: list[str] = []
+    canonical = opts.rules is JerRules.CANONICAL
     for comp in root + additions:
-        if comp.name in value:
+        if comp.name in value and not (canonical and holds_default(comp, value[comp.name])):
             elements.append(_encode(comp.type, value[comp.name], opts, value))
         elif comp.optional or comp.has_default:
             elements.append("null")
         else:
             raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
-    if opts.rules is JerRules.CANONICAL:
+    if canonical:
         # §27.2.2: "Any number of instances of the JSON token null may be omitted from the
         # end of the JSON array, as a sender's option." The canonical profile omits them
         # all, since it omits a DEFAULT-valued component for the same reason.
@@ -1022,6 +1084,22 @@ def _constant(name: str):
     )
 
 
+#: A JSON string as it is written, quotes included.
+_STRING_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"', re.S)
+
+
+def _hold_canonical(text: str) -> None:
+    """Refuse the two spellings of a JSON text its parser leaves no trace of, white space between
+    tokens and an escape a string does not need: the canonical profile writes neither. `text` is
+    known to be JSON."""
+    outside = _STRING_TOKEN.sub("", text)
+    if any(space in outside for space in " \t\n\r"):
+        raise Asn1Error("JER: CANONICAL-JER writes no white space between tokens")
+    for token in _STRING_TOKEN.findall(text):
+        if "\\" in token and _string(json.loads(token)) != token:
+            raise Asn1Error(f"JER: CANONICAL-JER escapes only what JSON must, unlike {token:.80}")
+
+
 def _parse(text: str):
     try:
         return json.loads(
@@ -1044,6 +1122,7 @@ def _parse(text: str):
 
 
 def _decode(node, kind: Asn1Type, opts: "_Opts", context: dict | None = None):
+    refuse_pdv(kind, _UNBUILT)
     if isinstance(kind, Primitive):
         return _decode_primitive(node, kind, opts, context)
     if isinstance(kind, (Sequence, Set)):
@@ -1089,7 +1168,34 @@ def _decode_integer(node, kind) -> int:
             f'{kind.name}: 21 requires an integer to be a JSON number "with no '
             f'fractional part and no exponent"; got {text}'
         )
-    return int(text)
+    return decimal_integer(text)
+
+
+def _decode_real(node, kind: Primitive, opts: "_Opts") -> float | Decimal:
+    """§23: Table 2's strings, §23.3's number for a base-2 value and §23.4's object for a base-10
+    one. CANONICAL reads the one spelling of each it writes (`JerRules`)."""
+    if isinstance(node, str):
+        if node not in _SPECIAL_REALS:
+            raise Asn1Error(f"{kind.name}: {node!r} is not one of Table 2's special real values")
+        return _SPECIAL_REALS[node]
+    if isinstance(node, dict):  # §23.4
+        if list(node) != ["base10Value"]:
+            raise Asn1Error(
+                f"{kind.name}: 23.4 gives a real object exactly one member named "
+                f'"base10Value"; got {sorted(node)}'
+            )
+        written = _want(node["base10Value"], _Raw, kind, "a JSON number", "23.4").text
+        value = base10_value(written)
+        written = f'{{"base10Value":{written}}}'
+    else:
+        written = _want(node, _Raw, kind, "a JSON number", "23.3").text
+        value = binary64(written)
+    if opts.rules is JerRules.CANONICAL and written != _encode_real(kind, value):
+        raise Asn1Error(
+            f"{kind.name}: CANONICAL-JER writes the REAL {written:.80} as "
+            f"{_encode_real(kind, value):.80}"
+        )
+    return value
 
 
 def _decode_primitive(node, kind: Primitive, opts: "_Opts", context: dict | None = None):
@@ -1103,32 +1209,19 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts", context: dict | None
 
     if universal == Universal.ENUMERATED:  # §22
         name = _want(node, str, kind, "a JSON string", "22.1")
-        if not kind.enumeration:
+        if not kind.enum_items():
             raise Asn1Error(
                 f"{kind.name}: ENUMERATED has no enumeration, so {name!r} cannot be "
                 f"mapped to a value (22.2)"
             )
         text = _instruction(opts, kind, Text)  # §22.2
-        for item, number in kind.enumeration:
+        for item, number in kind.enum_items():
             if (text.applied(item) if text else item) == name:
                 return number
         raise Asn1Error(f"{kind.name}: {name!r} is not an enumeration identifier")
 
     if universal == Universal.REAL:  # §23
-        if isinstance(node, str):
-            if node not in _SPECIAL_REALS:
-                raise Asn1Error(
-                    f"{kind.name}: {node!r} is not one of Table 2's special real values"
-                )
-            return _SPECIAL_REALS[node]
-        if isinstance(node, dict):  # §23.4
-            if list(node) != ["base10Value"]:
-                raise Asn1Error(
-                    f"{kind.name}: 23.4 gives a real object exactly one member named "
-                    f'"base10Value"; got {sorted(node)}'
-                )
-            return float(_want(node["base10Value"], _Raw, kind, "a JSON number", "23.4").text)
-        return float(_want(node, _Raw, kind, "a JSON number", "23.3").text)
+        return _decode_real(node, kind, opts)
 
     if universal == Universal.NULL:  # §26
         if node is not None:
@@ -1169,7 +1262,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts", context: dict | None
         # An `Oid` or `RelativeOid`, the value model's on every rail (see per.py's decoder).
         from .codec import Oid, RelativeOid
 
-        arcs = tuple(int(part) for part in parts)
+        arcs = tuple(map(decimal_integer, parts))
         return Oid(arcs) if universal == Universal.OBJECT_IDENTIFIER else RelativeOid(arcs)
 
     if universal in _TEXT_STRINGS:  # §38.1
@@ -1183,7 +1276,13 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts", context: dict | None
         )
 
     if universal in _TIME_STRINGS:  # §40
-        return _hold_time(kind, universal, _want(node, str, kind, "a JSON string", "40"))
+        text = _want(node, str, kind, "a JSON string", "40")
+        value = _time_text(kind, text, opts.rules)
+        if opts.rules is JerRules.CANONICAL and text != value:
+            raise Asn1Error(
+                f"{kind.name}: CANONICAL-JER writes {text!r:.80} as {value!r:.80} (X.690 11.9.1)"
+            )
+        return value
 
     raise Asn1Error(f"JER: no decoding for UNIVERSAL {int(universal)} in this rail")
 
@@ -1263,7 +1362,8 @@ def _jer_bits(octets: bytes, unused: int, kind, opts: "_Opts") -> BitString:
                 f"{kind.name}: CANONICAL-JER writes a BIT STRING's padding bits zero (X.697 24)"
             )
         octets = clear_padding(octets, unused)
-    return BitString(octets, unused)
+    canonical = "CANONICAL-JER" if opts.rules is JerRules.CANONICAL else None
+    return settled_bits(kind, BitString(octets, unused), canonical)
 
 
 def _decode_components(node, kind, opts: "_Opts") -> dict:
@@ -1281,6 +1381,7 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
             if kind.extensible:
                 # An addition from a newer version. JSON is self-delimiting, so an unknown
                 # member is skippable in a way PER needs §19.9's open-type wrapper for.
+                opts.unknown.append(name)
                 continue
             raise Asn1Error(
                 f"{kind.name}: member {name!r} matches no component, and the type carries "
@@ -1409,11 +1510,10 @@ def _json_kinds(kind: Asn1Type, opts: "_Opts") -> frozenset:
         if universal == Universal.INTEGER:
             return frozenset({"number"})
         if universal == Universal.REAL:
-            # §23.1.1 sends the four special values to a JSON string and §23.3 sends
-            # everything this rail can build to a JSON number. §23.4's object form needs an
-            # inner type constraint on the base that `Primitive` cannot express, so it is
-            # not listed -- see `_encode_real`.
-            return frozenset({"number", "string"})
+            # §23.1.1 sends the four special values to a JSON string, §23.3 a base-2 value to
+            # a JSON number and §23.4 a base-10 one to an object, unless the type has none.
+            kinds = frozenset({"number", "string"})
+            return kinds if real_parts(kind.constraint) else kinds | {"object"}
         if universal == Universal.NULL:
             return frozenset({"null"})
         if universal == Universal.BIT_STRING:
@@ -1461,6 +1561,8 @@ _KINDS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
 
 def _mandatory_names(kind, opts: "_Opts") -> frozenset:
     """The member names §19.2.3 discriminates two object-producing alternatives by."""
+    if isinstance(kind, Primitive):  # a REAL's §23.4 object
+        return frozenset({"base10Value"})
     return frozenset(
         _member_name(opts, comp)
         for comp in _flatten(kind.components)
@@ -1518,7 +1620,10 @@ def _decode_unwrapped(node, kind: Choice, opts: "_Opts") -> tuple:
         matched = [
             alt
             for alt in candidates
-            if isinstance(resolve(alt.type), (Sequence, Set))
+            if (
+                isinstance(resolve(alt.type), (Sequence, Set))
+                or getattr(resolve(alt.type), "universal", None) == Universal.REAL
+            )
             and _mandatory_names(resolve(alt.type), opts) <= present
         ]
         if len(matched) != 1:
@@ -1565,7 +1670,30 @@ def decode_jer(
             raise Asn1Error(f"JER: the encoding is UTF-8 (7.6.2): {error}") from None
     else:
         raise Asn1Error("JER: expected bytes or str")
-    return _decode(_parse(text), kind, _Opts(rules, instructions))
+    node = _parse(text)
+    opts = _Opts(rules, instructions)
+    value = _decode(node, kind, opts)
+    if rules is JerRules.CANONICAL:
+        _hold_canonical(text)
+        if not opts.unknown:
+            require_canonical(kind, value, text, instructions)
+    return value
+
+
+def require_canonical(kind: Asn1Type, value, text: str, instructions=None) -> None:
+    """Refuse a document that is not the canonical encoding of the value read from it. The encoder
+    is the definition: a check of its own for each option the profile pins is a second one, and it
+    drifts -- the order of a SET OF, lower-case hexadecimal, `-0` and a DEFAULT written out each
+    had none, and `decode_jer` read them under CANONICAL."""
+    again = encode_jer(kind, value, rules=JerRules.CANONICAL, instructions=instructions)
+    again = again.decode("utf-8")
+    if again != text:
+        at = next((i for i, (a, b) in enumerate(zip(again, text)) if a != b), len(again))
+        raise Asn1Error(
+            f"JER: CANONICAL-JER writes this value with {again[at : at + 40]!r} where the document "
+            f"has {text[at : at + 40]!r}",
+            at,
+        )
 
 
 __all__ = [

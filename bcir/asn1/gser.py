@@ -10,10 +10,11 @@ select).
 The writer has one spelling per value, the decoder takes the forms RFC 3641 §3 gives:
 
 * `TRUE`/`FALSE`, `NULL`, and integers as RFC 3641's IntegerValue (no leading zero, `-0` refused);
-* REAL as `0`, `PLUS-INFINITY`, `MINUS-INFINITY` or a realnumber `d[.ddd]E[-]n` (the shortest
-  decimal that rounds back to the binary64), read exactly (a fraction, rounded once). RFC 3641
-  has no form for minus zero or NaN, and both are refused by name. The decoder also takes the
-  SequenceValue `{ mantissa m, base 2|10, exponent e }`;
+* REAL as `0`, `PLUS-INFINITY` or `MINUS-INFINITY`; a base-10 value as a realnumber
+  `d[.ddd]E[-]n`, which RFC 3641 §3.19 calls a "base 10 REAL value"; and a base-2 value as the
+  SequenceValue `{ mantissa m, base 2, exponent e }`, its mantissa odd. The decoder also takes a
+  SequenceValue of base 10. RFC 3641 has no form for minus zero or NaN, and both are refused by
+  name;
 * OCTET STRING as an hstring `'0A1B'H` (uppercase, whole octets); BIT STRING as a bstring
   `'0101'B` (an hstring is read too);
 * OBJECT IDENTIFIER and RELATIVE-OID as dotted decimal;
@@ -28,7 +29,7 @@ An open type is written by its specific type (RFC 3641 §3), the one its table s
 governing siblings (X.682 10.19), and read back as that type's DER octets, the value model every
 rail shares. One the table does not resolve is refused by name, as JER refuses it. A CONTAINING
 string is written as the string it is, since RFC 3641 gives a contents constraint no form of its
-own. Also refused by name: the TIME types of X.680 (2008), which RFC 3641 predates, and a
+own. Also refused by name: the TIME and IRI types of X.680 (2008), which RFC 3641 predates, and a
 named-bit or named-number spelling the decoder has no table for.
 
 `grammar_for(kind)` derives an ABNF grammar from the ASN.1 type, for the GSER this module writes:
@@ -38,26 +39,35 @@ abstract value (`admit.same_value`).
 
 Every exit of the decoder is a value or an `Asn1Error` (docs/security/laws.md L1). The text is
 scanned by its own grammar before any conversion, never by a host parser (`int()` sees only
-ASCII digits the scanner has matched; a real is assembled exactly from its digits).
+ASCII digits the scanner has matched; a real is read exactly, in the base it is written in).
 """
 
 from __future__ import annotations
 
 import math
 import re
-from fractions import Fraction
+from decimal import Decimal
 
 from . import schema
 from .codec import NULL, Asn1Error, Oid, RelativeOid, Strictness
 from .tlv import decode_one, encode_tlv
-from .values import BitString
+from .values import (
+    BitString,
+    base2_parts,
+    base10_parts,
+    base10_value,
+    decimal_integer,
+    exact_binary64,
+    integer_text,
+    real_violation,
+)
 
 CANONICAL = False
 MAX_DEPTH = 64
 MAX_INPUT = 1 << 22
 
 _STRINGS = frozenset({7, 12, 18, 19, 20, 21, 22, 25, 26, 27, 28, 30, 23, 24})
-_TIME_2008 = frozenset({14, 31, 32, 33, 34})
+_X680_2008 = frozenset({14, 31, 32, 33, 34, 35, 36})
 _REAL = re.compile(rb"([1-9][0-9]*)(?:\.([0-9]*))?E(0|-?[1-9][0-9]*)")
 _REAL_SMALL = re.compile(rb"0\.(0*)([1-9][0-9]*)E(0|-?[1-9][0-9]*)")
 _IDENT = re.compile(rb"[a-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
@@ -77,7 +87,14 @@ def _universal(kind):
 # --- writing --------------------------------------------------------------------------------------
 
 
-def _real_text(x: float) -> str:
+def _real_text(x: float | Decimal) -> str:
+    problem = real_violation(x)
+    if problem:
+        raise Asn1Error(problem)
+    if isinstance(x, Decimal):
+        negative, digits, exponent = base10_parts(x)
+        fraction = f".{digits[1:]}" if digits[1:] else ""
+        return f"{'-' * negative}{digits[0]}{fraction}E{exponent + len(digits) - 1}"
     if x == 0.0:
         if math.copysign(1.0, x) < 0:
             raise Asn1Error("RFC 3641 gives REAL no form for minus zero")
@@ -86,16 +103,8 @@ def _real_text(x: float) -> str:
         raise Asn1Error("RFC 3641 gives REAL no form for NOT-A-NUMBER")
     if math.isinf(x):
         return "PLUS-INFINITY" if x > 0 else "MINUS-INFINITY"
-    sign = "-" if x < 0 else ""
-    text = repr(abs(x))  # the shortest decimal that reads back to this binary64
-    mant, _, exp = text.partition("e")
-    whole, _, frac = mant.partition(".")
-    digits = (whole + frac).lstrip("0")
-    point = len(whole) - (len(whole + frac) - len((whole + frac).lstrip("0")))
-    exponent = (int(exp) if exp else 0) + point - 1
-    digits = digits.rstrip("0") or "0"
-    head, rest = digits[0], digits[1:]
-    return f"{sign}{head}{'.' + rest if rest else ''}E{exponent}"
+    negative, mantissa, exponent = base2_parts(x)
+    return f"{{ mantissa {'-' * negative}{mantissa}, base 2, exponent {exponent} }}"
 
 
 def encode_gser(kind, value) -> bytes:
@@ -169,23 +178,26 @@ def _write(kind, value, out: list, depth: int, context) -> None:
     if u == 1:
         out.append("TRUE" if value else "FALSE")
     elif u == 2:
-        out.append(str(int(value)))
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise Asn1Error(f"an INTEGER is an int, not {type(value).__name__}")
+        out.append(integer_text(value))
     elif u == 5:
         out.append("NULL")
     elif u == 9:
-        out.append(_real_text(float(value)))
+        out.append(_real_text(value))
     elif u == 4:
         out.append("'" + bytes(value).hex().upper() + "'H")
     elif u == 3:
+        value = schema.settled_bits(kind, value)
         out.append("'" + "".join(str(value[i]) for i in range(value.bit_length)) + "'B")
     elif u in (6, 13):
-        out.append(".".join(str(a) for a in value))
+        out.append(".".join(map(integer_text, value)))
     elif u == 10:
         out.append(_enum_name(kind, value))
     elif u in _STRINGS:
         _string_check(value)
         out.append('"' + value.replace('"', '""') + '"')
-    elif u in _TIME_2008:
+    elif u in _X680_2008:
         raise Asn1Error(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
     else:
         raise Asn1Error(f"GSER here has no form for {getattr(kind, 'name', type(kind).__name__)}")
@@ -217,12 +229,8 @@ def _string_check(text: str) -> None:
         raise Asn1Error("a character string holding a lone surrogate has no UTF-8 form") from None
 
 
-def _enum_items(kind):
-    return list(kind.enumeration or ()) + list(kind.enum_extension or ())
-
-
 def _enum_name(kind, number: int) -> str:
-    for name, n in _enum_items(kind):
+    for name, n in kind.enum_items():
         if n == number:
             return name
     raise Asn1Error(f"{number} is no value of the enumeration")
@@ -356,8 +364,7 @@ class _Reader:
                 return False
             self.fail("BOOLEAN is TRUE or FALSE")
         if u == 2:
-            text = self.match(_INT)
-            return int(text.decode("ascii"))
+            return decimal_integer(self.match(_INT).decode("ascii"))
         if u == 5:
             self.want(b"NULL", "NULL")
             return NULL
@@ -380,23 +387,23 @@ class _Reader:
                 bits = "".join(format(int(chr(c), 16), "04b") for c in digits)
             else:
                 bits = self.quoted_digits(b"B", b"01").decode("ascii")
-            return _bits(bits)
+            return schema.settled_bits(kind, _bits(bits))
         if u in (6, 13):
-            arcs = [int(self.match(_ARC))]
+            arcs = [decimal_integer(self.match(_ARC).decode("ascii"))]
             while self.lit(b"."):
-                arcs.append(int(self.match(_ARC)))
+                arcs.append(decimal_integer(self.match(_ARC).decode("ascii")))
             if u == 6 and len(arcs) < 2:
                 self.fail("an OBJECT IDENTIFIER has at least two arcs")
             return Oid(arcs) if u == 6 else RelativeOid(arcs)
         if u == 10:
             name = self.ident()
-            for n, number in _enum_items(kind):
+            for n, number in kind.enum_items():
                 if n == name:
                     return number
             self.fail(f"{name!r} is no identifier of the enumeration")
         if u in _STRINGS:
             return self.string()
-        if u in _TIME_2008:
+        if u in _X680_2008:
             self.fail(f"RFC 3641 predates {kind.name} (X.680 2008) and gives it no form")
         self.fail(f"GSER here has no form for {getattr(kind, 'name', type(kind).__name__)}")
 
@@ -430,7 +437,7 @@ class _Reader:
         except UnicodeDecodeError:
             self.fail("a StringValue is not UTF-8")
 
-    def real(self) -> float:
+    def real(self) -> float | Decimal:
         if self.lit(b"PLUS-INFINITY"):
             return math.inf
         if self.lit(b"MINUS-INFINITY"):
@@ -448,38 +455,32 @@ class _Reader:
                 return 0.0
             self.fail("a REAL is 0, PLUS-INFINITY, MINUS-INFINITY or a realnumber")
         self.i = m.end()
-        if m.re is _REAL:
-            whole, frac, exp = m.group(1), m.group(2) or b"", m.group(3)
-            digits, point = whole + frac, len(whole)
-        else:
-            zeros, rest, exp = m.group(1), m.group(2), m.group(3)
-            digits, point = rest, -len(zeros)
-        scale = int(exp) + point - len(digits)
-        value = Fraction(int(digits)) * (Fraction(10) ** scale)
-        x = float(value)
-        return -x if negative else x
+        return base10_value(f"{'-' * negative}{m.group().decode('ascii')}")
 
-    def real_sequence(self) -> float:
+    def real_sequence(self) -> float | Decimal:
         self.want(b"{", "REAL")
         self.sp()
         self.want(b"mantissa", "REAL")
         self.msp()
-        m = int(self.match(_INT))
+        mantissa = self.match(_INT).decode("ascii")
+        if mantissa == "0":
+            self.fail("RFC 3641 3.19 writes the REAL zero as 0, and a SequenceValue is not zero")
         self.want(b",", "REAL")
         self.sp()
         self.want(b"base", "REAL")
         self.msp()
-        b = int(self.match(_BASE))
+        base = self.match(_BASE)
         self.want(b",", "REAL")
         self.sp()
         self.want(b"exponent", "REAL")
         self.msp()
-        e = int(self.match(_INT))
+        exponent = self.match(_INT).decode("ascii")
         self.sp()
         self.want(b"}", "REAL")
-        if abs(e) > 4096:
-            self.fail("a REAL exponent past this reader's bound")
-        return float(Fraction(m) * Fraction(b) ** e)
+        if base == b"10":
+            return base10_value(f"{mantissa}E{exponent}")
+        number = decimal_integer(mantissa)
+        return exact_binary64(number < 0, abs(number), decimal_integer(exponent))
 
 
 def _bits(bits: str) -> BitString:
@@ -604,7 +605,7 @@ def grammar_for(kind, root: str = "gser-value") -> str:
         if u == 13:
             return 'gser-arc *( "." gser-arc )'
         if u == 10:
-            return " / ".join(f'%s"{n}"' for n, _ in _enum_items(k))
+            return " / ".join(f'%s"{n}"' for n, _ in k.enum_items())
         if u in _STRINGS:
             return "gser-string"
         raise Asn1Error(f"no derived GSER grammar for {getattr(k, 'name', type(k).__name__)}")

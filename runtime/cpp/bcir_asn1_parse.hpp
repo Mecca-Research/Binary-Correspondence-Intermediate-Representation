@@ -116,6 +116,23 @@ inline void put_utf8(S &s, char32_t c) {
   }
 }
 
+// `values.character_at`: the character X.680 41.8's Tuple `{column, row}` or Quadruple `{group, plane, row, cell}` names.
+inline bool character_at(const long *cells, std::size_t count, char32_t &out) {
+  if (count == 2 && cells[0] >= 0 && cells[0] <= 7 && cells[1] >= 0 && cells[1] <= 15) {
+    out = static_cast<char32_t>(cells[0] << 4 | cells[1]);
+    return true;
+  }
+  if (count != 4) return false;
+  char32_t code = 0;
+  for (std::size_t k = 0; k < 4; ++k) {
+    if (cells[k] < 0 || cells[k] > 255) return false;
+    code = code << 8 | static_cast<char32_t>(cells[k]);
+  }
+  if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
+  out = code;
+  return true;
+}
+
 // A decimal into an arena's string, with no string of the global heap between (std::to_string's is one).
 inline void put_int(S &s, long v) {
   char buf[24];
@@ -124,21 +141,53 @@ inline void put_int(S &s, long v) {
   s.append(buf, end);
 }
 
+// A string value as `constraints._render` writes it: quoted, its quotes doubled (X.680 12.14), but a control character
+// by its cells (X.680 41.8), since a cstring drops a line end and the white space around it.
+inline void put_string_value(S &out, std::string_view utf8) {
+  unsigned code = ' ';  // the lone character's when it can be a control one: C0 is one octet, C1 is 0xC2 and itself
+  if (utf8.size() == 1) code = static_cast<unsigned char>(utf8[0]);
+  else if (utf8.size() == 2 && static_cast<unsigned char>(utf8[0]) == 0xC2) code = static_cast<unsigned char>(utf8[1]);
+  if (code < 0x20 || (code >= 0x7F && code < 0xA0)) {
+    out += code < 0x80 ? "{" : "{0, 0, 0";
+    if (code < 0x80) put_int(out, static_cast<long>(code >> 4));
+    out += ", ";
+    put_int(out, static_cast<long>(code < 0x80 ? code & 15 : code));
+    out += '}';
+    return;
+  }
+  out += '"';
+  for (char c : utf8) {
+    if (c == '"') out += '"';
+    out += c;
+  }
+  out += '"';
+}
+
 inline bool is_ascii_alpha(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 inline bool is_digit(char32_t c) { return c >= '0' && c <= '9'; }
 inline bool is_ascii_alnum(char32_t c) { return is_ascii_alpha(c) || is_digit(c); }
 inline bool is_space(char32_t c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
 
-// Python's `repr` of a str, for the words of a refusal: the quote it chooses, the escapes it writes for ASCII. A
-// character outside ASCII is kept as UTF-8 (the header's declared boundary: Python decides by Unicode category).
+// Python's `ascii` of a str, for the words of a refusal: the quote it chooses, and an escape for each control
+// character and each character outside ASCII.
 inline void put_repr(S &out, std::string_view utf8) {
+  static const char hex[] = "0123456789abcdef";
   bool has_single = utf8.find('\'') != std::string_view::npos;
   bool has_double = utf8.find('"') != std::string_view::npos;
   char q = (has_single && !has_double) ? '"' : '\'';
   out.push_back(q);
-  for (char ch : utf8) {
+  for (std::size_t k = 0; k < utf8.size(); ++k) {
+    char ch = utf8[k];
     unsigned char c = static_cast<unsigned char>(ch);
-    if (ch == q || ch == '\\') {
+    if (c >= 0x80) {
+      int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+      std::uint32_t code = c & (0x3Fu >> more);
+      for (; more > 0 && k + 1 < utf8.size(); --more) code = (code << 6) | (static_cast<unsigned char>(utf8[++k]) & 0x3Fu);
+      int digits = code < 0x100 ? 2 : code < 0x10000 ? 4 : 8;
+      out.push_back('\\');
+      out.push_back(digits == 2 ? 'x' : digits == 4 ? 'u' : 'U');
+      while (digits--) out.push_back(hex[(code >> (4 * digits)) & 15]);
+    } else if (ch == q || ch == '\\') {
       out.push_back('\\');
       out.push_back(ch);
     } else if (ch == '\t') {
@@ -148,7 +197,6 @@ inline void put_repr(S &out, std::string_view utf8) {
     } else if (ch == '\r') {
       out += "\\r";
     } else if (c < 0x20 || c == 0x7F) {
-      static const char hex[] = "0123456789abcdef";
       out += "\\x";
       out.push_back(hex[c >> 4]);
       out.push_back(hex[c & 15]);
@@ -161,13 +209,14 @@ inline void put_repr(S &out, std::string_view utf8) {
 
 // --- the lexer (lexer.py) ------------------------------------------------------------------------------------------
 
-enum class K : std::uint8_t { TypeRef, Ident, Number, BStr, HStr, CStr, Reserved, Punct, FieldRef, End };
+enum class K : std::uint8_t { TypeRef, Ident, Number, RealNumber, BStr, HStr, CStr, Reserved, Punct, FieldRef, End };
 
 inline const char *kind_name(K k) {
   switch (k) {
     case K::TypeRef: return "typereference";
     case K::Ident: return "identifier";
     case K::Number: return "number";
+    case K::RealNumber: return "realnumber";
     case K::BStr: return "bstring";
     case K::HStr: return "hstring";
     case K::CStr: return "cstring";
@@ -206,6 +255,8 @@ inline bool is_reserved(std::string_view w) {
 
 constexpr std::string_view kPunct[] = {"::=", "...", "[[", "]]", "..", "{", "}", "<", ">", ",", ".", "/",
                                        "(", ")", "[", "]", "-", ":", "=", ";", "@", "|", "!", "^"};
+
+constexpr std::size_t kMaxNumber = 4096;  // `lexer.MAX_NUMBER`: the most characters one number has
 
 class Lexer {
  public:
@@ -338,6 +389,22 @@ class Lexer {
     K kind = (text[0] >= 'A' && text[0] <= 'Z') ? K::TypeRef : K::Ident;
     return Tok{kind, std::move(text), line, col};
   }
+  // `_REAL_TAIL`: how many characters past the integer part make a realnumber of it -- a decimal point that is no part
+  // of `..`, digits after it, and an exponent -- or 0.
+  std::size_t real_tail() const {
+    auto ch = [&](std::size_t k) { return k < t_.size() ? t_[k] : U'\0'; };
+    std::size_t at = pos_;
+    if (ch(at) == '.' && ch(at + 1) != '.') {
+      ++at;
+      while (is_digit(ch(at))) ++at;
+    }
+    if (ch(at) == 'e' || ch(at) == 'E') {
+      std::size_t digits = at + (ch(at + 1) == '-' ? 2 : 1), end = digits;
+      while (is_digit(ch(end))) ++end;
+      if (end > digits) at = end;
+    }
+    return at - pos_;
+  }
   Tok number() {
     long line = line_, col = col_;
     S text(m_);
@@ -345,6 +412,18 @@ class Lexer {
       text.push_back(static_cast<char>(t_[pos_]));
       advance(1);
     }
+    std::size_t tail = real_tail();  // X.680 12.9
+    for (std::size_t k = 0; k < tail; ++k) text.push_back(static_cast<char>(t_[pos_ + k]));
+    advance(tail);
+    if (text.size() > kMaxNumber) {
+      S msg("a number of ", m_);
+      put_int(msg, static_cast<long>(text.size()));
+      msg += " characters is longer than the ";
+      put_int(msg, static_cast<long>(kMaxNumber));
+      msg += " this front end reads";
+      fail(msg, line, col);
+    }
+    if (tail) return Tok{K::RealNumber, std::move(text), line, col};
     if (text.size() > 1 && text[0] == '0') {
       S msg("number ", m_);
       put_repr(msg, text);
@@ -375,7 +454,15 @@ class Lexer {
     }
     if (quote == '"') {
       S text(m_);
-      for (char32_t c : body) put_utf8(text, c);
+      for (std::size_t k = 0; k < body.size();) {  // X.680 12.14: a line end and the white space around it are no part
+        std::size_t end = k;
+        bool line_end = false;
+        for (; end < body.size() && is_space(body[end]); ++end) line_end |= body[end] != ' ' && body[end] != '\t';
+        if (!line_end)
+          for (std::size_t j = k; j < end; ++j) put_utf8(text, body[j]);
+        if (end < body.size()) put_utf8(text, body[end++]);
+        k = end;
+      }
       return Tok{K::CStr, std::move(text), line, col};
     }
     char32_t suffix = pos_ < t_.size() ? t_[pos_] : 0;
@@ -421,9 +508,9 @@ enum class T : std::uint8_t {
   // component-list items
   Comp, Marker, Group, CompsOf,
   // values
-  VInt, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VField, VNamed,
+  VInt, VReal, VSpecial, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VField, VNamed,
   // constraints (X.680 49-51, X.682 9 and 11)
-  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CTypeRef, CContents, CUser, CReal,
+  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CExcept, CUnmod, CTypeRef, CContents, CUser, CReal,
   // the rest
   NamedNum, Arc, ActName, ActBraced, Table, Field,
   TypeAssign, ValueAssign, ClassAssign, ObjAssign, ParamAssign, Import,
@@ -468,6 +555,10 @@ inline int cmp(const Dec &x, const Dec &y) {
   if (x.neg != y.neg) return x.neg ? -1 : 1;
   int r = cmp_mag(x.digits, y.digits);
   return x.neg ? -r : r;
+}
+inline Dec dec_of(std::string_view text, Mem *m) {
+  bool neg = !text.empty() && text[0] == '-';
+  return Dec{neg, S(neg ? text.substr(1) : text, m)};
 }
 inline Dec plus_one(const Dec &from) {
   Dec x{from.neg, S(from.digits, from.digits.get_allocator())};  // a copy constructor would take the global heap
@@ -855,7 +946,7 @@ class Parser {
         Node *spec = value_set();
         Node *ta = node(T::TypeAssign);
         ta->a = name;
-        if (!spec) {
+        if (component_lists_only(spec)) {  // dropped here as `constraint` drops it
           ta->p = vt;
         } else {
           Node *c = node(T::Constrained);
@@ -932,9 +1023,13 @@ class Parser {
     return ca;
   }
 
+  // `_LITERALS`: the lexical items that are values as they stand.
+  static bool is_literal(K k) {
+    return k == K::Number || k == K::RealNumber || k == K::CStr || k == K::BStr || k == K::HStr;
+  }
   bool starts_a_literal(std::size_t off) const {
     const Tok &t = peek(off);
-    if (t.kind == K::Number || t.kind == K::CStr || t.kind == K::BStr || t.kind == K::HStr) return true;
+    if (is_literal(t.kind)) return true;
     if (t.kind == K::Punct && t.text == "-") return true;
     return t.kind == K::Reserved &&
            in(t.text, {"TRUE", "FALSE", "NULL", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"});
@@ -951,7 +1046,6 @@ class Parser {
       if (accept_punct(",")) additions = unions();
     }
     expect_punct("}");
-    if (!root) return nullptr;
     if (!extensible) return root;
     Node *e = node(T::CExt);
     e->p = root;
@@ -1319,6 +1413,7 @@ class Parser {
       }
       expect_punct("}");
     }
+    exception_spec();
     if (!at_punct(")")) {
       i_ = save;
       return nullptr;
@@ -1400,7 +1495,7 @@ class Parser {
     Depth d(depth_);
     Node *n = untagged_type();
     Node *c = nullptr;
-    while (at_punct("(") || at_word("SIZE") || at_word("WITH") || at_word("FROM")) {
+    while (at_punct("(") || ((at_word("SIZE") || at_word("FROM")) && at_punct("(", 1))) {
       Node *built = constraint();
       if (built) {
         if (!c) {
@@ -1442,7 +1537,7 @@ class Parser {
         take();
         expect_word("STRING");
         Node *n = builtin("BIT STRING");
-        named_numbers(n->xs);
+        named_numbers(n->xs, false);
         return n;
       }
       if (tok.text == "OCTET") {
@@ -1596,8 +1691,8 @@ class Parser {
         Node *a = node(T::ActBraced);
         a->a = raw_span(start, i_);
         actuals.push_back(a);
-      } else if (tok.kind == K::Number || tok.kind == K::CStr || tok.kind == K::BStr || tok.kind == K::HStr ||
-                 at_punct("-") || (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE"))) {
+      } else if (is_literal(tok.kind) || at_punct("-") ||
+                 (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE"))) {
         actuals.push_back(parse_value());
       } else {
         actuals.push_back(parse_type());
@@ -1664,6 +1759,7 @@ class Parser {
     for (;;) {
       if (at_punct("...")) {
         take();
+        exception_spec();
         items.push_back(node(T::Marker));
       } else if (at_punct("[[")) {
         take();
@@ -1710,7 +1806,8 @@ class Parser {
     return c;
   }
 
-  void named_numbers(V<Node *> &out) {
+  // `parse_named_numbers`: an INTEGER's has a sign, and a named bit's has none (X.680 19.1, 22.1).
+  void named_numbers(V<Node *> &out, bool has_sign = true) {
     if (!at_punct("{")) return;
     take();
     if (accept_punct("}")) return;
@@ -1718,7 +1815,7 @@ class Parser {
       Node *nn = node(T::NamedNum);
       nn->a = expect(K::Ident).text;
       expect_punct("(");
-      nn->b = signed_number();
+      nn->b = has_sign ? signed_number() : S(expect(K::Number).text, m_);
       expect_punct(")");
       out.push_back(nn);
       if (!accept_punct(",")) break;
@@ -1728,41 +1825,55 @@ class Parser {
 
   void enumerations(Node *n) {
     expect_punct("{");
-    Dec next{false, S("0", m_)};
-    bool any = false;
-    Dec high{false, S(m_)};
     for (;;) {
       if (at_punct("...")) {
         take();
+        exception_spec();
         n->f = true;
       } else {
         Node *nn = node(T::NamedNum);
         nn->a = expect(K::Ident).text;
-        Dec number{false, S(m_)};
         if (accept_punct("(")) {
-          bool neg = accept_punct("-");
-          number = Dec{neg, S(expect(K::Number).text, m_)};
-          if (number.digits == "0") number.neg = false;
+          nn->b = signed_number();
           expect_punct(")");
-        } else {
-          number = next;
         }
-        nn->b = dec_text(number, m_);
         (n->f ? n->ys : n->xs).push_back(nn);
-        if (!any || cmp(number, high) > 0) high = number;
-        any = true;
-        next = plus_one(high);
       }
       if (!accept_punct(",")) break;
     }
     expect_punct("}");
+    number_items(n->xs, n->xs, false);
+    number_items(n->ys, n->xs, true);
+  }
+  // `_numbered`: X.680 20's values for the items written without one (an empty `b`). In the root they are the integers
+  // from 0 up that no item of the root names; after the marker (`ascending`) each is the smallest that the root does
+  // not have and that is above every addition before it.
+  void number_items(V<Node *> &items, const V<Node *> &root, bool ascending) {
+    V<Dec> taken(m_);
+    for (const Node *nn : root)
+      if (!nn->b.empty()) taken.push_back(dec_of(nn->b, m_));
+    std::sort(taken.begin(), taken.end(), [](const Dec &x, const Dec &y) { return cmp(x, y) < 0; });
+    std::size_t at = 0;  // the first taken value at or above `next`, which only grows
+    Dec next{false, S("0", m_)};
+    for (Node *nn : items) {
+      if (nn->b.empty()) {
+        for (; at < taken.size() && cmp(taken[at], next) <= 0; ++at)
+          if (cmp(taken[at], next) == 0) next = plus_one(next);
+        nn->b = dec_text(next, m_);
+        next = plus_one(next);
+      } else if (ascending) {
+        Dec above = plus_one(dec_of(nn->b, m_));
+        if (cmp(above, next) > 0) next = std::move(above);
+      }
+    }
   }
 
   S signed_number() {
-    bool neg = accept_punct("-");
+    const Tok *sign = at_punct("-") ? &take() : nullptr;
     S digits(expect(K::Number).text, m_);
+    if (sign && digits == "0") fail_at("-0 is no SignedNumber (X.680 19.2)", *sign);
     S out(m_);
-    if (neg && digits != "0") out += '-';
+    if (sign) out += '-';
     out += digits;
     return out;
   }
@@ -1789,9 +1900,14 @@ class Parser {
       }
       i_ = save;
     }
-    if (cur().kind == K::Number || at_punct("-")) {
-      Node *v = node(T::VInt);
-      v->a = signed_number();
+    if (cur().kind == K::Number || cur().kind == K::RealNumber || at_punct("-")) {
+      // X.680 21.6 `realnumber | "-" realnumber`: a number is kept as the integer until the lowering knows its type;
+      // `-0` is only a REAL's
+      bool neg = accept_punct("-");
+      bool real = at_kind(K::RealNumber) || (neg && at_kind(K::Number) && cur().text == "0");
+      Node *v = node(real ? T::VReal : T::VInt);
+      if (neg) v->a += '-';
+      v->a += real ? take().text : expect(K::Number).text;
       return v;
     }
     const Tok &t = cur();
@@ -1825,6 +1941,11 @@ class Parser {
       if (t.text == "NULL") {
         take();
         return node(T::VNull);
+      }
+      if (in(t.text, {"PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"})) {
+        Node *v = node(T::VSpecial);
+        v->a = take().text;
+        return v;
       }
     }
     if (t.kind == K::Ident) {
@@ -1959,37 +2080,10 @@ class Parser {
       }
       if (found) return found;
       i_ = start;
-      consume_constraint();
-      return nullptr;
     }
-    bool is_size = false, is_alphabet = false;
-    if (at_word("SIZE")) {
-      take();
-      is_size = true;
-    } else if (at_word("FROM")) {
-      take();
-      is_alphabet = true;
-    } else if (at_word("WITH")) {
-      take();
-      if (at_word("COMPONENT") || at_word("COMPONENTS")) take();
-    }
-    if (!at_punct("(")) return nullptr;
-    std::size_t start = i_;
-    Node *inner = nullptr;
-    try {
-      inner = element_set_specs();
-    } catch (const Syntax &) {
-      inner = nullptr;
-      i_ = start;
-      consume_constraint();
-    }
-    if (!inner) return nullptr;
-    if (is_size || is_alphabet) {
-      Node *n = node(is_size ? T::CSize : T::CFrom);
-      n->p = inner;
-      return n;
-    }
-    return inner;
+    if (at_word("SIZE") || at_word("FROM")) return specs_within();
+    Node *found = element_set_specs();
+    return component_lists_only(found) ? nullptr : found;
   }
   // `_real_components`: `( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a CReal node (a, b
   // the mantissa's bounds, c and ss[0] the exponent's, MIN / MAX where unstated), or nullptr for every other inner
@@ -2027,6 +2121,7 @@ class Parser {
       break;
     }
     expect_punct("}");
+    exception_spec();
     expect_punct(")");
     if (!seen[1] || lo[1] != "2" || hi[1] != "2") return nullptr;
     Node *n = node(T::CReal);
@@ -2048,6 +2143,7 @@ class Parser {
       expect_word("BY");
       n->q = parse_value();
     }
+    exception_spec();
     expect_punct(")");
     return n;
   }
@@ -2060,27 +2156,9 @@ class Parser {
     if (at_punct("{")) skip_balanced("{", "}");
     Node *n = node(T::CUser);
     n->a = raw_span(start, i_);
+    exception_spec();
     expect_punct(")");
     return n;
-  }
-  void consume_constraint() {
-    long depth = 0;
-    const Tok &start = cur();
-    for (;;) {
-      if (cur().kind == K::End) fail_at("unterminated constraint", start);
-      if (at_word("CONTAINING") || at_word("ENCODED"))
-        fail("a CONTAINING / ENCODED BY constraint changes the contents octets (X.680 36), so it cannot be "
-             "discarded like a value-set constraint");
-      if (at_punct("(")) {
-        ++depth;
-      } else if (at_punct(")")) {
-        if (--depth == 0) {
-          take();
-          return;
-        }
-      }
-      take();
-    }
   }
   Node *element_set_specs() {
     Depth d(depth_);
@@ -2096,117 +2174,210 @@ class Parser {
       extensible = true;
       if (accept_punct(",")) additions = unions();
     }
+    exception_spec();
     expect_punct(")");
-    if (!root) return nullptr;
     if (!extensible) return root;
     Node *e = node(T::CExt);
     e->p = root;
     e->q = additions;
     return e;
   }
+  // `_exception_spec`: X.680 53's `"!" ExceptionIdentification`, which a constraint or an extension marker ends with. It
+  // restricts no value and no encoding sees it: read, and not kept.
+  void exception_spec() {
+    if (!accept_punct("!")) return;
+    if (at_kind(K::Number) || at_punct("-")) {
+      signed_number();
+    } else if (at_kind(K::Ident) && !at_punct("<", 1)) {
+      take();
+    } else if (at_kind(K::TypeRef) && at_punct(".", 1) && at_kind(K::Ident, 2)) {
+      i_ += 3;  // X.680 14.6 `modulereference.valuereference`
+    } else {
+      parse_type();
+      expect_punct(":");
+      parse_value();
+    }
+  }
+  // `_component_lists_only`: every element is an inner type constraint on a component list, which says nothing about an
+  // encoding (X.691 10.3.14, 10.3.18, 10.3.22).
+  static bool component_lists_only(const Node *c) {
+    switch (c->t) {
+      case T::CUnmod: return c->a.compare(0, 15, "WITH COMPONENTS") == 0;
+      case T::CUnion:
+      case T::CInter: return std::all_of(c->xs.begin(), c->xs.end(), component_lists_only);
+      case T::CExt: return component_lists_only(c->p) && (!c->q || component_lists_only(c->q));
+      case T::CExcept: return (!c->p || component_lists_only(c->p)) && component_lists_only(c->q);
+      default: return false;
+    }
+  }
+  // At SIZE or FROM: the constraint it writes. Every element of its specs decides octets, so one this model does not read
+  // is refused there (`unread`), never kept (`_specs_within`).
+  Node *specs_within() {
+    struct Restore {
+      ~Restore() { *slot = outer; }
+      Within *slot, outer;
+    } restore{&within_, within_};
+    Node *n = node(at_word("SIZE") ? T::CSize : T::CFrom);
+    within_ = n->t == T::CSize ? Within::Size : Within::Alphabet;
+    take();
+    n->p = element_set_specs();
+    return n;
+  }
   Node *unions() {
-    V<Node *> parts(m_);
-    parts.push_back(intersections());
+    Node *first = intersections();
+    if (!at_punct("|") && !at_word("UNION")) return first;
+    Node *u = node(T::CUnion);
+    u->xs.push_back(first);
     while (at_punct("|") || at_word("UNION")) {
       take();
-      parts.push_back(intersections());
+      u->xs.push_back(intersections());
     }
-    for (Node *p : parts)
-      if (!p) return nullptr;
-    if (parts.size() == 1) return parts[0];
-    Node *u = node(T::CUnion);
-    u->xs = std::move(parts);
     return u;
   }
   Node *intersections() {
-    V<Node *> parts(m_);
-    parts.push_back(constraint_element());
+    Node *first = exclusion();
+    if (!at_punct("^") && !at_word("INTERSECTION")) return first;
+    Node *n = node(T::CInter);
+    n->xs.push_back(first);
     while (at_punct("^") || at_word("INTERSECTION")) {
       take();
-      parts.push_back(constraint_element());
+      n->xs.push_back(exclusion());
     }
-    if (at_word("EXCEPT")) {
-      take();
-      constraint_element();
-      return nullptr;
-    }
-    for (Node *p : parts)
-      if (!p) return nullptr;
-    if (parts.size() == 1) return parts[0];
-    Node *n = node(T::CInter);
-    n->xs = std::move(parts);
     return n;
   }
+  // `_exclusion`: X.680 50.8's `A EXCEPT B` and `ALL EXCEPT B`, one element each side, bound more tightly than `^`.
+  Node *exclusion() {
+    Node *base = nullptr;
+    if (at_word("ALL")) {
+      take();
+      if (!at_word("EXCEPT")) fail("ALL is a subtype element only in ALL EXCEPT (X.680 50.8)");
+    } else {
+      base = constraint_element();
+      if (!at_word("EXCEPT")) return base;
+    }
+    take();
+    Node *n = node(T::CExcept);
+    n->p = base;
+    n->q = constraint_element();
+    return n;
+  }
+  // `_constraint_element`: an element of X.680 51 read, kept as its text (CUnmod), or refused.
   Node *constraint_element() {
     if (at_punct("(")) return element_set_specs();
-    if (at_word("SIZE") || at_word("FROM")) {
-      bool size = at_word("SIZE");
-      take();
-      Node *inner = element_set_specs();
-      if (!inner) return nullptr;
-      Node *n = node(size ? T::CSize : T::CFrom);
-      n->p = inner;
-      return n;
+    if (at_word("SIZE") || at_word("FROM")) return specs_within();
+    if (at_word("WITH") || at_word("PATTERN") || at_word("SETTINGS")) return unread(i_);
+    if (at_word("INCLUDES")) {
+      take();  // X.680 51.3 `INCLUDES Type`: the same element as a bare `Type`
+      return contained_type();
     }
-    if (at_word("INCLUDES") && at_kind(K::TypeRef, 1)) take();
-    if (at_kind(K::TypeRef) && !at_punct(".", 1) && !at_punct("{", 1)) {
-      Node *n = node(T::CTypeRef);
-      n->a = take().text;
-      return n;
-    }
-    if (at_word("ALL") || at_word("WITH") || at_word("PATTERN") || at_word("SETTINGS") || at_word("INCLUDES")) {
-      skip_element();
-      return nullptr;
-    }
-    bool unrep = false, low_min = false;
-    S low = endpoint_value(true, unrep, low_min);
-    if (unrep) {
-      skip_element();
-      return nullptr;
-    }
+    const Tok &tok = cur();
+    if ((tok.kind == K::TypeRef && !(at_punct(".", 1) && at_kind(K::Ident, 2))) ||
+        (tok.kind == K::Reserved && !in(tok.text, {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER",
+                                                   "CONTAINING", "NULL", "MIN", "MAX"})))
+      return contained_type();
+    std::size_t start = i_;
+    S low(m_), high(m_);
+    if (!endpoint_value(true, low)) return unread(start);
     bool lower_open = accept_punct("<");
     if (!at_punct("..")) {
-      if (lower_open || low_min) return nullptr;
+      if (lower_open || low == "MIN") fail("MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)");
+      if (at_punct(":")) return unread(start);  // `identifier : Value`
       Node *n = node(T::CSingle);
       n->a = std::move(low);
       return n;
     }
     take();
     bool upper_open = accept_punct("<");
-    bool high_max = false;
-    S high = endpoint_value(false, unrep, high_max);
-    if (unrep) return nullptr;
+    if (!endpoint_value(false, high)) return unread(start);
     Node *n = node(T::CRange);
-    n->a = low_min ? std::string_view("MIN") : std::string_view(low);  // assigned: the node's arena, no copy between
-    n->b = high_max ? std::string_view("MAX") : std::string_view(high);
+    n->a = std::move(low);
+    n->b = std::move(high);
     n->f = lower_open;
     n->g = upper_open;
     return n;
   }
-  // X.680 51.4.4 an endpoint, rendered as `constraints._render` writes it; `unbounded` is MIN or MAX.
-  S endpoint_value(bool lower, bool &unrep, bool &unbounded) {
-    unrep = unbounded = false;
+  // `_contained_type`: a type by its name, or by its text when it is written in place (X.680 51.3, 51.6).
+  Node *contained_type() {
+    std::size_t start = i_;
+    parse_type();
+    Node *n = node(T::CTypeRef);
+    n->a = raw_span(start, i_);
+    return n;
+  }
+  // `_unread`: the element that begins at token `start`, kept as its text.
+  Node *unread(std::size_t start) {
+    i_ = start;
+    const Tok &tok = cur();
+    skip_element();
+    if (i_ == start) {
+      S msg("expected a subtype element, found ", m_);
+      put_repr(msg, tok.text);
+      fail_at(msg, tok);
+    }
+    if (within_ != Within::None) {
+      S msg(within_ == Within::Size ? "SIZE" : "a permitted alphabet", m_);
+      msg += " holds an element this compiler does not read (X.680 51)";
+      fail_at(msg, tok);
+    }
+    Node *n = node(T::CUnmod);
+    n->a = raw_span(start, i_);
+    return n;
+  }
+  // `_endpoint_value`: X.680 51.4.4's `Value | MIN` or `Value | MAX` as `constraints._render` writes it, into `out`; false
+  // for a value the constraint model does not read (`_UNREAD`). No name is `MIN` or `MAX`: both are reserved words.
+  bool endpoint_value(bool lower, S &out) {
     if (lower ? at_word("MIN") : at_word("MAX")) {
-      take();
-      unbounded = true;
-      return S(m_);
+      out = take().text;
+      return true;
     }
     const Tok &tok = cur();
-    if (tok.kind == K::Number || at_punct("-")) return signed_number();
-    if (tok.kind == K::CStr) {
-      S out("\"", m_);
-      for (char c : take().text) {
-        if (c == '"') out += "\"\"";
-        else out += c;
-      }
-      out += '"';
-      return out;
+    if (at_word("MIN") || at_word("MAX"))
+      fail("MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)");
+    if (tok.kind == K::Number || (at_punct("-") && peek(1).kind != K::RealNumber)) {
+      out = signed_number();
+      return true;
     }
-    // a string returned by copy would be the global heap's: each is made in the arena
-    if (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE")) return S(take().text, m_);
-    if (tok.kind == K::Ident) return S(take().text, m_);  // a DefinedValue endpoint, printed as written
-    unrep = true;
-    return S(m_);
+    if (tok.kind == K::CStr) {
+      put_string_value(out, take().text);
+      return true;
+    }
+    if (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE")) {
+      out = take().text;
+      return true;
+    }
+    if ((tok.kind == K::Ident || tok.kind == K::TypeRef) && at_punct(".", 1))
+      fail("a constraint's value is read when it is written or named, not taken from a module or an object "
+           "(`Module.value`, `object.&field`)");
+    if (tok.kind == K::Ident) {  // a DefinedValue, printed as written
+      out = take().text;
+      return true;
+    }
+    return within_ == Within::Alphabet && at_punct("{") && cells(out);
+  }
+  // `_cells`: X.680 41.8's Quadruple or Tuple inside FROM, as the character it names; false, with nothing consumed, for
+  // braces holding anything else.
+  bool cells(S &out) {
+    std::size_t start = i_;
+    long cell[4] = {0, 0, 0, 0};
+    int count = 0;
+    take();
+    while (at_kind(K::Number) && count < 4) {
+      const S &digits = take().text;
+      cell[count] = digits.size() > 3 ? 256 : 0;  // past every cell's range
+      if (!cell[count])
+        for (char c : digits) cell[count] = cell[count] * 10 + (c - '0');
+      ++count;
+      if (!accept_punct(",")) break;
+    }
+    char32_t c;
+    if (!accept_punct("}") || !character_at(cell, count, c)) {
+      i_ = start;
+      return false;
+    }
+    S text(m_);
+    put_utf8(text, c);
+    put_string_value(out, text);
+    return true;
   }
   void skip_element() {  // to the end of the element, or the `)` or `}` closing the spec around it
     long depth = 0;
@@ -2216,7 +2387,8 @@ class Parser {
       } else if (at_punct(")") || at_punct("}")) {
         if (depth == 0) return;
         --depth;
-      } else if (depth == 0 && (at_punct("|") || at_punct("^") || at_punct(","))) {
+      } else if (depth == 0 && (at_punct("|") || at_punct("^") || at_punct(",") || at_punct("!") || at_word("UNION") ||
+                                at_word("INTERSECTION") || at_word("EXCEPT"))) {
         return;
       }
       take();
@@ -2246,6 +2418,9 @@ class Parser {
   V<Node *> nodes_;
   std::size_t i_ = 0;
   int depth_ = 0;
+  // Which constraint's elements are being read, a SIZE's or a FROM's (`Parser._within`).
+  enum class Within : std::uint8_t { None, Size, Alphabet };
+  Within within_ = Within::None;
   V<ClassInfo> classes_;
   V<S> class_names_;
   V<Node *> class_nodes_;

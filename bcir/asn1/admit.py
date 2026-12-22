@@ -19,13 +19,16 @@ version does not admit.
 What it holds a value to:
 
 * the value model every rail shares: `bool` for BOOLEAN, `int` (never `bool`) for INTEGER and
-  ENUMERATED, `float` for REAL, `BitString`, `bytes`, `codec.NULL`, `Oid`/`RelativeOid`, `str`
+  ENUMERATED, `float` or `Decimal` for REAL, `BitString`, `bytes`, `codec.NULL`, `Oid`/`RelativeOid`, `str`
   for every character string and time type, `dict` for SEQUENCE and SET, `list` for SEQUENCE
   OF and SET OF, `(alternative, value)` for CHOICE, and an open type's complete encoding as
   `bytes`;
 * X.680 §51's constraints -- single values, ranges, SIZE (characters, octets, BITS for a bit
-  string, elements for a collection), FROM, unions, intersections and extension markers -- and
-  a table-constrained field's column (`Primitive.table_values`, X.682 §10.6 b));
+  string, elements for a collection), FROM, unions, intersections, exclusions and extension
+  markers -- and a table-constrained field's column (`Primitive.table_values`, X.682 §10.6 b)).
+  An element the model does not evaluate (a PATTERN, a WITH COMPONENT) is a violation naming it
+  wherever a value turns on it; `WITH COMPONENTS` on a SEQUENCE, SET or CHOICE is not in the
+  lowered model at all, so the type checked is the one without it;
 * each character string type's repertoire (X.680 §41, Table 10) and each time type's syntax
   and calendar (§46-§47, §38's DATE, TIME-OF-DAY and DATE-TIME);
 * an enumeration's root and additions; an object identifier's first two arcs (§32.11, X.690
@@ -45,9 +48,11 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import Decimal
 
 from . import constraints as _c
 from .codec import NULL, Oid, RelativeOid
+from .pdv import reference_violation
 from .schema import (
     MAX_RECURSION,
     Asn1Type,
@@ -63,10 +68,21 @@ from .schema import (
     bracket_violation,
     flat_components,
     may_be_absent,
+    settled_bits,
 )
 from .tags import Asn1Error, Universal
 from .tlv import decode_one
-from .values import BitString, padding_set, time_violation
+from .values import (
+    BitString,
+    base10_parts,
+    duration_parts,
+    duration_text,
+    iri_violation,
+    padding_set,
+    real_violation,
+    time_violation,
+    trimmed_bits,
+)
 
 #: X.680 §41.4 Table 10, restated rather than imported: the checker is an independent reading
 #: of the standard, so an encoder's repertoire table cannot vouch for itself through it.
@@ -133,27 +149,66 @@ def _size_of(value) -> int | None:
 
 
 def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 
 
-def _admits(constraint, value) -> bool:
+def _any(answers) -> bool | None:
+    """Whether one of `answers` is yes: None when only an answer nobody has could say so."""
+    found: bool | None = False
+    for answer in answers:
+        if answer:
+            return True
+        if answer is None:
+            found = None
+    return found
+
+
+def _all(answers) -> bool | None:
+    """Whether every one of `answers` is yes, None as in `_any`."""
+    held: bool | None = True
+    for answer in answers:
+        if answer is None:
+            held = None
+        elif not answer:
+            return False
+    return held
+
+
+def _not(answer: bool | None) -> bool | None:
+    return None if answer is None else not answer
+
+
+def _admits(constraint, value) -> bool | None:
     """Whether `value` is in THIS version's value set of `constraint`: `Extensible` admits its
-    root and its additions (`known`), never everything (`permits` is the relay's question)."""
+    root and its additions (`known`), never everything (`permits` is the relay's question).
+
+    None when that turns on an element the model does not evaluate (`constraints.Unmodelled`): a
+    value inside `SIZE (1..4)` is a value of `SIZE (1..4) | PATTERN "a*"` whatever the pattern
+    says, one outside it may be, and of `SIZE (1..4) ^ PATTERN "a*"` it is the other way round."""
     if constraint is None:
         return True
     if isinstance(constraint, _c.Extensible):
-        return _admits(constraint.root, value) or (
-            constraint.additions is not None and _admits(constraint.additions, value)
+        return _any(
+            _admits(part, value)
+            for part in (constraint.root, constraint.additions)
+            if part is not None
         )
     if isinstance(constraint, _c.Union):
-        return any(_admits(part, value) for part in constraint.parts)
+        return _any(_admits(part, value) for part in constraint.parts)
     if isinstance(constraint, _c.Intersection):
-        return all(_admits(part, value) for part in constraint.parts)
+        return _all(_admits(part, value) for part in constraint.parts)
+    if isinstance(constraint, _c.Except):
+        base = constraint.base is None or _admits(constraint.base, value)
+        return _all((base, _not(_admits(constraint.excluded, value))))
+    if isinstance(constraint, _c.Unmodelled):
+        return None
     if isinstance(constraint, _c.Size):
         size = _size_of(value)
-        return size is not None and _admits(constraint.inner, size)
+        return False if size is None else _admits(constraint.inner, size)
     if isinstance(constraint, _c.PermittedAlphabet):
-        return isinstance(value, str) and all(_char_admits(constraint.inner, ch) for ch in value)
+        if not isinstance(value, str):
+            return False
+        return _all(_char_admits(constraint.inner, ch) for ch in value)
     if isinstance(constraint, _c.SingleValue):
         return _same_single(constraint.value, value)
     if isinstance(constraint, _c.RealComponents):
@@ -170,32 +225,77 @@ def _admits(constraint, value) -> bool:
     raise Asn1Error(f"no admission rule for the constraint {type(constraint).__name__}")
 
 
+def _outside(constraint, value) -> str | None:
+    """What keeps `value` from being a known value of `constraint`, None when it is one: that it is
+    outside, or that the answer is an element's this checker does not evaluate, named."""
+    answer = _admits(constraint, value)
+    if answer:
+        return None
+    if answer is None:
+        return (
+            f"within {constraint} only if {_unevaluated(constraint)} admits it, which this "
+            f"checker does not evaluate"
+        )
+    return f"outside the constraint {constraint}"
+
+
+def _unevaluated(constraint) -> str:
+    """The first element of `constraint` that has no answer here, as the module writes it."""
+    stack = [constraint]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _c.Unmodelled):
+            return node.text
+        if isinstance(node, (_c.Union, _c.Intersection)):
+            stack.extend(reversed(node.parts))
+        elif isinstance(node, _c.Extensible):
+            stack.extend(part for part in (node.additions, node.root) if part is not None)
+        elif isinstance(node, _c.Except):
+            stack.extend(part for part in (node.excluded, node.base) if part is not None)
+        elif isinstance(node, (_c.Size, _c.PermittedAlphabet)):
+            stack.append(node.inner)
+    return str(constraint)
+
+
 def _same_single(want, value) -> bool:
     if isinstance(want, bool) or isinstance(value, bool):
         return type(want) is type(value) and want == value
     if isinstance(want, (tuple, list)) and isinstance(value, (tuple, list)):
         return tuple(want) == tuple(value)
-    if isinstance(want, float) and isinstance(value, float) and math.isnan(want):
-        return math.isnan(value)
+    if isinstance(want, (float, Decimal)) and isinstance(value, (float, Decimal)):
+        return _Real(want) == _Real(value)
     return want == value
 
 
-def _char_admits(inner, ch: str) -> bool:
+def _char_admits(inner, ch: str) -> bool | None:
     """X.680 §51.7: FROM's element set is written in the parent string's notation, so a single
     value names a SET OF characters (`FROM ("ABC")`) and a range runs between two one-character
-    strings (`FROM ("A".."Z")`)."""
+    strings (`FROM ("A".."Z")`). None as in `_admits`."""
     if isinstance(inner, _c.Extensible):
-        return _char_admits(inner.root, ch) or (
-            inner.additions is not None and _char_admits(inner.additions, ch)
+        return _any(
+            _char_admits(part, ch) for part in (inner.root, inner.additions) if part is not None
         )
     if isinstance(inner, _c.Union):
-        return any(_char_admits(part, ch) for part in inner.parts)
+        return _any(_char_admits(part, ch) for part in inner.parts)
     if isinstance(inner, _c.Intersection):
-        return all(_char_admits(part, ch) for part in inner.parts)
+        return _all(_char_admits(part, ch) for part in inner.parts)
+    if isinstance(inner, _c.Except):
+        # The alphabet is the characters of the strings that are left, so excluding "Q" from
+        # "A".."Z" takes the Q away, and from "QR" takes nothing: "QR" still has it. Where a
+        # longer string is written on either side, only the strings could say.
+        base = inner.base is None or _char_admits(inner.base, ch)
+        excluded = _char_admits(inner.excluded, ch)
+        if excluded and not (_one_character(inner.base) and _one_character(inner.excluded)):
+            excluded = None
+        return _all((base, _not(excluded)))
+    if isinstance(inner, _c.Unmodelled):
+        return None
     if isinstance(inner, _c.SingleValue):
         return isinstance(inner.value, str) and ch in inner.value
     if isinstance(inner, _c.ValueRange):
         low, high = inner.lower, inner.upper
+        if low is None and high is None:
+            return True  # every value of the parent type: a contained subtype with no constraint
         if not (isinstance(low, str) and isinstance(high, str) and len(low) == len(high) == 1):
             return False
         start = ord(low) + (1 if inner.lower_open else 0)
@@ -204,6 +304,15 @@ def _char_admits(inner, ch: str) -> bool:
     if isinstance(inner, _c.Size):
         return True  # a SIZE inside FROM constrains the string, which the outer walk checks
     raise Asn1Error(f"no alphabet rule for the constraint {type(inner).__name__}")
+
+
+def _one_character(inner) -> bool:
+    """Whether every string `inner` writes has one character, so its strings are its characters."""
+    if isinstance(inner, _c.SingleValue):
+        return isinstance(inner.value, str) and len(inner.value) == 1
+    if isinstance(inner, (_c.Union, _c.Intersection)):
+        return all(_one_character(part) for part in inner.parts)
+    return isinstance(inner, _c.ValueRange) and isinstance(inner.lower, str)
 
 
 # --- the walk ----------------------------------------------------------------------------------
@@ -269,8 +378,9 @@ class _Walk:
                     self.fail(path, f"{name}: {value} is in neither its {where} (X.680 20)")
                     return
         elif u == Universal.REAL:
-            if not isinstance(value, float):
-                self.fail(path, f"{name}: a REAL value is a float, not {type(value).__name__}")
+            problem = real_violation(value)
+            if problem:
+                self.fail(path, f"{name}: {problem}")
                 return
         elif u == Universal.NULL:
             if value is not NULL:
@@ -287,6 +397,7 @@ class _Walk:
                     path, f"{name}: a padding bit is set; the value has {value.bit_length} bits"
                 )
                 return
+            value = settled_bits(kind, value)  # X.680 22.7: trailing 0 bits added or removed
         elif u == Universal.OCTET_STRING:
             if not isinstance(value, (bytes, bytearray)):
                 self.fail(
@@ -331,11 +442,16 @@ class _Walk:
             Universal.DATE,
             Universal.TIME_OF_DAY,
             Universal.DATE_TIME,
+            Universal.DURATION,
+            Universal.OID_IRI,
+            Universal.RELATIVE_OID_IRI,
         ):
+            iri = u in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI)
             if not isinstance(value, str):
-                self.fail(path, f"{name}: a time value is a str, not {type(value).__name__}")
+                what = "an IRI" if iri else "a time"
+                self.fail(path, f"{name}: {what} value is a str, not {type(value).__name__}")
                 return
-            problem = time_violation(u, value)
+            problem = iri_violation(u, value) if iri else time_violation(u, value)
             if problem:
                 self.fail(path, f"{name}: {problem}")
                 return
@@ -343,10 +459,9 @@ class _Walk:
             self.fail(path, f"{name}: UNIVERSAL {u} has no value model in this checker")
             return
         try:
-            if not _admits(kind.constraint, value):
-                self.fail(
-                    path, f"{name}: {value!r:.80} is outside the constraint {kind.constraint}"
-                )
+            outside = _outside(kind.constraint, value)
+            if outside is not None:
+                self.fail(path, f"{name}: {value!r:.80} is {outside}")
                 return
         except Asn1Error as exc:
             self.fail(path, f"{name}: {exc}")
@@ -409,9 +524,12 @@ class _Walk:
         )
         if unknown:
             self.fail(path, f"{kind.name}: unknown component(s) {unknown}")
-        violation = bracket_violation(kind.name, kind.components, value)
-        if violation:
-            self.fail(path, violation)
+        for violation in (
+            bracket_violation(kind.name, kind.components, value),
+            reference_violation(kind, value),
+        ):
+            if violation:
+                self.fail(path, violation)
         inner_context = {**context, **{k: v for k, v in value.items() if k in names}}
         for comp in components:
             if comp.name not in value:
@@ -428,10 +546,9 @@ class _Walk:
             )
             return
         try:
-            if not _admits(kind.constraint, value):
-                self.fail(
-                    path, f"{kind.name}: {len(value)} element(s) is outside {kind.constraint}"
-                )
+            outside = _outside(kind.constraint, value)
+            if outside is not None:
+                self.fail(path, f"{kind.name}: {len(value)} element(s) is {outside}")
         except Asn1Error as exc:
             self.fail(path, f"{kind.name}: {exc}")
         for index, item in enumerate(value):
@@ -525,12 +642,17 @@ def admits(kind: Asn1Type, value) -> bool:
 
 
 class _Real:
-    """A REAL in comparison form: its bits, so -0.0 differs from 0.0 and NaN equals NaN."""
+    """A REAL in comparison form: a base-2 value's bits, so -0.0 differs from 0.0 and NaN equals
+    NaN, and a base-10 one's digits, so `Decimal("1.5")` differs from 1.5 (X.680 21.5)."""
 
     __slots__ = ("key",)
 
-    def __init__(self, value: float) -> None:
-        self.key = "nan" if math.isnan(value) else float.hex(value)
+    def __init__(self, value: float | Decimal) -> None:
+        if isinstance(value, Decimal):
+            negative, digits, exponent = base10_parts(value)
+            self.key = f"{'-' if negative else ''}{digits}E{exponent}"
+        else:
+            self.key = "nan" if math.isnan(value) else float.hex(value)
 
     def __eq__(self, other) -> bool:
         return isinstance(other, _Real) and self.key == other.key
@@ -546,7 +668,9 @@ def canonical(kind: Asn1Type, value):
     """`value` in the form two decodings of one abstract value share: every absent DEFAULT
     filled in (X.680 §25.12 -- a decoder fills it, an encoder may omit it), a SET OF in a fixed
     order (X.680 §28: unordered), the `.resolved` enrichment dropped, REAL by its bits, an
-    object identifier as a plain tuple, a bit string with its padding masked."""
+    object identifier as a plain tuple, a bit string with its padding masked and, where its type
+    has a NamedBitList, without its trailing 0 bits (X.680 22.7), a DURATION in X.690 11.9.1's
+    notation."""
     return _canon(kind, value, 0)
 
 
@@ -556,17 +680,23 @@ def _canon(kind, value, depth: int):
             return value
         return _canon(kind.resolved(), value, depth + 1)
     if isinstance(kind, Primitive):
-        if isinstance(value, float):
+        if isinstance(value, (float, Decimal)):
             return _Real(value)
         if isinstance(value, BitString):
             octets = bytearray(value.octets)
             if value.unused and octets:
                 octets[-1] &= 0xFF ^ ((1 << value.unused) - 1)
+            if kind.named_bits:
+                value = trimmed_bits(BitString(bytes(octets), value.unused))
+                octets = value.octets
             return ("BIT", bytes(octets), value.unused)
         if isinstance(value, (Oid, RelativeOid)):
             return (type(value).__name__, tuple(value))
         if isinstance(value, bytearray):
             return bytes(value)
+        if kind.universal == Universal.DURATION and isinstance(value, str):
+            parts = duration_parts(value)  # `P1Y0M3D` is `P1Y3D` (X.690 11.9.1 d)
+            return value if parts is None else duration_text(parts)
         return value
     if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
         out = {}

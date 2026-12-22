@@ -130,7 +130,9 @@ class Printer {
   }
   S value(Node *v) {
     switch (v->t) {
-      case T::VInt: return S(v->a, m_);
+      case T::VInt:
+      case T::VReal:
+      case T::VSpecial: return S(v->a, m_);
       case T::VStr: return quoted(v->a);
       case T::VBool: return S(v->f ? "TRUE" : "FALSE", m_);
       case T::VNull: return S("NULL", m_);
@@ -239,7 +241,15 @@ class Printer {
         }
         out += ')';
         return out;
+      case T::CExcept:  // EXCEPT binds more tightly than any other operator and takes one element each side
+        out += '(';
+        out += c->p ? element(c->p) : S("ALL", m_);
+        out += " EXCEPT ";
+        out += element(c->q);
+        out += ')';
+        return out;
       case T::CTypeRef:
+      case T::CUnmod:
         out += '(';
         out += c->a;
         out += ')';
@@ -286,8 +296,14 @@ class Printer {
       default: return out;
     }
   }
+  // `_element`: a constraint as one Elements of a set spec, in parentheses unless it is a single element.
+  S element(Node *c) {
+    bool whole = c->t == T::CUnion || c->t == T::CInter || c->t == T::CExt || c->t == T::CExcept;
+    return whole ? cstr(c) : inner(c);
+  }
   S inner(Node *c) {
     S text = cstr(c);
+    if (c->t == T::CExcept && !c->p) return text;  // `ALL EXCEPT x` is a whole ElementSetSpec, never a part of one
     if (text.size() >= 2 && text.front() == '(' && text.back() == ')') return S(std::string_view(text).substr(1, text.size() - 2), m_);
     return text;
   }
@@ -431,8 +447,8 @@ class Printer {
   S actual(Node *a) {
     if (a->t == T::ActName || a->t == T::ActBraced) return S(a->a, m_);
     switch (a->t) {
-      case T::VInt: case T::VStr: case T::VBool: case T::VNull: case T::VBits: case T::VOid: case T::VBraced:
-      case T::VRef:
+      case T::VInt: case T::VReal: case T::VSpecial: case T::VStr: case T::VBool: case T::VNull: case T::VBits:
+      case T::VOid: case T::VBraced: case T::VRef:
         return value(a);
       default: return type(a, 1);
     }

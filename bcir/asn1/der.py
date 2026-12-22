@@ -39,7 +39,8 @@ class Violation:
         return f"X.690 {self.clause}: {self.message} (at octet {self.offset})"
 
 
-#: Types whose constructed form clause 10.2 forbids outright.
+#: Types whose constructed form clause 10.2 forbids outright: a bitstring, an octetstring and
+#: every restricted character string, which the two times defined as a VisibleString are too.
 _STRING_TAGS = frozenset(
     {
         Universal.BIT_STRING,
@@ -56,6 +57,8 @@ _STRING_TAGS = frozenset(
         Universal.UNIVERSAL_STRING,
         Universal.BMP_STRING,
         Universal.OBJECT_DESCRIPTOR,
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
     }
 )
 

@@ -20,16 +20,17 @@ at `_constraint`, where a constraint carries an encoding consequence.
 from __future__ import annotations
 
 from bcir.asn1 import constraints
+from bcir.asn1.values import character_at
 
 from . import ast
 from dataclasses import replace
 
 from .lexer import Asn1SyntaxError, Token, tokenize
 
-#: Distinguishes "this endpoint is MIN/MAX" (None) from "this form is not
-#: represented" -- conflating them would silently turn an unparsed constraint
-#: into an unbounded one, which is the same value set but a different intent.
-_UNREPRESENTABLE = object()
+#: Distinguishes "this endpoint is MIN/MAX" (None) from "a value the constraint model
+#: does not read" -- conflating them would silently turn an unread bound into an
+#: unbounded one.
+_UNREAD = object()
 
 #: X.680 Table 1 built-in types that need no extra notation to parse.
 _SIMPLE_BUILTINS = {
@@ -90,9 +91,12 @@ UNIVERSAL_RESTATABLE = {
 
 #: Reserved words that begin a value, not a type: what `parse_value` never reads as the type of
 #: an open type value (`NULL` is both, and `NULL : NULL` is read as type, then value).
+_SPECIAL_REALS = ("PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER")
 _VALUE_WORDS = frozenset(
     {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER", "CONTAINING"}
 )
+#: The lexical items that are values as they stand.
+_LITERALS = ("number", "realnumber", "cstring", "bstring", "hstring")
 
 #: X.681 Annex A and Annex B: the two "useful" information object classes. X.681 defines them,
 #: and every module may use them without importing them. Each is read by this parser from its
@@ -154,6 +158,8 @@ class Parser:
         #: object of a class `Count`, and the spelling cannot say so when the name is all
         #: capitals (`x C ::= red`), so a type already seen settles it (`_names_a_class`).
         self.types_seen: set[str] = set()
+        #: "size" or "alphabet" while the elements of a SIZE or a FROM are read, else None.
+        self._within: str | None = None
 
     # --- token plumbing ---------------------------------------------------------------
 
@@ -191,8 +197,8 @@ class Parser:
 
     def expect(self, kind: str, text: str | None = None) -> Token:
         if not self.at(kind, text):
-            want = f"{text!r}" if text else kind
-            raise self.error(f"expected {want}, found {self.current.text!r}")
+            want = f"{text!a}" if text else kind
+            raise self.error(f"expected {want}, found {self.current.text!a}")
         return self.take()
 
     def expect_punct(self, text: str) -> Token:
@@ -329,10 +335,10 @@ class Parser:
                 # type whose values are the set. It is a constrained type, and lowered as one.
                 value_type = self.parse_type()
                 self.expect_punct("::=")
-                spec = self._value_set()
-                if spec is None:
+                within = self._value_set()
+                if _component_lists_only(within):  # dropped here as `_constraint` drops it
                     return ast.TypeAssignment(name, value_type)
-                return ast.TypeAssignment(name, ast.Constrained(value_type, (spec,)))
+                return ast.TypeAssignment(name, ast.Constrained(value_type, (within,)))
             self.expect_punct("::=")
             if self.at_word("CLASS"):
                 assignment = self.parse_class(name)
@@ -349,7 +355,7 @@ class Parser:
             value_type = self.parse_type()
             self.expect_punct("::=")
             return ast.ValueAssignment(name, value_type, self.parse_value())
-        raise self.error(f"expected an assignment, found {tok.text!r}")
+        raise self.error(f"expected an assignment, found {tok.text!a}")
 
     def _names_a_class(self, name: str) -> bool:
         """X.681 §7.1: an objectclassreference has no lower-case letter. A class seen so far is
@@ -417,7 +423,7 @@ class Parser:
         """Whether the token at `offset` begins a value no information object can be (X.681 §11:
         an object is braced or a reference): a number, a string, a sign, or a value keyword."""
         tok = self.peek(offset)
-        if tok.kind in ("number", "cstring", "bstring", "hstring"):
+        if tok.kind in _LITERALS:
             return True
         if tok.kind == "punct" and tok.text == "-":
             return True
@@ -431,8 +437,7 @@ class Parser:
         )
 
     def _value_set(self):
-        """X.680 §16.7 `ValueSet ::= "{" ElementSetSpecs "}"`, as a constraint (None if the
-        model cannot represent its root)."""
+        """X.680 §16.7 `ValueSet ::= "{" ElementSetSpecs "}"`, as a constraint."""
         self.expect_punct("{")
         root = self._unions()
         extensible, additions = False, None
@@ -442,8 +447,6 @@ class Parser:
             if self.accept("punct", ","):
                 additions = self._unions()  # §49.4 AdditionalElementSetSpec
         self.expect_punct("}")
-        if root is None:
-            return None
         return constraints.Extensible(root, additions) if extensible else root
 
     def parse_assignment_body(self, name: str):
@@ -736,7 +739,7 @@ class Parser:
             else:
                 raise self.error(
                     f"object does not match the WITH SYNTAX of its class: expected "
-                    f"{token!r} (X.681 11.4/11.6)"
+                    f"{token!a} (X.681 11.4/11.6)"
                 )
             self.accept("punct", ",")
             i += 1
@@ -868,6 +871,7 @@ class Parser:
                 if not self.accept("punct", ","):
                     break
             self.expect_punct("}")
+        self._exception_spec()
         if not self.at_punct(")"):
             self.index = save
             return None
@@ -933,11 +937,8 @@ class Parser:
         # it, so it is attached to the node rather than dropped. A serial application of
         # constraints (§49.9) intersects: each one further restricts the last.
         collected = []
-        while (
-            self.at_punct("(")
-            or self.at_word("SIZE")
-            or self.at_word("WITH")
-            or self.at_word("FROM")
+        while self.at_punct("(") or (
+            (self.at_word("SIZE") or self.at_word("FROM")) and self.at_punct("(", 1)
         ):
             built = self._constraint()
             if built is not None:
@@ -961,7 +962,7 @@ class Parser:
                 return ast.Builtin(tok.text)
             if tok.text == "INTEGER":
                 self.take()
-                return ast.Builtin("INTEGER", self.parse_named_numbers())
+                return ast.Builtin("INTEGER", self.parse_named_numbers(self.parse_signed_number))
             if tok.text == "ENUMERATED":
                 self.take()
                 named, extensible, additions = self.parse_enumerations()
@@ -969,7 +970,7 @@ class Parser:
             if tok.text == "BIT":
                 self.take()
                 self.expect("reserved", "STRING")
-                return ast.Builtin("BIT STRING", self.parse_named_numbers())
+                return ast.Builtin("BIT STRING", self.parse_named_numbers(self.parse_number))
             if tok.text == "OCTET":
                 self.take()
                 self.expect("reserved", "STRING")
@@ -992,7 +993,7 @@ class Parser:
                 return self.parse_set()
             if tok.text == "CHOICE":
                 return self.parse_choice()
-            raise self.error(f"{tok.text!r} is a reserved word, not a type")
+            raise self.error(f"{tok.text!a} is a reserved word, not a type")
 
         if tok.kind == "identifier" and self.at_punct("<", 1):  # X.680 30 a SelectionType
             name = self.take().text
@@ -1039,7 +1040,7 @@ class Parser:
                 return ast.ParameterizedRef(name, self._actual_parameter_list())
             return ast.TypeRef(name)
 
-        raise self.error(f"expected a type, found {tok.text!r}")
+        raise self.error(f"expected a type, found {tok.text!a}")
 
     def _instance_of(self):
         """X.681 Annex C: `INSTANCE OF Class` is its associated type,
@@ -1111,7 +1112,7 @@ class Parser:
                 self._skip_balanced("{", "}")
                 actuals.append(ast.BracedActual(self._raw_span(start, self.index)))
             elif (
-                tok.kind in ("number", "cstring", "bstring", "hstring")
+                tok.kind in _LITERALS
                 or self.at_punct("-")
                 or (tok.kind == "reserved" and tok.text in ("TRUE", "FALSE"))
             ):
@@ -1195,6 +1196,7 @@ class Parser:
         while True:
             if self.at_punct("..."):
                 self.take()
+                self._exception_spec()
                 items.append(ast.ExtensionMarker())
             elif self.at_punct("[["):
                 items.append(self.parse_extension_group(choice))
@@ -1243,8 +1245,9 @@ class Parser:
                 default, has_default = self.parse_value(), True
         return ast.ComponentNode(name, node, optional, default, has_default)
 
-    def parse_named_numbers(self) -> tuple[ast.NamedNumber, ...]:
-        """§19.1/§22.1: an optional `{ name(number), ... }` list."""
+    def parse_named_numbers(self, number) -> tuple[ast.NamedNumber, ...]:
+        """§19.1/§22.1: an optional `{ name(number), ... }` list, `number` reading each: an
+        INTEGER's has a sign, and a named bit's has none."""
         if not self.at_punct("{"):
             return ()
         self.take()
@@ -1254,7 +1257,7 @@ class Parser:
         while True:
             item = self.expect("identifier").text
             self.expect_punct("(")
-            out.append(ast.NamedNumber(item, self.parse_signed_number()))
+            out.append(ast.NamedNumber(item, number()))
             self.expect_punct(")")
             if not self.accept("punct", ","):
                 break
@@ -1269,33 +1272,36 @@ class Parser:
         an extension item indistinguishable from a root value downstream.
         """
         self.expect_punct("{")
-        out: list[ast.NamedNumber] = []
-        additions: list[ast.NamedNumber] = []
+        out: list[tuple[str, int | None]] = []
+        additions: list[tuple[str, int | None]] = []
         extensible = False
-        next_implicit = 0
         while True:
             if self.at_punct("..."):
                 self.take()
+                self._exception_spec()
                 extensible = True
             else:
                 item = self.expect("identifier").text
+                number = None
                 if self.accept("punct", "("):
                     number = self.parse_signed_number()
                     self.expect_punct(")")
-                else:
-                    # §20.1: an item without a number takes the next unused value, counted
-                    # across the root AND the additions -- the marker does not restart it.
-                    number = next_implicit
-                (additions if extensible else out).append(ast.NamedNumber(item, number))
-                next_implicit = max((n.number for n in out + additions), default=-1) + 1
+                (additions if extensible else out).append((item, number))
             if not self.accept("punct", ","):
                 break
         self.expect_punct("}")
-        return tuple(out), extensible, tuple(additions)
+        root = _numbered(out, {n for _item, n in out if n is not None})
+        added = _numbered(additions, {n.number for n in root}, ascending=True)
+        return root, extensible, added
+
+    def parse_number(self) -> int:
+        return int(self.expect("number").text)
 
     def parse_signed_number(self) -> int:
-        negative = bool(self.accept("punct", "-"))
-        value = int(self.expect("number").text)
+        negative = self.accept("punct", "-")
+        value = self.parse_number()
+        if negative and value == 0:
+            raise self.error("-0 is no SignedNumber (X.680 19.2)", negative)
         return -value if negative else value
 
     # --- clause 17: values ------------------------------------------------------------
@@ -1319,8 +1325,14 @@ class Parser:
             except Asn1SyntaxError:
                 pass
             self.index = save
-        if tok.kind == "number" or self.at_punct("-"):
-            return ast.IntValue(self.parse_signed_number())
+        if tok.kind in ("number", "realnumber") or self.at_punct("-"):
+            # X.680 21.6 `realnumber | "-" realnumber`. A number is a realnumber too, so one is
+            # kept as the integer until the lowering knows its type; `-0` is only a REAL's.
+            sign = "-" if self.accept("punct", "-") else ""
+            if self.at("realnumber") or (sign and self.at("number") and self.current.text == "0"):
+                return ast.RealNumber(sign + self.take().text)
+            value = int(self.expect("number").text)
+            return ast.IntValue(-value if sign else value)
         if tok.kind == "cstring":
             return ast.StrValue(self.take().text)
         if tok.kind == "bstring":
@@ -1342,6 +1354,8 @@ class Parser:
             if tok.text == "NULL":
                 self.take()
                 return ast.NullValue()
+            if tok.text in _SPECIAL_REALS:
+                return ast.SpecialReal(self.take().text)
         if tok.kind == "identifier":
             if self.at_punct(":", 1):  # X.680 29.11 a CHOICE value
                 name = self.take().text
@@ -1360,7 +1374,7 @@ class Parser:
             return ast.RefValue(self.take().text)
         if self.at_punct("{"):
             return self.parse_braced_value()
-        raise self.error(f"expected a value, found {tok.text!r}")
+        raise self.error(f"expected a value, found {tok.text!a}")
 
     def parse_braced_value(self) -> ast.BracedValue:
         """`{ ... }` — recorded in EVERY reading the text admits, not resolved here.
@@ -1445,7 +1459,7 @@ class Parser:
                 else:
                     arcs.append(ast.OidArc(tok.text, None))
             else:
-                raise self.error(f"expected an object identifier arc, found {tok.text!r}", tok)
+                raise self.error(f"expected an object identifier arc, found {tok.text!a}", tok)
         self.expect_punct("}")
         return ast.OidValue(tuple(arcs))
 
@@ -1459,11 +1473,14 @@ class Parser:
         the same way regardless. It is NOT sound for OER or PER, which choose the encoding
         FROM the constraint, so they are now built.
 
-        A form this model does not represent (an inner type constraint, a pattern, a table
-        constraint) is consumed and reported as None rather than refused: it still cannot
-        change a DER encoding, and for OER an unrepresented constraint simply leaves the
-        type unconstrained — which is the SAFE direction, because the length-prefixed form
-        can carry every value the narrower form could.
+        An element whose value set this model does not evaluate (a pattern, `WITH COMPONENT`, a
+        property setting) is kept as `constraints.Unmodelled`: PER chooses the encoding from what
+        is AROUND it -- `SIZE (1..4) ^ PATTERN "a*"` is a SIZE, a union with one is nothing, and one
+        applied after `(SIZE (1..4), ...)` takes the extension bit away (X.691 10.3.20, 10.3.21) --
+        and a conforming peer reads those rules, whatever this model can evaluate. An inner type
+        constraint on a whole component list (`WITH COMPONENTS`) is None, since no type it can
+        apply to has a PER- or OER-visible constraint. Anything else is read or refused: a form
+        dropped here was a type encoded as an unconstrained one (`_constraint_element`).
 
         Two X.682 forms are modelled rather than skipped: §11's CONTAINING / ENCODED BY,
         which says what the contents octets ARE and so cannot be dropped, and §9's
@@ -1488,35 +1505,14 @@ class Parser:
             if found is not None:
                 return found
             self.index = start
-            self._consume_constraint()
-            return None
-        is_size = is_alphabet = False
         if self.at_word("SIZE"):
             self.take()
-            is_size = True
-        elif self.at_word("FROM"):
+            return constraints.Size(self._specs_within("size"))
+        if self.at_word("FROM"):
             self.take()
-            is_alphabet = True
-        elif self.at_word("WITH"):
-            self.take()
-            if self.at_word("COMPONENT") or self.at_word("COMPONENTS"):
-                self.take()
-        if not self.at_punct("("):
-            return None
-        start = self.index
-        try:
-            inner = self._element_set_specs()
-        except Asn1SyntaxError:
-            inner = None
-            self.index = start
-            self._consume_constraint()
-        if inner is None:
-            return None
-        if is_size:
-            return constraints.Size(inner)
-        if is_alphabet:
-            return constraints.PermittedAlphabet(inner)
-        return inner
+            return constraints.PermittedAlphabet(self._specs_within("alphabet"))
+        found = self._element_set_specs()
+        return None if _component_lists_only(found) else found
 
     def _real_components(self):
         """`( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a
@@ -1561,6 +1557,7 @@ class Parser:
                 continue
             break
         self.expect_punct("}")
+        self._exception_spec()
         self.expect_punct(")")
         if seen.get("base") != (2, 2):
             return None
@@ -1581,6 +1578,7 @@ class Parser:
             self.take()
             self.expect("reserved", "BY")
             encoded_by = self.parse_value()  # §11.2: an OBJECT IDENTIFIER
+        self._exception_spec()
         self.expect_punct(")")
         return ast.ContentsConstraintNode(contained, encoded_by)
 
@@ -1596,28 +1594,9 @@ class Parser:
         if self.at_punct("{"):
             self._skip_balanced("{", "}")
         raw = self._raw_span(start, self.index)
+        self._exception_spec()
         self.expect_punct(")")
         return ast.UserDefinedConstraintNode(raw)
-
-    def _consume_constraint(self) -> None:
-        """Skip a constraint this model cannot represent, refusing only §36's."""
-        depth, start = 0, self.current
-        while True:
-            if self.current.kind == "end":
-                raise self.error("unterminated constraint", start)
-            if self.at_word("CONTAINING") or self.at_word("ENCODED"):
-                raise self.error(
-                    "a CONTAINING / ENCODED BY constraint changes the contents octets "
-                    "(X.680 36), so it cannot be discarded like a value-set constraint"
-                )
-            if self.at_punct("("):
-                depth += 1
-            elif self.at_punct(")"):
-                depth -= 1
-                if depth == 0:
-                    self.take()
-                    return
-            self.take()
 
     def _element_set_specs(self):
         """§49.4 `RootElementSetSpec [ "," "..." [ "," AdditionalElementSetSpec ] ]`."""
@@ -1637,10 +1616,36 @@ class Parser:
                 # §8.2.2 g), and kept, so the model, the printer and every structural key built
                 # from the constraint tell `(0..7, ..., 8..255)` from `(0..7, ...)`.
                 additions = self._unions()
+        self._exception_spec()
         self.expect_punct(")")
-        if root is None:
-            return None
         return constraints.Extensible(root, additions) if extensible else root
+
+    def _exception_spec(self) -> None:
+        """X.680 53 `ExceptionSpec ::= "!" ExceptionIdentification | empty`, which a constraint or
+        an extension marker ends with: a number, a value, or `Type : Value` telling the
+        application what to do on an error. It restricts no value and no encoding sees it, so it
+        is read and not kept; inside a constraint it used to take the constraint away with it."""
+        if not self.accept("punct", "!"):
+            return
+        if self.at("number") or self.at_punct("-"):
+            self.parse_signed_number()
+        elif self.at("identifier") and not self.at_punct("<", 1):
+            self.take()
+        elif self.at("typereference") and self.at_punct(".", 1) and self.at("identifier", offset=2):
+            self.index += 3  # §14.6 `modulereference.valuereference`
+        else:
+            self.parse_type()
+            self.expect_punct(":")
+            self.parse_value()
+
+    def _specs_within(self, what: str):
+        """The element set specs of a SIZE ("size") or a FROM ("alphabet"), whose every element
+        decides octets: one this model does not read is refused there, never kept unread."""
+        outer, self._within = self._within, what
+        try:
+            return self._element_set_specs()
+        finally:
+            self._within = outer
 
     def _unions(self):
         """§49.6 `A | B`, spelled `|` or `UNION`."""
@@ -1648,69 +1653,104 @@ class Parser:
         while self.at_punct("|") or self.at_word("UNION"):
             self.take()
             parts.append(self._intersections())
-        if any(part is None for part in parts):
-            return None
         return parts[0] if len(parts) == 1 else constraints.Union(tuple(parts))
 
     def _intersections(self):
-        """§49.7 `A ^ B`, spelled `^` or `INTERSECTION`; §49.8 `EXCEPT`."""
-        parts = [self._constraint_element()]
+        """§49.7 `A ^ B`, spelled `^` or `INTERSECTION`."""
+        parts = [self._exclusion()]
         while self.at_punct("^") or self.at_word("INTERSECTION"):
             self.take()
-            parts.append(self._constraint_element())
-        if self.at_word("EXCEPT"):
-            # §49.8 removes values. The encoder must not narrow on the strength of an
-            # EXCEPT: the remaining set is a subset, so the bounds it would compute could
-            # exclude a value the parent still permits. Report unrepresentable.
-            self.take()
-            self._constraint_element()
-            return None
-        if any(part is None for part in parts):
-            return None
+            parts.append(self._exclusion())
         return parts[0] if len(parts) == 1 else constraints.Intersection(tuple(parts))
 
+    def _exclusion(self):
+        """§49.8 `A EXCEPT B`, and `ALL EXCEPT B`: one element each side, bound more tightly than
+        `^`, so `A ^ B EXCEPT C ^ D` excludes C from B alone. It used to end the whole
+        intersection and make it unrepresentable, and `A EXCEPT B ^ C` did not parse at all."""
+        if self.at_word("ALL"):
+            self.take()
+            if not self.at_word("EXCEPT"):
+                raise self.error("ALL is a subtype element only in ALL EXCEPT (X.680 50.8)")
+            base = None
+        else:
+            base = self._constraint_element()
+            if not self.at_word("EXCEPT"):
+                return base
+        self.take()
+        return constraints.Except(base, self._constraint_element())
+
     def _constraint_element(self):
-        """§51 SubtypeElements, restricted to the forms this model represents."""
+        """§51 SubtypeElements: read, kept as `Unmodelled`, or refused.
+
+        Kept is what no encoding rule sees whatever it holds: a pattern, an inner type constraint,
+        a property setting, a table (`({Set})`), and a value written in braces, quotes and B or H,
+        or as a real number, a NULL or a CHOICE value, since a single value restricts nothing PER
+        or OER sees outside an INTEGER (X.691 10.3.17). Refused is what would decide octets and is
+        not read: a value named through a module or an object, and anything unread inside SIZE or
+        FROM."""
         if self.at_punct("("):  # a parenthesised element set
             return self._element_set_specs()
         if self.at_word("SIZE"):
             self.take()
-            inner = self._element_set_specs()
-            return None if inner is None else constraints.Size(inner)
+            return constraints.Size(self._specs_within("size"))
         if self.at_word("FROM"):
             self.take()
-            inner = self._element_set_specs()
-            return None if inner is None else constraints.PermittedAlphabet(inner)
-        if self.at_word("INCLUDES") and self.at("typereference", offset=1):
+            return constraints.PermittedAlphabet(self._specs_within("alphabet"))
+        if self.at_word("WITH") or self.at_word("PATTERN") or self.at_word("SETTINGS"):
+            return self._unread(self.index)
+        if self.at_word("INCLUDES"):
             self.take()  # §51.3 `INCLUDES Type`: the same element as a bare `Type`
-        if self.at("typereference") and not self.at_punct(".", 1) and not self.at_punct("{", 1):
-            # §51.3 a ContainedSubtype by name: every value of that type. Resolved against
-            # the type's own constraint in the lowering; dropping it was the old answer.
-            return constraints.TypeReference(self.take().text)
+            return self._contained_type()
+        tok = self.current
         if (
-            self.at_word("ALL")
-            or self.at_word("WITH")
-            or self.at_word("PATTERN")
-            or self.at_word("SETTINGS")
-            or self.at_word("INCLUDES")
+            tok.kind == "typereference"
+            and not (self.at_punct(".", 1) and self.at("identifier", offset=2))
+        ) or (
+            tok.kind == "reserved"
+            and tok.text not in _VALUE_WORDS
+            and tok.text not in ("NULL", "MIN", "MAX")
         ):
-            self._skip_element()
-            return None
+            return self._contained_type()
+        start = self.index
         low = self._endpoint_value(lower=True)
-        if low is _UNREPRESENTABLE:
-            self._skip_element()
-            return None
+        if low is _UNREAD:
+            return self._unread(start)
         lower_open = bool(self.accept("punct", "<"))
         if not self.at_punct(".."):
-            if lower_open or low is None:  # `v <` with no range, or MIN alone, is no form
-                return None
+            if lower_open or low is None:
+                raise self.error(
+                    "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
+                )
+            if self.at_punct(":"):  # `identifier : Value`
+                return self._unread(start)
             return constraints.SingleValue(low)
         self.take()
         upper_open = bool(self.accept("punct", "<"))
         high = self._endpoint_value(lower=False)
-        if high is _UNREPRESENTABLE:
-            return None
+        if high is _UNREAD:
+            return self._unread(start)
         return constraints.ValueRange(low, high, lower_open, upper_open)
+
+    def _contained_type(self):
+        """§51.3 a ContainedSubtype, every value of the type, or on an open type §51.6's
+        TypeConstraint: the type by its name, or by its text when it is written in place
+        (`IA5String`, `INTEGER (0..3)`, `Module.Type`). Only the lowering knows the type
+        constrained, so it reads the one as the other."""
+        start = self.index
+        self.parse_type()
+        return constraints.TypeReference(self._raw_span(start, self.index))
+
+    def _unread(self, start: int):
+        """The element that begins at token `start`, kept as its text (`constraints.Unmodelled`)."""
+        self.index = start
+        tok = self.current
+        self._skip_element()
+        if self.index == start:
+            raise self.error(f"expected a subtype element, found {tok.text!a}", tok)
+        if self._within:
+            of = "SIZE" if self._within == "size" else "a permitted alphabet"
+            raise self.error(f"{of} holds an element this compiler does not read (X.680 51)", tok)
+        return constraints.Unmodelled(self._raw_span(start, self.index))
 
     def _endpoint_value(self, lower: bool):
         """§51.4.4 `Value | MIN` / `Value | MAX`; None is the unbounded endpoint."""
@@ -1718,7 +1758,9 @@ class Parser:
             self.take()
             return None
         tok = self.current
-        if tok.kind == "number" or self.at_punct("-"):
+        if self.at_word("MIN") or self.at_word("MAX"):
+            raise self.error("MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)")
+        if tok.kind == "number" or (self.at_punct("-") and self.peek(1).kind != "realnumber"):
             return self.parse_signed_number()
         if tok.kind == "cstring":
             self.take()
@@ -1726,6 +1768,12 @@ class Parser:
         if tok.kind == "reserved" and tok.text in ("TRUE", "FALSE"):
             self.take()
             return tok.text == "TRUE"
+        if tok.kind in ("identifier", "typereference") and self.at_punct(".", 1):
+            raise self.error(
+                "a constraint's value is read when it is written or named, not taken from a module "
+                "or an object (`Module.value`, `object.&field`)",
+                tok,
+            )
         if tok.kind == "identifier":
             # §51: an endpoint may be a DefinedValue -- `(0..ub)`, `SIZE (1..ub-name)`.
             # What `ub` denotes (a module value, an imported one, a dummy an instantiation
@@ -1733,13 +1781,30 @@ class Parser:
             # answer, and under PER and OER it changed the octets.
             self.take()
             return constraints.ValueReference(tok.text)
-        return _UNREPRESENTABLE
+        if self._within == "alphabet" and self.at_punct("{"):
+            return self._cells()
+        return _UNREAD
+
+    def _cells(self):
+        """§41.8 a Quadruple `{group, plane, row, cell}` or Tuple `{column, row}` inside FROM: the
+        character it names, or `_UNREAD` when the braces hold anything else."""
+        start, cells = self.index, []
+        self.take()
+        while self.at("number") and len(cells) < 4:
+            cells.append(int(self.take().text))
+            if not self.accept("punct", ","):
+                break
+        found = character_at(tuple(cells)) if self.accept("punct", "}") else None
+        if found is None:
+            self.index = start
+            return _UNREAD
+        return found
 
     def _skip_element(self) -> None:
         """Consume one element of a set spec whose form this model does not represent: to the `|`,
-        `^` or `,` that ends it, or the `)` or `}` that closes the spec around it, past whatever
-        nests inside it. A value set's spec is braced (X.680 16.7), and counting parentheses alone
-        ran `{ ALL EXCEPT 1 }` past its brace to the end of the module."""
+        `^`, `,`, `!` or operator word that ends it, or the `)` or `}` that closes the spec around
+        it, past whatever nests inside it. A value set's spec is braced (X.680 16.7), and counting
+        parentheses alone ran `{ ALL EXCEPT 1 }` past its brace to the end of the module."""
         depth = 0
         while self.current.kind != "end":
             if self.at_punct("(") or self.at_punct("{"):
@@ -1748,7 +1813,15 @@ class Parser:
                 if depth == 0:
                     return
                 depth -= 1
-            elif depth == 0 and (self.at_punct("|") or self.at_punct("^") or self.at_punct(",")):
+            elif depth == 0 and (
+                self.at_punct("|")
+                or self.at_punct("^")
+                or self.at_punct(",")
+                or self.at_punct("!")
+                or self.at_word("UNION")
+                or self.at_word("INTERSECTION")
+                or self.at_word("EXCEPT")
+            ):
                 return
             self.take()
 
@@ -1764,6 +1837,46 @@ class Parser:
                     return
             self.take()
         raise self.error(f"unterminated {opener}")
+
+
+def _numbered(items, taken: set[int], ascending: bool = False) -> tuple[ast.NamedNumber, ...]:
+    """X.680 20's values for the enumeration items written without one. In the root they are the
+    integers from 0 up that no item of the root names, in the order written: `{a(1), b, c}` has
+    b 0 and c 2. After the marker (`ascending`) each is the smallest that the root does not have
+    and that is above every addition before it: `{a, z(25), ..., d}` has d 1."""
+    out = []
+    free = 0
+    for item, number in items:
+        if number is None:
+            while free in taken:
+                free += 1
+            number = free
+            free += 1
+        elif ascending:
+            free = max(free, number + 1)
+        out.append(ast.NamedNumber(item, number))
+    return tuple(out)
+
+
+def _component_lists_only(constraint) -> bool:
+    """Whether every element of `constraint` is an inner type constraint on a component list
+    (`WITH COMPONENTS { ... }`). Only a SEQUENCE, SET, CHOICE, REAL and the types defined as
+    one take it, and no constraint on those is PER- or OER-visible (X.691 10.3.14, 10.3.18), so it
+    says nothing about an encoding -- not even that an earlier constraint's extensibility is
+    gone, since those types' own markers outlive any constraint (10.3.22)."""
+    if isinstance(constraint, constraints.Unmodelled):
+        return constraint.text.startswith("WITH COMPONENTS")
+    if isinstance(constraint, (constraints.Union, constraints.Intersection)):
+        return all(_component_lists_only(part) for part in constraint.parts)
+    if isinstance(constraint, constraints.Extensible):
+        return _component_lists_only(constraint.root) and (
+            constraint.additions is None or _component_lists_only(constraint.additions)
+        )
+    if isinstance(constraint, constraints.Except):
+        return (constraint.base is None or _component_lists_only(constraint.base)) and (
+            _component_lists_only(constraint.excluded)
+        )
+    return False
 
 
 def render_tokens(tokens) -> str:
@@ -1789,7 +1902,7 @@ def parse_module(text: str, source: str = "<asn1>") -> ast.ModuleNode:
     parser = Parser(text, source)
     module = parser.parse_module()
     if parser.current.kind != "end":
-        raise parser.error(f"unexpected {parser.current.text!r} after END")
+        raise parser.error(f"unexpected {parser.current.text!a} after END")
     return module
 
 

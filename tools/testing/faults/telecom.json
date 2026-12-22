@@ -170,8 +170,8 @@
   },
   {
    "label": "TC-23 a SEQUENCE OF's count inside the root after the bit",
-   "old": "                + f\"      if ({self._inside_root(c, n)}) return P_E_MALFORMED;\\n    }} else {{\\n\"\n",
-   "new": "                + \"    } else {\\n\"\n",
+   "old": "            inside = f\"  if ({self._inside_root(c, n)}) return P_E_MALFORMED;\\n\"\n",
+   "new": "            inside = \"\"\n",
    "expects": "test_an_extensible_size_is_the_oracles_inside_and_outside_its_root",
    "path": "bcir/asn1/cgen.py"
   },

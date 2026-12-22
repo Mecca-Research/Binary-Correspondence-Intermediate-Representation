@@ -12,7 +12,10 @@ extent — exactly the information a cost model needs to price a decode.
 
 WHAT IS MODELLED. The set-arithmetic core of clause 51: single values, value ranges with
 open endpoints and MIN/MAX, SIZE, FROM (permitted alphabet), and the UNION /
-INTERSECTION / EXCEPT composition of clause 49. Table and component-relation constraints
+INTERSECTION / EXCEPT composition of clause 49. An element whose value set the model does not
+evaluate (PATTERN, an inner type constraint, a property setting) is kept as `Unmodelled`, its
+text with it: X.691 10.3.20 and 10.3.21 say what one does to the constraint around it, and that
+is an encoding decision even where the element is not. Table and component-relation constraints
 (X.682 §10) are not here — they select a *type*, not a value set, and belong with the
 open type in phase F.
 
@@ -27,14 +30,61 @@ encodes as though it had no bounds. `effective_value_constraint` therefore retur
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
+from functools import reduce
 
-from .tags import Asn1Error
+from .tags import Asn1Error, Universal
+from .values import base2_parts, char_admitted, first_and_last, real_notation
 
 #: An effective constraint: (lower, upper), where None means "no finite bound".
 Bounds = tuple[int | None, int | None]
 
 #: The empty bound pair, meaning "unconstrained as far as the encoding is concerned".
 UNBOUNDED: Bounds = (None, None)
+
+#: A set of integers: closed ranges, ascending, none touching the next, None for no end on that
+#: side; `()` is the empty set. Set arithmetic is done on these and an encoding's bounds are taken
+#: at the end, because the bounds PER counts from are themselves permitted values (X.691 3.7.7, and
+#: B.2.3.8 for sizes). Intersecting the bounds of each side made `(3 | 7..10) ^ 4..9` the range
+#: 4..9, three bits, where its values are 7, 8 and 9 and take two.
+Ranges = tuple[Bounds, ...]
+
+EVERY: Ranges = (UNBOUNDED,)
+
+
+def _either(sets) -> Ranges:
+    """The integers in any of `sets`."""
+    ranges = sorted((r for one in sets for r in one), key=lambda r: (r[0] is not None, r[0] or 0))
+    found: list[Bounds] = []
+    for low, high in ranges:
+        if found and (found[-1][1] is None or low is None or low <= found[-1][1] + 1):
+            start, stop = found[-1]
+            found[-1] = (start, None if stop is None or high is None else max(stop, high))
+        else:
+            found.append((low, high))
+    return tuple(found)
+
+
+def _both(a: Ranges, b: Ranges) -> Ranges:
+    """The integers in `a` and in `b`."""
+    found: list[Bounds] = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        (a_low, a_high), (b_low, b_high) = a[i], b[j]
+        low = b_low if a_low is None else a_low if b_low is None else max(a_low, b_low)
+        high = b_high if a_high is None else a_high if b_high is None else min(a_high, b_high)
+        if low is None or high is None or low <= high:
+            found.append((low, high))
+        if a_high is not None and (b_high is None or a_high < b_high):
+            i += 1
+        else:
+            j += 1
+    return tuple(found)
+
+
+def _hull(ranges: Ranges) -> Bounds:
+    """The smallest range holding all of `ranges`: for the empty set 1..0, which holds nothing."""
+    return (ranges[0][0], ranges[-1][1]) if ranges else (1, 0)
 
 
 @dataclass(frozen=True)
@@ -64,13 +114,21 @@ class ValueReference:
 class Constraint:
     """Base of the constraint model. Subclasses describe a set of permitted values."""
 
-    def value_bounds(self) -> Bounds:  # pragma: no cover - abstract
+    def values(self) -> Ranges:
+        """The integers this constraint leaves a value, by what OER sees of it."""
+        return EVERY
+
+    def sizes(self) -> Ranges:
+        """The lengths this constraint leaves a value, by what OER sees of it."""
+        return EVERY
+
+    def value_bounds(self) -> Bounds:
         """The (lower, upper) integer bounds this constraint imposes on a value."""
-        raise NotImplementedError
+        return _hull(self.values())
 
     def size_bounds(self) -> Bounds:
         """The (lower, upper) bounds this constraint imposes on a value's SIZE."""
-        return UNBOUNDED
+        return _hull(self.sizes())
 
     def alphabet(self) -> frozenset[str] | None:
         """The permitted characters, or None when the constraint does not restrict them."""
@@ -82,7 +140,8 @@ class Constraint:
 
 @dataclass(frozen=True)
 class TypeReference(Constraint):
-    """§51.3 a ContainedSubtype written by name: `INTEGER (Small ^ 0..3)`, `(INCLUDES Small)`.
+    """§51.3 a ContainedSubtype: `INTEGER (Small ^ 0..3)`, `(INCLUDES Small)`, or a type written in
+    place, `GeneralString (IA5String)`, whose text is then the name.
 
     The element is every value of the named type, which only the front end can look up; it
     is replaced by that type's own constraint before the constraint is attached, and refused
@@ -91,14 +150,14 @@ class TypeReference(Constraint):
 
     name: str
 
-    def value_bounds(self) -> Bounds:  # pragma: no cover - never attached unresolved
-        raise Asn1Error(f"contained subtype {self.name!r} was never resolved")
+    def values(self) -> Ranges:  # pragma: no cover - never attached unresolved
+        raise Asn1Error(f"contained subtype {self.name!a} was never resolved")
 
-    def size_bounds(self) -> Bounds:  # pragma: no cover - never attached unresolved
-        raise Asn1Error(f"contained subtype {self.name!r} was never resolved")
+    def sizes(self) -> Ranges:  # pragma: no cover - never attached unresolved
+        raise Asn1Error(f"contained subtype {self.name!a} was never resolved")
 
     def permits(self, value) -> bool:  # pragma: no cover - never attached unresolved
-        raise Asn1Error(f"contained subtype {self.name!r} was never resolved")
+        raise Asn1Error(f"contained subtype {self.name!a} was never resolved")
 
     def __str__(self) -> str:
         return f"({self.name})"
@@ -110,10 +169,10 @@ class SingleValue(Constraint):
 
     value: object
 
-    def value_bounds(self) -> Bounds:
+    def values(self) -> Ranges:
         if isinstance(self.value, bool) or not isinstance(self.value, int):
-            return UNBOUNDED
-        return (self.value, self.value)
+            return EVERY
+        return ((self.value, self.value),)
 
     def permits(self, value) -> bool:
         return value == self.value
@@ -128,7 +187,7 @@ class ValueRange(Constraint):
 
     `None` is MIN/MAX — an unspecified endpoint, which §51.4.4 says extends as far as the
     parent type allows. The `*_open` flags are the `<` of §51.4.3: `(0<..255)` excludes 0.
-    They are normalized away by `value_bounds`, because for an integer an open endpoint is
+    They are normalized away by `values`, because for an integer an open endpoint is
     just the adjacent closed one, and the encoding only ever sees the closed form.
     """
 
@@ -137,16 +196,15 @@ class ValueRange(Constraint):
     lower_open: bool = False
     upper_open: bool = False
 
-    def value_bounds(self) -> Bounds:
+    def values(self) -> Ranges:
         low = None if self.lower is None else self.lower + (1 if self.lower_open else 0)
         high = None if self.upper is None else self.upper - (1 if self.upper_open else 0)
-        return (low, high)
+        return ((low, high),) if low is None or high is None or low <= high else ()
 
     def permits(self, value) -> bool:
         if isinstance(value, bool) or not isinstance(value, int):
             return False
-        low, high = self.value_bounds()
-        return (low is None or value >= low) and (high is None or value <= high)
+        return any(_within(bounds, value) for bounds in self.values())
 
     def __str__(self) -> str:
         low = "MIN" if self.lower is None else _render(self.lower)
@@ -159,17 +217,14 @@ class Size(Constraint):
     """§51.5 `SIZE (1..64)` — a constraint on the value's length, not its value.
 
     §51.5.2 limits it to bit string, octet string, character string, SET OF and
-    SEQUENCE OF types, which is why it reports through `size_bounds` and leaves
-    `value_bounds` unconstrained: a SIZE says nothing about what the elements are.
+    SEQUENCE OF types, which is why it reports through `sizes` and leaves
+    `values` unconstrained: a SIZE says nothing about what the elements are.
     """
 
     inner: Constraint
 
-    def value_bounds(self) -> Bounds:
-        return UNBOUNDED
-
-    def size_bounds(self) -> Bounds:
-        return self.inner.value_bounds()
+    def sizes(self) -> Ranges:
+        return self.inner.values()
 
     def permits(self, value) -> bool:
         try:
@@ -211,16 +266,17 @@ class Union(Constraint):
     The effective bounds of a union are the SMALLEST RANGE THAT INCLUDES BOTH (X.696
     §8.2.7's "least permitted value" / "greatest permitted value"), not the union of the
     two ranges: an encoding is a single field width, so `(0..3 | 100..103)` is encoded as
-    `0..103`. Holes in the value set are the verifier's business, not the encoder's.
+    `0..103`. The hole is kept until the bounds are taken: `(0..3 | 100..103) ^ 50..200` is
+    `100..103`, not `50..103`.
     """
 
     parts: tuple[Constraint, ...]
 
-    def value_bounds(self) -> Bounds:
-        return _span(part.value_bounds() for part in self.parts)
+    def values(self) -> Ranges:
+        return _either(part.values() for part in self.parts)
 
-    def size_bounds(self) -> Bounds:
-        return _span(part.size_bounds() for part in self.parts)
+    def sizes(self) -> Ranges:
+        return _either(part.sizes() for part in self.parts)
 
     def alphabet(self) -> frozenset[str] | None:
         found = [part.alphabet() for part in self.parts]
@@ -237,29 +293,15 @@ class Union(Constraint):
 
 @dataclass(frozen=True)
 class Intersection(Constraint):
-    """§49.7 `A ^ B` — the intersection, whose bounds are the tighter of each side."""
+    """§49.7 `A ^ B` — the values both sides hold."""
 
     parts: tuple[Constraint, ...]
 
-    def value_bounds(self) -> Bounds:
-        low, high = UNBOUNDED
-        for part in self.parts:
-            part_low, part_high = part.value_bounds()
-            low = part_low if low is None else (low if part_low is None else max(low, part_low))
-            high = (
-                part_high if high is None else (high if part_high is None else min(high, part_high))
-            )
-        return (low, high)
+    def values(self) -> Ranges:
+        return reduce(_both, (part.values() for part in self.parts), EVERY)
 
-    def size_bounds(self) -> Bounds:
-        low, high = UNBOUNDED
-        for part in self.parts:
-            part_low, part_high = part.size_bounds()
-            low = part_low if low is None else (low if part_low is None else max(low, part_low))
-            high = (
-                part_high if high is None else (high if part_high is None else min(high, part_high))
-            )
-        return (low, high)
+    def sizes(self) -> Ranges:
+        return reduce(_both, (part.sizes() for part in self.parts), EVERY)
 
     def alphabet(self) -> frozenset[str] | None:
         found = [part.alphabet() for part in self.parts if part.alphabet() is not None]
@@ -286,7 +328,7 @@ class Extensible(Constraint):
     makes an extensible subtype constraint **not OER-visible**: the marker says the value
     set may grow in a later version, so an encoder that sized the field from today's
     bounds would emit octets a future peer cannot read. The type therefore encodes as if
-    unbounded, and `value_bounds`/`size_bounds` say so.
+    unbounded, and `values`/`sizes`, which this class leaves alone, say so.
 
     `root` is kept because it is still the value set a *verifier* should check today —
     only the ENCODER has to ignore it — and `additions` for the same reason: this version's
@@ -301,15 +343,6 @@ class Extensible(Constraint):
     #: parser used to drop it, so `(0..7, ..., 8..255)` and `(0..7, ...)` were one constraint
     #: to the model, its printer and every structural key built from it.
     additions: Constraint | None = None
-
-    def value_bounds(self) -> Bounds:
-        return UNBOUNDED  # X.696 8.2.2 g)
-
-    def size_bounds(self) -> Bounds:
-        return UNBOUNDED  # X.696 8.2.2 g)
-
-    def alphabet(self) -> frozenset[str] | None:
-        return None  # X.696 8.2.2 g)
 
     def permits(self, value) -> bool:
         # The relay posture (docs/BCIR_LANGREF.md §17.3): an extensible constraint admits its
@@ -333,6 +366,73 @@ class Extensible(Constraint):
 
 
 @dataclass(frozen=True)
+class Except(Constraint):
+    """§50.8 `A EXCEPT B`, and `ALL EXCEPT B` where `base` is None.
+
+    Every encoding rule reads it as `A`: "the EXCEPT and the following value set is completely
+    ignored" (X.691 10.3.21), so `INTEGER (0..255 EXCEPT 128)` is eight bits, whichever side of a
+    protocol wrote it. The parser used to call the whole constraint unrepresentable and leave the
+    type unconstrained, which no conforming peer reads. The value set is `A` without `B`, which
+    `permits` answers wherever the model evaluates `B`."""
+
+    base: Constraint | None
+    excluded: Constraint
+
+    def values(self) -> Ranges:
+        return EVERY if self.base is None else self.base.values()
+
+    def sizes(self) -> Ranges:
+        return EVERY if self.base is None else self.base.sizes()
+
+    def alphabet(self) -> frozenset[str] | None:
+        return None if self.base is None else self.base.alphabet()
+
+    def permits(self, value) -> bool:
+        if self.base is not None and not self.base.permits(value):
+            return False
+        return not is_modelled(self.excluded) or not self.excluded.permits(value)
+
+    def __str__(self) -> str:
+        base = "ALL" if self.base is None else _element(self.base)
+        return f"({base} EXCEPT {_element(self.excluded)})"
+
+
+@dataclass(frozen=True)
+class Unmodelled(Constraint):
+    """A subtype element, or a whole constraint, whose value set this model does not evaluate, as
+    its normalized text: `PATTERN "a*"`, `WITH COMPONENTS { ... }`, `SETTINGS "..."`, a lone MIN.
+
+    It bounds nothing and admits every value (nothing here can say it does not). What it is kept
+    for is what it does to its neighbours. In X.691's terms it is not PER-visible, so a union with
+    one is not visible at all, an intersection is its other parts, `(V, ..., I)` is not visible
+    (10.3.21, B.2.2.10), and applied after an extensible constraint it removes that one's
+    extensibility (10.3.20) -- all of which the parser lost by dropping it."""
+
+    text: str
+
+    def permits(self, value) -> bool:
+        return True
+
+    def __str__(self) -> str:
+        return f"({self.text})"
+
+
+def is_modelled(constraint: Constraint | None) -> bool:
+    """Whether every element of `constraint` is one this model evaluates."""
+    if isinstance(constraint, Unmodelled):
+        return False
+    if isinstance(constraint, (Size, PermittedAlphabet)):
+        return is_modelled(constraint.inner)
+    if isinstance(constraint, (Union, Intersection)):
+        return all(is_modelled(part) for part in constraint.parts)
+    if isinstance(constraint, Extensible):
+        return is_modelled(constraint.root) and is_modelled(constraint.additions)
+    if isinstance(constraint, Except):
+        return is_modelled(constraint.base) and is_modelled(constraint.excluded)
+    return True
+
+
+@dataclass(frozen=True)
 class RealComponents(Constraint):
     """§51.8's inner subtype constraint on REAL: `REAL (WITH COMPONENTS { mantissa (a..b),
     base (2), exponent (c..d) })`, read through REAL's associated type (X.680 §21.5:
@@ -353,9 +453,6 @@ class RealComponents(Constraint):
 
     mantissa: Bounds = UNBOUNDED
     exponent: Bounds = UNBOUNDED
-
-    def value_bounds(self) -> Bounds:
-        return UNBOUNDED
 
     def permits(self, value) -> bool:
         return real_components_admit(self.mantissa, self.exponent, value)
@@ -392,11 +489,7 @@ def real_components_admit(mantissa: Bounds, exponent: Bounds, value) -> bool:
             return False  # minus zero is a special value (X.680 §21.5), not a SEQUENCE value
         low, high = exponent
         return _within(mantissa, 0) and (low is None or high is None or low <= high)
-    fraction, e = math.frexp(abs(value))
-    m0, e0 = int(fraction * (1 << 53)), e - 53
-    while not m0 & 1:
-        m0 >>= 1
-        e0 += 1
+    _negative, m0, e0 = base2_parts(value)
     low_e, high_e = exponent
     k = 0 if high_e is None else max(0, e0 - high_e)
     if low_e is not None and e0 - k < low_e:
@@ -459,51 +552,90 @@ def ieee_width(constraint: Constraint | None) -> int | None:
     return best
 
 
-def _root_bounds(constraint: Constraint, dimension: str) -> tuple[Bounds, bool]:
-    """The EXTENSION ROOT's bounds along `dimension`, and whether a marker was found.
+@dataclass(frozen=True)
+class _Seen:
+    """What PER sees of a constraint along one dimension: what the extension root holds, whether a
+    marker makes the type extensible, whether the constraint is PER-visible at all, and whether a
+    SIZE is part of what is."""
 
-    `value_bounds`/`size_bounds` deliberately collapse an extensible constraint to
-    UNBOUNDED, because X.696 §8.2.2 g) makes such a constraint invisible to OER: the marker
-    says the value set may grow, so an encoder that sized a field from today's bounds would
-    emit octets a future peer could not read.
+    held: Ranges = EVERY
+    extensible: bool = False
+    visible: bool = True
+    sized: bool = False
+
+
+_INVISIBLE = _Seen(visible=False)
+
+
+def _per_seen(constraint: Constraint | None, dimension: str) -> _Seen:
+    """`constraint` as PER sees it, by X.691 10.3 and the algebra of its Annex B.2.
+
+    `values`/`sizes` deliberately collapse an extensible constraint to EVERY, because
+    X.696 §8.2.2 g) makes such a constraint invisible to OER: the marker says the value set may
+    grow, so an encoder that sized a field from today's bounds would emit octets a future peer
+    could not read.
 
     PER makes the opposite choice and needs both halves. X.691 §13.1/§17.3/§20.4/§30.4 all
     have the same shape: emit ONE bit saying whether the value falls inside the extension
     root, then encode it against the ROOT's bounds if it does and unconstrained if it does
     not. So a PER encoder needs the root bounds that OER discards, plus the flag -- and
-    collapsing to UNBOUNDED would silently cost every constrained field its width.
+    collapsing to EVERY would silently cost every constrained field its width.
 
-    The walk descends through Union/Intersection because the marker is usually nested:
-    `SIZE(8, ..., 9..20)` inside `FROM("0".."9") ^ SIZE(...)` is an extensible size sitting
-    beside a non-extensible alphabet, and §10.3.21 keeps the intersection PER-visible.
-    """
+    Which elements count is where the two dimensions differ. An INTEGER's single values and
+    ranges are visible (10.3.18). Along "size" only SIZE and FROM are: a single value of a string
+    type is not (10.3.17), nor is an element the model cannot evaluate. Then, V for visible and I
+    for not (B.2.2.10): `V | I` is I, `V ^ I` is V, `V EXCEPT x` is V and `I EXCEPT x` I,
+    `(V, ..., I)` and `(I, ..., V)` are I. An extensible permitted alphabet is no constraint at all
+    (10.3.11), and hides no SIZE beside it (B.2.2.13): but where it is all there is, the type is
+    unconstrained and not extensible (B.2.2.3), with no bit for its marker."""
+    if constraint is None:
+        return _INVISIBLE
     if isinstance(constraint, Extensible):
-        inner, _ = _root_bounds(constraint.root, dimension)
-        return inner, True
+        root = _per_seen(constraint.root, dimension)
+        if not root.visible:
+            return _INVISIBLE
+        if constraint.additions is not None:
+            if not _per_seen(constraint.additions, dimension).visible:
+                return _INVISIBLE
+        if dimension == "size" and not root.sized:
+            return _INVISIBLE  # a permitted alphabet and a marker
+        return _Seen(root.held, True, True, root.sized)
     if isinstance(constraint, Size):
-        # SIZE crosses dimensions: its SIZE bounds are its inner constraint's VALUE bounds
-        # (`size_bounds` delegates exactly so). The extension marker in `SIZE(8, ..., 9..20)`
+        # SIZE crosses dimensions: its sizes are its inner constraint's VALUES (`sizes`
+        # delegates exactly so). The extension marker in `SIZE(8, ..., 9..20)`
         # sits on that inner constraint, so a walk that does not cross here never sees the
         # `Extensible` and reports the type as non-extensible with unbounded size.
         if dimension != "size":
-            return UNBOUNDED, False
-        return _root_bounds(constraint.inner, "value")
-    if isinstance(constraint, Intersection):
-        low, high = UNBOUNDED
-        extensible = False
-        for part in constraint.parts:
-            (part_low, part_high), part_ext = _root_bounds(part, dimension)
-            extensible = extensible or part_ext
-            low = part_low if low is None else (low if part_low is None else max(low, part_low))
-            high = (
-                part_high if high is None else (high if part_high is None else min(high, part_high))
-            )
-        return (low, high), extensible
-    if isinstance(constraint, Union):
-        parts = [_root_bounds(part, dimension) for part in constraint.parts]
-        return _span(bounds for bounds, _ in parts), any(ext for _, ext in parts)
-    getter = constraint.value_bounds if dimension == "value" else constraint.size_bounds
-    return getter(), False
+            return _Seen()
+        inner = _per_seen(constraint.inner, "value")
+        return _Seen(inner.held, inner.extensible, inner.visible, inner.visible)
+    if isinstance(constraint, PermittedAlphabet):
+        return _Seen()  # B.2.2.13: visible or not, it hides no SIZE
+    if isinstance(constraint, Except):
+        if constraint.base is None:  # ALL: every value, which bounds an INTEGER by nothing
+            return _Seen() if dimension == "value" else _INVISIBLE
+        return _per_seen(constraint.base, dimension)
+    if isinstance(constraint, (Union, Intersection)):
+        parts = [_per_seen(part, dimension) for part in constraint.parts]
+        seen = [part for part in parts if part.visible]
+        if not seen or (isinstance(constraint, Union) and len(seen) != len(parts)):
+            return _INVISIBLE
+        extensible = any(part.extensible for part in seen)
+        sized = any(part.sized for part in seen)
+        held = [part.held for part in seen]
+        if isinstance(constraint, Union):
+            return _Seen(_either(held), extensible, True, sized)
+        return _Seen(reduce(_both, held), extensible, True, sized)
+    if dimension == "value" and isinstance(constraint, (SingleValue, ValueRange)):
+        return _Seen(constraint.values())
+    return _INVISIBLE
+
+
+def _root_bounds(constraint: Constraint, dimension: str) -> tuple[Bounds, bool]:
+    """The EXTENSION ROOT's bounds along `dimension`, and whether the type is extensible for PER
+    encodings (X.691 3.7.11), by what PER sees of the constraint (`_per_seen`)."""
+    seen = _per_seen(constraint, dimension)
+    return (_hull(seen.held), seen.extensible) if seen.visible else (UNBOUNDED, False)
 
 
 def without_extension(constraint: Constraint) -> Constraint:
@@ -528,7 +660,34 @@ def without_extension(constraint: Constraint) -> Constraint:
         return Union(tuple(without_extension(p) for p in constraint.parts))
     if isinstance(constraint, Size):
         return Size(without_extension(constraint.inner))
+    if isinstance(constraint, PermittedAlphabet):
+        return PermittedAlphabet(without_extension(constraint.inner))
+    if isinstance(constraint, Except) and constraint.base is not None:
+        return Except(without_extension(constraint.base), constraint.excluded)
     return constraint
+
+
+def serial(constraints) -> Constraint | None:
+    """The one constraint a type ends with after `constraints` are applied to it one after another.
+
+    Each applies to what the one before it left (X.680 §50.11), so the result is their
+    intersection, and only the LAST can make it extensible: an earlier marker, and the additions
+    behind it, are gone whether or not the later constraint is one PER sees (X.691 10.3.20 and its
+    NOTE 1). `IA5String (SIZE (1..10, ..., 29)) (FROM ("A".."D"))` takes no extension bit, and
+    `IA5String (FROM ("A".."D"), ...) (SIZE (1..10))` gets back the alphabet its marker had
+    hidden, two bits a character where the unconstrained string takes seven (B.3's A14 and A17).
+
+    CONSTRAINED BY and CONTAINING restrict no value set and are passed as None: they end the
+    extensibility before them all the same. None when nothing else is left."""
+    applied = list(constraints)
+    kept = [
+        part if index == len(applied) - 1 else without_extension(part)
+        for index, part in enumerate(applied)
+        if part is not None
+    ]
+    if not kept:
+        return None
+    return kept[0] if len(kept) == 1 else Intersection(tuple(kept))
 
 
 def root_value_bounds(constraint: Constraint | None) -> tuple[Bounds, bool]:
@@ -545,18 +704,11 @@ def root_size_bounds(constraint: Constraint | None) -> tuple[Bounds, bool]:
     return _root_bounds(constraint, "size")
 
 
-def root_alphabet(constraint: Constraint | None) -> frozenset[str] | None:
-    """The effective permitted alphabet, honouring §10.3.11.
-
-    An EXTENSIBLE permitted-alphabet constraint is not PER-visible at all -- unlike a size
-    or value constraint, there is no "encode against the root" fallback, the alphabet simply
-    reverts to the base type's. `Extensible.alphabet()` already returns None for exactly
-    that reason, so the ordinary accessor is correct here and this is a named alias that
-    says so rather than a second implementation.
-    """
-    if constraint is None:
-        return None
-    return constraint.alphabet()
+def _element(constraint: Constraint) -> str:
+    """A constraint as one Elements of a set spec (X.680 §50.5): in parentheses unless it is a
+    single element, since EXCEPT binds more tightly than any other operator and takes one each
+    side."""
+    return _inner(constraint, (Union, Intersection, Extensible, Except))
 
 
 def _inner(constraint, keep: tuple = ()) -> str:
@@ -570,8 +722,8 @@ def _inner(constraint, keep: tuple = ()) -> str:
     printed `(A | B ^ C)`, another tree, and `((A, ...) | B)` printed `(A, ... | B)`, which does
     not re-read at all: the printed module was not the module."""
     text = str(constraint)
-    if isinstance(constraint, keep):
-        return text
+    if isinstance(constraint, keep) or (isinstance(constraint, Except) and constraint.base is None):
+        return text  # `ALL EXCEPT x` is a whole ElementSetSpec, never a part of one
     return text[1:-1] if text.startswith("(") and text.endswith(")") else text
 
 
@@ -581,28 +733,32 @@ def _render(value) -> str:
     A permitted-alphabet endpoint is a CHARACTER STRING value (§51.7, and §51.4.4's NOTE
     requires it to be size 1), so it must keep its quotes: printing `FROM ("0".."9")` as
     `FROM (0..9)` re-parses as an integer range, and the alphabet silently becomes None.
+    A control character is written by its cells (§41.8), since a cstring drops a newline
+    and the spacing around it (§12.14.1).
     """
     if isinstance(value, ValueReference):
         return value.name  # an unresolved name prints as the reference the module wrote
+    if isinstance(value, str) and len(value) == 1 and (value < " " or "\x7f" <= value < "\xa0"):
+        code = ord(value)
+        return f"{{{code >> 4}, {code & 15}}}" if code < 0x80 else f"{{0, 0, 0, {code}}}"
     if isinstance(value, str):
         return '"' + value.replace('"', '""') + '"'
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
+    if isinstance(value, (float, Decimal)):
+        return real_notation(value)
     return str(value)
 
 
-def _span(pairs) -> Bounds:
-    """The smallest range containing every pair; None dominates (it means unbounded)."""
-    low: int | None = None
-    high: int | None = None
-    first = True
-    for pair_low, pair_high in pairs:
-        if first:
-            low, high, first = pair_low, pair_high, False
-            continue
-        low = None if (low is None or pair_low is None) else min(low, pair_low)
-        high = None if (high is None or pair_high is None) else max(high, pair_high)
-    return (low, high)
+def shown(value) -> str:
+    """`value` as a refusal names it: a number or a character string as itself (a character outside
+    ASCII by its escape, so the words are no interpreter's Unicode tables' choice), a REAL in X.680's
+    notation, and any other by how the model holds it."""
+    if isinstance(value, (float, Decimal)):
+        return real_notation(value)
+    if isinstance(value, (bool, int, str)):
+        return ascii(value)
+    return f"a {type(value).__name__}"
 
 
 def _alphabet_of(constraint: Constraint) -> frozenset[str] | None:
@@ -614,8 +770,17 @@ def _alphabet_of(constraint: Constraint) -> frozenset[str] | None:
     """
     if isinstance(constraint, SingleValue):
         return frozenset(constraint.value) if isinstance(constraint.value, str) else None
+    if isinstance(constraint, PermittedAlphabet):  # FROM (FROM (...)): the inner one's characters
+        return _alphabet_of(constraint.inner)
     if isinstance(constraint, ValueRange):
         low, high = constraint.lower, constraint.upper
+        if low is None and high is None and not (constraint.lower_open or constraint.upper_open):
+            return None  # every character the parent type has
+        if low is None or high is None:
+            raise Asn1Error(
+                "MIN or MAX in a permitted alphabet is the parent type's first or last character "
+                "(X.680 51.4.4), and the type was never asked for it (`closed_ends`)"
+            )
         if not (
             isinstance(low, str) and isinstance(high, str) and len(low) == 1 and len(high) == 1
         ):
@@ -629,6 +794,8 @@ def _alphabet_of(constraint: Constraint) -> frozenset[str] | None:
             return None
         return frozenset().union(*found)
     if isinstance(constraint, Intersection):
+        if any(_marked(part) for part in constraint.parts):
+            return None  # an intersection with an extensible part is extensible: not visible
         found = [_alphabet_of(part) for part in constraint.parts]
         found = [item for item in found if item is not None]
         if not found:
@@ -637,7 +804,23 @@ def _alphabet_of(constraint: Constraint) -> frozenset[str] | None:
         for item in found[1:]:
             result &= item
         return result
+    if isinstance(constraint, Except):
+        return None if constraint.base is None else _alphabet_of(constraint.base)
     return None
+
+
+def _marked(constraint: Constraint | None) -> bool:
+    """Whether an extension marker is anywhere in `constraint` but behind an EXCEPT, which hides
+    what follows it."""
+    if isinstance(constraint, Extensible):
+        return True
+    if isinstance(constraint, (Union, Intersection)):
+        return any(_marked(part) for part in constraint.parts)
+    if isinstance(constraint, Except):
+        return _marked(constraint.base)
+    if isinstance(constraint, (Size, PermittedAlphabet)):
+        return _marked(constraint.inner)
+    return False
 
 
 # --- the effective constraints the encoding rules ask for --------------------------------
@@ -657,13 +840,43 @@ def effective_size_constraint(constraint: Constraint | None) -> Bounds:
     return UNBOUNDED if constraint is None else constraint.size_bounds()
 
 
+def _additions(constraint: Constraint | None) -> Constraint | None:
+    """What an extensible SIZE constraint's additional elements are, wherever its marker is."""
+    if isinstance(constraint, Extensible):
+        return constraint.additions
+    if isinstance(constraint, Size):
+        inner = _additions(constraint.inner)
+        return None if inner is None else Size(inner)
+    return None
+
+
+def size_ranges(constraint: Constraint | None) -> tuple:
+    """The (low, high) runs of sizes `constraint`'s effective size constraint holds: the extension
+    root's in order, then its additions'."""
+    return tuple(
+        (low or 0, high)
+        for part in (constraint, _additions(constraint))
+        if part is not None
+        for low, high in _per_seen(part, "size").held
+    )
+
+
+def size_carrying(constraint: Constraint | None, count: int) -> int:
+    """The smallest size of at least `count` in `constraint`'s effective size constraint: the
+    extension root's, then an addition's, or `count` itself where neither has one (X.691 16.3)."""
+    for low, high in size_ranges(constraint):
+        if high is None or high >= count:
+            return max(low, count)
+    return count
+
+
 def is_unsatisfiable(constraint: Constraint | None) -> bool:
     """True when the constraint's value set is provably EMPTY.
 
     An empty value set is a static fault in the same family as two SET components sharing
     a tag: no value of the type can ever be written, so every use of it is dead. Verifier
     law R24 rejects it for that reason. Only the arithmetic case is decided here —
-    `(10..1)` or an intersection with no overlap — because deciding emptiness in general
+    `(10..1)` or an intersection with nothing in common — because deciding emptiness in general
     would require evaluating every constraint form, and a false ACCEPT is much safer than
     a false REJECT for a rule that refuses a schema.
     """
@@ -673,10 +886,8 @@ def is_unsatisfiable(constraint: Constraint | None) -> bool:
         # The marker says later versions may add values, so the set is not empty even if
         # today's root admits nothing.
         return False
-    for bounds in (constraint.value_bounds(), constraint.size_bounds()):
-        low, high = bounds
-        if low is not None and high is not None and low > high:
-            return True
+    if not constraint.values() or not constraint.sizes():
+        return True
     if isinstance(constraint, Size):
         low, _ = constraint.size_bounds()
         if low is not None and low < 0:
@@ -686,6 +897,8 @@ def is_unsatisfiable(constraint: Constraint | None) -> bool:
         return True
     if isinstance(constraint, Intersection):
         return any(is_unsatisfiable(part) for part in constraint.parts)
+    if isinstance(constraint, Except):  # what is left after an exclusion is not decided here
+        return is_unsatisfiable(constraint.base)
     return False
 
 
@@ -712,6 +925,10 @@ def references(constraint: Constraint | None) -> tuple[str, ...]:
             walk(node.root)
             if node.additions is not None:
                 walk(node.additions)
+        elif isinstance(node, Except):
+            if node.base is not None:
+                walk(node.base)
+            walk(node.excluded)
 
     walk(constraint)
     return tuple(found)
@@ -762,64 +979,285 @@ def resolve_references(constraint: Constraint | None, lookup, subtype=None) -> C
             if root is node.root and additions is node.additions:
                 return node
             return Extensible(root, additions)
+        if isinstance(node, Except):
+            base = None if node.base is None else go(node.base, context)
+            excluded = go(node.excluded, context)
+            if base is node.base and excluded is node.excluded:
+                return node
+            return Except(base, excluded)
         return node
 
     return None if constraint is None else go(constraint, "value")
 
 
-def _misplaced_range(constraint, alphabet: bool = False):
-    """The first endpoint of a value range that is not an integer, outside a permitted alphabet (X.680 51.4.2: a
-    value range bounds an integer or a real type, or is a permitted alphabet's characters), as a one-element tuple;
-    None when every range is placed. A string range outside FROM had no bounds to compute and raised TypeError."""
+def type_alphabet(universal: int, constraint: Constraint | None) -> frozenset[str] | None:
+    """The characters a string type of tag `universal` keeps under `constraint`, or None when the
+    constraint restricts none: the effective permitted alphabet of X.691 10.3.12. An extensible
+    alphabet restricts none (10.3.11): there is no encoding against its root, as a size has.
+
+    A permitted alphabet holds characters of the PARENT TYPE (X.680 51.7), and `constraint`
+    alone does not know the type. `PrintableString (FROM (" ".."1"))` has the 11 PrintableString
+    characters between its ends, four bits each. Counting the 18 code points there gave five,
+    which no conforming peer reads, and sent `#`, which no PrintableString holds."""
+    letters = None if constraint is None else constraint.alphabet()
+    if letters is None:
+        return None
+    return frozenset(ch for ch in letters if char_admitted(universal, ord(ch)))
+
+
+#: The string types whose characters X.680 relates (Annex B), fewest first: each one's are among
+#: the next one's.
+_BY_CHARACTERS = (
+    Universal.NUMERIC_STRING,
+    Universal.PRINTABLE_STRING,
+    Universal.VISIBLE_STRING,
+    Universal.IA5_STRING,
+    Universal.BMP_STRING,
+    Universal.UNIVERSAL_STRING,
+    Universal.UTF8_STRING,
+)
+
+
+def contained_characters(parent: int, contained: int) -> Constraint | None:
+    """The elements of a FROM that keep the characters string type `contained` shares with string
+    type `parent`: every one (`MIN..MAX`) when `parent` has no other. A contained subtype is the
+    parent's values that are also its own (X.680 51.3), so in `PrintableString (NumericString)`
+    ten digits and SPACE are the effective permitted alphabet (X.691 10.3.12), four bits each.
+    None for a type whose characters nothing here relates to another's, as TeletexString's."""
+    if parent == contained:
+        return ValueRange(None, None)
+    if contained not in _BY_CHARACTERS:
+        return None
+    if contained in _BY_CHARACTERS[-2:]:
+        return ValueRange(None, None)
+    if parent in _BY_CHARACTERS[: _BY_CHARACTERS.index(contained)]:
+        return ValueRange(None, None)
+    if contained in _BY_CHARACTERS[:2]:
+        return SingleValue("".join(chr(c) for c in range(128) if char_admitted(contained, c)))
+    return ValueRange(*first_and_last(contained))
+
+
+def _least_and_greatest(parent: Constraint | None, where: str) -> Bounds:
+    """The least and the greatest integer in the extension root of `parent`, None where it has none. Not its bounds:
+    those are what an encoding counts from, and an EXCEPT does not move them (X.691 10.3.21)."""
+    if parent is None:
+        return UNBOUNDED
+    root = without_extension(parent)
+    low, high = root.value_bounds()
+    if (low, high) == UNBOUNDED:
+        return UNBOUNDED
+    if not is_modelled(root):
+        raise Asn1Error(
+            f"{where}: `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of "
+            f"(X.680 51.4)"
+        )
+    # The root is a union of intervals, each ending at a value it names or beside one it excludes.
+    ends = [n for end in _named(root) for n in (end - 1, end, end + 1) if root.permits(n)]
+    return (
+        (None if low is None else min(ends), None if high is None else max(ends))
+        if ends
+        else (low, high)
+    )
+
+
+def closed_ends(
+    constraint: Constraint | None, parent: Constraint | None, universal: int | None, where: str
+) -> Constraint | None:
+    """`constraint` with each MIN and MAX that decides something written as the value it stands for: "as far as the
+    parent type allows" (X.680 51.4.4), `parent` being what the type was constrained to before.
+
+    A closed MIN beside an integer decides nothing, since the parent's own bound is intersected with it. Two kinds
+    do. One in a FROM stands for a character of string type `universal`: `VisibleString (FROM (MIN.."Z"))` is SPACE
+    to Z, six bits a character, and read as no alphabet it was seven. An open one leaves the parent's end out: in
+    `INTEGER (0..10) (MIN<..5)` MIN is 0 and the values are 1 to 5, as in any `SIZE (MIN<..5)`, where no size is
+    below 0 (51.5); both were read as 0 to 5. An end of another kind than the place holds is refused here, before
+    anything counts from it."""
+
+    def go(node, inside: str):
+        if isinstance(node, PermittedAlphabet):
+            inner = go(node.inner, "alphabet")
+            return node if inner is node.inner else PermittedAlphabet(inner)
+        if isinstance(node, Size):
+            inner = go(node.inner, "size")
+            return node if inner is node.inner else Size(inner)
+        if isinstance(node, ValueRange) and inside != "alphabet":
+            below = node.lower is None and node.lower_open
+            above = node.upper is None and node.upper_open
+            if not (below or above):
+                return node
+            least, greatest = (0, None) if inside == "size" else _least_and_greatest(parent, where)
+            return ValueRange(
+                least if below else node.lower,
+                greatest if above else node.upper,
+                node.lower_open and not (below and least is None),
+                node.upper_open and not (above and greatest is None),
+            )
+        if isinstance(node, ValueRange):
+            if node.lower is not None and node.upper is not None:
+                return node
+            if node == ValueRange(None, None):
+                return node  # every character
+            if universal is None:
+                raise Asn1Error(
+                    f"{where}: MIN or MAX in a permitted alphabet is the parent type's first or "
+                    f"last character (X.680 51.4.4), and this type has none"
+                )
+            first, last = first_and_last(universal)
+            before = None if parent is None else type_alphabet(universal, without_extension(parent))
+            if before:
+                first, last = min(before), max(before)
+            if last is None and node.upper is None:
+                raise Asn1Error(
+                    f"{where}: MAX in a UniversalString's permitted alphabet is the last of 2^32 "
+                    f"character values (X.691 30.5.3), which no character here has: write the last "
+                    f"one meant"
+                )
+            return ValueRange(
+                first if node.lower is None else node.lower,
+                last if node.upper is None else node.upper,
+                node.lower_open,
+                node.upper_open,
+            )
+        if isinstance(node, (Union, Intersection)):
+            parts = tuple(go(part, inside) for part in node.parts)
+            return node if all(a is b for a, b in zip(parts, node.parts)) else type(node)(parts)
+        if isinstance(node, Extensible):
+            root = go(node.root, inside)
+            additions = None if node.additions is None else go(node.additions, inside)
+            if root is node.root and additions is node.additions:
+                return node
+            return Extensible(root, additions)
+        if isinstance(node, Except):
+            base = None if node.base is None else go(node.base, inside)
+            excluded = go(node.excluded, inside)
+            if base is node.base and excluded is node.excluded:
+                return node
+            return Except(base, excluded)
+        return node
+
+    if constraint is None:
+        return None
+    misplaced = _misplaced(constraint)
+    if misplaced:
+        raise Asn1Error(f"{where}: constraint {constraint} {misplaced}")
+    return go(constraint, "value")
+
+
+def _named(constraint):
+    """Every integer `constraint` writes, in its root and its additions."""
+    if isinstance(constraint, SingleValue):
+        found = (constraint.value,)
+    elif isinstance(constraint, ValueRange):
+        found = (constraint.lower, constraint.upper)
+    elif isinstance(constraint, (Union, Intersection)):
+        found = (value for part in constraint.parts for value in _named(part))
+    elif isinstance(constraint, Extensible):
+        found = (
+            value for part in (constraint.root, constraint.additions) for value in _named(part)
+        )
+    elif isinstance(constraint, Except):
+        found = (value for part in (constraint.base, constraint.excluded) for value in _named(part))
+    else:
+        found = ()
+    return (value for value in found if isinstance(value, int) and not isinstance(value, bool))
+
+
+def outside_root(parent: Constraint | None, later: Constraint | None):
+    """The first integer `later` names that its parent's extension root does not hold, as a
+    one-element tuple, or None: X.680 §50.11 forbids it of a constraint applied to a constrained
+    INTEGER. X.691 B.3 works three of them -- `(1..32, ..., 33..128) (1..128)`, `(1..32) (MIN..63)`,
+    where MIN is 1, and `(1..32, ..., B) (1..256)`, whatever B holds. The intersection the model
+    computed for one is a value set the module's author did not write."""
+    if parent is None or later is None:
+        return None
+    root = without_extension(parent)
+    if not is_modelled(root):
+        return None
+
+    return next(((value,) for value in _named(later) if not root.permits(value)), None)
+
+
+def _misplaced(constraint, context: str = "value") -> str | None:
+    """What makes the first endpoint or single value of `constraint` one its place cannot hold, or None. A value
+    range bounds an integer or a real type (X.680 51.4.2); a SIZE holds integers (51.5); a FROM holds character
+    strings, a range's ends one character each (51.4.4 NOTE, 51.7). Misplaced, each was no bound and no alphabet,
+    and the type was encoded as an unconstrained one."""
     if isinstance(constraint, ValueRange):
-        if not alphabet:
-            for end in (constraint.lower, constraint.upper):
-                if end is not None and (isinstance(end, bool) or not isinstance(end, int)):
-                    return (end,)
+        for end in (constraint.lower, constraint.upper):
+            if end is None:
+                continue
+            if context == "alphabet":
+                if not (isinstance(end, str) and len(end) == 1):
+                    return (
+                        f"bounds a permitted alphabet's range by {shown(end)}, not a string of one "
+                        f"character (X.680 51.4.4)"
+                    )
+            elif isinstance(end, bool) or not isinstance(end, int):
+                return (
+                    f"bounds a value range by {shown(end)}, not an integer; a value range constrains "
+                    f"an integer or real type, or is a permitted alphabet's characters (X.680 "
+                    f"51.4.2)"
+                )
+        return None
+    if isinstance(constraint, SingleValue):
+        value = constraint.value
+        if context == "alphabet" and not isinstance(value, str):
+            return (
+                f"names {shown(value)} in a permitted alphabet, not a character string (X.680 51.7)"
+            )
+        if context == "size" and (isinstance(value, bool) or not isinstance(value, int)):
+            return f"names the size {shown(value)}, not an integer (X.680 51.5)"
         return None
     if isinstance(constraint, PermittedAlphabet):
-        return _misplaced_range(constraint.inner, True)
+        return _misplaced(constraint.inner, "alphabet")
     if isinstance(constraint, Size):
-        return _misplaced_range(constraint.inner, False)
+        return _misplaced(constraint.inner, "size")
     if isinstance(constraint, (Union, Intersection)):
-        return next(
-            (found for part in constraint.parts if (found := _misplaced_range(part, alphabet))),
-            None,
-        )
+        found = (_misplaced(part, context) for part in constraint.parts)
+        return next((message for message in found if message), None)
     if isinstance(constraint, Extensible):
-        return _misplaced_range(constraint.root, alphabet) or (
-            _misplaced_range(constraint.additions, alphabet)
-            if constraint.additions is not None
-            else None
-        )
+        found = _misplaced(constraint.root, context)
+        if found is None and constraint.additions is not None:
+            found = _misplaced(constraint.additions, context)
+        return found
+    if isinstance(constraint, Except):
+        found = None if constraint.base is None else _misplaced(constraint.base, context)
+        return found or _misplaced(constraint.excluded, context)
     return None
 
 
-def require_satisfiable(constraint: Constraint | None, where: str) -> None:
+def require_satisfiable(
+    constraint: Constraint | None, where: str, universal: int | None = None
+) -> None:
+    """Refuse a constraint the encodings could not be chosen from: one that still carries a name,
+    puts a value where it cannot stand, or leaves no value at all. `universal` is the string
+    type it is applied to, whose own characters its permitted alphabet is made of."""
     named = references(constraint)
     if named:
         raise Asn1Error(
-            f"{where}: constraint {constraint} names {named[0]!r}, a value that was never "
+            f"{where}: constraint {constraint} names {named[0]!a}, a value that was never "
             f"resolved; under PER and OER the constraint decides the octets, so it is "
             f"refused rather than dropped (X.680 51)"
         )
-    misplaced = _misplaced_range(constraint)
+    misplaced = _misplaced(constraint)
     if misplaced:
-        raise Asn1Error(
-            f"{where}: constraint {constraint} bounds a value range by {misplaced[0]!r}, not an "
-            f"integer; a value range constrains an integer or real type, or is a permitted "
-            f"alphabet's characters (X.680 51.4.2)"
-        )
+        raise Asn1Error(f"{where}: constraint {constraint} {misplaced}")
     if is_unsatisfiable(constraint):
         raise Asn1Error(
             f"{where}: constraint {constraint} permits no value at all (X.680 49); a "
             f"type with an empty value set can never be encoded"
+        )
+    if universal is not None and type_alphabet(universal, constraint) == frozenset():
+        raise Asn1Error(
+            f"{where}: constraint {constraint} permits no character of {Universal(universal).name} "
+            f"(X.680 51.7); a permitted alphabet is made of the parent type's characters"
         )
 
 
 __all__ = [
     "Bounds",
     "Constraint",
+    "Except",
     "Extensible",
     "Intersection",
     "PermittedAlphabet",
@@ -828,12 +1266,21 @@ __all__ = [
     "TypeReference",
     "UNBOUNDED",
     "Union",
+    "Unmodelled",
     "ValueRange",
     "ValueReference",
+    "closed_ends",
+    "contained_characters",
     "effective_size_constraint",
     "effective_value_constraint",
     "is_unsatisfiable",
+    "outside_root",
     "references",
     "require_satisfiable",
     "resolve_references",
+    "serial",
+    "shown",
+    "size_carrying",
+    "size_ranges",
+    "type_alphabet",
 ]

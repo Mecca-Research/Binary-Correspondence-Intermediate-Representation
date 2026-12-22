@@ -42,6 +42,7 @@ from .cgen import (
     _ctype_range,
     _Emitter,
     _indent,
+    _least_size,
     _oid_check,
     _str_check,
     _time_check,
@@ -362,6 +363,18 @@ static int P_ber_bits(const P_ber *b, const bcir_asn1_tlv *t, P_arena *a, P_bits
   (void)P_ber_bits_walk(b, t, &again, &unused, &at, 0u);
   if (octets) buf[octets - 1u] &= (uint8_t)(0xFFu << unused);
   out->p = buf;
+  return P_OK;
+}
+/* A BIT STRING at `n` bits: its own trailing 0 bits gone, or 0 bits after them in a copy. */
+static int P_bits_resize(P_arena *a, P_bits *v, size_t n) {
+  if (n > v->n) {
+    size_t nb = (n >> 3) + ((n & 7u) != 0u);
+    uint8_t *buf = (uint8_t *)P_alloc(a, nb, 1u, 1u);
+    if (buf == NULL) return P_E_LIMIT;
+    P_bits_fill(buf, v->p, v->n, n);
+    v->p = buf;
+  }
+  v->n = n;
   return P_OK;
 }
 /* X.680 47.3 and 46.3, the spellings BER admits (values.py's _UTCTIME_BER, _GENTIME_BER), and
@@ -770,6 +783,16 @@ class DerEmitter(_Emitter):
             return check + f"  st = P_der_sint(w, {lit}, {n}u, (int64_t){lv});\n" + done
         if k.kind == "octfix":
             return f"  st = P_der_bytes(w, {lit}, {n}u, {lv}.b, {k.size}u);\n" + done
+        if k.kind == "bits" and k.asn1.named_bits:  # 11.2.2: no trailing 0 bit, whatever the SIZE
+            s, high = self.t(), None if self._sizes(k)[2] else self._root_high(k)
+            return (
+                _bits_check(lv)
+                + f"  {{\n    size_t {s} = P_bits_trim({lv}.p, {lv}.n);\n"
+                + ("" if high is None else f"    if ({s} > {high}u) return P_E_VALUE;\n")
+                + f"    st = P_der_bits(w, {lit}, {n}u, {lv}.p, {s});\n"
+                + done
+                + "  }\n"
+            )
         if k.kind == "bits":
             return (
                 self._size_check(k, lv, "P_E_VALUE")
@@ -1009,9 +1032,20 @@ class DerEmitter(_Emitter):
                 + _oid_check(k, lv, "P_E_MALFORMED")
             )
         if k.kind == "bits":
+            settle = ""
+            if k.asn1.named_bits:  # 11.2.2 NOTE 1: at a size its constraint allows
+                s = self.t()
+                settle = (
+                    f"  {{\n    size_t {s} = P_bits_trim({lv}.p, {lv}.n);\n"
+                    + _indent(_least_size(k, s))
+                    + f"    st = P_bits_resize(a, &{lv}, {s});\n"
+                    + done
+                    + "  }\n"
+                )
             return (
                 f"  st = P_ber_bits(b, &{cur}, a, &{lv});\n"
                 + done
+                + settle
                 + self._size_check(k, lv, "P_E_MALFORMED")
             )
         if k.kind == "octfix":

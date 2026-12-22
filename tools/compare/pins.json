@@ -11,6 +11,14 @@
    "license": "BSD-2-Clause",
    "repo": "https://github.com/mouse07410/asn1c"
   },
+  "asn1scc": {
+   "host": "x86_64 Linux: the release's only binary, a self-contained .NET build",
+   "license": "GPL-2.0-or-later, with the ASN1SCC exception for its runtime libraries and the code it generates (LICENSE.txt at the release's tag): run beside BCIR, never vendored or linked into it",
+   "repo": "https://github.com/esa/asn1scc",
+   "sha256": "30fa931b5dafa3c4a4521ccc852194c126d246e009cc50fecabbb5c9676b8e65",
+   "url": "https://github.com/esa/asn1scc/releases/download/4.9.235.0/asn1scc-bin-4.9.235.0.tar.bz2",
+   "version": "4.9.235.0"
+  },
   "capnproto": {
    "commit": "b34ec28cceaf15b1082b74b50f03f770873c3636",
    "license": "MIT",

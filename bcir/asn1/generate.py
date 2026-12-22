@@ -36,10 +36,12 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
+from decimal import Decimal
 
 from . import constraints as _c
-from .admit import NUMERIC, PRINTABLE, violations
+from .admit import NUMERIC, PRINTABLE, _outside, violations
 from .codec import NULL, Oid, RelativeOid
+from .pdv import reference_violation
 from .schema import (
     Asn1Type,
     Choice,
@@ -53,10 +55,11 @@ from .schema import (
     bracket_violation,
     flat_components,
     may_be_absent,
+    settled_bits,
 )
 from .tags import Asn1Error, Universal
 from .tlv import encode_tlv
-from .values import BitString
+from .values import DURATION_ELEMENTS, BitString, base10_value, duration_text
 
 
 class GenerationRefused(Asn1Error):
@@ -185,8 +188,7 @@ class _Gen:
         if u == Universal.INTEGER:
             return self.integer(kind.constraint)
         if u == Universal.ENUMERATED:
-            numbers = [n for _, n in kind.enumeration or ()]
-            numbers += [n for _, n in kind.enum_extension or ()]
+            numbers = [number for _name, number in kind.enum_items()]
             if not numbers:
                 return self.integer(kind.constraint)
             return numbers[self.rng.randrange(len(numbers))]
@@ -197,7 +199,7 @@ class _Gen:
         if u == Universal.BIT_STRING:
             if kind.contains is not None:
                 return BitString(self.contained(kind.contains, context), 0)
-            return self.bits(kind.constraint)
+            return settled_bits(kind, self.bits(kind.constraint))
         if u == Universal.OCTET_STRING:
             if kind.contains is not None:
                 return self.contained(kind.contains, context)
@@ -218,11 +220,16 @@ class _Gen:
             y, mo, d = self.date()
             return f"{y:04d}-{mo:02d}-{d:02d}"
         if u == Universal.TIME_OF_DAY:
-            h, mi, s = self.clock()
+            h, mi, s = self.clock_of_day()
             return f"{h:02d}:{mi:02d}:{s:02d}"
         if u == Universal.DATE_TIME:
-            (y, mo, d), (h, mi, s) = self.date(), self.clock()
+            (y, mo, d), (h, mi, s) = self.date(), self.clock_of_day()
             return f"{y:04d}-{mo:02d}-{d:02d}T{h:02d}:{mi:02d}:{s:02d}"
+        if u == Universal.DURATION:
+            return self.duration()
+        if u in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
+            arcs = "/".join(self.iri_arc() for _ in range(self.rng.randint(1, 5)))
+            return f"/{arcs}" if u == Universal.OID_IRI else arcs
         if u in (
             Universal.UTF8_STRING,
             Universal.NUMERIC_STRING,
@@ -310,6 +317,8 @@ class _Gen:
                         stack.append(item.root)
                         if item.additions is not None:
                             stack.append(item.additions)
+                    elif isinstance(item, _c.Except) and item.base is not None:
+                        stack.append(item.base)
             elif isinstance(c, (_c.Union, _c.Intersection)):
                 for part in c.parts:
                     collect(part)
@@ -317,6 +326,8 @@ class _Gen:
                 collect(c.root)
                 if c.additions is not None:
                     collect(c.additions)
+            elif isinstance(c, _c.Except) and c.base is not None:
+                collect(c.base)
 
         collect(constraint)
         if sizes and self.rng.random() < 0.5:
@@ -381,6 +392,8 @@ class _Gen:
                     collect(part)
             elif isinstance(c, _c.Extensible):
                 collect(c.root)
+            elif isinstance(c, _c.Except) and c.base is not None:
+                collect(c.base)
 
         collect(constraint)
         if not found:
@@ -398,7 +411,7 @@ class _Gen:
             octets[-1] &= 0xFF ^ ((1 << unused) - 1)
         return BitString(bytes(octets), unused)
 
-    def real(self, constraint=None) -> float:
+    def real(self, constraint=None) -> float | Decimal:
         rng = self.rng
         parts = _c.real_parts(constraint)
         if parts:
@@ -412,7 +425,47 @@ class _Gen:
         if roll < 0.4:
             tiny = (5e-324, 2.2250738585072014e-308, 1.7976931348623157e308)
             return tiny[rng.randrange(len(tiny))] * (1 if rng.random() < 0.5 else -1)
+        if roll < 0.55:  # a base-10 value: up to 30 digits, and past binary64's range now and then
+            digits = rng.randrange(1, 10 ** rng.randrange(1, 31))
+            sign = "-" if rng.random() < 0.5 else ""
+            return base10_value(f"{sign}{digits}E{rng.randrange(-400, 400)}")
         return rng.uniform(-1e6, 1e6) * 2.0 ** rng.randrange(-60, 60)
+
+    def clock_of_day(self) -> tuple[int, int, int]:
+        """A TIME-OF-DAY's clock, which has a midnight that ends the day and a leap second (X.691
+        32.3.7), where a UTCTime's and a GeneralizedTime's have not."""
+        roll = self.rng.random()
+        if roll < 0.05:
+            return 24, 0, 0
+        h, mi, s = self.clock()
+        return h, mi, 60 if roll < 0.1 else s
+
+    def duration(self) -> str:
+        """A DURATION: weeks alone, or some of the other elements, the last of them with a fraction
+        now and then, and each number at an end of its small range, inside it or past it."""
+        rng = self.rng
+        elements = [e for e in DURATION_ELEMENTS if e != "weeks" and rng.random() < 0.5]
+        if not elements:
+            elements = ["weeks"]
+
+        def number() -> str:
+            wide = 10 ** rng.randrange(1, 12)
+            return str(rng.choice((1, 15, 16, 31, 32, 63, 64, rng.randrange(1, 100), wide)))
+
+        parts = [(element, number(), "") for element in elements]
+        element, digits, _ = parts[-1]
+        fraction = ""
+        if rng.random() < 0.3:
+            fraction = "".join(rng.choice("0123456789") for _ in range(rng.randint(1, 6)))
+        parts[-1] = (element, "0" if rng.random() < 0.2 else digits, fraction)
+        return duration_text(parts)
+
+    def iri_arc(self) -> str:
+        if self.rng.random() < 0.3:
+            return str(self.rng.randrange(1 << self.rng.randrange(1, 40)))
+        letters = "abcXYZ019-._~\u00e9\u65e5\U00020000"
+        label = "".join(self.rng.choice(letters) for _ in range(self.rng.randint(1, 8)))
+        return f"a{label}"  # a label of digits alone would be a number, with no leading zero
 
     def _real_within(self, constraint, parts) -> float:
         """A value a REAL's WITH COMPONENTS constraint admits: a mantissa and an exponent drawn
@@ -543,9 +596,11 @@ class _Gen:
                     out[comp.name] = comp.default
                     continue
                 out[comp.name] = self.value(comp.type, {**scope, **out})
-            if bracket_violation(kind.name, kind.components, out) is None:
+            broken = bracket_violation(kind.name, kind.components, out)
+            broken = broken or reference_violation(kind, out)
+            if broken is None:
                 return out
-        raise GenerationRefused(f"{kind.name}: no value satisfies its version brackets")
+        raise GenerationRefused(f"{kind.name}: no value found; the last had this fault: {broken}")
 
     def governing_rows(self, kind, components, context: dict) -> dict:
         """X.682 §10: for each table-constrained open type governed by components of `kind`
@@ -574,8 +629,14 @@ class _Gen:
 
     def collection(self, kind, context: dict) -> list:
         cap = 0 if self.exhausted() else self.budget.items
-        n = self.size(kind.constraint, cap)
-        return [self.value(kind.element, context) for _ in range(n)]
+        for _ in range(self.budget.attempts):
+            n = self.size(kind.constraint, cap)
+            outside = _outside(kind.constraint, [None] * n)
+            if outside is None:
+                return [self.value(kind.element, context) for _ in range(n)]
+        raise GenerationRefused(
+            f"{kind.name}: no length within {self.budget.attempts} attempts ({n} is {outside})"
+        )
 
     def choice(self, kind: Choice, context: dict):
         alternatives = list(flat_components(kind.alternatives))
@@ -621,6 +682,8 @@ def _singles(constraint) -> list:
             if c.additions is not None:
                 stack.append(c.additions)
             stack.append(c.root)
+        elif isinstance(c, _c.Except) and c.base is not None:
+            stack.append(c.base)
     return out
 
 

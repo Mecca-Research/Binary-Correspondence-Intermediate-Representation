@@ -210,15 +210,17 @@ static bcir_emit_status plan_read_constraint(plan_build *b, uint32_t self) {
   return BCIR_EMIT_OK;
 }
 
-/* The node line's `enum=` field: `-`, or `name:number|name:number|...`. Parsed into the
- * caller's enum table, whose slots are contiguous per node so a node needs only a first
- * index and a count. */
+/* The node line's `enum=` field: `-`, or `name:number|name:number|...`, with the items an
+ * ENUMERATED has after its `...` behind a `+`. Parsed into the caller's enum table, whose slots
+ * are contiguous per node so a node needs only a first index and two counts. */
 static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char *text,
                                        size_t len) {
   size_t at = 0;
+  int added = 0;
 
   b->t.nodes[self].first_enum = b->enum_count;
   b->t.nodes[self].enum_count = 0;
+  b->t.nodes[self].enum_root = 0;
   if (len == 1 && text[0] == '-') return BCIR_EMIT_OK;
   while (at < len) {
     size_t name_start = at, name_len, number_len, i;
@@ -232,7 +234,7 @@ static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char 
     if (name_len > BCIR_EMIT_NAME_MAX) return plan_fail(b, BCIR_EMIT_PLAN_TOO_BIG);
     at++;                                             /* the ':' */
     number_len = at;
-    while (at < len && text[at] != '|') at++;
+    while (at < len && text[at] != '|' && text[at] != '+') at++;
     number_len = at - number_len;
     /* A bound rather than a plain integer: an enumeration number is signed, and X.680
      * 20.1 puts no ceiling on it. `plan_bound` refuses overflow instead of wrapping. */
@@ -245,7 +247,14 @@ static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char 
     item->name_len = (uint8_t)name_len;
     item->number = number.negative ? -(int64_t)number.magnitude : (int64_t)number.magnitude;
     b->t.nodes[self].enum_count++;
-    if (at < len) at++;                               /* the '|' */
+    if (!added) b->t.nodes[self].enum_root++;
+    if (at < len) {                                   /* the '|', or the one '+' */
+      if (text[at] == '+') {
+        if (added || at + 1 == len) return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
+        added = 1;
+      }
+      at++;
+    }
   }
   return BCIR_EMIT_OK;
 }
@@ -672,7 +681,7 @@ static int member_present(emit_ctx *c, const bcir_emit_member *m, int omit_defau
   if (!(m->optional || m->has_default)) return 1;
   if (!rd_u8(c, &byte)) return 0;
   if (!byte) { *present = 0; return 1; }
-  if (!omit_default || !m->has_default || m->default_len == 0) return 1;
+  if (!omit_default || !m->has_default) return 1;  /* a DEFAULT of no stream octets (NULL's) is one too */
   start = c->at;
   if (!skip_node(c, m->node, depth, start + (size_t)m->default_len + 1)) return 0;
   if (c->at - start == (size_t)m->default_len &&
@@ -2681,7 +2690,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           value = negative ? -(int64_t)magnitude : (int64_t)magnitude;
           /* The index is the count of DISTINCT numbers below this one. Counted rather than
            * sorted for the same reason the CHOICE index is: a scan needs no scratch. */
-          for (k = 0; k < node_p->enum_count; k++) {
+          for (k = 0; k < node_p->enum_root; k++) {
             int64_t other = c->plan->enums[node_p->first_enum + k].number;
             if (other == value) { found = 1; continue; }
             if (other < value) {
@@ -2692,11 +2701,24 @@ static int per_node(emit_ctx *c, uint32_t root) {
               if (!duplicate) position++;
             }
           }
-          if (!found) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          if (!found) {        /* 14.3: an addition, by its index among them, normally small */
+            for (k = node_p->enum_root; k < node_p->enum_count; k++)
+              if (c->plan->enums[node_p->first_enum + k].number == value) break;
+            if (k == node_p->enum_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            k -= node_p->enum_root;
+            put_bit(c, 1);
+            if (k < 64u) {                                     /* 11.6.1: a 0 bit, then six */
+              if (!put_bits(c, k, 7)) return 0;
+              break;
+            }
+            put_bit(c, 1);
+            if (!per_semi_constrained(c, k)) return 0;         /* 11.6.2 */
+            break;
+          }
           if (node_p->extensible) put_bit(c, 0);               /* 14.3 */
           {
             uint32_t distinct = 0;
-            for (k = 0; k < node_p->enum_count; k++) {
+            for (k = 0; k < node_p->enum_root; k++) {
               uint32_t j;
               int duplicate = 0;
               for (j = 0; j < k; j++)
@@ -2748,8 +2770,11 @@ static int per_node(emit_ctx *c, uint32_t root) {
           pay.kind = PER_PAY_CHARS;
           pay.data = data;
           per_char_bits(c, node_p, &pay);
-          /* 30.5.6/30.5.7: align only when the whole field could exceed 16 bits. */
-          pay.align_chars = (!has_upper) || (upper * pay.char_bits > 16u);
+          /* "aub" times "b" against 16, and the two subclauses part at exactly 16: one fixed length under 64K
+           * aligns when the product is greater (30.5.6), a length before the characters when it is greater or
+           * equal (30.5.7 and its NOTE). `per.characters_aligned` is this predicate. */
+          pay.align_chars = !has_upper || (lower == upper && upper < PER_64K ? upper * pay.char_bits > 16u
+                                                                             : upper * pay.char_bits >= 16u);
           if (has_upper && lower == upper && upper < PER_64K) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
             if (count) { if (!per_emit_payload(c, &pay, 0, count)) return 0; break; }   /* 30.5.6 */
@@ -2864,9 +2889,12 @@ static int per_node(emit_ctx *c, uint32_t root) {
       while (t->i < nd->member_count) {
         const bcir_emit_member *m = &c->plan->members[nd->first_member + t->i];
         int present = 1;
-        /* 19.5 is CANONICAL-PER's; BASIC-PER leaves the sender free, which is the only difference between the two
-         * profiles for the schemas this plan compiles. */
-        if (!member_present(c, m, c->per_canonical, t->depth + 1, &present)) return 0;
+        /* 19.5: a value equal to its DEFAULT is left out. BASIC-PER leaves the sender free with a composite type's
+         * (3.7.5), and only with that: the one difference between the two profiles for the schemas this plan
+         * compiles. */
+        uint8_t held = c->plan->nodes[m->node].kind;
+        int simple = held != BCIR_EMIT_SEQUENCE && held != BCIR_EMIT_SEQUENCE_OF && held != BCIR_EMIT_CHOICE;
+        if (!member_present(c, m, simple || c->per_canonical, t->depth + 1, &present)) return 0;
         if (m->optional || m->has_default) {
           patch_bit(c, t->bitmap_at + t->seen, present);
           t->seen++;

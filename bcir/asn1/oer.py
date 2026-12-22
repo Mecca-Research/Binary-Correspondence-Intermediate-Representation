@@ -45,6 +45,7 @@ from .constraints import (
     real_admitted,
     real_binary_only,
 )
+from .pdv import refuse_pdv
 from .schema import (
     Asn1Type,
     Choice,
@@ -63,6 +64,7 @@ from .schema import (
     resolve_open_type,
     through,
     unknown_components,
+    settled_bits,
 )
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .values import set_of_order_break
@@ -322,6 +324,11 @@ def _string_octets(universal: int, value: str) -> bytes:
     return encode_string(universal, value)
 
 
+#: X.696 23 to 26, 28 and 29: the IRIs, the types that carry a value of some abstract syntax, and
+#: the time types.
+_UNBUILT = "no OER encoding of {} here: X.696 23 to 29 define it, and this rail does not carry it"
+
+
 def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     universal = kind.universal
 
@@ -415,10 +422,11 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
         return _encode_bitstring(kind, value)
 
     if universal == Universal.REAL:  # §12
-        from .values import encode_real
+        from .values import encode_real, real_violation
 
-        if not isinstance(value, float):
-            raise Asn1Error(f"{kind.name}: expected float, got {type(value).__name__}")
+        problem = real_violation(value)
+        if problem:
+            raise Asn1Error(f"{kind.name}: {problem}")
         if not real_admitted(kind.constraint, value):
             raise Asn1Error(
                 f"{kind.name}: {value!r} is not a value of its WITH COMPONENTS constraint "
@@ -437,10 +445,7 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
         # X.680's syntax.
         return _encode_time(kind, value, rules)
 
-    raise Asn1Error(
-        f"{kind.name}: universal tag {universal} has no OER encoding here "
-        f"(X.696 clauses 9-30 cover the types this model can express)"
-    )
+    raise Asn1Error(f"{kind.name}: {_UNBUILT.format(Universal(universal).name.replace('_', '-'))}")
 
 
 def _encode_bitstring(kind: Primitive, value) -> bytes:
@@ -452,9 +457,10 @@ def _encode_bitstring(kind: Primitive, value) -> bytes:
 
     if not isinstance(value, BitString):
         raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
-    octets = bytes(value.octets)
     if padding_set(value):
         raise Asn1Error(f"{kind.name}: a padding bit is set (X.696 13.1, X.690 11.2.1)")
+    value = settled_bits(kind, value)  # X.680 22.7: a NamedBitList's trailing 0 bits
+    octets = bytes(value.octets)
     fixed = _fixed_size(kind)
     if fixed is not None:
         if value.bit_length != fixed:
@@ -640,7 +646,7 @@ def _decode_primitive(
         read = decode_utctime if universal == Universal.UTC_TIME else decode_generalizedtime
         return read(data[cursor:end], der=rules is OerRules.CANONICAL), end
 
-    raise Asn1Error(f"{kind.name}: universal tag {universal} has no OER decoding here")
+    raise Asn1Error(f"{kind.name}: {_UNBUILT.format(Universal(universal).name.replace('_', '-'))}")
 
 
 def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules):
@@ -663,7 +669,7 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
                     "CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)", offset
                 )
             octets = octets[:-1] + bytes([octets[-1] & (0xFF ^ ((1 << unused) - 1))])
-        return BitString(bytes(octets), unused), end
+        return settled_bits(kind, BitString(bytes(octets), unused)), end  # one size, so one form
     length, cursor = decode_length(data, offset, rules)
     end = cursor + length
     if length == 0 or end > len(data):
@@ -686,7 +692,8 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
         raise Asn1Error(
             f"{kind.name}: {value.bit_length} bits is outside its SIZE (X.696 13.2)", offset
         )
-    return value, end
+    canonical = "CANONICAL-OER" if rules is OerRules.CANONICAL else None
+    return settled_bits(kind, value, canonical), end
 
 
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
@@ -981,6 +988,7 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         return encode_length(len(count)) + count + b"".join(encoded)
 
     if isinstance(kind, (Sequence, Set)):  # §16 / §18
+        refuse_pdv(kind, _UNBUILT)
         if not isinstance(value, dict):
             raise Asn1Error(f"{kind.name}: expected a dict, got {type(value).__name__}")
         return _encode_fields(kind, value, rules)
@@ -1062,6 +1070,7 @@ def decode_value(
         return items, cursor
 
     if isinstance(kind, (Sequence, Set)):  # §16 / §18
+        refuse_pdv(kind, _UNBUILT)
         return _decode_fields(kind, data, offset, rules)
 
     if isinstance(kind, OpenType):  # §30

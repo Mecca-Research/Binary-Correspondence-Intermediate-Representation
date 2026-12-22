@@ -14,8 +14,7 @@ What holds it here:
   tagging, constraints with named bounds, DEFAULT values of every kind, COMPONENTS OF, selection types, recursion,
   X.683 templates, X.681 objects and tables, open type values) and sets of modules that import one another, around
   cycles and through re-exports, and token mutants of all of them -- a corpus module's mutant censused with the
-  modules it imports. The one declared boundary is `bcir_asn1_front.h`'s: words and inventory lines that quote
-  non-ASCII are the oracle's with Python's escapes of non-ASCII undone.
+  modules it imports.
 - **The tree.** `bcir_asn1_ast_key` is `lower._key(parse_module(...))` over the same texts: the parse tree the
   lowering reads, field for field.
 - **The depth bound.** A chain of named types within what the oracle lowers (Python's stack ends it at 197),
@@ -36,7 +35,6 @@ import importlib
 import json
 import os
 import random
-import re
 import shutil
 import subprocess
 import tempfile
@@ -69,6 +67,7 @@ _INPUTS = tuple(
         "bcir_asn1_front.h",
         "bcir_asn1_parse.hpp",
         "bcir_asn1_model.hpp",
+        "bcir_asn1_values.hpp",
         "bcir_solver.hpp",
     )
 ) + (os.path.join(_C, "bcir_host_alloc.h"), os.path.join(_C, "bcir_sha256.h"))
@@ -169,28 +168,15 @@ def _parse(text: str) -> tuple[dict, dict]:
     return rows, inventories
 
 
-_ESCAPE = re.compile(r"\\x([0-9a-f]{2})|\\u([0-9a-f]{4})|\\U([0-9a-f]{8})")
-
-
-def _unescaped(words: str) -> str:
-    """The oracle's words with each escape Python's `repr` writes for a NON-ASCII code point undone (the declared
-    boundary: whether `repr` escapes one is the interpreter's Unicode database's call)."""
-
-    def back(match: re.Match) -> str:
-        code = int(match.group(1) or match.group(2) or match.group(3), 16)
-        return chr(code) if code >= 0x80 else match.group(0)
-
-    return _ESCAPE.sub(back, words)
-
-
-def _oracle(modules: list, order: list[str] | None) -> tuple[dict, list]:
-    """`census(modules, order)`, and every compiled module's `type_inventory`."""
-    inventories: list = []
+def _oracle(modules: list, order: list[str] | None) -> tuple[dict, dict[str, list[str]]]:
+    """`census(modules, order)`, and every compiled module's `type_inventory` by its digest."""
+    inventories: dict[str, list[str]] = {}
     digest = asn1_corpus.inventory_digest
 
     def hook(lowered):
-        inventories.append([_unescaped(line) for line in asn1_corpus.type_inventory(lowered)])
-        return digest(lowered)
+        got = digest(lowered)
+        inventories[got] = list(asn1_corpus.type_inventory(lowered))
+        return got
 
     asn1_corpus.inventory_digest = hook
     try:
@@ -231,23 +217,14 @@ def _parity(exe: str, cases: list[tuple[list, list[str] | None]]) -> dict[str, i
             assert bool(cxx_inventories[key]) == (
                 mine["status"] == "compiled" and mine["types"] > 0
             ), key
-            if mine == row:
+            if mine == row and cxx_inventories[key] == inventories.get(row.get("digest"), []):
                 continue
-            if (
-                row["status"] == mine["status"] == "refused"
-                and row["stage"] == mine["stage"] != "crash"
-            ):
-                if _unescaped(row["message"]) == mine["message"] and row.get(
-                    "resolved_by_oid"
-                ) == mine.get("resolved_by_oid"):
-                    continue
-            if row["status"] == mine["status"] == "compiled" and row["types"] == mine["types"]:
-                if (
-                    cxx_inventories[key] in inventories
-                ):  # equal but for the declared boundary's escapes
-                    continue
+            lines = zip(cxx_inventories[key], inventories.get(row.get("digest"), []))
+            apart = next(
+                (f"\n  C++    {a[:600]}\n  oracle {b[:600]}" for a, b in lines if a != b), ""
+            )
             raise AssertionError(
-                f"{key}: the C++ census wrote {json.dumps(mine)[:600]}, the oracle {json.dumps(row)[:600]}"
+                f"{key}: the C++ census wrote {json.dumps(mine)[:600]}, the oracle {json.dumps(row)[:600]}{apart}"
                 + "".join(f"\n--- {m.key} ---\n{m.text[:1500]}" for m in mods if m.key == key)
             )
     return seen
@@ -387,9 +364,7 @@ def test_the_cpp_tree_is_the_oracles():
         except Asn1SyntaxError as exc:
             want = (_SYNTAX, str(exc))
         read += want[0] == _OK
-        if (status, words) == want or (
-            status == want[0] == _SYNTAX and words == _unescaped(want[1])
-        ):
+        if (status, words) == want:
             continue
         raise AssertionError(
             f"{source}: the C++ tree is {status} {words[:400]!r}, the oracle's {want[0]} {want[1][:400]!r}"

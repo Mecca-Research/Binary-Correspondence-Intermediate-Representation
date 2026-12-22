@@ -309,8 +309,23 @@ def test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule():
 
 
 def test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback():
-    """This model carries a REAL as a binary64. BER admits values past it: one is refused by
-    name, where it raised OverflowError (exponent 2000) or read as -0.0 (2^-1078)."""
+    """This model carries a base-2 REAL as a binary64. BER admits values past it: one is refused
+    by name, where it raised OverflowError (exponent 2000) or read as -0.0 (2^-1078). So is JER's
+    number, which is base 2 there (X.697 23) and read as infinity or zero. A base-10 REAL is a
+    Decimal, exact at any length and exponent the decimal library holds."""
+    from decimal import Decimal
+
+    from bcir.asn1 import jer
+    from bcir.asn1.schema import Primitive
+
+    for text in ("1e400", "-1E400", "1e-400", "-0.1e-400"):
+        for rules in jer.JerRules:
+            message = _refused(
+                lambda t=text, r=rules: jer.decode_jer(t.encode(), Primitive(9, "R"), rules=r),
+                f"JER {text}",
+            )
+            assert "binary64" in message, (text, rules, message)
+    assert jer.decode_jer(b"0e-400", Primitive(9, "R"), rules=jer.JerRules.BASIC) == 0.0
     for hexs, why in (
         ("8107d001", "2^2000"),
         ("c1fbca01", "-2^-1078"),
@@ -326,9 +341,13 @@ def test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback()
             f"BER {why}",
         )
         assert "binary64" in message, (why, message)
-    for text in ("1.E400", "1.E-400"):
-        field = bytes([0x03]) + text.encode()
-        assert "binary64" in _refused(lambda f=field: decode_real(f), f"decimal {text}")
+    for text in ("1.E400", "-1.E-400", "123456789012345678901234567890123.E-5"):
+        value = decode_real(b"\x03" + text.encode(), der=True)
+        assert value == Decimal(text) and type(value) is Decimal
+        assert encode_real(value) == b"\x03" + text.encode(), text
+    for text in ("1.E99999999999999999999", "1.E-99999999999999999999"):
+        field = b"\x03" + text.encode()
+        assert "exponent" in _refused(lambda f=field: decode_real(f), f"decimal {text}")
     assert decode_real(bytes([0x03]) + b"0.E-400") == 0.0  # zero is zero at any exponent
     assert decode_real(bytes.fromhex("c1fbce01")) == -(2.0**-1074)  # the smallest subnormal
     assert "binary64" in _refused(lambda: decode_real(bytes.fromhex("c1fbcd01")), "-2^-1075")
@@ -1219,7 +1238,8 @@ def test_every_rail_holds_a_time_to_one_calendar():
         "UPER": lambda k, t: per.decode_per(uper_time(t), k),
         "XER": lambda k, t: xer.decode_xer(xer_time(k, t), k, rules=xer.XerRules.BASIC),
         "CXER": lambda k, t: xer.decode_xer(xer_time(k, t), k),
-        "JER": lambda k, t: jer.decode_jer(f'"{t}"'.encode(), k),
+        "JER": lambda k, t: jer.decode_jer(f'"{t}"'.encode(), k, rules=jer.JerRules.BASIC),
+        "CJER": lambda k, t: jer.decode_jer(f'"{t}"'.encode(), k),
     }
 
     def encode_tlv_time(k, text: str) -> bytes:
@@ -1317,7 +1337,8 @@ def test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal():
     for value in floats:
         for octets in (encode_real(value), encode_real_decimal(value)):
             assert real_der_violation(octets) is None, (value, octets)
-            assert decode_real(octets, der=True) == value, (value, octets)
+            back = decode_real(octets, der=True)
+            assert float(back) == value and encode_real(back) == octets, (value, octets)
     from bcir.tests.test_c_asn1 import _build, _c_view
 
     with tempfile.TemporaryDirectory() as tmp:

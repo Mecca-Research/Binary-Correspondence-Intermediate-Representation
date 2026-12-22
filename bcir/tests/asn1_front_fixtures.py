@@ -27,8 +27,107 @@ CONSTRUCTS = (
         "implicit enumeration numbers across negatives",
         H + "T ::= ENUMERATED { a(-5), b, c(-1), d }\nU ::= ENUMERATED { a(-1), b }\n"
         "V ::= ENUMERATED { a(-10), b(-20), c }\nW ::= ENUMERATED { a(-100), b, ..., c(-1000), d }\n"
-        "X ::= ENUMERATED { a(-0), b }\nY ::= ENUMERATED { a(99), b, c(9), d, ... }\nEND",
+        "X ::= ENUMERATED { a(1), b, c }\nY ::= ENUMERATED { a(99), b, c(9), d, ... }\nEND",
     ),
+    (
+        "implicit enumeration numbers around the ones written",
+        H + "T ::= ENUMERATED { a, b, c(0), ..., d }\nU ::= ENUMERATED { a, z(25), ..., d }\n"
+        "V ::= ENUMERATED { a, b(3), c, ..., d, e(9), f }\nW ::= ENUMERATED { a(5), b(1), c, d, ..., e, f(9), g }\n"
+        "X ::= ENUMERATED { a(18446744073709551615), b, ..., c(99999999999999999999), d }\n"
+        "Y ::= ENUMERATED { a(2), b(2), c(1), d, ..., e(1), f(0), g }\nEND",
+    ),
+    ("a signed zero is no number", H + "X ::= ENUMERATED { a(-0), b }\nEND"),
+    (
+        "real numbers",
+        H + "a REAL ::= 1.5\nb REAL ::= -1.5E3\nc REAL ::= 2E-3\nd REAL ::= -0\ne REAL ::= 1.\n"
+        "f REAL ::= 00.50e10\ng REAL ::= -3\nh REAL ::= PLUS-INFINITY\ni REAL ::= MINUS-INFINITY\n"
+        "j REAL ::= NOT-A-NUMBER\nk Ty ::= { 1.5, -0.0, 2.5 }\nl Ty ::= { a 1.5, b PLUS-INFINITY }\n"
+        "m BIG ::= 1.5\nT ::= P { 1.5, -2E3 }\nU ::= SEQUENCE { a REAL DEFAULT 1.5E-10 }\nEND",
+    ),
+    ("an exponent with a plus sign", H + "a REAL ::= 1.5E+3\nEND"),
+    ("a number and two dots", H + "T ::= INTEGER (1..5)\nU ::= INTEGER (1 ..5)\nEND"),
+    (
+        "real numbers in a constraint",
+        H + "T ::= REAL (0.5..1.5)\nU ::= REAL (1.5)\nV ::= REAL (-1.5..1)\nW ::= REAL (1..2.5)\n"
+        "X ::= REAL (0 | 1.5E3 ^ -2.5)\nY ::= REAL (PLUS-INFINITY)\nEND",
+    ),
+    (
+        "string values over several lines",
+        H
+        + 'a Ty ::= "one  \n   two"\nb Ty ::= "one\t\r\n\ttwo\v\f three"\nc Ty ::= "\n"\nd Ty ::= " a "\n'
+        'e Ty ::= "a\n\n""b  \n"\nT ::= IA5String ("a\n b" | "\n")\nEND',
+    ),
+    (
+        "control characters in a constraint",
+        H
+        + 'T ::= IA5String (FROM ("\x00".."\x1f" | "\t" | "\x7f"))\nU ::= UTF8String (FROM ("\x80".."\x9f"))\n'
+        'V ::= UTF8String (FROM ("\xa0".."\xff") | "\x01\x02")\nEND',
+    ),
+    (
+        "characters by their cells",
+        H + "T ::= IA5String (FROM ({0, 10} | {4, 1}..{5, 10} | {2, 2}))\n"
+        "U ::= UniversalString (FROM ({0, 0, 0, 65}..{0, 1, 246, 0} | {0, 0, 0, 133}))\n"
+        "V ::= IA5String (FROM ({0,10}<..<{1,0}))\nEND",
+    ),
+    ("cells that name no character", H + "T ::= IA5String (FROM ({8, 0}))\nEND"),
+    ("cells of a surrogate", H + "T ::= BMPString (FROM ({0, 0, 216, 0}))\nEND"),
+    (
+        "cells of a long number",
+        H + "T ::= BMPString (FROM ({0, 0, 0, 1000000000000000000000}))\nEND",
+    ),
+    ("three cells", H + "T ::= BMPString (FROM ({0, 0, 1}))\nEND"),
+    (
+        "exception specifications",
+        H
+        + "T ::= INTEGER (0..255 ! 5)\nU ::= INTEGER (0..7, ... ! -5)\nV ::= INTEGER (0..7, ..., 8..9 ! err)\n"
+        'W ::= INTEGER (0..7 ! IA5String : "bad")\nX ::= INTEGER (0..7 ! Mod.err)\n'
+        "Y ::= SEQUENCE { a INTEGER, ... ! 3, b NULL, ... ! INTEGER : 4 }\nZ ::= ENUMERATED { a, ... ! 1, b }\n"
+        "A ::= CHOICE { a INTEGER, ... ! e }\nB ::= OCTET STRING (CONTAINING INTEGER ! 1)\n"
+        "C ::= OCTET STRING (CONSTRAINED BY { x } ! 2)\nD ::= INTEGER (SIZE (1 ! 2) | 4 ! 3)\nEND",
+    ),
+    (
+        "exception specifications of a table and of REAL's components",
+        H
+        + "CLS ::= CLASS { &id INTEGER UNIQUE }\nT ::= SEQUENCE { a CLS.&id ({Set} ! 5), b CLS.&id ({Set}{@a} ! e) }\n"
+        "U ::= REAL (WITH COMPONENTS { mantissa (1..2 ! 1), base (2) } ! 2)\nEND",
+    ),
+    ("an exception of a type without a value", H + "T ::= INTEGER (0..255 ! INTEGER)\nEND"),
+    (
+        "exclusions",
+        H
+        + "T ::= INTEGER (0..9 EXCEPT 5)\nU ::= INTEGER (ALL EXCEPT (1 | 2))\nV ::= INTEGER (1 | 2 EXCEPT 3 ^ 4)\n"
+        "W ::= INTEGER ((1 | 2) EXCEPT (3 ^ 4), ..., ALL EXCEPT 9)\nX ::= INTEGER ((1 EXCEPT 2) EXCEPT 3)\n"
+        "Y ::= INTEGER (1 | (ALL EXCEPT 2))\nZ INTEGER ::= { 1..9 EXCEPT 3 | 11 }\nEND",
+    ),
+    ("ALL without EXCEPT", H + "T ::= INTEGER (ALL)\nEND"),
+    ("two exclusions in a row", H + "T ::= INTEGER (1 EXCEPT 2 EXCEPT 3)\nEND"),
+    (
+        "elements kept as their text",
+        H
+        + 'T ::= IA5String (SIZE (1..4) ^ PATTERN "a*")\nU ::= SEQUENCE OF INTEGER (WITH COMPONENT (1..5))\n'
+        'V ::= TIME (SETTINGS "Basic=Date Date=YMD")\nW ::= OBJECT IDENTIFIER ({1 2 3} | { iso 4 })\n'
+        "X ::= OCTET STRING ('0F'H | '01'B)\nY ::= CHOICE { a INTEGER } (a : 5)\nZ ::= NULL (NULL)\n"
+        "A ::= INTEGER ({Set}{@x})\nB ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\n"
+        "C ::= SEQUENCE OF Ty (WITH COMPONENTS { ... } ^ PATTERN 5)\nEND",
+    ),
+    ("an unread element in a SIZE", H + "T ::= OCTET STRING (SIZE (1 | '0F'H))\nEND"),
+    ("an unread element in a FROM", H + 'T ::= IA5String (FROM (PATTERN "a"))\nEND'),
+    ("no element at all", H + "T ::= INTEGER ()\nEND"),
+    ("an element of punctuation", H + "T ::= INTEGER (@)\nEND"),
+    (
+        "contained types written in place",
+        H + "T ::= GeneralString (IA5String)\nU ::= INTEGER (INCLUDES INTEGER (0..3) | Other.Ty)\n"
+        "V ::= INTEGER (P { 5 } ^ [0] INTEGER)\nW ::= ANY (SEQUENCE { a INTEGER, b BOOLEAN DEFAULT TRUE })\n"
+        'X ::= IA5String (FROM (NumericString) | FROM (IA5String (FROM ("a".."c"))))\nEND',
+    ),
+    ("a value of a module in a constraint", H + "T ::= INTEGER (Mod.ub)\nEND"),
+    ("a value of a module for an end", H + "T ::= INTEGER (0..Mod.ub)\nEND"),
+    ("a value of an object in a constraint", H + "T ::= INTEGER (0..obj.&ub)\nEND"),
+    ("MIN alone", H + "T ::= INTEGER (MIN)\nEND"),
+    ("MIN for an upper end", H + "T ::= INTEGER (1..MIN)\nEND"),
+    ("an open end without a range", H + "T ::= INTEGER (1 <)\nEND"),
+    ("SIZE without its parentheses", H + "T ::= OCTET STRING SIZE 5\nEND"),
+    ("WITH after a type", H + "T ::= INTEGER WITH COMPONENTS { a }\nEND"),
     (
         "a parameterized value",
         H + "Ty ::= INTEGER\nival {Ty} Ty ::= 1\nref {INTEGER : x} INTEGER ::= x\nEND",
@@ -67,7 +166,7 @@ CONSTRUCTS = (
     (
         "range endpoints",
         H + "T ::= INTEGER (MIN..MAX)\nU ::= INTEGER (MIN<..<MAX)\nV ::= INTEGER (1<..<5 | 7 ^ 8)\n"
-        "W ::= INTEGER (MIN)\nZ ::= INTEGER (1..MIN)\nY ::= INTEGER (low..high)\nX ::= BOOLEAN (TRUE)\nEND",
+        "Y ::= INTEGER (low..high)\nX ::= BOOLEAN (TRUE)\nEND",
     ),
     (
         "set specs of size, alphabet and exclusion",
@@ -263,12 +362,42 @@ class Gen:
         return ("-" + n) if self.r.random() < 0.25 else n
 
     def cstring(self) -> str:
-        return '"' + self.pick(("", "a", 'q""q', "éè", "a b", "\U0001f600", "x\ty")) + '"'
+        texts = (
+            "",
+            "a",
+            'q""q',
+            "éè",
+            "a b",
+            "\U0001f600",
+            "x\ty",
+            "a  \n  b",
+            "\r\n",
+            "\x01",
+            "\x85",
+        )
+        return '"' + self.pick(texts) + '"'
+
+    def real(self) -> str:
+        n = self.pick(
+            (
+                "0",
+                "1.5",
+                "0.0",
+                "2.",
+                "1E3",
+                "15e-10",
+                "3.25E7",
+                "00.5",
+                "PLUS-INFINITY",
+                "NOT-A-NUMBER",
+            )
+        )
+        return ("-" + n) if self.r.random() < 0.25 and n[0].isdigit() else n
 
     def value(self, depth: int = 0) -> str:
         k = self.r.randrange(14 if depth < 3 else 8)
         if k == 0:
-            return self.number()
+            return self.pick((self.number, self.real))()
         if k == 1:
             return self.cstring()
         if k == 2:
@@ -310,11 +439,31 @@ class Gen:
     def endpoint(self, lower: bool) -> str:
         return self.pick(
             (("MIN",) if lower else ("MAX",))
-            + (self.number(), self.number(), '"a"', self.pick(LOWER))
+            + (self.number(), self.number(), '"a"', self.pick(LOWER), self.cells())
         )
 
+    def cells(self) -> str:
+        return self.pick(("{0, 9}", "{4, 1}", "{0, 0, 0, 65}", "{0, 0, 0, 133}", "{0,1,246,0}"))
+
+    def exception(self) -> str:
+        if self.r.random() < 0.85:
+            return ""
+        return " ! " + self.pick(("5", "-5", "err", "Mod.err", 'IA5String : "bad"', "INTEGER : 3"))
+
     def element(self, depth: int) -> str:
-        k = self.r.randrange(12 if depth < 3 else 4)
+        k = self.r.randrange(16 if depth < 3 else 4)
+        if k == 12:
+            return self.type(depth + 1)
+        if k == 13:
+            return self.pick(
+                ("'0F'H", "NULL", self.pick(LOWER) + " : 5", "{ 1 2 }", "{Set}{@id}", "1.5")
+            )
+        if k == 14:
+            return self.pick(
+                ('SETTINGS "Basic=Date"', "WITH COMPONENT " + self.constraint(depth + 1))
+            )
+        if k == 15:
+            return self.cells()
         if k == 0:
             return self.number()
         if k == 1:
@@ -346,10 +495,10 @@ class Gen:
         root = parts[0] + "".join(s + p for s, p in zip(seps, parts[1:]))
         k = self.r.randrange(4)
         if k == 0:
-            return root + ", ..."
+            return root + ", ..." + self.exception()
         if k == 1:
-            return root + ", ..., " + self.element(depth)
-        return root
+            return root + ", ..., " + self.element(depth) + self.exception()
+        return root + self.exception()
 
     def constraint(self, depth: int = 0) -> str:
         k = self.r.randrange(10)
@@ -363,7 +512,8 @@ class Gen:
         if k == 1:
             return "(ENCODED BY ber)"
         if k == 2:
-            return "(CONSTRAINED BY { " + self.pick(("", "INTEGER", "-- a comment --")) + " })"
+            held = self.pick(("", "INTEGER", "-- a comment --"))
+            return "(CONSTRAINED BY { " + held + " }" + self.exception() + ")"
         if k == 3:
             return "SIZE (" + self.set_spec(depth + 1) + ")"
         return "(" + self.set_spec(depth + 1) + ")"
@@ -373,7 +523,7 @@ class Gen:
         for _ in range(self.r.randrange(0, 5)):
             k = self.r.randrange(10)
             if k == 0:
-                items.append("...")
+                items.append("..." + self.exception())
             elif k == 1:
                 inner = ", ".join(
                     self.component(depth, choice) for _ in range(self.r.randrange(1, 3))
@@ -404,7 +554,7 @@ class Gen:
         for _ in range(self.r.randrange(1, 6)):
             k = self.r.randrange(5)
             if k == 0 and "..." not in items:
-                items.append("...")
+                items.append("...")  # an exception after it is `CONSTRUCTS`'
             elif k == 1:
                 items.append(f"{self.pick(LOWER)}({self.number()})")
             else:
@@ -573,6 +723,8 @@ PIECES = (
     "MAX", "SIZE", "FROM", "INTEGER", "SEQUENCE", "OF", "CHOICE", "T", "Ty", "v", ":", "-", "!", "/", ";", "[", "]",
     ">", "=", "\x00", "\x7f", "\\", "x_y", "_", "$", "Α", "Z9", "a1-", "WITH", "CLASS", "&id", "UNIQUE",
     "DEFAULT", "OPTIONAL", "TRUE", "NULL", "EXCEPT", "CONTAINING", "TYPE-IDENTIFIER", "ANY", "\U0001f600",
+    "1.5", "2E3", "1.", ".5", "E", "e-", "-0", "1..5", "ALL", "UNION", "INTERSECTION", "PATTERN", "SETTINGS", "INCLUDES",
+    '"a \n b"', '"\x01"', "PLUS-INFINITY",
 )  # fmt: skip
 
 
@@ -584,9 +736,8 @@ def lexical(count: int, seed: int) -> list[tuple[str, str]]:
     )  # fmt: skip
     out = []
     for k in range(count):
-        body = "".join(
-            rng.choice(PIECES) + rng.choice(("", " ")) for _ in range(rng.randrange(1, 25))
-        )
+        length = rng.choice((1, 2, rng.randrange(1, 25)))  # short ones are often read
+        body = "".join(rng.choice(PIECES) + rng.choice(("", " ")) for _ in range(length))
         out.append((f"lex{k}", rng.choice(frames).format(body)))
     return out
 

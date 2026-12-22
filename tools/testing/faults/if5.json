@@ -49,8 +49,8 @@
     },
     {
       "label": "IF5-A6 cgen's APER leaving a string's characters unaligned",
-      "old": "        out += self._align_if(high is None or high * bits > 16, count)\n",
-      "new": "        out += self._align_if(False, count)\n",
+      "old": "        return out + self._align_if(aligned, count) + _each_char(",
+      "new": "        return out + self._align_if(False, count) + _each_char(",
       "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },
