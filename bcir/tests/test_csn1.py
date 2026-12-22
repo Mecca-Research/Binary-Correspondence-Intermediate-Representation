@@ -607,3 +607,65 @@ def _source(name: str) -> str:
     import inspect
 
     return inspect.getsource(globals()[name])
+
+
+def test_a_live_runs_fields_are_classified_by_how_the_decoders_report_them():
+    """`independent.classify`: the same values agree; osmo-pcu's octets, its value-plus-one lengths
+    and a part one decoder does not read are reporting, not disagreement; a value both read and
+    differ on is a misalignment."""
+    assert I.classify("a", [5], [5], 4) == "agree"
+    assert I.classify("a", [0xC0FFEE], [0xC0, 0xFF, 0xEE], 24) == "octets"
+    assert I.classify("a", [0b101], [0b10100000], 3) == "misaligned"  # one octet is not an array
+    assert I.classify("a", [0b101101101], [0b10110110, 0b10000000], 9) == "octets"  # left-aligned
+    assert I.classify("n", [3, 7], [4, 8], 6, frozenset({"n"})) == "plus one"
+    assert (
+        I.classify("n", [3, 7], [4, 8], 6) == "misaligned"
+    )  # only the named lengths are stored plus one
+    assert I.classify("a", [1, 2, 3], [1, 2], 4) == "count only"
+    assert I.classify("a", [1, 2], [2], 4) == "misaligned"
+
+
+def _live():
+    import importlib.util
+
+    path = os.path.join(_ROOT, "tools", "csn1", "live.py")
+    if not os.path.isfile(path):
+        return None  # an installed wheel carries no tools
+    spec = importlib.util.spec_from_file_location("bcir_csn1_live", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_reporting_difference_holds_only_where_the_values_pass_its_test():
+    """The live run's attribution (`tools/csn1/live.py`): a reporting rule names a cause only when
+    the values bear it out, so a misalignment that happens to fall on such a field stays
+    unexplained."""
+    live = _live()
+    if live is None:
+        return
+    assert live._escape([15, 10, 15, 5], [10, 5]) and live._escape([15, 15, 8], [15, 8])
+    assert not live._escape([15, 10, 5], [10, 6]) and not live._escape([10, 5], [10, 5])
+    assert not live._escape([10, 5], [5])  # only a 1111 may be the one osmo-pcu reports as a choice
+    assert live._octets_each([0xF5F84C40, 69], [245, 248, 76, 64, 69], [32, 8])
+    assert not live._octets_each([0xF5F84C40, 69], [245, 248, 76, 64, 70], [32, 8])
+    assert live._last_octet([0xACA81157], [0x57]) and not live._last_octet([0xACA81157], [0xAC])
+    assert live._markers([11, 7, 1], [7, 1, 0]) and not live._markers([11, 7, 1], [7, 2, 0])
+    assert live._named_apart([27, 8], [8]) and not live._named_apart([27, 8], [27])
+    labels = {"tbf_est"}
+    puan = "Packet Uplink Ack/Nack message content"
+    assert live._deviation(puan, "tbfest", labels, [0], [1], [1]).startswith("deviation:")
+    assert (
+        live._deviation(puan, "tbfest", set(), [0], [1], [1]) is None
+    )  # the block never reaches it
+    psi2 = "PSI2 message content"
+    assert live._deviation(psi2, "rflnumber", set(), [11, 7, 1], [7, 1, 0], [4, 4, 4]).startswith(
+        "reporting:"
+    )
+    assert live._deviation(psi2, "rflnumber", set(), [11, 7, 1], [9, 1, 0], [4, 4, 4]) is None
+    assert live._rejection(
+        "MBMS Service Request message content", "csnStreamDecoder (type: unknown (15)):  ", set()
+    )
+    assert (
+        live._rejection(live.PRR, "error NEED_MORE BITS TO UNPACK", set()) is None
+    )  # no HFN_LSB here

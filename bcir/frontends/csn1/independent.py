@@ -254,3 +254,43 @@ def run(grammar, cpp: str, ok: str, err: str, codec_cls) -> list[dict]:
             }
         )
     return rows
+
+
+# --- a live run: osmo-pcu's decoder on BCIR's random sent-set blocks ---------------------------------
+
+
+def as_octets(values: list[int], ours: int, width: int | None) -> bool:
+    """Whether osmo-pcu's byte array is BCIR's field: an integer's octets (right-aligned), or a
+    bitmap's (left-aligned, `width` bits in whole octets)."""
+    if len(values) < 2 or any(not 0 <= v < 256 for v in values):
+        return False
+    n = int.from_bytes(bytes(values), "big")
+    return n == ours or (width is not None and n >> (8 * len(values) - width) == ours)
+
+
+def classify(
+    key_: str, ours: list[int], theirs: list[int], width: int | None, plus_one=frozenset()
+) -> str:
+    """How one field name's values compare between the decoders:
+
+    * "agree" -- the same values, in order;
+    * "octets" -- osmo-pcu prints a field wider than an octet as its octets;
+    * "plus one" -- osmo-pcu stores a length or count as the field's value plus one
+      (`M_UINT_OFFSET`, the names in `plus_one`);
+    * "count only" -- one decoder reads the name more often (a part the other does not decode),
+      and the values both read agree;
+    * "misaligned" -- a value both read differs: the decoders stand at different bits."""
+    if ours == theirs:
+        return "agree"
+    if len(ours) == 1 and as_octets(theirs, ours[0], width):
+        return "octets"
+    if (
+        key_ in plus_one
+        and len(ours) == len(theirs)
+        and all(t == o + 1 for o, t in zip(ours, theirs))
+    ):
+        return "plus one"
+    n = min(len(ours), len(theirs))
+    if ours[:n] == theirs[:n]:
+        return "count only"
+    return "misaligned"

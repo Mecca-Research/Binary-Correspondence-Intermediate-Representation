@@ -289,6 +289,27 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-22 — IF-13: the live differential against osmo-pcu, run by hand**
+  (`tools/csn1/live.py`, `tools/csn1/osmocom_driver.c`; the record's new section,
+  [`research/BCIR_IF13_CSN1_2026-12-20.md`](research/BCIR_IF13_CSN1_2026-12-20.md)).
+  - **The run.** With the owner's approval, osmo-pcu 1.5.3's CSN.1 decoder was built and run once,
+    on 760 random members of BCIR's sent sets, 20 for each of the 38 resolved messages.
+  - **Rejections.** It rejected 238 blocks, all for parts it does not implement:
+    - 200 for message types it has no decoder for;
+    - the Packet Downlink Assignment's multi-carrier escape;
+    - PSI Status's instance-bitmap placeholders;
+    - reserved access technologies;
+    - the NC bitmap 44.060 prints unterminated.
+  - **Fields.** Of the 4,108 field names the two decoders both read in the other 522 blocks:
+    - 3,760 agree outright, and 253 differ only in how osmo-pcu reports them;
+    - 95 are misaligned, every one in a block that reaches one of seven places where osmo-pcu's
+      tables leave 44.060 V19. Examples: Packet Pause's 2-bit message type, HFN_LSB as 7 bits,
+      PSI13's PBCCH channel coded as SI13's, and an extra bit after the Extension Bits IE.
+  - **The finding.** No BCIR defect was found. `live.py compare` exits 0 only when every
+    rejection and difference is attributed.
+  - **Kept out of CI.** The run builds GPL code, so no gate or CI job runs it.
+  - **Faults.** `csn1.json` grows to 41 faults, all RED.
+
 - **2026-12-20 — IF-13: CSN.1, a bit-layout front end over TS 44.060 and TS 24.008**
   (`bcir/frontends/csn1/`, `tools/csn1/corpus.py`, CI `csn1-corpus`; the record,
   [`research/BCIR_IF13_CSN1_2026-12-20.md`](research/BCIR_IF13_CSN1_2026-12-20.md)).

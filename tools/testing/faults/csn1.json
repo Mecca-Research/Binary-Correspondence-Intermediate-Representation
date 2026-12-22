@@ -5,8 +5,10 @@
   "bcir.tests.test_csn1:test_44060s_constructions_bind_as_its_descriptions_use_them",
   "bcir.tests.test_csn1:test_a_24008_description_in_csn1_paragraphs_is_read_too",
   "bcir.tests.test_csn1:test_a_description_is_read_out_of_its_table_as_it_is_printed",
+  "bcir.tests.test_csn1:test_a_live_runs_fields_are_classified_by_how_the_decoders_report_them",
   "bcir.tests.test_csn1:test_a_message_round_trips_with_padding_relative_to_its_offset",
   "bcir.tests.test_csn1:test_a_reference_resolves_by_block_then_clause_then_source_then_everywhere",
+  "bcir.tests.test_csn1:test_a_reporting_difference_holds_only_where_the_values_pass_its_test",
   "bcir.tests.test_csn1:test_a_span_reads_its_body_over_exactly_the_bits_it_spans",
   "bcir.tests.test_csn1:test_a_spare_bit_is_received_as_either_and_sent_as_zero",
   "bcir.tests.test_csn1:test_a_truncated_group_reads_zeros_past_the_end_and_is_sent_cut",
@@ -264,6 +266,48 @@
    "path": "bcir/frontends/csn1/independent.py",
    "old": "if last.startswith(\"Exist\") or last.startswith(\"Choice\") or last.startswith(\"0x\"):",
    "new": "if last.startswith(\"Choice\") or last.startswith(\"0x\"):"
+  },
+  {
+   "label": "CS-L1 a byte array never read as the field's octets",
+   "expects": "test_a_live_runs_fields_are_classified_by_how_the_decoders_report_them",
+   "path": "bcir/frontends/csn1/independent.py",
+   "old": "    if len(values) < 2 or any(not 0 <= v < 256 for v in values):\n        return False\n    n = int.from_bytes",
+   "new": "    if True:\n        return False\n    n = int.from_bytes"
+  },
+  {
+   "label": "CS-L2 every length taken as stored plus one",
+   "expects": "test_a_live_runs_fields_are_classified_by_how_the_decoders_report_them",
+   "path": "bcir/frontends/csn1/independent.py",
+   "old": "        key_ in plus_one\n        and len(ours) == len(theirs)",
+   "new": "        True\n        and len(ours) == len(theirs)"
+  },
+  {
+   "label": "CS-L3 a different value read as a part one decoder skips",
+   "expects": "test_a_live_runs_fields_are_classified_by_how_the_decoders_report_them",
+   "path": "bcir/frontends/csn1/independent.py",
+   "old": "    if ours[:n] == theirs[:n]:\n        return \"count only\"",
+   "new": "    if True:\n        return \"count only\""
+  },
+  {
+   "label": "CS-L4 any Access Technology Type dropped as the escape",
+   "expects": "test_a_reporting_difference_holds_only_where_the_values_pass_its_test",
+   "path": "tools/csn1/live.py",
+   "old": "        elif v != 0b1111:\n            return False",
+   "new": "        elif False:\n            return False"
+  },
+  {
+   "label": "CS-L5 a deviation named for a block that never reaches it",
+   "expects": "test_a_reporting_difference_holds_only_where_the_values_pass_its_test",
+   "path": "tools/csn1/live.py",
+   "old": "        if all(n in labels for n in need):",
+   "new": "        if True:"
+  },
+  {
+   "label": "CS-L6 a reporting rule named without its test",
+   "expects": "test_a_reporting_difference_holds_only_where_the_values_pass_its_test",
+   "path": "tools/csn1/live.py",
+   "old": "        if test(ours, theirs, widths):",
+   "new": "        if True:"
   },
   {
    "label": "CS-CI1 the source-bound tests run without their sources required",

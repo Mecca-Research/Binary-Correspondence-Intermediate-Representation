@@ -326,7 +326,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 ### STATUS.md counts (generated source of truth)
 | Metric | Value |
 |---|---|
-| Static Python `test_*` function inventory | **5654** across 411 files |
+| Static Python `test_*` function inventory | **5656** across 411 files |
 | Static MLIR ODS op-definition inventory (`mlir/include/BCIR/*.td`) | **134** |
 | Static registered-pass inventory | **37** |
 | Static MLIR fixture inventory (`mlir/test/`) | **135** files; 421 `expected-error` markers |
@@ -368,7 +368,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/BCIR_TARGET_ACCESS.md** (133L): 1. Privilege is not capability · 2. What the two available hosts actually provide · 3. What each open phase needs · 4. The bare-metal targets that would unblock it · 5. How to record a new host
 - **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (181L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
 - **docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md** (627L): 1. Reuse the implemented foundation · 2. Four compatibility contracts · 3. Interface description and registry design · 4. Provider and frontend portfolio · 5. IPC: the service contract above the selected transport · 6. ABNF and internet protocol interfaces · 7. Cryptographic syntax and provider integration · 8. Compiler, ML and TMSAO integration · 9. Gateable implementation order · 10. Conformance and performance qualification · 11. The 2026-12-11 blueprint: feature import, tiers and mini · Source ledger
-- **docs/DEVELOPMENT_HISTORY.md** (13861L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
+- **docs/DEVELOPMENT_HISTORY.md** (13882L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
 - **docs/ONBOARDING_DEEP_DIVE.md** (320L): 1. Read this first · 2. The three implementation rails · 3. From source to execution · 4. Core semantic and optimizer packages · 5. Frontends, lowering, and machine boundary · 6. Runtime memory and ownership · 7. Models, training, and BCIRQ8 · 8. Drivers, kernel, telemetry, and IPC · 9. Current evidence boundary · 10. Validation workflow · 11. Reading and change-placement map
 - **docs/PARITY.md** (552L): Enum value parity (normative) · Concept parity · Python ↔ C artifact and runtime parity · Python ↔ C frontend twin (`runtime/c/`) · Worked-example parity · Generated, adversarial parity (the proof, not the hope) · How parity is enforced today
 - **docs/PERFORMANCE_AUDIT.md** (149L): 1. Gate and evidence contract · 2. Defects and bottlenecks found · 3. Local before/after evidence · 4. What remains hardware- and workload-gated
@@ -434,7 +434,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/research/BCIR_IF10_COMPILED_JSON_2026-12-20.md** (66L): H1, schemaless: **STOP** · H4, canonical identity: **GO** · Not measured here
 - **docs/research/BCIR_IF10_INFERRED_CONSTRAINTS_2026-12-20.md** (43L): H3, inferred constraints: **STOP** · Not inferred here
 - **docs/research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md** (45L): H2, schema-bound: **STOP**
-- **docs/research/BCIR_IF13_CSN1_2026-12-20.md** (170L): The sources · What the extraction had to know · The census · The codec's reading of the notation · Fixtures derived from the specification · Against an independent implementation (SI-11) · What is not done
+- **docs/research/BCIR_IF13_CSN1_2026-12-20.md** (225L): The sources · What the extraction had to know · The census · The codec's reading of the notation · Fixtures derived from the specification · Against an independent implementation (SI-11) · The live differential (2026-12-22, run by hand) · What is not done
 - **docs/research/BCIR_IF9_CERTIFICATES_2026-12-20.md** (60L): Claims · Verdicts by host class · Rows
 - **docs/research/BCIR_IF9_GENERAL_SERIALIZATION_2026-12-20.md** (391L): Claims · Verdicts by host class · Rows
 - **docs/research/BCIR_IF9_ITS_SIGNED_2026-12-20.md** (55L): Claims · Verdicts by host class · Rows
