@@ -180,7 +180,12 @@ def test_envelopes_open_for_each_recipient_and_fail_uniformly():
                 index,
                 cipher.endswith("gcm"),
             )
-        tampered = der[:-8] + bytes([der[-8] ^ 1]) + der[-7:]
+        # A GCM message ends in its tag, where any flip is refused. CBC carries no such check: what a
+        # reader can refuse is the padding, and a flip in the last block makes that block random,
+        # whose padding is legal once in 256 messages. The same flip one block earlier turns over
+        # one bit of the padding's length octet, which no longer names a length of 1 to 16.
+        at, bit = (-8, 1) if cipher.endswith("gcm") else (-17, 0x80)
+        tampered = der[:at] + bytes([der[at] ^ bit]) + der[at + 1 :]
         assert _code(enveloped.open_message, tampered, kek, [provider]) == "decrypt"
         wrong = enveloped.Kek(b"kek-1", bytes(32))
         assert (
