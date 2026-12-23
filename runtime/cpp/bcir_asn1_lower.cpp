@@ -741,7 +741,7 @@ struct Run {
   Mem *mem;
   Pool pool;
   OMap<const LNode *> predefined;
-  Ty *integer = nullptr;
+  Ty *integer = nullptr, *real_base = nullptr;  // real_base: the base of a REAL, INTEGER (2 | 10) (X.680 21.5)
   Ty *external = nullptr, *embedded_pdv = nullptr, *character_string = nullptr;  // `pdv.py`'s, in its order
   Val *null = nullptr;
   int depth = 0;  // how deeply the lowering nests, over every lowerer of the run
@@ -1126,8 +1126,30 @@ S oid_violation(const V<S> &arcs, Mem *m) {
   return S(m);
 }
 
+// `_writes_a_real`: whether a subtype element kept as `text` is a value, or a range with an end, in a notation that only a
+// REAL has (X.680 21.6): a realnumber with a point or an exponent, minus zero, or a special value.
+bool writes_a_real(std::string_view text, Mem *m) {
+  V<char32_t> cps(m);
+  decode_utf8(reinterpret_cast<const unsigned char *>(text.data()), text.size(), cps);
+  Lexer lex(cps, "<element>", m);
+  long depth = 0;
+  bool starts = true, negative = false;
+  for (const Tok &tok : lex.tokens()) {
+    auto is = [&](std::string_view word) { return tok.text == word; };
+    if (starts && !is("<") && !is("-")) {
+      bool special = tok.kind == K::Reserved && (is("PLUS-INFINITY") || is("MINUS-INFINITY") || is("NOT-A-NUMBER"));
+      if (tok.kind == K::RealNumber || special || (negative && is("0"))) return true;
+      starts = false;
+    }
+    negative = is("-");
+    depth += (is("(") || is("{")) - (is(")") || is("}"));
+    starts = starts || (depth == 0 && is(".."));
+  }
+  return false;
+}
+
 // `_held_constraint`: a constraint once every value it writes is one of `built`'s and each of its elements is one that
-// type has (X.680 51); a range no rule here orders is kept by its text alone.
+// type has (X.680 51); a range of times, which no rule here orders, is kept by its text alone.
 class HeldConstraint {
  public:
   HeldConstraint(const Con *whole, const Ty *built, std::string_view label, Pool &pool)
@@ -1142,7 +1164,6 @@ class HeldConstraint {
 
  private:
   void held(const Val *v) {
-    if (universal_ == 9 && v->k == VK::Int) return;  // a number is a realnumber too
     S problem = misfit(built_, v, m_);
     if (universal_ == 10 && problem.empty()) {
       // One of its identifiers, or the number one of them has, which is the same item to every rail.
@@ -1188,15 +1209,15 @@ class HeldConstraint {
         };
         for (const Applicable &a : {Applicable{"PATTERN ", strings_, "a restricted character string", "51.9"},
                                     Applicable{"WITH COMPONENT ", lists_, "a SEQUENCE OF or a SET OF", "51.8.4"},
-                                    Applicable{"WITH COMPONENTS ", fielded_, "a type with components", "51.8.5"}})
+                                    Applicable{"WITH COMPONENTS ", fielded_, "a type with components", "51.8.5"},
+                                    Applicable{"SETTINGS ", universal_ == 14, "a TIME type", "51.10"}})
           if (std::string_view(c->name).substr(0, a.word.size()) == a.word)
             applies(a.applicable, cat(m_, {a.word, "constrains ", a.what}), a.clause);
+        if (writes_a_real(c->name, m_)) applies(false, "a REAL value constrains a REAL", "51.2.2");
         return c;
       }
-      case CK::Real: applies(fielded_, "WITH COMPONENTS constrains a type with components", "51.8.5"); return c;
-      case CK::Range: {
-        auto real = [](const Val *end) { return end && end->k == VK::Real; };
-        if ((universal_ >= 31 && universal_ <= 34) || (universal_ == 9 && (real(c->lo) || real(c->hi)))) {
+      case CK::Range:
+        if (universal_ >= 31 && universal_ <= 34) {
           for (const Val *end : {c->lo, c->hi})
             if (end) held(end);
           S text(m_);
@@ -1212,7 +1233,6 @@ class HeldConstraint {
           applies(universal_ == 2 || universal_ == 9,
                   "a value range constrains an INTEGER, a REAL or a DATE, TIME-OF-DAY, DATE-TIME or DURATION", "51.4.2");
         return c;
-      }
       case CK::Union:
       case CK::Inter:
         n = pool_.make<Con>(c->k, m_);
@@ -1240,11 +1260,6 @@ class HeldConstraint {
   int universal_;
   bool described_, strings_, lists_, fielded_;
 };
-// `real_parts(constraint)` is not empty: the REAL is held to base 2 (X.680 21.7, X.691 10.3.14).
-bool base2_only(const Con *c) {
-  if (!c || c->k == CK::Real) return c != nullptr;
-  return c->k == CK::Inter && std::any_of(c->parts.begin(), c->parts.end(), [](const Con *p) { return p->k == CK::Real; });
-}
 
 // A set of names (`set[str]`), membership kept by a flag so a name may be added again after it is discarded.
 struct NameSet {
@@ -1776,14 +1791,14 @@ class Lowerer : public Obj {
     // still ends the extensibility of the ones before it (X.691 10.3.20).
     V<const Con *> applied(m_), listed(m_);
     const LNode *contents = nullptr;
-    bool read = false;
+    const Ty *kind = known(built, m_);
+    // A component list on any type but REAL says nothing about an encoding, and REAL's are read.
+    bool read = false, real = kind && kind->k == TK::Primitive && kind->universal == 9;
     for (const LNode *c : given) {
       if (!contents && c && c->k == A::ContentsConstraint) contents = c;
       read = read || !(c && c->k == A::UserConstraint);
       const Con *con = c && c->k == A::Constraint ? c->con : nullptr;
-      bool lists_only = con && component_lists_only(con);
-      if (lists_only || (con && con->k == CK::Real)) listed.push_back(con);
-      if (!lists_only) applied.push_back(con);
+      (!real && con && component_lists_only(con) ? listed : applied).push_back(con);
     }
     std::string_view identified = pdv_name(built);
     if (read && !identified.empty() && identified != "EXTERNAL")
@@ -1807,12 +1822,6 @@ class Lowerer : public Obj {
       built = copy;
     }
     bool primitive = built->k == TK::Primitive;
-    if (!(primitive && built->universal == 9)) {
-      // REAL's mantissa, base and exponent are the only components the model reads (X.680 21.5); on any other
-      // type the inner subtype constraint stays unmodelled
-      for (const Con *&c : applied)
-        if (c && c->k == CK::Real) c = nullptr;
-    }
     if (applied.empty()) return built;
     if (built->k == TK::Forward) {
       // Refused once the module is complete (`finish`): a type that names only itself is that before it is a type
@@ -1828,21 +1837,46 @@ class Lowerer : public Obj {
         return built;
       }
     }
+    V<const Con *> resolved = read_constraints(built, applied, label);
     int characters = primitive && is_restricted_string(built->universal) ? built->universal : -1;
+    const Con *combined = serial({}, resolved, {}, run_.pool);
+    // SERIAL APPLICATION (X.680 50.11): the intersection, the parent's extension marker dropped
+    if (built->constraint) combined = serial({built->constraint, combined}, V<const Con *>(m_), {}, run_.pool);
+    refusing([&] {
+      require_satisfiable(combined, label, characters, run_.pool);
+      return 0;
+    });
+    if (!primitive && built->k != TK::SequenceOf && built->k != TK::SetOf) return built;
+    Ty *copy = copy_ty(built, run_.pool);
+    copy->constraint = combined;
+    return copy;
+  }
+
+  // `_read_constraints`: each of the constraints `applied` to `built` one after another, nullptr for one that holds no
+  // values, with its names and contained subtypes replaced by what they stand for and every value it writes one that the
+  // type has.
+  V<const Con *> read_constraints(const Ty *built, const V<const Con *> &applied, std::string_view label) {
+    int universal = built->k == TK::Primitive ? built->universal : -1;
+    int ended = universal == 9 || is_restricted_string(universal) ? universal : -1;
     V<const Con *> resolved(m_);
     for (const Con *c : applied) {
       if (c) {
+        const Con *before = serial({built->constraint}, resolved, {nullptr}, run_.pool);
+        if (universal == 9) {
+          Ty *governor = copy_ty(built, run_.pool);
+          governor->constraint = before;
+          c = real_constraint(c, governor, label);
+        }
         // The parent type holds what the constraint itself writes. A contained subtype may be wider than its parent,
         // and then contributes the values the two share (X.680 51.3).
         const Con *whole = resolve_constraint(c, built, label, false);
         whole = HeldConstraint(whole, built, label, run_.pool)();
-        const Con *before = serial({built->constraint}, resolved, {nullptr}, run_.pool);
         whole = resolve_constraint(whole, built, label, true, before);
-        c = refusing([&] { return ClosedEnds(before, characters, label, run_.pool)(whole); });
+        c = refusing([&] { return ClosedEnds(before, ended, label, run_.pool)(whole); });
       }
       resolved.push_back(c);
     }
-    if (primitive && built->universal == 2) {
+    if (universal == 2) {
       V<const Con *> earlier(m_);
       for (std::size_t k = 0; k < applied.size(); earlier.push_back(resolved[k++])) {
         const Con *parent = serial({built->constraint}, earlier, {nullptr}, run_.pool);
@@ -1859,17 +1893,108 @@ class Lowerer : public Obj {
         }
       }
     }
-    const Con *combined = serial({}, resolved, {}, run_.pool);
-    // SERIAL APPLICATION (X.680 50.11): the intersection, the parent's extension marker dropped
-    if (built->constraint) combined = serial({built->constraint, combined}, V<const Con *>(m_), {}, run_.pool);
-    refusing([&] {
-      require_satisfiable(combined, label, characters, run_.pool);
-      return 0;
-    });
-    if (!primitive && built->k != TK::SequenceOf && built->k != TK::SetOf) return built;
-    Ty *copy = copy_ty(built, run_.pool);
-    copy->constraint = combined;
-    return copy;
+    return resolved;
+  }
+
+  // `_real_constraint`: a constraint of the REAL `governor` with the elements read that the parser kept as text, not
+  // knowing the type: its component lists, and the values and ranges only a REAL has. A number is a REAL value here, base
+  // 2 where `governor`, held to the constraint so far, has no other (X.680 21.8).
+  const Con *real_constraint(const Con *c, const Ty *governor, std::string_view label) {
+    auto go = [&](const Con *part) { return part ? real_constraint(part, governor, label) : nullptr; };
+    auto number = [&](const Val *v) -> const Val * {
+      if (!v || v->k != VK::Int) return v;  // MIN or MAX, a name, a dummy's value or one of another type
+      LNode *n = lnode(A::IntValue, run_.pool);
+      n->n = v->s;
+      return value(n, governor, label);
+    };
+    Con *n = nullptr;
+    switch (c->k) {
+      case CK::Unmod: {
+        auto begins = [&](std::string_view word) { return std::string_view(c->name).substr(0, word.size()) == word; };
+        if (begins("WITH COMPONENTS ")) return real_components(c, label);
+        if (begins("WITH ") || begins("PATTERN ") || begins("SETTINGS ")) return c;  // refused by `HeldConstraint`
+        const Node *read = reparse_notation(c->name, label, "REAL value or range", &Parser::parse_real_element);
+        auto end = [&](const Node *x) -> const Val * {
+          if (!x) return nullptr;
+          const LNode *v = from_node(x, run_.pool);
+          return value(c->scope ? substitute(v, static_cast<Bindings *>(c->scope)) : v, governor, label);
+        };
+        n = run_.pool.make<Con>(read->t == T::CRange ? CK::Range : CK::Single, m_);
+        (n->k == CK::Range ? n->lo : n->value) = end(read->p);
+        n->hi = end(read->q);
+        n->lo_open = read->f;
+        n->hi_open = read->g;
+        return n;
+      }
+      case CK::Single:
+        n = run_.pool.make<Con>(CK::Single, m_);
+        n->value = number(c->value);
+        return n;
+      case CK::Range:
+        n = run_.pool.make<Con>(CK::Range, m_);
+        n->lo = number(c->lo);
+        n->hi = number(c->hi);
+        n->lo_open = c->lo_open;
+        n->hi_open = c->hi_open;
+        return n;
+      case CK::Union:
+      case CK::Inter:
+        n = run_.pool.make<Con>(c->k, m_);
+        for (const Con *p : c->parts) n->parts.push_back(go(p));
+        return n;
+      case CK::Ext:
+        n = run_.pool.make<Con>(CK::Ext, m_);
+        n->root = go(c->root);
+        n->additions = go(c->additions);
+        return n;
+      case CK::Except:
+        n = run_.pool.make<Con>(CK::Except, m_);
+        n->base = go(c->base);
+        n->excluded = go(c->excluded);
+        return n;
+      default: return c;
+    }
+  }
+
+  // `_real_components`: X.680 51.8's inner type constraint on REAL's associated type (21.5), kept as the text of
+  // `listed`: its components in order, each at most once, none of them OPTIONAL, and each constraint one of an INTEGER.
+  const Con *real_components(const Con *listed, std::string_view label) {
+    const Node *all = reparse_notation(listed->name, label, "component list", &Parser::parse_real_components);
+    Con *out = run_.pool.make<Con>(CK::Real, m_);
+    out->partial = all->f;
+    int left = 0;  // the first component that is still to come
+    for (const Node *one : all->xs) {
+      int at = 0;
+      while (at < 3 && kRealParts[at] != one->a) ++at;
+      if (at == 3 || at < left)
+        refuse(cat(m_, {label, ": ", repr_of(one->a, m_),
+                        " in a REAL's WITH COMPONENTS: it has the components mantissa, base and exponent, ",
+                        at == 3 ? "and no other (21.5)" : "once each, in that order (X.680 51.8.6)"}));
+      left = at + 1;
+      if (!one->b.empty())
+        refuse(cat(m_, {label, ": ", one->b, " constrains a component marked OPTIONAL (X.680 51.8.10.1), and a REAL's ",
+                        one->a, " is not"}));
+      const LNode *written = one->p ? from_node(one->p, run_.pool) : nullptr;
+      if (written && written->k == A::ContentsConstraint)
+        refuse(cat(m_, {label, ": a contents constraint applies only to OCTET STRING and to BIT STRING without a "
+                               "NamedBitList (X.682 11.3), not to a REAL's ",
+                        one->a}));
+      out->names[at] = true;
+      if (written && written->k != A::UserConstraint) {
+        S where = cat(m_, {label, ".", one->a});
+        if (listed->scope) written = substitute_constraint(written, static_cast<Bindings *>(listed->scope));
+        const Ty *kind = at == 1 ? run_.real_base : run_.integer;
+        V<const Con *> applied(m_);
+        applied.push_back(written->k == A::Constraint ? written->con : nullptr);
+        const Con *read = read_constraints(kind, applied, where)[0];
+        refusing([&] {
+          require_satisfiable(serial({kind->constraint, read}, V<const Con *>(m_), {}, run_.pool), where, -1, run_.pool);
+          return 0;
+        });
+        out->of[at] = read;
+      }
+    }
+    return out;
   }
 
   // `constraints.resolve_references`: a copy with each named element replaced; the same object where nothing is.
@@ -1935,7 +2060,7 @@ class Lowerer : public Obj {
         return n;
       }
       case CK::Unmod:
-      case CK::Real: return c;  // text, and integer literals: nothing to resolve
+      case CK::Real: return c;  // text, and what is read already
     }
     return c;
   }
@@ -2792,6 +2917,10 @@ class Lowerer : public Obj {
   }
   const LNode *reparse_node(std::string_view raw, std::string_view label, const char *production,
                             Node *(Parser::*read)()) {
+    return from_node(reparse_notation(raw, label, production, read), run_.pool);
+  }
+  const Node *reparse_notation(std::string_view raw, std::string_view label, const char *production,
+                               Node *(Parser::*read)()) {
     Reread r(*this, raw, label);
     const Node *v = nullptr;
     try {
@@ -2800,7 +2929,7 @@ class Lowerer : public Obj {
       not_a(label, raw, production, exc.message);
     }
     at_end(r, label, raw, production);
-    return from_node(v, run_.pool);
+    return v;
   }
   const Con *reparse_value_set(std::string_view raw, std::string_view label) {
     Reread r(*this, raw, label);
@@ -3761,11 +3890,11 @@ class Lowerer : public Obj {
       refuse(cat(m_, {label, ": ", c.message}));
     }
   }
-  // `_real` (X.680 21.7): the base-10 value a realnumber writes, or, of a REAL held to base 2, the nearest of base 2.
+  // `_real` (X.680 21.8): the base-10 value a realnumber writes, or, of a REAL held to base 2, the nearest of base 2.
   const Val *real(std::string_view text, const Ty *built, std::string_view label) {
     Val *v = mkval(VK::Real);
     v->s = held_to(label, [&] {
-      return built && base2_only(built->constraint) ? binary64(text, m_) : base10_value(text, m_);
+      return built && real_bases(built->constraint, run_.pool) == 1 ? binary64(text, m_) : base10_value(text, m_);
     });
     return v;
   }
@@ -4251,11 +4380,39 @@ class Lowerer : public Obj {
       refuse(cat(m_, {"dummy ", ref->name, " stands for a ", pk_name((*bound)->kind),
                       ", but the constraint uses it as a contained subtype (X.683 9.6)"}));
     };
-    const Con *r = resolve_refs(c->con, value_of, subtype_of, "value");
+    const Con *r = in_scope(resolve_refs(c->con, value_of, subtype_of, "value"), b);
     if (r == c->con) return c;
     LNode *n = lnode(A::Constraint, run_.pool);
     n->con = const_cast<Con *>(r);
     return n;
+  }
+  // The constraint with each element kept as text read, once its type is known, with the dummies it names.
+  const Con *in_scope(const Con *c, Bindings *b) {
+    if (c->k == CK::Unmod) {
+      Con *n = run_.pool.make<Con>(CK::Unmod, m_);
+      n->name = c->name;
+      n->scope = b;
+      return n;
+    }
+    if (c->k == CK::Union || c->k == CK::Inter) {
+      Con *n = run_.pool.make<Con>(c->k, m_);
+      bool same = true;
+      for (const Con *p : c->parts) {
+        n->parts.push_back(in_scope(p, b));
+        same = same && n->parts.back() == p;
+      }
+      return same ? c : n;
+    }
+    if (c->k == CK::Ext || c->k == CK::Except) {
+      const Con *one = c->k == CK::Ext ? c->root : c->base, *other = c->k == CK::Ext ? c->additions : c->excluded;
+      const Con *first = one ? in_scope(one, b) : nullptr, *second = other ? in_scope(other, b) : nullptr;
+      if (first == one && second == other) return c;
+      Con *n = run_.pool.make<Con>(c->k, m_);
+      (c->k == CK::Ext ? n->root : n->base) = first;
+      (c->k == CK::Ext ? n->additions : n->excluded) = second;
+      return n;
+    }
+    return c;
   }
   // `_substitute_braced`: a braced actual inside a template body, its dummies replaced.
   const LNode *substitute_braced(const LNode *a, Bindings *b) {
@@ -4858,6 +5015,16 @@ void prepare(Run &run) {
   run.integer = run.pool.make<Ty>(TK::Primitive, m);
   run.integer->universal = 2;
   run.integer->name = std::string_view("INTEGER");
+  run.real_base = copy_ty(run.integer, run.pool);
+  Con *bases = run.pool.make<Con>(CK::Union, m);
+  for (const char *base : {"2", "10"}) {
+    Val *v = run.pool.make<Val>(VK::Int, m);
+    v->s = std::string_view(base);
+    Con *one = run.pool.make<Con>(CK::Single, m);
+    one->value = v;
+    bases->parts.push_back(one);
+  }
+  run.real_base->constraint = bases;
   run.null = run.pool.make<Val>(VK::Null, m);
   prepare_pdvs(run);
 }

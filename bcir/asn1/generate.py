@@ -34,6 +34,8 @@ holds the DER encoding of a generated value of its contained type.
 
 from __future__ import annotations
 
+import decimal
+import math
 import random
 from dataclasses import dataclass
 from decimal import Decimal
@@ -412,10 +414,19 @@ class _Gen:
         return BitString(bytes(octets), unused)
 
     def real(self, constraint=None) -> float | Decimal:
+        """A REAL aimed at one of the elements its constraint is written of, or any at all: the
+        checker holds it to the rest (`constrained`)."""
         rng = self.rng
-        parts = _c.real_parts(constraint)
-        if parts:
-            return self._real_within(constraint, parts)
+        aims = [one for one in _elements(constraint) if _bounds_a_real(one)]
+        if aims:
+            one = aims[rng.randrange(len(aims))]
+            if isinstance(one, _c.SingleValue):
+                return one.value
+            return (
+                self.real_spelt(one)
+                if isinstance(one, _c.RealComponents)
+                else self.real_between(one)
+            )
         roll = rng.random()
         if roll < 0.15:
             specials = (0.0, -0.0, 1.0, -1.0, 0.5, float("inf"), float("-inf"), float("nan"))
@@ -467,34 +478,64 @@ class _Gen:
         label = "".join(self.rng.choice(letters) for _ in range(self.rng.randint(1, 8)))
         return f"a{label}"  # a label of digits alone would be a number, with no leading zero
 
-    def _real_within(self, constraint, parts) -> float:
-        """A value a REAL's WITH COMPONENTS constraint admits: a mantissa and an exponent drawn
-        within the first part's bounds (each end of each now and then), so a binary32 bound
-        yields binary32 values from the least subnormal to the greatest finite; a draw some
-        other part refuses is drawn again, and zero is the value of last resort."""
-        import math
-
-        from .constraints import real_admitted
-
+    def real_spelt(self, listed) -> float | Decimal:
+        """A REAL that a mantissa, a base and an exponent of a component list spell, each of them an
+        end of what the list holds now and then: a binary32 bound yields binary32 values from the
+        least subnormal to the greatest finite."""
         rng = self.rng
-        (m_low, m_high), (e_low, e_high) = parts[0].mantissa, parts[0].exponent
-        m_low = -(1 << 24) if m_low is None else m_low
-        m_high = (1 << 24) if m_high is None else m_high
-        e_low = -60 if e_low is None else e_low
-        e_high = 60 if e_high is None else e_high
-        for _ in range(64):
-            ends = rng.random() < 0.2
-            m = rng.choice((m_low, m_high)) if ends else rng.randint(m_low, m_high)
-            e = rng.choice((e_low, e_high)) if rng.random() < 0.2 else rng.randint(e_low, e_high)
+        mantissas, bases, exponents = listed.spellings()
+        for _ in range(self.budget.attempts):
+            base = bases[rng.randrange(len(bases))]
+            mantissa = self.in_range(*mantissas[rng.randrange(len(mantissas))])
+            low, high = exponents[rng.randrange(len(exponents))]
+            most = 1023 if base == 2 else 400
+            low = min(-most, high) if low is None and high is not None else low
+            low, high = -most if low is None else low, max(most, low or 0) if high is None else high
+            exponent = self.in_range(low, high)
             try:
-                value = math.ldexp(float(m), e)
-            except OverflowError:
-                continue
-            if real_admitted(constraint, value):
+                if base == 10:
+                    return base10_value(f"{mantissa}E{exponent}")
+                value = math.ldexp(float(mantissa), exponent)
+            except (Asn1Error, OverflowError):
+                continue  # past what this model holds, as a value of the type may be
+            if value:
                 return value
-        if real_admitted(constraint, 0.0):
-            return 0.0
-        raise Asn1Error(f"no REAL value found within {constraint}")
+        raise GenerationRefused(f"no REAL value that this model holds within {listed}")
+
+    def real_between(self, one) -> float | Decimal:
+        """A REAL of a range: an end of it, a value that is no number, or a number between the ends
+        with few digits or many, in either base."""
+        rng = self.rng
+        ends = [end for end in (one.lower, one.upper) if end is not None]
+        if rng.random() < 0.3:
+            return rng.choice([*ends, 0.0, -0.0, math.inf, -math.inf, math.nan])
+        exact = decimal.Context(prec=60, Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN, traps=[])
+        low, high = (
+            None if end is None or not Decimal(end).is_finite() else Decimal(end)
+            for end in (one.lower, one.upper)
+        )
+        wide = Decimal(10**6)
+        if low is None:
+            low = exact.subtract(high, max(exact.abs(high), wide)) if high is not None else -wide
+        if high is None:
+            high = exact.add(low, max(exact.abs(low), wide))
+        part = Decimal(rng.random()).scaleb(-rng.randrange(20) if rng.random() < 0.3 else 0, exact)
+        at = exact.add(low, exact.multiply(exact.subtract(high, low), part))
+        digits = rng.choice((1, 2, 5, 17, 40))
+        rounded = decimal.Context(
+            prec=digits, Emax=decimal.MAX_EMAX, Emin=decimal.MIN_EMIN, traps=[]
+        ).plus(at)
+        if rng.random() < 0.5:
+            fraction, exponent = math.frexp(float(at))
+            bits = min(53, 3 * digits)
+            if not math.isfinite(fraction):
+                return fraction
+            return math.ldexp(round(math.ldexp(fraction, bits)), exponent - bits)
+        sign, figures, exponent = rounded.as_tuple()
+        try:
+            return base10_value(f"{'-' * sign}{''.join(map(str, figures))}E{exponent}")
+        except Asn1Error:
+            return ends[0]  # past the exponents this model holds, beside an end of the range
 
     def arcs(self, *, relative: bool) -> list[int]:
         rng = self.rng
@@ -667,24 +708,36 @@ class _Gen:
         return encode_tlv(contained.encode(self.value(contained, {})))
 
 
-def _singles(constraint) -> list:
-    """Every SingleValue in the root or additions of a constraint's unions (not under SIZE or
-    FROM, where a single value is a length or a set of characters)."""
+def _elements(constraint) -> list:
+    """The elements the root and the additions of a constraint are written of, inside no other and
+    not excluded by one."""
     out: list = []
     stack = [constraint]
     while stack:
         c = stack.pop()
-        if isinstance(c, _c.SingleValue):
-            out.append(c.value)
-        elif isinstance(c, (_c.Union, _c.Intersection)):
+        if isinstance(c, (_c.Union, _c.Intersection)):
             stack.extend(reversed(c.parts))
         elif isinstance(c, _c.Extensible):
-            if c.additions is not None:
-                stack.append(c.additions)
-            stack.append(c.root)
-        elif isinstance(c, _c.Except) and c.base is not None:
+            stack.extend(part for part in (c.additions, c.root) if part is not None)
+        elif isinstance(c, _c.Except):
             stack.append(c.base)
+        elif c is not None:
+            out.append(c)
     return out
+
+
+def _singles(constraint) -> list:
+    """The single values among those elements: not one under SIZE or FROM, where a single value is a
+    length or a set of characters."""
+    return [one.value for one in _elements(constraint) if isinstance(one, _c.SingleValue)]
+
+
+def _bounds_a_real(one) -> bool:
+    if isinstance(one, _c.SingleValue):
+        return isinstance(one.value, (float, Decimal))
+    if isinstance(one, _c.ValueRange):
+        return one.lower is not None or one.upper is not None
+    return isinstance(one, _c.RealComponents)
 
 
 def _of_kind(value, kind) -> bool:

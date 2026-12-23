@@ -558,7 +558,7 @@ CONSTRUCTS = (
     ("an astral character", H + "T ::= INTEGER \U0001f600\nEND"),
     ("white space in a bstring", H + "v Ty ::= '0\t1\v0\f1\r0'B\nw Ty ::= '0 1'B\nEND"),
     (
-        "REAL's inner subtype constraint, modelled and not",
+        "REAL's inner type constraints, kept as text whatever they hold",
         H
         + "F ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })\n"
         "D ::= REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
@@ -571,6 +571,16 @@ CONSTRUCTS = (
         "W ::= REAL (WITH COMPONENTS { base (2), mantissa })\n"
         "V ::= REAL (WITH COMPONENTS { base (2) } ^ WITH COMPONENTS { base (2) })\na INTEGER ::= 3\nEND",
     ),
+    (
+        "elements only a REAL has, kept as text",
+        H + "A ::= REAL (0 | -0 | PLUS-INFINITY | MINUS-INFINITY | NOT-A-NUMBER)\n"
+        "B ::= REAL (-0..1.5E3 ^ {mantissa 1, base 2, exponent -4}<..MAX)\nC ::= REAL (MIN<..-1.5)\n"
+        "D ::= REAL (-0 <.. 0 EXCEPT 1.0, ..., 1.25 | (2..3.5))\nE ::= REAL (- 1.5 .. - 0)\n"
+        "F ::= REAL (0 | WITH COMPONENTS { ..., base (2) })\nEND",
+    ),
+    ("minus zero and `<`, and no range", H + "T ::= REAL (-0 <)\nEND"),
+    ("minus zero as a size", H + "T ::= IA5String (SIZE (-0..4))\nEND"),
+    ("a realnumber as a character", H + "T ::= IA5String (FROM (1.5))\nEND"),
 )
 
 # A module of the notation's grammar, generated: every construct the printer writes, nested, combined and named in

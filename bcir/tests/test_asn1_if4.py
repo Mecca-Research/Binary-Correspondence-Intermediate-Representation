@@ -224,11 +224,11 @@ def test_a_real_has_one_spelling_on_every_rule():
 
 
 _IEEE_MODULE = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-F ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
-D ::= REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), exponent (-1074..971) })
-N ::= REAL (WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })
+F ::= REAL (0 | WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
+D ::= REAL (0 | WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), exponent (-1074..971) })
+N ::= REAL (0 | WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })
 U ::= REAL
-I ::= U (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
+I ::= U (0 | WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
 B ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (10), exponent (-149..104) })
 W ::= REAL (WITH COMPONENTS { base (2) })
 END"""
@@ -241,13 +241,20 @@ def test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer():
     constraint unmodelled, and so sent such a value as a length and X.690 contents. Through a
     reference too; not with base 10, whose values are no IEEE form's; and on an INTEGER, which has
     no components, it is no constraint at all (X.680 51.8.5)."""
-    from bcir.asn1.constraints import RealComponents, ieee_width, real_components_admit
+    from bcir.asn1.constraints import (
+        RealComponents,
+        SingleValue,
+        Union,
+        ValueRange,
+        ieee_width,
+    )
 
     types = compile_module(_IEEE_MODULE, "ieee.asn1").module.types
     assert [ieee_width(getattr(types[n], "constraint", None)) for n in "FDNUIB"] == [
         4, 8, 4, None, 4, None
     ]  # fmt: skip
-    assert isinstance(types["F"].constraint, RealComponents)
+    assert isinstance(types["F"].constraint, Union)
+    assert isinstance(types["F"].constraint.parts[1], RealComponents)
     on_an_integer = _IEEE_MODULE.replace("W ::= REAL", "W ::= INTEGER")
     assert "51.8.5" in _refused(
         lambda: compile_module(on_an_integer, "q.asn1"), "an INTEGER's base"
@@ -257,20 +264,27 @@ def test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer():
         assert oer.decode_oer(types["F"], bytes.fromhex(f32)) == value
     assert oer.encode_oer(types["D"], 0.1).hex() == "3fb999999999999a"
     assert oer.encode_oer(types["U"], 0.5).hex() == "0380ff01"  # 12.1: unconstrained
-    # the admission predicate: some spelling M x 2^E within both bounds, never a special value
-    assert real_components_admit((0, 100), (-3, 3), 800.0)  # 100 x 2^3
-    assert not real_components_admit((0, 100), (-3, 3), 0.0625)  # 1 x 2^-4: no E within -3..3
-    assert not real_components_admit((0, 100), (-3, 3), 1024.0)  # 1 x 2^10 is 128 x 2^3: M past 100
-    assert not real_components_admit((0, 100), (-3, 3), 101.0) and not real_components_admit(
-        (0, 100), (-3, 3), -1.0
+    # the admission predicate: some spelling M x 2^E within both bounds, and no zero or special value
+    # (X.680 21.5 NOTE 2)
+    listed = RealComponents(
+        (
+            ("mantissa", ValueRange(0, 100)),
+            ("base", SingleValue(2)),
+            ("exponent", ValueRange(-3, 3)),
+        )
     )
-    for special in (float("inf"), float("-inf"), float("nan"), -0.0):
-        assert not real_components_admit((-1, 1), (-1, 1), special), special
+    assert listed.known(800.0)  # 100 x 2^3
+    assert not listed.known(0.0625)  # 1 x 2^-4: no E within -3..3
+    assert not listed.known(1024.0)  # 1 x 2^10 is 128 x 2^3: M past 100
+    assert not listed.known(101.0) and not listed.known(-1.0)
+    for special in (float("inf"), float("-inf"), float("nan"), -0.0, 0.0):
+        assert not listed.known(special), special
 
 
 def test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule():
     """Every rule refuses a value outside a REAL's WITH COMPONENTS bounds both ways: an encoder
-    the value, a decoder the octets -- an IEEE infinity, NaN or minus zero under OER, a
+    the value, a decoder the octets -- an IEEE infinity, NaN or minus zero under OER, which the
+    type does not name beside its component list (X.680 21.5 NOTE 2), a
     binary64 value sent to a binary32 type under PER, and under PER and OER's general form any
     spelling but the binary one, since X.690 11.3.1 spells a base-2 value in it alone. The
     checker admits what the bounds admit, and the generator draws only such values."""

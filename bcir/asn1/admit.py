@@ -149,10 +149,6 @@ def _size_of(value) -> int | None:
     return None
 
 
-def _number(value) -> bool:
-    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
-
-
 def _any(answers) -> bool | None:
     """Whether one of `answers` is yes: None when only an answer nobody has could say so."""
     found: bool | None = False
@@ -213,16 +209,9 @@ def _admits(constraint, value) -> bool | None:
     if isinstance(constraint, _c.SingleValue):
         return _same_single(constraint.value, value)
     if isinstance(constraint, _c.RealComponents):
-        return constraint.permits(value)
+        return isinstance(value, (float, Decimal)) and constraint.known(value)
     if isinstance(constraint, _c.ValueRange):
-        if not _number(value):
-            return False
-        low, high = constraint.lower, constraint.upper
-        if low is not None and (value < low or (constraint.lower_open and value == low)):
-            return False
-        if high is not None and (value > high or (constraint.upper_open and value == high)):
-            return False
-        return True
+        return constraint.permits(value)
     raise Asn1Error(f"no admission rule for the constraint {type(constraint).__name__}")
 
 

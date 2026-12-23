@@ -131,6 +131,19 @@ def real_notation(value: float | Decimal) -> str:
     return f"{{mantissa {mantissa}, base {base}, exponent {exponent}}}"
 
 
+def real_order(value: float | Decimal | int) -> tuple:
+    """What a REAL value is compared by (X.680 51.4.2): MINUS-INFINITY is below every number,
+    minus zero above the negative ones and below plus zero, PLUS-INFINITY above every number, and
+    NOT-A-NUMBER above that. The base decides nothing: 1 in base 2 is beside 1 in base 10."""
+    key = (
+        "" if isinstance(value, int) and value else real_key(float(value) if value == 0 else value)
+    )
+    if "*" in key or not key:
+        exact = Decimal(value)
+        return (1 if exact < 0 else 4), exact
+    return {"-inf": 0, "-0": 2, "0": 3, "inf": 5, "nan": 6}[key], Decimal(0)
+
+
 def base2_parts(value: float) -> tuple[bool, int, int]:
     """A finite, non-zero float's sign, odd mantissa and exponent: §11.3.1's one spelling."""
     fraction, exponent = math.frexp(abs(value))  # 0.5 <= fraction < 1

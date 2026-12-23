@@ -29,12 +29,22 @@ encodes as though it had no bounds. `effective_value_constraint` therefore retur
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import reduce
 
 from .tags import Asn1Error, Universal
-from .values import base2_parts, char_admitted, first_and_last, real_notation
+from .values import (
+    base2_parts,
+    base10_parts,
+    char_admitted,
+    first_and_last,
+    integer_text,
+    real_key,
+    real_notation,
+    real_order,
+)
 
 #: An effective constraint: (lower, upper), where None means "no finite bound".
 Bounds = tuple[int | None, int | None]
@@ -85,6 +95,25 @@ def _both(a: Ranges, b: Ranges) -> Ranges:
 def _hull(ranges: Ranges) -> Bounds:
     """The smallest range holding all of `ranges`: for the empty set 1..0, which holds nothing."""
     return (ranges[0][0], ranges[-1][1]) if ranges else (1, 0)
+
+
+def _held(bounds: Bounds) -> Ranges:
+    """The integers a pair of bounds holds."""
+    low, high = bounds
+    return () if low is not None and high is not None and low > high else (bounds,)
+
+
+def _without(a: Ranges, b: Ranges) -> Ranges:
+    """The integers in `a` and not in `b`."""
+    gaps: list[Bounds] = []
+    low: int | None = None
+    for start, stop in b:
+        if start is not None:
+            gaps.append((low, start - 1))
+        if stop is None:
+            return _both(a, tuple(gaps))
+        low = stop + 1
+    return _both(a, (*gaps, (low, None)))
 
 
 @dataclass(frozen=True)
@@ -176,6 +205,8 @@ class SingleValue(Constraint):
         return ((self.value, self.value),)
 
     def permits(self, value) -> bool:
+        if isinstance(value, (float, Decimal)) and isinstance(self.value, (float, Decimal)):
+            return real_key(value) == real_key(self.value)  # -0 is not 0, and 1 has two bases
         return value == self.value
 
     def __str__(self) -> str:
@@ -190,6 +221,9 @@ class ValueRange(Constraint):
     parent type allows. The `*_open` flags are the `<` of §51.4.3: `(0<..255)` excludes 0.
     They are normalized away by `values`, because for an integer an open endpoint is
     just the adjacent closed one, and the encoding only ever sees the closed form.
+
+    A REAL's range ends at REAL values and is in the order of §51.4.2's NOTE (`real_order`). No
+    encoding sees one (X.691 10.3.14, X.696 8.2.2 l)).
     """
 
     lower: int | None = None
@@ -198,11 +232,16 @@ class ValueRange(Constraint):
     upper_open: bool = False
 
     def values(self) -> Ranges:
+        if any(isinstance(end, (float, Decimal)) for end in (self.lower, self.upper)):
+            return EVERY
         low = None if self.lower is None else self.lower + (1 if self.lower_open else 0)
         high = None if self.upper is None else self.upper - (1 if self.upper_open else 0)
         return ((low, high),) if low is None or high is None or low <= high else ()
 
     def permits(self, value) -> bool:
+        if isinstance(value, (float, Decimal)):
+            low, high = _real_ends((self,))
+            return low <= _place(value) <= high
         if isinstance(value, bool) or not isinstance(value, int):
             return False
         return any(_within(bounds, value) for bounds in self.values())
@@ -410,6 +449,9 @@ class Unmodelled(Constraint):
     extensibility (10.3.20) -- all of which the parser lost by dropping it."""
 
     text: str
+    #: What the dummies of the parameterized assignment that wrote `text` stand for (X.683 9.7), for a
+    #: reader of it; None outside one.
+    scope: object = field(default=None, compare=False, repr=False)
 
     def permits(self, value) -> bool:
         return True
@@ -457,40 +499,152 @@ def is_modelled(constraint: Constraint | None) -> bool:
 
 @dataclass(frozen=True)
 class RealComponents(Constraint):
-    """§51.8's inner subtype constraint on REAL: `REAL (WITH COMPONENTS { mantissa (a..b),
-    base (2), exponent (c..d) })`, read through REAL's associated type (X.680 §21.5:
-    `SEQUENCE { mantissa INTEGER, base INTEGER (2|10), exponent INTEGER }`).
+    """§51.8's inner type constraint on REAL, `WITH COMPONENTS { mantissa (a..b), base (2), exponent
+    (c..d) }`, read through REAL's associated type (X.680 §21.5: `SEQUENCE { mantissa INTEGER, base
+    INTEGER (2|10), exponent INTEGER }`).
 
-    A REAL's abstract value is the number, not its spelling (X.680 §21.1): `{1, 2, 0}` and
-    `{2, 2, -1}` are one value. So the constraint admits a value when SOME spelling
-    M x 2^E meets all three bounds. Only base 2 is modelled -- the parser leaves any other
-    spelling of the constraint unmodelled, as it always did -- and no special value
-    (PLUS-INFINITY, MINUS-INFINITY, NOT-A-NUMBER, minus zero) is a SEQUENCE value, so none
-    is admitted.
+    `components` is what the list names, in its order, each with its constraint or None, and
+    `partial` whether the list begins with `...`. That changes nothing: what it takes away is that
+    a component the list leaves out is absent (§51.8.7), and none of the three can be.
 
-    It is the one inner subtype constraint the model keeps, because it is the one that changes
-    an encoding: X.696 §12.2 and §12.3 send a REAL whose bounds fit IEEE 754 binary32 or
-    binary64 as those four or eight octets instead of a length and X.690 contents
-    (`ieee_width`). Dropping it, as the parser did, sent such a value in the other form.
-    Each bound is (lower, upper) with None for MIN or MAX, as `Bounds` everywhere."""
+    A REAL's abstract value is the number, not its spelling (§21.3): `{1, 2, 0}` and `{2, 2, -1}`
+    are one value. So the constraint admits a value when SOME spelling M x B^E meets every
+    component's constraint. Zero, minus zero, the infinities and NOT-A-NUMBER have no spelling, M
+    being non-zero, so a component list never holds one: they are added by set arithmetic, `0 |
+    WITH COMPONENTS { ... }` (§21.5 NOTE 2)."""
 
-    mantissa: Bounds = UNBOUNDED
-    exponent: Bounds = UNBOUNDED
+    components: tuple[tuple[str, Constraint | None], ...] = ()
+    partial: bool = False
+
+    def of(self, name: str) -> Constraint | None:
+        """What constrains component `name`, or None."""
+        return dict(self.components).get(name)
 
     def permits(self, value) -> bool:
-        return real_components_admit(self.mantissa, self.exponent, value)
+        return self._holds(value, later=True)
+
+    def known(self, value) -> bool:
+        """Whether `value` is in this version's value set (`Extensible.known`)."""
+        return self._holds(value, later=False)
+
+    def spellings(self, later: bool = False) -> tuple[Ranges, tuple[int, ...], Ranges]:
+        """The mantissas, the bases and the exponents of this version's spellings, or of a `later`
+        one's too."""
+        mantissas, bases, exponents = (_integers(self.of(name), later) for name in REAL_COMPONENTS)
+        return _without(mantissas, ((0, 0),)), _bases(bases), exponents
+
+    def _holds(self, value, later: bool) -> bool:
+        return _spelled_within(value, *self.spellings(later))
 
     def __str__(self) -> str:
-        def span(bounds: Bounds) -> str:
-            low, high = bounds
-            low_s = "MIN" if low is None else str(low)
-            high_s = "MAX" if high is None else str(high)
-            return f"({low_s})" if low == high and low is not None else f"({low_s}..{high_s})"
+        parts = ["..."] if self.partial else []
+        parts += [name if held is None else f"{name} {held}" for name, held in self.components]
+        return f"(WITH COMPONENTS {{{', '.join(parts)}}})"
 
-        return (
-            f"(WITH COMPONENTS {{mantissa {span(self.mantissa)}, base (2), "
-            f"exponent {span(self.exponent)}}})"
-        )
+
+def _place(value, side: int = 0) -> tuple:
+    """Where `value` is among the REALs, or just above (1) or below (-1) it. Beside a number is no
+    next one; beside zero, minus zero, an infinity or NOT-A-NUMBER is the value next in the order of
+    X.680 51.4.2, or the first or last of the numbers there."""
+    rank, exact = real_order(value)
+    if side and rank not in (1, 4):
+        rank += side
+        exact = Decimal("-Infinity" if side > 0 else "Infinity") if rank in (1, 4) else Decimal(0)
+        side = 0
+    return rank, exact, side
+
+
+#: The places of MINUS-INFINITY, the least REAL value, and NOT-A-NUMBER, the greatest.
+_ALL_REALS = ((0, Decimal(0), 0), (6, Decimal(0), 0))
+
+
+def _real_ends(ranges) -> tuple:
+    """The places between which every one of `ranges` holds a REAL: none, if the first is above the
+    second."""
+    low, high = _ALL_REALS
+    for one in ranges:
+        if isinstance(one.lower, (int, float, Decimal)):
+            low = max(low, _place(one.lower, 1 if one.lower_open else 0))
+        if isinstance(one.upper, (int, float, Decimal)):
+            high = min(high, _place(one.upper, -1 if one.upper_open else 0))
+    return low, high
+
+
+#: The components of REAL's associated type, in order (X.680 §21.5).
+REAL_COMPONENTS = ("mantissa", "base", "exponent")
+
+
+def _integers(constraint: Constraint | None, later: bool) -> Ranges:
+    """The integers an INTEGER's constraint holds, exactly: `Constraint.values` answers what an
+    encoding sees, which an EXCEPT does not move. An extension marker holds everything a `later`
+    version may add, else this version's root and additions."""
+    if constraint is None:
+        return EVERY
+    if isinstance(constraint, Union):
+        return _either(_integers(part, later) for part in constraint.parts)
+    if isinstance(constraint, Intersection):
+        return reduce(_both, (_integers(part, later) for part in constraint.parts), EVERY)
+    if isinstance(constraint, Except):
+        return _without(_integers(constraint.base, later), _integers(constraint.excluded, later))
+    if isinstance(constraint, Extensible):
+        if later:
+            return EVERY
+        held = [part for part in (constraint.root, constraint.additions) if part is not None]
+        return _either(_integers(part, later) for part in held)
+    return constraint.values()
+
+
+def _bases(held: Ranges) -> tuple[int, ...]:
+    """Which of REAL's two bases are among the integers of `held`."""
+    return tuple(base for base in (2, 10) if any(_within(part, base) for part in held))
+
+
+def _spelled_within(value, mantissas: Ranges, bases: tuple[int, ...], exponents: Ranges) -> bool:
+    """Whether REAL `value` is M x B^E for some M, B and E of the three sets.
+
+    A number other than zero is M0 x B^E0 with M0 no multiple of B in exactly one way, and every
+    other spelling is M0 x B^k, E0 - k for some k >= 0. One range of mantissas and one of
+    exponents each leave k a range. The arithmetic is on the size of the bounds and never on that
+    of the value, whose exponent may have 17 digits."""
+    if "*" not in real_key(value):
+        return False  # zero, minus zero, an infinity or NOT-A-NUMBER
+    if isinstance(value, Decimal):
+        base = 10
+        negative, digits, exponent = base10_parts(value)
+        widest = max((abs(end) for held in mantissas for end in held if end is not None), default=0)
+        # Of a mantissa with more digits than any bound, that it is past them all is enough.
+        least = int(digits) if len(digits) <= len(integer_text(widest)) else widest + 1
+    else:
+        base = 2
+        negative, least, exponent = base2_parts(value)
+    if base not in bases:
+        return False
+    for low, high in mantissas:
+        if negative:
+            low, high = (None if high is None else -high), (None if low is None else -low)
+        if high is not None and high < least:
+            continue
+        first = 0 if low is None or low <= least else _power(base, -(-low // least), up=True)
+        last = None if high is None else _power(base, high // least, up=False)
+        for bottom, top in exponents:
+            start = first if top is None else max(first, exponent - top)
+            stop = last if bottom is None else _least(last, exponent - bottom)
+            if stop is None or start <= stop:
+                return True
+    return False
+
+
+def _least(a: int | None, b: int) -> int:
+    return b if a is None else min(a, b)
+
+
+def _power(base: int, bound: int, up: bool) -> int:
+    """For `bound` >= 1, the least k with base^k >= bound (`up`), or the greatest with base^k <=
+    bound."""
+    if base == 2:
+        return (bound - 1).bit_length() if up else bound.bit_length() - 1
+    k = len(integer_text(bound)) - 1  # 10^k <= bound < 10^(k + 1)
+    return k + 1 if up and bound != 10**k else k
 
 
 def _within(bounds: Bounds, n: int) -> bool:
@@ -498,50 +652,130 @@ def _within(bounds: Bounds, n: int) -> bool:
     return (low is None or n >= low) and (high is None or n <= high)
 
 
-def real_components_admit(mantissa: Bounds, exponent: Bounds, value) -> bool:
-    """Whether the float `value` is M x 2^E for some M within `mantissa` and E within
-    `exponent` (`RealComponents`). A finite non-zero float is M0 x 2^E0 with M0 odd in
-    exactly one way, and every other spelling is M0 x 2^k, E0 - k for k >= 0; |M| grows with
-    k, so the smallest k that brings E within its upper bound is the only one to try."""
-    import math
+@dataclass(frozen=True)
+class RealSeen:
+    """What an encoding sees of a REAL's constraint (X.696 8.2.1 b) and e), 12.1): the effective
+    value constraints of the mantissa, the base and the exponent, whether a number other than zero
+    is in the type at all, and which of zero, minus zero, the infinities and NOT-A-NUMBER are, by
+    `real_key`. `listed` says that an inner type constraint, and not only a value, is behind it."""
 
-    if isinstance(value, bool) or not isinstance(value, float) or not math.isfinite(value):
-        return False
-    if value == 0.0:
-        if math.copysign(1.0, value) < 0:
-            return False  # minus zero is a special value (X.680 §21.5), not a SEQUENCE value
-        low, high = exponent
-        return _within(mantissa, 0) and (low is None or high is None or low <= high)
-    _negative, m0, e0 = base2_parts(value)
-    low_e, high_e = exponent
-    k = 0 if high_e is None else max(0, e0 - high_e)
-    if low_e is not None and e0 - k < low_e:
-        return False
-    return _within(mantissa, (-m0 if value < 0 else m0) << k)
+    mantissa: Bounds = UNBOUNDED
+    base: Bounds = (2, 10)
+    exponent: Bounds = UNBOUNDED
+    numbers: bool = True
+    specials: frozenset[str] = frozenset(("0", "-0", "inf", "-inf", "nan"))
+    listed: bool = False
+
+    def holds(self, value) -> bool:
+        key = real_key(value)
+        if "*" not in key:
+            return key in self.specials
+        return self.numbers and _spelled_within(
+            value, _held(self.mantissa), _bases(_held(self.base)), _held(self.exponent)
+        )
 
 
-def real_parts(constraint: Constraint | None) -> tuple:
-    """The `RealComponents` parts of a REAL's constraint, alone or in an intersection."""
+#: What an encoding sees of a REAL that nothing it sees constrains (X.696 12.1 a)).
+_ANY_REAL = RealSeen()
+_BASES: Ranges = ((2, 2), (10, 10))
+
+
+def _real_seen(constraint: Constraint | None) -> RealSeen | None:
+    """`constraint` of a REAL as an encoding sees it, or None where it sees nothing: X.696 8.2.4 to
+    8.2.6 and 12.1 c) to e). A union is the smallest range that includes each part's, component by
+    component, and is not seen when one part is not; an intersection is of the parts that are."""
     if isinstance(constraint, RealComponents):
-        return (constraint,)
+        mantissa, base, exponent = (
+            effective_value_constraint(constraint.of(name)) for name in REAL_COMPONENTS
+        )
+        return RealSeen(
+            mantissa, _hull(_both(_BASES, _held(base))), exponent, True, frozenset(), listed=True
+        )
+    if isinstance(constraint, SingleValue):
+        key = real_key(constraint.value) if isinstance(constraint.value, (float, Decimal)) else "*"
+        if "*" in key:  # 8.2.2 l)
+            return None
+        return RealSeen(numbers=False, specials=frozenset((key,)))
+    if isinstance(constraint, Except):
+        return _real_seen(constraint.base)
+    if not isinstance(constraint, (Union, Intersection)):
+        return None
+    parts = [_real_seen(part) for part in constraint.parts]
+    seen = [part for part in parts if part is not None]
+    if not seen or (isinstance(constraint, Union) and len(seen) != len(parts)):
+        return None
+    if isinstance(constraint, Union):
+        listed = [part for part in seen if part.listed] or [_ANY_REAL]
+
+        def joined(name: str) -> Bounds:
+            return _hull(_either(_held(getattr(part, name)) for part in listed))
+
+        numbers = any(part.numbers for part in seen)
+        specials = frozenset().union(*(part.specials for part in seen))
+    else:
+
+        def joined(name: str) -> Bounds:
+            return _hull(reduce(_both, (_held(getattr(part, name)) for part in seen), EVERY))
+
+        numbers = all(part.numbers for part in seen)
+        specials = frozenset.intersection(*(part.specials for part in seen))
+    return RealSeen(
+        *(joined(name) for name in REAL_COMPONENTS),
+        numbers,
+        specials,
+        listed=any(part.listed for part in seen),
+    )
+
+
+def real_seen(constraint: Constraint | None) -> RealSeen:
+    """What an encoding sees of a REAL's constraint. The codecs hold a value to this much of it, as
+    they hold an INTEGER to its bounds: the rest is the constraint checker's (`admit`)."""
+    return _real_seen(constraint) or _ANY_REAL
+
+
+def real_violation_of(constraint: Constraint | None, value) -> str | None:
+    """Why no codec carries REAL `value` for a type of `constraint`, or None."""
+    if real_seen(constraint).holds(value):
+        return None
+    written = real_notation(value)
+    added = ""
+    if real_seen(constraint).listed and "*" not in real_key(value):
+        added = (
+            f": a component list never holds it, and `{written} | WITH COMPONENTS {{ ... }}` adds it "
+            f"(X.680 21.5 NOTE 2)"
+        )
+    return f"{written} is not a value of {constraint}{added}"
+
+
+def real_bases(constraint: Constraint | None) -> frozenset[int]:
+    """The bases a number of a REAL of `constraint` may have, by its value set: what decides whether
+    a realnumber written for it is a base-2 value (X.680 21.8)."""
+    if isinstance(constraint, RealComponents):
+        return frozenset(constraint.spellings()[1])
+    if isinstance(constraint, SingleValue):
+        if not isinstance(constraint.value, (float, Decimal)):
+            return frozenset((2, 10))
+        named = "*" in real_key(constraint.value)
+        return frozenset((10 if isinstance(constraint.value, Decimal) else 2,) if named else ())
+    if isinstance(constraint, Union):
+        return frozenset().union(*(real_bases(part) for part in constraint.parts))
     if isinstance(constraint, Intersection):
-        return tuple(p for p in constraint.parts if isinstance(p, RealComponents))
-    return ()
+        return frozenset.intersection(*(real_bases(part) for part in constraint.parts))
+    if isinstance(constraint, Except):
+        return real_bases(constraint.base)
+    if isinstance(constraint, Extensible):
+        added = frozenset() if constraint.additions is None else real_bases(constraint.additions)
+        return real_bases(constraint.root) | added
+    return frozenset((2, 10))
 
 
-def real_admitted(constraint: Constraint | None, value) -> bool:
-    """Whether a REAL value meets every `RealComponents` part of `constraint` (true with none):
-    the one value-set check the PER and OER rules make of a REAL, read only from the inner
-    subtype constraint so a value range or a single value on a REAL keeps its old reading."""
-    return all(p.permits(value) for p in real_parts(constraint))
-
-
-def real_binary_only(constraint: Constraint | None, content: bytes) -> bool:
+def real_spelling_held(constraint: Constraint | None, content: bytes) -> bool:
     """Whether X.690 contents octets are a spelling a REAL of `constraint` may take under PER
-    (X.691 15) and OER (X.696 12.1): with a `RealComponents` part every value is base 2, and
-    X.690 11.3.1 spells a base-2 value in the binary form only -- plus zero as no octets -- so
-    a decimal or a special spelling is no encoding of the type, whatever number it names."""
-    return not real_parts(constraint) or not content or bool(content[0] & 0x80)
+    (X.691 15) and OER (X.696 12.4). Where every number of the type is base 2, X.690 11.3.1 spells
+    one in the binary form only, so a decimal one is no encoding of the type, whatever number it
+    names."""
+    decimal = bool(content) and not content[0] & 0xC0
+    return not decimal or real_seen(constraint).base != (2, 2)
 
 
 #: X.696 §12.2 and §12.3: the bounds within which a base-2 REAL is IEEE 754 binary32 and
@@ -554,25 +788,20 @@ IEEE_FORMS = (
 
 def ieee_width(constraint: Constraint | None) -> int | None:
     """4 or 8 when X.696 §12.2 or §12.3 sends a REAL of this constraint as IEEE 754 binary32 or
-    binary64, else None (§12.1: a length and X.690 contents). The constraint must be a
-    `RealComponents`, or an intersection holding one, whose mantissa and exponent bounds are
-    both stated and lie within the form's; an extensible constraint is not OER-visible
-    (§8.2.2 g)), so it never narrows the form."""
-    parts: tuple = ()
-    if isinstance(constraint, RealComponents):
-        parts = (constraint,)
-    elif isinstance(constraint, Intersection):
-        parts = tuple(p for p in constraint.parts if isinstance(p, RealComponents))
-    best = None
-    for part in parts:
-        for width, (m_low, m_high), (e_low, e_high) in IEEE_FORMS:
-            (ml, mh), (el, eh) = part.mantissa, part.exponent
-            if None in (ml, mh, el, eh):
-                continue
-            if m_low <= ml and mh <= m_high and e_low <= el and eh <= e_high:
-                best = width if best is None else min(best, width)
-                break
-    return best
+    binary64, else None (§12.4: a length and X.690 contents): the effective base is 2 and the
+    effective bounds of the mantissa and the exponent lie within the form's."""
+    seen = real_seen(constraint)
+    if seen.base != (2, 2):
+        return None
+    for width, mantissa, exponent in IEEE_FORMS:
+        if _inside(seen.mantissa, mantissa) and _inside(seen.exponent, exponent):
+            return width
+    return None
+
+
+def _inside(bounds: Bounds, limits: Bounds) -> bool:
+    (low, high), (least, most) = bounds, limits
+    return low is not None and high is not None and least <= low and high <= most
 
 
 @dataclass(frozen=True)
@@ -912,7 +1141,7 @@ def is_unsatisfiable(constraint: Constraint | None, universal: int | None = None
         # The marker says later versions may add values, so the set is not empty even if
         # today's root admits nothing.
         return False
-    if not constraint.values() or not constraint.sizes():
+    if not constraint.values() or not constraint.sizes() or _no_real(constraint):
         return True
     if isinstance(constraint, Size):
         low, _ = constraint.size_bounds()
@@ -926,6 +1155,19 @@ def is_unsatisfiable(constraint: Constraint | None, universal: int | None = None
     if isinstance(constraint, Except):  # what is left after an exclusion is not decided here
         return is_unsatisfiable(constraint.base)
     return False
+
+
+def _no_real(constraint: Constraint) -> bool:
+    """Whether `constraint` provably holds no REAL value: a range with nothing between its ends, a
+    component list no number meets, or values and ranges with nothing in common."""
+    if isinstance(constraint, RealComponents):
+        return not all(constraint.spellings(later=True))
+    parts = constraint.parts if isinstance(constraint, Intersection) else (constraint,)
+    for part in parts:
+        if isinstance(part, SingleValue) and isinstance(part.value, (float, Decimal)):
+            return not all(other.permits(part.value) for other in parts)
+    low, high = _real_ends(part for part in parts if isinstance(part, ValueRange))
+    return low > high
 
 
 def references(constraint: Constraint | None) -> tuple[str, ...]:
@@ -960,7 +1202,9 @@ def references(constraint: Constraint | None) -> tuple[str, ...]:
     return tuple(found)
 
 
-def resolve_references(constraint: Constraint | None, lookup, subtype=None) -> Constraint | None:
+def resolve_references(
+    constraint: Constraint | None, lookup, subtype=None, unread=None
+) -> Constraint | None:
     """A copy of `constraint` with each named element replaced.
 
     `lookup(reference, context)` answers a `ValueReference`; `context` says what the value
@@ -969,7 +1213,8 @@ def resolve_references(constraint: Constraint | None, lookup, subtype=None) -> C
     reference, context)` answers a `TypeReference` with a constraint element (or returns the
     reference to leave it). Either may return the reference itself to leave a name for a later
     pass; the lookups decide and refuse, and this walk only rebuilds the tree, so a constraint
-    with nothing to replace is returned as the same object."""
+    with nothing to replace is returned as the same object. `unread(node)` answers an `Unmodelled`,
+    whose text may hold names too."""
 
     def go(node, context: str):
         if isinstance(node, TypeReference):
@@ -1011,6 +1256,8 @@ def resolve_references(constraint: Constraint | None, lookup, subtype=None) -> C
             if base is node.base and excluded is node.excluded:
                 return node
             return Except(base, excluded)
+        if isinstance(node, Unmodelled) and unread is not None:
+            return unread(node)
         return node
 
     return None if constraint is None else go(constraint, "value")
@@ -1086,6 +1333,23 @@ def _least_and_greatest(parent: Constraint | None, where: str) -> Bounds:
     )
 
 
+def _least_and_greatest_real(parent: Constraint | None, where: str) -> tuple:
+    """The least and the greatest REAL of the extension root of `parent`, None where a range leaves
+    it none: no number is next to an end it leaves out."""
+    root = None if parent is None else without_extension(parent)
+    parts = root.parts if isinstance(root, Intersection) else () if root is None else (root,)
+    if not all(isinstance(part, ValueRange) for part in parts):
+        raise Asn1Error(
+            f"{where}: `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the "
+            f"ends of (X.680 51.4)"
+        )
+    named = {0: -math.inf, 2: -0.0, 3: 0.0, 5: math.inf, 6: math.nan}
+    return tuple(
+        None if side or exact.is_infinite() else named.get(rank, exact)
+        for rank, exact, side in _real_ends(parts)
+    )
+
+
 def closed_ends(
     constraint: Constraint | None, parent: Constraint | None, universal: int | None, where: str
 ) -> Constraint | None:
@@ -1096,8 +1360,8 @@ def closed_ends(
     do. One in a FROM stands for a character of string type `universal`: `VisibleString (FROM (MIN.."Z"))` is SPACE
     to Z, six bits a character, and read as no alphabet it was seven. An open one leaves the parent's end out: in
     `INTEGER (0..10) (MIN<..5)` MIN is 0 and the values are 1 to 5, as in any `SIZE (MIN<..5)`, where no size is
-    below 0 (51.5); both were read as 0 to 5. An end of another kind than the place holds is refused here, before
-    anything counts from it."""
+    below 0 (51.5); both were read as 0 to 5. Of a REAL, MIN is MINUS-INFINITY and MAX is NOT-A-NUMBER (51.4.2
+    NOTE). An end of another kind than the place holds is refused here, before anything counts from it."""
 
     def go(node, inside: str):
         if isinstance(node, PermittedAlphabet):
@@ -1111,7 +1375,12 @@ def closed_ends(
             above = node.upper is None and node.upper_open
             if not (below or above):
                 return node
-            least, greatest = (0, None) if inside == "size" else _least_and_greatest(parent, where)
+            if universal == Universal.REAL:
+                least, greatest = _least_and_greatest_real(parent, where)
+            elif inside == "size":
+                least, greatest = 0, None
+            else:
+                least, greatest = _least_and_greatest(parent, where)
             return ValueRange(
                 least if below else node.lower,
                 greatest if above else node.upper,
@@ -1222,7 +1491,7 @@ def _misplaced(constraint, context: str = "value") -> str | None:
                         f"bounds a permitted alphabet's range by {shown(end)}, not a string of one "
                         f"character (X.680 51.4.4)"
                     )
-            elif isinstance(end, bool) or not isinstance(end, int):
+            elif isinstance(end, bool) or not isinstance(end, (int, float, Decimal)):
                 return (
                     f"bounds a value range by {shown(end)}, not an integer; a value range constrains "
                     f"an integer or real type, or is a permitted alphabet's characters (X.680 "
@@ -1291,6 +1560,8 @@ __all__ = [
     "Extensible",
     "Intersection",
     "PermittedAlphabet",
+    "REAL_COMPONENTS",
+    "RealComponents",
     "Size",
     "SingleValue",
     "TypeReference",

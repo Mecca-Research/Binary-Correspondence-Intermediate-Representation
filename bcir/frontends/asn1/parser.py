@@ -26,6 +26,7 @@ from .lexer import Asn1SyntaxError, Token, tokenize
 #: does not read" -- conflating them would silently turn an unread bound into an
 #: unbounded one.
 _UNREAD = object()
+_ONLY_IN_A_RANGE = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
 
 #: X.680 Table 1 built-in types that need no extra notation to parse.
 _SIMPLE_BUILTINS = {
@@ -88,6 +89,8 @@ _SPECIAL_REALS = ("PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER")
 _VALUE_WORDS = frozenset(
     {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER", "CONTAINING"}
 )
+#: X.680 51.8.10's PresenceConstraint.
+_PRESENCE = ("PRESENT", "ABSENT", "OPTIONAL")
 #: The lexical items that are values as they stand.
 _LITERALS = ("number", "realnumber", "cstring", "bstring", "hstring")
 
@@ -1701,20 +1704,6 @@ class Parser:
             return self._contents_constraint()
         if self.at_punct("(") and self.at_word("CONSTRAINED", 1):
             return self._user_defined_constraint()
-        if (
-            self.at_punct("(")
-            and self.at_word("WITH", 1)
-            and self.at_word("COMPONENTS", 2)
-            and self.at_punct("{", 3)
-        ):
-            start = self.index
-            try:
-                found = self._real_components()
-            except Asn1SyntaxError:
-                found = None
-            if found is not None:
-                return found
-            self.index = start
         if self.at_word("SIZE"):
             self.take()
             return constraints.Size(self._specs_within("size"))
@@ -1723,57 +1712,43 @@ class Parser:
             return constraints.PermittedAlphabet(self._specs_within("alphabet"))
         return self._constraint_spec()
 
-    def _real_components(self):
-        """`( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a
-        `constraints.RealComponents`, or None for any other inner subtype constraint: a
-        component other than these three, a presence constraint, a bound that is not an integer
-        literal, or a base other than exactly 2 (with base 10 admitted the IEEE forms of X.696
-        §12.2 and §12.3 do not apply, and the base-2 value set is not the type's). Every other
-        inner subtype constraint is consumed unmodelled, as it always was."""
-        self.expect_punct("(")
+    def parse_real_element(self):
+        """One element of a REAL's constraint that `_constraint_element` kept as its text, not knowing
+        the type: a value or a range (X.680 51.2, 51.4) of the values 21.6 writes. Each end is the
+        value's node, which the lowering reads, or None for MIN and MAX."""
+        low = None if self.at_word("MIN") else self.parse_value()
+        if low is None:
+            self.take()
+        lower_open = bool(self.accept("punct", "<"))
+        if not self.accept("punct", ".."):
+            if lower_open or low is None:
+                raise self.error(_ONLY_IN_A_RANGE)
+            return constraints.SingleValue(low)
+        upper_open = bool(self.accept("punct", "<"))
+        high = None if self.at_word("MAX") else self.parse_value()
+        if high is None:
+            self.take()
+        return constraints.ValueRange(low, high, lower_open, upper_open)
+
+    def parse_real_components(self) -> tuple[bool, list]:
+        """X.680 51.8.5's MultipleTypeConstraints after `WITH COMPONENTS`: whether it begins with
+        `...`, and (name, constraint or None, presence word or None) for each component it names."""
         self.take()  # WITH
         self.take()  # COMPONENTS
         self.expect_punct("{")
-        seen: dict[str, tuple] = {}
+        partial = bool(self.accept("punct", "..."))
+        if partial:
+            self.expect_punct(",")
+        found = []
         while True:
             name = self.expect("identifier").text
-            if name in seen or name not in ("mantissa", "base", "exponent"):
-                return None
-            if not self.at_punct("("):
-                return None  # a presence constraint alone, or nothing: not a bound
-            inner = self._constraint_spec()
-            if isinstance(inner, constraints.SingleValue):
-                low = high = inner.value
-            elif isinstance(inner, constraints.ValueRange) and not (
-                inner.lower_open or inner.upper_open
-            ):
-                low, high = inner.lower, inner.upper
-            else:
-                return None
-            if any(
-                v is not None and (isinstance(v, bool) or not isinstance(v, int))
-                for v in (low, high)
-            ):
-                return None
-            seen[name] = (low, high)
-            if (
-                self.at("reserved", "PRESENT")
-                or self.at("reserved", "ABSENT")
-                or self.at("reserved", "OPTIONAL")
-            ):
-                return None
-            if self.accept("punct", ","):
-                continue
-            break
+            constraint = self._constraint() if self.at_punct("(") else None
+            present = next((word for word in _PRESENCE if self.accept("reserved", word)), None)
+            found.append((name, constraint, present))
+            if not self.accept("punct", ","):
+                break
         self.expect_punct("}")
-        self._exception_spec()
-        self.expect_punct(")")
-        if seen.get("base") != (2, 2):
-            return None
-        return constraints.RealComponents(
-            mantissa=seen.get("mantissa", constraints.UNBOUNDED),
-            exponent=seen.get("exponent", constraints.UNBOUNDED),
-        )
+        return partial, found
 
     def _contents_constraint(self):
         """X.682 §11.1: `( CONTAINING Type [ENCODED BY Value] )` or `( ENCODED BY Value )`."""
@@ -1941,9 +1916,7 @@ class Parser:
         lower_open = bool(self.accept("punct", "<"))
         if not self.at_punct(".."):
             if lower_open or low is None:
-                raise self.error(
-                    "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
-                )
+                raise self.error(_ONLY_IN_A_RANGE)
             if self.at_punct(":"):  # `identifier : Value`
                 return self._unread(start)
             return constraints.SingleValue(low)
@@ -1983,7 +1956,9 @@ class Parser:
         tok = self.current
         if self.at_word("MIN") or self.at_word("MAX"):
             raise self.error("MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)")
-        if tok.kind == "number" or (self.at_punct("-") and self.peek(1).kind != "realnumber"):
+        if self.at_punct("-") and (self.peek(1).kind == "realnumber" or self.peek(1).text == "0"):
+            return _UNREAD  # a REAL's value, minus zero among them (21.6)
+        if tok.kind == "number" or self.at_punct("-"):
             return self.parse_signed_number()
         if tok.kind == "cstring":
             self.take()

@@ -64,7 +64,7 @@
    "label": "PV-8 a component list kept on every type",
    "expects": "test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if not component_lists_only(c)\n",
+   "old": "            if real or not component_lists_only(c)\n",
    "new": ""
   },
   {

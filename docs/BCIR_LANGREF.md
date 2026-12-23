@@ -1332,6 +1332,32 @@ so a value one rule cannot carry is no value on any. Each point below has one pr
   none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence
   X.690 §11.4 allows.
 
+**What a constraint says of a REAL.** X.680 §51.4.2 puts the values of REAL in one order:
+MINUS-INFINITY, the numbers below zero, minus zero, zero, the numbers above it, PLUS-INFINITY and
+NOT-A-NUMBER. A range takes its values from that order. `WITH COMPONENTS` constrains the SEQUENCE of
+`mantissa`, `base` and `exponent` that §21.5 associates with REAL, and holds each number that has a
+spelling within it: 8 is `{mantissa 1, base 2, exponent 3}` and also `{4, 2, 1}`. Zero, minus zero,
+the infinities and NOT-A-NUMBER have no spelling, so set arithmetic has to add them (§21.5 NOTE 2):
+
+```asn1
+Reading ::= REAL (0 | PLUS-INFINITY | WITH COMPONENTS
+                    { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
+```
+
+Two questions are asked of such a constraint, and they have two answers:
+
+- **What an encoding sees** (`constraints.real_seen`). A single number, a range and an extensible
+  constraint are not visible, an EXCEPT is ignored, and a union with a part that is not visible is not
+  visible either (X.696 §8.2, X.697 §7.2). Every codec holds a value to that, both ways. OER takes
+  from it whether a REAL is a binary32, a binary64 or a length and X.690's contents (X.696 §12), and
+  JER whether a base-10 number is a bare JSON number or `{"base10Value": ...}` (X.697 §23.1). PER
+  sees no constraint on a REAL (X.691 §10.3.14).
+- **What the type holds** (`RealComponents.known`, asked by the checker). The whole constraint, its
+  ranges, exceptions and single values included.
+
+NOT-A-NUMBER is one value of REAL, and IEEE 754 has many. X.696 does not choose one, so BCIR does:
+CANONICAL-OER writes and reads `7FC00000` or `7FF8000000000000` alone, and BASIC-OER reads any.
+
 **What BASIC-OER leaves to the sender.** Only what X.696 §31 takes away for CANONICAL-OER: a length, a
 quantity or a number in more octets than it needs, a small enumerator in the long form, TRUE as any
 octet but 0, trailing zeros of named bits, the order of a SET OF, a component sent at its DEFAULT, and
@@ -1444,9 +1470,9 @@ same table lists what is declared instead of checked, in two parts.
   object (X.681 §15).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
   modules write); an inner type constraint's component names, their order and their presence words
-  (§51.8); an exception specification without an extension marker (§49.6); a value or DEFAULT
-  outside its type's constraint (§51.2); an enumeration item's number in a constraint that should
-  name the item.
+  (§51.8), on every type but REAL, where all three are checked; an exception specification without an
+  extension marker (§49.6); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
+  item's number in a constraint that should name the item.
 
 Imports are resolved by the module's object identifier first and then by its name. Three spellings
 real modules use are read although X.680 asks for more: an identifier left out of the

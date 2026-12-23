@@ -165,10 +165,12 @@ def test_ber_reads_every_form_of_a_value_and_der_one():
 
 
 def test_the_notation_says_which_base():
-    """X.680 21.6: a `realnumber` is a base-10 value, unless the type admits base 2 alone, and a
-    SequenceValue names its base."""
+    """X.680 21.8: a `realnumber` is a base-10 value, unless the type admits base 2 alone, and a
+    SequenceValue names its base (21.6). A component list holds no zero and no special value, which
+    the type names beside it (21.5 NOTE 2)."""
     binary = (
-        "REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })"
+        "REAL (0 | PLUS-INFINITY | MINUS-INFINITY | NOT-A-NUMBER | "
+        "WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })"
     )
     for text, value in (
         ("5", Decimal(5)),

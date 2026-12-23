@@ -69,7 +69,7 @@ NOT BUILT, and recorded rather than approximated:
 
 A REAL'S BASE IS NOT IN THE NOTATION. A base-2 value and a base-10 one are distinct (X.680
 §21.5), and X.680 §21's XML notation writes both as a `realnumber`. That notation names the base-10
-value, or the base-2 one where the type is constrained to base 2 (X.680 §21.7), so this rail reads
+value, or the base-2 one where the type is constrained to base 2 (X.680 §21.8), so this rail reads
 a `Decimal`, exact at any length, or under that constraint a float. A base-2 value of a REAL with
 no such constraint is therefore read back as the base-10 value of its shortest decimal, which
 `float` turns into it again; every other rule keeps the two apart.
@@ -82,7 +82,7 @@ from decimal import Decimal
 from enum import Enum
 
 from .codec import NULL, Strictness, require_null
-from .constraints import real_parts
+from .constraints import real_bases
 from .pdv import refuse_pdv
 from .schema import (
     Asn1Type,
@@ -1318,7 +1318,7 @@ def _decode_primitive(
                 raise reader.error(f"<{found}/> is not an XMLSpecialRealValue (X.680 21.6)")
             return special[found]
         body = reader.read_plain_text(name)
-        value = _parse_real(reader, body, binary=bool(real_parts(kind.constraint)))
+        value = _parse_real(reader, body, binary=real_bases(kind.constraint) == {2})
         reader.hold_spelling(body, canonical_realnumber(value), "9.2")
         return value
 

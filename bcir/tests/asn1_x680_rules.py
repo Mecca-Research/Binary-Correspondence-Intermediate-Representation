@@ -616,6 +616,114 @@ CONSTRAINTS = (
     ("53.4", "T ::= INTEGER (1..5, ... ! 7)\nU ::= INTEGER (1..5, ... ! BOOLEAN : TRUE)", None),
 )
 
+_THREE = (
+    "it has the components mantissa, base and exponent, once each, in that order (X.680 51.8.6)"
+)
+_LIST = "P {INTEGER : n} ::= REAL (WITH COMPONENTS {mantissa (0..n), base (2), exponent (0..3)})\n"
+
+#: A REAL's constraints: its values and ranges (X.680 51.2, 51.4), and its component lists (21.5, 51.8), whose text a
+#: parameterized type's dummies may stand in (X.683 9).
+REALS = (
+    ("21.3", "T ::= REAL (1.5 | {mantissa 3, base 2, exponent -1} | -0 | NOT-A-NUMBER)", None),
+    (
+        "21.5",
+        "T ::= REAL ({mantissa 0, base 2, exponent 1})",
+        "a REAL in braces has a mantissa that is not 0 and base 2 or 10 (X.680 21.5)",
+    ),
+    (
+        "21.5",
+        "T ::= REAL (WITH COMPONENTS {mantissa (1), sign (2)})",
+        "exponent, and no other (21.5)",
+    ),
+    # a list holds no zero (21.5 NOTE 2)
+    ("21.5", "T ::= REAL (WITH COMPONENTS {mantissa (0), base (2)})", "permits no value at all"),
+    ("21.5", "T ::= REAL (0 ^ WITH COMPONENTS {base (2)})", "permits no value at all (X.680 49)"),
+    ("21.5", "T ::= REAL (0 | WITH COMPONENTS {base (2)}) (0)", None),
+    (
+        "21.5",
+        "T ::= REAL (WITH COMPONENTS {base (3)})",
+        "(3) names 3, which the type it is applied to",
+    ),
+    ("21.8", "T ::= SEQUENCE { a REAL (WITH COMPONENTS {base (2)}) DEFAULT 1.5 }", None),
+    ("51.2.2", "T ::= INTEGER (1.5)", "a REAL value constrains a REAL, not INTEGER (X.680 51.2.2)"),
+    ("51.2.2", "T ::= BOOLEAN (-0)", "a REAL value constrains a REAL, not BOOLEAN (X.680 51.2.2)"),
+    ("51.2.2", 'T ::= REAL ("a")', "a character string is not a value of REAL"),
+    (
+        "51.3",
+        "T ::= REAL (I)\nI ::= INTEGER",
+        "is of type INTEGER, not a subtype of REAL (X.680 51.3)",
+    ),
+    ("51.3", "T ::= REAL (B)\nB ::= REAL (0 | WITH COMPONENTS {base (2)})", None),
+    ("51.4.2", "T ::= REAL (MIN<..-0 | 0.5..<{mantissa 3, base 2, exponent -1} | 7<..MAX)", None),
+    ("51.4.2", "T ::= REAL (PLUS-INFINITY<..MAX)", None),  # NOT-A-NUMBER is above every other
+    ("51.4.2", "T ::= REAL (PLUS-INFINITY<..<MAX)", "permits no value at all (X.680 49)"),
+    ("51.4.2", "T ::= REAL (NOT-A-NUMBER..0)", "permits no value at all (X.680 49)"),
+    ("51.4.2", "T ::= REAL (0..-0)", "permits no value at all (X.680 49)"),
+    ("51.4.2", "T ::= REAL (1..5) (0.5..2)", None),
+    ("51.4.4", "T ::= REAL (-0<)", "`Value <` is a subtype element only in a range (X.680 51.4)"),
+    ("51.4.4", "T ::= REAL (1.5<)", "`Value <` is a subtype element only in a range (X.680 51.4)"),
+    (
+        "51.8.4",
+        "T ::= REAL (WITH COMPONENT (1))",
+        "WITH COMPONENT constrains a SEQUENCE OF or a SET OF",
+    ),
+    ("51.8.5", "T ::= REAL (WITH COMPONENTS {..., base (2)})", None),
+    ("51.8.5", "T ::= REAL (WITH COMPONENTS {mantissa, exponent (-9..9)} | 1.5, ..., 7)", None),
+    ("51.8.5", "T ::= REAL (WITH COMPONENTS {...})", "expected ',', found '}'"),
+    ("51.8.6", "T ::= REAL (WITH COMPONENTS {base (2), mantissa (1)})", _THREE),
+    ("51.8.6", "T ::= REAL (WITH COMPONENTS {base (2), base (2)})", _THREE),
+    (
+        "51.8.10.1",
+        "T ::= REAL (WITH COMPONENTS {mantissa (1) PRESENT, base (2)})",
+        "PRESENT constrains a component marked OPTIONAL (X.680 51.8.10.1), and a REAL's mantissa is not",
+    ),
+    (
+        "51.8.10.1",
+        "T ::= REAL (WITH COMPONENTS {exponent ABSENT})",
+        "ABSENT constrains a component marked OPTIONAL (X.680 51.8.10.1), and a REAL's exponent is not",
+    ),
+    (
+        "X.682 11.3",
+        "T ::= REAL (WITH COMPONENTS {mantissa (CONTAINING INTEGER), base (2)})",
+        "a contents constraint applies only to OCTET STRING",
+    ),
+    (
+        "51.9",
+        'T ::= REAL (PATTERN "a")',
+        "PATTERN constrains a restricted character string, not REAL",
+    ),
+    ("51.10", 'T ::= REAL (SETTINGS "Basic=Date")', "SETTINGS constrains a TIME type, not REAL"),
+    ("X.683 9", "P {REAL : r} ::= REAL (0..r)\nT ::= P {1.5}\nU ::= P {PLUS-INFINITY}", None),
+    ("X.683 9", _LIST + "T ::= P {5}\nU ::= P {7}", None),
+    ("X.683 9", _LIST + "n INTEGER ::= 9\nT ::= P {5}", None),  # the dummy, and not the module's n
+    (
+        "X.683 9",
+        _LIST + "Q {INTEGER : m, INTEGER : n} ::= SEQUENCE { a P {m}, b P {n} }\nT ::= Q {1, 2}",
+        None,
+    ),
+    (
+        "X.683 9",
+        "P {INTEGER : mantissa} ::= REAL (WITH COMPONENTS {mantissa (-9..mantissa)})\nT ::= P {5}",
+        None,
+    ),
+    (
+        "X.683 9",
+        "P {INTEGER : S} ::= REAL (WITH COMPONENTS {mantissa (S)})\nT ::= P {{0..7}}",
+        None,
+    ),
+    (
+        "X.683 9",
+        "P {INTEGER : n} ::= REAL ({mantissa n, base 2, exponent 0}..MAX)\nT ::= P {5}",
+        None,
+    ),
+    ("X.683 9", "P {BOOLEAN : b} ::= REAL (0..b)\nT ::= P {TRUE}", "bounds a value range by True"),
+    (
+        "X.683 9",
+        'P {IA5String : b} ::= REAL (0.5 | b)\nT ::= P {"a"}',
+        "a character string is not a value of REAL",
+    ),
+)
+
 #: Names that stand for more than one thing: selection types, open type values and actual parameters (X.680 30, X.681
 #: 14.6, X.683 9).
 _CH = "Ch ::= CHOICE { a INTEGER, b BOOLEAN }\n"
@@ -706,6 +814,7 @@ TABLES = (
     (DISTINCT, "EXPLICIT TAGS"),
     (VALUES, "AUTOMATIC TAGS"),
     (CONSTRAINTS, "AUTOMATIC TAGS"),
+    (REALS, "AUTOMATIC TAGS"),
     (NAMES, "AUTOMATIC TAGS"),
     (UNREAD, "AUTOMATIC TAGS"),
     (tuple((clause, body, None) for clause, body in TOLERATED), "AUTOMATIC TAGS"),

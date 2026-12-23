@@ -42,8 +42,8 @@ from .constraints import (
     effective_size_constraint,
     effective_value_constraint,
     ieee_width,
-    real_admitted,
-    real_binary_only,
+    real_spelling_held,
+    real_violation_of,
 )
 from .oer_time import OER_TIMES
 from .schema import (
@@ -241,6 +241,10 @@ def decode_tag(data: bytes, offset: int) -> tuple[Tag, int]:
 #: count is fixed, which is what lets a *size-constrained* one drop its length
 #: determinant (§27.2). UTF8String is deliberately absent: a character costs 1..4 octets,
 #: so its length is never implied by the character count.
+#: The one encoding of NOT-A-NUMBER in the IEEE 754 forms of §12.2 and §12.3 that the encoder writes
+#: and CANONICAL-OER reads: the quiet NaN with no payload. BASIC-OER reads each of the others too.
+_IEEE_NAN = {4: bytes.fromhex("7fc00000"), 8: bytes.fromhex("7ff8000000000000")}
+
 _KNOWN_MULTIPLIER = frozenset(
     {
         Universal.IA5_STRING,
@@ -419,18 +423,15 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     if universal == Universal.REAL:  # §12
         from .values import encode_real, real_violation
 
-        problem = real_violation(value)
+        problem = real_violation(value) or real_violation_of(kind.constraint, value)
         if problem:
             raise Asn1Error(f"{kind.name}: {problem}")
-        if not real_admitted(kind.constraint, value):
-            raise Asn1Error(
-                f"{kind.name}: {value!r} is not a value of its WITH COMPONENTS constraint "
-                f"(X.680 51.8)"
-            )
         width = ieee_width(kind.constraint)
         if width is not None:  # §12.2, §12.3: IEEE 754 binary32 or binary64, network order
+            if value != value:
+                return _IEEE_NAN[width]
             return _struct.pack(">f" if width == 4 else ">d", value)
-        octets = encode_real(value)  # §12.1: CER's contents octets after a length determinant
+        octets = encode_real(value)  # §12.4: DER's contents octets after a length determinant
         return encode_length(len(octets)) + octets
 
     if universal in (
@@ -609,31 +610,33 @@ def _decode_primitive(
             end = offset + width
             if end > len(data):
                 raise Asn1Error("truncated REAL", offset)
-            value = _struct.unpack(">f" if width == 4 else ">d", data[offset:end])[0]
-            if not real_admitted(kind.constraint, value):
+            octets = data[offset:end]
+            value = _struct.unpack(">f" if width == 4 else ">d", octets)[0]
+            if value != value and rules is OerRules.CANONICAL and octets != _IEEE_NAN[width]:
                 raise Asn1Error(
-                    f"{kind.name}: the IEEE 754 octets {data[offset:end].hex()} are no value of "
-                    f"its WITH COMPONENTS constraint (an infinity, a NaN, minus zero or out of "
-                    f"its bounds)",
+                    f"{kind.name}: NOT-A-NUMBER is one value, and CANONICAL-OER has one encoding for "
+                    f"it: {_IEEE_NAN[width].hex()}, not {octets.hex()} (X.696 31.1 NOTE)",
                     offset,
                 )
+            problem = real_violation_of(kind.constraint, value)
+            if problem:
+                raise Asn1Error(f"{kind.name}: {problem}", offset)
             return value, end
         length, cursor = decode_length(data, offset, rules)
         end = cursor + length
         if end > len(data):
             raise Asn1Error("truncated REAL", offset)
-        # §12 sends CER's contents octets on both rules, BASIC included: X.690 §11.3's one
+        # §12.4 sends DER's contents octets on both rules, BASIC included: X.690 §11.3's one
         # spelling of a value, so a second spelling is malformed rather than BASIC's choice.
-        if not real_binary_only(kind.constraint, data[cursor:end]):
+        if not real_spelling_held(kind.constraint, data[cursor:end]):
             raise Asn1Error(
                 f"{kind.name}: a base-2 value is spelt in the binary form only (X.690 11.3.1)",
                 offset,
             )
         value = decode_real(data[cursor:end], der=True)
-        if not real_admitted(kind.constraint, value):
-            raise Asn1Error(
-                f"{kind.name}: {value!r} is outside its WITH COMPONENTS constraint", offset
-            )
+        problem = real_violation_of(kind.constraint, value)
+        if problem:
+            raise Asn1Error(f"{kind.name}: {problem}", offset)
         return value, end
 
     if universal in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):

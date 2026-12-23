@@ -311,8 +311,8 @@
    "label": "I2-39 MIN alone a value",
    "expects": "test_min_or_max_alone_is_refused",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "            if lower_open or low is None:\n",
-   "new": "            if lower_open:\n"
+   "old": "            if lower_open or low is None:\n                raise self.error(_ONLY_IN_A_RANGE)\n            if self.at_punct(\":\"):",
+   "new": "            if lower_open:\n                raise self.error(_ONLY_IN_A_RANGE)\n            if self.at_punct(\":\"):"
   },
   {
    "label": "I2-40 a tagged type no open type's",
@@ -367,7 +367,7 @@
    "label": "I2-47 a value range bounded by a string outside FROM taken",
    "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
    "path": "bcir/asn1/constraints.py",
-   "old": "            elif isinstance(end, bool) or not isinstance(end, int):\n                return (\n                    f\"bounds a value range by",
+   "old": "            elif isinstance(end, bool) or not isinstance(end, (int, float, Decimal)):\n                return (\n                    f\"bounds a value range by",
    "new": "            elif False:\n                return (\n                    f\"bounds a value range by"
   },
   {

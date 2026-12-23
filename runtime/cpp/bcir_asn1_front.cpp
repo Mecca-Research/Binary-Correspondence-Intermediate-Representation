@@ -277,24 +277,6 @@ class Printer {
         out += ')';
         return out;
       }
-      case T::CReal: {
-        // `RealComponents.__str__`
-        auto span = [&](std::string_view lo, std::string_view hi) {
-          out += '(';
-          out += lo;
-          if (!(lo != "MIN" && lo == hi)) {
-            out += "..";
-            out += hi;
-          }
-          out += ')';
-        };
-        out += "(WITH COMPONENTS {mantissa ";
-        span(c->a, c->b);
-        out += ", base (2), exponent ";
-        span(c->c, c->ss[0]);
-        out += "})";
-        return out;
-      }
       case T::CUser:
         out += "(CONSTRAINED BY ";
         out += c->a.empty() ? std::string_view("{ }") : std::string_view(c->a);  // `{}`'s tokens render `{ }`

@@ -39,7 +39,7 @@ JsonValue ::= CHOICE {
   null NULL,
   boolean BOOLEAN,
   integer INTEGER,
-  real REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2),
+  real REAL (0 | WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2),
     exponent (-1074..971) }),
   string UTF8String,
   array SEQUENCE OF JsonValue,

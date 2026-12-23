@@ -43,8 +43,8 @@
    "label": "RB-5 a base-10 REAL written in JER as a base-2 one",
    "expects": "test_each_base_has_its_own_octets_and_its_own_text",
    "path": "bcir/asn1/jer.py",
-   "old": "        return \"{\" + _string(\"base10Value\") + \":\" + str(number) + \"}\"\n",
-   "new": "        return str(number)\n"
+   "old": "        return number if only else \"{\" + _string(\"base10Value\") + \":\" + number + \"}\"\n",
+   "new": "        return number\n"
   },
   {
    "label": "RB-6 XER's number of a base-2 type read in base 10",

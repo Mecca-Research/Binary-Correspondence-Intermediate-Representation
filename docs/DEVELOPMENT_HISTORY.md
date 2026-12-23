@@ -289,6 +289,27 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-23 — IF-4, PORT-9: the constraints of a REAL, read against X.680 (02/2021) 21 and 51 and
+  X.696 12** (`bcir/asn1/constraints.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/`).
+  - **What was wrong.** The front end read one form, `WITH COMPONENTS` with a mantissa, base 2 and an
+    exponent, all closed ranges of literals; any other was kept as text and constrained nothing. And
+    it gave that form zero and the special values, which X.680 21.5 NOTE 2 says it does not have.
+  - **Now** each REAL constraint is read on both front ends: component lists in any part, single
+    values, ranges in the order of 51.4.2, set arithmetic, extension markers, and the dummies of a
+    parameterized type inside any of them. The bounds are exact whatever their size.
+  - **Two questions, two answers.** `real_seen` is what an encoding sees and what every codec holds a
+    value to; `RealComponents.known` is what the type holds, for the checker. OER's IEEE forms, JER's
+    bare base-10 number, the generated C and the layout report all come from the first.
+  - **Schemas change with it.** The comparator harness's `REAL` fields say `0 |` now, as the standard
+    asks.
+  - **NOT-A-NUMBER.** CANONICAL-OER wrote whichever NaN the host had. It writes and reads one now.
+  - **Evidence.** 41 new rows in `asn1_x680_rules.py` and the module `test_asn1_real_constraints.py`:
+    X.696 12's worked bounds, each value set against every spelling by brute force, and the generated
+    C with each special value alone in a type. The two front ends agree on 4,500 random REAL
+    constraints.
+  - **Faults.** `asn1-real-constraints.json` (52), and 19 rows of five other tables moved with the
+    code. All RED.
+
 - **2026-12-23 — IF-4: the OER rails read against X.696 (02/2021); one set of values on every rule**
   (`bcir/asn1/oer.py`, `oer_time.py`, `cgen.py`, `runtime/c/bcir_emit.c`, `bcir_oer.c`).
   - **Built, on every OER rail:** an untagged CHOICE as an alternative of a CHOICE, whose tag is

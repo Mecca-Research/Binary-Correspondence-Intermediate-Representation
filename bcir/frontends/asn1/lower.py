@@ -637,13 +637,7 @@ class Lowerer:
         encoding decision for it to inform -- and it is still checked for satisfiability
         first, so an empty value set is not silently discarded along with it.
         """
-        from bcir.asn1.constraints import (
-            closed_ends,
-            component_lists_only,
-            outside_root,
-            require_satisfiable,
-            serial,
-        )
+        from bcir.asn1.constraints import component_lists_only, require_satisfiable, serial
 
         built = self._followed(built)
         # X.682 §11 CONTAINING / ENCODED BY and §9 CONSTRAINED BY are not element set specs
@@ -661,18 +655,17 @@ class Lowerer:
                 f"encodes the data value alone (X.691 10.3.15, 28.1, 31.1); this compiler does "
                 f"not read one"
             )
+        # A component list on any type but REAL says nothing about an encoding, and REAL's are read.
+        real = _universal_of(built) == Universal.REAL
         for constraint in applied:
-            listed = component_lists_only(constraint) or isinstance(
-                constraint, _constraints.RealComponents
-            )
-            if listed and not isinstance(built, Reference):
+            if component_lists_only(constraint) and not (real or isinstance(built, Reference)):
                 _held_constraint(constraint, built, label)
         applied = [
             None
             if isinstance(c, (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode))
             else c
             for c in applied
-            if not component_lists_only(c)
+            if real or not component_lists_only(c)
         ]
         if contents:
             spec = contents[0]
@@ -694,10 +687,6 @@ class Lowerer:
                 ),
                 encoded_by=self._encoded_by(spec.encoded_by, label),
             )
-        if not (isinstance(built, Primitive) and built.universal == Universal.REAL):
-            # REAL's mantissa, base and exponent are the only components the model reads
-            # (X.680 §21.5); on any other type the inner subtype constraint stays unmodelled.
-            applied = [None if isinstance(c, _constraints.RealComponents) else c for c in applied]
         if not applied:
             return built
         unread = next((c for c in applied if c is not None), None)
@@ -713,31 +702,7 @@ class Lowerer:
         characters = None
         if isinstance(built, Primitive) and is_restricted_string(built.universal):
             characters = int(built.universal)
-        resolved = []
-        for constraint in applied:
-            if constraint is not None:
-                # The parent type holds what the constraint itself writes. A contained subtype may be
-                # wider than its parent, and then contributes the values the two share (X.680 51.3).
-                read = self._resolve_constraint(constraint, built, label, contained=False)
-                read = _held_constraint(read, built, label)
-                before = serial([inner, *resolved, None])
-                read = self._resolve_constraint(read, built, label, parent=before)
-                constraint = _refusing(
-                    lambda c=read, parent=before: closed_ends(c, parent, characters, label)
-                )
-            resolved.append(constraint)
-        if isinstance(built, Primitive) and built.universal == Universal.INTEGER:
-            for index, constraint in enumerate(applied):
-                parent = serial([inner, *resolved[:index], None])
-                if parent is None or constraint is None:
-                    continue
-                written = self._resolve_constraint(constraint, built, label, contained=False)
-                named = outside_root(parent, written)
-                if named:
-                    raise Asn1SemanticError(
-                        f"{label}: constraint {written} names {named[0]}, which the type it is "
-                        f"applied to does not have in its extension root (X.680 50.11; X.691 B.3)"
-                    )
+        resolved = self._read_constraints(built, applied, label)
         combined = serial(resolved)
         if inner is not None:
             # SERIAL APPLICATION (X.680 §50.11, X.691 §10.3.20/§10.3.21). `NameString
@@ -759,6 +724,122 @@ class Lowerer:
         if isinstance(built, (Primitive, SequenceOf, SetOf)):
             return replace(built, constraint=combined)
         return built
+
+    def _read_constraints(self, built: Asn1Type, applied, label: str) -> list:
+        """Each of the constraints `applied` to `built` one after another, None for one that holds no
+        values, with its names and contained subtypes replaced by what they stand for and every value
+        it writes one that the type has."""
+        from bcir.asn1.constraints import closed_ends, outside_root, serial
+
+        inner = getattr(built, "constraint", None)
+        universal = _universal_of(built)
+        ended = universal == Universal.REAL or (universal and is_restricted_string(universal))
+        resolved = []
+        for constraint in applied:
+            if constraint is not None:
+                before = serial([inner, *resolved, None])
+                if universal == Universal.REAL:
+                    constraint = self._real_constraint(constraint, built, before, label)
+                # The parent type holds what the constraint itself writes. A contained subtype may be
+                # wider than its parent, and then contributes the values the two share (X.680 51.3).
+                read = self._resolve_constraint(constraint, built, label, contained=False)
+                read = _held_constraint(read, built, label)
+                read = self._resolve_constraint(read, built, label, parent=before)
+                constraint = _refusing(
+                    lambda c=read, parent=before: closed_ends(
+                        c, parent, int(universal) if ended else None, label
+                    )
+                )
+            resolved.append(constraint)
+        if universal == Universal.INTEGER:
+            for index, constraint in enumerate(applied):
+                parent = serial([inner, *resolved[:index], None])
+                if parent is None or constraint is None:
+                    continue
+                written = self._resolve_constraint(constraint, built, label, contained=False)
+                named = outside_root(parent, written)
+                if named:
+                    raise Asn1SemanticError(
+                        f"{label}: constraint {written} names {named[0]}, which the type it is "
+                        f"applied to does not have in its extension root (X.680 50.11; X.691 B.3)"
+                    )
+        return resolved
+
+    def _real_constraint(self, constraint, built: Asn1Type, before, label: str):
+        """`constraint` of a REAL with the elements read that the parser kept as text, not knowing the
+        type: its component lists, and the values and ranges only a REAL has. A number is a REAL
+        value here, base 2 where `before`, the constraint so far, leaves no other (X.680 21.8)."""
+        governor = replace(built, constraint=before)
+
+        def value(node, scope=None):
+            if isinstance(node, int) and not isinstance(node, bool):
+                node = ast.IntValue(node)
+            if not isinstance(node, ast.VALUES):
+                return node  # MIN or MAX, a name, a dummy's value or one of another type
+            return self.value(_substitute(node, scope) if scope else node, governor, label)
+
+        def go(node, scope=None):
+            if isinstance(node, _constraints.Unmodelled):
+                if node.text.startswith("WITH COMPONENTS "):
+                    return self._real_components(node, label)
+                if node.text.startswith(("WITH ", "PATTERN ", "SETTINGS ")):
+                    return node  # no element of a REAL: `_held_constraint` refuses it
+                return go(self._reparse(node.text, "REAL value or range", label), node.scope)
+            if isinstance(node, _constraints.SingleValue):
+                return _constraints.SingleValue(value(node.value, scope))
+            if isinstance(node, _constraints.ValueRange):
+                low, high = value(node.lower, scope), value(node.upper, scope)
+                return replace(node, lower=low, upper=high)
+            if isinstance(node, (_constraints.Union, _constraints.Intersection)):
+                return type(node)(tuple(map(go, node.parts)))
+            if isinstance(node, _constraints.Extensible):
+                return _constraints.Extensible(
+                    go(node.root), None if node.additions is None else go(node.additions)
+                )
+            if isinstance(node, _constraints.Except):
+                return _constraints.Except(
+                    None if node.base is None else go(node.base), go(node.excluded)
+                )
+            return node
+
+        return go(constraint)
+
+    def _real_components(self, node, label: str) -> _constraints.RealComponents:
+        """X.680 51.8's inner type constraint on REAL's associated type (21.5), kept as the text of
+        `node`: its components in order, each at most once, none of them OPTIONAL, and each
+        constraint one of an INTEGER."""
+        partial, written = self._reparse(node.text, "component list", label)
+        held, left = [], list(_REAL_PARTS)
+        for name, constraint, present in written:
+            if name not in left:
+                known = name in _REAL_PARTS
+                why = "once each, in that order (X.680 51.8.6)" if known else "and no other (21.5)"
+                raise Asn1SemanticError(
+                    f"{label}: {name!a} in a REAL's WITH COMPONENTS: it has the components mantissa, "
+                    f"base and exponent, {why}"
+                )
+            del left[: left.index(name) + 1]
+            if present:
+                raise Asn1SemanticError(
+                    f"{label}: {present} constrains a component marked OPTIONAL (X.680 51.8.10.1), and "
+                    f"a REAL's {name} is not"
+                )
+            if isinstance(constraint, ast.ContentsConstraintNode):
+                raise Asn1SemanticError(
+                    f"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING "
+                    f"without a NamedBitList (X.682 11.3), not to a REAL's {name}"
+                )
+            if constraint is None or isinstance(constraint, ast.UserDefinedConstraintNode):
+                held.append((name, None))
+                continue
+            where, kind = f"{label}.{name}", _REAL_PARTS[name]
+            if node.scope:
+                constraint = _substitute_constraint(constraint, node.scope)
+            read = self._read_constraints(kind, [constraint], where)[0]
+            whole = _constraints.serial([kind.constraint, read])
+            _refusing(lambda c=whole, at=where: _constraints.require_satisfiable(c, at))
+            held.append((name, read))
+        return _constraints.RealComponents(tuple(held), partial)
 
     def _resolve_constraint(
         self, constraint, built: Asn1Type, label: str, contained: bool = True, parent=None
@@ -1348,8 +1429,8 @@ class Lowerer:
         return name
 
     def _reparse(self, raw: str, production: str, label: str, class_name: str | None = None):
-        """Read a braced actual in the production its dummy names (§9.6), or a type a constraint
-        writes in place ("type")."""
+        """Read a braced actual in the production its dummy names (§9.6), or what a constraint writes
+        in place and only its type can read: another type, or a REAL's value, range or components."""
         from .parser import Parser
 
         parser = Parser(raw, f"{label}<actual>")
@@ -1364,6 +1445,10 @@ class Lowerer:
                 out = parser.parse_value()
             elif production == "type":
                 out = parser.parse_type()
+            elif production == "REAL value or range":
+                out = parser.parse_real_element()
+            elif production == "component list":
+                out = parser.parse_real_components()
             else:
                 out = parser._value_set()
         except Asn1SyntaxError as exc:
@@ -2161,9 +2246,9 @@ class Lowerer:
 
     @staticmethod
     def _real(text: str, built: Asn1Type, label: str) -> float | Decimal:
-        """X.680 21.7: a realnumber names the base-10 value it writes, or, of a REAL held to base 2,
+        """X.680 21.8: a realnumber names the base-10 value it writes, or, of a REAL held to base 2,
         the base-2 value nearest it. Zero has no base."""
-        binary = _constraints.real_parts(getattr(built, "constraint", None))
+        binary = _constraints.real_bases(getattr(built, "constraint", None)) == {2}
         try:
             return binary64(text) if binary else base10_value(text)
         except Asn1Error as exc:
@@ -2764,10 +2849,9 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
     """`constraint` once every value it writes is one of `built`'s: `INTEGER ("a")` names no INTEGER,
     bounded nothing, and the type was encoded as an unconstrained one.
 
-    A range of a DATE, TIME-OF-DAY, DATE-TIME or DURATION is kept by its text alone, and so is one
-    of a REAL that ends at a named value other than an integer. X.680 orders times by rules of
-    their own, and no encoding sees either range (X.691 10.3.14, 10.3.18), so the checker answers
-    that it does not know what one admits."""
+    A range of a DATE, TIME-OF-DAY, DATE-TIME or DURATION is kept by its text alone. X.680 orders
+    times by rules of their own, and no encoding sees such a range (X.691 10.3.18), so the checker
+    answers that it does not know what one admits."""
     universal = _universal_of(built)
     kind = _resolved(built)
     described = universal == Universal.OBJECT_DESCRIPTOR  # a string, of no restricted string type
@@ -2776,8 +2860,6 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
     fielded = isinstance(kind, (Sequence, Set, Choice)) or universal in _FIELDED
 
     def held(value) -> None:
-        if universal == Universal.REAL and type(value) is int:
-            return  # a number is a realnumber too
         problem = _misfit(built, value)
         if universal == Universal.ENUMERATED and not problem:
             # One of its identifiers, or the number one of them has, which is the same item to every rail.
@@ -2808,16 +2890,14 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
                 ("PATTERN ", strings, "a restricted character string", "51.9"),
                 ("WITH COMPONENT ", lists, "a SEQUENCE OF or a SET OF", "51.8.4"),
                 ("WITH COMPONENTS ", fielded, "a type with components", "51.8.5"),
+                ("SETTINGS ", universal == Universal.TIME, "a TIME type", "51.10"),
             ):
                 if node.text.startswith(word):
                     applies(applicable, f"{word}constrains {what}", clause)
-        elif isinstance(node, _constraints.RealComponents):
-            applies(fielded, "WITH COMPONENTS constrains a type with components", "51.8.5")
-        elif isinstance(node, _constraints.ValueRange) and (
-            universal in _ORDERED_TIMES
-            or universal == Universal.REAL
-            and any(isinstance(end, (float, Decimal)) for end in (node.lower, node.upper))
-        ):
+            if _writes_a_real(node.text):
+                applies(False, "a REAL value constrains a REAL", "51.2.2")
+            return _constraints.Unmodelled(node.text)
+        elif isinstance(node, _constraints.ValueRange) and universal in _ORDERED_TIMES:
             for end in (node.lower, node.upper):
                 if end is not None:
                     held(end)
@@ -2841,6 +2921,25 @@ def _held_constraint(constraint, built: Asn1Type, label: str):
         return node
 
     return go(constraint)
+
+
+def _writes_a_real(text: str) -> bool:
+    """Whether a subtype element kept as `text` is a value, or a range with an end, in a notation that
+    only a REAL has (X.680 21.6): a realnumber with a point or an exponent, minus zero, or a special
+    value."""
+    from .lexer import tokenize
+
+    depth, starts, negative = 0, True, False
+    for tok in tokenize(text, "<element>"):
+        if starts and tok.text not in ("<", "-"):
+            special = tok.kind == "reserved" and tok.text in _SPECIAL_REALS
+            if tok.kind == "realnumber" or special or (negative and tok.text == "0"):
+                return True
+            starts = False
+        negative = tok.text == "-"
+        depth += (tok.text in ("(", "{")) - (tok.text in (")", "}"))
+        starts = starts or (depth == 0 and tok.text == "..")
+    return False
 
 
 #: X.680's clause on each type whose notation names numbers.
@@ -3109,6 +3208,15 @@ def lower_modules(
 
 #: The governor of a SIZE bound: a length is an INTEGER value (X.680 §51.5).
 _INTEGER = Primitive(Universal.INTEGER, "INTEGER")
+#: The components of REAL's associated type (X.680 21.5).
+_REAL_PARTS = {
+    "mantissa": _INTEGER,
+    "base": replace(
+        _INTEGER,
+        constraint=_constraints.Union((_constraints.SingleValue(2), _constraints.SingleValue(10))),
+    ),
+    "exponent": _INTEGER,
+}
 #: The types whose subtypes X.680 51 also writes as a range of times.
 _ORDERED_TIMES = (Universal.DATE, Universal.TIME_OF_DAY, Universal.DATE_TIME, Universal.DURATION)
 #: The types besides the restricted strings and the lists a SIZE constrains, and the ones besides
@@ -3373,7 +3481,10 @@ def _substitute_constraint(constraint, bindings: dict):
             f"as a contained subtype (X.683 9.6)"
         )
 
-    return _constraints.resolve_references(constraint, value_of, subtype_of)
+    def unread(node):  # read once its type is known, and the dummies it names with it
+        return replace(node, scope=bindings)
+
+    return _constraints.resolve_references(constraint, value_of, subtype_of, unread)
 
 
 def _substitute_braced(actual: ast.BracedActual, bindings: dict) -> ast.BracedActual:

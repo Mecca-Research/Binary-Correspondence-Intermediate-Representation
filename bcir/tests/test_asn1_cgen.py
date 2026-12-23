@@ -571,7 +571,8 @@ def _schema_codec(
         dec += f'  if (!strcmp(rule, "der!")) return t_der_decode_der_{cname}(in, len, v, a);\n'
 
     probe_c = f'printf(" %u", (unsigned)({probe}));' if probe else ""
-    driver = f"""#include <stdio.h>
+    driver = f"""#include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include "t_codec.h"
 {decls}
@@ -882,10 +883,11 @@ def test_the_harness_refuses_what_is_not_hex():
 
 
 _IEEE = (
-    "F ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })\n"
-    "D ::= REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
+    "F ::= REAL (0 | WITH COMPONENTS { mantissa (-16777215..16777215), base (2), "
+    "exponent (-149..104) })\n"
+    "D ::= REAL (0 | WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
     "exponent (-1074..971) })\n"
-    "N ::= REAL (WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })\n"
+    "N ::= REAL (0 | WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })\n"
 )
 
 

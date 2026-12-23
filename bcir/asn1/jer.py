@@ -80,7 +80,7 @@ from decimal import Decimal
 from enum import Enum
 
 from .codec import NULL, Strictness, require_null
-from .constraints import real_parts
+from .constraints import real_seen
 from .pdv import refuse_pdv
 from .schema import (
     Asn1Type,
@@ -123,6 +123,8 @@ from .values import (
     is_number_form,
     oid_violation,
     padding_set,
+    real_key,
+    real_notation,
     real_violation,
     time_violation,
 )
@@ -721,21 +723,31 @@ def _enumeration_identifier(kind: Primitive, value) -> str:
     )
 
 
+def _one_base(kind: Primitive) -> int | None:
+    """The base of every number a REAL has, None where it has numbers of both: what of its
+    constraint JER sees (§7.2.1 b) to d))."""
+    low, high = real_seen(kind.constraint).base
+    return low if low == high else None
+
+
 def _encode_real(kind: Primitive, value) -> str:
     """§23. A float is a base-2 value, which §23.1.2 sends straight to §23.3, and a Decimal a
-    base-10 one, which §23.4's `{"base10Value": …}` object tells from it.
-
-    §23.1.3-§23.1.5 leave the object out where the effective value constraint of the *base*
-    admits base 10 alone — a constraint this model does not carry, since `RealComponents` is the
-    base-2 one.
+    base-10 one, which §23.4's `{"base10Value": …}` object tells from it: §23.1.3-§23.1.5 leave
+    the object out where the effective value constraint of the *base* admits base 10 alone.
     """
+    only = _one_base(kind)
     problem = real_violation(value)
+    if not problem and "*" in real_key(value) and only == (2 if isinstance(value, Decimal) else 10):
+        problem = (
+            f"{real_notation(value)} is not base {only}, which every number of the type is: its "
+            f"JSON number would be read back as another value"
+        )
     if problem:
         raise Asn1Error(f"{kind.name}: {problem}")
-    if isinstance(value, Decimal):  # §23.4
+    if isinstance(value, Decimal):
         negative, digits, exponent = base10_parts(value)
-        number = Decimal((int(negative), tuple(map(int, digits)), exponent))
-        return "{" + _string("base10Value") + ":" + str(number) + "}"
+        number = str(Decimal((int(negative), tuple(map(int, digits)), exponent)))
+        return number if only else "{" + _string("base10Value") + ":" + number + "}"
     number = value
     if number != number:  # §23.1.1 with Table 2
         return _string("NaN")
@@ -1179,12 +1191,19 @@ def _decode_integer(node, kind) -> int:
 
 def _decode_real(node, kind: Primitive, opts: "_Opts") -> float | Decimal:
     """§23: Table 2's strings, §23.3's number for a base-2 value and §23.4's object for a base-10
-    one. CANONICAL reads the one spelling of each it writes (`JerRules`)."""
+    one, or a number alone where every number of the type is of one base. CANONICAL reads the one
+    spelling of each it writes (`JerRules`)."""
+    only = _one_base(kind)
     if isinstance(node, str):
         if node not in _SPECIAL_REALS:
             raise Asn1Error(f"{kind.name}: {node!r} is not one of Table 2's special real values")
         return _SPECIAL_REALS[node]
     if isinstance(node, dict):  # §23.4
+        if only:
+            raise Asn1Error(
+                f"{kind.name}: 23.4's object tells a base-10 value from a base-2 one, and every "
+                f"number of this type is base {only}: it is a JSON number (23.3)"
+            )
         if list(node) != ["base10Value"]:
             raise Asn1Error(
                 f"{kind.name}: 23.4 gives a real object exactly one member named "
@@ -1195,7 +1214,7 @@ def _decode_real(node, kind: Primitive, opts: "_Opts") -> float | Decimal:
         written = f'{{"base10Value":{written}}}'
     else:
         written = _want(node, _Raw, kind, "a JSON number", "23.3").text
-        value = binary64(written)
+        value = base10_value(written) if only == 10 else binary64(written)
     if opts.rules is JerRules.CANONICAL and written != _encode_real(kind, value):
         raise Asn1Error(
             f"{kind.name}: CANONICAL-JER writes the REAL {written:.80} as "
@@ -1525,9 +1544,9 @@ def _json_kinds(kind: Asn1Type, opts: "_Opts") -> frozenset:
             return frozenset({"number"})
         if universal == Universal.REAL:
             # §23.1.1 sends the four special values to a JSON string, §23.3 a base-2 value to
-            # a JSON number and §23.4 a base-10 one to an object, unless the type has none.
+            # a JSON number and §23.4 a base-10 one to an object, unless they are all of one base.
             kinds = frozenset({"number", "string"})
-            return kinds if real_parts(kind.constraint) else kinds | {"object"}
+            return kinds if _one_base(kind) else kinds | {"object"}
         if universal == Universal.NULL:
             return frozenset({"null"})
         if universal == Universal.BIT_STRING:

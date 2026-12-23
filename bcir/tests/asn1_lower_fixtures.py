@@ -392,11 +392,32 @@ class LowerGen:
                 " (-1.5E3..MAX)",
                 " (ALL EXCEPT 1.5)",
                 " (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })",
+                " (0 | WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })",
                 " (WITH COMPONENTS { ..., base (2) }) (0..100)",
                 " (WITH COMPONENTS { ..., mantissa (0..9) })",
+                " (WITH COMPONENTS { base (10) } | -0 | PLUS-INFINITY)",
+                " (WITH COMPONENTS { mantissa (1<..MAX, ..., 1), base (2 | 10), exponent })",
+                " (WITH COMPONENTS { mantissa (ALL EXCEPT -9..9), base (ALL EXCEPT 10) } ^ 0.0001..1.5E9)",
+                " (MIN<..<MAX EXCEPT NOT-A-NUMBER)",
+                " (-0<..{mantissa 3, base 2, exponent -5}, ..., NOT-A-NUMBER)",
+                " (ALL EXCEPT 0 | WITH COMPONENTS { ..., base (2) }) (0..<PLUS-INFINITY)",
             ]
             if self.oops():
-                forms = [' ("a")', " (SIZE (3))"]
+                forms = [
+                    ' ("a")',
+                    " (SIZE (3))",
+                    " (1.5<)",
+                    " (2.5..1.5)",
+                    " (1.5) (2.5)",
+                    " (TRUE..2.5)",
+                    " (WITH COMPONENTS { base (2), mantissa (1) })",
+                    " (WITH COMPONENTS { mantissa (0), base (2) })",
+                    " (WITH COMPONENTS { base (3) })",
+                    " (WITH COMPONENTS { base (2) PRESENT })",
+                    " (WITH COMPONENTS { significand (1) })",
+                    " (WITH COMPONENTS { base (2) }) (WITH COMPONENTS { base (10) })",
+                    " (PLUS-INFINITY<..MAX, ...) (0..<MAX) (3)",
+                ]
             return "REAL" + self.rng.choice(forms), self.hold("real")
         if kind == "iri":
             base = self.rng.choice(["OID-IRI", "RELATIVE-OID-IRI"])
@@ -666,7 +687,14 @@ class LowerGen:
                 "octets": "(SIZE (0..MAX, ...))",
                 "seqof": "(SIZE (0..MAX))",
                 "setof": "(SIZE (0..MAX))",
-                "real": self.rng.choice(["(0..100)", "(WITH COMPONENTS { ..., base (2) })"]),
+                "real": self.rng.choice(
+                    [
+                        "(0..100)",
+                        "(WITH COMPONENTS { ..., base (2) })",
+                        "(-0..MAX)",
+                        "(-7.25<..1E30)",
+                    ]
+                ),
                 "bits": "(SIZE (0..64))",
             }[kind]
             self.same(held, name)
@@ -763,6 +791,13 @@ class LowerGen:
                     ("IA5String", "IA5String (v | w)", '"ab"', '{ "c", { 1, 11 } }'),
                     ("IA5String", "IA5String (FROM (v..w))", '"a"', '"f"'),
                     ("REAL", "REAL (v..w)", "-1.5", "{ mantissa 3, base 10, exponent 1 }"),
+                    ("REAL", "REAL (-9.5<..w | v)", "-15", "0.25"),
+                    (
+                        "INTEGER",
+                        "REAL (WITH COMPONENTS { mantissa (v..w), base (2) } | 0.5)",
+                        "5",
+                        "9",
+                    ),
                     ("BOOLEAN", "BOOLEAN (v)", "TRUE", "FALSE"),
                 ]
             )

@@ -588,7 +588,10 @@ enum class T : std::uint8_t {
   // values: what `parse_value` reads (ast.VALUES), then an item of a braced one
   VInt, VReal, VSpecial, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VContaining, VField, VNamed,
   // constraints (X.680 49-51, X.682 9 and 11)
-  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CExcept, CUnmod, CTypeRef, CContents, CUser, CReal,
+  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CExcept, CUnmod, CTypeRef, CContents, CUser,
+  // a component list's MultipleTypeConstraints (`f`: it begins with `...`), and one component it names: `a`, its
+  // constraint `p` or nullptr, its presence word `b` (`parse_real_components`)
+  CComps, CComp,
   // the rest; the number of a NamedNum, an Arc and a Tagged is `b`, and with `h` the name of the value that gives it
   NamedNum, Arc, ActName, ActBraced, Table, Field,
   TypeAssign, ValueAssign, ClassAssign, ObjAssign, ParamAssign, Import,
@@ -734,6 +737,8 @@ inline void numbered_items(const V<S *> &root, const V<S *> &additions, Mem *m) 
   number_items(additions, root, true, m);
 }
 
+constexpr const char *kOnlyInARange = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)";
+
 struct Module {
   explicit Module(Mem *m) : name(m), iri(m), tag_default(m), exports(m), imports(m), assignments(m) {}
   S name;
@@ -855,6 +860,47 @@ class Parser {
   bool reparse_object_set(const ClassInfo *cls, V<Node *> &elements) { return object_set_body(cls, elements); }
   void reparse_object(const ClassInfo *cls, V<Node *> &settings) { object_body(cls, settings); }
   Node *reparse_value_set() { return value_set(); }
+  // `parse_real_element`: one element of a REAL's constraint that `constraint_element` kept as its text, not knowing the
+  // type: a value or a range (X.680 51.2, 51.4) of the values 21.6 writes, as CSingle or CRange, each end the value's
+  // node (`p`, `q`) or nullptr for MIN and MAX.
+  Node *parse_real_element() {
+    Node *low = at_word("MIN") ? nullptr : parse_value();
+    if (!low) take();
+    bool lower_open = accept_punct("<");
+    Node *n = node(at_punct("..") ? T::CRange : T::CSingle);
+    n->p = low;
+    if (!accept_punct("..")) {
+      if (lower_open || !low) fail(kOnlyInARange);
+      return n;
+    }
+    n->f = lower_open;
+    n->g = accept_punct("<");
+    if (at_word("MAX")) take();
+    else n->q = parse_value();
+    return n;
+  }
+  // `parse_real_components`: X.680 51.8.5's MultipleTypeConstraints after `WITH COMPONENTS`, as a CComps node.
+  Node *parse_real_components() {
+    take();  // WITH
+    take();  // COMPONENTS
+    expect_punct("{");
+    Node *all = node(T::CComps);
+    all->f = accept_punct("...");
+    if (all->f) expect_punct(",");
+    do {
+      Node *one = node(T::CComp);
+      one->a = expect(K::Ident).text;
+      if (at_punct("(")) one->p = constraint();
+      for (const char *word : {"PRESENT", "ABSENT", "OPTIONAL"})  // X.680 51.8.10's PresenceConstraint
+        if (at_word(word)) {
+          one->b = take().text;
+          break;
+        }
+      all->xs.push_back(one);
+    } while (accept_punct(","));
+    expect_punct("}");
+    return all;
+  }
   // A class record in this parser's arena: a record's copy constructor would copy its strings onto the global heap
   // (a polymorphic allocator copied by a copy constructor is the default resource).
   ClassInfo copy_of(const ClassInfo &c) const {
@@ -2326,65 +2372,8 @@ class Parser {
     Depth d(depth_);
     if (at_punct("(") && (at_word("CONTAINING", 1) || at_word("ENCODED", 1))) return contents_constraint();
     if (at_punct("(") && at_word("CONSTRAINED", 1)) return user_defined_constraint();
-    if (at_punct("(") && at_word("WITH", 1) && at_word("COMPONENTS", 2) && at_punct("{", 3)) {
-      std::size_t start = i_;
-      Node *found = nullptr;
-      try {
-        found = real_components();
-      } catch (const Syntax &) {
-        found = nullptr;
-      }
-      if (found) return found;
-      i_ = start;
-    }
     if (at_word("SIZE") || at_word("FROM")) return specs_within();
     return constraint_spec();
-  }
-  // `_real_components`: `( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a CReal node (a, b
-  // the mantissa's bounds, c and ss[0] the exponent's, MIN / MAX where unstated), or nullptr for every other inner
-  // subtype constraint: another component, a presence constraint, a bound that is not an integer literal, or a base
-  // other than exactly 2.
-  Node *real_components() {
-    expect_punct("(");
-    take();  // WITH
-    take();  // COMPONENTS
-    expect_punct("{");
-    auto integral = [](std::string_view t) { return !t.empty() && (t[0] == '-' || (t[0] >= '0' && t[0] <= '9')); };
-    S lo[3] = {S("MIN", m_), S("MIN", m_), S("MIN", m_)};
-    S hi[3] = {S("MAX", m_), S("MAX", m_), S("MAX", m_)};
-    bool seen[3] = {false, false, false};
-    while (true) {
-      if (!at_kind(K::Ident)) fail("expected identifier");  // caught by `constraint`, which consumes it unmodelled
-      std::string_view name = take().text;
-      int slot = name == "mantissa" ? 0 : name == "base" ? 1 : name == "exponent" ? 2 : -1;
-      if (slot < 0 || seen[slot]) return nullptr;
-      if (!at_punct("(")) return nullptr;  // a presence constraint alone, or nothing: not a bound
-      Node *inner = constraint_spec();
-      if (inner && inner->t == T::CSingle && integral(inner->a)) {
-        lo[slot] = inner->a;
-        hi[slot] = inner->a;
-      } else if (inner && inner->t == T::CRange && !inner->f && !inner->g &&
-                 (inner->a == "MIN" || integral(inner->a)) && (inner->b == "MAX" || integral(inner->b))) {
-        lo[slot] = inner->a;
-        hi[slot] = inner->b;
-      } else {
-        return nullptr;
-      }
-      seen[slot] = true;
-      if (at_word("PRESENT") || at_word("ABSENT") || at_word("OPTIONAL")) return nullptr;
-      if (accept_punct(",")) continue;
-      break;
-    }
-    expect_punct("}");
-    exception_spec();
-    expect_punct(")");
-    if (!seen[1] || lo[1] != "2" || hi[1] != "2") return nullptr;
-    Node *n = node(T::CReal);
-    n->a = lo[0];
-    n->b = hi[0];
-    n->c = lo[2];
-    n->ss.push_back(hi[2]);
-    return n;
   }
   Node *contents_constraint() {
     expect_punct("(");
@@ -2530,7 +2519,7 @@ class Parser {
     if (!endpoint_value(true, low)) return unread(start);
     bool lower_open = accept_punct("<");
     if (!at_punct("..")) {
-      if (lower_open || low == "MIN") fail("MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)");
+      if (lower_open || low == "MIN") fail(kOnlyInARange);
       if (at_punct(":")) return unread(start);  // `identifier : Value`
       Node *n = node(T::CSingle);
       n->a = std::move(low);
@@ -2583,7 +2572,9 @@ class Parser {
     const Tok &tok = cur();
     if (at_word("MIN") || at_word("MAX"))
       fail("MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)");
-    if (tok.kind == K::Number || (at_punct("-") && peek(1).kind != K::RealNumber)) {
+    if (at_punct("-") && (peek(1).kind == K::RealNumber || peek(1).text == "0"))
+      return false;  // a REAL's value, minus zero among them (21.6)
+    if (tok.kind == K::Number || at_punct("-")) {
       out = signed_number();
       return true;
     }

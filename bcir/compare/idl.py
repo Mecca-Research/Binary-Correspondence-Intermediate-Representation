@@ -4,8 +4,8 @@ Every comparator reads its own schema language, and each is written here from th
 with the same mapping of a field's type, so no comparator carries a field another lacks:
 
 * ASN.1 (BCIR's generated codecs, asn1c): an integer its Rust type's exact range, a float a REAL
-  whose WITH COMPONENTS constraint is IEEE 754 binary32's or binary64's (X.696 12.2, 12.3), an
-  option an OPTIONAL component, a list of u8 an OCTET STRING, a list a SEQUENCE OF, an enum an
+  whose constraint is zero or IEEE 754 binary32's or binary64's numbers (X.696 12.2, 12.3; a list
+  of components alone leaves zero out, X.680 21.5 NOTE 2), an option an OPTIONAL component, a list of u8 an OCTET STRING, a list a SEQUENCE OF, an enum an
   ENUMERATED numbered as the tape numbers it.
 * Protocol Buffers (proto3): unsigned integers `uint32`/`uint64`, signed ones `sint32`/`sint64`
   (zigzag: the format's own choice for values that may be negative), an option `optional` or a
@@ -32,10 +32,10 @@ _ASN1_INT = {
     "i64": "INTEGER (-9223372036854775808..9223372036854775807)",
 }  # fmt: skip
 F32_ASN1 = (
-    "REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })"
+    "REAL (0 | WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })"
 )
 F64_ASN1 = (
-    "REAL (WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
+    "REAL (0 | WITH COMPONENTS { mantissa (-9007199254740991..9007199254740991), base (2), "
     "exponent (-1074..971) })"
 )
 
@@ -215,8 +215,8 @@ def asn1(
 
     `bounds` (`asn1_bounds`) writes the bounded twin instead, the module asn1scc compiles, whose code
     allocates every list and string statically: each bounded by the dataset's most, and text as
-    IA5String (asn1scc has no UTF8String). `plain_real` drops F32's and F64's WITH COMPONENTS
-    constraint, which asn1scc's parser does not read and no PER encoding sees (X.691 encodes a REAL
+    IA5String (asn1scc has no UTF8String). `plain_real` drops F32's and F64's constraint, whose WITH
+    COMPONENTS asn1scc's parser does not read, and which no PER encoding sees (X.691 encodes a REAL
     as its X.690 octets either way)."""
     named: dict[str, str] = {}
     if refine and bounds is not None:

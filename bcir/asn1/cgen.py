@@ -73,6 +73,7 @@ this module's ECN backend, `cgen_ecn.py`, over `runtime/c/bcir_ecn.c`.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -234,8 +235,10 @@ class CType:
     #: seq: a primitive root's codec type, the one member `value` (CModel.root_type).
     wrapper: bool = False
     additions: int = 0  # seq: the extension additions' slots, a version bracket one slot
-    #: real: the C arguments naming its WITH COMPONENTS bounds, `mlo, mhi, elo, ehi`.
+    #: real: the C arguments naming what its effective constraint holds, `held, mlo, mhi, elo, ehi`.
     bounds: str = ""
+    #: real: whether NOT-A-NUMBER is a value of the type.
+    has_nan: bool = False
 
     @property
     def is_struct(self) -> bool:
@@ -273,6 +276,7 @@ class CModel:
         self._fixed: dict[int, CType] = {}
         self._defaults: list[CMember] = []  # every DEFAULT member, its constant numbered by place
         self._wrappers: dict[int, CType] = {}  # a primitive root's codec type, by its C type
+        self.nonfinite = False  # a REAL has an infinity or NOT-A-NUMBER: C's INFINITY and NAN
         for name in self.roots:
             if name not in types:
                 raise Asn1Error(f"cgen: no type {name!r} in the module")
@@ -593,31 +597,31 @@ class CModel:
         )
 
     def _real(self, kind, hint: str) -> CType:
-        """A REAL whose WITH COMPONENTS constraint fits IEEE 754 binary32 or binary64 (X.696
-        12.2, 12.3) as a C float or double; any other REAL has values no C scalar holds."""
-        from .constraints import Intersection, RealComponents, ieee_width
+        """A REAL whose effective constraint fits IEEE 754 binary32 or binary64 (X.696 12.2, 12.3)
+        as a C float or double, held to that constraint as the other rails hold it
+        (`constraints.real_seen`); any other REAL has values no C scalar holds."""
+        from .constraints import ieee_width, real_seen
 
         width = ieee_width(kind.constraint)
-        parts = (
-            [kind.constraint]
-            if isinstance(kind.constraint, RealComponents)
-            else [p for p in getattr(kind.constraint, "parts", ()) if isinstance(p, RealComponents)]
-            if isinstance(kind.constraint, Intersection)
-            else []
-        )
-        if width is None or len(parts) != 1:
+        if width is None:
             raise Asn1Error(
-                f"cgen: {hint} is a REAL; this compiler translates a REAL only under one WITH "
-                f"COMPONENTS constraint within IEEE 754 binary32 or binary64's bounds (X.696 12.2, "
+                f"cgen: {hint} is a REAL; this compiler translates a REAL only where what X.696 8.2 "
+                f"sees of its constraint is within IEEE 754 binary32's or binary64's bounds (12.2, "
                 f"12.3), whose values a C float or double holds exactly"
             )
-        (mlo, mhi), (elo, ehi) = parts[0].mantissa, parts[0].exponent
+        seen = real_seen(kind.constraint)
+        held = sum(bit for key, bit in _REAL_HELD.items() if key in seen.specials)
+        self.nonfinite = self.nonfinite or bool(seen.specials & {"inf", "-inf", "nan"})
+        (mlo, mhi), (elo, ehi) = (
+            (seen.mantissa, seen.exponent) if seen.numbers else ((1, 0), (0, 0))
+        )
         return CType(
             "real",
             kind,
             ctype="float" if width == 4 else "double",
             size=width,
-            bounds=f"{_c_int(mlo)}, {_c_int(mhi)}, {elo}, {ehi}",
+            bounds=f"{held}u, {_c_int(mlo)}, {_c_int(mhi)}, {elo}, {ehi}",
+            has_nan="nan" in seen.specials,
         )
 
     # -- ordering -------------------------------------------------------------------------------
@@ -943,12 +947,20 @@ static inline P_HOT unsigned P_soctets(int64_t v) { /* minimal two's complement 
 }
 """
 
+#: IEEE 754's quiet NaN with no payload, in 4 octets and 8: the one encoding a canonical rule has of
+#: NOT-A-NUMBER (`oer._IEEE_NAN`).
+_NAN_BITS = {4: "0x7FC00000u", 8: "0x7FF8000000000000ull"}
+#: The bit of a generated codec's `held` that says a type holds a REAL which is no number other than
+#: zero, by `values.real_key`.
+_REAL_HELD = {"0": 1, "-0": 2, "inf": 4, "-inf": 8, "nan": 16}
+
 _REAL_IO = r"""
 /* --- REAL (X.680 21, X.690 8.5 and 11.3.1, X.696 12, X.691 15) ------------------------------- */
-/* A REAL this compiler translates is bounded by a WITH COMPONENTS constraint that fits IEEE 754
- * binary32 or binary64 (X.696 12.2, 12.3): its C value is a float or a double, and a value of the
- * type is a finite M x 2^E with M and E within the bounds (constraints.real_components_admit).
- * No special value -- an infinity, a NaN, minus zero -- is one. Nothing here calls libm. */
+/* A REAL this compiler translates has a constraint that fits IEEE 754 binary32 or binary64 (X.696
+ * 12.2, 12.3): its C value is a float or a double. A number of the type is M x 2^E with M within
+ * [mlo, mhi] and E within [elo, ehi], and `held` says which other values it has: 1 plus zero, 2
+ * minus zero, 4 PLUS-INFINITY, 8 MINUS-INFINITY, 16 NOT-A-NUMBER. A list of components holds none
+ * of them (X.680 21.5 NOTE 2); a union adds them. Nothing here calls libm. */
 
 /* A finite, non-zero binary64 value's bits as S x M x 2^E with M odd: X.690 11.3.1's spelling. */
 static void P_real_split(uint64_t b, uint64_t *m, int *e, int *neg) {
@@ -975,14 +987,13 @@ static int P_real_admit(uint64_t m, int e, int neg, int64_t mlo, int64_t mhi, in
   return s >= mlo && s <= mhi;
 }
 
-/* Whether `v` is a value of the type: not minus zero, and admitted by its bounds. An infinity's
- * or a NaN's bits split as a value of 2^1024 or more, past every bound this compiler takes, so
- * admission refuses them with no test of their own. */
-static int P_real_ok(double v, int64_t mlo, int64_t mhi, int elo, int ehi) {
+/* Whether `v` is a value of the type. */
+static int P_real_ok(double v, unsigned held, int64_t mlo, int64_t mhi, int elo, int ehi) {
   uint64_t b, m;
   int e, neg;
   memcpy(&b, &v, 8u);
-  if ((b << 1) == 0u) return !(b >> 63) && mlo <= 0 && mhi >= 0;
+  if ((b << 1) == 0u) return (held & (b >> 63 ? 2u : 1u)) != 0u;
+  if (((b >> 52) & 0x7FFu) == 0x7FFu) return (held & (b << 12 ? 16u : b >> 63 ? 8u : 4u)) != 0u;
   P_real_split(b, &m, &e, &neg);
   return P_real_admit(m, e, neg, mlo, mhi, elo, ehi);
 }
@@ -1001,17 +1012,35 @@ static double P_real_make(uint64_t m, int e, int neg) {
   return v;
 }
 
-/* Whether two REALs are one value: `==` takes minus zero, which no such type holds, for zero. */
-static int P_real_same(double a, double b) { return memcmp(&a, &b, sizeof a) == 0; }
+/* Whether two REALs are one value: `==` takes minus zero for zero, and no NaN for another, though
+ * NOT-A-NUMBER is one value (X.680 21.3). */
+static int P_real_same(double a, double b) {
+  return a != a ? b != b : memcmp(&a, &b, sizeof a) == 0;
+}
 
-/* X.690 8.5.7 under 11.3.1: an admitted value's contents octets, none for plus zero; at most 10. */
+/* X.690 8.5.9: the octet of a value that is no number other than zero, if the type holds it. */
+static int P_real_special(const uint8_t *p, size_t n, double *v, unsigned held) {
+  static const uint64_t bits[4] = {0x7FF0000000000000ull, 0xFFF0000000000000ull,
+                                   0x7FF8000000000000ull, 0x8000000000000000ull};
+  static const uint8_t bit[4] = {4u, 8u, 16u, 2u};
+  unsigned which = p[0] & 0x3Fu;
+  if (n != 1u || which > 3u || !(held & bit[which])) return P_E_MALFORMED;
+  memcpy(v, &bits[which], 8u);
+  return P_OK;
+}
+
+/* X.690 8.5 under 11.3.1: an admitted value's contents octets, none for plus zero; at most 10. */
 static size_t P_real_put(double v, uint8_t *out) {
   uint64_t b, m;
   int e, neg;
   size_t n = 0u, k = 0u;
   uint8_t mant[8];
   memcpy(&b, &v, 8u);
-  if ((b << 1) == 0u) return 0u;
+  if (b == 0u) return 0u;
+  if ((b << 1) == 0u || ((b >> 52) & 0x7FFu) == 0x7FFu) { /* 8.5.9 */
+    out[0] = (b << 1) == 0u ? 0x43u : b << 12 ? 0x42u : b >> 63 ? 0x41u : 0x40u;
+    return 1u;
+  }
   P_real_split(b, &m, &e, &neg);
   out[n++] = (uint8_t)(0x80u | (neg ? 0x40u : 0u) | (e >= -128 && e <= 127 ? 0u : 1u));
   if (e >= -128 && e <= 127) {
@@ -1025,19 +1054,21 @@ static size_t P_real_put(double v, uint8_t *out) {
   return n;
 }
 
-/* X.690 8.5.7 under 11.3.1, as PER (X.691 15) and OER (X.696 12.1) send it: plus zero as no
- * octets, or the binary form -- base 2, F = 0, the exponent and an odd mantissa in the fewest
- * octets. A value of the type is base 2, so 11.3.1 gives it no other spelling: a decimal or a
- * special encoding is P_E_MALFORMED, as is a canonical one of no value of the type. */
-static int P_real_get(const uint8_t *p, size_t n, double *v, int64_t mlo, int64_t mhi, int elo, int ehi) {
+/* X.690 8.5 under 11.3.1, as PER (X.691 15) sends it: plus zero as no octets, 8.5.9's one octet, or
+ * the binary form -- base 2, F = 0, the exponent and an odd mantissa in the fewest octets. A number
+ * of the type is base 2, so 11.3.1 gives it no other spelling: a decimal encoding is
+ * P_E_MALFORMED, as is a canonical one of no value of the type. */
+static int P_real_get(const uint8_t *p, size_t n, double *v, unsigned held, int64_t mlo, int64_t mhi, int elo,
+                      int ehi) {
   size_t pos, count, i;
   uint64_t m = 0u;
   int e;
   if (n == 0u) {
-    if (mlo > 0 || mhi < 0) return P_E_MALFORMED;
+    if (!(held & 1u)) return P_E_MALFORMED;
     *v = 0.0;
     return P_OK;
   }
+  if ((p[0] & 0xC0u) == 0x40u) return P_real_special(p, n, v, held);
   if (!(p[0] & 0x80u) || (p[0] & 0x3Cu)) return P_E_MALFORMED;
   /* 8.5.7.4 d)'s counted exponent reads here as four exponent octets, which the checks below
    * refuse: it is a second spelling of three octets or fewer, and past them |E| >= 2^23 */
@@ -1058,22 +1089,23 @@ static int P_real_get(const uint8_t *p, size_t n, double *v, int64_t mlo, int64_
   return P_OK;
 }
 
-/* X.690 8.5.7 as BER reads it (DER out, BER in): base 2, 8 or 16, any F, any exponent and mantissa
- * octets, the same value held to the same bounds. A SpecialRealValue is no value of the type
- * (P_E_MALFORMED); a decimal encoding (8.5.8) is a spelling this compiler does not read
- * (P_E_LIMIT), since holding a decimal to binary bounds exactly needs arithmetic it does not carry. */
-static int P_real_get_ber(const uint8_t *p, size_t n, double *v, int64_t mlo, int64_t mhi, int elo, int ehi) {
+/* X.690 8.5 as BER reads it (DER out, BER in): base 2, 8 or 16, any F, any exponent and mantissa
+ * octets, the same value held to the same constraint. A decimal encoding (8.5.8) names a base-10
+ * value, which is none of a base-2 type; one of zero, which has no base, is a spelling this compiler
+ * does not read (P_E_LIMIT for either). */
+static int P_real_get_ber(const uint8_t *p, size_t n, double *v, unsigned held, int64_t mlo, int64_t mhi, int elo,
+                          int ehi) {
   size_t pos, count, end, i;
   uint64_t m = 0u;
   int64_t e, x;
   unsigned base;
   int neg, k;
   if (n == 0u) {
-    if (mlo > 0 || mhi < 0) return P_E_MALFORMED;
+    if (!(held & 1u)) return P_E_MALFORMED;
     *v = 0.0;
     return P_OK;
   }
-  if (!(p[0] & 0x80u)) return (p[0] & 0x40u) ? P_E_MALFORMED : P_E_LIMIT;
+  if (!(p[0] & 0x80u)) return (p[0] & 0x40u) ? P_real_special(p, n, v, held) : P_E_LIMIT;
   base = (p[0] >> 4) & 3u;
   if (base == 3u) return P_E_MALFORMED;
   k = base == 0u ? 1 : base == 1u ? 3 : 4;
@@ -1093,8 +1125,8 @@ static int P_real_get_ber(const uint8_t *p, size_t n, double *v, int64_t mlo, in
   end = n;
   while (i < end && p[i] == 0u) i++;
   if (i == end) {
-    if (neg || mlo > 0 || mhi < 0) return P_E_MALFORMED; /* minus zero, or zero out of bounds */
-    *v = 0.0;
+    if (!(held & (neg ? 2u : 1u))) return P_E_MALFORMED;
+    *v = neg ? -0.0 : 0.0;
     return P_OK;
   }
   x = 0;
@@ -3949,10 +3981,12 @@ class _Emitter:
         if k.kind == "real":  # X.696 12.2, 12.3: IEEE 754 binary32 or binary64, network order
             t = self.t()
             bits = "uint32_t" if k.size == 4 else "uint64_t"
+            one = f"    if ({lv} != {lv}) {t} = {_NAN_BITS[k.size]};\n" if k.has_nan else ""
             return (
                 f"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_VALUE;\n"
                 + self._need(k.size)
                 + f"  {{\n    {bits} {t};\n    memcpy(&{t}, &{lv}, {k.size}u);\n"
+                + one
                 + f"    P_store_be(w->p, {t}, {k.size}u);\n    w->p += {k.size};\n  }}\n"
             )
         if k.kind == "bool":
@@ -4064,13 +4098,18 @@ class _Emitter:
                 f"  P_HAVE(r, {lv}.n);\n  {lv}.p = r->p;\n  r->p += {lv}.n;\n"
                 + _oid_check(k, lv, "P_E_MALFORMED")
             )
-        if k.kind == "real":  # X.696 12.2, 12.3: no special value is one of the type
+        if k.kind == "real":  # X.696 12.2, 12.3; 31.1: canonical, so NOT-A-NUMBER has one spelling
             u = self.t()
             bits = "uint32_t" if k.size == 4 else "uint64_t"
+            one = (
+                f"    if ({lv} != {lv} && {u} != {_NAN_BITS[k.size]}) return P_E_MALFORMED;\n"
+                if k.has_nan
+                else ""
+            )
             return (
                 self._have(k.size)
                 + f"  {{\n    {bits} {u} = ({bits})P_load_be(r->p, {k.size}u);\n"
-                + f"    memcpy(&{lv}, &{u}, {k.size}u);\n    r->p += {k.size};\n  }}\n"
+                + f"    memcpy(&{lv}, &{u}, {k.size}u);\n    r->p += {k.size};\n{one}  }}\n"
                 + f"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_MALFORMED;\n"
             )
         if k.kind == "bool":
@@ -5465,6 +5504,8 @@ class ValueWriter:
                 f"static const uint8_t {sym}[] = {{{', '.join(f'0x{b:02x}' for b in data)}}};\n"
             )
             return f"{{{sym}, {len(data)}u}}"
+        if k.kind == "real" and not math.isfinite(value):  # <math.h>'s macros, no libm
+            return "NAN" if value != value else "INFINITY" if value > 0 else "-INFINITY"
         if k.kind == "real":  # C99's hexadecimal floating constant: the value exactly
             return f"{float(value).hex()}{'f' if k.ctype == 'float' else ''}"
         if k.kind == "bool":
@@ -5570,7 +5611,8 @@ def generate(
         ]
     header = (
         f"/* Generated by bcir.asn1.cgen -- do not edit. */\n#ifndef {guard}\n#define {guard}\n"
-        "#include <stddef.h>\n#include <stdint.h>\n"
+        + ("#include <math.h>\n" if model.nonfinite else "")  # INFINITY and NAN; no libm
+        + "#include <stddef.h>\n#include <stdint.h>\n"
         + statuses
         + _type_decls(model)
         + "".join(proto)

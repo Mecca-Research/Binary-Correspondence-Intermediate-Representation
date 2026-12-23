@@ -543,13 +543,14 @@ inline const char *universal_name(long n) {
 // --- constraints (constraints.py) ----------------------------------------------------------------------------------
 
 // A constraint, by the class of `constraints.py` it is. Ext is an extensible one, Unmod an element kept as its text,
-// Real the inner subtype constraint on REAL.
+// Real the inner type constraint on REAL.
 enum class CK : std::uint8_t { TypeRef, Single, Range, Size, From, Union, Inter, Ext, Except, Unmod, Real };
 
 struct Con : Obj {
   Con(CK kind, Mem *m) : k(kind), name(m), parts(m) {}
   CK k;
   S name;                                           // TypeRef: the type; Unmod: the text
+  Obj *scope = nullptr;                             // Unmod: the dummies of the template that wrote it (X.683 9.7)
   const Val *value = nullptr;                       // Single
   const Val *lo = nullptr, *hi = nullptr;           // Range: nullptr is MIN / MAX
   bool lo_open = false, hi_open = false;
@@ -557,8 +558,13 @@ struct Con : Obj {
   V<const Con *> parts;                             // Union, Inter
   const Con *root = nullptr, *additions = nullptr;  // Ext
   const Con *base = nullptr, *excluded = nullptr;   // Except: no base is ALL
-  const Val *elo = nullptr, *ehi = nullptr;         // Real: the exponent's bounds (lo, hi: the mantissa's)
+  // Real: which of the mantissa, the base and the exponent the list names, what constrains each (nullptr: nothing), and
+  // whether the list begins with `...`
+  bool names[3] = {false, false, false}, partial = false;
+  const Con *of[3] = {nullptr, nullptr, nullptr};
 };
+// `REAL_COMPONENTS`: the components of REAL's associated type, in order (X.680 21.5).
+constexpr std::string_view kRealParts[3] = {"mantissa", "base", "exponent"};
 inline bool closed_every(const Con *c) {  // `ValueRange(None, None)`: MIN..MAX
   return c->k == CK::Range && !c->lo && !c->hi && !c->lo_open && !c->hi_open;
 }
@@ -645,22 +651,18 @@ inline void put_con(S &out, const Con *c) {
       return;
     }
     case CK::Real: {
-      // `RealComponents.__str__`: a bound pair as `(v)` when both ends are one value, else `(lo..hi)`
-      auto span = [&](const Val *lo, const Val *hi) {
-        out.push_back('(');
-        if (lo) put_render(out, lo);
-        else out += "MIN";
-        if (!(lo && hi && lo->s == hi->s)) {
-          out += "..";
-          if (hi) put_render(out, hi);
-          else out += "MAX";
-        }
-        out.push_back(')');
-      };
-      out += "(WITH COMPONENTS {mantissa ";
-      span(c->lo, c->hi);
-      out += ", base (2), exponent ";
-      span(c->elo, c->ehi);
+      out += "(WITH COMPONENTS {";
+      if (c->partial) out += "...";
+      bool first = !c->partial;
+      for (int k = 0; k < 3; ++k) {
+        if (!c->names[k]) continue;
+        if (!first) out += ", ";
+        first = false;
+        out += kRealParts[k];
+        if (!c->of[k]) continue;
+        out.push_back(' ');
+        put_con(out, c->of[k]);
+      }
       out += "})";
       return;
     }
@@ -728,17 +730,7 @@ inline void put_con_key(S &out, const Con *c) {
       con(c->excluded);
       out.push_back(')');
       return;
-    case CK::Real:
-      out += "RealComponents(mantissa=[";
-      val(c->lo);
-      out.push_back(',');
-      val(c->hi);
-      out += "],exponent=[";
-      val(c->elo);
-      out.push_back(',');
-      val(c->ehi);
-      out += "])";
-      return;
+    case CK::Real: put_con(out, c); return;  // no actual holds one: a component list is read after its type is known
   }
 }
 
@@ -819,7 +811,7 @@ inline Ranges held(const Con *c, bool size, Pool &pool) {
       out.push_back(Span{&c->value->s, &c->value->s});
       return out;
     case CK::Range: {
-      if (size) break;
+      if (size || (c->lo && c->lo->k == VK::Real) || (c->hi && c->hi->k == VK::Real)) break;
       Span r;
       if (c->lo) r.lo = c->lo_open ? pooled(big_step(c->lo->s, 1, m), pool) : &c->lo->s;
       if (c->hi) r.hi = c->hi_open ? pooled(big_step(c->hi->s, -1, m), pool) : &c->hi->s;
@@ -850,6 +842,222 @@ inline Ranges held(const Con *c, bool size, Pool &pool) {
   }
   out.push_back(Span{});  // EVERY
   return out;
+}
+// `_without`: the integers in `a` and not in `b`.
+inline Ranges without(const Ranges &a, const Ranges &b, Pool &pool) {
+  Mem *m = pool.mem();
+  Ranges gaps(m);
+  Span gap;
+  for (const Span &one : b) {
+    if (one.lo) {
+      gap.hi = pooled(big_step(*one.lo, -1, m), pool);
+      gaps.push_back(gap);
+    }
+    if (!one.hi) return both(a, gaps, m);
+    gap = Span{pooled(big_step(*one.hi, 1, m), pool), nullptr};
+  }
+  gaps.push_back(gap);
+  return both(a, gaps, m);
+}
+// `_integers`: the integers an INTEGER's constraint holds, exactly, where `held` answers what an encoding sees. An
+// extension marker holds everything a `later` version may add, else this version's root and additions.
+inline Ranges integers(const Con *c, bool later, Pool &pool) {
+  Mem *m = pool.mem();
+  Ranges out(m);
+  if (!c) {
+    out.push_back(Span{});
+    return out;
+  }
+  auto either = [&](const Con *part) {
+    Ranges one = integers(part, later, pool);
+    out.insert(out.end(), one.begin(), one.end());
+  };
+  switch (c->k) {
+    case CK::Union:
+      for (const Con *p : c->parts) either(p);
+      merge(out, m);
+      return out;
+    case CK::Inter:
+      out.push_back(Span{});
+      for (const Con *p : c->parts) out = both(out, integers(p, later, pool), m);
+      return out;
+    case CK::Except: return without(integers(c->base, later, pool), integers(c->excluded, later, pool), pool);
+    case CK::Ext:
+      if (later) out.push_back(Span{});
+      else either(c->root);
+      if (!later && c->additions) either(c->additions);
+      merge(out, m);
+      return out;
+    default: return held(c, false, pool);
+  }
+}
+
+// --- a REAL and its constraints (X.680 21, 51.4, 51.8) ---
+
+// `mag` times `by`, at most 2^30, in place.
+inline void mag_mul(S &mag, std::uint32_t by) {
+  std::uint64_t carry = 0;
+  for (std::size_t k = mag.size(); k-- > 0;) {
+    carry += static_cast<std::uint64_t>(mag[k] - '0') * by;
+    mag[k] = static_cast<char>('0' + carry % 10);
+    carry /= 10;
+  }
+  for (; carry; carry /= 10) mag.insert(mag.begin(), static_cast<char>('0' + carry % 10));
+}
+// `mag` times 2^count or 5^count, in place.
+inline void mag_scale(S &mag, unsigned base, long long count) {
+  const int step = base == 2 ? 29 : 12;
+  for (; count > 0; count -= step) {
+    std::uint32_t by = 1;
+    for (long long k = 0; k < std::min<long long>(count, step); ++k) by *= base;
+    mag_mul(mag, by);
+  }
+}
+
+// `_place`: where a REAL is among the REALs, or just above (1) or below (-1) it, in the order of X.680 51.4.2's NOTE:
+// `rank` 0 MINUS-INFINITY, 1 the numbers below zero, 2 minus zero, 3 zero, 4 the numbers above it, 5 PLUS-INFINITY and 6
+// NOT-A-NUMBER. A number is its exact magnitude, `digits` times 10^`exponent`, or the first (-1) or last (1) of its
+// rank, by `edge`.
+struct RealPlace {
+  int rank, edge = 0;
+  S digits;
+  long long exponent = 0;
+  int side = 0;
+};
+inline RealPlace real_place(std::string_view key, int side, Mem *m) {
+  RealPlace at{0, 0, S(m), 0, 0};
+  RealParts r = real_parts(key);
+  if (r.finite) {
+    at.rank = r.neg ? 1 : 4;
+    at.digits = r.mantissa;
+    big_i64(r.exponent, at.exponent);
+    if (r.base == 2 && at.exponent > 0) mag_scale(at.digits, 2, at.exponent), at.exponent = 0;
+    else if (r.base == 2) mag_scale(at.digits, 5, -at.exponent);
+    at.side = side;
+    return at;
+  }
+  at.rank = (key == "-inf" ? 0 : key == "-0" ? 2 : key == "0" ? 3 : key == "inf" ? 5 : 6) + side;
+  if (side && (at.rank == 1 || at.rank == 4)) at.edge = side > 0 ? -1 : 1;
+  return at;
+}
+inline int real_place_cmp(const RealPlace &a, const RealPlace &b) {
+  if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
+  if (a.rank != 1 && a.rank != 4) return 0;
+  if (a.edge != b.edge) return a.edge < b.edge ? -1 : 1;
+  int r = 0;
+  if (!a.edge) {
+    long long high = static_cast<long long>(a.digits.size()) + a.exponent;
+    long long other = static_cast<long long>(b.digits.size()) + b.exponent;
+    std::size_t shared = std::min(a.digits.size(), b.digits.size());
+    r = high != other ? (high < other ? -1 : 1) : a.digits.compare(0, shared, b.digits, 0, shared);
+    if (!r) r = (a.digits.find_first_not_of('0', shared) != S::npos) - (b.digits.find_first_not_of('0', shared) != S::npos);
+    if (a.rank == 1) r = -r;
+  }
+  if (r) return r < 0 ? -1 : 1;
+  return a.side != b.side ? (a.side < b.side ? -1 : 1) : 0;
+}
+struct RealEnds {
+  RealPlace low, high;
+  void hold(const Con *range, Mem *m) {
+    auto real = [](const Val *end) { return end && end->k == VK::Real; };
+    if (real(range->lo)) {
+      RealPlace at = real_place(range->lo->s, range->lo_open ? 1 : 0, m);
+      if (real_place_cmp(low, at) < 0) low = std::move(at);
+    }
+    if (real(range->hi)) {
+      RealPlace at = real_place(range->hi->s, range->hi_open ? -1 : 0, m);
+      if (real_place_cmp(at, high) < 0) high = std::move(at);
+    }
+  }
+};
+// `_real_ends()` of no range: MINUS-INFINITY, the least REAL value, and NOT-A-NUMBER, the greatest.
+inline RealEnds all_reals(Mem *m) { return RealEnds{real_place("-inf", 0, m), real_place("nan", 0, m)}; }
+
+// `_power`: with `least` x base^k growing in k, the least k that reaches `bound` (`up`), or the greatest that does not
+// pass it. Both are magnitudes, `bound` no less than `least`.
+inline long long real_power(std::string_view least, int base, std::string_view bound, bool up, Mem *m) {
+  S at(least, m);
+  long long k = 0;
+  if (base == 10) {
+    k = static_cast<long long>(bound.size() - at.size());
+    at.append(static_cast<std::size_t>(k), '0');
+    int r = big_cmp(at, bound);
+    return up ? k + (r < 0) : k - (r > 0);
+  }
+  while (bound.size() > at.size() + 10) mag_mul(at, 1u << 29), k += 29;
+  int r = big_cmp(at, bound);
+  for (; r < 0; r = big_cmp(at, bound)) mag_double(at), ++k;
+  return up || !r ? k : k - 1;
+}
+// `_spelled_within`: whether the REAL is M x B^E for some M, B and E of the three sets, no mantissa being 0. A number
+// other than zero is M0 x B^E0 with M0 no multiple of B in one way, and every other spelling is M0 x B^k, E0 - k.
+inline bool spelled_within(std::string_view key, const Ranges &mantissas, unsigned bases, const Ranges &exponents, Mem *m) {
+  RealParts r = real_parts(key);
+  if (!r.finite || !(bases & (r.base == 2 ? 1u : 2u))) return false;
+  // An exponent past eighteen digits is past every one a value has, and stays on its side of each.
+  constexpr long long far_off = 2'000'000'000'000'000'000;
+  auto within = [](std::string_view n) {
+    long long v = 0;
+    return big_i64(n, v) ? v : big_neg(n) ? -far_off : far_off;
+  };
+  const long long exponent = within(r.exponent);
+  for (const Span &run : mantissas) {
+    // No run holds 0, so each is on one side of it: `near` is its end next to zero, and `far` the other.
+    if (r.neg != (!run.lo || big_neg(*run.lo))) continue;
+    const S *near = r.neg ? run.hi : run.lo, *far = r.neg ? run.lo : run.hi;
+    if (far && big_cmp(big_mag(*far), r.mantissa) < 0) continue;
+    std::string_view next = big_mag(*near);
+    long long first = big_cmp(next, r.mantissa) <= 0 ? 0 : real_power(r.mantissa, r.base, next, true, m);
+    for (const Span &power : exponents) {
+      long long start = power.hi ? std::max(first, exponent - within(*power.hi)) : first;
+      if (!far && !power.lo) return true;
+      long long stop = far ? real_power(r.mantissa, r.base, big_mag(*far), false, m) : far_off * 2;
+      if (power.lo) stop = std::min(stop, exponent - within(*power.lo));
+      if (start <= stop) return true;
+    }
+  }
+  return false;
+}
+// `RealComponents.spellings`: the mantissas without 0, the bases (1 for 2, 2 for 10) and the exponents.
+struct Spellings {
+  Ranges mantissas;
+  unsigned bases = 0;
+  Ranges exponents;
+};
+inline Spellings spellings(const Con *c, bool later, Pool &pool) {
+  static const S zero("0");
+  Ranges nothing(pool.mem());
+  nothing.push_back(Span{&zero, &zero});
+  Spellings out{without(integers(c->of[0], later, pool), nothing, pool), 0, integers(c->of[2], later, pool)};
+  Ranges held = integers(c->of[1], later, pool);
+  for (unsigned bit : {1u, 2u})
+    for (const Span &run : held) {
+      std::string_view base = bit == 1 ? "2" : "10";
+      if ((!run.lo || big_cmp(*run.lo, base) <= 0) && (!run.hi || big_cmp(base, *run.hi) <= 0)) out.bases |= bit;
+    }
+  return out;
+}
+// `real_bases`: the bases a number of a REAL of `c` may have, by its value set.
+inline unsigned real_bases(const Con *c, Pool &pool) {
+  if (!c) return 3;
+  unsigned bases = c->k == CK::Union ? 0 : 3;
+  switch (c->k) {
+    case CK::Real: return spellings(c, false, pool).bases;
+    case CK::Single: {
+      if (c->value->k != VK::Real) return 3;
+      RealParts r = real_parts(c->value->s);
+      return !r.finite ? 0 : r.base == 2 ? 1 : 2;
+    }
+    case CK::Union:
+      for (const Con *p : c->parts) bases |= real_bases(p, pool);
+      return bases;
+    case CK::Inter:
+      for (const Con *p : c->parts) bases &= real_bases(p, pool);
+      return bases;
+    case CK::Except: return real_bases(c->base, pool);
+    case CK::Ext: return real_bases(c->root, pool) | (c->additions ? real_bases(c->additions, pool) : 0);
+    default: return 3;
+  }
 }
 
 // A set of characters, as sorted disjoint closed intervals (`frozenset[str]`, which may hold a million of them).
@@ -1089,6 +1297,52 @@ inline bool is_modelled(const Con *c) {
     default: return true;
   }
 }
+// `permits(value)`, for the REAL `key`.
+inline bool permits_real(const Con *c, std::string_view key, Pool &pool) {
+  Mem *m = pool.mem();
+  auto one = [&](const Con *p) { return permits_real(p, key, pool); };
+  switch (c->k) {
+    case CK::TypeRef: never_resolved(c, m);
+    case CK::Single: return c->value->k == VK::Real && c->value->s == key;
+    case CK::Range: {
+      RealEnds ends = all_reals(m);
+      ends.hold(c, m);
+      RealPlace at = real_place(key, 0, m);
+      return real_place_cmp(ends.low, at) <= 0 && real_place_cmp(at, ends.high) <= 0;
+    }
+    case CK::Union: return std::any_of(c->parts.begin(), c->parts.end(), one);
+    case CK::Inter: return std::all_of(c->parts.begin(), c->parts.end(), one);
+    case CK::Except: return (!c->base || one(c->base)) && (!is_modelled(c->excluded) || !one(c->excluded));
+    case CK::Real: {
+      Spellings by = spellings(c, true, pool);
+      return spelled_within(key, by.mantissas, by.bases, by.exponents, m);
+    }
+    case CK::Ext:
+    case CK::Unmod: return true;
+    case CK::Size:
+    case CK::From: return false;  // a REAL has no length and no characters
+  }
+  return false;
+}
+// `_no_real`: whether the constraint provably holds no REAL: a range with nothing between its ends, a component list no
+// number meets, or values and ranges with nothing in common.
+inline bool no_real(const Con *c, Pool &pool) {
+  if (c->k == CK::Real) {
+    Spellings by = spellings(c, true, pool);
+    return by.mantissas.empty() || !by.bases || by.exponents.empty();
+  }
+  V<const Con *> parts(pool.mem());
+  if (c->k == CK::Inter) parts.assign(c->parts.begin(), c->parts.end());
+  else parts.push_back(c);
+  for (const Con *p : parts)
+    if (p->k == CK::Single && p->value->k == VK::Real)
+      return !std::all_of(parts.begin(), parts.end(),
+                          [&](const Con *other) { return permits_real(other, p->value->s, pool); });
+  RealEnds ends = all_reals(pool.mem());
+  for (const Con *p : parts)
+    if (p->k == CK::Range) ends.hold(p, pool.mem());
+  return real_place_cmp(ends.low, ends.high) > 0;
+}
 // `is_unsatisfiable`: the value set is provably empty.
 inline bool unsatisfiable(const Con *c, Pool &pool, int universal = -1) {
   if (!c) return false;
@@ -1099,7 +1353,7 @@ inline bool unsatisfiable(const Con *c, Pool &pool, int universal = -1) {
   if (c->k == CK::Ext) return false;
   if (held(c, false, pool).empty()) return true;
   Ranges lengths = held(c, true, pool);
-  if (lengths.empty()) return true;
+  if (lengths.empty() || no_real(c, pool)) return true;
   if (c->k == CK::Size && lengths.front().lo && big_neg(*lengths.front().lo)) return true;  // a negative length
   Alpha a = alphabet(c, pool.mem());
   if (a.has && a.iv.empty()) return true;
@@ -1135,7 +1389,7 @@ inline void references(const Con *c, V<const S *> &out) {
       references(c->excluded, out);
       return;
     case CK::Unmod: return;  // text, whatever it names
-    case CK::Real: return;   // its bounds are integer literals (`_real_components`)
+    case CK::Real: return;   // read with every name in it resolved (`_real_components`)
   }
 }
 // `without_extension` (X.680 50.11).
@@ -1193,7 +1447,7 @@ inline bool misplaced(const Con *c, Place at, S &out) {
           out += ", not a string of one character (X.680 51.4.4)";
           return true;
         }
-        if (end->k == VK::Int) continue;
+        if (end->k == VK::Int || end->k == VK::Real) continue;
         out += "bounds a value range by ";
         put_shown(out, end);
         out += ", not an integer; a value range constrains an integer or real type, or is a permitted alphabet's "
@@ -1338,8 +1592,41 @@ inline Span least_and_greatest(const Con *parent, std::string_view where, Pool &
   return Span{bounds.lo ? found.lo : nullptr, bounds.hi ? found.hi : nullptr};
 }
 
+// `_least_and_greatest_real`: the least and the greatest REAL of the extension root of `parent`, nullptr where a range
+// leaves it none, no number being next to an end it leaves out.
+inline std::pair<const Val *, const Val *> least_and_greatest_real(const Con *parent, std::string_view where, Pool &pool) {
+  Mem *m = pool.mem();
+  RealEnds ends = all_reals(m);
+  const Con *root = parent ? without_extension(parent, pool) : nullptr;
+  V<const Con *> parts(m);
+  if (root && root->k == CK::Inter) parts.assign(root->parts.begin(), root->parts.end());
+  else if (root) parts.push_back(root);
+  for (const Con *p : parts) {
+    if (p->k != CK::Range) {
+      S msg(where, m);
+      msg += ": `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the ends of (X.680 51.4)";
+      throw asn1_error(m, std::move(msg));
+    }
+    ends.hold(p, m);
+  }
+  auto value = [&](const RealPlace &at) -> const Val * {
+    if (at.side || at.edge) return nullptr;
+    Val *v = pool.make<Val>(VK::Real, m);
+    constexpr std::string_view special[] = {"-inf", "", "-0", "0", "", "inf", "nan"};
+    v->s = special[at.rank];
+    if (!v->s.empty()) return v;
+    std::size_t kept = at.digits.find_last_not_of('0') + 1;  // `real_key` of the exact decimal
+    if (at.rank == 1) v->s.push_back('-');
+    v->s.append(at.digits, 0, kept);
+    v->s += "*10^";
+    v->s += big_of(at.exponent + static_cast<long long>(at.digits.size() - kept), m);
+    return v;
+  };
+  return {value(ends.low), value(ends.high)};
+}
+
 // `closed_ends`: the constraint with each MIN and MAX that decides something written as the value it stands for, `parent`
-// being what the type was constrained to before and `universal` its string type (-1 for none).
+// being what the type was constrained to before and `universal` its string type, 9 for a REAL (-1 for neither).
 class ClosedEnds {
  public:
   ClosedEnds(const Con *parent, int universal, std::string_view where, Pool &pool)
@@ -1396,14 +1683,20 @@ class ClosedEnds {
   const Con *integers(const Con *c, Place at) {
     bool below = !c->lo && c->lo_open, above = !c->hi && c->hi_open;
     if (!below && !above) return c;
-    Span ends;
-    if (at == Place::Size) ends.lo = pooled(S("0", m_), pool_);
-    else ends = least_and_greatest(parent_, where_, pool_);
+    const Val *least = nullptr, *greatest = nullptr;
+    if (universal_ == 9) {
+      std::tie(least, greatest) = least_and_greatest_real(parent_, where_, pool_);
+    } else {
+      Span ends;
+      if (at == Place::Size) ends.lo = pooled(S("0", m_), pool_);
+      else ends = least_and_greatest(parent_, where_, pool_);
+      least = integer(ends.lo), greatest = integer(ends.hi);
+    }
     Con *n = pool_.make<Con>(CK::Range, m_);
-    n->lo = below ? integer(ends.lo) : c->lo;
-    n->hi = above ? integer(ends.hi) : c->hi;
-    n->lo_open = c->lo_open && !(below && !ends.lo);
-    n->hi_open = c->hi_open && !(above && !ends.hi);
+    n->lo = below ? least : c->lo;
+    n->hi = above ? greatest : c->hi;
+    n->lo_open = c->lo_open && !(below && !least);
+    n->hi_open = c->hi_open && !(above && !greatest);
     return n;
   }
   const Con *characters(const Con *c) {
@@ -1889,13 +2182,6 @@ inline Con *con_of(const Node *x, Pool &pool) {
       c = pool.make<Con>(CK::Unmod, m);
       c->name = x->a;
       break;
-    case T::CReal:
-      c = pool.make<Con>(CK::Real, m);
-      if (x->a != "MIN") c->lo = endpoint_val(x->a, pool);
-      if (x->b != "MAX") c->hi = endpoint_val(x->b, pool);
-      if (x->c != "MIN") c->elo = endpoint_val(x->c, pool);
-      if (x->ss[0] != "MAX") c->ehi = endpoint_val(x->ss[0], pool);
-      break;
     default:  // CTypeRef
       c = pool.make<Con>(CK::TypeRef, m);
       c->name = x->a;
@@ -2097,7 +2383,6 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::CExcept:
     case T::CUnmod:
     case T::CTypeRef:
-    case T::CReal:
       n = lnode(A::Constraint, pool);
       n->con = con_of(x, pool);
       return n;
@@ -2110,6 +2395,8 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::UserConstraint, pool);
       n->s = x->a;
       return n;
+    case T::CComps:
+    case T::CComp: return nullptr;  // read where they are parsed (`real_components`), and part of no tree
     case T::NamedNum:
       n = lnode(A::NamedNumber, pool);
       n->s = x->a;

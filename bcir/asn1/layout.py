@@ -25,6 +25,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 
+from .constraints import ieee_width
 from .oer import encode_tag
 from .oer_time import OER_TIMES
 from .per_time import PER_TIMES
@@ -237,6 +238,10 @@ class _Walk:
                 f"a VisibleString: a length, then {width}-bit characters",
             )
         if u == Universal.REAL:
+            width = ieee_width(kind.constraint) if self.rule == "coer" else None
+            if width is not None:
+                clause = "12.2" if width == 4 else "12.3"
+                return 8 * width, 8 * width, f"IEEE 754 binary{8 * width} (X.696 {clause})"
             return 8, None, "a length, then X.690's contents octets"
         if u == Universal.TIME:
             raise Asn1Error(time_violation(u, ""))

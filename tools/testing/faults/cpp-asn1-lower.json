@@ -420,8 +420,8 @@
    "label": "AL58 a component list kept on every type",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (!lists_only) applied.push_back(con);\n",
-   "new": "      applied.push_back(con);\n"
+   "old": "      (!real && con && component_lists_only(con) ? listed : applied).push_back(con);\n",
+   "new": "      (!real && con && component_lists_only(con) && false ? listed : applied).push_back(con);\n"
   },
   {
    "label": "AL59 a SEQUENCE's root with its additions taken out not looked at",
