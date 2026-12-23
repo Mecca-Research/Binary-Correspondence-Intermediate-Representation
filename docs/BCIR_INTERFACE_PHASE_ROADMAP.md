@@ -16,8 +16,10 @@
 > beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten slices with GSER as its
 > ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
-> §3.1) and before the driver order resumes. The database, Unicode and laboratory work went ahead
-> of the compiler backend; this phase finishes the backend first.
+> §3.1) for consumers that require a new codec or transport.
+> **2026-12-20 clarification.** The [offline sequence](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+> runs concurrently. #838 owns interface implementation. Recheck merged
+> capability gates before enabling BCIR-JSON or web ingestion.
 >
 > It sequences and sizes work that is partly owned elsewhere:
 > - ASN.1 itself: [`BCIR_ASN1_BUILDOUT_ROADMAP.md`](BCIR_ASN1_BUILDOUT_ROADMAP.md), measured
@@ -77,11 +79,11 @@ the driver order rather than this phase (§6).
 
 ## 2. Why this order, and how it meets Unicode
 
-**No IF slice needs the database or the laboratory.** Some need Unicode, and Unicode has not
-started (UC-1 is still open). Those slices go **ASCII-first, with declared refusals**, so this
-phase does not wait on the foundation phase:
+**No IF slice needs the database or the laboratory.** UC-1 through UC-8b
+landed in #846 with native parity work in #850. Each consumer keeps its
+ASCII limits until it qualifies the relevant Unicode operations.
 
-| Slice | What it needs | Before the Unicode slice lands | After |
+| Slice | What it needs | Before protocol qualification | Inputs to qualify |
 |---|---|---|---|
 | IF-20 PKIX names | RFC 5280 §7.1 compares internationalized names after RFC 4518 string preparation: NFKC, case folding and prohibited characters | Non-ASCII directory strings compare by exact octets only. Name constraints that need preparation are refused, by name. | UC-4's normalization and case folding |
 | IF-20, IF-24, IF-25 domain names | IDNA2008 (RFC 5891) and UTS #46 | A-labels (`xn--…`) pass as ASCII; U-labels are refused | UC-6's UTS #46 and Punycode |
@@ -372,21 +374,25 @@ then adapters around it.
 
 ## 7. Order, relative to everything else
 
+The sequence below records the original dependencies. Only consumers
+of new interface capabilities wait for this phase. Use the joint
+tracker for offline builds.
+
 1. **Now: this phase**, IF-1 to IF-25 in order. Stages A and B come first because they decide
    what the rest measures against. IF-19 and IF-20 can move ahead of stages C and D once IF-6
    lands, if certificates are wanted sooner: path validation needs the generated DER backend and
    a provider to verify signatures. Stage G's GEN-0 to GEN-5 have landed; GEN-6 and the ABNF
    importer ride ahead of IF-12, which compiles through them.
 2. **Then the foundation phase** (master roadmap §3.1), starting at UC-1. UC-4 and UC-6 lift
-   §2's ASCII-first refusals when they land.
+   §2's ASCII-first refusals only after protocol qualification.
 3. **Then the driver order** (driver roadmap §5.6), alternating one slice at a time with the
    deferred work:
    - the deferred UDSI rows;
    - IF-1S, the standards bodies' corpus;
    - PKCS #12;
    - QUIC and HTTP/2 and /3;
-   - UC-9 to UC-11 and SLM-8 to SLM-13;
-   - the AI system's AIS-1 to AIS-9.
+   - SLM-8 to SLM-13;
+   - the AI system's AIS-5 to AIS-9.
 
    virtio-net and the native stack come with driver row 3 and DMA.
 

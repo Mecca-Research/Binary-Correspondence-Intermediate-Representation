@@ -12,9 +12,9 @@
 >
 > It is a companion roadmap in the repository's authority order. It changes no law (R1–R25), no
 > frozen ABI and no landed slice; every mechanism it names is either landed (with the slice that
-> landed it) or labeled proposed. Its slices (`AIS-n`) start **after** the foundation phase's exit
-> ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md) §3.1), alternating with the driver order;
-> AIS-0, this document, is the only one in the foundation phase.
+> landed it) or labeled proposed. [Master §3.1](BCIR_MASTER_ROADMAP.md)
+> schedules AIS-1 through AIS-4 after the first offline database and
+> model lookup gates. Later slices retain their driver prerequisites.
 
 ## 1. The answer in brief
 
@@ -92,6 +92,14 @@
 ## 3. The unified system
 
 ### 3.1 One identity: the knowledge epoch (AIS-1, proposed)
+
+For distributed memory, extend the proposal below with the source registry
+generation (including policy), selected revisions and derived catalog pins.
+Bind the request's principal, purpose, admission time and eligibility proof
+to the lookup receipt. Use these in cache isolation and recheck current
+authority at delivery. A historical epoch permits verification only.
+The [source registry](../training/TRAINING_LANGREF.md#source-registry)
+supplies an offline input to this design. It does not implement AIS-1.
 
 A **knowledge epoch** is one DER record binding the generations that every result in it read:
 
@@ -351,15 +359,16 @@ the driver ladder (driver roadmap §5.6) and are not slices here.
 
 ## 7. Order, relative to everything else
 
-1. **Interface first** (master roadmap §3.4), with the offline Unicode
-   work in parallel. The [joint foundation sequence](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md)
-   continues at SLM-1 through SLM-7. AIS-0 is the only AIS slice in either.
-2. **Then the driver order resumes** with the event timers, DMA and the virtio queue proof,
-   alternating one slice at a time with AIS-1 to AIS-6. Those six need no driver; AIS-7 waits for
-   DMA's lease laws.
-3. **The deferred Unicode and SLM slices** (UC-9–UC-11, SLM-8–SLM-13) take the remaining
-   alternate turns. UC-10's scale is where AL1, AL2 and the approximate-neighbour decision get
-   measured.
+1. **Offline foundation alongside #838.** Follow the
+   [joint tracker](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+   from source registration through SLM-2–4, offline RAG, UC-9 and SLM-5.
+   The SLM-1 control stays pinned to UC-8b.
+2. **AIS-1 through AIS-4** follow those database gates. Prove one epoch,
+   execution parity, batching, caching and joins before the Han workload.
+   UC-10 supplies the scale for AL1, AL2 and the approximation decision.
+   Then reconcile UC-11. Hardware tuning remains deferred.
+3. **AIS-5 and AIS-6** keep their own prerequisites and alternate with
+   drivers and SLM-8–13 when those tracks resume.
 4. **AIS-7 to AIS-9 run with driver orders 2–7**: DMA, virtio, ACPI, PCIe, NVMe and the I1–I4
    IPC rungs. Rung I5 and the native processes come with the master kernel (order 13).
 

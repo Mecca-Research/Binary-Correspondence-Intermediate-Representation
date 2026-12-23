@@ -1,11 +1,67 @@
 # The retrieval rail as a database — comparative analysis and the S-ladder
 
-> **2026-12-18 · Current work.** S1–S19 and P1–P4 stand. Their measurements
+> **2026-12-20 · Current work.** S1–S19 and P1–P4 stand. Their measurements
 > below describe the original chunk workloads, not a Unicode or codec baseline.
 > [Joint delivery plan](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Database reference](TRAINING_LANGREF.md) · [Unicode reference](UNICODE_LANGREF.md).
 > UC-1a and UC-3a add the block and character catalogs. UC-3b binds a
 > character generation; SLM-2–5 own the model's hybrid lookup.
+
+## One interface for distributed memory
+
+Use the [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+for the next build. The **data foundation extension** adds a local source
+registry to the existing database. It records where data belongs and who
+may use each revision. The bytes can remain with the source. A caller
+supplies a capture and provenance. A trusted publisher validates the
+revision and binds derived rows to an immutable catalog. See the
+[contract and examples](TRAINING_LANGREF.md#source-registry).
+
+| Memory | What the common interface should resolve | Authority |
+|---|---|---|
+| Source | User files, downloads, discovered and saved URLs, organizational configuration and system records | Original bytes, source and revision |
+| Semantic | Facts, relations, chunks and embeddings | Source spans, extraction and index versions |
+| Episodic | User-approved interactions and experiment histories | Actor, purpose, event and time |
+| Procedural | Workflows, policies and recipes | Versioned owner and release |
+| Model | Local network checkpoints, adapters and learning inputs | Model, approved input revisions and run |
+| Verification | Evidence behind a decision, simulation or test | Pins, verdict and replay record |
+
+Only the source lifecycle, access decisions and catalog binding land here.
+The other roles describe consumers. A stored configuration document cannot
+grant itself privileges. The trusted writer sets organization limits and
+user grants. A saved link can be remembered without fetching it. A new
+capture must pass validation, indexing and access checks before retrieval.
+Learning requires its own grant and explicit revision approval. Changing
+a page can change a future answer while leaving model weights fixed.
+
+### Boundaries for the following builds
+
+- **SLM-2 through SLM-4** carry the eligible row mask into legality,
+  pricing, exact fusion and the lookup certificate. Apply it before ranking.
+  A scorer that can only discard protected rows after scoring cannot serve
+  a mixed-access catalog. Recheck the current policy before returning data.
+- **Initial offline RAG** uses pinned captures with citations, freshness,
+  permission checks and abstention. Compare unchanged model, lexical,
+  dense, structured and hybrid retrieval with fixed splits. Include unseen
+  entities, held-out paths, reversed relations and order controls. Record
+  evidence recall, answer accuracy, stale answers, leakage, time and memory.
+  The [#848 experiments](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/848)
+  inform the controls. Synthetic joins alone cannot qualify a live source.
+- **Online memory** adds user-configured discovery, trusted providers,
+  refresh budgets, offline fallback and conditional refetch after #838's
+  relevant codec and transport gates. A link grants no network access.
+  Preserve the captured revision behind every citation. Resolve organization
+  identity, policy distribution and deletion across replicas before federation.
+- **Learning** consumes a separately approved snapshot. Record lineage to
+  derived data, checkpoints and evaluations. On withdrawal block future
+  use, invalidate derivatives and track affected models for rollback or
+  retraining. Revoking retrieval alone cannot erase a learned parameter.
+
+The historical authentication boundary below still describes the repository
+reader. The new registry trusts its local administrator, caller identity,
+clock and filesystem. Enforce authenticated principals and isolation before
+offering it as a service. Physical erasure, remote fetching, RAG assembly
+and training remain separate work.
 
 ## From a block range to a replayable query
 

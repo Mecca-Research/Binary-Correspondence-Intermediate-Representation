@@ -690,7 +690,7 @@ a reuse rate nobody prints is a correctness claim nobody checks.
 
 ## 12. Subsystem interfaces
 
-Five modules under `training/tools/db/`, one per kind of question. They exist so
+Six modules under `training/tools/db/`, one per kind of question. They exist so
 that a caller depends on the question it is asking rather than on the whole
 engine, and so that two callers asking the same question cannot answer it two
 ways.
@@ -702,6 +702,7 @@ ways.
 | `retrieval` | which rows a search may consider, and what they say | score, or know what a kernel is |
 | `analytics` | how many, grouped by what, aggregated how | return rows |
 | `ingest` | row order, parts, and what changed | query |
+| `sources` | source identity, revision, eligibility, historical replay and scoped rows | fetch a URL, train or rank |
 
 The split between `relational` and `retrieval` is the load-bearing one: both
 return rows in an order and they mean different things by "order". A tool that
@@ -711,6 +712,109 @@ was asked, so the two do not share an entry point.
 `engine` exists because every tool here runs as a script from the repository
 root: a plain `import catalog` resolves differently depending on how the tool was
 invoked, and each tool used to answer that for itself, differently.
+
+---
+
+### Source registry
+
+`db.sources.Registry(root)` is an offline, trusted-publisher interface.
+`root/sources.v1` is separate from corpus generations. Keep it on an
+access-controlled filesystem. The administrator supplies the principal,
+organization, event order, clock, source validation and mapping from a
+capture to derived rows. Use opaque locators without secrets. The registry
+never follows a locator. Its grants do not protect direct access to the
+filesystem or to the repository's unscoped research tools.
+
+`apply(events, base=..., payloads=..., catalog=...)` accepts a nonempty JSON
+array of operations against an exact current digest (`None` for creation).
+Each operation has `op`, `org` and `at`. Times are nondecreasing nonnegative
+integer seconds through 2^63−1, including ties in supplied order. Live
+requests cannot precede the latest event. Supply a trusted current time
+on every use. Text fields are nonblank, at most 2,048 Unicode scalars,
+without C0 controls. Unknown fields, duplicate JSON keys and booleans in
+integer fields are errors.
+
+| Operation | Additional fields | Effect |
+|---|---|---|
+| `policy` | `purposes` | Replace this organization's allowed purposes. |
+| `register` | `source`, `kind`, `locator`, `refresh_after`, `retain_for` | Discover a unique source in the organization. Kind is `file`, `download`, `link`, `enterprise`, `model` or `system`. Intervals in seconds satisfy 0 < refresh ≤ retention. |
+| `save` | `source` | Mark the source as saved before the first capture. |
+| `grant` | `source`, `user`, `purposes` | Replace the user's grant for this source. |
+| `capture` | `source`, `object`, `payload`, `provenance`, `license` | Resolve a label to caller-supplied bytes. Store the size and SHA-256 in place of the label. |
+| `validate` | `source`, `object`, `revision` | Attest validation of the current fresh revision. |
+| `index` | `source`, `object`, `revision`, `keys` | Replace a validated revision's binding using unique nonempty keys from a supplied catalog. Record the manifest digest and each keyed record digest. One catalog key belongs to one revision per manifest. |
+| `approve` / `withdraw` | `source`, `object`, `revision` | Approve a validated fresh revision for learning or withdraw the approval. |
+| `revoke` | `source` | Permanently close the source and all its objects to live use. |
+
+Source and object IDs hash the organization and logical source key, then
+the source ID and logical object key. A revision hashes the object ID,
+predecessor (initially null), capture time, exact-byte SHA-256, length,
+provenance and license. Each ID hashes the canonical JSON array starting
+with `bcir-training/sources/v1` and `source`, `object` or `revision` followed
+by those fields. Identical content with unchanged provenance and license
+before retention expires refreshes the last check only. Otherwise a new
+revision supersedes the old one without validation, index or approval.
+At the refresh deadline a revision is stale. At the retention deadline
+measured from capture it expires even if refreshed. These are use limits.
+Historical metadata persists and external payload deletion is separate.
+
+Purposes are distinct subsets of `retrieve` and `train`. Both organization
+policy and a user grant must allow the purpose. Missing or empty means
+deny. `decide(org=..., source=..., object=..., user=..., purpose=..., at=...)`
+requires an active, fresh, validated revision plus indexing for retrieval
+or explicit approval for training. It returns a decision with the request,
+generation, identity pins and reason. `replay(receipt)` checks the recorded
+decision against that generation only. Receipts are reproducible statements,
+not signed attestations or reusable credentials. `check_bytes` rechecks a
+training request against CURRENT, its revision and the exact supplied bytes.
+
+For indexed data, `admit(catalog, terms, org=..., user=..., purpose=..., at=...)`
+intersects the current eligible keys with the database predicate. An empty
+row tuple admits nothing. `fetch(catalog, admission, rows, at=...)` checks
+the live mask and pins again, verifies the returned records and refuses a
+changed registry. Keep the admission with the trusted caller. Apply the
+mask before ranking. Existing unscoped scorers remain repository-only.
+
+`events.json` stores `schema` and the full measured `events` array as sorted,
+compact, ASCII-escaped JSON plus LF. The full lowercase SHA-256 of those
+bytes names the generation. Other JSON digests omit the LF. Inputs and
+snapshots are bounded to 16 MiB of JSON each. Replay is linear in history.
+One writer uses a directory lock, immutable staging and the existing
+generation publisher's durable swap of `CURRENT`. Concurrent or stale
+writers fail. After an interrupted writer, check that it has stopped,
+verify the previous head and inspect the staging directory before removing
+a stranded `.writer` lock. Never replace a damaged head with an empty log.
+
+#### Offline example
+
+Save this array as `batch.json`. The supplied file is a local capture.
+No source file path or payload bytes enter the log.
+
+```json
+[
+  {"op":"register","at":1,"org":"lab","source":"manual","kind":"link","locator":"https://example.invalid/manual","refresh_after":60,"retain_for":600},
+  {"op":"save","at":2,"org":"lab","source":"manual"},
+  {"op":"capture","at":3,"org":"lab","source":"manual","object":"intro","payload":"copy","provenance":"edition-1","license":"fixture"},
+  {"op":"policy","at":4,"org":"lab","purposes":["retrieve"]},
+  {"op":"grant","at":5,"org":"lab","source":"manual","user":"reader","purposes":["retrieve"]}
+]
+```
+
+```bash
+printf 'offline example\n' > copy.txt
+python3 training/tools/source_registry.py --root build/demo apply batch.json --base new --payload copy=copy.txt
+python3 training/tools/source_registry.py --root build/demo describe --org lab --source manual --object intro
+python3 training/tools/source_registry.py --root build/demo verify
+python3 training/tools/source_registry.py --root build/demo decide --org lab --source manual --object intro --user reader --purpose retrieve --at 6 > receipt.json
+# Expected exit 3 with reason unvalidated
+python3 training/tools/source_registry.py --root build/demo replay receipt.json
+```
+
+Use `describe`'s revision for validation and indexing, the `verify` digest
+as `--base` for the next batch, and `--catalog` with `--chunks` for indexing.
+A malformed batch exits 1. The [database tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
+and the focused gate `python3 training/tools/verify_database.py --sources-only`
+give the next build. The full gate adds a real catalog and predicate check.
 
 ---
 
@@ -810,7 +914,9 @@ actually registers, in both directions, because a list mirrored by hand drifts
 `reserved character`, `estimates`, `coverage`, `S4-prefix`, `S8-intervals`,
 `pagination`, `require-native`, `set-catalog`, `S7-ranges`, `S7-presence`,
 `S7-groups`, `ordering`, `planner`, `order strategy`, `explain`, `S5`,
-`S5-incremental`, `S6`, `S6-staging`, `S13`, `S13-repair`, `durability`, `S18`.
+`S5-incremental`, `S6`, `S6-staging`, `S13`, `S13-repair`, `durability`, `S18`,
+`source-lifecycle`, `source-policy`, `source-storage`, `source-scope`,
+`source-catalog`, `source-cli`, `source-tracker`.
 
 ### 16.1 What a gate here must do
 

@@ -51,22 +51,22 @@ path only), so 66 modules show a twin where 45 did.
 - R18 stays: `bcir_per.c`'s one-level recursion gets fixed instead.
 - Subsystems needed now: a counter-based RNG, a native data loader, hardware digests.
 
-After the interface phase comes the **foundation phase**, owned by `docs/BCIR_MASTER_ROADMAP.md`
-§3.1–3.2 and queued second in its §11:
+The offline **foundation phase** runs alongside #838 under
+`docs/BCIR_MASTER_ROADMAP.md` §3.1–3.2 and §11.
 
 | Program | Landed | Before the drivers resume |
 |---|---|---|
-| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4; UC-3b (character generation) | SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
-| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846, plus the opt-in C/C++ backend | UC-9–UC-11 by priority after the native merge |
+| Hybrid database (`training/DATABASE_ROADMAP.md`) | S1–S19, P1–P4, UC-3b and offline source registry | SLM-2–SLM-5 (lookup legality and price, sharded exact fusion, DER `LookupEnvelope`, frozen query projection) |
+| Unicode 17.0 (`training/UNICODE_ROADMAP.md`) | UC-1a through UC-8b: 2,285 Latin-stage records in a 41-column generation, UAX #15, folding, UTS #10, UTS #39, nontransitional IDNA, Punycode, versioned training tables, DER records and default segmentation on #846, plus the opt-in C/C++ backend | UC-9 after offline RAG, UC-10–11 after AIS-4 |
 | SLM laboratory (`training/SLM_ROADMAP.md`) | none of its slices; the native decoder trainer and the train rail it builds on have | SLM-1, SLM-6, SLM-7; SLM-8–SLM-13 deferred |
 
-**SLM-1 starts after the native merge** with UC-8b frozen. Database and UC-9 work
-can proceed independently by priority. See `docs/research/BCIR_UNICODE_NATIVE_UC8.md`
+**SLM-1 can run independently** with UC-8b frozen after #850. The source
+registry precedes SLM-2. Update the delivery tracker on every database build. See `docs/research/BCIR_UNICODE_NATIVE_UC8.md`
 for the build, checks and measurement limits. The live handoff is in
 `docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md` §3. One commit per requested slice on
 this PR, RED before GREEN, under the one-way corpus law (`AGENTS.md`).
 
-After those fifteen, the driver order resumes (`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md` §5.6:
+After the foundation and interface phases, the driver order resumes (`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md` §5.6:
 timers, DMA, virtio first, on a schedule), alternating one slice at a time with deferred SLM work. A measured bottleneck goes to the layer that owns it (master §3.2):
 in-process memory pressure is user-space work; device transfers, datasets past the page cache,
 page and NUMA policy, inter-process copies, jitter and missing counters are driver and kernel work.
@@ -349,24 +349,24 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 | `x86_avx512` | cpu |
 
 ### docs/ heading map
-- **docs/BCIR_AI_SYSTEM_ROADMAP.md** (381L): 1. The answer in brief · 2. What already exists, and where the seams are · 3. The unified system · 4. K_BCIR and GEM+ in the system: what changes, and the new · 5. The OS processes, on the kernel's IPC · 6. The slices · 7. Order, relative to everything else · 8. What this roadmap does not claim
+- **docs/BCIR_AI_SYSTEM_ROADMAP.md** (390L): 1. The answer in brief · 2. What already exists, and where the seams are · 3. The unified system · 4. K_BCIR and GEM+ in the system: what changes, and the new · 5. The OS processes, on the kernel's IPC · 6. The slices · 7. Order, relative to everything else · 8. What this roadmap does not claim
 - **docs/BCIR_ASN1_BUILDOUT_ROADMAP.md** (1586L): 0. The thesis: encoding rules are a realization choice · 1. Standards inventory (verified 2026-07-26) · 2. What is built (baseline taken at PR #670; §4 records the · 3. Dependency order · 4. The phases · 5. Sequencing recommendation after PR #670 · 5.1 Access limits on the remaining phases · 6. Stop conditions and decision boundaries · 7. Risk register · 8. What this is not · 9. Encoding-rule coverage, and the rules deliberately not bu · 10. Information objects beyond X.681, and the ASN.1 bindings
 - **docs/BCIR_ASN1_COMPILER_COMPARISON.md** (296L): 1. What each one is · 2. Transfer syntaxes · 3. Schema language coverage · 4. What BCIR has that none of the other three do · 5. What the other three do that BCIR does not · 6. What to import, ranked · 7. What not to import
 - **docs/BCIR_ASN1_JSON_ROADMAP.md** (1274L): 1. Decision · 2. Source-backed baseline (taken at PR #670; §7 tracks what · 3. Standards and terminology · 4. Trust and ownership contract · 5. Compiled schema and lowering contract · 6. K_BCIR selection and artifacts · 7. Delivery phases · 8. Validation and performance method · 9. Driver and kernel boundary · 10. Risk register · 11. References
 - **docs/BCIR_ASN1_X690_ABI.md** (597L): 1. The stance: DER out, BER in · 2. Coverage · 3. The BCIR-StreamPack module · 3a. The DER → native fast path · 3b. The BCIR-ExecutionPlan module · 3c. The BCIR-ControlPlane module · 4. The BCIR-ArtifactBundle module · 5. The laws · 6. The law rail (R24) · 7. Trust boundary · 8. Transfer syntax identity · 9. Validation
 - **docs/BCIR_BUILD_ROADMAP.md** (487L): 1. Why: the shell build, measured · 2. Principles · 3. Target layout (BUILD-1) · 4. CTest mapping · 5. Dependencies and submodules · 6. Platform and compiler policy · 7. What stays in shell · 8. The BCIR Make file and the smart task runner (BUILD-6..8) · 9. The ladder · 10. State (BUILD-1's own runs, 2026-10-04)
-- **docs/BCIR_INTERFACE_PHASE_ROADMAP.md** (406L): 1. The answer in brief · 2. Why this order, and how it meets Unicode · 3. The slices · 4. Qualification: what it takes to claim ASN.1 is faster or · 5. The minimal compiled JSON format (IF-10) · 6. Native networking, in the driver order · 7. Order, relative to everything else · 8. What this roadmap does not claim
+- **docs/BCIR_INTERFACE_PHASE_ROADMAP.md** (412L): 1. The answer in brief · 2. Why this order, and how it meets Unicode · 3. The slices · 4. Qualification: what it takes to claim ASN.1 is faster or · 5. The minimal compiled JSON format (IF-10) · 6. Native networking, in the driver order · 7. Order, relative to everything else · 8. What this roadmap does not claim
 - **docs/BCIR_JSON_PROGRAM_REPRESENTATION.md** (377L): 1. The proposal, restated precisely · 2. Prior art, because none of the core ideas are new — and t · 3. Three claims in the proposal that must be corrected befor · 4. The three deficiencies, and the mechanisms that answer th · 5. Control flow as a cost problem — the technically stronges · 6. Self-modification: the staged model · 7. Phase ladder · 8. What this changes in the existing roadmaps · 9. Risk register · 10. References
 - **docs/BCIR_LANGREF.md** (1579L): 0. Stance · 1. The multi-level IR · 2. Central equation · 3–9. Laws (summary) · 10. Verifier laws (R1–R25) · 11. Rewrite laws (the building-blocks engine) · 12. Lowering contracts · 13. Learning placement (normative policy) · 14. The two-truth separation (MOPC) · 15. The enriched-operad memory interface (the higher intelli · 16. BCIRQ8 v1 decoder-artifact contract · 17. ASN.1 in BCIR · 18. Conformance profiles and external-contract boundary
 - **docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md** (760L): 1. The answer in brief · 2. One architecture, eight responsibilities · 3. Status ledger · 4. The programs · 5. Dependencies · 6. Suggested order (proposal for the owner, not a decision) · 7. Where the design pages and the repository disagree · 8. Risks · 9. What this roadmap does not claim · Sources
 - **docs/BCIR_MACHINE_CODE_HAL_ISA_AUDIT.md** (219L): 0. Executive verdicts · 1. The machine model as built (the "BCIR ISA") · 2. The toolchain as built · 3. What the research docs add to the frame · 4. HAL/ABI as built · 5. The ABI ledger (what is frozen today) · 6. The gap register — the MC-track (code-backed) · 7. Standing positions this audit confirms (no change needed)
-- **docs/BCIR_MASTER_ROADMAP.md** (661L): 1. Mission and non-negotiable invariants · 2. Architecture and current baseline · 3. Dependency order · 4. Active workstreams · 5. Program milestones · 6. Release policy · 7. Validation and publication gate · 8. Decision boundaries · 9. Risk register · 10. Document ownership · 11. Immediate priority queue
+- **docs/BCIR_MASTER_ROADMAP.md** (675L): 1. Mission and non-negotiable invariants · 2. Architecture and current baseline · 3. Dependency order · 4. Active workstreams · 5. Program milestones · 6. Release policy · 7. Validation and publication gate · 8. Decision boundaries · 9. Risk register · 10. Document ownership · 11. Immediate priority queue
 - **docs/BCIR_NATIVE_OBJECT_GATE.md** (152L): 1. The decision · 2. The warranted slice (done): real native objects end-to-en · 3. GO criteria — what would warrant BCIR-native isel · 4. STOP criteria — if a native-isel experiment is taken · 5. Current verdict and evidence boundary
 - **docs/BCIR_ORACLE_INVENTORY.md** (223L): Summary · Hot paths · C twins · C++ twins · MLIR twins · Python-only, by package
 - **docs/BCIR_QUALIFICATION.md** (299L): The model: BCIR-Docs-860K · The pipeline and its checks · Results · Reproduce · What is not claimed
 - **docs/BCIR_Repo_Structure.md** (239L): 1. Top-level ownership · 2. Oracle package (`bcir/`) · 3. Law rail (`mlir/`) · 4. C and C++ runtime classes · 5. Contract ownership · 6. Documentation taxonomy · 7. Build and validation entry points · 8. Change-placement rules
 - **docs/BCIR_TARGET_ACCESS.md** (133L): 1. Privilege is not capability · 2. What the two available hosts actually provide · 3. What each open phase needs · 4. The bare-metal targets that would unblock it · 5. How to record a new host
-- **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (181L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
+- **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (223L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
 - **docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md** (627L): 1. Reuse the implemented foundation · 2. Four compatibility contracts · 3. Interface description and registry design · 4. Provider and frontend portfolio · 5. IPC: the service contract above the selected transport · 6. ABNF and internet protocol interfaces · 7. Cryptographic syntax and provider integration · 8. Compiler, ML and TMSAO integration · 9. Gateable implementation order · 10. Conformance and performance qualification · 11. The 2026-12-11 blueprint: feature import, tiers and mini · Source ledger
 - **docs/DEVELOPMENT_HISTORY.md** (13948L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
 - **docs/ONBOARDING_DEEP_DIVE.md** (320L): 1. Read this first · 2. The three implementation rails · 3. From source to execution · 4. Core semantic and optimizer packages · 5. Frontends, lowering, and machine boundary · 6. Runtime memory and ownership · 7. Models, training, and BCIRQ8 · 8. Drivers, kernel, telemetry, and IPC · 9. Current evidence boundary · 10. Validation workflow · 11. Reading and change-placement map
