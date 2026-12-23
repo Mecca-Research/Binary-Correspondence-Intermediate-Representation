@@ -196,7 +196,9 @@ class CMember:
     #: value; each is held as OPTIONAL is (`has_`), its DEFAULT as a root DEFAULT is.
     addition: int | None = None
     in_group: bool = False
-    group_mandatory: bool = False  # a bracket member neither OPTIONAL nor DEFAULT inside it
+    #: An addition neither OPTIONAL nor DEFAULT as written: in a bracket, there whenever the bracket
+    #: is; and in a SEQUENCE, whenever a later addition is (`_FnGen._additions_held`).
+    mandatory: bool = False
     #: A CHOICE's extension alternative: an open type after its tag or extension index (X.696
     #: 20.2, X.691 23.8).
     ext_alt: bool = False
@@ -347,6 +349,7 @@ class CModel:
             Set,
             SetOf,
             resolve,
+            split_root,
         )
 
         kind = resolve(kind) if isinstance(kind, Reference) else kind
@@ -354,11 +357,10 @@ class CModel:
             return self._by_id[id(kind)]
         hint = self._named(kind) or hint
         if isinstance(kind, (Sequence, Set)):
-            from .oer import _ordered
-
-            # X.691 21 and X.696 18.2: a SET encodes as the SEQUENCE of its components in X.680
-            # 8.6's canonical tag order (`oer._ordered`, which PER takes too), so its members
-            # are kept in that order -- the struct's, the preamble's and the encoding's.
+            # X.691 21 and X.696 18.2: a SET encodes as the SEQUENCE of its root components in X.680
+            # 8.6's canonical tag order, then its additions as written (`schema.split_root`, the
+            # oracle's), so its members are kept in that order -- the struct's, the preamble's and
+            # the encoding's. A SEQUENCE's stay as written: root and additions never change places.
             c = CType(
                 "seq",
                 kind,
@@ -367,7 +369,8 @@ class CModel:
                 is_set=isinstance(kind, Set),
             )
             self._by_id[id(kind)] = c
-            for comp in _ordered(kind):
+            members = kind.components if isinstance(kind, Sequence) else sum(split_root(kind), ())
+            for comp in members:
                 if comp.extension:
                     # X.696 16.4-16.5 and X.691 19.7-19.9: after the root, a presence bitmap
                     # of one bit per slot, then each present slot as an open type. A version
@@ -377,7 +380,7 @@ class CModel:
                         m = self._member(g, f"{c.cname}_{g.name}")
                         m.addition = c.additions
                         m.in_group = group is not None
-                        m.group_mandatory = group is not None and not (g.optional or g.has_default)
+                        m.mandatory = not (g.optional or g.has_default)
                         if g.has_default:
                             self._default(m, g, f"{hint}.{g.name}")
                         else:
@@ -754,7 +757,7 @@ static void P_cp_put(uint8_t *p, size_t i, unsigned width, uint32_t cp) {
 }
 
 /* X.680 41's repertoires as values.char_admitted reads them: NumericString's digits and SPACE,
- * PrintableString's 74, IA5String 0..127, VisibleString 32..126, BMPString to U+FFFF and
+ * PrintableString's 74, IA5String 0..127, VisibleString 32..126, BMPString to U+FFFD and
  * UniversalString to U+10FFFF, never a surrogate. */
 static int P_char_admitted(unsigned universal, uint32_t cp) {
   switch (universal) {
@@ -765,7 +768,7 @@ static int P_char_admitted(unsigned universal, uint32_t cp) {
              cp == 45u || cp == 46u || cp == 47u || cp == 58u || cp == 61u || cp == 63u;
     case 22u: return cp <= 127u;
     case 26u: return cp >= 32u && cp <= 126u;
-    case 30u: return cp <= 0xFFFFu && !(cp >= 0xD800u && cp <= 0xDFFFu);
+    case 30u: return cp <= 0xFFFDu && !(cp >= 0xD800u && cp <= 0xDFFFu);
     case 28u: return cp <= 0x10FFFFu && !(cp >= 0xD800u && cp <= 0xDFFFu);
     default: return 0;
   }
@@ -2172,6 +2175,46 @@ class _Emitter:
                 slots[m.addition].append(m)
         return slots
 
+    def _passes_later(self, c: CType) -> bool:
+        """Whether a decoder of `c` has to say that it passed over a later version's addition: `c` is
+        a SEQUENCE and names a mandatory one, which that version has too (X.680 25.15)."""
+        return c.extensible and not c.is_set and any(m.mandatory for m in c.members)
+
+    def _additions_held(
+        self, c: CType, status: str, flags=None, later: str | None = None, brackets: bool = True
+    ) -> str:
+        """`schema.additions_violation` over the struct `v`: a version bracket is there with its
+        mandatory members (X.680 25.13) -- asked unless not `brackets`, where none can be without
+        them -- and a SEQUENCE's addition with every mandatory one before it (25.15). `flags` are
+        the slots' presence, where the caller has it, and `later` the C flag a decoder sets when it
+        passes over a later version's addition."""
+        slots = self._slots(c)
+        out: list[str] = []
+        there = [later] if later else []  # what is there after the slot, but for what `x_on` holds
+        for at in range(len(slots) - 1, -1, -1):
+            slot = slots[at]
+            here = flags[at] if flags else " || ".join(f"({self._present(m)})" for m in slot)
+            missing = " || ".join(f"!v->has_{m.field}" for m in slot if m.mandatory)
+            own = bool(missing) and slot[0].in_group and brackets
+            if c.is_set:
+                if own:
+                    out.append(f"  if (({here}) && ({missing})) return {status};\n")
+                continue
+            if own:
+                there.append(here)
+            if missing and (there or out):
+                held = (["x_on"] if out else []) + there
+                out.append(
+                    f"  {'' if out else 'int '}x_on = {' || '.join(held)};\n" if there else ""
+                )
+                out.append(f"  if (x_on && ({missing})) return {status};\n")
+                there = []
+            if not own:
+                there.append(here)
+        if not out or c.is_set:
+            return "".join(out)
+        return "  {\n" + _indent("".join(out)) + "  }\n"
+
     def _put_bits(self, bits: list[str]) -> str:
         """`bits` (C expressions, each 0 or 1) written as a COER preamble -- MSB first, padded
         with zero bits to octets (X.696 16.2) -- or as UPER bits (X.691 19.2)."""
@@ -2258,13 +2301,13 @@ class _Emitter:
         if not slot[0].in_group:
             return self._enc_member(slot[0], f"v->{slot[0].field}")
         out = []
-        bits = [f"({self._present(m)} ? 1u : 0u)" for m in slot if not m.group_mandatory]
+        bits = [f"({self._present(m)} ? 1u : 0u)" for m in slot if not m.mandatory]
         if bits:
             out.append(self._put_bits(bits))
         for m in slot:
             code = self._enc_member(m, f"v->{m.field}")
-            if m.group_mandatory:
-                out.append(f"  if (!v->has_{m.field}) return P_E_VALUE;\n" + code)
+            if m.mandatory:  # there: `_additions_held` asked
+                out.append(code)
             else:
                 out.append(f"  if ({self._present(m)}) {{\n{_indent(code)}  }}\n")
         return "".join(out)
@@ -2286,15 +2329,13 @@ class _Emitter:
             return "".join(out)
         out += [f"  uint8_t d_{m.field} = 0u;\n" for m in slot if m.default]
         targets = [
-            f"d_{m.field}" if m.default else f"v->has_{m.field}"
-            for m in slot
-            if not m.group_mandatory
+            f"d_{m.field}" if m.default else f"v->has_{m.field}" for m in slot if not m.mandatory
         ]
         if targets:
             out.append(self._get_bits(targets))
         for m in slot:
             code = self._dec_member(m, f"v->{m.field}")
-            if m.group_mandatory:
+            if m.mandatory:
                 out.append(code + f"  v->has_{m.field} = 1u;\n")
             elif m.default:
                 eq = _default_eq(self.m, m, f"v->{m.field}")
@@ -2325,6 +2366,7 @@ class _Emitter:
             )
         if slots:
             out.append(f"  const unsigned x_any = {' | '.join(flags)};\n")
+            out.append(self._additions_held(c, "P_E_VALUE", flags))
         bits = (["x_any" if slots else "0"] if c.extensible else []) + [
             f"({self._present(m)} ? 1u : 0u)" for m in root if m.optional or m.default
         ]
@@ -2661,6 +2703,10 @@ class _Emitter:
         set extension bit over a bitmap naming nothing is the second spelling of no additions
         (X.696 16.2.2, 16.4; X.691 19.7-19.9)."""
         out = ["size_t x_count, x_i;\nunsigned x_any = 0u;\n"]
+        told = self._passes_later(c)
+        if told:
+            out.append("unsigned x_later = 0u;\n")
+        later = "x_later = 1u; " if told else ""
         cases = []
         for i, slot in enumerate(slots):
             helper = self._helper("dec", c, f"x{i}", self._dec_slot(c, slot))
@@ -2691,7 +2737,7 @@ class _Emitter:
                     + "  } break;\n"
                 )
             out.append(
-                "  default: break; /* an addition a newer version added: skipped */\n  }\n"
+                f"  default: {later}break; /* an addition a newer version added: skipped */\n  }}\n"
                 "  r->p += x_ol;\n}\n"
             )
         else:
@@ -2715,11 +2761,14 @@ class _Emitter:
                 )
             out.append(
                 "  default: /* a newer version's addition: skipped */\n"
-                "    st = P_skip_frag(r);\n    if (st != P_OK) return st;\n    break;\n"
+                f"    st = P_skip_frag(r);\n    if (st != P_OK) return st;\n    {later}break;\n"
                 "  }\n}\n"
             )
         out.append("if (!x_any) return P_E_MALFORMED;\n")
-        return "".join(out)
+        held = self._additions_held(
+            c, "P_E_MALFORMED", later="x_later" if told else None, brackets=False
+        )
+        return "".join(out) + re.sub(r"(?m)^  ", "", held)
 
     # CHOICE -----------------------------------------------------------------------------------
 
@@ -2744,10 +2793,10 @@ class _Emitter:
     def _per_index(self, c: CType) -> tuple[dict, dict]:
         """X.691 23.2 and 23.8: a root alternative's index is its place among the ROOT ones in
         the canonical tag order, an extension alternative's its place among the extension
-        ones -- per.py's `_split_root`, which the oracle encodes by."""
-        from .per import _split_root
+        ones as written -- `schema.split_root`, which the oracle encodes by."""
+        from .schema import split_root
 
-        root, ext = _split_root(c.asn1)
+        root, ext = split_root(c.asn1)
         return {comp.name: i for i, comp in enumerate(root)}, {
             comp.name: i for i, comp in enumerate(ext)
         }

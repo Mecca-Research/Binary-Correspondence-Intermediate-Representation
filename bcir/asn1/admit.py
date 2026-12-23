@@ -33,7 +33,7 @@ What it holds a value to:
   and calendar (§46-§47, §38's DATE, TIME-OF-DAY and DATE-TIME);
 * an enumeration's root and additions; an object identifier's first two arcs (§32.11, X.690
   §8.19.4); a bit string's padding bits;
-* every mandatory component, every version bracket's mandatory members (`bracket_violation`),
+* every mandatory component, every version bracket's mandatory members (`additions_violation`),
   no unknown component, and an open type's octets decoding as the type its table selects
   (X.682 §10.19-§10.20) and as the type a CONTAINING constraint names (§11.4).
 
@@ -65,7 +65,7 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    bracket_violation,
+    additions_violation,
     flat_components,
     may_be_absent,
     settled_bits,
@@ -109,8 +109,8 @@ def _repertoire_violation(universal: int, text: str) -> str | None:
             return f"{ch!r} is outside the IA5String repertoire (X.680 41, IA5 is 7-bit)"
         if universal == Universal.VISIBLE_STRING and not 0x20 <= code <= 0x7E:
             return f"{ch!r} is outside the VisibleString repertoire (X.680 41, ISO 646 graphics)"
-        if universal == Universal.BMP_STRING and code > 0xFFFF:
-            return f"{ch!r} is outside the BMPString repertoire (X.680 41.15, the BMP)"
+        if universal == Universal.BMP_STRING and code > 0xFFFD:
+            return f"{ch!r} is outside the BMPString repertoire (X.680 41.15, 64K-2 cells)"
         if universal in (Universal.TELETEX_STRING, Universal.VIDEOTEX_STRING) and code > 0xFF:
             # The oracle approximates T.61 and T.100 by Latin-1 (values._STRING_CODECS); the
             # checker states the same approximation rather than admit what no rail can carry.
@@ -525,7 +525,7 @@ class _Walk:
         if unknown:
             self.fail(path, f"{kind.name}: unknown component(s) {unknown}")
         for violation in (
-            bracket_violation(kind.name, kind.components, value),
+            additions_violation(kind, value),
             reference_violation(kind, value),
         ):
             if violation:

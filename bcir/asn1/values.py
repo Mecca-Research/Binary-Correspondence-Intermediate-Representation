@@ -749,23 +749,29 @@ def _decode_subidentifiers(content: bytes, what: str) -> list[int]:
     return out
 
 
-def encode_oid(arcs: tuple[int, ...] | list[int]) -> bytes:
-    """§8.19.4: the first two components pack into one subidentifier as X*40 + Y."""
-    arcs = tuple(arcs)
+def oid_violation(arcs) -> str | None:
+    """Why `arcs` identify no object, or None (X.680 32.11, X.690 §8.19.4)."""
     if len(arcs) < 2:
-        raise Asn1Error("an object identifier has at least two components (X.690 8.19.4)")
-    if any(a < 0 for a in arcs):
-        raise Asn1Error("object identifier components must be non-negative")
+        return "an object identifier has at least two components (X.690 8.19.4)"
+    if any(arc < 0 for arc in arcs):
+        return "object identifier components must be non-negative"
     first, second = arcs[0], arcs[1]
     if first > 2:
-        raise Asn1Error(
+        return (
             f"the first object identifier component is 0, 1 or 2 (X.690 8.19.4 NOTE), got {first}"
         )
     if first < 2 and second >= 40:
-        raise Asn1Error(
-            f"under arc {first} the second component is 0..39 (X.690 8.19.4 NOTE), got {second}"
-        )
-    out = _encode_subidentifier(first * 40 + second)
+        return f"under arc {first} the second component is 0..39 (X.690 8.19.4 NOTE), got {second}"
+    return None
+
+
+def encode_oid(arcs: tuple[int, ...] | list[int]) -> bytes:
+    """§8.19.4: the first two components pack into one subidentifier as X*40 + Y."""
+    arcs = tuple(arcs)
+    problem = oid_violation(arcs)
+    if problem:
+        raise Asn1Error(problem)
+    out = _encode_subidentifier(arcs[0] * 40 + arcs[1])
     for arc in arcs[2:]:
         out += _encode_subidentifier(arc)
     return out
@@ -1073,8 +1079,8 @@ _RANGED_REPERTOIRES = frozenset(
 def char_admitted(number: int, code: int) -> bool:
     """Whether code point `code` is a character of restricted string type `number`, as every rail
     reads it: IA5String 0..127; VisibleString 32..126, the ISO 646 graphics and SPACE; BMPString
-    U+0000..U+FFFF and UniversalString U+0000..U+10FFFF, never a surrogate (none is a
-    character); PrintableString and NumericString their X.680 sets. The X.690 rail held
+    U+0000..U+FFFD, the plane's cells but the last two (X.680 41.15), and UniversalString
+    U+0000..U+10FFFF, neither with a surrogate (none is a character); PrintableString and NumericString their X.680 sets. The X.690 rail held
     VisibleString to 0..127 and BMPString to whatever UTF-16 decodes, so DER carried `\x01` and an
     astral character through a surrogate pair that PER refused; PER read a lone surrogate into
     either and raised ValueError on a UniversalString code past U+10FFFF (IF-4e). One predicate
@@ -1090,7 +1096,7 @@ def char_admitted(number: int, code: int) -> bool:
     if 0xD800 <= code <= 0xDFFF or code < 0:
         return False
     if number == Universal.BMP_STRING:
-        return code <= 0xFFFF
+        return code <= 0xFFFD
     if number == Universal.UNIVERSAL_STRING:
         return code <= 0x10FFFF
     return True
@@ -1103,7 +1109,7 @@ _CHARACTER_ENDS = {
     Universal.PRINTABLE_STRING: (" ", "z"),
     Universal.VISIBLE_STRING: (" ", "~"),
     Universal.IA5_STRING: ("\x00", "\x7f"),
-    Universal.BMP_STRING: ("\x00", "\uffff"),
+    Universal.BMP_STRING: ("\x00", "\ufffd"),
 }
 
 
@@ -1439,6 +1445,7 @@ __all__ = [
     "duration_text",
     "integer_text",
     "iri_violation",
+    "oid_violation",
     "time_violation",
     "trimmed_bits",
     "widened_bits",

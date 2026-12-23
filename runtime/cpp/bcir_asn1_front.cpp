@@ -43,6 +43,11 @@ class Printer {
       out += ' ';
       out += oid(mod.oid->xs);
     }
+    if (!mod.iri.empty()) {
+      out += " \"";
+      out += mod.iri;
+      out += '"';
+    }
     out += "\nDEFINITIONS ";
     out += mod.tag_default;
     out += " TAGS ";
@@ -193,6 +198,7 @@ class Printer {
         out += v->b;
         return out;
       }
+      case T::VContaining: return text_of(m_, {"CONTAINING ", value(v->p)});
       default: return S(m_);
     }
   }
@@ -251,6 +257,7 @@ class Printer {
       case T::CTypeRef:
       case T::CUnmod:
         out += '(';
+        if (c->t == T::CTypeRef && names_null(c->a)) out += "INCLUDES ";
         out += c->a;
         out += ')';
         return out;
@@ -314,6 +321,7 @@ class Printer {
       if (!first) out += ", ";
       first = false;
       out += nn->a;
+      if (nn->b.empty()) return;  // an item whose number the lowering gives, among some that values give
       out += '(';
       out += nn->b;
       out += ')';
@@ -450,14 +458,10 @@ class Printer {
  private:
   S actual(Node *a) {
     if (a->t == T::ActName || a->t == T::ActBraced) return S(a->a, m_);
-    switch (a->t) {
-      case T::VInt: case T::VReal: case T::VSpecial: case T::VStr: case T::VBool: case T::VNull: case T::VBits:
-      case T::VOid: case T::VBraced: case T::VRef:
-        return value(a);
-      default: return type(a, 1);
-    }
+    return is_value(a->t) ? value(a) : type(a, 1);
   }
   S component(Node *c, int depth) {
+    if (c->t == T::CompsOf) return text_of(m_, {"COMPONENTS OF ", type(c->p, depth + 1)});
     S out(c->a, m_);
     out += ' ';
     out += type(c->p, depth + 1);
@@ -483,11 +487,12 @@ class Printer {
       out += p;
       if (item->t == T::Marker) {
         out += "...";
-      } else if (item->t == T::CompsOf) {
-        out += "COMPONENTS OF ";
-        out += type(item->p, depth + 1);
       } else if (item->t == T::Group) {
         out += "[[ ";
+        if (!item->a.empty()) {
+          out += item->a;
+          out += ": ";
+        }
         for (std::size_t j = 0; j < item->xs.size(); ++j) {
           if (j) out += ", ";
           out += component(item->xs[j], depth + 1);

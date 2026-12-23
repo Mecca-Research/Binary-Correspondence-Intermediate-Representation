@@ -168,9 +168,7 @@ class Component:
         lets `[4] Name` work when `Name` is a CHOICE and has no base tag to ask for.
         """
         if self.tag is None:
-            kind = self.type
-            if isinstance(kind, Reference) and not kind.tags:  # it shows what it names
-                kind = kind.resolved()
+            kind = _shown_by(self.type)
             if isinstance(kind, (Choice, OpenType)) and not kind.tags:
                 return None
             return kind.base_tag()
@@ -189,10 +187,42 @@ class Component:
         """
         tag = self.outer_tag()
         if tag is None:
-            if isinstance(self.type, OpenType):
+            if isinstance(_shown_by(self.type), OpenType):
                 return ()
             return self.type.alternative_tags()
         return (tag,)
+
+
+def canonical_rank(comp: Component) -> tuple[int, int]:
+    """Where X.680 8.6's canonical order puts a SET's component or a CHOICE's alternative: its tag,
+    class before number. An untagged CHOICE, which shows no one tag, is ranked by the smallest tag
+    in the EXTENSION ROOT of that CHOICE or of any untagged CHOICE nested in it (X.691 21 and 23.3,
+    X.696 18.2, X.693 9.6.1): an alternative a later version adds must not be able to move the
+    component it is added to."""
+    tag = comp.outer_tag()
+    if tag is not None:
+        return int(tag.cls), tag.number
+    if not comp.expected_tags():  # which also refuses a CHOICE that is its own alternative (29.3)
+        raise Asn1Error(
+            f"component {comp.name!r} is an untagged open type, which shows no tag, so it has no "
+            f"place in the canonical order of X.680 8.6"
+        )
+    return min(
+        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives if not alt.extension
+    )
+
+
+def split_root(kind) -> tuple[tuple[Component, ...], tuple[Component, ...]]:
+    """(extension root, extension additions) of a SEQUENCE, SET or CHOICE, each in the order PER, OER
+    and canonical XER take it: the root of a SET, and of a CHOICE, in X.680 8.6's canonical order
+    (X.691 21 and 23.2, X.696 18.2, X.693 9.6.1), a SEQUENCE's as written; the additions always as
+    written, a version bracket standing where it does among them. Sorting the additions too put
+    every bracket of a SET before its other additions, since what holds a bracket is a SEQUENCE."""
+    members = kind.alternatives if isinstance(kind, Choice) else kind.components
+    root = [c for c in members if not c.extension]
+    if not isinstance(kind, Sequence):
+        root.sort(key=canonical_rank)
+    return tuple(root), tuple(c for c in members if c.extension)
 
 
 def flat_components(components: tuple[Component, ...]) -> tuple[Component, ...]:
@@ -208,7 +238,7 @@ def flat_components(components: tuple[Component, ...]) -> tuple[Component, ...]:
     bracket's member is an extension addition, which is where JER's ARRAY (X.697 §27.2.1) and
     canonical XER's SET (X.693 §9.6.2) put it. Every extension addition that is mandatory as
     written -- a bracket's member or not -- is OPTIONAL here, because a value of an earlier
-    version lacks it (`may_be_absent`); `bracket_violation` holds a present bracket to its
+    version lacks it (`may_be_absent`); `additions_violation` holds a present bracket to its
     mandatory members. The view is made once per component (`Component.flat`), so every call
     returns the same objects, and a copy leads back to the component it stands for
     (`Component.origin`).
@@ -237,9 +267,10 @@ def may_be_absent(comp: Component, *, member: bool = False) -> bool:
     extension addition, mandatory or not, a version bracket's `member` included: a value
     without it is a value of an earlier version of the type, which X.691 §19.8 and X.696 §16.4
     carry with one presence bit per addition, so every rule encodes and decodes it
-    (docs/BCIR_LANGREF.md §17.3). Each addition is judged on its own, as those bits are; a
-    bracket is one addition, absent whole or present with its mandatory members
-    (`bracket_violation`). A mandatory root component may not be absent."""
+    (docs/BCIR_LANGREF.md §17.3). It answers for one component: which additions a value may lack
+    together is `additions_violation`'s to say, since a bracket is absent whole or present with its
+    mandatory members, and a SEQUENCE that has one addition has every mandatory one before it
+    (X.680 §25.13, §25.15). A mandatory root component may not be absent."""
     return comp.optional or comp.has_default or comp.extension or member
 
 
@@ -278,30 +309,128 @@ def _as_component(comp: Component, *, member: bool = False) -> Component:
     return replace(comp, extension=extension, optional=optional, origin=comp)
 
 
-def bracket_violation(kind_name: str, components: tuple[Component, ...], value) -> str | None:
-    """The refusal for a value that carries a version bracket without one of the bracket's
-    mandatory members, or None. A bracket is carried when one of its members is present with
-    a value other than its DEFAULT -- PER's §19.5 reading (`_supplied`), and the one a decoder
-    can apply to its finished value, since a DEFAULT it fills in never counts. Called on the
-    value an encoder is given and on the value a decoder returns, by every rule that flattens a
-    bracket (`flat_components`); PER and OER hold a present bracket to its members by encoding
-    it as a SEQUENCE of them."""
+def additions_violation(kind, value, later: bool = False) -> str | None:
+    """Why the extension additions in `value` are those of no version of the SEQUENCE or SET `kind`,
+    or None. Every rule asks it of the value an encoder is given and of the one a decoder returns.
+
+    A version bracket is there with its mandatory members, or not at all (X.680 25.13). And an
+    addition to a SEQUENCE is there only with every mandatory one before it, a bracket's members
+    among them, since each version adds to the last (25.15, which 27.4 does not extend to a SET).
+    The rule on distinct tags counts on that (25.6.3): BER read `{a 1, c 3}` of `SEQUENCE {a INTEGER,
+    ..., b INTEGER, c INTEGER}` back as `{a 1, b 3}`. What a `later` version added comes after every
+    addition this one names.
+
+    An addition is there when it has a value other than its DEFAULT -- PER's §19.5 reading
+    (`_supplied`), and the one a decoder can apply to its finished value, since a DEFAULT it fills
+    in never counts."""
     if not isinstance(value, dict):
         return None
-    for comp in components:
-        if comp.group is None:
+    lacking = None  # the first mandatory addition to a SEQUENCE the value is without
+    for comp in kind.components:
+        if comp.group is None and not comp.extension:
             continue
-        carried = any(m.name in value and not holds_default(m, value[m.name]) for m in comp.group)
-        if not carried:
-            continue
-        for member in comp.group:
-            if not (member.optional or member.has_default) and member.name not in value:
-                members = ", ".join(m.name for m in comp.group)
+        members = (comp,) if comp.group is None else comp.group
+        missing = next(
+            (m.name for m in members if m.name not in value and not (m.optional or m.has_default)),
+            None,
+        )
+        if lacking is not None or missing is not None:
+            for member in members:
+                if member.name not in value or holds_default(member, value[member.name]):
+                    continue
+                if lacking is not None:
+                    return (
+                        f"{kind.name}: extension addition {member.name!r} is present without "
+                        f"{lacking!r}, a mandatory one before it (X.680 25.15)"
+                    )
                 return (
-                    f"{kind_name}: the version bracket [[{members}]] is present without its "
-                    f"mandatory component {member.name!r} (X.680 25.1, X.691 19.9)"
+                    f"{kind.name}: the version bracket [[{', '.join(m.name for m in members)}]] is "
+                    f"present without its mandatory component {missing!r} (X.680 25.13)"
                 )
+        if lacking is None and isinstance(kind, Sequence):
+            lacking = missing
+    if later and lacking is not None:
+        return (
+            f"{kind.name}: an addition of a later version is present without {lacking!r}, a "
+            f"mandatory one before it (X.680 25.15)"
+        )
     return None
+
+
+#: Where tags are compared, the one of what a later version adds: no type of this version has it, and
+#: the tag of an untagged open type, which no schema names either, is taken to be the same (X.680
+#: 52.7.3, X.681 14.2).
+_UNNAMED = "a tag this version does not name"
+
+
+def _shown_tags(comp: Component) -> list:
+    """The tags an encoding of `comp` can begin with, as X.680 8.6 compares them: class and number."""
+    tags: list = [Tag(tag.cls, tag.number) for tag in comp.expected_tags()]
+    if _shows_unnamed(comp):
+        tags.append(_UNNAMED)
+    return tags
+
+
+def _shows_unnamed(comp: Component) -> bool:
+    """Whether an encoding of `comp` can begin with a tag this version does not name: an untagged open
+    type's, or that of an alternative a later version adds to an untagged CHOICE (X.680 29.9)."""
+    kind = _shown_by(comp.type)
+    if comp.tag is not None or kind.tags:
+        return False
+    if isinstance(kind, Choice):
+        return kind.extensible or any(map(_shows_unnamed, kind.alternatives))
+    return isinstance(kind, OpenType)
+
+
+def _hold_distinct(name: str, run, clause: str) -> None:
+    """Refuse two members of `run` that show one tag: each is what it is called, and its tags."""
+    shown: dict = {}
+    for at, (called, tags) in enumerate(run):
+        for tag in tags:
+            first, other = shown.setdefault(tag, (at, called))
+            if first == at:
+                continue
+            if tag is _UNNAMED:
+                raise Asn1Error(
+                    f"{name}: {other} and {called} can each begin with {tag}, so nothing tells them "
+                    f"apart (X.680 52.7)"
+                )
+            raise Asn1Error(f"{name}: {other} and {called} share the tag {tag} (X.680 {clause})")
+
+
+def _hold_ascending(name: str, additions, clause: str) -> None:
+    """Refuse an addition to a SET or CHOICE whose tag does not come after those of the additions
+    before it, in the canonical order of X.680 8.6."""
+    last = None
+    for called, tags in additions:
+        ranked = [(int(tag.cls), tag.number) for tag in tags if tag is not _UNNAMED]
+        if not ranked:
+            continue
+        if last is not None and min(ranked) < last[0]:
+            raise Asn1Error(
+                f"{name}: the tag of extension addition {called} is below that of {last[1]}, an "
+                f"addition before it (X.680 {clause})"
+            )
+        last = (max(ranked), called)
+
+
+def _listed(kind) -> tuple[list, list]:
+    """The components of a SEQUENCE or SET as the rules on their tags read them, in the order
+    written: each as (what it is called, the tags it shows), with what a later version adds where it
+    goes (X.680 52.7.1); and beside each, whether it is OPTIONAL or DEFAULT, and an addition."""
+    shown, marks = [], []
+    for seen in flat_components(kind.components):
+        comp = seen.origin or seen
+        shown.append((repr(comp.name), _shown_tags(comp)))
+        marks.append((comp.optional or comp.has_default, seen.extension))
+    if kind.extensible:
+        at = insertion_point(kind)
+        shown.insert(at, _LATER)
+        marks.insert(at, (False, True))
+    return shown, marks
+
+
+_LATER = ("what a later version adds", (_UNNAMED,))
 
 
 #: The key a decoder adds beside a component whose octets it resolves -- an open type selected
@@ -429,14 +558,19 @@ class Asn1Type:
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        """A dataclass's repr, with `tags`, a BIT STRING's `named_bits` and the `trailing` root
-        components of a SEQUENCE shown only when there are some: a type without them reprs as it
-        did before types carried any of the three, and `certified.py` digests it."""
+        """A dataclass's repr, with `tags`, a BIT STRING's `named_bits`, the `trailing` root
+        components of a SEQUENCE and the names of a list's items shown only when there are some: a
+        type without them reprs as it did before types carried any, and `certified.py` digests it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
         if getattr(self, "named_bits", False):
             shown.append("named_bits=True")
         if getattr(self, "trailing", 0):
             shown.append(f"trailing={self.trailing}")
+        shown += [
+            f"{name}={getattr(self, name)!r}"
+            for name in ("identifier", "reference")
+            if getattr(self, name, None)
+        ]
         if self.tags:
             shown.append(f"tags={self.tags!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
@@ -554,6 +688,16 @@ _TAGS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
 )
 
 
+def _shown_by(kind: Asn1Type) -> Asn1Type:
+    """The type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference
+    without a tag of its own names."""
+    for _ in range(MAX_RECURSION):
+        if not isinstance(kind, Reference) or kind.tags:
+            return kind
+        kind = kind.resolved()
+    raise Asn1Error(f"{kind.name} is defined only as a reference to itself")
+
+
 def resolve(kind: Asn1Type) -> Asn1Type:
     """The type `kind` names, through any chain of references (every rail's one predicate)."""
     for _ in range(MAX_RECURSION):
@@ -621,12 +765,18 @@ class Primitive(Asn1Type):
     #: True when the "Enumerations" production carried an extension marker (X.680 §20.1).
     #: X.691 §10.3.22 a) makes such a type extensible for PER, which adds the §14.3 bit.
     enum_extensible: bool = False
-    #: For BIT STRING: whether it was defined with a NamedBitList. Such a value's trailing 0 bits
-    #: carry nothing (X.680 22.7), and each rule says which of them it writes: X.690 11.2.2 and
-    #: X.693 9.3.2 none, X.691 16.3 as few as the type's SIZE allows (`settled_bits`).
-    named_bits: bool = _field(default=False, repr=False)
+    #: The identifiers an INTEGER's NamedNumberList or a BIT STRING's NamedBitList gives numbers, which
+    #: value notation may write for them (X.680 19, 22) wherever the type is used (13.18).
+    numbers: tuple[tuple[str, int], ...] = _field(default=(), repr=False)
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+
+    @property
+    def named_bits(self) -> bool:
+        """Whether this is a BIT STRING defined with a NamedBitList. Such a value's trailing 0 bits
+        carry nothing (X.680 22.7), and each rule says which of them it writes: X.690 11.2.2 and
+        X.693 9.3.2 none, X.691 16.3 as few as the type's SIZE allows (`settled_bits`)."""
+        return bool(self.numbers) and self.universal == Universal.BIT_STRING
 
     def enum_items(self) -> tuple[tuple[str, int], ...]:
         """Every item this version of an ENUMERATED names, the root's and then the additions': what
@@ -944,6 +1094,11 @@ class SequenceOf(Asn1Type):
     constraint: object | None = None
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
+    #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
+    #: that type is written as, under its tags and constraints (§26.10).
+    identifier: str | None = _field(default=None, repr=False)
+    reference: str | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -992,13 +1147,37 @@ class Sequence(Asn1Type):
             return _own_tag(self, 0)
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
 
+    def check_tags(self) -> None:
+        """X.680 §25.6, §25.7: the tags that tell a decoder which component it has are distinct.
+        Those are the tags of each run of OPTIONAL and DEFAULT components and of the component after
+        it, in the root and in the whole list; and an addition's and those of everything after it, as
+        far as the first root component that has to be there."""
+        shown, marks = _listed(self)
+        root = [at for at, (_optional, addition) in enumerate(marks) if not addition]
+        for places in (root, range(len(shown))):
+            run = []
+            for at in places:
+                run.append(shown[at])
+                if not marks[at][0]:
+                    _hold_distinct(self.name, run, "25.6")
+                    run = []
+            _hold_distinct(self.name, run, "25.6")
+        if self.trailing:
+            first = next(at for at, (_optional, addition) in enumerate(marks) if addition)
+            window = []
+            for at in range(first, len(shown)):
+                window.append(shown[at])
+                if marks[at] == (False, False):
+                    break
+            _hold_distinct(self.name, window, "25.7")
+
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).
         components = flat_components(self.components)
         unknown = unknown_components(components, value)
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        violation = bracket_violation(self.name, self.components, value)
+        violation = additions_violation(self, value)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -1025,12 +1204,14 @@ class Sequence(Asn1Type):
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.9.1)", tlv.offset)
         out: dict[str, object] = {}
         children = list(tlv.children)
-        index = 0
+        index = known = 0
         flat = flat_components(self.components)
         later = insertion_point(self) if self.extensible else -1
         for at, comp in enumerate(flat):
             if at == later:
-                index = _after_additions(children, index, flat[at:], strictness)
+                known = index
+                index = _after_additions(self, children, index, flat, at, strictness)
+                known = index - known
             if index < len(children) and _matches_any(children[index], comp):
                 out[comp.name] = comp.type.decode(
                     _strip_tag(comp, children[index]), strictness=strictness
@@ -1052,12 +1233,14 @@ class Sequence(Asn1Type):
                     tlv.offset,
                 )
         if later == len(flat):
-            index = _after_additions(children, index, (), strictness)
+            known = index
+            index = _after_additions(self, children, index, flat, later, strictness)
+            known = index - known
         if index != len(children):
             raise Asn1Error(
                 f"{self.name}: {len(children) - index} unexpected trailing component(s)", tlv.offset
             )
-        violation = bracket_violation(self.name, self.components, out)
+        violation = additions_violation(self, out, later=known > 0)
         if violation:
             raise Asn1Error(violation, tlv.offset)
         return out
@@ -1079,6 +1262,11 @@ class SetOf(Asn1Type):
     constraint: object | None = None
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
+    #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
+    #: that type is written as, under its tags and constraints (§26.10).
+    identifier: str | None = _field(default=None, repr=False)
+    reference: str | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -1134,13 +1322,21 @@ class Set(Asn1Type):
             return _own_tag(self, 0)
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
 
+    def check_tags(self) -> None:
+        """X.680 §27.3: the components' tags are distinct, and each addition's comes after those of
+        the additions before it."""
+        shown, marks = _listed(self)
+        _hold_distinct(self.name, shown, "27.3")
+        additions = [item for item, (_optional, addition) in zip(shown, marks) if addition]
+        _hold_ascending(self.name, additions, "27.3")
+
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SET (X.690 §8.11.2).
         components = flat_components(self.components)
         unknown = unknown_components(components, value)
         if unknown:
             raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
-        violation = bracket_violation(self.name, self.components, value)
+        violation = additions_violation(self, value)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -1200,7 +1396,7 @@ class Set(Asn1Type):
             raise Asn1Error(
                 f"{self.name}: {len(remaining)} component(s) match no alternative", tlv.offset
             )
-        violation = bracket_violation(self.name, self.components, out)
+        violation = additions_violation(self, out)
         if violation:
             raise Asn1Error(violation, tlv.offset)
         return out
@@ -1253,14 +1449,12 @@ class Choice(Asn1Type):
             self.tags_checked = True
 
     def check_tags(self) -> None:
-        """X.680 §29.3: the alternatives' tags are distinct."""
-        tags = [t for alt in self.alternatives for t in alt.expected_tags()]
-        duplicate = {t for t in tags if tags.count(t) > 1}
-        if duplicate:
-            raise Asn1Error(
-                f"{self.name}: alternatives share tag {sorted(map(str, duplicate))}; "
-                f"X.680 29.3 requires distinct tags"
-            )
+        """X.680 §29.3, §29.7: the alternatives' tags are distinct, and each addition's comes after
+        those of the additions before it."""
+        shown = [(repr(alt.name), _shown_tags(alt)) for alt in self.alternatives]
+        _hold_distinct(self.name, shown + [_LATER] * self.extensible, "29.3")
+        additions = [item for item, alt in zip(shown, self.alternatives) if alt.extension]
+        _hold_ascending(self.name, additions, "29.7")
 
     def untagged_tag(self) -> Tag:
         raise Asn1Error(
@@ -1447,22 +1641,38 @@ def _matches_any(tlv: Tlv, comp: Component) -> bool:
     # so there is nothing to compare against (X.681 14). This is what lets
     # `parameters ANY OPTIONAL` sit at the end of AlgorithmIdentifier and absorb whatever
     # the algorithm actually carries.
-    if comp.tag is None and isinstance(comp.type, OpenType) and not comp.type.tags:
-        return True
+    if comp.tag is None:
+        kind = _shown_by(comp.type)
+        if isinstance(kind, OpenType) and not kind.tags:
+            return True
     return any(_matches(tlv, tag) for tag in comp.expected_tags())
 
 
-def _after_additions(children, index: int, trailing, strictness: Strictness) -> int:
+def _after_additions(kind, children, index: int, flat, at: int, strictness: Strictness) -> int:
     """Where a SEQUENCE's `children` go on after the additions of a later version, which start at
-    `index` when there are any: at the first that one of the `trailing` root components takes, up
-    to the first of those that has to be there. X.680 §25.6 keeps the two apart by their tags."""
+    `index` when there are any, before the component `flat[at]`: at the first that one of the root
+    components after them takes, up to the first of those that has to be there. X.680 §25.7 keeps the
+    two apart by their tags, and §25.6 the first addition from the OPTIONAL and DEFAULT components
+    just before it: with the tag of one of those, it is that one out of its place, or there twice."""
     stops = []
-    for comp in trailing:
+    for comp in flat[at:]:
         stops.append(comp)
         if not (comp.optional or comp.has_default):
             break
+    first = index
     while index < len(children) and not any(_matches_any(children[index], c) for c in stops):
-        _hold_later(children[index], strictness)
+        child = children[index]
+        for comp in reversed(flat[:at]) if index == first else ():
+            written = comp.origin or comp
+            if not (written.optional or written.has_default):
+                break
+            if any(_matches(child, tag) for tag in comp.expected_tags()):
+                raise Asn1Error(
+                    f"{kind.name}: component {comp.name!r} is out of its place or there twice "
+                    f"(X.690 8.9.2, X.680 25.6)",
+                    child.offset,
+                )
+        _hold_later(child, strictness)
         index += 1
     return index
 

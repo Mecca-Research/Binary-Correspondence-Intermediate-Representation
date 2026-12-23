@@ -483,7 +483,7 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
         base.replace(", ... }", " }"),
         base.replace("y(1)", "y(2)"),
         base.replace("SEQUENCE OF A", "SEQUENCE OF E"),
-        base.replace("b BOOLEAN", "c BOOLEAN"),
+        base.replace("b BOOLEAN", "e BOOLEAN"),
         # X.682 11: a contents constraint is no subtype constraint, and was in no inventory at all
         base.replace("CONTAINING INTEGER", "CONTAINING BOOLEAN"),
         base.replace(" (CONTAINING INTEGER)", ""),

@@ -144,9 +144,18 @@ def _write(kind, value, out: list, depth: int, context) -> None:
         _write(chosen, inner, out, depth + 1, None)
         return
     if isinstance(kind, (schema.Sequence, schema.Set)):
+        components = schema.flat_components(kind.components)
+        unknown = schema.unknown_components(components, value)
+        if unknown:
+            raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+        violation = schema.additions_violation(kind, value)
+        if violation:
+            raise Asn1Error(violation)
         parts = []
-        for comp in schema.flat_components(kind.components):
+        for comp in components:
             if comp.name not in value:
+                if not schema.may_be_absent(comp):
+                    raise Asn1Error(f"{kind.name}: component {comp.name!r} is mandatory")
                 continue
             if comp.default is not schema._NO_DEFAULT and schema.holds_default(
                 comp, value[comp.name]
@@ -353,6 +362,9 @@ class _Reader:
         for c in comps:
             if c.name not in out and not schema.may_be_absent(c):
                 self.fail(f"{kind.name} lacks its mandatory component {c.name!r}")
+        violation = schema.additions_violation(kind, out)
+        if violation:
+            self.fail(violation)
         return out
 
     def primitive(self, kind):
@@ -533,7 +545,9 @@ def grammar_for(kind, root: str = "gser-value") -> str:
     writes for `kind`: each type a rule, a SEQUENCE's components in definition order with
     the OPTIONAL and DEFAULT ones optional, recursion through the type's own references. An open
     type is the union of the types its table names: the row a value takes is chosen by a sibling,
-    which no context-free grammar sees, so two rows that write alike make a match ambiguous."""
+    which no context-free grammar sees, so two rows that write alike make a match ambiguous. Nor
+    does it see which extension additions a value may lack together (X.680 25.13, 25.15), which the
+    reader holds."""
     rules: dict = {}
     names: dict = {}
 

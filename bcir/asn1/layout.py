@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass
 
 from .pdv import refuse_pdv
 from .per_time import TIME_ENCODINGS
+from .schema import split_root
 from .tags import Asn1Error, Universal
 from .values import time_violation
 
@@ -358,9 +359,7 @@ class _Walk:
     # -- constructed types ----------------------------------------------------------------------
 
     def _sequence(self, kind, path, depth, stack):
-        from .oer import _ordered
-
-        root = [c for c in _ordered(kind) if not c.extension]
+        root, additions = split_root(kind)
         flags = sum(1 for c in root if c.optional or c.has_default)
         ext = bool(kind.extensible)
         if self.rule == "coer":
@@ -374,7 +373,6 @@ class _Walk:
             if comp.optional or comp.has_default:
                 lo = 0
             low, high = low + lo, _add(high, hi)
-        additions = [c for c in _ordered(kind) if c.extension]
         if ext:
             for comp in additions:
                 self.node(comp.type, f"{path}.{comp.name}", depth + 1, stack)
@@ -384,9 +382,7 @@ class _Walk:
         return low, high, form
 
     def _choice(self, kind, path, depth, stack):
-        from .per import _split_root
-
-        root, additions = _split_root(kind)
+        root, additions = split_root(kind)
         lows, highs = [], []
         for comp in root:
             lo, hi = self.node(comp.type, f"{path}.{comp.name}", depth + 1, stack)

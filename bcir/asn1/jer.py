@@ -103,7 +103,7 @@ from .schema import (
 )
 
 # X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
-from .schema import bracket_violation
+from .schema import additions_violation
 from .schema import flat_components as _flatten, insertion_point
 from .tags import Asn1Error, Universal
 from .tlv import decode_one, encode_tlv
@@ -860,7 +860,7 @@ def _encode_components(kind, value, opts: "_Opts") -> str:
     unknown = unknown_components(components, value)
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
-    violation = bracket_violation(kind.name, kind.components, value)
+    violation = additions_violation(kind, value)
     if violation:
         raise Asn1Error(violation)
     members: list[str] = []
@@ -900,7 +900,7 @@ def _encode_array(kind, value, opts: "_Opts") -> str:
     an optional component that could *itself* produce `null`: the two would be
     indistinguishable, and the array has no names to tell them apart.
     """
-    violation = bracket_violation(kind.name, kind.components, value)
+    violation = additions_violation(kind, value)
     if violation:
         raise Asn1Error(violation)
     components = _flatten(kind.components)
@@ -1377,6 +1377,7 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
     components = _flatten(kind.components)
     by_name = {_member_name(opts, comp): comp for comp in components}
     out: dict = {}
+    passed = False  # an addition of a later version, passed over
     for name, item in members.items():
         comp = by_name.get(name)
         if comp is None:
@@ -1384,6 +1385,7 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
                 # An addition from a newer version. JSON is self-delimiting, so an unknown
                 # member is skippable in a way PER needs §19.9's open-type wrapper for.
                 opts.unknown.append((members, name))
+                passed = True
                 continue
             raise Asn1Error(
                 f"{kind.name}: member {name!r} matches no component, and the type carries "
@@ -1408,7 +1410,7 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
             out[comp.name] = comp.default  # X.680 §25.12
         elif not comp.optional:
             raise Asn1Error(f"{kind.name}: mandatory component {comp.name!r} is missing")
-    violation = bracket_violation(kind.name, kind.components, out)
+    violation = additions_violation(kind, out, passed)
     if violation:
         raise Asn1Error(violation)
     return out
@@ -1441,7 +1443,7 @@ def _decode_array(node, kind, opts: "_Opts") -> dict:
             out[comp.name] = comp.default
         elif not comp.optional:
             raise Asn1Error(f"{kind.name}: mandatory component {comp.name!r} is missing (27.2.1)")
-    violation = bracket_violation(kind.name, kind.components, out)
+    violation = additions_violation(kind, out)
     if violation:
         raise Asn1Error(violation)
     return out

@@ -29,11 +29,6 @@ inline S repr_cut(std::string_view text, std::size_t width, Mem *m) {
   whole.resize(end);
   return whole;
 }
-inline S text_of(Mem *m, std::initializer_list<std::string_view> parts) {
-  S out(m);
-  for (std::string_view p : parts) out += p;
-  return out;
-}
 
 // --- decimal magnitudes to octets ----------------------------------------------------------------------------------
 
@@ -194,44 +189,9 @@ inline const Val *widened_bits(const Val *bits, std::string_view length, Pool &p
 // `settled_bits`: the value that stands for every one that differs from it in trailing 0 bits alone, the shortest its
 // SIZE allows (X.691 16.2, 16.3); a value of any other type, or with a padding bit set, is itself.
 inline const Val *settled_bits(const Ty *kind, const Val *bits, Pool &pool) {
-  if (!kind->named_bits || bits->k != VK::BitStr || padding_set(bits)) return bits;
+  if (!kind->named_bits() || bits->k != VK::BitStr || padding_set(bits)) return bits;
   const Val *brief = trimmed_bits(bits, pool);
   return widened_bits(brief, size_carrying(kind->constraint, big_of(bit_length(brief), pool.mem()), pool), pool);
-}
-
-// --- X.680 34, 35: OID-IRI and RELATIVE-OID-IRI ----------------------------------------------------------------------
-
-// `_label_character`: RFC 3987 2.2's `iunreserved`, what a Unicode label is made of.
-inline bool label_character(char32_t c) {
-  if (c < 0x80) return is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~';
-  if (c < 0x10000) return (c >= 0xA0 && c <= 0xD7FF) || (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFEF);
-  if (c < 0xE0000) return (c & 0xFFFF) <= 0xFFFD;
-  return c >= 0xE1000 && c <= 0xEFFFD;
-}
-// `iri_violation`: why the text is not the notation of an OID-IRI (35) or a RELATIVE-OID-IRI (36).
-inline S iri_violation(int universal, std::string_view text, Mem *m) {
-  bool absolute = universal == 35;
-  std::string_view name = absolute ? "an OID-IRI" : "a RELATIVE-OID-IRI";
-  S shown(m);
-  put_repr(shown, text);
-  if ((!text.empty() && text[0] == '/') != absolute)
-    return text_of(m, {shown, ": ", name, absolute ? " begins with" : " does not begin with",
-                       " a solidus (X.680 34.3, 35.3)"});
-  for (std::string_view rest = absolute ? text.substr(1) : text;;) {
-    std::size_t slash = rest.find('/');
-    std::string_view arc = rest.substr(0, slash);
-    if (arc.empty()) return text_of(m, {shown, ": ", name, " has an empty arc (X.680 34.3)"});
-    bool digits = std::all_of(arc.begin(), arc.end(), [](char c) { return is_digit(static_cast<unsigned char>(c)); });
-    bool label = true;
-    for (std::size_t i = 0; i < arc.size();) label = label_character(next_cp(arc, i)) && label;
-    S quoted(m);
-    put_repr(quoted, arc);
-    if (digits && arc.size() > 1 && arc[0] == '0')
-      return text_of(m, {shown, ": the arc ", quoted, " has a leading zero (X.680 12.26)"});
-    if (!label) return text_of(m, {shown, ": the arc ", quoted, " is not a Unicode label (X.680 12.27)"});
-    if (slash == std::string_view::npos) return S(m);
-    rest.remove_prefix(slash + 1);
-  }
 }
 
 // --- X.680 38, 46, 47: the time types ----------------------------------------------------------------------------------

@@ -136,8 +136,8 @@
    "label": "AL1 a separator taken for white space",
    "expects": "test_the_cpp_lexer_is_the_oracles",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "bool is_space(char32_t c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\v' || c == '\\f' || c == '\\r'; }",
-   "new": "bool is_space(char32_t c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\v' || c == '\\f' || c == '\\r' || c == 0x1c || c == 0xa0; }"
+   "old": "c == 0xA0 || is_newline(c); }",
+   "new": "c == 0xA0 || c == 0x1C || is_newline(c); }"
   },
   {
    "label": "AL2 a vertical tab not white space",
@@ -150,7 +150,7 @@
    "label": "AL3 a line comment past its newline",
    "expects": "test_the_cpp_front_end_prints_the_corpus_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "          if (t_[pos_] == '\\n') break;\n",
+   "old": "          if (is_newline(t_[pos_])) break;\n",
    "new": ""
   },
   {
@@ -171,8 +171,8 @@
    "label": "AL6 a hyphen ending a word",
    "expects": "test_the_cpp_lexer_is_the_oracles",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      } else if (ch == '-' && pos_ + 1 < t_.size() && is_ascii_alnum(t_[pos_ + 1])) {",
-   "new": "      } else if (ch == '-' && pos_ + 1 < t_.size() && t_[pos_ + 1] != '-') {"
+   "old": "is_hyphen(ch) && pos_ + 1 < t_.size() && is_ascii_alnum(t_[pos_ + 1])) {",
+   "new": "is_hyphen(ch) && pos_ + 1 < t_.size() && !is_hyphen(t_[pos_ + 1])) {"
   },
   {
    "label": "AL7 a leading zero taken",
@@ -189,11 +189,11 @@
    "new": "        if (false) {"
   },
   {
-   "label": "AL9 an hstring's case kept",
+   "label": "AL9 an hstring's lower-case digits taken",
    "expects": "test_the_cpp_lexer_is_the_oracles",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 32);",
-   "new": ""
+   "old": "(c >= 'A' && c <= 'F')))\n",
+   "new": "(c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')))\n"
   },
   {
    "label": "AL10 a bstring of other digits taken",
@@ -255,15 +255,15 @@
    "label": "AP3 an object of a literal not a value",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "names_a_class(cur().text)) && !(a_value && starts_a_literal(after + 1)))",
+   "old": "names_a_class(cur().text)) && !(a_value && starts_no_object(after + 1)))",
    "new": "names_a_class(cur().text)))"
   },
   {
    "label": "AP4 a tagged type no open type's",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        (tok.kind == K::TypeRef || at_punct(\"[\") ||\n",
-   "new": "        (tok.kind == K::TypeRef ||\n"
+   "old": "        (tok.kind == K::TypeRef || at_punct(\"[\") || (tok.kind",
+   "new": "        (tok.kind == K::TypeRef || (tok.kind"
   },
   {
    "label": "AP5 the readings of a brace in another order",
@@ -304,8 +304,8 @@
    "label": "AP10 the next enumeration number one an item already has",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "          if (cmp(taken[at], next) == 0) next = plus_one(next);\n",
-   "new": "          if (cmp(taken[at], next) == 0) break;\n"
+   "old": "        if (cmp(taken[at], next) == 0) next = plus_one(next);\n",
+   "new": "        if (cmp(taken[at], next) == 0) break;\n"
   },
   {
    "label": "AP11 a negative enumeration's successor one more in magnitude",
@@ -332,8 +332,8 @@
    "label": "AP14 EXCEPT kept as its root",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    n->q = constraint_element();\n    return n;\n",
-   "new": "    n->q = constraint_element();\n    return base ? base : n;\n"
+   "old": "    n->p = base;\n    n->q = constraint_element();\n    return n;\n",
+   "new": "    n->p = base;\n    n->q = constraint_element();\n    return base;\n"
   },
   {
    "label": "AP15 a contents constraint discarded",
@@ -360,7 +360,7 @@
    "label": "AP18 COMPONENTS OF in a CHOICE taken",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (choice) fail(\"COMPONENTS OF has no place in a CHOICE (X.680 29.1)\");\n",
+   "old": "    if (choice) fail(\"COMPONENTS OF has no place in a CHOICE (X.680 29.1)\");\n",
    "new": ""
   },
   {
@@ -544,6 +544,132 @@
    "path": "runtime/cpp/bcir_asn1_front.cpp",
    "old": "      case T::ParamRef:\n        if (n->g) {\n",
    "new": "      case T::ParamRef:\n        if (false) {\n"
+  },
+  {
+   "label": "AP29 a reserved word naming a module",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (cur().text == \"TYPE-IDENTIFIER\" || cur().text == \"ABSTRACT-SYNTAX\") expected(kind_name(K::TypeRef));\n",
+   "new": ""
+  },
+  {
+   "label": "AP30 version numbers on some additions only",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (versioned_ != numbered)\n",
+   "new": "    if (versioned_ != numbered && versioned_ > 1)\n"
+  },
+  {
+   "label": "AP31 version numbers that do not ascend",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (numbered && cmp_mag(S(number, m_), before) <= 0)\n",
+   "new": "    if (numbered && cmp_mag(S(number, m_), before) <= -2)\n"
+  },
+  {
+   "label": "AP32 a third extension marker taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (markers == 2) fail(\"a component list",
+   "new": "        if (markers == 9) fail(\"a component list"
+  },
+  {
+   "label": "AP33 a version bracket outside the additions taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (markers != 1)\n          fail(\"a version bracket",
+   "new": "        if (markers > 9)\n          fail(\"a version bracket"
+  },
+  {
+   "label": "AP34 a defined value in a module's own identifier taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (arc->h || (!arc->g && arc->a.find('.') != S::npos))\n",
+   "new": "      if (arc->h && !arc->h)\n"
+  },
+  {
+   "label": "AP35 the encoding instructions of a rule known here passed over",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (!standard.empty())\n",
+   "new": "    if (standard.size() > 9)\n"
+  },
+  {
+   "label": "AP36 two encoding control sections of one reference taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (tag || std::find(read.begin(), read.end(), reference) != read.end())\n",
+   "new": "      if (tag)\n"
+  },
+  {
+   "label": "AP37 EXTENSIBILITY IMPLIED dropped",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      mod.extensible = true;\n",
+   "new": "      mod.extensible = false;\n"
+  },
+  {
+   "label": "AP38 ALL EXCEPT taken among other elements",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (at_word(\"ALL\")) fail(\"ALL EXCEPT among other elements",
+   "new": "    if (at_word(\"ALL\") && at_word(\"EXCEPT\")) fail(\"ALL EXCEPT among other elements"
+  },
+  {
+   "label": "AP39 a contents constraint read as an element",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (at_word(\"CONTAINING\") || at_word(\"ENCODED\"))\n      fail(\"a contents constraint is",
+   "new": "    if (at_word(\"CONTAINING\") && at_word(\"ENCODED\"))\n      fail(\"a contents constraint is"
+  },
+  {
+   "label": "AP40 an underscore ending a name",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (pos_ < t_.size() && t_[pos_] == '_')\n",
+   "new": "    if (pos_ < t_.size() && t_[pos_] == '_' && !line)\n"
+  },
+  {
+   "label": "AP41 a control character in a cstring taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (quote == '\"' && (ch < 0x20 ? !is_space(ch) : ch >= 0x7F && ch < 0xA0)) {",
+   "new": "      if (quote == '\"' && (ch < 0x20 ? is_space(ch) && !is_space(ch) : ch >= 0x7F && ch < 0xA0)) {"
+  },
+  {
+   "label": "AP42 a realnumber spelling zero taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (text[0] == '0' && !zero_real(text)) {",
+   "new": "      if (text[0] == '0' && !zero_real(text) && !tail) {"
+  },
+  {
+   "label": "AP43 a non-breaking hyphen no hyphen",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "inline bool is_hyphen(char32_t c) { return c == '-' || c == 0x2011; }",
+   "new": "inline bool is_hyphen(char32_t c) { return c == '-'; }"
+  },
+  {
+   "label": "AP44 the name of a list's items dropped",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      n->a = take().text;\n      n->f = true;\n    }\n    n->p = parse_type();\n    if (!c) return n;",
+   "new": "      take();\n    }\n    n->p = parse_type();\n    if (!c) return n;"
+  },
+  {
+   "label": "AP45 a module's IRI dropped",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    mod.iri = label.text;\n",
+   "new": ""
+  },
+  {
+   "label": "AP46 a contained NULL printed as the value",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_front.cpp",
+   "old": "        if (c->t == T::CTypeRef && names_null(c->a)) out += \"INCLUDES \";\n",
+   "new": ""
   }
  ]
 }

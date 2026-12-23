@@ -19,15 +19,20 @@ from . import ast
 _INDENT = "    "
 
 
+def _number(number) -> str:
+    """A number, or the name of the value that is one (X.680 19.1, 20.1, 22.1, 31.2.1, 32.3)."""
+    return number.name if isinstance(number, ast.RefValue) else str(number)
+
+
 def _oid(value: ast.OidValue) -> str:
     parts = []
     for arc in value.arcs:
         if arc.name is not None and arc.number is not None:
-            parts.append(f"{arc.name}({arc.number})")
+            parts.append(f"{arc.name}({_number(arc.number)})")
         elif arc.name is not None:
             parts.append(arc.name)
         else:
-            parts.append(str(arc.number))
+            parts.append(_number(arc.number))
     return "{ " + " ".join(parts) + " }"
 
 
@@ -71,6 +76,8 @@ def _value(node) -> str:
         return f"{_type(node.type, 0)} : {_value(node.value)}"
     if isinstance(node, ast.FieldValue):
         return node.object + "".join(f".{f}" for f in node.fields)
+    if isinstance(node, ast.ContainingValue):
+        return f"CONTAINING {_value(node.value)}"
     raise TypeError(f"cannot print value {type(node).__name__}")
 
 
@@ -95,11 +102,15 @@ def _named_numbers(
 ) -> str:
     """`{ a(0), ..., b(1) }`: the root, the marker, and the additions after it (X.680 20.1), which
     a printer that stopped at the marker dropped from every extensible ENUMERATED."""
-    parts = [f"{n.name}({n.number})" for n in named]
+    parts = [_named_number(n) for n in named]
     if extensible:
         parts.append("...")
-        parts.extend(f"{n.name}({n.number})" for n in additions)
+        parts.extend(map(_named_number, additions))
     return " { " + ", ".join(parts) + " }"
+
+
+def _named_number(item: ast.NamedNumber) -> str:
+    return item.name if item.number is None else f"{item.name}({_number(item.number)})"
 
 
 def _type(node, depth: int) -> str:
@@ -114,7 +125,8 @@ def _type(node, depth: int) -> str:
         return node.name
 
     if isinstance(node, ast.Tagged):
-        head = f"[{node.tag_class} {node.number}]" if node.tag_class else f"[{node.number}]"
+        number = _number(node.number)
+        head = f"[{node.tag_class} {number}]" if node.tag_class else f"[{number}]"
         mode = f" {node.mode}" if node.mode else ""
         return f"{head}{mode} {_type(node.inner, depth)}"
 
@@ -164,7 +176,7 @@ def _actual(actual) -> str:
         return actual
     if isinstance(actual, ast.BracedActual):
         return actual.raw
-    if isinstance(actual, _VALUES):
+    if isinstance(actual, ast.VALUES):
         return _value(actual)
     return _type(actual, 1)
 
@@ -206,20 +218,6 @@ def _assignment(assignment, params: str = "") -> str:
     raise TypeError(f"cannot print assignment {type(assignment).__name__}")
 
 
-_VALUES = (
-    ast.IntValue,
-    ast.StrValue,
-    ast.BoolValue,
-    ast.NullValue,
-    ast.SpecialReal,
-    ast.RealNumber,
-    ast.BitsValue,
-    ast.OidValue,
-    ast.BracedValue,
-    ast.RefValue,
-)
-
-
 def _components(items: tuple[object, ...], depth: int) -> str:
     if not items:
         return "{}"
@@ -229,18 +227,18 @@ def _components(items: tuple[object, ...], depth: int) -> str:
         if isinstance(item, ast.ExtensionMarker):
             rendered.append(pad + "...")
             continue
-        if isinstance(item, ast.ComponentsOf):
-            rendered.append(f"{pad}COMPONENTS OF {_type(item.type, depth + 1)}")
-            continue
         if isinstance(item, ast.ExtensionGroup):  # a version bracket (X.680 25.1)
+            version = "" if item.version is None else f"{item.version}: "
             members = ", ".join(_component(m, depth + 1) for m in item.components)
-            rendered.append(f"{pad}[[ {members} ]]")
+            rendered.append(f"{pad}[[ {version}{members} ]]")
             continue
         rendered.append(pad + _component(item, depth))
     return "{\n" + ",\n".join(rendered) + "\n" + _INDENT * depth + "}"
 
 
 def _component(item, depth: int) -> str:
+    if isinstance(item, ast.ComponentsOf):
+        return f"COMPONENTS OF {_type(item.type, depth + 1)}"
     line = f"{item.name} {_type(item.type, depth + 1)}"
     if item.optional:
         line += " OPTIONAL"
@@ -275,6 +273,8 @@ def print_module(node: ast.ModuleNode) -> str:
     header = node.name
     if node.oid is not None:
         header += " " + _oid(node.oid)
+    if node.iri is not None:
+        header += f' "{node.iri}"'
     lines.append(header)
     tags = f"{node.tag_default} TAGS "
     extend = "EXTENSIBILITY IMPLIED " if node.extensibility_implied else ""

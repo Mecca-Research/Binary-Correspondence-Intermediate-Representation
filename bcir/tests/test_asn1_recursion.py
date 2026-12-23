@@ -312,14 +312,15 @@ def test_a_recursive_instance_of_a_choice_template_lowers_on_every_rail():
     """X.683 instances recurse as assigned types do. In `E {T} ::= CHOICE { lit T, neg E {T} }`
     the inner `E {T}` is the instance being built, a CHOICE, so the tag over it is EXPLICIT
     (X.680 31.2.7) -- decided from the instance's substituted body, since the instance does not
-    exist yet. The same holds for a template of another module (X.683 9.8), and for an imported
+    exist yet. The tag over the dummy `T` is EXPLICIT whatever it stands for (31.2.7 c). The same
+    holds for a template of another module (X.683 9.8), and for an imported
     template whose tag over a dummy (IMPLICIT by its module's default) stands over this
     module's recursive CHOICE: the tag is EXPLICIT because of what the actual is."""
     value = ("neg", ("neg", ("lit", 5)))
     local = compile_module(
         _module("  E {T} ::= CHOICE { lit T, neg E {T} }\n  IntE ::= E {INTEGER}"), "<t>"
     ).module
-    assert local.encode("IntE", ("neg", ("lit", 5))).hex() == "a103800105"
+    assert local.encode("IntE", ("neg", ("lit", 5))).hex() == "a105a003020105"
     lib = compile_module(_module("  E {T} ::= CHOICE { lit T, neg E {T} }", "Lib"), "<lib>")
     imported = compile_module(
         _module("  IMPORTS E FROM Lib;\n  IntE ::= E {INTEGER}", "User", "EXPLICIT"),

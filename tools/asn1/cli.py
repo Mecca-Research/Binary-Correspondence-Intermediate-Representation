@@ -33,7 +33,7 @@ def _types(paths: list[str]) -> dict:
 
     types: dict = {}
     for path in paths:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:  # a byte order mark is no part of the text
             types.update(compile_module(f.read(), path).module.types)
     return types
 

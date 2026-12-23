@@ -58,6 +58,7 @@ from .schema import (
     Set,
     SetOf,
     addition_defaults,
+    additions_violation,
     enumerator_violation,
     flat_components,
     holds_default,
@@ -66,6 +67,7 @@ from .schema import (
     through,
     unknown_components,
     settled_bits,
+    split_root,
 )
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .values import set_of_order_break
@@ -697,40 +699,6 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
 
 
-def _ordered(kind) -> tuple[Component, ...]:
-    """§18.2: a SET's components are encoded in the canonical tag order of X.680 §8.6 —
-    by tag CLASS first, then tag number. A SEQUENCE keeps its textual order (§16.3).
-
-    This is the rule that makes a SET's encoding independent of how the module happened
-    to be written, and it is why `Component` has to carry the tag's class and not just
-    its number: `[APPLICATION 1]` sorts before `[0]`, however the author ordered them.
-    """
-    if not isinstance(kind, Set):
-        return kind.components
-
-    def key(comp: Component):
-        tag = comp.outer_tag()
-        if tag is None:  # §18.2: an untagged CHOICE
-            alternatives = comp.type.alternative_tags()  # takes its smallest tag
-            tag = min(alternatives, key=lambda t: (int(t.cls), t.number))
-        return (int(tag.cls), tag.number)
-
-    return tuple(sorted(kind.components, key=key))
-
-
-def _split_root(kind) -> tuple[tuple[Component, ...], tuple[Component, ...]]:
-    """(extension root, extension additions), each in encoding order (X.680 §25.1).
-
-    The split is the same one PER's `_split_root` makes, and for the same reason: X.696
-    encodes the two halves in different places. Root components follow the preamble;
-    additions follow the root, behind their own presence bitmap, each wrapped as an open type.
-    """
-    components = _ordered(kind)
-    root = tuple(c for c in components if not c.extension)
-    additions = tuple(c for c in components if c.extension)
-    return root, additions
-
-
 def _supplied(comp: Component, value: dict) -> bool:
     """Whether a component's encoding is present. §31.9's DEFAULT rule applies on both rule
     sets here, as it always has on this rail's encoder (COER out); a version bracket is
@@ -785,10 +753,13 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     well-formed document a conforming peer reads as an extension addition being present. The
     PER rail had the bit all along (X.691 §19.1), which is what made the omission visible.
     """
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     unknown = unknown_components(flat_components(root + additions), value)
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+    violation = additions_violation(kind, value)
+    if violation:
+        raise Asn1Error(violation)
 
     present_additions = [c for c in additions if _supplied(c, value)]
     if present_additions and not kind.extensible:  # pragma: no cover - the lowering guards it
@@ -839,7 +810,7 @@ def _decode_open_type(data: bytes, offset: int, what: str, rules: OerRules) -> t
 
 
 def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dict, int]:
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     optional = [c for c in root if c.optional or c.has_default]
     width_bits = len(optional) + (1 if kind.extensible else 0)
     cursor = offset
@@ -890,6 +861,7 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
         elif comp.has_default:
             out[comp.name] = comp.default  # absent MEANS the default
 
+    later = False  # an addition of a later version was passed over
     if extended:
         # §16.4: the presence bitmap of the additions, as a variable-size BIT STRING.
         bitmap, cursor = _decode_open_type(data, cursor, f"{kind.name} addition bitmap", rules)
@@ -924,6 +896,7 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
                 # A peer built against a NEWER version sent an addition this type does not
                 # know. The open type's length is precisely what makes that recoverable: the
                 # octets are skipped, not misparsed (the PER rail's posture, X.691 19.9).
+                later = True
                 continue
             comp = additions[index]
             item, used = decode_value(comp.type, octets, 0, rules=rules)
@@ -959,6 +932,9 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
                 out[comp.name] = item
     for name, default in addition_defaults(additions):
         out.setdefault(name, default)
+    violation = additions_violation(kind, out, later)
+    if violation:
+        raise Asn1Error(violation, cursor)
     for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules
         resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))
     return out, cursor

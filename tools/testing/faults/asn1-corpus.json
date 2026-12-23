@@ -141,15 +141,15 @@
    "label": "AC17 an import resolves to the earliest source, not the latest",
    "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        return next((f\"{s}/{name}\" for s in reversed(sources) if f\"{s}/{name}\" in by_key), None)\n",
-   "new": "        return next((f\"{s}/{name}\" for s in sources if f\"{s}/{name}\" in by_key), None)\n"
+   "old": "        carrying = [key.split(\"/\", 1)[0], *reversed(sources)]\n",
+   "new": "        carrying = [key.split(\"/\", 1)[0], *sources]\n"
   },
   {
    "label": "AC18 an import resolves past its own source",
    "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if own in by_key:\n            return own\n",
-   "new": ""
+   "old": "        carrying = [key.split(\"/\", 1)[0], *reversed(sources)]\n",
+   "new": "        carrying = [*reversed(sources)]\n"
   },
   {
    "label": "AC19 an unclassified refusal passes the census",
@@ -197,15 +197,15 @@
    "label": "AC25 an import's object identifier does not find its module",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if arcs is not None and arcs in by_oid:\n",
-   "new": "        if False and arcs is not None and arcs in by_oid:\n"
+   "old": "        found = denoted(item, others, named)\n",
+   "new": "        found = named\n"
   },
   {
    "label": "AC26 a module found by object identifier under another name goes unrecorded",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            if nodes[found].name != item.module:\n",
-   "new": "            if False:\n"
+   "old": "        if found in nodes and nodes[found].name != name:\n",
+   "new": "        if False:\n"
   },
   {
    "label": "AC27 an open type's table leaves the inventory",

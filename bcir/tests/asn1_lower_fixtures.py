@@ -1060,7 +1060,8 @@ IMPORT_BODIES = (
     ("ob", "five INTEGER ::= ob.&id\nT ::= INTEGER (0..five)"),
 )
 
-#: Modules a name of which means nothing, or more than one thing: what M imports, M's body, and the refusal's words.
+#: Modules a name of which means nothing, or more than one thing, and IMPORTS X.680 13 does not allow: what M
+#: imports (None where it has no IMPORTS clause, "" for an empty one), M's body, and the refusal's words.
 IMPORT_REFUSALS = (
     (
         "Ty FROM K Ty FROM N",
@@ -1085,7 +1086,8 @@ IMPORT_REFUSALS = (
         "T ::= P { NULL }",
         "'P' is not imported, and K and N each assign one",
     ),
-    ("", "T ::= TyK", "type 'TyK' is referenced but never assigned"),  # K is in the same file
+    (None, "T ::= TyK", "type 'TyK' is referenced but never assigned"),  # K is in the same file
+    ("", "T ::= TyK", "type 'TyK' is referenced but never assigned"),
     (
         "TyN FROM N",
         "T ::= SEQUENCE { a TyK, b TyN }",
@@ -1094,21 +1096,91 @@ IMPORT_REFUSALS = (
     ("TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
     ("Ty FROM K TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
     ("Ty FROM Gone", "T ::= Ty", "type 'Ty' is imported from Gone, which is not available"),
-    ("Ty FROM K", "T ::= Gone.Ty", "external reference Gone.Ty is not available"),
-    ("Ty FROM K", "T ::= K.Gone", "external reference K.Gone is not available"),
-    ("Ty FROM K", "T ::= M.Gone", "type 'Gone' is referenced but never assigned"),
-    ("Ty FROM K", "T ::= SEQUENCE { COMPONENTS OF K.Gone }", "no type K.Gone is visible"),
+    (None, "T ::= Gone.Ty", "external reference Gone.Ty is not available"),
+    (None, "T ::= K.Gone", "external reference K.Gone is not available"),
+    (None, "T ::= SEQUENCE { COMPONENTS OF K.Gone }", "no type K.Gone is visible"),
     (
-        "Ty FROM K",
+        None,
         "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { K.gone 9 } }",
         "arc 'K.gone' names no value",
     ),
-    ("Ty FROM K", "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "DEFAULT 'K.gone' is neither"),
-    ("Ty FROM K", "T ::= K.Gone { NULL }", "'K.Gone' is referenced with actual parameters"),
+    (None, "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "DEFAULT 'K.gone' is neither"),
+    (None, "T ::= K.Gone { NULL }", "'K.Gone' is referenced with actual parameters"),
     (
-        "CLS FROM K",
+        "CLS, gone FROM K",
         "S CLS ::= { K.gone }\nT ::= SEQUENCE { t CLS.&Type ({S}) }",
         "references 'K.gone', which is neither",
+    ),
+    # an external reference names another module (14.6), and what IMPORTS lists from it where M has the clause
+    (
+        None,
+        "T ::= SEQUENCE { a M.T2 }\nT2 ::= NULL",
+        "M.T2 names this module, and an external reference",
+    ),
+    (
+        "Ty FROM K",
+        "T ::= INTEGER (0..M.most)\nmost INTEGER ::= 5",
+        "M.most names this module, and an",
+    ),
+    (
+        "Ty FROM K",
+        "T ::= K.TyK",
+        "K.TyK refers to what IMPORTS does not list from K (X.680 13.16 c, 14.7)",
+    ),
+    (
+        "Ty FROM K",
+        "T ::= N.Ty",
+        "N.Ty refers to what IMPORTS does not list from N (X.680 13.16 c, 14.7)",
+    ),
+    ("Ty FROM K", "T ::= INTEGER (0..K.top)", "K.top refers to what IMPORTS does not list from K"),
+    (
+        "CLS FROM K",
+        "T ::= SEQUENCE { a N.CLS.&id }",
+        "N.CLS refers to what IMPORTS does not list from N",
+    ),
+    (
+        "",
+        "T ::= K.Ty",
+        "K.Ty refers to what IMPORTS does not list from K",
+    ),  # `IMPORTS;` (13.16 NOTE 2)
+    # the clause itself (13.1, 13.16 e, f)
+    ("Ty FROM K TyK FROM K", "T ::= NULL", "IMPORTS lists symbols of K twice (X.680 13.16 e)"),
+    ("Ty FROM M", "T ::= NULL", "IMPORTS lists symbols of M itself (X.680 13.16 e)"),
+    ("Ty,, TyK FROM K", "T ::= NULL", "expected a symbol, found ','"),
+    ("Ty, FROM K", "T ::= NULL", "expected a symbol, found 'FROM'"),
+    ("FROM K", "T ::= NULL", "expected a symbol, found 'FROM'"),
+    ("Ty TyK FROM K", "T ::= NULL", "expected 'FROM', found 'TyK'"),
+    (
+        "Ty FROM K WITH SUCCESSORS",
+        "T ::= Ty",
+        "WITH SUCCESSORS selects by the object identifier of K, and",
+    ),
+    (
+        "Ty FROM K WITH DESCENDANTS",
+        "T ::= Ty",
+        "WITH DESCENDANTS selects by the object identifier of K, and",
+    ),
+    # a module that lists what it EXPORTS offers nothing else (13.13 b, 13.16 b)
+    ("Hid FROM Shut", "T ::= Hid", "type 'Hid' is imported from Shut, which does not offer it"),
+    ("Ty FROM Shut", "T ::= Hid", "type 'Hid' is referenced but never assigned"),
+    ("hid FROM Shut", "T ::= INTEGER (0..hid)", "'hid'"),
+    ("Hc FROM Shut", "T ::= SEQUENCE { i Hc.&id }", "'Hc'"),
+    (None, "T ::= Shut.Hid", "external reference Shut.Hid is not available"),
+    # an object identifier no module has leaves the name to decide, but not for a selection
+    (
+        "Ty FROM Gone { 1 3 9 }",
+        "T ::= Ty",
+        "type 'Ty' is imported from Gone, which is not available",
+    ),
+    (
+        "Ty FROM Two { 1 3 3 } WITH SUCCESSORS",
+        "T ::= Ty",
+        "is imported from Two, which is not available",
+    ),
+    (
+        "Ty FROM Two { 1 3 2 1 } WITH DESCENDANTS",
+        "T ::= Ty",
+        "is imported from Two, which is not available",
     ),
     ("Ty FROM K", "T ::= NULL\nT ::= BOOLEAN", "T is assigned twice in this module"),
     (
@@ -1125,20 +1197,58 @@ IMPORT_REFUSALS = (
     ("Ty, top FROM Both", "T ::= Ty", "type 'Ty' is imported from Both, which does not offer it"),
     ("Ty, top FROM Both", "T ::= INTEGER (0..top)", "'top'"),
 )
-#: A module that imports the same names from two others: X.680 13 lets it pass on neither of them.
-_BOTH = "Both DEFINITIONS ::= BEGIN\nIMPORTS Ty, top FROM K Ty, top FROM N;\nB ::= NULL\nEND\n"
+#: Beside K, N and M in every refusal: one that imports the same names from two others, and X.680 13 lets it pass
+#: on neither of them; one that lists what it exports; and one with an object identifier.
+_BESIDE = (
+    Module(
+        "s",
+        "Both",
+        "Both DEFINITIONS ::= BEGIN\nIMPORTS Ty, top FROM K Ty, top FROM N;\nB ::= NULL\nEND\n",
+    ),
+    Module(
+        "s",
+        "Shut",
+        "Shut DEFINITIONS ::= BEGIN\nEXPORTS Ty;\nTy ::= NULL\nHid ::= NULL\nhid INTEGER ::= 3\n"
+        "Hc ::= CLASS { &id INTEGER }\nEND\n",
+    ),
+    Module("s", "Two", "Two { 1 3 2 } DEFINITIONS ::= BEGIN\nTy ::= NULL\nEND\n"),
+)
+
+#: Modules refused for what they EXPORT (X.680 13.13 a): beside K and N, the text and the refusal's words.
+EXPORT_REFUSALS = (
+    (
+        "EXPORTS Gone;\nT ::= NULL",
+        "EXPORTS lists 'Gone', which the module neither assigns nor imports",
+    ),
+    (
+        "EXPORTS T, gone;\nT ::= NULL",
+        "EXPORTS lists 'gone', which the module neither assigns nor imports",
+    ),
+    (
+        "EXPORTS Ty;\nIMPORTS Ty FROM K;\nTy ::= NULL",
+        "EXPORTS lists 'Ty', which the module assigns or imports more than once",
+    ),
+    (
+        "EXPORTS Ty;\nIMPORTS Ty FROM K Ty FROM N;\nT ::= NULL",
+        "EXPORTS lists 'Ty', which the module assigns or imports more than once",
+    ),
+    ("EXPORTS T T2;\nT ::= NULL\nT2 ::= NULL", "expected ';', found 'T2'"),
+    ("EXPORTS T,;\nT ::= NULL", "expected a symbol, found ';'"),
+)
 
 
-def offering(name: str, offers: str | None = None) -> Module:
+def offering(name: str, offers: str | None = None, oid: str = "") -> Module:
     """The module `name` with what `offers`, K or N (by default `name`), assigns."""
+    head = f"{name} {{ {oid} }}" if oid else name
     return Module(
-        "s", name, f"{name} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{_OFFERS[offers or name]}END\n"
+        "s", name, f"{head} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{_OFFERS[offers or name]}END\n"
     )
 
 
-def importing(imports: str, body: str, offers: str = "") -> Module:
-    """M, with `imports` in its IMPORTS and what `offers`, K or N, assigns before its `body`."""
-    head = f"IMPORTS {imports};\n" if imports else ""
+def importing(imports: str | None, body: str, offers: str = "") -> Module:
+    """M, with `imports` in its IMPORTS, a clause it has not where that is None, and what `offers`, K or N, assigns
+    before its `body`."""
+    head = "" if imports is None else f"IMPORTS {imports};\n"
     own = _OFFERS[offers] if offers else ""
     return Module("s", "M", f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{head}{own}{body}\nEND\n")
 
@@ -1155,15 +1265,23 @@ def import_forms(names: str, body: str, module: str) -> list[tuple[str, list[Mod
     body, other = body.replace("#", module), "N" if module == "K" else "K"
     both = [offering("K"), offering("N")]
     listed = importing(f"Ty{other} FROM {other} {names} FROM {module}", body)
-    external = importing("TyK FROM K TyN FROM N", qualified(names, body, module))
     passed = Module(
         "s", "Via", f"Via DEFINITIONS ::= BEGIN\nIMPORTS {names} FROM {module};\nV ::= NULL\nEND\n"
     )
+    # Each of K and N under an object identifier, and an older and a newer edition of `module` that offers the
+    # other's names: the identifier says which is meant, whatever the module is called (X.680 13.11, 13.16 f).
+    known = [offering("K", oid="1 3 75"), offering("N", oid="1 3 78")]
+    arcs = "1 3 75" if module == "K" else "1 3 78"
+    editions = [
+        offering("E3", other, f"{arcs} 3"),
+        offering("E5", module, f"{arcs} 5"),
+        offering("E4", other, f"{arcs} 4"),
+    ]
     return [
         ("alone", [offering(module), importing(f"{names} FROM {module}", body)]),
         ("listed", [*both, listed]),
         ("listed, the other order", [*both[::-1], listed]),
-        ("external", [*both, external]),
+        ("external", [*both, importing(None, qualified(names, body, module))]),
         ("unlisted, in one imported module", [*both, importing(f"Ty{module} FROM {module}", body)]),
         (
             "listed and external",
@@ -1176,15 +1294,28 @@ def import_forms(names: str, body: str, module: str) -> list[tuple[str, list[Mod
                 *both,
                 passed,
                 importing(
-                    "V FROM Via", qualified(names, body, module).replace(f"{module}.", "Via.")
+                    f"{names} FROM Via",
+                    qualified(names, body, module).replace(f"{module}.", "Via."),
                 ),
             ],
         ),
-        ("its own", [offering(other), importing(f"Ty{other} FROM {other}", body, module)]),
         (
-            "its own, external",
-            [offering(other), importing("", qualified(names, body, "M"), module)],
+            "by identifier, as the other's name",
+            [*known, importing(f"{names} FROM {other} {{ {arcs} }}", body)],
         ),
+        (
+            "by identifier, external",
+            [*known, importing(f"{names} FROM Ka {{ {arcs} }}", qualified(names, body, "Ka"))],
+        ),
+        (
+            "the latest successor",
+            [*editions, importing(f"{names} FROM E3 {{ {arcs} 3 }} WITH SUCCESSORS", body)],
+        ),
+        (
+            "the last descendant",
+            [*editions, importing(f"{names} FROM E {{ {arcs} }} WITH DESCENDANTS", body)],
+        ),
+        ("its own", [offering(other), importing(f"Ty{other} FROM {other}", body, module)]),
         (
             "its own and imported",
             [offering(other), importing(f"{names} FROM {other}", body, module)],
@@ -1199,11 +1330,16 @@ def import_sets() -> list[list[Module]]:
         for k, (names, body) in enumerate(IMPORT_BODIES)
         for _, mods in import_forms(names, body, "KN"[k % 2])
     ]
-    return out + [refused_import(imports, body) for imports, body, _ in IMPORT_REFUSALS]
+    out += [refused_import(imports, body) for imports, body, _ in IMPORT_REFUSALS]
+    return out + [refused_export(body) for body, _ in EXPORT_REFUSALS]
 
 
-def refused_import(imports: str, body: str) -> list[Module]:
-    return [offering("K"), offering("N"), Module("s", "Both", _BOTH), importing(imports, body)]
+def refused_import(imports: str | None, body: str) -> list[Module]:
+    return [offering("K"), offering("N"), *_BESIDE, importing(imports, body)]
+
+
+def refused_export(body: str) -> list[Module]:
+    return [offering("K"), offering("N"), importing(None, body)]
 
 
 def modules(count: int, seed: int) -> list[tuple[str, str]]:

@@ -371,6 +371,7 @@ _ADDITIONS = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   A ::= Holder{INTEGER (0..7, ..., 8..255)}
   B ::= Holder{INTEGER (0..7, ..., 8..100)}
   C ::= Bounded{{0..7, ..., 8..255}}
+  V INTEGER ::= {0..7, ..., 8..ub}
 END"""
 
 
@@ -403,6 +404,7 @@ def test_an_extensible_constraint_keeps_its_additional_set():
     assert str(t["A"].components[0].type.constraint) == "(0..7, ..., 8..255)"
     assert str(t["B"].components[0].type.constraint) == "(0..7, ..., 8..100)"
     assert str(t["C"].constraint) == "(0..7)"
+    assert t["V"].constraint == x  # a value set assignment (X.680 16.7) keeps them
     assert t["S"].constraint == Size(Extensible(SingleValue(8), ValueRange(9, 20)))
     assert [x.known(v) for v in (0, 7, 8, 255, 256, -1)] == [True] * 4 + [False] * 2
     assert [y.known(v) for v in (7, 8)] == [True, False]

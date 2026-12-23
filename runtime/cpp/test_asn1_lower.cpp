@@ -188,14 +188,14 @@ const char kWorkedCensus[] =
     "STRING#2c7e3299b9c4d106:CONTEXT:1:I:O|kind:Primitive:ENUMERATED#184ed547113ba050:CONTEXT:2:I:D=5|[[3]]:Sequence:"
     "Pair.group#9c14ed030fba417b:-:OXG=more)\n"
     "M \"w/B\" {\"status\": \"compiled\", \"types\": 3, \"digest\": "
-    "\"9d6210771f7b275049721818fee1edc956e00d89c9a95f81e11f1f25d0c950e4\"}\n"
-    "I Boxed = Sequence[-](item:Sequence:Pair#1b4872c11977ed17:CONTEXT:7:I:|tail:SequenceOf:SEQUENCE OF "
-    "TYPE#7c4ef78d3cf80dd5:-:)\n"
+    "\"01ccae4b38c8b8c6ebd464156ed09246cd0ffb8b58ba24229fb7fe69242dff7a\"}\n"
+    "I Boxed = Sequence[-](item:Sequence:Pair#86ed6d005cd4da6f:CONTEXT:0:E:|tail:SequenceOf:SEQUENCE OF "
+    "TYPE#7b4621d977eec98c:CONTEXT:1:I:)\n"
     "I Choice = Choice[-](pair:Sequence:Pair#1b4872c11977ed17:CONTEXT:0:I:|holder:Sequence:Holder#04b5e0e9e1749b0e:"
     "CONTEXT:1:I:|raw:OpenType:ANY#573b0801a8b64d60:CONTEXT:2:E:)\n"
     "I Opened = Sequence[-](v:OpenType:ANY#573b0801a8b64d60:-:D=b'\\x05\\x00')\n"
-    "M \"w/C\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"T: alternatives share tag ['INTEGER']; "
-    "X.680 29.3 requires distinct tags\"}\n";
+    "M \"w/C\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"T: 'a' and 'b' share the tag INTEGER ("
+    "X.680 29.3)\"}\n";
 
 Case worked() {
   Case c;
@@ -248,7 +248,7 @@ void test_the_oracles_census() {
         "ModuleNode(name=\"M\",oid=null,tag_default=\"EXPLICIT\",extensibility_implied=false,imports=[],exports=null,"
         "assignments=[TypeAssignment(name=\"T\",type=Constrained(inner=Builtin(name=\"INTEGER\",named=[],"
         "extensible=false,extension_named=[]),constraints=[ValueRange(lower=0,upper=7,lower_open=false,"
-        "upper_open=false)]))])");
+        "upper_open=false)]))],iri=null)");
   CHECK(bcir_asn1_ast_key("M", 1, "k", nullptr, out.data(), out.size(), &len) == BCIR_AF_ERR_SYNTAX);
   CHECK(std::string(out.data(), len) == "k:1:2: expected 'DEFINITIONS', found ''");
 }

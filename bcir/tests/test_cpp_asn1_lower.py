@@ -44,6 +44,7 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import asn1_x680_rules
 from bcir.tests.handoff_fixtures import compiler, cxx_compiler
 
 asn1_lower = importlib.import_module(
@@ -281,8 +282,9 @@ def test_the_cpp_census_is_the_oracles_over_each_construct():
     exe = _build()
     if exe is None:
         return
-    seen = _parity(exe, [_single(f"c{k}", text) for k, (_, text) in enumerate(fx.CONSTRUCTS)])
-    assert seen.get("compiled", 0) >= 20 and seen.get("refused", 0) >= 15, seen
+    constructs = list(fx.CONSTRUCTS) + asn1_x680_rules.modules()
+    seen = _parity(exe, [_single(f"c{k}", text) for k, (_, text) in enumerate(constructs)])
+    assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 130, seen
 
 
 def test_the_cpp_census_is_the_oracles_over_generated_modules():
@@ -382,7 +384,7 @@ def test_the_cpp_tree_is_the_oracles():
     assert read >= len(bases) // 2, read
 
 
-# IF-3's object set elements -- X.680 14.6's `Module.Name` (a set and an object, of another module and of this one),
+# IF-3's object set elements -- X.680 14.6's `Module.Name` (a set and an object of another module),
 # X.681 15's `obj.&field` (an object field, an object set field, one through another, one left unset) and a set in an
 # imported class's syntax -- and its open types bound behind CONTAINING and SEQUENCE OF, each refusal included. The
 # corpus reaches them only through RFC 5911/5912's modules, so each gets its own case here; the inventory carries the
@@ -395,7 +397,7 @@ LibSet ALG ::= { alg-a, ... }
 END
 """
 _IF3_HEAD = """User DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-IMPORTS ALG, LibSet FROM Lib;
+IMPORTS ALG, LibSet, alg-b FROM Lib;
 CAP ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL } WITH SYNTAX { CAP-ID &id [TYPE &Type] }
 HOLDER ::= CLASS { &id INTEGER, &cap CAP OPTIONAL } WITH SYNTAX { NUM &id [CAP &cap] }
 holder HOLDER ::= { NUM 1 CAP { CAP-ID { 1 2 7 } TYPE INTEGER } }
@@ -410,7 +412,7 @@ _IF3_USER = (
 Inline ALG ::= { { IDENTIFIER { 1 2 9 } PARAMS BOOLEAN } | alg-local }
 ViaExternalOnly ALG ::= { Lib.LibSet }
 ViaObject ALG ::= { Lib.alg-b }
-ViaSelf ALG ::= { User.alg-local | User.Inline }
+ViaOwn ALG ::= { alg-local | Inline }
 FromObject CAP ::= { holder.&cap, ... }
 FromSetField CAP ::= { holder2.&Caps }
 FromNested CAP ::= { holder2.&h.&cap }
@@ -420,7 +422,7 @@ B ::= SEQUENCE { id ALG.&id({Inline}), p ALG.&Params({Inline}{@id}) OPTIONAL }
 C ::= SEQUENCE { id CAP.&id({FromObject}), t CAP.&Type({FromObject}{@id}) OPTIONAL }
 D ::= SEQUENCE { id ALG.&id({ViaExternal}), v OCTET STRING (CONTAINING ALG.&Params({ViaExternal}{@id})) }
 E ::= SEQUENCE { id ALG.&id({ViaObject}), p ALG.&Params({ViaObject}{@id}) OPTIONAL }
-F ::= SEQUENCE { id ALG.&id({ViaSelf}), p ALG.&Params({ViaSelf}{@id}) OPTIONAL }
+F ::= SEQUENCE { id ALG.&id({ViaOwn}), p ALG.&Params({ViaOwn}{@id}) OPTIONAL }
 G ::= SEQUENCE { id CAP.&id({FromSetField}), t CAP.&Type({FromSetField}{@id}) OPTIONAL }
 H ::= SEQUENCE { id CAP.&id({FromNested}), t CAP.&Type({FromNested}{@id}) OPTIONAL }
 I ::= SEQUENCE { id CAP.&id({FromUnset}), t CAP.&Type({FromUnset}{@id}) OPTIONAL }
@@ -437,7 +439,7 @@ _IF3_TABLES = {
     "C": ([(1, 2, 7)], True),  # `holder.&cap`
     "D": ([(1, 2, 3)], True),  # behind CONTAINING
     "E": ([(1, 2, 4)], False),  # `Lib.alg-b`, an object of another module
-    # `User.alg-local | User.Inline`: this module's own
+    # `alg-local | Inline`: this module's own
     "F": ([(1, 2, 8), (1, 2, 9), (1, 2, 8)], False),
     "G": ([(1, 2, 10), (1, 2, 11)], True),  # `holder2.&Caps`, an object set field and its marker
     "H": ([(1, 2, 7)], False),  # `holder2.&h.&cap`, one object field through another
@@ -446,7 +448,16 @@ _IF3_TABLES = {
     "L": ([(1, 2, 3)], True),  # `{ Lib.LibSet }`: the marker is the referenced set's alone
 }
 _IF3_REFUSED = (  # (the set, the class it is used through, what its refusal says)
-    ("S ALG ::= { Other.Set }", "ALG", "object set 'S' references 'Other.Set', which is neither"),
+    (
+        "S ALG ::= { Other.Set }",
+        "ALG",
+        "Other.Set refers to what IMPORTS does not list from Other (X.680 13.16 c, 14.7)",
+    ),
+    (
+        "S ALG ::= { User.alg-local }",
+        "ALG",
+        "User.alg-local names this module, and an external reference names another (X.680 14.6)",
+    ),
     (
         "S ALG ::= { Lib.NoSuch, ... }",
         "ALG",
@@ -488,9 +499,10 @@ def test_if3s_set_elements_lower_on_the_oracle_as_x681_says():
 def test_the_cpp_census_is_the_oracles_over_if3s_set_elements():
     lib = asn1_corpus.Module("s", "Lib", _IF3_LIB)
     cases = [([lib, asn1_corpus.Module("s", "User", _IF3_USER)], None)]
+    head = _IF3_HEAD.replace(" FROM Lib", ", NoSuch FROM Lib")  # listed, for the lowering to meet
     for line, cls, why in _IF3_REFUSED:
         field = "&Params" if cls == "ALG" else "&Type"
-        text = f"{_IF3_HEAD}{line}\nT ::= SEQUENCE {{ id {cls}.&id({{S}}), p {cls}.{field}({{S}}{{@id}}) OPTIONAL }}\nEND\n"
+        text = f"{head}{line}\nT ::= SEQUENCE {{ id {cls}.&id({{S}}), p {cls}.{field}({{S}}{{@id}}) OPTIONAL }}\nEND\n"
         cases.append(([lib, asn1_corpus.Module("s", "User", text)], None))
         row = asn1_corpus.census(*cases[-1])["s/User"]  # the oracle's verdict, pinned on every tier
         assert row["status"] == "refused" and why in row["message"], (line, row)
@@ -500,7 +512,7 @@ def test_the_cpp_census_is_the_oracles_over_if3s_set_elements():
     if exe is None:
         return
     seen = _parity(exe, cases)
-    assert seen == {"compiled": 7, "refused": 5}, seen
+    assert seen == {"compiled": 8, "refused": 6}, seen
 
 
 def _chain(depth: int) -> str:

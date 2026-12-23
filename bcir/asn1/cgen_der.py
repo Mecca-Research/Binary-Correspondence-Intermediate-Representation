@@ -846,26 +846,13 @@ class DerEmitter(_Emitter):
         by_name = {m.name: m for m in c.members}
         return [by_name[comp.name] for comp in flat_components(c.asn1.components)]
 
-    def _brackets(self, c: CType, status: str) -> str:
-        """X.680 25.1 (schema.bracket_violation): a version bracket carried -- one of its
-        members present and not at its DEFAULT -- carries each of its mandatory members."""
-        out = []
-        for slot in self._slots(c):
-            mandatory = [m for m in slot if m.group_mandatory]
-            if not slot or not slot[0].in_group or not mandatory:
-                continue
-            carried = " || ".join(f"({self._present(m)})" for m in slot)
-            missing = " || ".join(f"!v->has_{m.field}" for m in mandatory)
-            out.append(f"  if (({carried}) && ({missing})) return {status};\n")
-        return "".join(out)
-
     def _static_tag(self, m: CMember) -> Tag | None:
         wrappers, inner = self._layers(m)
         return wrappers[0] if wrappers else inner
 
     def _der_enc_seq(self, c: CType) -> str:
         members = self._textual(c) if not c.is_set else list(c.members)
-        out = [self._brackets(c, "P_E_VALUE")]
+        out = [self._additions_held(c, "P_E_VALUE")]
         sort = False
         if c.is_set and len(members) > 1:
             keys = [self._static_tag(m) for m in members]
@@ -928,6 +915,14 @@ class DerEmitter(_Emitter):
         if m.kind.kind == "choice":
             return "(" + " || ".join(self._match(alt, var) for alt in m.kind.members) + ")"
         return "1"
+
+    def _shown(self, m: CMember, var: str) -> list[str]:
+        """That test for each tag member `m` shows apart: an untagged open type shows none."""
+        wrappers, inner = self._layers(m)
+        tag = wrappers[0] if wrappers else inner
+        if tag is None and m.kind.kind == "choice":
+            return [test for alt in m.kind.members for test in self._shown(alt, var)]
+        return [] if tag is None else [_is_test(var, tag)]
 
     def _dec_tlv(self, m: CMember, lv: str, var: str, *, matched: bool) -> str:
         """Member `m` read from the encoding `var` into `lv`: its outer tag checked unless the
@@ -1098,18 +1093,28 @@ class DerEmitter(_Emitter):
 
     # -- decoding: the constructed types' contents -----------------------------------------------
 
-    def _pass_later(self, trailing) -> str:
+    def _pass_later(self, before, trailing, told: bool) -> str:
         """Past a later version's additions, to the first encoding that one of the `trailing`
-        root members takes, up to the first of those that has to be there -- or to the end."""
+        root members takes, up to the first of those that has to be there -- or to the end. The
+        first addition has no tag of the OPTIONAL and DEFAULT members just `before` it (X.680
+        25.6): with one, it is that member out of its place, or there twice. `told`, `x_later`
+        says that there was an addition."""
         ahead = "more == P_OK"
         for m in trailing:
             ahead += f" && !({self._match(m, 'c')})"
             if not (m.optional or m.default):
                 break
-        return (
+        run = []
+        for m in reversed(before):
+            if m.mandatory or not (m.optional or m.default):
+                break
+            run += self._shown(m, "c")
+        misplaced = f"  if ({ahead} && ({' || '.join(run)})) return P_E_MALFORMED;\n" if run else ""
+        return misplaced + (
             f"  while ({ahead}) {{\n"
             "    int later = P_ber_later(b, &c);\n    if (later != P_OK) return later;\n"
-            "    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n"
+            + ("    x_later = 1u;\n" if told else "")
+            + "    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n"
         )
 
     def _der_dec_seq(self, c: CType) -> str:
@@ -1117,6 +1122,9 @@ class DerEmitter(_Emitter):
             "  bcir_asn1_tlv c;\n  int more;\n",
             "  if (!t->constructed) return P_E_MALFORMED;\n",
         ]
+        told = self._passes_later(c)
+        if told:
+            out.append("  unsigned x_later = 0u;\n")
         out.append("  more = P_ber_first(b, t, &c);\n  if (more > 0) return more;\n")
         if c.is_set:  # 8.11: by tag, in any order, each at most once
             seen = [f"s{i}" for i in range(len(c.members))]
@@ -1145,7 +1153,7 @@ class DerEmitter(_Emitter):
             later = insertion_point(c.asn1) if c.extensible else -1
             for at, m in enumerate(members):
                 if at == later:
-                    out.append(self._pass_later(members[at:]))
+                    out.append(self._pass_later(members[:at], members[at:], told))
                 out.append(
                     f"  if (more == P_OK && {self._match(m, 'c')}) {{\n"
                     + _indent(self._found(m, "c"))
@@ -1155,10 +1163,10 @@ class DerEmitter(_Emitter):
                     + "  }\n"
                 )
             if later == len(members):
-                out.append(self._pass_later(()))
+                out.append(self._pass_later(members, (), told))
             else:
                 out.append("  if (more == P_OK) return P_E_MALFORMED; /* no member takes it */\n")
-        out.append(self._brackets(c, "P_E_MALFORMED"))
+        out.append(self._additions_held(c, "P_E_MALFORMED", later="x_later" if told else None))
         out += [
             f"  v->{m.field}_sel = 0u; /* the TLV's octets, unresolved */\n"
             for m in c.members

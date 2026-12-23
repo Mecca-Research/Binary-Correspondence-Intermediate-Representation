@@ -286,8 +286,8 @@
       "label": "IF4-T4 cgen encoding a SET's components in textual order",
       "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
       "path": "bcir/asn1/cgen.py",
-      "old": "            for comp in _ordered(kind):\n",
-      "new": "            for comp in kind.components:\n"
+      "old": "            members = kind.components if isinstance(kind, Sequence) else sum(split_root(kind), ())\n",
+      "new": "            members = kind.components\n"
     },
     {
       "label": "IF4-T5 cgen defining a codec once per root, not per type",
@@ -363,7 +363,7 @@
       "label": "IF4-R6 a BMPString carrying an astral character",
       "expects": "test_every_rail_holds_a_string_to_one_repertoire",
       "path": "bcir/asn1/values.py",
-      "old": "        return code <= 0xFFFF\n",
+      "old": "        return code <= 0xFFFD\n",
       "new": "        return code <= 0x10FFFF\n"
     },
     {
@@ -676,8 +676,8 @@
     },
     {
       "label": "IF4-X5 cgen refusing an addition a newer version added",
-      "old": "                \"  default: break; /* an addition a newer version added: skipped */\\n  }\\n\"\n",
-      "new": "                \"  default: return P_E_MALFORMED;\\n  }\\n\"\n",
+      "old": "                f\"  default: {later}break; /* an addition a newer version added: skipped */\\n  }}\\n\"\n",
+      "new": "                f\"  default: return P_E_MALFORMED;\\n  }}\\n\"\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },

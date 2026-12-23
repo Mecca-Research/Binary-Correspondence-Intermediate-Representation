@@ -44,7 +44,7 @@ from bcir.asn1.codec import Asn1Error, RelativeOid, Strictness, from_tlv
 from bcir.asn1.generate import random_value
 from bcir.asn1.tlv import decode_one
 from bcir.asn1.values import BitString, decode_real, encode_real
-from bcir.frontends.asn1 import compile_module
+from bcir.frontends.asn1 import Asn1SemanticError, compile_module
 
 U, A = per.PerVariant.UNALIGNED, per.PerVariant.ALIGNED
 COER, BOER = oer.OerRules.CANONICAL, oer.OerRules.BASIC
@@ -88,7 +88,7 @@ def _types() -> dict:
 def _refused(fn, what: str) -> str:
     try:
         result = fn()
-    except Asn1Error as exc:
+    except (Asn1Error, Asn1SemanticError) as exc:
         return str(exc)
     raise AssertionError(f"{what}: accepted, returning {result!r}")
 
@@ -230,7 +230,6 @@ N ::= REAL (WITH COMPONENTS { mantissa (0..100), base (2), exponent (-3..3) })
 U ::= REAL
 I ::= U (WITH COMPONENTS { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
 B ::= REAL (WITH COMPONENTS { mantissa (-16777215..16777215), base (10), exponent (-149..104) })
-Q ::= INTEGER (WITH COMPONENTS { mantissa (1..2), base (2) })
 W ::= REAL (WITH COMPONENTS { base (2) })
 END"""
 
@@ -240,14 +239,19 @@ def test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer():
     mantissa and exponent within binary32's (or binary64's) bounds is four (eight) octets of IEEE
     754 in network order, as asn1c sends it. The parser used to consume every inner subtype
     constraint unmodelled, and so sent such a value as a length and X.690 contents. Through a
-    reference too; not with base 10, whose values are no IEEE form's, and not on an INTEGER."""
+    reference too; not with base 10, whose values are no IEEE form's; and on an INTEGER, which has
+    no components, it is no constraint at all (X.680 51.8.5)."""
     from bcir.asn1.constraints import RealComponents, ieee_width, real_components_admit
 
     types = compile_module(_IEEE_MODULE, "ieee.asn1").module.types
-    assert [ieee_width(getattr(types[n], "constraint", None)) for n in "FDNUIBQ"] == [
-        4, 8, 4, None, 4, None, None
+    assert [ieee_width(getattr(types[n], "constraint", None)) for n in "FDNUIB"] == [
+        4, 8, 4, None, 4, None
     ]  # fmt: skip
-    assert isinstance(types["F"].constraint, RealComponents) and types["Q"].constraint is None
+    assert isinstance(types["F"].constraint, RealComponents)
+    on_an_integer = _IEEE_MODULE.replace("W ::= REAL", "W ::= INTEGER")
+    assert "51.8.5" in _refused(
+        lambda: compile_module(on_an_integer, "q.asn1"), "an INTEGER's base"
+    )
     for value, f32 in ((0.5, "3f000000"), (-1.5, "bfc00000"), (2.0**-149, "00000001")):
         assert oer.encode_oer(types["F"], value).hex() == f32
         assert oer.decode_oer(types["F"], bytes.fromhex(f32)) == value
@@ -1048,10 +1052,11 @@ def test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_
 
 def test_every_rail_holds_a_string_to_one_repertoire():
     """`values.char_admitted`, one predicate for DER, OER and PER: VisibleString is 32..126 (the
-    X.690 rail held it to 0..127, so DER carried `\\x01` PER refused); BMPString is U+0000..U+FFFF
-    (DER carried an astral character through a UTF-16 surrogate pair PER refused); no surrogate is
-    a character (PER read U+D800 into a BMPString and a UniversalString, values no other rail can
-    encode); and a UniversalString code past U+10FFFF is refused, where PER raised ValueError."""
+    X.690 rail held it to 0..127, so DER carried `\\x01` PER refused); BMPString is U+0000..U+FFFD
+    (DER carried an astral character through a UTF-16 surrogate pair PER refused, and X.680 41.15
+    leaves U+FFFE and U+FFFF out); no surrogate is a character (PER read U+D800 into a BMPString
+    and a UniversalString, values no other rail can encode); and a UniversalString code past
+    U+10FFFF is refused, where PER raised ValueError."""
     from bcir.asn1.codec import Strictness, encode_tlv
     from bcir.asn1.schema import Primitive
     from bcir.asn1.tags import Universal
@@ -1060,8 +1065,13 @@ def test_every_rail_holds_a_string_to_one_repertoire():
     visible = Primitive(Universal.VISIBLE_STRING, "V")
     bmp = Primitive(Universal.BMP_STRING, "B")
     universal = Primitive(Universal.UNIVERSAL_STRING, "U")
-    for kind, bad, good in ((visible, "a\x01", "a~"), (bmp, "\U0001f600", "hé￿"),
-                            (universal, "\ud800", "\U0001f600")):  # fmt: skip
+    for kind, bad, good in (
+        (visible, "a\x01", "a~"),
+        (bmp, "\U0001f600", "hé\ufffd"),
+        (bmp, "hé\uffff", "\ue000"),
+        (bmp, "\ufffe", "\ud7ff"),
+        (universal, "\ud800", "\U0001f600"),
+    ):
         for rule, encode in (
             ("DER", lambda k, v: encode_tlv(k.encode(v))),
             ("COER", lambda k, v: oer.encode_oer(k, v, rules=COER)),
@@ -1069,8 +1079,9 @@ def test_every_rail_holds_a_string_to_one_repertoire():
         ):
             _refused(lambda e=encode, k=kind, b=bad: e(k, b), f"{rule} {kind.name} {bad!r}")
             encode(kind, good)
-    # DER's decoder holds the same set: an astral character in two BMP units, a control in Visible
-    for kind, octets in ((bmp, "1e04d83dde00"), (visible, "1a026101")):
+    # DER's decoder holds the same set: an astral character in two BMP units, the last BMP code, a
+    # control in Visible
+    for kind, octets in ((bmp, "1e04d83dde00"), (bmp, "1e02ffff"), (visible, "1a026101")):
         _refused(
             lambda k=kind, o=octets: k.decode(
                 decode_one(bytes.fromhex(o)), strictness=Strictness.BER
@@ -1079,6 +1090,7 @@ def test_every_rail_holds_a_string_to_one_repertoire():
         )
     for kind, code, width in (
         (bmp, 0xD800, 16),
+        (bmp, 0xFFFE, 16),
         (universal, 0xD800, 32),
         (universal, 0x110000, 32),
     ):
@@ -1108,7 +1120,8 @@ _STR_DAMAGE = (
     ("IA5String", [b"\x7f", b"\x80"], ["0180"]),
     ("VisibleString", [b" ~", b"\x1f", b"\x7f"], ["017f"]),
     ("VisibleString (SIZE (1)) (FROM (\"A\"..\"F\"))", [b"F", b"G"], ["c0", "a0", "e0"]),
-    ("BMPString", [b"\x00\xe9", b"\xd8\x00", b"\x00", b"\xff\xff"], ["01d800"]),
+    ("BMPString", [b"\x00\xe9", b"\xd8\x00", b"\x00", b"\xff\xfd", b"\xff\xfe", b"\xff\xff"],
+                  ["01d800", "01ffff"]),
     ("UniversalString", [b"\x00\x01\xf6\x00", b"\x00\x11\x00\x00", b"\x00\x00\xdf\xff", b"\x00\x00\x00"], []),
     ("UTF8String", [b"\xf0\x9f\x98\x80", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe2\x82"], []),
     ("UTCTime", [b"991231235959Z", b"9912312359Z", b"991331235959Z", b"991231235960Z", b"991231235959+0100"], []),
@@ -1131,7 +1144,7 @@ def test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_read
 
     kind = compile_module(_STR_SRC, "t.asn1").module.types["S"]
     values = [
-        {"n": "0 9", "p": "Az09 '()+,-./:=?", "i": "abc", "v": "", "w": "FA", "b": "hé￿",
+        {"n": "0 9", "p": "Az09 '()+,-./:=?", "i": "abc", "v": "", "w": "FA", "b": "hé\ufffd",
          "u": "\U0001f600x", "t": "€\U0010ffff", "g": "", "utc": "991231235959Z",
          "gen": "20241231235959.125Z", "l": ["", "\x00\x7f"]},
         {"n": "1", "p": "", "i": "\x00\x01\x7f", "v": "ABCDEF" * 30, "w": "AA", "b": "",
@@ -1663,7 +1676,8 @@ END
 _EXT_ES = (
     {"a": 1, "z": True}, {"a": 1, "b": True, "z": False},
     {"a": 1, "b": True, "c": b"xy", "d": 3, "e": "é", "f": 4, "g": 7, "z": True},
-    {"a": 1, "d": 5, "z": True}, {"a": 2, "g": 99, "f": 9, "d": 0, "z": True},
+    {"a": 1, "b": False, "d": 5, "z": True},
+    {"a": 2, "b": True, "g": 99, "f": 9, "d": 0, "z": True},
 )  # fmt: skip
 _EXT_CS = (("x", 3), ("w", b"ab"), ("v", {"q": True}), ("y", False))
 

@@ -1351,32 +1351,71 @@ together, is the question a verifier asks (`Extensible.known`), never an encoder
 (`Extensible.permits` admits every value of the parent type). Serial application drops both
 halves (X.680 §50.11, `without_extension`).
 
-**An extension addition may be absent, mandatory or not.** A value of `SEQUENCE { a INTEGER,
-..., b INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and
-X.696 §16.4 give each extension addition its own presence bit, so PER and OER carry that
-absence, and every rule now carries the same value set, encoding and decoding alike:
+**Which extension additions a value may have.** A value of `SEQUENCE { a INTEGER, ..., b
+INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and X.696
+§16.4 give each extension addition its own presence bit, so PER and OER carry that absence, and
+every rule carries the same value set, encoding and decoding alike. One predicate says which
+additions may be absent together, `schema.additions_violation`, and every encoder and decoder
+asks it, the generated C included:
 
-- the typed BER/DER rail, JER and XER encode only what is present and read a value without the
-  addition (X.690 §8.9, X.697 §27, and for XER the XML value notation of X.680 §25.20);
-- each addition is judged on its own, as its presence bit is: `{a, c}` for
-  `SEQUENCE { a, ..., b INTEGER, c INTEGER OPTIONAL }` keeps `c` without the mandatory `b`
-  before it;
-- a version bracket is one addition, absent whole or present with its mandatory members
-  (X.691 §19.9; `schema.bracket_violation`);
-- a mandatory root component stays mandatory on every rule.
+- an addition to a SEQUENCE is there only with every mandatory one before it (X.680 §25.15).
+  `{a 1, c 3}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER }` is a value of no version,
+  and the rule on distinct tags counts on that (§25.6.3): BER would read its octets back as
+  `{a 1, b 3}`;
+- an addition to a SET is judged on its own (§27.4);
+- a version bracket is there with its mandatory members or not at all (§25.13);
+- an addition at its DEFAULT counts as absent, and an absent one with a DEFAULT is read as that
+  value on every rule, in a bracket left out whole too (§25.12);
+- a mandatory root component stays mandatory.
 
-One predicate decides it, `schema.may_be_absent`, read through `schema.flat_components`. In the
-flattened view, an addition that is mandatory as written becomes an OPTIONAL stand-in that
-leads back to the component itself (`Component.origin`), so JER's encoding instructions still
-reach it. Refusing such a value at encode time was the alternative, and it is refused for the
-constraints' reason: a relay that decoded an earlier version's value from a PER or OER peer
-must re-encode it under DER, JER or XER.
+`schema.may_be_absent` answers for one component and is read through `schema.flat_components`.
+In the flattened view, an addition that is mandatory as written becomes an OPTIONAL stand-in
+that leads back to the component itself (`Component.origin`), so JER's encoding instructions
+still reach it. Refusing at encode time every value without a mandatory addition was the
+alternative, and it is refused for the constraints' reason: a relay that decoded an earlier
+version's value from a PER or OER peer must re-encode it under DER, JER or XER.
 
-The independent codecs agree on the decoders. pycrate 0.8.1 takes this posture on every rule,
-and asn1tools 0.169.0 decodes it on every rule and encodes it under BER, DER, PER and OER.
-asn1tools differs in two places: its JER and XER encoders refuse the value, and its binary
-encoders silently drop an addition that follows an absent mandatory one, a loss BCIR does not
-copy.
+pycrate 0.8.1 reads and writes such a value on every rule. asn1tools 0.169.0 decodes it on every
+rule and encodes it under BER, DER, PER and OER; its JER and XER encoders refuse it, and its
+binary encoders silently drop an addition that follows an absent mandatory one, where BCIR
+refuses the value.
+
+**An addition of a later version is passed over only where one can stand.** In a SEQUENCE that is
+the insertion point, after the last addition this version names and before a second root
+(`schema.insertion_point`); in a SET it is anywhere. Any other element this version does not know
+is refused as out of place. Two rules make the reading certain. The first addition a later version
+adds after a run of OPTIONAL or DEFAULT components shares no tag with that run (X.680 §25.6,
+§52.7), so an element with such a tag is a component of this version out of place. And under DER an
+addition passed over must itself be DER.
+
+**A SET's components and a CHOICE's alternatives.** Canonical PER and OER send a SET's components,
+and number a CHOICE's alternatives, by the tags of the extension root alone (X.680 §8.6); the
+additions keep the order they were added in, a version bracket in its place (X.691 §21, §23.2;
+X.696 §18.2). An untagged CHOICE ranks by the smallest tag of its own extension root. One function
+gives every rail that order, `schema.split_root`. asn1c numbers alternatives the same way;
+asn1tools, pycrate and Erlang/OTP number a CHOICE's root as it is written, which X.691 §23.2 does
+not allow.
+
+**What a module is held to.** The front end is held to X.680 (02/2021) clause by clause:
+`bcir/tests/asn1_x680_rules.py` has a module for each rule it checks, with the words of the
+refusal, and the Python front end and its C++ twin (`runtime/cpp/`) answer every one alike. The
+same table lists what is declared instead of checked, in two parts.
+
+- **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
+  (§16.2), `CONTAINING` as a value (§22.9, §23.3), encoding instructions and control sections other
+  than tags (§31.3, §54), an inner constraint on EMBEDDED PDV (§36.5), and a type taken from an
+  object (X.681 §15).
+- **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
+  modules write); an inner type constraint's component names, their order and their presence words
+  (§51.8); an exception specification without an extension marker (§49.6); a value or DEFAULT
+  outside its type's constraint (§51.2); an enumeration item's number in a constraint that should
+  name the item.
+
+Imports are resolved by the module's object identifier first and then by its name. Three spellings
+real modules use are read although X.680 asks for more: an identifier left out of the
+`SymbolsFromModule` (§13.12; 3GPP's S1AP), a listed symbol its module does not have, refused only
+where it is used (RFC 5911), and a symbol no list names that exactly one imported module assigns
+(RFC 6960).
 
 ### 17.4 X.692 ECN — all three parts
 

@@ -1,0 +1,289 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_extension_additions:test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_holds_a_sequences_additions_to_the_ones_before_them",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_holds_a_brackets_additions_to_the_ones_before_them",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_holds_a_sets_additions_to_the_ones_before_them",
+  "bcir.tests.test_asn1_extension_additions:test_an_older_version_reads_a_newer_ones_values_and_the_reverse",
+  "bcir.tests.test_asn1_extension_additions:test_an_unknown_addition_stands_where_additions_do",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_passes_over_an_unknown_addition_where_it_stands",
+  "bcir.tests.test_asn1_extension_additions:test_the_first_unknown_addition_is_told_from_the_optional_run_before_it",
+  "bcir.tests.test_asn1_extension_additions:test_an_unknown_member_of_a_text_encoding",
+  "bcir.tests.test_asn1_extension_additions:test_an_unknown_alternative_or_item_is_told_by_name",
+  "bcir.tests.test_asn1_extension_additions:test_the_root_is_sorted_and_the_additions_are_not",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_keeps_the_same_order",
+  "bcir.tests.test_asn1_extension_additions:test_what_a_decoder_passes_over_is_no_part_of_the_type"
+ ],
+ "faults": [
+  {
+   "label": "EA-1 an addition held to no addition before it",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if lacking is None and isinstance(kind, Sequence):\n            lacking = missing",
+   "new": "        if False:\n            lacking = missing"
+  },
+  {
+   "label": "EA-2 a SET's additions held to the ones before them",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if lacking is None and isinstance(kind, Sequence):",
+   "new": "        if lacking is None:"
+  },
+  {
+   "label": "EA-3 a later version's addition held to none this one names",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if later and lacking is not None:",
+   "new": "    if False:"
+  },
+  {
+   "label": "EA-4 an addition at its DEFAULT taken to be there",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "                if member.name not in value or holds_default(member, value[member.name]):",
+   "new": "                if member.name not in value:"
+  },
+  {
+   "label": "EA-5 the BER decoder of a SEQUENCE that asks nothing",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "        violation = additions_violation(self, out, later=known > 0)",
+   "new": "        violation = None"
+  },
+  {
+   "label": "EA-6 the BER decoder of a SET that asks nothing",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/schema.py",
+   "old": "        violation = additions_violation(self, out)\n        if violation:\n            raise Asn1Error(violation, tlv.offset)\n        return out\n\n\n@dataclass(repr=False)\n",
+   "new": "        return out\n\n\n@dataclass(repr=False)\n"
+  },
+  {
+   "label": "EA-7 the PER decoder silent on a later version's addition",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/per.py",
+   "old": "    violation = additions_violation(kind, out, later)",
+   "new": "    violation = additions_violation(kind, out)"
+  },
+  {
+   "label": "EA-8 the PER encoder that asks nothing",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/per.py",
+   "old": "    violation = additions_violation(kind, value)",
+   "new": "    violation = None"
+  },
+  {
+   "label": "EA-9 the OER decoder silent on a later version's addition",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/oer.py",
+   "old": "    violation = additions_violation(kind, out, later)",
+   "new": "    violation = additions_violation(kind, out)"
+  },
+  {
+   "label": "EA-10 the OER encoder that asks nothing",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/oer.py",
+   "old": "    violation = additions_violation(kind, value)",
+   "new": "    violation = None"
+  },
+  {
+   "label": "EA-11 the JER decoder silent on a later version's addition",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/jer.py",
+   "old": "    violation = additions_violation(kind, out, passed)",
+   "new": "    violation = additions_violation(kind, out)"
+  },
+  {
+   "label": "EA-12 the XER decoder silent on a later version's addition",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/xer.py",
+   "old": "    violation = additions_violation(kind, out, passed)",
+   "new": "    violation = additions_violation(kind, out)"
+  },
+  {
+   "label": "EA-13 the GSER encoder that asks nothing",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/gser.py",
+   "old": "        violation = schema.additions_violation(kind, value)",
+   "new": "        violation = None"
+  },
+  {
+   "label": "EA-14 the GSER decoder that asks nothing",
+   "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/gser.py",
+   "old": "        violation = schema.additions_violation(kind, out)",
+   "new": "        violation = None"
+  },
+  {
+   "label": "EA-15 a generated decoder silent on a later version's addition",
+   "expects": "test_the_generated_codec_holds_a_sequences_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return c.extensible and not c.is_set and any(m.mandatory for m in c.members)",
+   "new": "        return False"
+  },
+  {
+   "label": "EA-16 a generated SET's bracket without its mandatory members",
+   "expects": "test_the_generated_codec_holds_a_sets_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if c.is_set:\n                if own:",
+   "new": "            if c.is_set:\n                if False:"
+  },
+  {
+   "label": "EA-17 a generated SEQUENCE's bracket without its mandatory members",
+   "expects": "test_the_generated_codec_holds_a_brackets_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if own:\n                there.append(here)\n            if missing",
+   "new": "            if missing"
+  },
+  {
+   "label": "EA-18 a generated check that forgets the additions after the last it asked of",
+   "expects": "test_the_generated_codec_holds_a_brackets_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                held = ([\"x_on\"] if out else []) + there",
+   "new": "                held = there"
+  },
+  {
+   "label": "EA-19 a generated BER decoder that asks nothing",
+   "expects": "test_the_generated_codec_holds_a_sequences_additions_to_the_ones_before_them",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        out.append(self._additions_held(c, \"P_E_MALFORMED\", later=\"x_later\" if told else None))",
+   "new": "        pass"
+  },
+  {
+   "label": "EA-20 unknown additions looked for before the ones this version names",
+   "expects": "test_an_unknown_addition_stands_where_additions_do",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if flat[at - 1].extension:\n            return at",
+   "new": "        if False:\n            return at"
+  },
+  {
+   "label": "EA-21 unknown additions looked for after the second root",
+   "expects": "test_an_unknown_addition_stands_where_additions_do",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return len(flat) - kind.trailing\n",
+   "new": "    return len(flat)\n"
+  },
+  {
+   "label": "EA-22 an unknown addition of no DER encoding taken under DER",
+   "expects": "test_an_unknown_addition_stands_where_additions_do",
+   "path": "bcir/asn1/schema.py",
+   "old": "        _hold_later(child, strictness)\n        index += 1",
+   "new": "        index += 1"
+  },
+  {
+   "label": "EA-23 a SET's component there twice taken for an unknown addition",
+   "expects": "test_an_unknown_addition_stands_where_additions_do",
+   "path": "bcir/asn1/schema.py",
+   "old": "            twice = [child for child in remaining if any(_matches_any(child, c) for c in flat)]",
+   "new": "            twice = []"
+  },
+  {
+   "label": "EA-24 a component out of its place taken for an unknown addition",
+   "expects": "test_the_first_unknown_addition_is_told_from_the_optional_run_before_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        for comp in reversed(flat[:at]) if index == first else ():",
+   "new": "        for comp in ():"
+  },
+  {
+   "label": "EA-25 a generated decoder that takes a component out of its place for an unknown addition",
+   "expects": "test_the_first_unknown_addition_is_told_from_the_optional_run_before_it",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            if m.mandatory or not (m.optional or m.default):\n                break\n            run += self._shown(m, \"c\")",
+   "new": "            break"
+  },
+  {
+   "label": "EA-26 a generated decoder that knows no additions before the second root",
+   "expects": "test_the_generated_codec_passes_over_an_unknown_addition_where_it_stands",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "                if at == later:\n                    out.append(self._pass_later(members[:at], members[at:], told))\n",
+   "new": ""
+  },
+  {
+   "label": "EA-27 a generated SET that takes no unknown addition",
+   "expects": "test_the_generated_codec_passes_over_an_unknown_addition_where_it_stands",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "                    if c.extensible\n                    else \"      return P_E_MALFORMED;",
+   "new": "                    if False\n                    else \"      return P_E_MALFORMED;"
+  },
+  {
+   "label": "EA-28 canonical JER with the unknown members at the end",
+   "expects": "test_an_unknown_member_of_a_text_encoding",
+   "path": "bcir/asn1/jer.py",
+   "old": "        later = insertion_point(kind) - 0.5 if kind.extensible else None",
+   "new": "        later = len(by_name) if kind.extensible else None"
+  },
+  {
+   "label": "EA-29 an unknown element of a SEQUENCE at its end",
+   "expects": "test_an_unknown_member_of_a_text_encoding",
+   "path": "bcir/asn1/xer.py",
+   "old": "    later = len(components) if isinstance(kind, Set) else insertion_point(kind)",
+   "new": "    later = len(components)"
+  },
+  {
+   "label": "EA-30 an XER SET read in one order",
+   "expects": "test_an_unknown_member_of_a_text_encoding",
+   "path": "bcir/asn1/xer.py",
+   "old": "    unordered = isinstance(kind, Set) and rules is XerRules.BASIC",
+   "new": "    unordered = False"
+  },
+  {
+   "label": "EA-31 PER leaves an absent addition's DEFAULT out",
+   "expects": "test_an_older_version_reads_a_newer_ones_values_and_the_reverse",
+   "path": "bcir/asn1/per.py",
+   "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    violation = additions_violation(kind, out, later)",
+   "new": "    violation = additions_violation(kind, out, later)"
+  },
+  {
+   "label": "EA-32 a SET's and a CHOICE's root as written",
+   "expects": "test_the_root_is_sorted_and_the_additions_are_not",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not isinstance(kind, Sequence):\n        root.sort(key=canonical_rank)",
+   "new": "    if False:\n        root.sort(key=canonical_rank)"
+  },
+  {
+   "label": "EA-33 a SET's brackets before its other additions",
+   "expects": "test_the_root_is_sorted_and_the_additions_are_not",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return tuple(root), tuple(c for c in members if c.extension)",
+   "new": "    return tuple(root), tuple(\n        sorted((c for c in members if c.extension), key=lambda c: (c.group is None, c.name))\n    )"
+  },
+  {
+   "label": "EA-34 an untagged CHOICE ranked by its additions too",
+   "expects": "test_the_root_is_sorted_and_the_additions_are_not",
+   "path": "bcir/asn1/schema.py",
+   "old": "        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives if not alt.extension\n",
+   "new": "        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives\n"
+  },
+  {
+   "label": "EA-35 an enumeration item of a later version refused where its number is carried",
+   "expects": "test_an_unknown_alternative_or_item_is_told_by_name",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if kind.enum_extensible or not kind.enumeration:\n        return None",
+   "new": "    if not kind.enumeration:\n        return None"
+  },
+  {
+   "label": "EA-36 every type shown with its count of components after a second marker",
+   "expects": "test_what_a_decoder_passes_over_is_no_part_of_the_type",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if getattr(self, \"trailing\", 0):",
+   "new": "        if hasattr(self, \"trailing\"):"
+  },
+  {
+   "label": "EA-37 a generated SET's root as written",
+   "expects": "test_the_generated_codec_keeps_the_same_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            members = kind.components if isinstance(kind, Sequence) else sum(split_root(kind), ())",
+   "new": "            members = kind.components if isinstance(kind, Sequence) else sorted(kind.components, key=lambda m: m.extension)"
+  },
+  {
+   "label": "EA-38 a generated CHOICE's index as written",
+   "expects": "test_the_generated_codec_keeps_the_same_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        root, ext = split_root(c.asn1)\n",
+   "new": "        root, ext = split_root(c.asn1)\n        root = [m for m in c.asn1.alternatives if not m.extension]\n"
+  }
+ ]
+}

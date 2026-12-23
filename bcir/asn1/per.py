@@ -56,6 +56,7 @@ from .schema import (
     Set,
     SetOf,
     addition_defaults,
+    additions_violation,
     choice_parts,
     flat_components,
     holds_default,
@@ -65,6 +66,7 @@ from .schema import (
     through,
     unknown_components,
     settled_bits,
+    split_root,
 )
 from .per_time import TIME_ENCODINGS, time_components, time_text
 from .tags import Tag, Universal
@@ -1372,45 +1374,6 @@ _OTHER_STRINGS = frozenset(
 )
 
 
-def _root_components(kind) -> tuple[Component, ...]:
-    """The root component list, in the order PER encodes it.
-
-    SEQUENCE/SET name the list `components`; CHOICE names it `alternatives`. §21 makes a
-    SET encode "as if it had been declared a sequence type" once its root is sorted into
-    the X.680 §8.6 canonical tag order, and §23.2 orders CHOICE alternatives the same way
-    to assign the index -- which is the same rule OER's `_ordered` already implements for
-    X.696 §18.2, so it is imported rather than restated.
-    """
-    from .oer import _ordered
-
-    if isinstance(kind, Choice):
-        return _ordered_alternatives(kind)
-    if isinstance(kind, Set):
-        return _ordered(kind)
-    return tuple(kind.components)
-
-
-def _ordered_alternatives(kind: Choice) -> tuple[Component, ...]:
-    """§23.2: CHOICE indices follow the X.680 §8.6 canonical order of the alternatives."""
-
-    def key(comp: Component):
-        tag = comp.outer_tag()
-        if tag is None:  # §23.3: an untagged CHOICE
-            nested = comp.type.alternative_tags()  # takes its smallest tag
-            tag = min(nested, key=lambda t: (int(t.cls), t.number))
-        return (int(tag.cls), tag.number)
-
-    return tuple(sorted(kind.alternatives, key=key))
-
-
-def _split_root(kind) -> tuple[tuple[Component, ...], tuple[Component, ...]]:
-    """(extension root, extension additions) in encoding order (X.680 §25.1)."""
-    components = _root_components(kind)
-    root = tuple(c for c in components if not c.extension)
-    additions = tuple(c for c in components if c.extension)
-    return root, additions
-
-
 def _supplied(comp: Component, value: dict, rules: PerRules) -> bool:
     """Whether a component's encoding is present, applying the §19.5 DEFAULT rule."""
     if comp.group is not None:
@@ -1523,10 +1486,13 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
     """§19: an optional extension bit, the root presence bitmap, then the components."""
     if not isinstance(value, dict):
         raise Asn1Error(f"{kind.name}: expected a mapping")
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     unknown = unknown_components(flat_components(root + additions), value)
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown components {unknown}")
+    violation = additions_violation(kind, value)
+    if violation:
+        raise Asn1Error(violation)
 
     present_additions = [c for c in additions if _supplied(c, value, rules)]
     if kind.extensible:  # §19.1
@@ -1575,7 +1541,7 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
 
 
 def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     has_additions = bool(reader.get_bit()) if kind.extensible else False
     asked = [comp.name for comp in root if comp.optional or comp.has_default]
     present = dict(zip(asked, _decode_presence(reader, len(asked), kind.name)))
@@ -1602,12 +1568,14 @@ def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
                 f"DEFAULT ({comp.default!r}), but it was present in the encoding"
             )
         out[comp.name] = decoded
-    if has_additions:
-        _decode_additions(reader, additions, rules, out)
+    later = _decode_additions(reader, additions, rules, out) if has_additions else False
     # An addition the encoding leaves out -- the extension bit clear, its bitmap bit clear, or
     # a member of a bracket left out whole -- has its DEFAULT, as on every other rule.
     for name, default in addition_defaults(additions):
         out.setdefault(name, default)
+    violation = additions_violation(kind, out, later)
+    if violation:
+        raise Asn1Error(violation)
     for comp in flat_components(root + additions):  # X.682 10.19 under PER's own rules
         resolve_open_type(
             comp, out, lambda t, octets: _decode_complete(octets, t, reader.variant, rules)
@@ -1635,9 +1603,10 @@ def _decode_complete(octets: bytes, kind, variant: PerVariant, rules: PerRules):
     return value
 
 
-def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) -> None:
+def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) -> bool:
     """§19.7-19.9: the extension-addition bitmap, then each present addition's open-type
-    wrapper, decoded into `out` (a bracket's members flat)."""
+    wrapper, decoded into `out` (a bracket's members flat). Whether a later version's addition was
+    there, passed over."""
     flags = _decode_additions_present(reader)
     if rules is PerRules.CANONICAL and not any(flags):
         # §19.6 sets the extension bit only when an addition is present: a set bit over a
@@ -1691,6 +1660,7 @@ def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) 
             out.update(decoded)  # the bracket's members are flat
         else:
             out[comp.name] = decoded
+    return any(flags[len(additions) :])
 
 
 def _canonical_set_of_order(items: list, kind, variant: PerVariant, rules: PerRules) -> list:
@@ -1790,7 +1760,7 @@ def _require_set_of_order(kind, items: list, variant: PerVariant, rules: PerRule
 def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
     """§23: an index over the alternatives, then the chosen alternative's fields."""
     name, inner = choice_parts(kind, value)
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     for index, comp in enumerate(root):
         if comp.name == name:
             if kind.extensible:  # §23.5
@@ -1824,7 +1794,7 @@ def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
 
 
 def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     if kind.extensible and reader.get_bit():  # §23.8
         index = _decode_normally_small(reader)
         chunks: list[bytes] = []

@@ -160,7 +160,8 @@ class TypeReference(Constraint):
         raise Asn1Error(f"contained subtype {self.name!a} was never resolved")
 
     def __str__(self) -> str:
-        return f"({self.name})"
+        # §51.3.1: of the null type the word is written, for `(NULL)` is the single value.
+        return f"({'INCLUDES ' if self.name.split(' ')[0] == 'NULL' else ''}{self.name})"
 
 
 @dataclass(frozen=True)
@@ -892,8 +893,9 @@ def size_carrying(constraint: Constraint | None, count: int) -> int:
     return count
 
 
-def is_unsatisfiable(constraint: Constraint | None) -> bool:
-    """True when the constraint's value set is provably EMPTY.
+def is_unsatisfiable(constraint: Constraint | None, universal: int | None = None) -> bool:
+    """True when the constraint's value set is provably EMPTY, on the string type `universal` when
+    one is given, whose characters a permitted alphabet is made of.
 
     An empty value set is a static fault in the same family as two SET components sharing
     a tag: no value of the type can ever be written, so every use of it is dead. Verifier
@@ -904,6 +906,8 @@ def is_unsatisfiable(constraint: Constraint | None) -> bool:
     """
     if constraint is None:
         return False
+    if universal is not None and type_alphabet(universal, constraint) == frozenset():
+        return True
     if isinstance(constraint, Extensible):
         # The marker says later versions may add values, so the set is not empty even if
         # today's root admits nothing.
@@ -1165,23 +1169,27 @@ def closed_ends(
     return go(constraint, "value")
 
 
-def _named(constraint):
-    """Every integer `constraint` writes, in its root and its additions."""
+def written(constraint) -> tuple:
+    """Every value `constraint` writes, in its root and its additions: each single value, and each
+    end of a range but MIN and MAX. What a SIZE or a FROM within it writes is not its own."""
     if isinstance(constraint, SingleValue):
-        found = (constraint.value,)
-    elif isinstance(constraint, ValueRange):
-        found = (constraint.lower, constraint.upper)
-    elif isinstance(constraint, (Union, Intersection)):
-        found = (value for part in constraint.parts for value in _named(part))
+        return (constraint.value,)
+    if isinstance(constraint, ValueRange):
+        return tuple(end for end in (constraint.lower, constraint.upper) if end is not None)
+    if isinstance(constraint, (Union, Intersection)):
+        parts = constraint.parts
     elif isinstance(constraint, Extensible):
-        found = (
-            value for part in (constraint.root, constraint.additions) for value in _named(part)
-        )
+        parts = (constraint.root, constraint.additions)
     elif isinstance(constraint, Except):
-        found = (value for part in (constraint.base, constraint.excluded) for value in _named(part))
+        parts = (constraint.base, constraint.excluded)
     else:
-        found = ()
-    return (value for value in found if isinstance(value, int) and not isinstance(value, bool))
+        parts = ()
+    return tuple(value for part in parts for value in written(part))
+
+
+def _named(constraint) -> tuple[int, ...]:
+    """Every integer `constraint` writes."""
+    return tuple(value for value in written(constraint) if type(value) is int)
 
 
 def outside_root(parent: Constraint | None, later: Constraint | None):
@@ -1269,7 +1277,7 @@ def require_satisfiable(
             f"{where}: constraint {constraint} permits no value at all (X.680 49); a "
             f"type with an empty value set can never be encoded"
         )
-    if universal is not None and type_alphabet(universal, constraint) == frozenset():
+    if is_unsatisfiable(constraint, universal):
         raise Asn1Error(
             f"{where}: constraint {constraint} permits no character of {Universal(universal).name} "
             f"(X.680 51.7); a permitted alphabet is made of the parent type's characters"

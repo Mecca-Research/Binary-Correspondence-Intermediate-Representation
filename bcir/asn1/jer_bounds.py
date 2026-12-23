@@ -62,7 +62,7 @@ _NUMERIC = frozenset("0123456789 ")
 _RANGES = {
     Universal.IA5_STRING: (0x00, 0x7F),
     Universal.VISIBLE_STRING: (0x20, 0x7E),
-    Universal.BMP_STRING: (0x00, 0xFFFF),
+    Universal.BMP_STRING: (0x00, 0xFFFD),
     Universal.UNIVERSAL_STRING: (0x00, 0x10FFFF),
     Universal.UTF8_STRING: (0x00, 0x10FFFF),
 }

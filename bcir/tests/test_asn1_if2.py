@@ -241,7 +241,7 @@ def test_sequence_choice_open_type_and_object_values():
                       certHash OCTET STRING }
   Cap ::= SEQUENCE { capabilityID OBJECT IDENTIFIER, parameters ANY DEFINED BY capabilityID OPTIONAL }
   Ch ::= CHOICE { a INTEGER, b BOOLEAN }
-  WithChoice ::= SEQUENCE { c Ch DEFAULT b : TRUE, n INTEGER }
+  WithChoice ::= SEQUENCE { c Ch DEFAULT b : TRUE, n NULL }
 """
     )
     types = lowered.module.types
@@ -305,10 +305,19 @@ def test_named_bits_named_numbers_and_defined_object_identifier_components():
         lambda: _module("B ::= BIT STRING { a(0) }\nT ::= SEQUENCE { b B DEFAULT { z } }"),
         "'z' is no named bit of BIT STRING",
     )
-    _refused(
-        lambda: _module("v INTEGER ::= 3\nT ::= SEQUENCE { o OBJECT IDENTIFIER DEFAULT { v 1 } }"),
-        "not an object identifier",
-    )
+    # X.680 32.5: a component may also name an INTEGER value, which is its number
+    for v, words in (
+        ("3", "first object identifier component is 0, 1 or 2"),
+        ("-1", "v is no non-negative INTEGER value (X.680 32.4)"),
+    ):
+        _refused(
+            lambda v=v: _module(
+                f"v INTEGER ::= {v}\nT ::= SEQUENCE {{ o OBJECT IDENTIFIER DEFAULT {{ v 1 }} }}"
+            ),
+            words,
+        )
+    named = _module("v INTEGER ::= 2\nT ::= SEQUENCE { o OBJECT IDENTIFIER DEFAULT { v 1 } }")
+    assert tuple(named.module.types["T"].components[0].default) == (2, 1)
 
 
 # --- X.680: COMPONENTS OF, selection types, IMPORTS, 1988 restatements ------------------------------
@@ -354,11 +363,20 @@ def test_red_components_of_refusals():
     )
     _refused(
         lambda: _module(
-            "A ::= SEQUENCE { a [3] INTEGER }\nB ::= SEQUENCE { COMPONENTS OF A, b BOOLEAN }",
+            "B ::= SEQUENCE { b BOOLEAN, ..., [[ c NULL, COMPONENTS OF C ]] }\nC ::= SEQUENCE { ... }",
             "AUTOMATIC",
         ),
-        "automatic tagging",
+        "COMPONENTS OF C has no component to include (X.680 25.5)",
     )
+    # A tag in what COMPONENTS OF brings leaves automatic tagging on, and stays under the automatic
+    # one (X.680 25.4's NOTE, 25.10 e): `x` is `[1]` over `[7]`, as in the example of X.690 8.14
+    kept = _module(
+        "A ::= SEQUENCE { x [7] INTEGER, y [8] EXPLICIT BOOLEAN }\n"
+        "B ::= SEQUENCE { a INTEGER, COMPONENTS OF A }",
+        "AUTOMATIC",
+    )
+    octets = kept.module.encode("B", {"a": 5, "x": 6, "y": True}).hex()
+    assert octets == "300b800105810106a2030101ff", octets
 
 
 def test_components_of_a_type_another_module_wrote():
@@ -397,7 +415,7 @@ def test_selection_types_are_the_alternative_as_written():
 def test_imports_with_a_defined_value_and_a_selection_option():
     node = parse_module(
         "M DEFINITIONS ::= BEGIN IMPORTS A FROM X b, c FROM Y y D FROM Z { 1 2 } WITH SUCCESSORS"
-        " E FROM W WITH DESCENDANTS F FROM V v; T ::= INTEGER END",
+        " E FROM W w WITH DESCENDANTS F FROM V v; T ::= INTEGER END",
         "M",
     )
     shape = [(i.symbols, i.module, i.defined_value, i.selection) for i in node.imports]
@@ -405,7 +423,7 @@ def test_imports_with_a_defined_value_and_a_selection_option():
         (("A",), "X", None, None),
         (("b", "c"), "Y", "y", None),  # `y` is followed by neither `,` nor FROM: a DefinedValue
         (("D",), "Z", None, "SUCCESSORS"),
-        (("E",), "W", None, "DESCENDANTS"),
+        (("E",), "W", "w", "DESCENDANTS"),
         (("F",), "V", "v", None),
     ]
     assert parse_module(print_module(node), "M") == node  # every group, in one IMPORTS
@@ -505,12 +523,14 @@ def test_a_bit_or_hex_string_admits_only_x680_white_space():
     from bcir.frontends.asn1 import tokenize
 
     assert tokenize("v BIT STRING ::= '01 \t\n0'B", "m")[4].text == "010"
-    for space in ("\x1c", "\u2003", "\xa0"):  # a separator and two Unicode spaces: no X.680 space
+    assert tokenize("v BIT STRING ::= '01\xa00'B", "m")[4].text == "010"  # NO-BREAK SPACE is one
+    for space in ("\x1c", "\u2003", "\u202f"):  # a separator and two Unicode spaces that are not
         _refused(
             lambda space=space: tokenize(f"v BIT STRING ::= '01{space}0'B", "m"), "only 0 and 1"
         )
         _refused(
-            lambda space=space: tokenize(f"v OCTET STRING ::= 'A{space}B'H", "m"), "hexadecimal"
+            lambda space=space: tokenize(f"v OCTET STRING ::= 'A{space}B'H", "m"),
+            "only 0 to 9 and A to F",
         )
 
 
@@ -540,20 +560,19 @@ def _printed(text: str) -> str:
 
 
 def test_a_set_spec_part_keeps_the_parentheses_that_bind_it():
-    # X.680 46.1: `^` binds tighter than `|`, and an extensible spec is a whole ElementSetSpecs,
-    # so a part of either kind under a tighter operator keeps its parentheses
+    # X.680 50.1: `^` binds tighter than `|`, so a union under an intersection keeps its
+    # parentheses; and an extension marker belongs to a whole constraint, never to a part of one
     for written, printed in (
         ("((1 | 2) ^ 3)", "((1 | 2) ^ 3)"),
-        ("((1, ...) | 2)", "((1, ...) | 2)"),
-        ("(3 ^ (1, ..., 2))", "(3 ^ (1, ..., 2))"),
-        ("((1, ...), ...)", "((1, ...), ...)"),
-        ("(1, ..., (2, ...))", "(1, ..., (2, ...))"),
         ("(1 ^ 2 | 3)", "(1 ^ 2 | 3)"),
         ("((1 ^ 2) | (3 ^ 4), ..., (5 | 6))", "(1 ^ 2 | 3 ^ 4, ..., 5 | 6)"),
     ):
         text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
         assert f"T ::= INTEGER {printed}\n" in _printed(text), (written, _printed(text))
         _round_trips(text)
+    for written in ("((1, ...) | 2)", "(3 ^ (1, ..., 2))", "((1, ...), ...)", "(1, ..., (2, ...))"):
+        text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
+        _refused(lambda t=text: parse_module(t, "M"), "expected ')', found ','")
 
 
 def test_min_or_max_alone_is_refused():
@@ -577,7 +596,7 @@ def test_min_or_max_alone_is_refused():
         _refused(lambda t=text: parse_module(t, "M"), needle)
     _refused(
         lambda: parse_module("M DEFINITIONS ::= BEGIN\nT ::= INTEGER (ALL)\nEND\n", "M"),
-        "ALL is a subtype element only in ALL EXCEPT (X.680 50.8)",
+        "expected 'EXCEPT', found ')'",
     )
 
 
@@ -762,11 +781,15 @@ def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():
 
 
 def test_an_object_identifier_component_names_an_object_identifier_value():
-    """X.680 32.3: a defined value in an OBJECT IDENTIFIER is an OBJECT IDENTIFIER value (first) or a RELATIVE-OID
-    value. `int(a) for a in value` took a SEQUENCE OF INTEGER value, or a string of digits, as arcs."""
-    for value in ("x SEQUENCE OF INTEGER ::= { 1, 2 }", 'x IA5String ::= "12"'):
+    """X.680 32.3, 32.5, 32.6: a defined value in an OBJECT IDENTIFIER is an OBJECT IDENTIFIER value (first), a
+    RELATIVE-OID value or an INTEGER one, its number. `int(a) for a in value` took a SEQUENCE OF INTEGER value,
+    or a string of digits, as arcs."""
+    for value, kind in (
+        ("x SEQUENCE OF INTEGER ::= { 1, 2 }", "SEQUENCE OF or SET OF value"),
+        ('x IA5String ::= "12"', "character string"),
+    ):
         words = _refusal(f"{value}\nT ::= SEQUENCE {{ a OBJECT IDENTIFIER DEFAULT {{ x 3 }} }}")
-        assert "'x' is a value, but not an object identifier (X.680 32.3)" in words, words
+        assert f"'x' is a {kind}, which has no place there (X.680 32.5, 32.6)" in words, words
     lowered = _module(
         "base OBJECT IDENTIFIER ::= { 1 2 }\nrel RELATIVE-OID ::= { 7 8 }\n"
         "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { base rel 9 } }"
@@ -782,7 +805,7 @@ def test_a_schema_refusal_met_while_lowering_is_the_modules():
     from bcir.frontends.asn1.corpus import Module, census
 
     for body, words in (
-        ("C ::= CHOICE { a INTEGER, b INTEGER }", "alternatives share tag ['INTEGER']"),
+        ("C ::= CHOICE { a INTEGER, b INTEGER }", "'a' and 'b' share the tag INTEGER (X.680 29.3)"),
         ("T ::= INTEGER (10..1)", "permits no value at all"),
         ('T ::= INTEGER ("a".."z")', "bounds a value range by 'a'"),
     ):

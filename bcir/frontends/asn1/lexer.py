@@ -11,7 +11,9 @@ a module means:
 * **§12.2/§12.3 hyphens.** A typereference or identifier may contain a hyphen, but not
   two in a row (that would be a comment) and not as its last character. So
   `identified-organization` is one lexeme while `a-b` in `SIZE (a-b)` is not — the
-  decision needs one character of lookahead past the hyphen.
+  decision needs one character of lookahead past the hyphen. A NON-BREAKING HYPHEN in a
+  name is the same character as a HYPHEN-MINUS (§11.8), which text copied out of a typeset
+  document has.
 * **§12.8 numbers.** A leading zero is not permitted (`0` alone is, `01` is not), which
   is what keeps `0` unambiguous as an OID arc.
 
@@ -98,8 +100,14 @@ def _is_alnum(ch: str) -> bool:
 
 
 #: X.680 12.1.6: the white-space characters, and the only ones. `str.split()` and `isspace` also
-#: take the ASCII separators U+001C-U+001F and every Unicode space, none of which X.680 names.
-WHITESPACE = " \t\n\v\f\r"
+#: take the ASCII separators U+001C-U+001F and every other Unicode space, none of which X.680 names.
+WHITESPACE = " \t\n\v\f\r\u00a0"
+
+#: X.680 12.1.6: the characters that end a line, and so a `--` comment (12.6.3).
+_NEWLINE = "\n\v\f\r"
+
+#: X.680 11.8: HYPHEN-MINUS and NON-BREAKING HYPHEN, one character in every name.
+_HYPHEN = "-\u2011"
 
 
 def _is_digit(ch: str) -> bool:
@@ -114,11 +122,20 @@ def _is_digit(ch: str) -> bool:
 MAX_NUMBER = 4096
 
 #: X.680 12.9's realnumber past its integer part, where it is more than a number: a decimal point
-#: that is no part of `..`, digits after it, and an exponent.
+#: that is no part of `..`, digits after it, and an exponent. The exponent's sign is `-` alone:
+#: `+` is no character of ASN.1's (11.1 Table 2).
 _REAL_TAIL = re.compile(r"\.(?!\.)[0-9]*(?:[eE]-?[0-9]+)?|[eE]-?[0-9]+")
 
+#: X.680 12.9: a realnumber whose first digit is 0 is `0.`, or `0.` and a fractional part with a
+#: digit that is not zero: zero is `0`, never `0.0` or `0E5`.
+_ZERO_REAL = re.compile(r"0\.(?:[0-9]*[1-9][0-9]*(?:[eE]-?[0-9]+)?)?")
+
 #: A line end inside a cstring, with the white space around it: no part of the string (X.680 12.14).
-_LINE_END = re.compile(r"[ \t]*[\n\v\f\r][ \t\n\v\f\r]*")
+_LINE_END = re.compile(r"[ \t\u00a0]*[\n\v\f\r][ \t\n\v\f\r\u00a0]*")
+
+#: ISO/IEC 10646's control characters but the white space among them: no graphic symbol and no spacing
+#: character, which is what a cstring holds (X.680 12.14.1). A value has one by its cells (41.8).
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
 
 
 class Lexer:
@@ -154,10 +171,11 @@ class Lexer:
                 return
 
     def _skip_line_comment(self) -> None:
-        """§12.6.3: a `--` comment ends at the next `--` OR at the end of the line."""
+        """§12.6.3: a `--` comment ends at the next `--` OR at the end of the line, which any of
+        the four newline characters is (§12.1.6)."""
         self._advance(2)
         while self.pos < len(self.text):
-            if self.text[self.pos] == "\n":
+            if self.text[self.pos] in _NEWLINE:
                 return  # newline terminates, unconsumed
             if self.text.startswith("--", self.pos):
                 self._advance(2)  # explicit terminator
@@ -192,13 +210,21 @@ class Lexer:
         self._advance()
         while self.pos < len(self.text):
             ch = self.text[self.pos]
-            if _is_alnum(ch) or ch == "_":
+            if _is_alnum(ch):
                 self._advance()
-            elif ch == "-" and self.pos + 1 < len(self.text) and _is_alnum(self.text[self.pos + 1]):
+            elif (
+                ch in _HYPHEN
+                and self.pos + 1 < len(self.text)
+                and _is_alnum(self.text[self.pos + 1])
+            ):
                 self._advance(2)
             else:
                 break
-        text = self.text[start : self.pos]
+        if self.text.startswith("_", self.pos):
+            raise self._error(
+                "a name holds letters, digits and hyphens, and no '_' (X.680 12.2, 12.3)"
+            )
+        text = self.text[start : self.pos].replace("\u2011", "-")
         if text in RESERVED:
             return Token("reserved", text, line, col)
         kind = "typereference" if text[0].isupper() else "identifier"
@@ -223,6 +249,14 @@ class Lexer:
                 self.source,
             )
         if tail is not None:
+            if text[0] == "0" and _ZERO_REAL.fullmatch(text) is None:
+                raise Asn1SyntaxError(
+                    f"realnumber {text!a} starts with a zero that no fractional part with a digit "
+                    f"above 0 follows (X.680 12.9)",
+                    line,
+                    col,
+                    self.source,
+                )
             return Token("realnumber", text, line, col)
         if len(text) > 1 and text[0] == "0":
             raise Asn1SyntaxError(
@@ -248,13 +282,16 @@ class Lexer:
                     self._advance()
                     continue
                 break
+            if quote == '"' and _CONTROL.match(ch):
+                raise self._error(f"a cstring holds no control character, {ch!a} (X.680 12.14.1)")
             chunk.append(ch)
             self._advance()
         body = "".join(chunk)
         if quote == '"':
             return Token("cstring", _LINE_END.sub("", body), line, col)
-        # A `'...'` literal is bstring or hstring depending on the letter that follows.
-        suffix = self.text[self.pos : self.pos + 1].upper()
+        # A `'...'` literal is bstring or hstring depending on the letter that follows, an upper-case
+        # one, as an hstring's digits are: ASN.1 tells the two cases apart (X.680 11.6).
+        suffix = self.text[self.pos : self.pos + 1]
         stripped = "".join(c for c in body if c not in WHITESPACE)  # X.680 12.10, 12.12
         if suffix == "B":
             self._advance()
@@ -265,11 +302,14 @@ class Lexer:
             return Token("bstring", stripped, line, col)
         if suffix == "H":
             self._advance()
-            if any(c not in "0123456789ABCDEFabcdef" for c in stripped):
+            if any(c not in "0123456789ABCDEF" for c in stripped):
                 raise Asn1SyntaxError(
-                    "hstring must be hexadecimal (X.680 12.12)", line, col, self.source
+                    "hstring must contain only 0 to 9 and A to F (X.680 12.12)",
+                    line,
+                    col,
+                    self.source,
                 )
-            return Token("hstring", stripped.upper(), line, col)
+            return Token("hstring", stripped, line, col)
         raise Asn1SyntaxError(
             "a '...' literal must be followed by B or H (X.680 12.10/12.12)", line, col, self.source
         )

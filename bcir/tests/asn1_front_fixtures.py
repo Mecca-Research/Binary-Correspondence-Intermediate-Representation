@@ -39,7 +39,8 @@ CONSTRUCTS = (
     ("a signed zero is no number", H + "X ::= ENUMERATED { a(-0), b }\nEND"),
     (
         "names of other modules",
-        "M DEFINITIONS ::= BEGIN\nIMPORTS Ty, CLS, ob FROM N;\nA ::= SEQUENCE { a N.Ty DEFAULT 5, b [1] N.Ty }\n"
+        "M DEFINITIONS ::= BEGIN\nIMPORTS Ty, CLS, ob, top, low, P{}, Os, oid, arc, PSet{}, Se, Ch FROM N;\n"
+        "A ::= SEQUENCE { a N.Ty DEFAULT 5, b [1] N.Ty }\n"
         "B ::= INTEGER (N.top | N.low..N.top | 0..N.top)\nC ::= OCTET STRING (SIZE (N.top))\n"
         "D ::= INTEGER (N.Ty)\nE ::= N.P { N.Ty, INTEGER }\nF ::= P { N.top, N.Ty, n }\n"
         "G ::= SEQUENCE { i N.CLS.&id ({N.Os}), t N.CLS.&Type ({N.Os}{@i}), u CLS.&Type }\n"
@@ -70,11 +71,15 @@ CONSTRUCTS = (
     (
         "real numbers",
         H + "a REAL ::= 1.5\nb REAL ::= -1.5E3\nc REAL ::= 2E-3\nd REAL ::= -0\ne REAL ::= 1.\n"
-        "f REAL ::= 00.50e10\ng REAL ::= -3\nh REAL ::= PLUS-INFINITY\ni REAL ::= MINUS-INFINITY\n"
-        "j REAL ::= NOT-A-NUMBER\nk Ty ::= { 1.5, -0.0, 2.5 }\nl Ty ::= { a 1.5, b PLUS-INFINITY }\n"
+        "f REAL ::= 0.50e10\ng REAL ::= -3\nh REAL ::= PLUS-INFINITY\ni REAL ::= MINUS-INFINITY\n"
+        "j REAL ::= NOT-A-NUMBER\nk Ty ::= { 1.5, -0.05, 2.5, -0., 0.001E-7 }\nl Ty ::= { a 1.5, b PLUS-INFINITY }\n"
         "m BIG ::= 1.5\nT ::= P { 1.5, -2E3 }\nU ::= SEQUENCE { a REAL DEFAULT 1.5E-10 }\nEND",
     ),
     ("an exponent with a plus sign", H + "a REAL ::= 1.5E+3\nEND"),
+    ("a real zero with a fraction", H + "a REAL ::= 0.\nb REAL ::= 0.0\nEND"),
+    ("a real zero with an exponent", H + "a REAL ::= 0E5\nEND"),
+    ("a real of two leading zeros", H + "a REAL ::= 00.5\nEND"),
+    ("a real with no fraction before its exponent", H + "a REAL ::= 0.e5\nEND"),
     ("a number and two dots", H + "T ::= INTEGER (1..5)\nU ::= INTEGER (1 ..5)\nEND"),
     (
         "real numbers in a constraint",
@@ -90,9 +95,16 @@ CONSTRUCTS = (
     (
         "control characters in a constraint",
         H
-        + 'T ::= IA5String (FROM ("\x00".."\x1f" | "\t" | "\x7f"))\nU ::= UTF8String (FROM ("\x80".."\x9f"))\n'
-        'V ::= UTF8String (FROM ("\xa0".."\xff") | "\x01\x02")\nEND',
+        + 'T ::= IA5String (FROM ({0, 0}..{1, 15} | "\t" | {7, 15}))\nU ::= UTF8String (FROM ({0, 0, 0, 128}..{0, 0, '
+        '0, 159}))\nV ::= UTF8String (FROM ("\xa0".."\xff" | "a\tb") | "\t\xa0")\nEND',
     ),
+    ("a control character in a string", H + 'a Ty ::= "b\x01"\nEND'),
+    (
+        "a control character in a constraint's string",
+        H + 'T ::= IA5String (FROM ("\x00".."\x1f"))\nEND',
+    ),
+    ("DEL in a string", H + 'a Ty ::= "\n  \x7f"\nEND'),
+    ("a C1 control character in a string", H + 'a Ty ::= "\x9f"\nEND'),
     (
         "characters by their cells",
         H + "T ::= IA5String (FROM ({0, 10} | {4, 1}..{5, 10} | {2, 2}))\n"
@@ -111,7 +123,7 @@ CONSTRUCTS = (
         H
         + "T ::= INTEGER (0..255 ! 5)\nU ::= INTEGER (0..7, ... ! -5)\nV ::= INTEGER (0..7, ..., 8..9 ! err)\n"
         'W ::= INTEGER (0..7 ! IA5String : "bad")\nX ::= INTEGER (0..7 ! Mod.err)\n'
-        "Y ::= SEQUENCE { a INTEGER, ... ! 3, b NULL, ... ! INTEGER : 4 }\nZ ::= ENUMERATED { a, ... ! 1, b }\n"
+        "Y ::= SEQUENCE { a INTEGER, ... ! 3, b NULL, ..., c NULL }\nZ ::= ENUMERATED { a, ... ! INTEGER : 4, b }\n"
         "A ::= CHOICE { a INTEGER, ... ! e }\nB ::= OCTET STRING (CONTAINING INTEGER ! 1)\n"
         "C ::= OCTET STRING (CONSTRAINED BY { x } ! 2)\nD ::= INTEGER (SIZE (1 ! 2) | 4 ! 3)\nEND",
     ),
@@ -123,6 +135,10 @@ CONSTRUCTS = (
     ),
     ("an exception of a type without a value", H + "T ::= INTEGER (0..255 ! INTEGER)\nEND"),
     (
+        "an exception after a second marker",
+        H + "T ::= SEQUENCE { a NULL, ..., b NULL, ... ! 4 }\nEND",
+    ),
+    (
         "exclusions",
         H
         + "T ::= INTEGER (0..9 EXCEPT 5)\nU ::= INTEGER (ALL EXCEPT (1 | 2))\nV ::= INTEGER (1 | 2 EXCEPT 3 ^ 4)\n"
@@ -130,6 +146,11 @@ CONSTRUCTS = (
         "Y ::= INTEGER (1 | (ALL EXCEPT 2))\nZ INTEGER ::= { 1..9 EXCEPT 3 | 11 }\nEND",
     ),
     ("ALL without EXCEPT", H + "T ::= INTEGER (ALL)\nEND"),
+    ("ALL EXCEPT beside another element", H + "T ::= INTEGER (1 | ALL EXCEPT 2)\nEND"),
+    ("ALL EXCEPT after EXCEPT", H + "T ::= INTEGER (1..9 EXCEPT ALL EXCEPT 2)\nEND"),
+    ("a marker in parentheses", H + "T ::= INTEGER ((1..9, ...) | 12)\nEND"),
+    ("an exception in parentheses", H + "T ::= INTEGER ((1..9 ! 1) | 12)\nEND"),
+    ("an exception in a value set", H + "T INTEGER ::= { 1..9 ! 1 }\nEND"),
     ("two exclusions in a row", H + "T ::= INTEGER (1 EXCEPT 2 EXCEPT 3)\nEND"),
     (
         "elements kept as their text",
@@ -176,6 +197,25 @@ CONSTRUCTS = (
         "H4 ::= SEQUENCE { id Alg.&id ({Algs}{@.id, @a.b}) }\nEND",
     ),
     (
+        "selection types where a name may stand",
+        H + "S ::= SEQUENCE OF a < Ch\nT ::= SET (SIZE (1)) OF b < N.Ch\nv Ty ::= a < Ch : 5\n"
+        "U ::= INTEGER (a < Ch | b < N.Ch | 1<..<5 | a<..b)\nw Ty ::= { a < Ch : 5, b < Ch : 6 }\n"
+        "X ::= P { a < Ch, a < Ch : 5 }\nEND",
+    ),
+    (
+        "values among the actual parameters",
+        H
+        + "T ::= P { a : 5, CONTAINING b, PLUS-INFINITY, ob.&id, N.ob.&in.&id, INTEGER : 5, Ty : { a 1 }, N.v, NULL }\nEND",
+    ),
+    ("a type from an object among them", H + "T ::= P { ob.&Type }\nEND"),
+    (
+        "values of an all-caps type that no object is",
+        H
+        + "a BIG ::= CONTAINING 5\nb BIG ::= x : 5\nc BIG ::= INTEGER : 5\nd N.BIG ::= Ty : 5\ne BIG ::= x < Ch : 5\n"
+        "f BIG ::= [1] NULL : NULL\ng BIG ::= N.Ty : 5\nh BIG ::= SEQUENCE { a NULL } : { a NULL }\ni BIG ::= N.ob\n"
+        "j BIG ::= ob.&in\nEND",
+    ),
+    (
         "braced and literal actual parameters",
         H
         + "P {X} ::= SEQUENCE { a X }\nT ::= P { {'0F'H} }\nU ::= P { '0F'H }\nV ::= P { \"a\"\"b\" }\n"
@@ -208,8 +248,13 @@ CONSTRUCTS = (
         "component, contents and type constraints",
         H + "T ::= SEQUENCE { a INTEGER, b BOOLEAN } (WITH COMPONENTS { ..., a (1) })\n"
         "U ::= OCTET STRING (CONTAINING INTEGER ENCODED BY { 2 1 1 })\nV ::= OCTET STRING (ENCODED BY der)\n"
-        "W ::= INTEGER (INCLUDES Other)\nX ::= INTEGER (Other)\nY ::= INTEGER (1 | CONTAINING INTEGER)\nEND",
+        "W ::= INTEGER (INCLUDES Other)\nX ::= INTEGER (Other)\nEND",
     ),
+    (
+        "a contents constraint among other elements",
+        H + "Y ::= OCTET STRING (SIZE (1) | CONTAINING INTEGER)\nEND",
+    ),
+    ("one in parentheses", H + "Y ::= OCTET STRING ((ENCODED BY der))\nEND"),
     (
         "an EMBEDDED PDV's identification fixed",
         H
@@ -293,10 +338,38 @@ CONSTRUCTS = (
     (
         "a module header of every part",
         "M { iso(1) 2 x } DEFINITIONS AUTOMATIC TAGS EXTENSIBILITY IMPLIED ::= BEGIN\nEXPORTS A, b, C{};\n"
-        "IMPORTS A, b FROM X { 1 2 } C{} FROM Y y-oid D FROM Z WITH SUCCESSORS E FROM W WITH DESCENDANTS;\nEND",
+        "IMPORTS A, b FROM X { 1 2 } C{} FROM Y y-oid D FROM Z { 1 3 x(n) } WITH SUCCESSORS E FROM W w-oid WITH "
+        "DESCENDANTS;\nEND",
     ),
     ("EXPORTS ALL and an empty IMPORTS", "M DEFINITIONS ::= BEGIN EXPORTS ALL; IMPORTS ; END"),
     ("an empty EXPORTS", "M DEFINITIONS ::= BEGIN EXPORTS ; END"),
+    ("an EXPORTS that ends in a comma", "M DEFINITIONS ::= BEGIN EXPORTS A, ; END"),
+    ("an IMPORTS that lists nothing from a module", "M DEFINITIONS ::= BEGIN IMPORTS FROM X; END"),
+    ("a module that imports from itself", "M DEFINITIONS ::= BEGIN IMPORTS A FROM M; END"),
+    (
+        "a module imported from twice",
+        "M DEFINITIONS ::= BEGIN IMPORTS A FROM X B FROM Y C FROM X; END",
+    ),
+    (
+        "a selection of no identifier",
+        "M DEFINITIONS ::= BEGIN IMPORTS A FROM X WITH SUCCESSORS; END",
+    ),
+    ("an identifier of no arc", "M { } DEFINITIONS ::= BEGIN END"),
+    ("an import's identifier of no arc", "M DEFINITIONS ::= BEGIN IMPORTS A FROM X { }; END"),
+    ("a module named by a value", "M { iso x(n) } DEFINITIONS ::= BEGIN END"),
+    ("a module named by another's value", "M { N.oid 5 } DEFINITIONS ::= BEGIN END"),
+    (
+        "a module's IRI",
+        'M { iso standard 8571 } "/ISO/Standard/8571/\u65e5\u672c" DEFINITIONS ::= BEGIN END',
+    ),
+    ("a module's IRI of no solidus", 'M { 1 0 5 } "ISO/5" DEFINITIONS ::= BEGIN END'),
+    ("a module's IRI alone", 'M "/ISO/5" DEFINITIONS ::= BEGIN END'),
+    ("a type of the module itself by its name", H + "T ::= NULL\nU ::= M.T\nEND"),
+    (
+        "what an IMPORTS clause does not list",
+        "M DEFINITIONS ::= BEGIN IMPORTS A FROM N;\nT ::= SEQUENCE { a N.A, b N.B }\nEND",
+    ),
+    ("an empty IMPORTS clause lists nothing", "M DEFINITIONS ::= BEGIN IMPORTS ;\nT ::= N.A\nEND"),
     ("a universal type restated", H + "UTF8String ::= [UNIVERSAL 12] IMPLICIT OCTET STRING\nEND"),
     ("a universal type misstated", H + "UTF8String ::= [UNIVERSAL 13] IMPLICIT OCTET STRING\nEND"),
     (
@@ -306,11 +379,94 @@ CONSTRUCTS = (
     (
         "extension groups and markers",
         H
-        + "T ::= SEQUENCE { a INTEGER, COMPONENTS OF S, ..., [[ 2: b INTEGER ]], [[ c BOOLEAN, d NULL ]], ..., "
-        "e REAL }\nEND",
+        + "T ::= SEQUENCE { a INTEGER, COMPONENTS OF S, ..., [[ b INTEGER ]], c BOOLEAN, [[ d NULL, COMPONENTS OF S, "
+        "e NULL OPTIONAL ]], ..., COMPONENTS OF S, f REAL }\nU ::= SET { ..., [[ a NULL ]], ... }\n"
+        "V ::= CHOICE { a NULL, ..., [[ b NULL, c REAL ]], d NULL, ... }\nW ::= SEQUENCE { ..., ... }\nEND",
     ),
+    (
+        "version numbers",
+        H
+        + "T ::= SEQUENCE { a INTEGER, ..., [[ 2: b INTEGER ]], [[ 4: c BOOLEAN, d NULL ]], ... }\n"
+        "U ::= CHOICE { a NULL, ..., [[ 2 : b SEQUENCE { ..., [[ 3: a NULL ]] } ]] }\nV ::= SEQUENCE { a NULL, ... }\nEND",
+    ),
+    (
+        "a version number in one bracket alone",
+        H + "T ::= SEQUENCE { ..., [[ 2: b INTEGER ]], [[ c BOOLEAN ]] }\nEND",
+    ),
+    (
+        "a version number beside an addition of no bracket",
+        H + "T ::= SEQUENCE { ..., [[ 2: b INTEGER ]] }\nU ::= CHOICE { a NULL, ..., b NULL }\nEND",
+    ),
+    ("a version number of 1", H + "T ::= SEQUENCE { ..., [[ 1: b INTEGER ]] }\nEND"),
+    (
+        "version numbers that do not ascend",
+        H + "T ::= SEQUENCE { ..., [[ 10: b NULL ]], [[ 9: c NULL ]] }\nEND",
+    ),
+    ("a bracket of nothing", H + "T ::= SEQUENCE { ..., [[ ]] }\nEND"),
+    ("a bracket in the root", H + "T ::= SEQUENCE { a NULL, [[ b NULL ]], ... }\nEND"),
+    ("a bracket after a second marker", H + "T ::= SET { ..., ..., [[ b NULL ]] }\nEND"),
+    ("three markers", H + "T ::= SEQUENCE { ..., a NULL, ..., b NULL, ... }\nEND"),
+    ("a CHOICE of nothing", H + "T ::= CHOICE { }\nEND"),
+    ("a CHOICE of a marker first", H + "T ::= CHOICE { ..., a NULL }\nEND"),
+    (
+        "a CHOICE with a root after its additions",
+        H + "T ::= CHOICE { a NULL, ..., b NULL, ..., c NULL }\nEND",
+    ),
+    ("an enumeration of nothing", H + "T ::= ENUMERATED { }\nEND"),
+    ("an enumeration of a marker first", H + "T ::= ENUMERATED { ..., a }\nEND"),
+    ("an enumeration of two markers", H + "T ::= ENUMERATED { a, ..., b, ... }\nEND"),
+    ("named numbers of nothing", H + "T ::= INTEGER { }\nEND"),
+    ("a named bit below zero", H + "T ::= BIT STRING { a(0), b(-1) }\nEND"),
+    ("named bits of nothing", H + "T ::= BIT STRING { }\nEND"),
     ("COMPONENTS OF in a CHOICE", H + "T ::= CHOICE { a INTEGER, COMPONENTS OF S }\nEND"),
+    (
+        "COMPONENTS OF in a CHOICE's bracket",
+        H + "T ::= CHOICE { a NULL, ..., [[ COMPONENTS OF S ]] }\nEND",
+    ),
+    (
+        "numbers that values give",
+        H
+        + "n INTEGER ::= 3\nT ::= INTEGER { a(n), b(-4), c(N.top) }\nU ::= BIT STRING { a(n), b(4) }\n"
+        "V ::= ENUMERATED { a, b(n), c, ..., d(N.top), e }\nW ::= [n] SEQUENCE { a [APPLICATION N.top] IMPLICIT NULL }\n"
+        "x OBJECT IDENTIFIER ::= { iso member-body(n) c(N.top) n }\nEND",
+    ),
+    (
+        "a CONTAINING value",
+        H
+        + "v Ty ::= CONTAINING { a 5, b CONTAINING TRUE }\nT ::= SEQUENCE { a OCTET STRING DEFAULT CONTAINING 5 }\nEND",
+    ),
     ("an encoding control section", H + "ENCODING-CONTROL PER\nEND"),
+    ("one of XER", H + "T ::= NULL\nENCODING-CONTROL XER GLOBAL-DEFAULTS MODIFIED-ENCODINGS\nEND"),
+    (
+        "ones of references Annex E does not list",
+        H
+        + "T ::= NULL\nENCODING-CONTROL FOO a [b] ]] 'A'H-less { } [[ ENCODING-CONTROL BAR-2\nEND",
+    ),
+    ("two of one reference", H + "ENCODING-CONTROL FOO a ENCODING-CONTROL FOO b\nEND"),
+    ("one of TAG", H + "ENCODING-CONTROL TAG a\nEND"),
+    ("one of a reference with a lower-case letter", H + "ENCODING-CONTROL Foo a\nEND"),
+    ("one that has no end", H + "T ::= NULL ENCODING-CONTROL FOO a"),
+    ("an assignment after one", H + "ENCODING-CONTROL FOO a END T ::= NULL END"),
+    (
+        "encoding references",
+        "M DEFINITIONS TAG INSTRUCTIONS IMPLICIT TAGS ::= BEGIN\nT ::= [TAG: 5] [TAG : APPLICATION 6] EXPLICIT "
+        '[FOO: name "x" { 1 } 5] SEQUENCE { a [BAR:] [1] NULL }\nEND',
+    ),
+    (
+        "a default encoding reference",
+        "M DEFINITIONS FOO INSTRUCTIONS ::= BEGIN\nT ::= [5] [TAG: 6] NULL\nEND",
+    ),
+    (
+        "one of JER",
+        "M DEFINITIONS JER INSTRUCTIONS ::= BEGIN\nT ::= SEQUENCE { a [ARRAY] NULL }\nEND",
+    ),
+    ("an XER instruction", H + "T ::= [XER:ATTRIBUTE] NULL\nEND"),
+    ("a PER instruction", H + "T ::= [PER: x] NULL\nEND"),
+    ("an instruction with no end", H + "T ::= [FOO: x\nEND"),
+    ("one with a bracket inside", H + "T ::= [FOO: x [1] ] NULL\nEND"),
+    ("one with a version bracket's end", H + "T ::= SEQUENCE { ..., [[ a [FOO: x]] }\nEND"),
+    ("a reference of a lower-case letter", H + "T ::= [Foo: 5] NULL\nEND"),
+    ("a tag of no number", H + "T ::= [APPLICATION] NULL\nEND"),
     ("encoding control as a type", H + "T ::= ENCODING-CONTROL\nEND"),
     ("CLASS as a type", H + "T ::= CLASS\nEND"),
     (
@@ -320,10 +476,10 @@ CONSTRUCTS = (
     ),
     (
         "the useful classes by name",
-        H
-        + "TYPE-IDENTIFIER ::= CLASS { &id INTEGER }\nMy ::= TYPE-IDENTIFIER\nYours ::= ABSTRACT-SYNTAX\n"
-        "T ::= My.&id\nEND",
+        H + "MY ::= TYPE-IDENTIFIER\nYOURS ::= ABSTRACT-SYNTAX\nT ::= MY.&id\nEND",
     ),
+    ("a useful class assigned", H + "TYPE-IDENTIFIER ::= CLASS { &id INTEGER }\nEND"),
+    ("the other", H + "ABSTRACT-SYNTAX ::= TYPE-IDENTIFIER\nEND"),
     (
         "a class alias and its object",
         H + "CLS ::= CLASS { &id INTEGER }\nALIAS ::= CLS\nobj ALIAS ::= { &id 1 }\nEND",
@@ -337,7 +493,7 @@ CONSTRUCTS = (
     (
         "bit strings and their values",
         H
-        + "T ::= BIT STRING { a(0), b(-1) } (SIZE (2..<3))\nv T ::= { a, b }\nw T ::= '0 1 0'B\nz T ::= ''B\n"
+        + "T ::= BIT STRING { a(0), b(1) } (SIZE (2..<3))\nv T ::= { a, b }\nw T ::= '0 1 0'B\nz T ::= ''B\n"
         "y T ::= '0F'H\nu T ::= '1010'B\nEND",
     ),
     (
@@ -364,13 +520,39 @@ CONSTRUCTS = (
     ("an unterminated string", H + 'v Ty ::= "abc\nEND'),
     ("a bstring of other digits", H + "v Ty ::= '012'B\nEND"),
     ("an hstring of other digits", H + "v Ty ::= 'FG'H\nEND"),
+    ("an hstring of lower-case digits", H + "v Ty ::= '0f'H\nEND"),
+    ("a suffix of a lower-case letter", H + "v Ty ::= '01'b\nEND"),
+    ("the other suffix in lower case", H + "v Ty ::= '01'h\nEND"),
     ("a quoted literal with no suffix", H + "v Ty ::= '01' END"),
     ("a leading zero", H + "v Ty ::= 007\nEND"),
     ("a lone ampersand and a field of no name", H + "Cls ::= CLASS { & INTEGER }\nEND"),
     ("text after END", H + "END\nN DEFINITIONS ::= BEGIN END"),
     ("no END", H + "T ::= INTEGER\n"),
     ("the empty text", ""),
-    ("white space X.680 does not name", H + "T ::= INTEGER\nEND"),
+    ("white space X.680 does not name", H + "T\u2003::= INTEGER\nEND"),
+    (
+        "a no-break space",
+        H
+        + "T\u00a0::=\u00a0INTEGER\nv T ::= '0\u00a01'B\nw IA5String ::= \"a \u00a0\n\u00a0 b\u00a0c\"\nEND",
+    ),
+    (
+        "a non-breaking hyphen in a name",
+        H
+        + "Two-Parts ::= BIT\u2011LESS\nx\u2011y Two\u2011Parts ::= z\u2011--\u2011 a comment\n1\nEND",
+    ),
+    (
+        "one between names",
+        H
+        + "Two\u2011Parts ::= NULL\nx-y Two-Parts ::= NULL\nU ::= SEQUENCE { a\u2011b Two-Parts DEFAULT x\u2011y }\n"
+        "V ::= RELATIVE\u2011OID\nEND",
+    ),
+    (
+        "a comment to each character that ends a line",
+        H
+        + "T ::= NULL -- a\vU ::= NULL -- b\fV ::= NULL -- c\rW ::= NULL -- d\nX ::= NULL -- e -- Y ::= NULL\nEND",
+    ),
+    ("an underscore in a name", H + "T ::= NULL\nTwo_Parts ::= NULL\nEND"),
+    ("one at its end", H + "T_ ::= NULL\nEND"),
     ("a digit of another script", H + "v INTEGER ::= ٣\nEND"),
     ("a letter of another script", H + "ét INTEGER ::= 1\nEND"),
     ("an astral character", H + "T ::= INTEGER \U0001f600\nEND"),
@@ -403,15 +585,29 @@ SIMPLE = (
 
 
 class Gen:
+    """Modules X.680 allows, but for a name that is nothing: what makes one illegal is the mutants' and the constructs'."""
+
     def __init__(self, rng: random.Random):
         self.r = rng
+        #: What the module being written has assigned, whether it numbers its versions (25.16), and the types and
+        #: values it may write as `Module.name` (14.7): any, or what its IMPORTS clause lists.
+        self.assigned: set[str] = set()
+        self.numbered = False
+        self.outside = (("Mod.Type",), ("Mod.err",))
 
     def pick(self, xs):
         return self.r.choice(xs)
 
+    def fresh(self, names) -> str:
+        """A name the module has not assigned: one of `names` while there is one."""
+        left = [name for name in names if name not in self.assigned]
+        name = self.pick(left) if left else f"{names[0]}-{len(self.assigned)}"
+        self.assigned.add(name)
+        return name
+
     def number(self) -> str:
         n = self.pick(("0", "1", "7", "42", "255", "65536", "18446744073709551616"))
-        return ("-" + n) if self.r.random() < 0.25 else n
+        return ("-" + n) if self.r.random() < 0.25 and n != "0" else n
 
     def cstring(self) -> str:
         texts = (
@@ -424,8 +620,6 @@ class Gen:
             "x\ty",
             "a  \n  b",
             "\r\n",
-            "\x01",
-            "\x85",
         )
         return '"' + self.pick(texts) + '"'
 
@@ -434,12 +628,12 @@ class Gen:
             (
                 "0",
                 "1.5",
-                "0.0",
+                "0.",
                 "2.",
                 "1E3",
                 "15e-10",
                 "3.25E7",
-                "00.5",
+                "0.05",
                 "PLUS-INFINITY",
                 "NOT-A-NUMBER",
             )
@@ -447,7 +641,9 @@ class Gen:
         return ("-" + n) if self.r.random() < 0.25 and n[0].isdigit() else n
 
     def value(self, depth: int = 0) -> str:
-        k = self.r.randrange(14 if depth < 3 else 8)
+        k = self.r.randrange(15 if depth < 3 else 8)
+        if k == 14:
+            return "CONTAINING " + self.value(depth + 1)
         if k == 0:
             return self.pick((self.number, self.real))()
         if k == 1:
@@ -457,7 +653,7 @@ class Gen:
         if k == 3:
             return (
                 "'"
-                + "".join(self.pick("0123456789ABCDEFabc") for _ in range(self.r.randrange(0, 6)))
+                + "".join(self.pick("0123456789ABCDEF") for _ in range(self.r.randrange(0, 6)))
                 + "'H"
             )
         if k == 4:
@@ -478,7 +674,7 @@ class Gen:
             )
         if k == 10:
             arcs = [
-                self.pick(("0", "1", "2", "iso", "iso(1)", "member-body(2)", "39"))
+                self.pick(("0", "1", "2", "iso", "iso(1)", "member-body(2)", "39", "a(id)"))
                 for _ in range(3)
             ]
             return "{ " + " ".join(arcs) + " }"
@@ -500,7 +696,24 @@ class Gen:
     def exception(self) -> str:
         if self.r.random() < 0.85:
             return ""
-        return " ! " + self.pick(("5", "-5", "err", "Mod.err", 'IA5String : "bad"', "INTEGER : 3"))
+        named = self.pick(self.outside[1])
+        return " ! " + self.pick(("5", "-5", "err", named, 'IA5String : "bad"', "INTEGER : 3"))
+
+    def sizes(self) -> str:
+        """The elements of a SIZE: numbers, ranges of them and names (X.680 51.5)."""
+        parts = [
+            self.pick(("0", "4", "1..8", "0..MAX", "2<..<9", "ub", "1..ub", "Kind"))
+            for _ in range(self.r.randrange(1, 4))
+        ]
+        return " | ".join(parts) + self.pick(("", "", ", ...", ", ..., 70..80"))
+
+    def alphabet(self) -> str:
+        """The elements of a FROM: characters, ranges of them, and names (X.680 51.7)."""
+        parts = [
+            self.pick(('"abc"', '"a".."z"', '"0"<..<"9"', "chars", "Kind", self.cells()))
+            for _ in range(self.r.randrange(1, 4))
+        ]
+        return self.pick((" | ", " ^ ")).join(parts) + self.pick(("", "", ", ..."))
 
     def element(self, depth: int) -> str:
         k = self.r.randrange(16 if depth < 3 else 4)
@@ -526,31 +739,32 @@ class Gen:
         if k == 3:
             return self.pick(UPPER)
         if k == 4:
-            return "SIZE " + self.constraint(depth + 1)
+            return f"SIZE ({self.sizes()}{self.exception()})"
         if k == 5:
-            return "FROM " + self.constraint(depth + 1)
-        if k == 6:
-            return self.constraint(depth + 1)
-        if k == 7:
-            return "ALL EXCEPT " + self.element(depth + 1)
+            return f"FROM ({self.alphabet()}{self.exception()})"
+        if k in (6, 7):
+            return f"({self.whole(depth + 1)})"
         if k == 8:
-            return self.element(depth + 1) + " EXCEPT " + self.element(depth + 1)
+            return self.element(4) + " EXCEPT " + self.element(4)  # neither an EXCEPT itself
         if k == 9:
             return "INCLUDES " + self.pick(UPPER)
         if k == 10:
             return 'PATTERN "[a-z]*"'
         return "WITH COMPONENTS { ..., " + self.pick(LOWER) + " PRESENT }"
 
-    def set_spec(self, depth: int) -> str:
+    def whole(self, depth: int) -> str:
+        """X.680 50.1's ElementSetSpec: unions and intersections, or ALL EXCEPT an element."""
+        if self.r.random() < 0.08:
+            return "ALL EXCEPT " + self.element(4)
         parts = [self.element(depth) for _ in range(self.r.randrange(1, 4))]
         seps = [self.pick((" | ", " ^ ", " UNION ", " INTERSECTION ")) for _ in parts[1:]]
-        root = parts[0] + "".join(s + p for s, p in zip(seps, parts[1:]))
+        return parts[0] + "".join(s + p for s, p in zip(seps, parts[1:]))
+
+    def set_spec(self, depth: int) -> str:
+        """X.680 50.1's ElementSetSpecs."""
         k = self.r.randrange(4)
-        if k == 0:
-            return root + ", ..." + self.exception()
-        if k == 1:
-            return root + ", ..., " + self.element(depth) + self.exception()
-        return root + self.exception()
+        more = "" if k > 1 else ", ..." if k else ", ..., " + self.whole(depth)
+        return self.whole(depth) + more
 
     def constraint(self, depth: int = 0) -> str:
         k = self.r.randrange(10)
@@ -567,27 +781,33 @@ class Gen:
             held = self.pick(("", "INTEGER", "-- a comment --"))
             return "(CONSTRAINED BY { " + held + " }" + self.exception() + ")"
         if k == 3:
-            return "SIZE (" + self.set_spec(depth + 1) + ")"
-        return "(" + self.set_spec(depth + 1) + ")"
+            return f"SIZE ({self.sizes()})"
+        return "(" + self.set_spec(depth + 1) + self.exception() + ")"
 
     def components(self, depth: int, choice: bool) -> str:
-        items = []
-        for _ in range(self.r.randrange(0, 5)):
-            k = self.r.randrange(10)
-            if k == 0:
-                items.append("..." + self.exception())
-            elif k == 1:
-                inner = ", ".join(
-                    self.component(depth, choice) for _ in range(self.r.randrange(1, 3))
-                )
-                items.append("[[ " + self.pick(("", "2: ", "3:")) + inner + " ]]")
-            elif k == 2 and not choice:
-                items.append("COMPONENTS OF " + self.pick(UPPER))
-            else:
-                items.append(self.component(depth, choice))
+        """X.680 25.1's ComponentTypeLists, or 29.1's AlternativeTypeLists."""
+
+        def some(least: int, most: int) -> list[str]:
+            return [self.component(depth, choice) for _ in range(self.r.randrange(least, most))]
+
+        items = some(int(choice), 5)
+        if self.r.random() < 0.4:
+            items.append("..." + self.exception())
+            version = 2
+            for _ in range(self.r.randrange(0, 4)):
+                if self.numbered or self.r.random() < 0.3:
+                    number = f"{version}{self.pick((':', ' : '))}" if self.numbered else ""
+                    items.append("[[ " + number + ", ".join(some(1, 3)) + " ]]")
+                    version += self.r.randrange(1, 3)
+                else:
+                    items += some(1, 2)
+            if self.r.random() < 0.4:
+                items += ["..."] + ([] if choice else some(0, 3))
         return "{ " + ", ".join(items) + " }"
 
     def component(self, depth: int, choice: bool) -> str:
+        if not choice and self.r.random() < 0.08:
+            return "COMPONENTS OF " + self.pick(UPPER)
         text = self.pick(LOWER) + " " + self.type(depth + 1)
         if not choice:
             k = self.r.randrange(4)
@@ -597,18 +817,24 @@ class Gen:
                 text += " DEFAULT " + self.value(depth + 1)
         return text
 
-    def named(self) -> str:
-        names = [f"{self.pick(LOWER)}({self.number()})" for _ in range(self.r.randrange(1, 4))]
+    def named(self, signed: bool = True) -> str:
+        names = [f"{self.pick(LOWER)}({self.item(signed)})" for _ in range(self.r.randrange(1, 4))]
         return " { " + ", ".join(names) + " }"
+
+    def item(self, signed: bool = True) -> str:
+        """A number, or now and then the name of a value that is one (X.680 19.1, 20.1, 22.1, 31.2.1)."""
+        if self.r.random() < 0.15:
+            return self.pick((self.pick(LOWER), self.pick(self.outside[1])))
+        return self.number() if signed else self.number().lstrip("-")
 
     def enumerated(self) -> str:
         items = []
         for _ in range(self.r.randrange(1, 6)):
             k = self.r.randrange(5)
-            if k == 0 and "..." not in items:
+            if k == 0 and items and "..." not in items:
                 items.append("...")  # an exception after it is `CONSTRUCTS`'
             elif k == 1:
-                items.append(f"{self.pick(LOWER)}({self.number()})")
+                items.append(f"{self.pick(LOWER)}({self.item()})")
             else:
                 items.append(self.pick(LOWER))
         return "ENUMERATED { " + ", ".join(items) + " }"
@@ -622,7 +848,7 @@ class Gen:
         if k == 3:
             return self.pick(UPPER)
         if k == 4:
-            return "BIT STRING" + (self.named() if self.r.random() < 0.5 else "")
+            return "BIT STRING" + (self.named(signed=False) if self.r.random() < 0.5 else "")
         if k == 5:
             return self.enumerated()
         if k in (6, 7):
@@ -636,7 +862,8 @@ class Gen:
         if k == 10:
             cls = self.pick(("", "UNIVERSAL ", "APPLICATION ", "PRIVATE "))
             mode = self.pick(("", " IMPLICIT", " EXPLICIT"))
-            return f"[{cls}{self.r.randrange(0, 40)}]{mode} " + self.type(depth + 1)
+            tag = f"[{self.pick(('', '', '', 'TAG:'))}{cls}{self.item(signed=False)}]{mode} "
+            return self.pick(("", "", "", '[FOO: as "x"] ')) + tag + self.type(depth + 1)
         if k in (11, 12, 13):
             return (
                 self.type(depth + 1)
@@ -644,7 +871,7 @@ class Gen:
                 + " ".join(self.constraint(depth) for _ in range(self.r.randrange(1, 3)))
             )
         if k == 14:
-            return self.pick(UPPER) + "." + self.pick(UPPER)
+            return self.pick(self.outside[0])
         if k == 15:
             acts = []
             for _ in range(self.r.randrange(1, 4)):
@@ -703,33 +930,41 @@ class Gen:
     def assignment(self) -> str:
         k = self.r.randrange(12)
         if k < 5:
-            return f"{self.pick(UPPER)} ::= {self.type()}"
+            return f"{self.fresh(UPPER)} ::= {self.type()}"
         if k < 8:
-            return f"{self.pick(LOWER)} {self.type(1)} ::= {self.value()}"
+            return f"{self.fresh(LOWER)} {self.type(1)} ::= {self.value()}"
         if k == 8:
-            return f"{self.pick(('o1', 'o2', 'obj'))} CLS ::= {self.obj()}"
+            return f"{self.fresh(('o1', 'o2', 'obj'))} CLS ::= {self.obj()}"
         if k == 9:
             return (
-                "Set CLS ::= { "
+                self.fresh(("Set",))
+                + " CLS ::= { "
                 + self.pick(("o1 | o2", "o1, ...", "{ ID { 1 } }, o2", "..."))
                 + " }"
             )
         if k == 10:
             gov = self.pick(("", "INTEGER : ", "CLS : "))
-            return f"P {{T, {gov}n}} ::= SEQUENCE {{ a T, b {self.type(2)} }}"
-        return f"{self.pick(UPPER)} {self.type(1)} ::= {{ {self.set_spec(1)} }}"
+            name = self.fresh(("P",))
+            return f"{name} {{T, {gov}n}} ::= SEQUENCE {{ a T, b {self.type(2)} }}"
+        return f"{self.fresh(UPPER)} {self.type(1)} ::= {{ {self.set_spec(1)} }}"
 
     def module(self) -> str:
-        oid = self.pick(("", " { iso(1) 2 3 }", " { 1 2 x }"))
+        self.assigned, self.numbered = set(), self.r.random() < 0.3
+        self.outside = (("Mod.Type", "Alpha.Kind"), ("Mod.err", "Alpha.v1"))
+        oid = self.pick(("", " { iso(1) 2 3 }", " { 1 2 x }", ' { 1 2 3 } "/ISO/2/3"'))
         tags = self.pick(("", "EXPLICIT TAGS ", "IMPLICIT TAGS ", "AUTOMATIC TAGS "))
         ext = self.pick(("", "", "EXTENSIBILITY IMPLIED "))
-        head = f"Gen{oid} DEFINITIONS {tags}{ext}::= BEGIN\n"
+        reference = "TAG INSTRUCTIONS " if self.r.random() < 0.05 else ""
+        head = f"Gen{oid} DEFINITIONS {reference}{tags}{ext}::= BEGIN\n"
         if self.r.random() < 0.3:
             head += self.pick(("EXPORTS ALL;\n", "EXPORTS Alpha, id;\n", "EXPORTS ;\n"))
         if self.r.random() < 0.4:
             head += "IMPORTS Beta-Two, rec FROM Other { 1 2 } T1 FROM Third ref WITH SUCCESSORS;\n"
+            self.outside = (("Other.Beta-Two", "Third.T1"), ("Other.rec",))
         body = [self.klass()] if self.r.random() < 0.6 else []
         body += [self.assignment() for _ in range(self.r.randrange(1, 7))]
+        if self.r.random() < 0.05:
+            body.append("ENCODING-CONTROL FOO a { b } ENCODING-CONTROL BAR")
         return head + "\n".join(body) + "\nEND\n"
 
 
@@ -776,6 +1011,8 @@ PIECES = (
     ">", "=", "\x00", "\x7f", "\\", "x_y", "_", "$", "Α", "Z9", "a1-", "WITH", "CLASS", "&id", "UNIQUE",
     "DEFAULT", "OPTIONAL", "TRUE", "NULL", "EXCEPT", "CONTAINING", "TYPE-IDENTIFIER", "ANY", "\U0001f600",
     "1.5", "2E3", "1.", ".5", "E", "e-", "-0", "1..5", "ALL", "UNION", "INTERSECTION", "PATTERN", "SETTINGS", "INCLUDES",
+    "0.", "0.0", "0.05", "0E1", "00.5", "0.e1", "\u2011", "a\u2011b", "\u00a0", "'0\u00a01'B", '"a\u00a0\n b"', "'aF'H", "...",
+    "[TAG:", "[FOO:", "[XER:", "ENCODING-CONTROL", "Mod.Ty", "Mod.v", "M.T", "2:", "[[2:", "COMPONENTS",
     '"a \n b"', '"\x01"', "PLUS-INFINITY",
 )  # fmt: skip
 

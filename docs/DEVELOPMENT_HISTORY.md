@@ -289,6 +289,72 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-23 — IF-4, PORT-9: the front ends read against X.680 (02/2021); an extensible type's
+  additions; the order of a SET and a CHOICE** (`bcir/frontends/asn1/`, `runtime/cpp/`,
+  `bcir/asn1/schema.py`).
+  - **The table.** `bcir/tests/asn1_x680_rules.py` holds X.680 clause by clause: a module for each
+    rule, read or refused with the words that name the clause. It also lists what is refused by name
+    although legal, and what is read although forbidden. The Python front end and its C++ twin
+    answer every row alike.
+  - **What changed most, on both rails:**
+    - tags are compared as clauses 25.6, 25.7, 27.3, 29.3 and 52.7 say, a later version's addition
+      included, and automatic tagging is decided and counted as 25.9 and 25.10 say;
+    - EXTENSIBILITY IMPLIED (13.4) reaches every SEQUENCE, SET, CHOICE and ENUMERATED;
+    - a value is held to its type wherever it is written, assigned or a DEFAULT, and a constraint to
+      a type it applies to;
+    - IMPORTS, EXPORTS and external references follow clauses 13 and 14, with three tolerances real
+      modules need;
+    - a contained subtype that contributes no value is refused (C.6.2), and one that is NULL prints
+      as `INCLUDES NULL`. Annex C's own examples found the first, and a stricter print test the
+      second.
+  - **Additions.** `schema.additions_violation` is the one predicate for which additions a value may
+    have (25.13, 25.15). Every encoder and decoder asks it, the generated C included. A value with an
+    addition but without a mandatory one before it was accepted on every rule, and BER read it back
+    as another value.
+  - **Order.** Canonical PER and OER sorted a SET's additions among its root, and ranked an untagged
+    CHOICE by its additions too. X.691 21 and 23.2 and X.696 18.2 sort the extension root alone. One
+    function now gives the order to every rail; asn1c numbers alternatives the same way.
+  - **BCIR-GEN's ASN.1 lexer (rung M4) follows.** `asn1_lexical.bgr` states the same clause, so it
+    has the same rules now: each newline of 12.1.6 ends a comment, the no-break space is white
+    space, a non-breaking hyphen is a hyphen in a name, a cstring holds no control character, and a
+    realnumber is a lexical item. The two lexers are held together over random strings of these.
+  - **Faults.** New tables `asn1-x680.json` (68) and `asn1-extension-additions.json` (38);
+    `asn1-imports.json` grows by 15, `cpp-asn1-lower.json` by 32, `cpp-asn1-front.json` by 18 and
+    `gen.json` by 6. Every row is RED.
+
+- **2026-12-23 — IF-4, PORT-9: time types, base-10 REAL, the PDV types, imports and canonical text**
+  (`e5c2eab2`; the second part of the audit against X.690 and X.691).
+  - DATE, TIME-OF-DAY, DATE-TIME, DURATION, TIME, OID-IRI and RELATIVE-OID-IRI have values, DEFAULTs
+    and constraints, each held to its own notation.
+  - A base-10 REAL is a `Decimal` and keeps its base on every rail, with X.690 11.3.2's NR3 contents.
+  - EXTERNAL, EMBEDDED PDV and CHARACTER STRING are the SEQUENCEs the standards give, under their own
+    tags.
+  - A name in IMPORTS comes from the module that lists it. The lookup tried each imported module in
+    turn, so a namesake in an earlier one changed a type's bounds without a word.
+  - CXER and CANONICAL-JER read one spelling only, the encoder's.
+  - The test that compiled the corpus's generated codecs is six tests: clang 23 needed over fifteen
+    minutes for all of them in one call.
+  - `7e38e015` then fixed a CMS test that expected a refusal which comes about 255 times in 256.
+  - **Faults.** `asn1-imports` 17, `asn1-pdv` 14, `asn1-time-types` 25, `asn1-real-bases` 18 and
+    `asn1-canonical-text` 14, all RED.
+
+- **2026-12-22 — IF-4, IF-8: the PER and DER rails read against X.691 and X.690 (02/2021), and
+  asn1scc in the comparator harness** (`c4f28d3b`).
+  - **PER.** One model of which constraints PER sees (X.691 10.3, Annex B); a constraint nobody
+    models is named, never guessed at. Named bits (16.2, 16.3), enumeration additions (14.1, 14.3),
+    list counts past 16K fragmented by the generated C (17.5 to 17.8, 11.9.3.8), preambles past 64K
+    bits (19.3), and which defaults BASIC-PER may omit (19.5).
+  - **DER.** A constructed UTCTime or GeneralizedTime is not DER (10.2), and every DEFAULT is
+    compared by its DER octets, so a SET OF or a REAL default is one value.
+  - **asn1scc 4.9.235.0** (`bcir/compare/`) joins the harness on x86-64, which is all its release is
+    built for. It allocates statically, so it runs bounded twins of the schemas, and BCIR runs the
+    same twins beside it.
+    - It does the same work as BCIR on five datasets: log, mesh, minecraft_savedata, mk48 and
+      canada. On log its octets are BCIR's; on the others its encoding is larger.
+    - twitter and citm_catalog are refused by name: their text is not ASCII, and it has no
+      UTF8String.
+    - It carries no claim, since a claim needs a row on both host classes. This closes IF-8.
+
 - **2026-12-22 — IF-13: the live differential against osmo-pcu, run by hand**
   (`tools/csn1/live.py`, `tools/csn1/osmocom_driver.c`; the record's new section,
   [`research/BCIR_IF13_CSN1_2026-12-20.md`](research/BCIR_IF13_CSN1_2026-12-20.md)).

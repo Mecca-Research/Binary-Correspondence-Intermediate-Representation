@@ -52,7 +52,7 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
-    bracket_violation,
+    additions_violation,
     flat_components,
     may_be_absent,
     settled_bits,
@@ -122,7 +122,7 @@ def _repertoire(universal: int) -> list[str]:
     if universal in (Universal.TELETEX_STRING, Universal.VIDEOTEX_STRING):
         return [chr(c) for c in range(0x100)]
     if universal == Universal.BMP_STRING:
-        return [ch for ch in _WIDE if ord(ch) <= 0xFFFF]
+        return [ch for ch in _WIDE if ord(ch) <= 0xFFFD]
     return list(_WIDE)
 
 
@@ -596,7 +596,7 @@ class _Gen:
                     out[comp.name] = comp.default
                     continue
                 out[comp.name] = self.value(comp.type, {**scope, **out})
-            broken = bracket_violation(kind.name, kind.components, out)
+            broken = additions_violation(kind, out)
             broken = broken or reference_violation(kind, out)
             if broken is None:
                 return out

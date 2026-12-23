@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     for path in paths:
         try:
-            text = open(path, encoding="utf-8").read()
+            text = open(path, encoding="utf-8-sig").read()  # a byte order mark is no part of it
             if mode == "print":
                 sys.stdout.write(print_module(parse_module(text, path)))
                 continue

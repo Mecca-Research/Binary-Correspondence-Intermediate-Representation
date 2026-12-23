@@ -253,15 +253,15 @@
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV18 OER fills no addition's DEFAULT",
-      "new": "    for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules\n",
-      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules\n",
+      "new": "    violation = additions_violation(kind, out, later)\n    if violation:\n        raise Asn1Error(violation, cursor)\n",
+      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    violation = additions_violation(kind, out, later)\n    if violation:\n        raise Asn1Error(violation, cursor)\n",
       "path": "bcir/asn1/oer.py"
     },
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV19 PER with the extension bit clear returns before the shared defaults (the old early return)",
-      "new": "    if not has_additions:\n        for comp in additions:\n            if comp.has_default:\n                out[comp.name] = comp.default\n        return out\n    _decode_additions(reader, additions, rules, out)\n",
-      "old": "    if has_additions:\n        _decode_additions(reader, additions, rules, out)\n",
+      "new": "    if not has_additions:\n        for comp in additions:\n            if comp.has_default:\n                out[comp.name] = comp.default\n        return out\n    later = _decode_additions(reader, additions, rules, out)\n",
+      "old": "    later = _decode_additions(reader, additions, rules, out) if has_additions else False\n",
       "path": "bcir/asn1/per.py"
     },
     {

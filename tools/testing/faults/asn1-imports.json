@@ -5,7 +5,10 @@
   "bcir.tests.test_asn1_imports:test_an_imported_name_is_the_one_its_module_assigns",
   "bcir.tests.test_asn1_imports:test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
   "bcir.tests.test_asn1_imports:test_a_module_of_a_file_is_read_as_it_is_alone",
-  "bcir.tests.test_asn1_imports:test_a_module_that_names_others_prints_and_reparses_to_itself"
+  "bcir.tests.test_asn1_imports:test_a_module_that_names_others_prints_and_reparses_to_itself",
+  "bcir.tests.test_asn1_imports:test_a_module_exports_what_it_assigns_or_imports_once",
+  "bcir.tests.test_asn1_imports:test_an_object_identifier_says_which_module_is_meant",
+  "bcir.tests.test_asn1_imports:test_the_names_of_a_types_numbers_go_where_the_type_goes"
  ],
  "faults": [
   {
@@ -96,8 +99,8 @@
    "label": "IM-13 a module read with the classes of the one before it",
    "expects": "test_a_module_of_a_file_is_read_as_it_is_alone",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        self._new_module()\n        name = self.expect(\"typereference\").text\n",
-   "new": "        name = self.expect(\"typereference\").text\n"
+   "old": "        self._new_module()\n        name = self._module_reference().text\n",
+   "new": "        name = self._module_reference().text\n"
   },
   {
    "label": "IM-14 a name assigned twice taken",
@@ -126,6 +129,111 @@
    "path": "bcir/frontends/asn1/printer.py",
    "old": "        head = f\"{node.module}.{node.name}\" if node.module else node.name\n        return head + \" { \"",
    "new": "        head = node.name\n        return head + \" { \""
+  },
+  {
+   "label": "IM-18 a module's symbols listed twice, or its own, taken",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if module_name in taken_from:",
+   "new": "                if False:"
+  },
+  {
+   "label": "IM-19 a selection with no identifier to select by taken",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                    if oid is None and defined is None:",
+   "new": "                    if False:"
+  },
+  {
+   "label": "IM-20 a module's own name in an external reference taken",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if module.text == name:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "IM-21 an external reference to what IMPORTS does not list taken",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            elif listed is not None and symbol.text not in listed.get(module.text, ()):",
+   "new": "            elif False:"
+  },
+  {
+   "label": "IM-22 a comma or a symbol too few in a list taken",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                raise self.error(f\"expected a symbol, found {token.text!a}\")",
+   "new": "                return tuple(symbols)"
+  },
+  {
+   "label": "IM-23 two modules of one name in a file taken",
+   "expects": "test_a_module_exports_what_it_assigns_or_imports_once",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if node.name in out:",
+   "new": "        if False:"
+  },
+  {
+   "label": "IM-24 EXPORTS of what the module does not have taken",
+   "expects": "test_a_module_exports_what_it_assigns_or_imports_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if made != 1:",
+   "new": "            if False:"
+  },
+  {
+   "label": "IM-25 a name a module keeps taken from it",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return node is None or node.exports is None or name in node.exports",
+   "new": "    return True"
+  },
+  {
+   "label": "IM-26 a module sought by name where an identifier names it",
+   "expects": "test_an_object_identifier_says_which_module_is_meant",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if found:\n        return max(found, key=lambda pair: pair[0])[1]",
+   "new": "    if False:\n        return max(found, key=lambda pair: pair[0])[1]"
+  },
+  {
+   "label": "IM-27 a successor that comes before",
+   "expects": "test_an_object_identifier_says_which_module_is_meant",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return arcs[:-1] == wanted[:-1] and arcs[-1] >= wanted[-1]",
+   "new": "            return arcs[:-1] == wanted[:-1]"
+  },
+  {
+   "label": "IM-28 a descendant only the module itself",
+   "expects": "test_an_object_identifier_says_which_module_is_meant",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return (arcs[: len(wanted)] if item.selection == \"DESCENDANTS\" else arcs) == wanted",
+   "new": "        return arcs == wanted"
+  },
+  {
+   "label": "IM-29 the first module that meets a selection, not the largest",
+   "expects": "test_an_object_identifier_says_which_module_is_meant",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return max(found, key=lambda pair: pair[0])[1]",
+   "new": "        return found[0][1]"
+  },
+  {
+   "label": "IM-30 a selection no module meets answered by the name",
+   "expects": "test_an_object_identifier_says_which_module_is_meant",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return None if item.selection and known.get(named) is not None else named",
+   "new": "    return named"
+  },
+  {
+   "label": "IM-31 the arcs X.660 names without a number left out",
+   "expects": "test_an_object_identifier_says_which_module_is_meant",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            number = _ARC_NAMES.get(tuple(arcs), {}).get(arc.name)\n        if type(number) is not int:\n            return None",
+   "new": "            number = None\n        if type(number) is not int:\n            return None"
+  },
+  {
+   "label": "IM-32 the names of a type's numbers left with its module",
+   "expects": "test_the_names_of_a_types_numbers_go_where_the_type_goes",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return Primitive(int(universal), node.name, numbers=named)",
+   "new": "        return Primitive(int(universal), node.name)"
   }
  ]
 }

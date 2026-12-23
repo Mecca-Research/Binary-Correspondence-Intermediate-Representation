@@ -70,36 +70,36 @@
    "label": "AL8 a module's own source not preferred for an import",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "          if (by_key.has(own)) {",
-   "new": "          if (false && by_key.has(own)) {"
+   "old": "        S named = cat(m, {key.substr(0, key.find('/')), \"/\", item->s});\n",
+   "new": "        S named(m);\n"
   },
   {
    "label": "AL9 an import resolved to the earliest source, not the latest",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "            for (std::size_t s = sources.size(); s-- > 0;) {",
-   "new": "            for (std::size_t s = 0; s < sources.size(); ++s) {"
+   "old": "        for (std::size_t s = sources.size(); s > 0 && !by_key.has(named); --s) named = cat(m, {sources[s - 1], \"/\", item->s});\n",
+   "new": "        for (std::size_t s = 0; s < sources.size() && !by_key.has(named); ++s) named = cat(m, {sources[s], \"/\", item->s});\n"
   },
   {
    "label": "AL10 an import by object identifier not resolved",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        if (numeric(item->c1, arcs) && by_oid.has(arcs)) {",
-   "new": "        if (false && numeric(item->c1, arcs) && by_oid.has(arcs)) {"
+   "old": "        S dep = denoted(item, identifiers, k, named);\n",
+   "new": "        S dep(named, m);\n"
   },
   {
    "label": "AL11 an import resolved under another name not noted",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "          if ((*nodes_.find(dep))->s != item->s) {",
-   "new": "          if (false) {"
+   "old": "from && (*from)->s != item->s) {",
+   "new": "false && from) {"
   },
   {
    "label": "AL12 the first module of an object identifier not kept",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (numeric(nodes_.val(k)->c1, arcs) && !by_oid.has(arcs)) by_oid.set(arcs, S(nodes_.key(k), m));",
-   "new": "      if (numeric(nodes_.val(k)->c1, arcs)) by_oid.set(arcs, S(nodes_.key(k), m));"
+   "old": "(found == nodes_.size() || precedes(*identifiers[found], *identifiers[k])))",
+   "new": "(found == nodes_.size() || !precedes(*identifiers[k], *identifiers[found])))"
   },
   {
    "label": "AL13 a refused module's importers not refused",
@@ -126,57 +126,57 @@
    "label": "AL16 automatic tagging numbered from one",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        p.number = big_of(number, m_);\n        p.mode = 0;",
-   "new": "        p.number = big_of(number + 1, m_);\n        p.mode = 0;"
+   "old": "    long root_tag = 0, added_tag = 0, after = 0;\n",
+   "new": "    long root_tag = 1, added_tag = 1, after = 0;\n"
   },
   {
    "label": "AL17 automatic tagging over a list already tagged",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (peel_tag(item->c1, run_.pool).tagged) return false;\n    return true;",
-   "new": "      (void)item;\n    return true;"
+   "old": "      root = root || item->k == A::ComponentNode;\n      if (written_with_a_tag(item)) return false;\n",
+   "new": "      root = root || item->k == A::ComponentNode;\n"
   },
   {
    "label": "AL18 a CHOICE tagged by default not made explicit",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "    if (needs_explicit_tag(built)) return true;\n    return node->s2 == \"EXPLICIT\";",
-   "new": "    return node->s2 == \"EXPLICIT\";"
+   "old": "    if (mode == 0) return untagged || node->s2 == \"EXPLICIT\";\n",
+   "new": "    if (mode == 0) return node->s2 == \"EXPLICIT\";\n"
   },
   {
    "label": "AL19 an IMPLICIT tag on a CHOICE taken",
-   "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (needs_explicit_tag(built))\n        refuse(S(\"IMPLICIT cannot tag",
-   "new": "      if (false)\n        refuse(S(\"IMPLICIT cannot tag"
+   "old": "    if (untagged)\n      refuse(cat(m_, {\"IMPLICIT cannot tag \",",
+   "new": "    if (false)\n      refuse(cat(m_, {\"IMPLICIT cannot tag \","
   },
   {
    "label": "AL20 a component after the second marker an extension",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        extension_of[n] = markers == 1;",
-   "new": "        extension_of[n] = markers >= 1;"
+   "old": "        c->extension = markers == 1 && (choice || !bracket);\n",
+   "new": "        c->extension = markers >= 1 && (choice || !bracket);\n"
   },
   {
    "label": "AL21 a CHOICE's bracketed alternatives not extensions",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "            Comp *c = copy_comp(members[i], run_.pool);\n            c->extension = true;",
-   "new": "            Comp *c = copy_comp(members[i], run_.pool);"
+   "old": "        c->extension = markers == 1 && (choice || !bracket);\n",
+   "new": "        c->extension = markers == 1 && !bracket;\n"
   },
   {
    "label": "AL22 a DEFAULT component optional",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      c->optional = item->f1;",
-   "new": "      c->optional = item->f1 || item->f2;"
+   "old": "        c->optional = member->f1;\n",
+   "new": "        c->optional = member->f1 || member->f2;\n"
   },
   {
    "label": "AL23 a selection type takes the first alternative",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (item && item->k == A::ComponentNode && item->s == x->s) {",
-   "new": "      if (item && item->k == A::ComponentNode) {"
+   "old": "      if (item->k == A::ComponentNode && item->s == x->s) {\n",
+   "new": "      if (item->k == A::ComponentNode) {\n"
   },
   {
    "label": "AL24 a self-selection not refused",
@@ -413,15 +413,239 @@
    "label": "AL57 a component list on one of them dropped before it is asked about",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      read = read || !(c && c->k == A::UserConstraint);\n      if (c && c->k == A::Constraint && component_lists_only(c->con)) continue;\n",
-   "new": "      if (c && c->k == A::Constraint && component_lists_only(c->con)) continue;\n      read = read || !(c && c->k == A::UserConstraint);\n"
+   "old": "      read = read || !(c && c->k == A::UserConstraint);\n",
+   "new": "      read = read || !(c && (c->k == A::UserConstraint || (c->k == A::Constraint && component_lists_only(c->con))));\n"
   },
   {
    "label": "AL58 a component list kept on every type",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (c && c->k == A::Constraint && component_lists_only(c->con)) continue;\n",
+   "old": "      if (!lists_only) applied.push_back(con);\n",
+   "new": "      applied.push_back(con);\n"
+  },
+  {
+   "label": "AL59 a SEQUENCE's root with its additions taken out not looked at",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  for (bool root_only : {true, false}) {",
+   "new": "  for (bool root_only : {false}) {"
+  },
+  {
+   "label": "AL60 the additions before a second root not held apart from it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (!t->trailing) return;\n  // 25.7",
+   "new": "  return;\n  // 25.7"
+  },
+  {
+   "label": "AL61 the additions of a SET or CHOICE in any order of tags",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (last && below(least, greatest)) {",
+   "new": "    if (last && below(greatest, greatest)) {"
+  },
+  {
+   "label": "AL62 a later version's addition not thought of",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (k == at) {\n        shown.push_back(later_version(m));",
+   "new": "      if (k == at && flat.empty()) {\n        shown.push_back(later_version(m));"
+  },
+  {
+   "label": "AL63 two components that show no tag told apart",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (std::size_t first = 0; run[at]->unnamed && first < at; ++first)",
+   "new": "    for (std::size_t first = at; run[at]->unnamed && first < at; ++first)"
+  },
+  {
+   "label": "AL64 later additions thought of behind the second root",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  return flat.size() - static_cast<std::size_t>(trailing);",
+   "new": "  return flat.size() - static_cast<std::size_t>(trailing) * 0;"
+  },
+  {
+   "label": "AL65 an addition's own tag turning automatic tagging off",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!root) return false;\n",
+   "new": "      return false;\n"
+  },
+  {
+   "label": "AL66 automatic tagging numbering the additions from zero",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const LNode *n : root_items(nodes, m_)) added_tag += n->k == A::ComponentNode;\n",
    "new": ""
+  },
+  {
+   "label": "AL67 a dummy tagged as the type it stands for",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    bool untagged = dummy || needs_explicit_tag(built);",
+   "new": "    bool untagged = needs_explicit_tag(built);"
+  },
+  {
+   "label": "AL68 EXTENSIBILITY IMPLIED not read by a component list",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    return markers > 0 || node->f1;",
+   "new": "    return markers > 0;"
+  },
+  {
+   "label": "AL69 EXTENSIBILITY IMPLIED not read by an enumeration",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      t->enum_extensible = x->f1 || node->f1;",
+   "new": "      t->enum_extensible = x->f1;"
+  },
+  {
+   "label": "AL70 COMPONENTS OF a SET in a SEQUENCE taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (r.body->k != of)\n",
+   "new": "      if (r.body->k != of && !sequence)\n"
+  },
+  {
+   "label": "AL71 COMPONENTS OF an empty SEQUENCE taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!any) refuse(cat(m_, {label, \": COMPONENTS OF \"",
+   "new": "      if (any && !any) refuse(cat(m_, {label, \": COMPONENTS OF \""
+  },
+  {
+   "label": "AL72 one identifier for two components taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (item->k == A::ComponentNode && !names.emplace(item->s, true).second)\n",
+   "new": "      if (item->k == A::ComponentNode && !names.emplace(item->s, true).second && names.empty())\n"
+  },
+  {
+   "label": "AL73 a list's items written without the name it gives them",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!listed)\n          refuse(cat(m_, {label, \": \", built->name, \" needs a value { \"",
+   "new": "        if (!listed && x->l3.empty() && x->l1.empty())\n          refuse(cat(m_, {label, \": \", built->name, \" needs a value { \""
+  },
+  {
+   "label": "AL74 a value assignment no type uses unread",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (a->k == A::ValueAssignment) assigned_value(a, a->s);",
+   "new": "      if (a->k == A::ValueAssignment && a->s.empty()) assigned_value(a, a->s);"
+  },
+  {
+   "label": "AL75 a value reference of any type taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!maps_to(governor, wanted, m_))\n",
+   "new": "      if (!maps_to(governor, governor, m_))\n"
+  },
+  {
+   "label": "AL76 arcs that identify no object taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    S problem = oid_violation(arcs, m_);\n    if (!problem.empty()) refuse",
+   "new": "    S problem = oid_violation(arcs, m_);\n    if (problem.size() > 4096) refuse"
+  },
+  {
+   "label": "AL77 an object identifier beneath another anywhere",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "                 (defined->k == VK::Oid && !relative && at_start)) {",
+   "new": "                 (defined->k == VK::Oid && !relative)) {"
+  },
+  {
+   "label": "AL78 a value's addition held to none before it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (lacking.empty() && t->k == TK::Sequence) lacking = missing;\n",
+   "new": ""
+  },
+  {
+   "label": "AL79 a value's bracket without its mandatory member taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!lacking.empty() || !missing.empty())\n        for (const Comp *mbr : members) {",
+   "new": "      if (!lacking.empty())\n        for (const Comp *mbr : members) {"
+  },
+  {
+   "label": "AL80 a constraint on a type it does not apply to taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!applicable) fail(cat(m_, {what, ",
+   "new": "    if (!applicable && what.empty()) fail(cat(m_, {what, "
+  },
+  {
+   "label": "AL81 a number of no enumeration item in a constraint taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (universal_ == 10 && problem.empty()) {",
+   "new": "    if (universal_ == 10 && problem.size() > 4096) {"
+  },
+  {
+   "label": "AL82 a contained subtype that contributes no value taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters))\n",
+   "new": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters) && label.empty())\n"
+  },
+  {
+   "label": "AL83 a contained subtype of another string type's characters taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, characters))\n",
+   "new": "      if (unsatisfiable(serial({governing, there}, V<const Con *>(m_), {}, run_.pool), run_.pool, std::min(characters, -1)))\n"
+  },
+  {
+   "label": "AL84 a value outside the parent's root taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (const S *n = outside_root(parent, written, run_.pool)) {",
+   "new": "        if (const S *n = outside_root(parent, written, run_.pool); n && label.empty()) {"
+  },
+  {
+   "label": "AL85 EXPORTS of what the module does not have taken",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (made != 1)\n",
+   "new": "      if (made > 64)\n"
+  },
+  {
+   "label": "AL86 a name a module keeps taken from it",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  return !x || !x->hss || std::find(x->ss.begin(), x->ss.end(), name) != x->ss.end();",
+   "new": "  return !x || !x->hss || !name.empty();"
+  },
+  {
+   "label": "AL87 a module's symbols listed twice, or its own, taken",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (itself || std::any_of(mod.imports.begin(), mod.imports.end(), [&](Node *o) { return o->a == g->a; }))\n",
+   "new": "        if (itself && !g->a.empty() && g->a.empty())\n"
+  },
+  {
+   "label": "AL88 a selection with no identifier to select by taken",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "          if (!g->p && !g->f)\n",
+   "new": "          if (!g->p && !g->f && !g->g)\n"
+  },
+  {
+   "label": "AL89 a module's own name in an external reference taken",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (module.text == mod.name)\n",
+   "new": "      if (module.text == mod.name && named.empty())\n"
+  },
+  {
+   "label": "AL90 an external reference to what IMPORTS does not list taken",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!listed)\n",
+   "new": "      if (!listed && named.empty())\n"
   }
  ]
 }

@@ -549,9 +549,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
     bracket's own pseudo-name (`[[2]]`) is no component on any rule: PER and OER used to let
     it through, ignored."""
     from bcir.asn1.codec import Strictness
-    from bcir.asn1.jer import decode_jer, encode_jer
+    from bcir.asn1.jer import JerRules, decode_jer, encode_jer
     from bcir.asn1.tlv import encode_tlv
-    from bcir.asn1.xer import decode_xer, encode_xer
+    from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 
     t = _extensible_types()
     w = t["W"]
@@ -580,7 +580,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
         ("BER", lambda: _typed_decode(w, der, Strictness.BER)),
         ("DER", lambda: _typed_decode(w, der, Strictness.DER)),
         ("JER", lambda: decode_jer(jer, w)),
+        ("BASIC-JER", lambda: decode_jer(jer, w, rules=JerRules.BASIC)),
         ("XER", lambda: decode_xer(xer, w)),
+        ("BASIC-XER", lambda: decode_xer(xer, w, rules=XerRules.BASIC)),
     )
     for name, decode in refusals:
         try:
@@ -699,25 +701,25 @@ def test_a_bracket_member_separates_no_unwrapped_alternatives():
 _MANDATORY_ADDITIONS = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   N  ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255) }
   NC ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255), c INTEGER (0..255) OPTIONAL }
-  NS ::= SET { a INTEGER (0..255), ..., b INTEGER (0..255) }
+  NO ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255) OPTIONAL,
+                    c INTEGER (0..255) OPTIONAL }
+  NS ::= SET { a INTEGER (0..255), ..., b INTEGER (0..255), c INTEGER (0..255) OPTIONAL }
 END"""
 
-#: Values without the mandatory addition `b`, as two independent codecs encode them. pycrate
-#: 0.8.1 writes every row; asn1tools 0.169.0 writes the rows without `c` and, given `c`, drops it
-#: without a word -- an addition after an absent mandatory one -- which this rail does not copy.
-#: (type, value, rail, octets)
+#: Values without the addition `b`, as two independent codecs encode them: pycrate 0.8.1 writes
+#: every row, asn1tools 0.169.0 those without `c`. (type, value, rail, octets)
 _WITHOUT_B = (
     ("N", {"a": 1}, "typed/DER", "3003800101"),
     ("NS", {"a": 1}, "typed/DER", "3103800101"),
-    ("NC", {"a": 1, "c": 3}, "typed/DER", "3006800101820103"),
+    ("NO", {"a": 1, "c": 3}, "typed/DER", "3006800101820103"),
     ("N", {"a": 1}, "PER/UNALIGNED/BASIC", "0080"),
     ("NS", {"a": 1}, "PER/UNALIGNED/BASIC", "0080"),
-    ("NC", {"a": 1, "c": 3}, "PER/UNALIGNED/BASIC", "80814040c0"),
+    ("NO", {"a": 1, "c": 3}, "PER/UNALIGNED/BASIC", "80814040c0"),
     ("N", {"a": 1}, "PER/ALIGNED/BASIC", "0001"),
-    ("NC", {"a": 1, "c": 3}, "PER/ALIGNED/BASIC", "800102800103"),
+    ("NO", {"a": 1, "c": 3}, "PER/ALIGNED/BASIC", "800102800103"),
     ("N", {"a": 1}, "OER/BASIC", "0001"),
     ("NS", {"a": 1}, "OER/BASIC", "0001"),
-    ("NC", {"a": 1, "c": 3}, "OER/BASIC", "80010206400103"),
+    ("NO", {"a": 1, "c": 3}, "OER/BASIC", "80010206400103"),
 )
 
 
@@ -727,21 +729,36 @@ def test_a_value_without_a_mandatory_addition_is_a_value_on_every_rule():
     X.696 §16.4 carry its absence, one presence bit per addition (LangRef §17.3). PER and OER
     read and wrote such values; the typed BER/DER rail, JER and XER refused them both ways
     ("component 'b' is mandatory"), so a relay that decoded `N` from a PER peer could not
-    re-encode it under DER. Every rule now carries `N` without `b`, the SET `NS` without it,
-    and `NC` with the later `c` but without `b`: each addition is judged on its own, as its
-    presence bit is. The octets are two independent codecs', not a round trip, and so are the
-    text spellings the decoders read. A root component stays mandatory on every rule."""
+    re-encode it under DER. Every rule now carries `N` without `b` and the SET `NS` without it.
+
+    No version of the SEQUENCE `NC` has `c` without the mandatory `b` before it, so that is no value
+    of it (X.680 25.15): every rule refuses to write it, and to read what pycrate writes for it --
+    `NO`'s octets, whose `b` is OPTIONAL. X.680 27.4 leaves a SET out of that rule, so `NS` has
+    such a value. The octets are two independent codecs', not a round trip, and so are the text
+    spellings the decoders read. A root component stays mandatory on every rule."""
     from bcir.asn1.jer import JerRules, decode_jer
     from bcir.asn1.xer import decode_xer
     from bcir.frontends.asn1 import compile_module
 
     t = compile_module(_MANDATORY_ADDITIONS, "t.asn1").module.types
     rails = {name: (encode, decode) for name, encode, decode in _bracket_rails()}
-    values = (("N", {"a": 1}), ("N", {"a": 1, "b": 2}), ("NC", {"a": 1, "c": 3}), ("NS", {"a": 1}))
+    whole, no_b = {"a": 1, "b": 2, "c": 3}, {"a": 1, "c": 3}
+    values = (("N", {"a": 1}), ("N", {"a": 1, "b": 2}), ("NC", {"a": 1}), ("NC", whole))
+    values += (("NO", no_b), ("NS", {"a": 1}), ("NS", no_b))
+    unordered = "extension addition 'c' is present without 'b', a mandatory one before it"
     for name, (encode, decode) in rails.items():
         for type_name, value in values:
             got = decode(t[type_name], encode(t[type_name], value))
             assert got == value, (name, type_name, value, got)
+        for refused in (
+            lambda encode=encode: encode(t["NC"], no_b),
+            lambda encode=encode, decode=decode: decode(t["NC"], encode(t["NO"], no_b)),
+        ):
+            try:
+                refused()
+                raise AssertionError(f"{name}: NC took c without b")
+            except Asn1Error as error:
+                assert unordered in str(error), (name, error)
         try:
             encode(t["N"], {"b": 2})
             raise AssertionError(f"{name}: N was encoded without its root component a")
@@ -754,13 +771,13 @@ def test_a_value_without_a_mandatory_addition_is_a_value_on_every_rule():
     # pycrate's JER and asn1tools' XER spellings of `N` without `b`.
     basic = JerRules.BASIC
     assert decode_jer('{\n "a": 1\n}', t["N"], rules=basic) == {"a": 1}
-    assert decode_jer('{\n "a": 1,\n "c": 3\n}', t["NC"], rules=basic) == {"a": 1, "c": 3}
+    assert decode_jer('{\n "a": 1,\n "c": 3\n}', t["NO"], rules=basic) == {"a": 1, "c": 3}
     assert decode_xer(b"<N><a>1</a></N>", t["N"], name="N") == {"a": 1}
 
 
 def test_jer_carries_a_value_without_a_mandatory_addition_in_both_forms():
     """X.697 §27.2.1's ARRAY writes an absent addition as `null`, and the canonical profile drops
-    the trailing ones (§27.2.2): `N` without `b` is `[1]`, `NC` without `b` is `[1,null,3]`. And
+    the trailing ones (§27.2.2): `N` without `b` is `[1]`, `NO` without `b` is `[1,null,3]`. And
     the flat view's OPTIONAL stand-in for `b` files a JER instruction under `b` itself
     (`Component.origin`), so a NAME assigned to the component the schema holds still renames
     the member."""
@@ -772,7 +789,7 @@ def test_jer_carries_a_value_without_a_mandatory_addition_in_both_forms():
     rows = (
         ("N", {"a": 1}, b"[1]", (b"[1]", b"[1,null]")),
         ("N", {"a": 1, "b": 2}, b"[1,2]", (b"[1,2]",)),
-        ("NC", {"a": 1, "c": 3}, b"[1,null,3]", (b"[1,null,3]",)),
+        ("NO", {"a": 1, "c": 3}, b"[1,null,3]", (b"[1,null,3]",)),
     )
     for name, value, octets, spellings in rows:
         array = JerInstructions().assign(t[name], Array())

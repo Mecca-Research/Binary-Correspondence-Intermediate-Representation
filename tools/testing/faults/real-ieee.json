@@ -173,8 +173,8 @@
    "path": "runtime/cpp/bcir_asn1_model.hpp"
   },
   {
-   "label": "RI-25 the components kept on an INTEGER",
-   "old": "            applied = [None if isinstance(c, RealComponents) else c for c in applied]\n",
+   "label": "RI-25 the components taken on an INTEGER",
+   "old": "            applies(fielded, \"WITH COMPONENTS constrains a type with components\", \"51.8.5\")\n",
    "new": "            pass\n",
    "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
    "path": "bcir/frontends/asn1/lower.py"

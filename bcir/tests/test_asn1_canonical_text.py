@@ -233,7 +233,7 @@ D ::= SEQUENCE { e ENUMERATED { red, green, ..., blue }, c CHOICE { a INTEGER, b
   l SEQUENCE OF INTEGER, so SET OF INTEGER, o OCTET STRING OPTIONAL, df INTEGER DEFAULT 5,
   dr REAL DEFAULT 0@ }
 E ::= SET { q [5] INTEGER, w [2] REAL, z SET { a [3] BOOLEAN, b [1] NULL },
-  s SET OF SET OF BOOLEAN@ }
+  s [0] SET OF SET OF BOOLEAN@ }
 """
 _TOKENS = ("0", " ", "\n", "+", "-", ".", "E", "e", "0.", "00", "E0", "Z", ",", "&#65;", "&amp;", "a",
            "F", "f", "<nul/>", "\\u0041", "\\/", "T", "P", "1", "+0100", ":", "/", '"', "\u0663", "\u00a0",
@@ -321,7 +321,7 @@ T ::= SEQUENCE { a OCTET STRING, s SET OF INTEGER, n In, l SEQUENCE OF In, c Ch,
 In ::= SEQUENCE { i INTEGER OPTIONAL, ..., j BOOLEAN DEFAULT TRUE, k SEQUENCE OF INTEGER OPTIONAL }
 Ch ::= CHOICE { p INTEGER, q In, ... }
 Cn ::= CHOICE { p INTEGER, ..., r NULL }
-Se ::= SET { a [3] INTEGER, b [1] BOOLEAN, ..., d [0] INTEGER DEFAULT 7, e NULL OPTIONAL }
+Se ::= SET { a [3] INTEGER, b [1] BOOLEAN, ..., d [0] INTEGER DEFAULT 7, e [2] NULL OPTIONAL }
 """
 
 
@@ -391,8 +391,8 @@ def test_a_document_of_another_version_is_held_to_the_part_this_one_knows():
         (
             _xer,
             _unxer,
-            "<T><SEQUENCE><i>1</i></SEQUENCE><SEQUENCE><k/></SEQUENCE></T>",
-            "<T><SEQUENCE><k/></SEQUENCE><SEQUENCE><i>1</i></SEQUENCE></T>",
+            "<T><In><i>1</i></In><In><k/></In></T>",
+            "<T><In><k/></In><In><i>1</i></In></T>",
         ),
         # (without its `k`, the first of these comes after the second)
         (_jer, _unjer, '[{"i":1,"k":[]},{"i":12},{"k":[]}]', '[{"i":12},{"i":1,"k":[]},{"k":[]}]'),

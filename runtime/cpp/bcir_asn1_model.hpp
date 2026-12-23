@@ -45,7 +45,7 @@ using namespace bcir::asn1_front;
 // `Asn1SemanticError` (and `SiblingRefused`, `module` non-empty, its words already the oracle's).
 struct SemErr {
   S message;
-  S module;  // SiblingRefused: the sibling module whose refusal this is
+  S module, key;  // SiblingRefused: the sibling module whose refusal this is, and the key it is lowered under
 };
 // `Asn1SyntaxError` escaping the lowering (the census's "lower" stage, like a SemErr).
 struct SynErr {
@@ -178,15 +178,6 @@ inline void put_hex2(S &out, unsigned v) {
   static const char hex[] = "0123456789abcdef";
   out.push_back(hex[(v >> 4) & 15]);
   out.push_back(hex[v & 15]);
-}
-// UTF-8 to code points; the lowering's strings are the lexer's, so the text is valid.
-inline char32_t next_cp(std::string_view s, std::size_t &i) {
-  unsigned char c = static_cast<unsigned char>(s[i++]);
-  if (c < 0x80) return c;
-  int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
-  char32_t cp = c & (0x3F >> n);
-  while (n-- && i < s.size()) cp = (cp << 6) | (static_cast<unsigned char>(s[i++]) & 0x3F);
-  return cp;
 }
 inline std::size_t cp_count(std::string_view s) {
   std::size_t n = 0;
@@ -598,6 +589,7 @@ inline void put_con(S &out, const Con *c) {
     case CK::TypeRef:
     case CK::Unmod:
       out.push_back('(');
+      if (c->k == CK::TypeRef && names_null(c->name)) out += "INCLUDES ";
       out += c->name;
       out.push_back(')');
       return;
@@ -1003,7 +995,7 @@ inline Alpha type_characters(int universal, Mem *m) {
       break;
     case 22: add(0, 0x7F); break;
     case 26: add(' ', '~'); break;
-    case 30: add(0, 0xD7FF), add(0xE000, 0xFFFF); break;
+    case 30: add(0, 0xD7FF), add(0xE000, 0xFFFD); break;  // every cell of the plane but its last two (X.680 41.15)
     default: add(0, 0xD7FF), add(0xE000, 0x10FFFF); break;
   }
   return a;
@@ -1020,7 +1012,7 @@ inline CharEnds first_and_last(int universal) {
     case 19: return {' ', 'z'};
     case 26: return {' ', '~'};
     case 22: return {0, 0x7F};
-    case 30: return {0, 0xFFFF};
+    case 30: return {0, 0xFFFD};
     case 28: return {0, 0, false};
     default: return {0, 0x10FFFF};
   }
@@ -1098,8 +1090,13 @@ inline bool is_modelled(const Con *c) {
   }
 }
 // `is_unsatisfiable`: the value set is provably empty.
-inline bool unsatisfiable(const Con *c, Pool &pool) {
-  if (!c || c->k == CK::Ext) return false;
+inline bool unsatisfiable(const Con *c, Pool &pool, int universal = -1) {
+  if (!c) return false;
+  if (universal >= 0) {
+    Alpha of_type = type_alphabet(universal, c, pool.mem());
+    if (of_type.has && of_type.iv.empty()) return true;
+  }
+  if (c->k == CK::Ext) return false;
   if (held(c, false, pool).empty()) return true;
   Ranges lengths = held(c, true, pool);
   if (lengths.empty()) return true;
@@ -1230,23 +1227,31 @@ inline bool misplaced(const Con *c, Place at, S &out) {
     default: return false;
   }
 }
-// `_named`: every integer the constraint writes, in its root and its additions.
-inline void named_integers(const Con *c, V<const S *> &out) {
+// `constraints.written`: every value a constraint writes, in its root and its additions: each single value, and each
+// end of a range but MIN and MAX. What a SIZE or a FROM within it writes is not its own.
+inline void written(const Con *c, V<const Val *> &out) {
   if (!c) return;
-  auto take = [&](const Val *v) {
-    if (v && v->k == VK::Int) out.push_back(&v->s);
-  };
   switch (c->k) {
-    case CK::Single: take(c->value); return;
-    case CK::Range: take(c->lo), take(c->hi); return;
+    case CK::Single: out.push_back(c->value); return;
+    case CK::Range:
+      for (const Val *end : {c->lo, c->hi})
+        if (end) out.push_back(end);
+      return;
     case CK::Union:
     case CK::Inter:
-      for (const Con *p : c->parts) named_integers(p, out);
+      for (const Con *part : c->parts) written(part, out);
       return;
-    case CK::Ext: named_integers(c->root, out), named_integers(c->additions, out); return;
-    case CK::Except: named_integers(c->base, out), named_integers(c->excluded, out); return;
+    case CK::Ext: written(c->root, out), written(c->additions, out); return;
+    case CK::Except: written(c->base, out), written(c->excluded, out); return;
     default: return;
   }
+}
+// `_named`: every integer the constraint writes, in its root and its additions.
+inline void named_integers(const Con *c, V<const S *> &out) {
+  V<const Val *> all(out.get_allocator());
+  written(c, all);
+  for (const Val *v : all)
+    if (v->k == VK::Int) out.push_back(&v->s);
 }
 // `value == n` for the integer `n`: Python's equality, by which a BOOLEAN and a REAL equal the integer they are.
 inline bool equals_integer(const Val *v, std::string_view n, Mem *m) {
@@ -1460,9 +1465,7 @@ inline void require_satisfiable(const Con *c, std::string_view where, int univer
   if (unsatisfiable(c, pool))
     refuse_constraint(where, c, "permits no value at all (X.680 49); a type with an empty value set can never be encoded",
                       m);
-  if (universal < 0) return;
-  Alpha a = type_alphabet(universal, c, m);
-  if (!a.has || !a.iv.empty()) return;
+  if (!unsatisfiable(c, pool, universal)) return;
   words += "permits no character of ";
   words += universal_name(universal);
   words += " (X.680 51.7); a permitted alphabet is made of the parent type's characters";
@@ -1619,8 +1622,8 @@ struct Cell {
 
 struct Ty : Obj {
   Ty(TK kind, Mem *m)
-      : k(kind), name(m), tags(m), table_values(m), encoded_by(m), enumeration(m), enum_extension(m), comps(m),
-        target(m), cycle(m), field(m), governing(m), governing_fields(m) {}
+      : k(kind), name(m), tags(m), table_values(m), encoded_by(m), enumeration(m), enum_extension(m), numbers(m),
+        comps(m), identifier(m), reference(m), target(m), cycle(m), field(m), governing(m), governing_fields(m) {}
   TK k;
   S name;
   V<OwnTag> tags;
@@ -1637,14 +1640,18 @@ struct Ty : Obj {
   bool has_enum_ext = false;
   V<NamedNum> enum_extension;
   bool enum_extensible = false;
-  bool named_bits = false;  // a BIT STRING with a NamedBitList, whose trailing 0 bits carry nothing (X.680 22.7)
+  V<NamedNum> numbers;  // an INTEGER's NamedNumberList or a BIT STRING's NamedBitList (X.680 19, 22)
+  // Whether it is a BIT STRING with a NamedBitList, whose trailing 0 bits carry nothing (X.680 22.7).
+  bool named_bits() const { return universal == 3 && !numbers.empty(); }
   // Sequence, Set, Choice
   V<Comp *> comps;
   bool extensible = false;
   long trailing = 0;  // Sequence, Set: how many root components come after a second marker (X.680 25.1)
   bool tags_checked = true;
-  // SequenceOf, SetOf
+  // SequenceOf, SetOf: the element's type, and what the notation calls an item -- the identifier written before that
+  // type (X.680 26.9, 26.12), and the type reference it is written as (26.10); each empty where there is none
   const Ty *element = nullptr;
+  S identifier, reference;
   // _Forward (schema.Reference)
   S target;
   Registry *registry = nullptr;
@@ -1705,10 +1712,10 @@ struct Table : Obj {
 
 enum class A : std::uint8_t {
   Name, Tuple, NamedNumber, OidArc, IntValue, RealNumber, SpecialReal, StrValue, BoolValue, NullValue, BitsValue, RefValue, OidValue,
-  BracedValue, NamedValue, ChoiceValue, OpenTypeValue, FieldValue, TypeRef, Builtin, Tagged, Constrained,
+  BracedValue, NamedValue, ChoiceValue, OpenTypeValue, ContainingValue, FieldValue, TypeRef, Builtin, Tagged, Constrained,
   OpenTypeNode, ClassField, ClassAssignment, FieldSetting, ObjectsSetting, ObjectAssignment, ObjectSetAssignment,
   ParameterizedAssignment, ParameterizedRef, ContentsConstraint, UserConstraint, TableConstraint, BracedActual,
-  ObjectSetSpec, PreLowered, SequenceOfType, SetOfType, ComponentNode, SelectionType, ComponentsOf, ExtensionMarker,
+  ObjectSetSpec, PreLowered, DummyType, SequenceOfType, SetOfType, ComponentNode, SelectionType, ComponentsOf, ExtensionMarker,
   ExtensionGroup, SequenceType, SetType, ChoiceType, TypeAssignment, ValueAssignment, SymbolsFromModule, ModuleNode,
   Constraint, ObjectFieldRef,
 };
@@ -1728,18 +1735,20 @@ inline const char *pk_name(PK k) {
 }
 
 // One ast.py object. The fields each kind uses, in its dataclass's order:
-//   Name s | Tuple l1 (an inline object's FieldSettings) | NamedNumber s n | OidArc s?h1 n?hn | IntValue n |
+//   Name s | Tuple l1 (an inline object's FieldSettings) | NamedNumber s number | OidArc s?h1 number | IntValue n |
 //   RealNumber s | SpecialReal s | StrValue s | BoolValue f1 | BitsValue s(data) bits | RefValue s | OidValue l1 | BracedValue l1?p1 l2?p2 l3?p3 |
-//   NamedValue s c1 | ChoiceValue s c1 | OpenTypeValue c1 c2 | FieldValue s ss | TypeRef s s2?h2 |
-//   Builtin s l1 f1 l2 | Tagged s n c1 s2?h2 | Constrained c1 l1 | OpenTypeNode s?h1 s2?h2 s3?h3 c1 |
+//   NamedValue s c1 | ChoiceValue s c1 | OpenTypeValue c1 c2 | ContainingValue c1 | FieldValue s ss | TypeRef s s2?h2 |
+//   Builtin s l1 f1 l2 | Tagged s number c1 s2?h2 | Constrained c1 l1 | OpenTypeNode s?h1 s2?h2 s3?h3 c1 |
 //   ClassField s f1 c1 f2 f3 s2 s3?h3 s4?h4 | ClassAssignment s l1 ss s2?h2 | FieldSetting s c1 |
 //   ObjectsSetting s s2 | ObjectAssignment s s2 s3 l1 | ObjectSetAssignment s s2 ss s3 l1 f1 |
 //   ParameterizedAssignment s ss c1 l1 | ParameterizedRef s l1 s2?h2 | ContentsConstraint c1 c2 |
 //   UserConstraint s | TableConstraint s ss c1 | BracedActual s | ObjectSetSpec l1 f1 s |
-//   PreLowered s(kind) s2(key) payload tag | SequenceOfType/SetOfType c1 s?h1 | ComponentNode s c1 f1 c2 f2 |
-//   SelectionType s c1 | ComponentsOf c1 | ExtensionGroup l1 | SequenceType/SetType/ChoiceType l1 |
-//   TypeAssignment s c1 | ValueAssignment s c1 c2 | SymbolsFromModule ss s c1 s2?h2 s3?h3 |
-//   ModuleNode s c1 s2 f1 l1 ss?hss l2 | Constraint con | ObjectFieldRef s ss
+//   PreLowered s(kind) s2(key) payload tag s3?h3(reference) | DummyType c1 | SequenceOfType/SetOfType c1 s?h1 |
+//   ComponentNode s c1 f1 c2 f2 | SelectionType s c1 | ComponentsOf c1 | ExtensionGroup l1 n?hn |
+//   SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
+//   SymbolsFromModule ss s c1 s2?h2 s3?h3 | ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 | Constraint con | ObjectFieldRef s ss
+// A `number` is n?hn as the notation writes it, or c2: the RefValue of the value that gives it, or the PreLowered one a
+// template's dummy stands for.
 struct LNode : Obj {
   LNode(A kind, Mem *m) : k(kind), s(m), s2(m), s3(m), s4(m), n(m), l1(m), l2(m), l3(m), ss(m), tag_num(m) {}
   A k;
@@ -1898,6 +1907,16 @@ inline void from_list(const V<Node *> &xs, V<LNode *> &out, Pool &pool) {
   out.reserve(xs.size());
   for (const Node *x : xs) out.push_back(x ? from_node(x, pool) : nullptr);
 }
+// The number of a NamedNum, an Arc or a Tagged: digits, the value named in their place, or nothing.
+inline void number_of(LNode *n, const Node *x, bool written, Pool &pool) {
+  if (written && x->h) {
+    n->c2 = lnode(A::RefValue, pool);
+    n->c2->s = x->b;
+  } else if (written) {
+    n->n = x->b;
+    n->hn = true;
+  }
+}
 inline LNode *from_node(const Node *x, Pool &pool) {
   if (!x) return nullptr;
   LNode *n = nullptr;
@@ -1918,8 +1937,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::Tagged:
       n = lnode(A::Tagged, pool);
       n->s = x->a;
-      n->n = x->b;
-      n->hn = true;
+      number_of(n, x, true, pool);
       n->c1 = from_node(x->p, pool);
       n->s2 = x->c;
       n->h2 = !x->c.empty();
@@ -1978,6 +1996,8 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::Group:
       n = lnode(A::ExtensionGroup, pool);
       from_list(x->xs, n->l1, pool);
+      n->n = x->a;
+      n->hn = !x->a.empty();
       return n;
     case T::CompsOf:
       n = lnode(A::ComponentsOf, pool);
@@ -2025,8 +2045,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::OidArc, pool);
       n->s = x->a;
       n->h1 = x->f;
-      n->n = x->b;
-      n->hn = x->g;
+      number_of(n, x, x->g, pool);
       return n;
     case T::VBraced:
       n = lnode(A::BracedValue, pool);
@@ -2051,6 +2070,10 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::OpenTypeValue, pool);
       n->c1 = from_node(x->p, pool);
       n->c2 = from_node(x->q, pool);
+      return n;
+    case T::VContaining:
+      n = lnode(A::ContainingValue, pool);
+      n->c1 = from_node(x->p, pool);
       return n;
     case T::VField: {  // `.&a.&b`: the fields, each with its `&`
       n = lnode(A::FieldValue, pool);
@@ -2090,8 +2113,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::NamedNum:
       n = lnode(A::NamedNumber, pool);
       n->s = x->a;
-      n->n = x->b;
-      n->hn = true;
+      number_of(n, x, !x->b.empty(), pool);
       return n;
     case T::ActName:
       n = lnode(A::Name, pool);
@@ -2216,6 +2238,8 @@ inline LNode *from_module(const Module &mod, Pool &pool) {
   n->hss = mod.has_exports;
   for (const S &w : mod.exports) n->ss.push_back(w);
   from_list(mod.assignments, n->l2, pool);
+  n->s3 = mod.iri;
+  n->h3 = !mod.iri.empty();
   return n;
 }
 
@@ -2273,6 +2297,10 @@ inline void key_int(S &out, const char *field, std::string_view v, bool present 
   if (present) out += v;
   else out += "null";
 }
+inline void key_number(S &out, const LNode *x) {
+  if (x->c2) key_node(out, "number", x->c2);
+  else key_int(out, "number", x->n, x->hn);
+}
 inline void put_key(S &out, const LNode *x) {
   if (!x) {
     out += "null";
@@ -2294,10 +2322,8 @@ inline void put_key(S &out, const LNode *x) {
       out += x->s2;
       out.push_back(')');
       return;
-    case A::NamedNumber: open("NamedNumber"), key_str(out, "name", x->s), comma(), key_int(out, "number", x->n); break;
-    case A::OidArc:
-      open("OidArc"), key_str(out, "name", x->s, x->h1), comma(), key_int(out, "number", x->n, x->hn);
-      break;
+    case A::NamedNumber: open("NamedNumber"), key_str(out, "name", x->s), comma(), key_number(out, x); break;
+    case A::OidArc: open("OidArc"), key_str(out, "name", x->s, x->h1), comma(), key_number(out, x); break;
     case A::IntValue: open("IntValue"), key_int(out, "value", x->n); break;
     case A::RealNumber: open("RealNumber"), key_str(out, "text", x->s); break;
     case A::SpecialReal: open("SpecialReal"), key_str(out, "name", x->s); break;
@@ -2322,6 +2348,7 @@ inline void put_key(S &out, const LNode *x) {
     case A::OpenTypeValue:
       open("OpenTypeValue"), key_node(out, "type", x->c1), comma(), key_node(out, "value", x->c2);
       break;
+    case A::ContainingValue: open("ContainingValue"), key_node(out, "value", x->c1); break;
     case A::FieldValue: open("FieldValue"), key_str(out, "object", x->s), comma(), key_strs(out, "fields", x->ss); break;
     case A::ObjectFieldRef:
       open("ObjectFieldRef"), key_str(out, "object", x->s), comma(), key_strs(out, "fields", x->ss);
@@ -2332,9 +2359,10 @@ inline void put_key(S &out, const LNode *x) {
           key_bool(out, "extensible", x->f1), comma(), key_list(out, "extension_named", x->l2);
       break;
     case A::Tagged:
-      open("Tagged"), key_str(out, "tag_class", x->s), comma(), key_int(out, "number", x->n), comma(),
+      open("Tagged"), key_str(out, "tag_class", x->s), comma(), key_number(out, x), comma(),
           key_node(out, "inner", x->c1), comma(), key_str(out, "mode", x->s2, x->h2);
       break;
+    case A::DummyType: open("DummyType"), key_node(out, "actual", x->c1); break;
     case A::Constrained:
       open("Constrained"), key_node(out, "inner", x->c1), comma(), key_list(out, "constraints", x->l1);
       break;
@@ -2398,7 +2426,9 @@ inline void put_key(S &out, const LNode *x) {
     case A::SelectionType: open("SelectionType"), key_str(out, "name", x->s), comma(), key_node(out, "type", x->c1); break;
     case A::ComponentsOf: open("ComponentsOf"), key_node(out, "type", x->c1); break;
     case A::ExtensionMarker: open("ExtensionMarker"); break;
-    case A::ExtensionGroup: open("ExtensionGroup"), key_list(out, "components", x->l1); break;
+    case A::ExtensionGroup:
+      open("ExtensionGroup"), key_list(out, "components", x->l1), comma(), key_int(out, "version", x->n, x->hn);
+      break;
     case A::SequenceType: open("SequenceType"), key_list(out, "components", x->l1); break;
     case A::SetType: open("SetType"), key_list(out, "components", x->l1); break;
     case A::ChoiceType: open("ChoiceType"), key_list(out, "alternatives", x->l1); break;
@@ -2416,7 +2446,7 @@ inline void put_key(S &out, const LNode *x) {
       open("ModuleNode"), key_str(out, "name", x->s), comma(), key_node(out, "oid", x->c1), comma(),
           key_str(out, "tag_default", x->s2), comma(), key_bool(out, "extensibility_implied", x->f1), comma(),
           key_list(out, "imports", x->l1), comma(), key_strs(out, "exports", x->ss, x->hss), comma(),
-          key_list(out, "assignments", x->l2);
+          key_list(out, "assignments", x->l2), comma(), key_str(out, "iri", x->s3, x->h3);
       break;
   }
   out.push_back(')');

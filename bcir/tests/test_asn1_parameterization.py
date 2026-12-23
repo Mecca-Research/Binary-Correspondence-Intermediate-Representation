@@ -216,7 +216,11 @@ def test_a_value_is_read_against_the_type_it_was_assigned():
 
 def test_a_name_a_constraint_cannot_resolve_is_refused_not_dropped():
     _refused(_module("  T ::= INTEGER (0..nowhere)\n"), "nowhere", "neither")
-    _refused(_module("  T ::= INTEGER (0..ub)\n  ub BOOLEAN ::= TRUE\n"), "ub", "not an INTEGER")
+    _refused(
+        _module("  T ::= INTEGER (0..ub)\n  ub BOOLEAN ::= TRUE\n"),
+        "'ub' is a value of BOOLEAN, which is none of INTEGER",
+        "C.6.1",
+    )
     _refused(
         _module("  S ::= OCTET STRING (SIZE (0..neg))\n  neg INTEGER ::= -1\n"),
         "neg",
@@ -380,9 +384,9 @@ def test_an_imported_template_lowers_in_its_module_and_its_actual_in_this_one():
     lives in an EXPLICIT TAGS module; the actual `[1] INTEGER` is written in an IMPLICIT TAGS
     one, so its tag is IMPLICIT -- lowered in the template's environment it would have been
     EXPLICIT, `30 05 a1 03 02 01 05` instead of `30 03 81 01 05`. The template's own rules stay
-    its module's: `Auto` lives in an AUTOMATIC TAGS module, so an untagged actual is tagged
-    automatically there, and a tagged one switches automatic tagging off for that SEQUENCE
-    (X.680 §25.3, decided after substitution)."""
+    its module's: `Auto` lives in an AUTOMATIC TAGS module, so its components are tagged automatically
+    whatever the actual is, since nothing in the list as written is tagged (X.680 §25.3, §25.4); and
+    a tag over a dummy reference is EXPLICIT, the actual's own left under it (§31.2.7 c)."""
     lib = compile_module(_module("  Wrap {T} ::= SEQUENCE { a T }\n", "Lib", "EXPLICIT"), "<lib>")
     auto_lib = compile_module(
         _module("  Auto {T} ::= SEQUENCE { a T, b BOOLEAN }\n", "AutoLib", "AUTOMATIC"), "<al>"
@@ -402,13 +406,9 @@ def test_an_imported_template_lowers_in_its_module_and_its_actual_in_this_one():
     automatic = compile_module(
         _module("  P ::= SEQUENCE { a INTEGER, b BOOLEAN }\n", "R", "AUTOMATIC"), "<r>"
     ).module
-    assert user.encode("Plain", value) == automatic.encode("P", value)
-    switched_off = compile_module(
-        _module("  T ::= SEQUENCE { a [5] IMPLICIT INTEGER, b BOOLEAN }\n", "R2", "EXPLICIT"),
-        "<r2>",
-    ).module
-    assert user.encode("Tagged", value) == switched_off.encode("T", value)
-    assert user.encode("Tagged", value) != automatic.encode("P", value)
+    assert automatic.encode("P", value).hex() == "3006800105" + "8101ff"
+    assert user.encode("Plain", value).hex() == "3008a003020105" + "8101ff"
+    assert user.encode("Tagged", value).hex() == "3008a003850105" + "8101ff"
 
 
 def test_an_imported_template_takes_object_sets_and_values_from_the_instantiating_module():

@@ -242,7 +242,7 @@ says otherwise.
 | M1 | BCIRfile | strict syntax and canonical parsing | open |
 | M2 | ETL finite-state machines | streaming recognition and actions | open; with GEN-15 (the transducer in `bcir/etl/fsm.py`) |
 | M3 | JSON, lexical and structural | encoding correctness, then SIMD | **scalar half landed**: `grammars/json.bgr` over `BYTE`, with RFC 8259's UTF-8 well-formedness in its string rule; trees equal `json.loads`; mutated documents accepted exactly when `json.loads` accepts them. The SIMD half comes with GEN-14 |
-| M4 | ASN.1 lexical grammar | modes, and standards-specific rules | **landed**: `grammars/asn1_lexical.bgr` tokenizes every IF-1 corpus module and the front end's test modules as `bcir/frontends/asn1/lexer.py` does, in any split and on the C rail; nested comments are a mode stack bounded by `mode_depth`. The hand lexer stays the front end's |
+| M4 | ASN.1 lexical grammar | modes, and standards-specific rules | **landed**: `grammars/asn1_lexical.bgr` tokenizes every IF-1 corpus module and the front end's test modules as `bcir/frontends/asn1/lexer.py` does, in any split and on the C rail, and random strings of what no module has (every newline of X.680 12.1.6, the no-break space and hyphen, a control character in a string, a realnumber); nested comments are a mode stack bounded by `mode_depth`. The hand lexer stays the front end's |
 | M5 | ASN.1 parser | nested productions and schema construction | open; needs GEN-11b's actions to build the schema |
 | M6 | ROP/MAP and macro assembly | BCIR-specific language integration | open |
 | M7 | C lexer | the full supported literal and token semantics | open (late) |
@@ -253,13 +253,13 @@ says otherwise.
 ## 9. Measurement: what may be claimed
 
 **Exact rows.** `bcir-gen check` reports counts and table sizes at the emitted integer widths. They
-are deterministic static sizes, the `exact` class, and gate anywhere. As of 2026-12-05:
+are deterministic static sizes, the `exact` class, and gate anywhere. As of 2026-12-23:
 
 | Grammar | NFA | subset | DFA | octet classes | backup | lexer table bytes (class-compressed / dense) | parser | states | ACTION / GOTO bytes |
 |---|---|---|---|---|---|---|---|---|---|
 | `arithmetic` | 25 | 12 | 10 | 10 | 0 | 356 / 2,560 | lalr1 | 16 | 144 / 16 |
 | `json` | 157 | 67 | 44 | 40 | 2 | 2,016 / 11,264 | lalr1 | 27 | 351 / 189 |
-| `asn1_lexical` | 1,728 | 680 | 664 | 83 | unbounded in `INITIAL`, 0 in `BLOCK` | 110,480 / 339,968 | — | — | — |
+| `asn1_lexical` | 2,026 | 770 | 712 | 88 | unbounded in `INITIAL`, 0 in `BLOCK` | 125,568 / 364,544 | — | — | — |
 
 `asn1_lexical`'s `INITIAL` backup is unbounded because of X.680's `""` inside a cstring. After
 `"a"`, a further `"` reopens the string, and the scan reads on looking for a closing quote. It

@@ -37,6 +37,7 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_front_fixtures as fx
+from bcir.tests import asn1_x680_rules
 from bcir.tests.handoff_fixtures import cxx_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -158,7 +159,7 @@ def test_the_cpp_front_end_reads_each_construct_as_the_oracle_does():
         exe = _build()
         if exe is None:
             return
-        seen = _parity(exe, tmp, [(name, text) for name, text in fx.CONSTRUCTS])
+        seen = _parity(exe, tmp, list(fx.CONSTRUCTS) + asn1_x680_rules.modules())
         assert seen.get(_OK, 0) >= 20 and seen.get(_SYNTAX, 0) >= 15, seen
 
 
@@ -169,7 +170,7 @@ def test_the_cpp_front_end_reads_generated_modules_as_the_oracle_does():
             return
         cases = fx.generated(600, seed=9)
         seen = _parity(exe, tmp, cases)
-        assert seen.get(_OK, 0) >= 300 and seen.get(_SYNTAX, 0) >= 30, seen  # both readings, often
+        assert seen.get(_OK, 0) >= 550, seen  # legal modules: what is refused is the mutants'
 
 
 def test_the_cpp_front_end_refuses_mutants_where_the_oracle_does():

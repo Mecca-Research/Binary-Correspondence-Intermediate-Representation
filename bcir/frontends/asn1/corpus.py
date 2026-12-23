@@ -55,14 +55,6 @@ __all__ = [
 ]
 
 CORPUS_DIR = os.path.join(os.path.dirname(__file__), "testdata", "corpus")
-#: X.660's arc names a module identifier may write without a number (`iso`, `joint-iso-itu-t`).
-_WELL_KNOWN_ARC_NUMBERS = {
-    "itu-t": 0,
-    "ccitt": 0,
-    "iso": 1,
-    "joint-iso-itu-t": 2,
-    "joint-iso-ccitt": 2,
-}
 MANIFEST = "MANIFEST.json"
 CENSUS = "CENSUS.json"
 MANIFEST_SCHEMA = "bcir.asn1.corpus.manifest/1"
@@ -256,7 +248,8 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
         encoded = "" if kind.encoded_by is None else "/" + ".".join(map(str, kind.encoded_by))
         return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
     if isinstance(kind, (s.SequenceOf, s.SetOf)):
-        return f"{head}of({sub(kind.element)})"
+        named = "".join(f"{name} " for name in (kind.identifier, kind.reference) if name)
+        return f"{head}of({named}{sub(kind.element)})"
     if isinstance(kind, s.OpenType):
         # What the open type resolves to is its table (X.682 10): the class, each row's cells
         # (a type cell by its shape, a value cell by its value), the rows as a set, and which
@@ -399,7 +392,14 @@ def census(
     key, so a consumer of the compiled corpus (IF-3's value generator) reads the modules the
     census compiled rather than compiling them a second, possibly different, way."""
     from .lexer import Asn1SyntaxError
-    from .lower import Asn1SemanticError, SiblingRefused, lower, sibling_lowerers
+    from .lower import (
+        Asn1SemanticError,
+        SiblingRefused,
+        denoted,
+        identifier,
+        lower,
+        sibling_lowerers,
+    )
     from .parser import parse_module
 
     by_key = {m.key: m for m in modules}
@@ -417,40 +417,20 @@ def census(
         except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
             rows[m.key] = crash(exc)
 
-    def numeric(oid) -> tuple | None:
-        """A module identifier's arcs as numbers, where each is written with one (X.680 32.3)."""
-        if oid is None:
-            return None
-        arcs = []
-        for arc in oid.arcs:
-            number = arc.number if arc.number is not None else _WELL_KNOWN_ARC_NUMBERS.get(arc.name)
-            if number is None:
-                return None
-            arcs.append(number)
-        return tuple(arcs)
-
-    by_oid: dict[tuple, str] = {}
-    for key, node in nodes.items():
-        arcs = numeric(node.oid)
-        if arcs is not None:
-            by_oid.setdefault(arcs, key)
+    identifiers = {key: identifier(node.oid) for key, node in nodes.items()}
     renamed: dict[str, list[str]] = {}
 
     def resolve(key: str, item) -> str | None:
-        """X.680 13.?: an import's object identifier, where it gives one, identifies the module;
-        its name decides otherwise -- in the importing module's own source first, then in the
-        latest source that carries a module of that name."""
-        arcs = numeric(item.oid)
-        if arcs is not None and arcs in by_oid:
-            found = by_oid[arcs]
-            if nodes[found].name != item.module:
-                renamed.setdefault(key, []).append(f"{item.module} -> {found}")
-            return found
+        """The module an IMPORTS list of `key` takes from (`denoted`); by its name, the one in the
+        importing module's own source first, then in the latest source that carries one."""
         name = item.module
-        own = f"{key.split('/', 1)[0]}/{name}"
-        if own in by_key:
-            return own
-        return next((f"{s}/{name}" for s in reversed(sources) if f"{s}/{name}" in by_key), None)
+        carrying = [key.split("/", 1)[0], *reversed(sources)]
+        named = next((f"{s}/{name}" for s in carrying if f"{s}/{name}" in by_key), None)
+        others = {other: arcs for other, arcs in identifiers.items() if other != key}
+        found = denoted(item, others, named)
+        if found in nodes and nodes[found].name != name:
+            renamed.setdefault(key, []).append(f"{name} -> {found}")
+        return found
 
     deps = {
         key: [(item.module, resolve(key, item)) for item in node.imports]
@@ -500,18 +480,17 @@ def census(
                     out.append(group)
         return out
 
-    def run(key: str, lowerer=None, siblings: dict | None = None) -> None:
+    def run(key: str, lowerer=None) -> None:
         try:
             lowered[key] = (
                 lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
             )
             digest = inventory_digest(lowered[key])
         except SiblingRefused as exc:  # the refusal is the sibling's: this module imports it
-            dep = (siblings or {}).get(exc.module, exc.module)
             rows[key] = {
                 "status": "refused",
                 "stage": "import",
-                "message": f"imports {exc.module} ({dep}), which is refused",
+                "message": f"imports {exc.module} ({exc.key}), which is refused",
             }
             return
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
@@ -526,8 +505,10 @@ def census(
             "digest": digest,
         }
 
-    def imports_of(key: str, within: frozenset = frozenset()) -> dict:
-        return {name: lowered[dep] for name, dep in deps[key] if dep not in within}
+    def imports_of(key: str, within=()) -> dict:
+        """What the names in the IMPORTS of `key` denote: a module lowered already, or the key of one
+        lowered beside it."""
+        return {name: dep if dep in within else lowered[dep] for name, dep in deps[key]}
 
     def refuse_importers_of_refused(group: list[str], members: set[str]) -> None:
         """A module of the group importing a refused member is refused for it, before the group
@@ -573,12 +554,10 @@ def census(
             continue
         if live:
             lowerers = sibling_lowerers(
-                {nodes[k].name: nodes[k] for k in live},
-                {name: lowered[dep] for k in live for name, dep in deps[k] if dep not in members},
+                {k: nodes[k] for k in live}, {k: imports_of(k, live) for k in live}
             )
-            siblings = {nodes[k].name: k for k in live}
             for key in live:
-                run(key, lowerers[nodes[key].name], siblings)
+                run(key, lowerers[key])
         refuse_importers_of_refused(group, members)
 
     for key, notes in renamed.items():  # an import whose name is not its module's, recorded

@@ -98,15 +98,18 @@ from .schema import (
     Set,
     SetOf,
     _resolve_open_type,
+    additions_violation,
+    canonical_rank,
+    holds_default,
+    insertion_point,
+    resolve,
+    settled_bits,
     through,
     unknown_components,
-    holds_default,
-    settled_bits,
 )
 
 # X.680 §25.1: a version bracket's members are each their own XML element (`flat_components`).
-from .schema import bracket_violation
-from .schema import flat_components as _flatten, insertion_point
+from .schema import flat_components as _flatten
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import decode_one, encode_tlv
 from .values import (
@@ -287,8 +290,10 @@ class XerTypeNames:
     `INTEGER` would produce `<INTEGER>` from Table 4. §26.10 states the rule — if the
     component is a `typereference` use it, otherwise use the `xmlasn1typename`.
 
-    The type model has no "I am a reference" bit, because a reference and its referent are
-    the same object once lowered. So the mapping is by *identity*: a module's `types` dict
+    A list lowered from notation says how it names its items itself (`_item_name`). For a type
+    met outside one -- the outermost, or an element of a list built in Python -- there is no
+    "I am a reference" bit, because a reference and its referent are the same object once
+    lowered. So the mapping is by *identity*: a module's `types` dict
     already holds one object per assigned name, and the lowerer hands out that same object
     everywhere the name is used. Registration keeps a strong reference to each type so an
     `id()` can never be recycled underneath the table.
@@ -476,26 +481,6 @@ def _canonical_time(text: str, universal: int) -> str:
     return f"{integer}.{fraction}Z" if fraction else f"{integer}Z"
 
 
-def _canonical_key(comp: Component) -> tuple[int, int]:
-    """§9.6.1 — X.680 §8.6 canonical order, with the untagged-CHOICE rule.
-
-    §8.6 orders by tag class first (UNIVERSAL, APPLICATION, context-specific, PRIVATE) and
-    then by number, which `TagClass`'s own values already spell. The addition §9.6.1 makes
-    is for a component that has no single tag: an untagged CHOICE is ordered "as though it
-    has a tag equal to that of the smallest tag in the RootAlternativeTypeList of that
-    choice type or any such choice types nested within it" — and `expected_tags` already
-    flattens the nesting, because a nested untagged CHOICE contributes its own
-    alternatives' tags to the outer one.
-    """
-    tags = comp.expected_tags()
-    if not tags:
-        raise Asn1Error(
-            f"XER: component {comp.name!r} shows no tag, so CXER cannot place it in the "
-            f"canonical order a SET requires (9.6.1)"
-        )
-    return min((int(tag.cls), tag.number) for tag in tags)
-
-
 # --- the component list ------------------------------------------------------------------
 
 
@@ -510,10 +495,8 @@ def _ordered(kind, rules: XerRules) -> tuple[Component, ...]:
     components = _flatten(kind.components)
     if rules is not XerRules.CANONICAL or not isinstance(kind, Set):
         return components
-    root = [c for c in components if not c.extension]
-    additions = [c for c in components if c.extension]
-    root.sort(key=_canonical_key)
-    return tuple(root + additions)
+    root = sorted((c for c in components if not c.extension), key=canonical_rank)
+    return tuple(root + [c for c in components if c.extension])
 
 
 # --- encoding ----------------------------------------------------------------------------
@@ -774,7 +757,7 @@ def _components_value(kind, value, rules: XerRules, names: XerTypeNames | None) 
     unknown = unknown_components(components, value)
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
-    violation = bracket_violation(kind.name, kind.components, value)
+    violation = additions_violation(kind, value)
     if violation:
         raise Asn1Error(violation)
     parts: list[str] = []
@@ -816,11 +799,21 @@ def _uses_value_list(element: Asn1Type) -> bool:
     return False
 
 
+def _item_name(kind, names: XerTypeNames | None) -> str:
+    """The tag name of a list's items: the identifier written before the element's type (X.680
+    §26.9), or the type reference that type is written as (§26.10), or the type's own name. A NULL
+    has no delimited item, only `<NonParameterizedTypeName/>`, so an identifier never names it."""
+    target = resolve(kind.element)
+    if kind.identifier and getattr(target, "universal", None) != Universal.NULL:
+        return kind.identifier
+    return _guarded(kind.reference) if kind.reference else xml_type_name(kind.element, names)
+
+
 def _list_value(kind, value, rules: XerRules, names: XerTypeNames | None) -> str:
     if isinstance(value, (str, bytes, bytearray)) or not hasattr(value, "__iter__"):
         raise Asn1Error(f"{kind.name}: expected a sequence of elements, got {type(value).__name__}")
     element = kind.element
-    element_name = xml_type_name(element, names)
+    element_name = _item_name(kind, names)
     parts: list[str] = []
     for item in value:
         if _uses_value_list(element):
@@ -1523,8 +1516,9 @@ def _absent_default(kind, comp, reader: _Reader) -> None:
         reader.other_version = True
 
 
-def _finish_components(kind, out: dict, reader: _Reader) -> dict:
-    """Fill in the components no element supplied, or refuse if one was mandatory."""
+def _finish_components(kind, out: dict, reader: _Reader, passed: bool = False) -> dict:
+    """Fill in the components no element supplied, or refuse if one was mandatory. `passed` says
+    whether an addition of a later version was passed over."""
     for comp in _flatten(kind.components):
         if comp.name in out:
             continue
@@ -1535,7 +1529,7 @@ def _finish_components(kind, out: dict, reader: _Reader) -> dict:
             raise reader.error(
                 f"{kind.name}: mandatory component {comp.name!r} is missing (X.680 25.20)"
             )
-    violation = bracket_violation(kind.name, kind.components, out)
+    violation = additions_violation(kind, out, passed)
     if violation:
         raise reader.error(violation)
     return out
@@ -1558,6 +1552,7 @@ def _decode_components(reader: _Reader, kind, rules: XerRules, names: XerTypeNam
     later = len(components) if isinstance(kind, Set) else insertion_point(kind)
     out: dict = {}
     index = 0
+    passed = False  # an addition of a later version, passed over
 
     def pass_absent(stop: int) -> int:
         """The components up to `stop` that no element came for: absent, or refused."""
@@ -1608,18 +1603,19 @@ def _decode_components(reader: _Reader, kind, rules: XerRules, names: XerTypeNam
                     )
                 index = pass_absent(later)
             reader.read_raw_element()  # §8.6.2
+            passed = True
             continue
         if not unordered:
             index = pass_absent(position) + 1
         comp = components[position]
         out[comp.name] = _decode_typed(reader, comp.name, comp.type, rules, names, out)
         _resolve_open_type(comp, out, Strictness.BER)
-    return _finish_components(kind, out, reader)
+    return _finish_components(kind, out, reader, passed)
 
 
 def _decode_list(reader: _Reader, kind, rules: XerRules, names: XerTypeNames | None) -> list:
     element = kind.element
-    element_name = xml_type_name(element, names)
+    element_name = _item_name(kind, names)
     # A recursive element (`SEQUENCE OF Expr` inside `Expr`) is decided once per list, and
     # each item it nests takes the guard every recursion takes.
     nests = isinstance(element, Reference)

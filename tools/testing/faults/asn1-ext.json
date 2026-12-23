@@ -58,56 +58,56 @@
       "label": "BK6 a carried bracket is never held to its mandatory members",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/schema.py",
-      "old": "        if not carried:\n",
-      "new": "        if True:\n"
+      "old": "                return (\n                    f\"{kind.name}: the version bracket [[",
+      "new": "                return None and (\n                    f\"{kind.name}: the version bracket [["
     },
     {
       "label": "BK7 a member at its DEFAULT carries its bracket",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/schema.py",
-      "old": "        carried = any(m.name in value and not holds_default(m, value[m.name]) for m in comp.group)\n",
-      "new": "        carried = any(m.name in value for m in comp.group)\n"
+      "old": "                if member.name not in value or holds_default(member, value[member.name]):\n",
+      "new": "                if member.name not in value:\n"
     },
     {
       "label": "BK8 the typed encoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/schema.py",
-      "old": "        # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).\n        components = flat_components(self.components)\n        unknown = unknown_components(components, value)\n        if unknown:\n            raise Asn1Error(f\"{self.name}: unknown component(s) {unknown}\")\n        violation = bracket_violation(self.name, self.components, value)\n",
+      "old": "        # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).\n        components = flat_components(self.components)\n        unknown = unknown_components(components, value)\n        if unknown:\n            raise Asn1Error(f\"{self.name}: unknown component(s) {unknown}\")\n        violation = additions_violation(self, value)\n",
       "new": "        # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).\n        components = flat_components(self.components)\n        unknown = unknown_components(components, value)\n        if unknown:\n            raise Asn1Error(f\"{self.name}: unknown component(s) {unknown}\")\n        violation = None\n"
     },
     {
       "label": "BK9 the typed SEQUENCE decoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/schema.py",
-      "old": "                f\"{self.name}: {len(children) - index} unexpected trailing component(s)\", tlv.offset\n            )\n        violation = bracket_violation(self.name, self.components, out)\n",
-      "new": "                f\"{self.name}: {len(children) - index} unexpected trailing component(s)\", tlv.offset\n            )\n        violation = None\n"
+      "old": "        violation = additions_violation(self, out, later=known > 0)\n",
+      "new": "        violation = None\n"
     },
     {
       "label": "BK10 the JER encoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/jer.py",
-      "old": "        raise Asn1Error(f\"{kind.name}: unknown component(s) {unknown}\")\n    violation = bracket_violation(kind.name, kind.components, value)\n    if violation:\n        raise Asn1Error(violation)\n    members: list[str] = []\n",
-      "new": "        raise Asn1Error(f\"{kind.name}: unknown component(s) {unknown}\")\n    members: list[str] = []\n"
+      "old": "    violation = additions_violation(kind, value)\n    if violation:\n        raise Asn1Error(violation)\n    members: list[str] = []\n",
+      "new": "    members: list[str] = []\n"
     },
     {
       "label": "BK11 the JER decoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/jer.py",
-      "old": "            raise Asn1Error(f\"{kind.name}: mandatory component {comp.name!r} is missing\")\n    violation = bracket_violation(kind.name, kind.components, out)\n",
-      "new": "            raise Asn1Error(f\"{kind.name}: mandatory component {comp.name!r} is missing\")\n    violation = None\n"
+      "old": "    violation = additions_violation(kind, out, passed)\n",
+      "new": "    violation = None\n"
     },
     {
       "label": "BK12 the XER encoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/xer.py",
-      "old": "    violation = bracket_violation(kind.name, kind.components, value)\n    if violation:\n        raise Asn1Error(violation)\n    parts: list[str] = []\n",
+      "old": "    violation = additions_violation(kind, value)\n    if violation:\n        raise Asn1Error(violation)\n    parts: list[str] = []\n",
       "new": "    parts: list[str] = []\n"
     },
     {
       "label": "BK13 the XER decoder skips the bracket check",
       "expects": "test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_every_rule",
       "path": "bcir/asn1/xer.py",
-      "old": "    violation = bracket_violation(kind.name, kind.components, out)\n    if violation:\n        raise reader.error(violation)\n",
+      "old": "    violation = additions_violation(kind, out, passed)\n    if violation:\n        raise reader.error(violation)\n",
       "new": ""
     },
     {
@@ -177,15 +177,15 @@
       "label": "AD1 the constraint parser drops the additional set",
       "expects": "test_an_extensible_constraint_keeps_its_additional_set",
       "path": "bcir/frontends/asn1/parser.py",
-      "old": "                additions = self._unions()\n        self._exception_spec()\n",
-      "new": "                self._unions()\n        self._exception_spec()\n"
+      "old": "        additions = self._element_set_spec() if self.accept(\"punct\", \",\") else None\n",
+      "new": "        additions = None\n        if self.accept(\"punct\", \",\"):\n            self._element_set_spec()\n"
     },
     {
       "label": "AD2 the value-set parser drops the additional set",
       "expects": "test_an_extensible_constraint_keeps_its_additional_set",
       "path": "bcir/frontends/asn1/parser.py",
-      "old": "                additions = self._unions()  # §49.4 AdditionalElementSetSpec\n",
-      "new": "                self._unions()  # §49.4 AdditionalElementSetSpec\n"
+      "old": "        \"\"\"X.680 §16.7 `ValueSet ::= \"{\" ElementSetSpecs \"}\"`, as a constraint.\"\"\"\n        self.expect_punct(\"{\")\n        spec = self._element_set_specs()\n",
+      "new": "        \"\"\"X.680 §16.7 `ValueSet ::= \"{\" ElementSetSpecs \"}\"`, as a constraint.\"\"\"\n        self.expect_punct(\"{\")\n        spec = self._element_set_specs()\n        if isinstance(spec, constraints.Extensible):\n            spec = constraints.Extensible(spec.root)\n"
     },
     {
       "label": "AD3 an extensible constraint prints without its additions",

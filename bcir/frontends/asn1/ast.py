@@ -14,10 +14,14 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class NamedNumber:
-    """X.680 §20.3 / §22.3: `identifier(number)` in ENUMERATED, INTEGER, BIT STRING."""
+    """X.680 19.1, 20.1, 22.1: `identifier(number)` in INTEGER, ENUMERATED and BIT STRING.
+
+    The number is a `RefValue` where the module names a value for it, `a(n)`, which the lowering
+    reads. An ENUMERATED that names one keeps None for an item written without a number, since what
+    is left to give it (20.3) depends on that value; any other is numbered when it is parsed."""
 
     name: str
-    number: int
+    number: object  # int | RefValue | None
 
 
 @dataclass(frozen=True)
@@ -36,10 +40,11 @@ class SpecialReal:
 
 @dataclass(frozen=True)
 class OidArc:
-    """One arc of an OBJECT IDENTIFIER value: a number, a name, or `name(number)`."""
+    """One component of an OBJECT IDENTIFIER or RELATIVE-OID value (X.680 32.3): a number, a name
+    -- an X.660 arc or a value's -- or `name(number)`, whose number a value may name too."""
 
     name: str | None
-    number: int | None
+    number: object  # int | RefValue | None
 
 
 # --- values (X.680 clause 17) ---------------------------------------------------------
@@ -104,8 +109,9 @@ class BracedValue:
     items: tuple[object, ...] | None = ()
     #: The object-identifier reading, or None when the text cannot be one.
     arcs: tuple[OidArc, ...] | None = ()
-    #: The SEQUENCE / SET value reading, `{ identifier Value, ... }` (X.680 25.18, 27.?), or
-    #: None when the text cannot be one. `{ a 1 }` is that AND a two-arc object identifier.
+    #: The SEQUENCE / SET value reading, `{ identifier Value, ... }` (X.680 25.18, 27.7), or
+    #: None when the text cannot be one: or the value of a SEQUENCE OF or SET OF whose element has a
+    #: name, `{ n Value, ... }` (26.12). `{ a 1 }` is that AND a two-arc object identifier.
     named: "tuple[NamedValue, ...] | None" = None
 
 
@@ -134,12 +140,39 @@ class OpenTypeValue:
 
 
 @dataclass(frozen=True)
+class ContainingValue:
+    """`CONTAINING Value` (X.680 22.9, 23.3): a BIT STRING or OCTET STRING value as the encoding of a
+    value of the type its contents constraint names."""
+
+    value: object
+
+
+@dataclass(frozen=True)
 class FieldValue:
     """`object.&field`, or `object.&obj.&field` through an object field: a value from an
     information object (X.681 15, ValueFromObject)."""
 
     object: str
     fields: tuple[str, ...]
+
+
+#: The nodes a Value is read as, wherever one is written (X.680 17).
+VALUES = (
+    IntValue,
+    StrValue,
+    BoolValue,
+    NullValue,
+    SpecialReal,
+    RealNumber,
+    BitsValue,
+    OidValue,
+    BracedValue,
+    RefValue,
+    ChoiceValue,
+    OpenTypeValue,
+    ContainingValue,
+    FieldValue,
+)
 
 
 @dataclass(frozen=True)
@@ -191,7 +224,7 @@ class Tagged:
     """
 
     tag_class: str  # "" (context) | UNIVERSAL | APPLICATION | PRIVATE
-    number: int
+    number: object  # int, or the RefValue of a value that is one (31.2.1)
     inner: object
     mode: str | None = None  # None | IMPLICIT | EXPLICIT
 
@@ -444,6 +477,18 @@ class PreLowered:
     payload: object = field(compare=False, hash=False)
     key: str = ""
     tag: tuple | None = None
+    #: The type reference a type actual was written as (X.680 26.10).
+    reference: str | None = None
+
+
+@dataclass(frozen=True)
+class DummyType:
+    """The type an instance has where its template names a type dummy (X.683 §9.7): `actual`, marked
+    as standing there. A tag on a dummy reference is EXPLICIT whatever the actual is, since another
+    actual may be a CHOICE or an open type (X.680 §31.2.7 c), so the mark outlives the substitution.
+    It exists only inside the front end; nothing prints or parses it."""
+
+    actual: object
 
 
 @dataclass(frozen=True)
@@ -479,7 +524,7 @@ class SelectionType:
 
 @dataclass(frozen=True)
 class ComponentsOf:
-    """`COMPONENTS OF Type` in a SEQUENCE or SET (X.680 25.4, 27.?): the referenced type's
+    """`COMPONENTS OF Type` in a SEQUENCE or SET (X.680 25.5, 27.2): the referenced type's
     extension-root components, included at this point of the list. Expanded by lowering, which
     can see the referenced type wherever it is assigned."""
 
@@ -503,9 +548,12 @@ class ExtensionGroup:
     A group is present or absent as a unit and, per X.691 §19.9, is encoded as a SEQUENCE
     of its members which is then wrapped as a single open type field -- so one bit in the
     addition bitmap covers the whole bracket, however many components it holds.
+
+    `version` is the number of `[[ 2: ... ]]` (25.16), which no encoding sees.
     """
 
     components: tuple[object, ...] = ()
+    version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -544,11 +592,11 @@ class SymbolsFromModule:
     symbols: tuple[str, ...]
     module: str
     oid: OidValue | None = None
-    #: X.680 13.? AssignedIdentifier as a DefinedValue: `FROM UpperBounds upperBounds`, the
+    #: X.680 13.9 AssignedIdentifier as a DefinedValue: `FROM UpperBounds upperBounds`, the
     #: module named by a value assigned its object identifier.
     defined_value: str | None = None
-    #: `WITH SUCCESSORS` or `WITH DESCENDANTS` (X.680 13.?): the module, or a later version or
-    #: a descendant of it. Recorded; this front end resolves an import by the module's name.
+    #: `WITH SUCCESSORS` or `WITH DESCENDANTS` (X.680 13.16 f): the module, or the latest at hand of
+    #: its later versions or of those beneath it (`lower.denoted`).
     selection: str | None = None
 
 
@@ -562,6 +610,12 @@ class ModuleNode:
     imports: tuple[SymbolsFromModule, ...] = ()
     exports: tuple[str, ...] | None = None  # None = EXPORTS ALL
     assignments: list[object] = field(default_factory=list)
+    #: The module's OID-IRI after its object identifier (X.680 13.1): the same node by its labels.
+    iri: str | None = None
+    #: The encoding instructions passed over, as (line, reference): those of an encoding reference
+    #: X.680 Annex E does not list, which a tool warns about and ignores (31.3.2, 54.4). No part of
+    #: what the module says to the encodings known here, so of no comparison either.
+    ignored: tuple[tuple[int, str], ...] = field(default=(), compare=False)
 
     def type_assignments(self) -> dict[str, object]:
         return {a.name: a.type for a in self.assignments if isinstance(a, TypeAssignment)}
@@ -571,8 +625,10 @@ class ModuleNode:
 
 
 __all__ = [
+    "VALUES",
     "ChoiceValue",
     "ComponentsOf",
+    "ContainingValue",
     "FieldValue",
     "NamedValue",
     "ObjectsSetting",

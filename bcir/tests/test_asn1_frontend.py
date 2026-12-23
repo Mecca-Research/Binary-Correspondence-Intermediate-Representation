@@ -20,7 +20,7 @@ import glob
 import os
 import re
 
-from bcir.asn1.codec import Oid, Strictness
+from bcir.asn1.codec import RelativeOid, Strictness
 from bcir.asn1.tags import Universal
 from bcir.asn1.schema import Choice, SequenceOf, Set, SetOf
 from bcir.asn1.tlv import decode_one, encode_tlv
@@ -227,7 +227,7 @@ def test_tagging_a_choice_implicitly_on_purpose_is_refused():
         )
         raise AssertionError("IMPLICIT over a CHOICE was accepted")
     except Asn1SemanticError as exc:
-        assert "31.2.7" in str(exc), exc
+        assert "31.2.9" in str(exc), exc
 
 
 def test_automatic_tags_numbers_components_in_order():
@@ -253,7 +253,7 @@ def test_automatic_tags_leaves_a_partially_tagged_list_alone():
 
 
 def test_a_braced_value_is_read_against_its_type_not_guessed_from_its_shape():
-    """`{ 1 }` is a one-element SEQUENCE OF INTEGER value AND a one-arc OID value.
+    """`{ 1 }` is a one-element SEQUENCE OF INTEGER value AND a one-arc RELATIVE-OID value.
 
     Only the governing type decides. Guessing from shape made `DEFAULT { 1 }` on
     `SEQUENCE OF INTEGER` read as an OID, which left the DEFAULT incomparable and
@@ -263,11 +263,11 @@ def test_a_braced_value_is_read_against_its_type_not_guessed_from_its_shape():
     compiled = compile_module(
         "M DEFINITIONS ::= BEGIN\n"
         "  T ::= SEQUENCE { list SEQUENCE OF INTEGER DEFAULT { 1 },\n"
-        "                   oid  OBJECT IDENTIFIER DEFAULT { 1 } }\nEND\n"
+        "                   oid  RELATIVE-OID DEFAULT { 1 } }\nEND\n"
     ).module
     components = {c.name: c.default for c in compiled.types["T"].components}
     assert components["list"] == [1], components["list"]
-    assert components["oid"] == Oid((1,)), components["oid"]
+    assert components["oid"] == RelativeOid((1,)), components["oid"]
 
 
 def test_empty_braces_default_to_an_empty_list_for_a_sequence_of():
@@ -328,13 +328,15 @@ def test_constructs_from_the_companion_recommendations_are_refused_by_name():
 
     The list SHRINKS as phases land: X.681's classes and open types left it when phase F
     built them, and X.683 parameterization left it when phase F's follow-on did. What
-    remains is X.692 encoding control.
+    remains is the encoding instructions of X.680 Annex E's encoding references.
     """
     cases = [
         (
-            "M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a INTEGER }\nENCODING-CONTROL PER\nEND\n",
-            "X.692",
-        ),
+            "M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a INTEGER }\n"
+            f"ENCODING-CONTROL {reference}\nEND\n",
+            recommendation,
+        )
+        for reference, recommendation in (("PER", "X.695"), ("XER", "X.693"), ("JER", "X.697"))
     ]
     for text, recommendation in cases:
         try:
@@ -444,13 +446,13 @@ def test_objects_and_object_sets_round_trip_with_their_bodies_intact():
 
 
 def test_an_implicit_tag_on_an_open_type_is_refused():
-    """X.680 §31.2.7 names open types alongside CHOICE: an implicit tag REPLACES the base
+    """X.680 §31.2.9 names open types alongside CHOICE: an implicit tag REPLACES the base
     tag, and an open type has none — the contained value's tag is the only thing there."""
     try:
         compile_module("M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a [0] IMPLICIT ANY }\nEND\n")
         raise AssertionError("IMPLICIT over an open type was accepted")
     except Asn1SemanticError as exc:
-        assert "31.2.7" in str(exc), exc
+        assert "31.2.9" in str(exc), exc
 
 
 def test_rfc5280_subject_public_key_info_round_trips_the_whole_host_trust_store():

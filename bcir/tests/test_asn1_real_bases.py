@@ -173,7 +173,7 @@ def test_the_notation_says_which_base():
     for text, value in (
         ("5", Decimal(5)),
         ("0", 0.0),
-        ("0.0", 0.0),
+        ("0.", 0.0),
         ("1.5", Decimal("1.5")),
         ("-1.5E3", Decimal(-1500)),
         ("1.5e-3", Decimal("0.0015")),
@@ -194,6 +194,7 @@ def test_the_notation_says_which_base():
         assert isinstance(w, float) and ("base 10" in text or _same(w, float(value))), (text, w)
     for text, why in (
         ("1.50E+3", "unexpected character '+'"),
+        ("0.0", "starts with a zero that no fractional part with a digit above 0 follows"),
         ("{ mantissa 0, base 2, exponent 1 }", "a mantissa that is not 0"),
         ("{ mantissa 1, base 3, exponent 1 }", "base 2 or 10"),
         ("{ base 2, mantissa 1, exponent 1 }", "{mantissa M, base B, exponent E}"),

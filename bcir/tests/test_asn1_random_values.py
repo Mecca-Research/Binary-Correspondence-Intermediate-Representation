@@ -875,7 +875,7 @@ def _codecs_round_trip(group: int) -> None:
         compared = _generated_against_interpreted(cases, dict(zip(lines, replies)), failures)
     assert not failures, failures[:6]
     assert len(cases) >= 30, len(cases)
-    assert compared >= 100, compared
+    assert compared >= 25 * _SEEDS, compared
 
 
 def test_the_codecs_cgen_compiles_round_trip_generated_values_g0():

@@ -150,29 +150,29 @@
    "label": "I2-16 an INTEGER's named numbers are not read in its own constraint",
    "expects": "test_named_bits_named_numbers_and_defined_object_identifier_components",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        prefixes = [\".\".join(parts[:n]) for n in range(len(parts), 1, -1)]\n",
-   "new": "        prefixes = [\".\".join(parts[:n]) for n in range(0)]\n"
+   "old": "    return dict(built.enum_items() + built.numbers).get(name)\n",
+   "new": "    return dict(built.enum_items()).get(name)\n"
   },
   {
    "label": "I2-17 an object identifier component that names a value is refused",
    "expects": "test_named_bits_named_numbers_and_defined_object_identifier_components",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                defined = self._defined_value(arc.name)\n",
-   "new": "                defined = _MISSING\n"
+   "old": "                found = None if definitive else self._value_named(name)\n",
+   "new": "                found = None\n"
   },
   {
    "label": "I2-18 COMPONENTS OF brings the extension additions too",
    "expects": "test_components_of_is_the_extension_root_of_the_type_it_names",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                elif markers != 1 and isinstance(item, (ast.ComponentNode, ast.ComponentsOf)):\n",
-   "new": "                elif isinstance(item, (ast.ComponentNode, ast.ComponentsOf)):\n"
+   "old": "                tuple(_root(body.components)), of, f\"{label}.{name}\", via + (key,), included\n",
+   "new": "                tuple(body.components), of, f\"{label}.{name}\", via + (key,), included\n"
   },
   {
    "label": "I2-19 automatic tagging is decided after COMPONENTS OF",
    "expects": "test_red_components_of_refusals",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if automatic and _peel_tag(item.type)[1] is not None:\n",
-   "new": "                if False and _peel_tag(item.type)[1] is not None:\n"
+   "old": "        automatic = self._automatic_tags(nodes, label, of)\n        included: list[tuple[int, str]] = []\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, tuple(self._including), included)\n",
+   "new": "        included: list[tuple[int, str]] = []\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, tuple(self._including), included)\n        automatic = self._automatic_tags(nodes, label, of)\n"
   },
   {
    "label": "I2-20 COMPONENTS OF accepts a SET in a SEQUENCE",
@@ -290,7 +290,7 @@
    "label": "I2-36 an enumeration's additions dropped in print",
    "expects": "test_an_extensible_enumeration_prints_its_additions",
    "path": "bcir/frontends/asn1/printer.py",
-   "old": "        parts.extend(f\"{n.name}({n.number})\" for n in additions)\n",
+   "old": "        parts.extend(map(_named_number, additions))\n",
    "new": ""
   },
   {
@@ -381,8 +381,8 @@
    "label": "I2-49 an object identifier component taking any value",
    "expects": "test_an_object_identifier_component_names_an_object_identifier_value",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    if not isinstance(defined, (Oid, RelativeOid)):",
-   "new": "                    if False:"
+   "old": "            elif isinstance(defined, Oid) and not (relative or at):\n",
+   "new": "            elif not (relative or at):\n"
   },
   {
    "label": "I2-50 a dummy governed by itself followed",
@@ -444,7 +444,7 @@
    "label": "I2-58 a value set written for another module's template dropped",
    "expects": "test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            element = self._set_actual(actual, where)\n            element = self._resolve_constraint(element, owner._type(governor, label), label)\n",
+   "old": "            element = self._set_actual(actual, where)\n            governor = owner._type(governor, label)\n            element = self._resolve_constraint(\n                element, governor, label, parent=getattr(governor, \"constraint\", None)\n            )\n",
    "new": "            element = _constraints.ValueRange(None, None)\n"
   }
  ]

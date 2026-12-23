@@ -262,8 +262,8 @@
    "label": "G-M4a a `--` comment that runs past the next `--`",
    "expects": "test_the_three_unusual_rules_case_by_case",
    "path": "bcir/gen/grammars/asn1_lexical.bgr",
-   "old": "    skip LINE_COMMENT = \"--\" ([^\\n\\-] | \"-\" [^\\n\\-])* (\"--\" | \"-\")?;\n",
-   "new": "    skip LINE_COMMENT = \"--\" [^\\n]*;\n"
+   "old": "    skip LINE_COMMENT = \"--\" ([^\\n\\x0b\\x0c\\r\\-] | \"-\" [^\\n\\x0b\\x0c\\r\\-])* (\"--\" | \"-\")?;\n",
+   "new": "    skip LINE_COMMENT = \"--\" [^\\n\\x0b\\x0c\\r]*;\n"
   },
   {
    "label": "G-M4b block comments that do not nest",
@@ -278,6 +278,48 @@
    "path": "bcir/gen/__main__.py",
    "old": "        return 0 if status == Status.COMPLETE else 1\n    if c.parse is None:",
    "new": "        return 0\n    if c.parse is None:"
+  },
+  {
+   "label": "G-M4c a comment that a vertical tab does not end",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "    skip LINE_COMMENT = \"--\" ([^\\n\\x0b\\x0c\\r\\-] | \"-\" [^\\n\\x0b\\x0c\\r\\-])* (\"--\" | \"-\")?;\n",
+   "new": "    skip LINE_COMMENT = \"--\" ([^\\n\\x0c\\r\\-] | \"-\" [^\\n\\x0c\\r\\-])* (\"--\" | \"-\")?;\n"
+  },
+  {
+   "label": "G-M4d a word that ends at a non-breaking hyphen",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "    fragment HY    = \"-\" | \"\\xe2\\x80\\x91\";\n",
+   "new": "    fragment HY    = \"-\";\n"
+  },
+  {
+   "label": "G-M4e a C1 control taken in a cstring",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "\"\\xc2\" [\\xa0-\\xbf]",
+   "new": "\"\\xc2\" [\\x80-\\xbf]"
+  },
+  {
+   "label": "G-M4f a zero spelled 0.0 taken for a realnumber",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "\"0.\" [0-9]* [1-9] [0-9]* EXP?;",
+   "new": "\"0.\" [0-9]+ EXP?;"
+  },
+  {
+   "label": "G-M4g an hstring with lower-case digits",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "([0-9A-F] | SPACE)* \"'H\";",
+   "new": "([0-9A-Fa-f] | SPACE)* \"'H\";"
+  },
+  {
+   "label": "G-M4h a no-break space that is no white space",
+   "expects": "test_the_three_unusual_rules_case_by_case",
+   "path": "bcir/gen/grammars/asn1_lexical.bgr",
+   "old": "[ \\t\\n\\x0b\\x0c\\r] | \"\\xc2\\xa0\";",
+   "new": "[ \\t\\n\\x0b\\x0c\\r];"
   }
  ]
 }
