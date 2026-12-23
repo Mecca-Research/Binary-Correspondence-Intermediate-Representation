@@ -149,13 +149,12 @@ static int var_integer_canonical(const uint8_t *data, size_t len, size_t pos, in
 
 bcir_oer_status bcir_oer_preamble(const uint8_t *data, size_t len, size_t pos,
                                   unsigned optional_count, uint64_t *present,
-                                  size_t *end, int *canonical, bcir_oer_diag *diag) {
+                                  size_t *end, bcir_oer_diag *diag) {
   size_t octets;
   uint64_t bits = 0;
   unsigned at;
 
   clear(diag);
-  if (canonical != 0) *canonical = 1;
   if (present == 0 || end == 0) return fail(diag, BCIR_OER_INVALID, BCIR_OER_NO_OFFSET, 0);
   *present = 0;
   *end = pos;
@@ -171,11 +170,10 @@ bcir_oer_status bcir_oer_preamble(const uint8_t *data, size_t len, size_t pos,
     uint8_t octet = data[pos + at / 8u];
     if ((octet >> (7u - (at % 8u))) & 1u) bits |= (uint64_t)1 << at;
   }
-  if (canonical != 0) {
-    /* 16.2.2: the trailing padding bits shall be zero under CANONICAL-OER. */
-    unsigned used = optional_count % 8u;
-    if (used != 0 && (data[pos + octets - 1] & (uint8_t)((1u << (8u - used)) - 1u)) != 0)
-      *canonical = 0;
+  /* 16.2.4: the unused bits are zero, under BASIC-OER too -- clause 31 has nothing to add. */
+  for (; at < octets * 8u; at++) {
+    if ((data[pos + at / 8u] >> (7u - (at % 8u))) & 1u)
+      return fail(diag, BCIR_OER_MALFORMED, pos + at / 8u, 0);
   }
   *present = bits;
   *end = pos + octets;
@@ -231,12 +229,9 @@ bcir_oer_status bcir_oer_decode_sequence_ext(const uint8_t *data, size_t len, si
 
   {
     size_t after = pos;
-    int preamble_canonical = 1;
     unsigned bits = optional_count + (extensible ? 1u : 0u);
-    st = bcir_oer_preamble(data, len, pos, bits, &present, &after, &preamble_canonical,
-                           diag);
+    st = bcir_oer_preamble(data, len, pos, bits, &present, &after, diag);
     if (st != BCIR_OER_OK) return st;
-    if (canonical != 0 && !preamble_canonical) *canonical = 0;
     if (extensible) {
       /* 16.2.2: an extensible type's preamble LEADS with the extension bit, so it is bit 0
        * of the word and the presence bits follow it. Reading the presence bits from bit 0
@@ -277,10 +272,10 @@ bcir_oer_status bcir_oer_decode_sequence_ext(const uint8_t *data, size_t len, si
 
     switch (f->kind) {
       case BCIR_OER_NULL:
-        break;                                   /* clause 11: no octets */
+        break;                                   /* clause 15: no octets */
       case BCIR_OER_BOOLEAN:
         if (len - pos < 1) return fail(diag, BCIR_OER_TRUNCATED, pos, 1);
-        /* 12.1: FALSE is zero and ANY non-zero octet is TRUE on input. CANONICAL-OER
+        /* 9: FALSE is zero and ANY non-zero octet is TRUE on input. CANONICAL-OER
          * emits 0xFF, so a TRUE that is not 0xFF is legal BASIC-OER and non-canonical. */
         slot->integer = data[pos] != 0;
         if (canonical != 0 && data[pos] != 0 && data[pos] != 0xFF) *canonical = 0;

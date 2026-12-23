@@ -827,7 +827,7 @@ def test_canonical_oer_refuses_a_present_bracket_that_carries_nothing():
 def test_canonical_oer_spells_every_length_and_number_once():
     """§31.2 (a length determinant short below 128, else in the fewest octets), §31.4 (a
     variable-size number in the fewest octets), §11.3 (an ENUMERATED 0..127 in the short
-    form), §8.7.2 (a tag in its shortest form) and §31.8 (a SET OF in its encodings' order).
+    form) and §31.8 (a SET OF in its encodings' order).
     Each second spelling below is the canonical one padded at one of those sites -- among
     them the extension bitmap's and an addition's open-type lengths. BASIC reads each as the
     same value; CANONICAL accepted every one, so a peer chose the digest by choosing the
@@ -844,7 +844,6 @@ def test_canonical_oer_spells_every_length_and_number_once():
       E  ::= ENUMERATED { a(1), big(200), neg(-5) }
       Q  ::= SEQUENCE OF BOOLEAN
       SO ::= SET OF OCTET STRING
-      CH ::= CHOICE { x [5] BOOLEAN, y [70] BOOLEAN }
     END""",
         "t.asn1",
     ).module.types
@@ -863,8 +862,6 @@ def test_canonical_oer_spells_every_length_and_number_once():
         ("E", -5, "81fb", ["82fffb"]),
         ("Q", [True], "0101ff", ["020001ff", "810101ff"]),
         ("SO", [b"\x01", b"\x02"], "010201010102", ["010201020101"]),
-        ("CH", ("x", True), "85ff", ["bf05ff"]),
-        ("CH", ("y", True), "bf46ff", ["bf8046ff"]),
         ("Y", {"a": 1, "c": 2}, "80010206800102", ["8001810206800102", "8001020680810102"]),
         ("C", ("y", 2), "810102", ["81810102"]),
     ]
@@ -913,21 +910,20 @@ def _refused_under(kind, octets: str, rules) -> str:
     raise AssertionError(f"{octets} decoded under {rules}")
 
 
-def test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap():
-    """§16.2.4 pads the root preamble with zero bits, and the additions' bitmap (§16.4) has
-    zero unused bits. A set one leaves every presence bit as it was, so under CANONICAL each
-    is a second spelling of one value: the C plan decoder reports the preamble's as
-    non-canonical and the generated codecs refuse it, while this rail accepted both. BASIC
-    still reads them, as the plan decoder does."""
+def test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules():
+    """§16.2.4 pads the root preamble with zero bits, and the additions' bitmap (§16.4.3) has
+    zero unused bits. A set one leaves every presence bit as it was, so it would be a second
+    spelling of one value -- and not one that BASIC-OER leaves to the sender: both clauses are
+    the encoding's own, and clause 31 lists neither."""
     t = _extensible_types()
     cases = [
         (t["S2"], "800506", "810506", {"a": 5, "b": 6}),  # the root preamble's padding
         (t["Y"], "80010206800102", "80010206810102", {"a": 1, "c": 2}),  # the bitmap's
     ]
     for kind, good, bad, value in cases:
-        assert decode_oer(kind, bytes.fromhex(good), rules=OerRules.CANONICAL) == value
-        assert "not zero" in _refused_under(kind, bad, OerRules.CANONICAL)
-        assert decode_oer(kind, bytes.fromhex(bad), rules=OerRules.BASIC) == value
+        for rules in OerRules:
+            assert decode_oer(kind, bytes.fromhex(good), rules=rules) == value
+            assert "an unused" in _refused_under(kind, bad, rules)
 
 
 def test_canonical_oer_refuses_a_present_addition_equal_to_its_default():
@@ -1015,16 +1011,6 @@ def test_an_extension_alternative_is_an_open_type_and_an_unknown_one_is_refused(
         raise AssertionError("octets after an alternative inside its open type decoded")
     except Asn1Error as exc:
         assert "20.2" in str(exc), exc
-
-
-def test_an_untagged_choice_alternative_is_refused_rather_than_guessed():
-    inner = Choice((Component("a", _INT, tag=0),), name="Inner")
-    outer = Choice((Component("nested", inner),), name="Outer")
-    try:
-        encode_oer(outer, ("nested", ("a", 1)))
-        raise AssertionError("encoded an untagged CHOICE alternative")
-    except Asn1Error as exc:
-        assert "20.1" in str(exc), exc
 
 
 # --- §6.2 self-delimiting only with the type -------------------------------------------

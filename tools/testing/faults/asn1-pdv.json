@@ -82,20 +82,6 @@
    "new": "        return _decode_components("
   },
   {
-   "label": "PV-11 one of the three written in OER unread",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
-   "path": "bcir/asn1/oer.py",
-   "old": "        refuse_pdv(kind, _UNBUILT)\n        if not isinstance(value, dict):\n",
-   "new": "        if not isinstance(value, dict):\n"
-  },
-  {
-   "label": "PV-12 one of the three read in OER unread",
-   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
-   "path": "bcir/asn1/oer.py",
-   "old": "        refuse_pdv(kind, _UNBUILT)\n        return _decode_fields(",
-   "new": "        return _decode_fields("
-  },
-  {
    "label": "PV-13 one of the three written in JER unread",
    "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
    "path": "bcir/asn1/jer.py",

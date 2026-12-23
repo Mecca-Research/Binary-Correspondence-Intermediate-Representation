@@ -40,8 +40,8 @@
     },
     {
       "label": "IF7-A4 a CHOICE's least size blind to its extension alternatives",
-      "old": "        low = ext + lo_i + min(lows, default=0)\n        if ext_least is not None:\n            low = min(low, ext_least)\n",
-      "new": "        low = ext + lo_i + min(lows, default=0)\n",
+      "old": "            low = min(low, 16)\n",
+      "new": "            pass\n",
       "expects": "test_every_corpus_encoding_lies_inside_its_layout",
       "path": "bcir/asn1/layout.py"
     },

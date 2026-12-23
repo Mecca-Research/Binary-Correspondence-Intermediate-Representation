@@ -125,9 +125,9 @@ _VECTORS = (
     ("SV", {"f": True, "b": BitString(b"\xa8", 3)}, "ad40", "a8a8", "ff0203a8"),
     # §16.11: an unconstrained length counting BITS
     ("SU", {"f": True, "b": BitString(b"\xa0", 5)}, "81d0", "8003a0", "ff0205a0"),
-    # X.696 §13.1: a fixed size is the bits padded to an octet, no length, no unused-bit octet
+    # X.696 §13.2: a fixed size is the bits padded to an octet, no length, no unused-bit octet
     ("B12", BitString(b"\xab\xc0", 4), "abc0", "abc0", "abc0"),
-    # X.696 §13.2: a length, the unused-bit count, the bits
+    # X.696 §13.3: a length, the unused-bit count, the bits
     ("B", BitString(b"\xa0", 5), "03a0", "03a0", "0205a0"),
     # X.691 §15, X.696 §12: 1.5 is CER's 80 FF 03 after its length
     ("R", 1.5, "0380ff03", "0380ff03", "0380ff03"),
@@ -426,18 +426,22 @@ def test_a_size_at_or_past_64k_is_held_on_both_sides():
     assert per.decode_per(per.encode_per(types["WideFixed"], fits), types["WideFixed"]) == fits
 
 
-def test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other():
-    """X.696 §13: the bits after the last are zero. CANONICAL-OER refuses a set one -- one value,
-    one spelling -- and BASIC-OER reads the value, its padding cleared."""
+def test_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other():
+    """X.696 §13.2.2 and §13.3.3: "all the unused bits shall be set to 0", which is a rule of both:
+    clause 31.6 leaves BASIC-OER a NamedBitList's trailing 0 bits and nothing after the last bit."""
     types = _types()
-    for name, octets, bits in (("B4", "24", "20"), ("B", "0205a7", "0205a0")):
+    for name, clause, octets, bits in (
+        ("B4", "13.2.2", "24", "20"),
+        ("B", "13.3.3", "0205a7", "0205a0"),
+    ):
         kind = types[name]
-        assert "13" in _refused(
-            lambda k=kind, o=octets: oer.decode_oer(k, bytes.fromhex(o), rules=COER),
-            f"{name}: a padding bit set",
-        )
-        value = oer.decode_oer(kind, bytes.fromhex(octets), rules=BOER)
-        assert oer.encode_oer(kind, value, rules=COER).hex() == bits, (name, value)
+        for rules in (COER, BOER):
+            assert clause in _refused(
+                lambda k=kind, o=octets, r=rules: oer.decode_oer(k, bytes.fromhex(o), rules=r),
+                f"{name}: a padding bit set",
+            )
+            value = oer.decode_oer(kind, bytes.fromhex(bits), rules=rules)
+            assert oer.encode_oer(kind, value, rules=rules).hex() == bits, (name, value)
 
 
 def test_cgens_codecs_hold_a_size_at_or_past_64k_too():
@@ -474,25 +478,26 @@ def _coer_s(oid: bytes, rel: bytes) -> str:
 
 
 def test_cgen_carries_an_object_identifier_as_its_checked_contents_octets():
-    """X.696 §17/§18 and X.691 §24/§25 send an OBJECT IDENTIFIER's X.690 contents octets after a
+    """X.696 §21/§22 and X.691 §24/§25 send an OBJECT IDENTIFIER's X.690 contents octets after a
     length. cgen's C carries them as a slice -- no arc narrowed to a C integer, where the plan
     twin wrapped at 32 bits -- writes the oracle's octets, and holds the slice to what the
-    oracle reads: subidentifiers in the fewest octets and closed, none past 2^128, an OBJECT
-    IDENTIFIER's not empty. Each verdict on damaged input is the oracle's."""
+    oracle reads: one subidentifier at least, each in the fewest octets and closed, none past 2^128.
+    Each verdict on damaged input is the oracle's."""
     import bcir.asn1.cgen as cgen
     from bcir.asn1.codec import Oid
     from bcir.tests.test_asn1_cgen import _ARENA, _schema_codec
 
     kind = compile_module(_OID_SRC, "t.asn1").module.types["S"]
     good = {"id": Oid((1, 2, 840, 113549)), "r": RelativeOid((5, 300))}
-    empty_rel = {"id": Oid((1, 2)), "r": RelativeOid(())}
+    least = {"id": Oid((1, 2)), "r": RelativeOid((0,))}
     # Raw contents for the encoder's own check: a C value no decoder hands back.
     bad = [b"\x80\x01", b"\x2a\x86", b"", _OVER_128, _TWENTY]
     real = cgen._oid_octets
     cgen._oid_octets = lambda k, v: bytes(v) if isinstance(v, bytes) else real(k, v)
     try:
-        values = [good, empty_rel, {"id": _TWO_128, "r": RelativeOid(())}]
-        values += [{"id": raw, "r": RelativeOid(())} for raw in bad]
+        values = [good, least, {"id": _TWO_128, "r": RelativeOid((0,))}]
+        values += [{"id": raw, "r": RelativeOid((0,))} for raw in bad]
+        values += [{"id": Oid((1, 2)), "r": raw} for raw in bad]
         run = _schema_codec(_OID_SRC, "S", [cgen.COER, cgen.UPER], values)
     finally:
         cgen._oid_octets = real
@@ -511,13 +516,14 @@ def test_cgen_carries_an_object_identifier_as_its_checked_contents_octets():
     # Decoding: each verdict the oracle's, on the oracle's octets and on damaged ones.
     for oid, rel in (
         (bytes.fromhex("2a864886f70d"), b"\x05\x82\x2c"),
+        (b"\x2a", b"\x00"),
+        (_TWO_128, b"\x00"),
+        (b"\x80\x01", b"\x00"),
+        (b"\x2a\x86", b"\x00"),
+        (b"", b"\x00"),
+        (_OVER_128, b"\x00"),
+        (_TWENTY, b"\x00"),
         (b"\x2a", b""),
-        (_TWO_128, b""),
-        (b"\x80\x01", b""),
-        (b"\x2a\x86", b""),
-        (b"", b""),
-        (_OVER_128, b""),
-        (_TWENTY, b""),
         (b"\x2a", b"\x80\x05"),
         (b"\x2a", b"\x05\x82"),
     ):
@@ -748,7 +754,7 @@ def test_cgens_object_identifier_codecs_survive_a_sanitized_campaign():
         {"id": Oid((1, 2, 840, 113549, 1, 1, 11)), "r": RelativeOid((5, 300)), "l": []},
         {
             "id": Oid((2, 999, 1 << 40)),
-            "r": RelativeOid(()),
+            "r": RelativeOid((0,)),
             "l": [Oid((0, 39)), Oid((1, 0, 0))],
             "o": Oid((2, 5, 29, 15)),
         },
@@ -1372,7 +1378,8 @@ def test_a_bit_strings_padding_is_no_value_on_any_rail():
     constraint checker refused it, JER wrote it into its hex (`"81"` of 4 bits, a second
     spelling under CANONICAL-JER, which read it back), and the BER decoder handed it back set,
     a value no encoder then wrote. One predicate (`values.padding_set`): every encoder and the
-    checker refuse it, every canonical decoder refuses the octets, every other clears it."""
+    checker refuse it, every canonical decoder and BASIC-OER, whose clauses 13.2.2 and 13.3.3 have
+    no other form, refuse the octets, and BER (8.6.2.4) and BASIC-JER clear it."""
     from bcir.asn1 import admit, jer, xer
     from bcir.asn1.codec import encode_tlv
     from bcir.asn1.schema import Primitive
@@ -1400,15 +1407,77 @@ def test_a_bit_strings_padding_is_no_value_on_any_rail():
     for rule, read in (
         ("DER", lambda: from_tlv(decode_one(bytes.fromhex("03020481")), strictness=Strictness.DER)),
         ("COER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=COER)),
+        ("BOER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=BOER)),
         ("CJER", lambda: jer.decode_jer(hexed, kind)),
     ):
         _refused(read, f"{rule} reading a set padding bit")
     for rule, read in (
         ("BER", lambda: from_tlv(decode_one(bytes.fromhex("03020481")), strictness=Strictness.BER)),
-        ("BOER", lambda: oer.decode_oer(kind, bytes.fromhex("020481"), rules=BOER)),
         ("JER", lambda: jer.decode_jer(hexed, kind, rules=jer.JerRules.BASIC)),
     ):
         assert read() == clear, rule
+
+
+def test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail():
+    """X.690 8.19.4 packs an OBJECT IDENTIFIER's first two arcs into one subidentifier, so there are two
+    at least, the first is 0, 1 or 2, and the second is below 40 under 0 and 1; a RELATIVE-OID has one at
+    least (X.680 33.3). JER, XER and GSER wrote `1`, `3.1` and `1.40` and read them back, values no BER,
+    PER or OER encoding has, and the binary rails wrote and read a RELATIVE-OID of no arc, which no text
+    spells. One predicate (`values.oid_violation`), asked by the checker and by every rail both ways."""
+    from bcir.asn1 import admit, gser, jer, xer
+    from bcir.asn1.codec import Oid, encode_tlv
+    from bcir.asn1.schema import Primitive
+    from bcir.asn1.tags import Universal
+
+    identifier = Primitive(Universal.OBJECT_IDENTIFIER, "O")
+    relative = Primitive(Universal.RELATIVE_OID, "R")
+
+    def element(kind, text):
+        name = "OBJECT_IDENTIFIER" if kind is identifier else "RELATIVE_OID"
+        return f"<{name}>{text}</{name}>".encode()
+
+    writers = {
+        "DER": lambda k, v: encode_tlv(k.encode(v)),
+        "COER": lambda k, v: oer.encode_oer(k, v, rules=COER),
+        "UPER": per.encode_per,
+        "CXER": xer.encode_xer,
+        "CJER": jer.encode_jer,
+        "GSER": gser.encode_gser,
+    }
+    readers = {
+        "CJER": lambda k, text: jer.decode_jer(f'"{text}"'.encode(), k),
+        "JER": lambda k, text: jer.decode_jer(f'"{text}"'.encode(), k, rules=jer.JerRules.BASIC),
+        "CXER": lambda k, text: xer.decode_xer(element(k, text), k),
+        "XER": lambda k, text: xer.decode_xer(element(k, text), k, rules=xer.XerRules.BASIC),
+        "GSER": lambda k, text: gser.decode_gser(text.encode(), k),
+    }
+    for kind, value, words in (
+        (identifier, Oid((1,)), "at least two components"),
+        (identifier, Oid((3, 1)), "is 0, 1 or 2"),
+        (identifier, Oid((0, 40)), "is 0..39"),
+        (identifier, Oid((1, 2, -3)), "zero or above"),
+        (relative, RelativeOid(()), "has an arc"),
+        (relative, RelativeOid((-1,)), "zero or above"),
+    ):
+        assert any(words in problem for problem in admit.violations(kind, value)), value
+        for rail, write in writers.items():
+            said = _refused(functools.partial(write, kind, value), f"{rail} writing {value}")
+            assert words in said, (rail, value, said)
+    for kind, text, words in (
+        (identifier, "1", "at least two components"),
+        (identifier, "3.1", "is 0, 1 or 2"),
+        (identifier, "1.40", "is 0..39"),
+        (relative, "", ""),  # each text rail in its own words: there is no arc to read
+    ):
+        for rail, read in readers.items():
+            said = _refused(functools.partial(read, kind, text), f"{rail} reading {text!r}")
+            assert words in said, (rail, text, said)
+    for rail, read in (
+        ("BER", lambda: relative.decode(decode_one(b"\x0d\x00"), strictness=Strictness.BER)),
+        ("BOER", lambda: oer.decode_oer(relative, b"\x00", rules=BOER)),
+        ("UPER", lambda: per.decode_per(b"\x00", relative)),
+    ):
+        assert "has an arc" in _refused(read, f"{rail} reading no arc")
 
 
 _BITS_SRC = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN

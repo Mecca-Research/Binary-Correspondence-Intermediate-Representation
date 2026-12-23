@@ -265,9 +265,9 @@ def test_the_preamble_bit_order_matches_the_python_encoder():
             expected.append((mask, value))
         for (mask, _value), got in zip(expected, _run(binary, lines)):
             assert got.startswith("OK "), f"{mask}: {got}"
-            present, end, canonical = got.split()[1:4]
+            present, end = got.split()[1:]
             assert int(present) == mask, f"mask {mask}: C read {present}"
-            assert int(end) == 1 and canonical == "1"
+            assert int(end) == 1
 
 
 def test_a_type_with_no_optional_component_has_no_preamble():
@@ -284,15 +284,17 @@ def test_a_type_with_no_optional_component_has_no_preamble():
         assert got.split()[1:3] == ["0", "0"], got
 
 
-def test_non_zero_trailing_padding_is_accepted_and_reported_as_non_canonical():
-    """§16.2.2 requires zero padding under CANONICAL-OER; BASIC admits the rest."""
+def test_a_set_unused_bit_of_the_preamble_is_malformed():
+    """§16.2.4: "all the unused bits shall be set to 0", which clause 31 has nothing to add to, so a
+    set one is no spelling BASIC-OER leaves to the sender: refused, with the octet it is in."""
     with tempfile.TemporaryDirectory() as tmp:
         binary = _build(tmp)
         if binary is None:
             return
-        clean, padded = _run(binary, ["preamble 80 0 1", "preamble 81 0 1"])
-        assert clean.split()[1] == "1" and clean.split()[3] == "1"
-        assert padded.split()[1] == "1" and padded.split()[3] == "0", padded
+        lines = ["preamble 80 0 1", "preamble 81 0 1", "preamble ff80 0 9", "preamble ffc0 0 9"]
+        lines += ["preamble 00ff 1 8", "preamble 7f 0 7"]
+        got = _run(binary, lines)
+        assert got == ["OK 1 1", "ERR 2 0 0", "OK 511 2", "ERR 2 1 0", "OK 255 2", "ERR 2 0 0"], got
 
 
 # --- the plan-driven decode -----------------------------------------------------------------------
@@ -446,9 +448,9 @@ def test_an_extensible_sequence_is_read_with_its_extension_bit_first():
     plan can say a type is extensible. `sequencex` is the decode told so.
 
     Driven three ways. The oracle's octets decode field for field. The SAME octets under the
-    non-extensible plan misread -- the extension bit is taken for `a`'s presence bit, which
-    is exactly what the plan-driven bench did to an extensible root before it carried the
-    flag. And a value whose bit is set (additions follow the root) is refused at the
+    non-extensible plan do not: the extension bit is taken for `a`'s presence bit, which is
+    exactly what the plan-driven bench did to an extensible root before it carried the flag,
+    and `a`'s own bit is then an unused one that is set (§16.2.4). And a value whose bit is set (additions follow the root) is refused at the
     preamble, as bcir_per_decode_sequence refuses X.691 §19.1's: a root-only plan cannot
     describe what follows.
     """
@@ -479,8 +481,7 @@ def test_an_extensible_sequence_is_read_with_its_extension_bit_first():
         )
     assert got[0].split() == ["OK", "3", "1", "i5", "i6"], got[0]
     assert got[1].split() == ["OK", "2", "1", "-", "i6"], got[1]
-    # The bit taken for `a`'s: `a` reads absent and `b` takes `a`'s octet, ending early.
-    assert got[2].split()[:5] == ["OK", "2", "0", "-", "i5"], got[2]
+    assert got[2].split()[:3] == ["ERR", "2", "0"], got[2]
     assert got[3].split()[:3] == ["ERR", "2", "0"], got[3]
     assert got[4].split()[:2] == ["ERR", "5"], got[4]
 

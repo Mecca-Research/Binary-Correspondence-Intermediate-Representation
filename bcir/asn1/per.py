@@ -58,8 +58,10 @@ from .schema import (
     addition_defaults,
     additions_violation,
     choice_parts,
+    empty_element,
     flat_components,
     holds_default,
+    one_message,
     open_type_octets,
     resolve,
     resolve_open_type,
@@ -68,9 +70,16 @@ from .schema import (
     settled_bits,
     split_root,
 )
-from .per_time import TIME_ENCODINGS, time_components, time_text
+from .per_time import PER_TIMES
 from .tags import Tag, Universal
-from .values import char_admitted, set_of_order_break, time_violation
+from .values import (
+    CONTENTS_CODECS,
+    char_admitted,
+    contents_octets,
+    contents_value,
+    set_of_order_break,
+    time_violation,
+)
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
 # and aligned(0)/unaligned(1). Same shape as the OER pair in `oer.py`.
@@ -1121,26 +1130,6 @@ def _visible(kind: Primitive) -> Primitive:
     return Primitive(Universal.VISIBLE_STRING, kind.name)
 
 
-def _contents_codec(universal: int):
-    """How X.690 writes and reads the contents octets of a type PER sends as those octets after
-    their number: §24 to §27's four (X.690 8.19 to 8.22)."""
-    from . import values
-
-    return {
-        Universal.OBJECT_IDENTIFIER: (values.encode_oid, values.decode_oid),
-        Universal.RELATIVE_OID: (values.encode_relative_oid, values.decode_relative_oid),
-        Universal.OID_IRI: (values.encode_oid_iri, values.decode_oid_iri),
-        Universal.RELATIVE_OID_IRI: (
-            values.encode_relative_oid_iri,
-            values.decode_relative_oid_iri,
-        ),
-    }[universal]
-
-
-_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
-_BY_CONTENTS = _IRIS | {Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID}
-
-
 def _encode_primitive(
     writer: BitWriter, kind: Primitive, value, rules: PerRules = PerRules.CANONICAL
 ) -> None:
@@ -1188,15 +1177,8 @@ def _encode_primitive(
             raise Asn1Error(f"{kind.name}: expected bytes")
         _encode_octets(writer, kind, bytes(value))
         return
-    if universal in _BY_CONTENTS:  # §24 to §27
-        from .codec import RelativeOid
-
-        if universal == Universal.RELATIVE_OID and not isinstance(value, RelativeOid):
-            # the value the DER rail takes, and no other
-            raise Asn1Error(f"{kind.name}: expected a RelativeOid, got {type(value).__name__}")
-        if universal in _IRIS and not isinstance(value, str):
-            raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
-        octets = _contents_codec(universal)[0](value)
+    if universal in CONTENTS_CODECS:  # §24 to §27
+        octets = contents_octets(universal, value, kind.name)
         _encode_length_and_payload(
             writer,
             len(octets),
@@ -1205,10 +1187,10 @@ def _encode_primitive(
             lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
         )
         return
-    if universal in TIME_ENCODINGS:  # §32
+    if universal in PER_TIMES.types:  # §32
         if not isinstance(value, str):
             raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
-        _encode(writer, TIME_ENCODINGS[universal], time_components(universal, value), rules)
+        _encode(writer, PER_TIMES.types[universal], PER_TIMES.components(universal, value), rules)
         return
     if universal == Universal.BIT_STRING:  # §16
         _encode_bits(writer, kind, value)
@@ -1302,18 +1284,10 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
         raise Asn1Error(f"{kind.name}: enumeration index {index} is out of range")
     if universal == Universal.OCTET_STRING:
         return _decode_octets(reader, kind)
-    if universal in _BY_CONTENTS:  # §24 to §27
-        from .codec import Oid, RelativeOid
-
-        value = _contents_codec(universal)[1](_decode_octet_run(reader))
-        # The value model's OBJECT IDENTIFIER is an `Oid` on every rail: a plain tuple is a
-        # SEQUENCE to the schema-free mapping, so a value PER decoded was refused by the DER
-        # encoder of an open type holding it (IF-3's differential found the split).
-        if universal == Universal.OBJECT_IDENTIFIER:
-            return Oid(value)
-        return RelativeOid(value) if universal == Universal.RELATIVE_OID else value
-    if universal in TIME_ENCODINGS:  # §32
-        return time_text(universal, _decode(reader, TIME_ENCODINGS[universal], rules))
+    if universal in CONTENTS_CODECS:  # §24 to §27
+        return contents_value(universal, _decode_octet_run(reader))
+    if universal in PER_TIMES.types:  # §32
+        return PER_TIMES.text(universal, _decode(reader, PER_TIMES.types[universal], rules))
     if universal == Universal.BIT_STRING:
         return _decode_bits(reader, kind, rules)
     if universal == Universal.REAL:
@@ -1722,15 +1696,18 @@ def _decode_sequence_of(reader: BitReader, kind, rules: PerRules) -> list:
     if extended:
         lower, upper = 0, None
     out: list = []
-    if upper is not None and lower == upper and upper < _64K:
-        for _ in range(upper):
-            out.append(_decode(reader, kind.element, rules))
-        _require_set_of_order(kind, out, reader.variant, rules)
-        return out
 
     def consume(count: int) -> None:
         for _ in range(count):
+            before = reader.pos
             out.append(_decode(reader, kind.element, rules))
+            if reader.pos == before:
+                empty_element("PER", kind)
+
+    if upper is not None and lower == upper and upper < _64K:
+        consume(upper)
+        _require_set_of_order(kind, out, reader.variant, rules)
+        return out
 
     _decode_length_and_payload(reader, lower, upper, consume)
     _size_verdict(kind, len(out), extended, "component(s)")
@@ -1907,7 +1884,7 @@ def decode_per(
     if not isinstance(data, (bytes, bytearray)):
         raise Asn1Error("PER: expected bytes")
     reader = BitReader(bytes(data), variant)
-    value = _decode(reader, kind, rules)
+    value = one_message(_decode, reader, kind, rules)
     _check_complete(reader, bytes(data), "PER")
     return value
 

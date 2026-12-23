@@ -121,6 +121,7 @@ from .values import (
     integer_text,
     iri_violation,
     is_number_form,
+    oid_violation,
     padding_set,
     real_violation,
     time_violation,
@@ -836,12 +837,15 @@ def _oid_text(kind: Primitive, value) -> str:
         arcs = tuple(value)
     else:
         raise Asn1Error(f"{kind.name}: expected a tuple of arcs, got {type(value).__name__}")
-    if not arcs:
-        raise Asn1Error(f"{kind.name}: an object identifier has at least one arc")
-    for arc in arcs:
-        if isinstance(arc, bool) or not isinstance(arc, int) or arc < 0:
-            raise Asn1Error(f"{kind.name}: {arc!r} is not an arc number")
+    _hold_arcs(kind, arcs)
     return ".".join(map(integer_text, arcs))
+
+
+def _hold_arcs(kind: Primitive, arcs: tuple) -> None:
+    """The value a JSON string spells is one of the type's, reading and writing (`oid_violation`)."""
+    problem = oid_violation(arcs, relative=kind.universal == Universal.RELATIVE_OID)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
 
 
 def _encode_components(kind, value, opts: "_Opts") -> str:
@@ -1265,6 +1269,7 @@ def _decode_primitive(node, kind: Primitive, opts: "_Opts", context: dict | None
         from .codec import Oid, RelativeOid
 
         arcs = tuple(map(decimal_integer, parts))
+        _hold_arcs(kind, arcs)
         return Oid(arcs) if universal == Universal.OBJECT_IDENTIFIER else RelativeOid(arcs)
 
     if universal in _TEXT_STRINGS:  # §38.1

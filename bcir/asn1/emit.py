@@ -34,7 +34,8 @@ from __future__ import annotations
 import enum
 
 from .encode_plan import EncodeNode, EncodePlan
-from .tags import Asn1Error, TagClass, Universal
+from .oer import decode_tag, encode_tag
+from .tags import Asn1Error, Tag, TagClass, Universal, tag_groups
 
 
 class EmitRules(enum.Enum):
@@ -264,15 +265,10 @@ def _present(member, reader: _Reader, *, omit_default: bool) -> bool:
 
 
 def _identifier(tag_class: int, constructed: bool, number: int) -> bytes:
+    lead = tag_class | (0x20 if constructed else 0)
     if number < 31:
-        return bytes((tag_class | (0x20 if constructed else 0) | number,))
-    # X.690 §8.1.2.4: the high-tag-number form, base-128 with the continuation bit.
-    body = [number & 0x7F]
-    number >>= 7
-    while number:
-        body.append((number & 0x7F) | 0x80)
-        number >>= 7
-    return bytes((tag_class | (0x20 if constructed else 0) | 0x1F, *reversed(body)))
+        return bytes((lead | number,))
+    return bytes((lead | 0x1F,)) + tag_groups(number)  # X.690 §8.1.2.4
 
 
 def _definite_length(count: int) -> bytes:
@@ -561,7 +557,7 @@ def _oer_hold(node: EncodeNode, value: int) -> None:
 def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
     kind = node.kind
     if kind == "boolean":
-        # §11: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF.
+        # §9: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF.
         return b"\xff" if reader.u8() else b"\x00"
     if kind == "integer":
         octets = reader.take(reader.u8())
@@ -596,7 +592,7 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
             raise Asn1Error("enumerated value needs more than 127 octets (X.696 §11.4)")
         return bytes((0x80 | len(octets),)) + octets
     if kind == "null":
-        return b""  # §12: no octets at all
+        return b""  # §15: no octets at all
     if kind == "octetstring":
         data = reader.blob()
         fixed = _oer_fixed_size(node)
@@ -627,10 +623,10 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         return _oer_length(len(data)) + data  # §27.3
     if kind == "oid":
         body = _oid_octets(reader.blob().decode("ascii"))
-        return _oer_length(len(body)) + body  # §14
+        return _oer_length(len(body)) + body  # §21
     if kind == "sequence":
         # §16.2: a preamble of one bit per OPTIONAL/DEFAULT component, MSB first, padded
-        # with zeroes to an octet boundary. §16.2.2 makes the padding zero in CANONICAL-OER.
+        # with zeroes to an octet boundary (§16.2.4).
         # An extensible type's preamble LEADS with the extension bit (§16.2.2). This plan
         # refuses extension additions, so the bit is always zero -- but it must be there,
         # for the reason the PER emitter below writes X.691 §19.1's: a decoder built from
@@ -660,7 +656,7 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         return bytes(preamble) + bytes(body)
     if kind == "sequence-of":
         count = reader.u32()
-        # §19.1: the quantity is itself a length-prefixed unsigned integer, NOT a fixed
+        # §17.2: the quantity is itself a length-prefixed unsigned integer, NOT a fixed
         # word. An empty SEQUENCE OF is `01 00` — one octet of count, whose value is zero —
         # and writing four zero octets instead produced a document a conforming decoder
         # reads as a three-element sequence.
@@ -678,21 +674,15 @@ def _emit_oer(node: EncodeNode, reader: _Reader) -> bytes:
         # a tag on the wire (§8.7.1). An untagged alternative shows its type's universal
         # tag, never its index: writing the index made `CHOICE { a INTEGER, ... }` under
         # EXPLICIT TAGS `80 01 03` where the oracle writes `02 01 03`, a well-formed
-        # document of another value. An untagged CHOICE alternative has no outermost tag
-        # of its own and is refused, as the oracle refuses it (§20.1 NOTE 3).
+        # document of another value. An untagged CHOICE has no tag of its own, and NOTE 3
+        # gives it the one its own encoding begins with.
         member = chosen[0]
-        if member.tag is not None:
-            bits, tag = _TAG_CLASS_BITS[member.tag_class], member.tag
-        elif member.node.kind == "choice":
-            raise Asn1Error(
-                f"alternative {member.name!r} is an untagged CHOICE; OER needs its outermost "
-                f"tag (X.696 20.1)"
-            )
-        else:
-            bits, tag = _TAG_CLASS_BITS["universal"], member.node.universal
-        if tag >= 0x3F:
-            raise Asn1Error(f"OER: a CHOICE tag of {tag} needs the multi-octet form (X.696 8.7)")
-        return bytes((bits | tag,)) + _emit_oer(member.node, reader)
+        body = _emit_oer(member.node, reader)
+        if member.tag is None and member.node.kind == "choice":
+            return body[: decode_tag(body, 0)[1]] + body
+        cls = "universal" if member.tag is None else member.tag_class
+        number = member.node.universal if member.tag is None else member.tag
+        return encode_tag(Tag(TagClass[cls.upper()], number)) + body
     raise Asn1Error(f"no OER rule for plan kind {kind!r}")
 
 

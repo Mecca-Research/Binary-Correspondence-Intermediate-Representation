@@ -1312,6 +1312,43 @@ so the schema-free and schema-directed tables are separate, and a certificate re
 one a measurement came from (`decode_kind`). Collapsing them would let a rule that cannot be
 walked without a schema appear to compete with one that can.
 
+**One value set on every rule.** The values of a type do not depend on the rule that encodes them,
+so a value one rule cannot carry is no value on any. Each point below has one predicate in
+`bcir/asn1/values.py`, and every encoder, every decoder and the constraint checker ask it:
+
+- An OBJECT IDENTIFIER has at least two arcs: the first is 0, 1 or 2, and the second is below 40
+  under 0 and 1 (X.690 §8.19.4). A RELATIVE-OID has at least one (X.680 §33.3).
+- The unused bits of a BIT STRING are zero. One with named bits means the same with trailing zero
+  bits or without (X.680 §22.7).
+- A REAL of base 2 and one of base 10 are two values, even of one number (X.680 §21). A Python
+  `float` is the first and a `decimal.Decimal` the second, and each keeps its base on every rule.
+- A time is the text X.680 §38, §46 and §47 give it. PER and OER send a DATE, TIME-OF-DAY, DATE-TIME
+  or DURATION as the numbers of X.691 §32 and X.696 §29. They refuse plain TIME by name, because its
+  form follows the property settings of X.680 §38, which BCIR does not model.
+- An EXTERNAL, EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §37.5, §36.5 or §44.5 defines,
+  under the type's own tag.
+- The string types of ISO/IEC 2022 (TeletexString, VideotexString, GraphicString, GeneralString and
+  ObjectDescriptor) keep an escape sequence as the characters it is written with. BCIR interprets
+  none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence
+  X.690 §11.4 allows.
+
+**What BASIC-OER leaves to the sender.** Only what X.696 §31 takes away for CANONICAL-OER: a length, a
+quantity or a number in more octets than it needs, a small enumerator in the long form, TRUE as any
+octet but 0, trailing zeros of named bits, the order of a SET OF, a component sent at its DEFAULT, and
+the spelling of a time or an escape sequence. The rest has one spelling under both rules, and both
+refuse any other:
+
+- a tag number below 63 is in the first octet, and a larger one begins with no group of zeros (§8.7.2);
+- the unused bits of a BIT STRING (§13.2.2, §13.3.3) and of a SEQUENCE's preamble (§16.2.4, §16.4.3)
+  are zero;
+- an alternative that is an untagged CHOICE has no tag of its own, so the tag its value begins with
+  is there twice, once for each CHOICE, and the two are the same (§20.1 NOTE 3).
+
+**Two bounds that are BCIR's own.** A tag number is at most 2^32 − 1 on every rule that writes tags,
+encoding and decoding. A PER or OER message has at most 2^20 list elements that take no bits
+(`schema.MAX_EMPTY_ELEMENTS`): seven octets can ask for 2^32 NULLs, and NULLs leave nothing in the
+message to run out of.
+
 ### 17.3 The front end and the object layer
 
 Module text compiles through `bcir/frontends/asn1/` (the `bcir-asn1c` CLI): X.680 types,

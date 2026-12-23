@@ -1,7 +1,7 @@
 """DATE, TIME-OF-DAY, DATE-TIME, DURATION, OID-IRI and RELATIVE-OID-IRI on every rail.
 
-X.690 8.21, 8.22 and 8.26 and X.691 26, 27 and 32 (02/2021) encode them, and the octets below are
-worked by hand from those clauses. PER writes a time as the SEQUENCE of small integers its row of
+X.690 8.21, 8.22 and 8.26, X.691 26, 27 and 32 and X.696 23, 24 and 29 (02/2021) encode them, and the
+octets below are worked by hand from the first two (`test_asn1_x696` has OER's). PER writes a time as the SEQUENCE of small integers its row of
 X.691's Table 2 names, so a peer can write component values that no time has, and those are refused
 one by one. TIME itself is refused by name everywhere: which encoding a value of it takes is said by
 the property settings of X.680 38, which this compiler does not model.
@@ -19,7 +19,7 @@ from bcir.asn1.generate import random_value
 from bcir.asn1.gser import encode_gser
 from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.layout import encoded_bits_fit, layout
-from bcir.asn1.oer import encode_oer
+from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
 from bcir.asn1.schema import Primitive
 from bcir.asn1.tags import Asn1Error, Universal
@@ -128,6 +128,8 @@ def _encoders(kind):
         lambda value: encode_xer(kind, value, rules=XerRules.BASIC),
         lambda value: encode_jer(kind, value),
         lambda value: encode_jer(kind, value, rules=JerRules.BASIC),
+        lambda value: encode_oer(kind, value),
+        lambda value: encode_oer(kind, value, rules=OerRules.BASIC),
     )
 
 
@@ -140,6 +142,8 @@ def _decoders(kind):
         lambda octets: decode_xer(octets, kind, rules=XerRules.BASIC),
         lambda octets: decode_jer(octets, kind),
         lambda octets: decode_jer(octets, kind, rules=JerRules.BASIC),
+        lambda octets: decode_oer(kind, octets, rules=OerRules.CANONICAL),
+        lambda octets: decode_oer(kind, octets),
     )
 
 
@@ -155,6 +159,9 @@ def test_a_time_is_the_sequence_of_small_integers_its_table_row_names():
             assert got == encode_per(DURATION, canonical, variant=variant), text
             assert octets is None or got.hex() == octets, (text, got.hex())
             assert decode_per(got, DURATION, variant=variant) == canonical
+        got = encode_oer(DURATION, text)
+        assert got == encode_oer(DURATION, canonical), text
+        assert decode_oer(DURATION, got) == canonical
 
 
 def test_contents_octets_are_the_notation_without_its_separators():
@@ -266,7 +273,7 @@ def test_random_times_and_identifiers_come_back_on_every_rail():
             octets = [encode(value) for encode in _encoders(kind)]
             for wire, decode in zip(octets, _decoders(kind)):
                 assert decode(wire) == value, (kind.name, value)
-            for rule, wire in (("uper", octets[1]), ("aper", octets[2])):
+            for rule, wire in (("uper", octets[1]), ("aper", octets[2]), ("coer", octets[-1])):
                 assert encoded_bits_fit(layout(kind, rule), wire), (kind.name, rule, value)
 
 
@@ -278,11 +285,12 @@ def test_time_is_refused_by_name_and_so_is_a_rail_that_has_no_rule_for_the_rest(
         assert said in _refused(layout, TIME, rule)
     for variant in (U, A):
         assert said in _refused(decode_per, b"\x00\x00", TIME, variant=variant)
+    for rules in OerRules:
+        assert said in _refused(decode_oer, TIME, b"\x00\x00", rules=rules)
     for strictness in Strictness:
         assert said in _refused(_read, TIME, bytes.fromhex("0e07323031302d3031"), strictness)
     for kind, text in ((DATE, "2010-01-31"), (CLOCK, "00:00:00"), (DATE_TIME, "2010-01-31T00:00:00"),
                        (DURATION, "P1Y"), (IRI, "/a"), (RELATIVE_IRI, "a"), (TIME, "2010")):  # fmt: skip
-        assert f"no OER encoding of {kind.name}" in _refused(encode_oer, kind, text)
         assert "RFC 3641 predates" in _refused(encode_gser, kind, text)
         assert "no leaf rule" in _refused(compile_encode_plan, kind, module="M", type_name="T")
         for rule in (cgen.COER, cgen.UPER, cgen.APER):

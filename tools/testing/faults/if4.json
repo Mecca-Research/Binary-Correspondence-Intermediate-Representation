@@ -9,7 +9,7 @@
     "bcir.tests.test_asn1_if4:test_a_real_no_binary64_holds_is_refused_not_rounded_and_never_a_traceback",
     "bcir.tests.test_asn1_if4:test_the_extension_bit_is_one_only_outside_the_root",
     "bcir.tests.test_asn1_if4:test_a_size_at_or_past_64k_is_held_on_both_sides",
-    "bcir.tests.test_asn1_if4:test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+    "bcir.tests.test_asn1_if4:test_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
     "bcir.tests.test_asn1_if4:test_cgens_codecs_hold_a_size_at_or_past_64k_too",
     "bcir.tests.test_asn1_if4:test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
     "bcir.tests.test_asn1_if4:test_cgens_object_identifier_codecs_survive_a_sanitized_campaign",
@@ -41,7 +41,8 @@
     "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets",
     "bcir.tests.test_asn1_if4:test_cgen_writes_an_enumerator_past_127_in_the_long_form",
     "bcir.tests.test_asn1_if4:test_cgen_fragments_a_length_past_16k_as_the_oracle_does",
-    "bcir.tests.test_asn1_if4:test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    "bcir.tests.test_asn1_if4:test_an_open_type_is_its_contained_value_under_each_rules_own_encoding",
+    "bcir.tests.test_asn1_if4:test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
   ],
   "faults": [
     {
@@ -73,11 +74,11 @@
       "new": "        value = decode_real(content, der=False)\n"
     },
     {
-      "label": "IF4-P5 a PER RELATIVE-OID's arcs written out of order",
+      "label": "IF4-P5 a RELATIVE-OID's arcs written out of order",
       "expects": "test_per_and_oer_write_bit_strings_reals_relative_oids_and_times_as_the_standards_lay_them_out",
-      "path": "bcir/asn1/per.py",
-      "old": "        Universal.RELATIVE_OID: (values.encode_relative_oid, values.decode_relative_oid),\n",
-      "new": "        Universal.RELATIVE_OID: (\n            lambda arcs: values.encode_relative_oid(arcs[::-1]),\n            values.decode_relative_oid,\n        ),\n"
+      "path": "bcir/asn1/values.py",
+      "old": "    Universal.RELATIVE_OID: (encode_relative_oid, decode_relative_oid),\n",
+      "new": "    Universal.RELATIVE_OID: (lambda arcs: encode_relative_oid(arcs[::-1]), decode_relative_oid),\n"
     },
     {
       "label": "IF4-S1 PER reading an INTEGER's extension bit over a root value",
@@ -108,18 +109,18 @@
       "new": "    lower, upper, _ = _size_bounds(kind)\n    inside = count >= lower and (upper is None or count <= upper)\n    if extensible:\n        writer.put_bit(0 if inside else 1)\n"
     },
     {
-      "label": "IF4-O1 CANONICAL-OER reading a fixed BIT STRING's padding bit",
-      "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+      "label": "IF4-O1 BASIC-OER reading a fixed BIT STRING's unused bit",
+      "expects": "test_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
       "path": "bcir/asn1/oer.py",
-      "old": "            if rules is OerRules.CANONICAL:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n",
-      "new": "            if False:\n                raise Asn1Error(\n                    \"CANONICAL-OER pads a BIT STRING with zero bits (X.696 13.1)\", offset\n                )\n"
+      "old": "        if padding_set(value):\n            raise Asn1Error(\"an unused bit of a BIT STRING is set (X.696 13.2.2)\", offset)\n",
+      "new": "        if padding_set(value) and rules is OerRules.CANONICAL:\n            raise Asn1Error(\"an unused bit of a BIT STRING is set (X.696 13.2.2)\", offset)\n"
     },
     {
-      "label": "IF4-O2 CANONICAL-OER reading a BIT STRING's unused bit set",
-      "expects": "test_canonical_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
+      "label": "IF4-O2 BASIC-OER reading a BIT STRING's unused bit set",
+      "expects": "test_oer_writes_a_bit_strings_padding_as_zero_and_reads_no_other",
       "path": "bcir/asn1/oer.py",
-      "old": "        if rules is OerRules.CANONICAL:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n",
-      "new": "        if False:\n            raise Asn1Error(\"CANONICAL-OER sets no unused bit of a BIT STRING (X.696 13.2)\", offset)\n"
+      "old": "    if padding_set(value):\n        raise Asn1Error(\"an unused bit of a BIT STRING is set (X.696 13.3.3)\", offset)\n",
+      "new": "    if padding_set(value) and rules is OerRules.CANONICAL:\n        raise Asn1Error(\"an unused bit of a BIT STRING is set (X.696 13.3.3)\", offset)\n"
     },
     {
       "label": "IF4-O3 CANONICAL-OER writing a time in a spelling DER does not",
@@ -206,11 +207,11 @@
       "new": "      if ((p[start] & 0x7Fu) >= 4u) return 0;\n"
     },
     {
-      "label": "IF4-G5 cgen's OID check taking an empty OBJECT IDENTIFIER",
+      "label": "IF4-G5 cgen's OID check taking contents of no octets",
       "expects": "test_cgen_carries_an_object_identifier_as_its_checked_contents_octets",
       "path": "bcir/asn1/cgen.py",
-      "old": "  if (n == 0u) return relative;\n",
-      "new": "  if (n == 0u) return 1;\n"
+      "old": "  if (n == 0u || p == NULL) return 0;\n",
+      "new": "  if (n == 0u) return 1;\n  if (p == NULL) return 0;\n"
     },
     {
       "label": "IF4-G6 cgen's COER OID decoder skipping the check",
@@ -827,6 +828,83 @@
       "old": "            if isinstance(comp.type, OpenType) and resolved_key in value:\n",
       "new": "            if False:\n",
       "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
+    },
+    {
+      "label": "IF4-I1 a RELATIVE-OID of no arc a value",
+      "path": "bcir/asn1/values.py",
+      "old": "    if relative and not arcs:\n",
+      "new": "    if False:\n",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I2 a first arc past 2 a value",
+      "path": "bcir/asn1/values.py",
+      "old": "    if first > 2:\n",
+      "new": "    if first > 3:\n",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I3 a second arc of 40 under 0 a value",
+      "path": "bcir/asn1/values.py",
+      "old": "    if first < 2 and second >= 40:\n",
+      "new": "    if first == 1 and second >= 40:\n",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I4 an arc below zero a value",
+      "path": "bcir/asn1/values.py",
+      "old": "or not isinstance(arc, int) or arc < 0 for arc in arcs):\n        return \"an object",
+      "new": "or not isinstance(arc, int) for arc in arcs):\n        return \"an object",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I5 JER writing arcs it does not hold to the type",
+      "path": "bcir/asn1/jer.py",
+      "old": "    _hold_arcs(kind, arcs)\n    return \".\"",
+      "new": "    return \".\"",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I6 JER reading arcs it does not hold to the type",
+      "path": "bcir/asn1/jer.py",
+      "old": "        _hold_arcs(kind, arcs)\n        return Oid",
+      "new": "        return Oid",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I7 XER writing arcs it does not hold to the type",
+      "path": "bcir/asn1/xer.py",
+      "old": "    problem = oid_violation(arcs, relative=kind.universal == Universal.RELATIVE_OID)\n    if problem:\n        raise Asn1Error(f\"{kind.name}: {problem}\")\n",
+      "new": "",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I8 XER reading arcs it does not hold to the type",
+      "path": "bcir/asn1/xer.py",
+      "old": "            raise reader.error(f\"{kind.name}: {problem}\")\n        return (Oid",
+      "new": "            pass\n        return (Oid",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I9 GSER writing arcs it does not hold to the type",
+      "path": "bcir/asn1/gser.py",
+      "old": "        problem = oid_violation(value, relative=u == 13)\n",
+      "new": "        problem = None\n",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I10 GSER reading arcs it does not hold to the type",
+      "path": "bcir/asn1/gser.py",
+      "old": "            problem = oid_violation(arcs, relative=u == 13)\n",
+      "new": "            problem = None\n",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
+    },
+    {
+      "label": "IF4-I11 the BER, PER and OER decoders reading a RELATIVE-OID of no arc",
+      "path": "bcir/asn1/values.py",
+      "old": "    arcs = tuple(_decode_subidentifiers(content, \"relative object identifier\"))\n    problem = oid_violation(arcs, relative=True)\n",
+      "new": "    arcs = tuple(_decode_subidentifiers(content, \"relative object identifier\"))\n    problem = None\n",
+      "expects": "test_arcs_that_no_contents_octets_hold_are_no_value_on_any_rail"
     }
   ]
 }

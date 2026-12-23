@@ -1,7 +1,7 @@
 """EXTERNAL, EMBEDDED PDV and CHARACTER STRING (`bcir.asn1.pdv`): the SEQUENCEs that encode them.
 
-The octets below are worked by hand from X.690 8.17, 8.18 and 8.24 and X.691 28, 29 and 31. Erlang/OTP 25's asn1
-application agrees on every one it can write."""
+The octets below are worked by hand from X.690 8.17, 8.18 and 8.24, X.691 28, 29 and 31 and X.696 25, 26 and 28.
+Erlang/OTP 25's asn1 application agrees on every DER and PER one it can write."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from bcir.asn1.codec import NULL, Oid, Strictness
 from bcir.asn1.encode_plan import compile_encode_plan
 from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import decode_jer, encode_jer
-from bcir.asn1.layout import layout
-from bcir.asn1.oer import decode_oer, encode_oer
+from bcir.asn1.layout import encoded_bits_fit, layout
+from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
 from bcir.asn1.schema import Sequence
 from bcir.asn1.tags import Asn1Error
@@ -51,7 +51,7 @@ def _text(identification) -> dict:
     return _identified(identification, string_value=b"hi")
 
 
-#: (type, value, DER, BASIC-PER unaligned, BASIC-PER aligned)
+#: (type, value, DER, BASIC-PER unaligned, BASIC-PER aligned, COER)
 _WORKED = [
     (
         "E",
@@ -59,6 +59,7 @@ _WORKED = [
         "280806022a0381020102",
         "80454068100810",
         "80022a0340020102",
+        "80022a0381020102",
     ),
     (
         "E",
@@ -66,6 +67,7 @@ _WORKED = [
         "2807020105820205a0",
         "4020b01d",
         "4001058003a0",
+        "400105820205a0",
     ),
     (
         "E",
@@ -78,6 +80,7 @@ _WORKED = [
         "280f060251010202012c07036162638100",
         "e04a20204025806c2c4c6800",
         "e002510102012c036162634000",
+        "e002510102012c036162638100",
     ),
     (
         "E",
@@ -85,6 +88,7 @@ _WORKED = [
         "280906025101a003020107",
         "804a202018100838",
         "800251010003020107",
+        "800251018003020107",
     ),
     (
         "P",
@@ -92,6 +96,7 @@ _WORKED = [
         "2b10a00aa00880022a0381025101820200ff",
         "004540604a2020401fe0",
         "00022a030251010200ff",
+        "80022a030251010200ff",
     ),
     (
         "P",
@@ -99,6 +104,7 @@ _WORKED = [
         "2b0ba00581032a8648820200ff",
         "206550c900401fe0",
         "20032a86480200ff",
+        "81032a86480200ff",
     ),
     (
         "P",
@@ -106,6 +112,7 @@ _WORKED = [
         "2b0aa0048202ff7f820200ff",
         "405fefe0401fe0",
         "4002ff7f0200ff",
+        "8202ff7f0200ff",
     ),
     (
         "P",
@@ -113,6 +120,7 @@ _WORKED = [
         "2b0fa009a30780010381025101820200ff",
         "6020604a2020401fe0",
         "6001030251010200ff",
+        "8301030251010200ff",
     ),
     (
         "P",
@@ -120,16 +128,18 @@ _WORKED = [
         "2b0aa00484025101820200ff",
         "804a2020401fe0",
         "800251010200ff",
+        "840251010200ff",
     ),
-    ("P", _pdv(("fixed", NULL)), "2b08a0028500820200ff", "a0401fe0", "a00200ff"),
+    ("P", _pdv(("fixed", NULL)), "2b08a0028500820200ff", "a0401fe0", "a00200ff", "850200ff"),
     (
         "C",
         _text(("syntaxes", {"abstract": _A, "transfer": _B})),
         "3d10a00aa00880022a038102510182026869",
         "004540604a20204d0d20",
         "00022a03025101026869",
+        "80022a03025101026869",
     ),
-    ("C", _text(("fixed", NULL)), "3d08a002850082026869", "a04d0d20", "a0026869"),
+    ("C", _text(("fixed", NULL)), "3d08a002850082026869", "a04d0d20", "a0026869", "85026869"),
 ]
 
 
@@ -147,7 +157,7 @@ def _refused(call, *args, **named) -> str:
 
 def test_each_is_the_sequence_its_clause_gives():
     types = _types()
-    for name, value, der, unaligned, aligned in _WORKED:
+    for name, value, der, unaligned, aligned, coer in _WORKED:
         kind = types[name]
         assert violations(kind, value) == [], (name, value)
         assert encode_tlv(kind.encode(value)).hex() == der, (name, value)
@@ -156,6 +166,10 @@ def test_each_is_the_sequence_its_clause_gives():
         for variant, want in ((PerVariant.UNALIGNED, unaligned), (PerVariant.ALIGNED, aligned)):
             assert encode_per(kind, value, variant=variant).hex() == want, (name, value, variant)
             assert decode_per(bytes.fromhex(want), kind, variant=variant) == value, (name, want)
+        for rules in OerRules:
+            assert encode_oer(kind, value, rules=rules).hex() == coer, (name, value, rules)
+            assert decode_oer(kind, bytes.fromhex(coer), rules=rules) == value, (name, coer)
+        assert encoded_bits_fit(layout(kind, "coer"), bytes.fromhex(coer)), (name, value)
 
 
 def test_the_text_rails_write_the_type_their_standard_names():
@@ -206,14 +220,12 @@ def test_a_rail_that_would_write_another_type_refuses_each_by_name():
         kind, value = types[name], values[name[0]]
         said = pdv.pdv_name(kind) or "EXTERNAL"
         rails = [
-            _refused(encode_oer, kind, value),
-            _refused(decode_oer, kind, b"\x00" * 8),
             _refused(encode_jer, kind, value),
             _refused(decode_jer, b'{"e":{}}' if name == "S" else b"{}", kind),
             _refused(compile_encode_plan, kind, module="M", type_name=name),
-            _refused(layout, kind, "coer"),
-            _refused(cgen.generate, {name: kind}, [name], rules=[cgen.COER], prefix="t_"),
         ]
+        cgen.generate({name: kind}, [name], rules=[cgen.COER], prefix="t_")
+        assert decode_oer(kind, encode_oer(kind, value)) == value, name
         if said == "EXTERNAL":
             one = b"<direct-reference>1.2</direct-reference>"
             octets = b"<SEQUENCE>%s</SEQUENCE>" % (b"<e>%s</e>" % one if name == "S" else one)

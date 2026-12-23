@@ -59,9 +59,9 @@
     {
       "label": "IF3-O1 PER decodes an OBJECT IDENTIFIER as a plain tuple",
       "expects": "test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
-      "path": "bcir/asn1/per.py",
-      "old": "            return Oid(value)\n",
-      "new": "            return value\n"
+      "path": "bcir/asn1/values.py",
+      "old": "        return Oid(value)\n",
+      "new": "        return value\n"
     },
     {
       "label": "IF3-O2 encoders refuse a decoder's .resolved enrichment",

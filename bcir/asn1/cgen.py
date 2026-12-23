@@ -581,7 +581,7 @@ class CModel:
             return self._real(kind, hint)
         if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
             # Carried as its X.690 contents octets (`P_octets`), the octets every rule here sends
-            # after a length (X.696 §17 and §18, X.691 §24 and §25): a decoder hands back a
+            # after a length (X.696 §21 and §22, X.691 §24 and §25): a decoder hands back a
             # slice it has checked, an encoder checks the slice it is given, and no arc is ever
             # narrowed to a C integer -- the plan twin's OID wrapped at 32 bits (IF-3).
             return CType("oid", kind)
@@ -859,10 +859,9 @@ static int P_cmp_bits(const uint8_t *base, size_t a, size_t la, size_t b, size_t
  * and closed (the last octet's bit 8 clear), none past 2^128 (the oracle's decode bound: 19
  * groups, the first at most 4, and 4 only for 2^128 itself), and an OBJECT IDENTIFIER's not
  * empty. Nonzero when they are; an encoder then answers P_E_VALUE, a decoder P_E_MALFORMED. */
-static int P_oid_ok(const uint8_t *p, size_t n, int relative) {
+static int P_oid_ok(const uint8_t *p, size_t n) {
   size_t i = 0;
-  if (n == 0u) return relative;
-  if (p == NULL) return 0;
+  if (n == 0u || p == NULL) return 0;
   while (i < n) {
     size_t start = i, j;
     if (p[i] == 0x80u) return 0;
@@ -1145,6 +1144,46 @@ static int P_oer_wrap(P_bw *w, uint8_t *start) {
   w->p += k;
   return P_oer_put_len(&h, n);
 }
+/* 20.1 NOTE 3: an untagged CHOICE's outermost tag is the one its own encoding begins with, so the tag at
+ * `*start` is there twice: once in front of the encoding, which moves up by it, and `*start` with it. */
+static int P_oer_tag_again(P_bw *w, uint8_t **start) {
+  uint8_t *from = *start;
+  size_t k = 1u;
+  if ((from[0] & 0x3Fu) == 0x3Fu) while ((from[k++] & 0x80u) != 0u) { } /* 8.7.2.3 */
+  P_NEED(w, k);
+  memmove(from + k, from, (size_t)(w->p - from));
+  w->p += k;
+  *start = from + k;
+  return P_OK;
+}
+/* 8.7.2: a tag as one number: its one octet, or its first octet above the 32 bits of a number past 62. */
+static int P_oer_get_tag(P_br *r, uint64_t *tag) {
+  uint64_t n = 0u;
+  unsigned o;
+  P_HAVE(r, 1);
+  o = *r->p++;
+  *tag = o;
+  if ((o & 0x3Fu) != 0x3Fu) return P_OK;
+  do {
+    P_HAVE(r, 1);
+    o = *r->p++;
+    if (o == 0x80u && n == 0u) return P_E_MALFORMED; /* 8.7.2.3 c) */
+    n = (n << 7) | (o & 0x7Fu);
+    if (n > 0xFFFFFFFFu) return P_E_LIMIT;
+  } while ((o & 0x80u) != 0u);
+  if (n < 63u) return P_E_MALFORMED; /* 8.7.2.2: in the first octet */
+  *tag = (*tag << 32) | n;
+  return P_OK;
+}
+/* 20.2: the status of a tag that is no alternative's where a later version may have added one, its first
+ * octet read: what is wrong with the tag, or P_E_LIMIT. */
+static int P_oer_unknown(P_br *r) {
+  uint64_t tag;
+  int st;
+  r->p--;
+  st = P_oer_get_tag(r, &tag);
+  return st != P_OK ? st : P_E_LIMIT;
+}
 static inline P_HOT int P_oer_get_len(P_br *r, size_t *n) { /* 31.2: only the canonical spelling */
   unsigned k;
   uint64_t v;
@@ -1161,7 +1200,7 @@ static inline P_HOT int P_oer_get_len(P_br *r, size_t *n) { /* 31.2: only the ca
   *n = (size_t)v;
   return P_OK;
 }
-static inline P_HOT int P_oer_put_uvar(P_bw *w, uint64_t v) { /* 10.3 e) / 19.1's quantity */
+static inline P_HOT int P_oer_put_uvar(P_bw *w, uint64_t v) { /* 10.3 e) / 17.2's quantity */
   unsigned k = P_uoctets(v);
   P_NEED(w, 1u + k);
   *w->p++ = (uint8_t)k;
@@ -1844,12 +1883,6 @@ class _Emitter:
         #: The views `_settle` made, each with the count of the caller's own bits when its size may
         #: pass them (None when it never does).
         self._settled: dict[str, str | None] = {}
-        if rule == COER:
-            from .oer import _UNBUILT
-            from .pdv import refuse_pdv
-
-            for c in model.order:
-                refuse_pdv(c.asn1, f"cgen: {_UNBUILT}")
 
     def fn(self, verb: str, c: CType) -> str:
         return f"{self.P}{self.rname}_{verb}_{c.cname}"
@@ -2112,6 +2145,7 @@ class _Emitter:
         return (
             f"{{\n  int st = P_OK;\n  {self.W} ws = *win;\n  {self.W} *w = &ws;\n  (void)depth;\n"
             + _unused("w", body)
+            + _unused("v", body)
             + body
             + "".join(f"  win->{f} = ws.{f};\n" for f in self._mutable("enc"))
             + "  return st;\n}\n"
@@ -2130,6 +2164,7 @@ class _Emitter:
             f"{{\n  int st = P_OK;\n  {self.R} rs = *rin;\n  {self.R} *r = &rs;\n"
             f"  (void)a; (void)depth;\n"
             + _unused("r", body)
+            + _unused("v", body)
             + body
             + "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
             + "  return st;\n}\n"
@@ -2271,26 +2306,10 @@ class _Emitter:
         T = f"{self.P}{c.cname}"
         if direction == "enc":
             sig = f"static int {name}({self.W} *win, const {T} *v, unsigned depth)"
-            fn = (
-                sig
-                + f" {{\n  int st = P_OK;\n  {self.W} ws = *win;\n  {self.W} *w = &ws;\n"
-                + "  (void)depth;\n"
-                + _unused("w", body)
-                + body
-                + "".join(f"  win->{f} = ws.{f};\n" for f in self._mutable("enc"))
-                + "  return st;\n}\n"
-            )
+            fn = f"{sig} {self._enc_body(body)}"
         else:
             sig = f"static int {name}({self.R} *rin, {T} *v, {self.P}arena *a, unsigned depth)"
-            fn = (
-                sig
-                + f" {{\n  int st = P_OK;\n  {self.R} rs = *rin;\n  {self.R} *r = &rs;\n"
-                + "  (void)a; (void)depth;\n"
-                + _unused("r", body)
-                + body
-                + "".join(f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec"))
-                + "  return st;\n}\n"
-            )
+            fn = f"{sig} {self._dec_body(body)}"
         self._xhelpers.append((sig + ";", fn))
         return name
 
@@ -2778,17 +2797,18 @@ class _Emitter:
             raise Asn1Error(f"cgen: {self.rname} has no type codes for the CHOICE {c.cname}")
         return codes
 
-    def _oer_tag(self, c: CType, m: CMember) -> int:
-        """X.696 8.7/20.1: the alternative's outermost tag, as its one-octet spelling."""
-        tag = m.comp.outer_tag() if m.comp is not None else None
-        if tag is None:
+    def _oer_tags(self, c: CType, m: CMember) -> list[bytes]:
+        """X.696 8.7 and 20.1: the octets of each outermost tag the alternative `m` may have: one,
+        or, for an untagged CHOICE, one of its own alternatives' (NOTE 3)."""
+        from .oer import encode_tag
+
+        tags = m.comp.expected_tags()
+        if not tags:
             raise Asn1Error(
-                f"cgen: {c.cname}.{m.name} is an untagged CHOICE alternative; OER "
-                f"needs its outermost tag (X.696 20.1 NOTE 3)"
+                f"cgen: {c.cname}.{m.name} is an untagged open type, which shows no tag for a "
+                f"CHOICE to begin with (X.680 29.3)"
             )
-        if tag.number >= 63:
-            raise Asn1Error(f"cgen: {c.cname}.{m.name}'s tag needs X.696 8.7.2.3's long form")
-        return (int(tag.cls) << 6) | tag.number
+        return [encode_tag(tag) for tag in tags]
 
     def _per_index(self, c: CType) -> tuple[dict, dict]:
         """X.691 23.2 and 23.8: a root alternative's index is its place among the ROOT ones in
@@ -2814,15 +2834,26 @@ class _Emitter:
             out.append(f"  case {i}u:\n")
             code = self._enc_member(m, f"v->u.{m.field}") if m.kind.kind != "null" else ""
             if self.rule == COER:  # 20.1: the alternative's tag
-                out.append(f"    P_NEED(w, 1);\n    *w->p++ = 0x{self._oer_tag(c, m):02x}u;\n")
-                if m.ext_alt:  # 20.2: an extension alternative's value is an open type
-                    t = self.t()
+                tags = self._oer_tags(c, m)
+                again = m.comp.outer_tag() is None  # an untagged CHOICE: the tag it begins with
+                if not again:
                     out.append(
-                        f"    {{\n      uint8_t *{t} = w->p;\n"
-                        + _indent(_indent(code))
-                        + f"      st = P_oer_wrap(w, {t});\n      if (st != P_OK) return st;\n"
-                        "    }\n    break;\n"
+                        f"    P_NEED(w, {len(tags[0])});\n"
+                        + "".join(f"    *w->p++ = 0x{octet:02x}u;\n" for octet in tags[0])
                     )
+                if m.ext_alt or again:
+                    t = self.t()
+                    out.append(f"    {{\n      uint8_t *{t} = w->p;\n" + _indent(_indent(code)))
+                    if again:
+                        out.append(
+                            f"      st = P_oer_tag_again(w, &{t});\n"
+                            f"      if (st != P_OK) return st;\n"
+                        )
+                    if m.ext_alt:  # 20.2: an extension alternative's value is an open type
+                        out.append(
+                            f"      st = P_oer_wrap(w, {t});\n      if (st != P_OK) return st;\n"
+                        )
+                    out.append("    }\n    break;\n")
                     continue
             elif self.per:
                 if m.ext_alt:  # 23.8: the bit, a normally small index, an open type
@@ -2861,20 +2892,49 @@ class _Emitter:
         return "".join(out)
 
     def _dec_choice(self, c: CType) -> str:
+        from .oer import open_ended
+
         out = []
         t = self.t()
         n_root = sum(1 for m in c.members if not m.ext_alt)
+        again = (
+            ""  # what COER reads before an untagged CHOICE: the tag it begins with (20.1 NOTE 3)
+        )
         if self.rule == COER:
-            out.append(
-                f"  {{\n    unsigned {t};\n    P_HAVE(r, 1);\n    {t} = *r->p++;\n"
-                f"    switch ({t}) {{\n"
+            tags = [self._oer_tags(c, m) for m in c.members]
+            wide = any(len(octets) > 1 for each in tags for octets in each)
+            read = (
+                "st = P_oer_get_tag({cursor}, &{to});\nif (st != P_OK) return st;\n"
+                if wide
+                else "if ({cursor}->p == {cursor}->end) return P_E_TRUNC;\n{to} = *{cursor}->p++;\n"
             )
-            for i, m in enumerate(c.members):
-                out.append(f"    case 0x{self._oer_tag(c, m):02x}u: v->tag = {i}u; break;\n")
-            # An unknown tag is malformed for a non-extensible CHOICE; for an extensible one it
-            # is an alternative a newer version added, which this codec does not carry.
-            unknown = "P_E_LIMIT" if c.extensible else "P_E_MALFORMED"
-            out.append(f"    default: return {unknown};\n    }}\n  }}\n")
+            out.append(f"  {'uint64_t' if wide else 'unsigned'} {t};\n")
+            out.append(_indent(read.format(cursor="r", to=t)) + f"  switch ({t}) {{\n")
+            for i, each in enumerate(tags):
+                for octets in each:
+                    number = 0
+                    for octet in octets[1:]:
+                        number = (number << 7) | (octet & 0x7F)
+                    code = (
+                        f"0x{octets[0]:02x}u"
+                        if not number
+                        else (f"UINT64_C(0x{(octets[0] << 32) | number:x})")
+                    )
+                    out.append(f"  case {code}: v->tag = {i}u; break;\n")
+            # An unknown tag is malformed for a CHOICE no later version adds to; for one that it
+            # may, that is an alternative a newer version added, which this codec does not carry.
+            unknown = "P_E_MALFORMED"
+            if open_ended(c.asn1):
+                unknown = "P_E_LIMIT" if wide else "P_oer_unknown(r)"
+            out.append(f"  default: return {unknown};\n  }}\n")
+            if any(m.comp.outer_tag() is None for m in c.members):  # 20.1 NOTE 3
+                o, p = self.t(), self.t()
+                again = (
+                    f"{{\n  {'uint64_t' if wide else 'unsigned'} {o};\n"
+                    f"  {self.R} {p} = {{0}};\n  {p}.p = r->p;\n  {p}.end = r->end;\n"
+                    + _indent(read.format(cursor=f"(&{p})", to=o))
+                    + f"  if ({o} != {t}) return P_E_MALFORMED;\n}}\n"
+                )
         elif self.per:
             width = (n_root - 1).bit_length() if n_root > 1 else 0
             root_index, ext_index = self._per_index(c)
@@ -2920,7 +2980,7 @@ class _Emitter:
                 if self.rule == COER:
                     head = (
                         f"size_t {o};\nst = P_oer_get_len(r, &{o});\nif (st != P_OK) return st;\n"
-                        f"P_HAVE(r, {o});\n"
+                        f"P_HAVE(r, {o});\n" + (again if m.comp.outer_tag() is None else "")
                     )
                     tail = f"r->p += {o};\n"
                 else:
@@ -2931,6 +2991,8 @@ class _Emitter:
                     + "    }\n    break;\n"
                 )
                 continue
+            if again and m.comp.outer_tag() is None:
+                out.append(_indent(_indent(again)))
             out.append(_indent(code))
             out.append("    break;\n")
         out.append("  default:\n    return P_E_MALFORMED;\n  }\n")
@@ -3029,7 +3091,7 @@ class _Emitter:
                 out.append(f"  if (v->n < {low}u) return P_E_VALUE;\n")
             if root_high is not None:
                 out.append(f"  if (v->n > {root_high}u) return P_E_VALUE;\n")
-        if self.rule == COER:  # 19.1: the quantity, whatever the SIZE (X.696 8.? : invisible)
+        if self.rule == COER:  # 17.2: the quantity, whatever the SIZE
             out.append("  st = P_oer_put_uvar(w, (uint64_t)v->n);\n  if (st != P_OK) return st;\n")
         elif self.per and ext:  # 20.4: the extension bit, then the root's length or a free one
             out.append(
@@ -3495,7 +3557,7 @@ class _Emitter:
         )
 
     def _seqof_count(self, c: CType, n: str, long: "dict | None" = None, then: str = "") -> str:
-        """A SEQUENCE OF's count read into `n` (X.696 19.1's quantity, X.691 20.6's length), held
+        """A SEQUENCE OF's count read into `n` (X.696 17.2's quantity, X.691 20.6's length), held
         to the SIZE and, where an element takes at least one bit, to the input left, and `then` run.
         `long` is what the first header of a list in fragments (11.9.3.8) does instead, by the
         extension bit before it: "0" or "1", or "" where a SIZE has none."""
@@ -3877,7 +3939,7 @@ class _Emitter:
                 f"  P_NEED(w, {lv}.n);\n  if ({lv}.n) memcpy(w->p, {lv}.p, {lv}.n);\n"
                 f"  w->p += {lv}.n;\n"
             )
-        if k.kind == "oid":  # X.696 §17, §18: a length, then X.690's contents octets
+        if k.kind == "oid":  # X.696 §21, §22: a length, then X.690's contents octets
             return (
                 _oid_check(k, lv, "P_E_VALUE")
                 + f"  st = P_oer_put_len(w, {lv}.n);\n  if (st != P_OK) return st;\n"
@@ -4904,8 +4966,7 @@ def _default_eq(model: "CModel", m: CMember, lv: str) -> str:
 
 def _oid_check(k: CType, lv: str, status: str) -> str:
     """The contents octets held to X.690 8.19.2/8.20.2 as the oracle reads them (`P_oid_ok`)."""
-    relative = 1 if k.asn1.universal == Universal.RELATIVE_OID else 0
-    return f"  if (!P_oid_ok({lv}.p, {lv}.n, {relative})) return {status};\n"
+    return f"  if (!P_oid_ok({lv}.p, {lv}.n)) return {status};\n"
 
 
 def _value_octets(k: CType, value) -> bytes:
@@ -5046,9 +5107,10 @@ def _each_char(end: str, code: str, first: str = "0") -> str:
 
 
 def _unused(name: str, body: str) -> str:
-    """`(void)name;` when `body` never names the cursor pointer `name` -- a SEQUENCE whose every
-    member is constructed reaches its cursor only through the calls' write-back, and an unused
-    local is an error under the -Wall -Wextra -Werror these files are held to."""
+    """`(void)name;` when `body` never names `name` -- the cursor pointer of a SEQUENCE whose every
+    member is constructed, reached only through the calls' write-back, or the value of a SEQUENCE
+    with no components -- since an unused one is an error under the -Wall -Wextra -Werror these
+    files are held to."""
     return "" if re.search(rf"\b{name}\b", body) else f"  (void){name};\n"
 
 

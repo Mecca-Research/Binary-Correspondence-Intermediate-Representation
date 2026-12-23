@@ -1,0 +1,279 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_x696:test_each_value_has_the_octets_its_clause_gives",
+  "bcir.tests.test_asn1_x696:test_octets_no_value_has_are_refused_under_both_rules",
+  "bcir.tests.test_asn1_x696:test_every_shorter_encoding_is_refused",
+  "bcir.tests.test_asn1_x696:test_an_alternative_that_shows_no_tag_is_refused",
+  "bcir.tests.test_asn1_x696:test_a_tag_number_no_decoder_reads_is_not_written",
+  "bcir.tests.test_asn1_x696:test_a_message_has_a_bound_on_list_elements_that_take_no_octets",
+  "bcir.tests.test_asn1_x696:test_the_compiled_plan_writes_the_same_octets",
+  "bcir.tests.test_asn1_x696:test_the_generated_codec_reads_and_writes_the_same_octets",
+  "bcir.tests.test_asn1_cgen:test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule",
+  "bcir.tests.test_c_oer:test_a_set_unused_bit_of_the_preamble_is_malformed"
+ ],
+ "faults": [
+  {
+   "label": "OT-1 a tag number's first group of zeros read",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if octet == 0x80 and not number:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OT-2 the long form of a tag number below 63 read",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if number < 63:\n        raise Asn1Error(\n            f\"tag number {number} is in the long form",
+   "new": "    if False:\n        raise Asn1Error(\n            f\"tag number {number} is in the long form"
+  },
+  {
+   "label": "OT-3 a tag number read without end",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if number > MAX_TAG_NUMBER:\n            raise Asn1Error(\"tag number exceeds the 32-bit decode bound\", offset)\n        if not octet",
+   "new": "        if number > MAX_TAG_NUMBER << 400:\n            raise Asn1Error(\"tag number exceeds the 32-bit decode bound\", offset)\n        if not octet"
+  },
+  {
+   "label": "OT-4 the first octet holds 63 too",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if tag.number < 63:  # \u00a78.7.2.2\n",
+   "new": "    if tag.number <= 63:  # \u00a78.7.2.2\n"
+  },
+  {
+   "label": "OT-5 a tag number past 32 bits written",
+   "expects": "test_a_tag_number_no_decoder_reads_is_not_written",
+   "path": "bcir/asn1/tags.py",
+   "old": "\n    if number > MAX_TAG_NUMBER:\n",
+   "new": "\n    if False:\n"
+  },
+  {
+   "label": "OC-1 an untagged CHOICE's tag written once",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/oer.py",
+   "old": "        tag = encode_tag(_outermost_tag(alt, payload))\n",
+   "new": "        tag = encode_tag(_outermost_tag(alt, payload)) if alt.outer_tag() else b\"\"\n"
+  },
+  {
+   "label": "OC-2 the inner CHOICE's tag another than the outer's",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "            if (again.cls, again.number) != (tag.cls, tag.number):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "OC-3 the tag's class ignored where the two are compared",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "            if (again.cls, again.number) != (tag.cls, tag.number):\n",
+   "new": "            if again.number != tag.number:\n"
+  },
+  {
+   "label": "OC-4 octets after an extension alternative's value inside its open type",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "        if cursor != len(octets):\n            raise Asn1Error(\n                f\"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r}",
+   "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: {len(octets) - cursor} octet(s) after {alt.name!r}"
+  },
+  {
+   "label": "OC-5 a later version's addition to the inner CHOICE called unknown to none",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer.py",
+   "old": "    return kind.extensible or any(\n        alt.outer_tag() is None\n",
+   "new": "    return kind.extensible or any(\n        False\n        and alt.outer_tag() is None\n"
+  },
+  {
+   "label": "OC-6 the alternative's index given for a tag it does not show",
+   "expects": "test_an_alternative_that_shows_no_tag_is_refused",
+   "path": "bcir/asn1/oer.py",
+   "old": "    raise Asn1Error(\n        f\"alternative {alt.name!r} shows no tag for a CHOICE to begin with (X.680 29.3)\"\n    )\n",
+   "new": "    return Tag(TagClass.CONTEXT, 0)\n"
+  },
+  {
+   "label": "OM-1 a DATE's year in two octets whatever it is",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/oer_time.py",
+   "old": "(\"year\", whole(\"year\", None)),",
+   "new": "(\"year\", whole(\"year\", ValueRange(0, 9999))),"
+  },
+  {
+   "label": "OM-2 a DATE's month from 0",
+   "expects": "test_octets_no_value_has_are_refused_under_both_rules",
+   "path": "bcir/asn1/oer_time.py",
+   "old": "(\"month\", whole(\"month\", ValueRange(1, 12))),",
+   "new": "(\"month\", whole(\"month\", ValueRange(0, 13))),"
+  },
+  {
+   "label": "OM-3 a DURATION's elements signed",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/oer_time.py",
+   "old": "            *((element, whole(element, _ANY), True) for element in DURATION_ELEMENTS),",
+   "new": "            *((element, whole(element, None), True) for element in DURATION_ELEMENTS),"
+  },
+  {
+   "label": "OM-4 a DURATION's fraction before its elements",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/oer_time.py",
+   "old": "for element in DURATION_ELEMENTS),",
+   "new": "for element in sorted(DURATION_ELEMENTS)),"
+  },
+  {
+   "label": "OM-5 the fraction's value before its number of digits",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/oer_time.py",
+   "old": "(\"number-of-digits\", whole(\"number-of-digits\", _ANY)),\n                    (\"fractional-value\", whole(\"fractional-value\", _ANY)),",
+   "new": "(\"fractional-value\", whole(\"fractional-value\", _ANY)),\n                    (\"number-of-digits\", whole(\"number-of-digits\", _ANY)),"
+  },
+  {
+   "label": "OE-1 OER's empty elements uncounted",
+   "expects": "test_a_message_has_a_bound_on_list_elements_that_take_no_octets",
+   "path": "bcir/asn1/oer.py",
+   "old": "            if cursor == start:\n                empty_element(\"OER\", kind)\n",
+   "new": "            if cursor < start:\n                empty_element(\"OER\", kind)\n"
+  },
+  {
+   "label": "OE-2 PER's empty elements uncounted",
+   "expects": "test_a_message_has_a_bound_on_list_elements_that_take_no_octets",
+   "path": "bcir/asn1/per.py",
+   "old": "            if reader.pos == before:\n                empty_element(\"PER\", kind)\n",
+   "new": "            if reader.pos < before:\n                empty_element(\"PER\", kind)\n"
+  },
+  {
+   "label": "OE-3 each list of a message with a bound of its own",
+   "expects": "test_a_message_has_a_bound_on_list_elements_that_take_no_octets",
+   "path": "bcir/asn1/oer.py",
+   "old": "            item, cursor = _decode_value(kind.element, data, cursor, rules)\n",
+   "new": "            item, cursor = decode_value(kind.element, data, cursor, rules=rules)\n"
+  },
+  {
+   "label": "OL-1 a tag of one octet whatever its number",
+   "expects": "test_each_value_has_the_octets_its_clause_gives",
+   "path": "bcir/asn1/layout.py",
+   "old": "            tags = [8 * len(encode_tag(tag)) for tag in comp.expected_tags()]\n",
+   "new": "            tags = [8 * min(1, len(encode_tag(tag))) for tag in comp.expected_tags()]\n"
+  },
+  {
+   "label": "OG-1 an untagged CHOICE's tag written once",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    if again:\n                        out.append(\n",
+   "new": "                    if again and c.extensible:\n                        out.append(\n"
+  },
+  {
+   "label": "OG-2 the inner CHOICE's tag not compared",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"  if ({o} != {t}) return P_E_MALFORMED;\\n}}\\n\"",
+   "new": "f\"  if ({o} == ~{t}) return P_E_MALFORMED;\\n}}\\n\""
+  },
+  {
+   "label": "OG-3 a tag number's first group of zeros read",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (o == 0x80u && n == 0u) return P_E_MALFORMED; /* 8.7.2.3 c) */\n",
+   "new": ""
+  },
+  {
+   "label": "OG-4 the long form of a tag number below 63 read",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n < 63u) return P_E_MALFORMED; /* 8.7.2.2: in the first octet */\n",
+   "new": ""
+  },
+  {
+   "label": "OG-5 a badly spelled tag called a later version's",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return st != P_OK ? st : P_E_LIMIT;\n",
+   "new": "  return P_E_LIMIT;\n"
+  },
+  {
+   "label": "OG-6 a later version's addition to the inner CHOICE called malformed",
+   "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if open_ended(c.asn1):\n",
+   "new": "            if c.extensible:\n"
+  },
+  {
+   "label": "OG-7 the value a SEQUENCE with no components is encoded from an unused parameter",
+   "expects": "test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + _unused(\"w\", body)\n            + _unused(\"v\", body)\n",
+   "new": "            + _unused(\"w\", body)\n"
+  },
+  {
+   "label": "OG-8 the value a SEQUENCE with no components is decoded into an unused parameter",
+   "expects": "test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + _unused(\"r\", body)\n            + _unused(\"v\", body)\n",
+   "new": "            + _unused(\"r\", body)\n"
+  },
+  {
+   "label": "OG-9 the cursor of a DER SEQUENCE with no components an unused parameter",
+   "expects": "test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "                + _unused(\"w\", body)\n",
+   "new": ""
+  },
+  {
+   "label": "OG-10 the value a DER SEQUENCE with no components is decoded into an unused parameter",
+   "expects": "test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "(void)depth;\\n\"\n                + _unused(\"v\", body)\n",
+   "new": "(void)depth;\\n\"\n"
+  },
+  {
+   "label": "OP-1 the plan's untagged CHOICE without its tag",
+   "expects": "test_the_compiled_plan_writes_the_same_octets",
+   "path": "bcir/asn1/emit.py",
+   "old": "            return body[: decode_tag(body, 0)[1]] + body\n",
+   "new": "            return body\n"
+  },
+  {
+   "label": "OP-2 the plan's long tag cut to its first octet",
+   "expects": "test_the_compiled_plan_writes_the_same_octets",
+   "path": "bcir/asn1/emit.py",
+   "old": "            return body[: decode_tag(body, 0)[1]] + body\n",
+   "new": "            return body[:1] + body\n"
+  },
+  {
+   "label": "OP-3 the C twin's untagged CHOICE shows its own member",
+   "expects": "test_the_compiled_plan_writes_the_same_octets",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "for (i = depth; shown->tag < 0 && c->plan",
+   "new": "for (i = depth; shown->tag < -1 && c->plan"
+  },
+  {
+   "label": "OP-4 the C twin does not come back from the tag it read ahead to",
+   "expects": "test_the_compiled_plan_writes_the_same_octets",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "          c->at = resume;\n",
+   "new": "          (void)resume;\n"
+  },
+  {
+   "label": "OP-5 the C twin's 63 in the first octet",
+   "expects": "test_the_compiled_plan_writes_the_same_octets",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "if (number >= 63) put_tag_number(c, number);",
+   "new": "if (number > 63) put_tag_number(c, number);"
+  },
+  {
+   "label": "OP-6 the C twin's tag number of 31 bits",
+   "expects": "test_the_compiled_plan_writes_the_same_octets",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "value <= 0xFFFFFFFFu) {\n      m->tag = (int64_t)value;",
+   "new": "value <= 0x7FFFFFFFu) {\n      m->tag = (int64_t)value;"
+  },
+  {
+   "label": "OR-1 the C reader's preamble with an unused bit set",
+   "expects": "test_a_set_unused_bit_of_the_preamble_is_malformed",
+   "path": "runtime/c/bcir_oer.c",
+   "old": "    if ((data[pos + at / 8u] >> (7u - (at % 8u))) & 1u)\n      return fail(diag, BCIR_OER_MALFORMED, pos + at / 8u, 0);",
+   "new": "    if (((data[pos + at / 8u] >> (7u - (at % 8u))) & 1u) > 1u)\n      return fail(diag, BCIR_OER_MALFORMED, pos + at / 8u, 0);"
+  }
+ ]
+}

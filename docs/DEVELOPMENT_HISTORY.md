@@ -289,6 +289,25 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-23 — IF-4: the OER rails read against X.696 (02/2021); one set of values on every rule**
+  (`bcir/asn1/oer.py`, `oer_time.py`, `cgen.py`, `runtime/c/bcir_emit.c`, `bcir_oer.c`).
+  - **Built, on every OER rail:** an untagged CHOICE as an alternative of a CHOICE, whose tag is
+    written twice (20.1 NOTE 3); tag numbers above 62 in the generated C and in the write plan
+    (8.7.2.3); OID-IRI and RELATIVE-OID-IRI (23, 24), EXTERNAL, EMBEDDED PDV and CHARACTER STRING (26,
+    25, 28); and, on the oracle, DATE, TIME-OF-DAY, DATE-TIME and DURATION (29). cgen compiles 583 of
+    the corpus's 587 types now, under every rule; the other four are a bare NULL.
+  - **Refused now, where it was read:** a second spelling of a tag, and a set unused bit in a BIT
+    STRING or a preamble. Both were taken for BASIC-OER options, and clause 31 lists neither.
+  - **Bounds.** The encoders wrote tag numbers past 32 bits that no decoder here reads; one function
+    writes a long tag for every rail and refuses them. A list of NULLs could ask a PER or OER
+    decoder for 2^32 elements in seven octets; a message has at most 2^20 such elements now.
+  - **Identifiers.** JER, XER and GSER read and wrote `3.1`, `1.40` and a single arc, which no BER,
+    PER or OER encoding holds, and the binary rules read a RELATIVE-OID of no arc. One predicate
+    decides for the front end, the checker and every rule, both ways.
+  - **A SEQUENCE with no components** made the generator write C that does not compile without
+    warnings. It compiles and round-trips under all four rules now.
+  - **Faults.** `asn1-x696.json` (37) and eleven new rows in `if4.json`, all RED.
+
 - **2026-12-23 — IF-4, PORT-9: the front ends read against X.680 (02/2021); an extensible type's
   additions; the order of a SET and a CHOICE** (`bcir/frontends/asn1/`, `runtime/cpp/`,
   `bcir/asn1/schema.py`).

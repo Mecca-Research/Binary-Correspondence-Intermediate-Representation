@@ -48,6 +48,7 @@ from .cgen import (
     _oid_check,
     _str_check,
     _time_check,
+    _unused,
 )
 from .schema import flat_components, insertion_point
 from .tags import Asn1Error, Tag, Universal, encode_tag
@@ -644,13 +645,18 @@ class DerEmitter(_Emitter):
             body = getattr(self, f"_der_enc_{c.kind}")(c)
             out.append(
                 f"static int {self.fn('enc', c)}(P_bw *w, const {T} *v, unsigned depth) {{\n"
-                f"  int st = P_OK;\n  (void)depth;\n" + body + "  return st;\n}\n"
+                f"  int st = P_OK;\n  (void)depth;\n"
+                + _unused("w", body)
+                + _unused("v", body)
+                + body
+                + "  return st;\n}\n"
             )
             body = getattr(self, f"_der_dec_{c.kind}")(c)
             out.append(
                 f"static int {self.fn('dec', c)}(const P_ber *b, const bcir_asn1_tlv *t, {T} *v, "
                 f"{self.P}arena *a, unsigned depth) {{\n"
                 f"  int st = P_OK;\n  (void)b;\n  (void)a;\n  (void)depth;\n"
+                + _unused("v", body)
                 + body
                 + "  return st;\n}\n"
             )

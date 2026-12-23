@@ -190,6 +190,38 @@ def test_a_file_compiles_alone_however_few_helpers_it_needs():
             assert proc.returncode == 0, (body, rules, proc.stderr[-1500:])
 
 
+def test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule():
+    """Its functions do nothing with the value they are handed, and DER's encoder nothing with the
+    cursor either: each was an unused parameter, an error under the -Werror these files are held to,
+    so `SEQUENCE {}` generated a codec that did not compile."""
+    from bcir.asn1.cgen_der import DER
+    from bcir.asn1.codec import encode_tlv
+    from bcir.asn1.oer import encode_oer
+    from bcir.asn1.per import PerVariant, encode_per
+
+    rules = {"coer": COER, "uper": UPER, "aper": APER, "der": DER}
+    inside = """SEQUENCE { a SEQUENCE {}, b SET {} OPTIONAL, c SEQUENCE {...},
+                           d CHOICE { e SEQUENCE {}, ..., f SET {} } }"""
+    for body, values in (
+        ("SEQUENCE {}", [{}]),
+        (inside, [{"a": {}, "c": {}, "d": ("e", {})}, {"a": {}, "b": {}, "c": {}, "d": ("f", {})}]),
+    ):
+        text = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN T ::= {body} END"
+        kind = _types(text)["T"]
+        run = _schema_codec(text, "T", list(rules.values()), values)
+        if run is None:
+            return
+        want = [encode_oer(kind, value).hex() for value in values]
+        for variant in (PerVariant.UNALIGNED, PerVariant.ALIGNED):
+            want += [encode_per(kind, value, variant=variant).hex() for value in values]
+        want += [encode_tlv(kind.encode(value)).hex() for value in values]
+        asked = [(name, i) for name in rules for i in range(len(values))]
+        wrote = run([f"enc {name} {i}" for name, i in asked])
+        assert wrote == [f"OK {octets}" for octets in want], (body, wrote)
+        read = run([f"dec {n} 4096 {octets or '-'}" for (n, _), octets in zip(asked, want)])
+        assert [reply.split(" ")[2] for reply in read] == want, (body, read)
+
+
 # --- compiled: parity, differential, totality, memory ---------------------------------------------
 
 

@@ -28,15 +28,15 @@
    "label": "TT-3 no 24th hour",
    "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
    "path": "bcir/asn1/per_time.py",
-   "old": "(\"hours\", _whole(\"hours\", ValueRange(0, 24)))",
-   "new": "(\"hours\", _whole(\"hours\", ValueRange(0, 23)))"
+   "old": "(\"hours\", whole(\"hours\", ValueRange(0, 24)))",
+   "new": "(\"hours\", whole(\"hours\", ValueRange(0, 23)))"
   },
   {
    "label": "TT-4 no 60th second",
    "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
    "path": "bcir/asn1/per_time.py",
-   "old": "(\"seconds\", _whole(\"seconds\", ValueRange(0, 60)))",
-   "new": "(\"seconds\", _whole(\"seconds\", ValueRange(0, 59)))"
+   "old": "(\"seconds\", whole(\"seconds\", ValueRange(0, 60)))",
+   "new": "(\"seconds\", whole(\"seconds\", ValueRange(0, 59)))"
   },
   {
    "label": "TT-5 a year read from another year's alternative",

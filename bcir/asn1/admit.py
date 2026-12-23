@@ -78,6 +78,7 @@ from .values import (
     duration_parts,
     duration_text,
     iri_violation,
+    oid_violation,
     padding_set,
     real_violation,
     time_violation,
@@ -411,7 +412,7 @@ class _Walk:
                     f"{name}: an OBJECT IDENTIFIER value is an Oid, not {type(value).__name__}",
                 )
                 return
-            problem = self.arcs(value, relative=False)
+            problem = oid_violation(value)
             if problem:
                 self.fail(path, f"{name}: {problem}")
                 return
@@ -422,7 +423,7 @@ class _Walk:
                     f"{name}: a RELATIVE-OID value is a RelativeOid, not {type(value).__name__}",
                 )
                 return
-            problem = self.arcs(value, relative=True)
+            problem = oid_violation(value, relative=True)
             if problem:
                 self.fail(path, f"{name}: {problem}")
                 return
@@ -473,18 +474,6 @@ class _Walk:
             return
         if kind.contains is not None:
             self.contained(kind, value, path, context)
-
-    @staticmethod
-    def arcs(value, *, relative: bool) -> str | None:
-        if any(isinstance(arc, bool) or not isinstance(arc, int) or arc < 0 for arc in value):
-            return "every arc is a non-negative int (X.680 32.3)"
-        if relative:
-            return None if value else "a RELATIVE-OID has at least one arc (X.680 33.2)"
-        if len(value) < 2:
-            return "an OBJECT IDENTIFIER has at least two arcs (X.690 8.19.4)"
-        if value[0] > 2 or (value[0] < 2 and value[1] > 39):
-            return f"{value[0]}.{value[1]} is not a valid first pair of arcs (X.680 32.11)"
-        return None
 
     def contained(self, kind: Primitive, value, path: str, context: dict) -> None:
         """X.682 §11.4: the octets ARE an encoding of `contains`. BCIR reads them as BER/DER,

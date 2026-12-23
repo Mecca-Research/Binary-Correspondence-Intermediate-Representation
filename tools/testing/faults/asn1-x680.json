@@ -300,7 +300,7 @@
    "label": "X6-41 arcs that identify no object taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "problem = None if relative else oid_violation(arcs)",
+   "old": "problem = oid_violation(arcs, relative=relative)",
    "new": "problem = None"
   },
   {

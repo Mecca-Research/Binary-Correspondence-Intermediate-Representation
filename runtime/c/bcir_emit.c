@@ -352,8 +352,8 @@ static bcir_emit_status plan_read_member(plan_build *b, uint32_t self, uint32_t 
     if (!plan_field(&b->r, "tag", &start, &len)) return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
     if (len == 1 && b->r.text[start] == '-') {
       m->tag = -1;
-    } else if (plan_uint(b->r.text + start, len, &value) && value <= 0x7FFFFFFFu) {
-      m->tag = (int32_t)value;
+    } else if (plan_uint(b->r.text + start, len, &value) && value <= 0xFFFFFFFFu) {
+      m->tag = (int64_t)value;
     } else {
       return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
     }
@@ -773,21 +773,22 @@ static size_t identifier_size(uint32_t number) {
   return n;
 }
 
-/* 8.1.2, with 8.1.2.4's high-tag-number form above 30. */
-static void put_identifier(emit_ctx *c, uint8_t tag_class, int constructed, uint32_t number) {
+/* A tag number in as few base-128 groups as hold it, bit 8 set on every one but the last: 8.1.2.4.2's octets
+ * after the first, and X.696 8.7.2.3's. */
+static void put_tag_number(emit_ctx *c, uint32_t number) {
   uint8_t group[5];
   int n = 0, i;
-  uint32_t value = number;
-  if (number < 31) {
-    put(c, (uint8_t)(tag_class | (constructed ? 0x20 : 0) | number));
-    return;
-  }
   do {
-    group[n++] = (uint8_t)(value & 0x7F);
-    value >>= 7;
-  } while (value != 0);
-  put(c, (uint8_t)(tag_class | (constructed ? 0x20 : 0) | 0x1F));
+    group[n++] = (uint8_t)(number & 0x7F);
+    number >>= 7;
+  } while (number != 0);
   for (i = n - 1; i >= 0; i--) put(c, (uint8_t)(group[i] | (i > 0 ? 0x80 : 0)));
+}
+
+/* 8.1.2, with 8.1.2.4's high-tag-number form above 30. */
+static void put_identifier(emit_ctx *c, uint8_t tag_class, int constructed, uint32_t number) {
+  put(c, (uint8_t)(tag_class | (constructed ? 0x20 : 0) | (number < 31 ? number : 0x1F)));
+  if (number >= 31) put_tag_number(c, number);
 }
 
 static size_t definite_length_size(size_t count) {
@@ -1772,6 +1773,12 @@ static int jer_node(emit_ctx *c, uint32_t root) {
 
 static void put_oer_length(emit_ctx *c, size_t count) { put_definite_length(c, count); }
 
+/* 8.7.2: the class, then the number in the other six bits, or above 62 in octets of its own. */
+static void put_oer_tag(emit_ctx *c, uint8_t tag_class, uint32_t number) {
+  put(c, (uint8_t)(tag_class | (number < 63 ? number : 0x3F)));
+  if (number >= 63) put_tag_number(c, number);
+}
+
 /* 10.3 / 10.4: the fixed word width the constraint selects, and its sign. Width 0 is
  * 10.3 e) / 10.4 e), the length-prefixed variable-size form.
  *
@@ -1935,7 +1942,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
       switch ((bcir_emit_kind)node_p->kind) {
         case BCIR_EMIT_BOOLEAN:
           if (!rd_u8(c, &byte)) return 0;
-          /* 11: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF. */
+          /* 9: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF. */
           put(c, byte ? 0xFF : 0x00);
           break;
         case BCIR_EMIT_INTEGER: {
@@ -1978,7 +1985,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           put_bytes(c, data, byte);
           break;
         case BCIR_EMIT_NULL:
-          break; /* 12: no octets at all */
+          break; /* 15: no octets at all */
         case BCIR_EMIT_OCTETSTRING: /* 14 */
         case BCIR_EMIT_STRING: {    /* 27 */
           uint64_t fixed = 0;
@@ -1997,7 +2004,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           put_bytes(c, data, count);
           break;
         }
-        case BCIR_EMIT_OID: {       /* 14 */
+        case BCIR_EMIT_OID: {       /* 21 */
           size_t size = 0;
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           if (!oid_octets(c, data, count, 1, &size)) return 0;
@@ -2007,7 +2014,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
         }
         case BCIR_EMIT_SEQUENCE: {
           /* 16.2: a preamble of one bit per OPTIONAL/DEFAULT component, MSB first, zero-padded to an octet
-           * boundary -- and 16.2.2 makes that padding zero in CANONICAL-OER.
+           * boundary (16.2.4).
            *
            * The preamble precedes the components on the wire, but the presence octets are INTERLEAVED with values in
            * the stream, so it cannot simply be written first. The first version walked the members twice, once to
@@ -2042,7 +2049,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           continue;
         }
         case BCIR_EMIT_SEQUENCE_OF: {
-          /* 19.1: the quantity is itself a length-prefixed unsigned integer, NOT a fixed word. An empty SEQUENCE
+          /* 17.2: the quantity is itself a length-prefixed unsigned integer, NOT a fixed word. An empty SEQUENCE
            * OF is `01 00`; four zero octets instead produce a document a conforming decoder reads as a
            * three-element sequence. */
           uint8_t quantity[4];
@@ -2069,27 +2076,27 @@ static int oer_node(emit_ctx *c, uint32_t root) {
         }
         case BCIR_EMIT_CHOICE: {
           /* 20.1: the alternative's TAG identifies it -- a CHOICE is the one place OER puts a tag on the wire
-           * (8.7.1). */
-          const bcir_emit_member *m;
-          uint32_t tag;
-          uint8_t tag_class;
+           * (8.7.1). An untagged alternative shows its type's universal tag -- never its index, which made
+           * `CHOICE { a INTEGER, ... }` under EXPLICIT TAGS `80 01 03` where the oracle writes `02 01 03`.
+           *
+           * An untagged CHOICE has no tag of its own, and NOTE 3 gives it that of the alternative chosen in IT,
+           * which the stream names next: the cursor reads ahead to the one that shows a tag and comes back. */
+          const bcir_emit_member *m, *shown;
+          size_t resume;
           if (!rd_u32(c, &count)) return 0;
           if (count >= node_p->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-          m = &c->plan->members[node_p->first_member + count];
-          if (m->tag >= 0) {
-            tag = (uint32_t)m->tag;
-            tag_class = m->tag_class;
-          } else if (c->plan->nodes[m->node].kind == BCIR_EMIT_CHOICE) {
-            /* 20.1 NOTE 3: an untagged CHOICE alternative has no outermost tag of its own. */
-            return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-          } else {
-            /* An untagged alternative shows its type's universal tag -- never its index, which made `CHOICE { a
-             * INTEGER, ... }` under EXPLICIT TAGS `80 01 03` where the oracle writes `02 01 03`. */
-            tag = c->plan->nodes[m->node].universal;
-            tag_class = 0x00u;
+          m = shown = &c->plan->members[node_p->first_member + count];
+          resume = c->at;
+          for (i = depth; shown->tag < 0 && c->plan->nodes[shown->node].kind == BCIR_EMIT_CHOICE; i++) {
+            const bcir_emit_node *inner = &c->plan->nodes[shown->node];
+            if (i == c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+            if (!rd_u32(c, &count)) return 0;
+            if (count >= inner->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            shown = &c->plan->members[inner->first_member + count];
           }
-          if (tag >= 0x3Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED); /* 8.7: multi-octet form */
-          put(c, (uint8_t)(tag_class | tag));
+          c->at = resume;
+          if (shown->tag >= 0) put_oer_tag(c, shown->tag_class, (uint32_t)shown->tag);
+          else put_oer_tag(c, 0x00u, c->plan->nodes[shown->node].universal);
           node = m->node;                           /* the alternative, in the CHOICE's place */
           depth++;
           continue;

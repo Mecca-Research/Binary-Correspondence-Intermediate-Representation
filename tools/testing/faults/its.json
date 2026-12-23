@@ -24,7 +24,7 @@
     "bcir.tests.test_asn1_cgen:test_the_byte_rule_holds_a_strings_size_as_coer_does",
     "bcir.tests.test_asn1_cgen:test_a_vector_grows_in_place_in_the_arena",
     "bcir.tests.test_asn1_cgen:test_the_harness_refuses_what_is_not_hex",
-    "bcir.tests.test_asn1_oer:test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap",
+    "bcir.tests.test_asn1_oer:test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules",
     "bcir.tests.test_asn1_oer:test_canonical_oer_refuses_a_present_addition_equal_to_its_default",
     "bcir.tests.test_its_security:test_a_vector_is_read_against_its_own_end",
     "bcir.tests.test_its_security:test_a_vector_of_empty_elements_is_refused_rather_than_read_forever",
@@ -188,17 +188,17 @@
       "path": "bcir/asn1/its_native.py"
     },
     {
-      "expects": "test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap",
-      "label": "RV9 CANONICAL-OER accepts a set padding bit in the root preamble",
-      "new": "        if False:\n",
-      "old": "        if rules is OerRules.CANONICAL and \"1\" in bits[width_bits:]:\n",
+      "expects": "test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules",
+      "label": "RV9 BASIC-OER accepts a set padding bit in the root preamble",
+      "new": "        if \"1\" in bits[width_bits:] and rules is OerRules.CANONICAL:\n",
+      "old": "        if \"1\" in bits[width_bits:]:\n",
       "path": "bcir/asn1/oer.py"
     },
     {
-      "expects": "test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap",
-      "label": "RV10 CANONICAL-OER accepts set unused bits in the additions' bitmap",
-      "new": "        if False:\n",
-      "old": "        if rules is OerRules.CANONICAL and bitmap[-1] & ((1 << bitmap[0]) - 1):\n",
+      "expects": "test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules",
+      "label": "RV10 BASIC-OER accepts set unused bits in the additions' bitmap",
+      "new": "        if bitmap[-1] & ((1 << bitmap[0]) - 1) and rules is OerRules.CANONICAL:\n",
+      "old": "        if bitmap[-1] & ((1 << bitmap[0]) - 1):  # on both rules, as the preamble's\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -304,13 +304,6 @@
       "label": "RV25 a SEQUENCE OF quantity keeps a leading zero octet",
       "new": "",
       "old": "        if rules is OerRules.CANONICAL:\n            _require_fewest(data, cursor, end, False, f\"{kind.name}'s quantity\")\n",
-      "path": "bcir/asn1/oer.py"
-    },
-    {
-      "expects": "test_canonical_oer_spells_every_length_and_number_once",
-      "label": "RV26 CANONICAL-OER takes a high tag number padded with a leading 0x80",
-      "new": "    if rules is OerRules.CANONICAL and number < 63:\n",
-      "old": "    if rules is OerRules.CANONICAL and (number < 63 or data[offset + 1] == 0x80):\n",
       "path": "bcir/asn1/oer.py"
     },
     {

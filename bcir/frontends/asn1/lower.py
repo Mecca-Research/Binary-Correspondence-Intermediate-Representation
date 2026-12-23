@@ -391,11 +391,7 @@ class Lowerer:
                     f"is {called}, which has no place there "
                     f"(X.680 {'33.5' if relative else '32.5, 32.6'})"
                 )
-        if relative and not arcs:
-            raise Asn1SemanticError(
-                f"{label}: a relative object identifier has an arc (X.680 33.3)"
-            )
-        problem = None if relative else oid_violation(arcs)
+        problem = oid_violation(arcs, relative=relative)
         if problem:
             raise Asn1SemanticError(f"{label}: {problem}")
         return tuple(arcs)

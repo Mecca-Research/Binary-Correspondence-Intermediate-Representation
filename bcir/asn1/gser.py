@@ -59,6 +59,7 @@ from .values import (
     decimal_integer,
     exact_binary64,
     integer_text,
+    oid_violation,
     real_violation,
 )
 
@@ -200,6 +201,9 @@ def _write(kind, value, out: list, depth: int, context) -> None:
         value = schema.settled_bits(kind, value)
         out.append("'" + "".join(str(value[i]) for i in range(value.bit_length)) + "'B")
     elif u in (6, 13):
+        problem = oid_violation(value, relative=u == 13)
+        if problem:
+            raise Asn1Error(f"GSER: {problem}")
         out.append(".".join(map(integer_text, value)))
     elif u == 10:
         out.append(_enum_name(kind, value))
@@ -404,8 +408,9 @@ class _Reader:
             arcs = [decimal_integer(self.match(_ARC).decode("ascii"))]
             while self.lit(b"."):
                 arcs.append(decimal_integer(self.match(_ARC).decode("ascii")))
-            if u == 6 and len(arcs) < 2:
-                self.fail("an OBJECT IDENTIFIER has at least two arcs")
+            problem = oid_violation(arcs, relative=u == 13)
+            if problem:
+                self.fail(problem)
             return Oid(arcs) if u == 6 else RelativeOid(arcs)
         if u == 10:
             name = self.ident()

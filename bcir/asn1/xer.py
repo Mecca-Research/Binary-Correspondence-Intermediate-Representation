@@ -124,6 +124,7 @@ from .values import (
     iri_violation,
     is_ascii_digits,
     is_number_form,
+    oid_violation,
     padding_set,
     real_violation,
     time_violation,
@@ -741,11 +742,9 @@ def _oid_value(kind: Primitive, value) -> str:
         arcs = tuple(value)
     else:
         raise Asn1Error(f"{kind.name}: expected a tuple of arcs, got {type(value).__name__}")
-    if not arcs:
-        raise Asn1Error(f"{kind.name}: an object identifier has at least one arc")
-    for arc in arcs:
-        if isinstance(arc, bool) or not isinstance(arc, int) or arc < 0:
-            raise Asn1Error(f"{kind.name}: {arc!r} is not an arc number")
+    problem = oid_violation(arcs, relative=kind.universal == Universal.RELATIVE_OID)
+    if problem:
+        raise Asn1Error(f"{kind.name}: {problem}")
     # §9.8/§9.9: the XMLNumberForm, so no `name(number)` spelling is emitted.
     return ".".join(map(integer_text, arcs))
 
@@ -1368,6 +1367,9 @@ def _decode_primitive(
         from .codec import Oid, RelativeOid
 
         arcs = _parse_oid(reader, reader.read_plain_text(name))
+        problem = oid_violation(arcs, relative=universal == Universal.RELATIVE_OID)
+        if problem:
+            raise reader.error(f"{kind.name}: {problem}")
         return (Oid if universal == Universal.OBJECT_IDENTIFIER else RelativeOid)(arcs)
 
     if universal in _NOTATIONS:

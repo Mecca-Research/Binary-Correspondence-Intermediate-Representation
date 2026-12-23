@@ -25,11 +25,12 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 
-from .pdv import refuse_pdv
-from .per_time import TIME_ENCODINGS
+from .oer import encode_tag
+from .oer_time import OER_TIMES
+from .per_time import PER_TIMES
 from .schema import split_root
 from .tags import Asn1Error, Universal
-from .values import time_violation
+from .values import CONTENTS_CODECS, time_violation
 
 #: The rules laid out, and the name each goes by in a selection certificate.
 LAYOUT_RULES = {
@@ -38,6 +39,15 @@ LAYOUT_RULES = {
     "coer": "COER",
 }
 LAYOUT_VERSION = 1
+
+#: The fewest bits of X.690's contents octets: an OBJECT IDENTIFIER has two arcs in one octet at
+#: least, a RELATIVE-OID and a RELATIVE-OID-IRI one arc, and an OID-IRI a solidus and an arc.
+_LEAST_CONTENTS = {
+    Universal.OBJECT_IDENTIFIER: 8,
+    Universal.RELATIVE_OID: 8,
+    Universal.OID_IRI: 16,
+    Universal.RELATIVE_OID_IRI: 8,
+}
 
 #: Nesting a recursive type is laid out to before its rows say "recursive" and stop bounding.
 _MAX_DEPTH = 12
@@ -143,10 +153,6 @@ class _Walk:
         index = len(self.rows)
         self.rows.append(None)  # placeholder: the row is written once its children are known
         if isinstance(kind, (Sequence, Set)):
-            if self.rule == "coer":
-                from .oer import _UNBUILT
-
-                refuse_pdv(kind, _UNBUILT)
             low, high, form = self._sequence(kind, path, depth, stack)
         elif isinstance(kind, Choice):
             low, high, form = self._choice(kind, path, depth, stack)
@@ -218,9 +224,9 @@ class _Walk:
             return self._string(
                 kind, 8 if u == Universal.OCTET_STRING else 1, bits=u == Universal.BIT_STRING
             )
-        if u in (Universal.OBJECT_IDENTIFIER, Universal.RELATIVE_OID):
-            least = 8 if u == Universal.OBJECT_IDENTIFIER else 0
-            return 8 + least, None, "a length, then X.690's contents octets (X.691 24, X.696 17)"
+        if u in CONTENTS_CODECS:
+            form = "a length, then X.690's contents octets (X.691 24 to 27, X.696 21 to 24)"
+            return 8 + _LEAST_CONTENTS[u], None, form
         if u in (Universal.UTC_TIME, Universal.GENERALIZED_TIME):
             width = 8 if (self.rule == "coer" or self.aligned) else 7
             least = 13 if u == Universal.UTC_TIME else 15
@@ -234,15 +240,10 @@ class _Walk:
             return 8, None, "a length, then X.690's contents octets"
         if u == Universal.TIME:
             raise Asn1Error(time_violation(u, ""))
-        later = u in TIME_ENCODINGS or u in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI)
-        if later and self.rule == "coer":
-            raise Asn1Error(f"no OER encoding of {Universal(u).name.replace('_', '-')} here")
-        if u in TIME_ENCODINGS:
-            low, high = _Walk(self.rule).node(TIME_ENCODINGS[u], "", 0)
-            return low, high, "a SEQUENCE of small integers (X.691 32)"
-        if later:
-            least = 16 if u == Universal.OID_IRI else 8
-            return 8 + least, None, "a length, then X.690's contents octets (X.691 26, 27)"
+        times = OER_TIMES if self.rule == "coer" else PER_TIMES
+        if u in times.types:
+            low, high = _Walk(self.rule).node(times.types[u], "", 0)
+            return low, high, "a SEQUENCE of integers (X.691 32, X.696 29)"
         return self._characters(kind)
 
     def _integer(self, kind):
@@ -284,7 +285,7 @@ class _Walk:
             fixed = _fixed_size(kind)
             if fixed is not None:
                 size = 8 * ((fixed + 7) // 8) if bits else 8 * fixed
-                return size, size, f"{fixed} {noun}, no length (X.696 13.1, 14.1)"
+                return size, size, f"{fixed} {noun}, no length (X.696 13.2, 14.1)"
             low, high, _ext = _size_bounds(kind)
             from .per import _size_root
 
@@ -294,7 +295,7 @@ class _Walk:
             return (
                 lo + body(low),
                 None if hi is None or root_high is None or _ext else hi + body(root_high),
-                f"a length, then the {noun} (X.696 13.2, 14.2)",
+                f"a length, then the {noun} (X.696 13.3, 14.2)",
             )
         low, high, ext = _size_bounds(kind)
         from .per import _size_root
@@ -381,7 +382,24 @@ class _Walk:
         form = f"{preamble} {what}" + (", extension additions" if ext else "")
         return low, high, form
 
+    def _oer_choice(self, kind, path, depth, stack):
+        """X.696 20: the alternative's outermost tag, then its value, which an extension alternative
+        has in an open type (20.2). An untagged CHOICE's row counts the tag it begins with, and
+        that tag is in front of it once more (20.1 NOTE 3)."""
+        lows, highs = [], []
+        for comp in kind.alternatives:
+            lo, hi = self.node(comp.type, f"{path}.{comp.name}", depth + 1, stack)
+            tags = [8 * len(encode_tag(tag)) for tag in comp.expected_tags()]
+            if not tags:
+                raise Asn1Error(f"{path}.{comp.name} shows no tag for a CHOICE to begin with")
+            lows.append(min(tags) + (8 if comp.extension else 0) + lo)
+            highs.append(None if hi is None else max(tags) + hi)
+        high = None if kind.extensible or None in highs else max(highs)
+        return min(lows), high, "the alternative's tag, then its value (X.696 20)"
+
     def _choice(self, kind, path, depth, stack):
+        if self.rule == "coer":
+            return self._oer_choice(kind, path, depth, stack)
         root, additions = split_root(kind)
         lows, highs = [], []
         for comp in root:
@@ -390,23 +408,14 @@ class _Walk:
             highs.append(hi)
         for comp in additions:
             self.node(comp.type, f"{path}.{comp.name}", depth + 1, stack)
-        # An extension alternative is an open type after its tag (X.696 20.2) or after the
-        # extension bit and a normally small index (X.691 23.8): at least its length octet.
-        ext_least = 16 if additions else None
-        if self.rule == "coer":
-            tag_bits = 8  # numbers below 63; a long tag is refused by the OER rail's builder
-            tag_high = 8 * 4
-            low = tag_bits + min(lows, default=0)
-            if ext_least is not None:
-                low = min(low, ext_least)
-            high = None if kind.extensible or None in highs else tag_high + max(highs, default=0)
-            return low, high, "the alternative's tag, then its value (X.696 20)"
         bits = (len(root) - 1).bit_length() if len(root) > 1 else 0
         lo_i, hi_i, _ = self._cnum(len(root) - 1) if len(root) > 1 else (0, 0, "")
         ext = 1 if kind.extensible else 0
         low = ext + lo_i + min(lows, default=0)
-        if ext_least is not None:
-            low = min(low, ext_least)
+        if additions:
+            # An extension alternative is an open type after the extension bit and a normally
+            # small index (X.691 23.8): 1 bit, 7, and at least the 8 of its length.
+            low = min(low, 16)
         high = None if kind.extensible or None in highs else ext + hi_i + max(highs, default=0)
         return (
             low,
@@ -421,12 +430,12 @@ class _Walk:
         low, high, ext = _size_bounds(kind)
         _rl, root_high = _size_root(kind)
         if self.rule == "coer":
-            least = 16  # X.696 19.1: a length octet and at least one octet of quantity
+            least = 16  # X.696 17.2: a length octet and at least one octet of quantity
             most = None if root_high is None or ext else 8 + 8 * _octets_for(root_high)
             return (
                 least + low * lo_e,
                 None if most is None else _add(most, _times(root_high, hi_e)),
-                "the quantity, then the elements (X.696 19)",
+                "the quantity, then the elements (X.696 17)",
             )
         lo, hi = self._length(low, high, ext)
         top = None if hi is None or root_high is None else _add(hi, _times(root_high, hi_e))

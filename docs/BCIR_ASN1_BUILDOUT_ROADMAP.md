@@ -255,9 +255,9 @@ value *and* the final bit position; `runtime/c/fuzz_per.c` is the tenth libFuzze
 the PR path. BCAB gains `native_to_per`/`per_to_native` under the same byte-identity law as
 DER and OER, and the size law holds: 512 octets against DER's 551.
 
-**Not built:** clauses 15, 16, 28 and 31 (REAL, BIT STRING, EMBEDDED PDV, unrestricted
-character strings), none of which appears in a BCIR module. X.695 (registration of PER
-encoding instructions) remains the small appendix it always was.
+Clauses 15, 16, 28 and 31 (REAL, BIT STRING, EMBEDDED PDV, unrestricted character strings)
+appear in no BCIR module and were built later, with the interface phase's IF-4. X.695
+(registration of PER encoding instructions) remains the small appendix it always was.
 
 #### Original plan
 

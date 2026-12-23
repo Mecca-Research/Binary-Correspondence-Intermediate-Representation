@@ -749,12 +749,19 @@ def _decode_subidentifiers(content: bytes, what: str) -> list[int]:
     return out
 
 
-def oid_violation(arcs) -> str | None:
-    """Why `arcs` identify no object, or None (X.680 32.11, X.690 §8.19.4)."""
-    if len(arcs) < 2:
+def oid_violation(arcs, *, relative: bool = False) -> str | None:
+    """Why `arcs` are no OBJECT IDENTIFIER's value (X.680 32.11, X.690 §8.19.4), or no RELATIVE-OID's
+    (X.680 33.3), or None. The front end, the checker and every rail ask it, reading and writing: X.690's
+    first subidentifier holds no first arc past 2, so `3.1` in JER, XER or GSER was a value that BER, PER
+    and OER cannot carry."""
+    if relative and not arcs:
+        return "a relative object identifier has an arc (X.680 33.3)"
+    if len(arcs) < 2 and not relative:
         return "an object identifier has at least two components (X.690 8.19.4)"
-    if any(arc < 0 for arc in arcs):
-        return "object identifier components must be non-negative"
+    if any(isinstance(arc, bool) or not isinstance(arc, int) or arc < 0 for arc in arcs):
+        return "an object identifier component is a number, zero or above (X.680 32.9)"
+    if relative:
+        return None
     first, second = arcs[0], arcs[1]
     if first > 2:
         return (
@@ -794,14 +801,19 @@ def decode_oid(content: bytes) -> tuple[int, ...]:
 
 def encode_relative_oid(arcs: tuple[int, ...] | list[int]) -> bytes:
     """§8.20.4: every arc is its own subidentifier — no X*40 + Y packing."""
-    if any(a < 0 for a in arcs):
-        raise Asn1Error("relative OID arcs must be non-negative")
+    problem = oid_violation(arcs, relative=True)
+    if problem:
+        raise Asn1Error(problem)
     return b"".join(_encode_subidentifier(a) for a in arcs)
 
 
 def decode_relative_oid(content: bytes) -> tuple[int, ...]:
-    """§8.20."""
-    return tuple(_decode_subidentifiers(content, "relative object identifier"))
+    """§8.20: as many arcs as subidentifiers, so contents of no octets hold no value."""
+    arcs = tuple(_decode_subidentifiers(content, "relative object identifier"))
+    problem = oid_violation(arcs, relative=True)
+    if problem:
+        raise Asn1Error(problem)
+    return arcs
 
 
 # --- 8.21/8.22 OID internationalized resource identifiers --------------------------
@@ -881,6 +893,43 @@ def encode_relative_oid_iri(value: str) -> bytes:
 def decode_relative_oid_iri(content: bytes) -> str:
     """§8.22.2."""
     return _iri_text(Universal.RELATIVE_OID_IRI, content)
+
+
+#: §8.19 to §8.22: how the contents octets of the four identifier types are written and read. PER
+#: (X.691 24 to 27) and OER (X.696 21 to 24) send each as those octets after their number.
+CONTENTS_CODECS = {
+    Universal.OBJECT_IDENTIFIER: (encode_oid, decode_oid),
+    Universal.RELATIVE_OID: (encode_relative_oid, decode_relative_oid),
+    Universal.OID_IRI: (encode_oid_iri, decode_oid_iri),
+    Universal.RELATIVE_OID_IRI: (encode_relative_oid_iri, decode_relative_oid_iri),
+}
+
+
+def contents_octets(universal: int, value, name: str) -> bytes:
+    """The contents octets of `value`, of the type `universal` of `CONTENTS_CODECS` that a message
+    calls `name`: an IRI's value is its text and a RELATIVE-OID's a `RelativeOid`, the values the DER
+    rail takes, and no other."""
+    from .codec import RelativeOid
+
+    if universal in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
+        expected = str
+    else:
+        expected = RelativeOid if universal == Universal.RELATIVE_OID else tuple
+    if not isinstance(value, expected):
+        raise Asn1Error(f"{name}: expected {expected.__name__}, got {type(value).__name__}")
+    return CONTENTS_CODECS[universal][0](value)
+
+
+def contents_value(universal: int, content: bytes):
+    """The value whose contents octets are `content`: `contents_octets`' other half. An OBJECT
+    IDENTIFIER is an `Oid` on every rail: a plain tuple is a SEQUENCE to the schema-free mapping, so
+    a value PER decoded was refused by the DER encoder of an open type holding it (IF-3)."""
+    from .codec import Oid, RelativeOid
+
+    value = CONTENTS_CODECS[universal][1](content)
+    if universal == Universal.OBJECT_IDENTIFIER:
+        return Oid(value)
+    return RelativeOid(value) if universal == Universal.RELATIVE_OID else value
 
 
 # --- X.680 clause 12's digit productions --------------------------------------------------

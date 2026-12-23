@@ -198,8 +198,8 @@ def test_the_checker_refuses_each_way_a_value_leaves_its_type():
         ({"c": "a*b"}, "PrintableString repertoire"),
         ({"e": 3}, "neither its"),
         ({"f": (1, 2)}, "is an Oid"),
-        ({"f": Oid((3, 1))}, "first pair of arcs"),
-        ({"f": Oid((1, 40))}, "first pair of arcs"),
+        ({"f": Oid((3, 1))}, "the first object identifier component is 0, 1 or 2"),
+        ({"f": Oid((1, 40))}, "under arc 1 the second component is 0..39"),
         ({"g": "20230229120000Z"}, "no instant of the calendar"),
         ({"g": "2024022912000Z\n"}, "is not X.680 46.3"),
         ({"h": None}, "codec.NULL"),
@@ -337,7 +337,6 @@ _CONSTRUCTS = (
     ("RELATIVE-OID", r"universal type 13\b"),
     ("UTCTime", r"(universal type 23\b|UTCTime: universal tag 23 has no OER)"),
     ("GeneralizedTime", r"(universal type 24\b|GeneralizedTime: universal tag 24 has no OER)"),
-    ("untagged CHOICE alternative", r"is an untagged CHOICE; OER needs its outermost tag"),
     ("open type element name", r"OpenType has no XML tag name"),
     ("unresolved open type", r"(could not be resolved|CXER forbids the xmlhstring alternative)"),
 )
@@ -348,8 +347,8 @@ ORACLE_CENSUS = {
     "DER": frozenset(),
     "UPER": frozenset(),  # IF-4a: BIT STRING (X.691 16), UTCTime and GeneralizedTime (as VisibleString)
     "APER": frozenset(),
-    "COER": frozenset({"untagged CHOICE alternative"}),  # IF-4a: BIT STRING (X.696 13), the times
-    "BOER": frozenset({"untagged CHOICE alternative"}),
+    "COER": frozenset(),  # IF-4a: BIT STRING (X.696 13), the times; an untagged CHOICE (20.1 NOTE 3)
+    "BOER": frozenset(),
     "CXER": frozenset({"open type element name", "unresolved open type"}),
     "XER": frozenset({"open type element name"}),
     "CJER": frozenset({"unresolved open type"}),
@@ -614,7 +613,7 @@ def _c_twin_limit(label: str, value) -> bool:
 
 #: What cgen refuses to generate over the corpus, by construct: IF-4's list for the compiled
 #: backend. Read from cgen's own refusals.
-CGEN_CENSUS = frozenset({"NULL element", "NULL root", "untagged CHOICE alternative"})
+CGEN_CENSUS = frozenset({"NULL element", "NULL root"})
 
 _CGEN_CONSTRUCTS = (
     ("SET/SET OF", r"is a SET/SET OF"),
@@ -624,8 +623,6 @@ _CGEN_CONSTRUCTS = (
     ("extension alternative", r"extension alternative"),
     ("NULL element", r"SEQUENCE OF NULL"),
     ("NULL root", r"is a NULL, which has no C value to name a codec for"),
-    # The oracle's own COER/BOER row: X.696 Cor.1 (2017) settles the nested spelling.
-    ("untagged CHOICE alternative", r"is an untagged CHOICE alternative; OER"),
 )
 
 

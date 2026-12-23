@@ -65,6 +65,38 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
+#: How many list elements that take no bits of it one message may have. A NULL, an empty SEQUENCE and,
+#: in PER, any type of one value are encoded as nothing, so nothing a peer sends bounds how many of
+#: them it claims: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, and in PER a `SIZE (60000)`
+#: list of such lists is 3.6 billion elements in no bits at all. One bound for the whole message,
+#: since a bound on each list is multiplied by however many lists the message has.
+MAX_EMPTY_ELEMENTS = 1 << 20
+
+_EMPTY_ELEMENTS = contextvars.ContextVar("bcir_asn1_empty_elements", default=None)
+
+
+def one_message(fn, *args, **kwargs):
+    """`fn(*args, **kwargs)`, a decoder of one message, with one count of its empty list elements
+    (`empty_element`). A rail's entry point calls it and nothing inside the message does, so every list
+    of the message is under the one count."""
+    token = _EMPTY_ELEMENTS.set([0])
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _EMPTY_ELEMENTS.reset(token)
+
+
+def empty_element(rail: str, kind) -> None:
+    """Count one element of the list `kind` that took no bits, refused past MAX_EMPTY_ELEMENTS."""
+    count = _EMPTY_ELEMENTS.get()
+    count[0] += 1
+    if count[0] > MAX_EMPTY_ELEMENTS:
+        raise Asn1Error(
+            f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
+            f"that take no bits, the bound this decoder keeps on them"
+        )
+
+
 class _NoDefault:
     """Sentinel distinguishing "no DEFAULT" from "DEFAULT is None".
 
