@@ -11,7 +11,7 @@ then every `recall/eval/` set up to T = 1,024 scored with the weights fixed.
 | file | what it does |
 |---|---|
 | `r0_run.py` | one run (arm x seed) on the engine's AMX policy; writes `ARM_sSEED.json` with the loss curve, tok/s, non-finite count and per-set accuracy |
-| `r0_aggregate.py` | mean ± sd per arm over seeds, and the plan's R0 keep rule |
+| `r0_aggregate.py` | mean ± sd per arm over seeds, and the R0 keep rule adopted on 2026-12-22 |
 
 Arms (layer layouts as in the Haswell study engine; the fourth layer of each hybrid is its attention layer):
 

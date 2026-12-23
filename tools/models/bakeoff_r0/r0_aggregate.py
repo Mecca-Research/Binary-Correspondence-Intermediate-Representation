@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Aggregate R0 runs (r0_run.py JSON) into mean ± sd per arm and apply the plan's R0 keep rule.
+"""Aggregate R0 runs (r0_run.py JSON) into mean ± sd per arm and apply the R0 keep rule.
 
-Keep rule (bake-off plan, R0): kv1 >= 99% and MQAR-16 within 5 points of the best attention arm,
-or 1.3x the best attention arm's speed and within 15 points.
+Keep rule (adopted 2026-12-22, replacing the plan's fixed kv1 >= 99% bar): kv1 and MQAR-16 both
+within 5 points of the best attention arm of the day, or 1.3x that arm's speed and within 15 points
+on both.
 
     python3 r0_aggregate.py RUNS_DIR [--speed speed.json] > r0_results.md
 """
@@ -80,16 +81,26 @@ def main() -> None:
             s[key] = [r["eval"][key]["acc"] for r in rs if key in r["eval"]]
         summ[arm] = s
     attn = [x for x in arms if x in ATTN]
+    best_kv1 = max(statistics.mean(summ[x]["kv1_T256"]) for x in attn) if attn else None
     best_m16 = max(statistics.mean(summ[x]["mqar16_T256"]) for x in attn) if attn else None
     best_attn_speed = max(speed.get(x, 0) for x in attn) if (attn and speed) else None
     for arm in arms:
         s = summ[arm]
         kv1 = statistics.mean(s["kv1_T256"])
         m16 = statistics.mean(s["mqar16_T256"])
+        kv1_gap = None if best_kv1 is None else 100.0 * (best_kv1 - kv1)
         gap = None if best_m16 is None else 100.0 * (best_m16 - m16)
         fast = bool(best_attn_speed and speed.get(arm, 0) >= 1.3 * best_attn_speed)
-        keep = kv1 >= 0.99 and gap is not None and (gap <= 5.0 or (fast and gap <= 15.0))
-        s.update(kv1_mean=kv1, mqar16_mean=m16, mqar16_gap_pts=gap, fast_1p3x=fast, keep=keep)
+        worst = None if gap is None or kv1_gap is None else max(gap, kv1_gap)
+        keep = worst is not None and (worst <= 5.0 or (fast and worst <= 15.0))
+        s.update(
+            kv1_mean=kv1,
+            mqar16_mean=m16,
+            kv1_gap_pts=kv1_gap,
+            mqar16_gap_pts=gap,
+            fast_1p3x=fast,
+            keep=keep,
+        )
 
     print(
         "| Arm | seeds | lr | non-emb params (vs B0) | final loss | "
