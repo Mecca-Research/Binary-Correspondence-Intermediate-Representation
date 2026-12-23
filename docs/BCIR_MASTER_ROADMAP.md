@@ -373,7 +373,9 @@ The canonical order is evidence-first:
     DMA and the ownership engine, the virtio queue proof, ACPI's static tables, PCIe, NVMe, the
     IPC rungs, UEFI with TPM, USB, memory inventory, CPU, GPUs, then the master kernel — on the one
     driver contract of §5.5. The firmware (§5.7) and IPC (§7.4) programs are planned and not
-    started; the open-source and vendor sources are §5.8–§5.9; the fork's plan is §6.4.
+    started, as is the ACPI program (the table loader as ECN schemas, BCIR's ASL/AML subset and a
+    ring-0 interpreter that mediates the SMM doorway, row 8a:
+    [`kernel/BCIR_ACPI_AML_ROADMAP.md`](kernel/BCIR_ACPI_AML_ROADMAP.md)); the open-source and vendor sources are §5.8–§5.9; the fork's plan is §6.4.
 
 Driver packages reuse one authoritative device schema to generate register/packet definitions,
 assembler, decoder, verifier, simulator, RuntimeChannel binding, telemetry schema, replay corpus,
@@ -484,6 +486,7 @@ owns offline progress, including the source registry and independent SLM-1.
 | Native kernel/IPC proof | Gated | Boot/memory/IRQ/PCIe/DMA prerequisites and direct/Linux/native parity |
 | Firmware program (UEFI, ACPI, SMBIOS, TPM) | Planned | Stage A on QEMU+OVMF+swtpm: reproducible boot, refused unauthorized image, measured runtime, validated tables (driver roadmap §5.7) |
 | IPC program I1–I8 | Planned | Each rung against its Linux or reference comparator with whole-lifecycle measurement (driver roadmap §7.4) |
+| ACPI program ACPI-0–ACPI-9 (table loader, BCIR ASL/AML subset, ring-0 interpreter, SMI doorway) | Planned (2026-12-23) | ECN-generated tables in octet parity; an interpreter in parity with uACPI and ACPICA's `acpiexec`; on QEMU Q35 + OVMF with SMM, every OS-side `SMI_CMD` write mediated and attributed; BCIR's SSDTs loading unchanged under independent interpreters ([`kernel/BCIR_ACPI_AML_ROADMAP.md`](kernel/BCIR_ACPI_AML_ROADMAP.md)) |
 | Trust program RoT0–RoT8 (root of trust, TPM, measured kernel) | Planned | Measured boot, sealing, runtime integrity and attestation on QEMU + OVMF + swtpm, then RoT simulation and dynamic launch ([`kernel/BCIR_ROOT_OF_TRUST_ROADMAP.md`](kernel/BCIR_ROOT_OF_TRUST_ROADMAP.md)) |
 | Data/AI driver and IPC qualification | Proposed extension | Per-device capability/profile; dataset-to-completion/checkpoint evidence, model quality and measured direct/hosted/native behavior under existing D/M/OT/SI/BG gates |
 | Small real-model reference | Landed | Pinned source hashes, BCIRQ8 compactness, Python/C ID and logit parity |

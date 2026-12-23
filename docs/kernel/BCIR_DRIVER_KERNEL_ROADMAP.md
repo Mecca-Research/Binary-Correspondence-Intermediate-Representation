@@ -3,7 +3,9 @@
 > **Status:** canonical execution roadmap, rewritten 2026-07-15; memory-fabric boundary
 > reconciled 2026-07-18; planned data/AI workload qualification added 2026-10-20; the shared
 > driver contract, the buildout order after UART, the firmware and IPC programs, the
-> open-source and vendor sources and the fork plan added 2026-11-07 (plans; nothing built).
+> open-source and vendor sources and the fork plan added 2026-11-07 (plans; nothing built); the
+> ACPI program (the table loader, the BCIR ASL/AML subset and the ring-0 interpreter that mediates
+> the SMM doorway) added 2026-12-23 (a plan; nothing built).
 >
 > This document defines how BCIR develops driver/compiler packages, experiments on Linux,
 > and eventually hosts those packages in a native BCIR kernel. It replaces the historical
@@ -526,6 +528,9 @@ Native work proceeds in parallel and does not block Linux-hosted driver packages
 2. Physical memory and immutable region registry.
 3. Virtual memory, page-table construction, and address-space generations.
 4. ACPI/static table and Device Tree parsers; no general AML implementation in the initial core.
+   AML comes later, as its own program: a strict interpreter that mediates every operation-region
+   access and the SMI doorway, and BCIR's own ASL/AML subset for the AML BCIR ships. Its hosted
+   rungs pass before it binds at ring 0 ([`BCIR_ACPI_AML_ROADMAP.md`](BCIR_ACPI_AML_ROADMAP.md)).
 5. Clock, timer, interrupt-controller, and event-delivery substrate. The event-timer program's
    proposal (HPET and AVR RTC placements, the T-laws, a tick-timed simulator):
    [`BCIR_EVENT_TIMER_BLUEPRINT.md`](BCIR_EVENT_TIMER_BLUEPRINT.md).
@@ -619,11 +624,12 @@ then storage, then firmware and trust, then the rest of the platform, then compu
 | 1 | **Event timers** ([blueprint](BCIR_EVENT_TIMER_BLUEPRINT.md)) | Every later driver needs deadlines, timeouts and timestamps; HPET and the RTC are small MMIO devices a simulator pins exactly | UART's model/law/sim pattern | T-law sim parity (D1) |
 | 2 | **DMA and the ownership engine** ([blueprint](BCIR_DMA_BLUEPRINT.md)) | The buffer lease of §5.5 is the precondition of every queue driver, IPC shared region and HAM transfer | timers (completion deadlines) | lease laws refuse unmapped/unauthorized/stale access (D1) |
 | 3 | **virtio-console, virtio-blk**, then **virtio-net** (§5.2) | The deterministic queue/DMA proof UAPI v1 needs (M4, M5). virtio-net, on the same virtqueue proof, is native networking's device: packet rings, backpressure, multi-queue. The interface phase's packet, DNS, HTTP and TLS engines (IF-24, IF-25) run over it once a native stack holds DMA leases. | DMA, timers; virtio-net after virtio-blk | QEMU lifecycle and reset parity (D2–D3); for virtio-net, QEMU packet loopback with backpressure |
-| 4 | **ACPI static tables** (no AML) | MCFG, MADT, SPCR, DMAR/IVRS, SRAT/SLIT/HMAT describe the bus, the interrupt controllers, the IOMMUs and the memory topology the next rows read | the verified-parser kernels | tables parsed into the typed registry and validated (§5.7) |
+| 4 | **ACPI static tables** (no AML execution yet) | MCFG, MADT, SPCR, DMAR/IVRS, SRAT/SLIT/HMAT describe the bus, the interrupt controllers, the IOMMUs and the memory topology the next rows read. The tables are ECN schemas the codec rails generate the loader from ([ACPI program](BCIR_ACPI_AML_ROADMAP.md) ACPI-1, ACPI-2) | the verified-parser kernels; IF-5's ECN backend | tables parsed into the typed registry and validated (§5.7); generated loader in octet parity on both rails; every malformed table refused |
 | 5 | **PCIe** | Enumeration, capabilities, BARs, MSI/MSI-X, IOMMU scopes; the fabric NVMe, USB and accelerators sit on | ACPI, DMA | QEMU enumeration and malformed-capability refusal |
 | 6 | **NVMe** | The admin/I-O submission and completion queues are the SQ/CQ ring at production scale | PCIe, DMA, timers | QEMU NVMe boot read, wraparound, timeout, reset |
 | 7 | **IPC rungs I1–I4** (§7.4) | Derived from the UART, virtio and NVMe traces, as §7.4 requires; not before | 1–6 | I1 parity with bounded overhead |
 | 8 | **UEFI stage A with the trust program** (§5.7; [root of trust and TPM](BCIR_ROOT_OF_TRUST_ROADMAP.md)) | Packages the UART, PCIe, DMA and NVMe drivers as DXE services behind a verified loader, with Secure Boot, measured boot, sealing and attestation on swtpm | 1–6; the TPM driver package (below) | reproducible QEMU/OVMF boot; unauthorized image refused; the event log replays to the PCRs |
+| 8a | **ACPI namespace and AML at ring 0** ([ACPI program](BCIR_ACPI_AML_ROADMAP.md) ACPI-6, ACPI-7; proposed 2026-12-23) | Power, sleep, `_OSC` and device methods need the platform's AML; the drivers that touch SMM are written partly in BCIR's AML subset, and every SMI the OS side causes passes one mediated doorway | 4, 8; the hosted interpreter rungs ACPI-3–ACPI-5 | on QEMU Q35 + OVMF with SMM: `ACPI_ENABLE` once, `_OSC` negotiated, every `SMI_CMD` write attributed; BCIR's SSDTs load unchanged under ACPICA and uACPI |
 | 9 | **USB (xHCI)** | Rings, MSI-X and DMA again, on a bus with hotplug | PCIe, DMA | QEMU xHCI enumeration and transfer parity |
 | 10 | **DDR5 / memory inventory** | SPD and SMBIOS memory records and PI 1.10's richer resource descriptors classify memory for HAM; DRAM training stays firmware's and the silicon vendor's | ACPI, UEFI handoff | memory map and HAM classes match firmware discovery |
 | 11 | **CPU** (CPUID, MSRs, APIC/x2APIC, PMU, power states) | Needs physical hardware: the cloud host has no PMU (§2.1) | timers, ACPI | physical-rig evidence (D7 class) |
@@ -633,7 +639,13 @@ then storage, then firmware and trust, then the rest of the platform, then compu
 The TPM driver package (the trust program's RoT2) needs only MMIO and the event timers, so it may
 follow row 1 early and give the firmware and trust programs a tested driver before row 8.
 
-The IPC, UEFI and trust programs are **planned, not started**: their rungs and stages below are the plan
+Row 8a is numbered so that no later row's number moves. The ACPI program's research contract and
+table schemas (ACPI-0, ACPI-1) run with row 4, and its parser, hosted interpreter and mediation
+policy (ACPI-3 to ACPI-5) need no ring 0, so they can run beside rows 5–8. Only the ring-0 binding
+waits for row 8, and the physical SMM evidence (ACPI-9) for row 11's rigs and the trust program's
+RoT8.
+
+The IPC, UEFI, trust and ACPI programs are **planned, not started**: their rungs and stages below are the plan
 those slices will follow when their row comes up. BCIR-Linux's bootstrap (M3, §6.4) can begin once
 the foundation phase is done and the UART Linux-hosted adapter (D3) needs it.
 
@@ -666,7 +678,9 @@ kernel image, sealing and lockout, runtime integrity, RoT simulation and dynamic
 foundation** (PCIe enumeration, DMA contracts, UART, the NVMe boot path) → **native handoff**
 (memory-map import, PI 1.10's richer resource-descriptor HOB carried into HAM's classes) → **HAM
 bootstrap** (SRAT/SLIT/HMAT/PCIe topology import; impossible routes refused) → **security
-hardening** (capsule recovery, rollback protection, fuzzing, SMM/MM minimization) → **physical
+hardening** (capsule recovery, rollback protection, fuzzing, SMM/MM minimization: the OS-side SMI
+doorway mediated and attributed, PRM preferred over SMIs, and the platform's SMM protections
+recorded as declared, reported or measured, ACPI program §3.3–§4) → **physical
 qualification** → **hardware-adaptive execution** (implementations selected from CPUID, SMBIOS,
 ACPI and telemetry, beating the fixed baseline on held-out workloads).
 
@@ -678,7 +692,9 @@ follows the TCG PC Client Platform Firmware Profile, recorded as a machine-reada
 measured artifact class to its PCR and event type, and the raw TCG event log stays authoritative;
 ACPI describes and mediates platform capabilities while BCIR optimizes within them (AML stays
 modest — `_STA`, `_CRS`, `_PRT`, `_OSC`, `_DSM`, power resources — and `_OSC` negotiates control
-rather than assuming it); SMBIOS is a static inventory input, never dynamic execution truth; the
+rather than assuming it; the AML BCIR ships is written in BCIR's ASL/AML subset, a strict subset of
+ACPI's, and the platform's AML runs only in a strict interpreter that mediates every region access
+and the SMI doorway, per [`BCIR_ACPI_AML_ROADMAP.md`](BCIR_ACPI_AML_ROADMAP.md)); SMBIOS is a static inventory input, never dynamic execution truth; the
 UEFI Shell is a diagnostics environment whose BCIR commands are read-only first. The reference
 platform is QEMU + OVMF + swtpm; the pipeline runs specification extraction → generated firmware
 schemas → EDK II module build → static checks and reproducible hashes → QEMU boot → UEFI SCT, ACPI
@@ -688,7 +704,7 @@ covers every stage's architecture and functional evidence; PMU, APERF/MPERF, RAP
 real DMA timing, PCIe topology, thermals and flash-update safety wait for physical rigs (§2.1).
 
 The standards this program reads, each cited by section when a slice uses it: UEFI 2.11, PI 1.10,
-ACPI 6.6, SMBIOS 3.9, the TCG PC Client Platform Firmware Profile and TCG EFI Protocol, UEFI Shell
+ACPI 6.6 (with the PRM and WSMT tables its Table 5.6 reserves), SMBIOS 3.9, the TCG PC Client Platform Firmware Profile and TCG EFI Protocol, UEFI Shell
 2.2, PCI Firmware 3.3, NVMe Base and its PCIe transport, and DPS 1.1's packaging ideas for firmware
 provenance (source and binary identity, GUIDs and protocols, dependencies, hashes, test evidence).
 
@@ -710,7 +726,8 @@ specifications, test vectors, interoperation, and permissively licensed code wit
 | **LitePCIe** (LiteX) | An open FPGA PCIe endpoint with DMA engines and MSI, and its host driver | open hardware to test PCIe/DMA drivers against, and the FPGA rung's starting point | §5.6 rows 2 and 5; §7.4 I8 |
 | **Vulkan-Docs** (Khronos) | The machine-readable API registry, the valid-usage statements as a law catalog, the memory model and the synchronization rules | specification and registry import, generated views as with the ASN.1 modules | §5.9 GPU contracts |
 | **Linux** | The compatibility oracle and the fork's base; futex/futex2, rseq, io_uring, eventfd, generic IRQ handling as the IPC comparators | separate repository (§6) | §6, §7.4 |
-| **QEMU, swtpm, ACPICA, UEFI SCT** | Device models (virtio, NVMe, xHCI, PCIe), the virtual TPM, ACPI compilation and validation, UEFI conformance tests | test infrastructure | §5.6, §5.7 |
+| **QEMU, swtpm, ACPICA, UEFI SCT** | Device models (virtio, NVMe, xHCI, PCIe), the virtual TPM, ACPI compilation and validation (`iasl`, and `acpiexec` as a differential AML interpreter), UEFI conformance tests | test infrastructure; ACPICA as tools outside the tree (it is offered under GPLv2, BSD and Intel licenses) | §5.6, §5.7, ACPI program §7 |
+| **uACPI** | A small, portable ACPI implementation whose AML interpreter aims at Windows' behavior where it differs from ACPICA's: the second differential reference for BCIR's interpreter | reference and comparator; MIT-licensed code may be imported with its notice | ACPI program §7 |
 
 ### 5.9 CPU, GPU and accelerator sources
 
@@ -1083,6 +1100,7 @@ new driver family, as defined in [`C_MEMORY_DISCIPLINE.md`](../languages/C_MEMOR
 | A modeled memory link is mistaken for CPU-bypass hardware | Require an attested capability adapter and physical direct/staged measurements; report host-bounce bytes separately and fail closed on undeclared routes |
 | Local tests damage workstation availability | Bound concurrency/time/memory, avoid local cross-architecture emulation, and move long campaigns to managed CI |
 | Compatibility claims outrun evidence | Publish generated syscall/device/architecture support matrices and label source, binary, emulated, delegated, and unsupported behavior separately |
+| The AML interpreter is mistaken for SMM isolation | It mediates only the OS side of the SMI doorway; SMM protection is the platform's, recorded as declared, reported or measured ([ACPI program](BCIR_ACPI_AML_ROADMAP.md) §0, §4) |
 | Schema-bound JER is mistaken for a binary UAPI or secure live-update protocol | Compile it off the execution path; preserve fixed-width UAPI records; require signatures, quiescence, generations, state migration, rollback, and teardown evidence independently |
 
 A milestone stops rather than expands scope when its prerequisite contract is unstable, its test
