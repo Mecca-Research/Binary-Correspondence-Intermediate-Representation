@@ -1274,6 +1274,11 @@ measured. **Feedback wiring (exists, needs closing at scale):** ring → Θ fold
 running the loop *continuously* (calibloop as a resident service per channel) rather than
 push-button — a Phase-E1 slice.
 
+The first security use of this loop is the **telemetry sentinel** (proposed 2026-12-23): an
+anomaly detector baselined on measured clean boots, an always-on gate under the L0 policy above,
+a small Q8 model woken only on drift, and retraining only through the certified loop
+([`../kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](../kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md) §4).
+
 ### 8.4 One recursive ecosystem without degraded loss (the cached-artifact validity law)
 
 The question — how can *all* operations feed recursive reinforced learning while cached

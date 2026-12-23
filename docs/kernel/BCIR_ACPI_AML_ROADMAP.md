@@ -178,6 +178,10 @@ What this does **not** do: it does not see what the SMI handler then does, and i
 SMI that the platform raises for its own reasons (power, thermal, chipset events). §4 is how BCIR
 learns what the platform says about that.
 
+One level down, the platform VM moves this doorway into the hypervisor. It intercepts every guest's
+`SMI_CMD` write and forwards only certified requests, and it runs the platform's AML in its own
+quarantine guest ([`BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md) §2).
+
 ### 3.4 Dynamic loading and OS identity
 - **`Load` and `LoadTable`** (§20.2) let AML load more tables at run time. The interpreter allows it
   only for a table that was in the measured set of §2.3, or that is measured and schema-checked

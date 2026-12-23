@@ -5,7 +5,8 @@
 > driver contract, the buildout order after UART, the firmware and IPC programs, the
 > open-source and vendor sources and the fork plan added 2026-11-07 (plans; nothing built); the
 > ACPI program (the table loader, the BCIR ASL/AML subset and the ring-0 interpreter that mediates
-> the SMM doorway) added 2026-12-23 (a plan; nothing built).
+> the SMM doorway) added 2026-12-23 (a plan; nothing built); the platform VM and the telemetry
+> sentinel added 2026-12-23 (a plan; nothing built).
 >
 > This document defines how BCIR develops driver/compiler packages, experiments on Linux,
 > and eventually hosts those packages in a native BCIR kernel. It replaces the historical
@@ -645,6 +646,14 @@ policy (ACPI-3 to ACPI-5) need no ring 0, so they can run beside rows 5–8. Onl
 waits for row 8, and the physical SMM evidence (ACPI-9) for row 11's rigs and the trust program's
 RoT8.
 
+Two programs build on row 8a ([`BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md)). The **platform VM** (PVM-0–PVM-7)
+runs the platform's AML, vendor drivers and anything else that triggers SMIs in a quarantine guest.
+It intercepts every guest write to the SMI command port and forwards only certified requests, and it
+fences devices with the IOMMU. The **telemetry sentinel** (SNT-0–SNT-7) learns each machine's
+normal telemetry on a measured clean boot, wakes only on drift, and proposes tests and corrections
+that a policy decides. Both share row 8a's dependencies, and their hardware-signal slices wait for
+row 11's rigs.
+
 The IPC, UEFI, trust and ACPI programs are **planned, not started**: their rungs and stages below are the plan
 those slices will follow when their row comes up. BCIR-Linux's bootstrap (M3, §6.4) can begin once
 the foundation phase is done and the UART Linux-hosted adapter (D3) needs it.
@@ -1100,6 +1109,7 @@ new driver family, as defined in [`C_MEMORY_DISCIPLINE.md`](../languages/C_MEMOR
 | A modeled memory link is mistaken for CPU-bypass hardware | Require an attested capability adapter and physical direct/staged measurements; report host-bounce bytes separately and fail closed on undeclared routes |
 | Local tests damage workstation availability | Bound concurrency/time/memory, avoid local cross-architecture emulation, and move long campaigns to managed CI |
 | Compatibility claims outrun evidence | Publish generated syscall/device/architecture support matrices and label source, binary, emulated, delegated, and unsupported behavior separately |
+| A VM or a learned detector is mistaken for SMM containment | A hypervisor runs below SMM; it contains guests and devices, not SMM itself, except under a firmware-provided SMI Transfer Monitor. The sentinel runs off the suspect CPU, and its claims are only its measured detection rates ([platform VM and sentinel](BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md) §0, §2.5, §4.4) |
 | The AML interpreter is mistaken for SMM isolation | It mediates only the OS side of the SMI doorway; SMM protection is the platform's, recorded as declared, reported or measured ([ACPI program](BCIR_ACPI_AML_ROADMAP.md) §0, §4) |
 | Schema-bound JER is mistaken for a binary UAPI or secure live-update protocol | Compile it off the execution path; preserve fixed-width UAPI records; require signatures, quiescence, generations, state migration, rollback, and teardown evidence independently |
 
