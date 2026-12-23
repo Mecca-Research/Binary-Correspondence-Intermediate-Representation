@@ -1,0 +1,286 @@
+"""EXTERNAL, EMBEDDED PDV and CHARACTER STRING (`bcir.asn1.pdv`): the SEQUENCEs that encode them.
+
+The octets below are worked by hand from X.690 8.17, 8.18 and 8.24 and X.691 28, 29 and 31. Erlang/OTP 25's asn1
+application agrees on every one it can write."""
+
+from __future__ import annotations
+
+import re
+
+from bcir.asn1 import cgen, pdv
+from bcir.asn1.admit import violations
+from bcir.asn1.codec import NULL, Oid, Strictness
+from bcir.asn1.encode_plan import compile_encode_plan
+from bcir.asn1.gser import decode_gser, encode_gser
+from bcir.asn1.jer import decode_jer, encode_jer
+from bcir.asn1.layout import layout
+from bcir.asn1.oer import decode_oer, encode_oer
+from bcir.asn1.per import PerVariant, decode_per, encode_per
+from bcir.asn1.schema import Sequence
+from bcir.asn1.tags import Asn1Error
+from bcir.asn1.tlv import decode_one, encode_tlv
+from bcir.asn1.values import BitString
+from bcir.asn1.xer import decode_xer, encode_xer
+from bcir.frontends.asn1 import compile_module
+from bcir.frontends.asn1.lower import Asn1SemanticError
+
+_A, _B, _C = Oid((1, 2, 3)), Oid((2, 1, 1)), Oid((1, 2, 840))
+_MODULE = """M DEFINITIONS IMPLICIT TAGS ::= BEGIN
+E ::= EXTERNAL
+P ::= EMBEDDED PDV
+C ::= CHARACTER STRING
+E1 ::= [1] EXTERNAL
+E2 ::= [2] EXPLICIT EXTERNAL
+E3 ::= [3] E1
+P1 ::= [APPLICATION 1] P
+C1 ::= [PRIVATE 1] CHARACTER STRING
+S ::= SEQUENCE { e [0] EXTERNAL, p [1] EMBEDDED PDV, c [2] CHARACTER STRING, l SEQUENCE OF E1 }
+END"""
+
+
+def _identified(identification, **data) -> dict:
+    (name, value) = next(iter(data.items()))
+    return {"identification": identification, name.replace("_", "-"): value}
+
+
+def _pdv(identification) -> dict:
+    return _identified(identification, data_value=b"\x00\xff")
+
+
+def _text(identification) -> dict:
+    return _identified(identification, string_value=b"hi")
+
+
+#: (type, value, DER, BASIC-PER unaligned, BASIC-PER aligned)
+_WORKED = [
+    (
+        "E",
+        {"direct-reference": _A, "encoding": ("octet-aligned", b"\x01\x02")},
+        "280806022a0381020102",
+        "80454068100810",
+        "80022a0340020102",
+    ),
+    (
+        "E",
+        {"indirect-reference": 5, "encoding": ("arbitrary", BitString(b"\xa0", 5))},
+        "2807020105820205a0",
+        "4020b01d",
+        "4001058003a0",
+    ),
+    (
+        "E",
+        {
+            "direct-reference": _B,
+            "indirect-reference": 300,
+            "data-value-descriptor": "abc",
+            "encoding": ("octet-aligned", b""),
+        },
+        "280f060251010202012c07036162638100",
+        "e04a20204025806c2c4c6800",
+        "e002510102012c036162634000",
+    ),
+    (
+        "E",
+        {"direct-reference": _B, "encoding": ("single-ASN1-type", b"\x02\x01\x07")},
+        "280906025101a003020107",
+        "804a202018100838",
+        "800251010003020107",
+    ),
+    (
+        "P",
+        _pdv(("syntaxes", {"abstract": _A, "transfer": _B})),
+        "2b10a00aa00880022a0381025101820200ff",
+        "004540604a2020401fe0",
+        "00022a030251010200ff",
+    ),
+    (
+        "P",
+        _pdv(("syntax", _C)),
+        "2b0ba00581032a8648820200ff",
+        "206550c900401fe0",
+        "20032a86480200ff",
+    ),
+    (
+        "P",
+        _pdv(("presentation-context-id", -129)),
+        "2b0aa0048202ff7f820200ff",
+        "405fefe0401fe0",
+        "4002ff7f0200ff",
+    ),
+    (
+        "P",
+        _pdv(("context-negotiation", {"presentation-context-id": 3, "transfer-syntax": _B})),
+        "2b0fa009a30780010381025101820200ff",
+        "6020604a2020401fe0",
+        "6001030251010200ff",
+    ),
+    (
+        "P",
+        _pdv(("transfer-syntax", _B)),
+        "2b0aa00484025101820200ff",
+        "804a2020401fe0",
+        "800251010200ff",
+    ),
+    ("P", _pdv(("fixed", NULL)), "2b08a0028500820200ff", "a0401fe0", "a00200ff"),
+    (
+        "C",
+        _text(("syntaxes", {"abstract": _A, "transfer": _B})),
+        "3d10a00aa00880022a038102510182026869",
+        "004540604a20204d0d20",
+        "00022a03025101026869",
+    ),
+    ("C", _text(("fixed", NULL)), "3d08a002850082026869", "a04d0d20", "a0026869"),
+]
+
+
+def _types() -> dict:
+    return compile_module(_MODULE, "pdv").module.types
+
+
+def _refused(call, *args, **named) -> str:
+    try:
+        got = call(*args, **named)
+    except (Asn1Error, Asn1SemanticError) as refusal:
+        return str(refusal)
+    raise AssertionError(got)
+
+
+def test_each_is_the_sequence_its_clause_gives():
+    types = _types()
+    for name, value, der, unaligned, aligned in _WORKED:
+        kind = types[name]
+        assert violations(kind, value) == [], (name, value)
+        assert encode_tlv(kind.encode(value)).hex() == der, (name, value)
+        tlv = decode_one(bytes.fromhex(der))
+        assert kind.decode(tlv, strictness=Strictness.DER) == value, (name, der)
+        for variant, want in ((PerVariant.UNALIGNED, unaligned), (PerVariant.ALIGNED, aligned)):
+            assert encode_per(kind, value, variant=variant).hex() == want, (name, value, variant)
+            assert decode_per(bytes.fromhex(want), kind, variant=variant) == value, (name, want)
+
+
+def test_the_text_rails_write_the_type_their_standard_names():
+    """RFC 3641 3.15 to 3.17 write CHARACTER STRING and EMBEDDED PDV as X.680's associated type and EXTERNAL as
+    X.690 8.18.1's SEQUENCE, which are the types modelled. X.693 writes EXTERNAL as X.680 37.5's, which is not."""
+    types = _types()
+    for name, value, *_ in _WORKED:
+        kind = types[name]
+        if (
+            value.get("encoding", ("", b""))[0] != "single-ASN1-type"
+        ):  # GSER writes an open type's value, not octets
+            assert decode_gser(encode_gser(kind, value), kind) == value, (name, value)
+        if name != "E":
+            assert decode_xer(encode_xer(kind, value), kind) == value, (name, value)
+    held = encode_xer(types["P"], _pdv(("syntax", _C)))
+    body = "<identification><syntax>1.2.840</syntax></identification><data-value>00FF</data-value>"
+    assert body in (held if isinstance(held, str) else held.decode()), held
+
+
+def test_the_name_is_the_types_under_any_tags():
+    """`[1] IMPLICIT EXTERNAL` has no universal tag left, and was read as a SEQUENCE a module wrote: every rail below
+    encoded it, and a constraint on an EMBEDDED PDV so tagged was dropped."""
+    types = _types()
+    names = {"E": "EXTERNAL", "P": "EMBEDDED PDV", "C": "CHARACTER STRING"}
+    for name in ("E", "P", "C", "E1", "E2", "E3", "P1", "C1"):
+        assert pdv.pdv_name(types[name]) == names[name[0]], name
+    # not one of them: a SEQUENCE that reads like it, and INSTANCE OF, which has EXTERNAL's universal number
+    other = compile_module(
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN T ::= [UNIVERSAL 11] SEQUENCE { identification [0] EXPLICIT CHOICE { "
+        "syntaxes [0] SEQUENCE { abstract [0] OBJECT IDENTIFIER, transfer [1] OBJECT IDENTIFIER }, syntax [1] OBJECT "
+        "IDENTIFIER, presentation-context-id [2] INTEGER, context-negotiation [3] SEQUENCE { presentation-context-id "
+        "[0] INTEGER, transfer-syntax [1] OBJECT IDENTIFIER }, transfer-syntax [4] OBJECT IDENTIFIER, fixed [5] NULL }, "
+        "data-value [2] OCTET STRING }\nI ::= INSTANCE OF TYPE-IDENTIFIER END",
+        "like",
+    ).module.types
+    value = _pdv(("syntax", _C))
+    assert encode_tlv(other["T"].encode(value)) == encode_tlv(types["P"].encode(value))
+    assert pdv.pdv_name(other["T"]) is None and pdv.pdv_name(other["I"]) is None
+    assert pdv.pdv_name(Sequence(tuple(list(pdv.EXTERNAL.components)), "Like")) is None
+
+
+def test_a_rail_that_would_write_another_type_refuses_each_by_name():
+    types = _types()
+    external = {"direct-reference": _A, "encoding": ("octet-aligned", b"")}
+    values = {"E": external, "P": _pdv(("fixed", NULL)), "C": _text(("fixed", NULL))}
+    values["S"] = {"e": external, "p": values["P"], "c": values["C"], "l": [external]}
+    for name in ("E", "E1", "E2", "E3", "P", "P1", "C", "C1", "S"):
+        kind, value = types[name], values[name[0]]
+        said = pdv.pdv_name(kind) or "EXTERNAL"
+        rails = [
+            _refused(encode_oer, kind, value),
+            _refused(decode_oer, kind, b"\x00" * 8),
+            _refused(encode_jer, kind, value),
+            _refused(decode_jer, b'{"e":{}}' if name == "S" else b"{}", kind),
+            _refused(compile_encode_plan, kind, module="M", type_name=name),
+            _refused(layout, kind, "coer"),
+            _refused(cgen.generate, {name: kind}, [name], rules=[cgen.COER], prefix="t_"),
+        ]
+        if said == "EXTERNAL":
+            one = b"<direct-reference>1.2</direct-reference>"
+            octets = b"<SEQUENCE>%s</SEQUENCE>" % (b"<e>%s</e>" % one if name == "S" else one)
+            rails += [_refused(encode_xer, kind, value), _refused(decode_xer, octets, kind)]
+        for k, refusal in enumerate(rails):
+            unread = f"no .* of {said} here|encodings of {said} are not carried here"
+            assert re.search(unread, refusal), (name, k, refusal)
+
+
+def test_an_external_says_what_its_data_value_is():
+    """X.690 8.18.4: every identification gives a direct-reference, an indirect-reference or both."""
+    types = _types()
+    bare = {"encoding": ("octet-aligned", b"")}
+    for name in ("E", "E1", "E2", "E3"):
+        found = violations(types[name], bare)
+        assert len(found) == 1 and "8.18.4" in str(found[0]), (name, found)
+        assert violations(types[name], bare | {"indirect-reference": 1}) == []
+
+
+def test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused():
+    """X.691 10.3.15: an inner type constraint that fixes `identification` leaves PER only the data value. The parser
+    dropped every constraint made of component lists, as no other type that takes one has a visible constraint."""
+    fixed = "(WITH COMPONENTS {..., identification (WITH COMPONENTS {fixed PRESENT})})"
+    words = "can fix its identification"
+    for text, said in (
+        (f"T ::= EMBEDDED PDV {fixed}", words),
+        (f"T ::= [1] EMBEDDED PDV {fixed}", words),
+        (f"T ::= CHARACTER STRING {fixed}", words),
+        (f"T ::= SEQUENCE {{ a [0] P {fixed} }} P ::= [5] CHARACTER STRING", words),
+        (f"T ::= SEQUENCE OF P {fixed} P ::= EMBEDDED PDV", words),
+        (f"T EMBEDDED PDV ::= {{ {fixed[1:-1]} }}", words),
+        (f"T ::= EMBEDDED PDV (ALL EXCEPT {fixed[1:-1]})", words),
+        (f"Q {{X}} ::= SEQUENCE {{ x X {fixed} }} T ::= Q {{ EMBEDDED PDV }}", words),
+        ("T ::= SEQUENCE { COMPONENTS OF EXTERNAL }", "a SEQUENCE or SET type is needed here"),
+        ("T ::= SEQUENCE { COMPONENTS OF E } E ::= [1] EXTERNAL", "needs a SEQUENCE type"),
+        (
+            "T ::= SEQUENCE { a E DEFAULT {identification syntax : {1 2 3}, data-value '00'H} } "
+            "E ::= [1] EXTERNAL",
+            "EXTERNAL",
+        ),
+    ):
+        module = f"M DEFINITIONS IMPLICIT TAGS ::= BEGIN {text} END"
+        refusal = _refused(compile_module, module, "x")
+        assert said in refusal, (text, refusal)
+    # a comment on one, and any constraint on an EXTERNAL, whose encoding none changes
+    for text, name in (
+        ("T ::= EMBEDDED PDV (CONSTRAINED BY {})", "EMBEDDED PDV"),
+        ("T ::= EXTERNAL (WITH COMPONENTS {..., data-value-descriptor ABSENT})", "EXTERNAL"),
+    ):
+        module = f"M DEFINITIONS IMPLICIT TAGS ::= BEGIN {text} END"
+        assert pdv.pdv_name(compile_module(module, "x").module.types["T"]) == name, text
+
+
+def test_a_component_list_on_any_other_type_says_nothing_about_its_encoding():
+    """X.691 10.3.18 and 10.3.22: not even that an earlier constraint's extensibility is gone."""
+    listed = "(WITH COMPONENTS {..., a (1..5)})"
+    for text in (
+        f"T ::= SEQUENCE {{ a INTEGER (0..9), ... }} {listed}",
+        f"T ::= Ua {listed} Ua ::= SEQUENCE {{ a INTEGER (0..9), ... }}",
+        f"T ::= Ua ({listed[1:-1]} | WITH COMPONENTS {{a (7)}}) Ua ::= SEQUENCE {{ a INTEGER (0..9), ... }}",
+        f"T Ua ::= {{ {listed[1:-1]} }} Ua ::= SEQUENCE {{ a INTEGER (0..9), ... }}",
+    ):
+        kind = compile_module(f"M DEFINITIONS ::= BEGIN {text} END", "x").module.types["T"]
+        assert encode_per(kind, {"a": 3}).hex() == "18", text
+    # on a type still being built, where any other constraint is refused
+    kind = compile_module(
+        f"M DEFINITIONS ::= BEGIN T ::= SEQUENCE {{ a INTEGER (0..9), t T {listed} OPTIONAL }} END",
+        "x",
+    ).module.types["T"]
+    assert encode_per(kind, {"a": 3, "t": {"a": 4}}).hex() == "9900"  # 1 0011, 0 0100

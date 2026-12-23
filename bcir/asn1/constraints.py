@@ -417,6 +417,28 @@ class Unmodelled(Constraint):
         return f"({self.text})"
 
 
+def component_lists_only(constraint) -> bool:
+    """Whether every element of `constraint` is an inner type constraint on a component list
+    (`WITH COMPONENTS { ... }`). Of the types that take one -- SEQUENCE, SET, CHOICE, REAL and the
+    types defined as one -- only EMBEDDED PDV and CHARACTER STRING have a PER- or OER-visible
+    constraint (X.691 10.3.14, 10.3.15, 10.3.18). On any other it says nothing about an encoding, not
+    even that an earlier constraint's extensibility is gone, since those types' own markers outlive
+    any constraint (10.3.22)."""
+    if isinstance(constraint, Unmodelled):
+        return constraint.text.startswith("WITH COMPONENTS")
+    if isinstance(constraint, (Union, Intersection)):
+        return all(component_lists_only(part) for part in constraint.parts)
+    if isinstance(constraint, Extensible):
+        return component_lists_only(constraint.root) and (
+            constraint.additions is None or component_lists_only(constraint.additions)
+        )
+    if isinstance(constraint, Except):
+        return (constraint.base is None or component_lists_only(constraint.base)) and (
+            component_lists_only(constraint.excluded)
+        )
+    return False
+
+
 def is_modelled(constraint: Constraint | None) -> bool:
     """Whether every element of `constraint` is one this model evaluates."""
     if isinstance(constraint, Unmodelled):

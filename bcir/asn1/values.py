@@ -126,8 +126,8 @@ def real_notation(value: float | Decimal) -> str:
     if "*" not in key:
         named = {"inf": "PLUS-INFINITY", "-inf": "MINUS-INFINITY", "nan": "NOT-A-NUMBER"}
         return named.get(key, key)
-    mantissa, _, power = key.partition("*")
-    base, _, exponent = power.partition("^")
+    mantissa, _, scale = key.partition("*")
+    base, _, exponent = scale.partition("^")
     return f"{{mantissa {mantissa}, base {base}, exponent {exponent}}}"
 
 
@@ -162,16 +162,16 @@ MAX_REAL_EXPONENT = 10**17
 def base10_value(text: str) -> Decimal | float:
     """The REAL that `text`, a decimal number, writes in base 10: a Decimal in the form of
     `base10_parts`, or a zero, which has no base, as the float it is."""
-    sign, whole, fraction, below, power = _DECIMAL.fullmatch(text).groups(default="")
+    sign, whole, fraction, below, tens = _DECIMAL.fullmatch(text).groups(default="")
     digits = (whole + fraction).lstrip("0")
     if not digits:
         return -0.0 if sign == "-" else 0.0
-    kept, power = digits.rstrip("0"), power.lstrip("0")
+    kept, tens = digits.rstrip("0"), tens.lstrip("0")
     exponent = 0
-    if len(power) <= 18:  # `int` of a peer's digits, once they are known to be few
-        exponent = (-1 if below == "-" else 1) * int(power or 0)
+    if len(tens) <= 18:  # `int` of a peer's digits, once they are known to be few
+        exponent = (-1 if below == "-" else 1) * int(tens or 0)
         exponent += len(digits) - len(kept) - len(fraction)
-    if len(power) > 18 or abs(exponent) > MAX_REAL_EXPONENT:
+    if len(tens) > 18 or abs(exponent) > MAX_REAL_EXPONENT:
         raise Asn1Error(
             f"the exponent of the base-10 REAL {text!a:.60} is past the range this model holds"
         )

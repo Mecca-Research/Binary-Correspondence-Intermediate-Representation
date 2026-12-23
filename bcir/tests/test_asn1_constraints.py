@@ -267,8 +267,9 @@ def test_a_constraint_the_model_does_not_evaluate_is_kept_and_not_seen():
     from bcir.asn1.constraints import Except, Intersection, Union, Unmodelled
 
     assert (
-        _parse_constraint("(WITH COMPONENTS { a PRESENT })") is None
-    )  # no such type has a visible one
+        str(_parse_constraint("(WITH COMPONENTS { a PRESENT })"))
+        == "(WITH COMPONENTS { a PRESENT })"
+    )  # the type it is on says whether it is seen (`test_asn1_pdv`)
     pattern = _parse_constraint('(PATTERN "[0-9]#(3)")')
     assert pattern == Unmodelled('PATTERN "[0-9]#(3)"')
     assert effective_value_constraint(pattern) == effective_size_constraint(pattern) == (None, None)

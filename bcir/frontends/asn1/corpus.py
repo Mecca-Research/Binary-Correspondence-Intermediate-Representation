@@ -287,7 +287,9 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
                 else f"{getattr(c.tag_class, 'name', c.tag_class)}:{c.tag}:{'E' if c.explicit else 'I'}"
             )
             rows.append(f"{c.name}:{sub(c.type)}:{tag}:{flags}")
-        return f"{head}{'+' if getattr(kind, 'extensible', False) else ''}({'|'.join(rows)})"
+        mark = "+" if getattr(kind, "extensible", False) else ""
+        mark += str(getattr(kind, "trailing", 0) or "")  # root components after a second marker
+        return f"{head}{mark}({'|'.join(rows)})"
     return head
 
 

@@ -326,7 +326,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 ### STATUS.md counts (generated source of truth)
 | Metric | Value |
 |---|---|
-| Static Python `test_*` function inventory | **5671** across 412 files |
+| Static Python `test_*` function inventory | **5704** across 417 files |
 | Static MLIR ODS op-definition inventory (`mlir/include/BCIR/*.td`) | **134** |
 | Static registered-pass inventory | **37** |
 | Static MLIR fixture inventory (`mlir/test/`) | **135** files; 421 `expected-error` markers |

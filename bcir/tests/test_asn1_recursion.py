@@ -322,13 +322,19 @@ def test_a_recursive_instance_of_a_choice_template_lowers_on_every_rail():
     assert local.encode("IntE", ("neg", ("lit", 5))).hex() == "a103800105"
     lib = compile_module(_module("  E {T} ::= CHOICE { lit T, neg E {T} }", "Lib"), "<lib>")
     imported = compile_module(
-        _module("  IntE ::= E {INTEGER}", "User", "EXPLICIT"), "<u>", {"Lib": lib}
+        _module("  IMPORTS E FROM Lib;\n  IntE ::= E {INTEGER}", "User", "EXPLICIT"),
+        "<u>",
+        {"Lib": lib},
     ).module
     wrap = compile_module(
         _module("  Wrap {T} ::= SEQUENCE { a [0] T }", "WrapLib", "IMPLICIT"), "<w>"
     )
     wrapped = compile_module(
-        _module("  E ::= CHOICE { lit INTEGER, w Wrap {E} }", "User", "EXPLICIT"),
+        _module(
+            "  IMPORTS Wrap FROM WrapLib;\n  E ::= CHOICE { lit INTEGER, w Wrap {E} }",
+            "User",
+            "EXPLICIT",
+        ),
         "<u>",
         {"WrapLib": wrap},
     ).module

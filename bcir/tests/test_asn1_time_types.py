@@ -1,0 +1,302 @@
+"""DATE, TIME-OF-DAY, DATE-TIME, DURATION, OID-IRI and RELATIVE-OID-IRI on every rail.
+
+X.690 8.21, 8.22 and 8.26 and X.691 26, 27 and 32 (02/2021) encode them, and the octets below are
+worked by hand from those clauses. PER writes a time as the SEQUENCE of small integers its row of
+X.691's Table 2 names, so a peer can write component values that no time has, and those are refused
+one by one. TIME itself is refused by name everywhere: which encoding a value of it takes is said by
+the property settings of X.680 38, which this compiler does not model.
+"""
+
+from __future__ import annotations
+
+import random
+
+from bcir.asn1 import cgen
+from bcir.asn1.admit import violations
+from bcir.asn1.codec import Strictness
+from bcir.asn1.encode_plan import compile_encode_plan
+from bcir.asn1.generate import random_value
+from bcir.asn1.gser import encode_gser
+from bcir.asn1.jer import JerRules, decode_jer, encode_jer
+from bcir.asn1.layout import encoded_bits_fit, layout
+from bcir.asn1.oer import encode_oer
+from bcir.asn1.per import PerVariant, decode_per, encode_per
+from bcir.asn1.schema import Primitive
+from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.tlv import decode_one, encode_tlv
+from bcir.asn1.xer import XerRules, decode_xer, encode_xer
+
+U, A = PerVariant.UNALIGNED, PerVariant.ALIGNED
+DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI, TIME = (
+    Primitive(universal, universal.name.replace("_", "-"))
+    for universal in (
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.DURATION,
+        Universal.OID_IRI,
+        Universal.RELATIVE_OID_IRI,
+        Universal.TIME,
+    )
+)
+
+#: X.691 32's encodings: the type, the time, UPER and APER. A DATE is a CHOICE of four years (two
+#: bits), then the month and the day; 2010-01-31 is 00 0101 0000 11110.
+_TIMES = (
+    (DATE, "2010-01-31", "143c", "143c"),
+    (DATE, "2005-01-01", "0000", "0000"),
+    (DATE, "2020-12-31", "3efc", "3efc"),
+    (DATE, "2024-02-29", "40c780", "40031e00"),
+    (DATE, "2276-12-31", "7fefc0", "40ffbf00"),
+    (DATE, "1749-05-06", "8010a0", "80004280"),
+    (DATE, "1700-01-01", "c081a90000", "c00206a40000"),
+    (DATE, "2277-01-01", "c082394000", "c00208e50000"),
+    (DATE, "0000-01-01", "c0400000", "c001000000"),
+    (DATE, "9999-12-31", "c089c3efc0", "c002270fbf00"),
+    (CLOCK, "00:00:00", "000000", "000000"),
+    (CLOCK, "24:00:00", "c00000", "c00000"),
+    (CLOCK, "23:59:60", "bf7e00", "bf7e00"),
+    (DATE_TIME, "2020-12-31T24:00:00", "3efd8000", "3efd8000"),
+    (DURATION, "P3W", "2006", "2006"),
+    (DURATION, "P1Y", "8004", "8004"),
+    (DURATION, "PT0S", "0200", "0200"),
+    (DURATION, "P1Y0M", "c00400", "c00400"),
+    (DURATION, "P1Y2M3DT4H5M6S", "de0441881430", "de0441881430"),
+    (DURATION, "PT1.500S", "03028fa0", "03028001f4"),
+    (DURATION, "P40Y", "80809400", "80800128"),
+    (DURATION, "P0.5W", "21000028", "2100000005"),
+    (
+        DURATION,
+        "P100Y20M40DT40H70M70.12345S",
+        "df80b2404520251012880a34051a020b023039",
+        "df80016480011480012880012880014680014680010580023039",
+    ),
+)
+
+#: A DURATION's second spelling, the canonical one, UPER and APER of both (X.690 11.9.1, X.691
+#: 32.6.3): a zero element before the last, and a comma before the fraction.
+_REWRITTEN = (
+    ("P1Y0M3D", "P1Y3D", "900430", "900430"),
+    ("PT0,25H", "PT0.25H", "09008190", "0900800019"),
+    ("P0Y29M0DT0H0M20S", "P29MT20S", None, None),
+)
+
+#: X.690 8.26's contents octets, under the types' own tags: the hyphens, the colons and the "T" are
+#: gone, and a DURATION's "P".
+_CONTENTS = (
+    (DATE, "1985-04-12", "1f1f083139383530343132"),
+    (CLOCK, "15:27:35", "1f2006313532373335"),
+    (DATE_TIME, "1985-11-14T15:27:35", "1f210e3139383531313134313532373335"),
+    (DURATION, "P29MT20S", "1f220732394d54323053"),
+    (IRI, "/ISO", "1f23042f49534f"),
+    (IRI, "/\xe9/\u65e5\u672c", "1f230a2fc3a92fe697a5e69cac"),
+    (RELATIVE_IRI, "a/b", "1f2403612f62"),
+)
+
+#: What names no value of its type.
+_NONE = (
+    (DATE, "2010-02-29", "2010-02-30", "2010-13-01", "2010-00-01", "2010-01-00", "2010-1-1"),
+    (DATE, "20100131", "10-01-31", "12010-01-31", "2010-01-31 ", "2010-01", "", "\u0662010-01-31"),
+    (CLOCK, "24:00:01", "24:01:00", "25:00:00", "23:60:00", "23:59:61", "23:59", "235959", "1:2:3"),
+    (DATE_TIME, "2020-12-31 24:00:00", "2020-02-30T00:00:00", "2020-12-31T24:00:01", "2020-12-31"),
+    (DURATION, "P", "PT", "P1", "1Y", "P1YT", "P01Y", "P1.5Y2M", "P1W2D", "P1Y2W", "P-1Y", "PT1.S"),
+    (DURATION, "P1S", "PT1Y", "p1y", "P1M2Y", "P1Y ", "", "P\u0661Y"),
+    (IRI, "ISO", "", "/", "//a", "/a/", "/01", "/a b", "/a\tb", "/(a)", '/"a"', "/\ud800", "/a%20b"),
+    (RELATIVE_IRI, "/a", "", "a//b", "a/", "00", "a b", "a\n"),
+)  # fmt: skip
+
+
+def _refused(call, *args, **options) -> str:
+    try:
+        got = call(*args, **options)
+    except Asn1Error as exc:
+        return str(exc)
+    raise AssertionError((call.__name__, args, options, got))
+
+
+def _read(kind, octets: bytes, strictness=Strictness.DER):
+    return kind.decode(decode_one(octets), strictness=strictness)
+
+
+def _encoders(kind):
+    """Every rail that writes these types."""
+    return (
+        lambda value: encode_tlv(kind.encode(value)),
+        lambda value: encode_per(kind, value),
+        lambda value: encode_per(kind, value, variant=A),
+        lambda value: encode_xer(kind, value),
+        lambda value: encode_xer(kind, value, rules=XerRules.BASIC),
+        lambda value: encode_jer(kind, value),
+        lambda value: encode_jer(kind, value, rules=JerRules.BASIC),
+    )
+
+
+def _decoders(kind):
+    return (
+        lambda octets: _read(kind, octets),
+        lambda octets: decode_per(octets, kind),
+        lambda octets: decode_per(octets, kind, variant=A),
+        lambda octets: decode_xer(octets, kind),
+        lambda octets: decode_xer(octets, kind, rules=XerRules.BASIC),
+        lambda octets: decode_jer(octets, kind),
+        lambda octets: decode_jer(octets, kind, rules=JerRules.BASIC),
+    )
+
+
+def test_a_time_is_the_sequence_of_small_integers_its_table_row_names():
+    for kind, text, uper, aper in _TIMES:
+        assert encode_per(kind, text).hex() == uper, text
+        assert encode_per(kind, text, variant=A).hex() == aper, text
+        assert decode_per(bytes.fromhex(uper), kind) == text
+        assert decode_per(bytes.fromhex(aper), kind, variant=A) == text
+    for text, canonical, uper, aper in _REWRITTEN:
+        for variant, octets in ((U, uper), (A, aper)):
+            got = encode_per(DURATION, text, variant=variant)
+            assert got == encode_per(DURATION, canonical, variant=variant), text
+            assert octets is None or got.hex() == octets, (text, got.hex())
+            assert decode_per(got, DURATION, variant=variant) == canonical
+
+
+def test_contents_octets_are_the_notation_without_its_separators():
+    for kind, text, octets in _CONTENTS:
+        assert encode_tlv(kind.encode(text)).hex() == octets, text
+        for strictness in Strictness:
+            assert _read(kind, bytes.fromhex(octets), strictness) == text
+        # 8.21.1, 8.22.1, 8.26: each is primitive, in BER too.
+        data = bytes.fromhex(octets)
+        parts = bytes([data[0] | 0x20, data[1], len(data) - 1, 0x04]) + data[2:]
+        assert "shall be primitive" in _refused(_read, kind, parts, Strictness.BER)
+    # DER writes a DURATION one way, and BER reads what 11.9.1 rewrites.
+    for octets, text in (("1f220554302c3548", "PT0.5H"), ("1f22063159304d3344", "P1Y3D")):
+        assert _read(DURATION, bytes.fromhex(octets), Strictness.BER) == text
+        assert "11.9" in _refused(_read, DURATION, bytes.fromhex(octets))
+    # PER sends the same contents octets of the two identifiers, after their length (26, 27).
+    for variant in (U, A):
+        for kind, text, octets in _CONTENTS[4:]:
+            got = encode_per(kind, text, variant=variant)
+            assert (
+                got == bytes.fromhex(octets)[2:] and decode_per(got, kind, variant=variant) == text
+            )
+
+
+def test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder():
+    for kind, *texts in _NONE:
+        separators = {"DATE": "-", "TIME-OF-DAY": ":", "DATE-TIME": "-:T"}.get(kind.name, "")
+        for text in texts:
+            assert violations(kind, text), (kind.name, text)
+            for encode in _encoders(kind):
+                _refused(encode, text)
+            plain = "".join(c for c in text if c not in separators)
+            octets = plain.encode("utf-8", "surrogatepass")
+            if kind is DURATION:  # the contents octets have no "P" (8.26.5)
+                octets = octets[1:] if octets[:1] == b"P" else b"P" + octets
+            tag = int(kind.universal)
+            if kind is CLOCK and text == "235959" or kind is DATE and text == "20100131":
+                assert _read(
+                    kind, bytes([0x1F, tag, len(octets)]) + octets
+                )  # spelled as X.690 does
+            else:
+                for strictness in Strictness:
+                    _refused(_read, kind, bytes([0x1F, tag, len(octets)]) + octets, strictness)
+            if kind in (IRI, RELATIVE_IRI):
+                for variant in (U, A):
+                    _refused(decode_per, bytes([len(octets)]) + octets, kind, variant=variant)
+            name = kind.name.replace("-", "_")
+            for rules in XerRules:
+                body = f"<{name}>{text}</{name}>".encode("utf-8", "surrogatepass")
+                bare = text.strip()
+                if rules is XerRules.BASIC and bare != text and not violations(kind, bare):
+                    assert decode_xer(body, kind, rules=rules) == bare  # BASIC-XER's white space
+                else:
+                    _refused(decode_xer, body, kind, rules=rules)
+            for rules in JerRules:
+                body = '"{}"'.format(
+                    text.replace('"', '\\"').replace("\t", "\\t").replace("\n", "\\n")
+                )
+                _refused(decode_jer, body.encode("utf-8", "surrogatepass"), kind, rules=rules)
+
+
+def _uper(bits: str) -> bytes:
+    bits = "".join(bits.split())
+    bits += "0" * (-len(bits) % 8)
+    return bytes(int(bits[k : k + 8], 2) for k in range(0, len(bits), 8))
+
+
+def test_per_component_values_that_no_time_has_are_refused():
+    """X.691 32's SEQUENCE types hold more values than the times do."""
+    clock, day = "00101 000011 000100", "0000 11110"
+    good = (
+        (DATE, "00 0101" + day, "2010-01-31"),
+        (CLOCK, clock, "05:03:04"),
+        (DURATION, "00001000 0 00101", "PT5H"),
+        (DURATION, "00000011 0 000000 0 00 0 0000000101", "PT0.5S"),
+    )
+    for kind, bits, text in good:
+        assert decode_per(_uper(bits), kind) == text
+    bad = (
+        # 2010 in `remainder`, whose years are those the other three have not; and a year of five.
+        (DATE, "11 00000010 0000011111011010" + day, "'immediate' is the one that holds it"),
+        (DATE, "11 00000010 0010011100010000" + day, "four digits"),
+        (DATE, "11 00000001 11111111" + day, "four digits"),
+        (DATE, "00 0101 0001 11101", "is not a DATE"),  # 30 February
+        (CLOCK, "11000 000000 000001", "is not a TIME-OF-DAY"),  # 24:00:01
+        (CLOCK, "11001 000000 000000", "outside the range's 25 values"),  # hours over 24, minutes over 59, seconds over 60
+        (CLOCK, "00000 111100 000000", "outside the range's 60 values"),
+        (CLOCK, "00000 000000 111101", "outside the range's 61 values"),
+        (DATE_TIME, "00 0101" + day + "11000 000001 000000", "is not a DATE-TIME"),
+        (DURATION, "00000000", "weeks if, and only if"),
+        (DURATION, "00000001 0 00 0 0000000101", "weeks if, and only if"),
+        (DURATION, "10100000 0 00001 0 000011", "weeks if, and only if"),
+        (DURATION, "11010000 0 00001 0 0000 0 00011", "zero element is absent"),
+        (DURATION, "00000011 0 000001 0 00 0 0000001010", "is not one of 1 digits"),
+        (DURATION, "00000011 0 000001 1 00000010 01111111 11111111 0 0000001010",
+         "digits, the most"),
+    )  # fmt: skip
+    for kind, bits, why in bad:
+        said = _refused(decode_per, _uper(bits), kind)
+        assert why in said, (kind.name, bits, said)
+
+
+def test_random_times_and_identifiers_come_back_on_every_rail():
+    rng = random.Random(20261223)
+    for kind in (DATE, CLOCK, DATE_TIME, DURATION, IRI, RELATIVE_IRI):
+        for _ in range(150):
+            value = random_value(kind, rng)
+            assert violations(kind, value) == []
+            octets = [encode(value) for encode in _encoders(kind)]
+            for wire, decode in zip(octets, _decoders(kind)):
+                assert decode(wire) == value, (kind.name, value)
+            for rule, wire in (("uper", octets[1]), ("aper", octets[2])):
+                assert encoded_bits_fit(layout(kind, rule), wire), (kind.name, rule, value)
+
+
+def test_time_is_refused_by_name_and_so_is_a_rail_that_has_no_rule_for_the_rest():
+    said = "built from X.680 38 property settings"
+    for encode in _encoders(TIME):
+        assert said in _refused(encode, "2010-01")
+    for rule in ("uper", "aper", "coer"):
+        assert said in _refused(layout, TIME, rule)
+    for variant in (U, A):
+        assert said in _refused(decode_per, b"\x00\x00", TIME, variant=variant)
+    for strictness in Strictness:
+        assert said in _refused(_read, TIME, bytes.fromhex("0e07323031302d3031"), strictness)
+    for kind, text in ((DATE, "2010-01-31"), (CLOCK, "00:00:00"), (DATE_TIME, "2010-01-31T00:00:00"),
+                       (DURATION, "P1Y"), (IRI, "/a"), (RELATIVE_IRI, "a"), (TIME, "2010")):  # fmt: skip
+        assert f"no OER encoding of {kind.name}" in _refused(encode_oer, kind, text)
+        assert "RFC 3641 predates" in _refused(encode_gser, kind, text)
+        assert "no leaf rule" in _refused(compile_encode_plan, kind, module="M", type_name="T")
+        for rule in (cgen.COER, cgen.UPER, cgen.APER):
+            asked = _refused(cgen.generate, {"T": kind}, ["T"], rules=[rule], prefix="t_")
+            assert f"T is a {kind.name}" in asked or f"T is an {kind.name}" in asked, asked
+
+
+def _main() -> int:
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print(f"PASS {name}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

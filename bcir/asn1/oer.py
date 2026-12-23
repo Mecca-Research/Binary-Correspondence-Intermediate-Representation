@@ -58,6 +58,7 @@ from .schema import (
     Set,
     SetOf,
     addition_defaults,
+    enumerator_violation,
     flat_components,
     holds_default,
     open_type_octets,
@@ -288,11 +289,8 @@ def _value_violation(kind, value: int) -> str | None:
                 f"{kind.name}: {value} is outside {low}..{high}, the constraint its OER "
                 f"encoding is shaped by (X.696 10.3/10.4)"
             )
-    elif kind.universal == Universal.ENUMERATED and not getattr(kind, "enum_extensible", False):
-        # X.680 requires an enumerator; a model with none listed (a bare ENUMERATED) names no
-        # set to hold the value to.
-        if kind.enumeration and value not in {number for _name, number in kind.enumeration}:
-            return f"{kind.name}: {value} names none of its enumerators (X.696 11)"
+    elif kind.universal == Universal.ENUMERATED:
+        return enumerator_violation(kind, value)
     return None
 
 

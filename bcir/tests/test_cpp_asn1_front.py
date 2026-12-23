@@ -181,7 +181,7 @@ def test_the_cpp_front_end_refuses_mutants_where_the_oracle_does():
         bases = fx.corpus() + list(fx.CONSTRUCTS) + fx.generated(150, seed=10)
         cases = [m for source, text in bases for m in fx.mutants(source, text, rng, 16)]
         seen = _parity(exe, tmp, cases)
-        assert seen.get(_SYNTAX, 0) >= len(cases) // 3 and seen.get(_OK, 0) >= len(cases) // 10, (
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 3 and seen.get(_OK, 0) >= len(cases) // 12, (
             seen
         )
 

@@ -180,7 +180,9 @@ def test_a_value_reference_bounds_a_constraint_like_the_literal_it_names():
 def test_a_value_reference_resolves_through_an_imported_module():
     bounds = compile_module(_module("  ub-name INTEGER ::= 64\n", "Bounds"), "<bounds>")
     user = compile_module(
-        _module("  S ::= IA5String (SIZE (1..ub-name))\n", "User"), "<user>", {"Bounds": bounds}
+        _module("  IMPORTS ub-name FROM Bounds;\n  S ::= IA5String (SIZE (1..ub-name))\n", "User"),
+        "<user>",
+        {"Bounds": bounds},
     ).module
     assert str(user.types["S"].constraint) == "(SIZE (1..64))"
 
@@ -387,7 +389,8 @@ def test_an_imported_template_lowers_in_its_module_and_its_actual_in_this_one():
     )
     user = compile_module(
         _module(
-            "  W ::= Wrap {[1] INTEGER}\n  Plain ::= Auto {INTEGER}\n  Tagged ::= Auto {[5] INTEGER}\n",
+            "  IMPORTS Wrap FROM Lib Auto FROM AutoLib;\n  W ::= Wrap {[1] INTEGER}\n"
+            "  Plain ::= Auto {INTEGER}\n  Tagged ::= Auto {[5] INTEGER}\n",
             "User",
             "IMPLICIT",
         ),
@@ -420,6 +423,7 @@ def test_an_imported_template_takes_object_sets_and_values_from_the_instantiatin
     )
     user = compile_module(
         _module(
+            "  IMPORTS ATTRIBUTE, AV, Bounded FROM Lib;\n"
             "  Mine ATTRIBUTE ::= { {&Type UTF8String, &id {2 5 4 3}} | {&Type BOOLEAN, &id {2 5 4 99}} }\n"
             "  X ::= AV {Mine}\n  B ::= Bounded {limit}\n  limit INTEGER ::= 3\n",
             "User",

@@ -106,7 +106,7 @@ from .schema import (
 
 # X.680 §25.1: a version bracket's members are each their own XML element (`flat_components`).
 from .schema import bracket_violation
-from .schema import flat_components as _flatten
+from .schema import flat_components as _flatten, insertion_point
 from .tags import Asn1Error, TagClass, Universal
 from .tlv import decode_one, encode_tlv
 from .values import (
@@ -701,8 +701,6 @@ def _enumerated_value(kind: Primitive, value) -> str:
 
 
 def _real_value(value) -> str:
-    if isinstance(value, int) and not isinstance(value, bool):
-        value = binary64(integer_text(value))
     problem = real_violation(value)
     if problem:
         raise Asn1Error(f"REAL: {problem}")
@@ -1044,6 +1042,20 @@ class _Reader:
         kind, found = self.read_tag()
         if kind != "end" or found != name:
             raise self.error(f"expected </{name}>, found a {kind} tag for {found!r}")
+
+    def hold_order(self, starts: list[int]) -> None:
+        """§9.7: CXER writes the elements of a SET OF in the order of their text. It is the text the
+        sender wrote, with what its version of the type has in an element and this one does not;
+        `starts` is where each element starts, and where the last one ends."""
+        if self.rules is not XerRules.CANONICAL:
+            return
+        texts = [self.text[start:end] for start, end in zip(starts, starts[1:])]
+        for before, after in zip(texts, texts[1:]):
+            if after < before:
+                raise self.error(
+                    f"CXER writes the elements of a SET OF in the order of their text (9.7), and "
+                    f"{after:.40} comes after {before:.40}"
+                )
 
     def read_raw_element(self) -> str:
         """Consume one complete element and return its text, tags included.
@@ -1534,15 +1546,32 @@ def _decode_components(reader: _Reader, kind, rules: XerRules, names: XerTypeNam
 
     §8.6.1-§8.6.2 are what the `extensible` branch implements: a decoder "shall accept as
     a valid XML document" an encoding carrying extensions it does not know, and those
-    arrive as element names distinct from every expected one. Skipping the element whole
-    is safe here in a way it is not in PER, where an unknown addition is only recoverable
-    because §19.9 wrapped it in an explicit open type — XML is self-delimiting.
+    arrive as element names distinct from every expected one, where the type's additions
+    end (`insertion_point`): no version of it writes one before a root component. Skipping
+    the element whole is safe here in a way it is not in PER, where an unknown addition is
+    only recoverable because §19.9 wrapped it in an explicit open type — XML is
+    self-delimiting.
     """
     components = _ordered(kind, rules)  # §9.6: CXER writes a SET in the order of its tags
     unordered = isinstance(kind, Set) and rules is XerRules.BASIC
     named = {comp.name for comp in components}
+    later = len(components) if isinstance(kind, Set) else insertion_point(kind)
     out: dict = {}
     index = 0
+
+    def pass_absent(stop: int) -> int:
+        """The components up to `stop` that no element came for: absent, or refused."""
+        for skipped in components[index:stop]:
+            if skipped.has_default:
+                _absent_default(kind, skipped, reader)
+                out[skipped.name] = skipped.default
+            elif not skipped.optional:
+                raise reader.error(
+                    f"{kind.name}: mandatory component {skipped.name!r} is missing "
+                    f"or out of order (X.680 25.20)"
+                )
+        return stop
+
     while True:
         tag = reader.peek_tag()
         if tag is None or tag[0] == "end":
@@ -1566,24 +1595,22 @@ def _decode_components(reader: _Reader, kind, rules: XerRules, names: XerTypeNam
                 raise reader.error(
                     f"{kind.name}: <{element}> is written twice, or out of the type's order"
                 )
-            if kind.extensible:
-                reader.read_raw_element()  # §8.6.2
-                continue
-            raise reader.error(
-                f"{kind.name}: <{element}> matches no component, and the type carries no "
-                f"extension marker (8.6.2)"
-            )
-        if not unordered:
-            for skipped in components[index:position]:
-                if skipped.has_default:
-                    _absent_default(kind, skipped, reader)
-                    out[skipped.name] = skipped.default
-                elif not skipped.optional:
+            if not kind.extensible:
+                raise reader.error(
+                    f"{kind.name}: <{element}> matches no component, and the type carries no "
+                    f"extension marker (8.6.2)"
+                )
+            if not unordered:
+                if index > later:
                     raise reader.error(
-                        f"{kind.name}: mandatory component {skipped.name!r} is missing "
-                        f"or out of order (X.680 25.20)"
+                        f"{kind.name}: <{element}> matches no component, and comes after those "
+                        f"that follow the type's extension additions (X.680 25.1)"
                     )
-            index = position + 1
+                index = pass_absent(later)
+            reader.read_raw_element()  # §8.6.2
+            continue
+        if not unordered:
+            index = pass_absent(position) + 1
         comp = components[position]
         out[comp.name] = _decode_typed(reader, comp.name, comp.type, rules, names, out)
         _resolve_open_type(comp, out, Strictness.BER)
@@ -1598,9 +1625,13 @@ def _decode_list(reader: _Reader, kind, rules: XerRules, names: XerTypeNames | N
     nests = isinstance(element, Reference)
     target = element.resolved() if nests else element
     values: list = []
+    starts: list[int] = []
     while True:
         tag = reader.peek_tag()
+        starts.append(reader.pos)
         if tag is None or tag[0] == "end":
+            if isinstance(kind, SetOf):
+                reader.hold_order(starts)
             return values
         if _uses_value_list(target):
             if isinstance(target, Choice):
@@ -1693,7 +1724,9 @@ def decode_xer(
             f"an XER encoding is one document element (8.1.1)"
         )
     if rules is XerRules.CANONICAL and not reader.other_version:
-        # The encoder is the definition of canonical, so what it does not write is refused.
+        # The encoder is the definition of canonical, so what it does not write is refused. It
+        # cannot write what another version of the type put here: such a document is held by the
+        # checks of the clauses alone, each of which is made where the text it is about is read.
         again = encode_xer(kind, value, name=name, rules=rules, names=names).decode("utf-8")
         if again != text:
             at = next((i for i, (a, b) in enumerate(zip(again, text)) if a != b), len(again))

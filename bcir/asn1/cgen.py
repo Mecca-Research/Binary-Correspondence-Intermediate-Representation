@@ -2027,9 +2027,9 @@ class _Emitter:
         long, body = None, ""
         if self._free_count(c):  # PER's fragments, one after another into the caller's array
             ext = self._count_bounds(c)[2]
-            sync = "".join(f"rin->{f} = rs.{f}; " for f in self._mutable("dec"))
+            back = "".join(f"rin->{f} = rs.{f}; " for f in self._mutable("dec"))
             long = {
-                x: f"{sync}\nreturn {inner}_long(rin, dst, cap, count{f', {x}' if x else ''});\n"
+                x: f"{back}\nreturn {inner}_long(rin, dst, cap, count{f', {x}' if x else ''});\n"
                 for x in ("", "0", "1")
             }
             body = function(
@@ -3312,11 +3312,11 @@ class _Emitter:
         the element `on` names, or P_DONE where the last's were. Through locals, so the loop's stay
         out of memory."""
         items, n, i = (self.t() for _ in range(3))
-        sync = [f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec")]
+        back = [f"  rin->{f} = rs.{f};\n" for f in self._mutable("dec")]
         load = [f"  rs.{f} = rin->{f};\n" for f in self._mutable("dec")]
         return (
             f"uint8_t *{items} = (uint8_t *)v->v;\nsize_t {n} = v->n, {i} = 0u;\n"
-            + "".join(line[2:] for line in sync)
+            + "".join(line[2:] for line in back)
             + f"st = P_list_more(rin, a, &{self._list_of(c, elem)}, &{items}, &{n}, &{i});\n"
             + "".join(line[2:] for line in load)
             + "if (st == P_OK) {\n"

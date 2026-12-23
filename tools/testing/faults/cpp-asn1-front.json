@@ -94,8 +94,8 @@
    "label": "AF16 an identifier endpoint copied onto the global heap",
    "expects": "test_the_cpp_contracts_hold",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (tok.kind == K::Ident) {  // a DefinedValue, printed as written\n      out = take().text;\n",
-   "new": "    if (tok.kind == K::Ident) {\n      out = S(take().text, std::pmr::get_default_resource());\n"
+   "old": "    if (tok.kind == K::Ident || external) {  // a DefinedValue, printed as written\n      out = object_reference();\n",
+   "new": "    if (tok.kind == K::Ident || external) {\n      out = S(object_reference(), std::pmr::get_default_resource());\n"
   },
   {
    "label": "AF17 a printed reference value copied onto the global heap",
@@ -255,15 +255,15 @@
    "label": "AP3 an object of a literal not a value",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        names_a_class(peek(1).text) && !(tok.kind == K::Ident && starts_a_literal(3)))",
-   "new": "        names_a_class(peek(1).text))"
+   "old": "names_a_class(cur().text)) && !(a_value && starts_a_literal(after + 1)))",
+   "new": "names_a_class(cur().text)))"
   },
   {
    "label": "AP4 a tagged type no open type's",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (tok.kind == K::TypeRef || at_punct(\"[\") ||",
-   "new": "    if (tok.kind == K::TypeRef ||"
+   "old": "        (tok.kind == K::TypeRef || at_punct(\"[\") ||\n",
+   "new": "        (tok.kind == K::TypeRef ||\n"
   },
   {
    "label": "AP5 the readings of a brace in another order",
@@ -374,15 +374,15 @@
    "label": "AP20 a class alias not read",
    "expects": "test_the_cpp_front_end_prints_the_corpus_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      if (class_alias_ahead(name)) return class_alias(name);\n",
+   "old": "    if (class_alias_ahead(name)) return class_alias(name);\n",
    "new": ""
   },
   {
    "label": "AP21 a value set assignment's spec dropped",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "        if (component_lists_only(spec)) {",
-   "new": "        if (component_lists_only(spec) || true) {"
+   "old": "      c->xs.push_back(value_set());\n      ta->p = c;\n      return ta;\n",
+   "new": "      c->xs.push_back(value_set());\n      ta->p = c->p;\n      return ta;\n"
   },
   {
    "label": "AP22 text after END taken",
@@ -395,8 +395,8 @@
    "label": "AP23 a module with no END taken",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      if (cur().kind == K::End) fail(\"module is missing its END (X.680 13.1)\");",
-   "new": "      if (cur().kind == K::End) break;"
+   "old": "      if (tok.kind == K::End) fail(\"module is missing its END (X.680 13.1)\");",
+   "new": "      if (tok.kind == K::End) break;"
   },
   {
    "label": "AP24 a WITH SUCCESSORS import dropped",
@@ -523,6 +523,27 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "      } else if (at_punct(\")\") || at_punct(\"}\")) {",
    "new": "      } else if (at_punct(\")\")) {"
+  },
+  {
+   "label": "AP26 a name assigned twice taken",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!assigned.insert(a->a).second) {",
+   "new": "      if (!assigned.insert(a->a).second && false) {"
+  },
+  {
+   "label": "AP27 an object of another module's class read as a value",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    bool external = at_punct(\".\", 1) && at_kind(K::TypeRef, 2);\n",
+   "new": "    bool external = false;\n"
+  },
+  {
+   "label": "AP28 a parameterized reference printed without its module",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_front.cpp",
+   "old": "      case T::ParamRef:\n        if (n->g) {\n",
+   "new": "      case T::ParamRef:\n        if (false) {\n"
   }
  ]
 }

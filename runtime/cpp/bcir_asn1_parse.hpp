@@ -22,6 +22,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "bcir_asn1_front.h"
@@ -679,9 +680,16 @@ class Parser {
     expect_punct("::=");
     expect_word("BEGIN");
     body_header(mod);
+    std::pmr::unordered_set<std::string_view> assigned(m_);
     while (!at_word("END")) {
-      if (cur().kind == K::End) fail("module is missing its END (X.680 13.1)");
+      const Tok &tok = cur();
+      if (tok.kind == K::End) fail("module is missing its END (X.680 13.1)");
       Node *a = parse_assignment();
+      if (!assigned.insert(a->a).second) {  // which of the two a reference means, nothing says
+        S msg(a->a, m_);
+        msg += " is assigned twice in this module";
+        fail_at(msg, tok);
+      }
       Node *body = a->t == T::ParamAssign ? a->p : a;
       if (body->t == T::TypeAssign) types_.push_back(a->a);
       mod.assignments.push_back(a);
@@ -920,62 +928,21 @@ class Parser {
     const Tok &tok = cur();
     if (tok.kind == K::Reserved && restatable(tok.text) >= 0 && at_punct("::=", 1)) return universal_restatement();
     if (at_word("ENCODING-CONTROL")) fail("X.692 encoding control sections are not supported (roadmap phase G)");
-    if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && peek(1).kind == K::TypeRef && at_punct("::=", 2) &&
-        names_a_class(peek(1).text) && !(tok.kind == K::Ident && starts_a_literal(3)))
-      return parse_object_or_set(nullptr);
-    if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && at_punct("{", 1)) {
-      std::size_t save = i_;
-      S name(take().text, m_);
-      V<S> params(m_);
-      V<Node *> governors(m_);
-      if (parameter_list(params, governors)) {
-        Node *pa = node(T::ParamAssign);
-        pa->a = name;
-        pa->ss = std::move(params);
-        pa->xs = std::move(governors);
-        pa->p = assignment_body(name);
-        return pa;
-      }
-      i_ = save;
+    if (tok.kind != K::TypeRef && tok.kind != K::Ident) {
+      S msg("expected an assignment, found ", m_);
+      put_repr(msg, tok.text);
+      fail(msg);
     }
-    if (tok.kind == K::TypeRef) {
-      S name(take().text, m_);
-      if (!at_punct("::=")) {  // X.680 15.6 a ValueSetTypeAssignment
-        Node *vt = parse_type();
-        expect_punct("::=");
-        Node *spec = value_set();
-        Node *ta = node(T::TypeAssign);
-        ta->a = name;
-        if (component_lists_only(spec)) {  // dropped here as `constraint` drops it
-          ta->p = vt;
-        } else {
-          Node *c = node(T::Constrained);
-          c->p = vt;
-          c->xs.push_back(spec);
-          ta->p = c;
-        }
-        return ta;
-      }
-      expect_punct("::=");
-      if (at_word("CLASS")) return parse_class(name);
-      if (class_alias_ahead(name)) return class_alias(name);
-      Node *ta = node(T::TypeAssign);
-      ta->a = name;
-      ta->p = parse_type();
-      return ta;
-    }
-    if (tok.kind == K::Ident) {
-      S name(take().text, m_);
-      Node *va = node(T::ValueAssign);
-      va->a = name;
-      va->p = parse_type();
-      expect_punct("::=");
-      va->q = parse_value();
-      return va;
-    }
-    S msg("expected an assignment, found ", m_);
-    put_repr(msg, tok.text);
-    fail(msg);
+    S name(take().text, m_);
+    V<S> params(m_);
+    V<Node *> governors(m_);
+    if (!parameter_list(params, governors)) return assignment_body(name);
+    Node *pa = node(T::ParamAssign);  // X.683 8.2: an ordinary assignment, a ParameterList after its name
+    pa->a = name;
+    pa->ss = std::move(params);
+    pa->xs = std::move(governors);
+    pa->p = assignment_body(name);
+    return pa;
   }
 
   Node *universal_restatement() {
@@ -1053,24 +1020,39 @@ class Parser {
     return e;
   }
 
+  // `parse_assignment_body`: what `name`, already consumed with its ParameterList if it has one, is assigned.
   Node *assignment_body(const S &name) {
-    if (at_kind(K::TypeRef) && at_punct("::=", 1) && names_a_class(cur().text) &&
-        !(!name.empty() && name[0] >= 'a' && name[0] <= 'z' && starts_a_literal(2)))
-      return parse_object_or_set(&name);
-    if (at_punct("::=")) {
-      take();
-      if (at_word("CLASS")) return parse_class(name);
-      Node *ta = node(T::TypeAssign);
-      ta->a = name;
-      ta->p = parse_type();
+    bool a_value = name[0] >= 'a' && name[0] <= 'z';
+    // X.681 11.1/12.1: `<name> CLASSNAME ::= { ... }`, two references before the `::=`; the second may name its module
+    // (`Module.CLASSNAME`), of which only the spelling says what it is
+    bool external = at_punct(".", 1) && at_kind(K::TypeRef, 2);
+    std::size_t after = external ? 3 : 1;
+    if (at_kind(K::TypeRef) && at_punct("::=", after) &&
+        (external ? !has_lower(peek(2).text) : names_a_class(cur().text)) && !(a_value && starts_a_literal(after + 1)))
+      return parse_object_or_set(name);
+    if (a_value) {
+      Node *va = node(T::ValueAssign);
+      va->a = name;
+      va->p = parse_type();
+      expect_punct("::=");
+      va->q = parse_value();
+      return va;
+    }
+    Node *ta = node(T::TypeAssign);
+    ta->a = name;
+    if (!at_punct("::=")) {  // X.680 15.6 a ValueSetTypeAssignment: a constrained type, and lowered as one
+      Node *c = node(T::Constrained);
+      c->p = parse_type();
+      expect_punct("::=");
+      c->xs.push_back(value_set());
+      ta->p = c;
       return ta;
     }
-    Node *va = node(T::ValueAssign);
-    va->a = name;
-    va->p = parse_type();
-    expect_punct("::=");
-    va->q = parse_value();
-    return va;
+    take();
+    if (at_word("CLASS")) return parse_class(name);
+    if (class_alias_ahead(name)) return class_alias(name);
+    ta->p = parse_type();
+    return ta;
   }
 
   // X.683 8.3: a ParameterList, or false with nothing consumed.
@@ -1186,9 +1168,8 @@ class Parser {
     return ca;
   }
 
-  Node *parse_object_or_set(const S *given) {
-    S name(given ? *given : take().text, m_);
-    S object_class(expect(K::TypeRef).text, m_);
+  Node *parse_object_or_set(const S &name) {
+    S object_class = object_reference();
     expect_punct("::=");
     std::size_t start = i_;
     Node *oa = node(T::ObjAssign);
@@ -1361,6 +1342,12 @@ class Parser {
     if (at_punct("{")) {
       e->xs = actual_parameter_list();
       e->t = T::ParamRef;
+      std::size_t dot = e->a.find('.');
+      if (dot != S::npos) {  // `Module.Set { ... }`: the module as a type's reference keeps it
+        e->b.assign(e->a, 0, dot);
+        e->g = true;
+        e->a.erase(0, dot + 1);
+      }
       return e;
     }
     if (at_punct(".") && peek(1).kind == K::FieldRef) {
@@ -1497,13 +1484,11 @@ class Parser {
     Node *c = nullptr;
     while (at_punct("(") || ((at_word("SIZE") || at_word("FROM")) && at_punct("(", 1))) {
       Node *built = constraint();
-      if (built) {
-        if (!c) {
-          c = node(T::Constrained);
-          c->p = n;
-        }
-        c->xs.push_back(built);
+      if (!c) {
+        c = node(T::Constrained);
+        c->p = n;
       }
+      c->xs.push_back(built);
     }
     return c ? c : n;
   }
@@ -1592,32 +1577,28 @@ class Parser {
         }
         return n;
       }
-      if (at_punct(".", 1) && peek(2).kind == K::FieldRef) {  // CLASS.&field
+      bool qualified = at_punct(".", 1) && at_kind(K::TypeRef, 2);
+      std::size_t past = qualified ? 3 : 1;  // `Module.CLASS`, or `CLASS`
+      if (at_punct(".", past) && at_kind(K::FieldRef, past + 1)) {  // CLASS.&field
         Node *n = node(T::Open);
         n->f = true;
-        n->a = take().text;
+        n->a = object_reference();
         take();
         n->b = take().text;
         n->p = table_constraint(n->a);
         return n;
       }
-      if (at_punct(".", 1) && peek(2).kind == K::TypeRef) {  // Module.Type
-        Node *n = node(T::TypeRef);
+      Node *n = node(T::TypeRef);
+      if (qualified) {  // Module.Type
         n->b = take().text;
         n->g = true;
         take();
-        n->a = take().text;
-        return n;
       }
-      S name(take().text, m_);
+      n->a = take().text;
       if (at_punct("{")) {  // X.683 9.2
-        Node *n = node(T::ParamRef);
-        n->a = name;
+        n->t = T::ParamRef;
         n->xs = actual_parameter_list();
-        return n;
       }
-      Node *n = node(T::TypeRef);
-      n->a = name;
       return n;
     }
     S msg("expected a type, found ", m_);
@@ -1681,9 +1662,10 @@ class Parser {
     V<Node *> actuals(m_);
     while (!at_punct("}")) {
       const Tok &tok = cur();
-      if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && (at_punct(",", 1) || at_punct("}", 1))) {
+      std::size_t end = external_value() ? 3 : 1;  // a reference, or `Module.value`
+      if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && (at_punct(",", end) || at_punct("}", end))) {
         Node *a = node(T::ActName);
-        a->a = take().text;
+        a->a = object_reference();
         actuals.push_back(a);
       } else if (at_punct("{")) {
         std::size_t start = i_;
@@ -1722,10 +1704,8 @@ class Parser {
     Node *c = nullptr;
     while (at_punct("(") || at_word("SIZE")) {
       Node *built = constraint();
-      if (built) {
-        if (!c) c = node(T::Constrained);
-        c->xs.push_back(built);
-      }
+      if (!c) c = node(T::Constrained);
+      c->xs.push_back(built);
     }
     expect_word("OF");
     Node *n = node(kind);
@@ -1879,13 +1859,18 @@ class Parser {
   }
 
   // ---- clause 17: values
+  // `_external_value`: at `Module.value`, a value or an object of another module (X.680 14.6).
+  bool external_value() const { return at_kind(K::TypeRef) && at_punct(".", 1) && at_kind(K::Ident, 2); }
+
  public:
   Node *parse_value() {
     Depth d(depth_);
     const Tok &tok = cur();
-    if (tok.kind == K::TypeRef || at_punct("[") ||
-        (tok.kind == K::Reserved &&
-         !in(tok.text, {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER", "CONTAINING"}))) {
+    bool external = external_value();
+    if (!external &&
+        (tok.kind == K::TypeRef || at_punct("[") ||
+         (tok.kind == K::Reserved &&
+          !in(tok.text, {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER", "CONTAINING"})))) {
       std::size_t save = i_;  // X.681 14.6 `Type : Value`
       try {
         Node *open_type = parse_type();
@@ -1948,7 +1933,7 @@ class Parser {
         return v;
       }
     }
-    if (t.kind == K::Ident) {
+    if (t.kind == K::Ident || external) {
       if (at_punct(":", 1)) {  // X.680 29.11
         Node *v = node(T::VChoice);
         v->a = take().text;
@@ -1956,18 +1941,16 @@ class Parser {
         v->p = parse_value();
         return v;
       }
-      if (at_punct(".", 1) && peek(2).kind == K::FieldRef) {  // X.681 15
-        Node *v = node(T::VField);
-        v->a = take().text;
+      Node *v = node(T::VRef);
+      v->a = object_reference();
+      if (at_punct(".") && at_kind(K::FieldRef, 1)) {  // X.681 15
+        v->t = T::VField;
         while (at_punct(".") && peek(1).kind == K::FieldRef) {
           take();
           v->b += '.';
           v->b += take().text;
         }
-        return v;
       }
-      Node *v = node(T::VRef);
-      v->a = take().text;
       return v;
     }
     if (at_punct("{")) return braced_value();
@@ -2046,6 +2029,12 @@ class Parser {
       if (tok.kind == K::Number) {
         arc->b = tok.text;
         arc->g = true;
+      } else if (tok.kind == K::TypeRef && at_punct(".") && at_kind(K::Ident, 1)) {
+        take();  // `Module.value`, an OBJECT IDENTIFIER or RELATIVE-OID value (X.680 32.3)
+        arc->a = tok.text;
+        arc->a += '.';
+        arc->a += take().text;
+        arc->f = true;
       } else if (tok.kind == K::Ident) {
         arc->a = tok.text;
         arc->f = true;
@@ -2082,8 +2071,7 @@ class Parser {
       i_ = start;
     }
     if (at_word("SIZE") || at_word("FROM")) return specs_within();
-    Node *found = element_set_specs();
-    return component_lists_only(found) ? nullptr : found;
+    return element_set_specs();
   }
   // `_real_components`: `( WITH COMPONENTS { mantissa (a..b), base (2), exponent (c..d) } )` as a CReal node (a, b
   // the mantissa's bounds, c and ss[0] the exponent's, MIN / MAX where unstated), or nullptr for every other inner
@@ -2196,18 +2184,6 @@ class Parser {
       parse_type();
       expect_punct(":");
       parse_value();
-    }
-  }
-  // `_component_lists_only`: every element is an inner type constraint on a component list, which says nothing about an
-  // encoding (X.691 10.3.14, 10.3.18, 10.3.22).
-  static bool component_lists_only(const Node *c) {
-    switch (c->t) {
-      case T::CUnmod: return c->a.compare(0, 15, "WITH COMPONENTS") == 0;
-      case T::CUnion:
-      case T::CInter: return std::all_of(c->xs.begin(), c->xs.end(), component_lists_only);
-      case T::CExt: return component_lists_only(c->p) && (!c->q || component_lists_only(c->q));
-      case T::CExcept: return (!c->p || component_lists_only(c->p)) && component_lists_only(c->q);
-      default: return false;
     }
   }
   // At SIZE or FROM: the constraint it writes. Every element of its specs decides octets, so one this model does not read
@@ -2345,11 +2321,11 @@ class Parser {
       out = take().text;
       return true;
     }
-    if ((tok.kind == K::Ident || tok.kind == K::TypeRef) && at_punct(".", 1))
-      fail("a constraint's value is read when it is written or named, not taken from a module or an object "
-           "(`Module.value`, `object.&field`)");
-    if (tok.kind == K::Ident) {  // a DefinedValue, printed as written
-      out = take().text;
+    bool external = external_value();
+    if ((tok.kind == K::Ident || tok.kind == K::TypeRef) && at_punct(".", external ? 3 : 1))
+      fail("a constraint's value is read when it is written or named, not taken from an object (`object.&field`)");
+    if (tok.kind == K::Ident || external) {  // a DefinedValue, printed as written
+      out = object_reference();
       return true;
     }
     return within_ == Within::Alphabet && at_punct("{") && cells(out);

@@ -303,6 +303,16 @@ def test_the_cpp_census_is_the_oracles_over_modules_that_import_one_another():
     assert seen.get("compiled", 0) >= 80 and seen.get("refused", 0) >= 80, seen
 
 
+def test_the_cpp_census_finds_an_imported_name_where_the_oracle_does():
+    """Every way a module can name what another assigns, with a namesake in reach, and every name that is nothing or
+    more than one thing (`test_asn1_imports` holds the oracle to what each means)."""
+    exe = _build()
+    if exe is None:
+        return
+    seen = _parity(exe, [(mods, None) for mods in lf.import_sets()])
+    assert seen.get("compiled", 0) >= 1000 and seen.get("refused", 0) >= 24, seen
+
+
 def test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written():
     """S1AP's shape: an object set of a class whose value fields' types only the class's own module imports, censused
     whole and with that module's type renamed away, so both the compiled rows and the refusal are the oracle's."""
@@ -435,12 +445,12 @@ _IF3_TABLES = {
     "J": ([(1, 2, 3)], True),  # the element of a SEQUENCE OF
     "L": ([(1, 2, 3)], True),  # `{ Lib.LibSet }`: the marker is the referenced set's alone
 }
-_IF3_REFUSED = (  # (the set, the class it is used through, the clause its refusal names)
-    ("S ALG ::= { Other.Set }", "ALG", "names a module this one does not import (X.680 14.6)"),
+_IF3_REFUSED = (  # (the set, the class it is used through, what its refusal says)
+    ("S ALG ::= { Other.Set }", "ALG", "object set 'S' references 'Other.Set', which is neither"),
     (
         "S ALG ::= { Lib.NoSuch, ... }",
         "ALG",
-        "Lib assigns no object or object set 'NoSuch' (X.680 14.6)",
+        "object set 'S' references 'Lib.NoSuch', which is neither",
     ),
     (
         "S CAP ::= { holder.&id }",
@@ -483,7 +493,7 @@ def test_the_cpp_census_is_the_oracles_over_if3s_set_elements():
         text = f"{_IF3_HEAD}{line}\nT ::= SEQUENCE {{ id {cls}.&id({{S}}), p {cls}.{field}({{S}}{{@id}}) OPTIONAL }}\nEND\n"
         cases.append(([lib, asn1_corpus.Module("s", "User", text)], None))
         row = asn1_corpus.census(*cases[-1])["s/User"]  # the oracle's verdict, pinned on every tier
-        assert row["status"] == "refused" and row["message"].endswith(why), (line, row)
+        assert row["status"] == "refused" and why in row["message"], (line, row)
     row = asn1_corpus.census(*cases[0])["s/User"]
     assert row["status"] == "compiled" and row["types"] == 12, row
     exe = _build()

@@ -151,8 +151,8 @@
       "label": "IF3-F5 an external set's extension marker not inherited",
       "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                inner_rows, inner_ext = self._external_set_element(element, label)\n",
-      "new": "                inner_rows, inner_ext = self._external_set_element(element, label)\n                inner_ext = False\n"
+      "old": "                        inner = imported_set[1]._object_set_table(imported_set[0].name, label)\n                        rows.extend(inner.rows)\n                        extensible = extensible or inner.extensible\n",
+      "new": "                        inner = imported_set[1]._object_set_table(imported_set[0].name, label)\n                        rows.extend(inner.rows)\n"
     },
     {
       "label": "IF3-F6 an object set field of an object contributes no row",

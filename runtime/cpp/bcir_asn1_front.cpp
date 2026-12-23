@@ -404,6 +404,10 @@ class Printer {
         return out;
       }
       case T::ParamRef:
+        if (n->g) {
+          out += n->b;
+          out += '.';
+        }
         out += n->a;
         out += " { ";
         for (std::size_t k = 0; k < n->xs.size(); ++k) {

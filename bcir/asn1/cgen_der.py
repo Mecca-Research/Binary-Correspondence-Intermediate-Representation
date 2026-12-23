@@ -7,7 +7,9 @@ the one DER spelling of a value, its decoder (`<prefix>der_decode_<T>`) reads BE
 entry point (`<prefix>der_decode_der_<T>`) reads DER alone -- BER's decode, then the value's DER
 compared with the input, which is exactly "the input is the DER of the value it spells" (an open
 type's contents included: the encoder writes only octets a schema-free DER walk accepts,
-`bcir_asn1_validate_der_typed`).
+`bcir_asn1_validate_der_typed`). The additions a later version made to an extensible SEQUENCE or
+SET (X.680 25.1) are passed over where they may come, as on every rule; no DER of this version
+has them, so the third entry point answers `P_E_LIMIT` for an input that does.
 
 **The tags are flattened when the C is written.** A component's tag, the tags its type carries
 through references, and the type's universal tag compose by X.690 8.14: an EXPLICIT tag wraps
@@ -47,6 +49,7 @@ from .cgen import (
     _str_check,
     _time_check,
 )
+from .schema import flat_components, insertion_point
 from .tags import Asn1Error, Tag, Universal, encode_tag
 
 DER = "der"
@@ -57,7 +60,11 @@ DER_IO = r"""
 /* --- X.690 DER out, BER in (IF-5b) ---------------------------------------------------------- */
 #define P_NONE (-1)
 #define P_TLV_DEPTH 64u
-typedef struct { const uint8_t *d; size_t n; } P_ber;
+typedef struct {
+  const uint8_t *d;
+  size_t n;
+  int *later; /* set when an addition of a later version was passed over */
+} P_ber;
 
 /* An identifier, then 10.1's definite length in the fewest octets. */
 static int P_der_head(P_bw *w, const uint8_t *tag, unsigned tn, size_t n) {
@@ -434,6 +441,14 @@ static int P_ber_resize(const P_ber *b, const bcir_asn1_tlv *t, size_t *size, in
   *size = idn + 1u + (body < 128u ? 0u : P_uoctets((uint64_t)body)) + body;
   return P_OK;
 }
+/* An addition a later version of the type made (X.680 25.1), which this one passes over: an
+ * encoding that is well formed to its end, of which nothing more is known. */
+static int P_ber_later(const P_ber *b, const bcir_asn1_tlv *t) {
+  size_t size = 0u;
+  int plain = 1;
+  *b->later = 1;
+  return P_ber_resize(b, t, &size, &plain, 0u);
+}
 /* ... and written. */
 static int P_ber_respell(const P_ber *b, const bcir_asn1_tlv *t, P_bw *w, unsigned depth) {
   const uint8_t *id = b->d + t->offset;
@@ -663,11 +678,12 @@ class DerEmitter(_Emitter):
                 + "  *len = (size_t)(ws.p - out);\n  return st;\n}\n"
             )
             out.append(
-                f"static int {root}(const uint8_t *in, size_t len, {T} *v, {P}arena *a) {{\n"
+                f"static int {root}(const uint8_t *in, size_t len, {T} *v, {P}arena *a, "
+                f"int *later) {{\n"
                 f"  P_ber bs;\n  const P_ber *b = &bs;\n  bcir_asn1_tlv x;\n  int st;\n"
                 f"  unsigned depth = 0u;\n  (void)depth;\n  (void)b;\n  (void)a;\n"
                 f"  if (in == NULL) return P_E_TRUNC;\n"
-                f"  bs.d = in;\n  bs.n = len;\n"
+                f"  bs.d = in;\n  bs.n = len;\n  bs.later = later;\n"
                 f"  /* exactly one encoding: whatever follows it is malformed (X.690 12.1) */\n"
                 f"  st = P_ber_st(bcir_asn1_decode_exact(in, len, &x));\n"
                 f"  if (st != P_OK) return st;\n"
@@ -676,18 +692,20 @@ class DerEmitter(_Emitter):
             )
             out.append(
                 f"int {P}der_decode_{c.cname}(const uint8_t *in, size_t len, {T} *v, "
-                f"{P}arena *a) {{\n  return {root}(in, len, v, a);\n}}\n"
+                f"{P}arena *a) {{\n  int later = 0;\n  return {root}(in, len, v, a, &later);\n}}\n"
             )
             out.append(
                 f"/* DER in: BER's reading, then the value's DER compared with the input -- the\n"
                 f" * input is DER exactly when it is the DER of the value it spells, an open\n"
                 f" * type's contents included (the encoder writes them only when DER). The arena\n"
-                f" * lends `len` octets for the comparison and has them back after. */\n"
+                f" * lends `len` octets for the comparison and has them back after. An input with\n"
+                f" * additions of a later version is past the limit: this version writes none, so\n"
+                f" * there is no DER here to compare them with. */\n"
                 f"int {P}der_decode_der_{c.cname}(const uint8_t *in, size_t len, {T} *v, "
                 f"{P}arena *a) {{\n"
-                f"  size_t used, n = 0u;\n  uint8_t *s;\n"
-                f"  int st = {root}(in, len, v, a);\n"
-                f"  if (st != P_OK) return st;\n"
+                f"  size_t used, n = 0u;\n  uint8_t *s;\n  int later = 0;\n"
+                f"  int st = {root}(in, len, v, a, &later);\n"
+                f"  if (st != P_OK) return st;\n  if (later) return P_E_LIMIT;\n"
                 f"  used = a->used;\n"
                 f"  s = (uint8_t *)P_alloc(a, len ? len : 1u, 1u, 1u);\n"
                 f"  if (s == NULL) return P_E_LIMIT;\n"
@@ -825,8 +843,6 @@ class DerEmitter(_Emitter):
     def _textual(self, c: CType) -> list[CMember]:
         """A SEQUENCE's members in the order X.690 8.9.2 encodes them -- the definition's, every
         version bracket replaced by its members -- where PER and OER take the root first."""
-        from .schema import flat_components
-
         by_name = {m.name: m for m in c.members}
         return [by_name[comp.name] for comp in flat_components(c.asn1.components)]
 
@@ -1082,8 +1098,21 @@ class DerEmitter(_Emitter):
 
     # -- decoding: the constructed types' contents -----------------------------------------------
 
+    def _pass_later(self, trailing) -> str:
+        """Past a later version's additions, to the first encoding that one of the `trailing`
+        root members takes, up to the first of those that has to be there -- or to the end."""
+        ahead = "more == P_OK"
+        for m in trailing:
+            ahead += f" && !({self._match(m, 'c')})"
+            if not (m.optional or m.default):
+                break
+        return (
+            f"  while ({ahead}) {{\n"
+            "    int later = P_ber_later(b, &c);\n    if (later != P_OK) return later;\n"
+            "    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n"
+        )
+
     def _der_dec_seq(self, c: CType) -> str:
-        unknown = "P_E_LIMIT" if c.extensible else "P_E_MALFORMED"
         out = [
             "  bcir_asn1_tlv c;\n  int more;\n",
             "  if (!t->constructed) return P_E_MALFORMED;\n",
@@ -1102,13 +1131,21 @@ class DerEmitter(_Emitter):
                 )
             out.append(
                 ("    } else {\n" if c.members else "    {\n")
-                + f"      return {unknown}; /* a component no member takes */\n    }}\n"
-                "    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n"
+                + (
+                    "      int later = P_ber_later(b, &c);\n      if (later != P_OK) return later;\n"
+                    if c.extensible
+                    else "      return P_E_MALFORMED; /* a component no member takes */\n"
+                )
+                + "    }\n    more = P_ber_next(b, t, &c);\n    if (more > 0) return more;\n  }\n"
             )
             for i, m in enumerate(c.members):
                 out.append(f"  if (!{seen[i]}) {{\n{self._absent(m)}  }}\n")
         else:  # 8.9.2: in the definition's order
-            for m in self._textual(c):
+            members = self._textual(c)
+            later = insertion_point(c.asn1) if c.extensible else -1
+            for at, m in enumerate(members):
+                if at == later:
+                    out.append(self._pass_later(members[at:]))
                 out.append(
                     f"  if (more == P_OK && {self._match(m, 'c')}) {{\n"
                     + _indent(self._found(m, "c"))
@@ -1117,7 +1154,10 @@ class DerEmitter(_Emitter):
                     + self._absent(m)
                     + "  }\n"
                 )
-            out.append(f"  if (more == P_OK) return {unknown}; /* a component no member takes */\n")
+            if later == len(members):
+                out.append(self._pass_later(()))
+            else:
+                out.append("  if (more == P_OK) return P_E_MALFORMED; /* no member takes it */\n")
         out.append(self._brackets(c, "P_E_MALFORMED"))
         out += [
             f"  v->{m.field}_sel = 0u; /* the TLV's octets, unresolved */\n"

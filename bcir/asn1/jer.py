@@ -104,7 +104,7 @@ from .schema import (
 
 # X.680 §25.1: a version bracket's members are each their own JSON member (`flat_components`).
 from .schema import bracket_violation
-from .schema import flat_components as _flatten
+from .schema import flat_components as _flatten, insertion_point
 from .tags import Asn1Error, Universal
 from .tlv import decode_one, encode_tlv
 from .values import (
@@ -467,8 +467,12 @@ class _Opts:
 
     rules: JerRules = JerRules.CANONICAL
     instructions: JerInstructions | None = None
-    #: The members a decode passed over: additions a newer version of a type named.
+    #: The members a decode passed over, additions a newer version of a type named: the JSON
+    #: object of each, and its name there.
     unknown: list = field(default_factory=list, compare=False)
+    #: The JSON array of each SET OF a decode read, or the object §30.3 makes of one, those inside
+    #: another before it.
+    sets: list = field(default_factory=list, compare=False)
 
 
 #: §23.2 Table 2 — the four real values that are JSON strings rather than numbers.
@@ -724,8 +728,6 @@ def _encode_real(kind: Primitive, value) -> str:
     admits base 10 alone — a constraint this model does not carry, since `RealComponents` is the
     base-2 one.
     """
-    if isinstance(value, int) and not isinstance(value, bool):
-        value = binary64(integer_text(value))
     problem = real_violation(value)
     if problem:
         raise Asn1Error(f"{kind.name}: {problem}")
@@ -1381,7 +1383,7 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
             if kind.extensible:
                 # An addition from a newer version. JSON is self-delimiting, so an unknown
                 # member is skippable in a way PER needs §19.9's open-type wrapper for.
-                opts.unknown.append(name)
+                opts.unknown.append((members, name))
                 continue
             raise Asn1Error(
                 f"{kind.name}: member {name!r} matches no component, and the type carries "
@@ -1390,9 +1392,10 @@ def _decode_components(node, kind, opts: "_Opts") -> dict:
         out[comp.name] = _decode(item, comp.type, opts, out)
         _resolve_open_type(comp, out, Strictness.BER)
     if opts.rules is JerRules.CANONICAL:
-        order = [name for name in members if name in by_name]
-        expected = [_member_name(opts, c) for c in components]
-        if order != [name for name in expected if name in set(order)]:
+        place = {name: at for at, name in enumerate(by_name)}
+        later = insertion_point(kind) - 0.5 if kind.extensible else None  # where the unknown go
+        order = [place.get(name, later) for name in members]
+        if order != sorted(order):
             raise Asn1Error(
                 f"{kind.name}: the BCIR canonical profile fixes member order at the "
                 f"component order of the type; 27.3.3 leaves it free, so this is a "
@@ -1448,7 +1451,10 @@ def _decode_list(node, kind, opts: "_Opts") -> list:
     if isinstance(kind, SetOf) and _instruction(opts, kind, ObjectAs) is not None:
         return _decode_object_map(node, kind, opts)  # §30.3
     items = _want(node, list, kind, "a JSON array", "28")
-    return [_decode(item, kind.element, opts) for item in items]
+    values = [_decode(item, kind.element, opts) for item in items]
+    if isinstance(kind, SetOf):
+        opts.sets.append(items)
+    return values
 
 
 def _decode_object_map(node, kind: SetOf, opts: "_Opts") -> list:
@@ -1463,6 +1469,7 @@ def _decode_object_map(node, kind: SetOf, opts: "_Opts") -> list:
                 value_comp.name: _decode(item, value_comp.type, opts),
             }
         )
+    opts.sets.append(members)
     return out
 
 
@@ -1675,9 +1682,51 @@ def decode_jer(
     value = _decode(node, kind, opts)
     if rules is JerRules.CANONICAL:
         _hold_canonical(text)
-        if not opts.unknown:
-            require_canonical(kind, value, text, instructions)
+        if opts.unknown:
+            text = _in_this_version(node, opts)
+        require_canonical(kind, value, text, instructions)
     return value
+
+
+def _in_this_version(node, opts: "_Opts") -> str:
+    """The text of a CANONICAL-JER document without the members this version of its type does not
+    name, so that the rest is held to its spelling like any other. The items of a SET OF are in the
+    order of the text their sender gave them, and can have another without those members."""
+    if not all([_put_in_order(items) for items in opts.sets]):  # every one, so no `any`
+        raise Asn1Error(
+            "JER: CANONICAL-JER writes the items of a SET OF in the order of their text"
+        )
+    for members, name in opts.unknown:
+        del members[name]
+    for items in opts.sets:
+        _put_in_order(items)
+    return _written(node)
+
+
+def _put_in_order(items) -> bool:
+    """Sort a parsed SET OF as `_encode_list` and `_encode_object_map` do; whether it was so."""
+    if isinstance(items, dict):
+        before = list(items.items())
+        after = sorted(before, key=lambda pair: f"{_string(pair[0])}:{_written(pair[1])}")
+        items.clear()
+        items.update(after)
+    else:
+        before = list(items)
+        items.sort(key=_written)
+        after = items
+    return all(one is other for one, other in zip(before, after))
+
+
+def _written(node) -> str:
+    """A parsed JSON text with no white space, in the order it came: the text it was parsed from,
+    once `_hold_canonical` has passed that one."""
+    if isinstance(node, dict):
+        return "{" + ",".join(f"{_string(k)}:{_written(v)}" for k, v in node.items()) + "}"
+    if isinstance(node, list):
+        return "[" + ",".join(map(_written, node)) + "]"
+    if isinstance(node, str):
+        return _string(node)
+    return node.text if isinstance(node, _Raw) else json.dumps(node)
 
 
 def require_canonical(kind: Asn1Type, value, text: str, instructions=None) -> None:

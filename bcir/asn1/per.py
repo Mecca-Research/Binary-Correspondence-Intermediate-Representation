@@ -68,7 +68,7 @@ from .schema import (
 )
 from .per_time import TIME_ENCODINGS, time_components, time_text
 from .tags import Tag, Universal
-from .values import char_admitted, set_of_order_break
+from .values import char_admitted, set_of_order_break, time_violation
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
 # and aligned(0)/unaligned(1). Same shape as the OER pair in `oer.py`.
@@ -1253,6 +1253,8 @@ def _encode_primitive(
             lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
         )
         return
+    if universal == Universal.TIME:  # §32.1.1: the rows its property settings choose
+        raise Asn1Error(time_violation(universal, value))
     raise Asn1Error(f"PER: no encoding for universal type {universal}")
 
 
@@ -1350,6 +1352,8 @@ def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerR
         # decoding the octets here and losing the check.
         tlv = Tlv(Tag(TagClass.UNIVERSAL, universal, False), b"".join(chunks))
         return decode_string(tlv, der=True)
+    if universal == Universal.TIME:
+        raise Asn1Error(time_violation(universal, ""))
     raise Asn1Error(f"PER: no decoding for universal type {universal}")
 
 

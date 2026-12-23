@@ -1140,7 +1140,7 @@
     },
     {
       "expects": "records-der",
-      "label": "admit an unknown category ordinal",
+      "label": "admit an unknown enumeration ordinal",
       "new": "value <= len(kind.enumeration)",
       "old": "value < len(kind.enumeration)",
       "path": "bcir/asn1/unicode_record.py"

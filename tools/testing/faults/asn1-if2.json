@@ -220,8 +220,8 @@
    "label": "I2-26 a re-exported type is not followed",
    "expects": "test_mutual_imports_re_exports_and_cross_module_dummy_governors",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                return _exported_type(source, name, via + (id(module),))\n",
-   "new": "                return None\n"
+   "old": "    return _exported_type(\n        (getattr(module, \"imports\", None) or {}).get(sources[0]), name, via + (id(module),)\n    )\n",
+   "new": "    return None\n"
   },
   {
    "label": "I2-27 a dummy governor stays the dummy across modules",

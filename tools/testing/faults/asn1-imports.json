@@ -1,0 +1,131 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_imports:test_an_imported_name_is_the_one_its_module_assigns",
+  "bcir.tests.test_asn1_imports:test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+  "bcir.tests.test_asn1_imports:test_a_module_of_a_file_is_read_as_it_is_alone",
+  "bcir.tests.test_asn1_imports:test_a_module_that_names_others_prints_and_reparses_to_itself"
+ ],
+ "faults": [
+  {
+   "label": "IM-1 an imported type looked for in every module",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if source is not None:\n            return _exported_type(self.imported.get(source), name)\n",
+   "new": ""
+  },
+  {
+   "label": "IM-2 an imported value, object or class looked for in every module",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if source is not None:\n            return self._offered(source, name, kind)\n",
+   "new": ""
+  },
+  {
+   "label": "IM-3 a name listed from two modules taken from the first",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(sources) > 1:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "IM-4 an unlisted name two modules assign taken from the first",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(found) > 1:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "IM-5 a module IMPORTS does not mention in reach",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        named = dict.fromkeys(item.module for item in self.node.imports)\n",
+   "new": "        named = self.imported\n"
+  },
+  {
+   "label": "IM-6 a type's module dropped",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if node.module is None or node.module == self.node.name:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "IM-7 a type named with its own module sought elsewhere",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if node.module is None or node.module == self.node.name:\n",
+   "new": "        if node.module is None:\n"
+  },
+  {
+   "label": "IM-8 a value's, object's or class's module dropped",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self._offered(module_name, plain, kind)\n",
+   "new": "            return self._imported_assignment(plain, kind)\n"
+  },
+  {
+   "label": "IM-9 a value named with its own module sought elsewhere",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if module_name != self.node.name:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "IM-10 a type two modules share passed on from the first",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if len(sources) != 1:  # none, or two: X.680 13 lets a module pass on neither of those\n",
+   "new": "    if not sources:\n"
+  },
+  {
+   "label": "IM-11 a value two modules share passed on from the first",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(sources) != 1:\n            return None\n        return self._child(",
+   "new": "        if not sources:\n            return None\n        return self._child("
+  },
+  {
+   "label": "IM-12 an object set's class kept with its module",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        of_class = assignment.object_class.rpartition(\".\")[2]  # without its module\n",
+   "new": "        of_class = assignment.object_class\n"
+  },
+  {
+   "label": "IM-13 a module read with the classes of the one before it",
+   "expects": "test_a_module_of_a_file_is_read_as_it_is_alone",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self._new_module()\n        name = self.expect(\"typereference\").text\n",
+   "new": "        name = self.expect(\"typereference\").text\n"
+  },
+  {
+   "label": "IM-14 a name assigned twice taken",
+   "expects": "test_a_name_that_is_nothing_or_two_things_is_refused_by_name",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if assignment.name in assigned:",
+   "new": "            if False:"
+  },
+  {
+   "label": "IM-15 a parameterized type's module dropped",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                return ast.ParameterizedRef(name, self._actual_parameter_list(), module_name)\n",
+   "new": "                return ast.ParameterizedRef(name, self._actual_parameter_list())\n"
+  },
+  {
+   "label": "IM-16 an object of another module's class read as a value",
+   "expects": "test_an_imported_name_is_the_one_its_module_assigns",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        external = self.at_punct(\".\", 1) and self.at(\"typereference\", offset=2)\n",
+   "new": "        external = False\n"
+  },
+  {
+   "label": "IM-17 a parameterized type printed without its module",
+   "expects": "test_a_module_that_names_others_prints_and_reparses_to_itself",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "        head = f\"{node.module}.{node.name}\" if node.module else node.name\n        return head + \" { \"",
+   "new": "        head = node.name\n        return head + \" { \""
+  }
+ ]
+}

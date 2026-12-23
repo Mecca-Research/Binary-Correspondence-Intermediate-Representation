@@ -30,8 +30,8 @@
       "label": "BK2 the typed SEQUENCE decoder reads a bracket as one nested component",
       "expects": "test_a_version_bracket_is_flat_on_ber_and_der",
       "path": "bcir/asn1/schema.py",
-      "old": "        index = 0\n        for comp in flat_components(self.components):\n",
-      "new": "        index = 0\n        for comp in self.components:\n"
+      "old": "        flat = flat_components(self.components)\n        later = insertion_point(self)",
+      "new": "        flat = self.components\n        later = insertion_point(self)"
     },
     {
       "label": "BK3 the typed SET encoder reads a bracket as one nested component",
@@ -44,8 +44,8 @@
       "label": "BK4 the typed SET decoder reads a bracket as one nested component",
       "expects": "test_a_version_bracket_is_flat_on_ber_and_der",
       "path": "bcir/asn1/schema.py",
-      "old": "        out: dict[str, object] = {}\n        for comp in flat_components(self.components):\n",
-      "new": "        out: dict[str, object] = {}\n        for comp in self.components:\n"
+      "old": "        flat = flat_components(self.components)\n        for comp in flat:\n            for position",
+      "new": "        flat = self.components\n        for comp in flat:\n            for position"
     },
     {
       "label": "BK5 a bracket's mandatory member stays mandatory with its bracket absent",

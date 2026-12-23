@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass
 from .pdv import refuse_pdv
 from .per_time import TIME_ENCODINGS
 from .tags import Asn1Error, Universal
+from .values import time_violation
 
 #: The rules laid out, and the name each goes by in a selection certificate.
 LAYOUT_RULES = {
@@ -230,6 +231,8 @@ class _Walk:
             )
         if u == Universal.REAL:
             return 8, None, "a length, then X.690's contents octets"
+        if u == Universal.TIME:
+            raise Asn1Error(time_violation(u, ""))
         later = u in TIME_ENCODINGS or u in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI)
         if later and self.rule == "coer":
             raise Asn1Error(f"no OER encoding of {Universal(u).name.replace('_', '-')} here")

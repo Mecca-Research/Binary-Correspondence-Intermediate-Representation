@@ -37,8 +37,8 @@
   },
   {
    "label": "TC-4 an imported class without its home",
-   "old": "                return imported[1]._class_home(name, _via + (name,))\n",
-   "new": "                return imported[1]._class(name, _via + (name,)), self\n",
+   "old": "                return imported[1]._class_home(imported[0].name, _via + (name,))\n",
+   "new": "                return imported[1]._class(imported[0].name, _via + (name,)), self\n",
    "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
    "path": "bcir/frontends/asn1/lower.py"
   },
@@ -65,8 +65,8 @@
   },
   {
    "label": "TC-8 C++: an imported class without its home",
-   "old": "      if (imp.first) return imp.second->class_home(name, extended(name));\n",
-   "new": "      if (imp.first) return {imp.second->class_(name, extended(name)), this};\n",
+   "old": "      if (imp.first) return imp.second->class_home(imp.first->s, extended(name));\n",
+   "new": "      if (imp.first) return {imp.second->class_(imp.first->s, extended(name)), this};\n",
    "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory_resource>
 #include <new>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 
@@ -72,6 +73,7 @@ Ty *copy_ty(const Ty *a, Pool &pool) {
   b->named_bits = a->named_bits;
   b->comps.assign(a->comps.begin(), a->comps.end());
   b->extensible = a->extensible;
+  b->trailing = a->trailing;
   b->tags_checked = a->tags_checked;
   b->element = a->element;
   b->target = a->target;
@@ -386,6 +388,7 @@ class Inventory {
     bool members = t->k == TK::Choice || !t->comps.empty();
     if (!members) return out;
     if (t->extensible) out.push_back('+');
+    if (t->trailing) out += std::to_string(t->trailing);
     out.push_back('(');
     for (std::size_t k = 0; k < t->comps.size(); ++k) {
       const Comp *c = t->comps[k];
@@ -756,15 +759,8 @@ S render_tokens(const V<Tok> &tokens, Mem *m) {
   return out;
 }
 
-// The last assignment of `kind` named `name` in a module node (`type_assignments()` and `value_assignments()` are
-// dicts: a name assigned twice is its last assignment), or the first (`for assignment in node.assignments`).
-const LNode *last_assignment(const LNode *module, A kind, std::string_view name) {
-  const LNode *found = nullptr;
-  for (const LNode *a : module->l2)
-    if (a->k == kind && a->s == name) found = a;
-  return found;
-}
-const LNode *first_assignment(const LNode *module, A kind, std::string_view name) {
+// `_assigned`: the assignment of `kind` a module makes under `name`, or nullptr (the parser refuses a name assigned twice).
+const LNode *assigned(const LNode *module, A kind, std::string_view name) {
   for (const LNode *a : module->l2)
     if (a->k == kind && a->s == name) return a;
   return nullptr;
@@ -1142,9 +1138,12 @@ class Lowerer : public Obj {
           continue;
         }
         const char *number = well_known_arc(arc->s);
-        if (!number)
-          refuse(cat(m_, {"module ", node->s, ": object identifier arc ", repr_of(arc->s, m_),
-                          " has no number and is not a well-known arc name; write it as ", arc->s, "(n)"}));
+        if (!number) {
+          S msg = cat(m_, {"module ", node->s, ": object identifier arc ", repr_of(arc->s, m_)});
+          if (arc->s.find('.') != S::npos) msg += " names no value";
+          else msg += cat(m_, {" has no number and is not a well-known arc name; write it as ", arc->s, "(n)"});
+          refuse(std::move(msg));
+        }
         arcs.push_back(S(number, m_));
       } else {
         arcs.push_back(S(arc->n, m_));
@@ -1164,8 +1163,14 @@ class Lowerer : public Obj {
     if (in_progress_.has(name)) return forward(name, &types, name);  // a recursive definition
     if (!assignments.has(name)) {
       if (const Ty *found = imported_type(name)) return found;
-      refuse(cat(m_, {"module ", node->s, ": type ", repr_of(name, m_),
-                      " is referenced but never assigned, and no IMPORTS provides it"}));
+      S msg = cat(m_, {"module ", node->s, ": type ", repr_of(name, m_)});
+      if (std::optional<std::string_view> from = source(name)) {
+        msg += cat(m_, {" is imported from ", *from, ", which "});
+        msg += mod_ref(*from) ? "does not offer it" : "is not available";
+      } else {
+        msg += " is referenced but never assigned, and no IMPORTS provides it";
+      }
+      refuse(std::move(msg));
     }
     S key(name, m_);  // the views below outlive nothing they point into
     in_progress_.add(key);
@@ -1188,17 +1193,117 @@ class Lowerer : public Obj {
     return built;
   }
 
-  const Ty *imported_type(std::string_view name) {
-    for (const LNode *item : node->l1) {
-      bool listed = std::find(item->ss.begin(), item->ss.end(), name) != item->ss.end();
-      if (!listed || !imported || !imported->has(item->s)) continue;
-      V<const ModRef *> via(m_);
-      if (const Ty *found = exported_type(*imported->find(item->s), name, via)) return found;
+  // --- names of other modules (X.680 13) -------------------------------------------------------------------------
+
+  // `_reference`: a type's, template's or object's reference as written, `Name` or `Module.Name`.
+  S reference(const LNode *x) { return x->h2 ? cat(m_, {x->s2, ".", x->s}) : S(x->s, m_); }
+  ModRef *mod_ref(std::string_view module_name) {
+    ModRef *const *mr = imported ? imported->find(module_name) : nullptr;
+    return mr ? *mr : nullptr;
+  }
+  // `_sources`: the modules a module's IMPORTS lists `name` from, each once.
+  V<std::string_view> sources(const LNode *module, std::string_view name) {
+    V<std::string_view> out(m_);
+    for (const LNode *item : module->l1)
+      if (std::find(item->ss.begin(), item->ss.end(), name) != item->ss.end() &&
+          std::find(out.begin(), out.end(), std::string_view(item->s)) == out.end())
+        out.push_back(item->s);
+    return out;
+  }
+  // `_source`: the module IMPORTS lists `name` from. A name two modules' lists share means neither by itself.
+  std::optional<std::string_view> source(std::string_view name) {
+    V<std::string_view> all = sources(node, name);
+    if (all.size() > 1) {
+      S msg = cat(m_, {"module ", node->s, ": ", repr_of(name, m_), " is imported from "});
+      for (std::size_t k = 0; k < all.size(); ++k) msg += cat(m_, {k ? " and from " : "", all[k]});
+      msg += cat(m_, {"; write it with its module, as ", all[0], ".", name, " (X.680 13)"});
+      refuse(std::move(msg));
     }
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k)
-        if (types_has(imported->val(k), name)) return types_get(imported->val(k), name);
-    return nullptr;
+    if (all.empty()) return std::nullopt;
+    return all[0];
+  }
+  // `_named_modules`: the modules IMPORTS takes something from, in its order: where a name it does not list may still
+  // come from. A module it does not mention is out of reach, whatever file it is in.
+  V<std::pair<std::string_view, ModRef *>> named_modules() {
+    V<std::pair<std::string_view, ModRef *>> out(m_);
+    for (const LNode *item : node->l1) {
+      ModRef *mr = mod_ref(item->s);
+      bool seen = false;
+      for (const auto &had : out) seen = seen || had.first == item->s;
+      if (mr && !seen) out.emplace_back(item->s, mr);
+    }
+    return out;
+  }
+  // `_only`: refuses `name`, which IMPORTS does not list, when more than one imported module assigns it.
+  void only(std::string_view name, const V<std::string_view> &found) {
+    if (found.size() < 2) return;
+    S msg = cat(m_, {"module ", node->s, ": ", repr_of(name, m_), " is not imported, and "});
+    for (std::size_t k = 0; k < found.size(); ++k) msg += cat(m_, {k ? " and " : "", found[k]});
+    msg += " each assign one; name its module in IMPORTS";
+    refuse(std::move(msg));
+  }
+  // `_imported_type`: the type `name`, which this module does not assign, denotes, or nullptr.
+  const Ty *imported_type(std::string_view name) {
+    V<const ModRef *> via(m_);
+    if (std::optional<std::string_view> from = source(name)) return exported_type(mod_ref(*from), name, via);
+    V<std::string_view> found(m_);
+    ModRef *made = nullptr;
+    for (const auto &[module_name, mr] : named_modules())
+      if (types_has(mr, name)) {
+        found.push_back(module_name);
+        made = mr;
+      }
+    only(name, found);
+    return made ? types_get(made, name) : nullptr;
+  }
+  // `_named_type`: the type a reference denotes, nullptr when its module offers none of that name.
+  const Ty *named_type(const LNode *x) {
+    if (!x->h2 || x->s2 == node->s) return type_by_name(x->s);
+    V<const ModRef *> via(m_);
+    return exported_type(mod_ref(x->s2), x->s, via);
+  }
+  using Found = std::pair<const LNode *, Lowerer *>;
+  // `_imported_assignment`: the assignment of `kind` that `name`, which this module does not assign, denotes, with the
+  // lowerer of the module that makes it; no assignment when no module does.
+  Found imported_assignment(std::string_view name, A kind) {
+    if (std::optional<std::string_view> from = source(name)) return offered(*from, name, kind, nullptr);
+    V<std::string_view> found(m_);
+    const LNode *made = nullptr;
+    ModRef *maker = nullptr;
+    for (const auto &[module_name, mr] : named_modules()) {
+      const LNode *inner = mod_node(mr);
+      const LNode *a = inner ? assigned(inner, kind, name) : nullptr;
+      if (!a) continue;
+      found.push_back(module_name);
+      made = a;
+      maker = mr;
+    }
+    only(name, found);
+    return made ? Found{made, child(found[0], maker)} : Found{nullptr, nullptr};
+  }
+  // `_offered`: the assignment of `kind` a module offers under `name`: one it makes, or one it imports from one module,
+  // and so passes on.
+  Found offered(std::string_view module_name, std::string_view name, A kind, const V<const LNode *> *via) {
+    ModRef *mr = mod_ref(module_name);
+    const LNode *inner = mr ? mod_node(mr) : nullptr;
+    if (!inner || (via && std::find(via->begin(), via->end(), inner) != via->end())) return {nullptr, nullptr};
+    if (const LNode *a = assigned(inner, kind, name)) return {a, child(module_name, mr)};
+    V<std::string_view> from = sources(inner, name);
+    if (from.size() != 1) return {nullptr, nullptr};
+    V<const LNode *> next(m_);
+    if (via) next.assign(via->begin(), via->end());
+    next.push_back(inner);
+    return child(module_name, mr)->offered(from[0], name, kind, &next);
+  }
+  // `_elsewhere`: `imported_assignment` for a reference as written: `Module.name` is what that module offers, or this
+  // module's own when it names this one.
+  Found elsewhere(std::string_view name, A kind) {
+    std::size_t dot = name.rfind('.');
+    if (dot == std::string_view::npos) return imported_assignment(name, kind);
+    std::string_view module_name = name.substr(0, dot), plain = name.substr(dot + 1);
+    if (module_name != node->s) return offered(module_name, plain, kind, nullptr);
+    if (const LNode *a = assigned(node, kind, plain)) return {a, this};
+    return imported_assignment(plain, kind);
   }
 
   Ty *forward(std::string_view key, Registry *registry, std::string_view name) {
@@ -1239,14 +1344,9 @@ class Lowerer : public Obj {
       return with_tag(x->ty, x->tag_cls, x->tag_num, x->tag_explicit);
     }
     if (x && x->k == A::TypeRef) {
-      if (x->h2) {
-        ModRef *const *target = imported ? imported->find(x->s2) : nullptr;
-        if (!target || !types_has(*target, x->s))
-          refuse(cat(m_, {label, ": external reference ", x->s2, ".", x->s,
-                          " is not available; pass the module in `imports`"}));
-        return types_get(*target, x->s);
-      }
-      return type_by_name(x->s);
+      if (const Ty *found = named_type(x)) return found;
+      refuse(cat(m_, {label, ": external reference ", x->s2, ".", x->s,
+                      " is not available; pass the module in `imports`"}));
     }
     if (x && x->k == A::ParameterizedRef) return instantiate(x, label);
     if (x && x->k == A::Constrained) {
@@ -1271,7 +1371,7 @@ class Lowerer : public Obj {
     if (x && (x->k == A::SequenceType || x->k == A::SetType)) {
       Ty *t = run_.pool.make<Ty>(x->k == A::SequenceType ? TK::Sequence : TK::Set, m_);
       t->extensible = components(x->l1, label, false, x->k == A::SequenceType ? A::SequenceType : A::SetType,
-                                 t->comps);
+                                 t->comps, &t->trailing);
       t->name = label;
       return t;
     }
@@ -1291,10 +1391,11 @@ class Lowerer : public Obj {
   }
 
   // `pdv_name`: which of EXTERNAL, EMBEDDED PDV and CHARACTER STRING the type is, under whatever tags; "" for none.
+  // `comps` holds pointers, so equal lists are that type's own components, not a SEQUENCE's that reads like it.
   std::string_view pdv_name(const Ty *t) const {
-    if (!t || t->k != TK::Sequence || t->tags.empty() || t->tags.back().cls != UNIVERSAL) return {};
-    for (const Ty *pdv : {run_.external, run_.embedded_pdv, run_.character_string})
-      if (t->tags.back().number == pdv->tags[0].number && t->comps == pdv->comps) return pdv->name;
+    if (t && t->k == TK::Sequence)
+      for (const Ty *pdv : {run_.external, run_.embedded_pdv, run_.character_string})
+        if (t->comps == pdv->comps) return pdv->name;
     return {};
   }
 
@@ -1309,6 +1410,7 @@ class Lowerer : public Obj {
     for (const LNode *c : given) {
       if (!contents && c && c->k == A::ContentsConstraint) contents = c;
       read = read || !(c && c->k == A::UserConstraint);
+      if (c && c->k == A::Constraint && component_lists_only(c->con)) continue;
       applied.push_back(c && c->k == A::Constraint ? c->con : nullptr);
     }
     std::string_view identified = pdv_name(built);
@@ -1559,7 +1661,7 @@ class Lowerer : public Obj {
         const Table *table = table_for(x, label);
         if (field->f1) {
           Ty *t = run_.pool.make<Ty>(TK::OpenType, m_);
-          t->name = cat(m_, {x->s2, x->s3});
+          t->name = cat(m_, {declared->s, x->s3});  // alike whether or not the reference names the class's module
           t->table = table;
           t->has_field = true;
           t->field = x->s3;
@@ -1622,23 +1724,11 @@ class Lowerer : public Obj {
 
   // `_template`: the parameterized assignment a reference names, and the lowerer of its module.
   TemplateRef template_(const LNode *ref, std::string_view label) {
-    if (!ref->h2)
+    if (!ref->h2 || ref->s2 == node->s)
       if (const LNode *const *p = parameterized.find(ref->s)) return {*p, this};
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k) {
-        std::string_view module_name = imported->key(k);
-        if (ref->h2 && module_name != ref->s2) continue;
-        ModRef *mr = imported->val(k);
-        const LNode *inner = mod_node(mr);
-        if (!inner) continue;
-        if (const LNode *a = first_assignment(inner, A::ParameterizedAssignment, ref->s))
-          return {a, child(module_name, mr)};
-      }
-    if (!ref->h2) {
-      std::pair<const LNode *, Lowerer *> found = imported_assignment(ref->s, A::ParameterizedAssignment);
-      if (found.first) return {found.first, found.second};
-    }
-    refuse(cat(m_, {label, ": ", repr_of(ref->s, m_),
+    Found found = elsewhere(reference(ref), A::ParameterizedAssignment);
+    if (found.first) return {found.first, found.second};
+    refuse(cat(m_, {label, ": ", repr_of(reference(ref), m_),
                     " is referenced with actual parameters but is not a parameterized assignment of this module or "
                     "of a module it imports (X.683 9.2)"}));
   }
@@ -1683,8 +1773,8 @@ class Lowerer : public Obj {
     const LNode *governor = governor_of(tmpl, index);
     bool lower = !dummy.empty() && dummy[0] >= 'a' && dummy[0] <= 'z';
     if (!governor) return used_as_class(tmpl->c1, dummy) ? PK::Class : PK::Type;
-    if (governor->k == A::TypeRef && !governor->h2) {
-      std::string_view other = governor->s;
+    if (governor->k == A::TypeRef) {
+      S other = reference(governor);
       auto at = std::find(tmpl->ss.begin(), tmpl->ss.end(), other);
       if (at != tmpl->ss.end()) {
         PK governed = dummy_kind(tmpl, static_cast<std::size_t>(at - tmpl->ss.begin()));
@@ -1730,8 +1820,8 @@ class Lowerer : public Obj {
     const LNode *const *own = classes.find(name);
     const LNode *found = own ? *own : nullptr;
     if (!found && !in_via(name)) {
-      std::pair<const LNode *, Lowerer *> imp = imported_assignment(name, A::ClassAssignment);
-      if (imp.first) return imp.second->class_home(name, extended(name));
+      Found imp = elsewhere(name, A::ClassAssignment);
+      if (imp.first) return imp.second->class_home(imp.first->s, extended(name));
     }
     if (!found) {
       const LNode *const *p = run_.predefined.find(name);
@@ -1842,12 +1932,13 @@ class Lowerer : public Obj {
       return b;
     }
     if (kind == PK::Class) {
-      bool is_str = actual && (actual->k == A::Name || (actual->k == A::TypeRef && !actual->h2));
-      if (!is_str || !class_(actual->s)) refuse(cat(m_, {where, " must be an information object class (X.683 9.6)"}));
+      bool is_str = actual && (actual->k == A::Name || actual->k == A::TypeRef);
+      S name = is_str ? reference(actual) : S(m_);
+      if (!is_str || !class_(name)) refuse(cat(m_, {where, " must be an information object class (X.683 9.6)"}));
       Binding *b = make_binding(PK::Class);
       b->has_name = true;
-      b->name = actual->s;
-      b->key = cat(m_, {"class:", actual->s});
+      b->name = name;
+      b->key = cat(m_, {"class:", name});
       return b;
     }
     Binding *b = make_binding(kind);
@@ -1873,17 +1964,16 @@ class Lowerer : public Obj {
   // `_object_actual`: the name of the object or object set an actual names or writes in place (X.683 9.6).
   S object_actual(PK kind, const LNode *governor, const LNode *actual, std::string_view where) {
     bool set = kind == PK::ObjectSet, has_class = governor && governor->k == A::TypeRef;
-    std::string_view class_name = has_class ? std::string_view(governor->s) : "";
+    S governed = has_class ? reference(governor) : S(m_);
+    std::string_view class_name = governed;
     const std::string_view *cls = has_class ? &class_name : nullptr;
     if (actual && actual->k == A::BracedActual) return register_inline(kind, actual->s, cls, where);
     if (actual && actual->k == A::ParameterizedRef) return object_instance(actual, where);
     if (!actual || (actual->k != A::Name && actual->k != A::TypeRef))
       refuse(cat(m_, {where, " must be an object or object set (X.683 9.6)"}));
-    S name = spelled(actual);
-    if (set && name != actual->s)  // another module's set, as `{ Module.Set }` names it
-      return register_inline(kind, cat(m_, {"{ ", name, " }"}), cls, where);
+    S name = reference(actual);
     if (!(set ? object_sets.has(name) : objects.has(name)) && !tables_.has(name) && !prebuilt_rows_.has(name) &&
-        !imported_assignment(name, set ? A::ObjectSetAssignment : A::ObjectAssignment).first)
+        !elsewhere(name, set ? A::ObjectSetAssignment : A::ObjectAssignment).first)
       refuse(cat(m_, {where, " must be ", set ? "an object set" : "an object", "; ", repr_of(name, m_),
                       " is not one (X.683 9.6)"}));
     return name;
@@ -1988,9 +2078,11 @@ class Lowerer : public Obj {
         for (const Written &w : written)
           if (w.param == governor->s) held = &w;
         if (held) {
-          if (held->kind == PK::Class) {
+          if (held->kind == PK::Class && held->actual->k == A::TypeRef) {
+            governor = held->actual;
+          } else if (held->kind == PK::Class) {
             LNode *g = lnode(A::TypeRef, run_.pool);
-            g->s = held->actual && held->actual->k == A::TypeRef ? held->actual->s : held->actual->s;
+            g->s = held->actual->s;
             governor = g;
           } else if (held->kind == PK::Type || held->kind == PK::ValueSet) {
             governor = held->held;
@@ -2054,15 +2146,16 @@ class Lowerer : public Obj {
     }
     if (kind == PK::Class) {
       bool is_str = actual && (actual->k == A::Name || actual->k == A::TypeRef);
-      const LNode *found = is_str ? class_(actual->s) : nullptr;
+      S name = is_str ? reference(actual) : S(m_);
+      const LNode *found = is_str ? class_(name) : nullptr;
       if (!found) {
         S shown(m_);
-        if (is_str) put_repr(shown, actual->s);
+        if (is_str) put_repr(shown, name);
         else shown += py_type_name(actual);
         refuse(cat(m_, {label, ": ", shown, " is not an information object class (X.683 9.6)"}));
       }
       pre->cls = found;
-      pre->s2 = cat(m_, {here, ":class:", actual->s});
+      pre->s2 = cat(m_, {here, ":class:", name});
       return pre;
     }
     S name = object_actual(kind, governor, actual, where);
@@ -2389,7 +2482,7 @@ class Lowerer : public Obj {
     if (const Table *const *t = tables_.find(name)) return *t;
     const LNode *const *found = object_sets.find(name);
     if (!found) {
-      std::pair<const LNode *, Lowerer *> imp = imported_assignment(name, A::ObjectSetAssignment);
+      Found imp = elsewhere(name, A::ObjectSetAssignment);
       if (imp.first) {  // an imported set: its table is built in its own module
         const Table *t = imp.second->object_set_table(imp.first->s, label);
         tables_.set(name, t);
@@ -2402,7 +2495,8 @@ class Lowerer : public Obj {
     V<const LNode *> elements(m_);
     bool extensible = set_body(assignment, label, elements);
     Table *placeholder = run_.pool.make<Table>(m_);
-    placeholder->object_class = assignment->s2;
+    std::string_view of_class = std::string_view(assignment->s2).substr(assignment->s2.rfind('.') + 1);
+    placeholder->object_class = of_class;  // without its module
     placeholder->extensible = extensible;
     tables_.set(name, placeholder);
     V<const Row *> rows(m_);
@@ -2425,12 +2519,6 @@ class Lowerer : public Obj {
         extensible = extensible || inner_ext;
         continue;
       }
-      if (is_name && std::string_view(ename).find('.') != std::string_view::npos) {
-        // X.680 14.6: `Module.Name`, an external reference (the parser's `object_reference`)
-        bool inner_ext = external_set_element(ename, label, rows);
-        extensible = extensible || inner_ext;
-        continue;
-      }
       if (is_name) {
         if (const Row *const *pre = prebuilt_rows_.find(ename)) {  // an object lowered in another module
           rows.push_back(*pre);
@@ -2446,12 +2534,12 @@ class Lowerer : public Obj {
         }
         const LNode *const *obj = objects.find(ename);
         if (!obj) {
-          std::pair<const LNode *, Lowerer *> set = imported_assignment(ename, A::ObjectSetAssignment);
+          Found set = elsewhere(ename, A::ObjectSetAssignment);  // `ename` may name its module (X.680 14.6)
           if (set.first) {
             splice(set.second->object_set_table(set.first->s, label));
             continue;
           }
-          std::pair<const LNode *, Lowerer *> o = imported_assignment(ename, A::ObjectAssignment);
+          Found o = elsewhere(ename, A::ObjectAssignment);
           if (o.first) {
             rows.push_back(o.second->row(o.second->settings_of(o.first, label), o.first->s2, label));
             continue;
@@ -2465,7 +2553,7 @@ class Lowerer : public Obj {
       rows.push_back(row(element ? element->l1 : empty_, assignment->s2, label));  // an inline object
     }
     Table *table = run_.pool.make<Table>(m_);
-    table->object_class = assignment->s2;
+    table->object_class = of_class;
     table->rows = std::move(rows);
     table->extensible = extensible;
     tables_.set(name, table);
@@ -2579,38 +2667,6 @@ class Lowerer : public Obj {
     return false;
   }
 
-  // `_external_set_element` (X.680 14.6): the rows an object set gains from `Module.Name`, appended to `rows` -- an
-  // object set of that module spliced in with its marker (X.681 12.5), or one object's row; returns the marker. The
-  // module must be this one or one this module imports from.
-  bool external_set_element(std::string_view element, std::string_view label, V<const Row *> &rows) {
-    std::size_t dot = element.find('.');
-    std::string_view module_name = element.substr(0, dot), name = element.substr(dot + 1);
-    Lowerer *owner = this;
-    const LNode *inner = node;
-    if (module_name != node->s) {
-      ModRef *const *mr = imported ? imported->find(module_name) : nullptr;
-      inner = mr ? mod_node(*mr) : nullptr;
-      if (!inner)
-        refuse(cat(m_, {label, ": external reference ", element,
-                        " names a module this one does not import (X.680 14.6)"}));
-      owner = child(module_name, *mr);
-    }
-    for (const LNode *a : inner->l2) {
-      if (a->s != name) continue;
-      if (a->k == A::ObjectSetAssignment) {
-        const Table *table = owner->object_set_table(name, label);
-        for (const Row *r : table->rows) rows.push_back(r);
-        return table->extensible;
-      }
-      if (a->k == A::ObjectAssignment) {
-        rows.push_back(owner->row(owner->settings_of(a, label), a->s2, label));
-        return false;
-      }
-    }
-    refuse(cat(m_, {label, ": external reference ", element, ": ", module_name, " assigns no object or object set ",
-                    repr_of(name, m_), " (X.680 14.6)"}));
-  }
-
   // `_row`: one row of the associated table, field name -> cell (X.681 13.4 a)).
   const Row *row(const V<LNode *> &settings, std::string_view class_name, std::string_view label) {
     auto [declared, home] = class_home(class_name);
@@ -2722,8 +2778,10 @@ class Lowerer : public Obj {
   // --- component lists ---------------------------------------------------------------------------------------------
 
   // `_components`: a SEQUENCE's, SET's or CHOICE's list, `...` splitting it into root and additions (X.680 25.1),
-  // automatic tags decided on the list as written (25.3), COMPONENTS OF expanded (25.4). Returns `extensible`.
-  bool components(const V<LNode *> &given, std::string_view label, bool choice, A of, V<Comp *> &out_comps) {
+  // automatic tags decided on the list as written (25.3), COMPONENTS OF expanded (25.4). Returns `extensible`, and
+  // in `trailing` how many root components come after a second marker.
+  bool components(const V<LNode *> &given, std::string_view label, bool choice, A of, V<Comp *> &out_comps,
+                  long *trailing = nullptr) {
     V<const LNode *> written(m_);
     for (const LNode *n : given)
       if (n && n->k == A::ComponentNode) written.push_back(n);
@@ -2754,6 +2812,9 @@ class Lowerer : public Obj {
     };
     V<Entry> entries(m_);
     std::pmr::unordered_map<const LNode *, bool> extension_of(m_);
+    // 25.9: automatic tags number the root first, what follows a second marker with it, and the additions after all of
+    // it, so that a later version's addition gives no component a new tag. A bracket takes as many as it holds.
+    long root_tag = 0, added_tag = 0;
     int markers = 0;
     for (const LNode *n : nodes) {
       if (n && n->k == A::ExtensionMarker) {
@@ -2766,6 +2827,8 @@ class Lowerer : public Obj {
       }
       if (n && n->k == A::ComponentNode) {
         extension_of[n] = markers == 1;
+        if (markers != 1) ++added_tag;
+        if (markers == 2 && trailing) ++*trailing;
         entries.push_back(Entry{n, false});
       }
     }
@@ -2783,7 +2846,7 @@ class Lowerer : public Obj {
             c->extension = true;
             if (automatic) {
               c->has_tag = true;
-              c->tag = big_of(position + static_cast<long>(i), m_);
+              c->tag = big_of(added_tag++, m_);
               c->tag_class = CONTEXT;
             }
             out.push_back(c);
@@ -2795,7 +2858,7 @@ class Lowerer : public Obj {
           for (std::size_t i = 0; i < members.size(); ++i) {
             Comp *c = copy_comp(members[i], run_.pool);
             c->has_tag = true;
-            c->tag = big_of(position + static_cast<long>(i), m_);
+            c->tag = big_of(added_tag++, m_);
             c->tag_class = CONTEXT;
             members[i] = c;
           }
@@ -2816,9 +2879,10 @@ class Lowerer : public Obj {
       }
       const LNode *item = entry.item;
       Peeled p = peel_tag(item->c1, run_.pool);
+      long number = extension_of[item] ? added_tag++ : root_tag++;
       if (!p.tagged && automatic) {
         p.tagged = true;
-        p.number = big_of(position, m_);
+        p.number = big_of(number, m_);
         p.mode = 0;
         p.cls = CONTEXT;
       }
@@ -2984,19 +3048,13 @@ class Lowerer : public Obj {
     Lowerer *owner = this;
     S name(x->s, m_);
     const LNode *body = nullptr;
-    if (!x->h2 && assignments.has(name)) {
+    if ((!x->h2 || x->s2 == node->s) && assignments.has(name)) {
       body = *assignments.find(name);
     } else {
-      std::pair<const LNode *, Lowerer *> found{nullptr, nullptr};
-      if (x->h2 && imported && imported->has(x->s2)) {
-        ModRef *mr = *imported->find(x->s2);
-        const LNode *inner = mod_node(mr);
-        if (inner)
-          if (const LNode *ta = last_assignment(inner, A::TypeAssignment, name)) found = {ta->c1, child(x->s2, mr)};
-      }
-      if (!found.second) found = imported_type_assignment(name, nullptr);
-      if (!found.second) refuse(cat(m_, {label, ": COMPONENTS OF ", name, ": no such type is visible"}));
-      body = found.first;
+      Found found = elsewhere(reference(x), A::TypeAssignment);
+      if (!found.first)
+        refuse(cat(m_, {label, ": ", what, " type is needed here, and no type ", reference(x), " is visible"}));
+      body = found.first->c1;
       owner = found.second;
     }
     while (body && (body->k == A::Tagged || body->k == A::Constrained)) body = body->c1;
@@ -3017,35 +3075,6 @@ class Lowerer : public Obj {
     }
     if (!body) refuse(cat(m_, {label, ": ", what, " type is needed here"}));
     return Referenced{body, owner, std::move(name)};
-  }
-
-  // `_imported_type_assignment`: a type assignment an imported module makes or re-exports, with its lowerer.
-  std::pair<const LNode *, Lowerer *> imported_type_assignment(std::string_view name, const V<const LNode *> *via) {
-    V<std::string_view> order(m_);
-    for (const LNode *item : node->l1)
-      if (std::find(item->ss.begin(), item->ss.end(), name) != item->ss.end()) order.push_back(item->s);
-    std::size_t listed = order.size();
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k)
-        if (std::find(order.begin(), order.begin() + static_cast<long>(listed), imported->key(k)) ==
-            order.begin() + static_cast<long>(listed))
-          order.push_back(imported->key(k));
-    for (std::size_t i = 0; i < order.size(); ++i) {
-      ModRef *const *mr = imported ? imported->find(order[i]) : nullptr;
-      const LNode *inner = mr ? mod_node(*mr) : nullptr;
-      if (!inner) continue;
-      if (const LNode *ta = last_assignment(inner, A::TypeAssignment, name)) return {ta->c1, child(order[i], *mr)};
-      bool in_via = via && std::find(via->begin(), via->end(), inner) != via->end();
-      if (i < listed && !in_via) {
-        V<const LNode *> next(m_);
-        if (via)
-          for (const LNode *v : *via) next.push_back(v);
-        next.push_back(inner);
-        std::pair<const LNode *, Lowerer *> found = child(order[i], *mr)->imported_type_assignment(name, &next);
-        if (found.second) return found;
-      }
-    }
-    return {nullptr, nullptr};
   }
 
   // `_pre_lowered_component`: a component this module wrote, lowered here for a list another module includes it in.
@@ -3171,17 +3200,11 @@ class Lowerer : public Obj {
                 if (e.param == x->s) last = &e;
               return last->lowerer->reads_as_choice_or_open(last->actual, *last->outer, seen);
             }
-        if (has_module) {
-          ModRef *const *mr = imported ? imported->find(x->s2) : nullptr;
-          const Ty *found = mr && types_has(*mr, x->s) ? types_get(*mr, x->s) : nullptr;
-          return found && built_choice_or_open(found, seen);
-        }
-        if (Ty **t = types.find(x->s)) return built_choice_or_open(*t, seen);
-        if (!assignments.has(x->s)) {
-          const Ty *found = nullptr;
-          if (imported)
-            for (std::size_t k = 0; k < imported->size() && !found; ++k)
-              if (types_has(imported->val(k), x->s)) found = types_get(imported->val(k), x->s);
+        bool own = !has_module || x->s2 == node->s;
+        if (own)
+          if (Ty **t = types.find(x->s)) return built_choice_or_open(*t, seen);
+        if (!own || !assignments.has(x->s)) {
+          const Ty *found = own ? imported_type(x->s) : named_type(x);
           return found && built_choice_or_open(found, seen);
         }
         for (const SeenKey &s : seen)
@@ -3412,42 +3435,11 @@ class Lowerer : public Obj {
     return copy->l1;
   }
 
-  // `_imported_assignment`: an assignment of `kind` another module makes and this one imports, with its lowerer,
-  // following a module that only re-exports the name (X.680 13.13).
-  std::pair<const LNode *, Lowerer *> imported_assignment(std::string_view name, A kind,
-                                                         const V<const LNode *> *via = nullptr) {
-    V<std::string_view> order(m_);
-    for (const LNode *item : node->l1)
-      if (std::find(item->ss.begin(), item->ss.end(), name) != item->ss.end()) order.push_back(item->s);
-    std::size_t listed = order.size();
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k)
-        if (std::find(order.begin(), order.begin() + static_cast<long>(listed), imported->key(k)) ==
-            order.begin() + static_cast<long>(listed))
-          order.push_back(imported->key(k));
-    for (std::size_t i = 0; i < order.size(); ++i) {
-      ModRef *const *mr = imported ? imported->find(order[i]) : nullptr;
-      const LNode *inner = mr ? mod_node(*mr) : nullptr;
-      if (!inner) continue;
-      if (const LNode *a = first_assignment(inner, kind, name)) return {a, child(order[i], *mr)};
-      bool in_via = via && std::find(via->begin(), via->end(), inner) != via->end();
-      if (i < listed && !in_via) {
-        V<const LNode *> next(m_);
-        if (via)
-          for (const LNode *v : *via) next.push_back(v);
-        next.push_back(inner);
-        std::pair<const LNode *, Lowerer *> found = child(order[i], *mr)->imported_assignment(name, kind, &next);
-        if (found.first) return found;
-      }
-    }
-    return {nullptr, nullptr};
-  }
-
   // `_object_named`: an information object by name, with the lowerer of the module that assigned it.
   std::pair<const LNode *, Lowerer *> object_named(std::string_view name, std::string_view label) {
     if (const LNode *const *o = objects.find(name)) return {*o, this};
-    std::pair<const LNode *, Lowerer *> elsewhere = imported_assignment(name, A::ObjectAssignment);
-    if (elsewhere.first) return elsewhere;
+    Found found = elsewhere(name, A::ObjectAssignment);
+    if (found.first) return found;
     refuse(cat(m_, {label, ": ", repr_of(name, m_), " is not an information object (X.681 15)"}));
   }
 
@@ -3666,16 +3658,15 @@ class Lowerer : public Obj {
     return out;
   }
 
-  // `_defined_value`: what a valuereference assigned here or in an imported module denotes; nullptr when none.
+  // `_defined_value`: what a valuereference denotes, lowered in the module that assigns it; nullptr when none.
   const Val *defined_value(std::string_view name) {
-    if (const LNode *a = last_assignment(node, A::ValueAssignment, name)) return assigned_value(a, name);
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k) {
-        const LNode *inner = mod_node(imported->val(k));
-        const LNode *found = inner ? last_assignment(inner, A::ValueAssignment, name) : nullptr;
-        if (found) return child(imported->key(k), imported->val(k))->assigned_value(found, name);
-      }
-    return nullptr;
+    Found found = value_named(name);
+    return found.first ? found.second->assigned_value(found.first, name) : nullptr;
+  }
+  // `_value_named`: the value assignment a reference names, with the lowerer of the module that makes it.
+  Found value_named(std::string_view name) {
+    if (const LNode *a = assigned(node, A::ValueAssignment, name)) return {a, this};
+    return elsewhere(name, A::ValueAssignment);
   }
 
   // `_assigned_value` (X.680 16.2): a value assignment's value, read against the type IT was assigned.
@@ -3753,13 +3744,8 @@ class Lowerer : public Obj {
       v->s = *n;
       return v;
     }
-    if (const LNode *a = last_assignment(node, A::ValueAssignment, name)) return assigned_value(a, label);
-    if (imported)
-      for (std::size_t k = 0; k < imported->size(); ++k) {
-        const LNode *inner = mod_node(imported->val(k));
-        const LNode *found = inner ? last_assignment(inner, A::ValueAssignment, name) : nullptr;
-        if (found) return child(imported->key(k), imported->val(k))->assigned_value(found, label);
-      }
+    Found found = value_named(name);  // lowered in ITS module: its names, its enumerations
+    if (found.first) return found.second->assigned_value(found.first, label);
     refuse(cat(m_, {label, ": ", what, " ", repr_of(name, m_), what == "DEFAULT" ? " is" : ", which is",
                     " neither an enumeration item of ", ty_name(built, m_),
                     " nor a value assigned in this module or one it imports"}));
@@ -3792,19 +3778,15 @@ class Lowerer : public Obj {
   }
   // `_exported_type`: `name` as `module` offers it, its own or one it imports and so re-exports.
   const Ty *exported_type(ModRef *module, std::string_view name, V<const ModRef *> &via) {
+    if (!module || std::find(via.begin(), via.end(), module) != via.end()) return nullptr;
     if (types_has(module, name)) return types_get(module, name);
     const LNode *n = mod_node(module);
-    if (!n || std::find(via.begin(), via.end(), module) != via.end()) return nullptr;
-    for (const LNode *item : n->l1) {
-      if (std::find(item->ss.begin(), item->ss.end(), name) == item->ss.end()) continue;
-      Env *env = mod_imports(module);
-      ModRef *const *source = env ? env->find(item->s) : nullptr;
-      if (source) {
-        via.push_back(module);
-        return exported_type(*source, name, via);
-      }
-    }
-    return nullptr;
+    V<std::string_view> from = n ? sources(n, name) : V<std::string_view>(m_);
+    if (from.size() != 1) return nullptr;  // none, or two: X.680 13 lets a module pass on neither of those
+    via.push_back(module);
+    Env *env = mod_imports(module);
+    ModRef *const *next = env ? env->find(from[0]) : nullptr;
+    return exported_type(next ? *next : nullptr, name, via);
   }
 
   // --- `_substitute`: every dummy reference replaced by what its binding denotes (X.683 9.7) -------------------------

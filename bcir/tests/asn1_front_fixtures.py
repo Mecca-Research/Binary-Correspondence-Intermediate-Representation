@@ -38,6 +38,36 @@ CONSTRUCTS = (
     ),
     ("a signed zero is no number", H + "X ::= ENUMERATED { a(-0), b }\nEND"),
     (
+        "names of other modules",
+        "M DEFINITIONS ::= BEGIN\nIMPORTS Ty, CLS, ob FROM N;\nA ::= SEQUENCE { a N.Ty DEFAULT 5, b [1] N.Ty }\n"
+        "B ::= INTEGER (N.top | N.low..N.top | 0..N.top)\nC ::= OCTET STRING (SIZE (N.top))\n"
+        "D ::= INTEGER (N.Ty)\nE ::= N.P { N.Ty, INTEGER }\nF ::= P { N.top, N.Ty, n }\n"
+        "G ::= SEQUENCE { i N.CLS.&id ({N.Os}), t N.CLS.&Type ({N.Os}{@i}), u CLS.&Type }\n"
+        "H1 ::= N.CLS.&id\nv INTEGER ::= N.top\nw N.Ty ::= N.top\nx Ch ::= a : N.top\ny Se ::= { a N.top, b 3 }\n"
+        "z So ::= { N.top, 3, N.low }\no OBJECT IDENTIFIER ::= { N.oid 5 N.arc }\np INTEGER ::= N.ob.&id\n"
+        "q INTEGER ::= N.ob.&in.&id\nob2 N.CLS ::= { ID 5 TYPE N.Ty }\nS N.CLS ::= { N.ob | ob2, ..., N.Os }\n"
+        "S2 CLS ::= { N.PSet { N.ob } | PSet { ob2 }, ... }\nVs INTEGER ::= { N.top | 1 }\n"
+        "J ::= SEQUENCE { COMPONENTS OF N.Se }\nK ::= a < N.Ch\nEND",
+    ),
+    (
+        "another module's class before its object",
+        H + "a N.CLS ::= { ID 1 }\nB N.CLS ::= { a }\nEND",
+    ),
+    ("another module's type before a value", H + "a N.Cls ::= { id 1 }\nB N.Cls ::= { a }\nEND"),
+    ("an object's field where a value is read", H + "T ::= INTEGER (0..ob.&id)\nEND"),
+    ("another module's object's field there", H + "T ::= INTEGER (0..N.ob.&id)\nEND"),
+    ("a type assigned twice", H + "T ::= NULL\nU ::= T\nT ::= BOOLEAN\nEND"),
+    ("a value assigned twice", H + "v INTEGER ::= 1\nT ::= NULL\nv INTEGER ::= 1\nEND"),
+    ("a template and a type of one name", H + "T {X} ::= SEQUENCE { x X }\nT ::= NULL\nEND"),
+    (
+        "a class and an object set of one name",
+        H + "T ::= CLASS { &id INTEGER }\nT T ::= { { &id 1 } }\nEND",
+    ),
+    (
+        "a parameterized value set and class alias",
+        H + "P {INTEGER:n} INTEGER ::= { 1 | n }\nQ {X} ::= TYPE-IDENTIFIER\nEND",
+    ),
+    (
         "real numbers",
         H + "a REAL ::= 1.5\nb REAL ::= -1.5E3\nc REAL ::= 2E-3\nd REAL ::= -0\ne REAL ::= 1.\n"
         "f REAL ::= 00.50e10\ng REAL ::= -3\nh REAL ::= PLUS-INFINITY\ni REAL ::= MINUS-INFINITY\n"
@@ -179,6 +209,28 @@ CONSTRUCTS = (
         H + "T ::= SEQUENCE { a INTEGER, b BOOLEAN } (WITH COMPONENTS { ..., a (1) })\n"
         "U ::= OCTET STRING (CONTAINING INTEGER ENCODED BY { 2 1 1 })\nV ::= OCTET STRING (ENCODED BY der)\n"
         "W ::= INTEGER (INCLUDES Other)\nX ::= INTEGER (Other)\nY ::= INTEGER (1 | CONTAINING INTEGER)\nEND",
+    ),
+    (
+        "an EMBEDDED PDV's identification fixed",
+        H
+        + "T ::= EMBEDDED PDV (WITH COMPONENTS { ..., identification (WITH COMPONENTS { fixed }) })\nEND",
+    ),
+    (
+        "a CHARACTER STRING's under an implicit tag",
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nT ::= [1] CHARACTER STRING (WITH COMPONENTS { ... })\nEND",
+    ),
+    (
+        "a tagged one's by reference",
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nPdv ::= [1] EMBEDDED PDV\nT ::= SEQUENCE OF Pdv "
+        "(WITH COMPONENTS { ..., data-value ABSENT } | WITH COMPONENTS { ... })\nEND",
+    ),
+    (
+        "component lists that say nothing about an encoding",
+        "M DEFINITIONS IMPLICIT TAGS ::= BEGIN\nA ::= [2] EXTERNAL (WITH COMPONENTS { ... })\n"
+        "B Se ::= { WITH COMPONENTS { ... }, ..., WITH COMPONENTS { a (1) } }\nC ::= SEQUENCE { a INTEGER (0..9), "
+        "c C (ALL EXCEPT WITH COMPONENTS { ... }) OPTIONAL }\nSe ::= SEQUENCE { a INTEGER, ... }\n"
+        "D ::= SEQUENCE SIZE (1..4) (WITH COMPONENTS { ... }) OF Se\nE ::= REAL (WITH COMPONENTS { ..., base (2) })\n"
+        "F ::= [1] EMBEDDED PDV (CONSTRAINED BY { -- a comment -- })\nEND",
     ),
     (
         "SEQUENCE OF and SET OF with sizes and names",

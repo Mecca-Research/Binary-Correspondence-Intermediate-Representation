@@ -16,6 +16,7 @@ the refusals are reached too.
 from __future__ import annotations
 
 import random
+import re
 
 from bcir.frontends.asn1.corpus import Module
 
@@ -415,7 +416,12 @@ class LowerGen:
             if (
                 self.oops()
             ):  # a constraint on one can fix its identification (X.691 28.1), and is refused
-                text += self.rng.choice([" (WITH COMPONENTS { ..., data-value ABSENT })", " (5)"])
+                fixed = "WITH COMPONENTS { ..., identification (WITH COMPONENTS { fixed }) }"
+                text += self.rng.choice(
+                    [f" ({fixed})", f" ({fixed} | {fixed})", f" (ALL EXCEPT {fixed})", " (5)"]
+                )
+                if self.chance(0.5):
+                    text = f"[{self.rng.randint(0, 9)}] {text}"
             elif self.chance(0.2):
                 text += " (CONSTRAINED BY { -- words -- })"
             held = "opaque" if base == "EXTERNAL" else "embedded"
@@ -983,6 +989,223 @@ CLASS_HOME_CYCLE = (
 )
 
 
+#: What a module offers, spelled for one `name`: K's and N's assign the same names to different things, so which of
+#: them a reference in M denotes shows in what M's type T is. Their classes' WITH SYNTAX swap two fields' words.
+_OFFERED = """Ty{name} ::= NULL
+Ty ::= INTEGER (0..{n})
+Ch ::= CHOICE {{ from{name} INTEGER (0..{n}) }}
+Se ::= SEQUENCE {{ from{name} INTEGER }}
+P {{X}} ::= SEQUENCE {{ from{name} X }}
+Pv {{INTEGER:n}} ::= INTEGER (0..n | {n}00)
+Pc {{CL}} ::= SEQUENCE {{ from{name} CL.&id }}
+top INTEGER ::= {n}
+oid OBJECT IDENTIFIER ::= {{ 1 2 {n} }}
+En ::= ENUMERATED {{ red({n}), green(1) }}
+Nn ::= INTEGER {{ most({n}) }}
+CLS ::= CLASS {{ &id INTEGER (0..{n}00) UNIQUE, &other INTEGER, &Type }} WITH SYNTAX {{ ID {fields} TYPE &Type }}
+ob CLS ::= {{ ID {n} CODE {m} TYPE BOOLEAN }}
+Os CLS ::= {{ ob, ... }}
+PSet {{CLS:one}} CLS ::= {{ one, ... }}
+"""
+_OFFERS = {
+    "K": _OFFERED.format(name="K", n=3, m=4, fields="&other CODE &id"),
+    "N": _OFFERED.format(name="N", n=7, m=8, fields="&id CODE &other"),
+}
+
+#: The names of another module's a body uses, and the body: every kind of name, everywhere one can stand.
+IMPORT_BODIES = (
+    ("Ty", "T ::= Ty"),
+    ("Ty", "T ::= SEQUENCE { a [0] Ty DEFAULT 2 }"),
+    ("Ty", "T ::= INTEGER (Ty)"),
+    ("Ty", "T ::= INTEGER (INCLUDES Ty | 20)"),
+    ("Ty", "T ::= SEQUENCE (SIZE (Ty)) OF NULL"),
+    ("Ty", "Q {X} ::= SEQUENCE { q X }\nT ::= Q {Ty}"),
+    ("Ty", "Q {INTEGER:Vs} ::= INTEGER (Vs)\nT ::= Q {Ty}"),
+    ("Ty", "Q {INTEGER:Vs} ::= INTEGER (Vs)\nT ::= Q {{Ty}}"),
+    ("Ch", "T ::= SEQUENCE { a [0] Ch, b Ch OPTIONAL }"),
+    ("Ch", "T ::= from# < Ch"),
+    ("Se", "T ::= SEQUENCE { COMPONENTS OF Se }"),
+    ("Se", "T ::= SEQUENCE { s Se DEFAULT { from# 2 } }"),
+    ("P", "T ::= P { NULL }"),
+    ("Pv", "T ::= Pv { 5 }"),
+    ("Pv, top", "T ::= Pv { top }"),
+    ("Pc, CLS", "T ::= Pc { CLS }"),
+    ("CLS", "Q {CL} ::= SEQUENCE { q CL.&id }\nT ::= Q { CLS }"),
+    ("top", "T ::= INTEGER (0..top)"),
+    ("top", "T ::= INTEGER (top | top..12)"),
+    ("top", "T INTEGER ::= { top | 1 }"),
+    ("top", "T ::= OCTET STRING (SIZE (top))"),
+    ("top", "T ::= SEQUENCE { a INTEGER DEFAULT top }"),
+    ("top", "T ::= SEQUENCE { c CHOICE { a INTEGER } DEFAULT a : top }"),
+    ("top", "T ::= SEQUENCE { c SEQUENCE OF INTEGER DEFAULT { top, 2, top } }"),
+    ("top", "T ::= SEQUENCE { c SEQUENCE { a INTEGER } DEFAULT { a top } }"),
+    ("oid", "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT oid }"),
+    ("oid", "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { oid 9 } }"),
+    ("En", "T ::= SEQUENCE { a En DEFAULT red }"),
+    ("Nn", "T ::= SEQUENCE { a Nn DEFAULT most }"),
+    ("CLS", "mine CLS ::= { ID 5 CODE 6 TYPE NULL }\nT ::= SEQUENCE { i CLS.&id ({mine}) }"),
+    (
+        "CLS, ob",
+        "Mine CLS ::= { ob | { ID 5 CODE 6 TYPE NULL } }\nT ::= SEQUENCE { i CLS.&id ({Mine}), t CLS.&Type ({Mine}{@i}) }",
+    ),
+    ("CLS, Os", "T ::= SEQUENCE { i CLS.&id ({Os}), t CLS.&Type ({Os}{@i}) }"),
+    (
+        "CLS, Os",
+        "Mine CLS ::= { Os | { ID 5 CODE 6 TYPE NULL } }\nT ::= SEQUENCE { t CLS.&Type ({Mine}) }",
+    ),
+    ("CLS, Os", "Q {CLS:Set} ::= SEQUENCE { t CLS.&Type ({Set}) }\nT ::= Q {Os}"),
+    ("CLS, ob", "Q {CLS:Set} ::= SEQUENCE { t CLS.&Type ({Set}) }\nT ::= Q {{ob}}"),
+    ("CLS, ob", "Q {CLS:one} ::= SEQUENCE { a INTEGER DEFAULT one.&id }\nT ::= Q {ob}"),
+    ("CLS, ob, PSet", "Mine CLS ::= { PSet {ob}, ... }\nT ::= SEQUENCE { t CLS.&Type ({Mine}) }"),
+    ("ob", "five INTEGER ::= ob.&id\nT ::= INTEGER (0..five)"),
+)
+
+#: Modules a name of which means nothing, or more than one thing: what M imports, M's body, and the refusal's words.
+IMPORT_REFUSALS = (
+    (
+        "Ty FROM K Ty FROM N",
+        "T ::= Ty",
+        "'Ty' is imported from K and from N; write it with its module, as K.Ty",
+    ),
+    ("top FROM K top FROM N", "T ::= INTEGER (0..top)", "'top' is imported from K and from N"),
+    (
+        "CLS FROM K CLS FROM N",
+        "T ::= SEQUENCE { i CLS.&id }",
+        "'CLS' is imported from K and from N",
+    ),
+    ("P FROM K P FROM N", "T ::= P { NULL }", "'P' is imported from K and from N"),
+    ("TyK FROM K TyN FROM N", "T ::= Ty", "'Ty' is not imported, and K and N each assign one"),
+    (
+        "TyK FROM K TyN FROM N",
+        "T ::= INTEGER (0..top)",
+        "'top' is not imported, and K and N each assign one",
+    ),
+    (
+        "TyK FROM K TyN FROM N",
+        "T ::= P { NULL }",
+        "'P' is not imported, and K and N each assign one",
+    ),
+    ("", "T ::= TyK", "type 'TyK' is referenced but never assigned"),  # K is in the same file
+    (
+        "TyN FROM N",
+        "T ::= SEQUENCE { a TyK, b TyN }",
+        "type 'TyK' is referenced but never assigned",
+    ),
+    ("TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
+    ("Ty FROM K TyK FROM N", "T ::= TyK", "type 'TyK' is imported from N, which does not offer it"),
+    ("Ty FROM Gone", "T ::= Ty", "type 'Ty' is imported from Gone, which is not available"),
+    ("Ty FROM K", "T ::= Gone.Ty", "external reference Gone.Ty is not available"),
+    ("Ty FROM K", "T ::= K.Gone", "external reference K.Gone is not available"),
+    ("Ty FROM K", "T ::= M.Gone", "type 'Gone' is referenced but never assigned"),
+    ("Ty FROM K", "T ::= SEQUENCE { COMPONENTS OF K.Gone }", "no type K.Gone is visible"),
+    (
+        "Ty FROM K",
+        "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { K.gone 9 } }",
+        "arc 'K.gone' names no value",
+    ),
+    ("Ty FROM K", "T ::= SEQUENCE { a INTEGER DEFAULT K.gone }", "DEFAULT 'K.gone' is neither"),
+    ("Ty FROM K", "T ::= K.Gone { NULL }", "'K.Gone' is referenced with actual parameters"),
+    (
+        "CLS FROM K",
+        "S CLS ::= { K.gone }\nT ::= SEQUENCE { t CLS.&Type ({S}) }",
+        "references 'K.gone', which is neither",
+    ),
+    ("Ty FROM K", "T ::= NULL\nT ::= BOOLEAN", "T is assigned twice in this module"),
+    (
+        "Ty FROM K",
+        "a INTEGER ::= 1\nT ::= NULL\na INTEGER ::= 2",
+        "a is assigned twice in this module",
+    ),
+    (
+        "CLS FROM K",
+        "T CLS ::= { ID 1 CODE 2 TYPE NULL }\nT ::= NULL",
+        "T is assigned twice in this module",
+    ),
+    ("Ty FROM K", "T {X} ::= SEQUENCE { x X }\nT ::= NULL", "T is assigned twice in this module"),
+    ("Ty, top FROM Both", "T ::= Ty", "type 'Ty' is imported from Both, which does not offer it"),
+    ("Ty, top FROM Both", "T ::= INTEGER (0..top)", "'top'"),
+)
+#: A module that imports the same names from two others: X.680 13 lets it pass on neither of them.
+_BOTH = "Both DEFINITIONS ::= BEGIN\nIMPORTS Ty, top FROM K Ty, top FROM N;\nB ::= NULL\nEND\n"
+
+
+def offering(name: str, offers: str | None = None) -> Module:
+    """The module `name` with what `offers`, K or N (by default `name`), assigns."""
+    return Module(
+        "s", name, f"{name} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{_OFFERS[offers or name]}END\n"
+    )
+
+
+def importing(imports: str, body: str, offers: str = "") -> Module:
+    """M, with `imports` in its IMPORTS and what `offers`, K or N, assigns before its `body`."""
+    head = f"IMPORTS {imports};\n" if imports else ""
+    own = _OFFERS[offers] if offers else ""
+    return Module("s", "M", f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{head}{own}{body}\nEND\n")
+
+
+def qualified(names: str, body: str, module: str) -> str:
+    """`body` with each of `names`, comma-separated, written `module.name`."""
+    any_of = "|".join(names.split(", "))
+    return re.sub(rf"(?<![\w&])(?<!\w\.)({any_of})(?!\w)", rf"{module}.\1", body)
+
+
+def import_forms(names: str, body: str, module: str) -> list[tuple[str, list[Module]]]:
+    """The ways M can mean `module`'s `names` in `body`, where the other of K and N assigns them too. The first has
+    `module` alone in its reach, so nothing else can be meant: every later one is the same module M."""
+    body, other = body.replace("#", module), "N" if module == "K" else "K"
+    both = [offering("K"), offering("N")]
+    listed = importing(f"Ty{other} FROM {other} {names} FROM {module}", body)
+    external = importing("TyK FROM K TyN FROM N", qualified(names, body, module))
+    passed = Module(
+        "s", "Via", f"Via DEFINITIONS ::= BEGIN\nIMPORTS {names} FROM {module};\nV ::= NULL\nEND\n"
+    )
+    return [
+        ("alone", [offering(module), importing(f"{names} FROM {module}", body)]),
+        ("listed", [*both, listed]),
+        ("listed, the other order", [*both[::-1], listed]),
+        ("external", [*both, external]),
+        ("unlisted, in one imported module", [*both, importing(f"Ty{module} FROM {module}", body)]),
+        (
+            "listed and external",
+            [*both, importing(f"{names} FROM K {names} FROM N", qualified(names, body, module))],
+        ),
+        ("passed on", [*both, passed, importing(f"Ty{other} FROM {other} {names} FROM Via", body)]),
+        (
+            "passed on, external",
+            [
+                *both,
+                passed,
+                importing(
+                    "V FROM Via", qualified(names, body, module).replace(f"{module}.", "Via.")
+                ),
+            ],
+        ),
+        ("its own", [offering(other), importing(f"Ty{other} FROM {other}", body, module)]),
+        (
+            "its own, external",
+            [offering(other), importing("", qualified(names, body, "M"), module)],
+        ),
+        (
+            "its own and imported",
+            [offering(other), importing(f"{names} FROM {other}", body, module)],
+        ),
+    ]
+
+
+def import_sets() -> list[list[Module]]:
+    """Every form of every body, meaning K's names and N's by turns, and every refusal, as sets of modules."""
+    out = [
+        mods
+        for k, (names, body) in enumerate(IMPORT_BODIES)
+        for _, mods in import_forms(names, body, "KN"[k % 2])
+    ]
+    return out + [refused_import(imports, body) for imports, body, _ in IMPORT_REFUSALS]
+
+
+def refused_import(imports: str, body: str) -> list[Module]:
+    return [offering("K"), offering("N"), Module("s", "Both", _BOTH), importing(imports, body)]
+
+
 def modules(count: int, seed: int) -> list[tuple[str, str]]:
     """`count` single modules, each about a dozen assignments."""
     rng = random.Random(seed)
@@ -1009,11 +1232,13 @@ def module_sets(count: int, seed: int) -> list[list[Module]]:
                 for nm, kd in zip(ns, ks):
                     if nm not in g.types:
                         g.same(nm, nm, gens[names.index(mod)])
+                    if rng.random() < 0.3:  # written with its module, a namesake here or not
+                        g.same(nm, f"{mod}.{nm}", gens[names.index(mod)])
             g.text(rng.randint(3, 10))
             mine = [
                 t
                 for t, kd in g.types.items()
-                if t[0] != "#" and not any(t in ns for _, ns, _ in sources)
+                if t[0] != "#" and "." not in t and not any(t in ns for _, ns, _ in sources)
             ]
             kinds = [g.types[t] for t in mine]
             made.append((names[j], mine, kinds))

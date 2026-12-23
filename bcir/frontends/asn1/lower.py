@@ -28,6 +28,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import hashlib
+import itertools
 import json
 import math
 from collections.abc import Mapping
@@ -337,8 +338,12 @@ class Lowerer:
                 if number is None:
                     raise Asn1SemanticError(
                         f"module {self.node.name}: object identifier arc {arc.name!a} "
-                        f"has no number and is not a well-known arc name; write it as "
-                        f"{arc.name}(n)"
+                        + (
+                            "names no value"
+                            if "." in arc.name
+                            else f"has no number and is not a well-known arc name; write it as "
+                            f"{arc.name}(n)"
+                        )
                     )
                 arcs.append(number)
             else:
@@ -356,9 +361,13 @@ class Lowerer:
             found = self._imported_type(name)
             if found is not None:
                 return found
+            source = self._source(name)
             raise Asn1SemanticError(
                 f"module {self.node.name}: type {name!a} is referenced but never "
                 f"assigned, and no IMPORTS provides it"
+                if source is None
+                else f"module {self.node.name}: type {name!a} is imported from {source}, which "
+                + ("does not offer it" if source in self.imported else "is not available")
             )
         self._in_progress.add(name)
         self._building.append((name, name))
@@ -373,20 +382,94 @@ class Lowerer:
         self.types[name] = built
         return built
 
+    # --- names of other modules (X.680 13) -----------------------------------------------
+
+    def _source(self, name: str) -> str | None:
+        """The module IMPORTS lists `name` from, None where it lists it from none. A name two
+        modules' lists share means neither by itself: it is written with its module."""
+        sources = _sources(self.node, name)
+        if len(sources) > 1:
+            raise Asn1SemanticError(
+                f"module {self.node.name}: {name!a} is imported from {' and from '.join(sources)}; "
+                f"write it with its module, as {sources[0]}.{name} (X.680 13)"
+            )
+        return sources[0] if sources else None
+
+    def _named_modules(self) -> list[tuple[str, object]]:
+        """The modules IMPORTS takes something from, in its order: where a name it does not list may
+        still come from. A module it does not mention is out of reach, whatever file it is in."""
+        named = dict.fromkeys(item.module for item in self.node.imports)
+        return [(name, self.imported[name]) for name in named if name in self.imported]
+
+    def _only(self, name: str, found: dict):
+        """The one thing the imported modules assign under `name`, which IMPORTS does not list:
+        `found` by module. Two that differ are not chosen between."""
+        if len(found) > 1:
+            raise Asn1SemanticError(
+                f"module {self.node.name}: {name!a} is not imported, and {' and '.join(found)} "
+                f"each assign one; name its module in IMPORTS"
+            )
+        return next(iter(found.values()), None)
+
     def _imported_type(self, name: str):
-        """A type this module imports: from the module its IMPORTS names for it, following that
-        module's own imports when it only re-exports the name (X.680 13.13 lets a module export
-        what it imports -- RFC 5912's PKIX1Explicit-2009 passes ORAddress on), then, for a
-        name no IMPORTS lists, from any imported module that defines it."""
-        for item in self.node.imports:
-            if name in item.symbols and item.module in self.imported:
-                found = _exported_type(self.imported[item.module], name, ())
-                if found is not None:
-                    return found
-        for module in self.imported.values():
-            if name in module.types:
-                return module.types[name]
-        return None
+        """The type `name`, which this module does not assign, denotes: the one its module offers
+        when IMPORTS lists it (`_exported_type`), else the one an imported module assigns
+        (RFC 6960's OCSP-2013-08 uses CRLReason and never imports it). None when there is none."""
+        source = self._source(name)
+        if source is not None:
+            return _exported_type(self.imported.get(source), name)
+        only = self._only(name, {key: m for key, m in self._named_modules() if name in m.types})
+        return None if only is None else only.types[name]
+
+    def _named_type(self, node: ast.TypeRef):
+        """The type a reference denotes, None when its module offers none of that name."""
+        if node.module is None or node.module == self.node.name:
+            return self._type_by_name(node.name)
+        return _exported_type(self.imported.get(node.module), node.name)
+
+    def _imported_assignment(self, name: str, kind):
+        """The assignment of `kind` that `name`, which this module does not assign, denotes, with
+        the lowerer of the module that makes it: from the module IMPORTS lists it from, else from
+        the one imported module that makes one. None when no module does."""
+        source = self._source(name)
+        if source is not None:
+            return self._offered(source, name, kind)
+        found = {}
+        for module_name, imported in self._named_modules():
+            made = _assigned(getattr(imported, "node", None), name, kind)
+            if made is not None:
+                found[module_name] = (made, module_name, imported)
+        only = self._only(name, found)
+        return None if only is None else (only[0], self._child(*only[1:]))
+
+    def _offered(self, module_name: str, name: str, kind, via: tuple = ()):
+        """The assignment of `kind` a module offers under `name`, with its lowerer: one it makes, or
+        one it imports from one module, and so passes on (RFC 5912's PKIX1Explicit-2009 passes
+        ORAddress on). `_exported_type` asks the same of a type."""
+        imported = self.imported.get(module_name)
+        inner = getattr(imported, "node", None)
+        if inner is None or id(inner) in via:
+            return None
+        made = _assigned(inner, name, kind)
+        if made is not None:
+            return made, self._child(module_name, imported)
+        sources = _sources(inner, name)
+        if len(sources) != 1:
+            return None
+        return self._child(module_name, imported)._offered(
+            sources[0], name, kind, via + (id(inner),)
+        )
+
+    def _elsewhere(self, name: str, kind):
+        """`_imported_assignment` for a reference as written: `Module.name` is what that module
+        offers, or this module's own when it names this one."""
+        module_name, dot, plain = name.rpartition(".")
+        if not dot:
+            return self._imported_assignment(name, kind)
+        if module_name != self.node.name:
+            return self._offered(module_name, plain, kind)
+        made = _assigned(self.node, plain, kind)
+        return (made, self) if made is not None else self._imported_assignment(plain, kind)
 
     def _forward(self, key: str, registry: dict, name: str) -> _Forward:
         """A reference to the type or instance `key`, still being built: it closes the
@@ -412,15 +495,13 @@ class Lowerer:
             cls, number, explicit = node.tag
             return self._with_tag(node.payload, cls, number, explicit)
         if isinstance(node, ast.TypeRef):
-            if node.module is not None:
-                target = self.imported.get(node.module)
-                if target is None or node.name not in target.types:
-                    raise Asn1SemanticError(
-                        f"{label}: external reference {node.module}.{node.name} is not "
-                        f"available; pass the module in `imports`"
-                    )
-                return target.types[node.name]
-            return self._type_by_name(node.name)
+            found = self._named_type(node)
+            if found is None:
+                raise Asn1SemanticError(
+                    f"{label}: external reference {node.module}.{node.name} is not "
+                    f"available; pass the module in `imports`"
+                )
+            return found
 
         if isinstance(node, ast.ParameterizedRef):
             return self._instantiate(node, label)
@@ -457,18 +538,18 @@ class Lowerer:
             return SetOf(element, f"SET OF {_render_name(node.element)}")
 
         if isinstance(node, ast.SequenceType):
-            comps, ext = self._components(node.components, label, of=ast.SequenceType)
-            return Sequence(comps, label, ext)
+            comps, ext, trailing = self._components(node.components, label, of=ast.SequenceType)
+            return Sequence(comps, label, ext, trailing=trailing)
 
         if isinstance(node, ast.SetType):
-            comps, ext = self._components(node.components, label, of=ast.SetType)
-            return Set(comps, label, ext)
+            comps, ext, trailing = self._components(node.components, label, of=ast.SetType)
+            return Set(comps, label, ext, trailing=trailing)
 
         if isinstance(node, ast.SelectionType):
             return self._selection(node, label)
 
         if isinstance(node, ast.ChoiceType):
-            alts, ext = self._components(node.alternatives, label, choice=True)
+            alts, ext, _ = self._components(node.alternatives, label, choice=True)
             built = _refusing(lambda: Choice(alts, label, ext))
             if not built.tags_checked:  # a recursive alternative: decided once the module is
                 self._deferred_choices.append(built)
@@ -487,6 +568,7 @@ class Lowerer:
         """
         from bcir.asn1.constraints import (
             closed_ends,
+            component_lists_only,
             outside_root,
             require_satisfiable,
             serial,
@@ -513,6 +595,7 @@ class Lowerer:
             if isinstance(c, (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode))
             else c
             for c in applied
+            if not component_lists_only(c)
         ]
         if contents:
             spec = contents[0]
@@ -719,7 +802,8 @@ class Lowerer:
                 if field.is_type_field:
                     governing, columns = self._governing(node, declared, label)
                     return OpenType(
-                        f"{node.object_class}{node.field}",
+                        f"{declared.name}{node.field}",  # named alike whether or not the
+                        # reference names the class's module
                         table=table,
                         field=node.field,
                         governing=governing,
@@ -781,26 +865,13 @@ class Lowerer:
 
     def _template(self, node: ast.ParameterizedRef, label: str):
         """The parameterized assignment a reference names, and the lowerer of its module."""
-        if node.module is None and node.name in self.parameterized:
+        if node.module in (None, self.node.name) and node.name in self.parameterized:
             return self.parameterized[node.name], self
-        for module_name, imported in self.imported.items():
-            if node.module is not None and module_name != node.module:
-                continue
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                continue
-            for assignment in inner.assignments:
-                if (
-                    isinstance(assignment, ast.ParameterizedAssignment)
-                    and assignment.name == node.name
-                ):
-                    return assignment, self._child(module_name, imported)
-        if node.module is None:  # a template an imported module only re-exports (X.680 13.13)
-            found = self._imported_assignment(node.name, ast.ParameterizedAssignment)
-            if found is not None:
-                return found
+        found = self._elsewhere(_reference(node), ast.ParameterizedAssignment)
+        if found is not None:
+            return found
         raise Asn1SemanticError(
-            f"{label}: {node.name!a} is referenced with actual parameters but is not a "
+            f"{label}: {_reference(node)!a} is referenced with actual parameters but is not a "
             f"parameterized assignment of this module or of a module it imports (X.683 9.2)"
         )
 
@@ -841,8 +912,8 @@ class Lowerer:
         dummy, governor = template.params[index], self._governor(template, index)
         if governor is None:
             return _CLASS if _used_as_class(template.body, dummy) else _TYPE
-        if isinstance(governor, ast.TypeRef) and governor.module is None:
-            other = governor.name
+        if isinstance(governor, ast.TypeRef):
+            other = _reference(governor)
             if other in template.params:  # a DummyGovernor
                 governed = self._dummy_kind(template, template.params.index(other))
                 if governed == _CLASS:
@@ -865,9 +936,9 @@ class Lowerer:
         that only imports the class need not import the field's type, and may not see it."""
         found = self.classes.get(name)
         if found is None and name not in _via:
-            imported = self._imported_assignment(name, ast.ClassAssignment)
+            imported = self._elsewhere(name, ast.ClassAssignment)
             if imported is not None:  # resolved in the module that defines it, aliases and all
-                return imported[1]._class_home(name, _via + (name,))
+                return imported[1]._class_home(imported[0].name, _via + (name,))
         if found is None:
             from .parser import predefined_classes
 
@@ -940,9 +1011,7 @@ class Lowerer:
                 key="valueset:" + _key(element) + "/" + _key(governor),
             )
         if kind == _CLASS:
-            name = (
-                actual.name if isinstance(actual, ast.TypeRef) and actual.module is None else actual
-            )
+            name = _reference(actual) if isinstance(actual, ast.TypeRef) else actual
             if not isinstance(name, str) or self._class(name) is None:
                 raise Asn1SemanticError(f"{where} must be an information object class (X.683 9.6)")
             return _Binding(_CLASS, name, key="class:" + name)
@@ -959,17 +1028,14 @@ class Lowerer:
 
     def _object_actual(self, kind: str, governor, actual, where: str) -> str:
         """The name of the object or object set an actual names or writes in place (X.683 9.6)."""
-        class_name = governor.name if isinstance(governor, ast.TypeRef) else None
+        class_name = _reference(governor) if isinstance(governor, ast.TypeRef) else None
         if isinstance(actual, ast.BracedActual):
             return self._register_inline(kind, actual.raw, class_name, where)
         if isinstance(actual, ast.ParameterizedRef):
             return self._object_instance(actual, where)
         if not isinstance(actual, (str, ast.TypeRef)):
             raise Asn1SemanticError(f"{where} must be an object or object set (X.683 9.6)")
-        name = _spelled(actual)
-        if kind == _OBJECT_SET and name != getattr(actual, "name", name):
-            # another module's set, as `{ Module.Set }` names it
-            return self._register_inline(kind, f"{{ {name} }}", class_name, where)
+        name = actual if isinstance(actual, str) else _reference(actual)
         known, assigned, what = self.objects, ast.ObjectAssignment, "an object"
         if kind == _OBJECT_SET:
             known, assigned, what = self.object_sets, ast.ObjectSetAssignment, "an object set"
@@ -977,7 +1043,7 @@ class Lowerer:
             name in known
             or name in self._tables
             or name in self._prebuilt_rows
-            or self._imported_assignment(name, assigned)
+            or self._elsewhere(name, assigned)
         ):
             raise Asn1SemanticError(f"{where} must be {what}; {name!a} is not one (X.683 9.6)")
         return name
@@ -1018,8 +1084,10 @@ class Lowerer:
                 # written here (`AlgorithmIdentifier{DIGEST-ALGORITHM, {HashAlgs}}`).
                 held_kind, held_actual, held = written[governor.name]
                 if held_kind == _CLASS:
-                    governor = ast.TypeRef(
-                        held_actual.name if isinstance(held_actual, ast.TypeRef) else held_actual
+                    governor = (
+                        held_actual
+                        if isinstance(held_actual, ast.TypeRef)
+                        else ast.TypeRef(held_actual)
                     )
                 elif held_kind in (_TYPE, _VALUE_SET):
                     governor = held
@@ -1056,7 +1124,7 @@ class Lowerer:
             element = self._resolve_constraint(element, owner._type(governor, label), label)
             return ast.PreLowered(_VALUE_SET, element, key=f"{here}:{_key(element)}")
         if kind == _CLASS:
-            name = actual.name if isinstance(actual, ast.TypeRef) else actual
+            name = _reference(actual) if isinstance(actual, ast.TypeRef) else actual
             found = self._class(name) if isinstance(name, str) else None
             if found is None:
                 raise Asn1SemanticError(
@@ -1252,7 +1320,7 @@ class Lowerer:
             return self._tables[name]
         assignment = self.object_sets.get(name)
         if assignment is None:
-            imported = self._imported_assignment(name, ast.ObjectSetAssignment)
+            imported = self._elsewhere(name, ast.ObjectSetAssignment)
             if imported is not None:  # an imported set: its table is built in its own module
                 found, owner = imported
                 self._tables[name] = owner._object_set_table(found.name, label)
@@ -1263,18 +1331,13 @@ class Lowerer:
             )
         rows: list[dict] = []
         elements, extensible = self._set_body(assignment, label)
-        self._tables[name] = ObjectSetTable(assignment.object_class, (), extensible)
+        of_class = assignment.object_class.rpartition(".")[2]  # without its module
+        self._tables[name] = ObjectSetTable(of_class, (), extensible)
         for element in elements:
             if isinstance(element, ast.ParameterizedRef):
                 element = self._object_instance(element, label)
             if isinstance(element, ast.ObjectFieldRef):
                 inner_rows, inner_ext = self._objects_from_object(element, label)
-                rows.extend(inner_rows)
-                extensible = extensible or inner_ext
-                continue
-            if isinstance(element, str) and "." in element:
-                # X.680 §14.6: `Module.Name`, an external reference (parser._object_reference).
-                inner_rows, inner_ext = self._external_set_element(element, label)
                 rows.extend(inner_rows)
                 extensible = extensible or inner_ext
                 continue
@@ -1297,13 +1360,14 @@ class Lowerer:
                     continue
                 obj = self.objects.get(element)
                 if obj is None:
-                    imported_set = self._imported_assignment(element, ast.ObjectSetAssignment)
+                    # `element` may name its module (X.680 14.6, `parser._object_reference`)
+                    imported_set = self._elsewhere(element, ast.ObjectSetAssignment)
                     if imported_set is not None:
                         inner = imported_set[1]._object_set_table(imported_set[0].name, label)
                         rows.extend(inner.rows)
                         extensible = extensible or inner.extensible
                         continue
-                    imported_obj = self._imported_assignment(element, ast.ObjectAssignment)
+                    imported_obj = self._elsewhere(element, ast.ObjectAssignment)
                     if imported_obj is not None:
                         found, owner = imported_obj
                         settings = owner._settings_of(found, label)
@@ -1318,7 +1382,7 @@ class Lowerer:
                 )
                 continue
             rows.append(self._row(element, assignment.object_class, label))
-        table = ObjectSetTable(assignment.object_class, tuple(rows), extensible)
+        table = ObjectSetTable(of_class, tuple(rows), extensible)
         self._tables[name] = table
         return table
 
@@ -1385,37 +1449,6 @@ class Lowerer:
             if last:
                 return (owner._row(owner._settings_of(obj, label), spec.governor, label),), False
         return (), False
-
-    def _external_set_element(self, element: str, label: str) -> tuple[tuple, bool]:
-        """The rows and extension marker an object set gains from `Module.Name` (X.680 §14.6):
-        an object set of that module spliced in with its marker (X.681 §12.5), or one object's
-        row. The module must be this one or one this module imports from."""
-        module_name, name = element.split(".", 1)
-        if module_name == self.node.name:
-            owner = self
-            inner = self.node
-        else:
-            imported = self.imported.get(module_name)
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                raise Asn1SemanticError(
-                    f"{label}: external reference {element} names a module this one does not "
-                    f"import (X.680 14.6)"
-                )
-            owner = self._child(module_name, imported)
-        for assignment in inner.assignments:
-            if getattr(assignment, "name", None) != name:
-                continue
-            if isinstance(assignment, ast.ObjectSetAssignment):
-                table = owner._object_set_table(name, label)
-                return table.rows, table.extensible
-            if isinstance(assignment, ast.ObjectAssignment):
-                settings = owner._settings_of(assignment, label)
-                return (owner._row(settings, assignment.object_class, label),), False
-        raise Asn1SemanticError(
-            f"{label}: external reference {element}: {module_name} assigns no object or object "
-            f"set {name!a} (X.680 14.6)"
-        )
 
     def _row(self, settings, class_name: str, label: str) -> dict:
         """One row of the associated table: a field name -> cell mapping (§13.4 a)).
@@ -1520,7 +1553,7 @@ class Lowerer:
 
     def _component_entries(self, nodes, label: str, choice: bool, automatic: bool):
         """`_components` once COMPONENTS OF is expanded: the entries, lowered in order."""
-        entries, markers, extension_of, groups = [], 0, {}, {}
+        entries, markers, trailing, extension_of, groups = [], 0, 0, {}, {}
         for node in nodes:
             if isinstance(node, ast.ExtensionMarker):
                 markers += 1
@@ -1535,13 +1568,19 @@ class Lowerer:
                 continue
             if isinstance(node, ast.ComponentNode):
                 extension_of[id(node)] = markers == 1
+                trailing += markers == 2
                 entries.append(node)
         out: list[Component] = []
+        # §25.9: automatic tags number the root first, what follows a second marker with it, and
+        # the additions after all of it, so that a later version's addition gives no component a
+        # new tag. (A bracket takes as many numbers as it holds.)
+        root = itertools.count()
+        added = itertools.count(sum(not extension_of[id(item)] for item in entries))
         position = -1
         for item in entries:
             position += 1
             if id(item) in groups:
-                members, _ = self._components(
+                members, _, _ = self._components(
                     groups[id(item)].components, f"{label}.group{position}", choice
                 )
                 if choice:
@@ -1550,13 +1589,13 @@ class Lowerer:
                     # are encoded." A bracket in a CHOICE is presentational only -- each
                     # member is its own alternative with its own index (§23.2), so grouping
                     # them would invent a nesting the encoding does not have.
-                    for i, m in enumerate(members):
+                    for m in members:
                         out.append(
                             replace(
                                 m,
                                 extension=True,
                                 **(
-                                    {"tag": position + i, "tag_class": TagClass.CONTEXT}
+                                    {"tag": next(added), "tag_class": TagClass.CONTEXT}
                                     if automatic
                                     else {}
                                 ),
@@ -1565,11 +1604,8 @@ class Lowerer:
                     position += len(members) - 1
                     continue
                 if automatic:
-                    # §12.3 numbers a group's members in the enclosing list's sequence, so
-                    # the group consumes as many tag numbers as it holds.
                     members = tuple(
-                        replace(m, tag=position + i, tag_class=TagClass.CONTEXT)
-                        for i, m in enumerate(members)
+                        replace(m, tag=next(added), tag_class=TagClass.CONTEXT) for m in members
                     )
                     position += len(members) - 1
                 out.append(
@@ -1583,8 +1619,9 @@ class Lowerer:
                 )
                 continue
             inner, tag, mode, tag_cls = _peel_tag(item.type)
+            number = next(added if extension_of[id(item)] else root)
             if tag is None and automatic:
-                tag, mode, tag_cls = position, None, TagClass.CONTEXT  # §12.3
+                tag, mode, tag_cls = number, None, TagClass.CONTEXT  # §12.3
             # A type ASSIGNED a tag carries it itself (`Asn1Type.tags`), so a component that
             # names one shows it untagged, and a tag of the component's own is one more layer
             # (or, IMPLICIT, replaces the type's outermost).
@@ -1605,7 +1642,8 @@ class Lowerer:
             )
         return (
             self._bind_governing(tuple(out), entries, label),
-            any(isinstance(n, ast.ExtensionMarker) for n in nodes),
+            markers > 0,
+            trailing,
         )
 
     def _bind_governing(self, built: tuple, entries, label: str) -> tuple:
@@ -1740,20 +1778,15 @@ class Lowerer:
         if not isinstance(node, ast.TypeRef):
             raise Asn1SemanticError(f"{label}: {what} type is needed here")
         owner, name = self, node.name
-        if node.module is None and name in self.assignments:
+        if node.module in (None, self.node.name) and name in self.assignments:
             body = self.assignments[name]
         else:
-            found = None
-            if node.module is not None and node.module in self.imported:
-                imported = self.imported[node.module]
-                inner = getattr(imported, "node", None)
-                if inner is not None and name in inner.type_assignments():
-                    found = (inner.type_assignments()[name], self._child(node.module, imported))
+            found = self._elsewhere(_reference(node), ast.TypeAssignment)
             if found is None:
-                found = self._imported_type_assignment(name)
-            if found is None:
-                raise Asn1SemanticError(f"{label}: COMPONENTS OF {name}: no such type is visible")
-            body, owner = found
+                raise Asn1SemanticError(
+                    f"{label}: {what} type is needed here, and no type {_reference(node)} is visible"
+                )
+            body, owner = found[0].type, found[1]
         while isinstance(body, (ast.Tagged, ast.Constrained)):
             body = body.inner
         if isinstance(body, ast.TypeRef):  # `B ::= A`: follow it, in the module that wrote it
@@ -1764,24 +1797,6 @@ class Lowerer:
                 )
             return owner._referenced_body(body, label, what, seen + (key,))
         return body, owner, name
-
-    def _imported_type_assignment(self, name: str, via: tuple = ()):
-        """A type assignment an imported module makes (or re-exports), with its lowerer."""
-        listed = [item.module for item in self.node.imports if name in item.symbols]
-        for module_name in listed + [m for m in self.imported if m not in listed]:
-            imported = self.imported.get(module_name)
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                continue
-            if name in inner.type_assignments():
-                return inner.type_assignments()[name], self._child(module_name, imported)
-            if module_name in listed and id(inner) not in via:
-                found = self._child(module_name, imported)._imported_type_assignment(
-                    name, via + (id(inner),)
-                )
-                if found is not None:
-                    return found
-        return None
 
     def _pre_lowered_component(self, item: ast.ComponentNode, label: str) -> ast.ComponentNode:
         """A component this module wrote, lowered here for a list another module includes it in:
@@ -1882,16 +1897,11 @@ class Lowerer:
                 if ref.module is None and ref.name in dummies:
                     lowerer, actual, outer = dummies[ref.name]
                     return lowerer._reads_as_choice_or_open(actual, outer, seen)
-                if ref.module is not None:
-                    found = getattr(self.imported.get(ref.module), "types", {}).get(ref.name)
-                    return found is not None and self._built_choice_or_open(found, seen)
-                if ref.name in self.types:
+                own = ref.module in (None, self.node.name)
+                if own and ref.name in self.types:
                     return self._built_choice_or_open(self.types[ref.name], seen)
-                if ref.name not in self.assignments:
-                    found = next(
-                        (m.types[ref.name] for m in self.imported.values() if ref.name in m.types),
-                        None,
-                    )
+                if not own or ref.name not in self.assignments:
+                    found = self._imported_type(ref.name) if own else self._named_type(ref)
                     return found is not None and self._built_choice_or_open(found, seen)
                 key = (id(self), ref.name)
                 if key in seen:
@@ -2114,33 +2124,13 @@ class Lowerer:
             self.objects[obj.name] = replace(obj, settings=settings)
         return settings
 
-    def _imported_assignment(self, name: str, kind, via: tuple = ()):
-        """An assignment of `kind` (an object or object set) another module makes and this one
-        imports, with the lowerer of the module that made it -- following a module that only
-        re-exports the name (X.680 13.13). None when no imported module offers it."""
-        listed = [item.module for item in self.node.imports if name in item.symbols]
-        for module_name in listed + [m for m in self.imported if m not in listed]:
-            imported = self.imported.get(module_name)
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                continue
-            for assignment in inner.assignments:
-                if isinstance(assignment, kind) and assignment.name == name:
-                    return assignment, self._child(module_name, imported)
-            if module_name in listed and id(inner) not in via:
-                owner = self._child(module_name, imported)
-                found = owner._imported_assignment(name, kind, via + (id(inner),))
-                if found is not None:
-                    return found
-        return None
-
     def _object_named(self, name: str, label: str):
         """An information object by name, with the lowerer of the module that assigned it: its
         settings are read in that module, by its names."""
         found = self.objects.get(name)
         if found is not None:
             return found, self
-        elsewhere = self._imported_assignment(name, ast.ObjectAssignment)
+        elsewhere = self._elsewhere(name, ast.ObjectAssignment)
         if elsewhere is not None:
             return elsewhere
         raise Asn1SemanticError(f"{label}: {name!a} is not an information object (X.681 15)")
@@ -2316,17 +2306,15 @@ class Lowerer:
         return out
 
     def _defined_value(self, name: str):
-        """The value a valuereference assigned here or in an imported module denotes, lowered in
-        its own module; `_MISSING` when no value of that name is visible."""
-        assignment = self.node.value_assignments().get(name)
-        if assignment is not None:
-            return self._assigned_value(assignment, name)
-        for module_name, imported in self.imported.items():
-            inner = getattr(imported, "node", None)
-            found = inner.value_assignments().get(name) if inner is not None else None
-            if found is not None:
-                return self._child(module_name, imported)._assigned_value(found, name)
-        return _MISSING
+        """The value a valuereference denotes, lowered in the module that assigns it; `_MISSING`
+        when no value of that name is visible."""
+        found = self._value_named(name)
+        return _MISSING if found is None else found[1]._assigned_value(found[0], name)
+
+    def _value_named(self, name: str):
+        """The value assignment a reference names, with the lowerer of the module that makes it."""
+        own = self.node.value_assignments().get(name)
+        return (own, self) if own is not None else self._elsewhere(name, ast.ValueAssignment)
 
     def _assigned_value(self, assignment: ast.ValueAssignment, label: str):
         """The value a value assignment denotes, lowered against the type IT was assigned
@@ -2389,14 +2377,9 @@ class Lowerer:
         item = self._item_value(name, built, label)
         if item is not None:
             return item
-        assignment = self.node.value_assignments().get(name)
-        if assignment is not None:
-            return self._assigned_value(assignment, label)
-        for module_name, imported in self.imported.items():
-            inner = getattr(imported, "node", None)
-            found = inner.value_assignments().get(name) if inner is not None else None
-            if found is not None:  # lowered in ITS module: its names, its enumerations
-                return self._child(module_name, imported)._assigned_value(found, label)
+        found = self._value_named(name)
+        if found is not None:  # lowered in ITS module: its names, its enumerations
+            return found[1]._assigned_value(found[0], label)
         raise Asn1SemanticError(
             f"{label}: {what} {name!a}, which is neither an enumeration item of "
             f"{built.name} nor a value assigned in this module or one it imports"
@@ -2466,7 +2449,7 @@ def containment_graph(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
         while stack:
             item = stack.pop()
             if isinstance(item, (ast.TypeRef, ast.ParameterizedRef)):
-                if item.module is None and item.name in names:
+                if item.module in (None, node.name) and item.name in names:
                     found.add(item.name)
                 if isinstance(item, ast.ParameterizedRef):
                     stack.extend(item.actuals)
@@ -2747,19 +2730,33 @@ def lower(node: ast.ModuleNode, imports: dict[str, Module] | None = None) -> Low
     return Lowerer(node, imports).run()
 
 
-def _exported_type(module, name: str, via: tuple):
-    """`name` as `module` offers it: its own type, or one it imports and so re-exports."""
+def _sources(node: ast.ModuleNode, name: str) -> list[str]:
+    """The modules a module's IMPORTS lists `name` from, each once."""
+    return list(dict.fromkeys(item.module for item in node.imports if name in item.symbols))
+
+
+def _assigned(node: ast.ModuleNode | None, name: str, kind):
+    """The assignment of `kind` a module makes under `name`, None where it makes none."""
+    for assignment in node.assignments if node is not None else ():
+        if isinstance(assignment, kind) and assignment.name == name:
+            return assignment
+    return None
+
+
+def _exported_type(module, name: str, via: tuple = ()):
+    """`name` as `module` offers it: its own type, or one it imports from one module and so passes
+    on. None where it offers none, or where the module is not there to ask."""
+    if module is None or id(module) in via:
+        return None
     if name in module.types:
         return module.types[name]
     node = getattr(module, "node", None)
-    if node is None or id(module) in via:
+    sources = _sources(node, name) if node is not None else ()
+    if len(sources) != 1:  # none, or two: X.680 13 lets a module pass on neither of those
         return None
-    for item in node.imports:
-        if name in item.symbols:
-            source = (getattr(module, "imports", None) or {}).get(item.module)
-            if source is not None:
-                return _exported_type(source, name, via + (id(module),))
-    return None
+    return _exported_type(
+        (getattr(module, "imports", None) or {}).get(sources[0]), name, via + (id(module),)
+    )
 
 
 #: No value of that name is visible (`Lowerer._defined_value`).
@@ -3060,6 +3057,11 @@ def _substitute(node, bindings: dict):
                     changes[f.name] = new
         return replace(node, **changes) if changes else node
     return node
+
+
+def _reference(node: ast.TypeRef | ast.ParameterizedRef) -> str:
+    """A reference as written: `Name`, or `Module.Name`."""
+    return node.name if node.module is None else f"{node.module}.{node.name}"
 
 
 def _spelled(reference: str | ast.TypeRef) -> str:

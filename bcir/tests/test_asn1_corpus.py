@@ -435,8 +435,8 @@ def test_a_class_field_type_resolves_where_the_class_is_written():
         for n, t in lf.CLASS_HOME_MODULES
     ]
     rows = C.census([C.Module("s", n, t) for n, t in broken])
-    # named in the module the class is written in, which lacks it
-    want = "module Containers: type 'Crit' is referenced but never assigned, and no IMPORTS provides it"
+    # named in the module the class is written in, which imports it from one that lacks it
+    want = "module Containers: type 'Crit' is imported from Common, which does not offer it"
     assert rows["s/Contents"]["message"] == want, rows
     # a field type read before it is built is read where the class is written too: Containers'
     # CHOICE, not Contents' own INTEGER `Pick`, so A's tag on B is EXPLICIT

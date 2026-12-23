@@ -720,19 +720,28 @@ def _ber_respell(data: bytes, seed: int) -> bytes:
     return spell(decode_one(data))
 
 
-def test_the_codecs_cgen_compiles_round_trip_generated_values():
-    """Every corpus type cgen compiles, under COER, UPER, APER and DER, held to the oracle on
-    every generated value its C model can hold: the oracle's octets out, a decode that re-encodes
-    to exactly them back. DER's decoder reads BER (`ber`) and DER alone (`der`): each value's DER
-    respelled in BER (`_ber_respell`) is read by both as the oracle reads it under BER and under
-    DER. What cgen refuses to compile is pinned by construct (`CGEN_CENSUS`)."""
+#: The corpus modules one test compiles are every sixth: an optimising compiler needs half an hour
+#: for all of them, and run_all's pool runs separate tests side by side.
+_CODEC_GROUPS = 6
+
+
+def _codecs_round_trip(group: int) -> None:
+    """Every type cgen compiles of the corpus modules in `group`, under COER, UPER, APER and DER,
+    held to the oracle on every generated value its C model can hold: the oracle's octets out, a
+    decode that re-encodes to exactly them back. DER's decoder reads BER (`ber`) and DER alone
+    (`der`): each value's DER respelled in BER (`_ber_respell`) is read by both as the oracle reads
+    it under BER and under DER. What cgen refuses to compile is pinned by construct
+    (`CGEN_CENSUS`)."""
     from bcir.asn1.cgen import APER, COER, UPER, CModel, ValueWriter, generate
     from bcir.asn1.cgen_der import DER
     from bcir.asn1.schema import Module
 
     by_module: dict = {}
     refused = set()
+    chosen = sorted({key for key, _name, _kind in _corpus()})[group::_CODEC_GROUPS]
     for key, name, kind in _corpus():
+        if key not in chosen:
+            continue
         types = _modules()[key].module.types
         try:
             generate(types, [name], prefix="t_", rules=[COER, UPER, APER, DER])
@@ -741,7 +750,7 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
             continue
         by_module.setdefault(key, []).append(name)
     assert refused <= CGEN_CENSUS, sorted(refused - CGEN_CENSUS)
-    assert sum(len(v) for v in by_module.values()) >= 20, by_module
+    assert sum(len(v) for v in by_module.values()) >= 10, by_module
     if _CC is None:
         return
     rules = [COER, UPER, APER, DER]
@@ -866,7 +875,37 @@ def test_the_codecs_cgen_compiles_round_trip_generated_values():
         compared = _generated_against_interpreted(cases, dict(zip(lines, replies)), failures)
     assert not failures, failures[:6]
     assert len(cases) >= 30, len(cases)
-    assert compared >= 1000, compared
+    assert compared >= 100, compared
+
+
+def test_the_codecs_cgen_compiles_round_trip_generated_values_g0():
+    """The generated codecs of corpus modules 0, 6, 12, ... (`_codecs_round_trip`)."""
+    _codecs_round_trip(0)
+
+
+def test_the_codecs_cgen_compiles_round_trip_generated_values_g1():
+    """The generated codecs of corpus modules 1, 7, 13, ... (`_codecs_round_trip`)."""
+    _codecs_round_trip(1)
+
+
+def test_the_codecs_cgen_compiles_round_trip_generated_values_g2():
+    """The generated codecs of corpus modules 2, 8, 14, ... (`_codecs_round_trip`)."""
+    _codecs_round_trip(2)
+
+
+def test_the_codecs_cgen_compiles_round_trip_generated_values_g3():
+    """The generated codecs of corpus modules 3, 9, 15, ... (`_codecs_round_trip`)."""
+    _codecs_round_trip(3)
+
+
+def test_the_codecs_cgen_compiles_round_trip_generated_values_g4():
+    """The generated codecs of corpus modules 4, 10, 16, ... (`_codecs_round_trip`)."""
+    _codecs_round_trip(4)
+
+
+def test_the_codecs_cgen_compiles_round_trip_generated_values_g5():
+    """The generated codecs of corpus modules 5, 11, 17, ... (`_codecs_round_trip`)."""
+    _codecs_round_trip(5)
 
 
 #: The plan emitter's C twin's rows (`bcir_emit.c`, test_c_emit's driver) for each cgen rule.

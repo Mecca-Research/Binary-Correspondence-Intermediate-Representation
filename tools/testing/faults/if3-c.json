@@ -5,7 +5,12 @@
   "--require",
   "bcir.tests.test_asn1_random_values:_CC",
   "bcir.tests.test_asn1_random_values:test_the_c_twin_refuses_what_it_cannot_hold_and_writes_an_unsigned_top_bit",
-  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g0",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g1",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g2",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g3",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g4",
+  "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g5",
   "bcir.tests.test_asn1_random_values:test_the_plan_emitters_c_twin_writes_the_same_octets"
  ],
  "faults": [

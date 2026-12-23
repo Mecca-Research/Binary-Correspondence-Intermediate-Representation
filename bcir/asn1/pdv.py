@@ -114,19 +114,21 @@ _BY_UNIVERSAL = {kind.tags[0][1]: kind for kind in (EXTERNAL, EMBEDDED_PDV, CHAR
 
 def associated_type(universal: int) -> Sequence | None:
     """A new SEQUENCE for the type of this universal number, or None for any other number. New,
-    since a type model names a type by its identity."""
+    since a type model names a type by its identity; its component list is the one above."""
     kind = _BY_UNIVERSAL.get(int(universal))
     return None if kind is None else replace(kind)
 
 
 def pdv_name(kind: Asn1Type) -> str | None:
     """The name of the one of the three that `kind` is, under whatever tags a module gave it, or
-    None. INSTANCE OF has EXTERNAL's universal number (X.681 C.7) and other components."""
-    if not isinstance(kind, Sequence) or not kind.tags:
-        return None
-    cls, number, _explicit = kind.tags[-1]
-    known = _BY_UNIVERSAL.get(number) if cls == TagClass.UNIVERSAL else None
-    return known.name if known is not None and kind.components == known.components else None
+    None. Its component list says so, being that type's own: the universal tag does not, since
+    `[1] IMPLICIT EXTERNAL` has none and an INSTANCE OF has EXTERNAL's (X.681 C.7), and neither
+    do equal components, which a module may write in a SEQUENCE of its own."""
+    if isinstance(kind, Sequence):
+        for known in _BY_UNIVERSAL.values():
+            if kind.components is known.components:
+                return known.name
+    return None
 
 
 def refuse_pdv(kind: Asn1Type, reason: str, names=("EXTERNAL", "EMBEDDED PDV", "CHARACTER STRING")):

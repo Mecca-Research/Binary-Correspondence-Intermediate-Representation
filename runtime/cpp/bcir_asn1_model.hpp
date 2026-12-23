@@ -1067,6 +1067,19 @@ inline const Con *contained_characters(int parent, int contained, Pool &pool) {
 
 // --- what a constraint is, and what it does to the one before it ---
 
+// `component_lists_only`: whether every element of the constraint is an inner type constraint on a component list, which
+// says nothing about an encoding on any type but EMBEDDED PDV and CHARACTER STRING (X.691 10.3.14, 10.3.15, 10.3.18).
+inline bool component_lists_only(const Con *c) {
+  switch (c->k) {
+    case CK::Unmod: return c->name.compare(0, 15, "WITH COMPONENTS") == 0;
+    case CK::Union:
+    case CK::Inter: return std::all_of(c->parts.begin(), c->parts.end(), component_lists_only);
+    case CK::Ext: return component_lists_only(c->root) && (!c->additions || component_lists_only(c->additions));
+    case CK::Except: return (!c->base || component_lists_only(c->base)) && component_lists_only(c->excluded);
+    default: return false;
+  }
+}
+
 // `is_modelled`: whether every element of the constraint is one the model evaluates.
 inline bool is_modelled(const Con *c) {
   if (!c) return true;
@@ -1628,6 +1641,7 @@ struct Ty : Obj {
   // Sequence, Set, Choice
   V<Comp *> comps;
   bool extensible = false;
+  long trailing = 0;  // Sequence, Set: how many root components come after a second marker (X.680 25.1)
   bool tags_checked = true;
   // SequenceOf, SetOf
   const Ty *element = nullptr;
@@ -1918,6 +1932,8 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::ParamRef:
       n = lnode(A::ParameterizedRef, pool);
       n->s = x->a;
+      n->s2 = x->b;
+      n->h2 = x->g;
       from_list(x->xs, n->l1, pool);
       return n;
     case T::Open:

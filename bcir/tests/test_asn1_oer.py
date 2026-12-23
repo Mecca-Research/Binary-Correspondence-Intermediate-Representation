@@ -510,24 +510,27 @@ def test_a_version_bracket_is_flat_on_ber_and_der():
 def test_the_annex_a4_record_is_flat_on_der_in_the_definitions_order():
     """X.691 Annex A.4's type on the typed rail: its bracket holds a mandatory member (`g`), its
     CHOICE holds a bracket (presentational, X.691 §23.8 NOTE), and two root components follow
-    the extension-marker pair. The record's DER is asn1tools' and pycrate's; with the bracket
-    absent, both read the value, as every rule here does. Where the two codecs part is the third
-    value: pycrate keeps the definition's order (§8.9.2, `g` before `i`), asn1tools emits the
-    root first (`i` before `g`); this rail keeps the definition's order, with pycrate."""
+    the extension-marker pair. Automatic tags number the root before the additions -- `i` [3]
+    and `j` [4], then `g` [5] and `h` [6] -- so that an addition at the insertion point changes
+    no other component's tag (X.680 §25.9), and the components stand in the definition's order
+    (X.690 §8.9.2: `g` before `i`). The first and the third value's octets are Erlang/OTP's, which
+    cannot write the second: it takes the absent bracket's `g` for a component that is missing.
+    (asn1tools and pycrate number the tags in textual order, which moves `i` and `j` when the
+    bracket is added.)"""
     from bcir.asn1.codec import Strictness
     from bcir.frontends.asn1 import compile_module
     from bcir.tests.test_asn1_per import _A4_MODULE, _A4_RECORD
 
     module = compile_module(_A4_MODULE, "<annex>").module
     vectors = (
-        (_A4_RECORD, "3014800200fd8101ffa2038101ff83033132338401ff"),
+        (_A4_RECORD, "3014800200fd8101ffa2038101ff85033132338601ff"),
         (
             {"a": 253, "b": True, "c": ("d", 7), "i": "hi", "j": "pq"},
-            "3016800200fd8101ffa20380010785040068006986027071",
+            "3016800200fd8101ffa20380010783040068006984027071",
         ),
         (
             {"a": 250, "b": False, "c": ("f", "x"), "g": "999", "i": "z"},
-            "3015800200fa810100a20382017883033939398502007a",
+            "3015800200fa810100a20382017885033939398302007a",
         ),
     )
     for value, octets in vectors:

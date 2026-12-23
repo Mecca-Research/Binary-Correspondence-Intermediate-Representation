@@ -77,9 +77,18 @@ class _NoDefault:
     three runs of the same program over the same schema produced three different
     certificates. Stable within a process, which is why no test caught it, and different
     on every run, which is the opposite of what a content address is for.
+
+    It is compared by identity, so there is one: a copy of a component, or one unpickled, that
+    came with a sentinel of its own would have that for its DEFAULT.
     """
 
     __slots__ = ()
+    _instance: "_NoDefault | None" = None
+
+    def __new__(cls) -> "_NoDefault":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
 
     def __repr__(self) -> str:
         return "<no-default>"
@@ -232,6 +241,28 @@ def may_be_absent(comp: Component, *, member: bool = False) -> bool:
     bracket is one addition, absent whole or present with its mandatory members
     (`bracket_violation`). A mandatory root component may not be absent."""
     return comp.optional or comp.has_default or comp.extension or member
+
+
+def insertion_point(kind) -> int:
+    """Where in `flat_components(kind.components)` a later version of an extensible SEQUENCE or SET
+    has the additions this one does not name: after the last it names, or at the marker when it
+    names none (X.680 §25.1). A SEQUENCE's value has one nowhere else, on any rule that writes
+    components in the definition's order: before a root component it is a component out of place.
+    """
+    flat = flat_components(kind.components)
+    for at in range(len(flat), 0, -1):
+        if flat[at - 1].extension:
+            return at
+    return len(flat) - kind.trailing
+
+
+def _hold_later(child: Tlv, strictness: Strictness) -> None:
+    """An addition of a later version, passed over: this version knows no type to hold it to, and
+    under DER it is still DER as far as an encoding shows without one."""
+    if strictness is Strictness.DER:
+        from .der import require_der
+
+        require_der(child, schema=True)
 
 
 def _as_component(comp: Component, *, member: bool = False) -> Component:
@@ -398,12 +429,14 @@ class Asn1Type:
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        """A dataclass's repr, with `tags` and a BIT STRING's `named_bits` shown only when there are
-        some: a type without them reprs as it did before types carried either, and `certified.py`
-        digests it."""
+        """A dataclass's repr, with `tags`, a BIT STRING's `named_bits` and the `trailing` root
+        components of a SEQUENCE shown only when there are some: a type without them reprs as it
+        did before types carried any of the three, and `certified.py` digests it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
         if getattr(self, "named_bits", False):
             shown.append("named_bits=True")
+        if getattr(self, "trailing", 0):
+            shown.append(f"trailing={self.trailing}")
         if self.tags:
             shown.append(f"tags={self.tags!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
@@ -556,13 +589,6 @@ class Primitive(Asn1Type):
     #: way regardless -- but load-bearing for OER and PER, which CHOOSE the encoding from
     #: it (X.696 §8.2.7/§8.2.8).
     constraint: object | None = None
-    #: For ENUMERATED: the `identifier(number)` list of the enumeration ROOT, in source
-    #: order. Like `constraint`, this is invisible to BER/DER/OER -- all three encode the
-    #: enumeration *value* (X.690 §8.4, X.696 §11) -- but PER encodes the enumeration
-    #: *INDEX* (X.691 §14.1/§14.2: sort the root ascending by value, number from zero, then
-    #: encode as a constrained whole number with lb=0 and ub=the largest index). Without the
-    #: enumeration a PER codec cannot know either the index or the bit width, so a bare
-    #: ENUMERATED is encodable under the other three rules and not under this one.
     #: X.682 §10.6 b): the permitted values of a table-constrained VALUE field, i.e. one
     #: column of an associated table. Deliberately NOT `constraint`: X.691 §10.3.4 and
     #: §10.3.5 make table and component relation constraints NOT PER-visible, and X.696 is
@@ -579,6 +605,13 @@ class Primitive(Asn1Type):
     #: Recorded, not dispatched on -- naming a rule this rail does not implement is a
     #: statement about the data, not licence to guess at it.
     encoded_by: tuple | None = None
+    #: For ENUMERATED: the `identifier(number)` list of the enumeration ROOT, in source
+    #: order. BER, DER and OER encode the enumeration *value* (X.690 §8.4, X.696 §11), and hold
+    #: it to this list when the type has no marker (`enumerator_violation`); PER encodes the
+    #: enumeration *INDEX* (X.691 §14.1/§14.2: sort the root ascending by value, number from
+    #: zero, then encode as a constrained whole number with lb=0 and ub=the largest index).
+    #: Without the enumeration a PER codec cannot know either the index or the bit width, so a
+    #: bare ENUMERATED is encodable under the other three rules and not under this one.
     enumeration: tuple[tuple[str, int], ...] | None = None
     #: §20.1's items declared AFTER the `...`. Held apart from `enumeration`, which is the
     #: extension ROOT: X.691 §14.2 encodes a root value as an INDEX into the sorted root, so
@@ -660,6 +693,9 @@ class Primitive(Asn1Type):
             and tlv.tag.is_universal
             and tlv.tag.number == Universal.INTEGER
         ):
+            problem = enumerator_violation(self, value)
+            if problem:
+                raise Asn1Error(problem)
             tlv = Tlv(self.untagged_tag(), tlv.content)
             return _with_own_tags(self, tlv) if self.tags else tlv
         raise Asn1Error(
@@ -679,7 +715,23 @@ class Primitive(Asn1Type):
                     tlv.offset,
                 )
             return settled_bits(self, value)
+        if self.universal == Universal.ENUMERATED:
+            problem = enumerator_violation(self, value)
+            if problem:
+                raise Asn1Error(problem, tlv.offset)
         return value
+
+
+def enumerator_violation(kind: "Primitive", value: int) -> str | None:
+    """Why `value` is no value of the ENUMERATED `kind`, or None. The rules that write the number
+    itself (X.690 8.4, X.696 11) could carry any; a type with no extension marker has the numbers
+    it names and no other, and with one, a number it does not name is a later version's. (X.680
+    requires an enumerator; a model with none listed names no set to hold the value to.)"""
+    if kind.enum_extensible or not kind.enumeration:
+        return None
+    if value in {number for _name, number in kind.enumeration}:
+        return None
+    return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
 
 
 def settled_bits(kind: "Primitive", value, canonical: str | None = None):
@@ -928,6 +980,9 @@ class Sequence(Asn1Type):
     extensible: bool = False
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: How many of its root components come after a second marker (X.680 §25.1), which is where an
+    #: addition goes when none is named yet (`insertion_point`).
+    trailing: int = _field(default=0, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -971,7 +1026,11 @@ class Sequence(Asn1Type):
         out: dict[str, object] = {}
         children = list(tlv.children)
         index = 0
-        for comp in flat_components(self.components):
+        flat = flat_components(self.components)
+        later = insertion_point(self) if self.extensible else -1
+        for at, comp in enumerate(flat):
+            if at == later:
+                index = _after_additions(children, index, flat[at:], strictness)
             if index < len(children) and _matches_any(children[index], comp):
                 out[comp.name] = comp.type.decode(
                     _strip_tag(comp, children[index]), strictness=strictness
@@ -992,6 +1051,8 @@ class Sequence(Asn1Type):
                     f"missing or out of order (X.690 8.9.2)",
                     tlv.offset,
                 )
+        if later == len(flat):
+            index = _after_additions(children, index, (), strictness)
         if index != len(children):
             raise Asn1Error(
                 f"{self.name}: {len(children) - index} unexpected trailing component(s)", tlv.offset
@@ -1062,6 +1123,8 @@ class Set(Asn1Type):
     extensible: bool = False
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: As `Sequence.trailing`: only the rules that write a SET in the definition's order read it.
+    trailing: int = _field(default=0, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -1110,7 +1173,8 @@ class Set(Asn1Type):
             )
         remaining = list(tlv.children)
         out: dict[str, object] = {}
-        for comp in flat_components(self.components):
+        flat = flat_components(self.components)
+        for comp in flat:
             for position, child in enumerate(remaining):
                 if _matches_any(child, comp):
                     out[comp.name] = comp.type.decode(
@@ -1127,6 +1191,11 @@ class Set(Asn1Type):
                         f"{self.name}: mandatory component {comp.name!r} is missing (X.690 8.11.2)",
                         tlv.offset,
                     )
+        if self.extensible:  # what is left is a later version's, or a component written twice
+            twice = [child for child in remaining if any(_matches_any(child, c) for c in flat)]
+            for child in remaining:
+                _hold_later(child, strictness)
+            remaining = twice
         if remaining:
             raise Asn1Error(
                 f"{self.name}: {len(remaining)} component(s) match no alternative", tlv.offset
@@ -1381,6 +1450,21 @@ def _matches_any(tlv: Tlv, comp: Component) -> bool:
     if comp.tag is None and isinstance(comp.type, OpenType) and not comp.type.tags:
         return True
     return any(_matches(tlv, tag) for tag in comp.expected_tags())
+
+
+def _after_additions(children, index: int, trailing, strictness: Strictness) -> int:
+    """Where a SEQUENCE's `children` go on after the additions of a later version, which start at
+    `index` when there are any: at the first that one of the `trailing` root components takes, up
+    to the first of those that has to be there. X.680 §25.6 keeps the two apart by their tags."""
+    stops = []
+    for comp in trailing:
+        stops.append(comp)
+        if not (comp.optional or comp.has_default):
+            break
+    while index < len(children) and not any(_matches_any(children[index], c) for c in stops):
+        _hold_later(children[index], strictness)
+        index += 1
+    return index
 
 
 def _refuse_present_default(

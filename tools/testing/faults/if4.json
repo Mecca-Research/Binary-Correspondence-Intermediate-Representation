@@ -23,7 +23,12 @@
     "bcir.tests.test_asn1_if4:test_cgens_default_codecs_survive_a_sanitized_campaign",
     "bcir.tests.test_asn1_if4:test_per_holds_every_character_to_the_effective_alphabet_and_raises_nothing_else",
     "bcir.tests.test_asn1_if4:test_every_rail_holds_a_string_to_one_repertoire",
-    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g0",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g1",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g2",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g3",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g4",
+    "bcir.tests.test_asn1_random_values:test_the_codecs_cgen_compiles_round_trip_generated_values_g5",
     "bcir.tests.test_asn1_if4:test_cgen_writes_each_restricted_string_and_time_as_the_oracle_does_and_reads_no_other",
     "bcir.tests.test_asn1_if4:test_every_rail_holds_a_time_to_one_calendar",
     "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
@@ -610,8 +615,8 @@
       "label": "IF4-V3 OER writing a number no enumerator names",
       "expects": "test_oer_holds_an_integer_and_an_enumerated_to_the_constraint_that_shapes_it",
       "path": "bcir/asn1/oer.py",
-      "old": "        if kind.enumeration and value not in {number for _name, number in kind.enumeration}:\n",
-      "new": "        if False:\n"
+      "old": "        return enumerator_violation(kind, value)\n    return None\n",
+      "new": "        return None\n    return None\n"
     },
     {
       "label": "IF4-V4 the plan rail's OER holding nothing",
