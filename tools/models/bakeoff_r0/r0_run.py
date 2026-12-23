@@ -17,6 +17,7 @@ import math
 import os
 import platform
 import resource
+import struct
 import sys
 import time
 from pathlib import Path
@@ -53,6 +54,26 @@ ARMS: dict[str, dict] = {
     # Diagnostic, not a bake-off arm: R1 with Canon-A (a causal k=4 conv on each mixer's input), the
     # token shift that delta-rule layers usually get from a short convolution.
     "R1c": dict(mixers=("gdn2",) * 4, canon_mode="canon_a"),
+    # R0b (2026-12-23): attention-density sweep. H2 above is the 3:1 point. Attention layers are
+    # spread evenly, each after its delta-rule layers, as in the 3:1 layout.
+    # 2:1 at 6 layers; at 6 layers a step of 16 in ff moves 37k parameters, so ff steps by 8 here.
+    "H2r21": dict(mixers=("gdn2", "gdn2", "gqa") * 2, gate_mode="g1_headwise", ff_step=8),
+    "H2r11": dict(mixers=("gdn2", "gqa") * 2, gate_mode="g1_headwise"),  # 1:1, 4 layers
+    "H1r11": dict(
+        mixers=("gdn2", "mla") * 2,
+        rope=(False,) * 4,  # NoPE MLA
+        canon_mode="canon_a",
+        mhc_streams=2,
+    ),
+    # The same three ratios with the G1 gate off (the R0b B1 check points at the gate).
+    "H2n": dict(mixers=("gdn2", "gdn2", "gdn2", "gqa")),  # 3:1
+    "H2nr21": dict(mixers=("gdn2", "gdn2", "gqa") * 2, ff_step=8),  # 2:1, 6 layers
+    "H2nr11": dict(mixers=("gdn2", "gqa") * 2),  # 1:1
+    # Control for the 1:1 hybrid: its two GQA layers alone, with ff widened to match B0's parameters.
+    "A2": dict(mixers=("gqa",) * 2),
+    # R0b B1 diagnostic: B1 with one of its two additions removed.
+    "B1q": dict(mixers=("gqa",) * 4, qk_norm=True),  # B1 with the output gate off
+    "B1g": dict(mixers=("gqa",) * 4, gate_mode="g1_headwise"),  # B1 with QK-norm off
 }
 
 
@@ -65,12 +86,12 @@ def make_spec(
         width=D,
         heads=H,
         kvheads=KV,
-        layers=L,
+        layers=len(a["mixers"]),
         ff=ff,
         batch=batch,
         time=time_,
         layer_mixers=a["mixers"],
-        layer_use_rope=a.get("rope", (True,) * L),
+        layer_use_rope=a.get("rope", (True,) * len(a["mixers"])),
         gate_mode=a.get("gate_mode", "none"),
         qk_norm=a.get("qk_norm", False),
         canon_mode=a.get("canon_mode", "off"),
@@ -87,9 +108,10 @@ def non_embed(lib: str, arm: str, ff: int) -> int:
 
 
 def matched_ff(lib: str, arm: str) -> tuple[int, int, int]:
-    """ff (multiple of 16) whose non-embedding count is closest to B0's at ff 352."""
+    """ff (multiple of 16, or the arm's ff_step) whose non-embedding count is closest to B0's at ff 352."""
     target = non_embed(lib, "B0", FF_B0)
-    best = min((abs(non_embed(lib, arm, ff) - target), ff) for ff in range(64, 1025, 16))[1]
+    step = ARMS[arm].get("ff_step", 16)
+    best = min((abs(non_embed(lib, arm, ff) - target), ff) for ff in range(64, 1025, step))[1]
     return best, non_embed(lib, arm, best), target
 
 
@@ -118,6 +140,12 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--max-steps", type=int, default=0, help="cut the run short (smoke test)")
     ap.add_argument("--eval-max-t", type=int, default=1024)
+    ap.add_argument(
+        "--gate-bias-init",
+        type=float,
+        default=None,
+        help="diagnostic: start every G1 gate bias here instead of 0 (sigmoid 0.5)",
+    )
     args = ap.parse_args()
 
     out_dir = Path(args.out)
@@ -159,6 +187,17 @@ def main() -> None:
     step_ms = 0.0
     with NativeMixerExt(args.lib, spec, policy) as m:
         rec["params"] = m.n_params
+        if args.gate_bias_init is not None:
+            raw = bytearray(m.weights_bytes())
+            hit = 0
+            for t in m.tensor_layout():
+                if t["name"].endswith(".bg"):
+                    n = max(1, t["rows"]) * max(1, t["cols"])
+                    struct.pack_into(f"<{n}f", raw, t["offset"] * 4, *([args.gate_bias_init] * n))
+                    hit += 1
+            assert hit, "arm has no G1 gate"
+            m.load_weights_bytes(bytes(raw))
+            rec["gate_bias_init"] = args.gate_bias_init
         chunk = 50
         for s0 in range(0, steps, chunk):
             n = min(chunk, steps - s0)
@@ -182,6 +221,7 @@ def main() -> None:
         rec["final_loss_last200"] = round(sum(c["loss"] for c in curve[-4:]) / len(curve[-4:]), 5)
         rec["curve"] = curve
         weights = m.weights_bytes()
+        layout = m.tensor_layout()
 
     # Score with the weights fixed. One eval engine at batch 8 and time eval-max-t takes every set
     # whose length fits; each set runs at its own length.
@@ -206,6 +246,11 @@ def main() -> None:
             }
     rec["eval"] = results
     rec["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    # Trained weights and their tensor layout, for diagnostics (the R0b B1 check reads gate and norm gains).
+    (out_dir / f"{args.arm}_s{args.seed}.weights").write_bytes(weights)
+    (out_dir / f"{args.arm}_s{args.seed}.layout.json").write_text(
+        json.dumps(list(layout), indent=0) + "\n", encoding="utf-8", newline="\n"
+    )
     path = out_dir / f"{args.arm}_s{args.seed}.json"
     path.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n")
     kv1 = results.get("kv1_T256", {}).get("acc")

@@ -174,6 +174,81 @@ These two limits replace the plan's Stage 0 loss limit and R0 keep rule, as chos
    results this keeps B0 alone: B1's kv1 is 29 points behind B0's, and the five delta-rule and hybrid arms are at
    chance on both sets.
 
+### R0b: attention-ratio sweep and the B1 check (2026-12-23)
+
+Code: this branch's `tools/models/bakeoff_r0/` (`r0_run.py` arms below, `r0b_aggregate.py`, `r0b_b1_diag.py`);
+summary, speed and diagnostic records in `tools/models/bakeoff_r0/r0b-2026-12-23/`. Host: 4-vCPU Xeon @ 2.10 GHz,
+family 6 model 207, AVX-512 and AMX BF16, 15 GiB. Same recipe as R0 above (one pass over the 5M-token stream, T256,
+batch 16, AdamW, peak 5e-4, FP64 guard off, every non-embedding count within 2% of B0's). B0 and B1 on seed 101
+reproduce the 2026-12-20 runs to every printed digit on this different CPU model, so the 2026-12-20 B0, B1 and H2
+seeds are used as they are. In the hybrids the attention layer follows its delta-rule layers, as in H2.
+
+New arms: H2r21 (GDN-2, GDN-2, GQA x 2, 6 layers, ff 120), H2r11 (GDN-2, GQA x 2), H1r11 (GDN-2, NoPE MLA x 2 with
+Canon-A and 2 mHC streams), the same three ratios without the G1 gate (H2n 3:1, H2nr21, H2nr11), A2 (the 1:1
+hybrid's two GQA layers alone, ff 832), and B1q / B1g (B1 with only QK-norm / only the gate). `--gate-bias-init`
+starts every G1 gate bias at a given value instead of 0 (a diagnostic, not an arm).
+
+kv1 and MQAR-16 at T256, mean ± sd over seeds 101, 202 and 303 unless the seeds column says otherwise; tok/s is each
+arm alone on 4 threads for 120 steps; 4K state is one sequence's decode state at 4,096 tokens in FP32 (KV cache
+plus delta-rule state). Full table, every set: `r0b-2026-12-23/r0b_results.md`.
+
+| Arm | layout | seeds | kv1 | MQAR-16 | final loss | tok/s | 4K state | keep (2026-12-22 rule) |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| B0 | GQA x 4 | 3 | 51.7 ± 5.9 | 5.2 ± 0.1 | 1.764 | 58,669 | 8 MiB | reference |
+| A2 | GQA x 2 | 3 | 63.8 ± 4.9 | 5.4 ± 0.1 | 1.745 | 78,684 | 4 MiB | keep (control) |
+| H2 | 3:1, gate | 3 | 1.2 ± 0.5 | 0.6 ± 0.0 | 3.575 | 23,301 | 2.0 MiB | drop |
+| H2r21 | 2:1, gate | 3 | 0.8 ± 0.2 | 0.7 ± 0.1 | 3.607 | 17,781 | 4.1 MiB | drop |
+| H2r11 | 1:1, gate | 3 | 7.1 ± 0.1 | 4.5 ± 0.0 | 1.841 | 29,208 | 4.0 MiB | drop |
+| H1r11 | 1:1 MLA | 3 | 4.1 ± 3.0 | 2.2 ± 1.6 | 3.541 | 14,316 | 2.0 MiB | drop |
+| H2n | 3:1, no gate | 3 | 0.6 ± 0.2 | 0.7 ± 0.1 | 3.352 | 22,493 | 2.0 MiB | drop |
+| H2nr21 | 2:1, no gate | 3 | 7.4 ± 0.3 | 4.4 ± 0.2 | 1.847 | 18,771 | 4.1 MiB | drop |
+| H2nr11 | 1:1, no gate | 3 | 7.3 ± 0.2 | 4.4 ± 0.2 | 1.840 | 28,425 | 4.0 MiB | drop |
+
+Learning rate 1e-3 on seed 101 changed no hybrid's result (H2 0.7, H2r21 0.8, H2r11 7.5, H1r11 1.7% kv1).
+
+- **No ratio passes.** No hybrid meets the 2026-12-22 keep rule or the proposal's R0b gate (kv1 at least 0.9x B0's,
+  MQAR-16 within 5 points). The best are the 1:1 and ungated 2:1 GQA hybrids at about 7% kv1, 44 points behind B0.
+- **Two attention layers are the floor.** Every layout with one attention layer (3:1, with or without the gate)
+  fails to fit even the training stream (final loss 3.3-3.6, ordered recall 10-15%). Every GQA layout with two
+  (1:1; 2:1 without the gate) fits it like B0 (loss 1.84, ordered recall 100%) but recalls about 7%.
+- **The delta-rule layers cost the recall.** The 1:1 hybrid's two GQA layers alone (A2) reach 63.8% kv1, above B0,
+  at the same parameter count and the same 4 MiB state. Putting a GDN-2 layer before each of them takes kv1 to
+  7.3%. At this size and budget the hybrids' state saving comes from having fewer attention layers, and A2 gets the
+  same saving without losing recall, at 2.7x the hybrid's speed.
+- **The G1 gate stops the 2:1 hybrid.** Without the gate, 2:1 matches 1:1 (7.4% against 7.3%); with it, 2:1 stays
+  at chance (0.8%), also with the gate started near 1 (1.1%, seed 101). In the 1:1 hybrid the gate changes nothing
+  (7.1% gated, 7.3% ungated, 6.9% started near 1). MLA in place of GQA (H1r11) is worse and varies by seed (1.9 to
+  7.6%).
+
+**The B1 check.** Seed 101 unless noted.
+
+| B1 variant | kv1 |
+|---|---:|
+| B1 (gate + QK-norm), 3 seeds | 22.7 ± 3.2 |
+| QK-norm only (B1q), 3 seeds | 56.9 ± 5.7 |
+| gate only (B1g), 3 seeds | 25.6 ± 4.4 |
+| B1 at peak 2.5e-4 / 1e-3 / 2e-3 | 14.9 / 1.7 / 1.3 |
+| gate only, gate bias started at 3 (sigmoid 0.95), seeds 101 and 202 | 56.1 ± 3.4 |
+| B1, gate bias started at 3 | 63.8 |
+
+- **The cause is the G1 output gate's starting value, not QK-norm or the learning rate.** The gate bias starts at
+  0 (sigmoid 0.5) and does not move in one pass: after training, every gate bias in B1 and B1g is within 0.05 of where it
+  started, at either start (`r0b-2026-12-23/b1_diag.jsonl`). So the gate scales each head's output by about 0.5,
+  varied per token by its untrained weights, for the whole run. Started at 0.95, B1 recalls 63.8% and gate-only
+  56.1%, level with B0.
+- **QK-norm is not the problem.** Its gains stay at 0.97-0.99, which caps a logit at about 6, and B1q still
+  matches B0 (56.9 against 51.7%).
+
+**What this means for the R0 keep rule.** Under the rule adopted on 2026-12-22, R0 still keeps B0 alone among the
+bake-off arms: every hybrid is about 44 points or more behind on kv1, and B1 as defined is 29 points behind. A
+B1 whose gate bias starts at 3 would be kept (kv1 12 points above B0's mean on seed 101, MQAR-16 1.1 points
+below), so B1's place as the attention control depends on that one initial value. A2 and the gated-B1 variants are
+diagnostics here and are not counted as the day's best attention arm; if A2 were, the reference would rise to 63.8%.
+
+Not run: R1-lite (the proposal's next step), and a check of why GDN-2 layers block recall in this engine. The 3:1
+result agrees with #852's Haswell engine (OPT-H1 6.2%, HYBRID-H1-UC 6.5%), though its recall task is shorter and
+the two scales cannot be ranked against each other.
+
 ## Running the bake-off on this engine
 
 The bake-off's frozen data is built by the scripts in Modular-AI `BCIR Model Training/bcir-bakeoff-data/` (one command, `bash src/build_all.sh DATA_DIR`; see its README). The engine reads it through two stdlib readers in `bcir/hosted/models/mixer_ext.py`:

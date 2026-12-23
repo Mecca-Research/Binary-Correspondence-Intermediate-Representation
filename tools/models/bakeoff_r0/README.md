@@ -12,6 +12,12 @@ then every `recall/eval/` set up to T = 1,024 scored with the weights fixed.
 |---|---|
 | `r0_run.py` | one run (arm x seed) on the engine's AMX policy; writes `ARM_sSEED.json` with the loss curve, tok/s, non-finite count and per-set accuracy |
 | `r0_aggregate.py` | mean ± sd per arm over seeds, and the R0 keep rule adopted on 2026-12-22 |
+| `r0b_aggregate.py` | R0b (2026-12-23): mean ± sd per arm, learning rate and gate start, both rules against B0, tok/s and 4K state |
+| `r0b_b1_diag.py` | reads a run's saved weights: QK-norm gains, logit cap and G1 gate biases per attention layer |
+| `r0b-2026-12-23/` | R0b summary (`r0b_results.md`, `r0b_summary.json`), per-arm tok/s and the B1 diagnostic records |
+
+`r0_run.py` also saves each run's weights and tensor layout (`ARM_sSEED.weights`, `.layout.json`) beside its JSON,
+and `--gate-bias-init X` starts every G1 gate bias at X instead of 0 (diagnostic).
 
 Arms (layer layouts as in the Haswell study engine; the fourth layer of each hybrid is its attention layer):
 
@@ -25,6 +31,12 @@ Arms (layer layouts as in the Haswell study engine; the fourth layer of each hyb
 | H2 | GDN-2 x 3, GQA | G1 head-wise gate |
 | H3 | GDN-2 x 3, SWA (window 32) | |
 | R1c | GDN-2 x 4 | Canon-A (diagnostic only, not a bake-off arm) |
+| H2r21 | (GDN-2, GDN-2, GQA) x 2 | G1 head-wise gate; R0b 2:1, 6 layers, ff steps of 8 |
+| H2r11 | (GDN-2, GQA) x 2 | G1 head-wise gate; R0b 1:1 |
+| H1r11 | (GDN-2, NoPE MLA) x 2 | Canon-A, 2 mHC streams; R0b 1:1 |
+| H2n, H2nr21, H2nr11 | 3:1, 2:1, 1:1 as above | no gate (R0b) |
+| A2 | GQA x 2 | ff 832; control for the 1:1 hybrid's attention layers (R0b) |
+| B1q, B1g | GQA x 4 | B1 with QK-norm only / gate only (R0b B1 check) |
 
 Each arm's `ff` is chosen so its non-embedding parameter count is within 2% of B0's at ff 352.
 G1 Keyed-Wedge, R3 scalar-decay and W1 DeltaProduct are not built in this engine yet.
