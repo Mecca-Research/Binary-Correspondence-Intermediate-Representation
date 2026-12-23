@@ -694,6 +694,16 @@ REALS = (
     ),
     ("51.10", 'T ::= REAL (SETTINGS "Basic=Date")', "SETTINGS constrains a TIME type, not REAL"),
     ("X.683 9", "P {REAL : r} ::= REAL (0..r)\nT ::= P {1.5}\nU ::= P {PLUS-INFINITY}", None),
+    (
+        "X.683 9",
+        "P {REAL : r} ::= Q {REAL (0.5..r)}\nQ {X} ::= SEQUENCE {x X}\nT ::= P {1.5}\nU ::= P {2.5}",
+        None,
+    ),
+    (
+        "X.683 9",
+        "P {REAL : r, X} ::= SEQUENCE {x X, y P {r, REAL (0.5..r)} OPTIONAL}\nT ::= P {5, NULL}",
+        None,
+    ),
     ("X.683 9", _LIST + "T ::= P {5}\nU ::= P {7}", None),
     ("X.683 9", _LIST + "n INTEGER ::= 9\nT ::= P {5}", None),  # the dummy, and not the module's n
     (

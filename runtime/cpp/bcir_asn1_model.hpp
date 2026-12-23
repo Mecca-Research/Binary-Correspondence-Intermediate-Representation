@@ -546,11 +546,19 @@ inline const char *universal_name(long n) {
 // Real the inner type constraint on REAL.
 enum class CK : std::uint8_t { TypeRef, Single, Range, Size, From, Union, Inter, Ext, Except, Unmod, Real };
 
+// The dummies that notation kept as text names, each with what it stands for in the template that wrote it (X.683 9.7):
+// the lowering's map of them, and what `_key` writes of it, `,n=value:5` for each name in order.
+struct Scope : Obj {
+  explicit Scope(Mem *m) : key(m) {}
+  Obj *bindings = nullptr;
+  S key;
+};
+
 struct Con : Obj {
   Con(CK kind, Mem *m) : k(kind), name(m), parts(m) {}
   CK k;
   S name;                                           // TypeRef: the type; Unmod: the text
-  Obj *scope = nullptr;                             // Unmod: the dummies of the template that wrote it (X.683 9.7)
+  const Scope *scope = nullptr;                     // Unmod: what the dummies it names stand for
   const Val *value = nullptr;                       // Single
   const Val *lo = nullptr, *hi = nullptr;           // Range: nullptr is MIN / MAX
   bool lo_open = false, hi_open = false;
@@ -683,6 +691,7 @@ inline void put_con_key(S &out, const Con *c) {
     case CK::Unmod:
       out += c->k == CK::TypeRef ? "TypeReference(name=" : "Unmodelled(text=";
       put_json(out, c->name);
+      if (c->scope) out += c->scope->key;
       out.push_back(')');
       return;
     case CK::Single:

@@ -1231,8 +1231,10 @@ class Lowerer:
         """Bind an actual another module lowered (§9.8) under a content-addressed name."""
         if actual.kind != kind:
             raise Asn1SemanticError(f"{where} must be a {kind}, not a {actual.kind} (X.683 9.6)")
+        if kind == _VALUE:  # the key of a value is its content, wherever it was lowered
+            return _Binding(kind, actual, key="value:" + actual.key)
         key = f"pre:{kind}:{actual.key}"
-        if kind in (_TYPE, _VALUE):
+        if kind == _TYPE:
             return _Binding(kind, actual, key=key)
         if kind == _VALUE_SET:
             return _Binding(
@@ -3308,6 +3310,8 @@ def _key(node) -> str:
         inner = ",".join(
             f"{f.name}={_key(getattr(node, f.name))}" for f in dataclasses.fields(node) if f.compare
         )
+        bound = getattr(node, "scope", None) or {}  # text means what the dummies it names stand for
+        inner += "".join(f",{name}={bound[name].key}" for name in sorted(bound))
         return f"{type(node).__name__}({inner})"
     state = getattr(node, "__dict__", None)
     if state is not None:
@@ -3482,9 +3486,19 @@ def _substitute_constraint(constraint, bindings: dict):
         )
 
     def unread(node):  # read once its type is known, and the dummies it names with it
-        return replace(node, scope=bindings)
+        return replace(node, scope=_named_in(node.text, bindings))
 
     return _constraints.resolve_references(constraint, value_of, subtype_of, unread)
+
+
+def _named_in(text: str, bindings: dict) -> dict | None:
+    """The dummies that notation kept as its `text` names, each with what it stands for, or None. The
+    others are no part of what the text means: a key that held them told a template's reference to
+    itself from the instance it is, as soon as one of its actuals held such a text."""
+    from .lexer import tokenize
+
+    words = {t.text for t in tokenize(text, "<text>") if t.kind in ("identifier", "typereference")}
+    return {name: bindings[name] for name in bindings if name in words} or None
 
 
 def _substitute_braced(actual: ast.BracedActual, bindings: dict) -> ast.BracedActual:

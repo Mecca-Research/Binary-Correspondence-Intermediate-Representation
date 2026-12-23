@@ -31,7 +31,7 @@ from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.layout import layout
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Primitive
+from bcir.asn1.schema import Primitive, resolve
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.frontends.asn1 import compile_module
@@ -48,9 +48,12 @@ F64 = (
 NAMED = "0 | -0 | PLUS-INFINITY | MINUS-INFINITY | NOT-A-NUMBER"
 
 
+def _module(body: str) -> dict:
+    return compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{body}\nEND", "x").module.types
+
+
 def _type(constraint: str, beside: str = "", governor: str = "REAL"):
-    text = f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {governor} {constraint}\n{beside}\nEND"
-    return compile_module(text, "x").module.types["T"]
+    return _module(f"T ::= {governor} {constraint}\n{beside}")["T"]
 
 
 def _refused(call, *args, **options) -> str:
@@ -387,6 +390,30 @@ def test_a_dummy_in_a_reals_constraint_is_its_actual_parameter():
         if isinstance(written, RealComponents):
             written = written.of("mantissa")
         assert str(written) == text, (body, actual, kind.constraint)
+
+
+def test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing():
+    """X.683 9.7: an actual that holds a REAL's constraint, kept as its text until its type is known,
+    is another type for another value of a dummy the text names. Read as its text alone, B below had
+    A's bound. A dummy it does not name is no part of it, so a template that hands itself such an
+    actual still comes back to an instance it is building."""
+    inner = "Q {T} ::= SEQUENCE {a T}\nA ::= P {1}\nB ::= P {2}\nC ::= P {1}"
+    for governor, held, text in (
+        ("REAL", "REAL (0.5..n)", "({mantissa 5, base 10, exponent -1}..{mantissa %d, base 10, exponent 0})"),
+        ("REAL", "REAL (n | 0.5)", "({mantissa %d, base 10, exponent 0} | {mantissa 5, base 10, exponent -1})"),
+        ("INTEGER", "REAL (WITH COMPONENTS {mantissa (0..n)})", "(WITH COMPONENTS {mantissa (0..%d)})"),
+    ):  # fmt: skip
+        types = _module(f"P {{{governor} : n}} ::= Q {{{held}}}\n{inner}")
+        for name, bound in (("A", 1), ("B", 2), ("C", 1)):
+            assert str(types[name].components[0].type.constraint) == text % bound, (name, held)
+    types = _module(
+        "T {REAL : n, X} ::= SEQUENCE {x X, next T {n, REAL (0.5..n)} OPTIONAL}\nA ::= T {5, INTEGER}"
+    )
+    after = resolve(types["A"].components[1].type)
+    assert str(after.components[0].type.constraint).startswith(
+        "({mantissa 5, base 10, exponent -1}.."
+    )
+    assert resolve(after.components[1].type) is after
 
 
 def test_the_bases_of_a_type_are_those_its_values_have():

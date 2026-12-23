@@ -1917,7 +1917,7 @@ class Lowerer : public Obj {
         auto end = [&](const Node *x) -> const Val * {
           if (!x) return nullptr;
           const LNode *v = from_node(x, run_.pool);
-          return value(c->scope ? substitute(v, static_cast<Bindings *>(c->scope)) : v, governor, label);
+          return value(c->scope ? substitute(v, dummies(c)) : v, governor, label);
         };
         n = run_.pool.make<Con>(read->t == T::CRange ? CK::Range : CK::Single, m_);
         (n->k == CK::Range ? n->lo : n->value) = end(read->p);
@@ -1982,7 +1982,7 @@ class Lowerer : public Obj {
       out->names[at] = true;
       if (written && written->k != A::UserConstraint) {
         S where = cat(m_, {label, ".", one->a});
-        if (listed->scope) written = substitute_constraint(written, static_cast<Bindings *>(listed->scope));
+        if (listed->scope) written = substitute_constraint(written, dummies(listed));
         const Ty *kind = at == 1 ? run_.real_base : run_.integer;
         V<const Con *> applied(m_);
         applied.push_back(written->k == A::Constraint ? written->con : nullptr);
@@ -2555,7 +2555,8 @@ class Lowerer : public Obj {
   Binding *adopt(PK kind, const LNode *governor, const LNode *actual, std::string_view where) {
     if (actual->pk != kind)
       refuse(cat(m_, {where, " must be a ", pk_name(kind), ", not a ", pk_name(actual->pk), " (X.683 9.6)"}));
-    S key = cat(m_, {"pre:", pk_name(kind), ":", actual->s2});
+    // the key of a value is its content, wherever it was lowered
+    S key = kind == PK::Value ? cat(m_, {"value:", actual->s2}) : cat(m_, {"pre:", pk_name(kind), ":", actual->s2});
     Binding *b = make_binding(kind);
     b->key = key;
     if (kind == PK::Type || kind == PK::Value) {
@@ -4391,7 +4392,7 @@ class Lowerer : public Obj {
     if (c->k == CK::Unmod) {
       Con *n = run_.pool.make<Con>(CK::Unmod, m_);
       n->name = c->name;
-      n->scope = b;
+      n->scope = named_in(c->name, b);
       return n;
     }
     if (c->k == CK::Union || c->k == CK::Inter) {
@@ -4414,6 +4415,31 @@ class Lowerer : public Obj {
     }
     return c;
   }
+  // The dummies a constraint kept as text is read with.
+  static Bindings *dummies(const Con *c) { return static_cast<Bindings *>(c->scope->bindings); }
+  // `_named_in`: the dummies that notation kept as its `text` names, each with what it stands for, or nullptr. The
+  // others are no part of what the text means: a key that held them told a template's reference to itself from the
+  // instance it is, as soon as one of its actuals held such a text.
+  const Scope *named_in(std::string_view text, Bindings *b) {
+    Bindings *named = run_.pool.make<Bindings>(run_.pool);
+    V<std::string_view> names(m_);
+    for (const Tok &t : lexed(text))
+      if (t.kind == K::Ident || t.kind == K::TypeRef)
+        if (Binding *const *bound = b->find(t.text); bound && !named->has(t.text)) named->set(t.text, *bound);
+    if (!named->size()) return nullptr;
+    for (std::size_t k = 0; k < named->size(); ++k) names.push_back(named->key(k));
+    std::sort(names.begin(), names.end());
+    Scope *scope = run_.pool.make<Scope>(m_);
+    scope->bindings = named;
+    for (std::string_view name : names) scope->key += cat(m_, {",", name, "=", (*named->find(name))->key});
+    return scope;
+  }
+  V<Tok> lexed(std::string_view raw) {
+    V<char32_t> cps(m_);
+    decode_utf8(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), cps);
+    Lexer lex(cps, "<actual>", m_);
+    return lex.tokens();
+  }
   // `_substitute_braced`: a braced actual inside a template body, its dummies replaced.
   const LNode *substitute_braced(const LNode *a, Bindings *b) {
     S text = substitute_text(a->s, b);
@@ -4425,10 +4451,7 @@ class Lowerer : public Obj {
   // `_substitute_text`: a braced actual, or a type a constraint writes in place, kept as tokens inside a template
   // body: a dummy it names is replaced, the whole token, by the name or literal value it is bound to.
   S substitute_text(std::string_view raw, Bindings *b) {
-    V<char32_t> cps(m_);
-    decode_utf8(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), cps);
-    Lexer lex(cps, "<actual>", m_);
-    V<Tok> tokens = lex.tokens();
+    V<Tok> tokens = lexed(raw);
     bool any = false;
     for (const Tok &t : tokens)
       if ((t.kind == K::Ident || t.kind == K::TypeRef) && b->has(t.text)) any = true;

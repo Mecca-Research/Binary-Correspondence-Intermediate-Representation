@@ -13,7 +13,8 @@
   "bcir.tests.test_asn1_real_constraints:test_the_bases_of_a_type_are_those_its_values_have",
   "bcir.tests.test_asn1_real_constraints:test_every_value_drawn_of_a_type_is_one_and_every_rule_carries_it",
   "bcir.tests.test_asn1_real_constraints:test_the_generated_codec_holds_what_the_oracle_holds",
-  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict"
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_real_constraints:test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing"
  ],
  "faults": [
   {
@@ -379,6 +380,27 @@
    "path": "bcir/asn1/cgen.py",
    "old": "            one = f\"    if ({lv} != {lv}) {t} = {_NAN_BITS[k.size]};\\n\" if k.has_nan else \"\"\n",
    "new": "            one = f\"    if ({lv} != {lv}) {t} = {_NAN_BITS[k.size]} | 1u;\\n\" if k.has_nan else \"\"\n"
+  },
+  {
+   "label": "RC-53 a constraint's text the whole of its key",
+   "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        bound = getattr(node, \"scope\", None) or {}  # text means what the dummies it names stand for\n",
+   "new": "        bound = {}  # text means what the dummies it names stand for\n"
+  },
+  {
+   "label": "RC-54 every dummy part of what a text means",
+   "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return {name: bindings[name] for name in bindings if name in words} or None\n",
+   "new": "    return {name: bindings[name] for name in bindings if words} or None\n"
+  },
+  {
+   "label": "RC-55 a value passed on keyed as another value",
+   "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return _Binding(kind, actual, key=\"value:\" + actual.key)\n",
+   "new": "            return _Binding(kind, actual, key=\"pre:value:\" + actual.key)\n"
   }
  ]
 }

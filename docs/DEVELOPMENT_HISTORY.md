@@ -289,6 +289,20 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-23 — IF-4, PORT-9: two instances of a template are one only where their actuals mean one
+  thing** (`bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`,
+  `bcir_asn1_model.hpp`).
+  - **What was wrong, since the REAL slice below.** The constraint of a REAL is kept as text until
+    its type is known, and the key of an instance held that text without what its dummies stand for.
+    With `P {REAL : n} ::= Q {REAL (0.5..n)}`, the types `P {1}` and `P {2}` shared one instance of
+    `Q`, so the second had the bound of the first, on both front ends.
+  - **Now** the key holds each dummy the text names, with its value. A dummy it does not name is no
+    part of it, so a template that hands itself such an actual still ends.
+  - **One value, one key**, whichever module wrote it. RFC 5912's `DirectoryString {ub-name}`,
+    instantiated from two modules, is one type. The census moved by its label alone.
+  - **Evidence.** A test of three nested templates and one recursive one, two rows in
+    `asn1_x680_rules.py` that both front ends lower, and three faults on each. All RED.
+
 - **2026-12-23 — IF-4, PORT-9: the constraints of a REAL, read against X.680 (02/2021) 21 and 51 and
   X.696 12** (`bcir/asn1/constraints.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/`).
   - **What was wrong.** The front end read one form, `WITH COMPONENTS` with a mantissa, base 2 and an

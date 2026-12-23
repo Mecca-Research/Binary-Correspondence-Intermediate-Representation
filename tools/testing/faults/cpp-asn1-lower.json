@@ -646,6 +646,27 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "      if (!listed)\n",
    "new": "      if (!listed && named.empty())\n"
+  },
+  {
+   "label": "AL91 a constraint's text the whole of its key",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      if (c->scope) out += c->scope->key;\n",
+   "new": "      if (c->scope && c->name.empty()) out += c->scope->key;\n"
+  },
+  {
+   "label": "AL92 every dummy part of what a text means",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (t.kind == K::Ident || t.kind == K::TypeRef)\n        if (Binding *const *bound = b->find(t.text); bound && !named->has(t.text)) named->set(t.text, *bound);\n",
+   "new": "      if (t.kind == K::Ident || t.kind == K::TypeRef)\n        for (std::size_t k = 0; k < b->size(); ++k) named->set(b->key(k), b->val(k));\n"
+  },
+  {
+   "label": "AL93 a value passed on keyed as another value",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    S key = kind == PK::Value ? cat(m_, {\"value:\", actual->s2}) :",
+   "new": "    S key = kind == PK::Value ? cat(m_, {\"pre:value:\", actual->s2}) :"
   }
  ]
 }
