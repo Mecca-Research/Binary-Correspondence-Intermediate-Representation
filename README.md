@@ -36,8 +36,9 @@ restate how many.
 2. [Vision and architecture of the IR](#2-vision-and-architecture-of-the-ir)
 3. [ASN.1 binary encodings and JSON](#3-asn1-binary-encodings-and-json)
 4. [AI training — what is built](#4-ai-training--what-is-built)
-5. [Roadmaps](#5-roadmaps)
-6. [Documentation map](#documentation-map) · [License](#license)
+5. [Model experiments — what is being tested](#5-model-experiments--what-is-being-tested)
+6. [Roadmaps](#6-roadmaps)
+7. [Documentation map](#documentation-map) · [License](#license)
 
 ---
 
@@ -412,7 +413,10 @@ extra) and stay out of the verifier, the dependency-free oracle and the freestan
   - *Scope.* A complete FP32 Llama/SwiGLU forward, backward and AdamW loop in C11, also built as
     C23, behind a stdlib-only Python binding (`NativeDecoder`).
   - *Kernels.* A blocked GEMM that is bit-identical to the reference loop, and causal attention
-    with GQA backward.
+    with GQA backward. The state names its arithmetic contract: the reference loop, fused FMA,
+    blocked fused (KBLOCK), or bf16 operands accumulated the way AMX's `TDPBF16PS` accumulates
+    them. Each contract's portable and vector instances (AVX2, AVX-512, and AMX for bf16) give
+    the same bits.
   - *Checkpoints.* Caller-owned arenas with no allocation in C, and SHA-256 checkpoints.
   - *Parity.* Checked against an independent PyTorch model, gradient by gradient.
   - *As a GEM+ program.* One training step is also stated as a GEM+ program, and frozen-harness rows
@@ -430,6 +434,21 @@ extra) and stay out of the verifier, the dependency-free oracle and the freestan
   - simulated cache traffic per rail.
 
   It runs as a CI job on x86-64 and native AArch64.
+- **Research kernel libraries.** The C kernels are caller-owned and allocate nothing; where a
+  Python twin is named, the two must agree. They back the experiments in §5; none is on the
+  verifier's path.
+  - [`bcir_arch_ops`](runtime/c/bcir_arch_ops.h) (twin [`arch_ops.py`](bcir/kbcir/arch_ops.py)):
+    the kernels of the 17-paper study, among them SSMax, LAuReL, LinOSS, MTA, AoE, LM2 memory,
+    HIGGS 4-bit and SVDQuant quantization, NAMM KV eviction and MTP verification.
+  - [`bcir_mpa`](runtime/c/bcir_mpa.h) (twin [`mpa.py`](bcir/kbcir/mpa.py)): multiple-precision
+    integer, modular and exact linear-algebra arithmetic, BCIR-MPA levels L1–L4.
+  - [`bcir_asm_avx2`](runtime/c/bcir_asm_avx2.h): AVX2+FMA+F16C assembly GEMM, SwiGLU, B=1 decode
+    and block-scaled AdamW for Haswell-class hosts, chosen at run time, with portable C fallbacks
+    that give the same bits.
+  - Numerical contracts ([`precision_contracts.py`](bcir/kbcir/precision_contracts.py), phases
+    NC-1–NC-5) and geometric-growth instruments
+    ([`geometric_growth.py`](bcir/kbcir/geometric_growth.py)): opt-in error bounds and
+    measurements. They change no production lowering.
 - **Lowering** ([`bcir/lower/`](bcir/lower), LangRef §12): a supported elementwise claim lowers to
   LLVM IR for AOT compilation with Clang and JIT through `lli`, carrying the declared alias and
   poison facts; arbitrary graphs are refused rather than truncated. The same package emits C: a
@@ -455,7 +474,165 @@ lit-gated aggregate checks them. The other subjects are scoped and planned.
 
 ---
 
-## 5. Roadmaps
+## 5. Model experiments — what is being tested
+
+This section is a snapshot as of 2026-12-22. The experiments put architecture, arithmetic and kernel
+choices side by side on the hardware at hand, to find the cheapest design that keeps quality on
+each host. Three limits apply to every result below:
+
+- **Short runs.** The small-model runs rank designs over a few hundred thousand tokens; the
+  400M–1B runs profile speed and memory over a handful of steps. None shows convergence, and none
+  is a quality result at scale.
+- **One host at a time.** Development hosts change between sessions: a 2-core Haswell-EP with
+  AVX2 and no AMX, or a 4-core Xeon 6 with AVX-512 and AMX. A ranking measured on one does not
+  carry over to the other.
+- **The archive is the record.** Each study's raw JSON, scripts and SHA-256 manifest are in
+  [Modular-AI `BCIR Model Training/`](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training).
+  Where a report's prose and its archived JSON differ, the JSON wins.
+
+### Where each piece stands
+
+| Work | State | Read |
+|---|---|---|
+| Ten-arm architecture bake-off on Haswell: R0 recall, R1 (~4.8M), R2 (~11.5M), MoE and F16C AdamW | Landed (#845) | [report](docs/research/BCIR_ASM_XEON_TRAINING_AND_ARCHITECTURE_REPORT_2026-12-14.md) |
+| Arch-7d studies (10M to 200M, long context) and the MIXER-EXT ABI 6 engine (GQA, SWA, DeltaNet, KDA, GDN-2, MLA, Canon, mHC) | On branch `docs/precision-frontier-and-arch-study` only. [#833](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/833) merged into that branch, not into `main` | [10M](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/950f354567403a84366c691bd4f7484689aaa90b/docs/research/BCIR_ARCH7D_10M_PERFORMANCE_REPORT_2026-11-27.md), [100M–200M](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/950f354567403a84366c691bd4f7484689aaa90b/docs/research/BCIR_ARCH7D_100M_200M_LONGCTX_REPORT_2026-11-28.md), [precision and architecture](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/950f354567403a84366c691bd4f7484689aaa90b/docs/research/BCIR_PRECISION_FRONTIER_AND_ARCH_STUDY_2026-11-22.md) |
+| MIXER-EXT on the AMX bf16 contract, with the bake-off's Stage 0 gate and R0 | In progress: draft [#844](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/844), based on that branch | [AMX port report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/d80d86f868bd18aa281084a2bc2a83f7d1cda89d/docs/research/BCIR_MIXER_EXT_AMX_PORT_2026-12-14.md) |
+| The bake-off's frozen data: recall sets, curated and Wikipedia text, BPE-8192 shards | In progress: draft [Modular-AI #241](https://github.com/Mecca-Research/Modular-AI/pull/241) | its `README` |
+| 4.8M memory ablation: learned memory against structured retrieval, with follow-up runs | In progress: draft [#848](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/848) and Modular-AI draft [#242](https://github.com/Mecca-Research/Modular-AI/pull/242) | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/2a244f8ce60e4b883cc86677f94bfd7c39c4b672/docs/research/BCIR_MEMORY_ABLATION_4P8M_REPORT_2026-12-16.md) |
+| SLM-1: the B1 design trained on frozen UC-8b Unicode inputs, real against shuffled, with the H2 recall and transfer follow-ups | In progress: open [#853](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/853) and its archives in Modular-AI [#244](https://github.com/Mecca-Research/Modular-AI/pull/244) | [H2 results](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/4994531c4a4f5efaba46a94effa7e163b891587f/training/tools/slm/H2_RESULTS.md) |
+| SLM-1 on Haswell: SLM mechanisms on the native UC-8b engine against the optimized H1 and a hybrid | In progress: open [#852](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/852) and Modular-AI [#243](https://github.com/Mecca-Research/Modular-AI/pull/243) | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/5b07a0caa05afec4125b5d22e91f77f3f7243d47/docs/research/BCIR_UC8B_SLM_VS_OPT_COMPARATIVE_REPORT_2026-12-20.md) |
+| SLM-2 to SLM-5 lookup evaluated as research: source-authorized priced lookup, reversible unsupported-span coverage | In progress: open [#854](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/854) and Modular-AI [#245](https://github.com/Mecca-Research/Modular-AI/pull/245). On `main`, SLM-2 is still the next build slice | [report](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/blob/d3b27fac53014cded633be58f11cd62bca587ac1/docs/research/BCIR_TRACK1_SLM2_5_AUTHORIZED_LOOKUP_REPORT_2026-12-20.md) |
+| Numerical contracts NC-1–NC-5, graph-aware precision (G5), geometric growth, BCIR-MPA, the 400M floating-point and MX study | Landed (#834, #841, #843) | [contracts](docs/research/BCIR_NUMERICAL_CONTRACT_AND_PRECISION_PROPAGATION_2026-11-23.md), [G5](docs/research/BCIR_GRAPH_PRECISION_G5_AND_GEOMETRIC_GROWTH_REPORT_2026-12-07.md), [MPA](docs/research/BCIR_MPA_MULTIPLE_PRECISION_ARCHITECTURE_REPORT_2026-12-10.md), [400M FP](docs/research/BCIR_FP_400M_PRECISION_AND_APPROXIMATION_REPORT_2026-12-01.md) |
+| 600M–1B studies: the 17-paper kernels, throughput, BCIR-HAM | Landed (#835, #837, #839; #840 corrects #839) | [17-paper](docs/research/BCIR_17PAPER_600M_TO_1B_ARCHITECTURE_AND_OPTIMIZATION_REPORT_2026-12-06.md), [600M systems](docs/research/BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) |
+| BCIR-TinyStories-32M, the qualification model | Specified and pinned; not trained | [ML / AI roadmap](docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md) |
+
+### What the Haswell bake-off found
+
+Ten arms, all passing finite-difference gradient checks, trained on a frozen BPE-8192 corpus
+(Modular-AI general documents and BCIR technical documents). R1 runs saw 163,840 tokens each
+over seeds 101, 202 and 303; R2 runs saw 122,880 tokens over two seeds. Lower BPB (bits per byte)
+is better; ± is the spread between seeds.
+
+| Arm | Design | R1 general BPB | R1 technical BPB | R2 general BPB | 4K state (KiB) |
+|---|---|---:|---:|---:|---:|
+| H1 | Arch-7d: three GDN-2 layers per MLA layer, Canon, mHC | 2.705 ± 0.013 | 3.538 | 2.739 | 3,230 |
+| W1 | Rank-2 DeltaProduct | 2.717 ± 0.053 | 3.520 | — | 210 |
+| B1 | Gated GQA with QK-Norm | 2.719 ± 0.020 | 3.509 | 2.780 | 24,576 |
+| B0 | Plain GQA | 2.782 ± 0.012 | 3.567 | 2.831 | 24,576 |
+
+- **Arch-7d (H1) leads on general text** at both sizes, with about 87% less 4K state than
+  attention. Gated GQA (B1) is best on technical text.
+- **Language loss does not certify recall.** On the synthetic R0 recall task the composite score
+  was 0.503 for B0, 0.475 for B1 and 0.123 for H1. The global wedge / Plücker head (G1) failed
+  R0's four-pair gate and was retired; pure GDN-2, pure KDA and the sliding-window hybrid were
+  outranked.
+- **Second axes on H1.** A 1 shared + 8 routed top-2 MoE at matched active parameters lowered
+  general BPB by 0.018, while its total parameters grew too. F16C block-64 AdamW cut optimizer
+  state by 48% with BPB inside seed noise.
+- **Kernels on this host.** The AVX2 assembly GEMMs ran 0.99–2.02× C across 14 shape
+  topologies; a selector sends the shapes where C wins to C.
+
+### In progress: the bake-off on AMX
+
+- **The engine.** Draft #844 runs MIXER-EXT under the dense trainer's AMX bf16 contract. At about
+  34M parameters on four threads, GQA reaches 5,290 tok/s (86% of the dense trainer) and the
+  3×GDN-2 + MLA hybrid 2,850 tok/s, 2–7× the engine's earlier best, with 300-step losses
+  unchanged within noise. Still open there: a chunk-parallel delta-rule backward, bf16 panel
+  writers, SWA and DeltaNet, and the G1, R3 and W1 arms.
+- **Stage 0 gate.** Over 1,000 steps at 8.6M, the GQA arm's loss gap to `bcir_decoder_train`
+  (0.005–0.008 nats) misses the plan's 1e-3 limit but sits inside the dense trainer's own
+  BF16-against-FP32 drift (0.012 nats). It runs at 91–93% of the dense trainer's speed with the
+  FP64 guard off and 74–75% with it on, so the bake-off runs with the guard off.
+- **R0, synthetic recall** (7 built arms × 3 seeds, ~0.74M non-embedding parameters, one pass
+  over 5M tokens). Only the attention arms learn recall: kv1 51.7 ± 5.9% for B0 and
+  22.7 ± 3.2% for B1. Every delta-rule and hybrid arm stays at chance, under the reference
+  precision policy and with Canon-A too. No arm meets the plan's kv1 ≥ 99% rule, so R0 needs
+  more passes or a relative rule before it can choose arms.
+- **The data.** Modular-AI draft #241 builds the frozen data with one command: a 500M-token
+  training stream (80% Wikipedia, 20% curated text), held-out sets, recall sets and a fact probe.
+  Its Wikipedia stage needs a host that can reach Hugging Face; the data itself is never committed.
+- **The run order,** from the AMX port report: Stage 0 gates; build and check the data; measure
+  each arm on the day's host; R0 (~1M parameters, 5M synthetic tokens, 10 arms × 3 seeds); an R1
+  learning-rate sweep, then R1 (~8M, 100M tokens, 3 seeds); R2 (~34M, 200M tokens, 2 seeds); R3
+  (~98M, 500M tokens, 1 seed with the baseline rerun).
+
+### Learned memory against structured retrieval (4.8M)
+
+- **Structured retrieval answers what the weights cannot.** With exact joins outside attention,
+  unseen-entity two-hop questions score 96.8 ± 5.6%, against 15.8% for a BM25 text control and
+  under 5% for plain and learned-memory backbones; it follows changed facts with the weights fixed
+  and abstains correctly. Learned memory (Titans MAG) gave no reliable gain.
+- **Follow-ups.** Training with shuffled records removes the readout's record-position shortcut.
+  A per-hop path readout answers a never-trained path (born_in → in_country) 82.5 ± 29.0% of the
+  time, against 2% before. The answer readout still matches the answer's type rather than the
+  relation, which is the next fix.
+
+### Unicode features on a small model (SLM-1)
+
+SLM-1 asks whether the landed Unicode 17 tables (UC-8b, §6) help a small model when they feed it
+character features and segmentation spans. Both studies keep the UC-8b generation frozen and
+compare real features against shuffled ones, so a gain has to come from the features themselves.
+
+- **The B1 study (#853).** Nine runs of the bake-off's B1 design (4,820,672 trainable parameters,
+  three matched seeds, 163,840 training targets each) on a split of BCIR documents. Mean bits per
+  byte were 2.888 plain, 2.863 with real UC-8b inputs and 2.883 shuffled. The top-1 gain was
+  uncertain against both controls, the bits-per-byte gain sat mostly in ASCII targets, no arm put
+  a non-ASCII target in its top five, and decode missed its throughput threshold. B1 stays the
+  comparison point.
+- **Recall and transfer follow-ups (H2, #853).** Four-layer GQA at width 128 reached 61.76% mean
+  recall; the 12-layer GQA controls reached 23.09% and 29.60%, and every 3:1 hybrid stayed near
+  the 6.25% chance level. The staged four-layer H1 averaged 71.67% on two-choice homoglyph
+  transfer, under the 80% target. No hybrid qualified for scaling, and four-layer GQA stays the
+  recall control.
+- **The Haswell study (#852).** Its report finds real UC-8b features ahead of the matched
+  shuffled control on all five evaluation splits over three paired seeds (general text 0.053
+  bits per byte lower). Extrapolating to 2× and 4× context over two seeds, the UC-8b arm scored
+  2.790 bits per byte against 2.842 for the optimized H1. Its numbers come from one 2-core
+  Haswell-EP host.
+- **Lookup as research (#854).** The report evaluates SLM-2 to SLM-5 lookup outside the build
+  ladder: refusals before any bytes are read, revocation, a canonical DER lookup envelope, and a
+  reversible policy for text outside the Latin catalog, which keeps every byte where dropping
+  non-Latin paragraphs lost 18.37% of the bytes in 111 BCIR documents.
+
+### Precision and arithmetic
+
+- **No format wins everywhere.** The numerical contracts choose a format per role (storage,
+  compute, accumulation) and never treat a measured quality retention as an error proof.
+- **Graph shape matters.** G5 found that, at matched depth and work, the graph's shape spreads
+  bf16 rounding error by up to 8×; allocating precision by signed sensitivity beats allocating it
+  by node degree.
+- **At 50.48M, bf16 with Kahan-compensated updates kept pace with FP32** over 36 steps
+  (held-out cross-entropy 3.587 ± 0.073 vs 3.634 ± 0.033 nats); all five policies sat within seed
+  noise. That shows feasibility; precision is chosen only after equal-exposure and equal-time
+  repeats.
+- **BCIR-MPA** gives exact integer, modular and rational arithmetic, checked against GMP, MPFR,
+  FLINT and SymPy, as the reference for testing one arithmetic change at a time.
+
+### At 600M to 1B
+
+The 17-paper study (audit-corrected in #840) trained six steps of 128 tokens per seed at 600M; its
+paired comparison has no resolved winner, and it makes no 1B quality claim. Its value is the
+kernel library (`bcir_arch_ops`), real-prefill MLA KV measurements and the BCIR-HAM storage path.
+
+### Next
+
+1. Settle #844's Stage 0 limits (restate the loss limit, guard off) and R0's rule, then run R1 → R3
+   on the AMX host once the Wikipedia data is built.
+2. Finish the bake-off data on a host that can reach Hugging Face (Modular-AI #241).
+3. Bring the MIXER-EXT engine and the Arch-7d reports from `docs/precision-frontier-and-arch-study`
+   to `main`.
+4. Train BCIR-TinyStories-32M through the qualification harness
+   ([`docs/BCIR_QUALIFICATION.md`](docs/BCIR_QUALIFICATION.md)).
+5. Build SLM-2, the database's next slice: bind source eligibility to each lookup request before
+   legality and pricing ([delivery tracker](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)).
+   SLM-1 stays on the frozen UC-8b generation, independent of that work.
+6. The small language model's matched training ladder: H1, B1 and B0 screened at ~4.8M and
+   ~11.5M, two finalists advanced to ~50M, decided per workload against predeclared margins
+   ([`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md#7-evaluation)).
+
+---
+
+## 6. Roadmaps
 
 Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTORY.md) owns the past.
 [`docs/BCIR_MASTER_ROADMAP.md`](docs/BCIR_MASTER_ROADMAP.md) orders the programs below.
@@ -465,7 +642,7 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
 | Program | Roadmap | Where it stands |
 |---|---|---|
 | GEM+ / TMSAO | [`docs/research/BCIR_GEMPLUS_ROADMAP.md`](docs/research/BCIR_GEMPLUS_ROADMAP.md) | G0–G18 and the 2026-10-06 completion ladder are landed. Open: lay the native training step out by lifetime (NDT-MEM), the rest of the C ASN.1 performance work, CXX3. TMSAO-3 (S6) needs two physical targets with PMU counters, and is an explicit hardware skip until then. |
-| ML / AI integration | [`docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md`](docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md) | Phases A–F. Open: packed INT2–INT6 compute, activation quantization, measured hardware schedule evidence, general higher-order and control-flow AD, open-weight model ingestion (GLM, Gemma, Qwen) and serving. Next model for qualification: BCIR-TinyStories-32M. |
+| ML / AI integration | [`docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md`](docs/machine-learning/BCIR_ML_AI_INTEGRATION_ROADMAP.md) | Phases A–F. Open: packed INT2–INT6 compute, activation quantization, measured hardware schedule evidence, general higher-order and control-flow AD, open-weight model ingestion (GLM, Gemma, Qwen) and serving. The qualification harness's next model is still BCIR-TinyStories-32M (specified and pinned, not trained); the architecture research is in [§5](#5-model-experiments--what-is-being-tested). |
 | ASN.1 and JSON | [`docs/BCIR_ASN1_BUILDOUT_ROADMAP.md`](docs/BCIR_ASN1_BUILDOUT_ROADMAP.md), [`docs/BCIR_ASN1_JSON_ROADMAP.md`](docs/BCIR_ASN1_JSON_ROADMAP.md) | The portfolio is complete on its documented subsets; J7 (hardware counters) is blocked on device access, not design. |
 | Build | [`docs/BCIR_BUILD_ROADMAP.md`](docs/BCIR_BUILD_ROADMAP.md) | BUILD-1–8 are landed: CMake/CTest over the manifest, section scripts, install and export, the dependency index, the MLIR rail under CMake, BCIR Make and its C twin. |
 | Training corpus | [`training/ROADMAP.md`](training/ROADMAP.md) | Phase 1 completes `llvm/`; Phases 2–8 open the hardware, systems, low-level, formats, languages, data and backends subjects. |
@@ -477,12 +654,25 @@ Roadmaps own the future; [`docs/DEVELOPMENT_HISTORY.md`](docs/DEVELOPMENT_HISTOR
   - The retrieval database (S1–S19 landed) states when it grows next, such as ANN indexing past
     about 50,000 rows, wire protocols and authentication, as reopening conditions in
     [`training/DATABASE_ROADMAP.md`](training/DATABASE_ROADMAP.md).
-  - A repository-owned **Unicode 17.0 database** is planned in
-    [`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md): pinned UCD sources;
-    normalization, collation, security and IDNA engines gated by the standard's own conformance
-    suites. No slice has landed yet.
+  - A repository-owned **Unicode 17.0 database**
+    ([`training/UNICODE_ROADMAP.md`](training/UNICODE_ROADMAP.md)): UC-1a through UC-8b landed
+    in #846 and the native C11 and C++23 port in #850. That covers pinned UCD sources, 2,285
+    Latin-stage character records in one replayable generation, normalization, default collation,
+    identifier checks, IDNA and Punycode, packaged training tables, DER records, and grapheme and
+    word boundaries over the full code space, each gated by the standard's own conformance data
+    ([source contract](training/UNICODE_LANGREF.md)). UC-9 to UC-11 add the other scripts one at
+    a time, then Han, then the full release. The
+    [build-order decision record](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ties the Unicode,
+    database and SLM roadmaps together.
+  - The **data foundation extension** (#851) adds an offline source registry: stable source and
+    object IDs, byte digests, provenance and licenses, organization policy intersected with user
+    grants, and separate approval for training use. Its
+    [delivery tracker](docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker) names
+    SLM-2 as the next slice.
   - A **small language model** that consults that database through a hybrid SQL/vector lookup is
-    planned in [`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md). No slice has landed yet.
+    planned in [`training/SLM_ROADMAP.md`](training/SLM_ROADMAP.md), whose evaluation plan #846
+    revised around the bake-off results. No SLM slice has landed on `main`; the SLM-1 studies and
+    the SLM-2 to SLM-5 lookup report are in open PRs (§5).
 - **Drivers**
   ([`docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md`](docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md)).
   Every driver climbs the same D0–D7 ladder, from research contract to hardware promotion, and
