@@ -54,7 +54,7 @@ def main() -> None:
         layout = json.loads(jp.with_name(jp.stem + ".layout.json").read_text())
         by = {e["name"]: e for e in layout}
         arm = rec["arm"]
-        mixers = R.ARMS[arm]["mixers"]
+        mixers = R.arm_mixers(arm)
         layers = []
         for li, mx in enumerate(mixers):
             if mx not in ("gqa", "swa"):

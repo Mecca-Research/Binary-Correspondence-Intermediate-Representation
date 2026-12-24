@@ -17,6 +17,11 @@
  *                              per head S latent states with a learned transition kernel, a forward
  *                              (discrete Euclidean path-integral) belief, and one Kalman-filtered
  *                              mean + variance per state; O(H*S*dh) decode state, FP64 exact AD
+ *   - BCIR_MIXER_WEDGE    (7): global Grassmann/Pluecker wedge head (Codex's 2026-10-18 query-aware
+ *                              head, ported): rank-R reduce z, strictly-earlier prefix mean v,
+ *                              unit wedge p = z^v / |z^v| (R(R-1)/2 coordinates), query interior
+ *                              product c = q^T P, readout g = Wp p + Wc c, gated mix with the
+ *                              normalized input; O(R) decode state per layer, exact AD
  *
  * Orthogonal architectural upgrades (default 0 for full backward compatibility):
  *   - gate_mode      (0=off, 1=headwise G1 SDPA sigmoid gate, 2=elementwise low-rank G1; arXiv:2505.06708)
@@ -53,7 +58,8 @@ enum {
   BCIR_MIXER_MLA      = 4,
   BCIR_MIXER_GDN2     = 5,
   BCIR_MIXER_MPK      = 6,
-  BCIR_MIXER_KIND_COUNT = 7
+  BCIR_MIXER_WEDGE    = 7,
+  BCIR_MIXER_KIND_COUNT = 8
 };
 
 enum {
@@ -92,6 +98,7 @@ typedef struct bcir_ext_spec {
   uint32_t online_softmax; /* 0 = O(T^2) materialized, 1 = TRAIN-OPT-5 O(T) LSE tiled */
   uint32_t gate_rank;      /* 0 = default max(16, dh) bottleneck for KDA/GDN2/G1_LOWRANK */
   uint32_t mpk_states;     /* MPK latent states per head; 0 = 16, at most 256 */
+  uint32_t wedge_rank;     /* WEDGE reduce rank R; 0 = 22, 3 to 64 */
 } bcir_ext_spec;
 
 typedef struct bcir_ext_mem_stats {

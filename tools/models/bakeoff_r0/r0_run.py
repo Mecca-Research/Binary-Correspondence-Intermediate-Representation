@@ -35,11 +35,21 @@ from bcir.hosted.models.mixer_ext import (  # noqa: E402
 
 D, L, H, KV, VOCAB, T, BATCH = 128, 4, 4, 2, 512, 256, 16
 FF_B0 = 352
+# Size ladder (2026-12-24): recall rungs. R0 is the bake-off's own shape; larger rungs train on a
+# longer stream made by recall_gen (`recall_gen train 256 TOKENS SEED OUT`). Arms with a "pattern"
+# tile it over the rung's layers, so B0, A2, MH11 and WG11 keep R0's layouts at R0.
+RUNGS: dict[str, dict] = {
+    "R0": dict(d=128, layers=4, heads=4, kv=2, ff=352, train="r0_train"),
+    "R1": dict(d=256, layers=6, heads=4, kv=2, ff=704, train="r1_train"),
+    "R2": dict(d=384, layers=8, heads=6, kv=3, ff=1056, train="r2_train"),
+    "R3": dict(d=512, layers=8, heads=8, kv=4, ff=1408, train="r3_train"),
+}
+RUNG = "R0"
 
 # Layer layouts follow the Haswell study engine (bcir_xeon_bakeoff_engine.c): in the hybrids the
 # fourth layer of every four is the attention layer.
 ARMS: dict[str, dict] = {
-    "B0": dict(mixers=("gqa",) * 4),
+    "B0": dict(pattern=("gqa",)),
     "B1": dict(mixers=("gqa",) * 4, gate_mode="g1_headwise", qk_norm=True),
     "R1": dict(mixers=("gdn2",) * 4),
     "R2": dict(mixers=("kda",) * 4),
@@ -70,40 +80,61 @@ ARMS: dict[str, dict] = {
     "H2nr21": dict(mixers=("gdn2", "gdn2", "gqa") * 2, ff_step=8),  # 2:1, 6 layers
     "H2nr11": dict(mixers=("gdn2", "gqa") * 2),  # 1:1
     # Control for the 1:1 hybrid: its two GQA layers alone, with ff widened to match B0's parameters.
-    "A2": dict(mixers=("gqa",) * 2),
+    "A2": dict(pattern=("gqa",), layers=lambda n: max(2, n // 3)),
     # R0b B1 diagnostic: B1 with one of its two additions removed.
     "B1q": dict(mixers=("gqa",) * 4, qk_norm=True),  # B1 with the output gate off
     "B1g": dict(mixers=("gqa",) * 4, gate_mode="g1_headwise"),  # B1 with QK-norm off
     # MPK pilot (2026-12-24): the Markov / path-integral / Kalman slot mixer (BCIR_MIXER_MPK), alone
     # and beside the plain GQA layers that recall in R0b (A2). 16 latent states per head unless named.
     "M4": dict(mixers=("mpk",) * 4),
-    "MH11": dict(mixers=("mpk", "gqa") * 2),  # 1:1, the H2nr11 layout with MPK in GDN-2's place
+    "MH11": dict(pattern=("mpk", "gqa")),  # 1:1, the H2nr11 layout with MPK in GDN-2's place
     "MH11a": dict(mixers=("gqa", "mpk") * 2),  # 1:1, attention first
     "M4s32": dict(mixers=("mpk",) * 4, mpk_states=32),
+    # Size ladder (2026-12-24): the October global Grassmann/Pluecker wedge head (BCIR_MIXER_WEDGE),
+    # rank 22 (231 coordinates) unless named, beside GQA, wedge first as MPK needed; plus the order
+    # check and the all-wedge model the October studies trained.
+    "WG11": dict(pattern=("wedge", "gqa")),
+    "WG11a": dict(pattern=("gqa", "wedge")),
+    "W4": dict(pattern=("wedge",)),
 }
+
+
+def arm_mixers(arm: str) -> tuple[str, ...]:
+    a = ARMS[arm]
+    if "pattern" not in a:
+        if RUNG != "R0":
+            raise SystemExit(
+                f"arm {arm} has a fixed R0 layout; rung {RUNG} takes pattern arms only"
+            )
+        return a["mixers"]
+    n = a["layers"](L) if "layers" in a else L
+    pat = a["pattern"]
+    return tuple(pat[i % len(pat)] for i in range(n))
 
 
 def make_spec(
     arm: str, ff: int, *, batch: int, time_: int, seed: int, threads: int
 ) -> MixerExtSpec:
     a = ARMS[arm]
+    mixers = arm_mixers(arm)
     return MixerExtSpec(
         vocab=VOCAB,
         width=D,
         heads=H,
         kvheads=KV,
-        layers=len(a["mixers"]),
+        layers=len(mixers),
         ff=ff,
         batch=batch,
         time=time_,
-        layer_mixers=a["mixers"],
-        layer_use_rope=a.get("rope", (True,) * len(a["mixers"])),
+        layer_mixers=mixers,
+        layer_use_rope=a.get("rope", (True,) * len(mixers)),
         gate_mode=a.get("gate_mode", "none"),
         qk_norm=a.get("qk_norm", False),
         canon_mode=a.get("canon_mode", "off"),
         mhc_streams=a.get("mhc_streams", 1),
         swa_window=32,
         mpk_states=a.get("mpk_states", 0),
+        wedge_rank=a.get("wedge_rank", 0),
         seed=seed,
         threads=threads,
     )
@@ -118,7 +149,10 @@ def matched_ff(lib: str, arm: str) -> tuple[int, int, int]:
     """ff (multiple of 16, or the arm's ff_step) whose non-embedding count is closest to B0's at ff 352."""
     target = non_embed(lib, "B0", FF_B0)
     step = ARMS[arm].get("ff_step", 16)
-    best = min((abs(non_embed(lib, arm, ff) - target), ff) for ff in range(64, 1025, step))[1]
+    hi = 1025 if RUNG == "R0" else 6 * FF_B0 + 1
+    if RUNG != "R0" and arm_mixers(arm) == arm_mixers("B0"):
+        return FF_B0, non_embed(lib, arm, FF_B0), target
+    best = min((abs(non_embed(lib, arm, ff) - target), ff) for ff in range(64, hi, step))[1]
     return best, non_embed(lib, arm, best), target
 
 
@@ -138,6 +172,7 @@ def main() -> None:
     ap.add_argument("--lib", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--rung", default="R0", choices=sorted(RUNGS))
     ap.add_argument("--lr", type=float, default=5e-3)
     ap.add_argument("--wd", type=float, default=0.02)
     ap.add_argument("--guard", default="off", choices=["off", "conditional"])
@@ -161,6 +196,9 @@ def main() -> None:
         "so the prior over states ignores the previous token",
     )
     args = ap.parse_args()
+    global RUNG, D, L, H, KV, FF_B0
+    rg = RUNGS[args.rung]
+    RUNG, D, L, H, KV, FF_B0 = args.rung, rg["d"], rg["layers"], rg["heads"], rg["kv"], rg["ff"]
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -169,7 +207,7 @@ def main() -> None:
     base = PrecisionPolicy.amx() if args.policy == "amx" else PrecisionPolicy()
     policy = PrecisionPolicy(**{**base.__dict__, "fp64_guard_mode": args.guard})
 
-    train = read_recall_set(data / f"recall/r0_train/r0_train_T256_s{args.seed}.rcl")
+    train = read_recall_set(data / f"recall/{rg['train']}/{rg['train']}_T256_s{args.seed}.rcl")
     assert train["seq_len"] == T and train["vocab"] == VOCAB
     BATCH = args.batch
     stride = BATCH * T
@@ -181,6 +219,8 @@ def main() -> None:
     spec = make_spec(args.arm, ff, batch=BATCH, time_=T, seed=args.seed, threads=args.threads)
     rec: dict = {
         "arm": args.arm,
+        "rung": args.rung,
+        "layers": list(arm_mixers(args.arm)),
         "seed": args.seed,
         "ff": ff,
         "non_embed_params": ne,

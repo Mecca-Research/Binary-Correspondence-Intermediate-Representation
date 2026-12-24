@@ -461,3 +461,46 @@ def test_mpk_mixer_trains_with_constant_decode_state():
         pass
     else:
         raise AssertionError("mpk_states above 256 was accepted")
+
+
+def test_wedge_mixer_trains_with_constant_decode_state():
+    """WEDGE (global Grassmann/Pluecker head, ported from the October query-aware study) beside GQA:
+    learns, matches across threads, and keeps an O(R) decode state."""
+    lib_path = _get_lib()
+    if lib_path is None:
+        return
+    base = dict(
+        vocab=24,
+        width=32,
+        heads=4,
+        kvheads=2,
+        layers=2,
+        ff=48,
+        batch=2,
+        time=16,
+        layer_mixers=("wedge", "gqa"),
+        wedge_rank=6,
+    )
+    one_t, one_g = _synth_data(2 * 16, 24, seed=919)
+    toks, tgts = one_t * 6, one_g * 6
+    opt = OptimizerConfig(lr=1e-2)
+    losses = {}
+    for threads in (1, 3):
+        spec = MixerExtSpec(**base, threads=threads)
+        with NativeMixerExt(lib_path, spec, PrecisionPolicy()) as model:
+            names = [t["name"] for t in model.tensor_layout()]
+            assert "L0.wedge_z" in names and "L0.wedge_p" in names and "L1.wq" in names
+            ms = model.mem_stats()
+            assert ms["infer_rec_state_bytes"] == (6 + 1) * 8
+            ev = model.train_steps(toks, tgts, steps=6, opt=opt)
+            losses[threads] = [e["loss"] for e in ev]
+    assert losses[1] == losses[3]
+    assert all(math.isfinite(x) for x in losses[1])
+    assert losses[1][-1] < losses[1][0]
+    for bad in (2, 65):
+        try:
+            MixerExtSpec(**{**base, "wedge_rank": bad}).to_c()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"wedge_rank {bad} was accepted")
