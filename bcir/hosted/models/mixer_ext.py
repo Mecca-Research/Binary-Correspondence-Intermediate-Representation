@@ -491,6 +491,12 @@ def _bind_lib(lib: ct.CDLL) -> None:
     lib.bcir_ext_configure_kahan.restype = ct.c_int
     lib.bcir_ext_enable_kahan_tensor.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_int]
     lib.bcir_ext_enable_kahan_tensor.restype = ct.c_int
+    lib.bcir_ext_set_input_features.argtypes = [
+        ct.c_void_p,
+        ct.POINTER(ct.c_float),
+        ct.c_size_t,
+    ]
+    lib.bcir_ext_set_input_features.restype = ct.c_int
     lib.bcir_ext_set_tensor_lr_mult.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_double]
     lib.bcir_ext_set_tensor_lr_mult.restype = ct.c_int
     lib.bcir_ext_enable_tensor_telemetry.argtypes = [ct.c_void_p, ct.c_int]
@@ -694,6 +700,22 @@ class NativeMixerExt:
         rc = self.lib.bcir_ext_enable_kahan_tensor(self._handle, int(idx), 1 if enable else 0)
         if rc != 0:
             raise ValueError(f"bcir_ext_enable_kahan_tensor failed with status {rc}")
+
+    def set_input_features(self, rows: bytes | None) -> None:
+        """Fixed vocab x width FP32 rows (little-endian bytes) added to each token's input embedding.
+
+        The rows get no gradient and no optimizer state; ``None`` switches them off.
+        """
+        if rows is None:
+            rc = self.lib.bcir_ext_set_input_features(self._handle, None, 0)
+        else:
+            n = self.spec.vocab * self.spec.width
+            if len(rows) != 4 * n:
+                raise ValueError(f"expected {4 * n} bytes of FP32 rows, got {len(rows)}")
+            buf = (ct.c_float * n).from_buffer_copy(rows)
+            rc = self.lib.bcir_ext_set_input_features(self._handle, buf, n)
+        if rc != 0:
+            raise ValueError(f"bcir_ext_set_input_features failed with status {rc}")
 
     def set_tensor_lr_mult(self, idx: int, lr_mult: float) -> None:
         rc = self.lib.bcir_ext_set_tensor_lr_mult(self._handle, int(idx), float(lr_mult))
