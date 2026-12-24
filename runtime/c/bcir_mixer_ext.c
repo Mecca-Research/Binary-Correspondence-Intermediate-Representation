@@ -1037,6 +1037,9 @@ int bcir_ext_set_input_features(bcir_ext_model *m, const float *rows, size_t n_f
 int bcir_ext_set_tensor_lr_mult(bcir_ext_model *m, size_t idx, double lr_mult) {
   return (m && m->opt) ? bcir_opt_set_tensor_lr_mult(m->opt, idx, lr_mult) : 1;
 }
+int bcir_ext_set_tensor_weight_decay(bcir_ext_model *m, size_t idx, int enable) {
+  return (m && m->opt) ? bcir_opt_set_tensor_apply_wd(m->opt, idx, enable) : 1;
+}
 int bcir_ext_enable_tensor_telemetry(bcir_ext_model *m, int enable) {
   return (m && m->opt) ? bcir_opt_enable_tensor_telemetry(m->opt, enable) : 1;
 }

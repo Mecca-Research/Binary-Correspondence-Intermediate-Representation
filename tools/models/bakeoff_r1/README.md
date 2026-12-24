@@ -21,6 +21,8 @@ ff 704, vocabulary 8,192 untied), batch 8 x 512, one pass of 20M tokens over the
 | B1 | GQA x 6 | G1 head-wise output gate and QK-norm, gate biases started at 3 (sigmoid 0.95; R0b) |
 | B1uc | B1 | fixed UC-8b input rows added to the token embedding (BCIR #853's feature table) |
 | B1sh | B1 | the same rows shuffled among tokens of similar training frequency (#853's control) |
+| B1rnd | B1 | random-sign rows on the same tokens at the same scale (fixed-row check) |
+| B1nwe | B1 | no weight decay on the input embedding, via `bcir_ext_set_tensor_weight_decay` (fixed-row check) |
 
 The UC-8b rows reach the engine through `bcir_ext_set_input_features` (`NativeMixerExt.set_input_features`):
 a fixed vocab x width table whose row for each input token is added to its embedding before the first

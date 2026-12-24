@@ -343,6 +343,29 @@ about 0.034 even when A2's 20% speed advantage is spent on extra tokens. B1 reac
 | B1uc − B1 (real rows against none) | -0.0131 | -0.0731 to +0.0469 | -0.0119 | -0.0133 |
 | B1sh − B1 (shuffled rows against none) | -0.0279 | -0.0874 to +0.0316 | -0.0175 | -0.0290 |
 
+#### Fixed-row checks (seed 101, 2026-12-24)
+
+Two runs to find what the fixed rows' gain comes from, at peak 2e-3 on seed 101, beside the same seed's B1 arms.
+B1rnd gives the same 7,964 tokens rows at the same scale with all 192 signs drawn at random (no Unicode content,
+no structure shared between tokens; Modular-AI `src/build_uc8b_rows.py`, `uc8b_random_rows.f32`). B1nwe is plain
+B1 with AdamW's weight decay switched off for the input embedding only (`bcir_ext_set_tensor_weight_decay`), since
+the fixed rows are the one part of a token's input that never decays.
+
+| arm (seed 101) | dev BPB | change vs B1 | test BPB | change vs B1 |
+|---|---:|---:|---:|---:|
+| B1 | 1.4429 | | 1.8283 | |
+| B1 + UC-8b rows | 1.4349 | -0.0080 | 1.8376 | +0.0093 |
+| B1 + shuffled rows | 1.4347 | -0.0082 | 1.8156 | -0.0127 |
+| B1 + random rows | 1.4371 | -0.0058 | 1.8398 | +0.0115 |
+| B1, no embedding decay | 1.4438 | +0.0010 | 1.8263 | -0.0020 |
+
+- **Weight decay is not the cause.** Turning decay off on the embedding leaves B1 where it was (+0.001 dev, -0.002 test).
+- **Rows with no content give most of the gain.** On dev, where B1's seed-to-seed sd is 0.002, random rows recover
+  0.006 of the 0.008 that the UC-8b and shuffled rows give. So the gain comes mostly from adding a fixed per-token
+  offset at all, and at most about 0.002 of it from the rows' shared structure (which one seed can't settle).
+- **Seed 101's test set can't rank these.** Its differences (-0.013 to +0.012) are inside B1's seed-to-seed sd on test
+  (0.012); seed 101 is also the one seed where the UC-8b rows did not beat plain B1 on test.
+
 #### What R1-lite says
 
 - **B0 is the attention control at this size on AMX.** It has the lowest dev and test BPB on every seed, at equal
@@ -354,13 +377,12 @@ about 0.034 even when A2's 20% speed advantage is spent on extra tokens. B1 reac
 - **The UC-8b rows' gain is not from their Unicode content.** Fixed rows help B1 by 0.013 (real) to 0.028
   (shuffled) test BPB on average, but neither interval excludes zero, and the shuffled rows beat the real ones on
   test on all three seeds and in both sources on average (on dev they split two to one). #853's paired rule (real rows better than both
-  plain and shuffled) is not met here. Whatever helps is a fixed, frequency-matched per-token offset, not its
-  character content; two checks would say which: random sign rows with the same scale,
-  and plain B1 with no weight decay on the embedding (the fixed rows are the one input part that never decays).
+  plain and shuffled) is not met here. The fixed-row checks above point the same way: random rows recover
+  most of the gain on dev, and switching off the embedding's weight decay recovers none of it.
 - **The sweep favours a higher rate than Stage 0 used.** 2e-3 beats 1e-3 by 0.025-0.035 dev BPB for all three
   arms; R1 proper should start its sweep at 1e-3, 2e-3 and 4e-3.
 
-Not run: the recall sets at this size (the curated-only tokenizer lacks enough whole-word tokens for
+Not run: seeds 202 and 303 of the two fixed-row checks, the recall sets at this size (the curated-only tokenizer lacks enough whole-word tokens for
 `rcl_to_bpe.py`'s one-to-one map), the fact probe (it needs Wikipedia), R1 at 100M tokens, and a second Stage 0 seed.
 
 ## Running the bake-off on this engine
@@ -369,6 +391,7 @@ The bake-off's frozen data is built by the scripts in Modular-AI `BCIR Model Tra
 
 - `BakeoffStream(train_mix.bin, order_s<seed>.u32, time=512)` reads the shared training stream in one seed's window order. Window `w` is tokens `[512w, 512w + 512]`, and step `s` of a batch-`B` run reads windows `order[sB : (s + 1)B]`. `buffers(first_step, steps, batch)` returns the token and target buffers that `train_steps` takes, so every arm with the same seed sees the same data in the same order, and a resumed run picks up at its step. With `order=None` it reads a held-out shard's windows in file order, for `evaluate`.
 - `NativeMixerExt.set_input_features(rows)` (C: `bcir_ext_set_input_features`) adds a fixed vocab x width FP32 row to each input token's embedding before the first layer, with no gradient and no optimizer state; R1-lite's UC-8b arms use it. `None` switches it off.
+- `NativeMixerExt.set_tensor_weight_decay(idx, enable)` (C: `bcir_ext_set_tensor_weight_decay`) turns AdamW's decoupled weight decay on or off for one tensor of `tensor_layout()`; by default every tensor but the norm gains decays.
 - `read_recall_set(path)` reads a recall set (`.rcl`) into `evaluate` buffers; unscored positions get `EXT_IGNORE`, so `evaluate`'s accuracy is the set's per-token recall accuracy. R0 uses the synthetic-vocabulary sets (vocab 512); R1 and up use the `.bpe.rcl` copies in `recall/bpe/`, in the BPE vocabulary.
 
 The data uses a BPE vocabulary of 8,192 with `<|endoftext|>` at id 8191 and context 512, so a spec for R1 and up sets `vocab=8192, time=512, batch=8`.

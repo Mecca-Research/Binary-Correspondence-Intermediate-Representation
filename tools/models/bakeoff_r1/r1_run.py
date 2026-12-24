@@ -17,6 +17,8 @@ Arms:
         R0b showed B1's recall gap came from the gate starting at 0.5)
   B1uc  B1 + fixed UC-8b input rows (BCIR #853's feature table, ported to this tokenizer)
   B1sh  B1 + the same rows shuffled among tokens of similar frequency (#853's control)
+  B1rnd B1 + random-sign rows on the same tokens at the same scale (fixed-row check)
+  B1nwe B1 with no weight decay on the input embedding (fixed-row check)
 
 Writes ARM_sSEED_lrLR.json: the train-loss curve, a dev-slice BPB curve against training time (for
 equal-time comparisons), final dev and test BPB per source, tok/s, 4K decode state, B=1 forward speed.
@@ -58,6 +60,10 @@ ARMS: dict[str, dict] = {
     "B1": B1,
     "B1uc": {**B1, "rows": "uc8b_rows.f32"},
     "B1sh": {**B1, "rows": "uc8b_shuffled_rows.f32"},
+    # Fixed-row checks (2026-12-24): random signs on the same tokens at the same scale, and plain B1
+    # with no weight decay on the input embedding (the fixed rows are the one input part that never decays).
+    "B1rnd": {**B1, "rows": "uc8b_random_rows.f32"},
+    "B1nwe": {**B1, "embed_wd": False},
 }
 
 
@@ -203,6 +209,7 @@ def main() -> None:
         "host": platform.node(),
         "gate_bias_init": a.get("gate_bias"),
         "input_rows": a.get("rows"),
+        "embed_weight_decay": a.get("embed_wd", True),
     }
     eval_at = sorted({max(1, round(steps * (i + 1) / args.evals)) for i in range(args.evals)})
     curve, dev_curve = [], []
@@ -228,6 +235,10 @@ def main() -> None:
             m.load_weights_bytes(bytes(raw))
         if rows is not None:
             m.set_input_features(rows)
+        if a.get("embed_wd") is False:
+            idx = [i for i, t in enumerate(m.tensor_layout()) if t["name"] == "embed"]
+            assert len(idx) == 1, "expected one embed tensor"
+            m.set_tensor_weight_decay(idx[0], False)
         dev_curve.append(
             {
                 "step": 0,

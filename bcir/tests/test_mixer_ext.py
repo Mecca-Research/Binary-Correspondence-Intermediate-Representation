@@ -418,6 +418,48 @@ def test_fixed_input_rows_shift_the_embedding_without_training_them():
         model.set_input_features(None)
 
 
+def test_tensor_weight_decay_switch_touches_only_that_tensor():
+    lib_path = _get_lib()
+    if lib_path is None:
+        return
+    spec = MixerExtSpec(
+        vocab=40,
+        width=32,
+        heads=4,
+        kvheads=2,
+        layers=2,
+        ff=64,
+        batch=2,
+        time=16,
+        layer_mixers=("gqa", "gqa"),
+        layer_use_rope=(True, True),
+        seed=9,
+        threads=1,
+    )
+    stride = spec.batch * spec.time
+    toks, tgts = _synth_data(stride, spec.vocab, seed=4)
+    opt = OptimizerConfig(lr=1e-2, weight_decay=0.5)
+    out = []
+    for decay_embed in (True, False):
+        with NativeMixerExt(lib_path, spec) as model:
+            layout = model.tensor_layout()
+            emb = next(i for i, t in enumerate(layout) if t["name"] == "embed")
+            model.set_tensor_weight_decay(emb, decay_embed)
+            model.train_steps(toks, tgts, steps=1, opt=opt)
+            w = struct.unpack(f"<{model.n_params}f", model.weights_bytes())
+            out.append((w, layout[emb]))
+            try:
+                model.set_tensor_weight_decay(len(layout), False)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("an out-of-range tensor index was accepted")
+    (wa, e), (wb, _) = out
+    lo, hi = e["offset"], e["offset"] + e["rows"] * e["cols"]
+    assert wa[:lo] == wb[:lo] and wa[hi:] == wb[hi:]
+    assert wa[lo:hi] != wb[lo:hi]
+
+
 def test_bakeoff_stream_follows_the_seed_order():
     time = 4
     tokens = array("H", range(1000, 1000 + 5 * time + 1))

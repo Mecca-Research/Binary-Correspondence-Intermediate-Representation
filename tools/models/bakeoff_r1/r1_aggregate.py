@@ -26,7 +26,7 @@ from collections import defaultdict
 from pathlib import Path
 
 T95 = {2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776}
-ORDER = ["B0", "A2", "B1", "B1uc", "B1sh"]
+ORDER = ["B0", "A2", "B1", "B1uc", "B1sh", "B1rnd", "B1nwe"]
 
 
 def ms(xs: list[float], nd: int = 4) -> str:
@@ -79,7 +79,7 @@ def main() -> None:
         if sw and arm in ("B0", "A2", "B1"):
             chosen[arm] = min(sw, key=lambda x: x[1]["dev"]["pooled"])[0]
     if "B1" in chosen:
-        for arm in ("B1uc", "B1sh"):
+        for arm in ("B1uc", "B1sh", "B1rnd", "B1nwe"):
             if arm in by:
                 chosen[arm] = chosen["B1"]
     lines += ["", "Chosen peak LR: " + ", ".join(f"{k} {v:g}" for k, v in chosen.items()), ""]
@@ -183,7 +183,14 @@ def main() -> None:
             "| comparison | seeds | pooled mean | 95% CI | BCIR docs mean | GPT Data mean |",
             "|---|---|---:|---|---:|---:|",
         ]
-        for one, other in (("B1uc", "B1sh"), ("B1uc", "B1"), ("B1sh", "B1")):
+        for one, other in (
+            ("B1uc", "B1sh"),
+            ("B1uc", "B1"),
+            ("B1sh", "B1"),
+            ("B1rnd", "B1"),
+            ("B1nwe", "B1"),
+            ("B1rnd", "B1sh"),
+        ):
             if one not in sel or other not in sel:
                 continue
             seeds = sorted(set(sel[one]) & set(sel[other]))

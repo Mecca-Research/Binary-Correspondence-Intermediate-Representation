@@ -644,6 +644,43 @@ static int check_input_features(uint32_t mhc, const char *label) {
   return 0;
 }
 
+/* Per-tensor weight decay switch: after one AdamW step from the same weights and gradients, turning
+ * decay off for the embedding changes the embedding and nothing else; bad arguments are refused. */
+static int check_tensor_weight_decay(void) {
+  bcir_ext_spec sp = base_spec(BCIR_MIXER_GQA, 2u);
+  bcir_ext_model *a = bcir_ext_create(&sp, NULL), *b = bcir_ext_create(&sp, NULL);
+  CHECK(a && b);
+  size_t N = (size_t)sp.batch * sp.time, P = bcir_ext_param_count(a), off_e = SIZE_MAX, n_e = 0;
+  uint32_t tok[64], tgt[64];
+  CHECK(N <= 64u);
+  fill_batch(tok, tgt, N, sp.vocab, 11ULL);
+  size_t emb_idx = SIZE_MAX;
+  for (size_t i = 0; i < bcir_ext_tensor_count(b); ++i) {
+    bcir_ext_tensor_info ti;
+    CHECK(bcir_ext_tensor_info_at(b, i, &ti) == 0);
+    if (!strcmp(ti.name, "embed")) { emb_idx = i; off_e = ti.offset; n_e = ti.rows * ti.cols; }
+  }
+  CHECK(emb_idx != SIZE_MAX);
+  CHECK(bcir_ext_set_tensor_weight_decay(b, emb_idx, 0) == 0);
+  CHECK(bcir_ext_set_tensor_weight_decay(b, emb_idx, 2) == 1);
+  CHECK(bcir_ext_set_tensor_weight_decay(b, bcir_ext_tensor_count(b), 0) == 1);
+  bcir_adamw_params opt = {1e-2, 0.9, 0.95, 1e-8, 0.5, 1.0};
+  bcir_ext_step_metrics ea, eb;
+  CHECK(bcir_ext_train_loop(a, tok, tgt, NULL, NULL, 1u, &opt, &ea) == 0);
+  CHECK(bcir_ext_train_loop(b, tok, tgt, NULL, NULL, 1u, &opt, &eb) == 0);
+  CHECK(ea.loss == eb.loss);
+  const float *wa = bcir_ext_weights_ptr(a), *wb = bcir_ext_weights_ptr(b);
+  size_t diff_e = 0, diff_other = 0;
+  for (size_t i = 0; i < P; ++i) {
+    int in_e = i >= off_e && i < off_e + n_e;
+    if (wa[i] != wb[i]) { if (in_e) ++diff_e; else ++diff_other; }
+  }
+  CHECK(diff_other == 0 && diff_e > 0);
+  printf("PASS tensor_weight_decay embed_changed=%zu other_changed=%zu\n", diff_e, diff_other);
+  bcir_ext_destroy(a); bcir_ext_destroy(b);
+  return 0;
+}
+
 int main(void) {
   CHECK(bcir_mixer_ext_abi_version() == 6u);
   printf("PASS abi_version=%u\n", bcir_mixer_ext_abi_version());
@@ -729,6 +766,7 @@ int main(void) {
   /* Fixed input rows (UC-8b features for R1-lite) */
   CHECK(check_input_features(1u, "single") == 0);
   CHECK(check_input_features(2u, "mhc2") == 0);
+  CHECK(check_tensor_weight_decay() == 0);
 
   /* Fail-closed contract checks */
   CHECK(check_fail_closed() == 0);
