@@ -96,6 +96,25 @@ ARMS: dict[str, dict] = {
     "WG11": dict(pattern=("wedge", "gqa")),
     "WG11a": dict(pattern=("gqa", "wedge")),
     "W4": dict(pattern=("wedge",)),
+    # Key-value track K1 (2026-12-24): cache shapes, every arm at B0's non-embedding count.
+    # Groups and head size (GQA everywhere):
+    "K1mqa": dict(pattern=("gqa",), kv=1),
+    "K1mha": dict(pattern=("gqa",), kv=-1),  # kv=-1: as many groups as heads
+    "K1h8g2": dict(pattern=("gqa",), heads=8, kv=2),
+    "K1h8g1": dict(pattern=("gqa",), heads=8, kv=1),
+    "K1h2g1": dict(pattern=("gqa",), heads=2, kv=1),
+    # MLA alone against GQA at equal cache bytes; latent sizes are fractions of the width.
+    "K1mla50": dict(pattern=("mla",), mla_dc=0.5),
+    "K1mla25": dict(pattern=("mla",), mla_dc=0.25),
+    # How much of the key carries position: none, or decoupled RoPE dims as a fraction of head size.
+    "K1mlaNoPE": dict(pattern=("mla",), mla_dc=0.5, rope=False),
+    "K1mlaR8": dict(pattern=("mla",), mla_dc=0.5, mla_dr=0.125),
+    "K1mlaR25": dict(pattern=("mla",), mla_dc=0.5, mla_dr=0.25),
+    # MPK placement and the attention beside it.
+    "K1m31": dict(pattern=("mpk", "mpk", "mpk", "gqa")),
+    "K1mggm": dict(pattern=("mpk", "gqa", "gqa", "mpk")),
+    "K1mh11g4": dict(pattern=("mpk", "gqa"), kv=-1),
+    "K1mh11h8": dict(pattern=("mpk", "gqa"), heads=8, kv=2),
 }
 
 
@@ -117,17 +136,27 @@ def make_spec(
 ) -> MixerExtSpec:
     a = ARMS[arm]
     mixers = arm_mixers(arm)
+    heads = a.get("heads", H)
+    kv = a.get("kv", KV)
+    kv = heads if kv == -1 else kv
+    dh = D // heads
+    mla_dc = int(a["mla_dc"] * D) if "mla_dc" in a else 0
+    mla_dr = max(2, int(a["mla_dr"] * dh)) if "mla_dr" in a else 0
+    rope = a.get("rope", True)
+    rope = (rope,) * len(mixers) if isinstance(rope, bool) else rope
     return MixerExtSpec(
         vocab=VOCAB,
         width=D,
-        heads=H,
-        kvheads=KV,
+        heads=heads,
+        kvheads=kv,
+        mla_dc=mla_dc,
+        mla_dr=mla_dr,
         layers=len(mixers),
         ff=ff,
         batch=batch,
         time=time_,
         layer_mixers=mixers,
-        layer_use_rope=a.get("rope", (True,) * len(mixers)),
+        layer_use_rope=rope,
         gate_mode=a.get("gate_mode", "none"),
         qk_norm=a.get("qk_norm", False),
         canon_mode=a.get("canon_mode", "off"),
