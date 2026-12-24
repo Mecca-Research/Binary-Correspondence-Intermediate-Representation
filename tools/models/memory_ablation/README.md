@@ -32,6 +32,12 @@ gets no credit merely for seeing the answer: BM25 also returns the answer senten
 | `export_data.py` | writes the world and the frozen KB eval set as plain JSON (`world.json`, `eval_kb.jsonl`) |
 | `run_job.sh` | train then evaluate one run; `main` track or `cont` (continuity) track |
 | `followup_table.py` | struct follow-up runs against the original struct arm, records in order and shuffled |
+| `registry_bind.py` | the fact store bound to the offline source registry (`training/tools/db/sources.py`), its fixtures |
+| `unicode_names.py` | written entity names and the Unicode name join (UTS #39 skeleton, UCA level 1), its gates |
+| `lookup_table.py` | the 2026-12-24 follow-ups: answer readout, lookup controls, registry fixtures |
+| `export_followup_data.py` | the 2026-12-24 fixtures as plain files with a sha256 manifest |
+| `path_diag.py` | which relation path the readouts predict for the held-out composition, per seed |
+| `run_followup.sh` | one 2026-12-24 run: train, then score with every lookup control and the Unicode split |
 
 ## The two readouts (struct and both arms)
 
@@ -68,6 +74,37 @@ python train.py --arm struct --seed 101 --steps 1000 --p-recall 0.35 --out runs_
 python evaluate.py --arm struct --seed 101 --runs runs_hop
 python evaluate.py --arm struct --seed 101 --runs runs_hop --shuffle-evidence
 python followup_table.py --run original=runs --run hop=runs_hop
+```
+
+## Follow-ups (2026-12-24)
+
+- `train.py --answer-readout` (struct arms): a relation-matched answer readout. At the ANS token a query made
+  of the hidden state plus an embedding of the path's last relation scores each returned record at its relation
+  token (or its NOREC token); the answer is the chosen record's object, or ABSTAIN for NOREC. Training supervises
+  the record that holds the answer, given the gold relation; scoring uses the relation the readouts predicted.
+  `evaluate.py` reports the readout's answer as `acc` and the language-model head's as `lm_head_acc`.
+  `--answer-readout-detach` trains the same readout without its loss reaching the backbone or the embedding.
+- `evaluate.py --lookup none|wrong|registry` (weights fixed; SLM_ROADMAP §7.2(3)): no records; the same predicted
+  path joined from another entity of the same type (`wrong_key`); or the registry-bound store with
+  `--registry-fixture open|revoked|stale`. Every struct eval also scores retrieval apart from the answer:
+  `retrieval_recall` (the evidence holds the record that carries the gold answer, or NOREC for an ABSTAIN item),
+  `acc_given_hit`, `acc_given_miss`.
+- `registry_bind.py` (run alone: the refusal fixtures) and `unicode_names.py` (the Unicode split and its gates;
+  with `--runs --seed`, a trained model answers each item) read `BCIR_REPO` when the code runs outside the tree.
+
+```
+./run_followup.sh ans 101      # or shuf / ansdet / hop; the lines below are what it runs
+python train.py --arm struct --seed 101 --steps 1000 --p-recall 0.35 --out runs_ans \
+    --shuffle-records --hop-readout --answer-readout
+python evaluate.py --arm struct --seed 101 --runs runs_ans                       # real lookup
+python evaluate.py --arm struct --seed 101 --runs runs_ans --shuffle-evidence --no-cont
+for lk in none wrong; do python evaluate.py --arm struct --seed 101 --runs runs_ans --lookup $lk --no-cont; done
+for fx in open revoked stale; do
+  python evaluate.py --arm struct --seed 101 --runs runs_ans --lookup registry --registry-fixture $fx --no-cont
+done
+python unicode_names.py --out runs_ans/unicode_names_s101.json --runs runs_ans --seed 101
+python lookup_table.py --run shuffled_records=runs_shufrec --run answer_readout=runs_ans --json-out followup.json
+python export_followup_data.py --out fixtures
 ```
 
 ## Reproduce

@@ -1,6 +1,6 @@
 # 4.8M memory ablation: learned memory against structured retrieval
 
-Date: 2026-12-16/17, follow-up runs 2026-12-20. Host: Claude Duet cloud session (4-vCPU Intel Xeon 6, AVX-512 and AMX, 15 GiB RAM).
+Date: 2026-12-16/17, follow-up runs 2026-12-20 and 2026-12-24. Host: Claude Duet cloud session (4-vCPU Intel Xeon 6, AVX-512 and AMX, 15 GiB RAM).
 Code: `tools/models/memory_ablation/`. Data and raw results: Modular-AI,
 `BCIR Model Training/memory-ablation-4.8m-study/`.
 
@@ -366,15 +366,201 @@ What this settles:
    against 3,458 ± 247 s for the original struct arm, all at 2 threads; these runs shared the 4 cores with another
    job, so their timings are less clean than the main table's. Peak training RAM was about 3.0 GB.
 
+## Follow-up runs (2026-12-24): answer readout, lookup controls, registry binding, Unicode names
+
+Proposal of 2026-12-20, "BCIR #848 with Modular-AI #242", steps 1 to 5. Same code base, data, budget (1,000 steps
+of 8 x 1,024 tokens, 8.2M tokens) and frozen tests as the main track; only the struct arm was trained. Host: Claude
+Duet cloud session, 4-vCPU Intel Xeon (family 6 model 207, AVX-512 and AMX), 15 GiB, PyTorch 2.16.0 (PyPI), two
+runs at two threads each. No other job ran on this cloud computer: the R1-lite and hybrid-architecture tasks
+started the same day ran in their own sessions, and the load average here stayed at 3.9-4.0 (these four threads).
+Every test keeps the weights fixed.
+
+What ran, all with `--shuffle-records`:
+
+| run set | flags | seeds | parameters |
+|---|---|---|---|
+| shuffled_records | none beyond shuffling (step 1) | 202, 303 new; 101 from 2026-12-20 | 4,791,331 |
+| answer_readout | `--hop-readout --answer-readout` (step 2) | 101, 202, 303 | 5,094,857 |
+| answer_readout_detached | `--hop-readout --answer-readout --answer-readout-detach` | 101, 202, 303 | 5,094,857 |
+| hop_readout_rerun | `--hop-readout`, the 2026-12-20 configuration retrained here | 101 | 4,993,385 |
+
+**The relation-matched answer readout** (`model.answer_readout`, +101,472 parameters). At the ANS token, a query
+made of the hidden state plus an embedding of the relation the answer must come through (the path's last hop)
+scores each returned record at its relation token, or at its NOREC token for an empty join. The answer is the
+chosen record's object, or ABSTAIN for NOREC. Training supervises the record that holds the answer (relation =
+last hop and object = answer; NOREC for an ABSTAIN item), given the gold relation; at test time the relation comes
+from the per-hop path readout. The language-model head is still trained and is scored beside it (`lm_head_acc`).
+The detached variant trains the same readout with `detach`: its loss reaches neither the backbone nor the shared
+embedding, so the backbone trains as in the per-hop run alone (gradient clipping still sees the readout's norm).
+
+**Lookup controls** (`evaluate.py --lookup`, SLM_ROADMAP §7.2(3): a fixed checkpoint replayed with no lookup, exact
+lookup and shuffled rows). On the same frozen candidate set: *real* is the exact join; *none* appends no records;
+*wrong* runs the same predicted path from another entity of the same type (a fixed map, `wrong_key`, exported as
+`wrong_lookup_map.jsonl`). Retrieval is scored apart from the answer: `retrieval_recall` is the share of items whose
+evidence holds the record that carries the gold answer (for an ABSTAIN item, a NOREC record).
+
+**Registry binding** (`registry_bind.py`, over `training/tools/db/sources.py` from #851). Every fact is a catalog
+row owned by one registered, saved, granted, captured, validated and indexed source: civil-records (lives_in,
+born_in), employment (works_for), company-filings (hq_in), gazetteer (in_country, refresh interval 60), and a
+change-feed that holds the frozen test set's 450 fact changes as rows of their own (4,010 rows in all). Each
+lookup takes the registry's admission for org, user, purpose and time, intersects the rows the join needs with
+that mask before any read, and fetches the admitted rows through `Registry.fetch`, which re-checks scope,
+generation and row content. Fixtures: *open*; *revoked* (the employment source revoked); *stale* (queried after
+the gazetteer's refresh interval); and, in `fixture_checks`, a stale admission after a new revision, an
+out-of-bounds row, a cheap but illegal request (an admission cached before a revocation, reused instead of asking
+again), an ungranted purpose (train) and an ungranted user. `LookupRequest` from SLM-2 has not landed, so the
+binding calls the registry directly; wiring it to `LookupRequest` is the remaining part of step 4.
+
+**Unicode entity names** (`unicode_names.py`, step 5). The model reads token ids, so Unicode is tested in the name
+join: every person gets a written name, and the question's subject arrives as a string. The join uses UC-8b's
+functions from the vendored Unicode 17 data: UTS #39 skeleton and mixed-script test, and the UCA (UTS #10, DUCET)
+level-1 key. Policy: an exact NFC match joins; a mixed-script mention, or one with a known name's skeleton that is
+not that name, is refused as a lookalike; under policy *fold* only, a mention whose level-1 key matches exactly one
+name joins as a diacritic variant; anything else is no match (NOREC). Six certified splits of 300 items each:
+canonical, diacritic (1-2 letters accented), lookalike (one letter swapped for a Cyrillic or Greek homoglyph),
+latin_lookalike ("m" written "rn", one script), and unknown names with diacritics or a homoglyph.
+
+##### Per seed: one-hop (records in order -> shuffled at test time) and the held-out path born_in then in_country
+
+| run set | seed 101 | seed 202 | seed 303 |
+|---|---|---|---|
+| shuffled_records: one-hop | 64.8 -> 73.0 | 73.8 -> 77.5 | 68.5 -> 76.8 |
+| answer_readout: one-hop | 100.0 -> 100.0 | 100.0 -> 100.0 | 100.0 -> 100.0 |
+| answer_readout_detached: one-hop | 100.0 -> 99.8 | 98.5 -> 98.5 | 100.0 -> 100.0 |
+| hop_readout_rerun: one-hop | 33.8 -> 42.0 | – | – |
+| 2026-12-20 per-hop readout: unseen path | 100.0 | 49.0 | 98.5 |
+| answer_readout: unseen path | 49.0 | 0.0 | 0.0 |
+| answer_readout_detached: unseen path | 100.0 | 0.5 | 100.0 |
+| hop_readout_rerun: unseen path | 49.0 | – | – |
+
+##### Answer accuracy, % (mean ± sd over 3 seeds; abstention items: share answered ABSTAIN), real lookup
+
+| test | shuffled_records | answer_readout | answer_readout_detached |
+|---|---|---|---|
+| onehop | 69.0 ± 4.5 -> 75.8 ± 2.4 | 100.0 ± 0.0 -> 100.0 ± 0.0 | 99.5 ± 0.9 -> 99.4 ± 0.8 |
+| twohop_seen | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 |
+| twohop_unseen_entity | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 |
+| twohop_unseen_path | 0.0 ± 0.0 | 16.3 ± 28.3 | 66.8 ± 57.4 |
+| changed_near | 80.7 ± 3.5 | 100.0 ± 0.0 | 99.6 ± 0.8 |
+| changed_mid | 82.2 ± 1.9 | 100.0 ± 0.0 | 99.8 ± 0.4 |
+| changed_far | 77.8 ± 2.5 | 100.0 ± 0.0 | 99.8 ± 0.4 |
+| abstain_unknown | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 |
+| abstain_missing | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 |
+
+The language-model head of the same answer_readout models scores 43.2 ± 7.6% on one-hop and 64.7-72.9% on the
+changed tests; the readout, reading the same evidence, scores 100%, and it points at the answer record on 100% of
+the items whose evidence holds one. By relation, one-hop lives_in, born_in and works_for are each 100.0 ± 0.0% in
+order and shuffled (shuffled_records alone: 65.3 / 55.1 / 93.3% in order).
+
+##### Lookup controls, answer accuracy %, answer_readout (3 seeds), weights fixed
+
+| test | real | none | wrong entity | wrong: follows the wrong entity's answer |
+|---|---|---|---|---|
+| onehop | 100.0 ± 0.0 | 0.0 ± 0.0 | 1.2 ± 0.0 | 98.8 ± 0.0 |
+| twohop_seen | 100.0 ± 0.0 | 0.0 ± 0.0 | 5.0 ± 0.0 | 95.0 ± 0.0 |
+| twohop_unseen_entity | 100.0 ± 0.0 | 0.0 ± 0.0 | 4.7 ± 0.0 | 95.3 ± 0.0 |
+| changed_near / mid / far | 100.0 / 100.0 / 100.0 | 0.0 / 0.0 / 0.0 | 5.3 / 4.7 / 2.0 | 94.7 / 95.3 / 98.0 |
+| abstain_unknown | 100.0 | 100.0 | 100.0 | – |
+| abstain_missing | 100.0 | 100.0 | 15.0 | – |
+
+"Follows" counts the wrong entity's answer, including ABSTAIN where that entity has no such fact. Retrieval recall
+with the real lookup is 100% on every test except the unseen path, where it equals the path readout's accuracy
+(the join only returns the answer record when the path is right); accuracy given a hit is 100% for answer_readout,
+and 71.1-100% for shuffled_records (one-hop 71.1%). With no lookup, the shuffled_records models (LM head) answer
+1.6-4.7% and never abstain, not even on unknown names (0%): their abstention comes entirely from the NOREC record.
+
+##### Registry-bound lookup (`--lookup registry`), the 8 models with checkpoints (shuffled_records 202 and 303, both readout sets)
+
+| fixture | evidence identical to the struct DB's | items with a refused path row | abstained on those | most bytes any refused request read |
+|---|---|---|---|---|
+| open | 100% of items, every model | 0 | – | 0 |
+| revoked (employment) | 38.1% | 369-453 per model | 3,036 of 3,036 (100%) | 0 |
+| stale (gazetteer) | 71.3-81.8% | 348-548 per model | 3,282 of 3,283 (99.97%) | 0 |
+
+The one refused item answered (answer_readout seed 101, an unseen-path question whose country row was refused)
+gave a city. The registry's own refusal fixtures (`registry_fixture_checks.json`), each with bytes read: a row
+outside the admission, the stale source's row, a stale admission after a new gazetteer revision, and an admission
+cached before the employment source was revoked, reused instead of asking again, are all refused before any read
+(0 bytes); the stale, superseded, revoked, ungranted-purpose and ungranted-user masks admit 0 rows; an admitted
+row reads 54 bytes. Through the change-feed rows, changed facts with the weights fixed score the same as with the
+plain store (99.6-100% for the readout models). A
+registry lookup costs 14.6 ms of CPU per one-hop question against 0.015 ms for the plain struct DB, because
+`Registry.admit` and `fetch` reload and replay the generation's event log on every call; a cached, generation-
+pinned state would remove most of it.
+
+##### Unicode names (join, both policies; then every answer_readout and answer_readout_detached model)
+
+| split (300 each) | strict | fold | model answer, fold (6 models) |
+|---|---|---|---|
+| canonical | 300 joined | 300 joined | 98.3-100% correct |
+| diacritic | 300 no match | 300 joined (level-1 key) | 98.7-100% correct |
+| lookalike (Cyrillic / Greek letter) | 300 refused | 300 refused | 100% abstained |
+| latin_lookalike ("rn" for "m") | 300 refused | 300 refused | 100% abstained |
+| unknown_diacritic | 300 no match | 300 no match | 100% abstained |
+| unknown_lookalike | 300 refused | 300 refused | 100% abstained |
+
+No lookalike was ever joined, under either policy, and a diacritic variant joined only under fold, always to the
+right person. Under strict, the diacritic split abstains 100%. The join costs 0.03 ms per lookup after a one-off
+4.2 s load of the Unicode 17 tables.
+
+##### Cost
+
+Training CPU at 2 threads: shuffled_records 4,223-4,267 s (3,746-3,819 tok/s), answer_readout 5,027-5,056 s
+(3,168-3,211 tok/s), answer_readout_detached 4,814-5,167 s (3,125-3,346 tok/s). Peak training RAM 2.99-3.24 GB,
+peak scoring RAM 1.84-2.07 GB; scoring costs 19-22 ms per question for the struct arms.
+
+What this settles:
+
+1. **The answer readout now matches the relation (step 2).** With the records shuffled in training and the
+   relation-matched readout, one-hop is 100% in order and 100% shuffled on all three seeds (98.5-100% detached),
+   up from 69.0% / 75.8% for shuffled records alone; changed facts rise from 78-82% to 99.6-100%. The proposal's
+   gate is one-hop at least 90% in order and shuffled: **met**. Its second half, the unseen path holding at 80% or
+   more: **not met**, and not because of the answer readout. Whenever the path readout predicts born_in then
+   in_country, the answer readout is right (100% given a hit); the failures are all in the path readout, which on
+   the failing seeds predicts born_in alone (stop after one hop), in_country alone, or works_for then in_country.
+2. **The unseen path is a per-run lottery, not a property of the setup.** The 2026-12-20 configuration retrained
+   here on seed 101 got 49% where the same seed got 100% on 2026-12-20 (same code, data, seed and PyTorch; the
+   losses match at step 0 and drift apart from step 200, on a different CPU model). Across the ten per-hop runs
+   the composition worked 4 times (98.5-100%), half-worked 3 times (49%) and failed 3 times (0-0.5%). The detached
+   readout got 2 of 3 and the coupled one 0 of 3 above 80%, but with run-to-run noise this large that difference
+   does not support a conclusion. Making the stop decision and the shared relation classifier robust (more
+   two-hop templates, or a supervised hop count) is the next fix, not more seeds of this setup.
+3. **The lookup controls show the struct arms read the lookup and nothing else (step 3).** With no records, every
+   answerable test falls to 0-4.7%; with the wrong entity's records, the answer follows that entity 94.7-98.8% of
+   the time and the gold answer survives only where the two entities share it (1.2-5.3%). The readout never
+   checks that the records name the asked subject, so a wrong join is never caught: the struct arm's guard is the
+   join and the registry, not the reader. Retrieval and answering now score apart: the evidence holds the answer
+   record on 100% of the tests with a known path, and the remaining errors of shuffled_records (one-hop 71.1%
+   given a hit) are reading errors.
+4. **The registry binding holds its gates (step 4).** With every source admitted the evidence is identical to the
+   plain store's on every item; every refused request read 0 bytes; and with no eligible evidence the models
+   abstained on 6,318 of 6,319 refused items. Changed facts with the weights fixed score as they do on the plain
+   store. This makes
+   the struct arm the model-side test of the tracker's "Initial offline RAG" row for retrieval admission, with two
+   gaps: `LookupRequest` (SLM-2) is not wired yet, and the per-call registry replay costs about 15 ms a question.
+5. **Unicode names (step 5) pass at the join.** A lookalike, mixed-script or single-script, is refused, never
+   silently joined; a diacritic variant joins only where the policy allows; the models abstain on every refused
+   or unmatched name. The model itself never sees the strings, so this tests the name index, not the backbone.
+
+Raw records: Modular-AI `BCIR Model Training/memory-ablation-4.8m-study/results/followup-2026-12-24/`, fixtures and
+their sha256 manifest in `data/followup-2026-12-24/`.
+
 ## What to run next
 
 1. ~~Train struct with shuffled records~~ and ~~a compositional path readout~~: done, see "Follow-up runs"
-   above.
-2. **Make the answer readout match the relation.** For example, put the question's predicted relation next to the
-   records and supervise which record holds the answer, or train on questions whose evidence holds two records of
-   the same type. Score in order and shuffled.
-3. **Longer recall training for continuity.** Neither arm learned passkey or key-value recall in 9.8M recall-only
+   (2026-12-20).
+2. ~~Make the answer readout match the relation~~: done, see "Follow-up runs (2026-12-24)". One-hop 100% in order
+   and shuffled.
+3. **Make the per-hop path readout reliable on the unseen composition.** It worked on 4 of 10 runs. Candidates:
+   supervise the hop count directly, train more two-hop templates per relation word, or share the stop decision
+   with the relation classifier; score 5 seeds, and rerun one seed twice to measure run-to-run noise.
+4. **Wire the registry binding to SLM-2's `LookupRequest`** once it lands, and cache the registry state per
+   generation so a lookup does not replay the event log (about 15 ms a question now).
+5. **Check the subject in the answer readout.** The wrong-entity control shows the reader follows any records it is
+   given; a subject match between the question's mention and the record (or a refusal when they differ) would
+   catch a wrong join.
+6. **Longer recall training for continuity.** Neither arm learned passkey or key-value recall in 9.8M recall-only
    tokens at this size. A 20-40M-token recall run of plain against memory, on the C engine with AMX, is the
    cheaper way to get a non-chance answer before comparing them.
-4. **More tokens for the parametric arms** (for example 50M, facts repeated more often) before reading anything into
+7. **More tokens for the parametric arms** (for example 50M, facts repeated more often) before reading anything into
    plain against memory on the fact tests.
