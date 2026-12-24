@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""R0 synthetic-recall run for the BCIR architecture bake-off on the MIXER-EXT AMX engine (PR #844).
+
+One run = one arm x one seed: about 0.74M non-embedding parameters (d 128, 4 layers, 4 heads / 2 KV
+heads), trained on the frozen 5M-token stream recall/r0_train/r0_train_T256_s<seed>.rcl (context 256,
+loss on scored positions only), then scored with the weights fixed on every recall/eval set up to
+T = 1024. Writes one JSON object per run.
+
+    python3 r0_run.py --arm B0 --seed 101 --data BAKEOFF_DATA --lib bcir_mixer_ext.so --out runs/
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import platform
+import resource
+import struct
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, os.environ.get("BCIR_ROOT") or str(HERE.parents[2]))
+
+from bcir.hosted.models.mixer_ext import (  # noqa: E402
+    MixerExtSpec,
+    NativeMixerExt,
+    OptimizerConfig,
+    PrecisionPolicy,
+    read_recall_set,
+)
+
+D, L, H, KV, VOCAB, T, BATCH = 128, 4, 4, 2, 512, 256, 16
+FF_B0 = 352
+
+# Layer layouts follow the Haswell study engine (bcir_xeon_bakeoff_engine.c): in the hybrids the
+# fourth layer of every four is the attention layer.
+ARMS: dict[str, dict] = {
+    "B0": dict(mixers=("gqa",) * 4),
+    "B1": dict(mixers=("gqa",) * 4, gate_mode="g1_headwise", qk_norm=True),
+    "R1": dict(mixers=("gdn2",) * 4),
+    "R2": dict(mixers=("kda",) * 4),
+    "H1": dict(
+        mixers=("gdn2", "gdn2", "gdn2", "mla"),
+        rope=(False,) * 4,  # NoPE MLA
+        canon_mode="canon_a",
+        mhc_streams=2,
+    ),
+    "H2": dict(mixers=("gdn2", "gdn2", "gdn2", "gqa"), gate_mode="g1_headwise"),
+    "H3": dict(mixers=("gdn2", "gdn2", "gdn2", "swa")),
+    # Diagnostic, not a bake-off arm: R1 with Canon-A (a causal k=4 conv on each mixer's input), the
+    # token shift that delta-rule layers usually get from a short convolution.
+    "R1c": dict(mixers=("gdn2",) * 4, canon_mode="canon_a"),
+    # R0b (2026-12-23): attention-density sweep. H2 above is the 3:1 point. Attention layers are
+    # spread evenly, each after its delta-rule layers, as in the 3:1 layout.
+    # 2:1 at 6 layers; at 6 layers a step of 16 in ff moves 37k parameters, so ff steps by 8 here.
+    "H2r21": dict(mixers=("gdn2", "gdn2", "gqa") * 2, gate_mode="g1_headwise", ff_step=8),
+    "H2r11": dict(mixers=("gdn2", "gqa") * 2, gate_mode="g1_headwise"),  # 1:1, 4 layers
+    "H1r11": dict(
+        mixers=("gdn2", "mla") * 2,
+        rope=(False,) * 4,  # NoPE MLA
+        canon_mode="canon_a",
+        mhc_streams=2,
+    ),
+    # The same three ratios with the G1 gate off (the R0b B1 check points at the gate).
+    "H2n": dict(mixers=("gdn2", "gdn2", "gdn2", "gqa")),  # 3:1
+    "H2nr21": dict(mixers=("gdn2", "gdn2", "gqa") * 2, ff_step=8),  # 2:1, 6 layers
+    "H2nr11": dict(mixers=("gdn2", "gqa") * 2),  # 1:1
+    # Control for the 1:1 hybrid: its two GQA layers alone, with ff widened to match B0's parameters.
+    "A2": dict(mixers=("gqa",) * 2),
+    # R0b B1 diagnostic: B1 with one of its two additions removed.
+    "B1q": dict(mixers=("gqa",) * 4, qk_norm=True),  # B1 with the output gate off
+    "B1g": dict(mixers=("gqa",) * 4, gate_mode="g1_headwise"),  # B1 with QK-norm off
+}
+
+
+def make_spec(
+    arm: str, ff: int, *, batch: int, time_: int, seed: int, threads: int
+) -> MixerExtSpec:
+    a = ARMS[arm]
+    return MixerExtSpec(
+        vocab=VOCAB,
+        width=D,
+        heads=H,
+        kvheads=KV,
+        layers=len(a["mixers"]),
+        ff=ff,
+        batch=batch,
+        time=time_,
+        layer_mixers=a["mixers"],
+        layer_use_rope=a.get("rope", (True,) * len(a["mixers"])),
+        gate_mode=a.get("gate_mode", "none"),
+        qk_norm=a.get("qk_norm", False),
+        canon_mode=a.get("canon_mode", "off"),
+        mhc_streams=a.get("mhc_streams", 1),
+        swa_window=32,
+        seed=seed,
+        threads=threads,
+    )
+
+
+def non_embed(lib: str, arm: str, ff: int) -> int:
+    with NativeMixerExt(lib, make_spec(arm, ff, batch=1, time_=16, seed=1, threads=1)) as m:
+        return m.n_params - 2 * VOCAB * D
+
+
+def matched_ff(lib: str, arm: str) -> tuple[int, int, int]:
+    """ff (multiple of 16, or the arm's ff_step) whose non-embedding count is closest to B0's at ff 352."""
+    target = non_embed(lib, "B0", FF_B0)
+    step = ARMS[arm].get("ff_step", 16)
+    best = min((abs(non_embed(lib, arm, ff) - target), ff) for ff in range(64, 1025, step))[1]
+    return best, non_embed(lib, arm, best), target
+
+
+def lr_at(step: int, steps: int, peak: float) -> float:
+    warm = max(1, round(0.02 * steps))
+    if step < warm:
+        return peak * (step + 1) / warm
+    p = (step - warm) / max(1, steps - warm)
+    return peak * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * p)))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arm", required=True, choices=sorted(ARMS))
+    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--data", required=True, help="bake-off data folder (holds recall/)")
+    ap.add_argument("--lib", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--lr", type=float, default=5e-3)
+    ap.add_argument("--wd", type=float, default=0.02)
+    ap.add_argument("--guard", default="off", choices=["off", "conditional"])
+    ap.add_argument(
+        "--policy", default="amx", choices=["amx", "ref"], help="ref = ABI 6 default policy"
+    )
+    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--max-steps", type=int, default=0, help="cut the run short (smoke test)")
+    ap.add_argument("--eval-max-t", type=int, default=1024)
+    ap.add_argument(
+        "--gate-bias-init",
+        type=float,
+        default=None,
+        help="diagnostic: start every G1 gate bias here instead of 0 (sigmoid 0.5)",
+    )
+    args = ap.parse_args()
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data = Path(args.data)
+    ff, ne, target = matched_ff(args.lib, args.arm)
+    base = PrecisionPolicy.amx() if args.policy == "amx" else PrecisionPolicy()
+    policy = PrecisionPolicy(**{**base.__dict__, "fp64_guard_mode": args.guard})
+
+    train = read_recall_set(data / f"recall/r0_train/r0_train_T256_s{args.seed}.rcl")
+    assert train["seq_len"] == T and train["vocab"] == VOCAB
+    BATCH = args.batch
+    stride = BATCH * T
+    steps = train["n"] // BATCH
+    if args.max_steps:
+        steps = min(steps, args.max_steps)
+    opt = OptimizerConfig(lr=args.lr, weight_decay=args.wd, grad_clip=1.0)
+
+    spec = make_spec(args.arm, ff, batch=BATCH, time_=T, seed=args.seed, threads=args.threads)
+    rec: dict = {
+        "arm": args.arm,
+        "seed": args.seed,
+        "ff": ff,
+        "non_embed_params": ne,
+        "non_embed_delta_vs_b0_pct": round(100.0 * (ne - target) / target, 2),
+        "lr": args.lr,
+        "wd": args.wd,
+        "batch": BATCH,
+        "time": T,
+        "steps": steps,
+        "fp64_guard": args.guard,
+        "policy": args.policy,
+        "host": platform.node(),
+    }
+    curve = []
+    t0 = time.perf_counter()
+    cpu0 = time.process_time()
+    nonfinite = promotions = 0
+    step_ms = 0.0
+    with NativeMixerExt(args.lib, spec, policy) as m:
+        rec["params"] = m.n_params
+        if args.gate_bias_init is not None:
+            raw = bytearray(m.weights_bytes())
+            hit = 0
+            for t in m.tensor_layout():
+                if t["name"].endswith(".bg"):
+                    n = max(1, t["rows"]) * max(1, t["cols"])
+                    struct.pack_into(f"<{n}f", raw, t["offset"] * 4, *([args.gate_bias_init] * n))
+                    hit += 1
+            assert hit, "arm has no G1 gate"
+            m.load_weights_bytes(bytes(raw))
+            rec["gate_bias_init"] = args.gate_bias_init
+        chunk = 50
+        for s0 in range(0, steps, chunk):
+            n = min(chunk, steps - s0)
+            tk = train["tokens"][s0 * stride : (s0 + n) * stride]
+            tg = train["targets"][s0 * stride : (s0 + n) * stride]
+            ev = m.train_steps(
+                tk, tg, steps=n, opt=opt, lrs=[lr_at(s0 + i, steps, args.lr) for i in range(n)]
+            )
+            for e in ev:
+                nonfinite += e["nonfinite_events"]
+                promotions += e["fp64_promotions"]
+                step_ms += e["step_ms"]
+            curve.append({"step": s0 + n, "loss": sum(e["loss"] for e in ev) / n})
+            if not math.isfinite(curve[-1]["loss"]):
+                break
+        rec["train_wall_s"] = round(time.perf_counter() - t0, 1)
+        rec["train_cpu_s"] = round(time.process_time() - cpu0, 1)
+        rec["train_tok_s"] = round(steps * stride / (step_ms / 1000.0), 1)
+        rec["nonfinite_events"] = nonfinite
+        rec["fp64_promotions"] = promotions
+        rec["final_loss_last200"] = round(sum(c["loss"] for c in curve[-4:]) / len(curve[-4:]), 5)
+        rec["curve"] = curve
+        weights = m.weights_bytes()
+        layout = m.tensor_layout()
+
+    # Score with the weights fixed. One eval engine at batch 8 and time eval-max-t takes every set
+    # whose length fits; each set runs at its own length.
+    results = {}
+    eb = 8
+    espec = make_spec(
+        args.arm, ff, batch=eb, time_=args.eval_max_t, seed=args.seed, threads=args.threads
+    )
+    with NativeMixerExt(args.lib, espec, policy) as me:
+        me.load_weights_bytes(weights)
+        for p in sorted((data / "recall/eval").glob("*.rcl")):
+            rs = read_recall_set(p)
+            if rs["seq_len"] > args.eval_max_t:
+                continue
+            nb = rs["n"] // eb
+            r = me.evaluate(rs["tokens"], rs["targets"], n_batches=nb, active_time=rs["seq_len"])
+            results[p.stem] = {
+                "acc": round(r["accuracy"], 5),
+                "ce": round(r["ce"], 5),
+                "tokens": r["tokens"],
+                "nonfinite": r["nonfinite"],
+            }
+    rec["eval"] = results
+    rec["peak_rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    # Trained weights and their tensor layout, for diagnostics (the R0b B1 check reads gate and norm gains).
+    (out_dir / f"{args.arm}_s{args.seed}.weights").write_bytes(weights)
+    (out_dir / f"{args.arm}_s{args.seed}.layout.json").write_text(
+        json.dumps(list(layout), indent=0) + "\n", encoding="utf-8", newline="\n"
+    )
+    path = out_dir / f"{args.arm}_s{args.seed}.json"
+    path.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n")
+    kv1 = results.get("kv1_T256", {}).get("acc")
+    m16 = results.get("mqar16_T256", {}).get("acc")
+    print(
+        f"{args.arm} s{args.seed} ff{ff} ne{ne} loss {rec['final_loss_last200']} "
+        f"tok/s {rec['train_tok_s']} kv1 {kv1} mqar16 {m16} wall {rec['train_wall_s']}s"
+    )
+
+
+if __name__ == "__main__":
+    main()
