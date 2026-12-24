@@ -74,6 +74,12 @@ ARMS: dict[str, dict] = {
     # R0b B1 diagnostic: B1 with one of its two additions removed.
     "B1q": dict(mixers=("gqa",) * 4, qk_norm=True),  # B1 with the output gate off
     "B1g": dict(mixers=("gqa",) * 4, gate_mode="g1_headwise"),  # B1 with QK-norm off
+    # MPK pilot (2026-12-24): the Markov / path-integral / Kalman slot mixer (BCIR_MIXER_MPK), alone
+    # and beside the plain GQA layers that recall in R0b (A2). 16 latent states per head unless named.
+    "M4": dict(mixers=("mpk",) * 4),
+    "MH11": dict(mixers=("mpk", "gqa") * 2),  # 1:1, the H2nr11 layout with MPK in GDN-2's place
+    "MH11a": dict(mixers=("gqa", "mpk") * 2),  # 1:1, attention first
+    "M4s32": dict(mixers=("mpk",) * 4, mpk_states=32),
 }
 
 
@@ -97,6 +103,7 @@ def make_spec(
         canon_mode=a.get("canon_mode", "off"),
         mhc_streams=a.get("mhc_streams", 1),
         swa_window=32,
+        mpk_states=a.get("mpk_states", 0),
         seed=seed,
         threads=threads,
     )
@@ -145,6 +152,13 @@ def main() -> None:
         type=float,
         default=None,
         help="diagnostic: start every G1 gate bias here instead of 0 (sigmoid 0.5)",
+    )
+    ap.add_argument(
+        "--mpk-chain",
+        default="learned",
+        choices=["learned", "uniform"],
+        help="ablation: 'uniform' fixes every MPK transition kernel at 1/S (logits 0, lr x 1e-9), "
+        "so the prior over states ignores the previous token",
     )
     args = ap.parse_args()
 
@@ -198,6 +212,18 @@ def main() -> None:
             assert hit, "arm has no G1 gate"
             m.load_weights_bytes(bytes(raw))
             rec["gate_bias_init"] = args.gate_bias_init
+        if args.mpk_chain == "uniform":
+            raw = bytearray(m.weights_bytes())
+            hit = 0
+            for idx, t in enumerate(m.tensor_layout()):
+                if t["name"].endswith(".mpk_trans"):
+                    n = max(1, t["rows"]) * max(1, t["cols"])
+                    struct.pack_into(f"<{n}f", raw, t["offset"] * 4, *([0.0] * n))
+                    m.set_tensor_lr_mult(idx, 1e-9)  # the engine takes lr_mult > 0 only
+                    hit += 1
+            assert hit, "arm has no MPK layer"
+            m.load_weights_bytes(bytes(raw))
+            rec["mpk_chain"] = "uniform"
         chunk = 50
         for s0 in range(0, steps, chunk):
             n = min(chunk, steps - s0)

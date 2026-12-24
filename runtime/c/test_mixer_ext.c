@@ -7,7 +7,7 @@
  *   4. mHC Sinkhorn-Knopp Birkhoff doubly stochastic & Jacobian (< 1e-11 / < 1e-4)
  *   5. Newton-Schulz 5-step polar orthogonalization verifier
  *   6. Finite-difference analytical AD verification across ALL 6 mixers
- *      (GQA, SWA, DeltaNet, KDA, MLA RoPE/NoPE, GDN-2) + ALL upgrades
+ *      (GQA, SWA, DeltaNet, KDA, MLA RoPE/NoPE, GDN-2, MPK) + ALL upgrades
  *      (G1 headwise & low-rank, QK-Norm, Canon-A/C, mHC C=2 & C=4, online_softmax)
  *   7. TRAIN-OPT-5 online_softmax=1 vs materialized=0 forward & gradient parity
  *      on GQA and MLA (plus O(T) memory savings check)
@@ -195,6 +195,73 @@ static int check_online_softmax_parity(uint32_t mixer, uint32_t use_rope, const 
          label, s0.mixer_prob_bytes, s1.mixer_prob_bytes);
   free(tok); free(tgt);
   bcir_ext_destroy(m0); bcir_ext_destroy(m1);
+  return 0;
+}
+
+/* MPK: 1T vs 3T bit identity over 3 AdamW steps on a 1:1 MPK/GQA hybrid, plus a dense FD sweep of
+ * every MPK-specific parameter (transition logits, state embeddings, noise and prior scalars). */
+static int check_mpk_parity_and_dense_fd(void) {
+  bcir_ext_spec sp1 = base_spec(BCIR_MIXER_MPK, 2u);
+  sp1.layer_mixer[1] = BCIR_MIXER_GQA; sp1.width = 32u; sp1.heads = 4u; sp1.kvheads = 2u; sp1.ff = 48u;
+  sp1.batch = 3u; sp1.time = 23u; sp1.delta_chunk = 8u; sp1.mpk_states = 5u; sp1.threads = 1u;
+  bcir_ext_spec sp3 = sp1; sp3.threads = 3u;
+  size_t N = (size_t)sp1.batch * sp1.time;
+  uint32_t *tok = (uint32_t *)malloc(3u * N * sizeof(uint32_t));
+  uint32_t *tgt = (uint32_t *)malloc(3u * N * sizeof(uint32_t));
+  if (!tok || !tgt) { free(tok); free(tgt); return 1; }
+  fill_batch(tok, tgt, 3u * N, sp1.vocab, 4242ULL);
+  bcir_prec_policy pol;
+  bcir_prec_policy_default(&pol);
+  bcir_adamw_params opt_cfg = { 3e-3, 0.9, 0.95, 1e-8, 0.01, 3.0 };
+  bcir_ext_model *m1 = bcir_ext_create(&sp1, &pol), *m3 = bcir_ext_create(&sp3, &pol);
+  CHECK(m1 && m3);
+  bcir_ext_step_metrics e1[3], e3[3];
+  CHECK(bcir_ext_train_loop(m1, tok, tgt, NULL, NULL, 3u, &opt_cfg, e1) == 0);
+  CHECK(bcir_ext_train_loop(m3, tok, tgt, NULL, NULL, 3u, &opt_cfg, e3) == 0);
+  size_t np = bcir_ext_param_count(m1);
+  CHECK(memcmp(bcir_ext_weights_ptr(m1), bcir_ext_weights_ptr(m3), np * sizeof(float)) == 0);
+  for (int s = 0; s < 3; ++s) CHECK(e1[s].loss == e3[s].loss && isfinite(e1[s].loss));
+  bcir_ext_mem_stats ms;
+  bcir_ext_get_mem_stats(m1, &ms);
+  CHECK(ms.infer_rec_state_bytes == 4u * 5u * (8u + 2u) * sizeof(double));
+  bcir_ext_destroy(m3);
+
+  /* dense FD on a fresh model's MPK tensors */
+  bcir_ext_destroy(m1);
+  bcir_prec_policy_default(&pol);
+  pol.fp64_guard_mode = BCIR_FP64_GUARD_ALWAYS;
+  pol.opt_kind = BCIR_OPT_FP32;
+  sp1.batch = 1u; sp1.time = 11u; sp1.delta_chunk = 4u;
+  bcir_ext_model *m = bcir_ext_create(&sp1, &pol);
+  CHECK(m != NULL);
+  double loss0 = 0.0; uint64_t sup = 0u;
+  CHECK(bcir_ext_loss_backward(m, tok, tgt, sp1.time, 0, &loss0, &sup) == 0);
+  float *W = bcir_ext_weights_ptr(m), *G = bcir_ext_grads_fp32_ptr(m);
+  double max_rel = 0.0; size_t checked = 0u;
+  for (size_t ti = 0; ti < bcir_ext_tensor_count(m); ++ti) {
+    bcir_ext_tensor_info info;
+    CHECK(bcir_ext_tensor_info_at(m, ti, &info) == 0);
+    if (!strstr(info.name, "mpk_")) continue;
+    size_t len = info.rows * info.cols;
+    for (size_t p = 0; p < len; p += (len > 64u ? 7u : 1u)) {
+      size_t idx = info.offset + p;
+      float orig = W[idx];
+      bcir_ext_eval_result erp, erm;
+      W[idx] = (float)((double)orig + 3e-3);
+      CHECK(bcir_ext_evaluate(m, tok, tgt, 1u, sp1.time, &erp) == 0);
+      W[idx] = (float)((double)orig - 3e-3);
+      CHECK(bcir_ext_evaluate(m, tok, tgt, 1u, sp1.time, &erm) == 0);
+      W[idx] = orig;
+      double fd = (erp.ce - erm.ce) / 6e-3, ag = (double)G[idx];
+      double rel = fabs(fd - ag) / fmax(fabs(fd), fmax(fabs(ag), 1e-3));
+      if (rel > max_rel) max_rel = rel;
+      checked++;
+    }
+  }
+  bcir_ext_destroy(m);
+  free(tok); free(tgt);
+  if (max_rel >= 5e-3) { fprintf(stderr, "FAIL mpk dense FD max_rel=%.6g\n", max_rel); return 1; }
+  printf("PASS mpk 1T==3T_bits=0 dense_fd probes=%zu\n", checked);
   return 0;
 }
 
@@ -636,6 +703,13 @@ int main(void) {
   sp = base_spec(BCIR_MIXER_KDA, 2u); sp.layer_mixer[1] = BCIR_MIXER_GDN2; sp.width = 40u; sp.ff = 48u;
   sp.time = 70u; sp.delta_chunk = 32u; sp.gate_mode = BCIR_GATE_G1_LOWRANK;
   CHECK(check_delta_fast_parity("kda_gdn2_dh20_seg", &sp) == 0);
+
+  /* MPK slot mixer: alone (short last chunk), with a G1 gate, and in a 1:1 hybrid with GQA */
+  sp = base_spec(BCIR_MIXER_MPK, 1u); sp.time = 13u; sp.delta_chunk = 5u; sp.mpk_states = 6u;
+  CHECK(check_finite_diff("mpk_s6_tail", &sp, 5e-3) == 0);
+  sp = base_spec(BCIR_MIXER_MPK, 2u); sp.layer_mixer[1] = BCIR_MIXER_GQA; sp.gate_mode = BCIR_GATE_G1_HEADWISE;
+  CHECK(check_finite_diff("hybrid_mpk_gqa_g1h", &sp, 5e-3) == 0);
+  CHECK(check_mpk_parity_and_dense_fd() == 0);
 
   sp = base_spec(BCIR_MIXER_MLA, 1u); sp.qk_norm = 1u; sp.gate_mode = BCIR_GATE_G1_HEADWISE;
   CHECK(check_finite_diff("mla_rope_g1h", &sp, 5e-3) == 0);

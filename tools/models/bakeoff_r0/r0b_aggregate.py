@@ -37,6 +37,10 @@ LAYOUT = {
     "H2n": "3:1 GDN-2/GQA",
     "H2nr21": "2:1 GDN-2/GQA x 2 (6 layers)",
     "H2nr11": "1:1 GDN-2/GQA x 2",
+    "M4": "MPK x 4 (16 states)",
+    "M4s32": "MPK x 4 (32 states)",
+    "MH11": "1:1 MPK/GQA x 2",
+    "MH11a": "1:1 GQA/MPK x 2 (attention first)",
 }
 ORDER = list(LAYOUT)
 ATTN_LAYERS = {
@@ -52,7 +56,13 @@ ATTN_LAYERS = {
     "H2n": ("gqa", 1),
     "H2nr21": ("gqa", 2),
     "H2nr11": ("gqa", 2),
+    "M4": ("gqa", 0),
+    "M4s32": ("gqa", 0),
+    "MH11": ("gqa", 2),
+    "MH11a": ("gqa", 2),
 }
+# MPK layers and states per head: each keeps H x S x (dh + 2) values (slot means, variances, belief).
+MPK_LAYERS = {"M4": (4, 16), "M4s32": (4, 32), "MH11": (2, 16), "MH11a": (2, 16)}
 DELTA_LAYERS = {"H2": 3, "H2r21": 4, "H2r11": 2, "H1r11": 2, "H2n": 3, "H2nr21": 4, "H2nr11": 2}
 COLS = [
     ("kv1_T256", "kv1"),
@@ -69,12 +79,13 @@ COLS = [
 
 
 def state_4k_kib(arm: str) -> float:
-    """Decode state for one sequence at 4,096 tokens, FP32: KV cache plus delta-rule state."""
+    """Decode state for one sequence at 4,096 tokens, FP32: KV cache plus delta-rule or MPK state."""
     kind, n = ATTN_LAYERS[arm]
     per_tok = 2 * KV * DH if kind == "gqa" else D // 2  # NoPE MLA caches its latent (dc = d/2)
     attn = n * per_tok * 4096 * 4
     delta = DELTA_LAYERS.get(arm, 0) * H * DH * DH * 4
-    return (attn + delta) / 1024
+    n_mpk, n_s = MPK_LAYERS.get(arm, (0, 0))
+    return (attn + delta + n_mpk * H * n_s * (DH + 2) * 4) / 1024
 
 
 def ms(xs: list[float]) -> str:
