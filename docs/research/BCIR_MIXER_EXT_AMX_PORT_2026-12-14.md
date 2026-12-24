@@ -355,7 +355,8 @@ about 0.034 even when A2's 20% speed advantage is spent on extra tokens. B1 reac
   (shuffled) test BPB on average, but neither interval excludes zero, and the shuffled rows beat the real ones on
   test on all three seeds and in both sources on average (on dev they split two to one). #853's paired rule (real rows better than both
   plain and shuffled) is not met here. Whatever helps is a fixed, frequency-matched per-token offset, not its
-  character content; two checks would separate the two: random rows with the same norms, and the rows scaled to 0.
+  character content; two checks would say which: random sign rows with the same scale,
+  and plain B1 with no weight decay on the embedding (the fixed rows are the one input part that never decays).
 - **The sweep favours a higher rate than Stage 0 used.** 2e-3 beats 1e-3 by 0.025-0.035 dev BPB for all three
   arms; R1 proper should start its sweep at 1e-3, 2e-3 and 4e-3.
 
