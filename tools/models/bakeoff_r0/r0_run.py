@@ -115,6 +115,9 @@ ARMS: dict[str, dict] = {
     "K1mggm": dict(pattern=("mpk", "gqa", "gqa", "mpk")),
     "K1mh11g4": dict(pattern=("mpk", "gqa"), kv=-1),
     "K1mh11h8": dict(pattern=("mpk", "gqa"), heads=8, kv=2),
+    # Three-way mix (2026-12-25, after stage 1): half the layers GQA as in MH11 and WG11, the other
+    # half split between MPK slots (binding) and the wedge head (multi-key structure), MPK first.
+    "MGWG": dict(pattern=("mpk", "gqa", "wedge", "gqa")),
 }
 
 
@@ -210,6 +213,12 @@ def main() -> None:
     )
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--max-steps", type=int, default=0, help="cut the run short (smoke test)")
+    ap.add_argument(
+        "--ckpt-dir",
+        default=None,
+        help="save a resumable checkpoint here every --ckpt-every-s seconds; resume from it if present",
+    )
+    ap.add_argument("--ckpt-every-s", type=float, default=1200.0)
     ap.add_argument("--eval-max-t", type=int, default=1024)
     ap.add_argument(
         "--gate-bias-init",
@@ -294,7 +303,49 @@ def main() -> None:
             m.load_weights_bytes(bytes(raw))
             rec["mpk_chain"] = "uniform"
         chunk = 50
-        for s0 in range(0, steps, chunk):
+        ck = Path(args.ckpt_dir) / f"{args.arm}_s{args.seed}" if args.ckpt_dir else None
+        if ck is not None and Path(args.ckpt_dir).resolve() == out_dir.resolve():
+            raise SystemExit(
+                "--ckpt-dir must differ from --out (a finished run deletes its checkpoint files)"
+            )
+        run_key = {
+            "arm": args.arm,
+            "seed": args.seed,
+            "lr": args.lr,
+            "rung": args.rung,
+            "steps": steps,
+            "wd": args.wd,
+            "batch": BATCH,
+        }
+        start, wall0, cpu_prev = 0, 0.0, 0.0
+        if ck is not None and (ck.parent / f"{ck.name}.json").exists():
+            ex = m.load_checkpoint(ck)["extra"]
+            if ex.get("run") != run_key:
+                raise SystemExit(f"{ck}: checkpoint is for another run: {ex.get('run')}")
+            start, curve = ex["s0"], ex["curve"]
+            nonfinite, promotions, step_ms = ex["nonfinite"], ex["promotions"], ex["step_ms"]
+            wall0, cpu_prev = ex["wall_s"], ex["cpu_s"]
+            rec["resumed_at_steps"] = ex.get("resumed_at_steps", []) + [start]
+            print(f"{args.arm} s{args.seed}: resumed at step {start}/{steps}", flush=True)
+        last_ck = time.perf_counter()
+        for s0 in range(start, steps, chunk):
+            if ck is not None and s0 > start and time.perf_counter() - last_ck >= args.ckpt_every_s:
+                m.save_checkpoint(
+                    ck,
+                    step=s0,
+                    extra={
+                        "run": run_key,
+                        "s0": s0,
+                        "curve": curve,
+                        "nonfinite": nonfinite,
+                        "promotions": promotions,
+                        "step_ms": step_ms,
+                        "wall_s": wall0 + time.perf_counter() - t0,
+                        "cpu_s": cpu_prev + time.process_time() - cpu0,
+                        "resumed_at_steps": rec.get("resumed_at_steps", []),
+                    },
+                )
+                last_ck = time.perf_counter()
             n = min(chunk, steps - s0)
             tk = train["tokens"][s0 * stride : (s0 + n) * stride]
             tg = train["targets"][s0 * stride : (s0 + n) * stride]
@@ -308,8 +359,8 @@ def main() -> None:
             curve.append({"step": s0 + n, "loss": sum(e["loss"] for e in ev) / n})
             if not math.isfinite(curve[-1]["loss"]):
                 break
-        rec["train_wall_s"] = round(time.perf_counter() - t0, 1)
-        rec["train_cpu_s"] = round(time.process_time() - cpu0, 1)
+        rec["train_wall_s"] = round(wall0 + time.perf_counter() - t0, 1)
+        rec["train_cpu_s"] = round(cpu_prev + time.process_time() - cpu0, 1)
         rec["train_tok_s"] = round(steps * stride / (step_ms / 1000.0), 1)
         rec["nonfinite_events"] = nonfinite
         rec["fp64_promotions"] = promotions
@@ -348,6 +399,9 @@ def main() -> None:
     )
     path = out_dir / f"{args.arm}_s{args.seed}.json"
     path.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if ck is not None:
+        for f in ck.parent.glob(f"{ck.name}.*"):
+            f.unlink(missing_ok=True)
     kv1 = results.get("kv1_T256", {}).get("acc")
     m16 = results.get("mqar16_T256", {}).get("acc")
     print(
