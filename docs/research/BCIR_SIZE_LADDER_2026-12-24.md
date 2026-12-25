@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 13:10 UTC: stage 1 is finished (35 runs) and K1 (key-value shapes) is running; the K1 tables are
+Status at 2026-12-25 13:45 UTC: stage 1 is finished (35 runs) and K1 (key-value shapes) is running; the K1 tables are
 regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -166,7 +166,7 @@ tok/s after that point comes from the new host.
 
 | arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| K1mggm | 0.0005 | 101 | 4,421,092 | 1.021 | 100.0 | 75.4 | 52.9 | 20.0 | 37.9 | 26.0 | 100.0 | 100.0 | 100.0 | 6.3 | 93.1 | 17602 |
+| K1mggm | 0.0005 | 101,202,303 | 4,421,092 | 1.035 ± 0.070 | 100.0 | 75.2 ± 0.6 | 52.6 ± 0.2 | 19.7 ± 0.3 | 37.5 ± 0.4 | 24.7 ± 1.4 | 100.0 | 99.9 ± 0.1 | 100.0 | 6.3 ± 0.0 | 76.6 ± 29.0 | 15238 ± 3685 |
 | K1mh11g4 | 0.0005 | 101,202,303 | 4,396,516 | 1.046 ± 0.076 | 100.0 | 75.3 ± 0.8 | 53.1 ± 0.7 | 17.6 ± 0.5 | 36.5 ± 1.1 | 25.8 ± 0.2 | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 | 6.3 ± 0.1 | 83.6 ± 10.4 | 17227 ± 716 |
 
 ## Stage 2: the three-way mix at 13.3M (asked for 2026-12-25)
