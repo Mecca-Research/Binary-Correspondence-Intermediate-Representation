@@ -1,7 +1,7 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 05:56 UTC: stage 1 is running (29 runs finished); this page's result tables are regenerated as
-runs land. Everything here is experimental and changes no earlier result.
+Status at 2026-12-25 08:00 UTC: stage 1 is finished (35 runs) and K1 (key-value shapes) is running; the K1 tables are
+regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
 
@@ -56,7 +56,41 @@ Full plans (rungs, budgets, decision rules, other platforms) are in Modular-AI
 Decision rule: the threshold is supported if WG11's gap to B0 shrinks across rungs by more than seed noise
 (about 0.015 BPB, or 5 recall points), rejected if it stays flat.
 
-## Stage 1 results so far
+## Stage 1 verdict (0.8M and 4.4M, 3 seeds each)
+
+Gaps are arm minus B0 in accuracy points (recall) or BPB (language, lower is better). R0 B0 and MH11 rows are
+the 2026-12-20 and 2026-12-24 records (B0 seed 101 reproduced bit for bit); R1 and L1 are this run.
+
+| test | WG11 at R0 (0.8M) | WG11 at R1 (4.4M) | MH11 at R0 | MH11 at R1 |
+|---|---:|---:|---:|---:|
+| kv1 T256 | -32.6 | 0.0 (both 100) | +20.3 | 0.0 (both 100) |
+| kv2 T256 | -13.9 | +16.2 | +10.4 | +23.8 |
+| kv4 T256 | -5.5 | +12.8 | n/a | +26.3 |
+| MQAR-16 T256 | +0.1 | +4.5 | +0.4 | +12.0 |
+| passkey T256 | -11.6 | -39.4 | +21.7 | +10.2 |
+| kv1 T1024 | n/a | -14.8 | n/a | +0.4 |
+| test BPB, L1 language rung | (no R0 language rung) | -0.005 (noise about 0.015) | | +0.073 |
+
+- **Geometric layer (wedge):** the recall gap to B0 closes and flips between 0.8M and 4.4M on multi-key
+  recall (kv2 from -14 to +16 points, kv4 from -6 to +13), which clears the 5-point noise bar, so the rule
+  calls the size threshold **supported for multi-key recall**. Two tests go the other way: passkey (one
+  needle in long filler) and kv1 at T1024 get worse relative to B0, so the wedge's running-mean anchor loses
+  long-range single-item lookup as context grows. On language modelling WG11 ties B0 at 4.4M (test 1.788 vs
+  1.793 BPB, dev 1.409 vs 1.423) with half the 4K decode state (12.0 vs 24.0 MiB); a second language rung
+  (L2, 9.7M) is needed before the language side of the threshold can be judged.
+- **Keyed memory (MPK):** it does not help most at small size. Its recall lead over B0 holds or grows from
+  0.8M to 4.4M (MQAR-16 from +0.4 to +12.0, kv2 from +10 to +24), and MH11 is the strongest recall arm at
+  4.4M. Its cost is language quality: +0.073 test BPB at L1, the largest gap of the three arms.
+- **Reading:** the two layer kinds split the work. MPK slots carry exact key-value binding at every size
+  tested; the wedge head carries language statistics and multi-key structure once the model has 4.4M
+  parameters, but not long-range needle lookup. That points to a three-way hybrid (GQA for long range, wedge
+  for language, MPK for binding) as the next arm, tested at R2/L2.
+- **Caveats:** one language rung only; each arm's learning rate was chosen on seed 101 and the wedge prefers
+  a higher rate than B0 at 4.4M (1e-3 recall, 4e-3 language vs 5e-4 and 2e-3); kv1 is at ceiling for every
+  arm at R1, so it can no longer separate them; the host was shared with another benchmark for part of the
+  run, so tok/s figures are indicative only.
+
+## Stage 1 results
 
 Host: 4-vCPU Xeon @ 2.30 GHz with AVX-512 and AMX, 15 GiB, AMX policy, FP64 guard off, 4 threads. Recall
 rates are swept on seed 101 by final loss, language rates by dev BPB; a sweep whose best is its top point
@@ -78,14 +112,14 @@ gets one more point above it. Accuracies in %.
 | arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | B0 | 0.00025 | 101 | 4,427,008 | 1.289 | 100.0 | 51.6 | 26.7 | 7.5 | 12.8 | 24.4 | 100.0 | 81.9 | 97.5 | 6.3 | 20.9 | 25796 |
-| B0 | 0.0005 | 101 | 4,427,008 | 1.200 | 100.0 | 51.4 | 27.5 | 8.0 | 17.5 | 24.3 | 100.0 | 86.9 | 99.9 | 6.3 | 44.2 | 24744 |
+| B0 | 0.0005 | 101,202,303 | 4,427,008 | 1.207 ± 0.076 | 100.0 | 50.6 ± 0.8 | 26.7 ± 0.8 | 7.5 ± 0.4 | 18.5 ± 0.8 | 25.4 ± 1.0 | 100.0 ± 0.0 | 89.8 ± 6.2 | 99.6 ± 0.5 | 6.3 ± 0.1 | 55.9 ± 19.2 | 23129 ± 1672 |
 | B0 | 0.001 | 101 | 4,427,008 | 1.220 | 100.0 | 57.1 | 31.6 | 8.8 | 15.7 | 23.6 | 100.0 | 69.0 | 100.0 | 6.2 | 38.2 | 30665 |
 | MH11 | 0.00025 | 101 | 4,421,092 | 1.097 | 100.0 | 75.3 | 52.1 | 15.2 | 34.1 | 24.6 | 100.0 | 99.9 | 100.0 | 6.2 | 92.7 | 18864 |
-| MH11 | 0.0005 | 101 | 4,421,092 | 1.037 | 100.0 | 75.2 | 51.9 | 19.6 | 37.8 | 25.7 | 100.0 | 100.0 | 100.0 | 6.3 | 94.0 | 19096 |
+| MH11 | 0.0005 | 101,202,303 | 4,421,092 | 1.046 ± 0.071 | 100.0 | 74.4 ± 0.8 | 53.0 ± 0.9 | 19.5 ± 0.1 | 37.7 ± 0.5 | 25.5 ± 0.9 | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 | 6.3 ± 0.0 | 79.0 ± 15.6 | 19119 ± 258 |
 | MH11 | 0.001 | 101 | 4,421,092 | 1.138 | 100.0 | 75.0 | 51.8 | 18.8 | 33.7 | 23.5 | 100.0 | 100.0 | 100.0 | 6.3 | 78.9 | 18691 |
 | WG11 | 0.00025 | 101 | 4,417,024 | 1.569 | 100.0 | 49.5 | 23.8 | 5.9 | 12.2 | 23.2 | 100.0 | 26.7 | 95.7 | 6.3 | 18.2 | 30362 |
 | WG11 | 0.0005 | 101 | 4,417,024 | 1.495 | 100.0 | 53.9 | 28.3 | 8.3 | 15.2 | 23.7 | 100.0 | 96.8 | 99.8 | 6.2 | 54.0 | 27870 |
-| WG11 | 0.001 | 101 | 4,417,024 | 1.346 | 100.0 | 67.3 | 39.8 | 11.5 | 21.1 | 25.6 | 100.0 | 46.0 | 89.6 | 6.3 | 34.3 | 26261 |
+| WG11 | 0.001 | 101,202,303 | 4,417,024 | 1.404 ± 0.080 | 100.0 | 66.8 ± 3.3 | 39.5 ± 3.2 | 12.0 ± 1.1 | 17.6 ± 3.1 | 24.2 ± 1.3 | 100.0 ± 0.0 | 50.4 ± 13.4 | 84.8 ± 14.4 | 6.3 ± 0.0 | 38.2 ± 4.3 | 26788 ± 1230 |
 | WG11 | 0.002 | 101 | 4,417,024 | 1.580 | 61.5 | 48.5 | 31.7 | 10.5 | 13.5 | 24.1 | 100.0 | 33.2 | 57.5 | 6.2 | 30.6 | 20491 |
 
 ### L1 (test BPB at the end; dev BPB chose the rate)
@@ -103,4 +137,8 @@ gets one more point above it. Accuracies in %.
 
 ## Key-value track K1 (cache shapes)
 
-Not started yet (it waits for stage 1).
+
+### R0
+
+| arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
