@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 04:38 UTC: stage 1 is running (27 runs finished); this page's result tables are regenerated as
+Status at 2026-12-25 05:56 UTC: stage 1 is running (29 runs finished); this page's result tables are regenerated as
 runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -42,7 +42,8 @@ existing check still passes under GCC 13 and Clang 18, C11 and C23.
   (wedge, GQA alternating), WG11a (attention first), W4 (all wedge), and the K1 key-value shapes.
 - `tools/models/bakeoff_r1/r1_run.py` (from #858): the R1-lite language rung (4.4M non-embedding,
   BPE-8192 curated no-Wikipedia mix, 20M tokens) with MH11 and WG11, MLP matched to B0's count. B0 seed 101
-  reproduces its 2026-12-24 record (dev BPB 1.42722 against 1.4272).
+  reproduces its 2026-12-24 record (dev BPB 1.42722 against 1.4272), so the L1 table reuses B0 seeds 202 and 303
+  from that record (#858, same data hashes) instead of rerunning them.
 - Larger recall streams come from `recall_gen train 256 TOKENS SEED` (Modular-AI `bcir-bakeoff-data/src`).
 
 ## Plan
@@ -91,9 +92,9 @@ gets one more point above it. Accuracies in %.
 
 | arm | lr | seeds | non-emb | dev BPB | test BPB | test BCIR docs | test GPT Data | tok/s | 4K state MiB |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| B0 | 0.002 | 101 | 4,427,008 | 1.4272 | 1.7993 | 1.8801 | 1.7901 | 14909 | 24.0 |
+| B0 | 0.002 | 101,202,303 | 4,427,008 | 1.4231 ± 0.0037 | 1.7928 ± 0.0058 | 1.8755 ± 0.0055 | 1.7835 ± 0.0059 | 13155 ± 1545 | 24.0 |
 | MH11 | 0.001 | 101 | 4,421,092 | 1.4626 | 1.8931 | 1.9420 | 1.8876 | 11546 | 12.097 |
-| MH11 | 0.002 | 101 | 4,421,092 | 1.4442 | 1.8691 | 1.9193 | 1.8634 | 11706 | 12.097 |
+| MH11 | 0.002 | 101,202,303 | 4,421,092 | 1.4372 ± 0.0063 | 1.8655 ± 0.0076 | 1.9131 ± 0.0055 | 1.8601 ± 0.0081 | 10033 ± 1562 | 12.097 |
 | MH11 | 0.004 | 101 | 4,421,092 | 1.4525 | 1.8784 | 1.9245 | 1.8731 | 11087 | 12.097 |
 | WG11 | 0.001 | 101 | 4,417,024 | 1.4499 | 1.8751 | 1.9217 | 1.8698 | 15151 | 12.001 |
 | WG11 | 0.002 | 101 | 4,417,024 | 1.4224 | 1.8527 | 1.8842 | 1.8491 | 14879 | 12.001 |
