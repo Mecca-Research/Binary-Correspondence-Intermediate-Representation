@@ -1,7 +1,7 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 13:45 UTC: stage 1 is finished (35 runs) and K1 (key-value shapes) is running; the K1 tables are
-regenerated as runs land. Everything here is experimental and changes no earlier result.
+Status at 2026-12-25 15:57 UTC: stage 1 and K1 (key-value shapes) are finished, and stage 2 (the three-way mix at 13.3M) is
+running; its tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
 
@@ -142,6 +142,36 @@ smallest-state passer at R1. At 10:02 UTC the cloud host restarted onto a Xeon @
 finished run (K1mqa seed 101) repeated bit for bit there, so accuracies are comparable across the move, but
 tok/s after that point comes from the new host.
 
+## K1 verdict (key-value cache shapes, 0.8M then 4.4M, 3 seeds each)
+
+All shapes have B0's non-embedding count. Decode memory is the 4K-token cache plus any fixed state, from
+the engine's own accounting. B0 and MH11 rows at 4.4M are stage 1's.
+
+| shape at 4.4M | 4K decode memory | kv2 | kv4 | MQAR-16 | passkey | kv1 T1024 |
+|---|---:|---:|---:|---:|---:|---:|
+| B0 (GQA, 4 heads, 2 groups) | 24.0 MiB | 50.6 | 26.7 | 7.5 | 89.8 | 99.6 |
+| K1h2g1 (GQA, 2 wide heads, 1 group) | 24.0 MiB | 51.0 | 26.5 | 7.0 | 87.6 | 100.0 |
+| MH11 (MPK, GQA alternating) | 12.1 MiB | 74.4 | 53.0 | 19.5 | 100.0 | 100.0 |
+| K1mggm (MPK, GQA, GQA, MPK) | 12.1 MiB | 75.2 | 52.6 | 19.7 | 99.9 | 100.0 |
+| K1mh11g4 (MH11 with 4 groups) | 24.1 MiB | 75.3 | 53.1 | 17.6 | 100.0 | 100.0 |
+| K1mh11h8 (MH11 with 8 heads, 2 groups) | 6.1 MiB | 75.2 | 53.0 | 19.1 | 99.9 | 99.7 |
+
+- **Pick:** K1mh11h8 keeps MH11's recall with half of MH11's decode memory, a quarter of B0's. Narrower
+  heads with fewer groups cost nothing here once MPK slots sit beside the attention layers.
+- **Placement does not matter at 4.4M:** MPK alternating with GQA or at both ends of every four layers
+  gives the same recall (within 1 point on every test).
+- **More groups do not help:** giving MH11 four groups doubles its cache and lowers MQAR-16 by 2 points.
+- **Attention alone:** two wide heads with one group match B0 at the same cache size, and no
+  attention-only shape beats B0 on recall; one group with 4 heads (MQA) halves the cache and loses 10 kv1
+  points at 0.8M.
+- **MLA at 0.8M:** a latent of half the width reaches 44% kv1 against B0's 52%, a quarter width 31%. With
+  no RoPE share or an eighth of the head, MLA never learns the ordering task (10 to 21% against 100%; a
+  quarter share is enough), which keeps its training loss near 3.3, yet it passes the kv1 and MQAR-16 keep
+  rule. The keep rule needs an ordering check (ordered T256 at 95% or more) before it is used again.
+- **Caveat:** the container moved to another Xeon (2.10 GHz, also AMX) at 10:02 UTC during the 0.8M
+  runs. A finished run repeated bit for bit there, so accuracies compare across the move, but tok/s at
+  4.4M is from the new host and is not comparable with stage 1's.
+
 
 ### R0
 
@@ -166,8 +196,10 @@ tok/s after that point comes from the new host.
 
 | arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| K1h2g1 | 0.0005 | 101,202,303 | 4,427,008 | 1.194 ± 0.093 | 100.0 | 51.0 ± 0.3 | 26.5 ± 0.3 | 7.0 ± 0.1 | 17.0 ± 0.7 | 25.0 ± 0.1 | 100.0 ± 0.0 | 87.6 ± 3.9 | 100.0 ± 0.1 | 6.4 ± 0.0 | 48.8 ± 2.4 | 31945 ± 947 |
 | K1mggm | 0.0005 | 101,202,303 | 4,421,092 | 1.035 ± 0.070 | 100.0 | 75.2 ± 0.6 | 52.6 ± 0.2 | 19.7 ± 0.3 | 37.5 ± 0.4 | 24.7 ± 1.4 | 100.0 | 99.9 ± 0.1 | 100.0 | 6.3 ± 0.0 | 76.6 ± 29.0 | 15238 ± 3685 |
 | K1mh11g4 | 0.0005 | 101,202,303 | 4,396,516 | 1.046 ± 0.076 | 100.0 | 75.3 ± 0.8 | 53.1 ± 0.7 | 17.6 ± 0.5 | 36.5 ± 1.1 | 25.8 ± 0.2 | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 | 6.3 ± 0.1 | 83.6 ± 10.4 | 17227 ± 716 |
+| K1mh11h8 | 0.0005 | 101,202,303 | 4,402,600 | 1.064 ± 0.076 | 100.0 | 75.2 ± 0.5 | 53.0 ± 0.5 | 19.1 ± 0.3 | 36.9 ± 0.2 | 24.2 ± 1.5 | 100.0 ± 0.0 | 99.9 ± 0.1 | 99.7 ± 0.5 | 6.3 ± 0.0 | 81.0 ± 9.3 | 15108 ± 335 |
 
 ## Stage 2: the three-way mix at 13.3M (asked for 2026-12-25)
 
