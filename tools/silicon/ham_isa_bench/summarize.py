@@ -433,7 +433,7 @@ json.dump(
         }
         for k, v in D.items()
     },
-    open(out_json, "w"),
+    open(out_json, "w", newline="\n"),
     indent=0,
     sort_keys=True,
 )
