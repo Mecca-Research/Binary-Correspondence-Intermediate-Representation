@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 01:38 UTC: stage 1 is running (19 runs finished); this page's result tables are regenerated as
+Status at 2026-12-25 02:17 UTC: stage 1 is running (21 runs finished); this page's result tables are regenerated as
 runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -80,6 +80,8 @@ gets one more point above it. Accuracies in %.
 | B0 | 0.0005 | 101 | 4,427,008 | 1.200 | 100.0 | 51.4 | 27.5 | 8.0 | 17.5 | 24.3 | 100.0 | 86.9 | 99.9 | 6.3 | 44.2 | 24744 |
 | B0 | 0.001 | 101 | 4,427,008 | 1.220 | 100.0 | 57.1 | 31.6 | 8.8 | 15.7 | 23.6 | 100.0 | 69.0 | 100.0 | 6.2 | 38.2 | 30665 |
 | MH11 | 0.00025 | 101 | 4,421,092 | 1.097 | 100.0 | 75.3 | 52.1 | 15.2 | 34.1 | 24.6 | 100.0 | 99.9 | 100.0 | 6.2 | 92.7 | 18864 |
+| MH11 | 0.0005 | 101 | 4,421,092 | 1.037 | 100.0 | 75.2 | 51.9 | 19.6 | 37.8 | 25.7 | 100.0 | 100.0 | 100.0 | 6.3 | 94.0 | 19096 |
+| MH11 | 0.001 | 101 | 4,421,092 | 1.138 | 100.0 | 75.0 | 51.8 | 18.8 | 33.7 | 23.5 | 100.0 | 100.0 | 100.0 | 6.3 | 78.9 | 18691 |
 
 ### L1 (test BPB at the end; dev BPB chose the rate)
 
