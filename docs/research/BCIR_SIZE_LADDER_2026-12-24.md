@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 15:57 UTC: stage 1 and K1 (key-value shapes) are finished, and stage 2 (the three-way mix at 13.3M) is
+Status at 2026-12-25 17:50 UTC: stage 1 and K1 (key-value shapes) are finished, and stage 2 (the three-way mix at 13.3M) is
 running; its tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -213,4 +213,9 @@ MGWG, MH11's and WG11's bests), one more above if the best is the top point, the
 checkpoint every 20 minutes and a resumed run repeats the uninterrupted one bit for bit, so a container
 restart costs at most that much. A2 is left out of L2 to save host time.
 
-Queued: it starts when K1 ends.
+
+### R2
+
+| arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| MGWG | 0.0005 | 101 | 13,213,988 | 0.508 | 100.0 | 95.8 | 89.8 | 58.2 | 69.9 | 82.3 | 100.0 | 99.9 | 100.0 | 6.3 | 87.1 | 10120 |
