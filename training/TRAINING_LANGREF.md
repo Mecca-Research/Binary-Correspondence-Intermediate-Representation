@@ -475,8 +475,9 @@ rule, over the same cost vector.
 
 ### 7.1 Legality, decided first and never from a measurement
 
-Four rules, each a structural property of a plan. A plan that fails one is not a
-more expensive plan — it is not a plan.
+The first four rules apply to every search. A `LookupRequest` supplies six
+additional structural checks. Every refusal precedes pricing. A refused
+candidate remains visible in the explanation and cannot win.
 
 | Rule | Refuses |
 |---|---|
@@ -484,6 +485,19 @@ more expensive plan — it is not a plan.
 | `availability` | a backend this host cannot reach |
 | `coverage` | a plan that cannot see every row the predicate admitted |
 | `materialization` | a plan that cannot produce the text the caller asked for |
+| `binding` | a set with a different corpus fingerprint, row count or ordered row IDs |
+| `space` | a vector from a different model, revision or dimension |
+| `generation` | a missing or mixed full digest across the snapshot, request, engine, sets or supplied projection |
+| `bounds` | malformed Q15 codes, dimensions, shard size, physical top-k or Q8 capacity |
+| `fanout` | a cascade wider than 1,024 or a native sum over more than 1,024 eligible rows |
+| `engine` | an absent stored engine column, a protected unmasked scan or a lossy fusion |
+
+For a [protected lookup](#source-registry), the service supplies the registry,
+identity, purpose and clock. Resolve the predicate against the current grants
+before planning. Reject a stale or altered admission outright. An empty mask
+returns zero rows. Revalidate before each score and before releasing IDs,
+distances or text. A retrieval grant alone cannot authorize training.
+[SLM-2](tools/unicode/LOOKUP.md) defines the request and price examples.
 
 No amount of speed makes the Q8 view legal for a request that asked for the exact
 ranking. That is `accuracy`, and it is a legality question first and a priced axis
@@ -914,7 +928,7 @@ actually registers, in both directions, because a list mirrored by hand drifts
 `reserved character`, `estimates`, `coverage`, `S4-prefix`, `S8-intervals`,
 `pagination`, `require-native`, `set-catalog`, `S7-ranges`, `S7-presence`,
 `S7-groups`, `ordering`, `planner`, `order strategy`, `explain`, `S5`,
-`S5-incremental`, `S6`, `S6-staging`, `S13`, `S13-repair`, `durability`, `S18`,
+`S5-incremental`, `S6`, `S6-staging`, `S13`, `S13-repair`, `durability`, `S18`, `SLM-2`,
 `source-lifecycle`, `source-policy`, `source-storage`, `source-scope`,
 `source-catalog`, `source-cli`, `source-tracker`.
 

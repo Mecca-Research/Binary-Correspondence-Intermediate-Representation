@@ -3,8 +3,9 @@
 **H2-A1 and H2-A2 are complete.** See the [measured results and
 reproduction steps](H2_RESULTS.md). Neither 12-layer control reached
 the recall gate. Keep four-layer GQA as a reference and test clipping
-and warmup before another mixer sweep. The next independent build
-slice is [SLM-2](../../SLM_ROADMAP.md#slm-2--the-lookup-request-six-appended-legality-rules-and-the-price).
+and warmup before another mixer sweep. The [fresh staged study](H2_STAGED.md)
+keeps the same control. [SLM-2](../unicode/LOOKUP.md) is complete.
+The next independent build is SLM-3 exact fusion.
 
 ## H2-A0 · recall and decoder state
 
