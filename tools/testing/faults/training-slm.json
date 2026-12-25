@@ -1,0 +1,59 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "slm-1"
+  ],
+  "faults": [
+    {
+      "label": "composition must retain the combining mark's raw bytes",
+      "old": "raw.references[end - 1].byte_end",
+      "new": "raw.references[i].byte_end",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    },
+    {
+      "label": "feature reduction uses the maximum canonical combining class",
+      "old": "ccc=max(x[\"ccc\"] for x in group)",
+      "new": "ccc=min(x[\"ccc\"] for x in group)",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    },
+    {
+      "label": "domain status cannot be weakened",
+      "old": "idna=max((x[\"idna_status\"] for x in group), key=SEVERITY.index)",
+      "new": "idna=min((x[\"idna_status\"] for x in group), key=SEVERITY.index)",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    },
+    {
+      "label": "a noncanonical word-spanning merge is refused",
+      "old": "or canonical_substring_candidate(raw) != raw",
+      "new": "or False",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    },
+    {
+      "label": "mixed scripts cannot collapse to the first script",
+      "old": "if len(scripts) == 1 else \"MIXED\"",
+      "new": "if len(scripts) >= 1 else \"MIXED\"",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    },
+    {
+      "label": "both mandatory receipt pins are checked independently of JSON formatting",
+      "old": "if obj.pop(\"records\", None) != RECORDS or obj.get(\"normalization\") != NORMALIZATION:",
+      "new": "if not obj.pop(\"records\", None):",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    },
+    {
+      "label": "invalid UTF-8 is rejected by the decoder",
+      "old": "decode_raw_bytes(raw, errors=\"strict\")",
+      "new": "decode_raw_bytes(raw, errors=\"replace\")",
+      "path": "training/tools/slm/record_profile.py",
+      "expects": "slm-1"
+    }
+  ]
+}

@@ -140,7 +140,7 @@ The raw and normalized offsets need independent witnesses.
 | UC-8a · implemented | Character schema → DER records | Cross-read JSONL and DER, accepted BER → canonical DER, truncation/bounds and generator parity. |
 | UC-8b · implemented | Break data → segmentation | GraphemeBreakTest and WordBreakTest; exercise split inputs and end-of-stream. |
 | [UC-1 through UC-8b native execution](research/BCIR_UNICODE_NATIVE_UC8.md) | Verified profiles → C11 tables and kernels, C++23 compiler and byte-pair fit | Compare full results, registry invalidation, both encoders, manifests and batches. Keep the Python control. |
-| **SLM-1 · independent** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
+| **[SLM-1 · independent B1 study](../training/tools/slm/README.md)** | UC-7/8 → scalar-aligned byte_bpe.v2 and feature spans | Replay IDs, special layout, strict UTF-8, raw and normalized offsets. Reject v1 masquerading as v2. Freeze control shards before training. |
 | Data foundation extension | Distributed sources → one offline registry | Prove provenance, policy intersection, revocation, current catalog scope and historical replay. |
 | SLM-2 | Admitted generation → legal, priced request | Trip binding, space, generation, bounds, fanout and engine rules individually; a cheap illegal plan never wins. |
 | SLM-3 | SLM-2 → exact two-space search | Compare ranked IDs, distances and ties to exhaustive reference at 65,535/65,536/65,537 rows with synthetic sets. Keep cascade and sum objectives distinct. |
@@ -194,8 +194,16 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
+**The next build slice is SLM-2 request eligibility and pricing.**
+The [H2-A1 and H2-A2 experiments](../training/tools/slm/H2_RESULTS.md)
+are complete. Four-layer GQA retained 61.76% macro recall. Neither
+12-layer baseline reached 50%. The staged H1 transfer arm reached
+71.67% on the two-choice homoglyph test. Keep training calibration
+independent of the database build. Test synthetic lookup before
+expanding to UC-9 scripts and UC-10 Han records.
+
 The [SLM evidence table and experimental design](../training/SLM_ROADMAP.md#7-evaluation)
-pin the [latest reviewed runs](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training)
+pin the [earlier Xeon runs](https://github.com/Mecca-Research/Modular-AI/tree/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training)
 to a revision. Reproduce an unmodified control first. At ~4.8M and ~11.5M
 compare H1 for general loss and memory with B1 for technical loss and decode
 and B0 for recall. Separate tokenizer, lookup, routing and precision changes.

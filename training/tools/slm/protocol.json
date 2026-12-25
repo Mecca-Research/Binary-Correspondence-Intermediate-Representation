@@ -1,0 +1,57 @@
+{
+  "name": "B1 × UC-8b SLM-1 paired screen",
+  "model": "B1",
+  "width": 192,
+  "layers": 8,
+  "heads": 6,
+  "kv_heads": 3,
+  "ff": 448,
+  "context": 256,
+  "batch": 4,
+  "vocabulary": 8192,
+  "parameters": 4820672,
+  "training_seeds": [
+    101,
+    202,
+    303
+  ],
+  "order": [
+    [
+      "plain",
+      "unicode",
+      "shuffle"
+    ],
+    [
+      "unicode",
+      "shuffle",
+      "plain"
+    ],
+    [
+      "shuffle",
+      "plain",
+      "unicode"
+    ]
+  ],
+  "steps": 160,
+  "learning_rate": 0.002,
+  "warmup": 10,
+  "weight_decay": 0.1,
+  "gradient_clip": 1,
+  "betas": [
+    0.9,
+    0.95
+  ],
+  "epsilon": 1e-8,
+  "precision": "FP32 weights and moments, reference RMS and CE reductions in FP64",
+  "lr_source": "Fixed from the #845 B1 R1 sweep for every arm. No selection on these splits.",
+  "wall_seconds": 60,
+  "wall_policy": "First complete update at or after the budget, report overshoot. Count synchronized batch assembly, forward, backward and AdamW. Exclude evaluation, logging, checkpoint writes and initialization.",
+  "primary": "Pooled next-token top-1 accuracy in percentage points on the same held-out research and systems targets at 163840 exposure tokens per run.",
+  "decision": "Require lower two-sided 95% paired t interval above +0.50 percentage points versus both plain and shuffled, upper BPB change at most +0.01 in each domain, and at least 95% of baseline training and decode throughput. A crossed margin leaves the result exploratory. Do not promote from three seeds alone.",
+  "secondary": [
+    "Top-5, cross entropy, BPB, non-ASCII target subgroups, per-domain results",
+    "Equal training time, per-step speed, batch-one prompt and KV decode timings, resident memory, checkpoint replay",
+    "Fixed-length greedy continuations and held-out next-token prediction logs"
+  ],
+  "exclusions": "No RAG, retrieval, weight quantization, kernel tuning, web ingestion or use of Gemini results. No claim of production SLM-1 completion."
+}
