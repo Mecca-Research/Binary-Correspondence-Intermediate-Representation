@@ -9,6 +9,7 @@ X.690, or are the standard's own examples.
 
 from __future__ import annotations
 
+import itertools
 from decimal import Decimal
 
 from bcir.asn1 import per
@@ -21,6 +22,7 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.lower import Asn1SemanticError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
+from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import asn1_x680_rules as x680
 
 A, I = "AUTOMATIC TAGS", "IMPLICIT TAGS"
@@ -79,6 +81,24 @@ def test_a_module_of_each_rule_prints_as_it_rereads():
 
 
 #: X.680 12.38's names.
+def test_no_order_of_the_assignments_makes_a_module_legal_or_not():
+    asked = 0
+    for clause, text, refused, wrong in lf.in_other_orders(x680.rules(), seed=680):
+        assert refused == wrong, (clause, text)
+        asked += 1
+    assert asked >= 240, asked
+
+
+def test_components_and_alternatives_are_those_of_any_type_that_has_them():
+    """25.5, 27.2, 30.1: what is included or selected is what the type referred to writes, whichever kind of reference it
+    is and whatever is read first."""
+    for clause, body, plain in x680.WRITTEN:
+        want = lf.meaning(_module(plain).types["T"])
+        for lines in itertools.permutations(body.split("\n")):
+            assert lf.meaning(_module("\n".join(lines)).types["T"]) == want, (clause, lines)
+    assert len(x680.WRITTEN) >= 14
+
+
 _RESERVED = """
 ABSENT ENCODED INTERSECTION SEQUENCE ABSTRACT-SYNTAX ENCODING-CONTROL ISO646String SET ALL END MAX SETTINGS APPLICATION
 ENUMERATED MIN SIZE AUTOMATIC EXCEPT MINUS-INFINITY STRING BEGIN EXPLICIT NOT-A-NUMBER SYNTAX BIT EXPORTS NULL T61String

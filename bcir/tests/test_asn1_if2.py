@@ -714,6 +714,10 @@ def test_components_of_a_type_inside_its_own_component_is_refused():
     _module(
         "T ::= SEQUENCE { COMPONENTS OF SEQUENCE { a INTEGER }, x SEQUENCE { COMPONENTS OF SEQUENCE { b INTEGER } } }"
     )
+    nested = _module(
+        "T ::= SEQUENCE { COMPONENTS OF SEQUENCE { a SEQUENCE { COMPONENTS OF SEQUENCE { b INTEGER } } } }"
+    )
+    assert [comp.name for comp in nested.module.types["T"].components[0].type.components] == ["b"]
 
 
 def test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read():
@@ -736,10 +740,10 @@ def test_a_selection_type_that_selects_itself_is_refused():
 
 
 def test_a_dummy_governed_by_itself_is_refused():
-    """X.683 8.3: a DummyGovernor is another dummy; `{X : X}` governs X by X, which the oracle asked about itself
+    """X.683 8.11: a DummyGovernor is another dummy; `{X : X}` governs X by X, which the oracle asked about itself
     until the stack ran out."""
     words = _refusal("P {X : X} ::= SEQUENCE { a INTEGER }\nQ ::= P {1}")
-    assert "dummy X is governed by itself (X.683 8.3)" in words, words
+    assert "dummy X is governed by itself (X.683 8.11)" in words, words
 
 
 def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():

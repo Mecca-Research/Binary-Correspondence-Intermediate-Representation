@@ -52,15 +52,15 @@
    "label": "I2-2 a class alias copies no fields",
    "expects": "test_a_class_alias_of_type_identifier_is_the_class_written_out",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            cls = None if target is None else replace(target, name=name)\n",
-   "new": "            cls = None if target is None else replace(target, name=name, fields={})\n"
+   "old": "        return None if target is None else replace(target, name=name)\n",
+   "new": "        return None if target is None else replace(target, name=name, fields={})\n"
   },
   {
    "label": "I2-3 an alias of an imported class is not resolved",
    "expects": "test_an_alias_of_an_imported_class_is_resolved_where_it_is_lowered",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            target = self._class(made.alias, (*_via, step))\n",
-   "new": "            target = made.alias in self.classes and self._class(made.alias, (*_via, step)) or None\n"
+   "old": "            target = self._class(other, via)\n",
+   "new": "            target = other in self.classes and self._class(other, via) or None\n"
   },
   {
    "label": "I2-4 INSTANCE OF's value is not tagged [0]",
@@ -164,43 +164,43 @@
    "label": "I2-18 COMPONENTS OF brings the extension additions too",
    "expects": "test_components_of_is_the_extension_root_of_the_type_it_names",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                tuple(_root(body.components)), of, f\"{label}.{name}\", via + (key,), included\n",
-   "new": "                tuple(body.components), of, f\"{label}.{name}\", via + (key,), included\n"
+   "old": "            for item in owner._components_of(tuple(_root(body.node.components)), of, where, within):\n",
+   "new": "            for item in owner._components_of(tuple(body.node.components), of, where, within):\n"
   },
   {
    "label": "I2-19 automatic tagging is decided after COMPONENTS OF",
    "expects": "test_red_components_of_refusals",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        automatic = self._automatic_tags(nodes, label, of)\n        included: list[tuple[int, str]] = []\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, tuple(self._including), included)\n",
-   "new": "        included: list[tuple[int, str]] = []\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, tuple(self._including), included)\n        automatic = self._automatic_tags(nodes, label, of)\n"
+   "old": "        automatic = self._automatic_tags(nodes, label, of)\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n",
+   "new": "        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n        automatic = self._automatic_tags(nodes, label, of)\n"
   },
   {
    "label": "I2-20 COMPONENTS OF accepts a SET in a SEQUENCE",
    "expects": "test_red_components_of_refusals",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if not isinstance(body, of):\n",
-   "new": "            if body is None:\n"
+   "old": "            if not isinstance(body.node, of):\n",
+   "new": "            if body.node is None:\n"
   },
   {
    "label": "I2-21 a component another module wrote takes this module's TagDefault",
    "expects": "test_components_of_a_type_another_module_wrote",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if owner is not self and isinstance(item, ast.ComponentNode):\n",
-   "new": "                if False and isinstance(item, ast.ComponentNode):\n"
+   "old": "                elif isinstance(item, ast.ComponentNode) and owner is not self:\n",
+   "new": "                elif False and isinstance(item, ast.ComponentNode):\n"
   },
   {
    "label": "I2-22 a selection type drops the alternative's tag",
    "expects": "test_selection_types_are_the_alternative_as_written",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                return owner._type(item.type, f\"{label} ({node.name} < {name})\")\n",
-   "new": "                return owner._type(_peel_tag(item.type)[0], f\"{label} ({node.name} < {name})\")\n"
+   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\")\n",
+   "new": "            return body.owner._type(_peel_tag(item.type)[0], f\"{label} ({chosen})\")\n"
   },
   {
    "label": "I2-23 an identifier after FROM M is always a symbol",
    "expects": "test_imports_with_a_defined_value_and_a_selection_option",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                elif self.current.kind == \"identifier\" and not (\n",
-   "new": "                elif False and not (\n"
+   "old": "                elif self._external_value() or not (\n                    self.current.kind != \"identifier\"\n",
+   "new": "                elif False and not (\n                    self.current.kind != \"identifier\"\n"
   },
   {
    "label": "I2-24 WITH SUCCESSORS is not recorded",
@@ -227,8 +227,8 @@
    "label": "I2-27 a dummy governor stays the dummy across modules",
    "expects": "test_mutual_imports_re_exports_and_cross_module_dummy_governors",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                kind = self._ungoverned(template, dummy, actual)\n                lowered = self._prelower(kind, None, owner, actual, where, dummy)\n                bound[dummy] = lowered.payload if kind == _CLASS else lowered\n",
-   "new": "                kind = self._ungoverned(template, dummy, actual)\n                lowered = self._prelower(kind, None, owner, actual, where, dummy)\n                bound[dummy] = None if kind == _CLASS else lowered\n"
+   "old": "                bound[dummy] = owner._adopt(kind, lowered)\n",
+   "new": "                pass\n"
   },
   {
    "label": "I2-28 the printer drops an object set field's class",
@@ -388,43 +388,43 @@
    "label": "I2-50 a dummy governed by itself followed",
    "expects": "test_a_dummy_governed_by_itself_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if name == dummy:\n",
-   "new": "            if False:\n"
+   "old": "                if other == dummy:\n",
+   "new": "                if False:\n"
   },
   {
    "label": "I2-51 COMPONENTS OF's expansions not marked while lowered",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        self._including.extend(included)\n",
-   "new": ""
+   "old": "                with self._reading(getattr(member, \"inside\", self._shared.inside)):\n",
+   "new": "                with self._reading(self._shared.inside):\n"
   },
   {
    "label": "I2-52 COMPONENTS OF's marks kept across a named type",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        including, self._including = self._including, []\n",
-   "new": "        including = self._including\n"
+   "old": "            with self._reading(_NOWHERE):\n",
+   "new": "            with self._reading(self._shared.inside):\n"
   },
   {
    "label": "I2-53 an inclusion keyed by the name, not the body",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            key = (id(owner), id(body))  # the body, not the name: two inline types are two types",
-   "new": "            key = (id(owner), name)  # the body, not the name: two inline types are two types"
+   "old": "        step = (id(body.owner), id(held))\n",
+   "new": "        step = (id(body.owner), body.name)\n"
   },
   {
    "label": "I2-54 a selection type selecting itself followed",
    "expects": "test_a_selection_type_that_selects_itself_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if key in self._selecting:",
-   "new": "        if False:"
+   "old": "            self._step(inside, body, item, f\"{label}: {chosen} selects itself (X.680 30)\")\n",
+   "new": "            inside\n"
   },
   {
    "label": "I2-55 a reference to itself followed",
    "expects": "test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if key in seen:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only",
-   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only"
+   "old": "        if step in seen:\n            raise Asn1SemanticError(\n                f\"{label}: {name} is defined only",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {name} is defined only"
   },
   {
    "label": "I2-56 an unsatisfiable constraint met while lowering a crash",
@@ -444,8 +444,8 @@
    "label": "I2-58 a value set written for another module's template dropped",
    "expects": "test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            element = self._set_actual(actual, where)\n            governor = owner._type(governor, label)\n            element = self._resolve_constraint(\n                element, governor, label, parent=getattr(governor, \"constraint\", None)\n            )\n",
-   "new": "            element = _constraints.ValueRange(None, None)\n"
+   "old": "            element = self._held_set(actual, owner._governor_type(governor, where), where, dummy)\n            key =",
+   "new": "            element = _constraints.ValueRange(None, None)\n            key ="
   }
  ]
 }

@@ -362,9 +362,9 @@ def test_a_type_defined_only_as_a_reference_to_itself_is_refused_by_name():
         ("  A ::= A", "(A -> A)"),
         ("  A ::= [0] A", "(A -> A)"),
         ("  A ::= B (SIZE (1..2))\n  B ::= A", "(A -> B -> A)"),
-        ("  W {T} ::= W {T}\n  A ::= W {INTEGER}", "(W{...} -> W{...})"),
     ):
         _refused(_module(body), f"is defined only as a reference to itself {cycle}")
+    _refused(_module("  W {T} ::= W {T}\n  A ::= W {INTEGER}"), "type W leads back to itself")
 
 
 def test_a_tag_decided_before_its_type_exists_is_held_to_the_type_built():
@@ -373,7 +373,8 @@ def test_a_tag_decided_before_its_type_exists_is_held_to_the_type_built():
     type built, so a misreading is refused rather than encoded -- proven by injecting one: a
     reader that takes every definition for "not a CHOICE"."""
     text = _module("  Expr ::= CHOICE { lit INTEGER, neg Expr }")
-    with mock.patch.object(Lowerer, "_reads_as_choice_or_open", lambda *_: False):
+    misread = lambda self, node, seen, body: (None, self, seen)  # noqa: E731
+    with mock.patch.object(Lowerer, "_reads_as", misread):
         _refused(text, "a tag over Expr was decided IMPLICIT before Expr was built")
     assert compile_module(text, "<t>").module.encode("Expr", ("neg", ("lit", 5))).hex() == (
         "a103800105"

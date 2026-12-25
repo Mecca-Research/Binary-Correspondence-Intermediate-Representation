@@ -363,7 +363,9 @@ void test_every_allocation_refused_in_turn() {
 // its syntax, an object, an enumeration's numbers, a parameter list, imports; and a refusal quoting a long token.
 const char kLong[] =
     "A-Module-Whose-Name-Is-Long { iso-organization-identifier(1) 2 } DEFINITIONS ::= BEGIN\n"
-    "IMPORTS A-Very-Long-Imported-Type-Name FROM Another-Long-Module-Name { 1 2 3 } ;\n"
+    "EXPORTS A-Long-Holder, A-Long-Parameterized-Type {}, a-long-parameterized-value {};\n"
+    "IMPORTS A-Very-Long-Imported-Type-Name, A-Very-Long-Imported-Template {}, a-very-long-imported-template {}\n"
+    "  FROM Another-Long-Module-Name { 1 2 3 a-parameterized-arc-of-a-module(a-long-parameterized-value { 5 }) } ;\n"
     "A-CLASS-WITH-A-LONG-NAME ::= CLASS { &a-long-field-identifier OBJECT IDENTIFIER UNIQUE, "
     "&A-Long-Type-Field-Name OPTIONAL, &a-variable-typed-value &A-Long-Type-Field-Name OPTIONAL } "
     "WITH SYNTAX { IDENTIFIED-BY-A-LONG-WORD &a-long-field-identifier [WITH-A-LONG-TYPE-WORD &A-Long-Type-Field-Name] }\n"
@@ -383,6 +385,17 @@ const char kLong[] =
     "A-Ranged-Type-With-A-Long-Name ::= INTEGER (a-number-with-a-long-name..another-long-endpoint-name)\n"
     "A-Use-Of-A-Long-Actual ::= A-Long-Parameterized-Type { A-Long-Actual-Type-Name, a-long-actual-value-name }\n"
     "A-Braced-Long-Actual ::= A-Long-Parameterized-Type { { a-long-braced-actual-name }, 3 }\n"
+    // what else takes parameters, and wherever a reference with actual ones may stand (X.683)
+    "a-long-parameterized-value { INTEGER : a-long-parameter-of-a-value } INTEGER ::= a-long-parameter-of-a-value\n"
+    "A-LONG-PARAMETERIZED-CLASS { A-Type-For-The-Class, INTEGER : a-number-for-the-class } ::= CLASS { "
+    "&a-long-field-of-the-class A-Type-For-The-Class DEFAULT a-number-for-the-class }\n"
+    "AN-INSTANCE-OF-THE-LONG-CLASS ::= A-LONG-PARAMETERIZED-CLASS { INTEGER, a-number-with-a-long-name }\n"
+    "an-object-of-that-long-class AN-INSTANCE-OF-THE-LONG-CLASS ::= a-very-long-imported-template { NULL }\n"
+    "A-Type-Held-To-A-Long-Bound { INTEGER : a-long-bound-of-the-type } ::= INTEGER "
+    "(0..a-long-bound-of-the-type, ... ! a-long-bound-of-the-type)\n"
+    "A-Use-Of-Long-References ::= SEQUENCE (SIZE (1..Another-Long-Module-Name.a-very-long-imported-template { 5 })) OF "
+    "Another-Long-Module-Name.A-Very-Long-Imported-Template { an-object-with-a-long-name.&a-long-field-identifier }\n"
+    "A-Selection-Of-A-Long-Instance ::= a-very-long-component-name < A-Long-Parameterized-Type { BOOLEAN, 3 }\n"
     "END\n";
 
 void test_no_allocation_outside_the_callers() {

@@ -435,6 +435,7 @@ _MODULES = [
     "bcir.tests.test_asn1_corpus",
     "bcir.tests.test_asn1_x680",
     "bcir.tests.test_asn1_x681",
+    "bcir.tests.test_asn1_x683",
     "bcir.tests.test_asn1_extension_additions",
     "bcir.tests.test_asn1_x696",
     "bcir.tests.test_asn1_if2",

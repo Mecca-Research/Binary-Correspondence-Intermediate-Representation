@@ -17,7 +17,8 @@
   "bcir.tests.test_asn1_x681:test_a_table_answers_for_a_value_set_as_for_its_values",
   "bcir.tests.test_asn1_x681:test_a_dummy_handed_on_means_what_it_does_where_it_is_written",
   "bcir.tests.test_asn1_x681:test_what_is_not_at_hand_is_missed_where_it_is_needed",
-  "bcir.tests.test_asn1_x681:test_modules_that_are_none_are_refused_in_any_order"
+  "bcir.tests.test_asn1_x681:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x681:test_an_included_component_governs_a_column_as_one_written_there"
  ],
  "faults": [
   {
@@ -528,7 +529,7 @@
    "label": "OB-73 a type named in capitals, taken for a class",
    "expects": "test_modules_say_one_thing_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if of(made.alias) is False:\n",
+   "old": "            if isinstance(made.alias, str) and of(made.alias) is False:\n",
    "new": "            if False:\n"
   },
   {
@@ -640,8 +641,8 @@
    "label": "OB-89 a value-set dummy handed on refused",
    "expects": "test_a_dummy_handed_on_means_what_it_does_where_it_is_written",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE_SET:\n            return actual.payload\n",
-   "new": ""
+   "old": "        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE_SET:\n            element = actual.payload\n",
+   "new": "        if False:\n            element = actual.payload\n"
   },
   {
    "label": "OB-90 a DEFAULT whose type is reached through a link, held to nothing",
@@ -668,7 +669,7 @@
    "label": "OB-93 a wrong class kept for the next that asks",
    "expects": "test_modules_that_are_none_are_refused_in_any_order",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        except Asn1SemanticError:\n            del self._read_classes[made.name]\n            raise\n",
+   "old": "        except Asn1SemanticError:\n            del self._read_classes[known]\n            raise\n",
    "new": "        except Asn1SemanticError:\n            raise\n"
   },
   {
@@ -838,6 +839,13 @@
    "path": "bcir/frontends/asn1/lower.py",
    "old": "        with self._asking(owner):\n            governor, value = owner._assigned_value(assignment)\n",
    "new": "        if owner is not None:\n            governor, value = owner._assigned_value(assignment)\n"
+  },
+  {
+   "label": "OB-118 an included component governs no column",
+   "expects": "test_an_included_component_governs_a_column_as_one_written_there",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            while isinstance(node, ast.PreLowered) and node.written is not None:\n                node = _beneath(node.written[0])\n",
+   "new": ""
   }
  ]
 }

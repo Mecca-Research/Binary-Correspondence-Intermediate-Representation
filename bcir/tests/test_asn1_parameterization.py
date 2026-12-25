@@ -26,7 +26,13 @@ import itertools
 from bcir.asn1.codec import Oid
 from bcir.asn1.oer import encode_oer
 from bcir.asn1.per import encode_per
-from bcir.frontends.asn1 import Asn1SemanticError, compile_module, parse_module, print_module
+from bcir.frontends.asn1 import (
+    Asn1SemanticError,
+    compile_module,
+    lower_modules,
+    parse_module,
+    print_module,
+)
 
 _CLASS = """
     ATTRIBUTE ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type }
@@ -68,7 +74,8 @@ def test_a_template_resolves_its_names_where_the_template_is_written():
     Other ATTRIBUTE ::= { {UTF8String IDENTIFIED BY {2 5 4 3}} | {BOOLEAN IDENTIFIED BY {2 5 4 99}} }
     Inner2 {ATTRIBUTE:P} ::= SEQUENCE {
         type  ATTRIBUTE.&id ({Ghost}),
-        value ATTRIBUTE.&Type ({Ghost}{@type}) }
+        value ATTRIBUTE.&Type ({Ghost}{@type}),
+        own   ATTRIBUTE.&id ({P}) }
 """
     )
     _refused(
@@ -99,7 +106,8 @@ def test_a_dummy_never_rebinds_the_module_for_a_nested_template_in_any_order():
     Other ATTRIBUTE ::= { {UTF8String IDENTIFIED BY {2 5 4 3}} | {BOOLEAN IDENTIFIED BY {2 5 4 99}} }
     Inner {ATTRIBUTE:P} ::= SEQUENCE {
         type  ATTRIBUTE.&id ({Supported}),
-        value ATTRIBUTE.&Type ({Supported}{@type}) }
+        value ATTRIBUTE.&Type ({Supported}{@type}),
+        own   ATTRIBUTE.&id ({P}) }
     Outer {ATTRIBUTE:Supported} ::= SEQUENCE { a Inner {Supported} }
 """
     )
@@ -372,12 +380,25 @@ def test_a_recursive_template_terminates_and_an_infinite_family_is_refused():
     ).module
     tree = {"v": 1, "kids": [{"v": 2, "kids": []}]}
     assert module.decode("IntTree", module.encode("IntTree", tree)) == tree
-    _refused(
-        _module(
-            "  Grow {T} ::= SEQUENCE { a T, b Grow {SEQUENCE OF T} OPTIONAL }\n  G ::= Grow {INTEGER}\n"
-        ),
-        "infinite family",
+    grow = "  Grow {T} ::= SEQUENCE { a T, b %s {SEQUENCE OF T} OPTIONAL }\n"
+    _refused(_module(grow % "Grow"), "Grow leads back to it", "(X.683 8.7)")
+    # through another module the assignment does not show it, and its instances do
+    there = parse_module(
+        _module("  IMPORTS Grow FROM There;\n  Back {T} ::= Grow {T}\n", "Here"), "<h>"
     )
+    here = parse_module(
+        _module(
+            "  IMPORTS Back FROM Here;\n" + grow % "Back" + "  G ::= Grow {INTEGER}\n", "There"
+        ),
+        "<t>",
+    )
+    for order in ((there, here), (here, there)):
+        try:
+            lower_modules({node.name: node for node in order})
+        except Asn1SemanticError as exc:
+            assert "infinite family" in str(exc), exc
+        else:
+            raise AssertionError("an endless family of instances was built")
 
 
 # --- X.683 §9.8: a template of another module ---------------------------------------------

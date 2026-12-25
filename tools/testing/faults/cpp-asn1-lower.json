@@ -15,7 +15,9 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_depth_bound_is_declared_where_it_falls",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_contracts_hold",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_objects_whatever_the_order"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_objects_whatever_the_order",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order"
  ],
  "faults": [
   {
@@ -176,15 +178,15 @@
    "label": "AL23 a selection type takes the first alternative",
    "expects": "test_the_cpp_census_is_the_oracles_over_generated_modules",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (item->k == A::ComponentNode && item->s == x->s) {\n",
-   "new": "      if (item->k == A::ComponentNode) {\n"
+   "old": "      if (item->k == A::ComponentNode && item->s == x->s) return {item, std::move(body)};\n",
+   "new": "      if (item->k == A::ComponentNode) return {item, std::move(body)};\n"
   },
   {
    "label": "AL24 a self-selection not refused",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (k.owner == r.owner && k.choice == r.name && k.alt == x->s)\n        refuse(",
-   "new": "      if (false)\n        refuse("
+   "old": "                    step(inside, body, found.first, cat(m_, {label, \": \", chosen, \" selects itself (X.680 30)\"})));\n",
+   "new": "                    inside);\n"
   },
   {
    "label": "AL25 an enumeration's root kept as written",
@@ -505,8 +507,8 @@
    "label": "AL70 COMPONENTS OF a SET in a SEQUENCE taken",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (r.body->k != of)\n",
-   "new": "      if (r.body->k != of && !sequence)\n"
+   "old": "      if (body.node->k != of)\n",
+   "new": "      if (body.node->k != of && !sequence)\n"
   },
   {
    "label": "AL71 COMPONENTS OF an empty SEQUENCE taken",
@@ -659,15 +661,15 @@
    "label": "AL92 every dummy part of what a text means",
    "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (t.kind == K::Ident || t.kind == K::TypeRef)\n        if (Binding *const *bound = b->find(t.text); bound && !named->has(t.text)) named->set(t.text, *bound);\n",
-   "new": "      if (t.kind == K::Ident || t.kind == K::TypeRef)\n        for (std::size_t k = 0; k < b->size(); ++k) named->set(b->key(k), b->val(k));\n"
+   "old": "        if (const Binding *bound = b->get(t.text); bound && !named->has(t.text))\n          named->set(t.text, const_cast<Binding *>(bound));\n",
+   "new": "        for (std::size_t k = 0; k < b->size(); ++k) named->set(b->key(k), const_cast<Binding *>(b->val(k)));\n"
   },
   {
-   "label": "AL93 a value passed on keyed as another value",
-   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "label": "AL93 a value another one for each spelling",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      Binding *b = make_binding(kind, cat(m_, {kind == PK::Value ? \"value:\" : \"pre:type:\", actual->s2}));\n",
-   "new": "      Binding *b = make_binding(kind, cat(m_, {kind == PK::Value ? \"pre:value:\" : \"pre:type:\", actual->s2}));\n"
+   "old": "      return make_binding(PK::Value, cat(m_, {\"value:\", value->s2}), value);\n",
+   "new": "      return make_binding(PK::Value, cat(m_, {\"value:\", key_of(actual, m_)}), value);\n"
   },
   {
    "label": "AL94 a class with no finite object",
@@ -827,8 +829,8 @@
    "label": "AL116 a class under another name, taken for a type",
    "expects": "test_the_cpp_census_is_the_oracles_over_objects_whatever_the_order",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "      if (of(named) != Is::Class) return made;\n",
-   "new": "      if (named.empty() || of(named) != Is::Unknown) return made;\n"
+   "old": "      return of(named) == Is::Class ? class_named_by(named, nullptr) : made;\n",
+   "new": "      return of(named) == Is::Class && named.empty() ? class_named_by(named, nullptr) : made;\n"
   },
   {
    "label": "AL117 a type named in capitals, taken for a class",
@@ -871,6 +873,167 @@
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
    "old": "      } catch (const EmptyColumn &problem) {\n        left_out(obj, f, problem);\n        return false;\n",
    "new": "      } catch (const EmptyColumn &problem) {\n        if (f->s2 != \"type\") throw;\n        left_out(obj, f, problem);\n        return false;\n"
+  },
+  {
+   "label": "AL123 two dummies of one name taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (place.has(params[k])) refuse(cat(m_, {name, \" has two dummies \", params[k], \" (X.683 8.4)\"}));\n",
+   "new": ""
+  },
+  {
+   "label": "AL124 uses of a dummy that do not agree taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!left.count || (an_object &&",
+   "new": "      if (false || (an_object &&"
+  },
+  {
+   "label": "AL125 an object as the value of a type written there taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "                            return value.second == params[k] && has_item(",
+   "new": "                            return false && value.second == params[k] && has_item("
+  },
+  {
+   "label": "AL126 an item on the right side taken for the dummy of its name",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        place.has(alone) && !(body->k == A::ValueAssignment && has_item(body->c1, alone, place) == Has::Item))\n",
+   "new": "        place.has(alone))\n"
+  },
+  {
+   "label": "AL127 a governor that needs its template taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!back(tmpl->l1[k]).empty())\n",
+   "new": "      if (false)\n"
+  },
+  {
+   "label": "AL128 an actual that grows on the way round taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!dummies.has(lone_name(actual)) && uses(actual, dummies)->size())\n",
+   "new": "        if (false && uses(actual, dummies)->size())\n"
+  },
+  {
+   "label": "AL129 a template without an end taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (endless_.has(tmpl->s))\n",
+   "new": "    if (false)\n"
+  },
+  {
+   "label": "AL130 the ways round looked for again for each template",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!has_cycles_) find_cycles();\n",
+   "new": "    find_cycles();\n"
+  },
+  {
+   "label": "AL131 a governor that is being built taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!is_finished(built)) {\n",
+   "new": "    if (false) {\n"
+  },
+  {
+   "label": "AL132 a value set handed on for one of another type",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (actual->c1) hold_mapping(\"each value of the set\", type(actual->c1, where), governor, where);\n",
+   "new": ""
+  },
+  {
+   "label": "AL133 a set's actual held to nothing",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    read_constraints(governor, applied, where);\n    auto value_of = [](const Val *ref, const char *) { return ref; };\n",
+   "new": "    auto value_of = [](const Val *ref, const char *) { return ref; };\n"
+  },
+  {
+   "label": "AL134 a contained subtype in an actual read where the template is",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return named_subtype(ref->name, scope_of(ref->name, make_binding(PK::Type, S(of->s2, m_), of)));\n",
+   "new": "      return ref;\n"
+  },
+  {
+   "label": "AL135 braces in IMPORTS not asked about",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        listed.push_back(Listed{\"IMPORTS\", each->s, offered(item->s, each->s, Kinds::any(), nullptr)});\n",
+   "new": "        listed.push_back(Listed{\"IMPORTS\", each->s, Found{nullptr, nullptr}});\n"
+  },
+  {
+   "label": "AL136 an actual is what its dummy stands for, item or not",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!names_a_value(a->s)) return as_actual(bound);\n",
+   "new": "        if (!a->s.empty()) return as_actual(bound);\n"
+  },
+  {
+   "label": "AL137 an object handed on is none",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (kind == PK::Value || actual->k != A::RefValue || !actual->c1) return actual;\n",
+   "new": "    if (kind == PK::Value || actual->k != A::RefValue || !actual->c1 || actual->c1->pk != PK::Value) return actual;\n"
+  },
+  {
+   "label": "AL138 two instances of a class are one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "owner->synthetic(called, instance_key(of.assignment, *of.bindings)), m_)->text;\n",
+   "new": "owner->synthetic(called, called), m_)->text;\n"
+  },
+  {
+   "label": "AL139 an instance more than the bound taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (instances_in_progress_.count() >= static_cast<std::size_t>(kMaxInstanceDepth)) endless(label, tmpl->s);\n",
+   "new": "    if (instances_in_progress_.count() > static_cast<std::size_t>(kMaxInstanceDepth)) endless(label, tmpl->s);\n"
+  },
+  {
+   "label": "AL140 an actual still being built taken for untagged",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        return static_cast<Lowerer *>(x->owner)->reads_as(x->c2, std::move(seen), body);\n",
+   "new": "        return end();\n"
+  },
+  {
+   "label": "AL141 an instance still being built taken for untagged",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        return leads_to(of.owner->instance_body(of.assignment, *of.bindings), of.owner);\n",
+   "new": "        return of.owner ? end() : leads_to(nullptr, nullptr);\n"
+  },
+  {
+   "label": "AL142 an included component read where it is included",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          Reading reading(*shared_, member->included ? static_cast<const Inside *>(member->inside) : shared_->inside);\n",
+   "new": "          Reading reading(*shared_, shared_->inside);\n"
+  },
+  {
+   "label": "AL143 an actual that nothing asks for never built",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        built_actual(actual);  // one that only a constraint kept as text names\n",
+   "new": "        static_cast<void>(actual);\n"
+  },
+  {
+   "label": "AL144 a type handed on wrapped again by each module",
+   "expects": "test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (held.kind == PK::Type && passed) return const_cast<LNode *>(actual);\n",
+   "new": ""
+  },
+  {
+   "label": "AL145 a bit named without its braces",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!built || built->k != TK::Primitive || built->universal == 3) return nullptr;\n",
+   "new": "    if (!built || built->k != TK::Primitive) return nullptr;\n"
   }
  ]
 }

@@ -56,6 +56,7 @@ def worked() -> list[tuple[str, str]]:
 _BY_TABLE = (
     "test_each_rule_gives_its_verdict",
     "test_a_module_of_each_rule_prints_as_it_rereads",
+    "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
     "test_modules_say_one_thing_in_any_order",
     "test_modules_that_are_none_are_refused_in_any_order",
     "test_what_is_not_at_hand_is_missed_where_it_is_needed",
@@ -98,6 +99,14 @@ def test_a_module_of_each_rule_prints_as_it_rereads():
         printed = print_module(module)
         assert parse_module(printed, "x681") == module, (clause, printed)
     assert read >= 170, read
+
+
+def test_no_order_of_the_assignments_makes_a_module_legal_or_not():
+    asked = 0
+    for clause, text, refused, wrong in lf.in_other_orders(x681.rules(), seed=681):
+        assert refused == wrong, (clause, text)
+        asked += 1
+    assert asked >= 500, asked
 
 
 #: What a set has, by its notation: the identifiers of its objects and whether a peer may use another. `a` to `d` have
@@ -530,6 +539,33 @@ def test_an_instance_of_a_class_is_the_sequence_the_standard_says():
         default = types["W"].components[0].default
         assert default["type-id"] == Oid((1, 2, 4))
         assert encode_tlv(types["U"].encode(default)).hex() == "2809" + "06022a04" + "a0030101ff"
+
+
+def test_an_included_component_governs_a_column_as_one_written_there():
+    """X.680 25.5 with X.682 10.7: the component an `@i` names may be one that COMPONENTS OF brings, from a type of this
+    module, of another or of an actual parameter, and beside the open type or with it."""
+    written = "SEQUENCE { i EXT.&id ({Obs}), b BOOLEAN, v EXT.&T ({Obs}{@i}) }"
+    modules = dict(x681.SETS)["what is included, and a column it governs"]
+    theirs = modules[0][1].split("BEGIN", 1)[1].rsplit("END", 1)[0]
+    same = _types(
+        f"{theirs}\nT ::= SEQUENCE {{ COMPONENTS OF Head, v EXT.&T ({{Obs}}{{@i}}) }}\nU ::= SEQUENCE {{ b BOOLEAN, COMPONENTS OF Whole }}\n"
+        f"V ::= Held {{SEQUENCE {{ i EXT.&id ({{Obs}}), b BOOLEAN }}}}\nW ::= Held {{Head}}\nWant ::= {written}\n"
+        "Other ::= SEQUENCE { b BOOLEAN, i EXT.&id ({Obs}), v EXT.&T ({Obs}{@i}) }"
+    )
+    kinds = [same]
+    for order in itertools.permutations(modules):
+        lowered = _LOWER.lower_modules({name: parse_module(text, name) for name, text in order})
+        kinds.append(lowered["Mine"].module.types)
+    octets = encode_tlv(same["Want"].encode({"i": 2, "b": False, "v": Contained(True)}))
+    for types in kinds:
+        for name in "TUVW":
+            assert lf.meaning(types[name]) == lf.meaning(
+                same["Other" if name == "U" else "Want"]
+            ), name
+            open_type = types[name].components[2].type
+            assert (open_type.governing, open_type.governing_fields) == ((("i",),), ("&id",)), name
+        read = types["T"].decode(decode_one(octets), strictness=Strictness.DER)
+        assert read["v.resolved"] is True and violations(types["T"], read) == []
 
 
 def test_a_table_answers_for_a_value_set_as_for_its_values():

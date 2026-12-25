@@ -15,10 +15,17 @@ the refusals are reached too.
 
 from __future__ import annotations
 
+import itertools
 import random
 import re
 
+from bcir.asn1 import constraints as c
+from bcir.asn1.schema import Asn1Type, resolve
 from bcir.frontends.asn1.corpus import Module
+from bcir.frontends.asn1.lexer import Asn1SyntaxError
+from bcir.frontends.asn1.lower import Asn1SemanticError, lower
+from bcir.frontends.asn1.parser import parse_module
+from bcir.frontends.asn1.printer import print_module
 
 #: A value each time type holds, and one that is none.
 TIMES = {
@@ -1493,6 +1500,291 @@ class ObjectGen:
         return f"{name} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{body}\nEND\n"
 
 
+class TemplateGen:
+    """Parameterized types and references to them, each with the type it denotes written out by hand (X.683 9.7).
+
+    A piece of notation is drawn as a tuple of texts and of the places in them that depend on who reads them: a name of
+    the module, which another module may give something else; a dummy, in the form its place takes; a reference to
+    another template with its actuals. `said` is the piece as the notation writes it, and `meant` the piece with each
+    name spelled for the module that wrote it, each dummy replaced by its actual and each reference by the type it
+    denotes. `modules` has the first, in one module or with the templates in another; `plain` the second."""
+
+    #: What a module calls by each name, and what another does by the same one.
+    _NAMES = {
+        "five": "%s INTEGER ::= 5",
+        "word": '%s IA5String ::= "ab"',
+        "Few": "%s INTEGER ::= {1 | 3..6}",
+        "Words": '%s IA5String ::= {"ab" | "cd"}',
+        "Num": "%s ::= INTEGER (0..100)",
+        "Flag": "%s ::= [APPLICATION 1] BOOLEAN",
+        "ob": "%s KLS ::= {&id 1, &T INTEGER}",
+        "Obs": "%s KLS ::= {{&id 1, &T INTEGER} | {&id 2, &T BOOLEAN}}",
+    }
+    _THERE = {
+        "five": "%s INTEGER ::= 6",
+        "word": '%s IA5String ::= "cd"',
+        "Few": "%s INTEGER ::= {2 | 5..7, ...}",
+        "Words": '%s IA5String ::= {"cd" | "e"}',
+        "Num": "%s ::= INTEGER (0..200)",
+        "Flag": "%s ::= [APPLICATION 2] SEQUENCE { f NULL }",
+        "ob": "%s KLS ::= {&id 2, &T NULL}",
+        "Obs": "%s KLS ::= {{&id 2, &T IA5String}, ...}",
+    }
+    _KLS = "KLS ::= CLASS { &id INTEGER UNIQUE, &T }"
+    #: The places a dummy of each kind can stand; `@` is the dummy, as `~` the class that governs it.
+    _PLACES = {
+        "type": (
+            "@", "@ OPTIONAL", "SEQUENCE OF @", "SET OF el @", "OCTET STRING (CONTAINING @)", "SEQUENCE { y @ }",
+            "CHOICE { y [0] @, z [1] NULL }", "[7] EXPLICIT @",
+        ),
+        "value": (
+            "INTEGER (0..@)", "INTEGER (@)", "INTEGER (@ | 200)", "INTEGER DEFAULT @", "OCTET STRING (SIZE (@))",
+            "SEQUENCE (SIZE (0..@)) OF NULL", "INTEGER { it(@) } DEFAULT it", "ENUMERATED { a(@), b(200) }",
+            "BIT STRING { b(@) }", "[@] NULL", "REAL DEFAULT {mantissa @, base 2, exponent 0}",
+            "OBJECT IDENTIFIER DEFAULT {1 2 @}", "SEQUENCE { a INTEGER } DEFAULT {a @}", "CHOICE { a INTEGER } DEFAULT a : @",
+            "SEQUENCE OF INTEGER DEFAULT {@, 1}", "SEQUENCE { a INTEGER } (WITH COMPONENTS { a (0..@) })",
+            "REAL (0..{mantissa @, base 10, exponent 0})", "INTEGER (0..7, ..., @)",
+        ),
+        "string": ("IA5String DEFAULT @", "IA5String (@)", 'IA5String (@ | "zz")', "IA5String (FROM (@))"),
+        "set": (
+            "@", "@ OPTIONAL", "SEQUENCE OF @", "INTEGER (@)", "INTEGER (@ | 200)", "INTEGER (ALL EXCEPT @)",
+            "OCTET STRING (SIZE (@))", "SEQUENCE { a INTEGER } (WITH COMPONENTS { a (@) })",
+        ),
+        "strings": ("@", "IA5String (@)", 'IA5String (@ | "zz")', "SET OF @"),
+        "class": ("@.&id",),
+        "object": ("INTEGER (@.&id)", "INTEGER DEFAULT @.&id", "@.&T"),
+        "objects": ("~.&id ({@})", "SEQUENCE { i [0] ~.&id ({@}), t [1] ~.&T ({@}{%i}) }", "INTEGER (@.&id)"),
+    }  # fmt: skip
+    _GOVERNORS = {
+        "value": "INTEGER",
+        "string": "IA5String",
+        "set": "INTEGER",
+        "strings": "IA5String",
+    }
+
+    def __init__(self, rng: random.Random, apart: bool):
+        self.rng, self.apart = rng, apart
+        self.templates: list[
+            tuple[list, tuple]
+        ] = []  # each its dummies, (name, kind, governor), and its body
+        self.uses: list[tuple] = []
+        self.extra: list[str] = []  # what the plain module names, and the others write in place
+        for _ in range(rng.randint(2, 5)):
+            self.templates.append(self.template())
+        for _ in range(rng.randint(2, 4)):
+            self.uses.append(self.call([], "u"))
+
+    def name(self, what: str, who: str) -> tuple:
+        return ("name", what, who)
+
+    # --- drawing
+
+    def template(self) -> tuple[list, tuple]:
+        rng, dummies = self.rng, []
+        for k in range(rng.randint(1, 4)):
+            kind = rng.choice(("type", "type", *self._PLACES))
+            governor = self._GOVERNORS.get(kind)
+            if kind in ("object", "objects"):
+                classes = [name for name, held, _ in dummies if held == "class"]
+                governor = rng.choice([*classes, "KLS"])
+            capital = kind in ("type", "set", "strings", "class", "objects")
+            name = f"D{k}" if capital else f"d{k}"
+            if kind == "class":
+                name = f"CLS{k}"
+            dummies.append((name, kind, governor))
+        body, tag = ["SEQUENCE { "], 0
+        for dummy in dummies * rng.randint(1, 2) if dummies else []:
+            body += [f"c{tag} [{tag}] ", *self.place(dummies, dummy), ", "]
+            tag += 1
+        if self.templates and rng.random() < 0.8:
+            body += [f"c{tag} [{tag}] ", self.call(dummies, "t"), " OPTIONAL, "]
+            tag += 1
+        body.append(f"c{tag} [{tag}] NULL }}")
+        return dummies, tuple(body)
+
+    def place(self, dummies: list, dummy: tuple) -> list:
+        """A type that has the dummy in it."""
+        name, kind, governor = dummy
+        text, out = self.rng.choice(self._PLACES[kind]).replace("%", "@@"), []
+        for part in re.split("(@@|@|~)", text):
+            if part == "@@":
+                out.append("@.")
+            elif part == "~":
+                held = governor != "KLS"
+                out.append(("dummy", governor, "class") if held else "KLS")
+            elif part == "@":
+                inside = "(" in (out[-1] if out and isinstance(out[-1], str) else "")
+                form = {"set": "set" if inside else "type", "strings": "set" if inside else "type"}
+                out.append(("dummy", name, form.get(kind, kind)))
+            else:
+                out.append(part)
+        return out
+
+    def call(self, dummies: list, who: str) -> tuple:
+        """A reference to a template, its actuals from the dummies of the one that writes it and from the module `who`
+        is of."""
+        at = self.rng.randrange(len(self.templates))
+        actuals, classes = [], {}
+        for name, kind, governor in self.templates[at][0]:
+            chosen = self.actual(kind, classes.get(governor, "KLS"), dummies, who)
+            if kind == "class":
+                classes[name] = chosen
+            actuals.append(chosen)
+        return ("call", at, tuple(actuals))
+
+    def actual(self, kind: str, cls, dummies: list, who: str) -> tuple:
+        rng, name = self.rng, lambda what: self.name(what, who)
+        own = [
+            d
+            for d in dummies
+            if d[1] == kind and (cls == "KLS" or kind not in ("object", "objects"))
+        ]
+        own = [d for d in own if kind not in ("object", "objects") or d[2] == "KLS"]
+        if own and rng.random() < 0.6:
+            dummy = rng.choice(own)[0]
+            if kind in ("set", "strings", "objects") and rng.random() < 0.5:
+                return ("braces", ("dummy", dummy, "set" if kind != "objects" else "objects"))
+            return ("dummy", dummy, kind)
+        if kind == "type" and self.templates and rng.random() < 0.15:
+            return self.call(dummies, who)
+        if kind == "type":
+            return rng.choice((
+                ("INTEGER",), ("INTEGER (0..", name("five"), ")"), (name("Num"),), (name("Flag"),), ("[3] IMPLICIT OCTET STRING",),
+                ("SEQUENCE { p ", name("Num"), ", q [9] ", name("Flag"), " }"), ("CHOICE { r [4] NULL, s ", name("Flag"), " }"),
+                ("SEQUENCE OF ", name("Num")), ("NULL",),
+            ))  # fmt: skip
+        if kind == "value":
+            return rng.choice((("4",), (name("five"),), ("7",)))
+        if kind == "string":
+            return rng.choice((('"ab"',), (name("word"),)))
+        if kind == "set":
+            return rng.choice((
+                ("braces", "1 | 4"), ("braces", "0..", name("five")), ("braces", "1..5, ..."), ("braces", name("Few"), " | 9"),
+                ("braces", name("Few")), (name("Few"),), ("INTEGER (2..", name("five"), ")"), (name("Num"),),
+            ))  # fmt: skip
+        if kind == "strings":
+            return rng.choice(
+                (("braces", '"ab" | "x"'), ("braces", name("Words")), (name("Words"),))
+            )
+        if kind == "class":
+            return ("KLS",)
+        if kind == "object":
+            return rng.choice(
+                ((name("ob"),), ("braces", "&id ", name("five"), ", &T ", name("Num")))
+            )
+        return rng.choice((
+            ("braces", name("Obs")), ("braces", name("ob")), (name("Obs"),), ("braces", name("Obs"), " | {&id 9, &T ", name("Flag"), "}"),
+            ("braces", name("ob"), ", ..."),
+        ))  # fmt: skip
+
+    # --- as it is written
+
+    def said(self, piece) -> str:
+        if isinstance(piece, str):
+            return piece
+        if piece[0] == "name":
+            return piece[1]
+        if piece[0] == "dummy":
+            return piece[1]
+        if piece[0] == "call":
+            return f"P{piece[1]} {{{', '.join(map(self.said, piece[2]))}}}"
+        if piece[0] == "braces":
+            return "{" + "".join(map(self.said, piece[1:])) + "}"
+        return "".join(map(self.said, piece))
+
+    # --- as it is meant: a type, a value, an object and a class by its text, a set of any by its elements'
+
+    def spelled(self, what: str, who: str) -> str:
+        if not self.apart:
+            return what
+        return f"{'T' if what[0].isupper() else 't'}{who}{what}"
+
+    def meant(self, piece, bound: dict) -> str:
+        if isinstance(piece, str):
+            return piece
+        if piece[0] == "name":
+            return self.spelled(piece[1], piece[2])
+        if piece[0] == "dummy":
+            kind, text = bound[piece[1]]
+            if kind in self._GOVERNORS and kind in ("set", "strings"):
+                return f"{self._GOVERNORS[kind]} ({text})"  # a contained subtype where it is in a constraint
+            if kind == "objects":
+                return self.called("X", text, "{%s}")
+            return text
+        if piece[0] == "call":
+            dummies, body = self.templates[piece[1]]
+            given = {
+                name: (kind, self.given(kind, actual, bound))
+                for (name, kind, _), actual in zip(dummies, piece[2])
+            }
+            return "".join(self.meant(part, given) for part in body)
+        return "".join(self.meant(part, bound) for part in piece)
+
+    def given(self, kind: str, actual, bound: dict) -> str:
+        """What an actual gives a dummy of `kind`."""
+        if kind in ("set", "strings", "objects"):
+            if actual[0] == "braces":
+                return "".join(self.meant(part, bound) for part in actual[1:])
+            if actual[0] == "dummy":
+                return bound[actual[1]][1]  # the set it is, with its marker
+        if kind == "object" and actual[0] == "braces":
+            return self.called("x", "".join(self.meant(part, bound) for part in actual[1:]), "{%s}")
+        return self.meant(actual, bound)
+
+    def called(self, stem: str, text: str, form: str) -> str:
+        """The plain module's name for an object, or a set of them, that is written where it is used."""
+        line = f"KLS ::= {form % text}"
+        if line not in self.extra:
+            self.extra.append(line)
+        return f"{stem}{self.extra.index(line)}"
+
+    # --- the modules
+
+    def _definitions(self, names: dict, who: str | None) -> list[str]:
+        return [
+            text % (what if who is None else self.spelled(what, who))
+            for what, text in names.items()
+        ]
+
+    def modules(self) -> list[Module]:
+        templates = []
+        for k, (dummies, body) in enumerate(self.templates):
+            params = (f"{governor} : {name}" if governor else name for name, _, governor in dummies)
+            templates.append(f"P{k} {{{', '.join(params)}}} ::= {self.said(body)}")
+        uses = [f"T{k} ::= {self.said(use)}" for k, use in enumerate(self.uses)]
+        here = self._definitions(self._NAMES, None)
+        head = "%s DEFINITIONS EXPLICIT TAGS ::= BEGIN\n%s"
+        if not self.apart:
+            lines = [self._KLS, *here, *templates, *uses]
+            self.rng.shuffle(lines)
+            return [Module("gen", "Mine", (head % ("Mine", "")) + "\n".join(lines) + "\nEND\n")]
+        there = [self._KLS, *self._definitions(self._THERE, None), *templates]
+        taken = ", ".join(["KLS", *(f"P{k} {{}}" for k in range(len(templates)))])
+        return [
+            Module("gen", "Lib", (head % ("Lib", "")) + "\n".join(there) + "\nEND\n"),
+            Module(
+                "gen",
+                "Mine",
+                (head % ("Mine", f"IMPORTS {taken} FROM Lib;\n"))
+                + "\n".join([*here, *uses])
+                + "\nEND\n",
+            ),
+        ]
+
+    def plain(self) -> str:
+        """One module with each use's type written out."""
+        uses = [f"T{k} ::= {self.meant(use, {})}" for k, use in enumerate(self.uses)]
+        names = self._definitions(self._NAMES, "u" if self.apart else None)
+        if self.apart:
+            names += self._definitions(self._THERE, "t")
+        extra = [
+            f"{'X' if '&id' not in line[:12] else 'x'}{k} {line}"
+            for k, line in enumerate(self.extra)
+        ]
+        lines = [self._KLS, *names, *extra, *uses]
+        return "Plain DEFINITIONS EXPLICIT TAGS ::= BEGIN\n" + "\n".join(lines) + "\nEND\n"
+
+
 def offering(name: str, offers: str | None = None, oid: str = "") -> Module:
     """The module `name` with what `offers`, K or N (by default `name`), assigns."""
     head = f"{name} {{ {oid} }}" if oid else name
@@ -1613,6 +1905,157 @@ def object_modules(count: int, seed: int, order: int = 0) -> list[tuple[str, str
         shuffled = random.Random(f"{seed}.{k}.{order}") if order else None
         out.append((f"obj{k}", gen.text(f"Obj{k}", shuffled)))
     return out
+
+
+def _said(constraint) -> str:
+    """A constraint by what it says: one taken from objects by its values, not by its text."""
+
+    def column(node):
+        if not isinstance(node, c.FromObjects):
+            return node
+        return c.Unmodelled(f"{node.column!r}{'...' if node.extensible else ''}")
+
+    return str(c.resolve_references(constraint, lambda name, _: name, None, column))
+
+
+def meaning(kind, depth: int = 8, over: tuple = ()):
+    """What a lowered type is, `depth` types deep, but for the names its parts were built under and for which of two types
+    a tag was written with: `over` holds those of the component it is."""
+    if depth == 0:
+        return "..."
+    tags, kind = getattr(kind, "tags", ()), resolve(kind)
+    held = [*over, *(tags or getattr(kind, "tags", ()))]
+    out = [
+        type(kind).__name__,
+        [(int(cls), number, bool(explicit)) for cls, number, explicit in held],
+    ]
+    out.append(_said(getattr(kind, "constraint", None)))
+    for name in (
+        "universal", "enumeration", "enum_extension", "enum_extensible", "named_bits", "numbers", "encoded_by",
+        "table_values", "table_extensible", "extensible", "trailing", "identifier", "field", "value_field", "governing",
+        "governing_fields",
+    ):  # fmt: skip
+        out.append(repr(getattr(kind, name, None)))
+    for name in ("contains", "element"):
+        inner = getattr(kind, name, None)
+        out.append(None if inner is None else meaning(inner, depth - 1))
+    table = getattr(kind, "table", None)
+    if table is not None:
+        out.append((table.object_class, table.extensible))
+        for row in table.rows:
+            cells = (
+                (f, meaning(v, depth - 1) if isinstance(v, Asn1Type) else repr(v))
+                for f, v in row.items()
+            )
+            out.append(sorted(cells))
+    for comp in getattr(kind, "components", None) or getattr(kind, "alternatives", None) or ():
+        tag = () if comp.tag is None else ((comp.tag_class, comp.tag, comp.explicit),)
+        default = repr(comp.default) if comp.has_default else None
+        flags = (comp.optional, comp.extension, bool(comp.group), default)
+        out.append((comp.name, flags, meaning(comp.type, depth - 1, tag)))
+    return out
+
+
+def in_other_orders(rules, seed: int):
+    """Each module of `rules` (clause, text, the words of its refusal or None) that makes two assignments or more, with
+    them the other way round and in an order drawn from `seed`: its clause, the text, whether it is refused, and whether
+    the rule says so."""
+    rng = random.Random(seed)
+    for clause, text, words in rules:
+        try:
+            count = len(parse_module(text, "order").assignments)
+        except Asn1SyntaxError:
+            continue  # refused before there is an order
+        for order in ([*range(count)][::-1], rng.sample(range(count), count)) if count > 1 else ():
+            module = parse_module(text, "order")
+            module.assignments = [module.assignments[k] for k in order]
+            shown = print_module(module)
+            try:
+                lower(module)
+            except Asn1SemanticError:
+                yield clause, shown, True, words is not None
+            else:
+                yield clause, shown, False, words is not None
+
+
+def _ring_type(rng: random.Random, names: list[str], depth: int = 0) -> tuple:
+    """A type that refers to `names`: ("ref", a name), ("leaf", None), ("choice", its alternatives) or ("sequence",
+    its components), each of those with whether it is OPTIONAL."""
+    at = rng.random()
+    if at < 0.45 or depth > 2:
+        return "ref", rng.choice(names)
+    if at < 0.55:
+        return "leaf", None
+    parts = [_ring_type(rng, names, depth + 1) for _ in range(rng.randint(1, 3))]
+    return (
+        ("choice", [(part, False) for part in parts])
+        if at < 0.75
+        else ("sequence", [(part, rng.random() < 0.25) for part in parts])
+    )
+
+
+def _holds_one(kind: tuple, names: set[str]) -> bool:
+    """Whether each value of a ring's type holds one of a type in `names`."""
+    what, of = kind
+    if what == "ref":
+        return of in names
+    if what == "choice":
+        return all(_holds_one(part, names) for part, _ in of)
+    return what == "sequence" and any(_holds_one(part, names) for part, may_go in of if not may_go)
+
+
+def ring_modules(count: int, seed: int) -> list[tuple[str, set[str]]]:
+    """`count` modules of types that lead to one another, two in three of them parameterized, and which of the
+    parameterized ones have no end (X.683 8.8): what is sure to hold one of a type is found by adding to it whatever
+    is sure to hold one of those, for each type anew."""
+    rng, out, numbered = random.Random(seed), [], itertools.count()
+
+    def written(kind: tuple, plain: set[str], actual: str) -> str:
+        what, of = kind
+        if what in ("leaf", "ref"):
+            return "NULL" if of is None else of if of in plain else f"{of} {{{actual}}}"
+        at = next(numbered)
+        parts = ", ".join(
+            f"n{at}x{k} [{k}] {written(part, plain, actual)}{' OPTIONAL' if may_go else ''}"
+            for k, (part, may_go) in enumerate(of)
+        )
+        return f"{what.upper()} {{ {parts} }}"
+
+    for _ in range(count):
+        names = [f"T{k}" for k in range(rng.randint(1, 7))]
+        plain = {name for name in names if rng.random() < 0.3}
+        kinds, lines = {}, []
+        for name in names:
+            what = rng.choice(("choice", "sequence", "sequence"))
+            parts = [(_ring_type(rng, names), False) for _ in range(rng.randint(1, 3))]
+            if what == "sequence":
+                parts = [(part, rng.random() < 0.2) for part, _ in parts]
+            if name not in plain and what == "choice":
+                parts.append((("ref", name), False))  # a use of the dummy that is no end
+            kinds[name] = what, parts
+            text = written(kinds[name], plain, "NULL" if name in plain else "X")
+            if name not in plain and what == "sequence":
+                text = text.replace("{ ", "{ own [30] X OPTIONAL, ", 1)
+            lines.append(f"{name}{'' if name in plain else ' {X}'} ::= {text}")
+        endless = set()
+        for name in set(names) - plain:
+            sure: set[str] = set()
+            while name not in sure:
+                more = {each for each in names if _holds_one(kinds[each], sure | {name})}
+                if more <= sure:
+                    break
+                sure |= more
+            else:
+                endless.add(name)
+        out.append(("M DEFINITIONS ::= BEGIN\n" + "\n".join(lines) + "\nEND\n", endless))
+    return out
+
+
+def template_modules(count: int, seed: int) -> list[tuple[list[Module], str]]:
+    """`count` modules of parameterized types with their uses, every other one with the templates in a module of their
+    own, and for each a module that writes out what they denote (`TemplateGen`)."""
+    drawn = [TemplateGen(random.Random(f"{seed}.{k}"), apart=bool(k % 2)) for k in range(count)]
+    return [(gen.modules(), gen.plain()) for gen in drawn]
 
 
 def module_sets(count: int, seed: int) -> list[list[Module]]:

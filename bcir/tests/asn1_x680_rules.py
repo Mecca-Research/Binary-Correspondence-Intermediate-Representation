@@ -99,6 +99,11 @@ NOTATION = (
         "T ::= INTEGER\nU ::= M.T",
         "M.T names this module, and an external reference names another",
     ),
+    (
+        "16.2",
+        "a INTEGER ::= b\nb INTEGER ::= a",
+        "value 'a' is defined in terms of itself (X.680 16.2)",
+    ),
     ("16.7", "T INTEGER ::= { }", "expected a subtype element, found '}'"),
     ("16.7", "T INTEGER ::= { 0..7, ..., 8..15 }\nU ::= INTEGER (T)", None),
     # one unknown is passed by
@@ -152,6 +157,11 @@ SIMPLE = (
         None,
     ),
     (
+        "20.8",
+        "v T ::= 1\nT ::= ENUMERATED { a, b }",
+        "v: a value of ENUMERATED is one of its identifiers, not the number 1 (X.680 20)",
+    ),
+    (
         "22.1",
         "n INTEGER ::= 5\nT ::= BIT STRING { a(n) }\nU ::= BIT STRING { a(0), b(5) }\nv U ::= {a, b}",
         None,
@@ -159,17 +169,39 @@ SIMPLE = (
     ("22.1", "T ::= BIT STRING { }", "expected identifier, found '}'"),
     ("22.3", "T ::= BIT STRING { a(-1) }", "expected number, found '-'"),
     (
+        "22.3",
+        "x INTEGER ::= -1\nT ::= BIT STRING { a(x) }",
+        "T: x is no non-negative INTEGER value (X.680 22.3)",
+    ),
+    (
         "22.4",
         "T ::= BIT STRING { a(1), b(1) }",
         "BIT STRING gives 'a' and 'b' the one value 1 (X.680 22)",
     ),
     ("22.5", "T ::= BIT STRING { a(1), a(2) }", "BIT STRING names 'a' twice (X.680 22)"),
+    ("22.9", "T ::= SEQUENCE { e BIT STRING { a(1) } DEFAULT a }", "T.e: DEFAULT 'a' is neither"),
+    ("22.9", "a BIT STRING ::= '01'B\nT ::= BIT STRING { a(1) } (a)", None),
     ("22.12", "v BIT STRING ::= 'AB'H", None),
+    (
+        "22.13",
+        "v T ::= {b}\nT ::= BIT STRING { a(0) }",
+        "v: 'b' is no named bit of BIT STRING (X.680 22)",
+    ),
     # both are filled out with zero bits
     ("23.6", "v OCTET STRING ::= '101'B\nw OCTET STRING ::= 'ABC'H", None),
     ("31.2.1", "n INTEGER ::= 5\nT ::= [n] INTEGER\nU ::= [PRIVATE 5] EXPLICIT INTEGER", None),
     ("31.2.2", "T ::= [TAG: 5] INTEGER", None),
     ("31.2.3", "T ::= [-1] INTEGER", "expected number, found '-'"),
+    (
+        "31.2.3",
+        "x INTEGER ::= -1\nT ::= [x] INTEGER",
+        "T: x is no non-negative INTEGER value (X.680 31.2.3)",
+    ),
+    (
+        "31.2.3",
+        "x BOOLEAN ::= TRUE\nT ::= [x] INTEGER",
+        "'x' is a value of BOOLEAN, which is none of INTEGER (X.680 C.6.1)",
+    ),
     (
         "31.2.9",
         "T ::= [0] IMPLICIT CHOICE { a NULL }",
@@ -249,6 +281,11 @@ LISTS = (
         "'a' is out of the SEQUENCE's order",
     ),
     ("25.18", "T ::= SEQUENCE { a INTEGER, b INTEGER }\nv T ::= {a 1}", "T value lacks b"),
+    (
+        "25.18",
+        "T ::= SEQUENCE { a INTEGER, b INTEGER OPTIONAL }\nv T ::= {a 1, a 2}",
+        "v: component 'a' is given twice",
+    ),
     ("25.18", "T ::= SEQUENCE { a INTEGER OPTIONAL }\nv T ::= {}", None),
     (
         "25.13",
@@ -318,7 +355,97 @@ LISTS = (
         "extension addition 'b' has a tag, and automatic tagging numbers the root, which has none (X.680 29.4)",
     ),
     ("30.2", "C ::= CHOICE { a INTEGER, b NULL }\nT ::= a < C (WITH COMPONENTS {a ABSENT})", None),
+    # what has no end, by either notation or by both
+    (
+        "25.5",
+        "T ::= SEQUENCE { a INTEGER, COMPONENTS OF T }",
+        "T: COMPONENTS OF T includes itself",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { a SEQUENCE { COMPONENTS OF T } }",
+        "T.a.a: COMPONENTS OF T includes itself",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { COMPONENTS OF U }\nU ::= V\nV ::= U",
+        "T: U is defined only as a reference to itself, so it is not a SEQUENCE or SET type",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { COMPONENTS OF b < C }\nC ::= CHOICE { a NULL, b SET { i INTEGER } }",
+        "T: COMPONENTS OF b < C needs a SEQUENCE type (X.680 25.5)",
+    ),
+    (
+        "25.5",
+        "T ::= SEQUENCE { a SEQUENCE { COMPONENTS OF b < C } }\nC ::= CHOICE { b SEQUENCE { c b < C } }",
+        "b < C selects itself (X.680 30)",
+    ),
+    ("30.1", "T ::= CHOICE { a a < T }", "T.a (a < T): a < T selects itself (X.680 30)"),
+    (
+        "30.1",
+        "C ::= CHOICE { a SEQUENCE { y a < C } }\nT ::= a < C",
+        "C.a.y (a < C).y: a < C selects itself (X.680 30)",
+    ),
+    (
+        "30.1",
+        "T ::= SEQUENCE { z b < a < C }\nC ::= CHOICE { a a < C }",
+        "T.z: a < C is defined only as a reference to itself, so it is not a CHOICE type",
+    ),
+    (
+        "30.1",
+        "T ::= SEQUENCE { z b < a < C }\nC ::= CHOICE { a b < a < C }",
+        "T.z: a < C is defined only as a reference to itself, so it is not a CHOICE type",
+    ),
+    ("30.1", "T ::= a < INTEGER", "T: a CHOICE type is needed here"),
+    ("30.1", "T ::= a < N\nN ::= INTEGER", "T: a < N needs a CHOICE type (X.680 30.2)"),
+    ("30.1", "T ::= a < ANY", "T: a CHOICE type is needed here"),
+    (
+        "30.2",
+        "T ::= c < b < C\nC ::= CHOICE { b CHOICE { a NULL } }",
+        "T: b < C has no alternative 'c' (X.680 30.2)",
+    ),
 )
+
+_ITEM = "S ::= SEQUENCE { i INTEGER, j BOOLEAN OPTIONAL }\n"
+#: The Type of a COMPONENTS OF (25.5, 27.2) and of a selection (30.1) is any that is a SEQUENCE, a SET or a CHOICE,
+#: whichever way the notation refers to it (14.1, 16.3). Each module's T is the T of the one beside it, whatever the order
+#: of the lines.
+WRITTEN = (
+    # a name alone is a reference where a BIT STRING's value is due: its bits are named in braces, and nowhere else
+    ("22.9", "a BIT STRING ::= '01'B\nT ::= SEQUENCE { e BIT STRING { a(1), b(3) } DEFAULT a, f BIT STRING { a(1), b(3) } DEFAULT {b} }",
+     "T ::= SEQUENCE { e BIT STRING { a(1), b(3) } DEFAULT '01'B, f BIT STRING { a(1), b(3) } DEFAULT '0001'B }"),
+    ("25.5", _ITEM + "T ::= SEQUENCE { COMPONENTS OF [3] S (WITH COMPONENTS {i}), z NULL }",
+     "T ::= SEQUENCE { i INTEGER, j BOOLEAN OPTIONAL, z NULL }"),
+    ("25.5", "T ::= SEQUENCE { COMPONENTS OF a < C, z NULL }\nC ::= CHOICE { a [7] SEQUENCE { i INTEGER }, b NULL }",
+     "T ::= SEQUENCE { i INTEGER, z NULL }"),
+    # one inclusion beside another that has it within, and one selection within another: neither is inside itself
+    ("25.5", _ITEM + "T ::= SEQUENCE { COMPONENTS OF A, COMPONENTS OF S }\nA ::= SEQUENCE { x SEQUENCE { COMPONENTS OF S } }",
+     "T ::= SEQUENCE { x SEQUENCE { i INTEGER, j BOOLEAN OPTIONAL }, i INTEGER, j BOOLEAN OPTIONAL }"),
+    ("25.5", "T ::= SEQUENCE { a INTEGER, b SEQUENCE { COMPONENTS OF U } }\nU ::= SEQUENCE { t T OPTIONAL }",
+     "T ::= SEQUENCE { a INTEGER, b SEQUENCE { t T OPTIONAL } }"),
+    ("27.2", "T ::= SET { COMPONENTS OF a < b < C }\nC ::= CHOICE { b CHOICE { a SET { i INTEGER } } }", "T ::= SET { i INTEGER }"),
+    ("30.1", "T ::= SEQUENCE { x a < CHOICE { a a < CHOICE { a INTEGER } } }", "T ::= SEQUENCE { x INTEGER }"),
+    ("30.1", "T ::= SEQUENCE { z b < a < C }\nC ::= CHOICE { a CHOICE { b [2] BOOLEAN }, b NULL }", "T ::= SEQUENCE { z [0] [2] BOOLEAN }"),
+    ("30.1", "T ::= SEQUENCE { t a < C }\nC ::= CHOICE { a SEQUENCE { y N OPTIONAL } }\nN ::= SEQUENCE { z a < C }",
+     "T ::= SEQUENCE { t SEQUENCE { y N OPTIONAL } }\nN ::= SEQUENCE { z SEQUENCE { y N OPTIONAL } }"),
+    # a tag over a selection from a type that is still being built (31.2.7)
+    ("31.2.7", "T ::= SEQUENCE { u U }\nU ::= x < D\nD ::= CHOICE { x CHOICE { y V, n NULL } }\nV ::= SEQUENCE { t [0] U OPTIONAL }",
+     "T ::= SEQUENCE { u CHOICE { y V, n NULL } }\nV ::= SEQUENCE { t [0] EXPLICIT CHOICE { y V, n NULL } OPTIONAL }"),
+    ("31.2.7", "T ::= SEQUENCE { u U }\nU ::= x < D\nD ::= CHOICE { x SEQUENCE { y V } }\nV ::= SEQUENCE { t [0] U OPTIONAL }",
+     "T ::= SEQUENCE { u SEQUENCE { y V } }\nV ::= SEQUENCE { t [0] IMPLICIT SEQUENCE { y V } OPTIONAL }"),
+    ("31.2.7", "T ::= SEQUENCE { u U }\nU ::= x < y < D\nD ::= CHOICE { y [4] CHOICE { x ANY, z V } }\nV ::= SEQUENCE { t [0] U OPTIONAL }",
+     "T ::= SEQUENCE { u ANY }"),
+    # of a class's field and of an object's (X.681 14, 15), and of an instance (X.683 9.2)
+    ("X.681 14.1", "T ::= SEQUENCE { COMPONENTS OF KLS.&v, z a < KLS.&c }\nKLS ::= CLASS { &v SEQUENCE { i INTEGER }, &c CHOICE { a NULL } }",
+     "T ::= SEQUENCE { i INTEGER, z NULL }"),
+    ("X.681 15.1", "T ::= SEQUENCE { COMPONENTS OF ob.&T, z a < ob.&U }\nKLS ::= CLASS { &T, &U }\nob KLS ::= {&T SEQUENCE { i INTEGER }, &U C}\nC ::= CHOICE { a NULL }",
+     "T ::= SEQUENCE { i INTEGER, z NULL }"),
+    ("X.683 9.2", "T ::= SEQUENCE { COMPONENTS OF P {INTEGER}, z NULL }\nP {X} ::= SEQUENCE { a X, b NULL }",
+     "T ::= SEQUENCE { a [0] EXPLICIT INTEGER, b [1] IMPLICIT NULL, z [2] IMPLICIT NULL }"),
+    ("X.683 9.2", "T ::= SEQUENCE { COMPONENTS OF N, z a < P {INTEGER} }\nN ::= Q {BOOLEAN}\nP {X} ::= CHOICE { a X, b NULL }\nQ {X} ::= R {X}\nR {X} ::= SEQUENCE { a X }",
+     "T ::= SEQUENCE { a [0] EXPLICIT BOOLEAN, z [1] IMPLICIT INTEGER }"),
+)  # fmt: skip
 
 #: Which tags have to differ (X.680 25.6, 27.3, 29.3, 29.7, 52.7), under EXPLICIT TAGS.
 DISTINCT = (
@@ -437,6 +564,11 @@ VALUES = (
         "v OBJECT IDENTIFIER ::= {iso standard 8571}\nw OBJECT IDENTIFIER ::= {itu-t recommendation q 1}",
         None,
     ),
+    (
+        "32.6",
+        "x BOOLEAN ::= TRUE\nv OBJECT IDENTIFIER ::= {1 2 x}",
+        "v: object identifier component 'x' is a BOOLEAN value, which has no place there (X.680 32.5, 32.6)",
+    ),
     ("32.7", "v OBJECT IDENTIFIER ::= {3 1}", "the first object identifier component is 0, 1 or 2"),
     ("32.7", "v OBJECT IDENTIFIER ::= {1 40}", "under arc 1 the second component is 0..39"),
     ("33.3", "r RELATIVE-OID ::= {5 6}\nv RELATIVE-OID ::= {r 7}", None),
@@ -444,6 +576,11 @@ VALUES = (
     ("41.8", 'a IA5String ::= "x"\nv IA5String ::= {a, "bc", {1, 2}}', None),
     ("41.8", "v PrintableString ::= {4, 1}", _CELLS),
     ("41.8", "v IA5String ::= {0, 0, 0, 65}", _CELLS),
+    (
+        "41.8",
+        'v IA5String ::= {"a", 5}',
+        "lists strings, characters by their cells and value references (X.680 41.8)",
+    ),
     ("41.12", "v UniversalString ::= {128, 0, 0, 0}", _CELLS),
     ("41.14", "v IA5String ::= {8, 1}", _CELLS),
     ("41.15", "v BMPString ::= {0, 0, 255, 254}", "which is no character of BMPString (X.680 41)"),
@@ -462,6 +599,17 @@ VALUES = (
         "'a' is a value of INTEGER, which is none of ENUMERATED (X.680 C.6.1)",
     ),
     ("C.5.2", 'a NumericString ::= "1"\nb UTF8String ::= a\nc BMPString ::= b', None),
+    # so where a constraint names one too
+    (
+        "C.6.1",
+        "a BOOLEAN ::= TRUE\nT ::= INTEGER (0..a)",
+        "T: 'a' is a value of BOOLEAN, which is none of INTEGER (X.680 C.6.1)",
+    ),
+    (
+        "C.6.1",
+        'a INTEGER ::= 5\nT ::= IA5String (FROM (a.."z"))',
+        "T: 'a' is a value of INTEGER, which is none of IA5String (X.680 C.6.1)",
+    ),
     (
         "C.5.3",
         'a GeneralString ::= "x"\nb GraphicString ::= a',
@@ -539,8 +687,23 @@ CONSTRAINTS = (
         "T ::= ENUMERATED { a, b(4) } (1)",
         "1 is the number of no item of ENUMERATED (X.680 20)",
     ),
+    (
+        "X.682 11.3",
+        "T ::= INTEGER (CONTAINING BOOLEAN)",
+        "a contents constraint applies only to OCTET STRING and to BIT STRING without a NamedBitList",
+    ),
     ("51.3.1", "T ::= NULL (INCLUDES NULL)", None),
     ("51.3.1", "T ::= NULL (NULL)", None),
+    (
+        "51.3",
+        "T ::= INTEGER (T)",
+        "T: T is used as a contained subtype of itself (X.680 51.3)",
+    ),
+    (
+        "51.3",
+        "T ::= INTEGER (0..5 | U)\nU ::= INTEGER (T)",
+        "U: T is used as a contained subtype of itself (X.680 51.3)",
+    ),
     (
         "51.3",
         "T ::= INTEGER (BOOLEAN)",
@@ -701,7 +864,7 @@ REALS = (
     ),
     (
         "X.683 9",
-        "P {REAL : r, X} ::= SEQUENCE {x X, y P {r, REAL (0.5..r)} OPTIONAL}\nT ::= P {5, NULL}",
+        "P {REAL : r, X} ::= SEQUENCE {x X, y P {r, REAL (0.5..5)} OPTIONAL, z REAL (0..r)}\nT ::= P {5, NULL}",
         None,
     ),
     ("X.683 9", _LIST + "T ::= P {5}\nU ::= P {7}", None),
@@ -726,11 +889,15 @@ REALS = (
         "P {INTEGER : n} ::= REAL ({mantissa n, base 2, exponent 0}..MAX)\nT ::= P {5}",
         None,
     ),
-    ("X.683 9", "P {BOOLEAN : b} ::= REAL (0..b)\nT ::= P {TRUE}", "bounds a value range by True"),
+    (
+        "X.683 9",
+        "P {BOOLEAN : b} ::= REAL (0..b)\nT ::= P {TRUE}",
+        "dummy b is a value of BOOLEAN, which is none of REAL (X.680 C.6.1)",
+    ),
     (
         "X.683 9",
         'P {IA5String : b} ::= REAL (0.5 | b)\nT ::= P {"a"}',
-        "a character string is not a value of REAL",
+        "dummy b is a value of IA5String, which is none of REAL (X.680 C.6.1)",
     ),
 )
 
@@ -764,6 +931,12 @@ NAMES = (
 
 #: Legal notation the front end refuses by name.
 UNREAD = (
+    # as many bits as a named one of a value has before it are written out, to a bound of the front end's own
+    (
+        "22.15",
+        "T ::= BIT STRING { a(99999999999) }\nv T ::= {a}",
+        "v: 'a' is bit 99999999999, and a value of named bits has at most 16777216 here",
+    ),
     ("16.2", "v ::= <INTEGER>5</INTEGER>\nT ::= INTEGER", "expected a type, found '::='"),
     (
         "22.9",
@@ -784,6 +957,11 @@ UNREAD = (
         "54",
         "M DEFINITIONS ::= BEGIN T ::= INTEGER ENCODING-CONTROL PER x END",
         "PER encoding instructions (X.695)",
+    ),
+    (
+        "37.7",
+        "v EXTERNAL ::= {identification syntax : {1 2 3}, data-value '00'H}",
+        "v: a value of EXTERNAL is written as X.680 37.5's associated type",
     ),
     (
         "36.5",
@@ -807,6 +985,8 @@ TOLERATED = (
         "51.8.10.2",
         "U ::= CHOICE { a INTEGER, b NULL }\nT ::= U (WITH COMPONENTS {a PRESENT, b PRESENT})",
     ),
+    # X.208's ANY, which modules older than X.680 write, and the one value of it that names its type (RFC 3370).
+    ("X.208", "T ::= SEQUENCE { a INTEGER, b ANY DEFINED BY a OPTIONAL }\nv ANY ::= NULL"),
     # An exception specification says what a receiver does, and changes no value.
     ("49.6", "T ::= INTEGER (1..5 ! 7)"),
     # An item's number where a constraint names the item: the same item to every rail, and in no encoding.
@@ -820,6 +1000,7 @@ TABLES = (
     (NOTATION, "AUTOMATIC TAGS"),
     (SIMPLE, "EXPLICIT TAGS"),
     (LISTS, "AUTOMATIC TAGS"),
+    (tuple((clause, body, None) for clause, body, _plain in WRITTEN), "AUTOMATIC TAGS"),
     (DISTINCT, "EXPLICIT TAGS"),
     (VALUES, "AUTOMATIC TAGS"),
     (CONSTRAINTS, "AUTOMATIC TAGS"),

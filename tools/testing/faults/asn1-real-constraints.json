@@ -392,15 +392,15 @@
    "label": "RC-54 every dummy part of what a text means",
    "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "    return {name: bindings[name] for name in bindings if name in words} or None\n",
-   "new": "    return {name: bindings[name] for name in bindings if words} or None\n"
+   "old": "    return {name: bindings[name] for name in dict.fromkeys(words) if name in bindings} or None\n",
+   "new": "    return {name: bindings[name] for name in list(bindings)} if any(words) else None\n"
   },
   {
    "label": "RC-55 a value passed on keyed as another value",
    "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return _Binding(kind, actual, key=\"value:\" + actual.key)\n",
-   "new": "            return _Binding(kind, actual, key=\"pre:value:\" + actual.key)\n"
+   "old": "            return _Binding(kind, held, key=\"value:\" + held.key)\n",
+   "new": "            return _Binding(kind, held, key=\"value:\" + _key(actual))\n"
   }
  ]
 }

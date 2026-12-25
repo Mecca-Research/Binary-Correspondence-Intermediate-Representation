@@ -2119,22 +2119,26 @@ inline const char *pk_name(PK k) {
 }
 
 // One ast.py object. The fields each kind uses, in its dataclass's order:
-//   Name s | NamedNumber s number | OidArc s?h1 number | IntValue n |
-//   RealNumber s | SpecialReal s | StrValue s | BoolValue f1 | BitsValue s(data) bits | RefValue s | OidValue l1 | BracedValue l1?p1 l2?p2 l3?p3 |
+//   Name s | NamedNumber s number | OidArc s?h1 number c1(bound) | IntValue n |
+//   RealNumber s | SpecialReal s | StrValue s | BoolValue f1 | BitsValue s(data) bits | RefValue s c1(bound) | OidValue l1 |
+//   BracedValue l1?p1 l2?p2 l3?p3 |
 //   NamedValue s c1 | ChoiceValue s c1 | OpenTypeValue c1 c2 | ContainingValue c1 |
 //   FieldValue s ss, or c1 ss: the reference by name, or the ParameterizedRef it is | TypeRef s s2?h2 |
 //   Builtin s l1 f1 l2 | Tagged s number c1 s2?h2 | Constrained c1 l1 | OpenTypeNode s?h1 s2?h2 s3?h3 c1 |
-//   InstanceOf s c1 | ClassField s c1 f2 f3 s2 s3?h3 s4?h4 c2?f4 | ClassAssignment s l1 ss s2?h2 | FieldSetting s c1 |
-//   ObjectAssignment s s2 c1 | ObjectSetAssignment s s2 c1 |
-//   ParameterizedAssignment s ss c1 l1 | ParameterizedRef s l1 s2?h2 | ContentsConstraint c1 c2 |
-//   UserConstraint s | TableConstraint s ss c1 | BracedActual s scope | SetOperation s l1 | ObjectSetSpec c1 f1 c2 written |
-//   PreLowered s(kind) s2(key) payload tag s3?h3(reference) | DummyType c1 | SequenceOfType/SetOfType c1 s?h1 |
-//   ComponentNode s c1 f1 c2 f2 | SelectionType s c1 | ComponentsOf c1 | ExtensionGroup l1 n?hn |
-//   SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
-//   SymbolsFromModule ss s c1 s2?h2 s3?h3 | ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 | Constraint con |
-//   ObjectFieldRef as FieldValue
-// A `number` is n?hn as the notation writes it, or c2: the RefValue of the value that gives it, or the PreLowered one a
-// template's dummy stands for. An object is a Name, a BracedActual, an ObjectFieldRef, a ParameterizedRef or a PreLowered.
+//   InstanceOf s c1 | ClassField s c1 f2 f3 s2 s3?h3 s4?h4 c2?f4 | ClassAssignment s l1 ss, s2?h2 or c1(alias) |
+//   FieldSetting s c1 | ObjectAssignment s s2 c1 | ObjectSetAssignment s s2 c1 |
+//   ParameterizedAssignment s ss c1 l1(governors) l2(exceptions) | ParameterizedRef s l1 s2?h2 | ContentsConstraint c1 c2 |
+//   UserConstraint s scope | TableConstraint s ss c1 | BracedActual s scope | SetOperation s l1 |
+//   ObjectSetSpec c1 f1 c2 written | PreLowered pk(kind) s2(key) payload tag s3?h3(reference), and of a type c2 owner(written)
+//   and unbuilt s4 mode, of a value gov, of a value set c1(governor), of an object a dummy names s(its name) |
+//   DummyType c1 | SequenceOfType/SetOfType c1 s?h1 |
+//   ComponentNode s c1 f1 c2 f2, and included inside for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
+//   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
+//   SymbolsFromModule ss s c1, s2?h2 or c2(defined_value) s3?h3 l1(templates) |
+//   ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 l3(exported_templates) | Constraint con | ObjectFieldRef as FieldValue
+// A `number` is n?hn as the notation writes it, or c2: the RefValue or ParameterizedRef of the value that gives it, or the
+// PreLowered one a template's dummy stands for. An object is a Name, a BracedActual, an ObjectFieldRef, a ParameterizedRef
+// or a PreLowered. `bound` is the PreLowered value or object that a template's dummy of that name stands for in an instance.
 struct LNode : Obj {
   LNode(A kind, Mem *m) : k(kind), s(m), s2(m), s3(m), s4(m), n(m), l1(m), l2(m), l3(m), ss(m), tag_num(m) {}
   A k;
@@ -2150,10 +2154,11 @@ struct LNode : Obj {
   V<S> ss;
   bool hss = true;
   Con *con = nullptr;
-  const Scope *scope = nullptr;   // BracedActual: what the dummies its text names stand for (X.683 9.7)
+  const Scope *scope = nullptr;   // BracedActual, UserConstraint: what the dummies its text names stand for (X.683 9.7)
   const Node *written = nullptr;  // ObjectSetSpec: the parser's node, whose text is a value set's where that is meant
   // PreLowered: what the dummy stands for, the payload -- a class, an object or an object set as the lowering `held` it --
-  // and the actual's own tag as (class, number, explicit)
+  // and the actual's own tag as (class, number, explicit). A type is built where the instance asks for it, since it may
+  // lead back to the reference it is an actual of: `unbuilt` until then, when neither `ty` nor `tag_explicit` is told.
   PK pk = PK::Type;
   const Ty *ty = nullptr;
   Val *val = nullptr;
@@ -2163,6 +2168,12 @@ struct LNode : Obj {
   int tag_cls = 0;
   S tag_num;
   bool tag_explicit = false;
+  const Ty *gov = nullptr;    // of a value: the type that governs its dummy (X.680 C.6.1)
+  void *owner = nullptr;      // of a type: the Lowerer that reads `c2`, the type as its module writes it without its tag
+  bool unbuilt = false;       // of a type that is not built yet: `s4` says where a refusal of it is
+  int mode = 0;               // and how its tag is written: 0 as neither, 1 IMPLICIT, 2 EXPLICIT
+  bool included = false;      // a component that COMPONENTS OF brought into a list, whose type is read
+  const Obj *inside = nullptr;  // `inside` the bodies that led to it (the lowering's `Inside`)
 };
 
 // A field-by-field copy (`dataclasses.replace` before the changes are made).
@@ -2194,6 +2205,9 @@ inline LNode *copy_node(const LNode *a, Pool &pool) {
   b->tag_cls = a->tag_cls;
   b->tag_num = a->tag_num;
   b->tag_explicit = a->tag_explicit;
+  b->gov = a->gov, b->owner = a->owner;
+  b->unbuilt = a->unbuilt, b->mode = a->mode;
+  b->included = a->included, b->inside = a->inside;
   return b;
 }
 
@@ -2289,9 +2303,12 @@ inline void from_list(const V<Node *> &xs, V<LNode *> &out, Pool &pool) {
   out.reserve(xs.size());
   for (const Node *x : xs) out.push_back(x ? from_node(x, pool) : nullptr);
 }
-// The number of a NamedNum, an Arc or a Tagged: digits, the value named in their place, or nothing.
+// The number of a NamedNum, an Arc or a Tagged: digits, the value in their place by its name or as an instance of a
+// parameterized one, or nothing.
 inline void number_of(LNode *n, const Node *x, bool written, Pool &pool) {
-  if (written && x->h) {
+  if (written && x->h && x->q) {
+    n->c2 = from_node(x->q, pool);
+  } else if (written && x->h) {
     n->c2 = lnode(A::RefValue, pool);
     n->c2->s = x->b;
   } else if (written) {
@@ -2491,7 +2508,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::NamedNum:
       n = lnode(A::NamedNumber, pool);
       n->s = x->a;
-      number_of(n, x, !x->b.empty(), pool);
+      number_of(n, x, !x->b.empty() || x->q, pool);
       return n;
     case T::ActName:
       n = lnode(A::Name, pool);
@@ -2575,6 +2592,7 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       for (const S &w : x->ss) n->ss.push_back(w);
       n->c1 = from_node(x->p, pool);
       from_list(x->xs, n->l1, pool);
+      from_list(x->ys, n->l2, pool);
       return n;
     case T::Import:
       n = lnode(A::SymbolsFromModule, pool);
@@ -2582,9 +2600,11 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n->s = x->a;
       n->c1 = from_node(x->p, pool);
       n->s2 = x->b;
-      n->h2 = x->f;
+      n->h2 = x->f && !x->q;
+      n->c2 = from_node(x->q, pool);
       n->s3 = x->c;
       n->h3 = x->g;
+      from_list(x->xs, n->l1, pool);
       return n;
     case T::Setting:
       n = lnode(A::FieldSetting, pool);
@@ -2606,6 +2626,10 @@ inline LNode *from_module(const Module &mod, Pool &pool) {
   from_list(mod.assignments, n->l2, pool);
   n->s3 = mod.iri;
   n->h3 = !mod.iri.empty();
+  for (const S &w : mod.exported_templates) {
+    n->l3.push_back(lnode(A::Name, pool));
+    n->l3.back()->s = w;
+  }
   return n;
 }
 
@@ -2692,7 +2716,10 @@ inline void put_key(S &out, const LNode *x) {
       out.push_back(')');
       return;
     case A::NamedNumber: open("NamedNumber"), key_str(out, "name", x->s), comma(), key_number(out, x); break;
-    case A::OidArc: open("OidArc"), key_str(out, "name", x->s, x->h1), comma(), key_number(out, x); break;
+    case A::OidArc:
+      open("OidArc"), key_str(out, "name", x->s, x->h1), comma(), key_number(out, x), comma(),
+          key_node(out, "bound", x->c1);
+      break;
     case A::IntValue: open("IntValue"), key_int(out, "value", x->n); break;
     case A::RealNumber: open("RealNumber"), key_str(out, "text", x->s); break;
     case A::SpecialReal: open("SpecialReal"), key_str(out, "name", x->s); break;
@@ -2706,7 +2733,7 @@ inline void put_key(S &out, const LNode *x) {
       out += ",bits=";
       put_int(out, x->bits);
       break;
-    case A::RefValue: open("RefValue"), key_str(out, "name", x->s); break;
+    case A::RefValue: open("RefValue"), key_str(out, "name", x->s), comma(), key_node(out, "bound", x->c1); break;
     case A::OidValue: open("OidValue"), key_list(out, "arcs", x->l1); break;
     case A::BracedValue:
       open("BracedValue"), key_list(out, "items", x->l1, x->p1), comma(), key_list(out, "arcs", x->l2, x->p2),
@@ -2748,7 +2775,9 @@ inline void put_key(S &out, const LNode *x) {
       break;
     case A::ClassAssignment:
       open("ClassAssignment"), key_str(out, "name", x->s), comma(), key_list(out, "fields", x->l1), comma(),
-          key_strs(out, "with_syntax", x->ss), comma(), key_str(out, "alias", x->s2, x->h2);
+          key_strs(out, "with_syntax", x->ss), comma();
+      if (x->c1) key_node(out, "alias", x->c1);
+      else key_str(out, "alias", x->s2, x->h2);
       break;
     case A::FieldSetting: open("FieldSetting"), key_str(out, "name", x->s), comma(), key_node(out, "value", x->c1); break;
     case A::ObjectAssignment:
@@ -2768,7 +2797,10 @@ inline void put_key(S &out, const LNode *x) {
     case A::ContentsConstraint:
       open("ContentsConstraintNode"), key_node(out, "contained", x->c1), comma(), key_node(out, "encoded_by", x->c2);
       break;
-    case A::UserConstraint: open("UserDefinedConstraintNode"), key_str(out, "raw", x->s); break;
+    case A::UserConstraint:
+      open("UserDefinedConstraintNode"), key_str(out, "raw", x->s);
+      if (x->scope) out += x->scope->key;
+      break;
     case A::TableConstraint:
       open("TableConstraintNode"), key_str(out, "object_set", x->s), comma(), key_strs(out, "at_notations", x->ss),
           comma(), key_node(out, "spec", x->c1);
@@ -2808,14 +2840,17 @@ inline void put_key(S &out, const LNode *x) {
       break;
     case A::SymbolsFromModule:
       open("SymbolsFromModule"), key_strs(out, "symbols", x->ss), comma(), key_str(out, "module", x->s), comma(),
-          key_node(out, "oid", x->c1), comma(), key_str(out, "defined_value", x->s2, x->h2), comma(),
-          key_str(out, "selection", x->s3, x->h3);
+          key_node(out, "oid", x->c1), comma();
+      if (x->c2) key_node(out, "defined_value", x->c2);
+      else key_str(out, "defined_value", x->s2, x->h2);
+      comma(), key_str(out, "selection", x->s3, x->h3), comma(), key_list(out, "templates", x->l1);
       break;
     case A::ModuleNode:
       open("ModuleNode"), key_str(out, "name", x->s), comma(), key_node(out, "oid", x->c1), comma(),
           key_str(out, "tag_default", x->s2), comma(), key_bool(out, "extensibility_implied", x->f1), comma(),
           key_list(out, "imports", x->l1), comma(), key_strs(out, "exports", x->ss, x->hss), comma(),
-          key_list(out, "assignments", x->l2), comma(), key_str(out, "iri", x->s3, x->h3);
+          key_list(out, "assignments", x->l2), comma(), key_str(out, "iri", x->s3, x->h3), comma(),
+          key_list(out, "exported_templates", x->l3);
       break;
   }
   out.push_back(')');

@@ -289,6 +289,42 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-25 — IF-4, PORT-9: parameterization on both front ends, read against X.683 (02/2021)**
+  (`bcir/frontends/asn1/`, `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`, `bcir_asn1_lower.cpp`).
+  - **The table.** `bcir/tests/asn1_x683_rules.py` holds X.683 clause by clause, as those of X.680 and
+    X.681 do. The front end took 74 of the 184 modules that it forbids, and refused 45 of the 127
+    that it permits, and 11 of the 25 sets of modules. Both front ends answer every row alike now.
+  - **A template is judged where it is written.** Clause 8 asks things of the assignment itself: what
+    each dummy can stand for, by its spelling, its governor and its uses together; that it is used;
+    that nothing is defined by itself; that a type which leads back has an end. Little of that was
+    asked, and only where something instantiated the template.
+  - **Whose names.** A name in an actual is the one of the module that writes it (9.8). In a set of
+    values, in a contained subtype and in a component taken in by COMPONENTS OF it was looked for
+    where the template is, and was refused or was another module's.
+  - **One name, two things.** With `T {E : a} ::= SEQUENCE {x E DEFAULT a}` and an item `a` of E, the
+    DEFAULT is the item (8.4 NOTE). It was what the dummy stands for, a wrong value and no refusal.
+    A bit of a BIT STRING is named only in braces (X.680 22.9), so a value of its name is one.
+  - **Built:** parameterized classes, objects and object sets in every place X.681 has for one, a
+    dummy that governs another, a value set or a type for either, `Name {}` in EXPORTS and IMPORTS
+    (9.1), templates of two modules that hand a type to each other, an abstract syntax with a
+    parameter (10), and a tag over an instance that is still being built.
+  - **The two gaps that the X.681 slice named** are closed: a component that COMPONENTS OF takes from
+    another module governs a column as one written there does, and the names in an actual for a set of
+    REAL values are those of the module that writes it. A dummy named in a constraint has its governor
+    too, so a REAL's is no longer taken for an INTEGER's.
+  - **In proportion.** What holds a template to its rules reads it once for all its dummies, and the
+    ways that lead back are looked for once in a module. A test on each front end holds the cost of
+    2,000 templates in a row to that of 500.
+  - **What is read beyond the standard**, and the bound of 64 nested instances, are in LangRef 17.3.
+  - **Evidence.** The table on both front ends, each module with its assignments in other orders;
+    each instance against the same type written out, by hand and generated; 468 sets of types that
+    lead back to themselves by way of a template or an object, 142 of which were refused; rings of
+    generated templates against a second statement of 8.8. Of 829 modules collected from other
+    projects, 669 compile; it was 672. One came in, and of the four that went out three are asn1c's
+    own tests of a dummy that nothing uses (8.6), and the fourth imports from one of them.
+  - **Faults.** `asn1-x683.json` (110), 29 new rows for the C++ twin and two for X.680's and X.681's
+    tables; 34 rows of six other tables moved with the code. All RED.
+
 - **2026-12-25 — IF-4, PORT-9: the object layer of both front ends, read against X.681 (02/2021)**
   (`bcir/frontends/asn1/`, `bcir/asn1/{schema,constraints,admit,generate}.py`, `runtime/cpp/`).
   - **The table.** `bcir/tests/asn1_x681_rules.py` holds X.681 clause by clause, as the X.680 table

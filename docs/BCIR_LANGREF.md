@@ -1506,8 +1506,33 @@ One thing is refused by name although X.681 allows it: the definition of a type 
 of that same type, through an object that has one, or through a table constraint on a field of it.
 
 Two bounds are BCIR's own, each refused by name: a table takes at most 65,536 rows to make, which
-linked columns multiply (§13.4), and an instance of a parameterized object or object set is at most
-64 instances deep, which one that changes its own actual parameters would pass without end.
+linked columns multiply (§13.4), and an instance of a parameterized assignment of any kind is at most
+64 instances deep, which one that changes its own actual parameters would pass without end (X.683
+§9.7).
+
+**Parameterized assignments.** Templates, and the references that instantiate them, are held to X.683
+(02/2021) the same way, by `bcir/tests/asn1_x683_rules.py`.
+
+- **A template is held to its rules where it is written**, whether anything instantiates it or not:
+  what each dummy can stand for, by its spelling, by what governs it and by every use of it (X.683
+  §8.3, §8.5); that each is used (§8.6); that no value, object or set is defined in terms of itself
+  (§8.6); and that a type or class that leads back to itself hands on whole dummies, or notation
+  without any (§8.7), and has an end (§8.8). What only an instance can show is judged in the instance.
+- **An instance is its template with each dummy replaced by what its actual means** (§9.7). A name in
+  an actual is the one of the module that writes it, and a tag there has that module's tag default
+  (§9.8). Two references whose actuals mean the same are one type, and a template that leads back to
+  itself with the same actuals is a recursive type.
+- **An actual is what its dummy's governor says** (§8.12, §8.13). A value is one of the governor's
+  type, or maps to one (X.680 Annex C). A set selects among the governor's values, and so does a type
+  given for a value set (X.680 C.6.4). An object, or a set of them, is of the governing class.
+- **A dummy hides the module's names and no identifier** (§8.4). Where a value of an enumerated type
+  is written, `red` is the type's item `red`, whatever a dummy of that name stands for.
+- **A parameter that is left in an abstract syntax** (§10) has a type once it has its actual.
+
+Beyond the standard, the front end reads a value outside its governor's constraint, as it does
+elsewhere (X.680 §51.2); an object set given by its name alone, without the braces of an ObjectSet
+(X.681 §12.3); a list or an extension addition as the end of a recursion (§8.8), as X.680 §3.8.61 has
+it; and what no instance shows to be wrong. The table's `TOLERATED` rows name each case.
 
 Imports are resolved by the module's object identifier first and then by its name. Three spellings
 real modules use are read although X.680 asks for more: an identifier left out of the

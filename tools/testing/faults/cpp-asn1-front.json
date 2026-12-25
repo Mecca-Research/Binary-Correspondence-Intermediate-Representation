@@ -10,7 +10,8 @@
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_refuses_mutants_where_the_oracle_does",
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_lexer_is_the_oracles",
   "bcir.tests.test_cpp_asn1_front:test_the_depth_bound_is_declared_where_it_falls",
-  "bcir.tests.test_cpp_asn1_front:test_the_cpp_contracts_hold"
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_contracts_hold",
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -94,8 +95,8 @@
    "label": "AF16 an identifier endpoint copied onto the global heap",
    "expects": "test_the_cpp_contracts_hold",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (tok.kind == K::Ident || external_value()) {  // a DefinedValue, printed as written\n      out = object_reference();\n",
-   "new": "    if (tok.kind == K::Ident || external_value()) {  // a DefinedValue, printed as written\n      out = S(object_reference(), std::pmr::get_default_resource());\n"
+   "old": "      defined_value(out, instance);\n      if (instance) out = raw_span(start, i_);\n",
+   "new": "      defined_value(out, instance);\n      out = S(raw_span(start, i_), std::pmr::get_default_resource());\n"
   },
   {
    "label": "AF17 a printed reference value copied onto the global heap",
@@ -493,7 +494,7 @@
    "label": "AR15 an import's defined value dropped",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_print.hpp",
-   "old": "        if (g->f) {\n          out += ' ';\n          out += g->b;\n        }",
+   "old": "        if (g->f) {\n          out += ' ';\n          out += number(g);\n        }\n",
    "new": ""
   },
   {
@@ -502,6 +503,13 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "      } else if (t.kind == K::BStr) {\n        out += '\\'';\n        out += t.text;\n        out += \"'B\";",
    "new": "      } else if (t.kind == K::BStr) {\n        out += t.text;"
+  },
+  {
+   "label": "AR17 the braces of EXPORTS and IMPORTS not printed",
+   "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_print.hpp",
+   "old": "      if (templates(names[k])) out += \" {}\";\n",
+   "new": "      static_cast<void>(templates(names[k]));\n"
   },
   {
    "label": "AP25 a skipped element runs past its brace",
@@ -670,6 +678,41 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "        if (++depth > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep\n",
    "new": "        ++depth;\n"
+  },
+  {
+   "label": "AP49 the braces of EXPORTS and IMPORTS lost",
+   "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        templates.push_back(S(out.back(), m_));\n",
+   "new": "        static_cast<void>(templates);\n"
+  },
+  {
+   "label": "AP50 a dummy called TYPE-IDENTIFIER taken",
+   "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (cur().text == \"TYPE-IDENTIFIER\" || cur().text == \"ABSTRACT-SYNTAX\") return false;  // reserved (X.680 12.38)\n",
+   "new": ""
+  },
+  {
+   "label": "AP51 a dummy that hides a class, read as the class",
+   "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    dummies_ = dummies;\n",
+   "new": "    static_cast<void>(dummies);\n"
+  },
+  {
+   "label": "AP52 the actuals of an endpoint lost",
+   "expects": "test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (instance) out = raw_span(start, i_);\n      return true;\n    }\n    return within_ == Within::Alphabet",
+   "new": "      if (instance && start < i_) out = instance->a;\n      return true;\n    }\n    return within_ == Within::Alphabet"
+  },
+  {
+   "label": "AP53 a field taken for a value in an exception specification",
+   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    } else if ((at_kind(K::Ident) || external_value()) && !at_punct(\"<\", 1) && !fields_ahead().count) {\n",
+   "new": "    } else if ((at_kind(K::Ident) || external_value()) && !at_punct(\"<\", 1)) {\n"
   }
  ]
 }

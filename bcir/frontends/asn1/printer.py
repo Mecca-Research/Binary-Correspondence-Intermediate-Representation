@@ -20,8 +20,8 @@ _INDENT = "    "
 
 
 def _number(number) -> str:
-    """A number, or the name of the value that is one (X.680 19.1, 20.1, 22.1, 31.2.1, 32.3)."""
-    return number.name if isinstance(number, ast.RefValue) else str(number)
+    """A number, or the value that is one (X.680 19.1, 20.1, 22.1, 31.2.1, 32.3)."""
+    return str(number) if isinstance(number, int) else _value(number)
 
 
 def _oid(value: ast.OidValue) -> str:
@@ -70,6 +70,8 @@ def _value(node) -> str:
         return "{ " + ", ".join(f"{n.name} {_value(n.value)}" for n in node.named or ()) + " }"
     if isinstance(node, ast.RefValue):
         return node.name
+    if isinstance(node, ast.ParameterizedRef):
+        return _reference(node)
     if isinstance(node, ast.ChoiceValue):
         return f"{node.name} : {_value(node.value)}"
     if isinstance(node, ast.OpenTypeValue):
@@ -82,8 +84,7 @@ def _value(node) -> str:
 
 
 def _reference(node) -> str:
-    """A reference to an object, an object set or a type, or a parameterized one with its actual
-    parameters (X.683 9.2)."""
+    """A reference, or a parameterized one with its actual parameters (X.683 9.2)."""
     if isinstance(node, str):
         return node
     head = f"{node.module}.{node.name}" if node.module else node.name
@@ -256,7 +257,7 @@ def _assignment(assignment, params: str = "") -> str:
     if isinstance(assignment, ast.ValueAssignment):
         return f"{name} {_type(assignment.type, 0)} ::= {_value(assignment.value)}"
     if isinstance(assignment, ast.ClassAssignment) and assignment.alias is not None:
-        return f"{name} ::= {assignment.alias}"
+        return f"{name} ::= {_reference(assignment.alias)}"
     if isinstance(assignment, ast.ClassAssignment):
         syntax = ""
         if assignment.with_syntax:
@@ -337,6 +338,11 @@ def _value_set(spec) -> str:
     return "{ " + str(spec)[1:-1] + " }"
 
 
+def _symbols(names: tuple[str, ...], templates: tuple[str, ...]) -> str:
+    """X.680 13.1's SymbolList, `templates` with the braces of X.683 9.1."""
+    return ", ".join(f"{name} {{}}" if name in templates else name for name in names)
+
+
 def print_module(node: ast.ModuleNode) -> str:
     lines: list[str] = []
     header = node.name
@@ -351,16 +357,16 @@ def print_module(node: ast.ModuleNode) -> str:
     lines.append("")
 
     if node.exports is not None:
-        lines.append("EXPORTS " + ", ".join(node.exports) + ";")
+        lines.append(f"EXPORTS {_symbols(node.exports, node.exported_templates)};")
     elif node.imports:
         lines.append("EXPORTS ALL;")
     if node.imports:
         groups = []
         for group in node.imports:
             target = group.module + (f" {_oid(group.oid)}" if group.oid else "")
-            target += f" {group.defined_value}" if group.defined_value else ""
+            target += f" {_reference(group.defined_value)}" if group.defined_value else ""
             target += f" WITH {group.selection}" if group.selection else ""
-            groups.append(f"{', '.join(group.symbols)} FROM {target}")
+            groups.append(f"{_symbols(group.symbols, group.templates)} FROM {target}")
         lines.append("IMPORTS " + "\n    ".join(groups) + ";")
     if node.exports is not None or node.imports:
         lines.append("")

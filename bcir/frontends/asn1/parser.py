@@ -13,6 +13,8 @@ the model does not evaluate is kept as its text (`_constraint`).
 
 from __future__ import annotations
 
+import contextlib
+
 from bcir.asn1 import constraints
 from bcir.asn1.tags import Universal
 from bcir.asn1.values import character_at, iri_violation
@@ -138,6 +140,12 @@ class Parser:
         self.source = source
         #: "size" or "alphabet" while the elements of a SIZE or a FROM are read, else None.
         self._within: str | None = None
+        #: Whether a name is one of a parameterized assignment, for text read again where the module's
+        #: assignments are known (`Lowerer._reparse`), else None: `_takes_actuals`.
+        self.templates = None
+        #: The text of each exception specification read (X.680 53), for the parameterized assignment
+        #: it is in.
+        self.exceptions: list[str] = []
         self._bootstrap = _bootstrap
         self._new_module()
 
@@ -241,7 +249,7 @@ class Parser:
         self.expect_punct("::=")
         self.expect("reserved", "BEGIN")
 
-        exports, imports = self.parse_module_body_header(name)
+        exports, templates, imports = self.parse_module_body_header(name)
         module = ast.ModuleNode(
             name=name,
             oid=oid,
@@ -250,6 +258,7 @@ class Parser:
             imports=imports or (),
             exports=exports,
             iri=iri,
+            exported_templates=templates,
         )
         body = self.index
         assigned: set[str] = set()
@@ -280,7 +289,7 @@ class Parser:
             return None, None
         oid = self._module_identifier()
         for arc in oid.arcs:
-            if isinstance(arc.number, ast.RefValue) or arc.number is None and "." in arc.name:
+            if not isinstance(arc.number, int | None) or arc.number is None and "." in arc.name:
                 raise self.error(
                     "a module's own object identifier holds no defined value (X.680 13.8)", opening
                 )
@@ -352,23 +361,25 @@ class Parser:
             self._ignore_instructions(reference, at, ("END", "ENCODING-CONTROL"))
 
     def parse_module_body_header(self, name: str):
-        """EXPORTS, None where the module exports everything (X.680 13.14), and IMPORTS, None where it
-        has no such clause, which `IMPORTS;` is not (13.16 NOTE 2, 13.17)."""
+        """EXPORTS, None where the module exports everything (X.680 13.14), the names it writes with
+        braces, and IMPORTS, None where it has no such clause, which `IMPORTS;` is not (13.16 NOTE 2,
+        13.17)."""
         exports: tuple[str, ...] | None = None
+        templates: tuple[str, ...] = ()
         imports: list[ast.SymbolsFromModule] | None = None
         if self.at_word("EXPORTS"):
             self.take()
             if self.at_word("ALL"):
                 self.take()
             else:
-                exports = () if self.at_punct(";") else self.parse_symbol_list()
+                exports, templates = ((), ()) if self.at_punct(";") else self.parse_symbol_list()
             self.expect_punct(";")
         if self.at_word("IMPORTS"):
             self.take()
             imports = []
             taken_from = {name}
             while not self.at_punct(";"):
-                symbols = self.parse_symbol_list()
+                symbols, braced = self.parse_symbol_list()
                 self.imported_symbols.update(symbols)
                 self.expect("reserved", "FROM")
                 at = self._module_reference()
@@ -384,13 +395,16 @@ class Parser:
                 oid, defined = None, None
                 if self.at_punct("{"):
                     oid = self._module_identifier()
-                elif self.current.kind == "identifier" and not (
-                    self.at_punct(",", 1) or self.at_word("FROM", 1) or self.at_punct("{", 1)
+                elif self._external_value() or not (
+                    self.current.kind != "identifier"
+                    or self.at_punct(",", 1)
+                    or self.at_word("FROM", 1)
+                    or (self.at_punct("{", 1) and self.at_punct("}", 2))
                 ):
                     # X.680 13.1's AssignedIdentifier as a DefinedValue. An identifier
                     # after the module reference is the next list's first symbol only when a
-                    # comma or FROM follows it; anything else makes it this module's value.
-                    defined = self.take().text
+                    # comma, FROM or `{}` follows it; anything else makes it this module's value.
+                    defined = self._instance_or_name()
                 selection = None
                 if self.at_word("WITH") and self.peek(1).text in ("SUCCESSORS", "DESCENDANTS"):
                     self.take()
@@ -401,13 +415,17 @@ class Parser:
                             f"and none is given (X.680 13.16 f)",
                             at,
                         )
-                imports.append(ast.SymbolsFromModule(symbols, module_name, oid, defined, selection))
+                imports.append(
+                    ast.SymbolsFromModule(symbols, module_name, oid, defined, selection, braced)
+                )
             self.expect_punct(";")
-        return exports, None if imports is None else tuple(imports)
+        return exports, templates, None if imports is None else tuple(imports)
 
-    def parse_symbol_list(self) -> tuple[str, ...]:
-        """X.680 13.1's SymbolList: one Symbol, or more with a comma between each two."""
+    def parse_symbol_list(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """X.680 13.1's SymbolList: one Symbol, or more with a comma between each two; and those written
+        `Name {}`, as only what a parameterized assignment defines may be (X.683 9.1)."""
         symbols: list[str] = []
+        templates: list[str] = []
         while True:
             token = self.current
             if token.kind not in ("typereference", "identifier") and not (
@@ -415,12 +433,12 @@ class Parser:
             ):
                 raise self.error(f"expected a symbol, found {token.text!a}")
             symbols.append(self.take().text)
-            # A symbol may be followed by `{}` marking a parameterized reference (X.683).
             if self.at_punct("{") and self.at_punct("}", 1):
                 self.take()
                 self.take()
+                templates.append(symbols[-1])
             if not self.accept("punct", ","):
-                return tuple(symbols)
+                return tuple(symbols), tuple(templates)
 
     def _hold_external_references(self, body: list[Token], name: str, imports) -> None:
         """X.680 14.6, 14.7, 13.16 c: what the module's `body` writes as `Module.name` names another
@@ -454,14 +472,29 @@ class Parser:
         name = self.take().text
         # X.683 §8.2: a parameterized assignment is an ordinary one with a ParameterList after
         # the initial reference (`Set {P} CLASS ::= {...}` puts it BETWEEN two references).
-        save = self.index
+        save, excepted = self.index, len(self.exceptions)
         params, governors = self._parameter_list()
         if params is None:
             self.index = save
             return self.parse_assignment_body(name)
-        return ast.ParameterizedAssignment(
-            name, params, self.parse_assignment_body(name), governors
-        )
+        with self._hiding(params):
+            body = self.parse_assignment_body(name)
+        exceptions = tuple(self.exceptions[excepted:])
+        return ast.ParameterizedAssignment(name, params, body, governors, exceptions)
+
+    @contextlib.contextmanager
+    def _hiding(self, dummies: tuple[str, ...]):
+        """While the rest of a parameterized assignment is read: its `dummies` hide what else has their
+        names (X.683 8.4), so what this module has said of those says nothing here."""
+        known = (self.types_seen, self.classes_seen, self.imported_symbols)
+        hidden = [names & set(dummies) for names in known]
+        for names, those in zip(known, hidden):
+            names -= those
+        try:
+            yield
+        finally:
+            for names, those in zip(known, hidden):
+                names |= those
 
     def _names_a_class(self, name: str) -> bool:
         """X.681 §7.1: an objectclassreference has no lower-case letter. A class seen so far is
@@ -475,11 +508,11 @@ class Parser:
         return not any(c.islower() for c in name)
 
     def _may_name_a_class(self, node) -> bool:
-        """Whether `node`, read as a type, is a bare reference spelled as a class's is and not known to be
-        a type's: what is assigned it is a class or a type by what it turns out to name, further on or
-        in another module (`Lowerer.settle`)."""
+        """Whether `node`, read as a type, is a reference spelled as a class's is and not known to be a
+        type's, with actual parameters or without: what is assigned it is a class or a type by what it
+        turns out to name, further on or in another module (`Lowerer.settle`)."""
         return (
-            isinstance(node, ast.TypeRef)
+            isinstance(node, (ast.TypeRef, ast.ParameterizedRef))
             and not any(c.islower() for c in node.name)
             and (node.module is not None or node.name not in self.types_seen)
         )
@@ -613,7 +646,10 @@ class Parser:
                     self.index = save
                     return None, ()
                 self.take()
-            if self.current.kind not in ("typereference", "identifier"):
+            if (
+                self.current.kind not in ("typereference", "identifier")
+                or self.current.text in PREDEFINED_CLASS_DEFINITIONS  # reserved (X.680 12.38)
+            ):
                 self.index = save
                 return None, ()
             params.append(self.take().text)
@@ -922,14 +958,31 @@ class Parser:
             name = f"{name}.{self.take().text}"
         return name
 
+    def _instance_or_name(self):
+        """A reference to a value, an object or an object set: its name, or with actual parameters a
+        parameterized one (X.683 9.2)."""
+        name = self._object_reference()
+        if not (self.at_punct("{") and self._takes_actuals(name)):
+            return name
+        module_name, _, plain = name.rpartition(".")
+        return ast.ParameterizedRef(plain, self._actual_parameter_list(), module_name or None)
+
+    def _takes_actuals(self, name: str) -> bool:
+        """Whether braces after the reference `name` are its actual parameters. Nothing else can come there,
+        except in an object written in the syntax of its class, `{v {1 | 2}}` for `&v &Set`: there it is
+        what `templates` says of the name."""
+        return self.templates is None or self.templates(name)
+
+    def _defined_value(self):
+        """X.680 14.1's DefinedValue, by its name or with actual parameters."""
+        found = self._instance_or_name()
+        return ast.RefValue(found) if isinstance(found, str) else found
+
     def _referenced_objects(self):
         """X.681 15.1's ReferencedObjects -- an object or an object set by its reference, or a
-        parameterized one with its actuals (X.683 9.2) -- and the FieldName after it, if there is
-        one, which makes it information taken from them."""
-        found = name = self._object_reference()
-        if self.at_punct("{"):
-            module_name, _, plain = name.rpartition(".")
-            found = ast.ParameterizedRef(plain, self._actual_parameter_list(), module_name or None)
+        parameterized one -- and the FieldName after it, if there is one, which makes it information
+        taken from them."""
+        found = self._instance_or_name()
         fields = []
         while self.at_punct(".") and self.peek(1).kind == "fieldreference":
             self.take()
@@ -1182,7 +1235,8 @@ class Parser:
                 module_name = self.take().text
                 self.take()
             name = self.take().text
-            if self.at_punct("{"):  # X.683 §9.2 ParameterizedType
+            written = f"{module_name}.{name}" if module_name else name
+            if self.at_punct("{") and self._takes_actuals(written):  # X.683 §9.2 ParameterizedType
                 return ast.ParameterizedRef(name, self._actual_parameter_list(), module_name)
             return ast.TypeRef(name, module_name)
 
@@ -1251,9 +1305,9 @@ class Parser:
 
     def _starts_an_actual_value(self) -> bool:
         """At an ActualParameter that is a Value by its first tokens (X.683 9.5): a literal (`Bounded
-        {64}`), `CONTAINING Value`, `identifier : Value`, or a value from an object, `object.&field`
-        (X.681 15.1). NULL stays a type here (it is both); a value dummy reads the NULL type as the
-        value."""
+        {64}`), `CONTAINING Value`, `identifier : Value`, a value from an object, `object.&field` (X.681
+        15.1), or a value or an object with actual parameters of its own. NULL stays a type here (it
+        is both); a value dummy reads the NULL type as the value."""
         tok = self.current
         if tok.kind in _LITERALS or self.at_punct("-"):
             return True
@@ -1261,6 +1315,9 @@ class Parser:
             return tok.text in _VALUE_WORDS
         if tok.kind == "identifier" and self.at_punct(":", 1):
             return True
+        fields = self._fields_ahead()
+        if not fields and self.at_punct("{", 3 if self._external_value() else 1):
+            return tok.kind == "identifier" or self._external_value()
         return self._from_object_value()
 
     def _from_object_value(self) -> bool:
@@ -1468,7 +1525,7 @@ class Parser:
         """What `number` reads, or the DefinedValue X.680 admits in its place: the INTEGER value a
         module names, which the lowering looks up (19.4, 20.2, 22.3, 31.2.3, 32.4)."""
         if self.at("identifier") or self._external_value():
-            return ast.RefValue(self._object_reference())
+            return self._defined_value()
         return number()
 
     def parse_enumerations(self):
@@ -1493,7 +1550,7 @@ class Parser:
             if not self.accept("punct", ","):
                 break
         self.expect_punct("}")
-        if any(isinstance(item.number, ast.RefValue) for item in root + additions):
+        if any(not isinstance(item.number, int | None) for item in root + additions):
             return tuple(root), extensible, tuple(additions)
         numbered, added = numbered_items(root, additions)
         return numbered, extensible, added
@@ -1585,7 +1642,7 @@ class Parser:
                 return ast.FieldValue(found.object, found.fields)
             # A bare identifier is an ENUMERATED item or a valuereference; which one is
             # a question about the TYPE, so it stays unresolved until lowering.
-            return ast.RefValue(self._object_reference())
+            return self._defined_value()
         if self.at_punct("{"):
             return self.parse_braced_value()
         raise self.error(f"expected a value, found {tok.text!a}")
@@ -1664,23 +1721,22 @@ class Parser:
         self.expect_punct("{")
         arcs: list[ast.OidArc] = []
         while not self.at_punct("}"):
-            tok = self.take()
-            if tok.kind == "number":
-                arcs.append(ast.OidArc(None, int(tok.text)))
-            elif tok.kind == "typereference" and (
-                self.at_punct(".") and self.at("identifier", offset=1)
-            ):  # `Module.value`, an OBJECT IDENTIFIER or RELATIVE-OID value (X.680 32.3)
+            if self.at("identifier") and self.at_punct("(", 1):
+                name = self.take().text
                 self.take()
-                arcs.append(ast.OidArc(f"{tok.text}.{self.take().text}", None))
-            elif tok.kind == "identifier":
-                if self.accept("punct", "("):
-                    number = self._defined_number(self.parse_number)
-                    self.expect_punct(")")
-                    arcs.append(ast.OidArc(tok.text, number))
-                else:
-                    arcs.append(ast.OidArc(tok.text, None))
+                number = self._defined_number(self.parse_number)
+                self.expect_punct(")")
+                arcs.append(ast.OidArc(name, number))
+            elif self.at("identifier") or self._external_value():
+                # A name, or an OBJECT IDENTIFIER, RELATIVE-OID or INTEGER value (X.680 32.3)
+                found = self._instance_or_name()
+                named = isinstance(found, str)
+                arcs.append(ast.OidArc(found, None) if named else ast.OidArc(None, found))
             else:
-                raise self.error(f"expected an object identifier arc, found {tok.text!a}", tok)
+                tok = self.take()
+                if tok.kind != "number":
+                    raise self.error(f"expected an object identifier arc, found {tok.text!a}", tok)
+                arcs.append(ast.OidArc(None, int(tok.text)))
         self.expect_punct("}")
         return ast.OidValue(tuple(arcs))
 
@@ -1814,19 +1870,22 @@ class Parser:
         """X.680 53 `ExceptionSpec ::= "!" ExceptionIdentification | empty`, which a constraint or
         an extension marker ends with: a number, a value, or `Type : Value` telling the
         application what to do on an error. It restricts no value and no encoding sees it, so it
-        is read and not kept; inside a constraint it used to take the constraint away with it."""
+        is read and only its text is kept, apart; inside a constraint it used to take the constraint
+        away with it."""
         if not self.accept("punct", "!"):
             return
+        start = self.index
         if self.at("number") or self.at_punct("-"):
             self.parse_signed_number()
-        elif self.at("identifier") and not (self.at_punct("<", 1) or self._fields_ahead()):
-            self.take()
-        elif self.at("typereference") and self.at_punct(".", 1) and self.at("identifier", offset=2):
-            self.index += 3  # §14.6 `modulereference.valuereference`
+        elif (self.at("identifier") or self._external_value()) and not (
+            self.at_punct("<", 1) or self._fields_ahead()
+        ):
+            self._defined_value()
         else:
             self.parse_type()
             self.expect_punct(":")
             self.parse_value()
+        self.exceptions.append(self._raw_span(start, self.index))
 
     def _specs_within(self, what: str):
         """The element set specs of a SIZE ("size") or a FROM ("alphabet"), whose every element
@@ -1984,7 +2043,11 @@ class Parser:
             # What `ub` denotes (a module value, an imported one, a dummy an instantiation
             # binds) is the lowering's question; dropping the constraint here was the old
             # answer, and under PER and OER it changed the octets.
-            return constraints.ValueReference(self._object_reference())
+            start = self.index
+            name = self._instance_or_name()
+            if not isinstance(name, str):  # one with actual parameters, kept as its text
+                name = self._raw_span(start, self.index)
+            return constraints.ValueReference(name)
         if self._within == "alphabet" and self.at_punct("{"):
             return self._cells()
         return _UNREAD

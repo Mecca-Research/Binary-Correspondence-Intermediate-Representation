@@ -160,15 +160,15 @@
    "label": "X6-21 COMPONENTS OF a SET in a SEQUENCE taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if not isinstance(body, of):",
-   "new": "            if False:"
+   "old": "            if not isinstance(body.node, of):\n",
+   "new": "            if False:\n"
   },
   {
    "label": "X6-22 COMPONENTS OF a type without one taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if of is ast.SequenceType and not any(\n                isinstance(item, (ast.ComponentNode, ast.ComponentsOf))\n                for item in _unbracketed(body.components)\n            ):",
-   "new": "            if False:"
+   "old": "            if of is ast.SequenceType and not any(\n                isinstance(item, (ast.ComponentNode, ast.ComponentsOf))\n                for item in _unbracketed(body.node.components)\n            ):\n",
+   "new": "            if False:\n"
   },
   {
    "label": "X6-23 a tagged addition to an untagged root taken",
@@ -356,8 +356,8 @@
    "label": "X6-49 a value reference of any type taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if not _maps_to(governor, wanted):\n            raise Asn1SemanticError(\n                f\"{label}: {assignment.name!a} is a value of",
-   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {assignment.name!a} is a value of"
+   "old": "    if not _maps_to(governor, wanted):\n",
+   "new": "    if False:\n"
   },
   {
    "label": "X6-50 a value assignment no type uses unread",
@@ -405,8 +405,8 @@
    "label": "X6-56 a CHOICE value read as no actual parameter",
    "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        if tok.kind == \"identifier\" and self.at_punct(\":\", 1):\n            return True\n        return self._from_object_value()\n",
-   "new": "        return self._from_object_value()\n"
+   "old": "        if tok.kind == \"identifier\" and self.at_punct(\":\", 1):\n            return True\n        fields = self._fields_ahead()\n",
+   "new": "        fields = self._fields_ahead()\n"
   },
   {
    "label": "X6-57 `Type : Value` read as no actual parameter",
@@ -426,8 +426,8 @@
    "label": "X6-59 a value taken for a type dummy",
    "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if not named and isinstance(actual, (str, ast.BracedActual, *ast.VALUES)):",
-   "new": "        if False:"
+   "old": "            isinstance(actual, (ast.BracedActual, *ast.VALUES))\n            or _is_a_value(actual)\n            or (isinstance(name, str) and self._is_class(name))\n",
+   "new": "            isinstance(name, str) and self._is_class(name)\n"
   },
   {
    "label": "X6-60 a contained subtype held to the parent type",
@@ -491,6 +491,13 @@
    "path": "bcir/asn1/constraints.py",
    "old": "    if universal is not None and type_alphabet(universal, constraint) == frozenset():\n        return True\n",
    "new": ""
+  },
+  {
+   "label": "X6-69 a bit named without its braces",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not isinstance(built, Primitive) or built.universal == Universal.BIT_STRING:\n        return None\n",
+   "new": "    if not isinstance(built, Primitive):\n        return None\n"
   }
  ]
 }

@@ -396,24 +396,26 @@ def test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_th
     """X.683 9.7: an actual that holds a REAL's constraint, kept as its text until its type is known,
     is another type for another value of a dummy the text names. Read as its text alone, B below had
     A's bound. A dummy it does not name is no part of it, so a template that hands itself such an
-    actual still comes back to an instance it is building."""
-    inner = "Q {T} ::= SEQUENCE {a T}\nA ::= P {1}\nB ::= P {2}\nC ::= P {1}"
+    actual still comes back to an instance it is building. A value is one thing however it is written."""
+    inner = "Q {T} ::= SEQUENCE {a T}\nA ::= P {1}\nB ::= P {2}\nC ::= P {1}\nD ::= P {one}\none %s ::= 1"
     for governor, held, text in (
         ("REAL", "REAL (0.5..n)", "({mantissa 5, base 10, exponent -1}..{mantissa %d, base 10, exponent 0})"),
         ("REAL", "REAL (n | 0.5)", "({mantissa %d, base 10, exponent 0} | {mantissa 5, base 10, exponent -1})"),
         ("INTEGER", "REAL (WITH COMPONENTS {mantissa (0..n)})", "(WITH COMPONENTS {mantissa (0..%d)})"),
     ):  # fmt: skip
-        types = _module(f"P {{{governor} : n}} ::= Q {{{held}}}\n{inner}")
+        types = _module(f"P {{{governor} : n}} ::= Q {{{held}}}\n{inner % governor}")
         for name, bound in (("A", 1), ("B", 2), ("C", 1)):
             assert str(types[name].components[0].type.constraint) == text % bound, (name, held)
+        assert types["C"] is types["A"] and types["D"] is types["A"], held
     types = _module(
-        "T {REAL : n, X} ::= SEQUENCE {x X, next T {n, REAL (0.5..n)} OPTIONAL}\nA ::= T {5, INTEGER}"
+        "T {REAL : n, X} ::= SEQUENCE {x X, u U {n} OPTIONAL}\n"
+        "U {REAL : n} ::= SEQUENCE {t T {n, REAL (0.5..5)}, r REAL (0..n)}\nA ::= T {5, INTEGER}"
     )
-    after = resolve(types["A"].components[1].type)
+    after = resolve(resolve(types["A"].components[1].type).components[0].type)
     assert str(after.components[0].type.constraint).startswith(
         "({mantissa 5, base 10, exponent -1}.."
     )
-    assert resolve(after.components[1].type) is after
+    assert resolve(resolve(after.components[1].type).components[0].type) is after
 
 
 def test_the_bases_of_a_type_are_those_its_values_have():

@@ -37,7 +37,14 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_front_fixtures as fx
-from bcir.tests import asn1_x680_rules, asn1_x681_rules, test_asn1_x681
+from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import (
+    asn1_x680_rules,
+    asn1_x681_rules,
+    asn1_x683_rules,
+    test_asn1_x681,
+    test_asn1_x683,
+)
 from bcir.tests.handoff_fixtures import cxx_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -165,6 +172,23 @@ def test_the_cpp_front_end_reads_each_construct_as_the_oracle_does():
         cases += [module for _, modules in asn1_x681_rules.SETS for module in modules]
         seen = _parity(exe, tmp, cases)
         assert seen.get(_OK, 0) >= 500 and seen.get(_SYNTAX, 0) >= 190, seen
+
+
+def test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build()
+        if exe is None:
+            return
+        sets = [*asn1_x683_rules.SETS, *asn1_x683_rules.NO_SETS]
+        cases = asn1_x683_rules.modules() + test_asn1_x683.worked()
+        cases += [module for _, modules, *_ in sets for module in modules]
+        cases += [(m.name, m.text) for mods, _ in lf.template_modules(150, 24) for m in mods]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 650 and seen.get(_SYNTAX, 0) >= 12, seen
+        rng = random.Random(25)
+        cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 200, seen
 
 
 def test_the_cpp_front_end_reads_generated_modules_as_the_oracle_does():

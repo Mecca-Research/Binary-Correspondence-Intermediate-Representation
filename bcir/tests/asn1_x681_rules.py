@@ -548,8 +548,10 @@ OBJECTS = (
         "o NOSUCH ::= {&id 1}",
         "o: information object class 'NOSUCH' is referenced but never defined",
     ),
-    ("11.2", _KNM + "a KLS ::= b\nb KLS ::= a", "object a is defined in terms of itself"),
-    ("11.2", _KNM + "a KLS ::= {&n 1, &o a}", "object a is defined in terms of itself"),
+    *(
+        ("11.2", _KNM + body, "object a is defined in terms of itself (X.681 11.2)")
+        for body in ("a KLS ::= b\nb KLS ::= a", "a KLS ::= {&n 1, &o a}")
+    ),
     ("11.3", _KNM + "a KLS ::= {&n 1}\nb KLS ::= a\nv INTEGER ::= b.&n", None),
     ("11.3", _KNM + "b KLS ::= nosuch", "b: 'nosuch' is not an information object"),
     ("11.3", _KNM + "five INTEGER ::= 5\nb KLS ::= five", "b: 'five' is not an information object"),
@@ -622,13 +624,14 @@ OBJECTS = (
         "S NOSUCH ::= {...}",
         "S: information object class 'NOSUCH' is referenced but never defined",
     ),
-    ("12.2", _KNM + "S KLS ::= {S}", "object set S is defined in terms of itself"),
-    (
-        "12.2",
-        _KNM + "S KLS ::= {R}\nR KLS ::= {{&n 1} | S}",
-        "object set S is defined in terms of itself",
+    *(
+        ("12.2", _KNM + body, "object set S is defined in terms of itself (X.681 12.2)")
+        for body in (
+            "S KLS ::= {S}",
+            "S KLS ::= {R}\nR KLS ::= {{&n 1} | S}",
+            "S KLS ::= {{&n 1, &O {S}}}",
+        )
     ),
-    ("12.2", _KNM + "S KLS ::= {{&n 1, &O {S}}}", "object set S is defined in terms of itself"),
     ("12.3", _KNM + "S KLS ::= {}", "an object set has an object, or `...`"),
     (
         "12.3",
@@ -814,6 +817,12 @@ FIELDS = (
     ("14.6", _KLT + "T ::= KLT.&T\nv T ::= 5", "v: an INTEGER value is not a value of KLT&T"),
     (
         "14.6",
+        _KLT + "v KLT.&T ::= '01'B",
+        "v: a bstring or hstring is not a value of KLT&T, which is `Type : Value` (X.681 14.6)",
+    ),
+    ("14.6", _KLT + "v KLT.&T ::= OBJECT IDENTIFIER : {1 2 3}", None),
+    (
+        "14.6",
         _KLN + "T ::= KLN.&n\nv T ::= INTEGER : 5",
         "`Type : Value` is a value of an open type, not of INTEGER",
     ),
@@ -845,6 +854,7 @@ FROM_OBJECTS = tuple(
             "full.&Vs: a variable-type value set field of an object gives nothing",
         ),
         ("15.5", "U ::= full.&T", None),
+        ("15.5", "U ::= INTEGER (0..7, ... ! full.&T : 5)", None),
         ("15.5", "s SMALL ::= full.&o\nv INTEGER ::= s.&n\nw INTEGER ::= full.&o.&n", None),
         ("15.5", "S SMALL ::= {full.&Os}\nV INTEGER ::= {S.&n}\nW INTEGER ::= {full.&Os.&n}", None),
         ("15.5", "V INTEGER ::= {Full.&f}\nT ::= Full.&f", None),
@@ -901,6 +911,18 @@ FROM_OBJECTS = tuple(
             "full.&f is a value of INTEGER, which is none of BOOLEAN",
         ),
         ("15.6", "V BOOLEAN ::= {full.&Fs}", "is of type INTEGER, not a subtype of BOOLEAN"),
+        *(
+            (
+                "15.5",
+                f"U ::= {use}",
+                f"U: full.&v is a value of IA5String, which is none of {of} (X.680 C.6.1)",
+            )
+            for use, of in (
+                ("INTEGER (0..full.&v)", "INTEGER"),
+                ("INTEGER (full.&v)", "INTEGER"),
+                ("REAL (0..full.&v)", "REAL"),
+            )
+        ),
         ("15.6", "x ALL-KINDS ::= full.&o", "x: full.&o is an object of SMALL, not of ALL-KINDS"),
         (
             "15.6",
@@ -1217,6 +1239,18 @@ TOLERATED = (
 #: Notation the standard allows and the front end refuses by name: what needs the values of a type inside its definition.
 _OWN = "KLV ::= CLASS { &v T }\n%s\nT ::= SEQUENCE { a INTEGER, b %s }"
 UNREAD = (
+    # the values a SIZE or a FROM takes from the objects of a set
+    *(
+        (
+            "15.8",
+            f'KLS ::= CLASS {{ &n INTEGER, &s IA5String }}\nS KLS ::= {{{{&n 1, &s "a"}}}}\nT ::= {use}',
+            f"takes its values from objects, and this compiler does not read a {word} that does",
+        )
+        for word, use in (
+            ("SIZE", "OCTET STRING (SIZE (S.&n))"),
+            ("FROM", "IA5String (FROM (S.&s))"),
+        )
+    ),
     (
         "11.7",
         _OWN % ("S KLV ::= {{&v {a 1}}}", "KLV.&v ({S}) OPTIONAL"),
@@ -1406,6 +1440,24 @@ SETS = (
                     "S KLS ::= { o }\nb Their.EXT ::= Their.ob\nT ::= SEQUENCE { i KLS.&id ({S}), j Their.EXT.&id ({Their.Obs}), "
                     "t Their.EXT.&T ({Their.Obs}{@j}), n INTEGER (b.&id | o.&d.&id), s INTEGER (o.&Os.&id) }",
                     "SIZED, EXT, ob, Obs FROM Their"),
+        ),
+    ),
+    (
+        "an exception's type from another module's object",
+        (
+            _module("Their", _SIZED + "\nob EXT ::= { ID 1 TYPE INTEGER }"),
+            _module("Mine", "T ::= INTEGER (0..7, ... ! Their.ob.&T : 5)", "ob FROM Their"),
+        ),
+    ),
+    # a component that COMPONENTS OF brings in governs a column as one written there does
+    (
+        "what is included, and a column it governs",
+        (
+            _module("Their", _SIZED + "\nObs EXT ::= { { ID 1 TYPE NULL } | { ID 2 TYPE BOOLEAN }, ... }\n"
+                    "Head ::= SEQUENCE { i EXT.&id ({Obs}), b BOOLEAN }\nWhole ::= SEQUENCE { i EXT.&id ({Obs}), v EXT.&T ({Obs}{@i}) }\n"
+                    "Held { X } ::= SEQUENCE { COMPONENTS OF X, v EXT.&T ({Obs}{@i}) }"),
+            _module("Mine", "T ::= SEQUENCE { COMPONENTS OF Head, v EXT.&T ({Obs}{@i}) }\nU ::= SEQUENCE { b BOOLEAN, COMPONENTS OF Whole }\n"
+                    "V ::= Held {SEQUENCE { i EXT.&id ({Obs}), b BOOLEAN }}\nW ::= Held {Head}", "EXT, Obs, Head, Whole, Held FROM Their"),
         ),
     ),
     ("a class handed on", _aliased("EXT", "KLS")),
@@ -1606,6 +1658,11 @@ NOT_AT_HAND = tuple(
         (_KLT + "S KLT ::= { far | Fars }", None),
         (_KLT + "S KLT ::= { Gone.far }", None),
         (_KLT + "o KLT ::= far", None),
+        (_KLN + "o KLN ::= { &n far }", None),
+        (_KLN + "o KLN ::= { &n Gone.far }", None),
+        ("KLS ::= CLASS { &n INTEGER DEFAULT far }", None),
+        ("KLS ::= CLASS { &V INTEGER }\no KLS ::= { &V {0..far} }", None),
+        (_KLT + "o KLT ::= { &T SEQUENCE { a [far] INTEGER, b OBJECT IDENTIFIER DEFAULT {far 5} } }", None),
         # what is wrong in itself is so whatever the other module says
         ("KLS ::= CLASS { &o FAR, &n INTEGER, &n BOOLEAN }", "class KLS has two fields &n"),
         ("KLS ::= CLASS { &o FAR OPTIONAL, &v &x }", "&v takes its type from &x, which is no type"),
@@ -1613,6 +1670,7 @@ NOT_AT_HAND = tuple(
         ("U ::= SEQUENCE { a FAR.&T }", "information object class 'FAR' is referenced but never defined"),
         (_KLT + "U ::= SEQUENCE { a KLT.&T ({Fars}) }", "U.a: 'Fars' is not an information object set"),
         (_KLT + "S KLT ::= { {&T Far} }\nU ::= SEQUENCE { a KLT.&T ({S}) }", "type 'Far' is imported from Gone, which is not available"),
+        ("U ::= SEQUENCE { a INTEGER DEFAULT far }", "U.a: DEFAULT 'far' is neither an enumeration item of INTEGER"),
         # and so what a name in capitals is, a type here and not a class
         ("NUN ::= NUM\nNUM ::= Far\nv NUN ::= {a 1}", "type 'Far' is imported from Gone, which is not available"),
     )

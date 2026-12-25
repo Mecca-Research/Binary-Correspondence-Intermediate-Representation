@@ -41,10 +41,13 @@ class SpecialReal:
 @dataclass(frozen=True)
 class OidArc:
     """One component of an OBJECT IDENTIFIER or RELATIVE-OID value (X.680 32.3): a number, a name
-    -- an X.660 arc or a value's -- or `name(number)`, whose number a value may name too."""
+    -- an X.660 arc or a value's -- or `name(number)`, whose number a value may name too. A
+    parameterized value (X.683 9.2) is a `number` without a name, whatever type it is of."""
 
     name: str | None
-    number: object  # int | RefValue | None
+    number: object  # int | RefValue | ParameterizedRef | None
+    #: What a template's dummy of that name stands for in an instance, as of a `RefValue`.
+    bound: object = None
 
 
 # --- values (X.680 clause 17) ---------------------------------------------------------
@@ -83,6 +86,10 @@ class RefValue:
     """A bare identifier used as a value: an ENUMERATED item, or a valuereference."""
 
     name: str
+    #: What a template's dummy of that name stands for in an instance (X.683 9.7): used where the type
+    #: has no item, number or bit of that name, since a dummy hides none of those (8.4 NOTE). An object
+    #: is no value, and is refused there.
+    bound: object = None
 
 
 @dataclass(frozen=True)
@@ -311,8 +318,9 @@ class ClassAssignment:
     #: against fields alone stops at the first literal it did not expect.
     with_syntax: tuple[str, ...] = ()
     #: `NAME ::= OTHER` (X.681 9.2, ObjectClass ::= DefinedObjectClass): the class this one
-    #: names, which the lowering looks up. This node then has no field and no syntax of its own.
-    alias: str | None = None
+    #: names, which the lowering looks up, or for `NAME ::= OTHER {...}` a `ParameterizedRef` to the
+    #: template it is made from (X.683 9.2). This node then has no field and no syntax of its own.
+    alias: object = None
 
 
 @dataclass(frozen=True)
@@ -389,20 +397,24 @@ class ParameterizedAssignment:
     until a reference supplies them: lowering the body eagerly would have to invent types
     for the dummies, and any type it invented would be wrong for some instantiation.
 
-    `governors` records each parameter's optional `Governor ":"` prefix (§8.3). It is not
-    consulted when substituting -- §9.6 says the ACTUAL parameter's form is what has to fit
-    -- but dropping it would lose the module's own statement of intent.
+    `governors` holds each parameter's `Governor ":"` prefix, None for none (§8.3): with it a dummy
+    stands for a value or a value set of that type, or for an object or an object set of that class,
+    and without it for a type or a class.
     """
 
     name: str
     params: tuple[str, ...]
     body: object
     governors: tuple[object, ...] = ()
+    #: The text of each exception specification in it (X.680 53), which is no other part of the tree:
+    #: a dummy may be used in nothing else (8.6).
+    exceptions: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
 class ParameterizedRef:
-    """`Name {Actual1, Actual2}` — X.683 §9.2, a reference that supplies actuals."""
+    """`Name {Actual1, Actual2}` — X.683 §9.2, a reference that supplies actuals: to a type or a value
+    set, an object, an object set or a class, and with a small letter to a value or an object."""
 
     name: str
     actuals: tuple[object, ...] = ()
@@ -430,9 +442,12 @@ class UserDefinedConstraintNode:
     machine-processable, and X.691 §10.3.3 makes it not PER-visible. So it is RECORDED and
     never consulted by an encoder -- keeping it is what lets a module round-trip through the
     printer without the front-end having silently deleted part of the author's intent.
+
+    `scope` is what a template's dummies in the text stand for, as of a `BracedActual`.
     """
 
     raw: str = ""
+    scope: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -476,9 +491,11 @@ class PreLowered:
     says the actual's tagging environment applies, not the dummy's. So the instantiating
     module lowers each actual and hands it over in this node: `kind` is what the dummy
     stands for, `payload` the lowered thing (an `Asn1Type`, a value, a value set's constraint, or
-    the lowerer's own reading of a class, an object or an object set), `key` its structural
+    the lowerer's own reading of a class, an object or an object set; of an object that a `RefValue` is
+    bound to, its name), `key` its structural
     identity for memoising, and `tag` the actual's own tag as `(class, number, explicit)` resolved
-    in the writer's module.
+    in the writer's module. A type is built where the instance asks for it, since it may lead back to
+    the reference it is an actual of: until then `payload` is None (`Lowerer._built_actual`).
     It exists only inside the front end; nothing prints or parses it.
     """
 
@@ -488,6 +505,14 @@ class PreLowered:
     tag: tuple | None = None
     #: The type reference a type actual was written as (X.680 26.10).
     reference: str | None = None
+    #: The type that governs the dummy of a value, whose values map to the type it is used for (X.680
+    #: C.6.1); no part of what the value is.
+    governor: object = field(default=None, compare=False, hash=False, repr=False)
+    #: A type as its module writes it, and the lowerer that reads it there: what COMPONENTS OF and a
+    #: selection take is what is written (X.680 25.5, 30).
+    written: tuple | None = field(default=None, compare=False, hash=False, repr=False)
+    #: What a type that is not built yet is built with: where a refusal is, and the mode of its tag.
+    unbuilt: tuple | None = field(default=None, compare=False, hash=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -520,6 +545,14 @@ class ComponentNode:
     optional: bool = False
     default: object | None = None
     has_default: bool = False
+
+
+@dataclass(frozen=True)
+class IncludedComponent(ComponentNode):
+    """A component that COMPONENTS OF brought into a list, whose type is read `inside` the bodies that led to it
+    (`lower._Shared.inside`). It exists only inside the front end; nothing prints or parses it."""
+
+    inside: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -603,10 +636,12 @@ class SymbolsFromModule:
     oid: OidValue | None = None
     #: X.680 13.9 AssignedIdentifier as a DefinedValue: `FROM UpperBounds upperBounds`, the
     #: module named by a value assigned its object identifier.
-    defined_value: str | None = None
+    defined_value: object = None  # str | ParameterizedRef | None
     #: `WITH SUCCESSORS` or `WITH DESCENDANTS` (X.680 13.16 f): the module, or the latest at hand of
     #: its later versions or of those beneath it (`lower.denoted`).
     selection: str | None = None
+    #: Those of `symbols` written `Name {}`, each of a parameterized assignment (X.683 9.1).
+    templates: tuple[str, ...] = ()
 
 
 @dataclass
@@ -625,6 +660,8 @@ class ModuleNode:
     #: X.680 Annex E does not list, which a tool warns about and ignores (31.3.2, 54.4). No part of
     #: what the module says to the encodings known here, so of no comparison either.
     ignored: tuple[tuple[int, str], ...] = field(default=(), compare=False)
+    #: Those of `exports` written `Name {}`, each of a parameterized assignment (X.683 9.1).
+    exported_templates: tuple[str, ...] = ()
 
     def type_assignments(self) -> dict[str, object]:
         return {a.name: a.type for a in self.assignments if isinstance(a, TypeAssignment)}

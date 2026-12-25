@@ -41,7 +41,10 @@ class Printer {
     out += "::= BEGIN\n\n";
     if (mod.has_exports) {
       out += "EXPORTS ";
-      join(out, mod.exports, ", ");
+      symbols(out, mod.exports, [&](const S &name) {
+        return std::any_of(mod.exported_templates.begin(), mod.exported_templates.end(),
+                           [&](const S &one) { return one == name; });
+      });
       out += ";\n";
     } else if (!mod.imports.empty()) {
       out += "EXPORTS ALL;\n";
@@ -52,7 +55,9 @@ class Printer {
       for (Node *g : mod.imports) {
         if (!first) out += "\n    ";
         first = false;
-        join(out, g->ss, ", ");
+        symbols(out, g->ss, [&](const S &name) {
+          return std::any_of(g->xs.begin(), g->xs.end(), [&](const Node *one) { return one->a == name; });
+        });
         out += " FROM ";
         out += g->a;
         if (g->p) {
@@ -61,7 +66,7 @@ class Printer {
         }
         if (g->f) {
           out += ' ';
-          out += g->b;
+          out += number(g);
         }
         if (g->g) {
           out += " WITH ";
@@ -97,6 +102,17 @@ class Printer {
   }
 
  private:
+  // `_symbols`: X.680 13.1's SymbolList, those of `templates` with the braces of X.683 9.1.
+  template <class Templates>
+  void symbols(S &out, const V<S> &names, const Templates &templates) {
+    for (std::size_t k = 0; k < names.size(); ++k) {
+      if (k) out += ", ";
+      out += names[k];
+      if (templates(names[k])) out += " {}";
+    }
+  }
+  // `_number`: a number, or the value that is one (X.680 19.1, 20.1, 22.1, 31.2.1, 32.3), or that names a module (13.9).
+  S number(Node *n) { return n->q ? reference(n->q) : S(n->b, m_); }
   void join(S &out, const V<S> &items, std::string_view sep) {
     for (std::size_t k = 0; k < items.size(); ++k) {
       if (k) out += sep;
@@ -111,12 +127,12 @@ class Printer {
       if (arc->f && arc->g) {
         out += arc->a;
         out += '(';
-        out += arc->b;
+        out += number(arc);
         out += ')';
       } else if (arc->f) {
         out += arc->a;
       } else {
-        out += arc->b;
+        out += number(arc);
       }
     }
     out += " }";
@@ -179,6 +195,7 @@ class Printer {
         return out;
       }
       case T::VRef: return S(v->a, m_);
+      case T::ParamRef: return reference(v);
       case T::VChoice: {
         S out(v->a, m_);
         out += " : ";
@@ -196,8 +213,7 @@ class Printer {
       default: return S(m_);
     }
   }
-  // `_reference`: a reference to an object, an object set or a type, or a parameterized one with its actual parameters
-  // (X.683 9.2).
+  // `_reference`: a reference, or a parameterized one with its actual parameters (X.683 9.2).
   S reference(Node *n) {
     S out(m_);
     if (n->g) {
@@ -346,9 +362,9 @@ class Printer {
       if (!first) out += ", ";
       first = false;
       out += nn->a;
-      if (nn->b.empty()) return;  // an item whose number the lowering gives, among some that values give
+      if (nn->b.empty() && !nn->q) return;  // an item whose number the lowering gives, among some that values give
       out += '(';
-      out += nn->b;
+      out += number(nn);
       out += ')';
     };
     for (Node *nn : b->xs) put(nn);
@@ -403,7 +419,7 @@ class Printer {
           out += n->a;
           out += ' ';
         }
-        out += n->b;
+        out += number(n);
         out += ']';
         if (!n->c.empty()) {
           out += ' ';
