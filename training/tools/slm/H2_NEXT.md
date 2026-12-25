@@ -4,8 +4,9 @@
 reproduction steps](H2_RESULTS.md). Neither 12-layer control reached
 the recall gate. Keep four-layer GQA as a reference and test clipping
 and warmup before another mixer sweep. The [fresh staged study](H2_STAGED.md)
-keeps the same control. [SLM-2](../unicode/LOOKUP.md) is complete.
-The next independent build is SLM-3 exact fusion.
+keeps the same control. [SLM-2 and SLM-3](../unicode/LOOKUP.md)
+are complete. SLM-4 replay is next. The [training review](SLM3_EVIDENCE.md)
+adds MPK/GQA challengers and a full-context timing protocol.
 
 ## H2-A0 · recall and decoder state
 
@@ -169,8 +170,8 @@ non-ASCII next-token recall. Recheck R1 and R2 across all five splits.
   Require zero invalid accepted strings across adversarial and split tests.
   A static bitset alone cannot guarantee full contract compliance.
 - **H2-C, retrieval.** Keep SLM-2 eligibility and pricing ahead of search.
-  Test `bcir_ai_q15_topk` against exhaustive legal rows on synthetic sets
-  in SLM-3. Require canonical DER `LookupEnvelope` replay in SLM-4 and
+  SLM-3 checks `bcir_ai_q15_topk` against exhaustive legal rows on
+  synthetic sets. Require canonical DER `LookupEnvelope` replay in SLM-4 and
   a frozen projection in SLM-5. Compare no lookup, exact and shuffled
   lookup at one checkpoint. Reject revoked and mismatched generations.
   Recheck each new UC-9 script and use real Han spaces only at UC-10.

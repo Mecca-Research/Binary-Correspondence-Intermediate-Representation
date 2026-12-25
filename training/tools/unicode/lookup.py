@@ -1,4 +1,4 @@
-"""SLM-2. Plan a lookup against a trusted, immutable catalog and packed sets.
+"""SLM-2 and SLM-3. Plan and execute a lookup against a trusted, immutable catalog and packed sets.
 
 Only LookupRequest comes from the caller. The service owns the index, the
 identity, purpose, clock and available backends. A plan is an explanation,
@@ -7,6 +7,7 @@ never authority to run a previously selected mask.
 
 from __future__ import annotations
 
+import heapq
 from array import array
 from bisect import bisect_left
 from collections.abc import Callable
@@ -159,6 +160,11 @@ class LookupRequest:
     theta: Theta = field(default_factory=Theta.cool)
     admission: sources.Admission | None = None
     want_text: bool = False
+
+    @classmethod
+    def cascade(cls, generation, q, k, **options):
+        """The pinned Track 1 recipe. Explicit breadths still use the ordinary constructor."""
+        return cls(generation, q, k, fusion="cascade", breadth=plan.CASCADE_FANOUT_B, **options)
 
     def __post_init__(self):
         if type(self.k) is not int or type(self.breadth) is not int or self.breadth < 1:
@@ -407,11 +413,65 @@ def explain(index, request, objective=Objective.EXACTNESS, host=Host()):
     return "\n".join([report] + [f"{p.label()} {p.cost.as_dict()}" for p in plans])
 
 
-def _rank(pair, rows, k, backend, check, scans):
-    space, query = pair
+def _distances(pair, rows):
+    """Unsharded integer definition. Never derive row numbers from native shard offsets."""
+    space, vector = pair
     dim = space.provider[2]
     codes = space.codes
-    hits = []
+    for row in range(len(space.ids)) if rows is None else rows:
+        offset = row * dim
+        yield row, sum((q - codes[offset + j]) ** 2 for j, q in enumerate(vector.codes))
+
+
+def _reference(pairs, rows, k):
+    # Sum each pair of distances before top-k, even for a full-repertoire sum.
+    distances = _distances(pairs[0], rows)
+    if len(pairs) == 2:
+        distances = (
+            (i, a + b) for (i, a), (_, b) in zip(distances, _distances(pairs[1], rows), strict=True)
+        )
+    return heapq.nsmallest(k, distances, key=lambda hit: (hit[1], hit[0]))
+
+
+def _native_prefix(pair, start, end, local, take, masked):
+    """Translate exactly once in each direction across the C boundary."""
+    space, vector = pair
+    dim = space.provider[2]
+    mask = tuple(i - start for i in local) if masked else None
+    result = native.q15_topk(
+        array("h", vector.codes),
+        array("h", space.codes[start * dim : end * dim]),
+        rows=end - start,
+        dim=dim,
+        top_k=take,
+        eligible=mask,
+    )
+    if len(result) != take:
+        raise PlanError("short or oversized native shard result")
+    previous = None
+    seen = set()
+    for index, distance in result:
+        if type(index) is not int or not 0 <= index < end - start:
+            raise PlanError("native result outside shard")
+        row = start + index
+        pos = bisect_left(local, row)
+        if pos == len(local) or local[pos] != row or row in seen:
+            raise PlanError("native result outside admitted shard or duplicated")
+        if (
+            type(distance) is not int
+            or not 0 <= distance <= dim * 65534**2
+            or previous is not None
+            and (distance, row) <= previous
+        ):
+            raise PlanError("invalid native distance or order")
+        previous = distance, row
+        seen.add(row)
+        yield row, distance
+
+
+def _prefixes(pair, rows, k, backend, check, scans):
+    space, query = pair
+    dim = space.provider[2]
     for start, end, local in _shards(space, rows):
         if not local and backend != "q8":
             continue
@@ -421,44 +481,59 @@ def _rank(pair, rows, k, backend, check, scans):
             plan.Scan(end - start, len(local), dim, take, rows is not None and backend != "q8")
         )
         if backend == "q8":
-            tensor = native.quantize_q8([x / 32767 for x in codes[start * dim : end * dim]])
+            tensor = native.quantize_q8([x / 32767 for x in space.codes[start * dim : end * dim]])
             scores = native.q8_rows_dot([x / 32767 for x in query.codes], tensor, rows=end - start)
-            hits.extend((row, scores[row - start]) for row in local)
-            continue
-        if backend in ("reference", "both"):
+            for row in local:
+                yield row, scores[row - start]
+        else:
+            yield from _native_prefix(pair, start, end, local, take, rows is not None)
 
-            def distance(row):
-                return sum(
-                    (a - b) ** 2
-                    for a, b in zip(query.codes, codes[row * dim : (row + 1) * dim], strict=True)
+
+def _reference_scans(pair, rows, k, scans):
+    # Account in the same logical storage slices, independently of how the
+    # exhaustive reference computes its answer.
+    space, _ = pair
+    for start, end, local in _shards(space, rows):
+        if local:
+            scans.append(
+                plan.Scan(
+                    end - start, len(local), space.provider[2], min(k, len(local)), rows is not None
                 )
-
-            ranked = sorted(((row, distance(row)) for row in local), key=lambda p: (p[1], p[0]))[
-                :take
-            ]
-        if backend in ("native", "both"):
-            if backend == "both":
-                check()
-            result = native.q15_topk(
-                array("h", query.codes),
-                array("h", codes[start * dim : end * dim]),
-                rows=end - start,
-                dim=dim,
-                top_k=take,
-                eligible=None if rows is None else tuple(row - start for row in local),
             )
-            exact = [(start + i, d) for i, d in result]
-            if (
-                len(exact) != take
-                or len({i for i, _ in exact}) != take
-                or not {i for i, _ in exact}.issubset(local)
-            ):
-                raise PlanError("native result outside admitted shard")
-            if backend == "both" and ranked != exact:
-                raise PlanError("reference and native Q15 disagree")
-            ranked = exact
-        hits.extend(ranked)
-    return sorted(hits, key=lambda p: (-p[1] if backend == "q8" else p[1], p[0]))[:k]
+
+
+def _rank(pair, rows, k, backend, check, scans):
+    if backend == "reference":
+        _reference_scans(pair, rows, k, scans)
+        check()
+        return _reference((pair,), rows, k)
+    # A global top-k row must be in its own shard's top k. Consume each
+    # local prefix once, keeping only k global candidates across all shards.
+    ranked = heapq.nsmallest(
+        max(1, k),  # The public Q8 view still scans an empty selection.
+        _prefixes(pair, rows, k, backend, check, scans),
+        key=lambda p: (-p[1] if backend == "q8" else p[1], p[0]),
+    )
+    if backend == "both":
+        check()
+        if ranked != _reference((pair,), rows, k):
+            raise PlanError("native merge differs from unsharded Q15")
+    return ranked
+
+
+def _sum(pairs, rows, k, chosen, check, scans):
+    n = chosen.selection.admitted
+    if chosen.backend == "reference":
+        for pair in pairs:
+            _reference_scans(pair, rows, min(n, plan.MAX_TOP_K), scans)
+        check()
+        return _reference(pairs, rows, k)
+    # Legality caps this join at MAX_TOP_K eligible rows, even across shards.
+    # Never zip ranked lists here. Their orders can be entirely different.
+    a, b = (dict(_rank(pair, rows, n, chosen.backend, check, scans)) for pair in pairs)
+    if len(a) != n or a.keys() != b.keys():
+        raise PlanError("incomplete sum coverage")
+    return sorted(((i, d + b[i]) for i, d in a.items()), key=lambda p: (p[1], p[0]))[:k]
 
 
 def run(index, request, objective=Objective.EXACTNESS, host=Host()):
@@ -478,9 +553,7 @@ def run(index, request, objective=Objective.EXACTNESS, host=Host()):
     if not k and chosen.backend != "q8":
         ranked = []
     elif request.fusion == "sum":
-        n = chosen.selection.admitted
-        a, b = (dict(_rank(pair, rows, n, chosen.backend, check, scans)) for pair in pairs)
-        ranked = sorted(((i, d + b[i]) for i, d in a.items()), key=lambda p: (p[1], p[0]))[:k]
+        ranked = _sum(pairs, rows, k, chosen, check, scans)
     elif request.fusion == "cascade":
         first = _rank(pairs[0], rows, request.breadth * k, chosen.backend, check, scans)
         ranked = _rank(

@@ -1001,6 +1001,7 @@ MAX_PATTERNS = 65536
 MAX_DIMENSION = 4096
 MAX_TOP_K = 1024
 MAX_Q8_VALUES = 1 << 26
+CASCADE_FANOUT_B = 8  # Track 1 recipe, pinned in TRAINING_LANGREF §7.1
 
 
 @dataclass(frozen=True)

@@ -45,7 +45,7 @@ from bcir.hosted.training.unicode_idna import (
     punycode_encode,
 )
 from db import analytics, engine, relational, retrieval
-from unicode import lookup_checks
+from unicode import fusion_checks, lookup_checks
 
 catalog = blocks.catalog
 
@@ -2931,6 +2931,7 @@ CHECKS = {
     "slm-1": check_slm1,
     "legality": lookup_checks.legality,
     "pricing": lookup_checks.pricing,
+    "fusion": fusion_checks.fusion,
     "langref": check_langref,
 }
 

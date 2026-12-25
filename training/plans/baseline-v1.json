@@ -83,10 +83,70 @@
         "STARTUP": "reference/reference"
       }
     },
+    "protected-cascade": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "protected-sum": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
     "q8-crossover": {
       "every backend": {
         "EXACTNESS": "native/native",
         "FOOTPRINT": "native/native",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sharded-cascade": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
         "LATENCY": "native/native",
         "STARTUP": "reference/reference"
       },
@@ -128,6 +188,46 @@
         "EXACTNESS": "reference/reference",
         "FOOTPRINT": "reference/reference",
         "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sum-limit": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sum-over-limit": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
         "STARTUP": "reference/reference"
       },
       "no compiled kernel": {

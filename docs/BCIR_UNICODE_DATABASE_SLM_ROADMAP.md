@@ -158,7 +158,7 @@ run offline; no crawler, model weights or new service is needed.
 
 ### Database delivery tracker
 
-This table sets the order across roadmaps as of 2026-12-20. SLM-1 runs
+This table sets the order across roadmaps as of 2026-12-25. SLM-1 runs
 independently on the frozen Latin generation. SLM-6 and SLM-7 keep their
 own dependencies. After each build, record the closing evidence in its row,
 move the single **next** marker forward and name that slice in the PR.
@@ -171,8 +171,8 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 |---|---|---|
 | Data foundation extension | complete | [Registry contract](../training/TRAINING_LANGREF.md#source-registry) verified against a real catalog. The [fault sweep](../tools/testing/faults/database-sources.json) caught all 16 injected defects. The canonical fixture generation starts with `74f74a7005ddb690`. |
 | SLM-2 | complete | [LookupRequest](../training/tools/unicode/LOOKUP.md) rechecks source eligibility through delivery. Six isolated rules, 168 pinned choices and 14 injected defects cover legality and pricing. |
-| SLM-3 | next | Prove exact sharded Q15 fusion around 65,536 rows on synthetic data. |
-| SLM-4 | queued | Replay DER LookupEnvelope with source, policy and catalog pins. Reject a substituted pin and noncanonical output. |
+| SLM-3 | complete | [Exact Q15 merge, cascade and sum](../training/tools/unicode/LOOKUP.md#exact-shard-fusion) agree with exhaustive rankings in 2,688 small cases and 68 boundary cases. Nine injected defects caught. |
+| SLM-4 | next | Replay DER LookupEnvelope with source, policy and catalog pins. Reject a substituted pin and noncanonical output. |
 | Initial offline RAG | queued | Cite exact spans from a file, download and saved web snapshot. Change a fact with fixed weights. Deny revoked sources and abstain without eligible evidence. |
 | UC-9 | queued | Add scripts individually. Measure segmentation, join coverage and retrieval drift against the frozen control. |
 | SLM-5 | queued | Compare a frozen Q8 query projection against the exact reference on admitted rows. |
@@ -194,8 +194,12 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**SLM-3 is next.** Prove exact Q15 shard merges, cascade and sum at the
-65,536-row boundary. Keep DER replay in SLM-4. The
+**SLM-4 is next.** Replay the ranked IDs, costs and permission checks
+from canonical DER, including after input substitution or revocation.
+The [training review](../training/tools/slm/SLM3_EVIDENCE.md) puts
+MPK with eight-head, two-group GQA beside the control for a paired test.
+Score order and passkeys by distance before selecting a cache layout.
+The
 [staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
 characters. Keep four-layer GQA as the recall baseline. No fresh
 skeleton or primary-weight mean cleared 80%.

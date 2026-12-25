@@ -285,7 +285,9 @@ def pricing(directory):
             any("cold-kernel" in d and "LATENCY" in d for d in moved(model)),
             "baseline missed temperature change",
         )
-    print("SLM-2 pricing passed exact call counts and 168 pinned decisions")
+    count = len(stored["lookup"]) * len(baseline.AVAILABILITY) * len(l.Objective) * 2
+    require(count == 288, "missing lookup profiles")
+    print(f"Lookup pricing passed exact call counts and {count} pinned decisions")
 
 
 def database(catalog, loaded, native_ok):

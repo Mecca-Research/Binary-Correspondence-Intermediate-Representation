@@ -1,4 +1,4 @@
-# SLM-2 · Lookup eligibility and pricing
+# SLM-2 and SLM-3 · Lookup eligibility, pricing and exact fusion
 
 [The API](lookup.py) uses the [training planner](../plan.py) and the
 [database registry](../db/sources.py). Keep a single verified snapshot
@@ -79,6 +79,45 @@ sum over every admitted row. Ties always use the original row number.
   axes stay unchanged. The default hot compute factor is 396. A pressure
   cannot legalize a refused plan or create a charge on a zero axis.
 
+## Exact shard fusion
+
+Use `LookupRequest.cascade(generation, q, k)` for the Track 1 breadth of
+8. The ordinary constructor retains its original breadth of 1. For sum,
+use `LookupRequest(generation, q, k, fusion="sum")`. Both require the same
+ordered row IDs and corpus across spaces. The dimensions, quantized
+query, provider and shard boundaries may differ. Let E be the eligible
+global rows. Rank by the pair (squared integer distance, global row).
+
+1. For every nonempty shard, the native path subtracts the shard base
+   from the admitted IDs, asks `bcir_ai_q15_topk` for at most the local
+   eligible count and adds the base back once. It validates count,
+   bounds, membership, uniqueness, integer range and order. A row outside
+   its local top k already has k better rows globally. A heap can therefore
+   consume one local prefix at a time with O(k) retained global hits.
+2. **Cascade** keeps the global top min(bk, |E|) by A. It partitions
+   exactly those IDs on B's grid and returns the best k by B's distance.
+   Reject bk above 1,024 before any call. A has no vote in B's tie order.
+3. **Sum** adds both distances for each eligible ID before truncation.
+   With distances A = (0, 25, 100) and B = (100, 25, 0), row 1 wins
+   despite losing both individual top-1s. The native and differential
+   paths join complete lists by ID. They refuse |E| above 1,024 even
+   across many small shards. The reference streams the whole sum and
+   can handle larger eligible sets. A sum retains the two spaces' raw
+   units. Its scale depends on both dimensions and quantizers.
+
+The reference visits the original packed rows directly. Its scan ledger
+uses logical storage slices for pricing. The differential path compares
+each merged ranking to that unsharded computation. An independent
+[sorted oracle](fusion_checks.py) checks final answers from unpacked
+vectors on all legal paths. It covers all 64 masks × 7 k values × 6
+request variants, 68 cases at 65,535/65,536/65,537/131,073 rows, maximum
+dimension and code endpoints, malformed kernel output and access revoked
+between passes. The boundary cases include a denied perfect match, tied
+rows across the split, empty shards, unequal grids and the 1,024/1,025
+sum cutoff. [Nine injected defects](../../../tools/testing/faults/training-lookup-fusion.json)
+exercise mask loss, offsets, ties, breadth, survivors, both sum errors,
+the differential and revocation. The fusion group requires native support.
+
 ## Reproduce
 
 ```bash
@@ -87,19 +126,21 @@ python3 training/tools/catalog.py
 python3 training/tools/plan_baseline.py --compare
 python3 training/tools/unicode/verify_unicode.py --group legality
 python3 training/tools/unicode/verify_unicode.py --group pricing
+python3 training/tools/unicode/verify_unicode.py --group fusion
 python3 training/tools/verify_database.py --require-native
 python3 tools/testing/red_sweep.py --faults tools/testing/faults/training-lookup-legality.json
 python3 tools/testing/red_sweep.py --faults tools/testing/faults/training-lookup-pricing.json
+python3 tools/testing/red_sweep.py --faults tools/testing/faults/training-lookup-fusion.json
 ```
 
 The [baseline](../../plans/baseline-v1.json) records `cool/hot` winners for
-[seven requests](lookup_examples.py), four objectives and three host
-profiles. Halving Q8 cost moves the Q8-only compiled host from reference
+[twelve requests](lookup_examples.py), four objectives and three host
+profiles (288 choices including both environments). Halving Q8 cost moves the Q8-only compiled host from reference
 to Q8 on the 32 × 3,000 fixture. Dropping the thermal term changes the
 cold-kernel fixture's hot winner. Both changes are detected.
 
-**SLM-3 is next.** Prove global merge and fusion parity against an
-independent exhaustive scan at 65,535, 65,536 and 65,537 rows, including
-ties across shard boundaries. The small synthetic checks here establish
-call counts and eligibility. DER replay, live networking, model projections
-and hardware tuning remain separate work.
+**SLM-4 is next.** Bind the ordered spaces, generation, source receipt,
+predicate, mask, fusion rule and breadth, candidate verdicts, quoted
+and realized scans and ranked results into a replayable DER envelope.
+Replay must recheck authority before releasing any row. UC-10 still owns
+persistent Han shards. Model projections and hardware tuning remain separate.

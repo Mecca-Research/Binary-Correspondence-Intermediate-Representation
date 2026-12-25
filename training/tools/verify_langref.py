@@ -553,6 +553,7 @@ def check_constants(report: Report, text: str, catalog, plan, embed) -> None:
         ("ORDERED_INDEX_SHARE", catalog.ORDERED_INDEX_SHARE),
         ("SORTED_SCAN_SHARE", catalog.SORTED_SCAN_SHARE),
         ("MAX_JOINT_CELLS", plan.MAX_JOINT_CELLS),
+        ("CASCADE_FANOUT_B", plan.CASCADE_FANOUT_B),
         ("MAX_INDEXABLE_ROWS", catalog.MAX_INDEXABLE_ROWS),
         ("Q15_SCALE", embed.Q15_SCALE),
         ("NUMERIC_NULL", catalog.NUMERIC_NULL),

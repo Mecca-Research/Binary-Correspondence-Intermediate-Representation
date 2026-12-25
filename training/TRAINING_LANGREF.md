@@ -499,6 +499,16 @@ returns zero rows. Revalidate before each score and before releasing IDs,
 distances or text. A retrieval grant alone cannot authorize training.
 [SLM-2](tools/unicode/LOOKUP.md) defines the request and price examples.
 
+SLM-3 pins `CASCADE_FANOUT_B` at **8** for the Track 1 recipe.
+`LookupRequest.cascade` selects the first min(8k, eligible) rows by
+(A distance, global row), then the first k survivors by (B distance,
+global row). The low-level constructor still accepts an explicit breadth
+and defaults to 1. The kernel ceiling bounds the requested product even
+if fewer rows qualify. Sum requires all eligible distances from both
+spaces and joins by global row. Native and differential sum stop at
+1,024 eligible rows. The exhaustive reference can sum larger sets.
+See [execution and tests](tools/unicode/LOOKUP.md#exact-shard-fusion).
+
 No amount of speed makes the Q8 view legal for a request that asked for the exact
 ranking. That is `accuracy`, and it is a legality question first and a priced axis
 second.

@@ -1,9 +1,9 @@
 # Constructing a small language model within BCIR — roadmap
 
-> **2026-12-22 · SLM-1–13 roadmap.** Two UC-8b studies tested feature
+> **2026-12-25 · SLM-1–13 roadmap.** Two UC-8b studies tested feature
 > inputs. The [H2 recall results and next training step](tools/slm/H2_NEXT.md)
-> keep four-layer GQA as the control. [SLM-2](tools/unicode/LOOKUP.md)
-> is complete. SLM-3 is next.
+> keep four-layer GQA as the control. [SLM-2 and SLM-3](tools/unicode/LOOKUP.md)
+> are complete. SLM-4 is next.
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
 > and the boundary between learned proposals and verification still apply.
@@ -343,9 +343,10 @@ cascade(b):  F(Q) = TopK_B( TopK_A(E, min(b·k, |E|)),  k )
 sum:         F(Q) = first k of E under ( d_A(i) + d_B(i),  i )
 ```
 
-`cascade(b)` is a second kernel call whose mask is the indicator of the first
-result; `b` is a positive
-integer fixed by the request. A production default still needs a registered pin. The first stage ranks by
+`cascade(b)` masks the second pass to the first pass's global survivors.
+The request fixes a positive integer breadth. The registered Track 1 recipe
+`LookupRequest.cascade` pins b = 8. The direct constructor preserves b = 1
+when omitted. The first stage ranks by
 `(d_A, i)`. The second reranks just those survivors by `(d_B, i)`. `sum` is exact integer
 arithmetic in mixed units (the two spaces have different dimensions) and says
 so; its native form needs every `d_B(i)` for `i ∈ E`, so it is legal on the
@@ -830,23 +831,18 @@ for the offline RAG trial, UC-9 and SLM-5.
 
 ### SLM-3 — exact fusion: shards, cascade, sum
 
-The exact merge across the shards UC-10 stores (UC-10 owns the sharding of
-sets above `BCIR_AI_MAX_PATTERNS`, their ids-in-order binding and the
-storage-side offset RED; this slice owns the merge and its parity), `cascade(b)`
-and `sum`, on both backends, with `b` registered in
-`verify_langref.check_constants`.
+**Complete on synthetic sets.** [SLM-3](tools/unicode/LOOKUP.md#exact-shard-fusion)
+merges native shard prefixes by integer distance and global row. It
+repartitions cascade survivors on the second grid and joins sum by ID.
+The differential checks each merged order against the unsharded scan.
+`verify_langref.check_constants` pins the Track 1 breadth.
 
-*Payoff:* a whole-repertoire ranking through a kernel bounded at 65536 rows,
-bit-identical to an unbounded one; two spaces composed without a learned
-weight.
-*Gate:* check group `fusion` — native sharded == reference unsharded on
-`(row, distance)` pairs for `N > 65536` (synthetic shards) and `N ≤ 65536`;
-`cascade(b)` equals the reference two-stage order; `sum` equals the reference
-integer order; a masked-out row never appears in any shard's result.
-*RED:* drop the mask from one shard's call — a masked-out row appears;
-offset one shard's indices by the wrong base — the parity fails on the first
-cross-shard pair. *Depends on:* SLM-2 (synthetic sets suffice; UC-10 supplies
-the real two spaces).
+The [fusion group](tools/unicode/fusion_checks.py) checks all 2,688
+small mask/k/ordering combinations and 68 boundary cases against a
+separate full sort. Nine injected faults include dropping a shard mask
+and translating an offset incorrectly. Revoke between passes after a
+successful protected read and require no second call. UC-10 still owns
+the persistent shard format, ID binding and real Han providers.
 
 ### SLM-4 — the `LookupEnvelope`, DER out, BER in, replayed
 
@@ -860,7 +856,7 @@ decode; a BER encoding decodes and replays; replay on a second build directory
 reproduces the selected plan and every candidate verdict; R24 static rules
 pass on the module. *RED:* flip the `legal` bit of one candidate in the DER —
 replay fails naming that candidate; reorder two components — the canonical
-re-encode differs. *Depends on:* SLM-2.
+re-encode differs. *Depends on:* SLM-2 and SLM-3.
 
 ### SLM-5 — the frozen query projection and the L0 witness
 
@@ -1090,8 +1086,10 @@ separate controls. GQA at 4 × 128 retained 61.76% recall. The best
 four-layer H1 reached 71.67% two-choice homoglyph accuracy, below
 the 80% target. Keep the four-layer GQA reference. Test clipping and
 warmup before another ratio sweep. The [staged follow-up](tools/slm/H2_STAGED.md)
-crossed category loss and zeroing on 96 new characters. SLM-3 is next
-for exact shard and fusion parity. Leave the 50M and stable runtime
+crossed category loss and zeroing on 96 new characters. The
+[December training review](tools/slm/SLM3_EVIDENCE.md) selects paired
+MPK/GQA tests and separates real decode from cache timing. SLM-4 replay
+comes before fixed-weight retrieval comparisons. Leave the 50M and stable runtime
 decisions open. Keep H2-B with deferred
 kernel work. H2-C follows the individual legality, replay and verification
 gates. H2-D needs SLM-12 and the SLM-13 decision before stable promotion.

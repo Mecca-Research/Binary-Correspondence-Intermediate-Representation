@@ -66,7 +66,18 @@ def decisions(availability, model=l.plan.DEFAULT_MODEL):
         index, req, _ = protected(Path(root))
         empty = replace(index, authority=replace(index.authority, user="outside"))
         denied = replace(req, admission=replace(req.admission, user="outside", rows=()))
+        fused = replace(index, spaces=(*index.spaces, replace(index.spaces[0], name="B")))
+        pair = (*req.q, ("B", req.q[0][1]))
+        many, both = example(17, 65, 4, "cascade")
         cases = {
+            "sharded-cascade": (many, l.LookupRequest.cascade(both.generation, both.q, 2)),
+            "sum-limit": example(1024, 2, 511, "sum"),
+            "sum-over-limit": example(1025, 2, 511, "sum"),
+            "protected-cascade": (
+                fused,
+                l.LookupRequest.cascade(req.generation, pair, 1, admission=req.admission),
+            ),
+            "protected-sum": (fused, replace(req, q=pair, fusion="sum")),
             "cold-kernel": example(),
             "q8-crossover": example(32, 3000),
             "shards": example(11, 127, 4),

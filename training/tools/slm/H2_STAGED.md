@@ -56,7 +56,7 @@ Next, retain staged GQA with the category term and original input as
 the control. Compare the margin-only zeroed configuration with identical
 character exposure on a wider script-balanced holdout. Check next-byte
 prediction and final label accuracy separately. Keep clipping and warmup
-calibration on the recall track, and prove SLM-3 fusion before attaching
+calibration on the recall track, and require SLM-4 replay before attaching
 retrieval. Defer hardware work and promotion.
 
 ## Reproduce
