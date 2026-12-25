@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 17:50 UTC: stage 1 and K1 (key-value shapes) are finished, and stage 2 (the three-way mix at 13.3M) is
+Status at 2026-12-25 21:43 UTC: stage 1 and K1 (key-value shapes) are finished, and stage 2 (the three-way mix at 13.3M) is
 running; its tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -219,3 +219,26 @@ restart costs at most that much. A2 is left out of L2 to save host time.
 | arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | MGWG | 0.0005 | 101 | 13,213,988 | 0.508 | 100.0 | 95.8 | 89.8 | 58.2 | 69.9 | 82.3 | 100.0 | 99.9 | 100.0 | 6.3 | 87.1 | 10120 |
+| MGWG | 0.001 | 101 | 13,213,988 | 0.497 | 100.0 | 95.9 | 87.8 | 56.2 | 67.4 | 76.2 | 100.0 | 100.0 | 99.9 | 6.0 | 70.8 | 9829 |
+
+## A6: MPK with 32 slots beside one-group attention (asked for 2026-12-25)
+
+A6 is our reading of an arm from a Gemini run, A6_MPK32_WideGQA, whose exact shape was not shared: MPK with
+32 slots alternating with GQA that keeps one key-value group, the MLP widened to B0's non-embedding count.
+Its 4K decode memory here is 6.19 MiB, 25.8% of B0's 24.0 MiB, which is the -74.2% the Gemini run reported,
+so the cache shape matches. It runs at 4.4M on recall (R1, lr 5e-4, 3 seeds) and language (L1, two rates
+on seed 101 then 3 seeds) beside K1's pick, K1mh11h8 (8 heads, 2 groups, 6.10 MiB). B0 and MH11 rows come
+from stage 1. This engine has no cached-decode path, so decode speed is not measured here.
+
+
+
+### R1
+
+| arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A6 | 0.0005 | 101,202,303 | 4,418,020 | 1.063 ± 0.074 | 100.0 | 75.3 ± 0.7 | 52.4 ± 0.5 | 19.5 ± 0.2 | 36.8 ± 0.9 | 24.7 ± 1.4 | 100.0 | 99.9 ± 0.1 | 100.0 | 6.3 ± 0.0 | 86.1 ± 6.3 | 11702 ± 1186 |
+
+### L1 (test BPB at the end; dev BPB chose the rate)
+
+| arm | lr | seeds | non-emb | dev BPB | test BPB | test BCIR docs | test GPT Data | tok/s | 4K state MiB |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
