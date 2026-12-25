@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 03:29 UTC: stage 1 is running (25 runs finished); this page's result tables are regenerated as
+Status at 2026-12-25 04:38 UTC: stage 1 is running (27 runs finished); this page's result tables are regenerated as
 runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -97,7 +97,7 @@ gets one more point above it. Accuracies in %.
 | MH11 | 0.004 | 101 | 4,421,092 | 1.4525 | 1.8784 | 1.9245 | 1.8731 | 11087 | 12.097 |
 | WG11 | 0.001 | 101 | 4,417,024 | 1.4499 | 1.8751 | 1.9217 | 1.8698 | 15151 | 12.001 |
 | WG11 | 0.002 | 101 | 4,417,024 | 1.4224 | 1.8527 | 1.8842 | 1.8491 | 14879 | 12.001 |
-| WG11 | 0.004 | 101 | 4,417,024 | 1.4183 | 1.8067 | 1.8709 | 1.7995 | 13214 | 12.001 |
+| WG11 | 0.004 | 101,202,303 | 4,417,024 | 1.4085 ± 0.0086 | 1.7879 ± 0.0175 | 1.8569 ± 0.0138 | 1.7801 ± 0.0179 | 11268 ± 1732 | 12.001 |
 | WG11 | 0.008 | 101 | 4,417,024 | 1.4741 | 1.9076 | 1.9403 | 1.9039 | 12077 | 12.001 |
 
 ## Key-value track K1 (cache shapes)
