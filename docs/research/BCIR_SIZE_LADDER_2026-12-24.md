@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 12:15 UTC: stage 1 is finished (35 runs) and K1 (key-value shapes) is running; the K1 tables are
+Status at 2026-12-25 13:10 UTC: stage 1 is finished (35 runs) and K1 (key-value shapes) is running; the K1 tables are
 regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
@@ -166,4 +166,19 @@ tok/s after that point comes from the new host.
 
 | arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| K1mggm | 0.0005 | 101 | 4,421,092 | 1.021 | 100.0 | 75.4 | 52.9 | 20.0 | 37.9 | 26.0 | 100.0 | 100.0 | 100.0 | 6.3 | 93.1 | 17602 |
 | K1mh11g4 | 0.0005 | 101,202,303 | 4,396,516 | 1.046 ± 0.076 | 100.0 | 75.3 ± 0.8 | 53.1 ± 0.7 | 17.6 ± 0.5 | 36.5 ± 1.1 | 25.8 ± 0.2 | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 | 6.3 ± 0.1 | 83.6 ± 10.4 | 17227 ± 716 |
+
+## Stage 2: the three-way mix at 13.3M (asked for 2026-12-25)
+
+Stage 1 pointed to a split of work: GQA for long-range lookup, the wedge head for language and multi-key
+structure, MPK slots for exact binding. MGWG tests that split as one model: MPK, GQA, wedge, GQA tiled over
+8 layers (2 MPK, 4 GQA, 2 wedge), so half its layers are GQA as in MH11 and WG11. It runs against B0, MH11
+and WG11 at R2 (recall, 60M tokens) and L2 (language, d 384, 8 layers, 13.3M non-embedding, 60M tokens,
+about 2.5 passes of the curated mix with each later pass in a fresh seeded order), every arm's MLP matched
+to B0's count within 0.5%. Two learning rates per arm on seed 101 (the stage 1 best and half of it; for
+MGWG, MH11's and WG11's bests), one more above if the best is the top point, then seeds 202 and 303. Runs
+checkpoint every 20 minutes and a resumed run repeats the uninterrupted one bit for bit, so a container
+restart costs at most that much. A2 is left out of L2 to save host time.
+
+Queued: it starts when K1 ends.
