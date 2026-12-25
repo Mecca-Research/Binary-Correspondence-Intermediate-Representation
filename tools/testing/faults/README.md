@@ -25,6 +25,8 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | Table | Gate | Faults |
 |---|---|---|
 | `unicode-native.json` | `training/tools/unicode/verify_native.py --probe` after `python3 training/tools/unicode/native_build.py` | Rebuild C and C++ for each mutation of field selection, composition, grapheme breaks, folding, merge rank and pair ties. Reuse only the immutable input data. |
+| `training-lookup-legality.json` | `training/tools/unicode/verify_unicode.py --group legality` | six SLM-2 refusal rules, protected masks and revocation |
+| `training-lookup-pricing.json` | `training/tools/unicode/verify_unicode.py --group pricing` | Q8 crossover, hot factors, per-shard rounding and second pass |
 | `training-slm.json` | `training/tools/unicode/verify_unicode.py --group slm-1` | scalar alignment, normalization spans, receipt checks and feature reduction |
 | `training-langref.json` | `training/tools/verify_langref.py` | the document drifting from the code, and the code from the document |
 | `database-sources.json` | `training/tools/verify_database.py --sources-only` | source identity, expiry, revocation, receipt integrity, admission and the next build |
