@@ -118,6 +118,10 @@ ARMS: dict[str, dict] = {
     # Three-way mix (2026-12-25, after stage 1): half the layers GQA as in MH11 and WG11, the other
     # half split between MPK slots (binding) and the wedge head (multi-key structure), MPK first.
     "MGWG": dict(pattern=("mpk", "gqa", "wedge", "gqa")),
+    # A6 (2026-12-25): our reading of a Gemini arm, A6_MPK32_WideGQA. MPK with 32 slots alternating
+    # with GQA that keeps one key-value group, the MLP widened to B0's count. Its quoted 4K cache, 25.8%
+    # of attention's, fits half the layers holding a one-group cache; the exact Gemini shape is unknown.
+    "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
 }
 
 

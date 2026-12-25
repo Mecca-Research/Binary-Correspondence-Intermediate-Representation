@@ -85,6 +85,10 @@ ARMS: dict[str, dict] = {
     # Three-way mix (2026-12-25, after stage 1): half the layers GQA as in MH11 and WG11, the other
     # half split between MPK slots (binding) and the wedge head (language), MPK first.
     "MGWG": dict(pattern=("mpk", "gqa", "wedge", "gqa")),
+    # A6 (2026-12-25): our reading of a Gemini arm, A6_MPK32_WideGQA: MPK with 32 slots alternating
+    # with one-key-value-group GQA. K1mh11h8: K1's pick at R1, MPK beside GQA with 8 heads, 2 groups.
+    "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
+    "K1mh11h8": dict(pattern=("mpk", "gqa"), heads=8, kv=2),
 }
 
 
@@ -99,11 +103,13 @@ def make_spec(
 ) -> MixerExtSpec:
     a = ARMS[arm]
     mixers = arm_mixers(arm)
+    heads = a.get("heads", H)
+    kv = a.get("kv", KV)
     return MixerExtSpec(
         vocab=VOCAB,
         width=D,
-        heads=H,
-        kvheads=KV,
+        heads=heads,
+        kvheads=heads if kv == -1 else kv,
         layers=len(mixers),
         ff=ff,
         batch=batch,
