@@ -1,0 +1,843 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x681:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x681:test_a_field_an_object_leaves_out_has_its_default_there",
+  "bcir.tests.test_asn1_x681:test_a_set_has_the_objects_its_notation_gives_it",
+  "bcir.tests.test_asn1_x681:test_an_object_has_a_recursive_type_under_any_name",
+  "bcir.tests.test_asn1_x681:test_a_table_is_whole_whichever_type_is_read_first",
+  "bcir.tests.test_asn1_x681:test_a_table_has_a_row_for_each_object_its_links_lead_to",
+  "bcir.tests.test_asn1_x681:test_a_field_whose_type_is_a_column_takes_values_in_both",
+  "bcir.tests.test_asn1_x681:test_an_instance_of_a_class_is_the_sequence_the_standard_says",
+  "bcir.tests.test_asn1_x681:test_a_value_set_from_objects_is_no_constraint_an_encoding_sees",
+  "bcir.tests.test_asn1_x681:test_modules_say_one_thing_in_any_order",
+  "bcir.tests.test_asn1_x681:test_the_checker_holds_a_value_to_its_column",
+  "bcir.tests.test_asn1_x681:test_the_generator_draws_from_the_columns",
+  "bcir.tests.test_asn1_x681:test_a_table_answers_for_a_value_set_as_for_its_values",
+  "bcir.tests.test_asn1_x681:test_a_dummy_handed_on_means_what_it_does_where_it_is_written",
+  "bcir.tests.test_asn1_x681:test_what_is_not_at_hand_is_missed_where_it_is_needed",
+  "bcir.tests.test_asn1_x681:test_modules_that_are_none_are_refused_in_any_order"
+ ],
+ "faults": [
+  {
+   "label": "OB-1 a class whose name has a lower-case letter",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if any(c.islower() for c in name):\n            raise Asn1SemanticError(\n                f\"class {name}: a class's",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"class {name}: a class's"
+  },
+  {
+   "label": "OB-2 two definitions alike are one class",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if held.cls.identity != cls.identity:\n",
+   "new": "    if held.cls.fields.keys() != cls.fields.keys():\n"
+  },
+  {
+   "label": "OB-3 two fields of one name",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(fields) < len(made.fields):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-4 a UNIQUE field with a DEFAULT",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if unique:\n                raise self.error(f\"{name} is UNIQUE",
+   "new": "            if False:\n                raise self.error(f\"{name} is UNIQUE"
+  },
+  {
+   "label": "OB-5 a type field that is UNIQUE",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at_word(\"UNIQUE\"):\n            raise self.error(\"UNIQUE is said",
+   "new": "        if self.accept(\"reserved\", \"UNIQUE\") and False:\n            raise self.error(\"UNIQUE is said"
+  },
+  {
+   "label": "OB-6 a value field that says no type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if not a_set:\n                raise self.error(f\"the value field {name} has no type (X.681 9.6)\", token)\n",
+   "new": ""
+  },
+  {
+   "label": "OB-7 a value field that is OPTIONAL though its type is not left out with it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if named.optional and not f.optional:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "OB-8 a value field with a DEFAULT whose type has none",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if f.has_default and not named.has_default:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "OB-9 a value field of the type a value field has",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if named is None or named.kind != \"type\":\n",
+   "new": "    if named is None:\n"
+  },
+  {
+   "label": "OB-10 a type field through a set of objects",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        holder = _governor_class(holder, step) if step and step.kind == \"object\" else None\n",
+   "new": "        holder = _governor_class(holder, step) if step and step.governor else None\n"
+  },
+  {
+   "label": "OB-11 a class with no finite object",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            _hold_finite(cls)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OB-12 a field whose DEFAULT is not of its type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not f.has_default:\n                continue\n            if f.kind == \"type\":\n",
+   "new": "            if f.name:\n                continue\n            if f.kind == \"type\":\n"
+  },
+  {
+   "label": "OB-13 a DEFAULT that is not of the DEFAULT of its type field",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._read_as(f, f.default, kind, where)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "OB-14 a field of a type that holds the open type of a field",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if f.type is not None and _has_field_type(self._fixed_type(cls, f)):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "OB-15 a syntax not held to its rules",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            problem = violation(cls.fields, cls.syntax) if cls.syntax else None\n",
+   "new": "            problem = None\n"
+  },
+  {
+   "label": "OB-16 a syntax without one of the fields",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        if name not in named:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-17 a syntax with a field twice",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        if named.count(name) > 1:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-18 a syntax with a field the class has not",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        if name not in fields:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-19 an optional group of words alone",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        if not any(isinstance(item, list) or is_field(item) for item in group):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-20 two settings that could be either field's",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "    return \"type\" not in kinds or kinds <= {\"type\", \"value\"}\n",
+   "new": "    return False\n"
+  },
+  {
+   "label": "OB-21 a type and an object told apart by nothing",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "    return \"type\" not in kinds or kinds <= {\"type\", \"value\"}\n",
+   "new": "    return True\n"
+  },
+  {
+   "label": "OB-22 a group that begins with a word before a setting",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        if words and next_settings:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-23 one word for a group and for what follows it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        again = next((word for word in words if word in rest), None)\n",
+   "new": "        again = None\n"
+  },
+  {
+   "label": "OB-24 what follows a group inside a group",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        found = _ambiguity(fields, group, rest)\n",
+   "new": "        found = _ambiguity(fields, group, [])\n"
+  },
+  {
+   "label": "OB-25 what follows a list whose rest may be absent",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "    return found + follow if absent else found\n",
+   "new": "    return found\n"
+  },
+  {
+   "label": "OB-26 a group present only for a word",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return word not in follow and any(\n            self._starts(fields[item].kind) for item in begin if is_field(item)\n        )\n",
+   "new": "        return False\n"
+  },
+  {
+   "label": "OB-27 a word of the syntax read as a type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return word not in follow and any(\n",
+   "new": "        return any(\n"
+  },
+  {
+   "label": "OB-28 a group with words and no setting",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                    if len(settings) == before:\n",
+   "new": "                    if False:\n"
+  },
+  {
+   "label": "OB-29 a setting of a set begun by a name",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if kind in (\"value-set\", \"object-set\"):\n            return braced\n",
+   "new": "        if kind in (\"value-set\", \"object-set\"):\n            return True\n"
+  },
+  {
+   "label": "OB-30 an object defined by itself",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if step in defining:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-31 instances without end",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
+   "new": "        if instance and len(defining) >= _MAX_INSTANCE_DEPTH:\n"
+  },
+  {
+   "label": "OB-32 an object of another class under a class's name",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _of_class(held, cls, label, \"X.681 11.3\")\n",
+   "new": "        return held\n"
+  },
+  {
+   "label": "OB-33 an object without a field it must have",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif not f.optional:\n                raise Asn1SemanticError(\n                    f\"{label}: {f.name} is not set",
+   "new": "            elif False:\n                raise Asn1SemanticError(\n                    f\"{label}: {f.name} is not set"
+  },
+  {
+   "label": "OB-34 an object without its class's DEFAULT",
+   "expects": "test_a_field_an_object_leaves_out_has_its_default_there",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif f.has_default:\n                obj.settings[f.name] = (f.default, cls.home)\n",
+   "new": "            elif f.has_default:\n                pass\n"
+  },
+  {
+   "label": "OB-35 an object told from another by its name",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        obj.key = _digest(\"\\n\".join(content))\n",
+   "new": "        obj.key = _digest(name)\n"
+  },
+  {
+   "label": "OB-36 a value set though its type field is not",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            owner._hold_taken(node, where)\n            raise Asn1SemanticError(\n",
+   "new": "            owner._hold_taken(node, where)\n            return _INTEGER\n            raise Asn1SemanticError(\n"
+  },
+  {
+   "label": "OB-37 an object without its type where that is another name for a recursive one",
+   "expects": "test_an_object_has_a_recursive_type_under_any_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            cell = self._followed(cell)  # a name for a recursive type is a reference to it for good\n",
+   "new": ""
+  },
+  {
+   "label": "OB-38 a field left out by information that is not alone",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not (alone or _takes_values(node)) or node is f.default or not (f.optional or f.has_default):\n",
+   "new": "    if node is f.default or not (f.optional or f.has_default):\n"
+  },
+  {
+   "label": "OB-39 a field that must be set left out by information there is none of",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not (alone or _takes_values(node)) or node is f.default or not (f.optional or f.has_default):\n",
+   "new": "    if not (alone or _takes_values(node)) or node is f.default:\n"
+  },
+  {
+   "label": "OB-40 an identifier two objects of a set have",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        _hold_identifiers(cls, objects.values(), label)\n",
+   "new": ""
+  },
+  {
+   "label": "OB-41 an element of another class",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    _of_class(held, cls, label, \"X.681 12.10\")\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "OB-42 RFC 5958's empty set refused",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    _objects_in(held) or not held.extensible\n",
+   "new": "                    True\n"
+  },
+  {
+   "label": "OB-43 EXCEPT read as ^",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    wanted = node.op == \"^\"\n",
+   "new": "                    wanted = True\n"
+  },
+  {
+   "label": "OB-44 the additions of a set lost",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        objects = gather(ast.SetOperation(\"|\", (spec.root, spec.additions)))\n",
+   "new": "        objects = gather(spec.root)\n"
+  },
+  {
+   "label": "OB-45 a set not extensible for a set in it",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                extensible = extensible or getattr(held, \"extensible\", False)\n",
+   "new": ""
+  },
+  {
+   "label": "OB-46 a table read before the types are built",
+   "expects": "test_a_table_is_whole_whichever_type_is_read_first",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._later(complete)\n",
+   "new": "            complete()\n"
+  },
+  {
+   "label": "OB-47 a table's columns in the order they were read",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        obj.row.clear()  # the tables hold this one\n        obj.row.update(row)\n",
+   "new": ""
+  },
+  {
+   "label": "OB-48 a table without the columns of linked objects",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        chains = tuple(sorted({column for column in columns if column and \".\" in column}))\n",
+   "new": "        chains = ()\n"
+  },
+  {
+   "label": "OB-49 a table with the columns of a link nothing names",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                inner = [c.removeprefix(link + \".\") for c in chains if c.startswith(link + \".\")]\n",
+   "new": "                inner = [c.partition(\".\")[2] for c in chains]\n"
+  },
+  {
+   "label": "OB-50 a row lost for a link that is not set",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if cell is None:\n                    continue\n                extensible = extensible or",
+   "new": "                if cell is None:\n                    return []\n                extensible = extensible or"
+  },
+  {
+   "label": "OB-51 a table not extensible for a set it is linked to",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                extensible = extensible or getattr(cell, \"extensible\", False)\n                inner",
+   "new": "                inner"
+  },
+  {
+   "label": "OB-52 the rows of an object made before they are held to the bound",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    hold(len(more) * len(found))  # before they are made\n",
+   "new": ""
+  },
+  {
+   "label": "OB-53 a set's rows without their bound",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            hold(len(filled))\n",
+   "new": ""
+  },
+  {
+   "label": "OB-54 a table constraint of another class's set",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        _of_class(held, cls, label, \"X.682 10.4\")\n",
+   "new": ""
+  },
+  {
+   "label": "OB-55 a table constraint by an empty set",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not held.objects and not held.extensible:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-56 the second of two columns alone",
+   "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            cells = known if extensible else _cells_shared(known, cells)\n",
+   "new": "            cells = known if extensible else cells\n"
+  },
+  {
+   "label": "OB-57 the first of two columns alone",
+   "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            cells = known if extensible else _cells_shared(known, cells)\n",
+   "new": "            cells = known\n"
+  },
+  {
+   "label": "OB-58 an extensible column that ends the other",
+   "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if built.table_values is not None and not built.table_extensible:\n",
+   "new": "        if built.table_values is not None:\n"
+  },
+  {
+   "label": "OB-59 two value sets that share nothing",
+   "expects": "test_a_field_whose_type_is_a_column_takes_values_in_both",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            shared.append(_constraints.Intersection((one, other)))\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OB-60 INSTANCE OF any class",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if cls.identity != \"TYPE-IDENTIFIER\":\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-61 INSTANCE OF without its tag",
+   "expects": "test_an_instance_of_a_class_is_the_sequence_the_standard_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self._with_tag(built, TagClass.UNIVERSAL, int(Universal.EXTERNAL), False)\n",
+   "new": "        return built\n"
+  },
+  {
+   "label": "OB-62 INSTANCE OF by the tag default of the module",
+   "expects": "test_an_instance_of_a_class_is_the_sequence_the_standard_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                ast.ComponentNode(\"value\", ast.Tagged(\"\", 0, held, \"EXPLICIT\")),\n",
+   "new": "                ast.ComponentNode(\"value\", ast.Tagged(\"\", 0, held, \"IMPLICIT\")),\n"
+  },
+  {
+   "label": "OB-63 INSTANCE OF extensible by EXTENSIBILITY IMPLIED",
+   "expects": "test_an_instance_of_a_class_is_the_sequence_the_standard_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        built = replace(self._type(held, label), extensible=False)\n",
+   "new": "        built = replace(self._type(held, label), extensible=True)\n"
+  },
+  {
+   "label": "OB-64 a set of types",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    \"value-set\": \"a value set\",\n    \"type\": None,\n",
+   "new": "    \"value-set\": \"a value set\",\n    \"type\": \"a type\",\n"
+  },
+  {
+   "label": "OB-65 a set of values each of a type of its own",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return \"a value\" if self.single and kind == \"value\" else None\n",
+   "new": "            return \"a value\" if kind == \"value\" else None\n"
+  },
+  {
+   "label": "OB-66 information where no object has the field",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not cells and not column.extensible:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-67 information from a set some link reaches, taken as whole",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        extensible = extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n        objects = [",
+   "new": "        objects = ["
+  },
+  {
+   "label": "OB-68 a value of a type that is not the field's",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not _maps_to(governor, built):\n            raise Asn1SemanticError(\n                f\"{label}: {column.text} is a value of",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {column.text} is a value of"
+  },
+  {
+   "label": "OB-69 a value set from objects that an encoding sees",
+   "expects": "test_a_value_set_from_objects_is_no_constraint_an_encoding_sees",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            parts.append(_constraints.FromObjects(name, None, column, target.table_extensible))\n",
+   "new": "            parts.append(_constraints.Union(tuple(_constraints.SingleValue(cell) if type(cell) is int else cell for cell in column)))\n"
+  },
+  {
+   "label": "OB-70 a set of no object",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at_punct(\"}\"):\n            raise self.error(\"an object set has an object, or `...` (X.681 12.3)\")\n",
+   "new": ""
+  },
+  {
+   "label": "OB-71 a table constraint read as one of values",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if spec is None or not any(self.at_punct(mark) for mark in \"{!)\"):\n",
+   "new": "        if spec is None or not any(self.at_punct(mark) for mark in \"{!\"):\n"
+  },
+  {
+   "label": "OB-72 a value whose type is named in capitals, taken for an object",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if of(made.object_class) is False:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "OB-73 a type named in capitals, taken for a class",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if of(made.alias) is False:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "OB-74 a class under another name, taken for a type",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return ast.ClassAssignment(made.name, alias=named) if of(named) else made\n",
+   "new": "            return made\n"
+  },
+  {
+   "label": "OB-75 a field whose type is named in capitals, taken for one of objects",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            fields = tuple(f if of(f.governor) is not False else _of_a_type(f) for f in made.fields)\n",
+   "new": "            fields = made.fields\n"
+  },
+  {
+   "label": "OB-76 a value set of a type named in capitals further on",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if object_class in self.classes_seen:\n                raise\n            self.index = start\n",
+   "new": "            if True:\n                raise\n            self.index = start\n"
+  },
+  {
+   "label": "OB-77 an open type named in capitals and its value",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if not self.at_punct(\":\") or object_class in self.classes_seen:\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "OB-78 a value outside its column",
+   "expects": "test_the_checker_holds_a_value_to_its_column",
+   "path": "bcir/asn1/admit.py",
+   "old": "            self.fail(path, f\"{kind.name}: {value!r:.80} is in no row of its table (X.682 10.6 b)\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OB-79 a value outside the column of an extensible set",
+   "expects": "test_the_checker_holds_a_value_to_its_column",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if cells is not None and not kind.table_extensible and len(self.out) == found:\n",
+   "new": "        if cells is not None and len(self.out) == found:\n"
+  },
+  {
+   "label": "OB-80 a value set as a cell, matched as a value",
+   "expects": "test_the_checker_holds_a_value_to_its_column",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if isinstance(cell, _c.Constraint):\n            return _admits(cell, value)\n        if _same_single",
+   "new": "        if False:\n            return _admits(cell, value)\n        if _same_single"
+  },
+  {
+   "label": "OB-81 two values with parts, told apart by their spelling",
+   "expects": "test_the_checker_holds_a_value_to_its_column",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if kind is not None:\n            return same_value(kind, cell, value)\n",
+   "new": ""
+  },
+  {
+   "label": "OB-82 an open type's value that is not its row's",
+   "expects": "test_the_checker_holds_a_value_to_its_column",
+   "path": "bcir/asn1/admit.py",
+   "old": "        cells = (row[kind.value_field],) if kind.value_field in row else ()\n        self.column(contained, cells, inner, path)\n",
+   "new": ""
+  },
+  {
+   "label": "OB-83 a drawn value that is in no row",
+   "expects": "test_the_generator_draws_from_the_columns",
+   "path": "bcir/asn1/generate.py",
+   "old": "        if cells:\n            return self.constrained(kind, lambda: self.from_cell(kind, cells, context))\n",
+   "new": ""
+  },
+  {
+   "label": "OB-84 a value drawn for a column that has none",
+   "expects": "test_the_generator_draws_from_the_columns",
+   "path": "bcir/asn1/generate.py",
+   "old": "        if cells is not None and not kind.table_extensible:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-85 an open type's value drawn without its row's",
+   "expects": "test_the_generator_draws_from_the_columns",
+   "path": "bcir/asn1/generate.py",
+   "old": "            value = self.from_cell(contained, (row[kind.value_field],), {})\n",
+   "new": "            value = self.value(contained, {})\n"
+  },
+  {
+   "label": "OB-86 a value set's rows selected by none of its values",
+   "expects": "test_a_table_answers_for_a_value_set_as_for_its_values",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(cell, Constraint):\n        return cell.permits(value)\n    return SingleValue(cell)",
+   "new": "    if False:\n        return cell.permits(value)\n    return SingleValue(cell)"
+  },
+  {
+   "label": "OB-87 the first of two rows selected",
+   "expects": "test_a_table_answers_for_a_value_set_as_for_its_values",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if len(selected) != 1:\n            # \u00a710.21 wants",
+   "new": "        if not selected:\n            # \u00a710.21 wants"
+  },
+  {
+   "label": "OB-88 a value dummy handed on refused",
+   "expects": "test_a_dummy_handed_on_means_what_it_does_where_it_is_written",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE:\n            return actual\n",
+   "new": ""
+  },
+  {
+   "label": "OB-89 a value-set dummy handed on refused",
+   "expects": "test_a_dummy_handed_on_means_what_it_does_where_it_is_written",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE_SET:\n            return actual.payload\n",
+   "new": ""
+  },
+  {
+   "label": "OB-90 a DEFAULT whose type is reached through a link, held to nothing",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._read_as(f, f.default, kind, where)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "OB-91 a DEFAULT read as the type a class of this module has under the name",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                kind = holder.home._type(named.default,",
+   "new": "                kind = self._type(named.default,"
+  },
+  {
+   "label": "OB-92 what an absent module would answer, refused as wrong",
+   "expects": "test_what_is_not_at_hand_is_missed_where_it_is_needed",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        absent = any(each not in self.imported for each in asked)\n",
+   "new": "        absent = False\n"
+  },
+  {
+   "label": "OB-93 a wrong class kept for the next that asks",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        except Asn1SemanticError:\n            del self._read_classes[made.name]\n            raise\n",
+   "new": "        except Asn1SemanticError:\n            raise\n"
+  },
+  {
+   "label": "OB-94 an object whose own type names it, built without end",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if where in obj.building:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-95 a class whose field's type holds it, built without end",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if where in cls.building:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OB-96 what a link that is not set leads to",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not cells or cells[0] is None:\n                raise column.empty(label)\n            return cells[0]\n",
+   "new": "            if cells[0] is None:\n                raise column.empty(label)\n            return cells[0]\n"
+  },
+  {
+   "label": "OB-97 a field left out that is asked for there",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                _left_out(obj, f, problem)\n                return self._cell(obj, name)\n",
+   "new": "                _left_out(obj, f, problem)\n                return None\n"
+  },
+  {
+   "label": "OB-98 a DEFAULT of nothing, taken again and again",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not (alone or _takes_values(node)) or node is f.default or not (f.optional or f.has_default):\n",
+   "new": "    if not (alone or _takes_values(node)) or not (f.optional or f.has_default):\n"
+  },
+  {
+   "label": "OB-99 a value from an object, of a type in capitals",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        ast.FieldValue(node.object, node.fields) if isinstance(node, ast.ObjectFieldRef) else node\n",
+   "new": "        node\n"
+  },
+  {
+   "label": "OB-100 two links to a type, followed as one",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        holder = _governor_class(holder, step) if step and step.kind == \"object\" else None\n        if holder is None:\n            break\n",
+   "new": "        holder = _governor_class(holder, step) if step and step.kind == \"object\" else None\n        break\n"
+  },
+  {
+   "label": "OB-101 an open type governed by a column of a link, unbound",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._shared.sets[id(held.table)] = held\n",
+   "new": ""
+  },
+  {
+   "label": "OB-102 a link's columns under another link",
+   "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                inner = [c.removeprefix(link + \".\") for c in chains if c.startswith(link + \".\")]\n",
+   "new": "                inner = [c.removeprefix(link + \".\") for c in chains]\n"
+  },
+  {
+   "label": "OB-103 the objects of an extensible set's fields, as all there are",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        extensible = column.extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n",
+   "new": "        extensible = any(getattr(cell, \"extensible\", False) for cell in cells)\n"
+  },
+  {
+   "label": "OB-104 the objects of extensible fields, as all there are",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        extensible = column.extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n",
+   "new": "        extensible = column.extensible\n"
+  },
+  {
+   "label": "OB-105 a link's extensible set on the way, as all there are",
+   "expects": "test_a_set_has_the_objects_its_notation_gives_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        extensible = extensible or any(getattr(cell, \"extensible\", False) for cell in cells)\n        objects = [",
+   "new": "        objects = ["
+  },
+  {
+   "label": "OB-106 one instance fewer than the bound",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
+   "new": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH - 1:\n"
+  },
+  {
+   "label": "OB-107 one instance more than the bound",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
+   "new": "        if instance and sum(1 for *_, made in defining if made) > _MAX_INSTANCE_DEPTH:\n"
+  },
+  {
+   "label": "OB-108 a set's name counted as an instance",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n",
+   "new": "        if sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:\n"
+  },
+  {
+   "label": "OB-109 a refusal of another module's laid to the one that came to it",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if owner.lowered_for is self.lowered_for:\n                raise\n",
+   "new": "            if owner is not None:\n                raise\n"
+  },
+  {
+   "label": "OB-110 a module told that it imports itself",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if exc.key != self.key:\n                raise\n",
+   "new": "            if exc.key is not None:\n                raise\n"
+  },
+  {
+   "label": "OB-111 a type's refusal laid to each module on the way to it",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self._lowerer._type_by_name(name)\n        except SiblingRefused:\n            raise\n",
+   "new": "            return self._lowerer._type_by_name(name)\n        except ZeroDivisionError:\n            raise\n"
+  },
+  {
+   "label": "OB-112 a refusal laid to the template's module",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            child.lowered_for = self.lowered_for\n",
+   "new": "            child.lowered_for = child\n"
+  },
+  {
+   "label": "OB-113 a field set to nothing kept where another field has its type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            except _EmptyColumn as problem:\n                _left_out(obj, f, problem)\n                return self._cell(obj, name)\n        if f.kind ==",
+   "new": "            except _EmptyColumn as problem:\n                if f.kind != \"type\":\n                    raise\n                _left_out(obj, f, problem)\n                return self._cell(obj, name)\n        if f.kind =="
+  },
+  {
+   "label": "OB-114 a value taken from an object that has none, of a type not set",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, ast.FieldValue):\n            self._taken_value(node, label)\n",
+   "new": "        if isinstance(node, ast.FieldValue):\n            pass\n"
+  },
+  {
+   "label": "OB-115 a value set taken from objects that have none, of a type not set",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        elif _takes_values(node):\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "OB-116 two modules told apart by an empty identifier",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._called = f\"{node.name}{{{arcs}}}\" if arcs else node.name\n",
+   "new": "        self._called = f\"{node.name}{{{arcs}}}\"\n"
+  },
+  {
+   "label": "OB-117 a value's refusal told under the name of what uses it",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        with self._asking(owner):\n            governor, value = owner._assigned_value(assignment)\n",
+   "new": "        if owner is not None:\n            governor, value = owner._assigned_value(assignment)\n"
+  }
+ ]
+}

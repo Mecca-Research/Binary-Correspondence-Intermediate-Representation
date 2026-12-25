@@ -42,7 +42,7 @@ using namespace bcir::asn1_front;
 
 // --- errors: the oracle's exceptions ---------------------------------------------------------------------------------
 
-// `Asn1SemanticError` (and `SiblingRefused`, `module` non-empty, its words already the oracle's).
+// `Asn1SemanticError`, and `SiblingRefused`: `message` is then the refusal the sibling's own, its `cause`.
 struct SemErr {
   S message;
   S module, key;  // SiblingRefused: the sibling module whose refusal this is, and the key it is lowered under
@@ -263,6 +263,14 @@ inline S sha64(std::string_view text, Mem *m) {
 
 enum class VK : std::uint8_t { None, Bool, Int, Real, Str, Bytes, BitStr, Oid, RelOid, Null, List, Tuple, Dict, Ref };
 
+// The dummies that notation kept as text names, each with what it stands for in the template that wrote it (X.683 9.7):
+// the lowering's map of them, and what `_key` writes of it, `,n=value:5` for each name in order.
+struct Scope : Obj {
+  explicit Scope(Mem *m) : key(m) {}
+  Obj *bindings = nullptr;
+  S key;
+};
+
 struct Val : Obj {
   Val(VK kind, Mem *m) : k(kind), s(m), arcs(m), items(m), keys(m) {}
   VK k;
@@ -274,6 +282,8 @@ struct Val : Obj {
   V<S> arcs;         // Oid, RelOid: decimal arcs
   V<Val *> items;    // List, Tuple; Dict: the values
   V<S> keys;         // Dict: the keys, in insertion order
+  // Ref: what the dummies stand for where the name is text to be read, `object . &field` (X.681 15)
+  const Scope *scope = nullptr;
 };
 
 // A REAL is held as `values.real_key` writes it, content and not a host's print of a float: `inf`, `-inf`, `nan`, `0`,
@@ -521,6 +531,7 @@ inline void put_val_key(S &out, const Val *v) {
     case VK::Ref:
       out += "ValueReference(name=";
       put_json(out, v->s);
+      if (v->scope) out += v->scope->key;
       out.push_back(')');
       return;
   }
@@ -546,19 +557,23 @@ inline const char *universal_name(long n) {
 // Real the inner type constraint on REAL.
 enum class CK : std::uint8_t { TypeRef, Single, Range, Size, From, Union, Inter, Ext, Except, Unmod, Real };
 
-// The dummies that notation kept as text names, each with what it stands for in the template that wrote it (X.683 9.7):
-// the lowering's map of them, and what `_key` writes of it, `,n=value:5` for each name in order.
-struct Scope : Obj {
-  explicit Scope(Mem *m) : key(m) {}
-  Obj *bindings = nullptr;
-  S key;
+// A cell of an associated table: a type for a type field, a value for a value field, and for a value set field the
+// constraint that is the set (X.681 13.1).
+struct Cell {
+  const struct Ty *ty = nullptr;
+  const Val *val = nullptr;
+  const struct Con *con = nullptr;
 };
 
 struct Con : Obj {
-  Con(CK kind, Mem *m) : k(kind), name(m), parts(m) {}
+  Con(CK kind, Mem *m) : k(kind), name(m), column(m), parts(m) {}
   CK k;
   S name;                                           // TypeRef: the type; Unmod: the text
-  const Scope *scope = nullptr;                     // Unmod: what the dummies it names stand for
+  const Scope *scope = nullptr;                     // TypeRef, Unmod: what the dummies it names stand for
+  // Unmod: whether it is what the objects of a set have in one field (`FromObjects`, X.681 15.7), the cells they have
+  // there, and whether the set may gain more
+  bool taken = false, open_ended = false;
+  V<Cell> column;
   const Val *value = nullptr;                       // Single
   const Val *lo = nullptr, *hi = nullptr;           // Range: nullptr is MIN / MAX
   bool lo_open = false, hi_open = false;
@@ -689,8 +704,17 @@ inline void put_con_key(S &out, const Con *c) {
   switch (c->k) {
     case CK::TypeRef:
     case CK::Unmod:
-      out += c->k == CK::TypeRef ? "TypeReference(name=" : "Unmodelled(text=";
+      out += c->k == CK::TypeRef ? "TypeReference(name=" : c->taken ? "FromObjects(text=" : "Unmodelled(text=";
       put_json(out, c->name);
+      if (c->taken) {
+        out += ",column=[";
+        for (std::size_t k = 0; k < c->column.size(); ++k) {
+          if (k) out.push_back(',');
+          if (c->column[k].con) con(c->column[k].con);
+          else val(c->column[k].val);
+        }
+        out += c->open_ended ? "],extensible=true" : "],extensible=false";
+      }
       if (c->scope) out += c->scope->key;
       out.push_back(')');
       return;
@@ -1306,6 +1330,13 @@ inline bool is_modelled(const Con *c) {
     default: return true;
   }
 }
+// `FromObjects.permits`: whether a value is one of the cells, by `one`, or in the value set that a cell is, by `held`; an
+// element kept as text admits any.
+template <class One, class Held> bool admits(const Con *c, One &&one, Held &&held) {
+  return !c->taken || c->open_ended || std::any_of(c->column.begin(), c->column.end(), [&](const Cell &cell) {
+    return cell.con ? held(cell.con) : one(cell.val);
+  });
+}
 // `permits(value)`, for the REAL `key`.
 inline bool permits_real(const Con *c, std::string_view key, Pool &pool) {
   Mem *m = pool.mem();
@@ -1326,8 +1357,8 @@ inline bool permits_real(const Con *c, std::string_view key, Pool &pool) {
       Spellings by = spellings(c, true, pool);
       return spelled_within(key, by.mantissas, by.bases, by.exponents, m);
     }
-    case CK::Ext:
-    case CK::Unmod: return true;
+    case CK::Ext: return true;
+    case CK::Unmod: return admits(c, [&](const Val *v) { return v->k == VK::Real && v->s == key; }, one);
     case CK::Size:
     case CK::From: return false;  // a REAL has no length and no characters
   }
@@ -1555,11 +1586,56 @@ inline bool permits(const Con *c, std::string_view n, Mem *m) {
       return true;
     case CK::Except:
       return (!c->base || permits(c->base, n, m)) && (!is_modelled(c->excluded) || !permits(c->excluded, n, m));
-    case CK::Ext:
-    case CK::Unmod: return true;
+    case CK::Ext: return true;
+    case CK::Unmod:
+      return admits(c, [&](const Val *v) { return equals_integer(v, n, m); },
+                    [&](const Con *set) { return permits(set, n, m); });
     case CK::Size:
     case CK::From:
     case CK::Real: return false;  // an integer has no length, no characters and no mantissa
+  }
+  return false;
+}
+// `permits(value)`, for a value of any type.
+inline bool permits_value(const Con *c, const Val *v, Pool &pool) {
+  Mem *m = pool.mem();
+  if (v->k == VK::Int) return permits(c, v->s, m);
+  if (v->k == VK::Real) return permits_real(c, v->s, pool);
+  auto one = [&](const Con *p) { return permits_value(p, v, pool); };
+  auto same = [&](const Val *other) {
+    S mine(m), theirs(m);
+    put_val_key(mine, v);
+    put_val_key(theirs, other);
+    return mine == theirs;
+  };
+  switch (c->k) {
+    case CK::TypeRef: never_resolved(c, m);
+    case CK::Single: return same(c->value);
+    case CK::Size: {  // its characters, octets, bits or items
+      long long length = -1;
+      if (v->k == VK::Bytes) length = static_cast<long long>(v->s.size());
+      if (v->k == VK::BitStr) length = static_cast<long long>(v->s.size()) * 8 - v->unused;
+      if (v->k == VK::List) length = static_cast<long long>(v->items.size());
+      if (v->k == VK::Str) {
+        length = 0;
+        for (std::size_t i = 0; i < v->s.size(); ++length) next_cp(v->s, i);
+      }
+      return length >= 0 && permits(c->inner, big_of(length, m), m);
+    }
+    case CK::From: {
+      Alpha letters = alphabet_of(c->inner, m);
+      if (!letters.has || v->k != VK::Str) return false;
+      for (std::size_t i = 0; i < v->s.size();)
+        if (!alpha_has(letters, next_cp(v->s, i))) return false;
+      return true;
+    }
+    case CK::Union: return std::any_of(c->parts.begin(), c->parts.end(), one);
+    case CK::Inter: return std::all_of(c->parts.begin(), c->parts.end(), one);
+    case CK::Except: return (!c->base || one(c->base)) && (!is_modelled(c->excluded) || !one(c->excluded));
+    case CK::Ext: return true;
+    case CK::Unmod: return admits(c, same, one);
+    case CK::Range:
+    case CK::Real: return false;  // of the values an order has
   }
   return false;
 }
@@ -1885,6 +1961,11 @@ template <class T> class OMap : public Obj {
     vals_.push_back(std::move(v));
     index_.emplace(std::string_view(key->text), vals_.size() - 1);
   }
+  void clear() {
+    index_.clear();
+    keys_.clear();
+    vals_.clear();
+  }
   std::size_t size() const { return keys_.size(); }
   std::string_view key(std::size_t i) const { return keys_[i]->text; }
   T &val(std::size_t i) { return vals_[i]; }
@@ -1914,25 +1995,23 @@ enum class TK : std::uint8_t { Primitive, Sequence, Set, Choice, SequenceOf, Set
 
 struct Comp;
 struct Table;
+struct LNode;
 using Registry = OMap<struct Ty *>;
-
-// A cell of an associated table: a type for a type field, a value for a value field (X.681 13.1).
-struct Cell {
-  const struct Ty *ty = nullptr;
-  const Val *val = nullptr;
-};
 
 struct Ty : Obj {
   Ty(TK kind, Mem *m)
       : k(kind), name(m), tags(m), table_values(m), encoded_by(m), enumeration(m), enum_extension(m), numbers(m),
-        comps(m), identifier(m), reference(m), target(m), cycle(m), field(m), governing(m), governing_fields(m) {}
+        comps(m), identifier(m), reference(m), target(m), cycle(m), field(m), value_field(m), governing(m),
+        governing_fields(m) {}
   TK k;
   S name;
   V<OwnTag> tags;
   // Primitive
   int universal = 0;
   const Con *constraint = nullptr;  // Primitive, SequenceOf, SetOf
-  bool has_table_values = false;
+  // Every kind but a Forward: the column of a table its value is to be in (X.682 10.6), and whether the set of the table
+  // may gain more
+  bool has_table_values = false, table_extensible = false;
   V<Cell> table_values;
   const Ty *contains = nullptr;
   bool has_encoded_by = false;
@@ -1954,15 +2033,18 @@ struct Ty : Obj {
   // type (X.680 26.9, 26.12), and the type reference it is written as (26.10); each empty where there is none
   const Ty *element = nullptr;
   S identifier, reference;
-  // _Forward (schema.Reference)
+  // _Forward, or the plain schema.Reference that `cut` says it is
   S target;
   Registry *registry = nullptr;
   V<S> cycle;
-  void *lowerer = nullptr;  // the Lowerer building the target (lower.py's `_Forward.lowerer`)
+  bool cut = false;
+  void *lowerer = nullptr;            // the Lowerer building the target (lower.py's `_Forward.lowerer`)
+  const LNode *definition = nullptr;  // what it is building, where no name of the module says it
   // OpenType
   const Table *table = nullptr;
-  bool has_field = false;
-  S field;
+  bool has_field = false, has_value_field = false;
+  S field;        // the type field
+  S value_field;  // the value field whose type that field has (X.681 9.8)
   V<V<S>> governing;
   V<S> governing_fields;
 };
@@ -2013,11 +2095,11 @@ struct Table : Obj {
 // --- the lowering's parse tree (ast.py) --------------------------------------------------------------------------
 
 enum class A : std::uint8_t {
-  Name, Tuple, NamedNumber, OidArc, IntValue, RealNumber, SpecialReal, StrValue, BoolValue, NullValue, BitsValue, RefValue, OidValue,
+  Name, NamedNumber, OidArc, IntValue, RealNumber, SpecialReal, StrValue, BoolValue, NullValue, BitsValue, RefValue, OidValue,
   BracedValue, NamedValue, ChoiceValue, OpenTypeValue, ContainingValue, FieldValue, TypeRef, Builtin, Tagged, Constrained,
-  OpenTypeNode, ClassField, ClassAssignment, FieldSetting, ObjectsSetting, ObjectAssignment, ObjectSetAssignment,
+  OpenTypeNode, InstanceOf, ClassField, ClassAssignment, FieldSetting, ObjectAssignment, ObjectSetAssignment,
   ParameterizedAssignment, ParameterizedRef, ContentsConstraint, UserConstraint, TableConstraint, BracedActual,
-  ObjectSetSpec, PreLowered, DummyType, SequenceOfType, SetOfType, ComponentNode, SelectionType, ComponentsOf, ExtensionMarker,
+  SetOperation, ObjectSetSpec, PreLowered, DummyType, SequenceOfType, SetOfType, ComponentNode, SelectionType, ComponentsOf, ExtensionMarker,
   ExtensionGroup, SequenceType, SetType, ChoiceType, TypeAssignment, ValueAssignment, SymbolsFromModule, ModuleNode,
   Constraint, ObjectFieldRef,
 };
@@ -2037,20 +2119,22 @@ inline const char *pk_name(PK k) {
 }
 
 // One ast.py object. The fields each kind uses, in its dataclass's order:
-//   Name s | Tuple l1 (an inline object's FieldSettings) | NamedNumber s number | OidArc s?h1 number | IntValue n |
+//   Name s | NamedNumber s number | OidArc s?h1 number | IntValue n |
 //   RealNumber s | SpecialReal s | StrValue s | BoolValue f1 | BitsValue s(data) bits | RefValue s | OidValue l1 | BracedValue l1?p1 l2?p2 l3?p3 |
-//   NamedValue s c1 | ChoiceValue s c1 | OpenTypeValue c1 c2 | ContainingValue c1 | FieldValue s ss | TypeRef s s2?h2 |
+//   NamedValue s c1 | ChoiceValue s c1 | OpenTypeValue c1 c2 | ContainingValue c1 |
+//   FieldValue s ss, or c1 ss: the reference by name, or the ParameterizedRef it is | TypeRef s s2?h2 |
 //   Builtin s l1 f1 l2 | Tagged s number c1 s2?h2 | Constrained c1 l1 | OpenTypeNode s?h1 s2?h2 s3?h3 c1 |
-//   ClassField s f1 c1 f2 f3 s2 s3?h3 s4?h4 | ClassAssignment s l1 ss s2?h2 | FieldSetting s c1 |
-//   ObjectsSetting s s2 | ObjectAssignment s s2 s3 l1 | ObjectSetAssignment s s2 ss s3 l1 f1 |
+//   InstanceOf s c1 | ClassField s c1 f2 f3 s2 s3?h3 s4?h4 c2?f4 | ClassAssignment s l1 ss s2?h2 | FieldSetting s c1 |
+//   ObjectAssignment s s2 c1 | ObjectSetAssignment s s2 c1 |
 //   ParameterizedAssignment s ss c1 l1 | ParameterizedRef s l1 s2?h2 | ContentsConstraint c1 c2 |
-//   UserConstraint s | TableConstraint s ss c1 | BracedActual s | ObjectSetSpec l1 f1 s |
+//   UserConstraint s | TableConstraint s ss c1 | BracedActual s scope | SetOperation s l1 | ObjectSetSpec c1 f1 c2 written |
 //   PreLowered s(kind) s2(key) payload tag s3?h3(reference) | DummyType c1 | SequenceOfType/SetOfType c1 s?h1 |
 //   ComponentNode s c1 f1 c2 f2 | SelectionType s c1 | ComponentsOf c1 | ExtensionGroup l1 n?hn |
 //   SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
-//   SymbolsFromModule ss s c1 s2?h2 s3?h3 | ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 | Constraint con | ObjectFieldRef s ss
+//   SymbolsFromModule ss s c1 s2?h2 s3?h3 | ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 | Constraint con |
+//   ObjectFieldRef as FieldValue
 // A `number` is n?hn as the notation writes it, or c2: the RefValue of the value that gives it, or the PreLowered one a
-// template's dummy stands for.
+// template's dummy stands for. An object is a Name, a BracedActual, an ObjectFieldRef, a ParameterizedRef or a PreLowered.
 struct LNode : Obj {
   LNode(A kind, Mem *m) : k(kind), s(m), s2(m), s3(m), s4(m), n(m), l1(m), l2(m), l3(m), ss(m), tag_num(m) {}
   A k;
@@ -2059,21 +2143,22 @@ struct LNode : Obj {
   S n;
   bool hn = false;
   long bits = 0;
-  bool f1 = false, f2 = false, f3 = false;
+  bool f1 = false, f2 = false, f3 = false, f4 = false;
   LNode *c1 = nullptr, *c2 = nullptr;
   V<LNode *> l1, l2, l3;
   bool p1 = true, p2 = true, p3 = true;
   V<S> ss;
   bool hss = true;
   Con *con = nullptr;
-  // PreLowered: what the dummy stands for, the payload, and the actual's own tag as (class, number, explicit)
+  const Scope *scope = nullptr;   // BracedActual: what the dummies its text names stand for (X.683 9.7)
+  const Node *written = nullptr;  // ObjectSetSpec: the parser's node, whose text is a value set's where that is meant
+  // PreLowered: what the dummy stands for, the payload -- a class, an object or an object set as the lowering `held` it --
+  // and the actual's own tag as (class, number, explicit)
   PK pk = PK::Type;
   const Ty *ty = nullptr;
   Val *val = nullptr;
   Con *vset = nullptr;
-  const LNode *cls = nullptr;
-  const Row *row = nullptr;
-  const Table *table = nullptr;
+  Obj *held = nullptr;
   bool has_tag = false;
   int tag_cls = 0;
   S tag_num;
@@ -2092,7 +2177,7 @@ inline LNode *copy_node(const LNode *a, Pool &pool) {
   b->n = a->n;
   b->hn = a->hn;
   b->bits = a->bits;
-  b->f1 = a->f1, b->f2 = a->f2, b->f3 = a->f3;
+  b->f1 = a->f1, b->f2 = a->f2, b->f3 = a->f3, b->f4 = a->f4;
   b->c1 = a->c1, b->c2 = a->c2;
   b->l1.assign(a->l1.begin(), a->l1.end());
   b->l2.assign(a->l2.begin(), a->l2.end());
@@ -2101,8 +2186,10 @@ inline LNode *copy_node(const LNode *a, Pool &pool) {
   for (const S &x : a->ss) b->ss.push_back(x);
   b->hss = a->hss;
   b->con = a->con;
+  b->scope = a->scope;
+  b->written = a->written;
   b->pk = a->pk;
-  b->ty = a->ty, b->val = a->val, b->vset = a->vset, b->cls = a->cls, b->row = a->row, b->table = a->table;
+  b->ty = a->ty, b->val = a->val, b->vset = a->vset, b->held = a->held;
   b->has_tag = a->has_tag;
   b->tag_cls = a->tag_cls;
   b->tag_num = a->tag_num;
@@ -2370,18 +2457,13 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::ContainingValue, pool);
       n->c1 = from_node(x->p, pool);
       return n;
-    case T::VField: {  // `.&a.&b`: the fields, each with its `&`
-      n = lnode(A::FieldValue, pool);
+    case T::VField:
+    case T::ObjField:
+      n = lnode(x->t == T::VField ? A::FieldValue : A::ObjectFieldRef, pool);
       n->s = x->a;
-      std::string_view rest = x->b;
-      while (!rest.empty()) {
-        rest.remove_prefix(1);  // the '.'
-        std::size_t dot = rest.find('.');
-        n->ss.push_back(S(rest.substr(0, dot), pool.mem()));
-        rest = dot == std::string_view::npos ? std::string_view() : rest.substr(dot);
-      }
+      n->c1 = from_node(x->p, pool);
+      for (const S &f : x->ss) n->ss.push_back(f);
       return n;
-    }
     case T::CSingle:
     case T::CRange:
     case T::CSize:
@@ -2415,11 +2497,6 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::Name, pool);
       n->s = x->a;
       return n;
-    case T::ObjField:
-      n = lnode(A::ObjectFieldRef, pool);
-      n->s = x->a;
-      for (const S &f : x->ss) n->ss.push_back(f);
-      return n;
     case T::ActBraced:
       n = lnode(A::BracedActual, pool);
       n->s = x->a;
@@ -2427,25 +2504,30 @@ inline LNode *from_node(const Node *x, Pool &pool) {
     case T::Table:
       n = lnode(A::TableConstraint, pool);
       for (const S &at : x->ss) n->ss.push_back(at);
-      if (x->f) {
-        LNode *spec = lnode(A::ObjectSetSpec, pool);
-        from_list(x->q->xs, spec->l1, pool);
-        spec->f1 = x->q->f;
-        spec->s = x->q->c;
-        n->c1 = spec;
-      } else {
-        n->s = x->a;
-      }
+      if (x->f) n->c1 = from_node(x->q, pool);
+      else n->s = x->a;
       return n;
-    case T::Field: {
+    case T::SetSpec:
+      n = lnode(A::ObjectSetSpec, pool);
+      n->c1 = from_node(x->p, pool);
+      n->f1 = x->f;
+      n->c2 = from_node(x->q, pool);
+      n->written = x;
+      return n;
+    case T::SetOp:
+      n = lnode(A::SetOperation, pool);
+      n->s = x->a;
+      from_list(x->xs, n->l1, pool);
+      return n;
+    case T::InstOf:
+      n = lnode(A::InstanceOf, pool);
+      n->s = x->a;
+      n->c1 = from_node(x->p, pool);
+      return n;
+    case T::Field:
       n = lnode(A::ClassField, pool);
       n->s = x->a;
-      bool upper = x->a.size() > 1 && x->a[1] >= 'A' && x->a[1] <= 'Z';
-      const char *kind = upper ? "type" : "value";
-      if (x->f) kind = upper ? "object-set" : "object";
-      else if (!x->c.empty() || x->p) kind = upper ? "value-set" : "value";
-      n->s2 = std::string_view(kind);
-      n->f1 = n->s2 == "type";
+      n->s2 = field_kind(x);
       n->c1 = from_node(x->p, pool);
       n->f2 = x->h;
       n->f3 = x->g;
@@ -2453,8 +2535,9 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n->h3 = x->f;
       n->s4 = x->c;
       n->h4 = !x->c.empty();
+      n->c2 = from_node(x->q, pool);
+      n->f4 = x->q != nullptr;
       return n;
-    }
     case T::TypeAssign:
       n = lnode(A::TypeAssignment, pool);
       n->s = x->a;
@@ -2478,17 +2561,13 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::ObjectAssignment, pool);
       n->s = x->a;
       n->s2 = x->b;
-      n->s3 = x->c;
-      from_list(x->xs, n->l1, pool);
+      n->c1 = from_node(x->p, pool);
       return n;
     case T::ObjSetAssign:
       n = lnode(A::ObjectSetAssignment, pool);
       n->s = x->a;
       n->s2 = x->b;
-      for (const S &w : x->ss) n->ss.push_back(w);
-      n->s3 = x->c;
-      from_list(x->xs, n->l1, pool);
-      n->f1 = x->f;
+      n->c1 = from_node(x->p, pool);
       return n;
     case T::ParamAssign:
       n = lnode(A::ParameterizedAssignment, pool);
@@ -2511,15 +2590,6 @@ inline LNode *from_node(const Node *x, Pool &pool) {
       n = lnode(A::FieldSetting, pool);
       n->s = x->a;
       n->c1 = from_node(x->p, pool);
-      return n;
-    case T::ObjsSetting:
-      n = lnode(A::ObjectsSetting, pool);
-      n->s = x->a;
-      n->s2 = x->b;
-      return n;
-    case T::Inline:
-      n = lnode(A::Tuple, pool);
-      from_list(x->xs, n->l1, pool);
       return n;
   }
   return lnode(A::NullValue, pool);  // unreachable: every kind the parser makes is above
@@ -2553,10 +2623,8 @@ inline void key_node(S &out, const char *field, const LNode *v) {
   put_key(out, v);
 }
 inline void key_list(S &out, const char *field, const V<LNode *> &xs, bool present = true) {
-  if (field) {
-    out += field;
-    out.push_back('=');
-  }
+  out += field;
+  out.push_back('=');
   if (!present) {
     out += "null";
     return;
@@ -2607,9 +2675,14 @@ inline void put_key(S &out, const LNode *x) {
     out.push_back('(');
   };
   auto comma = [&] { out.push_back(','); };
+  auto fields_of = [&](const char *name) {  // a reference and the fields of what it names (X.681 15.1)
+    open(name);
+    if (x->c1) key_node(out, "object", x->c1);
+    else key_str(out, "object", x->s);
+    comma(), key_strs(out, "fields", x->ss);
+  };
   switch (x->k) {
     case A::Name: put_json(out, x->s); return;
-    case A::Tuple: key_list(out, nullptr, x->l1); return;
     case A::Constraint: put_con_key(out, x->con); return;
     case A::PreLowered:
       out += "pre(";
@@ -2645,10 +2718,8 @@ inline void put_key(S &out, const LNode *x) {
       open("OpenTypeValue"), key_node(out, "type", x->c1), comma(), key_node(out, "value", x->c2);
       break;
     case A::ContainingValue: open("ContainingValue"), key_node(out, "value", x->c1); break;
-    case A::FieldValue: open("FieldValue"), key_str(out, "object", x->s), comma(), key_strs(out, "fields", x->ss); break;
-    case A::ObjectFieldRef:
-      open("ObjectFieldRef"), key_str(out, "object", x->s), comma(), key_strs(out, "fields", x->ss);
-      break;
+    case A::FieldValue: fields_of("FieldValue"); break;
+    case A::ObjectFieldRef: fields_of("ObjectFieldRef"); break;
     case A::TypeRef: open("TypeRef"), key_str(out, "name", x->s), comma(), key_str(out, "module", x->s2, x->h2); break;
     case A::Builtin:
       open("Builtin"), key_str(out, "name", x->s), comma(), key_list(out, "named", x->l1), comma(),
@@ -2667,26 +2738,24 @@ inline void put_key(S &out, const LNode *x) {
           key_str(out, "object_class", x->s2, x->h2), comma(), key_str(out, "field", x->s3, x->h3), comma(),
           key_node(out, "table", x->c1);
       break;
+    case A::InstanceOf: open("InstanceOf"), key_str(out, "object_class", x->s), comma(), key_node(out, "table", x->c1); break;
     case A::ClassField:
-      open("ClassField"), key_str(out, "name", x->s), comma(), key_bool(out, "is_type_field", x->f1), comma(),
-          key_node(out, "type", x->c1), comma(), key_bool(out, "optional", x->f2), comma(),
+      open("ClassField"), key_str(out, "name", x->s), comma(), key_node(out, "type", x->c1), comma(),
+          key_bool(out, "optional", x->f2), comma(),
           key_bool(out, "unique", x->f3), comma(), key_str(out, "kind", x->s2), comma(),
-          key_str(out, "governor", x->s3, x->h3), comma(), key_str(out, "type_field", x->s4, x->h4);
+          key_str(out, "governor", x->s3, x->h3), comma(), key_str(out, "type_field", x->s4, x->h4), comma(),
+          key_node(out, "default", x->c2), comma(), key_bool(out, "has_default", x->f4);
       break;
     case A::ClassAssignment:
       open("ClassAssignment"), key_str(out, "name", x->s), comma(), key_list(out, "fields", x->l1), comma(),
           key_strs(out, "with_syntax", x->ss), comma(), key_str(out, "alias", x->s2, x->h2);
       break;
     case A::FieldSetting: open("FieldSetting"), key_str(out, "name", x->s), comma(), key_node(out, "value", x->c1); break;
-    case A::ObjectsSetting: open("ObjectsSetting"), key_str(out, "kind", x->s), comma(), key_str(out, "raw", x->s2); break;
     case A::ObjectAssignment:
-      open("ObjectAssignment"), key_str(out, "name", x->s), comma(), key_str(out, "object_class", x->s2), comma(),
-          key_str(out, "raw", x->s3), comma(), key_list(out, "settings", x->l1);
-      break;
     case A::ObjectSetAssignment:
-      open("ObjectSetAssignment"), key_str(out, "name", x->s), comma(), key_str(out, "object_class", x->s2), comma(),
-          key_strs(out, "objects", x->ss), comma(), key_str(out, "raw", x->s3), comma(),
-          key_list(out, "elements", x->l1), comma(), key_bool(out, "extensible", x->f1);
+      open(x->k == A::ObjectAssignment ? "ObjectAssignment" : "ObjectSetAssignment"), key_str(out, "name", x->s), comma(),
+          key_str(out, "object_class", x->s2), comma(),
+          key_node(out, x->k == A::ObjectAssignment ? "object" : "spec", x->c1);
       break;
     case A::ParameterizedAssignment:
       open("ParameterizedAssignment"), key_str(out, "name", x->s), comma(), key_strs(out, "params", x->ss), comma(),
@@ -2704,10 +2773,14 @@ inline void put_key(S &out, const LNode *x) {
       open("TableConstraintNode"), key_str(out, "object_set", x->s), comma(), key_strs(out, "at_notations", x->ss),
           comma(), key_node(out, "spec", x->c1);
       break;
-    case A::BracedActual: open("BracedActual"), key_str(out, "raw", x->s); break;
+    case A::BracedActual:
+      open("BracedActual"), key_str(out, "raw", x->s);
+      if (x->scope) out += x->scope->key;
+      break;
+    case A::SetOperation: open("SetOperation"), key_str(out, "op", x->s), comma(), key_list(out, "parts", x->l1); break;
     case A::ObjectSetSpec:
-      open("ObjectSetSpec"), key_list(out, "elements", x->l1), comma(), key_bool(out, "extensible", x->f1), comma(),
-          key_str(out, "raw", x->s);
+      open("ObjectSetSpec"), key_node(out, "root", x->c1), comma(), key_bool(out, "extensible", x->f1), comma(),
+          key_node(out, "additions", x->c2);
       break;
     case A::SequenceOfType:
     case A::SetOfType:

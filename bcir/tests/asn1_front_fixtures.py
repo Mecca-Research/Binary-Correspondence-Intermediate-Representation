@@ -54,7 +54,7 @@ CONSTRUCTS = (
         "another module's class before its object",
         H + "a N.CLS ::= { ID 1 }\nB N.CLS ::= { a }\nEND",
     ),
-    ("another module's type before a value", H + "a N.Cls ::= { id 1 }\nB N.Cls ::= { a }\nEND"),
+    ("another module's type before a value", H + "a N.CLS ::= { id 1 }\nB N.CLS ::= { a }\nEND"),
     ("an object's field where a value is read", H + "T ::= INTEGER (0..ob.&id)\nEND"),
     ("another module's object's field there", H + "T ::= INTEGER (0..N.ob.&id)\nEND"),
     ("a type assigned twice", H + "T ::= NULL\nU ::= T\nT ::= BOOLEAN\nEND"),
@@ -185,16 +185,17 @@ CONSTRUCTS = (
     ),
     (
         "object, object-set and value-set fields",
-        H + "Cls ::= CLASS { &Vs INTEGER, &v BIT STRING, &o Cls OPTIONAL, &Os Cls OPTIONAL }\n"
-        "obj Cls ::= { &Vs {1 | 2}, &v '0101'B }\nobj2 Cls ::= { &Vs Ref, &v 'A0'H, &o obj, &Os { obj | obj2 } }\n"
-        "obj3 Cls ::= { &Vs Ref, &v '0'B, &o { &Vs {3}, &v '1'B }, &Os { { &Vs {4}, &v '11'B }, ... } }\nEND",
+        H + "CLS ::= CLASS { &Vs INTEGER, &v BIT STRING, &o CLS OPTIONAL, &Os CLS OPTIONAL }\n"
+        "obj CLS ::= { &Vs {1 | 2}, &v '0101'B }\nobj2 CLS ::= { &Vs {Ref}, &v 'A0'H, &o obj, &Os { obj | obj3 } }\n"
+        "obj3 CLS ::= { &Vs {Ref | 9}, &v '0'B, &o { &Vs {3}, &v '1'B }, &Os { { &Vs {4}, &v '11'B }, ... } }\n"
+        "Ref ::= INTEGER (1..7)\nEND",
     ),
     (
         "table constraints that are extensible or unions",
         H
-        + "Alg ::= CLASS { &id INTEGER UNIQUE }\nAlgs Alg ::= { ... }\nH1 ::= SEQUENCE { id Alg.&id ({ ... }) }\n"
-        "H2 ::= SEQUENCE { id Alg.&id ({Algs | ...}) }\nH3 ::= SEQUENCE { id Alg.&id ({Algs UNION Algs, ...}) }\n"
-        "H4 ::= SEQUENCE { id Alg.&id ({Algs}{@.id, @a.b}) }\nEND",
+        + "ALG ::= CLASS { &id INTEGER UNIQUE }\nAlgs ALG ::= { ... }\nH1 ::= SEQUENCE { id ALG.&id ({ ... }) }\n"
+        "H2 ::= SEQUENCE { id ALG.&id ({Algs | ...}) }\nH3 ::= SEQUENCE { id ALG.&id ({Algs UNION Algs, ...}) }\n"
+        "H4 ::= SEQUENCE { id ALG.&id ({Algs}{@.id, @a.b}) }\nEND",
     ),
     (
         "selection types where a name may stand",
@@ -306,7 +307,7 @@ CONSTRUCTS = (
     (
         "a variable-type value field",
         H
-        + "C ::= CLASS { &Type, &value &Type, &Values &Type OPTIONAL } WITH SYNTAX { &Type &value }\nEND",
+        + "C ::= CLASS { &Type, &value &Type, &Values &Type OPTIONAL } WITH SYNTAX { &Type &value [, &Values] }\nEND",
     ),
     (
         "inline objects in a table constraint, an optional group first",
@@ -325,16 +326,16 @@ CONSTRUCTS = (
     (
         "WITH SYNTAX optional groups, nested and adjacent",
         H
-        + "Cls ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL, &val INTEGER DEFAULT 5 } "
-        "WITH SYNTAX { [TYPE &Type] [[VALUE &val] ID &id] }\no1 Cls ::= { ID { 1 2 } }\n"
-        "o2 Cls ::= { TYPE INTEGER VALUE 4 ID { 1 3 } }\no3 Cls ::= { ID {1 4} TYPE BOOLEAN }\n"
-        "Set Cls ::= { o1 | o2, ..., o3 }\nEND",
+        + "CLS ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL, &val INTEGER DEFAULT 5 } "
+        "WITH SYNTAX { [TYPE &Type] [[VALUE &val] ID &id] }\no1 CLS ::= { ID { 1 2 } }\n"
+        "o2 CLS ::= { TYPE INTEGER VALUE 4 ID { 1 3 } }\no3 CLS ::= { ID {1 4} TYPE BOOLEAN }\n"
+        "Set CLS ::= { o1 | o2, ..., o3 }\nEND",
     ),
     (
         "two brackets that are two groups",
-        H + "Cls ::= CLASS { &id INTEGER } WITH SYNTAX { ID &id [[ X ]] }\nEND",
+        H + "CLS ::= CLASS { &id INTEGER } WITH SYNTAX { ID &id [[ X ]] }\nEND",
     ),
-    ("unbalanced syntax groups", H + "Cls ::= CLASS { &id INTEGER } WITH SYNTAX { ID &id ] }\nEND"),
+    ("unbalanced syntax groups", H + "CLS ::= CLASS { &id INTEGER } WITH SYNTAX { ID &id ] }\nEND"),
     (
         "a module header of every part",
         "M { iso(1) 2 x } DEFINITIONS AUTOMATIC TAGS EXTENSIBILITY IMPLIED ::= BEGIN\nEXPORTS A, b, C{};\n"
@@ -503,6 +504,13 @@ CONSTRUCTS = (
         "d OCTET STRING DEFAULT ''H }\nEND",
     ),
     (
+        "a parameter list with a comma past its last parameter",
+        H
+        + """Tmpl { A, INTEGER : b, } ::= SEQUENCE (SIZE (0..b)) OF A
+END
+""",
+    ),
+    (
         "parameter lists with governors",
         H + "PT {Type, INTEGER : n} ::= SEQUENCE SIZE (n) OF Type\nT ::= PT { BOOLEAN, 5 }\n"
         "PV {Type, Type : v} Type ::= v\nCLS ::= CLASS { &id INTEGER }\n"
@@ -525,7 +533,7 @@ CONSTRUCTS = (
     ("the other suffix in lower case", H + "v Ty ::= '01'h\nEND"),
     ("a quoted literal with no suffix", H + "v Ty ::= '01' END"),
     ("a leading zero", H + "v Ty ::= 007\nEND"),
-    ("a lone ampersand and a field of no name", H + "Cls ::= CLASS { & INTEGER }\nEND"),
+    ("a lone ampersand and a field of no name", H + "CLS ::= CLASS { & INTEGER }\nEND"),
     ("text after END", H + "END\nN DEFINITIONS ::= BEGIN END"),
     ("no END", H + "T ::= INTEGER\n"),
     ("the empty text", ""),
@@ -592,6 +600,13 @@ SIMPLE = (
     "VisibleString", "OCTET STRING", "OBJECT IDENTIFIER", "RELATIVE-OID", "GeneralizedTime", "UTCTime",
     "CHARACTER STRING", "EMBEDDED PDV", "EXTERNAL", "TIME", "DATE", "DURATION", "OID-IRI", "ObjectDescriptor",
 )  # fmt: skip
+
+#: The word a syntax has for each field of the generated class: none begins a setting (X.681 10.6).
+WORDS = {
+    "&id": "ID", "&Type": "TYPE", "&val": "VALUE", "&Vs": "VALUES", "&obj": "WITH", "&Set": "ANY-OF", "&code": "CODE",
+    "&Codes": "CODES", "&far": "FAR", "&odd": "ODD", "&Odd": "ODDS",
+}  # fmt: skip
+FIELDS = (".&id", ".&Type", ".&val", ".&Vs", ".&obj.&Type", ".&Set.&obj.&id")
 
 
 class Gen:
@@ -692,12 +707,12 @@ class Gen:
             return f"{self.pick(LOWER)} : {self.value(depth + 1)}"
         if k == 12:
             return f"{self.type(depth + 2)} : {self.value(depth + 1)}"
-        return f"{self.pick(LOWER)}.&{self.pick(('id', 'Type', 'val'))}"
+        return self.pick(("o1.&id", "o2.&val", "o1.&obj.&val", "made { INTEGER, 5 }.&val"))
 
     def endpoint(self, lower: bool) -> str:
         return self.pick(
             (("MIN",) if lower else ("MAX",))
-            + (self.number(), self.number(), '"a"', self.pick(LOWER), self.cells())
+            + (self.number(), self.number(), '"a"', self.pick(LOWER), self.cells(), "o1.&val")
         )
 
     def cells(self) -> str:
@@ -707,7 +722,9 @@ class Gen:
         if self.r.random() < 0.85:
             return ""
         named = self.pick(self.outside[1])
-        return " ! " + self.pick(("5", "-5", "err", named, 'IA5String : "bad"', "INTEGER : 3"))
+        return " ! " + self.pick(
+            ("5", "-5", "err", named, 'IA5String : "bad"', "INTEGER : 3", "o1.&Type : 3")
+        )
 
     def sizes(self) -> str:
         """The elements of a SIZE: numbers, ranges of them and names (X.680 51.5)."""
@@ -745,9 +762,9 @@ class Gen:
             lo, hi = self.endpoint(True), self.endpoint(False)
             return lo + self.pick(("", "<")) + ".." + self.pick(("", "<")) + hi
         if k == 2:
-            return self.pick(('"x"', "TRUE", self.pick(LOWER)))
+            return self.pick(('"x"', "TRUE", self.pick(LOWER), "o1.&val", "o1.&obj.&val"))
         if k == 3:
-            return self.pick(UPPER)
+            return self.pick((*UPPER, "Set.&Vs", "o1.&Type"))
         if k == 4:
             return f"SIZE ({self.sizes()}{self.exception()})"
         if k == 5:
@@ -896,62 +913,117 @@ class Gen:
         if k == 17:
             return self.pick(("ANY", "ANY DEFINED BY " + self.pick(LOWER)))
         if k == 18:
+            if (
+                self.r.random() < 0.3
+            ):  # a type an object has (X.681 15.1), which no table constrains
+                return self.pick(("o1.&Type", "o1.&obj.&Type", "made { INTEGER, 5 }.&Vs"))
+            levels = self.pick(("{@id}", "{@.a, @..b}", "{@alpha.id, @id}"))
             table = self.pick(
-                ("", " ({Set})", " ({Set}{@id})", " ({Set | ...}{@.a, @..b})", " ({ ... })")
+                ("", f" ({self.object_set()}{self.pick(('', levels))}{self.exception()})")
             )
-            return "CLS." + self.pick(("&id", "&Type", "&val")) + table
+            return (
+                self.pick(("CLS", "CLS", "Set", self.pick(self.outside[0])))
+                + self.pick(FIELDS)
+                + table
+            )
         if k == 19:
             return (
-                "INSTANCE OF " + self.pick(("TYPE-IDENTIFIER", "CLS")) + self.pick(("", " ({Set})"))
+                "INSTANCE OF "
+                + self.pick(("TYPE-IDENTIFIER", "CLS", self.pick(self.outside[0])))
+                + self.pick(("", " ({Set})", f" ({self.object_set()})"))
             )
         return self.pick(SIMPLE)
 
     def klass(self) -> str:
-        fields = ["&id OBJECT IDENTIFIER UNIQUE", "&Type OPTIONAL", "&val INTEGER DEFAULT 5", "&Set CLS OPTIONAL",
-                  "&obj CLS OPTIONAL", "&Vs INTEGER OPTIONAL", "&code &Type"]  # fmt: skip
-        chosen = [f for f in fields if self.r.random() < 0.6] or fields[:1]
-        text = "CLS ::= CLASS { " + ", ".join(chosen) + " }"
+        """`CLS`, some of whose fields are of each of X.681 9.4's kinds, and perhaps its syntax: a word for
+        each field, but for one that no word shows, and groups that may be left out."""
+        an_object, objects = self.obj(), self.object_set()
+        kinds = {
+            "&id": ("OBJECT IDENTIFIER UNIQUE", ""), "&Type": ("", self.type(2)), "&val": ("INTEGER", self.value(2)),
+            "&Vs": ("INTEGER", "{ " + self.set_spec(2) + " }"), "&obj": ("CLS", an_object), "&Set": ("CLS", objects),
+            "&code": ("&Type", self.value(2)), "&Codes": ("&obj.&Type", "{ " + self.set_spec(2) + " }"),
+            "&far": (self.pick(self.outside[0]), self.number()), "&odd": ("KLS", self.number()), "&Odd": ("KLS", "{ 1 | 2 }"),
+        }  # fmt: skip
+        chosen = [name for name in kinds if self.r.random() < 0.5] or ["&id"]
+        fields = []
+        for name in chosen:
+            of, default = kinds[name]
+            ends = ("", " OPTIONAL", f" DEFAULT {default}" if default else "")
+            fields.append(" ".join(filter(None, (name, of))) + self.pick(ends))
+        text = "CLS ::= CLASS { " + ", ".join(fields) + " }"
         if self.r.random() < 0.7:
             parts = []
-            for f in chosen:
-                name = f.split()[0]
-                word = name[1:].upper().replace("-", "")
-                group = f"{word} {name}"
+            for name in chosen:
+                group = f"{WORDS[name]} {name}"
                 parts.append(f"[{group}]" if self.r.random() < 0.4 else group)
-            if self.r.random() < 0.2 and len(parts) > 1:
+            if self.r.random() < 0.3 and len(parts) > 1:
                 parts = ["[" + " ".join(parts[:2]) + "]"] + parts[2:]
-            text += " WITH SYNTAX { " + " ".join(parts) + " }"
+            text += " WITH SYNTAX { " + self.pick((" ", " , ")).join(parts) + " }"
         return text
 
-    def obj(self) -> str:
+    def braced(self) -> str:
+        """An object in braces, whose class's syntax it need not follow: only the lowering reads it."""
         settings = {
             "&id": "{ 1 2 " + self.pick(("3", "x(4)")) + " }", "&Type": self.type(2), "&val": self.number(),
             "&Set": "{ o1 | o2, ... }", "&obj": self.pick(("o1", "{ ID { 9 } }")), "&Vs": "{ 1 | 2 }", "&code": "1",
         }  # fmt: skip
         chosen = [f for f in settings if self.r.random() < 0.5]
         if self.r.random() < 0.5:
-            body = " ".join(
-                f"{f[1:].upper()} {settings[f]}" for f in chosen
-            )  # the class's syntax, if it has one
-        else:
-            body = ", ".join(f"{f} {settings[f]}" for f in chosen)
-        return "{ " + body + " }"
+            return "{ " + " ".join(f"{WORDS[f]} {settings[f]}" for f in chosen) + " }"
+        return "{ " + ", ".join(f"{f} {settings[f]}" for f in chosen) + " }"
+
+    def obj(self) -> str:
+        """X.681 11.3's Object: in braces, by its name, from another object, or a parameterized one."""
+        named = ("o1", "o2", "o1.&obj", "o2.&obj.&obj", "made { INTEGER, 5 }", *self.outside[1])
+        return self.braced() if self.r.random() < 0.5 else self.pick(named)
+
+    def objects(self, depth: int = 0) -> str:
+        """X.680 50.1's set arithmetic over X.681 12.10's elements."""
+        parts = [self.object_element(depth) for _ in range(self.r.randrange(1, 4))]
+        seps = [self.pick((" | ", " | ", " ^ ", " UNION ", " INTERSECTION ")) for _ in parts[1:]]
+        return parts[0] + "".join(s + p for s, p in zip(seps, parts[1:]))
+
+    def object_element(self, depth: int) -> str:
+        k = self.r.randrange(7 if depth < 2 else 5)
+        if k == 5:
+            return f"({self.objects(depth + 1)})"
+        if k == 6:
+            return self.object_element(3) + " EXCEPT " + self.object_element(3)
+        if k < 3:
+            return self.obj()
+        return self.pick(
+            ("Set", "o1.&Set", "Set.&obj", "Set.&Set.&obj", "Made { { o1 } }", *self.outside[0])
+        )
+
+    def object_set(self) -> str:
+        """X.681 12.3's ObjectSet, its marker and its additions among it."""
+        root, more = self.objects(), self.objects()
+        return (
+            "{ "
+            + self.pick((root, root, f"{root}, ...", f"{root}, ..., {more}", "...", f"..., {more}"))
+            + " }"
+        )
+
+    def governor(self) -> str:
+        """The class of an object or a set: `CLS`, one that no module defines, or another module's."""
+        others = [name for name in self.outside[0] if name.rpartition(".")[2].isupper()]
+        return self.pick(("CLS", "CLS", "CLS", "KLS", *others))
 
     def assignment(self) -> str:
-        k = self.r.randrange(12)
+        k = self.r.randrange(13)
+        if k == 12:
+            return f"{self.fresh(('KLS',))} ::= {self.pick(('CLS', 'T1'))}"
         if k < 5:
             return f"{self.fresh(UPPER)} ::= {self.type()}"
         if k < 8:
             return f"{self.fresh(LOWER)} {self.type(1)} ::= {self.value()}"
         if k == 8:
-            return f"{self.fresh(('o1', 'o2', 'obj'))} CLS ::= {self.obj()}"
+            made = self.pick(("", " { T, INTEGER : n }"))
+            name = self.fresh(("made",) if made else ("o1", "o2", "obj"))
+            return f"{name}{made} {self.governor()} ::= {self.obj()}"
         if k == 9:
-            return (
-                self.fresh(("Set",))
-                + " CLS ::= { "
-                + self.pick(("o1 | o2", "o1, ...", "{ ID { 1 } }, o2", "..."))
-                + " }"
-            )
+            made = self.pick(("", " { CLS : Set }"))
+            return f"{self.fresh(('Made',) if made else ('Set',))}{made} {self.governor()} ::= {self.object_set()}"
         if k == 10:
             gov = self.pick(("", "INTEGER : ", "CLS : "))
             name = self.fresh(("P",))
@@ -960,7 +1032,7 @@ class Gen:
 
     def module(self) -> str:
         self.assigned, self.numbered = set(), self.r.random() < 0.3
-        self.outside = (("Mod.Type", "Alpha.Kind"), ("Mod.err", "Alpha.v1"))
+        self.outside = (("Mod.Type", "Alpha.KLS"), ("Mod.err", "Alpha.v1"))
         oid = self.pick(("", " { iso(1) 2 3 }", " { 1 2 x }", ' { 1 2 3 } "/ISO/2/3"'))
         tags = self.pick(("", "EXPLICIT TAGS ", "IMPLICIT TAGS ", "AUTOMATIC TAGS "))
         ext = self.pick(("", "", "EXTENSIBILITY IMPLIED "))

@@ -57,7 +57,7 @@ rule.
 | Rec. | ISO/IEC | Title | BCIR status |
 |---|---|---|---|
 | X.680 | 8824-1:2021 | Basic notation | **supported subset built** — parser/printer/lowering consume the module and type surface used by the current rails; unsupported notation fails closed |
-| X.681 | 8824-2:2021 | Information object specification | **built** — classes, WITH SYNTAX, objects, object sets, associated tables (cl. 13). The one exclusion is X.683 parameterization applied to *objects*; §10.1 explains why that is narrower than it reads, now that Annex C's parameterization is built for ECN objects and the front-end has parameterized object/object-set assignments |
+| X.681 | 8824-2:2021 | Information object specification | **built**, and held to the text clause by clause (`bcir/tests/asn1_x681_rules.py`) — classes, WITH SYNTAX, objects, object sets, associated tables with the columns of linked objects (cl. 13), INSTANCE OF, information from objects (cl. 15). What is read beyond the standard, and what is bounded, is in LangRef §17.3 |
 | X.682 | 8824-3:2021 | Constraint specification | **built** — table + component relation (cl. 10), user-defined (cl. 9), contents (cl. 11) |
 | X.683 | 8824-4:2021 | Parameterization | **built** — parameterized type/object/object-set assignments and references, hygienic: every kind of dummy (type, value, value set, class, object, object set) substituted lexically, actuals of every form, and §9.8's templates of another module with the actual's tagging environment |
 | X.690 | 8825-1:2021 | BER / CER / DER | **built** (DER out, BER in; CER by design excluded) |
@@ -1524,17 +1524,10 @@ reachable, and a constraint that ties a component to a row of it. The open-type 
 makes `TYPE-IDENTIFIER`-style dispatch work is therefore already load-bearing on the PER and
 BER rails, which is why the roadmap has never listed IOC as a separate phase.
 
-**So "generalized IO / IOS" is not a missing feature; it is X.683 parameterization applied to
-objects** — the one X.681 exclusion still recorded in the standards table. That exclusion is
-now inconsistent with what shipped: Annex C's parameterization is built for **ECN** objects
-(`ecn_param.py`), and the ASN.1 side has parameterized type/object/object-set assignments in
-the front-end. What is genuinely absent is the *cross-product*: a parameterized object set
-whose actual parameter is itself an object set, used as a table constraint.
-
-**Priority: medium.** It is the natural completion of X.681/X.683 and needs no new standard —
-but no workload in this repository has asked for it, and the last time a clause was built
-without a workload the §6 gate refused it. **Recommendation: build when a workload names it,
-and record the gate the way ECN's was recorded.**
+**So "generalized IO / IOS" is not a missing feature.** It was X.683 parameterization applied to
+objects, and that is built too: parameterized object and object set assignments, with an object set
+for the actual parameter of another, in a table constraint like any other set. IF-4's audit of X.681
+closed the rest.
 
 ### 10.2 SQL, IDL, CORBA, IIOP — one recommendation, three reasons
 

@@ -235,6 +235,73 @@ def test_a_source_is_held_to_its_length_digest_module_set_and_module_digests():
     )
 
 
+def _with_errata(source: dict, name: str, *errata: tuple[str, str]) -> dict:
+    """`source` whose module `name` quotes these errata, each (printed, corrected)."""
+    quoted = [
+        {"id": 7000 + k, "url": f"https://www.rfc-editor.org/errata/eid{7000 + k}"}
+        | {"printed": printed, "corrected": corrected}
+        for k, (printed, corrected) in enumerate(errata)
+    ]
+    modules = [dict(m, errata=quoted) if m["name"] == name else m for m in source["modules"]]
+    return dict(source, modules=modules)
+
+
+def test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses():
+    """The RFC Editor's verified errata of a module that is no ASN.1 as it is printed. The pin is
+    of the text as printed; the reader is given the text as corrected."""
+    source, data = _pinned_source(_RFC), _RFC.encode("utf-8")
+    plain = {m.name: m.text for m in C.extract_source(source, data)}
+    once = _with_errata(
+        source, "Test-Module", ("T ::= INTEGER", "T ::= REAL"), ("T ::= REAL", "U ::= REAL")
+    )
+    read = {m.name: m.text for m in C.extract_source(once, data)}
+    assert read["Test-Module"] == plain["Test-Module"].replace("T ::= INTEGER", "U ::= REAL")
+    assert read["Twice"] == plain["Twice"]  # an erratum is of the module that quotes it
+    for printed in ("T ::= BOOLEAN", " ::="):  # nowhere, and in more places than one
+        count = plain["Test-Module"].count(printed)
+        assert count != 1  # the test's own premise
+        wrong = _with_errata(source, "Test-Module", (printed, "x"))
+        _expect_corpus_error(
+            lambda wrong=wrong: C.extract_source(wrong, data),
+            "rfc9999/Test-Module: what erratum 7000 corrects",
+            f"is printed {count} times, not once",
+        )
+
+
+def test_the_corpus_quotes_only_errata_that_make_a_module_readable():
+    """What the manifest says of its errata: each names its page, changes the text, and stands on a
+    module that is refused without it, which the census therefore could not hold otherwise."""
+    quoting = {
+        (source["id"], entry["name"]): entry
+        for source in C.load_manifest()["sources"]
+        for entry in source["modules"]
+        if "errata" in entry
+    }
+    assert quoting
+    for entry in quoting.values():
+        for erratum in entry["errata"]:
+            assert sorted(erratum) == ["corrected", "id", "printed", "url"], erratum
+            assert erratum["url"] == f"https://www.rfc-editor.org/errata/eid{erratum['id']}"
+            assert erratum["printed"] != erratum["corrected"]
+    order = [s["id"] for s in C.load_manifest()["sources"]]
+    vendored = C.load_vendored()
+    checked = 0
+    for key, entry in quoting.items():
+        if "file" not in entry:
+            continue  # a fetched source: the census of `--sources` holds it
+        path = os.path.join(C.CORPUS_DIR, key[0], entry["file"])
+        with open(path, encoding="utf-8") as fh:
+            printed = C.Module(*key, fh.read())
+        corrected = next(m for m in vendored if (m.source, m.name) == key)
+        assert corrected.text != printed.text
+        as_printed = [printed if m is corrected else m for m in vendored]
+        name = "/".join(key)
+        assert C.census(vendored, order)[name]["status"] == "compiled", name
+        assert C.census(as_printed, order)[name]["status"] == "refused", name
+        checked += 1
+    assert checked >= 2
+
+
 # --- the census --------------------------------------------------------------------------------------------------
 
 
@@ -299,10 +366,6 @@ _WITNESSES = (
     (
         "TAGS without a tag default (a source defect)",
         "W\nDEFINITIONS TAGS ::=\nBEGIN\n  T ::= INTEGER\nEND\n",
-    ),
-    (
-        "a component's comma inside its comment (a source defect)",
-        "W DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE {\n    version INTEGER -- version is v2,\n    holder BOOLEAN }\nEND\n",
     ),
     (
         "a comment wrapped onto a line without its -- (a source defect)",
@@ -435,9 +498,10 @@ def test_a_class_field_type_resolves_where_the_class_is_written():
         for n, t in lf.CLASS_HOME_MODULES
     ]
     rows = C.census([C.Module("s", n, t) for n, t in broken])
-    # named in the module the class is written in, which imports it from one that lacks it
+    # a class is held to X.681 in the module it is written in, whether that module uses it or not
     want = "module Containers: type 'Crit' is imported from Common, which does not offer it"
-    assert rows["s/Contents"]["message"] == want, rows
+    assert rows["s/Containers"]["message"] == want, rows
+    assert rows["s/Contents"]["message"] == "imports Containers (s/Containers), which is refused"
     # a field type read before it is built is read where the class is written too: Containers'
     # CHOICE, not Contents' own INTEGER `Pick`, so A's tag on B is EXPLICIT
     lowered = {}

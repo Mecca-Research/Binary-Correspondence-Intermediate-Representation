@@ -16,57 +16,57 @@
  "faults": [
   {
    "label": "TC-1 a row's value field read in the module that names the class",
-   "old": "                    home._type(field.type, label)\n",
-   "new": "                    self._type(field.type, label)\n",
+   "old": "        return self._read_as(f, node, self._fixed_type(cls, f), where)\n",
+   "new": "        return self._read_as(f, node, self._type(f.type, where), where)\n",
    "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
    "path": "bcir/frontends/asn1/lower.py"
   },
   {
    "label": "TC-2 CLASS.&id's declared type read where it is written",
-   "old": "                built = home._type(field.type, label)\n",
-   "new": "                built = self._type(field.type, label)\n",
+   "old": "            built = self._fixed_type(holder, f)\n            if held is None:\n",
+   "new": "            built = self._type(f.type, label)\n            if held is None:\n",
    "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
    "path": "bcir/frontends/asn1/lower.py"
   },
   {
    "label": "TC-3 a field type's CHOICE read where it is written",
-   "old": "                if home is not self:  # the field's type is a reference where the class is written\n                    return home._reads_as_choice_or_open(field.type, {}, seen)\n",
-   "new": "",
+   "old": "                return f.type, holder.home\n",
+   "new": "                return f.type, lowerer\n",
    "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
    "path": "bcir/frontends/asn1/lower.py"
   },
   {
    "label": "TC-4 an imported class without its home",
-   "old": "                return imported[1]._class_home(imported[0].name, _via + (name,))\n",
-   "new": "                return imported[1]._class(imported[0].name, _via + (name,)), self\n",
+   "old": "            cls = owner._class(made.name, (*_via, step))\n",
+   "new": "            cls = owner._class(made.name, (*_via, step))\n            cls = cls and replace(cls, home=self, types={}, building=set())\n",
    "expects": "test_a_class_field_type_resolves_where_the_class_is_written",
    "path": "bcir/frontends/asn1/lower.py"
   },
   {
    "label": "TC-5 C++: a row's value field read in the module that names the class",
-   "old": "        const Ty *governor = field && field->c1 ? home->type(field->c1, label) : nullptr;\n",
-   "new": "        const Ty *governor = field && field->c1 ? type(field->c1, label) : nullptr;\n",
+   "old": "    else out.cell = read_as(f, x, fixed_type(cls, f), where);\n",
+   "new": "    else out.cell = read_as(f, x, type(f->c1, where), where);\n",
    "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },
   {
    "label": "TC-6 C++: CLASS.&id's declared type read where it is written",
-   "old": "        const Ty *built = home->type(field->c1, label);\n",
-   "new": "        const Ty *built = type(field->c1, label);\n",
+   "old": "      const Ty *built = fixed_type(reached.cls, f);\n",
+   "new": "      const Ty *built = type(f->c1, label);\n",
    "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },
   {
    "label": "TC-7 C++: a field type's CHOICE read where it is written",
-   "old": "        if (home.second != this) return home.second->reads_as_choice_or_open(field->c1, none, seen);\n",
-   "new": "",
+   "old": "        return {reached.field->c1, reached.cls->def->home};\n",
+   "new": "        return {reached.field->c1, lowerer};\n",
    "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },
   {
    "label": "TC-8 C++: an imported class without its home",
-   "old": "      if (imp.first) return imp.second->class_home(imp.first->s, extended(name));\n",
-   "new": "      if (imp.first) return {imp.second->class_(imp.first->s, extended(name)), this};\n",
+   "old": "      cls = asking(made.second, [&] { return made.second->class_named(made.first->s, &here); });\n",
+   "new": "      cls = asking(made.second, [&] { return made.second->class_named(made.first->s, &here); });\n      if (cls) cls->def->home = this;\n",
    "expects": "test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written",
    "path": "runtime/cpp/bcir_asn1_lower.cpp"
   },

@@ -132,9 +132,14 @@ class ValueReference:
     with `ub INTEGER ::= 255` encoded 200 as `0200c8` where every conforming encoder writes
     `c8`. A constraint that still carries a reference is refused (`require_satisfiable`), so
     an unresolved name is a refusal and never a different encoding.
+
+    It may be a value taken from an information object, `object.&field` (X.681 15), whose text is
+    then the name.
     """
 
     name: str
+    #: As `Unmodelled.scope`, for a name that is text a reader has to read.
+    scope: object = field(default=None, compare=False, repr=False)
 
     def __str__(self) -> str:
         return self.name
@@ -178,6 +183,8 @@ class TypeReference(Constraint):
     parser used to drop the whole constraint, and under PER that changed the octets."""
 
     name: str
+    #: As `Unmodelled.scope`.
+    scope: object = field(default=None, compare=False, repr=False)
 
     def values(self) -> Ranges:  # pragma: no cover - never attached unresolved
         raise Asn1Error(f"contained subtype {self.name!a} was never resolved")
@@ -458,6 +465,28 @@ class Unmodelled(Constraint):
 
     def __str__(self) -> str:
         return f"({self.text})"
+
+
+@dataclass(frozen=True)
+class FromObjects(Unmodelled):
+    """The values the objects of a set give one field, `INTEGER (Set.&id)`, or what one object's value
+    set field holds (X.681 15.7, 15.8). It is the field's type under a table constraint, which no
+    encoding sees (X.691 10.3.4, 10.3.6), so to every encoding rule it is an element it does not
+    evaluate. A checker does: `column` is every value, or value set as its `Constraint`, that a row
+    of the set's associated table has there, and a set that is `extensible` may gain more."""
+
+    column: tuple = ()
+    extensible: bool = False
+
+    def permits(self, value) -> bool:
+        return self.extensible or any(cell_admits(cell, value) for cell in self.column)
+
+
+def cell_admits(cell, value) -> bool:
+    """Whether a cell of an associated table is `value`, or the value set that holds it."""
+    if isinstance(cell, Constraint):
+        return cell.permits(value)
+    return SingleValue(cell).permits(value) if isinstance(cell, (float, Decimal)) else cell == value
 
 
 def component_lists_only(constraint) -> bool:
@@ -1558,6 +1587,7 @@ __all__ = [
     "Constraint",
     "Except",
     "Extensible",
+    "FromObjects",
     "Intersection",
     "PermittedAlphabet",
     "REAL_COMPONENTS",
@@ -1570,6 +1600,7 @@ __all__ = [
     "Unmodelled",
     "ValueRange",
     "ValueReference",
+    "cell_admits",
     "closed_ends",
     "contained_characters",
     "effective_size_constraint",

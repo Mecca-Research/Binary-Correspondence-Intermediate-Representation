@@ -101,15 +101,9 @@ def test_a_class_alias_of_type_identifier_is_the_class_written_out():
         "M DEFINITIONS ::= BEGIN\nCONTENT-TYPE ::= TYPE-IDENTIFIER" + _CMS + "END\n", "M"
     )
     alias = parsed.assignments[0]
-    assert (
-        alias.alias == "TYPE-IDENTIFIER"
-        and alias.fields == predefined_classes()["TYPE-IDENTIFIER"].fields
-    )
+    assert alias.alias == "TYPE-IDENTIFIER" and alias.fields == ()  # a name for the class, no copy
     data = next(a for a in parsed.assignments if getattr(a, "name", "") == "ct-Data")
-    assert [s.name for s in data.settings] == [
-        "&Type",
-        "&id",
-    ]  # read in the alias's syntax at parse time
+    assert data.object.raw == "{ OCTET STRING IDENTIFIED BY id-data }"  # read where its class is
     table = aliased.module.types["ContentInfo"].components[1].type.table
     assert table.rows[0]["&Type"].name == "OCTET STRING" and table.extensible
     _round_trips("M DEFINITIONS ::= BEGIN\nCONTENT-TYPE ::= TYPE-IDENTIFIER" + _CMS + "END\n")
@@ -146,18 +140,11 @@ def test_instance_of_is_its_annex_c_sequence():
     )
     lowered = _module(body, "IMPLICIT")
     assert _same_shape(lowered, "Via", "Hand")
-    parsed = {
-        a.name: a
-        for a in parse_module(
-            f"M DEFINITIONS IMPLICIT TAGS ::= BEGIN\n{body}END\n", "M"
-        ).assignments
-    }
-    assert parsed["Via"].type == parsed["Hand"].type  # the expansion IS the hand-written AST
     inner = bytes.fromhex("0c026869")  # UTF8String "hi"
     value = ("otherName", {"type-id": Oid((1, 2, 3)), "value": inner})
     assert lowered.module.encode("Via", value) == lowered.module.encode("Hand", value)
     _refused(
-        lambda: _module("C ::= TYPE-IDENTIFIER\nS C ::= { }\nT ::= INSTANCE OF C ({S}{@x})"),
+        lambda: _module("C ::= TYPE-IDENTIFIER\nS C ::= { ... }\nT ::= INSTANCE OF C ({S}{@x})"),
         "simple table constraint",
     )
 
@@ -176,7 +163,7 @@ _ALGORITHMS = """
   mda-sha1 DIGEST-ALGORITHM ::= { IDENTIFIER { 1 3 14 3 2 26 } PARAMS TYPE NULL ARE preferredAbsent }
   mda-sha256 DIGEST-ALGORITHM ::= { IDENTIFIER { 2 16 840 1 101 3 4 2 1 } PARAMS ARE preferredAbsent }
   sa-x SIGNATURE-ALGORITHM ::= { IDENTIFIER { 1 2 3 } PARAMS NULL
-     HASHES { mda-sha1 | { IDENTIFIER { 9 9 } } } CAP mda-sha256 }
+     HASHES { mda-sha1 | { IDENTIFIER { 1 9 } } } CAP mda-sha256 }
   Sigs SIGNATURE-ALGORITHM ::= { sa-x, ... }
   Digs DIGEST-ALGORITHM ::= { mda-sha1 | mda-sha256 }
   AlgorithmIdentifier{ALGORITHM-TYPE, ALGORITHM-TYPE:AlgorithmSet} ::= SEQUENCE {
@@ -264,7 +251,7 @@ def test_sequence_choice_open_type_and_object_values():
     lowerer = Lowerer(node)
     lowerer.run()
     cap = next(a for a in node.assignments if getattr(a, "name", "") == "cap")
-    assert lowerer._assigned_value(cap, "cap") == {
+    assert lowerer._assigned_value(cap)[1] == {
         "capabilityID": (2, 16, 840, 1, 101, 3, 4, 2, 1),
         "parameters": b"\x05\x00",  # the open type holds NULL's complete encoding
     }
@@ -618,15 +605,14 @@ def test_a_set_spec_element_outside_the_model_ends_at_its_brace():
 
 
 def test_a_value_of_an_open_type_may_name_a_tagged_type():
-    # X.681 14.6: `Type : Value` takes any type; INSTANCE OF's associated type prints tagged
+    # X.681 14.6: `Type : Value` takes any type, an instance-of one (Annex C) too
     for value in ("[0] INTEGER : 5", "[APPLICATION 2] IMPLICIT BOOLEAN : TRUE"):
         text = f"M DEFINITIONS ::= BEGIN\nv Values ::= {value}\nEND\n"
         assert f"v Values ::= {value}\n" in _printed(text), _printed(text)
         _round_trips(text)
     text = "M DEFINITIONS ::= BEGIN\nv Values ::= INSTANCE OF TYPE-IDENTIFIER : x : 1\nEND\n"
-    printed = _printed(text)
-    assert "v Values ::= [UNIVERSAL 8] IMPLICIT SEQUENCE {" in printed, printed
-    assert _printed(printed) == printed
+    assert "v Values ::= INSTANCE OF TYPE-IDENTIFIER : x : 1\n" in _printed(text), _printed(text)
+    _round_trips(text)
     _refused(
         lambda: parse_module("M DEFINITIONS ::= BEGIN\nv Values ::= [0] 5\nEND\n", "M"),
         "expected a value, found '['",

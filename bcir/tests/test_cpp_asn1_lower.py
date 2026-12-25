@@ -17,9 +17,10 @@ What holds it here:
   modules it imports.
 - **The tree.** `bcir_asn1_ast_key` is `lower._key(parse_module(...))` over the same texts: the parse tree the
   lowering reads, field for field.
-- **The depth bound.** A chain of named types within what the oracle lowers (Python's stack ends it at 197),
-  lowered alike; far past it, the call refused with BCIR_AF_ERR_DEPTH where the oracle's census writes a crash row of
-  RecursionError's -- and any case of the others the oracle crashes on so is held to the same refusal.
+- **The depth bound.** Chains of definitions, types, classes, objects and object sets each needing the next, within
+  what the oracle lowers (Python's stack ends one of named types at 197), lowered alike; far past it, the call refused
+  with BCIR_AF_ERR_DEPTH where the oracle's census writes a crash row of RecursionError's -- and any case of the others
+  the oracle crashes on so is held to the same refusal.
 - **The facade's contracts** run in `test_asn1_lower` itself: a worked census pinned, every refusal of the ABI's own
   (ARG, SIZE, TEXT, DEPTH, CAPACITY), determinism, every allocation of a run refused in turn and no allocation
   outside the caller's.
@@ -32,6 +33,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import importlib
+import itertools
 import json
 import os
 import random
@@ -44,7 +46,7 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
-from bcir.tests import asn1_x680_rules
+from bcir.tests import asn1_x680_rules, asn1_x681_rules, test_asn1_x681
 from bcir.tests.handoff_fixtures import compiler, cxx_compiler
 
 asn1_lower = importlib.import_module(
@@ -67,6 +69,7 @@ _INPUTS = tuple(
         "bcir_asn1_lower.h",
         "bcir_asn1_front.h",
         "bcir_asn1_parse.hpp",
+        "bcir_asn1_print.hpp",
         "bcir_asn1_model.hpp",
         "bcir_asn1_values.hpp",
         "bcir_solver.hpp",
@@ -282,9 +285,38 @@ def test_the_cpp_census_is_the_oracles_over_each_construct():
     exe = _build()
     if exe is None:
         return
-    constructs = list(fx.CONSTRUCTS) + asn1_x680_rules.modules()
+    constructs = list(fx.CONSTRUCTS) + asn1_x680_rules.modules() + asn1_x681_rules.modules()
     seen = _parity(exe, [_single(f"c{k}", text) for k, (_, text) in enumerate(constructs)])
-    assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 130, seen
+    assert seen.get("compiled", 0) >= 220 and seen.get("refused", 0) >= 430, seen
+    worked = (
+        test_asn1_x681.worked()
+    )  # whose tables and values are known, not only that they compile
+    seen = _parity(exe, [_single(f"w{k}", text) for k, (_, text) in enumerate(worked)])
+    assert set(seen) == {"compiled"} and seen["compiled"] >= 300, seen
+
+
+def test_the_cpp_census_is_the_oracles_over_objects_whatever_the_order():
+    """X.681: the modules that use one another's classes, objects and sets, in every order they can be read in, and
+    generated ones, their assignments in two orders."""
+    exe = _build()
+    if exe is None:
+        return
+    for table, statuses in (
+        (asn1_x681_rules.SETS, {"compiled"}),
+        (asn1_x681_rules.NO_SETS, {"compiled", "refused"}),
+    ):
+        cases = [
+            ([asn1_corpus.Module("s", name, text) for name, text in order], None)
+            for _, modules, *_ in table
+            for order in itertools.permutations(modules)
+        ]
+        seen = _parity(exe, cases)
+        assert set(seen) == statuses and sum(seen.values()) >= 2 * len(cases) >= 30, seen
+    for order in (0, 1):
+        seen = _parity(
+            exe, [_single(*case) for case in lf.object_modules(300, seed=15, order=order)]
+        )
+        assert seen.get("compiled", 0) >= 120 and seen.get("refused", 0) >= 80, seen
 
 
 def test_the_cpp_census_is_the_oracles_over_generated_modules():
@@ -317,7 +349,8 @@ def test_the_cpp_census_finds_an_imported_name_where_the_oracle_does():
 
 def test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written():
     """S1AP's shape: an object set of a class whose value fields' types only the class's own module imports, censused
-    whole and with that module's type renamed away, so both the compiled rows and the refusal are the oracle's."""
+    whole and with that type renamed away, so both the compiled rows and the refusals are the oracle's: the class's
+    own module's, which holds its class to X.681 whether it is used or not, and that of the module that imports it."""
     exe = _build()
     if exe is None:
         return
@@ -329,7 +362,7 @@ def test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written():
     # and a class field's CHOICE read before it is built, across two modules that import each other
     cycle = [asn1_corpus.Module("s", n, t) for n, t in lf.CLASS_HOME_CYCLE]
     seen = _parity(exe, [(whole, None), (renamed, None), (cycle, None)])
-    assert seen == {"compiled": 7, "refused": 1}, seen
+    assert seen == {"compiled": 6, "refused": 2}, seen
 
 
 def test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does():
@@ -401,9 +434,10 @@ IMPORTS ALG, LibSet, alg-b FROM Lib;
 CAP ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type OPTIONAL } WITH SYNTAX { CAP-ID &id [TYPE &Type] }
 HOLDER ::= CLASS { &id INTEGER, &cap CAP OPTIONAL } WITH SYNTAX { NUM &id [CAP &cap] }
 holder HOLDER ::= { NUM 1 CAP { CAP-ID { 1 2 7 } TYPE INTEGER } }
-HOLDER2 ::= CLASS { &id INTEGER, &Caps CAP OPTIONAL, &other CAP OPTIONAL, &h HOLDER OPTIONAL }
+HOLDER2 ::= CLASS { &id INTEGER, &Caps CAP OPTIONAL, &other CAP OPTIONAL, &h HOLDER OPTIONAL, &Hs HOLDER OPTIONAL }
 cap-x CAP ::= { CAP-ID { 1 2 11 } TYPE BOOLEAN }
-holder2 HOLDER2 ::= { &id 2, &Caps { { CAP-ID { 1 2 10 } } | cap-x, ... }, &h holder }
+holder2 HOLDER2 ::= { &id 2, &Caps { { CAP-ID { 1 2 10 } } | cap-x, ... }, &h holder, &Hs { holder | { NUM 3 } } }
+Holders HOLDER2 ::= { holder2 }
 alg-local ALG ::= { IDENTIFIER { 1 2 8 } }
 """
 _IF3_USER = (
@@ -416,7 +450,8 @@ ViaOwn ALG ::= { alg-local | Inline }
 FromObject CAP ::= { holder.&cap, ... }
 FromSetField CAP ::= { holder2.&Caps }
 FromNested CAP ::= { holder2.&h.&cap }
-FromUnset CAP ::= { holder2.&other, ... }
+FromUnset CAP ::= { Holders.&other, ... }
+FromEach CAP ::= { holder2.&Hs.&cap }
 A ::= SEQUENCE { id ALG.&id({ViaExternal}), p ALG.&Params({ViaExternal}{@id}) OPTIONAL }
 B ::= SEQUENCE { id ALG.&id({Inline}), p ALG.&Params({Inline}{@id}) OPTIONAL }
 C ::= SEQUENCE { id CAP.&id({FromObject}), t CAP.&Type({FromObject}{@id}) OPTIONAL }
@@ -429,6 +464,7 @@ I ::= SEQUENCE { id CAP.&id({FromUnset}), t CAP.&Type({FromUnset}{@id}) OPTIONAL
 J ::= SEQUENCE { id ALG.&id({ViaExternal}), ps SEQUENCE OF ALG.&Params({ViaExternal}{@id}) }
 K ::= OCTET STRING (CONTAINING INTEGER ENCODED BY { 2 1 2 1 })
 L ::= SEQUENCE { id ALG.&id({ViaExternalOnly}), p ALG.&Params({ViaExternalOnly}{@id}) OPTIONAL }
+M ::= SEQUENCE { id CAP.&id({FromEach}), t CAP.&Type({FromEach}{@id}) OPTIONAL }
 END
 """
 )
@@ -439,13 +475,17 @@ _IF3_TABLES = {
     "C": ([(1, 2, 7)], True),  # `holder.&cap`
     "D": ([(1, 2, 3)], True),  # behind CONTAINING
     "E": ([(1, 2, 4)], False),  # `Lib.alg-b`, an object of another module
-    # `alg-local | Inline`: this module's own
-    "F": ([(1, 2, 8), (1, 2, 9), (1, 2, 8)], False),
+    # `alg-local | Inline`: this module's own, once, though Inline has it too (X.681 12.1)
+    "F": ([(1, 2, 8), (1, 2, 9)], False),
     "G": ([(1, 2, 10), (1, 2, 11)], True),  # `holder2.&Caps`, an object set field and its marker
     "H": ([(1, 2, 7)], False),  # `holder2.&h.&cap`, one object field through another
-    "I": ([], True),  # `holder2.&other`, an OPTIONAL field left unset
+    "I": ([], True),  # `Holders.&other`, an OPTIONAL field each object leaves unset (15.12)
     "J": ([(1, 2, 3)], True),  # the element of a SEQUENCE OF
     "L": ([(1, 2, 3)], True),  # `{ Lib.LibSet }`: the marker is the referenced set's alone
+    "M": (
+        [(1, 2, 7)],
+        False,
+    ),  # `holder2.&Hs.&cap`, an object field of each object of a set, where it is set
 }
 _IF3_REFUSED = (  # (the set, the class it is used through, what its refusal says)
     (
@@ -461,17 +501,22 @@ _IF3_REFUSED = (  # (the set, the class it is used through, what its refusal say
     (
         "S ALG ::= { Lib.NoSuch, ... }",
         "ALG",
-        "object set 'S' references 'Lib.NoSuch', which is neither",
+        "S: 'Lib.NoSuch' is not an information object set (X.681 12)",
     ),
     (
         "S CAP ::= { holder.&id }",
         "CAP",
-        "&id is not an object or object set field of HOLDER (X.681 15.2)",
+        "S: holder.&id is a value, and an object or an object set is needed here (X.681 15.5)",
     ),
     (
         "S CAP ::= { holder2.&Caps.&cap }",
         "CAP",
-        "a field of an object set is not an object (X.681 15.3)",
+        "S: holder2.&Caps.&cap: CAP has no field '&cap'",
+    ),
+    (
+        "S CAP ::= { holder2.&other, ... }",
+        "CAP",
+        "S: holder2.&other: no object has a &other there (X.681 15.13)",
     ),
     ("S CAP ::= { nosuch.&cap }", "CAP", "'nosuch' is not an information object (X.681 15)"),
 )
@@ -507,31 +552,74 @@ def test_the_cpp_census_is_the_oracles_over_if3s_set_elements():
         row = asn1_corpus.census(*cases[-1])["s/User"]  # the oracle's verdict, pinned on every tier
         assert row["status"] == "refused" and why in row["message"], (line, row)
     row = asn1_corpus.census(*cases[0])["s/User"]
-    assert row["status"] == "compiled" and row["types"] == 12, row
+    assert row["status"] == "compiled" and row["types"] == 13, row
     exe = _build()
     if exe is None:
         return
     seen = _parity(exe, cases)
-    assert seen == {"compiled": 8, "refused": 6}, seen
+    assert seen == {"compiled": 9, "refused": 7}, seen
 
 
-def _chain(depth: int) -> str:
-    body = "".join(f"A{k} ::= SEQUENCE {{ x A{k + 1} }}\n" for k in range(depth))
-    return f"M DEFINITIONS ::= BEGIN\n{body}A{depth} ::= INTEGER\nEND\n"
+_NODE = "KLS ::= CLASS { &n INTEGER OPTIONAL, &o KLS OPTIONAL, &O KLS OPTIONAL, &T OPTIONAL }\n"
+
+# Definitions each of which needs the next, by form: the one numbered `k`, which needs the one numbered `n`, and the
+# last; and a number of them that both rails follow (Python's stack ends the shortest, values from objects, at 98).
+_CHAINS = {
+    "components": ("A{k} ::= SEQUENCE {{ x A{n} }}", "A{k} ::= INTEGER", 150),
+    "names of a type": ("A{k} ::= A{n}", "A{k} ::= INTEGER", 150),
+    "names of a class": ("A{k} ::= A{n}", "A{k} ::= CLASS {{ &n INTEGER }}", 150),
+    "classes in fields": ("A{k} ::= CLASS {{ &o A{n} }}", "A{k} ::= CLASS {{ &n INTEGER }}", 150),
+    "names of an object": ("a{k} KLS ::= a{n}", "a{k} KLS ::= {{ &n 1 }}", 150),
+    "objects in fields": ("a{k} KLS ::= {{ &o a{n} }}", "a{k} KLS ::= {{ &n 1 }}", 80),
+    "sets in sets": ("A{k} KLS ::= {{ A{n} }}", "A{k} KLS ::= {{ {{ &n 1 }} }}", 80),
+    "sets in fields": (
+        "A{k} KLS ::= {{ {{ &O {{ A{n} }} }} }}",
+        "A{k} KLS ::= {{ {{ &n 1 }} }}",
+        60,
+    ),
+    "types from objects": (
+        "a{k} KLS ::= {{ &T T{k} }}\nT{k} ::= a{n}.&T",
+        "a{k} KLS ::= {{ &T INTEGER }}",
+        80,
+    ),
+    "values from objects": ("a{k} KLS ::= {{ &n a{n}.&n }}", "a{k} KLS ::= {{ &n 1 }}", 60),
+}
+
+
+def _chain(form: str, depth: int) -> str:
+    step, last, _within = _CHAINS[form]
+    body = [step.format(k=k, n=k + 1) for k in range(depth)] + [last.format(k=depth)]
+    return f"M DEFINITIONS ::= BEGIN\n{_NODE}" + "\n".join(body) + "\nEND\n"
+
+
+def _written_within(form: str, depth: int) -> str:
+    """A definition with `depth` parts written each inside the one before."""
+    body = {
+        "objects": f"o KLS ::= {'{ &o ' * depth}{{ }}{' }' * depth}",
+        "sets": f"S KLS ::= {{ {'{ &O { ' * depth}{{ }}{' } }' * depth} }}",
+        "groups": f"NUM ::= CLASS {{ &n INTEGER OPTIONAL }} WITH SYNTAX {{ {'[' * depth}N &n{']' * depth} }}",
+    }[form]
+    return f"M DEFINITIONS ::= BEGIN\n{_NODE}{body}\nEND\n"
 
 
 def test_the_depth_bound_is_declared_where_it_falls():
     exe = _build()
     if exe is None:
         return
-    within = [_single("M", _chain(150))]
+    within = [_single("M", _chain(form, _CHAINS[form][2])) for form in _CHAINS]
+    within += [_single("M", _written_within(form, 70)) for form in ("objects", "sets", "groups")]
     seen = _parity(exe, within)  # both lower it, alike
-    assert seen == {"compiled": 1}, seen
-    far = _single("M", _chain(3000))
-    assert _run(exe, [_census_line(*far)])[0][0] == _DEPTH
-    assert _spent(
-        asn1_corpus.census(*far)
-    )  # the oracle's census: a crash row, its interpreter's stack spent
+    assert seen == {"compiled": len(within)}, seen
+    far = {form: _single("M", _chain(form, 3000)) for form in _CHAINS}
+    for form, depth in (("objects", 500), ("sets", 300), ("groups", 2000)):
+        far[form] = _single("M", _written_within(form, depth))
+    for form, (status, _) in zip(far, _run(exe, [_census_line(*each) for each in far.values()])):
+        assert status == _DEPTH, form
+    for (
+        form,
+        each,
+    ) in far.items():  # the oracle's census: a crash row, its interpreter's stack spent
+        assert _spent(asn1_corpus.census(*each)), form
 
 
 def test_the_cpp_contracts_hold():

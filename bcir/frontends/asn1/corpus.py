@@ -9,7 +9,9 @@ Every module either compiles to a stable type-inventory digest or is refused nam
   which every RFC since November 2008 carries) has its modules vendored under
   `testdata/corpus/<source>/`, each pinned by its own SHA-256; an older source, whose
   redistribution is unclear, is fetched at use time by its pinned URL and digest
-  (`tools/asn1/corpus.py --fetch`), never vendored.
+  (`tools/asn1/corpus.py --fetch`), never vendored. Where the RFC Editor has verified an erratum
+  that makes a module the ASN.1 it was meant to be, the module's entry quotes it, and the module is
+  read as corrected; its pin stays that of the text as printed.
 - `testdata/corpus/CENSUS.json` is the census: per module, the type-inventory digest it compiles
   to, or the front end's first refusal and the construct it names. A change to the front end that
   moves a row -- a refusal closed, a digest changed, a new refusal -- fails the census until the
@@ -42,12 +44,14 @@ __all__ = [
     "census_problems",
     "census_report",
     "classify",
+    "corrected",
     "extract_rfc_modules",
     "extract_source",
     "inventory_digest",
     "load_census",
     "load_manifest",
     "load_vendored",
+    "read_vendored",
     "require_digest",
     "strip_rfc_pages",
     "type_inventory",
@@ -83,6 +87,20 @@ def require_digest(data: bytes, sha256: str, what: str) -> None:
     got = hashlib.sha256(data).hexdigest()
     if got != sha256:
         raise CorpusError(f"{what}: SHA-256 {got} is not the pinned {sha256}")
+
+
+def corrected(text: str, entry: dict, what: str) -> str:
+    """A module's text with the errata its manifest `entry` quotes. Each gives what is printed and what
+    the RFC Editor's verified erratum has for it, and is refused unless that text is printed exactly
+    once: an erratum that no longer finds its words would otherwise correct nothing, silently."""
+    for erratum in entry.get("errata", ()):
+        printed = text.count(erratum["printed"])
+        if printed != 1:
+            raise CorpusError(
+                f"{what}: what erratum {erratum['id']} corrects is printed {printed} times, not once"
+            )
+        text = text.replace(erratum["printed"], erratum["corrected"])
+    return text
 
 
 def vendored_header(source: dict) -> str:
@@ -228,6 +246,12 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
     head = f"{cls}[{_tag(getattr(kind, 'tags', ()))}]" + (
         "" if constraint is None else f"({constraint})"
     )
+    # A value field under a table constraint: the column its value is to be in (X.682 10.6), which
+    # no encoding sees, so that a wrong one was invisible here.
+    column = getattr(kind, "table_values", None)
+    if column is not None:
+        cells = ",".join(sorted(map(_value, column)))
+        head += f"in{'+' if kind.table_extensible else ''}{{{cells}}}"
     if isinstance(kind, s.Reference):
         return f"{head}->{kind.target_name}"
     if isinstance(kind, s.Primitive):
@@ -266,7 +290,8 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
             )
             rows = f"{table.object_class}{'+' if table.extensible else ''}{{{'|'.join(cells)}}}"
         paths = ",".join(".".join(p) for p in kind.governing)
-        return f"{head}{kind.field or ''}<{paths}:{','.join(kind.governing_fields)}>{rows}"
+        field = (kind.field or "") + (f"={kind.value_field}" if kind.value_field else "")
+        return f"{head}{field}<{paths}:{','.join(kind.governing_fields)}>{rows}"
     members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
     if members is not None:
         rows = []
@@ -334,10 +359,23 @@ def extract_source(source: dict, data: bytes) -> list[Module]:
     header = vendored_header(source) if source.get("vendored") else ""
     out = []
     for entry in source["modules"]:
-        text = header + found[entry["name"]]
-        require_digest(text.encode("utf-8"), entry["sha256"], f"{what}/{entry['name']}")
-        out.append(Module(what, entry["name"], text))
+        text, key = header + found[entry["name"]], f"{what}/{entry['name']}"
+        require_digest(text.encode("utf-8"), entry["sha256"], key)
+        out.append(Module(what, entry["name"], corrected(text, entry, key)))
     return out
+
+
+def read_vendored(source: dict, entry: dict, root: str = CORPUS_DIR) -> Module:
+    """One vendored module of a manifest's `source`: its file held to the pinned SHA-256, and its
+    text with the errata its `entry` quotes."""
+    key = f"{source['id']}/{entry['file']}"
+    path = os.path.join(root, source["id"], entry["file"])
+    if not os.path.isfile(path):
+        raise CorpusError(f"{key}: pinned but missing")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    require_digest(data, entry["sha256"], key)
+    return Module(source["id"], entry["name"], corrected(data.decode("utf-8"), entry, key))
 
 
 def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
@@ -363,14 +401,7 @@ def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
         for name in present:
             if name not in pinned:
                 raise CorpusError(f"{source['id']}/{name}: not pinned in the manifest")
-        for file, entry in pinned.items():
-            path = os.path.join(directory, file)
-            if not os.path.isfile(path):
-                raise CorpusError(f"{source['id']}/{file}: pinned but missing")
-            with open(path, "rb") as fh:
-                data = fh.read()
-            require_digest(data, entry["sha256"], f"{source['id']}/{file}")
-            out.append(Module(source["id"], entry["name"], data.decode("utf-8")))
+        out += [read_vendored(source, entry, root) for entry in pinned.values()]
     return out
 
 
@@ -609,11 +640,6 @@ def _before(pattern: str):
     return lambda row, text, here, before: bool(rx.search(_COMMENT.sub(" ", before)))
 
 
-def _before_raw(pattern: str):
-    rx = re.compile(pattern)
-    return lambda row, text, here, before: bool(rx.search(before))
-
-
 def _here(pattern: str):
     rx = re.compile(pattern)
     return lambda row, text, here, before: bool(rx.search(here))
@@ -655,13 +681,6 @@ CONSTRUCTS = (
         "parse",
         "TAGS without a tag default (a source defect)",
         _message(r"expected '::=', found 'TAGS'"),
-    ),
-    (
-        # `version AttCertVersion -- version is v2,` (RFC 3281): the comma ends the comment's
-        # text, so the next component follows with no separator.
-        "parse",
-        "a component's comma inside its comment (a source defect)",
-        _all(_message(r"expected '\}', found '[a-z]"), _before_raw(r"--[^\n]*,\s*$")),
     ),
     (
         "parse",

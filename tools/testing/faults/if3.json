@@ -109,22 +109,22 @@
       "label": "IF3-F2 an external object set reference fails the set's body",
       "expects": "test_an_external_object_set_reference_keeps_its_rows_and_its_marker",
       "path": "bcir/frontends/asn1/parser.py",
-      "old": "        if self.at_punct(\".\") and (\n            self.at(\"typereference\", offset=1) or self.at(\"identifier\", offset=1)\n        ):\n",
-      "new": "        if False and self.at_punct(\".\") and (\n            self.at(\"typereference\", offset=1) or self.at(\"identifier\", offset=1)\n        ):\n"
+      "old": "        if (\n            name[:1].isupper()\n            and self.at_punct(\".\")\n",
+      "new": "        if (\n            False\n            and self.at_punct(\".\")\n"
     },
     {
-      "label": "IF3-F3 a set of an imported class is never re-read",
+      "label": "IF3-F3 an object of an imported class is read without its syntax",
       "expects": "test_a_set_of_an_imported_class_is_read_in_that_classs_syntax",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "        if elements or extensible or not body.startswith(\"{\") or body.replace(\" \", \"\") == \"{}\":\n",
-      "new": "        if True:\n"
+      "old": "            for setting in self._reparse(node.raw, \"object\", label, node.scope, cls)\n",
+      "new": "            for setting in self._reparse(\n                node.raw, \"object\", label, node.scope, cls if cls.home is self else replace(cls, syntax=[])\n            )\n"
     },
     {
       "label": "IF3-F4 an object field of an object contributes no row",
       "expects": "test_an_object_field_of_an_object_is_an_element_of_a_set",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                inner_rows, inner_ext = self._objects_from_object(element, label)\n",
-      "new": "                inner_rows, inner_ext = (), False\n"
+      "old": "                raise column.empty(label)\n            return cells[0]\n        objects: dict[str, _Object] = {}\n",
+      "new": "                raise column.empty(label)\n            return _Objects(cells[0].cls, column.text, (), True)\n        objects: dict[str, _Object] = {}\n"
     },
     {
       "label": "IF3-P1 the plan stream's negative powers of two one octet long",
@@ -148,25 +148,25 @@
       "new": "        if True:\n            return c\n        if c.kind == \"null\":\n"
     },
     {
-      "label": "IF3-F5 an external set's extension marker not inherited",
+      "label": "IF3-F5 a set's extension marker not inherited by the set that has it as a part",
       "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                        inner = imported_set[1]._object_set_table(imported_set[0].name, label)\n                        rows.extend(inner.rows)\n                        extensible = extensible or inner.extensible\n",
-      "new": "                        inner = imported_set[1]._object_set_table(imported_set[0].name, label)\n                        rows.extend(inner.rows)\n"
+      "old": "                extensible = extensible or getattr(held, \"extensible\", False)\n                return {",
+      "new": "                return {"
     },
     {
       "label": "IF3-F6 an object set field of an object contributes no row",
       "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                    ),\n                )\n                table = owner._object_set_table(name, label)\n                return table.rows, table.extensible\n",
-      "new": "                    ),\n                )\n                table = owner._object_set_table(name, label)\n                return (), table.extensible\n"
+      "old": "            objects.setdefault(obj.key, obj)\n",
+      "new": "            pass\n"
     },
     {
       "label": "IF3-F7 one object field through another contributes no row",
       "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                obj, owner = owner._object_named(raw, label)\n            if last:\n",
-      "new": "                return (), False\n            if last:\n"
+      "old": "        objects = [obj for cell in cells for obj in _objects_in(cell)]\n",
+      "new": "        objects = []\n"
     },
     {
       "label": "IF3-F8 an open type in a SEQUENCE OF left unbound",

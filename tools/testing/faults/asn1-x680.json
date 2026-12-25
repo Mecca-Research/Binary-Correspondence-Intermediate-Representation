@@ -125,8 +125,8 @@
    "label": "X6-16 ALL EXCEPT read as an element",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        if self.at_word(\"ALL\"):\n            raise self.error(",
-   "new": "        if False:\n            raise self.error("
+   "old": "        if self.at_word(\"ALL\"):\n            raise self.error(\n                \"ALL EXCEPT among",
+   "new": "        if False:\n            raise self.error(\n                \"ALL EXCEPT among"
   },
   {
    "label": "X6-17 two components of one name taken",
@@ -356,15 +356,15 @@
    "label": "X6-49 a value reference of any type taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if not _maps_to(governor, wanted):",
-   "new": "            if False:"
+   "old": "        if not _maps_to(governor, wanted):\n            raise Asn1SemanticError(\n                f\"{label}: {assignment.name!a} is a value of",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {assignment.name!a} is a value of"
   },
   {
    "label": "X6-50 a value assignment no type uses unread",
    "expects": "test_a_value_belongs_to_the_type_that_governs_it",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        for name, assignment in self.node.value_assignments().items():\n            self._assigned_value(assignment, name)",
-   "new": "        for name, assignment in ():\n            self._assigned_value(assignment, name)"
+   "old": "        for name, assignment in self.node.value_assignments().items():\n            self._assigned_value(assignment)",
+   "new": "        for name, assignment in ():\n            self._assigned_value(assignment)"
   },
   {
    "label": "X6-51 a constraint on a type it does not apply to taken",
@@ -405,8 +405,8 @@
    "label": "X6-56 a CHOICE value read as no actual parameter",
    "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        if tok.kind == \"identifier\" and self.at_punct(\":\", 1):\n            return True\n        end = 3",
-   "new": "        end = 3"
+   "old": "        if tok.kind == \"identifier\" and self.at_punct(\":\", 1):\n            return True\n        return self._from_object_value()\n",
+   "new": "        return self._from_object_value()\n"
   },
   {
    "label": "X6-57 `Type : Value` read as no actual parameter",

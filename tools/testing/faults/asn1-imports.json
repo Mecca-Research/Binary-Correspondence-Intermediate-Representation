@@ -89,11 +89,11 @@
    "new": "        if not sources:\n            return None\n        return self._child("
   },
   {
-   "label": "IM-12 an object set's class kept with its module",
+   "label": "IM-12 a class told from another by the name a reference has for it",
    "expects": "test_an_imported_name_is_the_one_its_module_assigns",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        of_class = assignment.object_class.rpartition(\".\")[2]  # without its module\n",
-   "new": "        of_class = assignment.object_class\n"
+   "old": "            f\"{cls.name}{node.field}\",  # alike whether or not the reference names the class's module\n",
+   "new": "            f\"{node.object_class}{node.field}\",\n"
   },
   {
    "label": "IM-13 a module read with the classes of the one before it",
@@ -127,8 +127,8 @@
    "label": "IM-17 a parameterized type printed without its module",
    "expects": "test_a_module_that_names_others_prints_and_reparses_to_itself",
    "path": "bcir/frontends/asn1/printer.py",
-   "old": "        head = f\"{node.module}.{node.name}\" if node.module else node.name\n        return head + \" { \"",
-   "new": "        head = node.name\n        return head + \" { \""
+   "old": "    head = f\"{node.module}.{node.name}\" if node.module else node.name\n",
+   "new": "    head = node.name\n"
   },
   {
    "label": "IM-18 a module's symbols listed twice, or its own, taken",

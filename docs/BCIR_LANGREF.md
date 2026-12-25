@@ -1466,13 +1466,48 @@ same table lists what is declared instead of checked, in two parts.
 
 - **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
   (§16.2), `CONTAINING` as a value (§22.9, §23.3), encoding instructions and control sections other
-  than tags (§31.3, §54), an inner constraint on EMBEDDED PDV (§36.5), and a type taken from an
-  object (X.681 §15).
+  than tags (§31.3, §54), and an inner constraint on EMBEDDED PDV (§36.5).
 - **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
   modules write); an inner type constraint's component names, their order and their presence words
   (§51.8), on every type but REAL, where all three are checked; an exception specification without an
   extension marker (§49.6); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
   item's number in a constraint that should name the item.
+
+**Information objects.** The object layer is held to X.681 (02/2021) the same way, by
+`bcir/tests/asn1_x681_rules.py`: classes and the syntax they give their objects, objects, object
+sets and their set arithmetic, the tables a constraint reads, and information taken from objects.
+
+- **A class is its definition**, whatever name a module has for it (X.681 §8.2). Two definitions
+  alike in every way are two classes, and an object of the one is none of the other.
+- **An object is itself by its content**: its class and what its fields are set to. Two objects
+  written alike are one element of a set, so they break no rule on a UNIQUE field (§9.7).
+- **A table has all its rows, whichever type is read first.** Its rows are the objects' own, and get
+  their types once the module's are built, since the type of an object may hold the set the object is
+  in, as RFC 5652's content types do. A field an object leaves out has its DEFAULT there (§9.6).
+- **Columns of linked objects** (§13.2 b) are those a constraint names: `&link.&id`. An object
+  without the link keeps its row, with those cells empty; a link to no object leaves it no row; a
+  link that no constraint names has no effect.
+- **A table constraint on a value field** leaves the type the values of its column (X.682 §10.6 b).
+  The checker holds a value to them and the generator draws from them; no encoding rule sees them
+  (X.691 §10.3.4). An extensible set may have objects that the module does not show, so a value
+  outside its column is no error (§12.9).
+- **What can be a table constraint is one** (§14.3). `({A})` names an object set wherever a table
+  constraint may stand; `({1, 2})` can only be a value.
+- **A name in capitals** may be a type's too (X.680 §12.2). Which it is, its assignment says, further
+  on or in another module, and the lowering settles that once every module is linked.
+
+Two things are read although X.681 forbids them:
+
+- a set with no objects that is extensible, `{...}`, as an element of a set of another class (§12.10;
+  RFC 5958 has one, and no erratum corrects it);
+- an object set reached from the type of one of its own objects (§12.2; RFC 5652).
+
+One thing is refused by name although X.681 allows it: the definition of a type that needs a value
+of that same type, through an object that has one, or through a table constraint on a field of it.
+
+Two bounds are BCIR's own, each refused by name: a table takes at most 65,536 rows to make, which
+linked columns multiply (§13.4), and an instance of a parameterized object or object set is at most
+64 instances deep, which one that changes its own actual parameters would pass without end.
 
 Imports are resolved by the module's object identifier first and then by its name. Three spellings
 real modules use are read although X.680 asks for more: an identifier left out of the

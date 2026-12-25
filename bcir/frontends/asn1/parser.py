@@ -18,8 +18,7 @@ from bcir.asn1.tags import Universal
 from bcir.asn1.values import character_at, iri_violation
 
 from . import ast
-from dataclasses import replace
-
+from .defined_syntax import NO_LITERAL, after, first, is_field
 from .lexer import Asn1SyntaxError, Token, tokenize
 
 #: Distinguishes "this endpoint is MIN/MAX" (None) from "a value the constraint model
@@ -137,9 +136,6 @@ class Parser:
         ]
         self.index = 0
         self.source = source
-        #: Where a class this parser has not seen is looked up: lowering re-reads an object
-        #: of an imported class with the imports in hand (`Lowerer._reparse`).
-        self.class_lookup = None
         #: "size" or "alphabet" while the elements of a SIZE or a FROM are read, else None.
         self._within: str | None = None
         self._bootstrap = _bootstrap
@@ -147,15 +143,11 @@ class Parser:
 
     def _new_module(self) -> None:
         """What one module's text has said so far, empty again: a module of a file is read as it
-        is alone, not in the syntax of a namesake class, or against a namesake type, that a
-        module before it in the file defines."""
-        #: Class definitions seen so far, by name. X.681 §11.4 makes reading an object body
-        #: depend on whether its class declared WITH SYNTAX, so the class has to be in hand
-        #: BEFORE its objects are parsed -- which it is, since a module defines a class
-        #: before the objects of that class. An object whose class has not been seen falls
-        #: back to the §7 capitalisation rule rather than failing.
-        self.classes_seen: dict[str, ast.ClassAssignment] = (
-            {} if self._bootstrap else predefined_classes()
+        is alone, not against a namesake class, or a namesake type, that a module before it in the
+        file defines."""
+        #: The names assigned a class so far, and those of the useful classes.
+        self.classes_seen: set[str] = (
+            set() if self._bootstrap else set(PREDEFINED_CLASS_DEFINITIONS)
         )
         #: The symbols this module imports: `POLICY ::= ATTRIBUTE` names an imported class.
         self.imported_symbols: set[str] = set()
@@ -269,7 +261,8 @@ class Parser:
             if assignment.name in assigned:  # which of the two a reference means, nothing says
                 raise self.error(f"{assignment.name} is assigned twice in this module", tok)
             assigned.add(assignment.name)
-            if isinstance(getattr(assignment, "body", assignment), ast.TypeAssignment):
+            made = getattr(assignment, "body", assignment)
+            if isinstance(made, ast.TypeAssignment) and not self._may_name_a_class(made.type):
                 self.types_seen.add(assignment.name)
             module.assignments.append(assignment)
         self._hold_external_references(self.tokens[body : self.index], name, imports)
@@ -481,6 +474,16 @@ class Parser:
             return False  # ANY: X.208's open type, which X.680 no longer reserves (a typereference)
         return not any(c.islower() for c in name)
 
+    def _may_name_a_class(self, node) -> bool:
+        """Whether `node`, read as a type, is a bare reference spelled as a class's is and not known to be
+        a type's: what is assigned it is a class or a type by what it turns out to name, further on or
+        in another module (`Lowerer.settle`)."""
+        return (
+            isinstance(node, ast.TypeRef)
+            and not any(c.islower() for c in node.name)
+            and (node.module is not None or node.name not in self.types_seen)
+        )
+
     def _universal_restatement(self) -> ast.TypeAssignment:
         """`UniversalString ::= [UNIVERSAL 28] IMPLICIT OCTET STRING`: a 1988 module (RFC 5280's
         PKIX1Explicit88) stating a character string type X.680 defines, for compilers older
@@ -521,16 +524,10 @@ class Parser:
         return target.text in self.classes_seen or target.text in self.imported_symbols
 
     def _class_alias(self, name: str) -> ast.ClassAssignment:
-        target = self.take().text
-        seen = self.classes_seen.get(target)
-        assignment = ast.ClassAssignment(
-            name,
-            seen.fields if seen else (),
-            seen.with_syntax if seen else (),
-            alias=target,
-        )
-        self.classes_seen[name] = assignment
-        return assignment
+        alias = self.take().text
+        if alias in self.classes_seen:  # and not only imported, when it may be a type's name
+            self.classes_seen.add(name)
+        return ast.ClassAssignment(name, alias=alias)
 
     def _starts_no_object(self, offset: int) -> bool:
         """Whether the token at `offset` begins a value no information object can be. An object is
@@ -583,9 +580,8 @@ class Parser:
             return ast.TypeAssignment(name, ast.Constrained(value_type, (self._value_set(),)))
         self.take()
         if self.at_word("CLASS"):
-            assignment = self.parse_class(name)
-            self.classes_seen[assignment.name] = assignment
-            return assignment
+            self.classes_seen.add(name)
+            return self.parse_class(name)
         if self._class_alias_ahead(name):
             return self._class_alias(name)
         return ast.TypeAssignment(name, self.parse_type())
@@ -603,9 +599,8 @@ class Parser:
         self.take()
         params: list[str] = []
         governors: list[object] = []
-        while not self.at_punct("}"):
+        while True:
             governor = None
-            mark = self.index
             if not (self.at_punct(",", 1) or self.at_punct("}", 1)):
                 # A Governor precedes the ":" (§8.3). Parse it as a type and require the
                 # colon; anything else means these braces were never a parameter list.
@@ -618,14 +613,14 @@ class Parser:
                     self.index = save
                     return None, ()
                 self.take()
-            if self.current.kind not in ("typereference", "identifier", "fieldreference"):
+            if self.current.kind not in ("typereference", "identifier"):
                 self.index = save
                 return None, ()
             params.append(self.take().text)
             governors.append(governor)
             if not self.accept("punct", ","):
                 break
-        if not self.at_punct("}") or not params:
+        if not self.at_punct("}"):
             self.index = save
             return None, ()
         self.take()
@@ -639,405 +634,450 @@ class Parser:
         ):
             self.index = save
             return None, ()
-        _ = mark
         return tuple(params), tuple(governors)
 
     # --- X.681: information object classes, objects, and object sets ------------------
 
     def parse_class(self, name: str) -> ast.ClassAssignment:
-        """X.681 §9.1 `CLASS { &field ..., ... }`, plus the WITH SYNTAX clause.
+        """X.681 9.3's ObjectClassDefn, `CLASS { FieldSpec, ... }`, and the WITH SYNTAX clause.
 
-        WITH SYNTAX defines a *user-friendly notation* for writing objects of the class
-        (§10). It changes how an object is spelled, never what an encoding looks like -- but
-        it is not discardable: §11.4 makes an object of a class that HAS a WithSyntaxSpec use
-        DefinedSyntax, so `{"A" 1 INTEGER}` can only be read back into field settings by
-        knowing the syntax list's field order. The literal words between the fields are
-        decoration and are dropped; the `&field` order is kept.
-        """
+        The syntax is how an object of the class is written (10), and no choice: 11.4 makes every
+        object of a class that has one use it. So the list is kept whole, and an object is read
+        back into its settings by it (`object_settings`)."""
         self.expect("reserved", "CLASS")
         self.expect_punct("{")
-        fields: list[ast.ClassField] = []
-        while not self.at_punct("}"):
-            token = self.expect("fieldreference")
-            field_name = token.text
-            if len(field_name) < 2:
-                raise self.error("a field reference needs a name after '&'", token)
-            upper = field_name[1].isupper()
-            kind, declared, governor, type_field = ("type" if upper else "value"), None, None, None
-            if not (
-                self.at_punct(",")
-                or self.at_punct("}")
-                or self.at_word("OPTIONAL")
-                or self.at_word("UNIQUE")
-                or self.at_word("DEFAULT")
-            ):
-                # X.681 9.4: what follows the name says which FieldSpec this is. A class
-                # makes it an object (set) field; a type, a value (set) field; another
-                # field, a value (set) field whose type that field sets (9.8, 9.9).
-                if (
-                    self.current.kind == "typereference"
-                    and self._names_a_class(self.current.text)
-                    and not self.at_punct(".", 1)
-                ):
-                    governor = self.take().text
-                    kind = "object-set" if upper else "object"
-                elif self.current.kind == "fieldreference":
-                    type_field = self.take().text
-                    kind = "value-set" if upper else "value"
-                else:
-                    declared = self.parse_type()
-                    kind = "value-set" if upper else "value"
-            unique = bool(self.accept("reserved", "UNIQUE"))
-            optional = bool(self.accept("reserved", "OPTIONAL"))
-            if self.at_word("DEFAULT"):
-                self.take()
-                self._skip_setting(kind)
-            fields.append(
-                ast.ClassField(
-                    field_name,
-                    kind == "type",
-                    declared,
-                    optional,
-                    unique,
-                    kind,
-                    governor,
-                    type_field,
-                )
-            )
-            if not self.accept("punct", ","):
-                break
+        fields = [self._field_spec()]
+        while self.accept("punct", ","):
+            fields.append(self._field_spec())
         self.expect_punct("}")
-        syntax: list[str] = []
-        if self.at_word("WITH"):
-            self.take()
+        syntax: tuple[str, ...] = ()
+        if self.accept("reserved", "WITH"):
             self.expect("reserved", "SYNTAX")
+            syntax = self._syntax_list()
+        return ast.ClassAssignment(name, tuple(fields), syntax)
+
+    def _field_spec(self) -> ast.ClassField:
+        """One of X.681 9.4's seven FieldSpecs. The letter after `&` and what follows the name say which:
+        nothing, a type field; another field, a value (set) field of the type that one holds (9.8,
+        9.10); a class, an object (set) field; and a type, a value (set) field of that type."""
+        token = self.expect("fieldreference")
+        name = token.text
+        if len(name) < 2:
+            raise self.error("a field reference needs a name after '&'", token)
+        a_set = name[1].isupper()
+        declared = governor = type_field = None
+        unique = False
+        if (
+            self.at_punct(",")
+            or self.at_punct("}")
+            or self.at_word("UNIQUE")
+            or self.at_word("OPTIONAL")
+            or self.at_word("DEFAULT")
+        ):
+            if not a_set:
+                raise self.error(f"the value field {name} has no type (X.681 9.6)", token)
+            kind = "type"
+        elif self.current.kind == "fieldreference":
+            type_field = self.take().text
+            while self.accept("punct", "."):
+                type_field += "." + self.expect("fieldreference").text
+            kind = "value-set" if a_set else "value"
+        elif self._class_ahead():
+            governor = self._class_reference()
+            kind = "object-set" if a_set else "object"
+        else:
+            declared = self.parse_type()
+            kind = "value-set" if a_set else "value"
+            unique = not a_set and bool(self.accept("reserved", "UNIQUE"))
+        if self.at_word("UNIQUE"):
+            raise self.error("UNIQUE is said of a value field with a type of its own (X.681 9.6)")
+        optional = bool(self.accept("reserved", "OPTIONAL"))
+        default = None
+        has_default = not optional and self.at_word("DEFAULT")
+        if has_default:
+            if unique:
+                raise self.error(f"{name} is UNIQUE, and such a field has no DEFAULT (X.681 9.6)")
+            self.take()
             start = self.index
-            if not self.at_punct("{"):
-                # X.681 10.1: the SyntaxList is braced. Read from another token, the list took
-                # that token for its `{` and kept the real one, and printed unbalanced.
-                self.expect_punct("{")
-            self._skip_balanced("{", "}")
-            # Everything between the braces except the braces themselves. `[` and `]` mark
-            # an OPTIONAL group (§10.5); they are kept so the object reader can tell an
-            # omitted group from a mismatch.
-            syntax = []
-            for i in range(start + 1, self.index - 1):
-                text = self.tokens[i].text
-                # `]]` closes two nested optional groups here, not a version bracket (X.681 10.5).
-                syntax.extend(list(text) if text in ("[[", "]]") else [text])
-            depth = 0
-            for text in syntax:
-                depth += {"[": 1, "]": -1}.get(text, 0)
-                if depth < 0:
-                    break
-            if depth != 0:
-                raise self.error(
-                    "the WITH SYNTAX list's optional groups do not balance (X.681 10.5)"
-                )
-        return ast.ClassAssignment(name, tuple(fields), tuple(syntax))
+            try:
+                default = self._setting(kind)
+                if not (self.at_punct(",") or self.at_punct("}")):
+                    raise self.error(f"expected '}}', found {self.current.text!a}")
+            except Asn1SyntaxError as problem:
+                if governor is None or governor in self.classes_seen:
+                    raise
+                # A type named in capitals, as in `parse_object_or_set`, and a value (set) of it.
+                self.index = start
+                kind = "value-set" if a_set else "value"
+                declared, governor = ast.type_called(governor), None
+                try:
+                    default = self._setting(kind)
+                except Asn1SyntaxError:
+                    raise problem from None
+        return ast.ClassField(
+            name,
+            declared,
+            optional,
+            unique,
+            kind,
+            governor,
+            type_field,
+            default,
+            has_default,
+        )
+
+    def _class_ahead(self) -> bool:
+        """Whether a class's name comes next, `CLASS` or `Module.CLASS`, and stands alone: `CLASS.&Type`
+        is a type, and so is a name with braces or a constraint after it."""
+        if not self.at("typereference"):
+            return False
+        name = self.current.text
+        if self.at_punct(".", 1) and self.at("typereference", offset=2):
+            end, a_class = 3, not any(c.islower() for c in self.peek(2).text)
+        else:
+            end, a_class = 1, self._names_a_class(name)
+        if self.at_word("UNIQUE", end) and (end == 3 or name not in self.classes_seen):
+            return False  # it is a type's name: the one kind of field that can be UNIQUE has a type
+        return a_class and not any(self.at_punct(mark, end) for mark in ".{(")
+
+    def _class_reference(self) -> str:
+        """X.681 9.2's DefinedObjectClass, `CLASS` or `Module.CLASS`."""
+        name = self.expect("typereference").text
+        if self.at_punct(".") and self.at("typereference", offset=1):
+            self.take()
+            name = f"{name}.{self.take().text}"
+        return name
+
+    def _syntax_list(self) -> tuple[str, ...]:
+        """X.681 10.5's SyntaxList: words, commas, field names and the brackets of its optional
+        groups, in the order written. `[[` and `]]` are two brackets each here (10.5 NOTE 2)."""
+        opening = self.expect_punct("{")
+        items: list[str] = []
+        held = [0]  # how many items each open list has so far, the innermost last
+        while not self.at_punct("}"):
+            token = self.current
+            if token.kind == "punct" and token.text in ("[", "[[", "]", "]]"):
+                for mark in token.text:
+                    items.append(mark)
+                    if mark == "[":
+                        held[-1] += 1
+                        held.append(0)
+                        continue
+                    if len(held) == 1:
+                        raise self.error(
+                            "the WITH SYNTAX list's optional groups do not balance (X.681 10.5)"
+                        )
+                    if not held.pop():
+                        raise self.error("an optional group of a WITH SYNTAX is empty (X.681 10.5)")
+            else:
+                self._hold_syntax_item(token)
+                items.append(token.text)
+                held[-1] += 1
+            self.take()
+        if len(held) > 1:
+            raise self.error("the WITH SYNTAX list's optional groups do not balance (X.681 10.5)")
+        if not items:
+            raise self.error("a WITH SYNTAX list is empty (X.681 10.5)", opening)
+        self.take()
+        return tuple(items)
+
+    def _hold_syntax_item(self, token: Token) -> None:
+        """Refuse a token that is no field name, comma or word a syntax can have (X.681 7.9, 10.6,
+        10.7)."""
+        if token.kind == "fieldreference" or (token.kind == "punct" and token.text == ","):
+            return
+        if token.kind not in ("typereference", "reserved"):
+            raise self.error(
+                f"a WITH SYNTAX has words, commas and field names, and {token.text!a} is none "
+                f"(X.681 10.5)",
+                token,
+            )
+        if not all(c.isupper() or c == "-" for c in token.text):
+            raise self.error(
+                f"{token.text} is no word of a WITH SYNTAX: one has capital letters and hyphens "
+                f"only (X.681 7.9)",
+                token,
+            )
+        if token.text in NO_LITERAL:
+            raise self.error(f"{token.text} cannot be a word of a WITH SYNTAX (X.681 10.6)", token)
+
+    def _setting(self, kind: str):
+        """X.681 11.7's Setting for a field of `kind`, which decides how it is read."""
+        if kind == "type":
+            return self.parse_type()
+        if kind == "value":
+            return self.parse_value()
+        if kind == "value-set":
+            return self._value_set()
+        return self._object() if kind == "object" else self._object_set()
 
     def parse_object_or_set(self, name: str):
-        """X.681 §11.1 an information object, §12.1 an object set.
-
-        Both are recorded rather than interpreted: their content selects WHICH type an
-        open type contains, which is X.682's table-constraint machinery. Recording the
-        names keeps the module's shape honest -- a later phase can resolve them without
-        the parser having quietly dropped them.
-        """
-        object_class = self._object_reference()
+        """An information object (X.681 11.1), or for a capital `name` an object set (12.1). An object in
+        braces is kept as its text: what it says, only the syntax of its class tells, and that class
+        may be defined further on, or in another module."""
+        object_class = self._class_reference()
         self.expect_punct("::=")
         start = self.index
-        if not self.at_punct("{"):
-            self.take()
-            return ast.ObjectAssignment(name, object_class, self._raw_span(start, self.index))
-        # A capitalised name denotes an object SET (§12.1); a lower-case one an object.
-        is_set = name[0].isupper()
-        cls = self.classes_seen.get(object_class)
-        try:
-            if is_set:
-                elements, extensible = self._parse_object_set_body(cls)
-            else:
-                settings = self._parse_object_body(cls)
-        except Asn1SyntaxError:
-            # An object or set this front-end cannot read yet must not fail the module:
-            # X.681 §11.3 admits ObjectFromObject and ParameterizedObject forms that need
-            # X.683. Fall back to recording the raw span, which is what the printer and the
-            # round-trip law consume -- the associated table simply gains no row from it,
-            # and a table constraint naming it will say so rather than resolve wrongly.
+        if not name[0].isupper():
+            held = self._object()
+            if not self.at_punct(":") or object_class in self.classes_seen:
+                return ast.ObjectAssignment(name, object_class, held)
+            # `object.&Type : Value`: a value, of an open type named in capitals (X.681 14.6).
             self.index = start
-            self._skip_balanced("{", "}")
-            raw = self._raw_span(start, self.index)
-            members = tuple(
-                self.tokens[i].text
-                for i in range(start, self.index)
-                if self.tokens[i].kind in ("typereference", "identifier")
-            )
-            if is_set:
-                return ast.ObjectSetAssignment(name, object_class, members, raw)
-            return ast.ObjectAssignment(name, object_class, raw)
-        raw = self._raw_span(start, self.index)
-        members = tuple(
-            self.tokens[i].text
-            for i in range(start, self.index)
-            if self.tokens[i].kind in ("typereference", "identifier")
+            return ast.ValueAssignment(name, ast.type_called(object_class), self.parse_value())
+        try:
+            return ast.ObjectSetAssignment(name, object_class, self._object_set())
+        except Asn1SyntaxError as problem:
+            # A type named in capitals that this module assigns further on, or imports: a value set
+            # of it (X.680 16.6). A class seen so far is a class, and the braces are then wrong.
+            if object_class in self.classes_seen:
+                raise
+            self.index = start
+            try:
+                values = self._value_set()
+            except Asn1SyntaxError:
+                raise problem from None
+        return ast.TypeAssignment(name, ast.Constrained(ast.type_called(object_class), (values,)))
+
+    def _braced(self) -> ast.BracedActual:
+        start = self.index
+        self._skip_balanced("{", "}")
+        return ast.BracedActual(self._raw_span(start, self.index))
+
+    def _object(self):
+        """X.681 11.3's Object: one written in braces, a reference, one taken from another object or a
+        parameterized one."""
+        if self.at_punct("{"):
+            return self._braced()
+        if self.current.kind == "identifier" or self._external_value():
+            return self._referenced_objects()
+        raise self.error(f"expected an information object, found {self.current.text!a}")
+
+    def _object_set(self) -> ast.ObjectSetSpec:
+        """X.681 12.3's ObjectSet: `{ Root }`, `{ Root, ..., Additional }` and the forms between."""
+        self.expect_punct("{")
+        if self.at_punct("}"):
+            raise self.error("an object set has an object, or `...` (X.681 12.3)")
+        root = additions = None
+        extensible = bool(self.accept("punct", "..."))
+        if not extensible:
+            root = self._object_unions()
+            if self.accept("punct", ","):
+                self.expect_punct("...")
+                extensible = True
+        if extensible and self.accept("punct", ","):
+            additions = self._object_unions()
+        self.expect_punct("}")
+        return ast.ObjectSetSpec(root, extensible, additions)
+
+    def _object_unions(self):
+        """X.680 50.1's set arithmetic over objects (X.681 12.3): unions, of intersections, of
+        elements with an exclusion each."""
+        parts = [self._object_intersections()]
+        while self.at_punct("|") or self.at_word("UNION"):
+            self.take()
+            parts.append(self._object_intersections())
+        return parts[0] if len(parts) == 1 else ast.SetOperation("|", tuple(parts))
+
+    def _object_intersections(self):
+        parts = [self._object_exclusion()]
+        while self.at_punct("^") or self.at_word("INTERSECTION"):
+            self.take()
+            parts.append(self._object_exclusion())
+        return parts[0] if len(parts) == 1 else ast.SetOperation("^", tuple(parts))
+
+    def _object_exclusion(self):
+        base = self._object_element()
+        if not self.accept("reserved", "EXCEPT"):
+            return base
+        return ast.SetOperation("EXCEPT", (base, self._object_element()))
+
+    def _object_element(self):
+        """X.681 12.10's ObjectSetElements, or an ElementSetSpec in parentheses."""
+        if self.accept("punct", "("):
+            held = self._object_unions()
+            self.expect_punct(")")
+            return held
+        if self.at_punct("{"):
+            return self._braced()
+        if self.current.kind in ("identifier", "typereference"):
+            return self._referenced_objects()
+        if self.at_word("ALL"):
+            raise self.error("ALL EXCEPT is of values, not of objects (X.680 50.3)")
+        raise self.error(
+            "an object set element must be an object, a reference or '...' (X.681 12.3)"
         )
-        if is_set:
-            return ast.ObjectSetAssignment(
-                name, object_class, members, raw, tuple(elements), extensible
-            )
-        return ast.ObjectAssignment(name, object_class, raw, tuple(settings))
-
-    def _parse_object_body(self, cls) -> list:
-        """X.681 §11.5 DefaultSyntax `{&field setting, ...}` / §11.6 DefinedSyntax.
-
-        Which one applies is decided by the CLASS, not by looking at the tokens: §11.4 says
-        DefaultSyntax iff the class has no WithSyntaxSpec. A class with WITH SYNTAX spells
-        its objects positionally (`{"A" 1 INTEGER}`), so the field names come from the
-        syntax list rather than from the object body.
-        """
-        self.expect_punct("{")
-        settings: list[ast.FieldSetting] = []
-        if cls is not None and cls.with_syntax:
-            self._match_syntax(cls, tuple(cls.with_syntax), settings)
-        else:
-            while not self.at_punct("}"):
-                field_name = self.expect("fieldreference").text
-                settings.append(ast.FieldSetting(field_name, self._parse_setting(cls, field_name)))
-                if not self.accept("punct", ","):
-                    break
-        self.expect_punct("}")
-        return settings
-
-    def _skip_setting(self, kind: str) -> None:
-        """Pass over a DEFAULT setting (X.681 9.5-9.11), which no table column holds."""
-        if kind == "type":
-            self.parse_type()
-        elif self.at_punct("{"):
-            self._skip_balanced("{", "}")
-        else:
-            self.parse_value()
-
-    def _lookup_class(self, name: str | None):
-        if name is None:
-            return None
-        found = self.classes_seen.get(name)
-        if found is None and self.class_lookup is not None:
-            found = self.class_lookup(name)
-        return found
-
-    def _match_syntax(self, cls, syntax: tuple, settings: list) -> None:
-        """Read an object in its class's DefinedSyntax (X.681 11.6): each `&field` a setting,
-        each literal word itself, and each `[ ... ]` an optional group (10.5), nested or not,
-        present exactly when the object's next token is the group's first literal. Anything
-        else is a mismatch, which sends `parse_object_or_set` down the raw-span fallback rather
-        than producing a half-read object that would put a wrong row in a table."""
-        i = 0
-        while i < len(syntax):
-            token = syntax[i]
-            if token == "[":
-                depth, j = 1, i + 1
-                while depth:
-                    if j == len(syntax):
-                        raise self.error("an optional group of the WITH SYNTAX is not closed")
-                    depth += {"[": 1, "]": -1}.get(syntax[j], 0)
-                    j += 1
-                group = syntax[i + 1 : j - 1]
-                first = group[0] if group else None
-                present = (
-                    first is not None
-                    and not self.at_punct("}")
-                    and (first.startswith("&") or first == "[" or self.current.text == first)
-                )
-                if present:
-                    self._match_syntax(cls, group, settings)
-                i = j
-                continue
-            if token.startswith("&"):
-                settings.append(ast.FieldSetting(token, self._parse_setting(cls, token)))
-            elif self.current.text == token:
-                self.take()  # a literal word of the syntax
-            else:
-                raise self.error(
-                    f"object does not match the WITH SYNTAX of its class: expected "
-                    f"{token!a} (X.681 11.4/11.6)"
-                )
-            self.accept("punct", ",")
-            i += 1
-
-    def _parse_setting(self, cls, field_name: str):
-        """§11.7: a Setting is a TYPE for a type field and a VALUE for a value field.
-
-        The distinction cannot be made from the tokens alone -- `INTEGER` is a type and `1`
-        is a value, but a value field's setting may itself be a defined value whose name
-        looks like a type reference. The class definition is the authority, and the leading
-        capital of the field name is the fallback X.681 §7 gives when the class is unknown.
-        """
-        field = next((f for f in cls.fields if f.name == field_name), None) if cls else None
-        kind = field.kind if field is not None and field.kind else ""
-        if kind in ("object", "object-set", "value-set"):
-            # X.681 11.7: an object, an object set or a value set. Read it to its end -- an
-            # inline object in its class's syntax, a set in braces -- and record its text.
-            start = self.index
-            if self.at_punct("{"):
-                if kind == "object":
-                    self._parse_object_body(self._lookup_class(field.governor))
-                elif kind == "object-set":
-                    self._parse_object_set_body(self._lookup_class(field.governor))
-                else:
-                    self._skip_balanced("{", "}")
-            else:
-                self.take()  # a defined object, object set or value set
-            return ast.ObjectsSetting(kind, self._raw_span(start, self.index))
-        if field is not None:
-            is_type_field = field.is_type_field
-        else:
-            is_type_field = len(field_name) > 1 and field_name[1].isupper()
-        return self.parse_type() if is_type_field else self.parse_value()
-
-    def _parse_object_set_body(self, cls):
-        """X.681 §12.3 `{ obj | obj, ... }`.
-
-        The separator is `|` (union) but real modules also use `,`; both are accepted since
-        §12.3 NOTE 1 makes the set the union of its elements either way.
-        """
-        self.expect_punct("{")
-        elements: list[object] = []
-        extensible = False
-        while not self.at_punct("}"):
-            if self.at_punct("..."):
-                self.take()
-                extensible = True  # §12.3
-            elif self.at_punct("{"):
-                elements.append(tuple(self._parse_object_body(cls)))
-            elif self.at("typereference") or self.at("identifier"):
-                elements.append(self._set_element_reference())  # a defined object / object set
-            else:
-                raise self.error(
-                    "an object set element must be an object, a reference or '...' (X.681 12.3)"
-                )
-            if not (self.accept("punct", "|") or self.accept("punct", ",")):
-                break
-        self.expect_punct("}")
-        return elements, extensible
 
     def _object_reference(self) -> str:
-        """A DefinedObject or DefinedObjectSet (X.681 §11.1, §12.1): a reference, or X.680
-        §14.6's external reference `modulereference.reference`, kept as `"Module.Name"` -- no
-        ASN.1 reference contains a dot, so the spelling is unambiguous and the lowerer resolves
-        it in the named module. The external form used to fail the set's body, and the
-        fallback recorded the set with neither its elements nor its extension marker: RFC
-        5911's `DigestAlgorithmSet ::= { CryptographicMessageSyntaxAlgorithms-2009.
-        MessageDigestAlgs, ... }` lowered as an EMPTY, INEXTENSIBLE set, so every CMS digest
-        algorithm's parameters admitted no value at all (found by IF-3's value checker)."""
+        """A DefinedObject or DefinedObjectSet (X.681 11.3, 12.3): a reference, or X.680 14.6's external
+        reference `modulereference.reference`, kept as `"Module.Name"` -- no ASN.1 reference contains
+        a dot, so the spelling is unambiguous and the lowerer resolves it in the named module."""
         name = self.take().text
-        if self.at_punct(".") and (
-            self.at("typereference", offset=1) or self.at("identifier", offset=1)
+        if (
+            name[:1].isupper()
+            and self.at_punct(".")
+            and (self.at("typereference", offset=1) or self.at("identifier", offset=1))
         ):
             self.take()
             name = f"{name}.{self.take().text}"
         return name
 
-    def _set_element_reference(self):
-        """An object set element written as a reference: a defined object or set (possibly
-        external, `_object_reference`), a parameterized one (X.683 §9.2), or an object field of
-        an object (X.681 §15, `obj.&field`)."""
-        name = self._object_reference()
-        if self.at_punct("{"):  # X.683 §9.2 a parameterized object (set)
+    def _referenced_objects(self):
+        """X.681 15.1's ReferencedObjects -- an object or an object set by its reference, or a
+        parameterized one with its actuals (X.683 9.2) -- and the FieldName after it, if there is
+        one, which makes it information taken from them."""
+        found = name = self._object_reference()
+        if self.at_punct("{"):
             module_name, _, plain = name.rpartition(".")
-            return ast.ParameterizedRef(plain, self._actual_parameter_list(), module_name or None)
-        if self.at_punct(".") and self.peek(1).kind == "fieldreference":
-            fields = []
-            while self.at_punct(".") and self.peek(1).kind == "fieldreference":
+            found = ast.ParameterizedRef(plain, self._actual_parameter_list(), module_name or None)
+        fields = []
+        while self.at_punct(".") and self.peek(1).kind == "fieldreference":
+            self.take()
+            fields.append(self.take().text)
+        return ast.ObjectFieldRef(found, tuple(fields)) if fields else found
+
+    def _fields_ahead(self) -> tuple[str, ...]:
+        """The FieldName after the reference that comes next, `ref.&a.&b`, `Module.ref.&a` or
+        `ref { ... }.&a`: () when there is none, and the reference is of something else."""
+        at = 1
+        if (
+            self.at("typereference")
+            and self.at_punct(".", 1)
+            and self.peek(2).kind in ("typereference", "identifier")
+        ):
+            at = 3
+        if self.at_punct("{", at):
+            depth = 0
+            while True:
+                token = self.peek(at)
+                if token.kind == "end":
+                    return ()
+                at += 1
+                if token.kind == "punct":
+                    depth += {"{": 1, "}": -1}.get(token.text, 0)
+                    if not depth:
+                        break
+        fields = []
+        while self.at_punct(".", at) and self.peek(at + 1).kind == "fieldreference":
+            fields.append(self.peek(at + 1).text)
+            at += 2
+        return tuple(fields)
+
+    def object_settings(self, fields: dict, syntax: list) -> tuple[ast.FieldSetting, ...]:
+        """The settings of an object written in braces, whose class has `fields` (by name) and `syntax`
+        (`defined_syntax.grouped`). X.681 11.4 leaves no choice: a class with a WITH SYNTAX has its
+        objects in it (11.6), and any other in `{ &field Setting, ... }` (11.5)."""
+        self.expect_punct("{")
+        settings: list[ast.FieldSetting] = []
+        if syntax:
+            self._defined_syntax(fields, syntax, [], settings)
+        elif not self.at_punct("}"):
+            while True:
+                token = self.expect("fieldreference")
+                if token.text not in fields:
+                    raise self.error(f"{token.text} is no field of the class (X.681 11.5)", token)
+                if any(setting.name == token.text for setting in settings):
+                    raise self.error(f"{token.text} is set twice (X.681 11.5)", token)
+                value = self._setting(fields[token.text].kind)
+                settings.append(ast.FieldSetting(token.text, value))
+                if not self.accept("punct", ","):
+                    break
+        self.expect_punct("}")
+        return tuple(settings)
+
+    def _defined_syntax(self, fields: dict, items: list, follow: list, settings: list) -> None:
+        """Read what `items` of a syntax ask for, where `follow` can come after them (X.681 11.6)."""
+        for index, item in enumerate(items):
+            if isinstance(item, list):
+                rest = after(items, index, follow)
+                if self._begins(fields, item, rest):
+                    before, token = len(settings), self.current
+                    self._defined_syntax(fields, item, rest, settings)
+                    if len(settings) == before:
+                        raise self.error(
+                            f"{token.text} is written without a setting of its optional group "
+                            f"(X.681 10.12 d)",
+                            token,
+                        )
+            elif is_field(item):
+                settings.append(ast.FieldSetting(item, self._setting(fields[item].kind)))
+            elif self._literal() == item:
                 self.take()
-                fields.append(self.take().text)
-            return ast.ObjectFieldRef(name, tuple(fields))
-        return name
+            else:
+                raise self.error(
+                    f"object does not match the WITH SYNTAX of its class: expected "
+                    f"{item!a} (X.681 11.4/11.6)"
+                )
 
-    def _parse_table_constraint(self, class_name: str | None = None):
-        """X.682 §10.3/§10.7, when the next tokens are `({ObjectSet} [{@...}])`.
+    def _literal(self) -> str | None:
+        """The word or the comma that comes next in an object, which a syntax can ask for (10.7)."""
+        token = self.current
+        if token.kind in ("typereference", "reserved") or self.at_punct(","):
+            return token.text
+        return None
 
-        Returns None when there is no table constraint, leaving the ordinary constraint path
-        (and its subtype constraints) untouched -- an ObjectClassFieldType may carry either.
-        """
+    def _begins(self, fields: dict, group: list, follow: list) -> bool:
+        """X.681 10.10: whether an optional group is there, since the next item can be its first. A word
+        the syntax has there is that word, and not a type's name in a setting (10.6 NOTE)."""
+        begin, _ = first(group)
+        word = self._literal()
+        if word in begin:
+            return True
+        return word not in follow and any(
+            self._starts(fields[item].kind) for item in begin if is_field(item)
+        )
+
+    def _starts(self, kind: str) -> bool:
+        """Whether the next item can be the first of a setting of a field of that kind: a set is in
+        braces, an object in them or a reference, and a type is never in braces."""
+        braced = self.at_punct("{")
+        if kind in ("value-set", "object-set"):
+            return braced
+        if kind == "object":
+            return braced or self.current.kind in ("identifier", "typereference")
+        return not self.at_punct("}") and not (braced and kind == "type")
+
+    def _parse_table_constraint(self):
+        """X.682 10.3 and 10.7, when `({ObjectSet})` or `({ObjectSet} {@a, @.b})` comes next.
+
+        None otherwise, with nothing read, and the ordinary constraints of a type follow: a
+        fixed-type value field takes those too, whose value in braces, `({1 2 3})`, is no object
+        set. What can be both is a table constraint (X.681 14.3)."""
         if not (self.at_punct("(") and self.at_punct("{", 1)):
             return None
         save = self.index
-        self.take()  # "("
+        self.take()
         try:
-            spec = self._table_object_set(class_name)
+            spec = self._object_set()
         except Asn1SyntaxError:
             spec = None
-        if spec is None:
-            self.index = save  # a braced VALUE, not an ObjectSet
-            return None
-        ats: list[str] = []
-        if self.at_punct("{"):  # §10.7 ComponentRelationConstraint
-            self.take()
-            while not self.at_punct("}"):
-                if not self.at_punct("@"):
-                    self.index = save
-                    return None
-                self.take()
-                # §10.10: the dots after `@` count enclosing levels, so they are kept
-                # verbatim -- `@.x` and `@...x` mean different parents.
-                text = "@"
-                while self.at_punct("."):
-                    self.take()
-                    text += "."
-                parts = [self.expect("identifier").text]
-                while self.at_punct("."):
-                    self.take()
-                    parts.append(self.expect("identifier").text)
-                ats.append(text + ".".join(parts))
-                if not self.accept("punct", ","):
-                    break
-            self.expect_punct("}")
-        self._exception_spec()
-        if not self.at_punct(")"):
+        if spec is None or not any(self.at_punct(mark) for mark in "{!)"):
             self.index = save
             return None
-        self.take()  # ")"
-        if (
-            len(spec.elements) == 1
-            and isinstance(spec.elements[0], str)
-            and spec.elements[0][:1].isupper()
-            and not spec.extensible
-        ):
-            # One plain object set reference: the historical shape, unchanged.
-            return ast.TableConstraintNode(spec.elements[0], tuple(ats))
-        return ast.TableConstraintNode("", tuple(ats), spec)
+        notations = []
+        if self.accept("punct", "{"):
+            notations.append(self._at_notation())
+            while self.accept("punct", ","):
+                notations.append(self._at_notation())
+            self.expect_punct("}")
+        self._exception_spec()
+        self.expect_punct(")")
+        root = spec.root
+        if isinstance(root, str) and _unqualified(root)[0].isupper() and not spec.extensible:
+            return ast.TableConstraintNode(root, tuple(notations))
+        return ast.TableConstraintNode("", tuple(notations), spec)
 
-    def _table_object_set(self, class_name):
-        """X.681 §12.3 `{ ObjectSetSpec }` inside a table constraint, or None for a braced value.
-
-        Elements: a defined object set or object, a parameterized one (`Pick {cn}`), an inline
-        object of the constrained class, the extension marker. `|`, `UNION` and `,` separate
-        them (§12.3 NOTE 1). A first element that is none of these -- `({1 2 3})` -- means the
-        braces were a value, and the caller falls back to the subtype path.
-        """
-        start = self.index
-        self.expect_punct("{")
-        cls = self.classes_seen.get(class_name) if class_name else None
-        elements: list[object] = []
-        extensible = False
-        while not self.at_punct("}"):
-            if self.at_punct("..."):
-                self.take()
-                extensible = True
-            elif self.at_punct("{"):
-                elements.append(tuple(self._parse_object_body(cls)))
-            elif self.at("typereference") or self.at("identifier"):
-                elements.append(self._set_element_reference())
-            else:
-                return None
-            if self.at_word("UNION"):
-                self.take()
-            elif not (self.accept("punct", "|") or self.accept("punct", ",")):
-                break
-        self.expect_punct("}")
-        if not elements and not extensible:
-            return None
-        return ast.ObjectSetSpec(tuple(elements), extensible, self._raw_span(start, self.index))
+    def _at_notation(self) -> str:
+        """X.682 10.7's AtNotation as written: `@a.b`, or `@.a` and `@..a` with a dot for each level
+        (10.10), which is what the lowering counts."""
+        self.expect_punct("@")
+        text = "@"
+        while self.current.kind == "punct" and self.current.text in (".", "..", "..."):
+            text += self.take().text
+        names = [self.expect("identifier").text]
+        while self.accept("punct", "."):
+            names.append(self.expect("identifier").text)
+        return text + ".".join(names)
 
     def _raw_span(self, start: int, stop: int) -> str:
         """The tokens in [start, stop) as normalized text.
@@ -1116,6 +1156,8 @@ class Parser:
             name = self.take().text
             self.take()
             return ast.SelectionType(name, self.parse_type())
+        if tok.kind == "identifier" and self._fields_ahead():
+            return self._field_type()
 
         if tok.kind == "typereference":
             # ANY / ANY DEFINED BY is withdrawn X.680:1988 notation -- the 2021 edition
@@ -1132,25 +1174,11 @@ class Parser:
                     self.expect("reserved", "BY")
                     governed = self.expect("identifier").text
                 return ast.OpenTypeNode(governed_by=governed)
-            # `CLASS.&Field` -- an information object class field reference. A TYPE
-            # field (`&Type`, capitalised after the ampersand) is an OPEN TYPE; a VALUE
-            # field (`&id`) has whatever type the class declared for it, which the
-            # lowering resolves from the class definition.
-            qualified = self.at_punct(".", 1) and self.peek(2).kind == "typereference"
-            at = 3 if qualified else 1  # past `Module.CLASS`, or past `CLASS`
-            if self.at_punct(".", at) and self.peek(at + 1).kind == "fieldreference":
-                class_name = self._object_reference()
-                self.take()
-                field = self.take().text
-                # X.682 §10.1: a TABLE CONSTRAINT may only be applied to an
-                # ObjectClassFieldType, so this is the one place it can appear. It is parsed
-                # here rather than by the general constraint path because `({Set}{@a})` is
-                # not an ElementSetSpec -- the general path would read `{Set}` as a braced
-                # value and lose the AtNotation entirely.
-                table = self._parse_table_constraint(class_name)
-                return ast.OpenTypeNode(object_class=class_name, field=field, table=table)
+            if self._fields_ahead():
+                return self._field_type()
             module_name = None
-            if qualified:  # `Module.Type` -- an external type reference (§14.1)
+            if self.at_punct(".", 1) and self.at("typereference", offset=2):
+                # `Module.Type` -- an external type reference (§14.1)
                 module_name = self.take().text
                 self.take()
             name = self.take().text
@@ -1160,51 +1188,31 @@ class Parser:
 
         raise self.error(f"expected a type, found {tok.text!a}")
 
+    def _field_type(self):
+        """`CLASS.&Field` (X.681 14.1), or a type or a value set taken from an object or an object set,
+        `obj.&Type` and `Set.&id` (15.1).
+
+        A table constraint applies to an ObjectClassFieldType alone (X.682 10.1), so it is read here
+        and not among a type's constraints: `({Set}{@a})` is no ElementSetSpec, and `({Set})` would
+        read as a value in braces."""
+        found = self._referenced_objects()
+        if isinstance(found.object, str) and _unqualified(found.object)[0].isupper():
+            field = ".".join(found.fields)
+            table = self._parse_table_constraint()
+            return ast.OpenTypeNode(object_class=found.object, field=field, table=table)
+        return found
+
     def _instance_of(self):
-        """X.681 Annex C: `INSTANCE OF Class` is its associated type,
-
-            [UNIVERSAL 8] IMPLICIT SEQUENCE {
-                type-id  Class.&id,
-                value    [0] Class.&Type }
-
-        and `INSTANCE OF Class ({Set})` puts the table on the pair: `type-id` takes `({Set})`
-        and `value` takes `({Set}{@.type-id})`, so the value's type is the one the set gives
-        the object `type-id` identifies. It is built here, as that SEQUENCE, so everything
-        after the parser reads it as the type it is. The tag on `value` is explicit whatever
-        the module's default, as every tag on an open type is (X.680 31.2.7)."""
+        """X.681 Annex C: `INSTANCE OF Class`, and `INSTANCE OF Class ({Set})` with the set its
+        objects are of."""
         self.expect("reserved", "INSTANCE")
         self.expect("reserved", "OF")
-        class_name = self.expect("typereference").text
-        id_table = self._parse_table_constraint(class_name)
-        value_table = None
-        if id_table is not None:
-            if id_table.at_notations:
-                raise self.error("INSTANCE OF takes a simple table constraint (X.681 C.10)")
-            value_table = replace(id_table, at_notations=("@.type-id",))
-        return ast.Tagged(
-            "UNIVERSAL",
-            8,
-            ast.SequenceType(
-                (
-                    ast.ComponentNode(
-                        "type-id",
-                        ast.OpenTypeNode(object_class=class_name, field="&id", table=id_table),
-                    ),
-                    ast.ComponentNode(
-                        "value",
-                        ast.Tagged(
-                            "",
-                            0,
-                            ast.OpenTypeNode(
-                                object_class=class_name, field="&Type", table=value_table
-                            ),
-                            "EXPLICIT",
-                        ),
-                    ),
-                )
-            ),
-            "IMPLICIT",
-        )
+        name = self._class_reference()
+        opening = self.current
+        table = self._parse_table_constraint()
+        if table is not None and table.at_notations:
+            raise self.error("INSTANCE OF takes a simple table constraint (X.681 C.10)", opening)
+        return ast.InstanceOf(name, table)
 
     def _actual_parameter_list(self) -> tuple:
         """X.683 §9.5 `{ ActualParameter , ... }`.
@@ -1216,7 +1224,7 @@ class Parser:
         """
         self.expect_punct("{")
         actuals: list[object] = []
-        while not self.at_punct("}"):
+        while True:
             tok = self.current
             # a reference, or one of another module's values or objects (`Module.value`)
             end = 3 if self._external_value() else 1
@@ -1228,9 +1236,7 @@ class Parser:
                 # A braced actual is an object, an object set, a value set or a braced value,
                 # and only the dummy it binds says which (§9.6): kept as its tokens, read by
                 # the lowering in the production the dummy's kind names.
-                start = self.index
-                self._skip_balanced("{", "}")
-                actuals.append(ast.BracedActual(self._raw_span(start, self.index)))
+                actuals.append(self._braced())
             elif self._starts_an_actual_value():
                 actuals.append(self.parse_value())
             else:
@@ -1255,14 +1261,16 @@ class Parser:
             return tok.text in _VALUE_WORDS
         if tok.kind == "identifier" and self.at_punct(":", 1):
             return True
-        end = 3 if self._external_value() else 1
-        field = self.peek(end + 1)
-        return (
-            (tok.kind == "identifier" or end == 3)
-            and self.at_punct(".", end)
-            and field.kind == "fieldreference"
-            and field.text[1:2].islower()
-        )
+        return self._from_object_value()
+
+    def _from_object_value(self) -> bool:
+        """At `object.&field` or `object.&link.&field` with every name in it a small one: a value, or an
+        object, taken from an object (X.681 15.5). One of a set, or of a field that is a set or a
+        type, is no single value."""
+        if not (self.current.kind == "identifier" or self._external_value()):
+            return False
+        fields = self._fields_ahead()
+        return bool(fields) and all(name[1:2].islower() for name in fields)
 
     def parse_tagged_type(self):
         """X.680 31.1.5's PrefixedType: a tag, `[ EncodingReference Class ClassNumber ]` with IMPLICIT or
@@ -1329,6 +1337,8 @@ class Parser:
             and not self.at_punct(",", 1)
             and not self.at_punct("}", 1)
             and not self.at_punct("<", 1)  # `identifier < Type`, a SelectionType (X.680 30.1)
+            and not self.at_punct(".", 1)  # `object.&Type`, or a parameterized object's
+            and not self.at_punct("{", 1)
         ):
             return self.take().text, self.parse_type()
         return None, self.parse_type()
@@ -1509,16 +1519,19 @@ class Parser:
     def parse_value(self):
         tok = self.current
         external = self._external_value()
-        if not external and (
-            tok.kind == "typereference"
-            or (tok.kind == "reserved" and tok.text not in _VALUE_WORDS)
-            or (tok.kind == "identifier" and self.at_punct("<", 1))
-            or self.at_punct("[")
+        taken = self._fields_ahead() if tok.kind == "identifier" or external else ()
+        if (taken and taken[-1][1:2].isupper()) or (
+            not external
+            and (
+                tok.kind == "typereference"
+                or (tok.kind == "reserved" and tok.text not in _VALUE_WORDS)
+                or (tok.kind == "identifier" and self.at_punct("<", 1))
+                or self.at_punct("[")
+            )
         ):
             # X.681 14.6: `Type : Value`, a value of an open type. Nothing else in a value
-            # position starts with a type (a valuereference starts lower-case, and no `<` follows
-            # one), and no value starts with `[`: a tagged type, which INSTANCE OF's associated
-            # type prints as.
+            # position starts with a type (a valuereference starts lower-case, and neither `<` nor a
+            # type field follows one), and no value starts with `[`, which a tagged type does.
             save = self.index
             try:
                 open_type = self.parse_type()
@@ -1567,17 +1580,12 @@ class Parser:
                 name = self.take().text
                 self.take()
                 return ast.ChoiceValue(name, self.parse_value())
-            name = self._object_reference()
-            if self.at_punct(".") and self.peek(1).kind == "fieldreference":
-                # X.681 15: a value from an object, through any object fields on the way.
-                fields = []
-                while self.at_punct(".") and self.peek(1).kind == "fieldreference":
-                    self.take()
-                    fields.append(self.take().text)
-                return ast.FieldValue(name, tuple(fields))
+            if taken:  # X.681 15: a value from an object, through any object fields on the way
+                found = self._referenced_objects()
+                return ast.FieldValue(found.object, found.fields)
             # A bare identifier is an ENUMERATED item or a valuereference; which one is
             # a question about the TYPE, so it stays unresolved until lowering.
-            return ast.RefValue(name)
+            return ast.RefValue(self._object_reference())
         if self.at_punct("{"):
             return self.parse_braced_value()
         raise self.error(f"expected a value, found {tok.text!a}")
@@ -1811,7 +1819,7 @@ class Parser:
             return
         if self.at("number") or self.at_punct("-"):
             self.parse_signed_number()
-        elif self.at("identifier") and not self.at_punct("<", 1):
+        elif self.at("identifier") and not (self.at_punct("<", 1) or self._fields_ahead()):
             self.take()
         elif self.at("typereference") and self.at_punct(".", 1) and self.at("identifier", offset=2):
             self.index += 3  # §14.6 `modulereference.valuereference`
@@ -1871,8 +1879,7 @@ class Parser:
         a property setting, a table (`({Set})`), and a value written in braces, quotes and B or H,
         or as a real number, a NULL or a CHOICE value, since a single value restricts nothing PER
         or OER sees outside an INTEGER (X.691 10.3.17). Refused is what would decide octets and is
-        not read: a value named through a module or an object, and anything unread inside SIZE or
-        FROM."""
+        not read: anything unread inside SIZE or FROM."""
         if self.accept("punct", "("):  # `"(" ElementSetSpec ")"`: no marker of its own (50.6)
             spec = self._element_set_spec()
             self.expect_punct(")")
@@ -1909,6 +1916,8 @@ class Parser:
             return self._contained_type()
         if tok.kind == "identifier" and self.at_punct("<", 1) and not self.at_punct("..", 2):
             return self._contained_type()  # `identifier < Type`, and no open end of a range
+        if self._fields_ahead() and not self._from_object_value():
+            return self._contained_type()  # `object.&Type`, `object.&Set.&id` (X.681 15.5)
         start = self.index
         low = self._endpoint_value(lower=True)
         if low is _UNREAD:
@@ -1966,14 +1975,11 @@ class Parser:
         if tok.kind == "reserved" and tok.text in ("TRUE", "FALSE"):
             self.take()
             return tok.text == "TRUE"
-        external = self._external_value()
-        if tok.kind in ("identifier", "typereference") and self.at_punct(".", 3 if external else 1):
-            raise self.error(
-                "a constraint's value is read when it is written or named, not taken from an object "
-                "(`object.&field`)",
-                tok,
-            )
-        if tok.kind == "identifier" or external:
+        if self._from_object_value():  # `object.&field` (X.681 15.5), kept as its text
+            start = self.index
+            self._referenced_objects()
+            return constraints.ValueReference(self._raw_span(start, self.index))
+        if tok.kind == "identifier" or self._external_value():
             # §51: an endpoint may be a DefinedValue -- `(0..ub)`, `SIZE (1..ub-name)`.
             # What `ub` denotes (a module value, an imported one, a dummy an instantiation
             # binds) is the lowering's question; dropping the constraint here was the old
@@ -2035,6 +2041,11 @@ class Parser:
                     return
             self.take()
         raise self.error(f"unterminated {opener}")
+
+
+def _unqualified(name: str) -> str:
+    """A reference without the module `Module.name` names (X.680 14.6)."""
+    return name.rpartition(".")[2]
 
 
 def numbered_items(

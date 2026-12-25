@@ -21,7 +21,7 @@
   "rfc5911/CryptographicMessageSyntaxAlgorithms-2009": {
    "status": "compiled",
    "types": 9,
-   "digest": "b2f39bf5207c6aef79d19f1b59403765f6c33d6c6b0bf00f4e47b84bf72bc738"
+   "digest": "83b65217ef23e5eb750be2efc9a7c6afd7332d599303f3017a44fef2ca1fa601"
   },
   "rfc5911/CMSAesRsaesOaep-2009": {
    "status": "compiled",
@@ -31,22 +31,22 @@
   "rfc5911/SecureMimeMessageV3dot1-2009": {
    "status": "compiled",
    "types": 2,
-   "digest": "e5e8a077de58db218d9050734f40d90992add9e631f2913c3da1e9693d70b3c9"
+   "digest": "61134a6d53ad4b4f261c04d59526e1aab911d4938962dc45281ae8209a4f882d"
   },
   "rfc5911/CryptographicMessageSyntax-2009": {
    "status": "compiled",
    "types": 61,
-   "digest": "b1d7d9bc69a39a76b5cc3c6aa0b8f53154189d3bcdca62a0203b1a9f8ea0c9d1"
+   "digest": "96382ab36734941bc8a9359397c066a9fb13ad40a8d862eca57225aa21d607bd"
   },
   "rfc5911/CMSFirmwareWrapper-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "cf34f074eb11d06480623d91ddec4af6fc16ee9ed2d551aa32900c2fd6430684"
+   "digest": "2ede4c48fd1ed5f744705be717f39b17b44b127859a0636e735f4290bad11d22"
   },
   "rfc5911/ERS": {
    "status": "compiled",
    "types": 8,
-   "digest": "2a5dc4d36a069f3ac82379e2e8db2377ecb432d23dc279aabbd822171606fa37",
+   "digest": "7190d1de4657eb758163bbbb31164bda66dfcc65bab794c3175db84b809b07a3",
    "resolved_by_oid": [
     "CryptographicMessageSyntax2004 -> rfc5911/CryptographicMessageSyntax-2009",
     "PKIX-CommonTypes -> rfc5912/PKIX-CommonTypes-2009"
@@ -55,12 +55,12 @@
   "rfc5911/ExtendedSecurityServices-2009": {
    "status": "compiled",
    "types": 26,
-   "digest": "a9abfc207527b667227efb01d9fe67a935f3561bf5e03a2e53a732730081466b"
+   "digest": "11a99534b0254995df6301f942e56922773fdfed78a660be012ce37e4a40d16c"
   },
   "rfc5911/CMS-AuthEnvelopedData-2009": {
    "status": "compiled",
    "types": 1,
-   "digest": "2ce9a95bfdf65abb3e5a30bc770a053154040760052404077e39991049fb21bc"
+   "digest": "85cdcfe94af0552939d3ce529602d94e2d9e48ed188fd126c1b94f1b4bfc1e8e"
   },
   "rfc5911/CMS-AES-CCM-and-AES-GCM-2009": {
    "status": "compiled",
@@ -70,7 +70,7 @@
   "rfc5911/SMIMESymmetricKeyDistribution-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "cfbaa900f8a4871ae7a7477237eb089b8911defa60493053a88e0d0de25e8528",
+   "digest": "150ead9ccc0942b35b7afdf24ff13dcbeca730cb9327e9670191504d3df117f3",
    "resolved_by_oid": [
     "CryptographicMessageSyntaxAlgorithms -> rfc5911/CryptographicMessageSyntaxAlgorithms-2009",
     "EnrollmentMessageSyntax -> rfc5912/EnrollmentMessageSyntax-2009"
@@ -89,77 +89,77 @@
   "rfc5912/OCSP-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "4965faaec692535c1bed8c57ec416a9e2905e630c679697dd0a5f5c99e870d58"
+   "digest": "17387d85500168164b3dfb0fb5af3b46095198a6dd6068ff65bac3ede5ada8c2"
   },
   "rfc5912/PKCS-10": {
    "status": "compiled",
    "types": 2,
-   "digest": "92553c0bc259050bea00babe1e4d15de87be88cd660087041a038546f9e15a4d"
+   "digest": "3bf67963fa4198984d0b5b4e6a7a35e13d29de828bf773b2e3ac771f782e3c38"
   },
   "rfc5912/PKIXAlgs-2009": {
    "status": "compiled",
    "types": 11,
-   "digest": "c18672b895f6bc5fffbdcc564181f5cd14ef3c3937cdf750cb666819574aab7f"
+   "digest": "f3fef518a23820a3cf82c329bdb3f861e36e08305790f5749d317a370c8806fb"
   },
   "rfc5912/AttributeCertificateVersion1-2009": {
    "status": "compiled",
    "types": 3,
-   "digest": "bf5f61420943777110fe5f0d8eb47d2e37ed35141985e4c8a038194da8190d15"
+   "digest": "47f7cb2642ab3f4939a4886fa85d12920e3090548eeb375495d0488398fe229e"
   },
   "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009": {
    "status": "compiled",
    "types": 6,
-   "digest": "5b4af7e5057e95836a2c991cdf59c72ea4de81f412e8a67ea7943d555dab8c85"
+   "digest": "39bfba66d81fe495472ebde9642e44aed5731931923ecaa87f7cc73b7fc75da7"
   },
   "rfc5912/PKIXCMP-2009": {
    "status": "compiled",
    "types": 40,
-   "digest": "d9b5e2f23801a26de7301d92de235e020765c9aa73033633a784a6adddf31c9f"
+   "digest": "9faa8776cb06bc53f7e074ff0d5ad3e767b47a4890a0b6c7d42b778e81180300"
   },
   "rfc5912/PKIXCRMF-2009": {
    "status": "compiled",
    "types": 29,
-   "digest": "4524590452fbc139fa5c1e726a6fd9cc7f74320b693f0f74df7dc2372f960003"
+   "digest": "56511275f73245123d33c51a93cd88e7b29862b5651113d0564ae5bdca8af017"
   },
   "rfc5912/SCVP-2009": {
    "status": "compiled",
    "types": 49,
-   "digest": "b961e62a1d222d0f887cae6d8681a9dc70a6e2f608bc9dbe9d8d84fe53bf8236"
+   "digest": "9439e1a9411c36c22b8e070185b4d745856bd1e52bbe0a3b30584c973549f378"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "64c8245b5d7b7fd42c8bcf9224e42bb6684e1c361194ffb6df8f95dc3edc0b3f"
+   "digest": "370dbde4fcd39e1183ecd17cbcdd2b9861ba088f4eed9ebefa4b556c62eef945"
   },
   "rfc5912/PKIXAttributeCertificate-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "33e3a1ef4c5eda6e5fbd32505e600d548f75d47b15444cc50990c77690a16e37"
+   "digest": "f2b3b71ee9eb16b7a3c3e0c7ef23a5fded17f4318bff09ac4bc1aa32ab55dfc8"
   },
   "rfc5912/PKIX1Explicit-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "138c8ffb335326765edba991b1ac705aa12fce6f0e7298c74a46392dbc6c3821"
+   "digest": "2621acc29274f32a5836d00f024a42655b3b8a624cb0a2c7e116e0d314baf4b0"
   },
   "rfc5912/PKIX1Implicit-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "28cc08f4c12669b10cc836ad39eddb927a8b38c178a8e853125477767f2dcd2a"
+   "digest": "cb5322638a9644b95817270c038eefdeaaf4ed8c6209b6c9ef190893aa3db8bd"
   },
   "rfc5912/PKIX-X400Address-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "0ed91d59f6c29b16595419d231715b5bdbbcb575df38b168e6d715675f7cea6c"
+   "digest": "194cd5ab26e9970dc902c81cd63c459a64ae7e001320a899bfc2c6776fc4e5ff"
   },
   "rfc5958/AsymmetricKeyPackageModuleV1": {
    "status": "compiled",
    "types": 11,
-   "digest": "dce4ac4a6c2b72d9caf4eaee747320bca4ff2c76e31a0a0260798518a0dd7db5"
+   "digest": "00f24d72c1590f323aed8ca88c9a19b1950d7285eb54e66de1cbeb7db52c04aa"
   },
   "rfc6268/CompressedDataContent-2010": {
    "status": "compiled",
    "types": 3,
-   "digest": "71db101ed4d9cde5c5d8f067efd7c8de49c04944d9dc4ce19f8474b6bd071a43"
+   "digest": "a75c5f8eba6439f428c60e0c3fbf94c0220ea76cf314862d680ad1b4279b4f85"
   },
   "rfc6268/IPAddrAndASCertExtn-2010": {
    "status": "compiled",
@@ -174,7 +174,7 @@
   "rfc6268/ContentCollectionModule-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "1f6aac44a5792d563d7ffdf5e7a5920d38c4ba949334926e7762e47accb013e2"
+   "digest": "a2f8b50962eb556591e977839f0a84b79babf41f7e1ae7ed8a3d7e2970eced89"
   },
   "rfc6268/HMAC-2010": {
    "status": "compiled",
@@ -189,17 +189,17 @@
   "rfc6268/CMS-AuthEnvelopedData-2010": {
    "status": "compiled",
    "types": 5,
-   "digest": "ca43fa4fe0703e9dabe946464a41f2cec21b94ac66e574fb69d466219678c44d"
+   "digest": "b9addffde1781e8e180ca1a692e2e3d452d0e2a0ac0a8d0d1ecfb2ac0935e4d4"
   },
   "rfc6268/CryptographicMessageSyntax-2010": {
    "status": "compiled",
    "types": 61,
-   "digest": "d08b616fb59679162387d23f568ee3b4cbc7b3a0da1eda256c2cdbfb17b8aadb"
+   "digest": "9a5678cf181234e56d8697bc8d5f0d81c15565966c4c0ef4a96a89d76028b7a4"
   },
   "rfc6268/MultipleSignatures-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "0663573b7828ea899c52157c45874bbb2b09ad2efa667d514a12d3d8f2433434"
+   "digest": "0f9c91e7d907e5f9f0792dfa8b0abc63dca15884eeeadd46cf3e481dcd56181a"
   },
   "rfc6268/ModuleNumbers": {
    "status": "refused",
@@ -216,7 +216,7 @@
   "rfc6960/OCSP-2013-08": {
    "status": "compiled",
    "types": 23,
-   "digest": "4f5e995e93097f57573486a1f136b8776b7769dcb662549a32d54e53da0af479"
+   "digest": "46d0bfeeec70a56ddb03261993b6588a772759dcc56db8b9f80b744e7906c71f"
   },
   "rfc7292/PKCS-12": {
    "status": "refused",
@@ -233,21 +233,19 @@
   "rfc8018/PKCS5v2-1": {
    "status": "compiled",
    "types": 6,
-   "digest": "d7294a7a693947648e4f2218b980b39518341109c388ffb620916f0ddf1bc661"
+   "digest": "7d9213ba61c5f34e74803708e79fec01db3dec6c4f8a49a710ffc346d84ff59b"
   }
  },
  "all": {
   "rfc5652/CryptographicMessageSyntax2004": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIXAttributeCertificate (rfc3281/PKIXAttributeCertificate), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 67,
+   "digest": "f04ddc889db712d1184e0325473fe182d7644f87394846642acf208505e883a0"
   },
   "rfc5652/AttributeCertificateVersion1": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIXAttributeCertificate (rfc3281/PKIXAttributeCertificate), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "8b0416834322a56d0e99d7d3c56904e2247b31a5f6a9eb271738f337688e17dd"
   },
   "rfc5911/AlgorithmInformation-2009": {
    "status": "compiled",
@@ -257,7 +255,7 @@
   "rfc5911/CryptographicMessageSyntaxAlgorithms-2009": {
    "status": "compiled",
    "types": 9,
-   "digest": "b2f39bf5207c6aef79d19f1b59403765f6c33d6c6b0bf00f4e47b84bf72bc738"
+   "digest": "83b65217ef23e5eb750be2efc9a7c6afd7332d599303f3017a44fef2ca1fa601"
   },
   "rfc5911/CMSAesRsaesOaep-2009": {
    "status": "compiled",
@@ -267,22 +265,22 @@
   "rfc5911/SecureMimeMessageV3dot1-2009": {
    "status": "compiled",
    "types": 2,
-   "digest": "e5e8a077de58db218d9050734f40d90992add9e631f2913c3da1e9693d70b3c9"
+   "digest": "61134a6d53ad4b4f261c04d59526e1aab911d4938962dc45281ae8209a4f882d"
   },
   "rfc5911/CryptographicMessageSyntax-2009": {
    "status": "compiled",
    "types": 61,
-   "digest": "b1d7d9bc69a39a76b5cc3c6aa0b8f53154189d3bcdca62a0203b1a9f8ea0c9d1"
+   "digest": "96382ab36734941bc8a9359397c066a9fb13ad40a8d862eca57225aa21d607bd"
   },
   "rfc5911/CMSFirmwareWrapper-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "cf34f074eb11d06480623d91ddec4af6fc16ee9ed2d551aa32900c2fd6430684"
+   "digest": "2ede4c48fd1ed5f744705be717f39b17b44b127859a0636e735f4290bad11d22"
   },
   "rfc5911/ERS": {
    "status": "compiled",
    "types": 8,
-   "digest": "2a5dc4d36a069f3ac82379e2e8db2377ecb432d23dc279aabbd822171606fa37",
+   "digest": "7190d1de4657eb758163bbbb31164bda66dfcc65bab794c3175db84b809b07a3",
    "resolved_by_oid": [
     "CryptographicMessageSyntax2004 -> rfc5911/CryptographicMessageSyntax-2009",
     "PKIX-CommonTypes -> rfc5912/PKIX-CommonTypes-2009"
@@ -291,12 +289,12 @@
   "rfc5911/ExtendedSecurityServices-2009": {
    "status": "compiled",
    "types": 26,
-   "digest": "a9abfc207527b667227efb01d9fe67a935f3561bf5e03a2e53a732730081466b"
+   "digest": "11a99534b0254995df6301f942e56922773fdfed78a660be012ce37e4a40d16c"
   },
   "rfc5911/CMS-AuthEnvelopedData-2009": {
    "status": "compiled",
    "types": 1,
-   "digest": "2ce9a95bfdf65abb3e5a30bc770a053154040760052404077e39991049fb21bc"
+   "digest": "85cdcfe94af0552939d3ce529602d94e2d9e48ed188fd126c1b94f1b4bfc1e8e"
   },
   "rfc5911/CMS-AES-CCM-and-AES-GCM-2009": {
    "status": "compiled",
@@ -306,7 +304,7 @@
   "rfc5911/SMIMESymmetricKeyDistribution-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "cfbaa900f8a4871ae7a7477237eb089b8911defa60493053a88e0d0de25e8528",
+   "digest": "150ead9ccc0942b35b7afdf24ff13dcbeca730cb9327e9670191504d3df117f3",
    "resolved_by_oid": [
     "CryptographicMessageSyntaxAlgorithms -> rfc5911/CryptographicMessageSyntaxAlgorithms-2009",
     "EnrollmentMessageSyntax -> rfc5912/EnrollmentMessageSyntax-2009"
@@ -325,77 +323,77 @@
   "rfc5912/OCSP-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "4965faaec692535c1bed8c57ec416a9e2905e630c679697dd0a5f5c99e870d58"
+   "digest": "17387d85500168164b3dfb0fb5af3b46095198a6dd6068ff65bac3ede5ada8c2"
   },
   "rfc5912/PKCS-10": {
    "status": "compiled",
    "types": 2,
-   "digest": "92553c0bc259050bea00babe1e4d15de87be88cd660087041a038546f9e15a4d"
+   "digest": "3bf67963fa4198984d0b5b4e6a7a35e13d29de828bf773b2e3ac771f782e3c38"
   },
   "rfc5912/PKIXAlgs-2009": {
    "status": "compiled",
    "types": 11,
-   "digest": "c18672b895f6bc5fffbdcc564181f5cd14ef3c3937cdf750cb666819574aab7f"
+   "digest": "f3fef518a23820a3cf82c329bdb3f861e36e08305790f5749d317a370c8806fb"
   },
   "rfc5912/AttributeCertificateVersion1-2009": {
    "status": "compiled",
    "types": 3,
-   "digest": "bf5f61420943777110fe5f0d8eb47d2e37ed35141985e4c8a038194da8190d15"
+   "digest": "47f7cb2642ab3f4939a4886fa85d12920e3090548eeb375495d0488398fe229e"
   },
   "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009": {
    "status": "compiled",
    "types": 6,
-   "digest": "5b4af7e5057e95836a2c991cdf59c72ea4de81f412e8a67ea7943d555dab8c85"
+   "digest": "39bfba66d81fe495472ebde9642e44aed5731931923ecaa87f7cc73b7fc75da7"
   },
   "rfc5912/PKIXCMP-2009": {
    "status": "compiled",
    "types": 40,
-   "digest": "d9b5e2f23801a26de7301d92de235e020765c9aa73033633a784a6adddf31c9f"
+   "digest": "9faa8776cb06bc53f7e074ff0d5ad3e767b47a4890a0b6c7d42b778e81180300"
   },
   "rfc5912/PKIXCRMF-2009": {
    "status": "compiled",
    "types": 29,
-   "digest": "4524590452fbc139fa5c1e726a6fd9cc7f74320b693f0f74df7dc2372f960003"
+   "digest": "56511275f73245123d33c51a93cd88e7b29862b5651113d0564ae5bdca8af017"
   },
   "rfc5912/SCVP-2009": {
    "status": "compiled",
    "types": 49,
-   "digest": "b961e62a1d222d0f887cae6d8681a9dc70a6e2f608bc9dbe9d8d84fe53bf8236"
+   "digest": "9439e1a9411c36c22b8e070185b4d745856bd1e52bbe0a3b30584c973549f378"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "64c8245b5d7b7fd42c8bcf9224e42bb6684e1c361194ffb6df8f95dc3edc0b3f"
+   "digest": "370dbde4fcd39e1183ecd17cbcdd2b9861ba088f4eed9ebefa4b556c62eef945"
   },
   "rfc5912/PKIXAttributeCertificate-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "33e3a1ef4c5eda6e5fbd32505e600d548f75d47b15444cc50990c77690a16e37"
+   "digest": "f2b3b71ee9eb16b7a3c3e0c7ef23a5fded17f4318bff09ac4bc1aa32ab55dfc8"
   },
   "rfc5912/PKIX1Explicit-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "138c8ffb335326765edba991b1ac705aa12fce6f0e7298c74a46392dbc6c3821"
+   "digest": "2621acc29274f32a5836d00f024a42655b3b8a624cb0a2c7e116e0d314baf4b0"
   },
   "rfc5912/PKIX1Implicit-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "28cc08f4c12669b10cc836ad39eddb927a8b38c178a8e853125477767f2dcd2a"
+   "digest": "cb5322638a9644b95817270c038eefdeaaf4ed8c6209b6c9ef190893aa3db8bd"
   },
   "rfc5912/PKIX-X400Address-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "0ed91d59f6c29b16595419d231715b5bdbbcb575df38b168e6d715675f7cea6c"
+   "digest": "194cd5ab26e9970dc902c81cd63c459a64ae7e001320a899bfc2c6776fc4e5ff"
   },
   "rfc5958/AsymmetricKeyPackageModuleV1": {
    "status": "compiled",
    "types": 11,
-   "digest": "dce4ac4a6c2b72d9caf4eaee747320bca4ff2c76e31a0a0260798518a0dd7db5"
+   "digest": "00f24d72c1590f323aed8ca88c9a19b1950d7285eb54e66de1cbeb7db52c04aa"
   },
   "rfc6268/CompressedDataContent-2010": {
    "status": "compiled",
    "types": 3,
-   "digest": "71db101ed4d9cde5c5d8f067efd7c8de49c04944d9dc4ce19f8474b6bd071a43"
+   "digest": "a75c5f8eba6439f428c60e0c3fbf94c0220ea76cf314862d680ad1b4279b4f85"
   },
   "rfc6268/IPAddrAndASCertExtn-2010": {
    "status": "compiled",
@@ -410,7 +408,7 @@
   "rfc6268/ContentCollectionModule-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "1f6aac44a5792d563d7ffdf5e7a5920d38c4ba949334926e7762e47accb013e2"
+   "digest": "a2f8b50962eb556591e977839f0a84b79babf41f7e1ae7ed8a3d7e2970eced89"
   },
   "rfc6268/HMAC-2010": {
    "status": "compiled",
@@ -425,17 +423,17 @@
   "rfc6268/CMS-AuthEnvelopedData-2010": {
    "status": "compiled",
    "types": 5,
-   "digest": "ca43fa4fe0703e9dabe946464a41f2cec21b94ac66e574fb69d466219678c44d"
+   "digest": "b9addffde1781e8e180ca1a692e2e3d452d0e2a0ac0a8d0d1ecfb2ac0935e4d4"
   },
   "rfc6268/CryptographicMessageSyntax-2010": {
    "status": "compiled",
    "types": 61,
-   "digest": "d08b616fb59679162387d23f568ee3b4cbc7b3a0da1eda256c2cdbfb17b8aadb"
+   "digest": "9a5678cf181234e56d8697bc8d5f0d81c15565966c4c0ef4a96a89d76028b7a4"
   },
   "rfc6268/MultipleSignatures-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "0663573b7828ea899c52157c45874bbb2b09ad2efa667d514a12d3d8f2433434"
+   "digest": "0f9c91e7d907e5f9f0792dfa8b0abc63dca15884eeeadd46cf3e481dcd56181a"
   },
   "rfc6268/ModuleNumbers": {
    "status": "refused",
@@ -451,7 +449,7 @@
   "rfc6960/OCSP-2013-08": {
    "status": "compiled",
    "types": 23,
-   "digest": "4f5e995e93097f57573486a1f136b8776b7769dcb662549a32d54e53da0af479"
+   "digest": "46d0bfeeec70a56ddb03261993b6588a772759dcc56db8b9f80b744e7906c71f"
   },
   "rfc7292/PKCS-12": {
    "status": "refused",
@@ -468,12 +466,12 @@
   "rfc8018/PKCS5v2-1": {
    "status": "compiled",
    "types": 6,
-   "digest": "d7294a7a693947648e4f2218b980b39518341109c388ffb620916f0ddf1bc661"
+   "digest": "7d9213ba61c5f34e74803708e79fec01db3dec6c4f8a49a710ffc346d84ff59b"
   },
   "rfc1155/RFC1155-SMI": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc1155/RFC1155-SMI:28:49: expected a type, found '('",
+   "message": "rfc1155/RFC1155-SMI:27:13: expected '{', found 'BEGIN'",
    "construct": "X.208 MACRO definition (withdrawn from X.680)"
   },
   "rfc1157/RFC1157-SNMP": {
@@ -485,7 +483,7 @@
   "rfc2578/SNMPv2-SMI": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc2578/SNMPv2-SMI:66:39: expected a type, found '('",
+   "message": "rfc2578/SNMPv2-SMI:64:1: expected '{', found 'BEGIN'",
    "construct": "X.208 MACRO definition (withdrawn from X.680)"
   },
   "rfc2578/FIZBIN-MIB": {
@@ -513,10 +511,9 @@
    "construct": "a comment wrapped onto a line without its -- (a source defect)"
   },
   "rfc3281/PKIXAttributeCertificate": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc3281/PKIXAttributeCertificate:62:17: expected '}', found 'holder'",
-   "construct": "a component's comma inside its comment (a source defect)"
+   "status": "compiled",
+   "types": 22,
+   "digest": "84edec040d8231f8014e0e629d60dbb5d14d35871af5ef04b618ce711256f101"
   },
   "rfc3370/CryptographicMessageSyntaxAlgorithms": {
    "status": "compiled",
@@ -548,14 +545,13 @@
   "rfc4210/PKIXCMP": {
    "status": "refused",
    "stage": "import",
-   "message": "imports PKIXCRMF-2005 (rfc4211/PKIXCRMF-2005), which is refused",
+   "message": "imports PKCS-10 (rfc2986/PKCS-10), which is refused",
    "construct": "import: the imported module is refused"
   },
   "rfc4211/PKIXCRMF-2005": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax2004 (rfc5652/CryptographicMessageSyntax2004), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 30,
+   "digest": "080a53a80882ce65de9697f8d2e47ab621ac1f1e97036c510747a1a2da729afe"
   },
   "rfc4511/Lightweight-Directory-Access-Protocol-V3": {
    "status": "compiled",

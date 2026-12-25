@@ -37,11 +37,11 @@ from __future__ import annotations
 import decimal
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from . import constraints as _c
-from .admit import NUMERIC, PRINTABLE, _outside, violations
+from .admit import NUMERIC, PRINTABLE, _in_column, _outside, violations
 from .codec import NULL, Oid, RelativeOid
 from .pdv import reference_violation
 from .schema import (
@@ -57,6 +57,7 @@ from .schema import (
     additions_violation,
     flat_components,
     may_be_absent,
+    resolve,
     settled_bits,
 )
 from .tags import Asn1Error, Universal
@@ -147,8 +148,13 @@ class _Gen:
                 return self.value(kind.resolved(), context)
             finally:
                 self.depth -= 1
+        cells = getattr(kind, "table_values", None)  # its column of an object set (X.682 10.6 b)
+        if cells:
+            return self.constrained(kind, lambda: self.from_cell(kind, cells, context))
+        if cells is not None and not kind.table_extensible:
+            raise GenerationRefused(f"{kind.name}: no object of its table's set gives it a value")
         if isinstance(kind, Primitive):
-            return self.constrained(kind, lambda: self.primitive(kind, context), context)
+            return self.constrained(kind, lambda: self.primitive(kind, context))
         if isinstance(kind, (Sequence, Set)):
             return self.record(kind, context)
         if isinstance(kind, (SequenceOf, SetOf)):
@@ -162,13 +168,28 @@ class _Gen:
     def exhausted(self) -> bool:
         return self.depth >= self.budget.depth
 
-    def constrained(self, kind: Primitive, propose, context: dict):
+    def from_cell(self, kind: Asn1Type, cells, context: dict):
+        """A value of `kind` that one of `cells`, a column of a table, has: the cell, or a value of the
+        value set it is."""
+        cell = cells[self.rng.randrange(len(cells))]
+        if not isinstance(cell, _c.Constraint):
+            return cell
+        kind = replace(resolve(kind), table_values=None, table_extensible=False)
+        if not isinstance(kind, (Primitive, SequenceOf, SetOf)):
+            for _ in range(self.budget.attempts):
+                value = self.value(kind, context)
+                if _in_column((cell,), value):
+                    return value
+            raise GenerationRefused(
+                f"{kind.name}: no value of {cell} within {self.budget.attempts} attempts"
+            )
+        both = cell if kind.constraint is None else _c.Intersection((kind.constraint, cell))
+        return self.value(replace(kind, constraint=both), context)
+
+    def constrained(self, kind: Asn1Type, propose):
         """Propose until the checker admits the value: a constraint the proposal does not aim at
         exactly (an intersection, a union with holes) is satisfied by search, and a type none of
         `attempts` proposals satisfy is refused."""
-        if kind.table_values:
-            choices = list(kind.table_values)
-            return choices[self.rng.randrange(len(choices))]
         last = None
         for _ in range(self.budget.attempts):
             candidate = propose()
@@ -648,24 +669,27 @@ class _Gen:
         (directly, or as the element of a SEQUENCE OF or SET OF), one row of the table, its
         governing values forced onto those components so the open type can be generated as a
         value of the row's type."""
-        names = {c.name for c in components}
+        types = {c.name: c.type for c in components}
         forced: dict = {}
         for comp in components:
             for open_type in _open_types_under(comp.type):
                 if open_type.table is None or not open_type.governing:
                     continue
-                paths = [p for p in open_type.governing if p[-1] in names]
+                paths = [p for p in open_type.governing if p[-1] in types]
                 if len(paths) != len(open_type.governing):
                     continue
                 if any(p[-1] in forced for p in paths):
                     continue
-                rows = [r for r in open_type.table.rows if open_type.field in r]
+                rows = [r for r in open_type.table.rows if _types(open_type, r)]
                 rows = [r for r in rows if all(f in r for f in open_type.governing_fields)]
                 if not rows:
                     continue
                 row = rows[self.rng.randrange(len(rows))]
                 for path, column in zip(open_type.governing, open_type.governing_fields):
-                    forced[path[-1]] = row[column]
+                    cell = row[column]
+                    if isinstance(cell, _c.Constraint):  # a value set: any one of its values
+                        cell = self.from_cell(types[path[-1]], (cell,), context)
+                    forced[path[-1]] = cell
         return forced
 
     def collection(self, kind, context: dict) -> list:
@@ -697,15 +721,26 @@ class _Gen:
         raise GenerationRefused(f"{kind.name}: no alternative has a value ({last})")
 
     def open_type(self, kind: OpenType, context: dict) -> bytes:
-        contained = None
+        row = None
         if kind.table is not None and kind.governing:
             governing = {p: context[p[-1]] for p in kind.governing if p[-1] in context}
-            contained = kind.resolve(governing)
+            row = kind.selected_row(governing)
+        contained = None if row is None else row.get(kind.field)
         if contained is None:
             # Ungoverned, or governed by nothing this value holds: any one complete encoding.
             # An INTEGER is the simplest value whose octets every rule carries.
             return encode_tlv(Primitive(Universal.INTEGER).encode(self.in_range(None, None)))
-        return encode_tlv(contained.encode(self.value(contained, {})))
+        if kind.value_field in row:  # a variable-type value field: the value its object has
+            value = self.from_cell(contained, (row[kind.value_field],), {})
+        else:
+            value = self.value(contained, {})
+        return encode_tlv(contained.encode(value))
+
+
+def _types(kind: OpenType, row: dict) -> bool:
+    """Whether `row` gives the open type `kind` a type, and the value it is to have where it is the
+    type of a value field."""
+    return kind.field in row and (kind.value_field is None or kind.value_field in row)
 
 
 def _elements(constraint) -> list:
@@ -763,8 +798,8 @@ def _barred_open_types(components) -> dict:
             continue
         if not kind.governing or any(p[-1] not in names for p in kind.governing):
             continue
-        if not any(kind.field in row for row in kind.table.rows):
-            out[comp.name] = kind.field
+        if not any(_types(kind, row) for row in kind.table.rows):
+            out[comp.name] = kind.value_field or kind.field
     return out
 
 

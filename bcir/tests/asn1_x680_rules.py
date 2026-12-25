@@ -790,7 +790,6 @@ UNREAD = (
         "T ::= EMBEDDED PDV (WITH COMPONENTS {..., identification (WITH COMPONENTS {syntaxes PRESENT})})",
         "this compiler does not read one",
     ),
-    ("X.681 15", _CLS + "T ::= SEQUENCE { x ob.&Type }", "expected a type, found 'ob'"),
 )
 
 #: Notation the standard forbids and the front end takes.

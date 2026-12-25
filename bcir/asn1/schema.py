@@ -389,33 +389,46 @@ def additions_violation(kind, value, later: bool = False) -> str | None:
     return None
 
 
-#: Where tags are compared, the one of what a later version adds: no type of this version has it, and
-#: the tag of an untagged open type, which no schema names either, is taken to be the same (X.680
-#: 52.7.3, X.681 14.2).
+#: Where tags are compared, the one of what a later version adds: no type of this version has it
+#: (X.680 52.7.3).
 _UNNAMED = "a tag this version does not name"
+#: The one of an untagged open type, which is whatever its value has, and so distinct from none (X.681
+#: 14.2 b) and its NOTE 2).
+_ANY = "whatever tag its value has"
 
 
 def _shown_tags(comp: Component) -> list:
-    """The tags an encoding of `comp` can begin with, as X.680 8.6 compares them: class and number."""
-    tags: list = [Tag(tag.cls, tag.number) for tag in comp.expected_tags()]
-    if _shows_unnamed(comp):
-        tags.append(_UNNAMED)
-    return tags
+    """The tags an encoding of `comp` can begin with, as X.680 8.6 compares them: class and number,
+    and what stands for those the schema does not name."""
+    return [Tag(tag.cls, tag.number) for tag in comp.expected_tags()] + _marks(comp)
 
 
-def _shows_unnamed(comp: Component) -> bool:
-    """Whether an encoding of `comp` can begin with a tag this version does not name: an untagged open
-    type's, or that of an alternative a later version adds to an untagged CHOICE (X.680 29.9)."""
+def _marks(comp: Component) -> list:
+    """`_ANY` for an untagged open type, `_UNNAMED` for what a later version adds to an untagged CHOICE
+    (X.680 29.9), and for one of those that is an alternative of an untagged CHOICE, the same."""
     kind = _shown_by(comp.type)
     if comp.tag is not None or kind.tags:
-        return False
-    if isinstance(kind, Choice):
-        return kind.extensible or any(map(_shows_unnamed, kind.alternatives))
-    return isinstance(kind, OpenType)
+        return []
+    if isinstance(kind, OpenType):
+        return [_ANY]
+    if not isinstance(kind, Choice):
+        return []
+    found = [_UNNAMED] if kind.extensible else []
+    for alt in kind.alternatives:
+        found += [mark for mark in _marks(alt) if mark not in found]
+    return found
 
 
 def _hold_distinct(name: str, run, clause: str) -> None:
-    """Refuse two members of `run` that show one tag: each is what it is called, and its tags."""
+    """Refuse two members of `run` that show one tag: each is what it is called, and its tags. A tag
+    that can be any is no other member's to share."""
+    open_ones = [called for called, tags in run if _ANY in tags]
+    if open_ones and len(run) > 1:
+        other = next((called for called, _ in run if called != open_ones[0]), open_ones[0])
+        raise Asn1Error(
+            f"{name}: {open_ones[0]} is an open type without a tag, which begins with {_ANY}, so "
+            f"nothing tells it from {other} (X.681 14.2)"
+        )
     shown: dict = {}
     for at, (called, tags) in enumerate(run):
         for tag in tags:
@@ -435,7 +448,7 @@ def _hold_ascending(name: str, additions, clause: str) -> None:
     before it, in the canonical order of X.680 8.6."""
     last = None
     for called, tags in additions:
-        ranked = [(int(tag.cls), tag.number) for tag in tags if tag is not _UNNAMED]
+        ranked = [(int(tag.cls), tag.number) for tag in tags if isinstance(tag, Tag)]
         if not ranked:
             continue
         if last is not None and min(ranked) < last[0]:
@@ -591,8 +604,9 @@ class Asn1Type:
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
         """A dataclass's repr, with `tags`, a BIT STRING's `named_bits`, the `trailing` root
-        components of a SEQUENCE and the names of a list's items shown only when there are some: a
-        type without them reprs as it did before types carried any, and `certified.py` digests it."""
+        components of a SEQUENCE, the names of a list's items and what a table constraint says of a
+        constructed type shown only when there are some: a type without them reprs as it did before
+        types carried any, and `certified.py` digests it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
         if getattr(self, "named_bits", False):
             shown.append("named_bits=True")
@@ -600,9 +614,11 @@ class Asn1Type:
             shown.append(f"trailing={self.trailing}")
         shown += [
             f"{name}={getattr(self, name)!r}"
-            for name in ("identifier", "reference")
+            for name in ("identifier", "reference", "value_field", "table_extensible")
             if getattr(self, name, None)
         ]
+        if getattr(self, "table_values", None) is not None and not isinstance(self, Primitive):
+            shown.append(f"table_values={self.table_values!r}")
         if self.tags:
             shown.append(f"tags={self.tags!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
@@ -770,7 +786,9 @@ class Primitive(Asn1Type):
     #: §10.3.5 make table and component relation constraints NOT PER-visible, and X.696 is
     #: the same, so putting these in `constraint` would narrow a PER field's WIDTH from a
     #: constraint the standard says the encoder must not see. A verifier reads this; no
-    #: encoder does.
+    #: encoder does. An entry is a value, or for a value SET field the `Constraint` its values
+    #: meet; and with none at all, which only an object set that is empty so far gives, no value
+    #: the set admits today is one of the type's (X.681 15.9).
     table_values: tuple | None = None
     #: X.682 §11.4: the type whose ENCODING this octet/bit string's value is. Set by a
     #: `CONTAINING` constraint. Like a table-constrained open type this is resolvable -- the
@@ -802,6 +820,9 @@ class Primitive(Asn1Type):
     numbers: tuple[tuple[str, int], ...] = _field(default=(), repr=False)
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: Whether the object set `table_values` comes from is extensible, which lets a peer use an
+    #: object, and so a value, that is not in it (X.681 12.9).
+    table_extensible: bool = _field(default=False, repr=False)
 
     @property
     def named_bits(self) -> bool:
@@ -992,6 +1013,10 @@ class ObjectSetTable:
     selected rows -- so for a type field, a selected row names the type the open type's
     octets actually are.
 
+    A value set field's cell is the `Constraint` its values meet. A table is as wide as the columns
+    something uses: a column of a linked object, `&link.&field` (§13.2 b), §13.4), is there only
+    in the table of a constraint that names one.
+
     `extensible` records §12.3's `...`. It matters at resolution time rather than encoding
     time: §12.9 lets a conforming peer use an object outside an extensible set, so an
     unmatched row is a legitimate "cannot resolve", not a malformed value.
@@ -1006,11 +1031,16 @@ class ObjectSetTable:
         return tuple(row[field] for row in self.rows if field in row)
 
     def select(self, criteria: dict) -> tuple[dict, ...]:
-        """§10.19: the rows whose referenced columns all equal the given values."""
+        """§10.19: the rows whose referenced columns all equal the given values, or hold them where
+        the column is a value set field's."""
+        from .constraints import cell_admits
+
         return tuple(
             row
             for row in self.rows
-            if all(field in row and row[field] == want for field, want in criteria.items())
+            if all(
+                field in row and cell_admits(row[field], want) for field, want in criteria.items()
+            )
         )
 
 
@@ -1054,6 +1084,9 @@ class OpenType(Asn1Type):
     governing_fields: tuple[str, ...] = ()
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: For a variable-type value or value set field (X.681 9.8, 9.10, 14.4), its own column: `field` is
+    #: then that of the type field its values are of, and the value one that this column has.
+    value_field: str | None = _field(default=None, repr=False)
 
     def resolve(self, context: dict):
         """The contained type, per §10.19/§10.20, or None when it cannot be determined.
@@ -1064,6 +1097,12 @@ class OpenType(Asn1Type):
         component is an identifier field. An unresolvable open type keeps its octets, which
         is what this type models anyway -- resolution is an enrichment, not a precondition.
         """
+        row = self.selected_row(context)
+        return None if row is None else row.get(self.field)
+
+    def selected_row(self, context: dict) -> dict | None:
+        """The one row of the table that the values of the governing components select, `context` as
+        in `resolve`; None where there is none, or more than one."""
         if self.table is None or self.field is None or not self.governing:
             return None
         criteria = {}
@@ -1077,7 +1116,7 @@ class OpenType(Asn1Type):
             # component is an identifier field. Zero rows is an unknown object; more than
             # one is genuinely ambiguous. Neither is a type this layer may invent.
             return None
-        return selected[0].get(self.field)
+        return selected[0]
 
     def untagged_tag(self) -> Tag:
         raise Asn1Error(
@@ -1131,6 +1170,9 @@ class SequenceOf(Asn1Type):
     #: that type is written as, under its tags and constraints (§26.10).
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
+    #: As `Primitive.table_values` and `Primitive.table_extensible`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -1170,6 +1212,9 @@ class Sequence(Asn1Type):
     #: How many of its root components come after a second marker (X.680 §25.1), which is where an
     #: addition goes when none is named yet (`insertion_point`).
     trailing: int = _field(default=0, repr=False)
+    #: As `Primitive.table_values` and `Primitive.table_extensible`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -1299,6 +1344,9 @@ class SetOf(Asn1Type):
     #: that type is written as, under its tags and constraints (§26.10).
     identifier: str | None = _field(default=None, repr=False)
     reference: str | None = _field(default=None, repr=False)
+    #: As `Primitive.table_values` and `Primitive.table_extensible`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -1345,6 +1393,9 @@ class Set(Asn1Type):
     tags: tuple = _field(default=(), repr=False)
     #: As `Sequence.trailing`: only the rules that write a SET in the definition's order read it.
     trailing: int = _field(default=0, repr=False)
+    #: As `Primitive.table_values` and `Primitive.table_extensible`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -1458,6 +1509,9 @@ class Choice(Asn1Type):
     extensible: bool = False
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: As `Primitive.table_values` and `Primitive.table_extensible`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
 
     def __post_init__(self) -> None:
         for alt in self.alternatives:

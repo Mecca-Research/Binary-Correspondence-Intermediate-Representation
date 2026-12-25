@@ -25,7 +25,9 @@ What it holds a value to:
   `bytes`;
 * X.680 §51's constraints -- single values, ranges, SIZE (characters, octets, BITS for a bit
   string, elements for a collection), FROM, unions, intersections, exclusions and extension
-  markers -- and a table-constrained field's column (`Primitive.table_values`, X.682 §10.6 b)).
+  markers -- and a table-constrained field's column (`table_values`, X.682 §10.6 b)), where the
+  object set has no extension marker: with one, a sender may use an object this version does not
+  know (X.681 §12.9), so a value outside the column is no violation.
   An element the model does not evaluate (a PATTERN, a WITH COMPONENT) is a violation naming it
   wherever a value turns on it; `WITH COMPONENTS` on a SEQUENCE, SET or CHOICE is not in the
   lowered model at all, so the type checked is the one without it;
@@ -197,6 +199,8 @@ def _admits(constraint, value) -> bool | None:
     if isinstance(constraint, _c.Except):
         base = constraint.base is None or _admits(constraint.base, value)
         return _all((base, _not(_admits(constraint.excluded, value))))
+    if isinstance(constraint, _c.FromObjects):
+        return constraint.extensible or _in_column(constraint.column, value)
     if isinstance(constraint, _c.Unmodelled):
         return None
     if isinstance(constraint, _c.Size):
@@ -213,6 +217,23 @@ def _admits(constraint, value) -> bool | None:
     if isinstance(constraint, _c.ValueRange):
         return constraint.permits(value)
     raise Asn1Error(f"no admission rule for the constraint {type(constraint).__name__}")
+
+
+def _in_column(cells, value, kind: Asn1Type | None = None) -> bool | None:
+    """X.682 10.6 b, c: whether `value` is in one of `cells`, a column of an associated table: a value,
+    or a value set as the constraint its values meet. None as in `_admits`, and where `value` has parts,
+    is no cell as it stands, and no `kind` says whether two such values are one."""
+
+    def meets(cell) -> bool | None:
+        if isinstance(cell, _c.Constraint):
+            return _admits(cell, value)
+        if _same_single(cell, value):
+            return True
+        if kind is not None:
+            return same_value(kind, cell, value)
+        return None if isinstance(value, (dict, list)) else False
+
+    return _any(map(meets, cells))
 
 
 def _outside(constraint, value) -> str | None:
@@ -234,9 +255,11 @@ def _unevaluated(constraint) -> str:
     stack = [constraint]
     while stack:
         node = stack.pop()
-        if isinstance(node, _c.Unmodelled):
+        if isinstance(node, _c.FromObjects):
+            stack.extend(cell for cell in node.column if isinstance(cell, _c.Constraint))
+        elif isinstance(node, _c.Unmodelled):
             return node.text
-        if isinstance(node, (_c.Union, _c.Intersection)):
+        elif isinstance(node, (_c.Union, _c.Intersection)):
             stack.extend(reversed(node.parts))
         elif isinstance(node, _c.Extensible):
             stack.extend(part for part in (node.additions, node.root) if part is not None)
@@ -334,6 +357,7 @@ class _Walk:
             finally:
                 self.depth -= 1
             return
+        found = len(self.out)
         if isinstance(kind, Primitive):
             self.primitive(kind, value, path, context)
         elif isinstance(kind, (Sequence, Set)):
@@ -346,6 +370,23 @@ class _Walk:
             self.open_type(kind, value, path, context)
         else:
             self.fail(path, f"{type(kind).__name__}: no value model in this checker")
+        cells = getattr(kind, "table_values", None)
+        # An extensible object set may have more objects than the module shows, at any time, so that a
+        # value is none of theirs is no error (X.681 12.9).
+        if cells is not None and not kind.table_extensible and len(self.out) == found:
+            self.column(kind, cells, value, path)
+
+    def column(self, kind: Asn1Type, cells, value, path: str) -> None:
+        """X.682 10.6 b, c: a value of a value field, of the type `kind`, is one its table has there."""
+        answer = _in_column(cells, value, kind)
+        if answer is None:
+            self.fail(
+                path,
+                f"{kind.name}: {value!r:.80} is in a value set of its table only if an element that "
+                f"this checker does not evaluate admits it",
+            )
+        elif not answer:
+            self.fail(path, f"{kind.name}: {value!r:.80} is in no row of its table (X.682 10.6 b)")
 
     # -- primitives --
 
@@ -456,11 +497,6 @@ class _Walk:
         except Asn1Error as exc:
             self.fail(path, f"{name}: {exc}")
             return
-        if kind.table_values is not None and not any(
-            _same_single(want, value) for want in kind.table_values
-        ):
-            self.fail(path, f"{name}: {value!r:.80} is in no row of its table (X.682 10.6 b)")
-            return
         if kind.contains is not None:
             self.contained(kind, value, path, context)
 
@@ -549,8 +585,9 @@ class _Walk:
         """X.681 §14: the value is the contained value's complete encoding. Where the table
         selects the contained type (X.682 §10.19-§10.20, the governing components read from the
         enclosing values as the oracle reads them), the octets must decode as that type, and the
-        decoded value must be a value of it. A `Contained` value (IF-4g) is the contained value
-        itself: its table must select a type, and the value must be a value of that type."""
+        decoded value must be a value of it, and where the type is a value field's, one the row has
+        there (X.682 10.6 b). A `Contained` value (IF-4g) is the contained value itself: its table must
+        select a type, and the value must be a value of that type."""
         if isinstance(value, Contained):
             if kind.table is None or not kind.governing:
                 self.fail(path, f"{kind.name}: a Contained value needs a table to name its type")
@@ -560,7 +597,7 @@ class _Walk:
             if contained is None:
                 self.fail(path, f"{kind.name}: no single row of its table matches {governing}")
                 return
-            self.check(contained, value.value, path + "<open>", {})
+            self.selected(kind, governing, contained, value.value, path)
             return
         if not isinstance(value, (bytes, bytearray)):
             self.fail(
@@ -590,7 +627,17 @@ class _Walk:
                 path, f"{kind.name}: the octets are not a value of the type its row selects: {exc}"
             )
             return
+        self.selected(kind, governing, contained, inner, path)
+
+    def selected(self, kind: OpenType, governing: dict, contained, inner, path: str) -> None:
+        """An open type's value `inner`, of the type `contained` that its row has."""
+        found = len(self.out)
         self.check(contained, inner, path + "<open>", {})
+        if kind.value_field is None or len(self.out) > found:
+            return
+        row = kind.selected_row(governing)
+        cells = (row[kind.value_field],) if kind.value_field in row else ()
+        self.column(contained, cells, inner, path)
 
 
 def _der():

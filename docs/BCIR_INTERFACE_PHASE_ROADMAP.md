@@ -11,8 +11,8 @@
 > codecs) and IF-25 (hosted transports and HTTP/1.1) landed 2026-12-19: Stage F is complete. The
 > comparator harness and its measurements (IF-8 to IF-10) have landed, asn1scc included. What
 > remains is IF-4's last constructs and the audit of the ASN.1 rails against the ITU-T
-> Recommendations themselves: X.680, X.690, X.691 and X.696 (02/2021) have been read, and X.681 to
-> X.683, X.693 and X.697 are still to be.** BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
+> Recommendations themselves: X.680, X.681, X.690, X.691 and X.696 (02/2021) have been read, and
+> X.682, X.683, X.692, X.693, X.695 and X.697 are still to be.** BCIR-GEN's first milestone, Stage G's GEN-0 to GEN-5, landed
 > beside them (2026-12-05). IF-12 (ABNF) is expanded below into ten slices with GSER as its
 > ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)

@@ -71,7 +71,11 @@ def test_a_template_resolves_its_names_where_the_template_is_written():
         value ATTRIBUTE.&Type ({Ghost}{@type}) }
 """
     )
-    _refused(_module(body + "    UseInner2 ::= Inner2 {Other}\n"), "Ghost", "does not define")
+    _refused(
+        _module(body + "    UseInner2 ::= Inner2 {Other}\n"),
+        "Ghost",
+        "is not an information object set",
+    )
     _refused(
         _module(
             body
@@ -79,7 +83,7 @@ def test_a_template_resolves_its_names_where_the_template_is_written():
             + "    UseOuter2 ::= Outer2 {Other}\n"
         ),
         "Ghost",
-        "does not define",
+        "is not an information object set",
     )
 
 
@@ -424,7 +428,7 @@ def test_an_imported_template_takes_object_sets_and_values_from_the_instantiatin
     user = compile_module(
         _module(
             "  IMPORTS ATTRIBUTE, AV, Bounded FROM Lib;\n"
-            "  Mine ATTRIBUTE ::= { {&Type UTF8String, &id {2 5 4 3}} | {&Type BOOLEAN, &id {2 5 4 99}} }\n"
+            "  Mine ATTRIBUTE ::= { {UTF8String IDENTIFIED BY {2 5 4 3}} | {BOOLEAN IDENTIFIED BY {2 5 4 99}} }\n"
             "  X ::= AV {Mine}\n  B ::= Bounded {limit}\n  limit INTEGER ::= 3\n",
             "User",
         ),

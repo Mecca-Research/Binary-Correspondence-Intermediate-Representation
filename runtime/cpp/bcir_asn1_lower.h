@@ -17,9 +17,10 @@
  *     lowering keys its instances and synthetic names by.
  *
  * One boundary is declared. A module nested past BCIR_AF_MAX_DEPTH, or whose lowering nests more than
- * BCIR_AL_MAX_LOWER_DEPTH types or values within one another (a chain of named types, each the next's component),
- * fails the call with BCIR_AF_ERR_DEPTH, where the oracle's census writes a crash row whose words are its
- * interpreter's (Python's stack ends such a chain at 197 on 3.11 and 3.15).
+ * BCIR_AL_MAX_LOWER_DEPTH types, values, classes, objects or object sets within one another (a chain of named types,
+ * each the next's component; one of objects, each the next one's name), fails the call with BCIR_AF_ERR_DEPTH, where
+ * the oracle's census writes a crash row whose words are its interpreter's (Python's stack ends the first such chain at
+ * 197 on 3.11 and 3.15).
  *
  * Every call is noexcept and returns a status. It allocates from the caller's `bcir_host_allocator` (NULL is libc),
  * in one arena released before the call returns; what it returns is written into the caller's buffer.
@@ -37,7 +38,7 @@ extern "C" {
 #endif
 
 #define BCIR_AL_MAX_MODULES 4096u    /* modules in one census */
-#define BCIR_AL_MAX_LOWER_DEPTH 640u /* types and values lowered within one another */
+#define BCIR_AL_MAX_LOWER_DEPTH 640u /* definitions lowered within one another */
 
 /* One module of a census: the manifest's source id ("rfc5912"), the module reference ("PKIX-CommonTypes-2009") and
  * its text (UTF-8). Its key is `source/name`. */

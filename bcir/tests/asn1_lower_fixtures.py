@@ -1144,7 +1144,7 @@ IMPORT_REFUSALS = (
     (
         "CLS, gone FROM K",
         "S CLS ::= { K.gone }\nT ::= SEQUENCE { t CLS.&Type ({S}) }",
-        "references 'K.gone', which is neither",
+        "'K.gone' is not an information object",
     ),
     # an external reference names another module (14.6), and what IMPORTS lists from it where M has the clause
     (
@@ -1199,7 +1199,7 @@ IMPORT_REFUSALS = (
     ("Hid FROM Shut", "T ::= Hid", "type 'Hid' is imported from Shut, which does not offer it"),
     ("Ty FROM Shut", "T ::= Hid", "type 'Hid' is referenced but never assigned"),
     ("hid FROM Shut", "T ::= INTEGER (0..hid)", "'hid'"),
-    ("Hc FROM Shut", "T ::= SEQUENCE { i Hc.&id }", "'Hc'"),
+    ("HID FROM Shut", "T ::= SEQUENCE { i HID.&id }", "'HID'"),
     (None, "T ::= Shut.Hid", "external reference Shut.Hid is not available"),
     # an object identifier no module has leaves the name to decide, but not for a selection
     (
@@ -1225,7 +1225,7 @@ IMPORT_REFUSALS = (
     ),
     (
         "CLS FROM K",
-        "T CLS ::= { ID 1 CODE 2 TYPE NULL }\nT ::= NULL",
+        "T CLS ::= { { ID 1 CODE 2 TYPE NULL } }\nT ::= NULL",
         "T is assigned twice in this module",
     ),
     ("Ty FROM K", "T {X} ::= SEQUENCE { x X }\nT ::= NULL", "T is assigned twice in this module"),
@@ -1244,7 +1244,7 @@ _BESIDE = (
         "s",
         "Shut",
         "Shut DEFINITIONS ::= BEGIN\nEXPORTS Ty;\nTy ::= NULL\nHid ::= NULL\nhid INTEGER ::= 3\n"
-        "Hc ::= CLASS { &id INTEGER }\nEND\n",
+        "HID ::= CLASS { &id INTEGER }\nEND\n",
     ),
     Module("s", "Two", "Two { 1 3 2 } DEFINITIONS ::= BEGIN\nTy ::= NULL\nEND\n"),
 )
@@ -1270,6 +1270,227 @@ EXPORT_REFUSALS = (
     ("EXPORTS T T2;\nT ::= NULL\nT2 ::= NULL", "expected ';', found 'T2'"),
     ("EXPORTS T,;\nT ::= NULL", "expected a symbol, found ';'"),
 )
+
+
+class ObjectGen:
+    """A module of X.681's object layer: a class with a field of each kind, objects that set some of its fields, sets
+    of them by each operation and by reference, and each notation that takes something from them. `lines` holds its
+    assignments, which mean the same in any order."""
+
+    _TYPES = (  # a type, a value of it and a value set of it
+        ("INTEGER", "5", "{1 | 2}"),
+        ("INTEGER (0..9)", "5", "{1 | 2, ...}"),
+        ("BOOLEAN", "TRUE", "{TRUE}"),
+        ("IA5String", '"ab"', '{"ab" | "c"}'),
+        ("SEQUENCE { a INTEGER }", "{ a 4 }", None),
+        ("NULL", "NULL", None),
+    )
+    _FIELDS = (
+        "&id INTEGER UNIQUE",
+        "&Type OPTIONAL",
+        "&val &Type OPTIONAL",
+        "&Vals &Type OPTIONAL",
+        "&num INTEGER DEFAULT 7",
+        "&Nums INTEGER DEFAULT {1..3}",
+        "&next KLS OPTIONAL",
+        "&Subs KLS OPTIONAL",
+    )
+    _SYNTAX = "ID &id [TYPE &Type [VALUE &val] [VALUES &Vals]] [NUM &num] [NUMS &Nums] [NEXT &next] [SUBS &Subs]"
+
+    def __init__(self, rng: random.Random):
+        self.rng = rng
+        self.lines: list[str] = []
+        self.objects: dict[str, set[str]] = {}  # each object, with the fields it sets
+        self.sets: list[str] = []
+        self.users = [f"M{k}" for k in range(rng.randint(2, 4))]
+        self.words = rng.random() < 0.5
+        syntax = f" WITH SYNTAX {{ {self._SYNTAX} }}" if self.words else ""
+        self.lines.append(f"KLS ::= CLASS {{ {', '.join(self._FIELDS)} }}{syntax}")
+        if rng.random() < 0.3:
+            self.lines.append("ALIAS ::= KLS")
+        for _ in range(rng.randint(2, 5)):
+            self.object()
+        for _ in range(rng.randint(2, 4)):
+            self.set()
+        for name in self.users:
+            self.user(name)
+        for k in range(rng.randint(3, 7)):
+            self.taken(k)
+        if rng.random() < 0.3:
+            self.instances()
+
+    def chance(self, p: float) -> bool:
+        return self.rng.random() < p
+
+    def cls(self) -> str:
+        return "ALIAS" if "ALIAS ::= KLS" in self.lines and self.chance(0.4) else "KLS"
+
+    def written(self, number: int) -> tuple[str, set[str]]:
+        """An object in braces whose `&id` is `number`, and the fields it sets."""
+        rng = self.rng
+        settings = [("ID", "id", str(number))]
+        if self.chance(0.8):
+            kind, value, values = rng.choice(self._TYPES)
+            if self.chance(0.3):  # a type that has the set of its own object in it
+                kind, value, values = (
+                    rng.choice([*self.users, "SEQUENCE OF M0", "Alias"]),
+                    None,
+                    None,
+                )
+            settings.append(("TYPE", "Type", kind))
+            if value and self.chance(0.5):
+                settings.append(("VALUE", "val", value))
+            if values and self.chance(0.5):
+                settings.append(("VALUES", "Vals", values))
+        if self.chance(0.4):
+            settings.append(("NUM", "num", str(rng.randint(-2, 200))))
+        if self.chance(0.4):
+            settings.append(("NUMS", "Nums", rng.choice(["{4}", "{1..5, ...}", "{2 | 9..12}"])))
+        if self.objects and self.chance(0.5):
+            settings.append(("NEXT", "next", rng.choice([*self.objects])))
+        if self.objects and self.chance(0.5):
+            settings.append(("SUBS", "Subs", self.spec(depth=1, sets=[])))
+        if self.chance(0.02):  # a value of a type the object does not say
+            settings.append(("VALUE", "val", "5"))
+        text = (
+            " ".join(f"{word} {what}" for word, _, what in settings)
+            if self.words
+            else ", ".join(f"&{field} {what}" for _, field, what in settings)
+        )
+        return f"{{ {text} }}", {field for _, field, _ in settings}
+
+    def object(self) -> None:
+        name, number = f"o{len(self.objects)}", len(self.objects) + 1
+        if self.chance(0.03):
+            number = 1  # an identifier two objects have
+        text, fields = self.written(number)
+        followed = [o for o, held in self.objects.items() if "next" in held]
+        if followed and self.chance(0.15):
+            text, fields = f"{self.rng.choice(followed)}.&next", {"id"}
+        elif self.objects and self.chance(0.1):
+            same = self.rng.choice([*self.objects])
+            text, fields = same, self.objects[same]
+        self.lines.append(f"{name} {self.cls()} ::= {text}")
+        self.objects[name] = fields
+
+    def term(self, sets: list[str]) -> str:
+        """One element of an object set."""
+        rng = self.rng
+        among = [*self.objects] * 3 + sets * 2
+        among += [
+            f"{o}.&next" for o, held in self.objects.items() if "next" in held or self.chance(0.02)
+        ]
+        among += (
+            [f"{o}.&Subs" for o in self.objects]
+            + [f"{s}.&next" for s in sets]
+            + [f"{s}.&Subs" for s in sets]
+        )
+        if self.chance(0.1):
+            return self.written(rng.randint(50, 90))[0]
+        return rng.choice(among)
+
+    def expression(self, depth: int, sets: list[str]) -> str:
+        if depth == 0 or self.chance(0.3):
+            return self.term(sets)
+        one, two = (self.expression(depth - 1, sets) for _ in range(2))
+        form = self.rng.choice(
+            [
+                "{} | {}",
+                "{} UNION {}",
+                "{} | {}",
+                "({}) ^ ({})",
+                "({}) INTERSECTION ({})",
+                "({}) EXCEPT ({})",
+            ]
+        )
+        return form.format(one, two)
+
+    def spec(self, depth: int, sets: list[str]) -> str:
+        root = "..." if self.chance(0.05) else self.expression(depth, sets)
+        if root != "..." and self.chance(0.4):
+            root += ", ..." + (f", {self.expression(1, sets)}" if self.chance(0.3) else "")
+        return f"{{ {root} }}"
+
+    def set(self) -> None:
+        name = f"S{len(self.sets)}"
+        self.lines.append(f"{name} {self.cls()} ::= {self.spec(2, self.sets)}")
+        self.sets.append(name)
+
+    def held(self) -> str:
+        """An object set where a table constraint has one."""
+        if self.chance(0.15):
+            return self.spec(1, self.sets)
+        return f"{{{self.rng.choice(self.sets)}}}"
+
+    def user(self, name: str) -> None:
+        """A type with a component of each column it takes, those of one table by the row their identifier has."""
+        rng, cls, held = self.rng, self.cls(), self.held()
+        parts = [f"id {cls}.&id ({held})"]
+        some = [
+            f"t {cls}.&Type ({held}{{@id}})",
+            f"v {cls}.&val ({held}{{@id}})",
+            f"w {cls}.&Vals ({held}{{@id}})",
+            f"n {cls}.&num ({held}{{@id}})",
+            f"m {cls}.&Nums ({held})",
+            f"nt {cls}.&next.&Type ({held}{{@id}})",
+            f"ni {cls}.&next.&id ({held})",
+            f"si {cls}.&Subs.&id ({held})",
+            f"any {cls}.&Type",
+            f"num {cls}.&num",
+            f"x INTEGER ({rng.choice(self.sets)}.&num | 250)",
+            f"y SEQUENCE OF {cls}.&Type ({held}{{@id}})",
+            f"z OCTET STRING (CONTAINING {cls}.&Type ({held}{{@id}}))",
+        ]
+        parts += [f"{part} OPTIONAL" for part in some if self.chance(0.35)]
+        rng.shuffle(parts)
+        self.lines.append(
+            f"{name} ::= {rng.choice(['SEQUENCE', 'SEQUENCE', 'SET'])} {{ {', '.join(parts)} }}"
+        )
+
+    def taken(self, k: int) -> None:
+        """An assignment of something an object or a set gives."""
+        rng, one, some = self.rng, self.rng.choice([*self.objects]), self.rng.choice(self.sets)
+        having = lambda field: [o for o, held in self.objects.items() if field in held] or [one]  # noqa: E731
+        self.lines.append(
+            rng.choice(
+                [
+                    f"T{k} ::= {rng.choice(having('Type'))}.&Type",
+                    f"T{k} INTEGER ::= {{ {some}.&id }}",
+                    f"T{k} INTEGER ::= {{ {some}.&num | 300, ... }}",
+                    f"T{k} INTEGER ::= {{ {one}.&Nums }}",
+                    f"T{k} ::= INTEGER ({some}.&Nums ^ (0..8))",
+                    f"T{k} ::= INTEGER (-9..{one}.&num)",
+                    f"T{k} ::= SEQUENCE {{ a INTEGER DEFAULT {one}.&num, b {rng.choice(having('Type'))}.&Type OPTIONAL }}",
+                    f"v{k} INTEGER ::= {one}.&num",
+                    f"v{k} INTEGER ::= {rng.choice(having('next'))}.&next.&id",
+                    f"x{k} KLS ::= {rng.choice(having('next'))}.&next",
+                    f"X{k} KLS ::= {{ {some}.&next, ... }}",
+                    f"X{k} KLS ::= {some}.&Subs"
+                    if self.chance(0.05)
+                    else f"X{k} KLS ::= {{ {some} }}",
+                    f"T{k} ::= SEQUENCE {{ t KLS.&Type DEFAULT INTEGER : {k} }}",
+                    f"P{k} {{KLS : Of}} ::= SEQUENCE {{ i KLS.&id ({{Of}}), t KLS.&Type ({{Of}}{{@i}}) }}\n"
+                    f"T{k} ::= P{k} {{{{{some}}}}}",
+                    f"P{k} {{KLS : of}} ::= SEQUENCE {{ i KLS.&id ({{of}}), t KLS.&Type ({{of}}{{@i}}), n INTEGER (-9..of.&num) }}\n"
+                    f"T{k} ::= P{k} {{{one}}}",
+                ]
+            )
+        )
+
+    def instances(self) -> None:
+        self.lines += [
+            "i1 TYPE-IDENTIFIER ::= { BOOLEAN IDENTIFIED BY {1 2 3} }",
+            "i2 TYPE-IDENTIFIER ::= { M0 IDENTIFIED BY {1 2 4} }",
+            f"Ids TYPE-IDENTIFIER ::= {{ i1 | i2{self.rng.choice(['', ', ...'])} }}",
+            f"Inst ::= INSTANCE OF TYPE-IDENTIFIER{self.rng.choice([' ({Ids})', ''])}",
+        ]
+
+    def text(self, name: str, shuffled: random.Random | None = None) -> str:
+        lines = ["Alias ::= M0", *self.lines]
+        if shuffled:
+            shuffled.shuffle(lines)
+        body = "\n".join(lines)
+        return f"{name} DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{body}\nEND\n"
 
 
 def offering(name: str, offers: str | None = None, oid: str = "") -> Module:
@@ -1381,6 +1602,17 @@ def modules(count: int, seed: int) -> list[tuple[str, str]]:
     """`count` single modules, each about a dozen assignments."""
     rng = random.Random(seed)
     return [(f"gen{k}", LowerGen(rng).text(rng.randint(4, 16))) for k in range(count)]
+
+
+def object_modules(count: int, seed: int, order: int = 0) -> list[tuple[str, str]]:
+    """`count` modules of the object layer (`ObjectGen`), their assignments as they were made, or shuffled another way
+    for each `order` above 0."""
+    out = []
+    for k in range(count):
+        gen = ObjectGen(random.Random(f"{seed}.{k}"))
+        shuffled = random.Random(f"{seed}.{k}.{order}") if order else None
+        out.append((f"obj{k}", gen.text(f"Obj{k}", shuffled)))
+    return out
 
 
 def module_sets(count: int, seed: int) -> list[list[Module]]:

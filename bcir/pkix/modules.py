@@ -11,7 +11,6 @@ compiled backend, not by a second, hand-written reader.
 from __future__ import annotations
 
 import functools
-import os
 
 from bcir.frontends.asn1 import corpus
 
@@ -33,14 +32,7 @@ def compiled() -> dict:
     manifest = corpus.load_manifest()
     source = next(s for s in manifest["sources"] if s["id"] == SOURCE)
     pinned = {m["name"]: m for m in source["modules"]}
-    loaded = []
-    for name in MODULES:
-        entry = pinned[name]
-        path = os.path.join(corpus.CORPUS_DIR, SOURCE, entry["file"])
-        with open(path, "rb") as fh:
-            data = fh.read()
-        corpus.require_digest(data, entry["sha256"], f"{SOURCE}/{entry['file']}")
-        loaded.append(corpus.Module(SOURCE, name, data.decode("utf-8")))
+    loaded = [corpus.read_vendored(source, pinned[name]) for name in MODULES]
     lowered: dict = {}
     rows = corpus.census(loaded, [SOURCE], lowered)
     refused = {key: row for key, row in rows.items() if row["status"] != "compiled"}

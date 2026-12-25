@@ -27,6 +27,7 @@ from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.frontends.asn1 import (
     Asn1SemanticError,
     Asn1SyntaxError,
+    ast,
     compile_module,
     parse_module,
     print_module,
@@ -442,7 +443,7 @@ def test_objects_and_object_sets_round_trip_with_their_bodies_intact():
     assert parse_module(print_module(node)) == node
     kinds = [type(a).__name__ for a in node.assignments]
     assert kinds == ["ClassAssignment", "ObjectAssignment", "ObjectSetAssignment"], kinds
-    assert "sha512" in node.assignments[2].objects
+    assert node.assignments[2].spec.root == ast.SetOperation("|", ("sha256", "sha512"))
 
 
 def test_an_implicit_tag_on_an_open_type_is_refused():

@@ -150,9 +150,10 @@ class ContainingValue:
 @dataclass(frozen=True)
 class FieldValue:
     """`object.&field`, or `object.&obj.&field` through an object field: a value from an
-    information object (X.681 15, ValueFromObject)."""
+    information object (X.681 15, ValueFromObject). `object` is its reference, or the
+    `ParameterizedRef` of a parameterized object."""
 
-    object: str
+    object: object
     fields: tuple[str, ...]
 
 
@@ -177,12 +178,16 @@ VALUES = (
 
 @dataclass(frozen=True)
 class ObjectFieldRef:
-    """`object.&field`, or `object.&obj.&field`, as an ELEMENT of an object set: X.681 §15's
-    ObjectFromObject and ObjectSetFromObjects, the object or object set an object field of an
-    object holds. RFC 5911 builds every `SMimeCaps` set this way
-    (`{ kwa-aes128-wrap.&smimeCaps | ... }`)."""
+    """`ref.&field`, or `ref.&link.&field`, where a type, an object or an element of an object set
+    stands: X.681 15's TypeFromObject and ValueSetFromObjects, ObjectFromObject and
+    ObjectSetFromObjects. `object` references an object or an object set, by name or as a
+    `ParameterizedRef`; Table 1 says what each pair of it and a last field denotes. RFC 5911 builds
+    every `SMimeCaps` set this way (`{ kwa-aes128-wrap.&smimeCaps | ... }`).
 
-    object: str
+    `Name.&Field` of a plain capitalised name is an `OpenTypeNode` in a type's place: whether `Name`
+    is a class or an object set, its spelling does not say."""
+
+    object: object
     fields: tuple[str, ...]
 
 
@@ -257,8 +262,10 @@ class OpenTypeNode:
     """
 
     governed_by: str | None = None
-    #: The information object class the field came from, when reached via `CLASS.&Field`.
+    #: What the field is a field of, when reached via `CLASS.&Field` (14.1), perhaps
+    #: `Module.CLASS`; or the object set it is taken from (15), which reads the same.
     object_class: str | None = None
+    #: The FieldName of 9.14: `&Type`, or `&link.&Type` through link fields.
     field: str | None = None
     #: The X.682 §10 table constraint applied to this ObjectClassFieldType, when one was
     #: written. It is what turns an opaque open type into a RESOLVABLE one: the object set
@@ -271,8 +278,6 @@ class ClassField:
     """One field of an information object class (X.681 §9)."""
 
     name: str  # including the leading `&`
-    #: A TYPE field (`&Type`, capitalised) versus a VALUE field (`&id`).
-    is_type_field: bool
     type: object | None = None  # the declared type of a value field
     optional: bool = False
     unique: bool = False
@@ -280,12 +285,16 @@ class ClassField:
     #: An upper-case field is a type field, a value set field (`&Set Type`) or an object set
     #: field (`&Set CLASS`); a lower-case one a value field or an object field (`&obj CLASS`).
     kind: str = ""
-    #: The class an object or object set field holds (X.681 9.10, 9.11).
+    #: The class an object or object set field holds (X.681 9.11, 9.12), perhaps `Module.CLASS`.
     governor: str | None = None
-    #: The type field whose setting is this value (set) field's type (X.681 9.8, 9.9: `&value
-    #: &Type`). The printer writes it: without it the field printed `&value` alone, which X.681
-    #: has no FieldSpec for.
+    #: The type field whose setting is this value (set) field's type (X.681 9.8, 9.10: `&value
+    #: &Type`), or the FieldName that reaches it through object fields (`&obj.&Type`). The printer
+    #: writes it: without it the field printed `&value` alone, which X.681 has no FieldSpec for.
     type_field: str | None = None
+    #: The DEFAULT, in the form a setting of the field's kind takes (`FieldSetting`), and whether
+    #: there is one.
+    default: object | None = None
+    has_default: bool = False
 
 
 @dataclass(frozen=True)
@@ -301,19 +310,20 @@ class ClassAssignment:
     #: puts two words between the settings, and an object body that is matched positionally
     #: against fields alone stops at the first literal it did not expect.
     with_syntax: tuple[str, ...] = ()
-    #: `NAME ::= OTHER` (X.681 9.1, ObjectClass ::= DefinedObjectClass): the class this one
-    #: names. Its fields and syntax are copied when the parser has seen OTHER; an imported
-    #: OTHER is resolved by lowering, which sees the module's imports.
+    #: `NAME ::= OTHER` (X.681 9.2, ObjectClass ::= DefinedObjectClass): the class this one
+    #: names, which the lowering looks up. This node then has no field and no syntax of its own.
     alias: str | None = None
 
 
 @dataclass(frozen=True)
 class FieldSetting:
-    """One `PrimitiveFieldName Setting` of an object (X.681 §11.5).
+    """One `PrimitiveFieldName Setting` of an object (X.681 11.5), as `Parser.object_settings` reads
+    an object's body once its class is known.
 
-    `value` is a value node for a value field and a TYPE node for a type field -- which is
-    the whole point of the machinery: a type field's setting IS a type, and that is what an
-    open type governed by this object resolves to.
+    `value` is what the field's kind takes (11.7): a type node, a value node, a value set as the
+    constraint of its values, an object (as `ObjectAssignment` has one) or an `ObjectSetSpec`. A
+    type field's setting IS a type, which is the whole point of the machinery: it is what an open
+    type governed by this object resolves to.
     """
 
     name: str  # including the leading `&`
@@ -321,47 +331,53 @@ class FieldSetting:
 
 
 @dataclass(frozen=True)
-class ObjectsSetting:
-    """The setting of an object or object set field, or of a value set field (X.681 11.7): an
-    object, a set of them, or a value set. Recorded, not lowered: a table's columns are its
-    type and value fields, the ones a table constraint selects by (X.682 10)."""
-
-    kind: str  # "object", "object-set" or "value-set"
-    raw: str
-
-
-@dataclass(frozen=True)
 class ObjectAssignment:
-    """`obj CLASS ::= { ... }` (X.681 §11.1).
-
-    `raw` is the object's body as a normalized token stream, kept so the printer can
-    reproduce the assignment and the round-trip law keeps covering these modules.
-    `settings` is the interpreted form: dropping it is what left table constraints
-    unresolvable, because an object with no readable field settings contributes no row to
-    the associated table of §13.
-    """
+    """`obj CLASS ::= ...` (X.681 11.1). `object` is one of 11.3's forms: the `BracedActual` of an
+    object written in braces, which only its class's syntax can read (11.4); the reference of a
+    defined object (`str`); an `ObjectFieldRef`; or a `ParameterizedRef`."""
 
     name: str
     object_class: str
-    raw: str = ""
-    settings: tuple[FieldSetting, ...] = ()
+    object: object
+
+
+@dataclass(frozen=True)
+class SetOperation:
+    """Elements of an object set joined by set arithmetic (X.681 12.3 with X.680 50): `op` is `|`, `^`
+    or `EXCEPT`, the last with two parts, in the order written."""
+
+    op: str
+    parts: tuple[object, ...]
+
+
+@dataclass(frozen=True)
+class ObjectSetSpec:
+    """X.681 12.3's ObjectSet, `{ root, ..., additions }`. An element is an object, as
+    `ObjectAssignment` has one, the reference of an object set, or a `SetOperation` over elements.
+    No root is a set written `{...}`, extensible and holding nothing yet."""
+
+    root: object | None = None
+    extensible: bool = False
+    additions: object | None = None
 
 
 @dataclass(frozen=True)
 class ObjectSetAssignment:
-    """`Set CLASS ::= { obj | obj, ... }` (X.681 §12.1).
-
-    `elements` holds each member: either an inline `ObjectAssignment`-shaped body or the
-    name of a defined object / object set to splice in (§12.5 inherits an extension marker
-    through such a reference). `extensible` records the `...` of §12.3.
-    """
+    """`Set CLASS ::= { obj | obj, ... }` (X.681 12.1)."""
 
     name: str
     object_class: str
-    objects: tuple[str, ...] = ()
-    raw: str = ""
-    elements: tuple[object, ...] = ()
-    extensible: bool = False
+    spec: ObjectSetSpec
+
+
+@dataclass(frozen=True)
+class InstanceOf:
+    """`INSTANCE OF Class`, perhaps under a simple table constraint, `INSTANCE OF Class ({Set})`
+    (X.681 Annex C). The lowering reads it as the type C.7 associates with it, once it knows the
+    class to be TYPE-IDENTIFIER (C.2)."""
+
+    object_class: str
+    table: object | None = None
 
 
 @dataclass(frozen=True)
@@ -434,28 +450,20 @@ class TableConstraintNode:
     #: than one name: a union (`{A | B}`), a parameterized object set (`{Pick {cn}}`), an
     #: inline object. One plain reference keeps the historical shape (`object_set` names it
     #: and `spec` is None); anything else is the spec, and `object_set` is empty.
-    spec: "ObjectSetSpec | None" = None
+    spec: ObjectSetSpec | None = None
 
 
 @dataclass(frozen=True)
 class BracedActual:
-    """X.683 §9.5 a braced actual parameter, kept as its tokens: an object, an object set, a
-    value set or a braced value, which only the dummy it binds can tell apart (§9.6)."""
+    """Braces kept as their tokens, for what only the lowering can read: an information object, whose
+    syntax its class defines (X.681 11.4), and a braced actual parameter (X.683 9.5) -- an object,
+    an object set, a value set or a braced value, which only the dummy it binds can tell apart (9.6).
+
+    `scope` is what a template's dummies in the text stand for, once an instance binds them: the text
+    is read when its production is known, and names mean there what they mean where it was written."""
 
     raw: str
-
-
-@dataclass(frozen=True)
-class ObjectSetSpec:
-    """X.681 §12.3 the elements of an object set written in place: references to objects and
-    object sets (`str`), parameterized references (`ParameterizedRef`), inline objects (a tuple
-    of `FieldSetting`), and whether the set carries the extension marker."""
-
-    elements: tuple[object, ...] = ()
-    extensible: bool = False
-    #: The braces as normalized tokens: an inline object of a class with WITH SYNTAX can only
-    #: be printed the way it was written, so the printer reproduces this rather than guessing.
-    raw: str = ""
+    scope: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -467,9 +475,10 @@ class PreLowered:
     parameters keep the meaning they have where the instantiation is written: §9.8's NOTE
     says the actual's tagging environment applies, not the dummy's. So the instantiating
     module lowers each actual and hands it over in this node: `kind` is what the dummy
-    stands for, `payload` the lowered thing (an `Asn1Type`, a value, an associated table, an
-    object row, a class definition), `key` its structural identity for memoising, and `tag`
-    the actual's own tag as `(class, number, explicit)` resolved in the writer's module.
+    stands for, `payload` the lowered thing (an `Asn1Type`, a value, a value set's constraint, or
+    the lowerer's own reading of a class, an object or an object set), `key` its structural
+    identity for memoising, and `tag` the actual's own tag as `(class, number, explicit)` resolved
+    in the writer's module.
     It exists only inside the front end; nothing prints or parses it.
     """
 
@@ -624,6 +633,12 @@ class ModuleNode:
         return {a.name: a for a in self.assignments if isinstance(a, ValueAssignment)}
 
 
+def type_called(name: str) -> TypeRef:
+    """The reference to a type that `name`, `Type` or `Module.Type`, writes."""
+    module, _, plain = name.rpartition(".")
+    return TypeRef(plain, module or None)
+
+
 __all__ = [
     "VALUES",
     "ChoiceValue",
@@ -631,7 +646,6 @@ __all__ = [
     "ContainingValue",
     "FieldValue",
     "NamedValue",
-    "ObjectsSetting",
     "OpenTypeValue",
     "SelectionType",
     "RealNumber",
@@ -651,7 +665,10 @@ __all__ = [
     "ModuleNode",
     "NamedNumber",
     "NullValue",
+    "FieldSetting",
+    "InstanceOf",
     "ObjectAssignment",
+    "ObjectFieldRef",
     "ObjectSetAssignment",
     "ObjectSetSpec",
     "OidArc",
@@ -662,11 +679,13 @@ __all__ = [
     "SequenceOfType",
     "SequenceType",
     "SetOfType",
+    "SetOperation",
     "SetType",
     "StrValue",
     "SymbolsFromModule",
     "Tagged",
     "TypeAssignment",
     "TypeRef",
+    "type_called",
     "ValueAssignment",
 ]

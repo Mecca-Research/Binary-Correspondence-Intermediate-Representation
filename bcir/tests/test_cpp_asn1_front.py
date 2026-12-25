@@ -37,7 +37,7 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_front_fixtures as fx
-from bcir.tests import asn1_x680_rules
+from bcir.tests import asn1_x680_rules, asn1_x681_rules, test_asn1_x681
 from bcir.tests.handoff_fixtures import cxx_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -58,6 +58,7 @@ _BUILT: dict[str, str] = {}
 _INPUTS = (
     os.path.join(_CPP, "bcir_asn1_front.h"),
     os.path.join(_CPP, "bcir_asn1_parse.hpp"),
+    os.path.join(_CPP, "bcir_asn1_print.hpp"),
     os.path.join(_CPP, "bcir_solver.hpp"),
     os.path.join(_C, "bcir_host_alloc.h"),
 )
@@ -159,8 +160,11 @@ def test_the_cpp_front_end_reads_each_construct_as_the_oracle_does():
         exe = _build()
         if exe is None:
             return
-        seen = _parity(exe, tmp, list(fx.CONSTRUCTS) + asn1_x680_rules.modules())
-        assert seen.get(_OK, 0) >= 20 and seen.get(_SYNTAX, 0) >= 15, seen
+        cases = list(fx.CONSTRUCTS) + asn1_x680_rules.modules() + asn1_x681_rules.modules()
+        cases += test_asn1_x681.worked()
+        cases += [module for _, modules in asn1_x681_rules.SETS for module in modules]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 500 and seen.get(_SYNTAX, 0) >= 190, seen
 
 
 def test_the_cpp_front_end_reads_generated_modules_as_the_oracle_does():
@@ -197,7 +201,16 @@ def test_the_cpp_lexer_is_the_oracles():
         assert seen.get(_OK, 0) >= 100, seen
 
 
+_NODE = "KLS ::= CLASS { &n INTEGER OPTIONAL, &o KLS OPTIONAL }"
+
+
 def _nested(form: str, depth: int) -> str:
+    if form == "object":
+        return f"{fx.H}{_NODE}\no KLS ::= {'{ &o ' * depth}{{ }}{' }' * depth}\nEND\n"
+    if form == "object set":
+        return f"{fx.H}{_NODE}\nS KLS ::= {{ {'(' * depth}o{')' * depth} }}\nEND\n"
+    if form == "syntax":
+        return f"{fx.H}{_NODE} WITH SYNTAX {{ {'[' * depth}N &n{']' * depth} }}\nEND\n"
     if form == "sequence":
         return fx.H + "T ::= " + "SEQUENCE { a " * depth + "INTEGER" + " }" * depth + "\nEND\n"
     if form == "value":
@@ -207,9 +220,20 @@ def _nested(form: str, depth: int) -> str:
     return fx.H + "T ::= " + "".join(f"[{k}] " for k in range(depth)) + "NULL\nEND\n"
 
 
-# The readings a form takes beside its levels: the leaf (INTEGER, 1, NULL), and for a constraint the constrained
-# type and the constraint around its parentheses.
-_BESIDE = {"sequence": 1, "value": 1, "constraint": 2, "tag": 1}
+# The readings a form takes beside its levels: the leaf (INTEGER, 1, NULL, an object in braces, a set's elements), and
+# for a constraint the constrained type and the constraint around its parentheses.
+_BESIDE = {
+    "sequence": 1,
+    "value": 1,
+    "constraint": 2,
+    "tag": 1,
+    "object": 1,
+    "object set": 1,
+    "syntax": 0,
+}
+# What the oracle's parser reads without nesting: an object's text, and the groups of a syntax. Its lowering goes into
+# them, as this ABI's does, whose bound is asked where they are first read.
+_READ_FLAT = {"object", "syntax"}
 
 
 def test_the_depth_bound_is_declared_where_it_falls():
@@ -228,7 +252,8 @@ def test_the_depth_bound_is_declared_where_it_falls():
             assert (status, words) == (_DEPTH, ""), (source, status, words[:200])
         # the ABI's own bound: one past it the oracle still reads; far past it, the oracle's stack is spent too
         assert [_oracle(text, source)[0] for source, text in past] == [_OK] * len(past)
-        assert [_oracle(text, source)[0] for source, text in far] == [_DEPTH] * len(far)
+        spent = [_OK if form in _READ_FLAT else _DEPTH for form in _BESIDE]
+        assert [_oracle(text, source)[0] for source, text in far] == spent
 
 
 def test_the_cpp_contracts_hold():

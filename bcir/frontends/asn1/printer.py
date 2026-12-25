@@ -75,10 +75,54 @@ def _value(node) -> str:
     if isinstance(node, ast.OpenTypeValue):
         return f"{_type(node.type, 0)} : {_value(node.value)}"
     if isinstance(node, ast.FieldValue):
-        return node.object + "".join(f".{f}" for f in node.fields)
+        return _from_objects(node)
     if isinstance(node, ast.ContainingValue):
         return f"CONTAINING {_value(node.value)}"
     raise TypeError(f"cannot print value {type(node).__name__}")
+
+
+def _reference(node) -> str:
+    """A reference to an object, an object set or a type, or a parameterized one with its actual
+    parameters (X.683 9.2)."""
+    if isinstance(node, str):
+        return node
+    head = f"{node.module}.{node.name}" if node.module else node.name
+    return head + " { " + ", ".join(_actual(a) for a in node.actuals) + " }"
+
+
+def _from_objects(node) -> str:
+    """`ref.&field`, a value, a type, an object or a set taken from objects (X.681 15.1)."""
+    return ".".join((_reference(node.object), *node.fields))
+
+
+#: How tightly each operator of an object set binds (X.680 50.1): EXCEPT the most, a union the least.
+_BINDS = {"|": 0, "^": 1, "EXCEPT": 2}
+
+
+def _object(node) -> str:
+    """An object (X.681 11.3), or an element of an object set (12.10): set arithmetic has parentheses
+    where an operator inside another would otherwise read as part of it."""
+    if isinstance(node, ast.BracedActual):
+        return node.raw
+    if isinstance(node, ast.ObjectFieldRef):
+        return _from_objects(node)
+    if not isinstance(node, ast.SetOperation):
+        return _reference(node)
+    parts = []
+    for part in node.parts:
+        inner = isinstance(part, ast.SetOperation) and _BINDS[part.op] <= _BINDS[node.op]
+        parts.append(f"({_object(part)})" if inner else _object(part))
+    return f" {node.op} ".join(parts)
+
+
+def object_set(spec: ast.ObjectSetSpec) -> str:
+    """X.681 12.3 `{ root, ..., additions }`."""
+    parts = [] if spec.root is None else [_object(spec.root)]
+    if spec.extensible:
+        parts.append("...")
+    if spec.additions is not None:
+        parts.append(_object(spec.additions))
+    return "{ " + ", ".join(parts) + " }"
 
 
 def _constraint(node) -> str:
@@ -141,8 +185,13 @@ def _type(node, depth: int) -> str:
         return f"{_type(node.inner, depth)} {rendered}"
 
     if isinstance(node, ast.ParameterizedRef):
-        head = f"{node.module}.{node.name}" if node.module else node.name
-        return head + " { " + ", ".join(_actual(a) for a in node.actuals) + " }"
+        return _reference(node)
+
+    if isinstance(node, ast.ObjectFieldRef):
+        return _from_objects(node)
+
+    if isinstance(node, ast.InstanceOf):
+        return f"INSTANCE OF {node.object_class}{_table(node.table)}"
 
     if isinstance(node, ast.OpenTypeNode):
         if node.object_class is not None:
@@ -185,7 +234,7 @@ def _table(table) -> str:
     """X.682 §10.3/§10.7 the table constraint after `CLASS.&field`, or nothing."""
     if table is None:
         return ""
-    body = table.spec.raw if table.spec is not None else "{" + table.object_set + "}"
+    body = object_set(table.spec) if table.spec is not None else "{" + table.object_set + "}"
     ats = "{" + ", ".join(table.at_notations) + "}" if table.at_notations else ""
     return f" ({body}{ats})"
 
@@ -213,8 +262,10 @@ def _assignment(assignment, params: str = "") -> str:
         if assignment.with_syntax:
             syntax = " WITH SYNTAX { " + " ".join(assignment.with_syntax) + " }"
         return f"{name} ::= CLASS {_class_fields(assignment)}{syntax}"
-    if isinstance(assignment, (ast.ObjectAssignment, ast.ObjectSetAssignment)):
-        return f"{name} {assignment.object_class} ::= {assignment.raw}"
+    if isinstance(assignment, ast.ObjectAssignment):
+        return f"{name} {assignment.object_class} ::= {_object(assignment.object)}"
+    if isinstance(assignment, ast.ObjectSetAssignment):
+        return f"{name} {assignment.object_class} ::= {object_set(assignment.spec)}"
     raise TypeError(f"cannot print assignment {type(assignment).__name__}")
 
 
@@ -254,18 +305,36 @@ def _class_fields(assignment: ast.ClassAssignment) -> str:
     parts = []
     for field in assignment.fields:
         piece = field.name
-        if field.governor is not None:  # an object or object set field (X.681 9.10, 9.11)
+        if field.governor is not None:  # an object or object set field (X.681 9.11, 9.12)
             piece += f" {field.governor}"
         elif field.type is not None:
             piece += f" {_type(field.type, 1)}"
-        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.9)
+        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.10)
             piece += f" {field.type_field}"
         if field.unique:
             piece += " UNIQUE"
         if field.optional:
             piece += " OPTIONAL"
+        if field.has_default:
+            piece += f" DEFAULT {_setting(field.kind, field.default)}"
         parts.append(piece)
-    return "{ " + ", ".join(parts) + " }" if parts else "{}"
+    return "{ " + ", ".join(parts) + " }"
+
+
+def _setting(kind: str, value) -> str:
+    """X.681 11.7's Setting for a field of `kind`."""
+    if kind == "type":
+        return _type(value, 1)
+    if kind == "value":
+        return _value(value)
+    if kind == "value-set":
+        return _value_set(value)
+    return _object(value) if kind == "object" else object_set(value)
+
+
+def _value_set(spec) -> str:
+    """X.680 16.7 `{ ElementSetSpecs }`: a constraint's elements, in braces for its parentheses."""
+    return "{ " + str(spec)[1:-1] + " }"
 
 
 def print_module(node: ast.ModuleNode) -> str:

@@ -289,6 +289,37 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-25 — IF-4, PORT-9: the object layer of both front ends, read against X.681 (02/2021)**
+  (`bcir/frontends/asn1/`, `bcir/asn1/{schema,constraints,admit,generate}.py`, `runtime/cpp/`).
+  - **The table.** `bcir/tests/asn1_x681_rules.py` holds X.681 clause by clause, as the X.680 table
+    does. The front end took 132 of the 195 modules that it forbids, and refused 42 of the 126 that
+    it permits. Both front ends answer every row alike now.
+  - **A table could come out empty.** The type of an object may hold the set the object is in, as RFC
+    5652's content types do. The type read first then had every row and the next one none, so its open
+    type resolved to nothing. An object has one row now, its own, and gets its types once the module's
+    are built. IF-1's census had such an empty table; it has six rows.
+  - **Names handed on.** A class, its alias, or a dummy that reached another module's template was
+    read with that module's names, or refused. Each is read where it is written.
+  - **Built:** the columns of linked objects (13.2), DEFAULT cells, set arithmetic over objects,
+    information from objects of every kind in Table 1 (15), INSTANCE OF as Annex C has it, a class's
+    own syntax by clause 10 (`defined_syntax.py`), and a table constraint on a value field, which the
+    checker holds a value to and the generator draws from.
+  - **A type may have a name in capitals** (X.680 12.2). Such modules were refused; what a name is, its
+    assignment says now, wherever it stands.
+  - **What is read beyond the standard**, and two bounds of BCIR's own, are in LangRef 17.3.
+  - **Errata.** The corpus manifest quotes the RFC Editor's verified errata of the modules that are no
+    ASN.1 as they are printed (RFC 3281, 5911 and 8018). 49 of the 62 modules compile; it was 45.
+  - **A DEFAULT whose type is reached through a link** (9.8 b) was held to nothing. It is a value of
+    the type that the linked class's field has.
+  - **Whose refusal it is.** Of modules that import from each other, the one that came upon a wrong
+    type, value or object first was told of it, and the one that has it that an import of its own is
+    refused. Each is told what is wrong with itself now, in any order.
+  - **Evidence.** The table on both front ends; sets of modules that hand classes, types and dummies
+    on, or fail to, and generated object modules, each in every order; the checker and the generator
+    held to the columns; the modules whose meaning the Python tests work out by hand, in the C++
+    twin's parity test too, since five faults injected into the twin had gone unseen without them.
+  - **Faults.** `asn1-x681.json` (117), 31 new rows for the C++ twin and five for the corpus. All RED.
+
 - **2026-12-23 — IF-4, PORT-9: two instances of a template are one only where their actuals mean one
   thing** (`bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`,
   `bcir_asn1_model.hpp`).
