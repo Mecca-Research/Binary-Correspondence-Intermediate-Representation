@@ -15,6 +15,7 @@ Results and analysis for the 2026-12-24 host:
 ./hambench tiers quick                       # one group, short samples
 ./hambench disk x /path/on/the/disk/file.bin # writes a 2 GiB file with O_DIRECT, then deletes it
 python3 -I summarize.py summary.json run1.csv run2.csv run3.csv > tables.md
+python3 -I plot_figures.py summary.json figures/  # needs matplotlib
 ```
 
 Groups: `survey freq compute dispatch tiers lat pf kv amx mt` (`all` runs them in that order; `disk` only on request).
