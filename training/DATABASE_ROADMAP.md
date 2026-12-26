@@ -1,6 +1,6 @@
 # The retrieval rail as a database — comparative analysis and the S-ladder
 
-> **2026-12-20 · Current work.** S1–S19 and P1–P4 stand. Their measurements
+> **2026-12-26 · Current work.** S1–S19 and P1–P4 stand. Their measurements
 > below describe the original chunk workloads, not a Unicode or codec baseline.
 > [Joint delivery plan](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Database reference](TRAINING_LANGREF.md) · [Unicode reference](UNICODE_LANGREF.md).
@@ -29,8 +29,11 @@ revision and binds derived rows to an immutable catalog. See the
 The foundation provides source lifecycle, access decisions and catalog
 binding. [SLM-2](tools/unicode/LOOKUP.md) now consumes these receipts and
 rechecks access for ranked queries. [SLM-3](tools/unicode/LOOKUP.md#exact-shard-fusion)
-applies the same grants across shards and both fusion passes. SLM-4 is
-next for DER replay with fresh authorization.
+applies the same grants across shards and both fusion passes.
+[SLM-4](tools/unicode/LOOKUP.md#replay) replays DER against current grants.
+[SLM-5](tools/unicode/LOOKUP.md#projection) binds a frozen projection.
+The next step is initial offline RAG. Hold UC-8b fixed before measuring
+what UC-9 Greek changes.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
@@ -49,6 +52,10 @@ a page can change a future answer while leaving model weights fixed.
   dense, structured and hybrid retrieval with fixed splits. Include unseen
   entities, held-out paths, reversed relations and order controls. Record
   evidence recall, answer accuracy, stale answers, leakage, time and memory.
+  Log the source revision, byte offsets, envelope digest and denial for
+  each case. Separate retrieval success from raw answer changes and
+  verifier corrections. Use the [paired study](tools/slm/SLM45_RESULTS.md)
+  to choose the controls.
   The [#848 experiments](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/848)
   inform the controls. Synthetic joins alone cannot qualify a live source.
 - **Online memory** adds user-configured discovery, trusted providers,

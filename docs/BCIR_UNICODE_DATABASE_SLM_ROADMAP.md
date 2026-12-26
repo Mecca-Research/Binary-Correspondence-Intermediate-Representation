@@ -158,7 +158,7 @@ run offline; no crawler, model weights or new service is needed.
 
 ### Database delivery tracker
 
-This table sets the order across roadmaps as of 2026-12-25. SLM-1 runs
+This table sets the order across roadmaps as of 2026-12-26. SLM-1 runs
 independently on the frozen Latin generation. SLM-6 and SLM-7 keep their
 own dependencies. After each build, record the closing evidence in its row,
 move the single **next** marker forward and name that slice in the PR.
@@ -172,10 +172,11 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | Data foundation extension | complete | [Registry contract](../training/TRAINING_LANGREF.md#source-registry) verified against a real catalog. The [fault sweep](../tools/testing/faults/database-sources.json) caught all 16 injected defects. The canonical fixture generation starts with `74f74a7005ddb690`. |
 | SLM-2 | complete | [LookupRequest](../training/tools/unicode/LOOKUP.md) rechecks source eligibility through delivery. Six isolated rules, 168 pinned choices and 14 injected defects cover legality and pricing. |
 | SLM-3 | complete | [Exact Q15 merge, cascade and sum](../training/tools/unicode/LOOKUP.md#exact-shard-fusion) agree with exhaustive rankings in 2,688 small cases and 68 boundary cases. Nine injected defects caught. |
-| SLM-4 | next | Replay DER LookupEnvelope with source, policy and catalog pins. Reject a substituted pin and noncanonical output. |
-| Initial offline RAG | queued | Cite exact spans from a file, download and saved web snapshot. Change a fact with fixed weights. Deny revoked sources and abstain without eligible evidence. |
-| UC-9 | queued | Add scripts individually. Measure segmentation, join coverage and retrieval drift against the frozen control. |
-| SLM-5 | queued | Compare a frozen Q8 query projection against the exact reference on admitted rows. |
+| SLM-4 | complete | [LookupEnvelope](../training/tools/unicode/LOOKUP.md#replay) binds inputs, every verdict, prices, scans and ranked answers. Replay normalizes BER and rejects substitution and revocation across two roots. |
+| SLM-5 | complete | [Frozen projection](../training/tools/unicode/LOOKUP.md#projection) checks the policy and head pins, scalar Q15 agreement, reference ranking, native builds and placement. [Paired measurements](../training/tools/slm/SLM45_RESULTS.md) inform the next trial. |
+| Initial offline RAG | next | Cite byte spans from a file, a download and a saved web snapshot. Change a fact at fixed weights. Test wrong subjects, wrong relations, denial, freshness and abstention. |
+| UC-9 Greek | queued | Open a separate generation. Check segmentation, normalization, joins, cross-script confusables and retrieval drift against frozen Latin. |
+| UC-9 remaining scripts | queued | Split the next script into a named build. Repeat the drift checks before each expansion. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
 | AIS-3 | queued | Compare batches with individual requests. Prevent cache reuse across epochs or eligibility changes. |
@@ -194,13 +195,21 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**SLM-4 is next.** Replay the ranked IDs, costs and permission checks
-from canonical DER, including after input substitution or revocation.
-The [training review](../training/tools/slm/SLM3_EVIDENCE.md) puts
-MPK with eight-head, two-group GQA beside the control for a paired test.
-Score order and passkeys by distance before selecting a cache layout.
-The
-[staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
+**Run the initial offline RAG trial next.** SLM-5 moved ahead of this trial
+because a frozen projection needs only the existing generation. The
+[paired tests](../training/tools/slm/SLM45_RESULTS.md) separate memory,
+recall, copying distance, prediction quality and kernel selection. None
+measures whether a model follows changed evidence.
+
+Keep UC-8b and model weights fixed for that test. Compare no evidence,
+length-matched shuffled rows, wrong subject, wrong relation, exact and
+verified retrieval. Require zero unauthorized releases. Report raw and
+verified fact switches separately. Then repeat on UC-9 Greek with fresh
+generation and head pins. Review the first script's drift before SLM-6
+verification callbacks and deeper training. This checkpoint is a proposed
+scheduling decision, not a dependency on Han or the full repertoire.
+
+The [staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
 characters. Keep four-layer GQA as the recall baseline. No fresh
 skeleton or primary-weight mean cleared 80%.
 

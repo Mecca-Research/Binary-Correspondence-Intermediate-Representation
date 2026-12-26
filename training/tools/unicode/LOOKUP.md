@@ -1,4 +1,4 @@
-# SLM-2 and SLM-3 · Lookup eligibility, pricing and exact fusion
+# SLM-2 through SLM-5 · Hosted retrieval and replay
 
 [The API](lookup.py) uses the [training planner](../plan.py) and the
 [database registry](../db/sources.py). Keep a single verified snapshot
@@ -139,8 +139,89 @@ profiles (288 choices including both environments). Halving Q8 cost moves the Q8
 to Q8 on the 32 × 3,000 fixture. Dropping the thermal term changes the
 cold-kernel fixture's hot winner. Both changes are detected.
 
-**SLM-4 is next.** Bind the ordered spaces, generation, source receipt,
-predicate, mask, fusion rule and breadth, candidate verdicts, quoted
-and realized scans and ranked results into a replayable DER envelope.
-Replay must recheck authority before releasing any row. UC-10 still owns
-persistent Han shards. Model projections and hardware tuning remain separate.
+## Replay
+
+Use [envelope.py](envelope.py) for any lookup consumed by training.
+Pass the original request and supply the index, objective and host from
+the trusted service. For example, in the protected fixture above use
+
+```python
+from unicode import envelope
+
+result, der = envelope.record(index, request, host=host)
+verified = envelope.replay(der, index, request, host=host)
+assert verified.matches == result.matches
+```
+
+Keep the registry open throughout. Supply the original receipt even if
+the service clock advances. The service regenerates the mask from current
+authority, checks the validity interval and repeats admission through
+delivery. Revocation prevents replay. The wire carries the receipt's
+digest, never credentials or returned text. It includes predicates and
+query values, so protect it like other query logs.
+
+[LookupEnvelope](../../../bcir/asn1/BCIR-Unicode.asn1) adds an independent
+root to arc 5. `unicode_record.decode_lookup` defaults to strict DER.
+Replay accepts typed BER, for example an indefinite outer sequence,
+through the same bounded reader. Re-encoding always emits canonical DER.
+
+| Part | Meaning |
+|---|---|
+| Input address | SHA-256 over DER `LookupInputs`. Version 1 binds the snapshot, engine, catalog, ordered IDs, admitted rows, receipt if present, ordered spaces, request, objective, pressures, backend availability, cache status and pricing inputs. |
+| Space | Name, provider, revision, dimension, shard size, SHA-256 over all signed little-endian Q15 codes at ingest, signed big-endian query pairs and optional projection pin. |
+| Structured pins | SHA-256 over ASCII JSON with sorted keys, no spaces and finite numbers. IDs, masks, receipt and pricing each have their own pin. Pricing binds coefficients, axis order, objective weights and pressure factor. |
+| Decision | All four ordered candidates, legality, refusals, twelve modeled charges and selected backend. Compare before executing. |
+| Outcome | Realized scans, recalculated modeled charges and ranked global rows. Scores use eight big-endian bytes, unsigned integral Q15 distance or binary64 for Q8. Compare before delivery. Timings stay separate. |
+
+An address identifies the inputs. It cannot authenticate a result. Replay
+compares every field, including losing candidates and nonwinning set
+changes. A host reproducing a recorded profile must supply equivalent
+trusted capabilities. A changed price model or availability needs a new
+record. The [wire and policy checks](envelope_checks.py) also exercise
+two independent registry roots, the UC-8 record fixture, R24 and the C
+structural reader. Persistent Han shards remain UC-10 work.
+
+## Projection
+
+[query_projection.py](query_projection.py) converts a pooled hidden
+state to an ordinary request. At trusted ingest, bind the SHA-256 of the
+canonical output-major BCIRQ8 artifact to `Space.projection_digest`.
+The artifact carries its source generation and policy pins, provider,
+width, group size, exponents and signed code bytes. It is a companion to
+the generation. This keeps the existing Latin catalog digest stable and
+avoids a circular dependency. Obtain the expected pins independently
+of the artifact. Changing the projection changes the lookup address.
+
+```python
+from unicode import envelope, query_projection as qp
+
+head = qp.load(raw, space, policy_digest)
+request = qp.from_hidden(index, hidden, policy_digest, ((space.name, head),), 1,
+                         admission=receipt)
+result, der = envelope.record(index, request, host=host)
+```
+
+For a public catalog omit `admission`. For two spaces pass two ordered
+heads with `fusion="sum"` or `fusion="cascade", breadth=8`. Each head
+has one row per output dimension. BCIRQ8 groups must end within a row.
+The service checks the current snapshot and policy, applies native
+`q8_rows_dot`, L2 normalizes and runs `quantize_q15`. The request then
+uses the same eligibility and exactness rules. A pin describes provenance,
+so the service constructs projected requests itself. Accepting arbitrary
+vectors from a client cannot prove how those vectors were computed.
+
+The [L2 study](../slm/distill_projection.py) fits the head. Only the
+frozen bytes and hidden vector cross into hosted lookup. The
+[placement check](projection_checks.py) reconciles the runtime source
+inventory against Git, permits the existing Unicode table accessor and
+Q15 kernel declarations, implementation and test, and checks imports on
+the hosted path. The decoder receives prepared tokens only.
+[Results and reproduction](../slm/SLM45_RESULTS.md) distinguish arithmetic
+parity from transfer to characters held out of training.
+
+```bash
+for group in envelope projection; do
+  python3 training/tools/unicode/verify_unicode.py --group "$group"
+  python3 tools/testing/red_sweep.py --faults "tools/testing/faults/training-lookup-$group.json"
+done
+```

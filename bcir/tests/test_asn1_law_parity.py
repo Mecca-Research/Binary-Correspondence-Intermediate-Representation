@@ -395,6 +395,11 @@ def _unicode_dialect():
                 native="unicode_character",
                 additive=True,
             ),
+            d.DialectOperation("encode", "emit_lookup", "LookupEnvelope", rules="der"),
+            d.DialectOperation("decode", "accept_lookup", "LookupEnvelope", rules="ber"),
+            d.DialectOperation(
+                "projection", "lookup_projection", "LookupEnvelope", native="lookup", additive=True
+            ),
         ),
     )
 

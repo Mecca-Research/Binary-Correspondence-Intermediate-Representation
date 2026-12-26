@@ -60,4 +60,68 @@ DEFINITIONS IMPLICIT TAGS ::= BEGIN
     simpleCase       [17] SimpleCase,
     properties       [18] PropertyBits }
   UnicodeRecords ::= SEQUENCE (SIZE (1..4096)) OF UnicodeCharacterRecord
+
+  -- SLM-4. Independent lookup root on the existing module arc.
+  Digest ::= OCTET STRING (SIZE (32..32))
+  QueryCodes ::= OCTET STRING (SIZE (2..8192))
+  ScoreBytes ::= OCTET STRING (SIZE (8..8))
+  Charge ::= INTEGER (0..9223372036854775807)
+  Pressures ::= SEQUENCE (SIZE (8..8)) OF U8
+  Axes ::= SEQUENCE (SIZE (12..12)) OF Charge
+  Labels ::= SEQUENCE (SIZE (0..128)) OF Label
+  QuerySpace ::= SEQUENCE {
+    name [0] Label,
+    model [1] Label,
+    revision [2] Label,
+    dimension [3] U16,
+    shard [4] U32,
+    codes [5] Digest,
+    query [6] QueryCodes,
+    projection [7] Digest OPTIONAL }
+  QuerySpaces ::= SEQUENCE (SIZE (1..2)) OF QuerySpace
+  LookupInputs ::= SEQUENCE {
+    version [0] U8,
+    generation [1] Digest,
+    engine [2] Digest,
+    catalog [3] Digest,
+    rowIds [4] Digest,
+    mask [5] Digest,
+    admitted [6] U32,
+    receipt [7] Digest OPTIONAL,
+    spaces [8] QuerySpaces,
+    terms [9] Labels,
+    k [10] U32,
+    fusion [11] Label,
+    breadth [12] U32,
+    text [13] Flag,
+    objective [14] Label,
+    pressures [15] Pressures,
+    available [16] Labels,
+    cached [17] Flag,
+    pricing [18] Digest }
+  Candidate ::= SEQUENCE {
+    backend [0] Label,
+    legal [1] Flag,
+    refusals [2] Labels,
+    cost [3] Axes }
+  Candidates ::= SEQUENCE (SIZE (4..4)) OF Candidate
+  LookupScan ::= SEQUENCE {
+    rows [0] U32,
+    eligible [1] U32,
+    dimension [2] U16,
+    k [3] U16,
+    masked [4] Flag }
+  LookupScans ::= SEQUENCE (SIZE (0..8192)) OF LookupScan
+  RankedRow ::= SEQUENCE {
+    row [0] U32,
+    score [1] ScoreBytes }
+  Ranking ::= SEQUENCE (SIZE (0..1024)) OF RankedRow
+  LookupEnvelope ::= SEQUENCE {
+    inputs [0] LookupInputs,
+    address [1] Digest,
+    candidates [2] Candidates,
+    selected [3] Label,
+    scans [4] LookupScans,
+    realized [5] Axes,
+    matches [6] Ranking }
 END

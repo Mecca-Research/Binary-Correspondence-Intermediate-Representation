@@ -509,6 +509,23 @@ spaces and joins by global row. Native and differential sum stop at
 1,024 eligible rows. The exhaustive reference can sum larger sets.
 See [execution and tests](tools/unicode/LOOKUP.md#exact-shard-fusion).
 
+[SLM-4](tools/unicode/LOOKUP.md#replay) records canonical DER on the
+`BCIR-Unicode` arc. The input address is SHA-256 over the DER of
+`LookupInputs` alone. The version 1 envelope holds four candidate verdicts
+with twelve charges apiece, the chosen backend, at most 8,192 realized
+scans and at most 1,024 ranked rows. Reject envelopes larger than 1 MiB.
+A typed BER input must normalize to the same abstract value. Replay
+compares all decisions against trusted inputs and rechecks admission
+before delivery. A digest never grants access.
+
+[SLM-5](tools/unicode/LOOKUP.md#projection) adds an optional SHA-256 pin to
+the immutable space. When present it requires a query bound to that
+projection and the space's generation. Validate the frozen policy digest,
+provider, ordered output rows, input width and group boundaries before
+native scoring. Normalize the BCIRQ8 row products and quantize with the
+same Q15 encoder as the reference. Refuse undefined directions. The Q8
+projection precedes ranking. Exactness applies to its resulting Q15 vector.
+
 No amount of speed makes the Q8 view legal for a request that asked for the exact
 ranking. That is `accuracy`, and it is a legality question first and a priced axis
 second.

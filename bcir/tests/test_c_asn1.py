@@ -65,10 +65,13 @@ def _build(tmp: str) -> str | None:
     cc = _compiler()
     if cc is None:
         return None
-    exe = os.path.join(tmp, "test_asn1")
+    exe = os.path.join(tmp, "test_asn1.exe" if os.name == "nt" else "test_asn1")
+    # The hosted file driver uses ISO C fopen. The Windows CRT deprecates it.
+    defines = ["-D_CRT_SECURE_NO_WARNINGS"] if os.name == "nt" else []
     build = subprocess.run(
         [
             cc,
+            *defines,
             "-std=c23",
             "-O2",
             "-Wall",

@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "projection"
+  ],
+  "faults": [
+    {
+      "label": "Reject a changed policy checkpoint",
+      "path": "training/tools/unicode/query_projection.py",
+      "old": " or head.policy != policy:",
+      "new": ":",
+      "expects": "projection"
+    },
+    {
+      "label": "Keep the projection pin in the request",
+      "path": "training/tools/unicode/query_projection.py",
+      "old": "head.generation, head.digest)",
+      "new": "head.generation, None)",
+      "expects": "projection"
+    },
+    {
+      "label": "Forbid a lookup in the runtime fixture",
+      "path": "training/tools/unicode/projection_checks.py",
+      "old": "raise ValueError(f\"hosted lookup symbol in runtime/c/{name}: {symbol}\")",
+      "new": "continue",
+      "expects": "projection"
+    },
+    {
+      "label": "Catch hidden training imports",
+      "path": "training/tools/unicode/projection_checks.py",
+      "old": "if any(n.split(\".\")[0] == \"torch\" for n in names):",
+      "new": "if False:",
+      "expects": "projection"
+    },
+    {
+      "label": "Reject an empty source inventory",
+      "path": "training/tools/unicode/projection_checks.py",
+      "old": "require(files and files == inventory,",
+      "new": "require(files == inventory,",
+      "expects": "projection"
+    }
+  ]
+}

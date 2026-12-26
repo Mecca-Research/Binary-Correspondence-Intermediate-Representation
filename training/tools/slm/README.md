@@ -160,8 +160,10 @@ python3 training/tools/slm/run.py --modular ../Modular-AI generate \
 
 [SLM-2](../unicode/LOOKUP.md) binds the approved source mask before pricing.
 [SLM-3](../unicode/LOOKUP.md#exact-shard-fusion) checks exact fusion.
-**SLM-4** is next for DER replay. The [training review](SLM3_EVIDENCE.md)
-sets the paired MPK/GQA tests. Compare exact lookup, shuffled rows and
+[SLM-4](../unicode/LOOKUP.md#replay) checks DER replay.
+[SLM-5](../unicode/LOOKUP.md#projection) binds the learned projection.
+The [paired GQA and MPK/GQA results](SLM45_RESULTS.md) include the
+cost model, kernel selection, raw evidence and reproduction instructions. Compare exact lookup, shuffled rows and
 no lookup on a fixed checkpoint after the replay gate. Keep four-layer GQA
 as the recall reference. The [staged transfer follow-up](H2_STAGED.md)
 isolates category loss and input zeroing without retrieval.

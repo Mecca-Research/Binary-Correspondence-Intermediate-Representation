@@ -101,6 +101,16 @@ declares an additive projection and distinguishes DER output from BER input.
 The C oracle compares X.690 structure and verdicts. Semantic character checks
 run in the typed Python reader and the catalog gate.
 
+SLM-4 adds `LookupInputs` and `LookupEnvelope` on that same arc (5).
+Existing tags and `UnicodeRecords` bytes stay fixed. The
+[lookup binding](../bcir/asn1/unicode_record.py) checks the schema limits
+and SHA-256 of canonical DER inputs. A typed BER read normalizes before
+replay. The [reviewable decisions](../training/tools/unicode/LOOKUP.md#replay)
+remain outside that address. The service recomputes them with trusted
+inputs and fresh permissions. A valid address alone confers no authority.
+The [envelope checks](../training/tools/unicode/envelope_checks.py)
+exercise A1–A5 with the compiled schema, C structure oracle and R24 projection.
+
 ## 3. The BCIR-StreamPack module
 
 The native StreamPack wire format ([`BCIR_STREAMPACK_ABI.md`](kernel/BCIR_STREAMPACK_ABI.md))
