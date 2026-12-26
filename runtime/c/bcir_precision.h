@@ -290,6 +290,7 @@ BCIR_DT_API void bcir_adagc_config_default(bcir_adagc_config *cfg);
 BCIR_DT_API int bcir_opt_configure_adagc(bcir_opt_state *opt, const bcir_adagc_config *cfg);
 BCIR_DT_API int bcir_opt_enable_kahan_tensor(bcir_opt_state *opt, size_t shape_idx, int enable);
 BCIR_DT_API int bcir_opt_set_tensor_lr_mult(bcir_opt_state *opt, size_t shape_idx, double lr_mult);
+BCIR_DT_API int bcir_opt_set_tensor_apply_wd(bcir_opt_state *opt, size_t shape_idx, int apply_wd);
 BCIR_DT_API int bcir_opt_enable_tensor_telemetry(bcir_opt_state *opt, int enable);
 BCIR_DT_API int bcir_opt_get_tensor_telemetry(const bcir_opt_state *opt, size_t shape_idx,
                                               bcir_tensor_opt_telemetry *out);

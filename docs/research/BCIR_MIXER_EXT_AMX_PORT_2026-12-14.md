@@ -1,6 +1,6 @@
 # MIXER-EXT on AMX: the ABI 6 architecture engine on the bf16 contract
 
-**Date:** 2026-12-14 (Stage 0 and R0 section added 2026-12-16 and 2026-12-20; limits adopted 2026-12-22)
+**Date:** 2026-12-14 (Stage 0 and R0 section added 2026-12-16 and 2026-12-20; limits adopted 2026-12-22; R0b 2026-12-23; R1-lite 2026-12-24)
 **Branch:** `claude/mixer-ext-amx-bf16` (from `docs/precision-frontier-and-arch-study`, `950f3545`)
 **Host:** Intel Xeon 6 (family 6 model 173), 4 vCPU @ 2.3 GHz under KVM, AVX-512 + AVX512_BF16 + AMX (BF16/INT8/TILE), 15 GiB RAM, L2 2 MiB/core, gcc 13.3.
 **Build:** the repo's own flags (`-std=c11 -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra -Wpedantic -Werror`, no `-march`): every AVX-512 and AMX path is chosen at run time, and every one has a portable twin. Timing noise on this host is about 10%.
@@ -245,15 +245,153 @@ B1 whose gate bias starts at 3 would be kept (kv1 12 points above B0's mean on s
 below), so B1's place as the attention control depends on that one initial value. A2 and the gated-B1 variants are
 diagnostics here and are not counted as the day's best attention arm; if A2 were, the reference would rise to 63.8%.
 
-Not run: R1-lite (the proposal's next step), and a check of why GDN-2 layers block recall in this engine. The 3:1
+Not run here: R1-lite (run on 2026-12-24, next section), and a check of why GDN-2 layers block recall in this engine. The 3:1
 result agrees with #852's Haswell engine (OPT-H1 6.2%, HYBRID-H1-UC 6.5%), though its recall task is shorter and
 the two scales cannot be ranked against each other.
+
+### R1-lite on the no-Wikipedia mix (2026-12-24)
+
+Code: this branch's `tools/models/bakeoff_r1/` (`r1_run.py`, `r1_aggregate.py`) and the engine's new fixed
+input rows (`bcir_ext_set_input_features`). Summary and per-run records: `tools/models/bakeoff_r1/r1-lite-2026-12-24/`.
+Data records and the Stage 0 rerun: Modular-AI `BCIR Model Training/bcir-bakeoff-data/results/r1-lite-2026-12-24/`.
+Host: 4-vCPU Xeon @ 2.10 GHz, family 6 model 207, AVX-512 and AMX BF16, 15 GiB, gcc 13.3, Python 3.13.
+
+R1-lite is R1 cut down to what this host can build without Hugging Face: about 4.4M non-embedding parameters
+(d 256, 6 layers, 4 heads / 2 KV heads, ff 704, vocabulary 8,192 untied, 8.62M in all), batch 8 x 512, one pass of
+20M tokens. Learning rates are chosen on seed 101, then the chosen rate runs on seeds 202 and 303.
+
+**Data (Modular-AI `src/build_r1_nowiki.py`).** The curated corpus only: BCIR docs and specs plus the GPT Data
+transcripts, already split by document. A BPE-8192 is fitted on curated train alone (`bpe_train.c`, 7,935 merges).
+The 28 held-out documents are cut into a frozen dev set (470,762 tokens: BCIR docs 26,570, GPT Data 444,192) and a
+locked test set (460,926: 52,763 and 408,163) before any windowing. The training stream is every one of the 623
+training documents once, in a fixed shuffled order (24,244,226 tokens), so a 20M-token run reads no window twice.
+Dev chose the learning rates; test was read only for the table at the chosen rate. Dev and test hold different
+documents (dev's GPT Data is mostly two long transcripts), so their absolute BPB differ; compare arms within a split.
+
+**Arms.** B0 (GQA x 6), A2 (GQA x 2, ff 2,624, non-embedding count within 0.1% of B0's: R0b's two-attention-layer
+arm at this size), B1 (GQA x 6 with the G1 gate and QK-norm, every gate bias started at 3, as R0b found), and the
+UC-8b pair: B1 plus fixed UC-8b input rows (B1uc) and B1 plus the same rows shuffled among tokens of similar
+frequency (B1sh). The delta-rule hybrids are left out: none passed R0b's recall rule.
+
+**UC-8b rows (Modular-AI `src/build_uc8b_rows.py`).** #853's feature table: a 192-bit code per token from
+UC-8b generation `g-10d1b427d12456d1` (six 24-bit hashes: category, script or MIXED, block, worst IDNA status,
+first identifier status, (max combining class, scalar count); plus the first scalar's UCA primary and confusable
+class), each bit +-0.006, added to the token's embedding before the first layer. The rows are constant: no
+gradient, no optimizer state, the classifier still reads `lm_head`. Rebuilding the generation reads unicode.org,
+which this host cannot reach, so the 2,285 per-scalar codes are read back from #853's archive (Modular-AI
+`bcir-uc8b-b1-slm1-study`, whose `data.npz` and `tokenizer.json` match its `SHA256SUMS`); the reduction then
+reproduces all 5,748 multi-scalar rows of #853's own table bit for bit. Two rules are added for a byte-level
+tokenizer: a token that is not whole UTF-8 scalars, or holds a scalar outside the 2,285, gets a zero row (194 and 33
+tokens); leading spaces are dropped before the reduction (#853's pre-tokenizer splits them off). 7,964 of 8,192
+tokens get a row, covering 99.0% of training tokens. The rows fill 192 of 256 dimensions. The shuffle is #853's:
+whole rows permuted within groups of 256 tokens sorted by training frequency, one permutation for every seed.
+The feature arms reuse B1's learning rate, as #853's protocol does.
+
+Recipe: AdamW, betas 0.9/0.95, weight decay 0.1, clip 1.0, 2% warmup then cosine to 10% of the peak, AMX policy,
+FP64 guard off, 4 threads. Non-finite events: 0 in every run.
+
+#### Stage 0 rerun on this data
+
+The 2026-12-16 gate's harness (`parity.c`, `dd.c`), unchanged, on `train_nowiki.bin`: 8.62M parameters, 1,000
+steps, lr 1e-3, weight decay 0, from the same weights (step-0 loss 9.0479158 in both engines).
+
+| pair | last-50 train loss gap (nats) | held-out gap at 1,000 | speed vs dense |
+|---|---:|---:|---:|
+| ext (AMX, guard off) vs `bcir_decoder_train` | +0.0130 | +0.019 | 0.939 (12,801 vs 13,640 tok/s) |
+| noise floor: dense BF16 vs dense FP32 | -0.0104 | -0.007 | — |
+
+Speed passes (94%). The loss gap is 0.0026 nats larger than the dense trainer's own BF16/FP32 gap that day, so it
+misses the limit adopted on 2026-12-22 as written. Both gaps sit inside the per-100-step swing of 0.02-0.03 nats
+that every pair shows, dense against itself included, and the sign flips between the two days (-0.008 on the
+2026-12-16 stand-in data). One more seed of both pairs would show whether the difference is more than noise.
+
+#### Learning-rate sweep (seed 101, pooled dev BPB)
+
+Peaks of 1e-3 (Stage 0's rate) and 2e-3 first; 2e-3 won for every arm, so the third peak was 4e-3 instead of 5e-4.
+
+| arm | 1e-3 | 2e-3 | 4e-3 |
+|---|---:|---:|---:|
+| B0 | 1.4595 | **1.4272** | 1.4324 |
+| A2 | 1.5034 | **1.4787** | 1.4979 |
+| B1 | 1.4773 | **1.4428** | 1.4526 |
+
+#### At peak 2e-3, seeds 101, 202 and 303
+
+BPB is raw-byte bits per byte (total next-token NLL / ln 2 / bytes of the scored targets), mean ± sd over seeds,
+pooled over both sources. Speed comes from a separate pass (each arm alone on 4 threads, three rounds in rotating
+order, median), because the same arm's speed moved by up to 30% between its full runs (B1: 10,268 to 13,332
+tok/s). 4K state is one sequence's KV cache at 4,096 tokens in FP32. B=1 forward is one 512-token sequence on 4
+threads; the engine has no cached single-token decode, so this is prefill speed, not decode speed.
+
+| arm | dev BPB | test BPB | test BCIR docs | test GPT Data | train tok/s | B=1 forward tok/s | 4K state |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| B0 | **1.4231 ± 0.0037** | **1.7928 ± 0.0058** | **1.8755** | **1.7835** | 12,440 | 11,036 | 24 MiB |
+| A2 | 1.4794 ± 0.0010 | 1.9248 ± 0.0071 | 1.9601 | 1.9209 | **14,983** | **12,990** | **8 MiB** |
+| B1 | 1.4423 ± 0.0021 | 1.8424 ± 0.0123 | 1.9065 | 1.8352 | 11,590 | 10,418 | 24 MiB |
+| B1uc | 1.4307 ± 0.0049 | 1.8293 ± 0.0167 | 1.8947 | 1.8219 | 11,597 | 10,855 | 24 MiB |
+| B1sh | 1.4308 ± 0.0089 | 1.8145 ± 0.0208 | 1.8890 | 1.8061 | (as B1uc) | (as B1uc) | 24 MiB |
+
+**Equal time.** A2 needs 1,335 s of training for 20M tokens at its speed-pass rate. At that budget (dev-slice BPB,
+64 dev windows, interpolated), B0 reaches 1.805-1.808 on the three seeds and A2 1.838-1.844, so B0 stays ahead by
+about 0.034 even when A2's 20% speed advantage is spent on extra tokens. B1 reaches 1.843-1.849.
+
+**UC-8b pair (test BPB, per-seed differences, 95% paired t interval).**
+
+| comparison | mean | 95% CI | BCIR docs | GPT Data |
+|---|---:|---|---:|---:|
+| B1uc − B1sh (real rows against shuffled) | +0.0148 | -0.0064 to +0.0359 | +0.0057 | +0.0158 |
+| B1uc − B1 (real rows against none) | -0.0131 | -0.0731 to +0.0469 | -0.0119 | -0.0133 |
+| B1sh − B1 (shuffled rows against none) | -0.0279 | -0.0874 to +0.0316 | -0.0175 | -0.0290 |
+
+#### Fixed-row checks (seed 101, 2026-12-24)
+
+Two runs to find what the fixed rows' gain comes from, at peak 2e-3 on seed 101, beside the same seed's B1 arms.
+B1rnd gives the same 7,964 tokens rows at the same scale with all 192 signs drawn at random (no Unicode content,
+no structure shared between tokens; Modular-AI `src/build_uc8b_rows.py`, `uc8b_random_rows.f32`). B1nwe is plain
+B1 with AdamW's weight decay switched off for the input embedding only (`bcir_ext_set_tensor_weight_decay`), since
+the fixed rows are the one part of a token's input that never decays.
+
+| arm (seed 101) | dev BPB | change vs B1 | test BPB | change vs B1 |
+|---|---:|---:|---:|---:|
+| B1 | 1.4429 | | 1.8283 | |
+| B1 + UC-8b rows | 1.4349 | -0.0080 | 1.8376 | +0.0093 |
+| B1 + shuffled rows | 1.4347 | -0.0082 | 1.8156 | -0.0127 |
+| B1 + random rows | 1.4371 | -0.0058 | 1.8398 | +0.0115 |
+| B1, no embedding decay | 1.4438 | +0.0010 | 1.8263 | -0.0020 |
+
+- **Weight decay is not the cause.** Turning decay off on the embedding leaves B1 where it was (+0.001 dev, -0.002 test).
+- **Rows with no content give most of the gain.** On dev, where B1's seed-to-seed sd is 0.002, random rows recover
+  0.006 of the 0.008 that the UC-8b and shuffled rows give. So the gain comes mostly from adding a fixed per-token
+  offset at all, and at most about 0.002 of it from the rows' shared structure (which one seed can't settle).
+- **Seed 101's test set can't rank these.** Its differences (-0.013 to +0.012) are inside B1's seed-to-seed sd on test
+  (0.012); seed 101 is also the one seed where the UC-8b rows did not beat plain B1 on test.
+
+#### What R1-lite says
+
+- **B0 is the attention control at this size on AMX.** It has the lowest dev and test BPB on every seed, at equal
+  exposure and at equal time. B1, with its gate start fixed, trails B0 by 0.050 test BPB and trains 7% slower.
+  R0b's recall rescue does not carry over into language modelling here.
+- **A2 is the low-state, fast option, not the best model.** Two attention layers with a wide FFN train 20% faster
+  than B0 and keep a third of its 4K state (8 against 24 MiB), but lose 0.13 test BPB at equal exposure and 0.034
+  dev-slice BPB at equal time. A2's recall lead in R0b (63.8% against 51.7% kv1) does not become a language-model lead.
+- **The UC-8b rows' gain is not from their Unicode content.** Fixed rows help B1 by 0.013 (real) to 0.028
+  (shuffled) test BPB on average, but neither interval excludes zero, and the shuffled rows beat the real ones on
+  test on all three seeds and in both sources on average (on dev they split two to one). #853's paired rule (real rows better than both
+  plain and shuffled) is not met here. The fixed-row checks above point the same way: random rows recover
+  most of the gain on dev, and switching off the embedding's weight decay recovers none of it.
+- **The sweep favours a higher rate than Stage 0 used.** 2e-3 beats 1e-3 by 0.025-0.035 dev BPB for all three
+  arms; R1 proper should start its sweep at 1e-3, 2e-3 and 4e-3.
+
+Not run: seeds 202 and 303 of the two fixed-row checks, the recall sets at this size (the curated-only tokenizer lacks enough whole-word tokens for
+`rcl_to_bpe.py`'s one-to-one map), the fact probe (it needs Wikipedia), R1 at 100M tokens, and a second Stage 0 seed.
 
 ## Running the bake-off on this engine
 
 The bake-off's frozen data is built by the scripts in Modular-AI `BCIR Model Training/bcir-bakeoff-data/` (one command, `bash src/build_all.sh DATA_DIR`; see its README). The engine reads it through two stdlib readers in `bcir/hosted/models/mixer_ext.py`:
 
 - `BakeoffStream(train_mix.bin, order_s<seed>.u32, time=512)` reads the shared training stream in one seed's window order. Window `w` is tokens `[512w, 512w + 512]`, and step `s` of a batch-`B` run reads windows `order[sB : (s + 1)B]`. `buffers(first_step, steps, batch)` returns the token and target buffers that `train_steps` takes, so every arm with the same seed sees the same data in the same order, and a resumed run picks up at its step. With `order=None` it reads a held-out shard's windows in file order, for `evaluate`.
+- `NativeMixerExt.set_input_features(rows)` (C: `bcir_ext_set_input_features`) adds a fixed vocab x width FP32 row to each input token's embedding before the first layer, with no gradient and no optimizer state; R1-lite's UC-8b arms use it. `None` switches it off.
+- `NativeMixerExt.set_tensor_weight_decay(idx, enable)` (C: `bcir_ext_set_tensor_weight_decay`) turns AdamW's decoupled weight decay on or off for one tensor of `tensor_layout()`; by default every tensor but the norm gains decays.
 - `read_recall_set(path)` reads a recall set (`.rcl`) into `evaluate` buffers; unscored positions get `EXT_IGNORE`, so `evaluate`'s accuracy is the set's per-token recall accuracy. R0 uses the synthetic-vocabulary sets (vocab 512); R1 and up use the `.bpe.rcl` copies in `recall/bpe/`, in the BPE vocabulary.
 
 The data uses a BPE vocabulary of 8,192 with `<|endoftext|>` at id 8191 and context 512, so a spec for R1 and up sets `vocab=8192, time=512, batch=8`.

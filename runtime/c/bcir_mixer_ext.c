@@ -131,6 +131,7 @@ struct bcir_ext_model {
   int *tensor_roles;
   layer_offsets loff[BCIR_EXT_MAX_LAYERS];
   size_t off_embed, off_final_norm, off_lm_head;
+  float *input_features; /* optional fixed V x d rows added to the input embedding (NULL = off) */
 
   layer_act acts[BCIR_EXT_MAX_LAYERS];
   float *mhc_xfinal;
@@ -895,6 +896,7 @@ void bcir_ext_destroy(bcir_ext_model *m) {
   if (!m) return;
   if (m->pool) bcir_tensor_pool_stop(m->pool);
   bcir_aligned_free64(m->pool_mem);
+  bcir_aligned_free64(m->input_features);
   bcir_opt_destroy(m->opt);
   bcir_aligned_free64(m->weights); bcir_aligned_free64(m->grad_tile);
   ext_dealloc(m->tensors); ext_dealloc(m->tensor_roles);
@@ -1014,8 +1016,29 @@ int bcir_ext_configure_kahan(bcir_ext_model *m, int enable_embed, int enable_nor
   ext_sync_opt_mem(m);
   return 0;
 }
+int bcir_ext_set_input_features(bcir_ext_model *m, const float *rows, size_t n_floats) {
+  if (!m) return 1;
+  if (!rows) {
+    bcir_aligned_free64(m->input_features);
+    m->input_features = NULL;
+    return 0;
+  }
+  size_t n = (size_t)m->sp.vocab * m->sp.width;
+  if (n_floats != n) return 2;
+  for (size_t i = 0; i < n; ++i)
+    if (!isfinite(rows[i])) return 3;
+  if (!m->input_features) {
+    m->input_features = (float *)bcir_aligned_calloc64(n, 4u);
+    if (!m->input_features) return 4;
+  }
+  memcpy(m->input_features, rows, n * 4u);
+  return 0;
+}
 int bcir_ext_set_tensor_lr_mult(bcir_ext_model *m, size_t idx, double lr_mult) {
   return (m && m->opt) ? bcir_opt_set_tensor_lr_mult(m->opt, idx, lr_mult) : 1;
+}
+int bcir_ext_set_tensor_weight_decay(bcir_ext_model *m, size_t idx, int enable) {
+  return (m && m->opt) ? bcir_opt_set_tensor_apply_wd(m->opt, idx, enable) : 1;
 }
 int bcir_ext_enable_tensor_telemetry(bcir_ext_model *m, int enable) {
   return (m && m->opt) ? bcir_opt_enable_tensor_telemetry(m->opt, enable) : 1;
@@ -2977,10 +3000,19 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
   for (size_t i = 0; i < N; ++i) {
     if (tokens[i] >= V) return 1;
     const float *erow = W + m->off_embed + (size_t)tokens[i] * d;
+    const float *frow = m->input_features ? m->input_features + (size_t)tokens[i] * d : NULL;
     if (mC > 1u) {
-      for (size_t s = 0; s < mC; ++s) memcpy(m->acts[0].mhc_x1 + (i * mC + s) * d, erow, d * 4u);
+      for (size_t s = 0; s < mC; ++s) {
+        float *dst = m->acts[0].mhc_x1 + (i * mC + s) * d;
+        memcpy(dst, erow, d * 4u);
+        if (frow) for (size_t c = 0; c < d; ++c) dst[c] += frow[c];
+      }
     } else {
-      memcpy(m->acts[0].x_in + i * d, erow, d * 4u);
+      float *dst = m->acts[0].x_in + i * d;
+      memcpy(dst, erow, d * 4u);
+      /* Fixed input rows (UC-8b features): x0 = E[tok] + F[tok]. F is constant, so the embedding
+       * gradient is unchanged and no optimizer state is added; the classifier still reads lm_head/E. */
+      if (frow) for (size_t c = 0; c < d; ++c) dst[c] += frow[c];
     }
   }
 

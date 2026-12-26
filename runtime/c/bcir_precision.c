@@ -938,6 +938,14 @@ int bcir_opt_set_tensor_lr_mult(bcir_opt_state *opt, size_t shape_idx, double lr
   return 0;
 }
 
+int bcir_opt_set_tensor_apply_wd(bcir_opt_state *opt, size_t shape_idx, int apply_wd) {
+  if (!opt || !opt->shapes || shape_idx >= opt->n_shapes || (apply_wd != 0 && apply_wd != 1)) {
+    return 1;
+  }
+  opt->shapes[shape_idx].apply_wd = apply_wd;
+  return 0;
+}
+
 int bcir_opt_enable_tensor_telemetry(bcir_opt_state *opt, int enable) {
   if (!opt) return 1;
   if (enable && (!opt->shapes || opt->n_shapes == 0u)) return 2;
