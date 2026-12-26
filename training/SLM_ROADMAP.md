@@ -1,7 +1,8 @@
 # Constructing a small language model within BCIR — roadmap
 
-> **2026-12-15 · SLM-1–13 proposed.** The training experiments inform
-> architecture and controls; none tested the Unicode feature pipeline.
+> **2026-12-20 · SLM-1–13 roadmap.** Two UC-8b studies tested feature
+> inputs. The [H2 recall results and next training step](tools/slm/H2_NEXT.md)
+> keep B1 as the control. SLM-2 remains the next database slice.
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
 > and the boundary between learned proposals and verification still apply.
@@ -776,6 +777,14 @@ failure (L15).
 
 ### SLM-1 — the record interface and `bcir.byte_bpe.v2`
 
+The [paired B1 study](tools/slm/README.md) exercises this interface in
+the offline laboratory on three seeds. Its scalar tokenizer, raw spans,
+DER features, model input and KV path are reproducible study components.
+The installed interface, wheel fixture, general-purpose control-token
+handling and training ledger remain open. The [study protocol](tools/slm/protocol.json)
+defines the comparison. Only identical examples, clocks and metric
+definitions support a direct comparison with another runner.
+
 The [UC-8b native port](../docs/research/BCIR_UNICODE_NATIVE_UC8.md) merged in #850.
 Freeze the UC-8b receipts for the §7 controls while UC-9 and database
 work proceed separately. Run the unchanged Python pipeline first. For a
@@ -1057,7 +1066,7 @@ state is KiB at 4K. Compare arms **within** a round.
 | R2 B1 | 2.78034 ± .01221 | 3.56475 | 455.8 | 530.00 | 40960 |
 | R2 H1 | 2.73918 ± .01793 | 3.57719 | 531.0 | 470.30 | 5382.5 |
 
-**Decision.** Run H1 (three GDN-2 layers per MLA, Canon and mHC) first
+**Historical #845 decision.** Run H1 (three GDN-2 layers per MLA, Canon and mHC) first
 for general text and compact state. Keep B1 for technical text and decode,
 B0 for recall and parity. Reserve W1 for a tight state budget; W1 is not
 the global wedge G1. On the separate ~0.73M synthetic R0 task the composite
@@ -1080,6 +1089,27 @@ Require a separate unseen test before making any generalization claim.
 | [#841](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/841) · [G5 50M precision sweep](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-g5-precision-and-geometric-growth-study/results/stage4_50m_multiseed_precision_sweep.json) | 50.48M, 36 steps, 4,608 tokens per seed, three seeds: BF16 Kahan 3.5872 ± .0731 vs FP32 3.6338 ± .0332 BPB. Treat this as feasibility. Repeat at equal exposure and equal time separately before selecting precision. |
 | [#840](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/840) · [audit-corrected v2](https://github.com/Mecca-Research/Modular-AI/blob/6c5218f19ad7989eeffaa4f4cfc5dcaab7c6e842/BCIR%20Model%20Training/bcir-17papers-600m-to-1b-study/results/stage2_600m_to_1b_training_accuracy.json) | Supersedes #839's original training comparison. At 600M, six steps × 128 tokens per seed, three seeds: paired M3−M2 +.07022 ± .09533 loss. No resolved winner or 1B quality result. |
 | [#837](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/837) · [600M systems study](../docs/research/BCIR_600M_OPT_ASN1_PYTORCH_THROUGHPUT_REPORT_2026-12-02.md) | Include ingestion and checkpoint costs in the consumer run. Isolate the codec with identical numerical work before attributing speed to it. |
+
+### Next training step after the UC-8b studies
+
+The [H2 experiment plan](tools/slm/H2_NEXT.md) compares the #852/#243
+six-arm results with the #853/#244 fixed-input study. Both found a
+bits-per-byte improvement over shuffled inputs. Neither establishes
+a reliable accuracy gain for the proposed hybrid. The fresh H2-A0
+recall runs reproduced both four-layer controls. A 2:1 GDN-2 to
+NoPE-MLA schedule saved state but returned one answer ID per seed.
+
+**H2-A1 and H2-A2 are complete.** The [training report](tools/slm/H2_RESULTS.md)
+records 24 depth and width fits, 24 paired transfer fits and the
+separate controls. GQA at 4 × 128 retained 61.76% recall. The best
+12-layer GQA mean was 29.60% under the original schedule. Staged
+four-layer H1 reached 71.67% two-choice homoglyph accuracy, below
+the 80% target. Keep the four-layer GQA reference. Test clipping and
+warmup before another ratio sweep. The next implementation slice is
+SLM-2 request legality and pricing. Leave the 50M and stable runtime
+decisions open. Keep H2-B with deferred
+kernel work. H2-C follows the individual legality, replay and verification
+gates. H2-D needs SLM-12 and the SLM-13 decision before stable promotion.
 
 ### 7.2 Matched training ladder (proposed, not a CI training budget)
 

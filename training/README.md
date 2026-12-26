@@ -53,7 +53,11 @@ v2 and lexical revision 2 to Unicode 17 in the installed package.
 [UC-8a](UNICODE_LANGREF.md#12-der-character-records) adds DER records.
 [UC-8b](UNICODE_LANGREF.md#13-grapheme-and-word-boundaries) adds streaming
 grapheme and word segmentation. The [native compiler and test instructions](../docs/research/BCIR_UNICODE_NATIVE_UC8.md)
-cover UC-1 through UC-8b in #850. SLM-1 can run independently.
+cover UC-1 through UC-8b in #850. The [B1 comparison template](tools/slm/README.md)
+trains a conventional transformer, the same decoder with UC-8b features
+and a shuffled-feature control. It is an independent SLM-1 experiment.
+The [H2 recall study and next training step](tools/slm/H2_NEXT.md)
+compare the mixer schedules and define the depth and width controls.
 The [offline source registry](TRAINING_LANGREF.md#source-registry) tracks
 revisions, eligibility and replay. Run `python3 training/tools/verify_database.py --sources-only`
 from the repository root for the focused checks and
