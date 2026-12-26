@@ -2,7 +2,7 @@
 
 Pure stdlib Python binding over BCIR's ISO C11 runtime (`bcir_tensor.c`,
 `bcir_precision.c`, `bcir_mixer_ext.c`). Supports per-layer pluggable sequence
-mixers (`gqa`, `swa`, `deltanet`, `kda`, `mla`, `gdn2`, `mpk`), orthogonal 2025-2026
+mixers (`gqa`, `swa`, `deltanet`, `kda`, `mla`, `gdn2`, `mpk`, `wedge`, `poisson`), orthogonal 2025-2026
 architectural upgrades (`gate_mode` G1 SDPA sigmoid gate, `qk_norm`, `canon_mode`
 Canon-A/C causal conv1d k=4, `mhc_streams` DeepSeek mHC Birkhoff streams,
 `online_softmax` TRAIN-OPT-5 O(T) LSE tiled attention), and all 7 native
@@ -40,7 +40,7 @@ _UNITS = (
 )
 
 EXT_MAX_LAYERS = 64
-MIXER_EXT_ABI = 7  # bcir_mixer_ext_abi_version(); 7 appended bcir_ext_spec.mpk_states to ABI 6
+MIXER_EXT_ABI = 8  # bcir_mixer_ext_abi_version(): 6 + mpk_states (7) + wedge_rank (8)
 EXT_IGNORE = 0xFFFFFFFF
 
 MIXER_KINDS: dict[str, int] = {
@@ -51,6 +51,8 @@ MIXER_KINDS: dict[str, int] = {
     "mla": 4,
     "gdn2": 5,
     "mpk": 6,
+    "wedge": 7,
+    "poisson": 8,
 }
 
 GATE_MODES: dict[str, int] = {
@@ -176,6 +178,7 @@ class _ExtSpec(ct.Structure):
         ("online_softmax", ct.c_uint32),
         ("gate_rank", ct.c_uint32),
         ("mpk_states", ct.c_uint32),
+        ("wedge_rank", ct.c_uint32),
     ]
 
 
@@ -297,6 +300,7 @@ class MixerExtSpec:
     online_softmax: bool = False
     gate_rank: int = 0
     mpk_states: int = 0  # MPK latent states per head; 0 = 16
+    wedge_rank: int = 0  # WEDGE reduce rank R; 0 = 22, else 3 to 64
 
     def to_c(self) -> _ExtSpec:
         if not 1 <= self.layers <= EXT_MAX_LAYERS:
@@ -315,6 +319,8 @@ class MixerExtSpec:
             raise ValueError("mhc_streams must be 0, 1, 2, or 4")
         if not 0 <= self.mpk_states <= 256:
             raise ValueError("mpk_states must be in [0, 256]")
+        if self.wedge_rank != 0 and not 3 <= self.wedge_rank <= 64:
+            raise ValueError("wedge_rank must be 0 or in [3, 64]")
         c = _ExtSpec()
         c.vocab = self.vocab
         c.width = self.width
@@ -348,6 +354,7 @@ class MixerExtSpec:
         c.online_softmax = 1 if self.online_softmax else 0
         c.gate_rank = self.gate_rank
         c.mpk_states = self.mpk_states
+        c.wedge_rank = self.wedge_rank
         return c
 
 
@@ -633,7 +640,7 @@ class NativeMixerExt:
         self.spec = spec
         self.policy = policy or PrecisionPolicy()
         self.lib = self.load_library(library)
-        # ABI 7 = ABI 6 plus the appended bcir_ext_spec.mpk_states; a library of another ABI
+        # ABI 8 = ABI 6 plus the appended bcir_ext_spec.mpk_states and wedge_rank; a library of another ABI
         # would read a spec of another size, so it is refused.
         if self.lib.bcir_mixer_ext_abi_version() != MIXER_EXT_ABI:
             raise RuntimeError(f"expected BCIR MIXER-EXT ABI version {MIXER_EXT_ABI}")

@@ -1,7 +1,8 @@
 # MPK: a Markov / path-integral / Kalman slot mixer, and its R0 pilot
 
 24 December 2026. Experimental. A separate test arm beside the bake-off's proven attention layers (B0,
-A2); it changes no earlier result. Engine: MIXER-EXT (ABI 6, now 7 with `mpk_states`) on the AMX
+A2); it changes no earlier result. Engine: MIXER-EXT (ABI 6, then 7 with `mpk_states`; 8 since the size
+ladder appended `wedge_rank`) on the AMX
 policy (FP64 guard off), the same build that ran R0 and R0b, extended by one mixer kind.
 
 ## Why this experiment
@@ -60,6 +61,7 @@ attractor, and the Kalman variance is an explicit per-state uncertainty layer th
 - New spec field `mpk_states` (0 = 16, at most 256), appended to `bcir_ext_spec` and to the Python
   binding. Appending it changes the struct's size, so the library's ABI version moves from 6 to 7 and
   the binding refuses any other version (a caller built against ABI 6 would pass a shorter spec).
+  The size ladder's `wedge_rank`, appended after it, moved the version on to 8 for the same reason.
   New tensors per MPK layer: `mpk_wr`, `mpk_br`, `mpk_trans`, `mpk_u`, `mpk_qn`, `mpk_p0`,
   plus the usual `wq`, `wk`, `wv`, `o_norm`, `wo`. The G1 gate, Canon and mHC options apply as for
   every mixer.
