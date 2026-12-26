@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-26 02:55 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
+Status at 2026-12-26 04:55 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
 answer at 0.8M. A6, the Triad and the Poisson-kernel arms are running at 0.8M and 4.4M, and stage 2 (the
 three-way mix at 13.3M) resumes after them. Tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
@@ -237,6 +237,10 @@ from stage 1. This engine has no cached-decode path; the reference decode timer 
 
 | arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A6P | 0.0005 | 101,202,303 | 747,744 | 1.753 ± 0.119 | 52.5 ± 3.4 | 32.5 ± 1.6 | 19.1 ± 0.6 | 5.1 ± 0.3 | 9.1 ± 1.1 | 16.8 ± 1.0 | 100.0 ± 0.0 | 37.1 ± 1.9 | 10.0 ± 5.1 | 6.3 ± 0.1 | 23.1 ± 5.1 | 23539 ± 1347 |
+| A6WP | 0.0005 | 101,202,303 | 741,980 | 2.596 ± 0.814 | 62.2 ± 13.1 | 46.1 ± 6.8 | 30.1 ± 5.2 | 4.4 ± 0.5 | 10.1 ± 0.4 | 16.9 ± 1.2 | 69.4 ± 26.7 | 32.8 ± 8.2 | 43.7 ± 10.9 | 6.7 ± 0.1 | 24.7 ± 5.1 | 24637 ± 3892 |
+| A6WT | 0.0005 | 101,202,303 | 741,976 | 1.735 ± 0.089 | 54.9 ± 4.8 | 40.9 ± 2.3 | 28.0 ± 0.8 | 5.5 ± 0.2 | 11.1 ± 0.6 | 16.8 ± 0.9 | 100.0 ± 0.0 | 38.4 ± 6.0 | 35.2 ± 4.3 | 6.2 ± 0.1 | 24.1 ± 0.7 | 24677 ± 2144 |
+| B0P | 0.0005 | 101,202,303 | 738,448 | 1.764 ± 0.097 | 70.8 ± 10.7 | 32.2 ± 3.5 | 15.0 ± 1.5 | 3.5 ± 0.3 | 7.8 ± 0.5 | 13.6 ± 1.6 | 100.0 | 20.9 ± 2.2 | 7.4 ± 9.6 | 6.3 ± 0.0 | 10.5 ± 0.4 | 29360 ± 2466 |
 
 ### R1
 
