@@ -16,6 +16,7 @@ import re
 from bcir.kbcir.semigroup_analytic import (
     KalmanBSDEFilter,
     SemigroupAnalyticError,
+    _jacobi_sym_eigenvalues,
     cauchy_contour_inv_sqrt,
     cayley_orthogonal,
     csd_semigroup_backward,
@@ -243,7 +244,91 @@ def test_m5_dht_involutory_and_poisson_semigroup_attention():
     out = poisson_spherical_attention(q, keys, vals, radius=0.9)
     assert out[0] > 9.9 and out[1] < 0.1
 
+    # Direct closed-form comparison against reported B^8 (p=4) and p=2 Poisson kernels
+    r = 0.5
+    q2 = [1.0, 0.0]
+    k2 = [[1.0, 0.0], [0.0, 1.0]]
+    v2 = [[1.0], [0.0]]
+    eps = 1e-6
+    cos_aligned = 1.0 / (1.0 + eps)
+    den_a = 1.0 + r * r - 2.0 * r * cos_aligned
+    den_o = 1.0 + r * r
+    for pwr in (4, 2):
+        w_a = (1.0 - r * r) / (den_a**pwr)
+        w_o = (1.0 - r * r) / (den_o**pwr)
+        expected = w_a / (w_a + w_o)
+        got = poisson_spherical_attention(q2, k2, v2, radius=r, power=pwr)[0]
+        assert abs(got - expected) < 1e-12
+
     with _raises(SemigroupAnalyticError):
         dht_radix2([1.0, 2.0, 3.0])
     with _raises(SemigroupAnalyticError):
         poisson_spherical_attention(q, keys, vals, radius=1.2)
+
+
+def test_m1_jacobi_convergence_enforced_on_large_block_diagonal():
+    # 120 stable blocks [[-4, 3], [3, -4]] (evals -1, -7) + 1 unstable block [[-1, 2], [2, -1]] (eval +1)
+    n_blocks = 121
+    n = 2 * n_blocks
+    mat = [[0.0] * n for _ in range(n)]
+    for b in range(120):
+        i = 2 * b
+        mat[i][i] = mat[i + 1][i + 1] = -4.0
+        mat[i][i + 1] = mat[i + 1][i] = 3.0
+    mat[240][240] = mat[241][241] = -1.0
+    mat[240][241] = mat[241][240] = 2.0
+    cert = verify_lumer_phillips_contraction(mat)
+    assert not cert.strictly_contractive
+    assert abs(cert.mu2_log_norm - 1.0) < 1e-12
+
+    # Unconverged Jacobi must refuse rather than emit a false certificate
+    with _raises(SemigroupAnalyticError, "exceeded max_rotations"):
+        _jacobi_sym_eigenvalues(mat, max_rotations=10)
+
+
+def test_m4_cauchy_contour_auto_derives_and_validates_spectrum():
+    # Spectrum outside old fixed (0.2, 2.3) ellipse: sqrt(9) = 3.0 -> must auto-enclose and hit 1/3
+    est = cauchy_contour_inv_sqrt([[9.0]], m_points=32)
+    assert abs(est[0][0] - (1.0 / 3.0)) < 1e-10
+    est48 = cauchy_contour_inv_sqrt([[9.0]], m_points=48)
+    assert abs(est48[0][0] - (1.0 / 3.0)) < 1e-15
+
+    # Wide SPD spectrum [0.04, 16.0] (kappa=400) -> sqrt in [0.2, 4.0]
+    a_wide = [[0.04, 0.0], [0.0, 16.0]]
+    est_w = cauchy_contour_inv_sqrt(a_wide, m_points=64)
+    assert abs(est_w[0][0] - 5.0) < 1e-7
+    assert abs(est_w[1][1] - 0.25) < 1e-7
+
+    # Explicit contour excluding positive root w=3 must raise
+    with _raises(SemigroupAnalyticError, "does not strictly enclose"):
+        cauchy_contour_inv_sqrt([[9.0]], m_points=32, center_w=1.25, semi_a=1.05, semi_b=0.65)
+    # Explicit contour touching w <= 0 must raise
+    with _raises(SemigroupAnalyticError, "strictly positive"):
+        cauchy_contour_inv_sqrt([[1.0]], m_points=32, center_w=1.0, semi_a=1.0, semi_b=0.5)
+    # Non-SPD input must raise
+    with _raises(SemigroupAnalyticError, "strictly positive definite"):
+        cauchy_contour_inv_sqrt([[-1.0, 0.0], [0.0, 2.0]], m_points=32)
+
+
+def test_m4_nachbin_sparse_meromorphic_and_entire_tails():
+    # Odd meromorphic response z / (1 - z^2/4): vanishing even Taylor terms, poles at +-2
+    b_odd_pole = verify_nachbin_exponential_type(lambda z: z / (1.0 - (z * z) / 4.0))
+    assert not b_odd_pole.appears_entire
+    assert abs(b_odd_pole.pole_radius_est - 2.0) < 1e-4
+
+    # Period-3 sparse meromorphic response z^2 / (1 - z^3/8): poles at |z| = 2
+    b_p3_pole = verify_nachbin_exponential_type(lambda z: (z * z) / (1.0 - (z * z * z) / 8.0))
+    assert not b_p3_pole.appears_entire
+    assert abs(b_p3_pole.pole_radius_est - 2.0) < 1e-4
+
+    # Sparse even entire function cosh(1.5*z) -> entire with exact type tau = 1.5
+    b_cosh = verify_nachbin_exponential_type(
+        lambda z: 0.5 * (complex(math.e) ** (1.5 * z) + complex(math.e) ** (-1.5 * z))
+    )
+    assert b_cosh.appears_entire
+    assert abs(b_cosh.tau_estimated - 1.5) < 1e-6
+
+    # Exact polynomial -> entire with exponential type 0
+    b_poly = verify_nachbin_exponential_type(lambda z: 1.0 + 2.0 * z + 3.0 * z * z)
+    assert b_poly.appears_entire
+    assert b_poly.tau_estimated == 0.0

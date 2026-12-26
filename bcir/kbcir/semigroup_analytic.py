@@ -61,35 +61,76 @@ def _mat_frob_diff(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -
     return math.sqrt(sum((a[i][j] - b[i][j]) ** 2 for i in range(len(a)) for j in range(len(a[i]))))
 
 
-def _jacobi_sym_eigenvalues(sym: Sequence[Sequence[float]], max_iter: int = 120) -> list[float]:
+def _jacobi_sym_eigenvalues(
+    sym: Sequence[Sequence[float]],
+    max_sweeps: int = 64,
+    tol: float = 1e-13,
+    max_rotations: int | None = None,
+) -> list[float]:
     n = len(sym)
-    a = [list(row) for row in sym]
-    for _ in range(max_iter):
-        p, q, mx = 0, 1, 0.0
+    if n == 0:
+        return []
+    if n == 1:
+        return [float(sym[0][0])]
+    a = [[float(v) for v in row] for row in sym]
+    rotations = 0
+    converged = False
+    for _ in range(max_sweeps):
+        max_off = 0.0
+        max_diag = 1.0
         for i in range(n):
+            d_abs = abs(a[i][i])
+            if d_abs > max_diag:
+                max_diag = d_abs
+            row_i = a[i]
             for j in range(i + 1, n):
-                v = abs(a[i][j])
-                if v > mx:
-                    mx, p, q = v, i, j
-        if mx < 1e-15:
+                v = abs(row_i[j])
+                if v > max_off:
+                    max_off = v
+        thresh = tol * max_diag
+        if max_off <= thresh:
+            converged = True
             break
-        app, aqq, apq = a[p][p], a[q][q], a[p][q]
-        tau = (aqq - app) / (2.0 * apq)
-        t = (
-            (1.0 / (tau + math.hypot(1.0, tau)))
-            if tau >= 0.0
-            else (-1.0 / (-tau + math.hypot(1.0, tau)))
-        )
-        c = 1.0 / math.hypot(1.0, t)
-        s = t * c
-        for k in range(n):
-            if k != p and k != q:
-                akp, akq = a[k][p], a[k][q]
-                a[k][p] = a[p][k] = c * akp - s * akq
-                a[k][q] = a[q][k] = s * akp + c * akq
-        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq
-        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq
-        a[p][q] = a[q][p] = 0.0
+        for p in range(n - 1):
+            for q in range(p + 1, n):
+                apq = a[p][q]
+                if abs(apq) <= thresh:
+                    continue
+                if max_rotations is not None and rotations >= max_rotations:
+                    raise SemigroupAnalyticError(
+                        f"Jacobi eigensolver exceeded max_rotations={max_rotations} "
+                        f"(residual off-diagonal={max_off:.3e})"
+                    )
+                rotations += 1
+                app, aqq = a[p][p], a[q][q]
+                tau = (aqq - app) / (2.0 * apq)
+                t = (
+                    (1.0 / (tau + math.hypot(1.0, tau)))
+                    if tau >= 0.0
+                    else (-1.0 / (-tau + math.hypot(1.0, tau)))
+                )
+                c = 1.0 / math.hypot(1.0, t)
+                s = t * c
+                for k in range(n):
+                    if k != p and k != q:
+                        akp, akq = a[k][p], a[k][q]
+                        a[k][p] = a[p][k] = c * akp - s * akq
+                        a[k][q] = a[q][k] = s * akp + c * akq
+                a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq
+                a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq
+                a[p][q] = a[q][p] = 0.0
+    if not converged:
+        max_off = 0.0
+        max_diag = 1.0
+        for i in range(n):
+            max_diag = max(max_diag, abs(a[i][i]))
+            for j in range(i + 1, n):
+                max_off = max(max_off, abs(a[i][j]))
+        if max_off > tol * max_diag:
+            raise SemigroupAnalyticError(
+                f"Jacobi eigensolver failed to converge in {max_sweeps} sweeps "
+                f"(residual off-diagonal={max_off:.3e}, tol={tol * max_diag:.3e})"
+            )
     return [a[i][i] for i in range(n)]
 
 
@@ -459,24 +500,67 @@ class KalmanBSDEFilter:
 def cauchy_contour_inv_sqrt(
     a_spd: Sequence[Sequence[float]],
     m_points: int = 32,
-    center_w: float = 1.25,
-    semi_a: float = 1.05,
-    semi_b: float = 0.65,
+    center_w: float | None = None,
+    semi_a: float | None = None,
+    semi_b: float | None = None,
 ) -> list[list[float]]:
     """Conformal w = sqrt(z) elliptical Cauchy contour quadrature for SPD A^(-1/2).
 
     Evaluates A^(-1/2) = (1/(pi*i)) oint_{Gamma_w} (w^2 I - A)^(-1) dw.
+    When contour parameters are omitted, derives a right-half-plane ellipse strictly
+    enclosing [sqrt(lambda_min), sqrt(lambda_max)] while excluding w <= 0.
+    Explicit contour parameters are validated against the spectrum of A.
     """
     if m_points <= 0:
         raise SemigroupAnalyticError("m_points must be positive")
     n = len(a_spd)
+    if n == 0 or any(len(row) != n for row in a_spd):
+        raise SemigroupAnalyticError("a_spd must be a non-empty square matrix")
+    max_abs = max((abs(a_spd[i][j]) for i in range(n) for j in range(n)), default=1.0)
+    asym = max(
+        (abs(a_spd[i][j] - a_spd[j][i]) for i in range(n) for j in range(i + 1, n)),
+        default=0.0,
+    )
+    if asym > 1e-10 * max(1.0, max_abs):
+        raise SemigroupAnalyticError(f"a_spd must be symmetric (max asymmetry={asym:.3e})")
+    evals = _jacobi_sym_eigenvalues(a_spd)
+    lam_min, lam_max = min(evals), max(evals)
+    if lam_min <= 0.0:
+        raise SemigroupAnalyticError(
+            f"a_spd must be strictly positive definite (lambda_min={lam_min:.3e})"
+        )
+    r_min, r_max = math.sqrt(lam_min), math.sqrt(lam_max)
+    provided = (center_w is not None, semi_a is not None, semi_b is not None)
+    if not any(provided):
+        w_lo = 0.25 * r_min
+        w_hi = r_max + 0.75 * r_min
+        cw = 0.5 * (w_lo + w_hi)
+        sa = 0.5 * (w_hi - w_lo)
+        sb = max(0.18 * sa, min(0.65 * sa, 0.65 * math.sqrt(r_min * r_max)))
+    elif all(provided):
+        assert center_w is not None and semi_a is not None and semi_b is not None
+        cw, sa, sb = float(center_w), float(semi_a), float(semi_b)
+    else:
+        raise SemigroupAnalyticError("Specify all of (center_w, semi_a, semi_b) or none")
+    if sa <= 0.0 or sb <= 0.0:
+        raise SemigroupAnalyticError("Ellipse semi-axes must be positive")
+    w_left, w_right = cw - sa, cw + sa
+    if w_left <= 0.0:
+        raise SemigroupAnalyticError(
+            f"Contour left endpoint {w_left:.6g} must be strictly positive to exclude w=0 and -sqrt(lambda)"
+        )
+    if not (w_left < r_min and r_max < w_right):
+        raise SemigroupAnalyticError(
+            f"Contour real span ({w_left:.6g}, {w_right:.6g}) does not strictly enclose "
+            f"positive square-root spectrum [{r_min:.6g}, {r_max:.6g}]"
+        )
     acc = [[0.0] * n for _ in range(n)]
     for m in range(m_points):
         th = (2.0 * math.pi * m) / m_points
         cth, sth = math.cos(th), math.sin(th)
-        w = complex(center_w + semi_a * cth, semi_b * sth)
+        w = complex(cw + sa * cth, sb * sth)
         inv_m = _inv_complex_zI_minus_a(w * w, a_spd)
-        coef = complex((2.0 / m_points) * (semi_b * cth), (2.0 / m_points) * (semi_a * sth))
+        coef = complex((2.0 / m_points) * (sb * cth), (2.0 / m_points) * (sa * sth))
         for i in range(n):
             for j in range(n):
                 acc[i][j] += (coef * inv_m[i][j]).real
@@ -498,36 +582,100 @@ def verify_nachbin_exponential_type(
     m_points: int = 64,
     max_order: int = 14,
 ) -> NachbinGrowthBound:
-    """Extract Taylor coefficients c_n via Cauchy's integral formula and certify Nachbin type tau."""
-    if contour_radius <= 0.0 or m_points < 2 * max_order:
-        raise SemigroupAnalyticError("Invalid contour_radius or m_points for Nachbin verifier")
+    """Extract Taylor coefficients c_n via Cauchy's integral formula and certify Nachbin type tau.
+
+    Analyzes the nonzero coefficient tail so sparse (even, odd, or lacunary) meromorphic
+    functions cannot bypass the pole trap, and verifies polynomial truncation before
+    certifying entireness when high-order coefficients vanish.
+    """
+    if contour_radius <= 0.0 or max_order < 6 or m_points < 2 * max_order:
+        raise SemigroupAnalyticError(
+            "Invalid contour_radius, max_order, or m_points for Nachbin verifier"
+        )
+    zs = [
+        complex(
+            contour_radius * math.cos((2.0 * math.pi * m) / m_points),
+            contour_radius * math.sin((2.0 * math.pi * m) / m_points),
+        )
+        for m in range(m_points)
+    ]
+    fvals = [func(z) for z in zs]
+    max_f = max((abs(v) for v in fvals), default=1.0)
+    coeffs: list[complex] = []
     c_mags: list[float] = []
     for n in range(max_order + 1):
         s = 0j
         for m in range(m_points):
-            th = (2.0 * math.pi * m) / m_points
-            z = complex(contour_radius * math.cos(th), contour_radius * math.sin(th))
-            s += func(z) * complex(math.cos(-n * th), math.sin(-n * th))
-        c_mags.append(abs(s) / (m_points * (contour_radius**n)))
-    best_tau = 0.0
-    log_fact = 0.0
+            th = (-2.0 * math.pi * n * m) / m_points
+            s += fvals[m] * complex(math.cos(th), math.sin(th))
+        cn = s / (m_points * (contour_radius**n))
+        coeffs.append(cn)
+        c_mags.append(abs(cn))
+
+    # Filter out both FP64 quadrature roundoff and DFT-aliased zero slots (which sit
+    # orders of magnitude below the suffix-maximum harmonic h_k = |c_k| * r^k).
+    harms = [c_mags[n] * (contour_radius**n) for n in range(max_order + 1)]
+    suffix_max = [0.0] * (max_order + 1)
+    run_max = 0.0
+    for n in range(max_order, 0, -1):
+        if harms[n] > run_max:
+            run_max = harms[n]
+        suffix_max[n] = run_max
+    nz: list[tuple[int, float]] = []
     for n in range(1, max_order + 1):
-        log_fact += math.log(n)
-        if n >= max(6, max_order - 4) and c_mags[n] > 1e-14:
-            est = math.exp((log_fact + math.log(c_mags[n])) / n)
-            if est > best_tau:
-                best_tau = est
-    pole_rad = (c_mags[max_order] ** (-1.0 / max_order)) if c_mags[max_order] > 1e-15 else 1e9
-    # For a meromorphic function with pole at R_p, |c_n| ~ R_p^{-n} so (n!|c_n|)^{1/n} grows linearly with n
-    t_mid = 0.0
-    if max_order >= 12 and c_mags[max_order - 4] > 1e-14 and c_mags[max_order] > 1e-14:
-        t_mid = math.exp(
-            (math.lgamma(max_order - 3) + math.log(c_mags[max_order - 4])) / (max_order - 4)
+        floor_n = max(1e-14, 1e-11 * max(1.0, max_f) / (contour_radius**n))
+        if c_mags[n] > floor_n and harms[n] >= 1e-4 * suffix_max[n]:
+            nz.append((n, c_mags[n]))
+
+    # Check whether func is already reproduced by its truncated Taylor polynomial on |z| = r.
+    poly_err = 0.0
+    for z, fv in zip(zs, fvals, strict=True):
+        p_val = 0j
+        for cn in reversed(coeffs):
+            p_val = p_val * z + cn
+        poly_err = max(poly_err, abs(fv - p_val))
+    high_nz = [pair for pair in nz if pair[0] >= max(4, max_order - 6)]
+
+    if not high_nz:
+        if poly_err <= 1e-8 * max(1.0, max_f):
+            # Exact polynomial (or negligible exponential type below FP64 truncation floor).
+            return NachbinGrowthBound(tau_estimated=0.0, pole_radius_est=1e9, appears_entire=True)
+        # Missing tail evidence without polynomial agreement: refuse to certify entireness.
+        return NachbinGrowthBound(
+            tau_estimated=0.0, pole_radius_est=contour_radius, appears_entire=False
         )
-    t_hi = 0.0
-    if c_mags[max_order] > 1e-14:
-        t_hi = math.exp((math.lgamma(max_order + 1) + math.log(c_mags[max_order])) / max_order)
-    appears_entire = not (t_mid > 0.0 and t_hi > 1.20 * t_mid)
+
+    taus = [(n, math.exp((math.lgamma(n + 1) + math.log(mag)) / n)) for n, mag in nz]
+    high_taus = [t for n, t in taus if n >= max(4, max_order - 6)]
+    best_tau = max(high_taus)
+
+    if len(nz) >= 2:
+        (n1, m1), (n2, m2) = nz[-2], nz[-1]
+        pole_rad = (m1 / m2) ** (1.0 / (n2 - n1))
+    else:
+        n_last, m_last = nz[-1]
+        pole_rad = m_last ** (-1.0 / n_last)
+
+    # Compare factorial-normalized growth across the nonzero tail:
+    # - Entire of exponential type tau: (n! |c_n|)^(1/n) -> tau (flat), ratio <= 1.15.
+    # - Meromorphic with pole R_p: (n! |c_n|)^(1/n) ~ n/(e*R_p) grows linearly with n.
+    tail_taus = taus[-min(len(taus), 4) :]
+    if len(tail_taus) >= 2:
+        t_lo = tail_taus[0][1]
+        t_hi = tail_taus[-1][1]
+        n_lo = tail_taus[0][0]
+        n_hi = tail_taus[-1][0]
+        # Require meaningful order span so ratio distinguishes linear growth from flat convergence.
+        growth_ratio = t_hi / max(t_lo, 1e-15)
+        expected_pole_ratio = n_hi / max(n_lo, 1)
+        appears_entire = not (
+            (n_hi - n_lo) >= 2 and growth_ratio > min(1.18, 0.5 * (1.0 + expected_pole_ratio))
+        )
+    else:
+        # Only a single nonzero coefficient in the tail: insufficient evidence to certify entireness
+        # unless the polynomial reconstruction matches on the contour.
+        appears_entire = poly_err <= 1e-8 * max(1.0, max_f)
+
     return NachbinGrowthBound(
         tau_estimated=best_tau,
         pole_radius_est=pole_rad,
@@ -596,10 +744,16 @@ def poisson_spherical_attention(
     keys: Sequence[Sequence[float]],
     values: Sequence[Sequence[float]],
     radius: float,
+    power: int = 4,
 ) -> list[float]:
-    """Zero-exp causal spherical-ball Poisson kernel attention (p=4, strictly positive)."""
-    if not (0.0 < radius < 1.0) or not keys or len(keys) != len(values):
-        raise SemigroupAnalyticError("Invalid radius or empty/mismatched keys/values")
+    """Zero-exp causal spherical-ball harmonic Poisson kernel attention (default p=4 on B^8).
+
+    Unnormalized weights are u_j = ((1 - r)^2 / (1 + r^2 - 2*r*<q_hat, k_hat_j>))^power,
+    matching the C11 A6W_Poisson_Kernel mixer (power=4) where common (1 - r^2)/(1 - r)^(2*power)
+    factors cancel under causal normalization.
+    """
+    if not (0.0 < radius < 1.0) or power <= 0 or not keys or len(keys) != len(values):
+        raise SemigroupAnalyticError("Invalid radius, power, or empty/mismatched keys/values")
     q_inv = 1.0 / math.sqrt(sum(v * v for v in q) + 1e-6)
     qh = [v * q_inv for v in q]
     a_r = 1.0 + radius * radius
@@ -611,7 +765,7 @@ def poisson_spherical_attention(
         cos_sim = sum(qh[c] * k[c] * k_inv for c in range(len(q)))
         den = max(a_r - b_r * cos_sim, 1e-6)
         s = omr2 / den
-        weights.append((s * s) * (s * s))
+        weights.append(s**power)
     z = sum(weights)
     d_v = len(values[0])
     return [sum(weights[j] * values[j][c] for j in range(len(values))) / z for c in range(d_v)]

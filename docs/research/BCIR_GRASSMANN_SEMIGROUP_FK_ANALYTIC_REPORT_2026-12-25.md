@@ -46,15 +46,15 @@ Before any model run or benchmark was admitted, every new mixer, transform, and 
 
 ### 3.1 Layer Topologies Tested (Matched Non-Embedding Parameter Budgets)
 
-All new architectures preserve the exact `A6_MPK32_WideGQA` WideGQA (`nq=2, nkv=2, hd=128`) and `MPK32` (`d_state=32`) blocks from PR #257 while introducing three new mathematical mixers:
+All new architectures preserve the exact `A6_MPK32_WideGQA` WideGQA (`hd=64, kv_heads=1, heads=d/64`, i.e., `H=2, HKV=1` at R0 `d=128` and `H=4, HKV=1` at L1 `d=256`) and `MPK32` (`d_state=32`) blocks from PR #257 while introducing three new mathematical mixers:
 
 - **`A6W_IsoKV`** (`L=4`: `[MPK32, WideGQA, GrassmannWedge, WideGQA]`; `L=6`: `[MPK32, WideGQA, GrassmannWedge, WideGQA, MPK32, WideGQA]`): Keeps identical KV-layer count to `A6` (iso-KV `3.06 MiB` at L1 4K) while replacing alternating `MPK32` layers with rank-`R=22` Plücker bivector Grassmannian Wedge mixing (`231` antisymmetric 2-forms $u_i v_j - u_j v_i$ at multi-scale offsets $\Delta \in \{1, 2, 4, 8\}$).
 - **`A6W_Triad`** (`L=4`: `[MPK32, Wedge, MPK32, WideGQA]`; `L=6`: `[MPK32, Wedge, WideGQA] × 2`): Balanced 3-mechanism triad—exponential memory (`MPK32`), local geometric/relational exterior product (`GrassmannWedge`), and exact associative lookup (`WideGQA`)—cutting L1 4K KV footprint to `2.06 MiB` (`-82.8%` vs `A1`).
 - **`A6W_CSD_Semigroup`**: Applies the **BCIR Contractive Symmetric–Skew $C_0$-Semigroup (`BCIR-CSD`)** Cayley–Strang operator to the `A6W_Triad` residual stream at every block (`Lumer–Phillips` dissipative diagonal `a_k = -softplus(raw_a)` + skew-symmetric `2×2` Givens rotations `w_p`, guaranteed $\|S(\Delta t)\|_2 \le 1$).
-- **`A6W_Poisson_Kernel`**: Replaces Softmax in the `WideGQA` layers of `A6W_Triad` with **Zero-`expf` Spherical-Ball Harmonic Poisson Attention** (`p=4` rational kernel):
-  $$P_r(\hat{q}, \hat{k}) = \frac{1 - r^2}{\bigl(1 + r^2 - 2 r \langle \hat{q}, \hat{k} \rangle\bigr)^2}, \quad r = \sigma(\rho) \in (0, 0.99), \quad \|\hat{q}\|_2 = \|\hat{k}\|_2 = 1$$
-  Every weight is strictly positive ($P_r > 0$), requires **zero transcendental `expf()` calls** and **zero online softmax max-rescaling**, and reduces the decode scan to pure AVX2 FMA + reciprocal-multiply.
-- **`A6W_Hartley_Poisson`**: Replaces `MPK32` in `A6W_Triad` with a **Real-to-Real Involutory Discrete Hartley Transform (`DHT`) + Causal Cauchy–Poisson Semigroup** spectral filter ($h_t(k) = e^{-\tau_k} h_{t-1}(k) + (1 - e^{-\tau_k}) (H x_t)_k$, inverted via $H^{-1} = H$), requiring only `1 KiB` of recurrent state per layer (`256 × 4 B`).
+- **`A6W_Poisson_Kernel`**: Replaces Softmax in the `WideGQA` layers of `A6W_Triad` with **Zero-`expf` Spherical-Ball Harmonic Poisson Attention** on the 8-ball $B^8$ (`p=4` rational kernel):
+  $$P_r(\hat{q}, \hat{k}) = \frac{1 - r^2}{\bigl(1 + r^2 - 2 r \langle \hat{q}, \hat{k} \rangle\bigr)^4} \propto \left(\frac{(1 - r)^2}{1 + r^2 - 2 r \langle \hat{q}, \hat{k} \rangle}\right)^4, \quad r = 0.05 + 0.935\,\sigma(\rho) \in (0.05, 0.985), \quad \|\hat{q}\|_2 = \|\hat{k}\|_2 = 1$$
+  Because $(1 - r^2)$ and $(1 - r)^8$ are independent of key position $j$, both cancel identically under causal normalization while scaling by $(1-r)^2$ inside the 4th power keeps every intermediate ratio bounded in $(0, 1]$. Every weight is strictly positive ($P_r > 0$), requires **zero transcendental `expf()` calls** and **zero online softmax max-rescaling**, and reduces the decode scan to pure AVX2 FMA + reciprocal-multiply.
+- **`A6W_Hartley_Poisson`**: Replaces `GrassmannWedge` (layer `l % 3 == 1`) in `A6W_Triad` with a **Real-to-Real Involutory Discrete Hartley Transform (`DHT`) + Causal Cauchy–Poisson Semigroup** spectral filter ($h_t(k) = e^{-\tau_k} h_{t-1}(k) + (1 - e^{-\tau_k}) (H x_t)_k$, inverted via $H^{-1} = H$), requiring only `1 KiB` of recurrent state per layer (`256 × 4 B`).
 
 ### 3.2 L1 Real-Text BPE-4096 Results (`6L, d=256, 614.4K` Tokens, Paired with PR #257)
 
@@ -73,7 +73,7 @@ All new architectures preserve the exact `A6_MPK32_WideGQA` WideGQA (`nq=2, nkv=
 Key L1 observations:
 1. **Adding Grassmannian Wedge to `A6` closes and surpasses the entire PR #257 frontier:** At iso-KV (`A6W_IsoKV` vs `A6`), Dev BPB drops `-0.0413` (`2.8860 -> 2.8447`) with `5.7×` tighter cross-seed variance (`±0.0011` vs `±0.0063`) and `+12.4%` faster 4K decode (`191.2` vs `170.1 tok/s`). Moving to the 3-way **`A6W_Triad`** (`2.06 MiB`, `-82.8%` KV vs `A1`) drives Dev BPB all the way down to **`2.8191 ± 0.0114`** (`s101=2.8111, s202=2.8271`), beating every prior model on Dev, Test BCIR, Test GPT-Data, and `4×` Context Extrapolation (`2.7531 BPB`) simultaneously while running at **`220.1 tok/s`** (`2.10×` faster than `A1`).
 2. **Zero-`expf` Spherical-Ball Poisson Attention (`A6W_Poisson_Kernel`) is a genuine hardware-math breakthrough:** On `s101`, it reaches **`2.8165 BPB`** (only `+0.0054 BPB` behind Softmax `A6W_Triad`'s `2.8111`, and better than every baseline including `A1`, `A6`, `A7`, and `A6W_IsoKV`) while achieving **`266.2 tok/s`** full-model 4K decode (**`+17.7%`** faster than Softmax `A6W_Triad` and **`2.54×`** faster than `A1`)!
-3. **Real-to-Real Hartley–Poisson (`A6W_Hartley_Poisson`) excels on technical text:** Replacing `MPK32` with the `1 KiB`/layer `DHT` + Cauchy–Poisson semigroup hits **`2.9343 BPB`** on held-out `test_bcir` (the single best `s101` technical-corpus score in the entire study) and the highest training throughput (`1,964 tok/s`).
+3. **Real-to-Real Hartley–Poisson (`A6W_Hartley_Poisson`) excels on technical text:** Replacing `GrassmannWedge` at `l % 3 == 1` with the `1 KiB`/layer `DHT` + Cauchy–Poisson semigroup hits **`2.9343 BPB`** on held-out `test_bcir` (the single best `s101` technical-corpus score in the entire study) and the highest training throughput (`1,964 tok/s`).
 
 ### 3.3 R0 Associative Recall Results (`4L, d=128, 2.66M` Tokens) & The 2-Layer Induction-Head Floor
 
@@ -125,7 +125,7 @@ $$\nabla_\theta u_\sigma(\theta) = \mathbb{E}_{\xi \sim \mathcal{N}(0, I)}\!\lef
 
 **Properties:**
 1. **Strictly Unbiased:** Exact for the smoothed non-differentiable objective $u_\sigma(\theta)$, unlike Straight-Through Estimators (`STE`), which suffer permanent quantization-grid bias.
-2. **Zero-Variance Smooth Limit:** Whenever $g \equiv g_{\mathrm{sm}}$, the residual term vanishes identically and `SIFK` collapses to exact backpropagation with zero Monte Carlo noise.
+2. **Score-Free Smooth Limit (Zero Variance for Quadratic Objectives):** Whenever $g \equiv g_{\mathrm{sm}}$, the score-function residual $\delta = g - g_{\mathrm{sm}}$ vanishes identically and `SIFK` collapses to the pure antithetic pathwise estimator $\tfrac{1}{2}\bigl(\nabla g_{\mathrm{sm}}(\theta+\sigma\xi) + \nabla g_{\mathrm{sm}}(\theta-\sigma\xi)\bigr)$ of $\nabla u_\sigma(\theta)$, eliminating the $O(1/\sigma)$ score-function variance blowup. For objectives whose antithetic gradient average is constant (including all quadratics), this limit has zero variance and recovers exact $\nabla g(\theta)$; for general non-quadratic smooth losses at $\sigma > 0$, it remains a stochastic pathwise estimator of the smoothed gradient $\nabla u_\sigma(\theta)$.
 3. **Variance Reduction:** Because the residual $\delta(\theta) = g(\theta) - g_{\mathrm{sm}}(\theta)$ is $O(q_{\mathrm{step}})$, `SIFK` reduces gradient trace variance by $O(\|g\|^2 / \|\delta\|^2)$ relative to pure score-function / BEL estimators.
 
 **Empirical Proof on 32D Hard-INT4 Quantized Objective (`M2`, `32,768` trials + 300-step QAT):**
@@ -175,7 +175,10 @@ Interpreting backpropagation as a Backward SDE $dY_t = -f(t, Y_t, Z_t)\,dt + Z_t
 
 **Two High-Value Stage 3 Findings:**
 1. On pure-attention `A1_GQA_B0`, causal 2-bit (`Q2`) quantization induces a `+0.0073 BPB` hit under Plain quantization, which orthogonal rotation cuts by **`-38.4%`** (`FWHT`, `+0.0045`), **`-27.4%`** (`DHT`, `+0.0053`), and **`-30.1%`** (`DHT+Sink4/W64`, `+0.0051`).
-2. **Intrinsic 2-Bit KV Resilience of Hybrid `A6W_Triad` and `A6W_Poisson_Kernel`:** Because `4/6` layers carry sequence state in `MPK32` + `GrassmannWedge` and the `2` WideGQA layers operate on `hd=128` (and unit-sphere normalized vectors in `A6W_Poisson_Kernel`), causal online 2-bit (`Q2`) KV quantization incurs **`< 0.0003 BPB`** drift (`-0.0000 BPB` with `Q2_DHT`)! Combining `A6W_Triad` / `A6W_Poisson_Kernel` (`2.06 MiB` FP16) with causal `Q2_DHT` compresses the 4K context state to **`~0.14 MiB`**—an **`~86×` KV footprint reduction vs `A1` FP32 (`12.0 MiB`)** with zero measured BPB loss.
+2. **Intrinsic 2-Bit KV Resilience of Hybrid `A6W_Triad` and `A6W_Poisson_Kernel`:** Because `4/6` layers carry sequence state in `MPK32` + `GrassmannWedge` and the `2` WideGQA/Poisson layers (`kv_heads=1, hd=64`, with unit-sphere normalized vectors in `A6W_Poisson_Kernel`) handle exact lookup, causal online 2-bit (`Q2`) KV quantization incurs **`< 0.0003 BPB`** drift (`-0.0000 BPB` with `Q2_DHT`)! Accounting consistently for every byte at `L=6, d=256, T=4096`:
+   - `A6W_Triad` / `A6W_Poisson_Kernel` F16 state is **`2.065 MiB`** = `2.000 MiB` F16 KV (`2` layers × `2` K/V × `1` kv-head × `64` hd × `4096` × `2 B`) + `0.0648 MiB` unquantized `O(1)` recurrent state (`67,584 B` FP32/belief `MPK32` + `368 B` FP64 `GrassmannWedge`).
+   - Quantizing the `2` KV layers to packed 2-bit (`Q2_DHT`) yields `0.2500 MiB` packed 2-bit KV payload + `0.0625 MiB` per-token FP16 `(min, scale)` metadata (`0.1250 MiB` if stored in FP32) + `0.0648 MiB` unquantized recurrent state = **`0.377 MiB` total 4K state** (`0.440 MiB` with FP32 metadata; `0.3125 MiB` / `0.3750 MiB` KV-only).
+   - Against **`A1_GQA_B0` F16 (`12.00 MiB`)**, this is a **`31.8×` total 4K state reduction** (`27.3×` with FP32 metadata; `38.4×` KV-only), and against **`A1_GQA_B0` FP32 (`24.00 MiB`)**, a **`63.6×` total state reduction** (`54.6×` with FP32 metadata) with zero measured BPB loss.
 
 ---
 
@@ -192,6 +195,6 @@ To make these mathematical verifiers first-class, reusable BCIR conformance refe
 
 ## 6. Recommended Next-Phase Engineering Recipe
 
-1. **Primary BCIR Hybrid Architecture (`L >= 6`, preserving `>= 2` WideGQA/Poisson layers):** Adopt **`A6W_Poisson_Triad`** (`[MPK32 or Hartley-Poisson, GrassmannWedge, Zero-expf Spherical-Ball Poisson WideGQA]` repeated for `L >= 6`, optionally paired with `BCIR-CSD` on deep `L >= 24` stacks where Pre-RMSNorm alone no longer suppresses non-normal Kreiss amplification) plus causal **`Q2_DHT`** KV compression (`~86×` state reduction).
+1. **Primary BCIR Hybrid Architecture (`L >= 6`, preserving `>= 2` WideGQA/Poisson layers):** Adopt **`A6W_Poisson_Triad`** (`[MPK32 or Hartley-Poisson, GrassmannWedge, Zero-expf Spherical-Ball Poisson WideGQA]` repeated for `L >= 6`, optionally paired with `BCIR-CSD` on deep `L >= 24` stacks where Pre-RMSNorm alone no longer suppresses non-normal Kreiss amplification) plus causal **`Q2_DHT`** KV compression (`0.38 MiB` total 4K state: `31.8×` reduction vs `A1` F16 `12.0 MiB`, `63.6×` vs `A1` FP32 `24.0 MiB`).
 2. **Hard-Quantized Fine-Tuning / QAT:** Deploy the novel **`SIFK`** hybrid Stein+BEL gradient estimator for INT4/INT2 weight and KV quantization-aware training (`-57.0%` loss vs biased STE, `8.8×` variance reduction vs BEL), paired with **`Kalman-BSDE`** only in the low-LR stationary annealing / QAT phase (with gain floor $K_{\min} \ge 0.25$).
 3. **Compile-Time Numerical Certification:** Wire `verify_lumer_phillips_contraction` and `verify_nachbin_exponential_type` into BCIR's `P1–P6` numerical verifier pass so recurrent/SSM layers with $\mu_2(A) \ge 0$ or finite meromorphic poles fail compilation deterministically before execution.
