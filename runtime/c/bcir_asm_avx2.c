@@ -2678,7 +2678,13 @@ static void asm_mla_l1pin_q8_task(void *ctx, size_t task) {
     }
     for (hi = 0u; hi < nh; ++hi) {
         float *oh = j->out_latent_fp32 + (h0 + hi) * dc;
-        float inv = (lv[hi] > 0.0f) ? (1.0f / lv[hi]) : 0.0f;
+        if (!(lv[hi] > 0.0f)) {
+            /* Empty cache: no attention mass, so no affine offset either
+             * (matches the portable fallback and the F16C MLA kernel). */
+            memset(oh, 0, dc * sizeof(float));
+            continue;
+        }
+        float inv = 1.0f / lv[hi];
         for (c = 0u; c < dc; ++c) {
             oh[c] = acc[hi][c] * inv * j->c_scale[c] + j->c_zp[c];
         }

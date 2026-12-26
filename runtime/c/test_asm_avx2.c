@@ -726,6 +726,18 @@ static int test_kv_codesign_and_registry(bcir_tensor_pool *pool2) {
     bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(NULL, 4u, 2u, 64u, 8u, 4u, 0.125f, NULL, NULL, NULL, NULL);
     bcir_asm_avx2_mla_l1pin_f16c_decode_pool(NULL, 4u, 64u, 16u, 8u, 0.125f, NULL, NULL, NULL, NULL);
     bcir_asm_avx2_mla_l1pin_q8_decode_pool(NULL, 4u, 64u, 16u, 8u, 0.125f, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    /* Empty cache (n_slots == 0) with a nonzero zero-point must give zeros on
+     * every path, not the per-channel offsets. */
+    {
+        float qa0[1] = {0.75f}, cs0[1] = {0.5f}, cz0[1] = {-2.0f};
+        float out0[1] = {123.0f}, out1[1] = {123.0f};
+        bcir_asm_avx2_mla_l1pin_q8_decode_pool(NULL, 1u, 1u, 0u, 0u, 0.125f, qa0, NULL, NULL, cs0, cz0, NULL, out0);
+        bcir_asm_avx2_mla_l1pin_q8_decode_pool(pool2, 1u, 1u, 0u, 0u, 0.125f, qa0, NULL, NULL, cs0, cz0, NULL, out1);
+        if (out0[0] != 0.0f || out1[0] != 0.0f) {
+            fprintf(stderr, "FAIL mla_l1pin_q8 empty cache: got %g / %g want 0\n", (double)out0[0], (double)out1[0]);
+            return 0;
+        }
+    }
     bcir_asm_avx2_mpk_step_f32(BCIR_ASM_MPK_MAX_SLOTS + 1u, 64u, 0.01, 0.3, 0.125f, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     bcir_asm_avx2_hashevict_popcnt64(0ULL, NULL, 16u, NULL);
     return 1;
