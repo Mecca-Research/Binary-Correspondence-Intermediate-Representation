@@ -143,6 +143,11 @@ BCIR_DT_API int bcir_ext_configure_adagc(bcir_ext_model *m, const bcir_adagc_con
 BCIR_DT_API int bcir_ext_configure_kahan(bcir_ext_model *m, int enable_embed, int enable_norm);
 BCIR_DT_API int bcir_ext_enable_kahan_tensor(bcir_ext_model *m, size_t idx, int enable);
 BCIR_DT_API int bcir_ext_set_tensor_lr_mult(bcir_ext_model *m, size_t idx, double lr_mult);
+/* Fixed input rows: copies vocab x width floats; forward adds rows[token] to the token's embedding
+ * before the first layer (no gradient, no optimizer state). NULL clears. 0 ok, 2 wrong size, 3 non-finite. */
+BCIR_DT_API int bcir_ext_set_input_features(bcir_ext_model *m, const float *rows, size_t n_floats);
+/* Turn AdamW's decoupled weight decay on (1) or off (0) for one tensor (default: on except norms). */
+BCIR_DT_API int bcir_ext_set_tensor_weight_decay(bcir_ext_model *m, size_t idx, int enable);
 BCIR_DT_API int bcir_ext_enable_tensor_telemetry(bcir_ext_model *m, int enable);
 BCIR_DT_API int bcir_ext_get_tensor_telemetry(const bcir_ext_model *m, size_t idx,
                                               bcir_tensor_opt_telemetry *out);
