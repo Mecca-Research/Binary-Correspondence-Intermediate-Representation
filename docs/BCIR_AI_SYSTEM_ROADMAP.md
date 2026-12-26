@@ -262,6 +262,12 @@ declared configuration.
 | **ledger** | provenance and telemetry: envelopes, certificates, epochs, the data-DNA loop | the append-only ledger | everything's records | append-only writes |
 | **agent** | metaprogramming orchestration: intent → retrieve → propose → build → verify → record | an agent's stream generation (AL6) | store, infer, verify | `bounded_reasoning_search` |
 
+A ninth role, **sentinel**, is proposed (2026-12-23) beside ledger and verify. It learns each
+machine's normal telemetry, wakes on drift, snapshots and replays what it saw, and proposes tests
+and corrections that a policy decides. It owns its baselines and a frozen model, and its hot path is
+a C gate only. It starts after AIS-7 and runs off the x86 part where the stack allows
+([`kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md) §4).
+
 ### 5.2 How the roles talk: the four primitives
 
 Every channel is the IPC program's tuple `(id, generation, producer, consumer, region, ring,

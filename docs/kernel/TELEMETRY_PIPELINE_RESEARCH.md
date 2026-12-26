@@ -266,6 +266,12 @@ has a C twin) and remain strictly on the *cost/optimization* side of the two-tru
 
 Everything above is the *cost/optimization* side. The legality verdict (R1–R25) never reads telemetry.
 
+The same envelopes also feed a security consumer, the **telemetry sentinel** (SNT-0–SNT-7,
+proposed 2026-12-23). It adds SMI count, SMI time cost, RAPL, BMC thermal and uncore-traffic
+providers to the registry, baselines them only on measured clean boots, and wakes a small frozen
+model only when a fixed-cost gate sees drift. It stays on the same side of the airlock: its output
+is advice to a policy, never a legality verdict ([`BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md) §4).
+
 ## 7. Driver/kernel integration gate
 
 The implemented contracts are deliberately separated by purpose:
