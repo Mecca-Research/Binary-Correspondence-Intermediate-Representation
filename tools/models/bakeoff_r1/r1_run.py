@@ -108,6 +108,8 @@ ARMS: dict[str, dict] = {
         mpk_states=32,
     ),
     "A6P": dict(pattern=("mpk", "poisson"), kv=1, mpk_states=32),
+    # second-lookup follow-ups (2026-12-26): one attention layer in six, from the 0.8M study
+    "MWMG": dict(pattern=("mpk", "wedge", "mpk", "gqa")),
     "B0P": dict(pattern=("poisson",)),
     "K1mh11h8": dict(pattern=("mpk", "gqa"), heads=8, kv=2),
 }
