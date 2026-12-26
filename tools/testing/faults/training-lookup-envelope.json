@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "envelope"
+  ],
+  "faults": [
+    {
+      "label": "Reject a changed candidate by name",
+      "path": "training/tools/unicode/envelope.py",
+      "old": "if prior != candidate:",
+      "new": "if False:",
+      "expects": "envelope"
+    },
+    {
+      "label": "Reject forged scan counts and rankings",
+      "path": "training/tools/unicode/envelope.py",
+      "old": "if saved != expected | _outcome(result):",
+      "new": "if False:",
+      "expects": "envelope"
+    },
+    {
+      "label": "Recompute inputs before executing",
+      "path": "training/tools/unicode/envelope.py",
+      "old": "if saved[\"inputs\"] != expected[\"inputs\"] or saved[\"address\"] != expected[\"address\"]:",
+      "new": "if False:",
+      "expects": "envelope"
+    },
+    {
+      "label": "Commit to all space codes",
+      "path": "training/tools/unicode/envelope.py",
+      "old": "codes=space.codes_digest,",
+      "new": "codes=bytes(32),",
+      "expects": "envelope"
+    },
+    {
+      "label": "Read noncanonical BER through the typed decoder",
+      "path": "training/tools/unicode/envelope.py",
+      "old": "strictness=Strictness.BER",
+      "new": "strictness=Strictness.DER",
+      "expects": "envelope"
+    }
+  ]
+}

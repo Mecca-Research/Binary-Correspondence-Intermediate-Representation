@@ -7,7 +7,10 @@ never authority to run a previously selected mask.
 
 from __future__ import annotations
 
+import hashlib
 import heapq
+import re
+import sys
 from array import array
 from bisect import bisect_left
 from collections.abc import Callable
@@ -43,6 +46,7 @@ class Vector:
     provider: tuple[str, str, int]
     codes: tuple[int, ...]
     projection_generation: str | None = None
+    projection_digest: str | None = None
 
     @classmethod
     def encode(cls, provider, text):
@@ -69,6 +73,8 @@ class Space:
     generation: str
     packed: bytes = field(repr=False)
     shard_size: int = plan.MAX_PATTERNS
+    projection_digest: str | None = None
+    codes_digest: bytes = field(init=False, repr=False)
 
     def __post_init__(self):
         model, revision, dim = self.provider
@@ -83,10 +89,22 @@ class Space:
             or self.shard_size < 1
         ):
             raise PlanError("invalid embedding manifest")
+        if self.projection_digest is not None and (
+            type(self.projection_digest) is not str
+            or not re.fullmatch("[0-9a-f]{64}", self.projection_digest)
+        ):
+            raise PlanError("generation: expected a full projection digest")
         if type(self.packed) is not bytes or type(self.ids) is not tuple:
             raise PlanError("expected immutable space")
         if len(self.packed) != 2 * len(self.ids) * dim or -32768 in self.codes:
             raise PlanError("invalid Q15 set shape or code")
+        # Bind once at ingest. Replaying a protected request must never rescan denied rows.
+        raw = self.packed
+        if sys.byteorder != "little":
+            swapped = array("h", self.packed)
+            swapped.byteswap()
+            raw = swapped.tobytes()
+        object.__setattr__(self, "codes_digest", hashlib.sha256(raw).digest())
 
     @property
     def codes(self):
@@ -318,6 +336,11 @@ def _facts(index, request, pairs, selection, missing):
         request.breadth,
         missing,
         index.authority is not None,
+        all(
+            s.projection_digest == v.projection_digest
+            and (s.projection_digest is None) == (v.projection_generation is None)
+            for s, v in pairs
+        ),
     )
 
 

@@ -1134,4 +1134,6 @@ boundaries for output tokens. Use the study only with trusted inputs.
 | legality | SLM-2 structural refusals, live source scope, immutable Unicode generation, temperature-independent eligibility and pre-delivery revocation |
 | pricing | SLM-2 mask and scan costs, Q8 crossover, hot factors and the recorded plan decisions |
 | fusion | SLM-3 unsharded reference, native Q15 shard merge, two-stage cascade, integer sum, local masks, cross-boundary ties and live revocation |
+| envelope | SLM-4 canonical DER, typed BER normalization, C/Python structural parity, candidate replay across roots and fresh source checks |
+| projection | SLM-5 frozen BCIRQ8, scalar Q15 parity, independent builds, runtime and framework boundaries |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

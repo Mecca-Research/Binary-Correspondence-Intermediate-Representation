@@ -1113,8 +1113,8 @@
     {
       "expects": "records-der",
       "label": "read BER by default",
-      "new": "strictness: Strictness = Strictness.BER",
-      "old": "strictness: Strictness = Strictness.DER",
+      "new": "def decode_records(raw: bytes, *, strictness: Strictness = Strictness.BER)",
+      "old": "def decode_records(raw: bytes, *, strictness: Strictness = Strictness.DER)",
       "path": "bcir/asn1/unicode_record.py"
     },
     {
