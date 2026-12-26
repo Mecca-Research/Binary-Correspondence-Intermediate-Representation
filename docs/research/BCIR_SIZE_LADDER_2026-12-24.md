@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-26 05:17 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
+Status at 2026-12-26 06:47 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
 answer at 0.8M. A6, the Triad and the Poisson-kernel arms are running at 0.8M and 4.4M, and stage 2 (the
 three-way mix at 13.3M) resumes after them. Tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
@@ -231,6 +231,23 @@ so the cache shape matches. It runs at 4.4M on recall (R1, lr 5e-4, 3 seeds) and
 on seed 101 then 3 seeds) beside K1's pick, K1mh11h8 (8 heads, 2 groups, 6.10 MiB). B0 and MH11 rows come
 from stage 1. This engine has no cached-decode path; the reference decode timer in the next two sections gives ratios between arms.
 
+**A6 verdict (4.4M, 3 seeds on recall and language, 2026-12-26):** A6 keeps MPK's recall at a quarter of
+B0's decode memory, but it does not hold B0's language score.
+
+- Recall (R1, 6 layers): kv1 100%, kv2 75.3%, kv4 52.4%, MQAR-16 19.5%, ordering 100%, kv1 at 1,024
+  tokens 100%. That is MH11's level (74.4%, 53.0%, 19.5%) and well above B0 (50.6%, 26.7%, 7.5%). The
+  other platform's long kv1 loss for MPK hybrids (A6 3.1% at its 4-layer size) does not show here at 6
+  layers.
+- Language (L1, lr 2e-3 chosen on seed 101): dev 1.4508 ± 0.0065 BPB against B0's 1.4231 ± 0.0037
+  (+0.028) and MH11's 1.4372 ± 0.0063 (+0.014); test 1.889 against B0's 1.793 (+0.096) and MH11's 1.866.
+  The gap to B0 is more than 4 times the seed spread, so it fails the "BPB within noise" rule. The other
+  platform's run agrees on the direction (A6 2.886 vs A1 2.863 dev BPB there).
+- Cost: 6.19 MiB of 4K decode memory (B0 24.0, MH11 12.1), and in the reference timer 561 tok/s at 4K
+  against B0's 277. Training ran at about 8,100 tok/s against B0's 13,200 here (MPK's slot scan is the
+  extra work).
+
+So A6 is the cheapest way here to buy MPK's recall, at about 0.03 dev BPB of language. The wedge
+(WG11, dev 1.4085 at 12.0 MiB) remains the language leader at this size.
 
 
 ### R0
@@ -254,7 +271,7 @@ from stage 1. This engine has no cached-decode path; the reference decode timer 
 | arm | lr | seeds | non-emb | dev BPB | test BPB | test BCIR docs | test GPT Data | tok/s | 4K state MiB |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
 | A6 | 0.001 | 101 | 4,418,020 | 1.4690 | 1.8982 | 1.9519 | 1.8921 | 8643 | 6.193 |
-| A6 | 0.002 | 101 | 4,418,020 | 1.4582 | 1.8936 | 1.9398 | 1.8884 | 8597 | 6.193 |
+| A6 | 0.002 | 101,202,303 | 4,418,020 | 1.4508 ± 0.0065 | 1.8892 ± 0.0038 | 1.9277 ± 0.0108 | 1.8848 ± 0.0031 | 8125 ± 410 | 6.193 |
 | A6 | 0.004 | 101 | 4,418,020 | 1.4637 | 1.8985 | 1.9378 | 1.8940 | 8659 | 6.193 |
 | K1mh11h8 | 0.001 | 101 | 4,402,600 | 1.4697 | 1.9057 | 1.9544 | 1.9001 | 9297 | 6.1 |
 
@@ -341,6 +358,20 @@ at 1e-3 one of three still had not (74% mean). Swapping Poisson in for softmax i
 well above softmax (70.8% vs 51.7%) but loses kv1 at 1,024 tokens (7.4% vs 35.3%) and MQAR-16 (3.5% vs
 5.2%). Our reading: the kernel's largest weight ratio is bounded, ((1 + r) / (1 - r))^4 for radius r,
 where softmax logits are not, so a match is diluted as the context fills with more tokens.
+
+kv1 by context length (training used 256 tokens), mean of 3 seeds (B0: 2 of its seed files at this rate):
+
+| arm | 128 | 256 | 512 | 1,024 |
+|---|---:|---:|---:|---:|
+| B0 (softmax) | 46.8 | 48.7 | 45.9 | 31.9 |
+| B0P (Poisson) | 69.8 | 70.8 | 34.8 | 7.4 |
+| A6 | 64.5 | 65.4 | 64.7 | 30.9 |
+| A6P | 52.1 | 52.5 | 40.2 | 10.0 |
+| A6WT (Triad) | 55.1 | 54.9 | 48.1 | 35.2 |
+| A6WP (Poisson Triad) | 61.5 | 62.2 | 55.5 | 43.7 |
+
+Softmax holds kv1 out to twice the training length; Poisson loses half of it there, which fits the bounded
+weight ratio. In the Triad, MPK and the wedge carry the long range, so its Poisson twin keeps it.
 
 | arm | layers | key-value groups | 4K decode state MiB (FP32) | tok/s, 4K, one thread |
 |---|---|---:|---:|---:|
