@@ -1,6 +1,6 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-26 10:27 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
+Status at 2026-12-26 11:32 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
 answer at 0.8M. A6, the Triad and the Poisson-kernel arms are running at 0.8M and 4.4M, and stage 2 (the
 three-way mix at 13.3M) resumes after them. Tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
@@ -267,6 +267,7 @@ So A6 is the cheapest way here to buy MPK's recall, at about 0.03 dev BPB of lan
 | A6 | 0.0005 | 101,202,303 | 4,418,020 | 1.063 ± 0.074 | 100.0 | 75.3 ± 0.7 | 52.4 ± 0.5 | 19.5 ± 0.2 | 36.8 ± 0.9 | 24.7 ± 1.4 | 100.0 | 99.9 ± 0.1 | 100.0 | 6.3 ± 0.0 | 86.1 ± 6.3 | 11702 ± 1186 |
 | A6WP | 0.0005 | 101,202,303 | 4,438,944 | 1.173 ± 0.089 | 100.0 | 74.9 ± 0.3 | 53.4 ± 0.6 | 13.5 ± 0.4 | 14.6 ± 0.5 | 25.1 ± 1.1 | 100.0 | 99.8 ± 0.2 | 100.0 | 6.6 ± 0.2 | 66.2 ± 3.1 | 10925 ± 1779 |
 | A6WT | 0.0005 | 101,202,303 | 4,438,936 | 1.095 ± 0.073 | 100.0 | 74.9 ± 0.7 | 53.5 ± 0.2 | 15.9 ± 1.3 | 34.4 ± 0.5 | 25.3 ± 0.8 | 100.0 | 99.9 ± 0.1 | 76.6 ± 40.5 | 6.3 ± 0.0 | 74.0 ± 4.3 | 15763 ± 442 |
+| MWMG | 0.0005 | 101,202,303 | 4,414,436 | 1.079 ± 0.064 | 100.0 | 80.2 ± 5.2 | 55.8 ± 3.0 | 16.2 ± 0.2 | 37.2 ± 1.3 | 32.4 ± 4.0 | 100.0 ± 0.0 | 100.0 ± 0.0 | 65.3 ± 29.8 | 6.3 ± 0.1 | 78.9 ± 13.9 | 20155 ± 307 |
 
 ### L1 (test BPB at the end; dev BPB chose the rate)
 
