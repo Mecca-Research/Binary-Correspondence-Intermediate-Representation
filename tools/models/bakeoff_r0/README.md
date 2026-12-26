@@ -17,7 +17,9 @@ then every `recall/eval/` set up to T = 1,024 scored with the weights fixed.
 | `r0b-2026-12-23/` | R0b summary (`r0b_results.md`, `r0b_summary.json`), per-arm tok/s and the B1 diagnostic records |
 
 `r0_run.py` also saves each run's weights and tensor layout (`ARM_sSEED.weights`, `.layout.json`) beside its JSON,
-and `--gate-bias-init X` starts every G1 gate bias at X instead of 0 (diagnostic).
+and `--gate-bias-init X` starts every G1 gate bias at X instead of 0 (diagnostic). `--mpk-chain uniform`
+fixes every MPK transition kernel at 1/S and freezes it (learning rate x 1e-9; the MPK chain ablation). MPK design and
+pilot results: `docs/research/BCIR_MPK_MIXER_PILOT_2026-12-24.md`.
 
 Arms (layer layouts as in the Haswell study engine; the fourth layer of each hybrid is its attention layer):
 
@@ -37,6 +39,9 @@ Arms (layer layouts as in the Haswell study engine; the fourth layer of each hyb
 | H2n, H2nr21, H2nr11 | 3:1, 2:1, 1:1 as above | no gate (R0b) |
 | A2 | GQA x 2 | ff 832; control for the 1:1 hybrid's attention layers (R0b) |
 | B1q, B1g | GQA x 4 | B1 with QK-norm only / gate only (R0b B1 check) |
+| M4, M4s32 | MPK x 4 | Markov / path-integral / Kalman slot mixer, 16 or 32 states per head (MPK pilot, 2026-12-24) |
+| MH11 | (MPK, GQA) x 2 | MPK pilot 1:1, the H2nr11 layout with MPK in GDN-2's place |
+| MH11a | (GQA, MPK) x 2 | MPK pilot 1:1, attention first |
 
 Each arm's `ff` is chosen so its non-embedding parameter count is within 2% of B0's at ff 352.
 G1 Keyed-Wedge, R3 scalar-decay and W1 DeltaProduct are not built in this engine yet.

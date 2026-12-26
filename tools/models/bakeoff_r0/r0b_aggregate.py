@@ -11,6 +11,9 @@ Two rules are applied to each arm against the B0 reference at the same learning 
   arm of the day (B0), or 1.3x its speed and within 15 points on both;
 - the R0b gate from the 2026-12-20 proposal: kv1 at least 0.9x B0's and MQAR-16 within 5 points.
 
+An MPK run's chain setting (`mpk_chain`, `learned` when absent) is part of its configuration, so the
+`--mpk-chain uniform` ablation is aggregated and labelled apart from the learned chain.
+
     python3 r0b_aggregate.py RUN_DIR [RUN_DIR ...] [--speed speed.json] [--json out.json] > r0b_results.md
 """
 
@@ -37,6 +40,10 @@ LAYOUT = {
     "H2n": "3:1 GDN-2/GQA",
     "H2nr21": "2:1 GDN-2/GQA x 2 (6 layers)",
     "H2nr11": "1:1 GDN-2/GQA x 2",
+    "M4": "MPK x 4 (16 states)",
+    "M4s32": "MPK x 4 (32 states)",
+    "MH11": "1:1 MPK/GQA x 2",
+    "MH11a": "1:1 GQA/MPK x 2 (attention first)",
 }
 ORDER = list(LAYOUT)
 ATTN_LAYERS = {
@@ -52,7 +59,13 @@ ATTN_LAYERS = {
     "H2n": ("gqa", 1),
     "H2nr21": ("gqa", 2),
     "H2nr11": ("gqa", 2),
+    "M4": ("gqa", 0),
+    "M4s32": ("gqa", 0),
+    "MH11": ("gqa", 2),
+    "MH11a": ("gqa", 2),
 }
+# MPK layers and states per head: each keeps H x S x (dh + 2) values (slot means, variances, belief).
+MPK_LAYERS = {"M4": (4, 16), "M4s32": (4, 32), "MH11": (2, 16), "MH11a": (2, 16)}
 DELTA_LAYERS = {"H2": 3, "H2r21": 4, "H2r11": 2, "H1r11": 2, "H2n": 3, "H2nr21": 4, "H2nr11": 2}
 COLS = [
     ("kv1_T256", "kv1"),
@@ -69,12 +82,13 @@ COLS = [
 
 
 def state_4k_kib(arm: str) -> float:
-    """Decode state for one sequence at 4,096 tokens, FP32: KV cache plus delta-rule state."""
+    """Decode state for one sequence at 4,096 tokens, FP32: KV cache plus delta-rule or MPK state."""
     kind, n = ATTN_LAYERS[arm]
     per_tok = 2 * KV * DH if kind == "gqa" else D // 2  # NoPE MLA caches its latent (dc = d/2)
     attn = n * per_tok * 4096 * 4
     delta = DELTA_LAYERS.get(arm, 0) * H * DH * DH * 4
-    return (attn + delta) / 1024
+    n_mpk, n_s = MPK_LAYERS.get(arm, (0, 0))
+    return (attn + delta + n_mpk * H * n_s * (DH + 2) * 4) / 1024
 
 
 def ms(xs: list[float]) -> str:
@@ -101,22 +115,24 @@ def main() -> None:
             if r.get("arm") not in LAYOUT or "eval" not in r or r.get("steps", 0) < 1000:
                 continue
             gb = r.get("gate_bias_init")
-            key = (r["arm"], r["seed"], r["lr"], gb)
+            chain = r.get("mpk_chain", "learned")  # MPK chain ablation is its own configuration
+            key = (r["arm"], r["seed"], r["lr"], gb, chain)
             if key in seen:
                 continue
             seen.add(key)
-            groups[(r["arm"], r["lr"], gb)].append(r)
+            groups[(r["arm"], r["lr"], gb, chain)].append(r)
 
     def accs(runs: list[dict], col: str) -> list[float]:
         return [r["eval"][col]["acc"] for r in runs if col in r["eval"]]
 
     summary = []
-    for (arm, lr, gb), runs in sorted(
+    for (arm, lr, gb, chain), runs in sorted(
         groups.items(),
         key=lambda kv: (
             ORDER.index(kv[0][0]) if kv[0][0] in ORDER else 99,
             kv[0][1],
             kv[0][2] or 0,
+            kv[0][3],
         ),
     ):
         runs.sort(key=lambda r: r["seed"])
@@ -125,6 +141,7 @@ def main() -> None:
                 "arm": arm,
                 "lr": lr,
                 "gate_bias_init": gb,
+                "mpk_chain": chain,
                 "seeds": [r["seed"] for r in runs],
                 "ff": runs[0]["ff"],
                 "non_embed": runs[0]["non_embed_params"],
@@ -135,7 +152,11 @@ def main() -> None:
             }
         )
 
-    ref = {s["lr"]: s for s in summary if s["arm"] == "B0" and s["gate_bias_init"] is None}
+    ref = {
+        s["lr"]: s
+        for s in summary
+        if s["arm"] == "B0" and s["gate_bias_init"] is None and s["mpk_chain"] == "learned"
+    }
     b0_speed = speed.get("B0")
     for s in summary:
         b = ref.get(s["lr"])
@@ -165,7 +186,8 @@ def main() -> None:
             gb = "no gate"
         yn = {None: "ref" if s["arm"] == "B0" else "n/a", True: "keep", False: "drop"}
         print(
-            f"| {s['arm']} | {LAYOUT.get(s['arm'], s['arm'])} | {s['lr']:g} | {gb} | "
+            f"| {s['arm']}{' (chain uniform)' if s['mpk_chain'] == 'uniform' else ''} | "
+            f"{LAYOUT.get(s['arm'], s['arm'])} | {s['lr']:g} | {gb} | "
             f"{','.join(map(str, s['seeds']))} | {s['non_embed']:,} ({s['delta_pct']:+.1f}%) | {fls} | "
             + " | ".join(ms(s["acc"][c]) if s["acc"][c] else "" for c, _ in COLS)
             + f" | {yn[s['keep_rule']]} | {yn[s['r0b_gate']].replace('keep', 'pass').replace('drop', 'fail')} |"

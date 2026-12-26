@@ -28,7 +28,7 @@ static void ext_dealloc(void *ptr) {
   bcir_host_deallocate(&a, ptr);
 }
 
-uint32_t bcir_mixer_ext_abi_version(void) { return 6u; }
+uint32_t bcir_mixer_ext_abi_version(void) { return 7u; }
 
 static double now_ms(void) {
   struct timespec ts;
@@ -48,6 +48,12 @@ static inline double sigmoid_d(double x) {
 
 static size_t max_sz(size_t a, size_t b) { return a > b ? a : b; }
 
+/* MPK per-task FP64 workspace (doubles); the mixer itself is defined before the forward pass. */
+static size_t mpk_ws_per(size_t S, size_t dh, size_t C) {
+  return (C + 1u) * S * dh /* Mloc */ + 3u * S * dh /* du, dM, tmp */ + 2u * S * S /* dA, A */ +
+         12u * S + dh + 8u;
+}
+
 typedef struct layer_offsets {
   uint32_t mixer;
   uint32_t use_rope;
@@ -63,6 +69,8 @@ typedef struct layer_offsets {
   size_t ww1, ww2, bw_chan;
   /* MLA */
   size_t wq_c, wq_r, w_dkv, norm_kv, w_uk, w_uv, w_kr;
+  /* MPK (Markov / path-integral / Kalman) */
+  size_t mpk_wr, mpk_br, mpk_trans, mpk_u, mpk_qn, mpk_p0;
   /* G1 output gate */
   size_t wg1, wg2, bg;
   /* mHC (2 sublayers: mixer & MLP) */
@@ -89,6 +97,10 @@ typedef struct layer_act {
   float *cd_y;     /* [N*d] pre-o_norm recurrent output for KDA/GDN2 */
   double *dn_sprev; /* [B*H*nc*dh*dh] */
   double *dn_W;     /* [B*H*T*dh] */
+  /* MPK: observation-noise pre-activation [N*H]; FP64 alpha, pi, P histories [B*H*T*S] and
+   * chunk-start slot means [B*H*nc*S*dh] */
+  float *mpk_rpre;
+  double *mpk_alpha, *mpk_pi, *mpk_P, *mpk_Mck;
   /* MLA */
   float *q_c_raw, *q_c, *q_r, *c_raw, *c_hat, *k_c, *v_c, *k_r, *mla_p;
   /* G1 output gate */
@@ -116,6 +128,10 @@ struct bcir_ext_model {
 
   size_t gate_rank;
   size_t mhc_c;
+  size_t mpk_S;          /* MPK latent states per head */
+  size_t mpk_ws_n;       /* MPK per-task FP64 workspace (doubles) */
+  double *mpk_ws;        /* [B*H*mpk_ws_n] */
+  float *mpk_dr;         /* [N*H] MPK observation-noise pre-activation gradient */
 
   void *pool_mem;
   bcir_tensor_pool *pool;
@@ -393,7 +409,7 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       (spec->heads % spec->kvheads) != 0u ||
       spec->gate_mode > BCIR_GATE_G1_LOWRANK ||
       spec->canon_mode > BCIR_CANON_AC ||
-      spec->qk_norm > 1u || spec->online_softmax > 1u ||
+      spec->qk_norm > 1u || spec->online_softmax > 1u || spec->mpk_states > 256u ||
       (spec->mhc_streams > 1u && spec->mhc_streams != 2u && spec->mhc_streams != 4u)) {
     return NULL;
   }
@@ -427,6 +443,7 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
   if (rg > d) rg = d;
   m->gate_rank = rg;
   m->mhc_c = (m->sp.mhc_streams > 1u) ? (size_t)m->sp.mhc_streams : 1u;
+  m->mpk_S = (m->sp.mpk_states > 0u) ? (size_t)m->sp.mpk_states : 16u;
 
   if (m->sp.threads > 1u) {
     size_t psz = bcir_tensor_pool_size(m->sp.threads);
@@ -498,6 +515,19 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       snprintf(nm, sizeof(nm), "L%u.bw_chan", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, d, BCIR_ROLE_CONST_NOWD, -2.0f, &lo->bw_chan);
       snprintf(nm, sizeof(nm), "L%u.o_norm", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, dh, BCIR_ROLE_NORM, 1.0f, &lo->o_norm);
       snprintf(nm, sizeof(nm), "L%u.wo", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_OUT, 0.0f, &lo->wo);
+    } else if (lo->mixer == BCIR_MIXER_MPK) {
+      size_t S = m->mpk_S;
+      snprintf(nm, sizeof(nm), "L%u.wq", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wq);
+      snprintf(nm, sizeof(nm), "L%u.wk", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wk);
+      snprintf(nm, sizeof(nm), "L%u.wv", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wv);
+      snprintf(nm, sizeof(nm), "L%u.mpk_wr", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, H, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->mpk_wr);
+      snprintf(nm, sizeof(nm), "L%u.mpk_br", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, H, BCIR_ROLE_ZERO_NOWD, 0.0f, &lo->mpk_br);
+      snprintf(nm, sizeof(nm), "L%u.mpk_trans", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, H * S, S, BCIR_ROLE_ZERO_NOWD, 0.0f, &lo->mpk_trans);
+      snprintf(nm, sizeof(nm), "L%u.mpk_u", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, H * S, dh, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->mpk_u);
+      snprintf(nm, sizeof(nm), "L%u.mpk_qn", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, H, BCIR_ROLE_CONST_NOWD, -4.0f, &lo->mpk_qn);
+      snprintf(nm, sizeof(nm), "L%u.mpk_p0", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, H, BCIR_ROLE_CONST_NOWD, 0.5413f, &lo->mpk_p0);
+      snprintf(nm, sizeof(nm), "L%u.o_norm", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, dh, BCIR_ROLE_NORM, 1.0f, &lo->o_norm);
+      snprintf(nm, sizeof(nm), "L%u.wo", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_OUT, 0.0f, &lo->wo);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       snprintf(nm, sizeof(nm), "L%u.wq_c", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wq_c);
       if (m->sp.qk_norm) {
@@ -552,6 +582,12 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
     bcir_init_weights_c11(m->weights, m->n_params, idescs, m->n_tensors,
                           m->sp.layers, m->sp.width, m->sp.mup_d_base,
                           m->sp.seed, m->sp.init_policy, oshapes);
+    /* MPK: start each transition kernel as a sticky chain (diagonal logit 3). */
+    for (uint32_t l = 0; l < m->sp.layers; ++l) {
+      const layer_offsets *lo = &m->loff[l];
+      if (lo->mixer != BCIR_MIXER_MPK) continue;
+      for (size_t i = 0; i < H * m->mpk_S; ++i) m->weights[lo->mpk_trans + i * m->mpk_S + i % m->mpk_S] = 3.0f;
+    }
     /* Initialize mHC H_res diagonally strong so Sinkhorn-Knopp starts near identity. */
     if (m->mhc_c > 1u) {
       for (uint32_t l = 0; l < m->sp.layers; ++l) {
@@ -590,7 +626,7 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
 
   /* Allocate activations & track memory honestly. */
   size_t N = B * T, act_b = 0u, prob_b = 0u, kv_per_tok = 0u, rec_b = 0u;
-  int has_dn = 0, has_cdelta = 0, has_gdn2 = 0, has_mla = 0, has_mla_rope = 0, has_soft = 0;
+  int has_dn = 0, has_cdelta = 0, has_gdn2 = 0, has_mla = 0, has_mla_rope = 0, has_soft = 0, has_mpk = 0;
   for (uint32_t l = 0; l < m->sp.layers; ++l) {
     layer_act *a = &m->acts[l];
     uint32_t mx = m->loff[l].mixer;
@@ -700,6 +736,20 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       }
       prob_b += (B * H * nc * dh * dh + B * H * T * dh) * sizeof(double);
       rec_b += H * dh * dh * sizeof(double);
+    } else if (mx == BCIR_MIXER_MPK) {
+      has_mpk = 1;
+      size_t S = m->mpk_S, C = m->sp.delta_chunk, nc = (T + C - 1u) / C;
+      a->q = (float *)bcir_aligned_calloc64(N * d, 4u); a->k = (float *)bcir_aligned_calloc64(N * d, 4u);
+      a->v = (float *)bcir_aligned_calloc64(N * d, 4u);
+      a->cd_y = (float *)bcir_aligned_calloc64(N * d, 4u);
+      a->mpk_rpre = (float *)bcir_aligned_calloc64(N * H, 4u);
+      a->mpk_alpha = (double *)bcir_aligned_calloc64(B * H * T * S, sizeof(double));
+      a->mpk_pi = (double *)bcir_aligned_calloc64(B * H * T * S, sizeof(double));
+      a->mpk_P = (double *)bcir_aligned_calloc64(B * H * T * S, sizeof(double));
+      a->mpk_Mck = (double *)bcir_aligned_calloc64(B * H * nc * S * dh, sizeof(double));
+      act_b += (4u * N * d + N * H) * 4u;
+      prob_b += (3u * B * H * T * S + B * H * nc * S * dh) * sizeof(double);
+      rec_b += H * S * (dh + 2u) * sizeof(double); /* slot means, variances, belief */
     } else if (mx == BCIR_MIXER_MLA) {
       has_mla = 1; has_soft = 1;
       a->q_c = (float *)bcir_aligned_calloc64(N * d, 4u);
@@ -805,6 +855,12 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       m->d_w = (float *)bcir_aligned_calloc64(N * d, 4u);
       scr_b += 2u * N * d * 4u;
     }
+  }
+  if (has_mpk) {
+    m->mpk_ws_n = mpk_ws_per(m->mpk_S, dh, m->sp.delta_chunk);
+    m->mpk_ws = (double *)bcir_aligned_calloc64(B * H * m->mpk_ws_n, sizeof(double));
+    m->mpk_dr = (float *)bcir_aligned_calloc64(N * H, 4u);
+    scr_b += B * H * m->mpk_ws_n * sizeof(double) + N * H * 4u;
   }
   if (has_mla) {
     m->d_qc = (float *)bcir_aligned_calloc64(N * d, 4u);
@@ -917,6 +973,8 @@ void bcir_ext_destroy(bcir_ext_model *m) {
     bcir_aligned_free64(a->w_mid); bcir_aligned_free64(a->w_pre); bcir_aligned_free64(a->write);
     bcir_aligned_free64(a->cd_y);
     bcir_aligned_free64(a->dn_sprev); bcir_aligned_free64(a->dn_W);
+    bcir_aligned_free64(a->mpk_rpre); bcir_aligned_free64(a->mpk_alpha); bcir_aligned_free64(a->mpk_pi);
+    bcir_aligned_free64(a->mpk_P); bcir_aligned_free64(a->mpk_Mck);
     bcir_aligned_free64(a->q_c_raw); bcir_aligned_free64(a->q_c); bcir_aligned_free64(a->q_r);
     bcir_aligned_free64(a->c_raw); bcir_aligned_free64(a->c_hat);
     bcir_aligned_free64(a->k_c); bcir_aligned_free64(a->v_c); bcir_aligned_free64(a->k_r); bcir_aligned_free64(a->mla_p);
@@ -959,6 +1017,7 @@ void bcir_ext_destroy(bcir_ext_model *m) {
   bcir_aligned_free64(m->mla_yf); bcir_aligned_free64(m->mla_dqf); bcir_aligned_free64(m->mla_dkf);
   bcir_aligned_free64(m->mla_dvf); bcir_aligned_free64(m->ce_row_loss);
   bcir_aligned_free64(m->scan_max); bcir_aligned_free64(m->scan_bad);
+  bcir_aligned_free64(m->mpk_ws); bcir_aligned_free64(m->mpk_dr);
   ext_dealloc(m);
 }
 
@@ -2991,6 +3050,247 @@ static void ext_scan(bcir_ext_model *m, const float *x, size_t n, int *bad, doub
   }
 }
 
+/* ==================== MPK: Markov / path-integral / Kalman slot mixer ====================
+ * One task per (batch, head). Each head carries S discrete latent states. Per state s it keeps a
+ * Kalman mean M(s) in R^dh and a scalar variance P(s); the head also carries a belief alpha over
+ * the S states.
+ *
+ *   A       = row-softmax(Theta_h)                 learned S x S Markov transition kernel
+ *   pi_t    = A^T alpha_{t-1}                      Chapman-Kolmogorov prediction (alpha_0 uniform)
+ *   phi_t   = (k_t . u_j) / sqrt(dh)               emission potential = minus the local action
+ *   alpha_t = pi_t (.) exp(phi_t) / Z_t            forward algorithm: the normalized Euclidean
+ *                                                  path integral sum_paths exp(-S[path]) ending in j
+ *   R_t     = softplus(w_r . x_t + b_r) + 1e-4      token observation noise (scalar per head)
+ *   Pb      = P_{t-1}(j) + Q,  Q = softplus(q_h)    Kalman predict (random-walk slot)
+ *   K_j     = alpha_t(j) Pb / (alpha_t(j) Pb + R_t) Kalman gain; the assignment alpha scales the
+ *                                                  observation precision of slot j
+ *   M_t(j)  = M_{t-1}(j) + K_j (v_t - M_{t-1}(j))  Kalman update of the slot mean
+ *   P_t(j)  = (1 - K_j) Pb                          posterior variance
+ *   y_t     = sum_j softmax_j(q_t . u_j / sqrt(dh)) M_t(j)
+ *
+ * P_0 = softplus(p0_h). All arithmetic is FP64. The forward stores alpha, pi and P per step and the
+ * slot means at every chunk start; the backward replays one chunk of means at a time and runs the
+ * exact reverse-mode recursion. Parameter gradients go to per-task buffers and are reduced on the
+ * caller in task order, so 1T and NT are bit-identical. */
+#define MPK_R_EPS 1e-4
+
+static inline double mpk_softplus(double x) { return x > 30.0 ? x : log1p(exp(x)); }
+
+
+typedef struct mpk_ctx {
+  size_t B, T, H, dh, S, C, nc, d;
+  const float *q, *k, *v, *rpre;          /* [N*d] x3, [N*H] */
+  const float *trans, *u, *qn, *p0, *br;  /* layer weights */
+  float *y;                               /* [N*d] */
+  double *alpha, *pi, *P, *Mck;           /* [BH*T*S] x3, [BH*nc*S*dh] */
+  double *ws;
+  size_t ws_n;
+  /* backward */
+  const float *dy;                        /* [N*d] */
+  float *dq, *dk, *dv, *dr;               /* [N*d] x3, [N*H] */
+} mpk_ctx;
+
+static void mpk_transition(size_t S, const float *th, double *A) {
+  for (size_t i = 0; i < S; ++i) {
+    double mx = -INFINITY, z = 0.0;
+    for (size_t j = 0; j < S; ++j) if ((double)th[i * S + j] > mx) mx = (double)th[i * S + j];
+    for (size_t j = 0; j < S; ++j) { A[i * S + j] = exp((double)th[i * S + j] - mx); z += A[i * S + j]; }
+    for (size_t j = 0; j < S; ++j) A[i * S + j] /= z;
+  }
+}
+
+static void mpk_read(size_t S, size_t dh, double sc, const float *qt, const float *u, const double *M,
+                     double *w, double *y) {
+  double mx = -INFINITY, z = 0.0;
+  for (size_t j = 0; j < S; ++j) {
+    double l = 0.0;
+    for (size_t c = 0; c < dh; ++c) l += (double)qt[c] * (double)u[j * dh + c];
+    w[j] = l * sc;
+    if (w[j] > mx) mx = w[j];
+  }
+  for (size_t j = 0; j < S; ++j) { w[j] = exp(w[j] - mx); z += w[j]; }
+  for (size_t j = 0; j < S; ++j) w[j] /= z;
+  for (size_t c = 0; c < dh; ++c) y[c] = 0.0;
+  for (size_t j = 0; j < S; ++j)
+    for (size_t c = 0; c < dh; ++c) y[c] += w[j] * M[j * dh + c];
+}
+
+/* One step of the filter: alpha_prev -> (pi, alpha), (M, P) updated in place. */
+static void mpk_step(size_t S, size_t dh, double sc, const double *A, const double *alpha_prev,
+                     const float *kt, const float *vt, const float *u, double R, double Q,
+                     double *pi, double *alpha, double *M, double *P) {
+  double mx = -INFINITY, z = 0.0;
+  for (size_t j = 0; j < S; ++j) {
+    double s = 0.0;
+    for (size_t i = 0; i < S; ++i) s += alpha_prev[i] * A[i * S + j];
+    pi[j] = s;
+    double ph = 0.0;
+    for (size_t c = 0; c < dh; ++c) ph += (double)kt[c] * (double)u[j * dh + c];
+    alpha[j] = ph * sc;
+    if (alpha[j] > mx) mx = alpha[j];
+  }
+  for (size_t j = 0; j < S; ++j) { alpha[j] = pi[j] * exp(alpha[j] - mx); z += alpha[j]; }
+  for (size_t j = 0; j < S; ++j) alpha[j] /= z;
+  for (size_t j = 0; j < S; ++j) {
+    double Pb = P[j] + Q, num = alpha[j] * Pb, K = num / (num + R);
+    double *Mj = M + j * dh;
+    for (size_t c = 0; c < dh; ++c) Mj[c] += K * ((double)vt[c] - Mj[c]);
+    P[j] = (1.0 - K) * Pb;
+  }
+}
+
+static void mpk_fwd_worker(void *vctx, size_t task) {
+  mpk_ctx *c = (mpk_ctx *)vctx;
+  size_t T = c->T, H = c->H, dh = c->dh, S = c->S, C = c->C, d = c->d;
+  size_t b = task / H, h = task % H;
+  double sc = 1.0 / sqrt((double)dh);
+  double *ws = c->ws + task * c->ws_n;
+  double *A = ws, *M = A + S * S, *Pv = M + S * dh, *al0 = Pv + S, *wr = al0 + S, *yv = wr + S;
+  const float *u = c->u + h * S * dh;
+  mpk_transition(S, c->trans + h * S * S, A);
+  double Q = mpk_softplus((double)c->qn[h]), P0 = mpk_softplus((double)c->p0[h]);
+  for (size_t j = 0; j < S; ++j) { al0[j] = 1.0 / (double)S; Pv[j] = P0; }
+  memset(M, 0, S * dh * sizeof(double));
+  double *hal = c->alpha + task * T * S, *hpi = c->pi + task * T * S, *hP = c->P + task * T * S;
+  for (size_t t = 0; t < T; ++t) {
+    if (t % C == 0u) memcpy(c->Mck + (task * c->nc + t / C) * S * dh, M, S * dh * sizeof(double));
+    size_t row = b * T + t;
+    const float *kt = c->k + row * d + h * dh, *vt = c->v + row * d + h * dh, *qt = c->q + row * d + h * dh;
+    double R = mpk_softplus((double)c->rpre[row * H + h] + (double)c->br[h]) + MPK_R_EPS;
+    const double *ap = t ? hal + (t - 1u) * S : al0;
+    mpk_step(S, dh, sc, A, ap, kt, vt, u, R, Q, hpi + t * S, hal + t * S, M, Pv);
+    memcpy(hP + t * S, Pv, S * sizeof(double));
+    mpk_read(S, dh, sc, qt, u, M, wr, yv);
+    float *yt = c->y + row * d + h * dh;
+    for (size_t e = 0; e < dh; ++e) yt[e] = (float)yv[e];
+  }
+}
+
+static void mpk_bwd_worker(void *vctx, size_t task) {
+  mpk_ctx *c = (mpk_ctx *)vctx;
+  size_t T = c->T, H = c->H, dh = c->dh, S = c->S, C = c->C, d = c->d, nc = c->nc;
+  size_t b = task / H, h = task % H;
+  double sc = 1.0 / sqrt((double)dh);
+  double *ws = c->ws + task * c->ws_n;
+  /* Outputs first, at fixed offsets the caller reduces: dTheta [S*S], du [S*dh], [dq_raw, dp0_raw]. */
+  double *dA = ws, *du = dA + S * S, *scal = du + S * dh;
+  double *A = scal + 8u, *Mloc = A + S * S, *dM = Mloc + (C + 1u) * S * dh, *tmp = dM + S * dh;
+  double *dP = tmp + S * dh, *dal = dP + S, *dpi = dal + S, *w = dpi + S, *dw = w + S, *P0v = dw + S;
+  double *al0 = P0v + S, *yv = al0 + S;
+  const float *u = c->u + h * S * dh;
+  mpk_transition(S, c->trans + h * S * S, A);
+  double qn = (double)c->qn[h], p0 = (double)c->p0[h];
+  double Q = mpk_softplus(qn), P0 = mpk_softplus(p0);
+  memset(dA, 0, S * S * sizeof(double));
+  memset(dM, 0, S * dh * sizeof(double));
+  memset(du, 0, S * dh * sizeof(double));
+  for (size_t j = 0; j < S; ++j) { dP[j] = 0.0; dal[j] = 0.0; P0v[j] = P0; al0[j] = 1.0 / (double)S; }
+  double dQ = 0.0;
+  const double *hal = c->alpha + task * T * S, *hpi = c->pi + task * T * S, *hP = c->P + task * T * S;
+  for (size_t ci = nc; ci-- > 0u;) {
+    size_t t0 = ci * C, t1 = (t0 + C < T) ? t0 + C : T;
+    /* Replay the slot means across the chunk (same arithmetic as mpk_step's update). */
+    memcpy(Mloc, c->Mck + (task * nc + ci) * S * dh, S * dh * sizeof(double));
+    for (size_t t = t0; t < t1; ++t) {
+      size_t row = b * T + t;
+      const float *vt = c->v + row * d + h * dh;
+      double R = mpk_softplus((double)c->rpre[row * H + h] + (double)c->br[h]) + MPK_R_EPS;
+      const double *Pp = t ? hP + (t - 1u) * S : P0v, *al = hal + t * S;
+      const double *Mi = Mloc + (t - t0) * S * dh;
+      double *Mo = Mloc + (t - t0 + 1u) * S * dh;
+      for (size_t j = 0; j < S; ++j) {
+        double Pb = Pp[j] + Q, num = al[j] * Pb, K = num / (num + R);
+        for (size_t e = 0; e < dh; ++e) Mo[j * dh + e] = Mi[j * dh + e] + K * ((double)vt[e] - Mi[j * dh + e]);
+      }
+    }
+    for (size_t t = t1; t-- > t0;) {
+      size_t row = b * T + t;
+      const float *kt = c->k + row * d + h * dh, *vt = c->v + row * d + h * dh, *qt = c->q + row * d + h * dh;
+      const float *dyt = c->dy + row * d + h * dh;
+      float *dqt = c->dq + row * d + h * dh, *dkt = c->dk + row * d + h * dh, *dvt = c->dv + row * d + h * dh;
+      const double *Mprev = Mloc + (t - t0) * S * dh, *Mcur = Mloc + (t - t0 + 1u) * S * dh;
+      const double *al = hal + t * S, *pi = hpi + t * S;
+      const double *Pp = t ? hP + (t - 1u) * S : P0v;
+      const double *alp = t ? hal + (t - 1u) * S : al0;
+      double rz = (double)c->rpre[row * H + h] + (double)c->br[h];
+      double R = mpk_softplus(rz) + MPK_R_EPS;
+      /* read: y = sum_j w_j Mcur_j */
+      mpk_read(S, dh, sc, qt, u, Mcur, w, yv);
+      double sdw = 0.0;
+      for (size_t j = 0; j < S; ++j) {
+        double s = 0.0;
+        for (size_t e = 0; e < dh; ++e) {
+          s += (double)dyt[e] * Mcur[j * dh + e];
+          dM[j * dh + e] += w[j] * (double)dyt[e];
+        }
+        dw[j] = s;
+        sdw += w[j] * s;
+      }
+      for (size_t e = 0; e < dh; ++e) tmp[e] = 0.0;
+      for (size_t j = 0; j < S; ++j) {
+        double dl = w[j] * (dw[j] - sdw) * sc;
+        for (size_t e = 0; e < dh; ++e) {
+          tmp[e] += dl * (double)u[j * dh + e];
+          du[j * dh + e] += dl * (double)qt[e];
+        }
+      }
+      for (size_t e = 0; e < dh; ++e) dqt[e] = (float)tmp[e];
+      /* Kalman update backward */
+      double dR = 0.0;
+      for (size_t e = 0; e < dh; ++e) tmp[e] = 0.0;
+      for (size_t j = 0; j < S; ++j) {
+        double Pb = Pp[j] + Q, num = al[j] * Pb, den = num + R, K = num / den, den2 = den * den;
+        double dK = -dP[j] * Pb;
+        for (size_t e = 0; e < dh; ++e) {
+          dK += dM[j * dh + e] * ((double)vt[e] - Mprev[j * dh + e]);
+          tmp[e] += K * dM[j * dh + e];
+          dM[j * dh + e] *= (1.0 - K);
+        }
+        double dPb = dP[j] * (1.0 - K) + dK * al[j] * R / den2;
+        dal[j] += dK * Pb * R / den2;
+        dR -= dK * num / den2;
+        dP[j] = dPb;
+        dQ += dPb;
+      }
+      for (size_t e = 0; e < dh; ++e) dvt[e] = (float)tmp[e];
+      c->dr[row * H + h] = (float)(dR * sigmoid_d(rz));
+      /* normalization + emission backward */
+      double g = 0.0;
+      for (size_t j = 0; j < S; ++j) g += al[j] * dal[j];
+      for (size_t e = 0; e < dh; ++e) tmp[e] = 0.0;
+      for (size_t j = 0; j < S; ++j) {
+        double gj = al[j] * (dal[j] - g);
+        dpi[j] = gj / pi[j];
+        double dph = gj * sc;
+        for (size_t e = 0; e < dh; ++e) {
+          tmp[e] += dph * (double)u[j * dh + e];
+          du[j * dh + e] += dph * (double)kt[e];
+        }
+      }
+      for (size_t e = 0; e < dh; ++e) dkt[e] = (float)tmp[e];
+      /* transition backward: pi_j = sum_i alp_i A_ij */
+      for (size_t i = 0; i < S; ++i) {
+        double s = 0.0;
+        for (size_t j = 0; j < S; ++j) {
+          s += A[i * S + j] * dpi[j];
+          dA[i * S + j] += alp[i] * dpi[j];
+        }
+        dal[i] = s;
+      }
+    }
+  }
+  /* Theta gradient through the row softmax, in place of dA. */
+  for (size_t i = 0; i < S; ++i) {
+    double s = 0.0;
+    for (size_t j = 0; j < S; ++j) s += A[i * S + j] * dA[i * S + j];
+    for (size_t j = 0; j < S; ++j) dA[i * S + j] = A[i * S + j] * (dA[i * S + j] - s);
+  }
+  double dP0 = 0.0;
+  for (size_t j = 0; j < S; ++j) dP0 += dP[j];
+  scal[0] = dQ * sigmoid_d(qn);
+  scal[1] = dP0 * sigmoid_d(p0);
+}
+
 static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint32_t active_time) {
   size_t B = m->sp.batch, T = active_time, N = B * T, d = m->sp.width, H = m->sp.heads;
   size_t KH = m->sp.kvheads, dh = d / H, kvd = KH * dh, ff = m->sp.ff, V = m->sp.vocab;
@@ -3152,6 +3452,18 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
         if (mo[i] > m->tel.max_wy_offdiag) m->tel.max_wy_offdiag = mo[i];
         m->tel.fp64_wy_solves += wc[i];
       }
+      ext_rms_fwd(m, N * H, dh, a->cd_y, W + lo->o_norm, a->ctx_raw);
+    } else if (lo->mixer == BCIR_MIXER_MPK) {
+      ext_linear_fwd(m, 1, N, d, d, a->n1, W + lo->wq, a->q);
+      ext_linear_fwd(m, 1, N, d, d, a->n1, W + lo->wk, a->k);
+      ext_linear_fwd(m, 1, N, d, d, a->n1, W + lo->wv, a->v);
+      ext_linear_fwd(m, 1, N, d, H, a->n1, W + lo->mpk_wr, a->mpk_rpre);
+      size_t S = m->mpk_S, C = m->sp.delta_chunk, nc = (T + C - 1u) / C;
+      mpk_ctx pc = { B, T, H, dh, S, C, nc, d, a->q, a->k, a->v, a->mpk_rpre,
+                     W + lo->mpk_trans, W + lo->mpk_u, W + lo->mpk_qn, W + lo->mpk_p0, W + lo->mpk_br,
+                     a->cd_y, a->mpk_alpha, a->mpk_pi, a->mpk_P, a->mpk_Mck, m->mpk_ws, m->mpk_ws_n,
+                     NULL, NULL, NULL, NULL, NULL };
+      bcir_tensor_pool_run(m->pool, mpk_fwd_worker, &pc, B * H);
       ext_rms_fwd(m, N * H, dh, a->cd_y, W + lo->o_norm, a->ctx_raw);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       float *qct = m->sp.qk_norm ? a->q_c_raw : a->q_c;
@@ -3727,6 +4039,44 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
         ext_linear_bwd_grad(m, 1, N, rg, d, a->w_mid, W + lo->ww2, m->d_w, m->d_mid, lo->ww2, 0.0f, accumulate);
         ext_linear_bwd_grad(m, 1, N, d, rg, a->n1, W + lo->ww1, m->d_mid, m->d_n, lo->ww1, 1.0f, accumulate);
       }
+    } else if (lo->mixer == BCIR_MIXER_MPK) {
+      ext_rms_bwd_grad(m, N * H, dh, a->cd_y, W + lo->o_norm, m->d_ctx, m->d_ctx, lo->o_norm, 0, accumulate);
+      size_t S = m->mpk_S, C = m->sp.delta_chunk, nc = (T + C - 1u) / C;
+      mpk_ctx pc = { B, T, H, dh, S, C, nc, d, a->q, a->k, a->v, a->mpk_rpre,
+                     W + lo->mpk_trans, W + lo->mpk_u, W + lo->mpk_qn, W + lo->mpk_p0, W + lo->mpk_br,
+                     NULL, a->mpk_alpha, a->mpk_pi, a->mpk_P, a->mpk_Mck, m->mpk_ws, m->mpk_ws_n,
+                     m->d_ctx, m->d_q, m->d_k, m->d_v, m->mpk_dr };
+      bcir_tensor_pool_run(m->pool, mpk_bwd_worker, &pc, B * H);
+      /* Reduce the per-task parameter gradients in task order (bit-identical for any thread count). */
+      {
+        float *gt = ext_grad_target(m, lo->mpk_trans, H * S * S);
+        for (size_t bh = 0; bh < B * H; ++bh) {
+          const double *src = m->mpk_ws + bh * m->mpk_ws_n;
+          float *dst = gt + (bh % H) * S * S;
+          for (size_t i = 0; i < S * S; ++i) dst[i] = (float)((double)dst[i] + src[i]);
+        }
+        ext_grad_commit(m, lo->mpk_trans, H * S * S, accumulate);
+        float *gu = ext_grad_target(m, lo->mpk_u, H * S * dh);
+        for (size_t bh = 0; bh < B * H; ++bh) {
+          const double *src = m->mpk_ws + bh * m->mpk_ws_n + S * S;
+          float *dst = gu + (bh % H) * S * dh;
+          for (size_t i = 0; i < S * dh; ++i) dst[i] = (float)((double)dst[i] + src[i]);
+        }
+        ext_grad_commit(m, lo->mpk_u, H * S * dh, accumulate);
+        float *gq = ext_grad_target(m, lo->mpk_qn, H);
+        for (size_t bh = 0; bh < B * H; ++bh)
+          gq[bh % H] = (float)((double)gq[bh % H] + m->mpk_ws[bh * m->mpk_ws_n + S * S + S * dh]);
+        ext_grad_commit(m, lo->mpk_qn, H, accumulate);
+        float *gp = ext_grad_target(m, lo->mpk_p0, H);
+        for (size_t bh = 0; bh < B * H; ++bh)
+          gp[bh % H] = (float)((double)gp[bh % H] + m->mpk_ws[bh * m->mpk_ws_n + S * S + S * dh + 1u]);
+        ext_grad_commit(m, lo->mpk_p0, H, accumulate);
+      }
+      ext_bias_bwd_grad(m, N, H, m->mpk_dr, lo->mpk_br, accumulate);
+      ext_linear_bwd_grad(m, 1, N, d, d, a->n1, W + lo->wq, m->d_q, m->d_n, lo->wq, 0.0f, accumulate);
+      ext_linear_bwd_grad(m, 1, N, d, d, a->n1, W + lo->wk, m->d_k, m->d_n, lo->wk, 1.0f, accumulate);
+      ext_linear_bwd_grad(m, 1, N, d, d, a->n1, W + lo->wv, m->d_v, m->d_n, lo->wv, 1.0f, accumulate);
+      ext_linear_bwd_grad(m, 1, N, d, H, a->n1, W + lo->mpk_wr, m->mpk_dr, m->d_n, lo->mpk_wr, 1.0f, accumulate);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       if (ext_att16_on(m)) {
         if (!lo->use_rope) {

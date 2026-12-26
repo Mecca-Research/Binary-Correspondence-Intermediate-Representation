@@ -13,6 +13,10 @@
  *                              kv_norm, absorbed decode equivalence, optional online softmax)
  *   - BCIR_MIXER_GDN2     (5): Gated DeltaNet-2 (arXiv:2605.22791v2; channel-wise Diag(alpha)
  *                              + decoupled channel-wise erase b_t & write w_t, FP64 WY + exact AD)
+ *   - BCIR_MIXER_MPK      (6): Markov / path-integral / Kalman slot memory (experimental, 2026-12-24):
+ *                              per head S latent states with a learned transition kernel, a forward
+ *                              (discrete Euclidean path-integral) belief, and one Kalman-filtered
+ *                              mean + variance per state; O(H*S*dh) decode state, FP64 exact AD
  *
  * Orthogonal architectural upgrades (default 0 for full backward compatibility):
  *   - gate_mode      (0=off, 1=headwise G1 SDPA sigmoid gate, 2=elementwise low-rank G1; arXiv:2505.06708)
@@ -48,7 +52,8 @@ enum {
   BCIR_MIXER_KDA      = 3,
   BCIR_MIXER_MLA      = 4,
   BCIR_MIXER_GDN2     = 5,
-  BCIR_MIXER_KIND_COUNT = 6
+  BCIR_MIXER_MPK      = 6,
+  BCIR_MIXER_KIND_COUNT = 7
 };
 
 enum {
@@ -63,7 +68,7 @@ enum {
   BCIR_CANON_AC  = 2
 };
 
-BCIR_DT_API uint32_t bcir_mixer_ext_abi_version(void); /* returns 6 */
+BCIR_DT_API uint32_t bcir_mixer_ext_abi_version(void); /* returns 7: ABI 6 plus bcir_ext_spec.mpk_states */
 
 typedef struct bcir_ext_spec {
   uint32_t vocab, width, heads, kvheads, layers, ff, batch, time, tied;
@@ -86,6 +91,7 @@ typedef struct bcir_ext_spec {
   uint32_t mhc_streams;    /* 0/1 = off, 2 or 4 = Sinkhorn-Knopp Birkhoff streams */
   uint32_t online_softmax; /* 0 = O(T^2) materialized, 1 = TRAIN-OPT-5 O(T) LSE tiled */
   uint32_t gate_rank;      /* 0 = default max(16, dh) bottleneck for KDA/GDN2/G1_LOWRANK */
+  uint32_t mpk_states;     /* MPK latent states per head; 0 = 16, at most 256 */
 } bcir_ext_spec;
 
 typedef struct bcir_ext_mem_stats {

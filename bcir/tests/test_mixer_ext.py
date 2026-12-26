@@ -51,7 +51,7 @@ def test_abi6_verifiers_and_identities():
     if lib_path is None:
         return
     lib = NativeMixerExt.load_library(lib_path)
-    assert lib.bcir_mixer_ext_abi_version() == 6
+    assert lib.bcir_mixer_ext_abi_version() == 7
 
     d = ct.c_double(1.0)
     assert lib.bcir_deltanet_verify_wy_vs_recurrent(2, 16, 2, 8, 4, ct.byref(d)) == 0
@@ -517,3 +517,46 @@ def test_recall_set_reader_maps_unscored_targets():
             pass
         else:
             raise AssertionError("a truncated recall set was accepted")
+
+
+def test_mpk_mixer_trains_with_constant_decode_state():
+    """MPK (Markov / path-integral / Kalman slots) beside GQA: learns, matches across threads, and
+    reports a decode state that does not grow with the context."""
+    lib_path = _get_lib()
+    if lib_path is None:
+        return
+    base = dict(
+        vocab=24,
+        width=32,
+        heads=4,
+        kvheads=2,
+        layers=2,
+        ff=48,
+        batch=2,
+        time=16,
+        layer_mixers=("mpk", "gqa"),
+        mpk_states=6,
+        delta_chunk=8,
+    )
+    one_t, one_g = _synth_data(2 * 16, 24, seed=909)
+    toks, tgts = one_t * 6, one_g * 6  # the same batch six times, so the loss must fall
+    opt = OptimizerConfig(lr=1e-2)
+    losses = {}
+    for threads in (1, 3):
+        spec = MixerExtSpec(**base, threads=threads)
+        with NativeMixerExt(lib_path, spec, PrecisionPolicy()) as model:
+            names = [t["name"] for t in model.tensor_layout()]
+            assert "L0.mpk_trans" in names and "L0.mpk_u" in names and "L1.wq" in names
+            ms = model.mem_stats()
+            assert ms["infer_rec_state_bytes"] == 4 * 6 * (8 + 2) * 8
+            ev = model.train_steps(toks, tgts, steps=6, opt=opt)
+            losses[threads] = [e["loss"] for e in ev]
+    assert losses[1] == losses[3]
+    assert all(math.isfinite(x) for x in losses[1])
+    assert losses[1][-1] < losses[1][0]
+    try:
+        MixerExtSpec(**{**base, "mpk_states": 300}).to_c()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("mpk_states above 256 was accepted")
