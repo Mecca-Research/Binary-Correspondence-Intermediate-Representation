@@ -40,6 +40,7 @@ _UNITS = (
 )
 
 EXT_MAX_LAYERS = 64
+MIXER_EXT_ABI = 8  # bcir_mixer_ext_abi_version(): 6 + mpk_states (7) + wedge_rank (8)
 EXT_IGNORE = 0xFFFFFFFF
 
 MIXER_KINDS: dict[str, int] = {
@@ -504,6 +505,14 @@ def _bind_lib(lib: ct.CDLL) -> None:
     lib.bcir_ext_configure_kahan.restype = ct.c_int
     lib.bcir_ext_enable_kahan_tensor.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_int]
     lib.bcir_ext_enable_kahan_tensor.restype = ct.c_int
+    lib.bcir_ext_set_input_features.argtypes = [
+        ct.c_void_p,
+        ct.POINTER(ct.c_float),
+        ct.c_size_t,
+    ]
+    lib.bcir_ext_set_input_features.restype = ct.c_int
+    lib.bcir_ext_set_tensor_weight_decay.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_int]
+    lib.bcir_ext_set_tensor_weight_decay.restype = ct.c_int
     lib.bcir_ext_set_tensor_lr_mult.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_double]
     lib.bcir_ext_set_tensor_lr_mult.restype = ct.c_int
     lib.bcir_ext_enable_tensor_telemetry.argtypes = [ct.c_void_p, ct.c_int]
@@ -631,8 +640,10 @@ class NativeMixerExt:
         self.spec = spec
         self.policy = policy or PrecisionPolicy()
         self.lib = self.load_library(library)
-        if self.lib.bcir_mixer_ext_abi_version() != 6:
-            raise RuntimeError("expected BCIR MIXER-EXT ABI version 6")
+        # ABI 8 = ABI 6 plus the appended bcir_ext_spec.mpk_states and wedge_rank; a library of another ABI
+        # would read a spec of another size, so it is refused.
+        if self.lib.bcir_mixer_ext_abi_version() != MIXER_EXT_ABI:
+            raise RuntimeError(f"expected BCIR MIXER-EXT ABI version {MIXER_EXT_ABI}")
         c_spec = spec.to_c()
         c_pol = self.policy.to_c()
         self._handle = self.lib.bcir_ext_create(ct.byref(c_spec), ct.byref(c_pol))
@@ -707,6 +718,28 @@ class NativeMixerExt:
         rc = self.lib.bcir_ext_enable_kahan_tensor(self._handle, int(idx), 1 if enable else 0)
         if rc != 0:
             raise ValueError(f"bcir_ext_enable_kahan_tensor failed with status {rc}")
+
+    def set_input_features(self, rows: bytes | None) -> None:
+        """Fixed vocab x width FP32 rows (little-endian bytes) added to each token's input embedding.
+
+        The rows get no gradient and no optimizer state; ``None`` switches them off.
+        """
+        if rows is None:
+            rc = self.lib.bcir_ext_set_input_features(self._handle, None, 0)
+        else:
+            n = self.spec.vocab * self.spec.width
+            if len(rows) != 4 * n:
+                raise ValueError(f"expected {4 * n} bytes of FP32 rows, got {len(rows)}")
+            buf = (ct.c_float * n).from_buffer_copy(rows)
+            rc = self.lib.bcir_ext_set_input_features(self._handle, buf, n)
+        if rc != 0:
+            raise ValueError(f"bcir_ext_set_input_features failed with status {rc}")
+
+    def set_tensor_weight_decay(self, idx: int, enable: bool) -> None:
+        """Turn AdamW's decoupled weight decay on or off for tensor ``idx`` (see tensor_layout)."""
+        rc = self.lib.bcir_ext_set_tensor_weight_decay(self._handle, int(idx), 1 if enable else 0)
+        if rc != 0:
+            raise ValueError(f"bcir_ext_set_tensor_weight_decay failed with status {rc}")
 
     def set_tensor_lr_mult(self, idx: int, lr_mult: float) -> None:
         rc = self.lib.bcir_ext_set_tensor_lr_mult(self._handle, int(idx), float(lr_mult))
@@ -811,7 +844,7 @@ class NativeMixerExt:
         bin_path = json_path.parent / f"{gen_prefix}.bin"
         meta: dict[str, object] = {
             "schema": _CKPT_SCHEMA,
-            "abi_version": 6,
+            "abi_version": MIXER_EXT_ABI,
             "generation": gen,
             "step": int(step),
             "n_params": self.n_params,
