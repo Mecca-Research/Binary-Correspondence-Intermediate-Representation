@@ -158,6 +158,10 @@ python3 training/tools/slm/run.py --modular ../Modular-AI generate \
   --arm unicode --seed 101 --prompt "A compiler can " --tokens 32
 ```
 
-The next database build remains **SLM-2**. Bind the approved source mask
-before pricing and compare exact lookup, shuffled rows and no lookup on
-a fixed checkpoint. The present measurements cover none of those operations.
+[SLM-2](../unicode/LOOKUP.md) binds the approved source mask before pricing.
+[SLM-3](../unicode/LOOKUP.md#exact-shard-fusion) checks exact fusion.
+**SLM-4** is next for DER replay. The [training review](SLM3_EVIDENCE.md)
+sets the paired MPK/GQA tests. Compare exact lookup, shuffled rows and
+no lookup on a fixed checkpoint after the replay gate. Keep four-layer GQA
+as the recall reference. The [staged transfer follow-up](H2_STAGED.md)
+isolates category loss and input zeroing without retrieval.

@@ -1131,4 +1131,7 @@ boundaries for output tokens. Use the study only with trusted inputs.
 | segment-pins | Closed inventory, rehashed malformed ranges and vectors, version checks and atomic reproduction |
 | segment | Default grapheme and word vectors at every scalar and byte split, final flush and installed data parity |
 | slm-1 | Experimental scalar BPE and DER features, all admitted blocks, raw origins, strict refusals and receipt replay. The model study is separate from conformance. |
+| legality | SLM-2 structural refusals, live source scope, immutable Unicode generation, temperature-independent eligibility and pre-delivery revocation |
+| pricing | SLM-2 mask and scan costs, Q8 crossover, hot factors and the recorded plan decisions |
+| fusion | SLM-3 unsharded reference, native Q15 shard merge, two-stage cascade, integer sum, local masks, cross-boundary ties and live revocation |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

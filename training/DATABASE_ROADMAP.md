@@ -26,7 +26,11 @@ revision and binds derived rows to an immutable catalog. See the
 | Model | Local network checkpoints, adapters and learning inputs | Model, approved input revisions and run |
 | Verification | Evidence behind a decision, simulation or test | Pins, verdict and replay record |
 
-Only the source lifecycle, access decisions and catalog binding land here.
+The foundation provides source lifecycle, access decisions and catalog
+binding. [SLM-2](tools/unicode/LOOKUP.md) now consumes these receipts and
+rechecks access for ranked queries. [SLM-3](tools/unicode/LOOKUP.md#exact-shard-fusion)
+applies the same grants across shards and both fusion passes. SLM-4 is
+next for DER replay with fresh authorization.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

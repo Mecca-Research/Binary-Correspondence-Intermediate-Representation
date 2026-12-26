@@ -13,7 +13,7 @@ objectives are the cost vector's own axes. Choosing between the exact Q15 scan, 
 C kernel and the lossy Q8 view is the same shape of decision, over the same twelve
 axes, one of which is `accuracy`.
 
-**Legality is decided before cost, and never from a measurement.** The four rules
+**Legality is decided before cost, and never from a measurement.** The rules
 below are structural properties of a plan, checked the way the verifier's R-laws
 are checked: a plan that fails one is not a more expensive plan, it is not a plan.
 In particular no amount of speed makes the Q8 view legal for a request that asked
@@ -64,7 +64,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from bcir.kbcir.cost import DIMS, CostVector  # noqa: E402  (path set above)
+from bcir.kbcir.cost import DIMS, CostVector, Theta  # noqa: E402  (path set above)
 
 import catalog as catalog_module  # noqa: E402
 
@@ -983,11 +983,90 @@ class Plan:
 
 # -- legality ---------------------------------------------------------------
 #
-# Four rules, checked before any cost is computed, each a structural property of
-# the plan rather than a measurement of it. The names are the vocabulary an
-# explanation uses, so a refusal is always attributable to one rule.
+# Ordinary searches supply the four common facts. SLM-2 adds six structural
+# checks at the row join. Keep this order in TRAINING_LANGREF §7.1.
+LEGALITY_RULES = (
+    "exactness",
+    "availability",
+    "coverage",
+    "materialization",
+    "binding",
+    "space",
+    "generation",
+    "bounds",
+    "fanout",
+    "engine",
+)
+MAX_PATTERNS = 65536
+MAX_DIMENSION = 4096
+MAX_TOP_K = 1024
+MAX_Q8_VALUES = 1 << 26
+CASCADE_FANOUT_B = 8  # Track 1 recipe, pinned in TRAINING_LANGREF §7.1
 
-LEGALITY_RULES = ("exactness", "availability", "coverage", "materialization")
+
+@dataclass(frozen=True)
+class Scan:
+    """A physical scan after clipping k to the local candidate count."""
+
+    rows: int
+    admitted: int
+    dim: int
+    k: int
+    masked: bool
+
+
+@dataclass(frozen=True)
+class LookupFacts:
+    """Structural facts only. A provider stamp is (model, revision, dimension)."""
+
+    ids: tuple[str, ...]
+    corpus: str
+    sets: tuple[tuple[tuple[str, ...], str], ...]
+    providers: tuple[tuple[tuple, tuple], ...]
+    generations: tuple[str, ...]
+    scans: tuple[Scan, ...]
+    k: int
+    valid_codes: bool
+    fusion: str | None
+    breadth: int
+    missing_columns: tuple[str, ...]
+    protected: bool
+
+
+def _lookup_refusals(backend, rows_total, admitted, facts):
+    if len(facts.ids) != rows_total or any(
+        ids != facts.ids or digest != facts.corpus for ids, digest in facts.sets
+    ):
+        yield "binding: embedding ids or corpus differ from the catalog"
+    if any(actual != expected for actual, expected in facts.providers):
+        yield "space: query provider differs from the manifest model, revision or dimension"
+    if (
+        not facts.generations
+        or any(type(pin) is not str or pin != facts.generations[0] for pin in facts.generations)
+        or not re.fullmatch("[0-9a-f]{64}", facts.generations[0])
+    ):
+        yield "generation: lookup requires one full catalog, engine, set and projection digest"
+    if (
+        facts.k < 1
+        or not facts.valid_codes
+        or any(
+            not 1 <= s.dim <= MAX_DIMENSION
+            or not 1 <= s.rows <= MAX_PATTERNS
+            or not 0 <= s.admitted <= s.rows
+            or (s.admitted and not 1 <= s.k <= min(MAX_TOP_K, s.rows))
+            or (backend == "q8" and max(rows_total, s.rows) * s.dim > MAX_Q8_VALUES)
+            for s in facts.scans
+        )
+    ):
+        yield "bounds: invalid Q15 shape, code, shard or kernel call size"
+    if facts.fusion == "sum" and backend in ("native", "both") and admitted > MAX_TOP_K:
+        yield "fanout: native sum requires every eligible distance"
+    elif facts.fusion == "cascade" and facts.breadth * facts.k > MAX_TOP_K:
+        yield "fanout: cascade exceeds the first pass result limit"
+    if facts.missing_columns:
+        yield "engine: missing stored columns " + ", ".join(facts.missing_columns)
+    elif backend == "q8" and (facts.protected or facts.fusion is not None):
+        yield "engine: an unmasked Q8 view cannot provide protected or fused Q15 scores"
 
 
 def legality(
@@ -999,6 +1078,7 @@ def legality(
     rows_total: int,
     materialize: str,
     want_text: bool,
+    lookup: LookupFacts | None = None,
 ) -> tuple[str, ...]:
     """Every rule this plan breaks, in rule order. Empty means legal."""
     refusals = []
@@ -1018,10 +1098,43 @@ def legality(
         refusals.append(
             "materialization: the request wants no text and this plan reads every row's"
         )
+    if lookup is not None:
+        refusals.extend(_lookup_refusals(plan_backend, rows_total, selection.admitted, lookup))
     return tuple(refusals)
 
 
 # -- pricing ----------------------------------------------------------------
+
+
+# Modeled increments at 100% pressure, in Q8. Other axes retain 1.0.
+# One rounding per axis. A zero charge stays zero at every temperature.
+THETA_FACTORS = (
+    ("compute", "thermal", 128),
+    ("compute", "power", 64),
+    ("memory", "mem_pressure", 128),
+    ("memory", "contention", 64),
+)
+
+
+def theta_factor(theta: Theta) -> tuple[int, ...]:
+    if not isinstance(theta, Theta) or any(
+        type(p) is not int or not 0 <= p <= 100
+        for p in (
+            theta.thermal,
+            theta.power,
+            theta.mem_pressure,
+            theta.contention,
+            theta.noise,
+            theta.wear,
+            theta.utilization,
+            theta.voltage,
+        )
+    ):
+        raise PlanError("expected integral Theta pressures in 0..100")
+    delta = dict.fromkeys(DIMS, 0)
+    for axis, pressure, increment in THETA_FACTORS:
+        delta[axis] += getattr(theta, pressure) * increment
+    return tuple(256 + delta[axis] // 100 for axis in DIMS)
 
 
 def price(
@@ -1036,6 +1149,7 @@ def price(
     files_touched: int,
     model: CostModel = DEFAULT_MODEL,
     derived_cached: bool = False,
+    scans: tuple[Scan, ...] | None = None,
 ) -> CostVector:
     """The twelve-axis cost of running this plan once, in modeled units.
 
@@ -1044,13 +1158,14 @@ def price(
     are zero here and are left zero rather than invented: an axis with a fabricated
     number is worse than an axis with none, because it will be minimized against.
     """
-    scanned = selection.admitted
-    # `bcir_ai_q8_rows_dot_f64` is a rows-dot, not a top-k: it takes no eligibility
-    # mask, so a q8 plan scores every row whatever the predicate admitted and filters
-    # afterwards. Pricing it as though the predicate narrowed its scan would make the
-    # planner prefer it for exactly the queries where it helps least.
-    scan_rows = rows_total if backend == "q8" else scanned
-    kmacs = max(0, (scan_rows * dim + 1023) // 1024)
+    # The original chunk search builds or reads a derived column. Lookup
+    # reads packed Q15 codes directly. Each shard rounds its own kmac count.
+    packed = scans is not None
+    if scans is None:
+        scans = (Scan(rows_total, selection.admitted, dim, top_k, selection.rows is not None),)
+    scanned = sum(s.admitted for s in scans)
+    products = [(s.rows if backend == "q8" else s.admitted) * s.dim for s in scans]
+    kmacs = sum((n + 1023) // 1024 for n in products)
 
     per_kmac = {
         "reference": model.ns_per_kmac_reference,
@@ -1066,12 +1181,12 @@ def price(
     # asked rather than assumed -- the same shape as `kernel_cached` above, and for
     # the same reason: a price that ignores an artifact the caller already has is a
     # price for work that will not happen.
-    if backend in ("reference", "both"):
+    if not packed and backend in ("reference", "both"):
         compute += rows_total * (
             model.ns_per_row_derived_stored if derived_cached else model.ns_per_row_derived
         )
     if backend == "q8":
-        compute += rows_total * model.ns_per_row_q8_quantize
+        compute += sum(s.rows for s in scans) * model.ns_per_row_q8_quantize
 
     if materialize == "full":
         compute += rows_total * model.ns_per_row_full_scan
@@ -1082,13 +1197,12 @@ def price(
     else:
         memory_bytes = 0
 
-    memory_bytes += scan_rows * dim * 2  # the codes the scan actually reads
-    if selection.rows is not None:
-        memory_bytes += rows_total  # the eligibility mask, one byte per row
+    memory_bytes += sum(products) * 2
+    memory_bytes += sum(s.rows for s in scans if s.masked)
 
     compile_units = (
         (model.ns_load_cached_kernel if kernel_cached else model.ns_compile_kernel)
-        if backend in COMPILED_BACKENDS
+        if scans and backend in COMPILED_BACKENDS
         else 0
     )
     accuracy = 0 if backend in EXACT_BACKENDS else top_k * model.accuracy_penalty_per_result
@@ -1187,7 +1301,12 @@ def choose(plans, objective: Objective) -> Plan:
 
 
 def explain(
-    plans, chosen: Plan, objective: Objective, *, selection: Selection, requested: bool = False
+    plans,
+    chosen: Plan | None,
+    objective: Objective,
+    *,
+    selection: Selection,
+    requested: bool = False,
 ) -> str:
     """EXPLAIN: what was considered, what it would cost, and why this one won.
 
@@ -1204,7 +1323,9 @@ def explain(
     lines = [
         f"EXPLAIN  objective={objective.name.lower()} (minimize {objective.value})",
     ]
-    if selection.predicates:
+    if selection.rows is not None and not selection.predicates:
+        lines.append(f"  WHERE (admission mask) -- {selection.admitted} row(s)")
+    elif selection.predicates:
         terms = " AND ".join(str(predicate) for predicate in selection.predicates)
         exactness = "exact" if selection.estimate_exact else "bound"
         lines.append(
@@ -1247,6 +1368,9 @@ def explain(
             )
         elif would is not None:
             lines.append("  requested by --backend, and it is what this objective would choose")
+    if chosen is None:
+        lines.append("  no legal plan")
+        return "\n".join(lines)
     nonzero = {name: value for name, value in chosen.cost.as_dict().items() if value}
     lines.append(
         ("  requested" if requested else "  chosen")

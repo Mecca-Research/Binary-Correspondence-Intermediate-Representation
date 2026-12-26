@@ -4714,6 +4714,11 @@ def _run(report: Report, search, catalog_module, plan, generations, args) -> int
     )
     report.run("durability", check_durability, report, catalog_module, generations, args.chunks)
     report.run("S18", check_plan_baseline, report, catalog)
+    from unicode import lookup_checks
+
+    report.run(
+        "SLM-2", lookup_checks.database, catalog, search.EmbeddingSet(args.embedding_set), native_ok
+    )
     check_sources(report, catalog)
 
     if args.require_native and report.skips:
