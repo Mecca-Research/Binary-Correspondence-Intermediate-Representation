@@ -1,0 +1,13 @@
+group,kernel,isa,threads,ws_bytes,param,unit,median,lo,hi,load1
+# group disk begin load1=1.10 port_probe_gflops=172.2
+disk,seq_write_direct,virtio,1,2147483648,bs1M,GB/s,1.49421,1.49421,1.49421,1.10
+disk,seq_read_direct,virtio,1,2147483648,bs4096,GB/s,0.0806531,0.08013,0.0899872,1.08
+disk,seq_read_direct,virtio,1,2147483648,bs65536,GB/s,0.697399,0.660899,0.788911,1.07
+disk,seq_read_direct,virtio,1,2147483648,bs1048576,GB/s,1.69471,1.64655,1.73333,1.06
+disk,seq_read_direct,virtio,1,2147483648,bs8388608,GB/s,2.57839,2.39704,2.63877,1.06
+disk,seq_read_direct,virtio,1,2147483648,bs67108864,GB/s,2.36276,2.23943,2.47861,1.06
+disk,rand_read_4k_direct,virtio,1,2147483648,qd1,kIOPS,15.0735,13.9977,15.4748,1.06
+disk,rand_read_4k_direct,virtio,1,2147483648,qd1,us/op(per thread),66.3414,64.6213,71.4401,1.06
+disk,rand_read_4k_direct,virtio,4,2147483648,qd4,kIOPS,41.0737,40.6218,42.2393,1.06
+disk,rand_read_4k_direct,virtio,4,2147483648,qd4,us/op(per thread),97.3859,94.6986,98.4692,1.06
+# group disk end port_probe_gflops=163.0 load1=1.06 busy=5.7% steal=0.16% (all cpus, includes this bench)
