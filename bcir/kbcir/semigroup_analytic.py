@@ -744,16 +744,16 @@ def poisson_spherical_attention(
     keys: Sequence[Sequence[float]],
     values: Sequence[Sequence[float]],
     radius: float,
-    power: int = 4,
+    exponent: int = 4,
 ) -> list[float]:
     """Zero-exp causal spherical-ball harmonic Poisson kernel attention (default p=4 on B^8).
 
-    Unnormalized weights are u_j = ((1 - r)^2 / (1 + r^2 - 2*r*<q_hat, k_hat_j>))^power,
-    matching the C11 A6W_Poisson_Kernel mixer (power=4) where common (1 - r^2)/(1 - r)^(2*power)
-    factors cancel under causal normalization.
+    Unnormalized weights are u_j = ((1 - r)^2 / (1 + r^2 - 2*r*<q_hat, k_hat_j>))^exponent,
+    matching the C11 A6W_Poisson_Kernel mixer (exponent 4) where common
+    (1 - r^2)/(1 - r)^(2*exponent) factors cancel under causal normalization.
     """
-    if not (0.0 < radius < 1.0) or power <= 0 or not keys or len(keys) != len(values):
-        raise SemigroupAnalyticError("Invalid radius, power, or empty/mismatched keys/values")
+    if not (0.0 < radius < 1.0) or exponent <= 0 or not keys or len(keys) != len(values):
+        raise SemigroupAnalyticError("Invalid radius, exponent, or empty/mismatched keys/values")
     q_inv = 1.0 / math.sqrt(sum(v * v for v in q) + 1e-6)
     qh = [v * q_inv for v in q]
     a_r = 1.0 + radius * radius
@@ -765,7 +765,7 @@ def poisson_spherical_attention(
         cos_sim = sum(qh[c] * k[c] * k_inv for c in range(len(q)))
         den = max(a_r - b_r * cos_sim, 1e-6)
         s = omr2 / den
-        weights.append(s**power)
+        weights.append(s**exponent)
     z = sum(weights)
     d_v = len(values[0])
     return [sum(weights[j] * values[j][c] for j in range(len(values))) / z for c in range(d_v)]

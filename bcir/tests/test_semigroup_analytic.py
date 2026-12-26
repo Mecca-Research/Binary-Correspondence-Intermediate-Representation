@@ -257,7 +257,7 @@ def test_m5_dht_involutory_and_poisson_semigroup_attention():
         w_a = (1.0 - r * r) / (den_a**pwr)
         w_o = (1.0 - r * r) / (den_o**pwr)
         expected = w_a / (w_a + w_o)
-        got = poisson_spherical_attention(q2, k2, v2, radius=r, power=pwr)[0]
+        got = poisson_spherical_attention(q2, k2, v2, radius=r, exponent=pwr)[0]
         assert abs(got - expected) < 1e-12
 
     with _raises(SemigroupAnalyticError):
