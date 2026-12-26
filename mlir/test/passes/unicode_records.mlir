@@ -98,9 +98,91 @@ bcir.asn1.module @BCIR_Unicode attributes {
   }
   bcir.asn1.type @UnicodeRecords attributes { kind = "sequence_of", element = @UnicodeCharacterRecord, size_low = 1 : i64, size_high = 4096 : i64 } {
   }
+  bcir.asn1.type @Digest attributes { kind = "primitive", universal = 4 : i64, size_low = 32 : i64, size_high = 32 : i64 } {
+  }
+  bcir.asn1.type @QueryCodes attributes { kind = "primitive", universal = 4 : i64, size_low = 2 : i64, size_high = 8192 : i64 } {
+  }
+  bcir.asn1.type @ScoreBytes attributes { kind = "primitive", universal = 4 : i64, size_low = 8 : i64, size_high = 8 : i64 } {
+  }
+  bcir.asn1.type @Charge attributes { kind = "primitive", universal = 2 : i64, constraint_low = 0 : i64, constraint_high = 9223372036854775807 : i64 } {
+  }
+  bcir.asn1.type @Pressures attributes { kind = "sequence_of", element = @U8, size_low = 8 : i64, size_high = 8 : i64 } {
+  }
+  bcir.asn1.type @Axes attributes { kind = "sequence_of", element = @Charge, size_low = 12 : i64, size_high = 12 : i64 } {
+  }
+  bcir.asn1.type @Labels attributes { kind = "sequence_of", element = @Label, size_low = 0 : i64, size_high = 128 : i64 } {
+  }
+  bcir.asn1.type @QuerySpace attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "name", type = @Label, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "model", type = @Label, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "revision", type = @Label, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "dimension", type = @U16, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "shard", type = @U32, tag = 4 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "codes", type = @Digest, tag = 5 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "query", type = @QueryCodes, tag = 6 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "projection", type = @Digest, tag = 7 : i64, tagging = #bcir.asn1_tagging<implicit>, optional }
+  }
+  bcir.asn1.type @QuerySpaces attributes { kind = "sequence_of", element = @QuerySpace, size_low = 1 : i64, size_high = 2 : i64 } {
+  }
+  bcir.asn1.type @LookupInputs attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "version", type = @U8, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "generation", type = @Digest, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "engine", type = @Digest, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "catalog", type = @Digest, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "rowIds", type = @Digest, tag = 4 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "mask", type = @Digest, tag = 5 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "admitted", type = @U32, tag = 6 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "receipt", type = @Digest, tag = 7 : i64, tagging = #bcir.asn1_tagging<implicit>, optional }
+    bcir.asn1.component { name = "spaces", type = @QuerySpaces, tag = 8 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "terms", type = @Labels, tag = 9 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "k", type = @U32, tag = 10 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "fusion", type = @Label, tag = 11 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "breadth", type = @U32, tag = 12 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "text", type = @Flag, tag = 13 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "objective", type = @Label, tag = 14 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "pressures", type = @Pressures, tag = 15 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "available", type = @Labels, tag = 16 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "cached", type = @Flag, tag = 17 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "pricing", type = @Digest, tag = 18 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
+  bcir.asn1.type @Candidate attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "backend", type = @Label, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "legal", type = @Flag, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "refusals", type = @Labels, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "cost", type = @Axes, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
+  bcir.asn1.type @Candidates attributes { kind = "sequence_of", element = @Candidate, size_low = 4 : i64, size_high = 4 : i64 } {
+  }
+  bcir.asn1.type @LookupScan attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "rows", type = @U32, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "eligible", type = @U32, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "dimension", type = @U16, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "k", type = @U16, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "masked", type = @Flag, tag = 4 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
+  bcir.asn1.type @LookupScans attributes { kind = "sequence_of", element = @LookupScan, size_low = 0 : i64, size_high = 8192 : i64 } {
+  }
+  bcir.asn1.type @RankedRow attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "row", type = @U32, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "score", type = @ScoreBytes, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
+  bcir.asn1.type @Ranking attributes { kind = "sequence_of", element = @RankedRow, size_low = 0 : i64, size_high = 1024 : i64 } {
+  }
+  bcir.asn1.type @LookupEnvelope attributes { kind = "sequence" } {
+    bcir.asn1.component { name = "inputs", type = @LookupInputs, tag = 0 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "address", type = @Digest, tag = 1 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "candidates", type = @Candidates, tag = 2 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "selected", type = @Label, tag = 3 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "scans", type = @LookupScans, tag = 4 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "realized", type = @Axes, tag = 5 : i64, tagging = #bcir.asn1_tagging<implicit> }
+    bcir.asn1.component { name = "matches", type = @Ranking, tag = 6 : i64, tagging = #bcir.asn1_tagging<implicit> }
+  }
   bcir.asn1.encode @emit_records { type = @UnicodeRecords, rules = #bcir.asn1_rules<der> }
   bcir.asn1.decode @accept_records { type = @UnicodeRecords, rules = #bcir.asn1_rules<ber> }
   bcir.asn1.projection @unicode_projection { type = @UnicodeRecords, native = "unicode_character", additive }
+  bcir.asn1.encode @emit_lookup { type = @LookupEnvelope, rules = #bcir.asn1_rules<der> }
+  bcir.asn1.decode @accept_lookup { type = @LookupEnvelope, rules = #bcir.asn1_rules<ber> }
+  bcir.asn1.projection @lookup_projection { type = @LookupEnvelope, native = "lookup", additive }
 }
 
 // CHECK: bcir.asn1.module @BCIR_Unicode
@@ -109,4 +191,8 @@ bcir.asn1.module @BCIR_Unicode attributes {
 // CHECK: bcir.asn1.encode @emit_records
 // CHECK: bcir.asn1.decode @accept_records
 // CHECK: bcir.asn1.projection @unicode_projection
+// CHECK-SAME: additive
+// CHECK: bcir.asn1.encode @emit_lookup
+// CHECK: bcir.asn1.decode @accept_lookup
+// CHECK: bcir.asn1.projection @lookup_projection
 // CHECK-SAME: additive

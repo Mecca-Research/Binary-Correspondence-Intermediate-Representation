@@ -108,6 +108,73 @@ RECORD = Sequence(
     "UnicodeCharacterRecord",
 )
 _TABLE = SequenceOf(RECORD, ROOT, Size(ValueRange(1, MAX_RECORDS)))
+# Append-only. Older UnicodeRecords retain their tags, encodings and constraints.
+_Digest = Primitive(Universal.OCTET_STRING, "Digest", Size(ValueRange(32, 32)))
+_QueryCodes = Primitive(Universal.OCTET_STRING, "QueryCodes", Size(ValueRange(2, 8192)))
+_ScoreBytes = Primitive(Universal.OCTET_STRING, "ScoreBytes", Size(ValueRange(8, 8)))
+_Charge = _int("Charge", 2**63 - 1)
+_Pressures = SequenceOf(_U8, "Pressures", Size(ValueRange(8, 8)))
+_Axes = SequenceOf(_Charge, "Axes", Size(ValueRange(12, 12)))
+_Labels = SequenceOf(_TEXT, "Labels", Size(ValueRange(0, 128)))
+_QuerySpace = _sequence(
+    "QuerySpace",
+    ("name", _TEXT),
+    ("model", _TEXT),
+    ("revision", _TEXT),
+    ("dimension", _U16),
+    ("shard", _U32),
+    ("codes", _Digest),
+    ("query", _QueryCodes),
+    ("projection", _Digest, True),
+)
+_QuerySpaces = SequenceOf(_QuerySpace, "QuerySpaces", Size(ValueRange(1, 2)))
+_LookupInputs = _sequence(
+    "LookupInputs",
+    ("version", _U8),
+    ("generation", _Digest),
+    ("engine", _Digest),
+    ("catalog", _Digest),
+    ("rowIds", _Digest),
+    ("mask", _Digest),
+    ("admitted", _U32),
+    ("receipt", _Digest, True),
+    ("spaces", _QuerySpaces),
+    ("terms", _Labels),
+    ("k", _U32),
+    ("fusion", _TEXT),
+    ("breadth", _U32),
+    ("text", _FLAG),
+    ("objective", _TEXT),
+    ("pressures", _Pressures),
+    ("available", _Labels),
+    ("cached", _FLAG),
+    ("pricing", _Digest),
+)
+_Candidate = _sequence(
+    "Candidate", ("backend", _TEXT), ("legal", _FLAG), ("refusals", _Labels), ("cost", _Axes)
+)
+_Candidates = SequenceOf(_Candidate, "Candidates", Size(ValueRange(4, 4)))
+_LookupScan = _sequence(
+    "LookupScan",
+    ("rows", _U32),
+    ("eligible", _U32),
+    ("dimension", _U16),
+    ("k", _U16),
+    ("masked", _FLAG),
+)
+_LookupScans = SequenceOf(_LookupScan, "LookupScans", Size(ValueRange(0, 8192)))
+_RankedRow = _sequence("RankedRow", ("row", _U32), ("score", _ScoreBytes))
+_Ranking = SequenceOf(_RankedRow, "Ranking", Size(ValueRange(0, 1024)))
+_LookupEnvelope = _sequence(
+    "LookupEnvelope",
+    ("inputs", _LookupInputs),
+    ("address", _Digest),
+    ("candidates", _Candidates),
+    ("selected", _TEXT),
+    ("scans", _LookupScans),
+    ("realized", _Axes),
+    ("matches", _Ranking),
+)
 MODULE = Module(
     "BCIR-Unicode",
     UNICODE_MODULE_OID,
@@ -143,6 +210,23 @@ MODULE = Module(
             _CASE,
             RECORD,
             _TABLE,
+            _Digest,
+            _QueryCodes,
+            _ScoreBytes,
+            _Charge,
+            _Pressures,
+            _Axes,
+            _Labels,
+            _QuerySpace,
+            _QuerySpaces,
+            _LookupInputs,
+            _Candidate,
+            _Candidates,
+            _LookupScan,
+            _LookupScans,
+            _RankedRow,
+            _Ranking,
+            _LookupEnvelope,
         )
     },
 )
@@ -176,6 +260,9 @@ def _check(kind, value):
     elif kind.universal == Universal.BOOLEAN:
         if type(value) is not bool:
             raise Asn1Error("invalid Boolean")
+    elif kind.universal == Universal.OCTET_STRING:
+        if type(value) is not bytes or not kind.constraint.permits(value):
+            raise Asn1Error(f"{kind.name}: expected bounded bytes")
     elif (kind is _TEXT and not isinstance(value, str)) or not kind.constraint.permits(value):
         raise Asn1Error(f"{kind.name}: out of range")
     elif kind is _POINT and 0xD800 <= value <= 0xDFFF:
@@ -243,3 +330,37 @@ def load_records(path: Path, *, records_sha256: str) -> list[dict]:
     if len(raw) > MAX_BYTES or hashlib.sha256(raw).hexdigest() != records_sha256:
         raise Asn1Error("wrong Unicode record digest or length")
     return decode_records(raw)
+
+
+# SLM-4. Wire validation is intentionally independent of service policy.
+LOOKUP_ROOT = "LookupEnvelope"
+
+
+def lookup_address(inputs: dict) -> bytes:
+    _check(_LookupInputs, inputs)
+    return hashlib.sha256(MODULE.encode("LookupInputs", inputs)).digest()
+
+
+def encode_lookup(value: dict) -> bytes:
+    _check(_LookupEnvelope, value)
+    inputs = value["inputs"]
+    if inputs["version"] != 1 or lookup_address(inputs) != value["address"]:
+        raise Asn1Error("lookup version or content address differs")
+    if any(len(s["query"]) != 2 * s["dimension"] for s in inputs["spaces"]):
+        raise Asn1Error("query dimension differs")
+    raw = MODULE.encode(LOOKUP_ROOT, value)
+    if len(raw) > MAX_BYTES:
+        raise Asn1Error("oversized lookup")
+    return raw
+
+
+def decode_lookup(raw: bytes, *, strictness: Strictness = Strictness.DER) -> dict:
+    if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
+        raise Asn1Error("invalid lookup size")
+    if strictness is not Strictness.DER and strictness is not Strictness.BER:
+        raise Asn1Error("expected DER or BER")
+    value = MODULE.decode(LOOKUP_ROOT, raw, strictness=strictness)
+    canonical = encode_lookup(value)
+    if strictness is Strictness.DER and canonical != raw:
+        raise Asn1Error("noncanonical lookup")
+    return value

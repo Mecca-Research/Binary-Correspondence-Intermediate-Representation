@@ -1031,6 +1031,7 @@ class LookupFacts:
     breadth: int
     missing_columns: tuple[str, ...]
     protected: bool
+    projection_bound: bool = True
 
 
 def _lookup_refusals(backend, rows_total, admitted, facts):
@@ -1041,7 +1042,8 @@ def _lookup_refusals(backend, rows_total, admitted, facts):
     if any(actual != expected for actual, expected in facts.providers):
         yield "space: query provider differs from the manifest model, revision or dimension"
     if (
-        not facts.generations
+        not facts.projection_bound
+        or not facts.generations
         or any(type(pin) is not str or pin != facts.generations[0] for pin in facts.generations)
         or not re.fullmatch("[0-9a-f]{64}", facts.generations[0])
     ):

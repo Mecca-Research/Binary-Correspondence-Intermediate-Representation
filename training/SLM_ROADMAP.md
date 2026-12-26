@@ -1,9 +1,10 @@
 # Constructing a small language model within BCIR — roadmap
 
-> **2026-12-25 · SLM-1–13 roadmap.** Two UC-8b studies tested feature
+> **2026-12-26 · SLM-1–13 roadmap.** Two UC-8b studies tested feature
 > inputs. The [H2 recall results and next training step](tools/slm/H2_NEXT.md)
-> keep four-layer GQA as the control. [SLM-2 and SLM-3](tools/unicode/LOOKUP.md)
-> are complete. SLM-4 is next.
+> keep four-layer GQA as the control. [SLM-2 through SLM-5](tools/unicode/LOOKUP.md)
+> have hosted witnesses. The [paired results](tools/slm/SLM45_RESULTS.md)
+> inform the next offline RAG trial and UC-9 Greek checkpoint.
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
 > and the boundary between learned proposals and verification still apply.
@@ -458,11 +459,8 @@ quantizer or a wrapped `q8_matvec`.
 
 Because the retrieval-augmented loss (§5, phase 3) must be replayable, every lookup
 the training stack consumes is recorded as a `LookupEnvelope`: a DER-encoded
-record (the `BCIR-Unicode` module UC-8 creates under `BCIR_ARC` — arc
-`{ 1 3 6 1 4 1 62596 3 }` if no `Module(...)` under `bcir/asn1/` holds it when
-UC-8 lands (the allocation is the witness's, not this sentence's), recorded in
-the module table UC-8 adds to the ABI document — extended
-append-only by SLM-4, never a second module invented here)
+record on the existing [BCIR-Unicode](../bcir/asn1/BCIR-Unicode.asn1)
+arc `{ 1 3 6 1 4 1 62596 5 }`, extended append-only by SLM-4,
 carrying the generation id, the catalog and set digests, the request, every
 candidate with its `legal`/`refusal` verdict and its 12-axis modeled cost, and
 the selected plan — content-addressed over inputs only, so it replays
@@ -818,7 +816,7 @@ cover the six appended [structural rules](TRAINING_LANGREF.md#71-legality-decide
 Protected lookups resolve the [source registry](TRAINING_LANGREF.md#source-registry)
 before pricing, apply the mask during scoring, and recheck before delivery.
 A missing grant yields no rows. Stale receipts fail even for ID-only answers.
-SLM-4 will encode the proof in its envelope.
+SLM-4 commits to this proof and repeats authorization at replay.
 
 The `legality` and `pricing` groups exercise six isolated refusals, the
 unextended planner as a negative control, per-call costs, temperature
@@ -827,7 +825,7 @@ invariance and plan drift. The [baseline](plans/baseline-v1.json) pins
 tripped the intended gate. The native database gate joins an actual
 embedding set to the catalog and checks masked Q15 parity. Use the
 [joint tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-for the offline RAG trial, UC-9 and SLM-5.
+for the offline RAG trial and UC-9.
 
 ### SLM-3 — exact fusion: shards, cascade, sum
 
@@ -846,8 +844,11 @@ the persistent shard format, ID binding and real Han providers.
 
 ### SLM-4 — the `LookupEnvelope`, DER out, BER in, replayed
 
-The `BCIR-Lookup` ASN.1 module (arc allocated in the X.690 ABI registry), the
-writer and the replayer, the A1–A5 gates, and the content address over inputs.
+**Complete on the hosted path.** [Record and replay](tools/unicode/LOOKUP.md#replay)
+use the append-only `BCIR-Unicode` root specified in §2.10 and the
+[X.690 ABI](../docs/BCIR_ASN1_X690_ABI.md). The service recomputes
+every candidate before executing and checks realization before delivery.
+The current registry can refuse an otherwise valid historical certificate.
 
 *Payoff:* every lookup the training stack consumed can be replayed on any host
 and refused if the generation moved.
@@ -859,6 +860,11 @@ replay fails naming that candidate; reorder two components — the canonical
 re-encode differs. *Depends on:* SLM-2 and SLM-3.
 
 ### SLM-5 — the frozen query projection and the L0 witness
+
+**Complete for a frozen head.** [Projection and placement](tools/unicode/LOOKUP.md#projection)
+cover deterministic replay, the hosted request and a learned fixture.
+[Distillation](tools/slm/distill_projection.py) measures class transfer separately
+from exact projection and retrieval. This leaves multilingual quality open.
 
 `T_q^s` as a BCIRQ8 tensor learned by `train_embedding_distillation`, frozen
 with its digest into the generation; `query_projection.project(h, T_q)` via
@@ -1088,8 +1094,9 @@ the 80% target. Keep the four-layer GQA reference. Test clipping and
 warmup before another ratio sweep. The [staged follow-up](tools/slm/H2_STAGED.md)
 crossed category loss and zeroing on 96 new characters. The
 [December training review](tools/slm/SLM3_EVIDENCE.md) selects paired
-MPK/GQA tests and separates real decode from cache timing. SLM-4 replay
-comes before fixed-weight retrieval comparisons. Leave the 50M and stable runtime
+MPK/GQA tests and separates real decode from cache timing. The
+[paired study](tools/slm/SLM45_RESULTS.md) exercises these controls. Reuse
+SLM-4 replay for fixed-weight retrieval comparisons. Leave the 50M and stable runtime
 decisions open. Keep H2-B with deferred
 kernel work. H2-C follows the individual legality, replay and verification
 gates. H2-D needs SLM-12 and the SLM-13 decision before stable promotion.

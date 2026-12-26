@@ -18,8 +18,10 @@
 >
 > **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
 > The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-> puts UC-9 after the initial offline RAG trial. UC-10 and UC-11 follow
-> SLM-5 and AIS-1–4. Keep the UC-8b control generation reproducible.
+> puts UC-9 after the initial offline RAG trial. Freeze UC-8b as a
+> control. Begin with Greek and measure coverage, joins, segmentation,
+> confusables, projected retrieval and answer drift on a separate generation.
+> Revisit SLM-6 at that point. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
