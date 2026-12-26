@@ -11,6 +11,9 @@ Two rules are applied to each arm against the B0 reference at the same learning 
   arm of the day (B0), or 1.3x its speed and within 15 points on both;
 - the R0b gate from the 2026-12-20 proposal: kv1 at least 0.9x B0's and MQAR-16 within 5 points.
 
+An MPK run's chain setting (`mpk_chain`, `learned` when absent) is part of its configuration, so the
+`--mpk-chain uniform` ablation is aggregated and labelled apart from the learned chain.
+
     python3 r0b_aggregate.py RUN_DIR [RUN_DIR ...] [--speed speed.json] [--json out.json] > r0b_results.md
 """
 
@@ -112,22 +115,24 @@ def main() -> None:
             if r.get("arm") not in LAYOUT or "eval" not in r or r.get("steps", 0) < 1000:
                 continue
             gb = r.get("gate_bias_init")
-            key = (r["arm"], r["seed"], r["lr"], gb)
+            chain = r.get("mpk_chain", "learned")  # MPK chain ablation is its own configuration
+            key = (r["arm"], r["seed"], r["lr"], gb, chain)
             if key in seen:
                 continue
             seen.add(key)
-            groups[(r["arm"], r["lr"], gb)].append(r)
+            groups[(r["arm"], r["lr"], gb, chain)].append(r)
 
     def accs(runs: list[dict], col: str) -> list[float]:
         return [r["eval"][col]["acc"] for r in runs if col in r["eval"]]
 
     summary = []
-    for (arm, lr, gb), runs in sorted(
+    for (arm, lr, gb, chain), runs in sorted(
         groups.items(),
         key=lambda kv: (
             ORDER.index(kv[0][0]) if kv[0][0] in ORDER else 99,
             kv[0][1],
             kv[0][2] or 0,
+            kv[0][3],
         ),
     ):
         runs.sort(key=lambda r: r["seed"])
@@ -136,6 +141,7 @@ def main() -> None:
                 "arm": arm,
                 "lr": lr,
                 "gate_bias_init": gb,
+                "mpk_chain": chain,
                 "seeds": [r["seed"] for r in runs],
                 "ff": runs[0]["ff"],
                 "non_embed": runs[0]["non_embed_params"],
@@ -146,7 +152,11 @@ def main() -> None:
             }
         )
 
-    ref = {s["lr"]: s for s in summary if s["arm"] == "B0" and s["gate_bias_init"] is None}
+    ref = {
+        s["lr"]: s
+        for s in summary
+        if s["arm"] == "B0" and s["gate_bias_init"] is None and s["mpk_chain"] == "learned"
+    }
     b0_speed = speed.get("B0")
     for s in summary:
         b = ref.get(s["lr"])
@@ -176,7 +186,8 @@ def main() -> None:
             gb = "no gate"
         yn = {None: "ref" if s["arm"] == "B0" else "n/a", True: "keep", False: "drop"}
         print(
-            f"| {s['arm']} | {LAYOUT.get(s['arm'], s['arm'])} | {s['lr']:g} | {gb} | "
+            f"| {s['arm']}{' (chain uniform)' if s['mpk_chain'] == 'uniform' else ''} | "
+            f"{LAYOUT.get(s['arm'], s['arm'])} | {s['lr']:g} | {gb} | "
             f"{','.join(map(str, s['seeds']))} | {s['non_embed']:,} ({s['delta_pct']:+.1f}%) | {fls} | "
             + " | ".join(ms(s["acc"][c]) if s["acc"][c] else "" for c, _ in COLS)
             + f" | {yn[s['keep_rule']]} | {yn[s['r0b_gate']].replace('keep', 'pass').replace('drop', 'fail')} |"

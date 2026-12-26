@@ -68,7 +68,7 @@ enum {
   BCIR_CANON_AC  = 2
 };
 
-BCIR_DT_API uint32_t bcir_mixer_ext_abi_version(void); /* returns 6 */
+BCIR_DT_API uint32_t bcir_mixer_ext_abi_version(void); /* returns 7: ABI 6 plus bcir_ext_spec.mpk_states */
 
 typedef struct bcir_ext_spec {
   uint32_t vocab, width, heads, kvheads, layers, ff, batch, time, tied;

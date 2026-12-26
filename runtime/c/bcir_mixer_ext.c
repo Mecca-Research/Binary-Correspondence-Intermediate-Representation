@@ -28,7 +28,7 @@ static void ext_dealloc(void *ptr) {
   bcir_host_deallocate(&a, ptr);
 }
 
-uint32_t bcir_mixer_ext_abi_version(void) { return 6u; }
+uint32_t bcir_mixer_ext_abi_version(void) { return 7u; }
 
 static double now_ms(void) {
   struct timespec ts;

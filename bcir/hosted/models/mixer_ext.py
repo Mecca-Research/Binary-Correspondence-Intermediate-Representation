@@ -40,6 +40,7 @@ _UNITS = (
 )
 
 EXT_MAX_LAYERS = 64
+MIXER_EXT_ABI = 7  # bcir_mixer_ext_abi_version(); 7 appended bcir_ext_spec.mpk_states to ABI 6
 EXT_IGNORE = 0xFFFFFFFF
 
 MIXER_KINDS: dict[str, int] = {
@@ -632,8 +633,10 @@ class NativeMixerExt:
         self.spec = spec
         self.policy = policy or PrecisionPolicy()
         self.lib = self.load_library(library)
-        if self.lib.bcir_mixer_ext_abi_version() != 6:
-            raise RuntimeError("expected BCIR MIXER-EXT ABI version 6")
+        # ABI 7 = ABI 6 plus the appended bcir_ext_spec.mpk_states; a library of another ABI
+        # would read a spec of another size, so it is refused.
+        if self.lib.bcir_mixer_ext_abi_version() != MIXER_EXT_ABI:
+            raise RuntimeError(f"expected BCIR MIXER-EXT ABI version {MIXER_EXT_ABI}")
         c_spec = spec.to_c()
         c_pol = self.policy.to_c()
         self._handle = self.lib.bcir_ext_create(ct.byref(c_spec), ct.byref(c_pol))
@@ -834,7 +837,7 @@ class NativeMixerExt:
         bin_path = json_path.parent / f"{gen_prefix}.bin"
         meta: dict[str, object] = {
             "schema": _CKPT_SCHEMA,
-            "abi_version": 6,
+            "abi_version": MIXER_EXT_ABI,
             "generation": gen,
             "step": int(step),
             "n_params": self.n_params,

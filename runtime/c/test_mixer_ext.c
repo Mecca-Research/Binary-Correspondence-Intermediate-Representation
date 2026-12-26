@@ -1,7 +1,7 @@
 /*===- test_mixer_ext.c - Gate 0 ABI 6 MIXER-EXT & Optimizer Verifier -------===
  * Deterministic (0 variable output for CMake/BCIR-Make section parity),
  * pure ISO C11/C23 harness verifying:
- *   1. ABI version == 6
+ *   1. ABI version == 7 (ABI 6 plus the appended bcir_ext_spec.mpk_states)
  *   2. WY-vs-recurrent identity for DeltaNet, KDA, and GDN-2 (< 1e-5)
  *   3. MLA absorption identity for both RoPE (dr=8) and NoPE (dr=0) (< 1e-6)
  *   4. mHC Sinkhorn-Knopp Birkhoff doubly stochastic & Jacobian (< 1e-11 / < 1e-4)
@@ -749,7 +749,7 @@ static int check_tensor_weight_decay(void) {
 }
 
 int main(void) {
-  CHECK(bcir_mixer_ext_abi_version() == 6u);
+  CHECK(bcir_mixer_ext_abi_version() == 7u);
   printf("PASS abi_version=%u\n", bcir_mixer_ext_abi_version());
 
   double d_dn = 1.0, d_kda = 1.0, d_gdn2 = 1.0, d_mla_r = 1.0, d_mla_n = 1.0;

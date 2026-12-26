@@ -1,8 +1,8 @@
 # MPK: a Markov / path-integral / Kalman slot mixer, and its R0 pilot
 
 24 December 2026. Experimental. A separate test arm beside the bake-off's proven attention layers (B0,
-A2); it changes no earlier result. Engine: MIXER-EXT ABI 6 on the AMX policy (FP64 guard off), the same
-build that ran R0 and R0b, extended by one mixer kind.
+A2); it changes no earlier result. Engine: MIXER-EXT (ABI 6, now 7 with `mpk_states`) on the AMX
+policy (FP64 guard off), the same build that ran R0 and R0b, extended by one mixer kind.
 
 ## Why this experiment
 
@@ -58,7 +58,9 @@ attractor, and the Kalman variance is an explicit per-state uncertainty layer th
   softmax, Kalman update, normalization, transition). Parameter gradients go to per-task buffers and
   are reduced on the caller in task order, so 1 thread and N threads give the same bits.
 - New spec field `mpk_states` (0 = 16, at most 256), appended to `bcir_ext_spec` and to the Python
-  binding. New tensors per MPK layer: `mpk_wr`, `mpk_br`, `mpk_trans`, `mpk_u`, `mpk_qn`, `mpk_p0`,
+  binding. Appending it changes the struct's size, so the library's ABI version moves from 6 to 7 and
+  the binding refuses any other version (a caller built against ABI 6 would pass a shorter spec).
+  New tensors per MPK layer: `mpk_wr`, `mpk_br`, `mpk_trans`, `mpk_u`, `mpk_qn`, `mpk_p0`,
   plus the usual `wq`, `wk`, `wv`, `o_norm`, `wo`. The G1 gate, Canon and mHC options apply as for
   every mixer.
 - `mem.infer_rec_state_bytes` counts H x S x (dh + 2) doubles per MPK layer.

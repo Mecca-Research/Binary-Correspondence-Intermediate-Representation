@@ -51,7 +51,7 @@ def test_abi6_verifiers_and_identities():
     if lib_path is None:
         return
     lib = NativeMixerExt.load_library(lib_path)
-    assert lib.bcir_mixer_ext_abi_version() == 6
+    assert lib.bcir_mixer_ext_abi_version() == 7
 
     d = ct.c_double(1.0)
     assert lib.bcir_deltanet_verify_wy_vs_recurrent(2, 16, 2, 8, 4, ct.byref(d)) == 0
