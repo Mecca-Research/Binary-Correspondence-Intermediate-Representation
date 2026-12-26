@@ -289,6 +289,32 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-26 — IF-4: the generated C orders a SET OF by its elements' own encodings, at a cost that
+  the size of the set bounds** (`bcir/asn1/cgen.py`, `cgen_der.py`).
+  - **A legal message was refused.** A canonical rule puts the elements of a SET OF in the order of
+    their encodings, each by itself and from an octet boundary (X.691 11.1, 22.1). In a message, aligned
+    PER pads an element by where it stands. The generated APER decoder compared the bits as they stand
+    there, so that it could refuse what the oracle writes and reads. Of the 323 SET OFs in the corpus 16
+    have elements to which that can happen, all of them CMS's sets of certificates. The decoder and the
+    encoder note where an element's first padding begins now, and compare what the element is by itself.
+  - **An encoder's work was not bounded by the size of its value.** COER's and PER's found the next
+    element by encoding all that were left once more: some three times n encodings for a set of n, and
+    that for each level of sets within sets. DER's sorted by insertion, n^2 comparisons even for a set
+    in its order. Now each element is encoded once, and once more if a set is not in its order, and the
+    encodings are sorted by merging. A set in its order is written in one pass, and needs no room but its
+    encoding's. On one host (gcc 13, -O2) a reversed set of 2,000 INTEGERs took 4 to 27 ms by the rule,
+    and one of 70,000 takes 5 to 21 ms now; sets of two, ten deep in one another, took COER 1.5 ms, and
+    take 0.01 ms.
+  - **The room is a contract.** An encoder allocates nothing, so what a sort needs is taken from the
+    output buffer, behind what is written. The generated header says how much, and the answer is
+    `E_SPACE` with an octet less.
+  - **Evidence.** `test_asn1_set_order`: twenty types with sets, values drawn for each, the octets and
+    the refusals of the oracle on COER, UPER and APER; sets of up to 65,537 elements over their
+    fragments; encodings, comparisons and octets moved are counted, not timed; the least room of each
+    rule is found octet by octet. The sanitizers run over all of it. gcc 13, clang 18 and clang 23 compile
+    the generated C with `-Wall -Wextra -Wpedantic -Wshadow -Werror`, clang 23 also for 32-bit x86 and ARM.
+  - **Faults.** `asn1-set-order.json` (30), all RED.
+
 - **2026-12-26 — IF-4, PORT-9: table and contents constraints on both front ends and in every codec,
   read against X.682 (02/2021)** (`bcir/frontends/asn1/`, `bcir/asn1/`,
   `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`, `bcir_asn1_lower.cpp`).

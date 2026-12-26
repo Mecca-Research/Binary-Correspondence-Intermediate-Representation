@@ -351,11 +351,8 @@ def test_the_differential_holds_under_the_sanitizers():
     """ASan and UBSan over the same campaign, when the thorough tier runs the C twins."""
     if os.environ.get("BCIR_THOROUGH") != "1":
         return
-    import shutil
+    from bcir.tests.test_gen_c import _sanitizing_compiler
 
-    cc = shutil.which("clang")
-    if cc is None:
-        return
     flags = (
         "-O1",
         "-g",
@@ -363,6 +360,9 @@ def test_the_differential_holds_under_the_sanitizers():
         "-fno-sanitize-recover=all",
         "-fno-omit-frame-pointer",
     )
+    cc = _sanitizing_compiler(flags)
+    if cc is None:
+        return
     with tempfile.TemporaryDirectory() as tmp:
         binary = _harness(tmp, flags=flags, cc=cc)
         if binary is None:
@@ -687,10 +687,13 @@ int main(void) {{
     binary = os.path.join(tmp, "codec")
     cc, extra = _CC, []
     if sanitize and os.environ.get("BCIR_THOROUGH") == "1":
-        import shutil
+        from bcir.tests.test_gen_c import _sanitizing_compiler
 
-        cc = shutil.which("clang") or _CC
         extra = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+        cc = _sanitizing_compiler(tuple(extra))
+        assert cc, (
+            "no compiler here runs a program under ASan and UBSan; the thorough tier needs one"
+        )
     proc = subprocess.run(
         [cc, *extra, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", tmp, "-I", _RUNTIME_C,
          os.path.join(tmp, "main.c"), os.path.join(tmp, "t_codec.c"),

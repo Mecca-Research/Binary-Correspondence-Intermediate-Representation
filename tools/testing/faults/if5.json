@@ -14,8 +14,8 @@
   "faults": [
     {
       "label": "IF5-A1 cgen's APER writing no pad bits",
-      "old": "static inline P_HOT int P_align(P_pw *w) { return P_put(w, 0u, (8u - (w->n & 7u)) & 7u); }\n",
-      "new": "static inline P_HOT int P_align(P_pw *w) { (void)w; return P_OK; }\n",
+      "old": "  return P_put(w, 0u, (8u - (w->n & 7u)) & 7u);\n",
+      "new": "  (void)w;\n  return P_OK;\n",
       "expects": "test_cgen_writes_aligned_per_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },

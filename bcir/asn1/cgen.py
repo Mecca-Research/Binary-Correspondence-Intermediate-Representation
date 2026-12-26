@@ -941,17 +941,150 @@ static int P_cmp_padded(const uint8_t *a, size_t la, const uint8_t *b, size_t lb
   return 0;
 }
 
-/* The same order over two runs of bits in one buffer, each zero-extended: an unaligned field's
- * own complete encoding is its bits padded with zeros to an octet (one zero octet when it has
- * none), so comparing the runs zero-extended compares those encodings. */
-static int P_cmp_bits(const uint8_t *base, size_t a, size_t la, size_t b, size_t lb) {
-  size_t i, n = la > lb ? la : lb;
-  for (i = 0; i < n; i++) {
-    unsigned x = i < la ? (base[(a + i) >> 3] >> (7u - ((a + i) & 7u))) & 1u : 0u;
-    unsigned y = i < lb ? (base[(b + i) >> 3] >> (7u - ((b + i) & 7u))) & 1u : 0u;
+/* The same order over two elements where they stand in one buffer, from bit `at` to bit `end`. An
+ * element's own complete encoding begins on an octet boundary (X.691 11.1), so its first padding to an
+ * octet, which begins at bit `first` here (SIZE_MAX: there is none), can be of another length there.
+ * What follows it is on octet boundaries in both, and so is every later padding. An encoding ends
+ * with zero bits to an octet, one zero octet when it has no bits: zeros past the end stand for them. */
+typedef struct { size_t at, first, end; } P_elem;
+static unsigned P_bits_at(const uint8_t *base, size_t at, size_t end) { /* eight, zero from `end` on */
+  const uint8_t *p = base + (at >> 3);
+  const unsigned s = (unsigned)(at & 7u);
+  unsigned v = (unsigned)p[0] << s;
+  if (s != 0u && end - at > 8u - s) v |= (unsigned)p[1] >> (8u - s);
+  if (end - at < 8u) v &= 0xFF00u >> (end - at);
+  return v & 0xFFu;
+}
+static size_t P_own_size(const P_elem *e, size_t *head) { /* its octets, and those before that padding's end */
+  const size_t split = e->first == SIZE_MAX ? e->end : e->first, rest = (split + 7u) & ~(size_t)7u;
+  *head = (split - e->at + 7u) >> 3;
+  return *head + (rest < e->end ? (e->end - rest + 7u) >> 3 : 0u);
+}
+static unsigned P_own_octet(const uint8_t *base, const P_elem *e, size_t head, size_t k) {
+  const size_t split = e->first == SIZE_MAX ? e->end : e->first;
+  if (k < head) return P_bits_at(base, e->at + 8u * k, split);
+  return P_bits_at(base, ((split + 7u) & ~(size_t)7u) + 8u * (k - head), e->end);
+}
+static int P_cmp_own(const uint8_t *base, const P_elem *a, const P_elem *b) {
+  size_t k, ha, hb;
+  const size_t na = P_own_size(a, &ha), nb = P_own_size(b, &hb), n = na > nb ? na : nb;
+  if (((a->at | a->end | b->at | b->end) & 7u) == 0u && (a->first & b->first) == SIZE_MAX)
+    return P_cmp_padded(base + (a->at >> 3), na, base + (b->at >> 3), nb); /* whole octets, as OER's */
+  for (k = 0; k < n; k++) {
+    const unsigned x = k < na ? P_own_octet(base, a, ha, k) : 0u;
+    const unsigned y = k < nb ? P_own_octet(base, b, hb, k) : 0u;
     if (x != y) return x < y ? -1 : 1;
   }
   return 0;
+}
+
+/* A SET OF being written: each element where it stands in the order given, and compared there with the one
+ * before it. That is all while every set is given in the canonical order, as a decoder gives one. The first
+ * that is not ends the encoding, P_UNSORTED, and the message is written once more (`_Emitter._whole`), each
+ * set now with a table of its elements, by which it is put in the order when it ends. So no element is
+ * encoded more than twice, however many sets it is within. An encoder allocates nothing: the table, sixteen
+ * octets for each element, is at the end of the room there is, and a copy of a set that is put in order
+ * before it. Short of either the answer is P_E_SPACE. Places are in bits from `base`, the octet the set
+ * begins in. */
+#define P_UNSORTED (-2)
+typedef struct {
+  uint8_t *base, *table, *end; /* no table: NULL; `end`: the room's, which one is taken from */
+  size_t n, i, at;             /* its elements, those written, and where the next begins */
+  P_elem last;
+  int ordered;
+  int aligned, more, more0; /* PER's: whether lengths are aligned; whether one follows after */
+  size_t stop, stop0;       /* `stop` elements (11.9.3.8), now and where the set begins; */
+  uint64_t acc;             /* the bits of the first octet that are before the set, */
+  unsigned lead;            /* and how many; */
+  size_t mark, mark0; /* @mark */
+} P_set;
+static uint32_t P_set_get(const uint8_t *table, uint32_t i, P_elem *e) { /* and the one after it in its run */
+  uint32_t k[4];
+  memcpy(k, table + 16u * (size_t)i, sizeof k);
+  e->at = k[0];
+  e->first = k[1] == UINT32_MAX ? SIZE_MAX : k[1];
+  e->end = k[2];
+  return k[3];
+}
+static void P_set_link(uint8_t *table, uint32_t i, uint32_t next) {
+  memcpy(table + 16u * (size_t)i + 12u, &next, sizeof next);
+}
+static int P_set_open(P_set *s, uint8_t *p, uint8_t **end, size_t n, int sort) {
+  s->base = p;
+  s->table = NULL;
+  s->end = *end;
+  s->n = n;
+  s->i = 0u;
+  s->ordered = 1;
+  if (!sort) return P_OK;
+  if (n >= UINT32_MAX) return P_E_LIMIT;
+  if ((size_t)(*end - p) / 16u < n) return P_E_SPACE;
+  s->table = *end -= 16u * n;
+  return P_OK;
+}
+/* The next element is written, up to `s->at`. */
+static int P_set_add(P_set *s, size_t at, size_t first) {
+  P_elem e;
+  e.at = at;
+  e.first = first;
+  e.end = s->at;
+  if (s->i != 0u && s->ordered) s->ordered = P_cmp_own(s->base, &s->last, &e) <= 0;
+  s->last = e;
+  if (s->table != NULL) {
+    uint32_t k[4];
+    if (e.end >= UINT32_MAX) return P_E_LIMIT;
+    k[0] = (uint32_t)at;
+    k[1] = first == SIZE_MAX ? UINT32_MAX : (uint32_t)first;
+    k[2] = (uint32_t)e.end;
+    k[3] = UINT32_MAX;
+    memcpy(s->table + 16u * s->i, k, sizeof k);
+  } else if (!s->ordered) {
+    return P_UNSORTED;
+  }
+  s->i++;
+  return P_OK;
+}
+/* Two runs of the table, each in the order, made one: from `a`, whose elements were given first, and `b`.
+ * A comparison ends within the shorter element and puts one of the two out, so that a merge reads no
+ * more than the runs hold, whatever a peer chose them to be. */
+static uint32_t P_set_merge(const uint8_t *base, uint8_t *table, uint32_t a, uint32_t b) {
+  P_elem x, y;
+  uint32_t after_a = P_set_get(table, a, &x), after_b = P_set_get(table, b, &y);
+  uint32_t head = UINT32_MAX, last = UINT32_MAX;
+  while (a != UINT32_MAX && b != UINT32_MAX) {
+    const uint32_t next = P_cmp_own(base, &x, &y) <= 0 ? a : b;
+    if (last == UINT32_MAX) head = next;
+    else P_set_link(table, last, next);
+    last = next;
+    if (next == a) {
+      a = after_a;
+      if (a != UINT32_MAX) after_a = P_set_get(table, a, &x);
+    } else {
+      b = after_b;
+      if (b != UINT32_MAX) after_b = P_set_get(table, b, &y);
+    }
+  }
+  P_set_link(table, last, a != UINT32_MAX ? a : b);
+  return head;
+}
+/* The table's elements linked in the order, and the first of them: `run[k]` is one of 2^k elements. */
+static uint32_t P_set_sort(const P_set *s) {
+  uint32_t run[32], made = UINT32_MAX;
+  size_t i, k;
+  for (k = 0; k < 32u; k++) run[k] = UINT32_MAX;
+  for (i = 0; i < s->n; i++) {
+    made = (uint32_t)i;
+    for (k = 0; run[k] != UINT32_MAX; k++) {
+      made = P_set_merge(s->base, s->table, run[k], made);
+      run[k] = UINT32_MAX;
+    }
+    run[k] = made;
+  }
+  made = UINT32_MAX;
+  for (k = 0; k < 32u; k++)
+    if (run[k] != UINT32_MAX)
+      made = made == UINT32_MAX ? run[k] : P_set_merge(s->base, s->table, run[k], made);
+  return made;
 }
 
 /* X.690 8.19.2 and 8.20.2: an OBJECT IDENTIFIER's (relative: a RELATIVE-OID's) contents octets
@@ -1271,6 +1404,37 @@ static int P_oer_wrap(P_bw *w, uint8_t *start) {
   h.end = start + k;
   w->p += k;
   return P_oer_put_len(&h, n);
+}
+/* A SET OF of two elements or more (`P_set`; X.696 31.8): begun, its next element written, and ended. */
+static P_APART int P_oer_set_begin(P_bw *w, P_set *s, size_t n) {
+  s->at = 0u;
+  return P_set_open(s, w->p, &w->end, n, w->sort);
+}
+static P_APART int P_oer_set_put(P_bw *w, P_set *s) {
+  const size_t at = s->at, n = (size_t)(w->p - s->base);
+  if (n >= SIZE_MAX / 8u) return P_E_LIMIT;
+  s->at = 8u * n;
+  return P_set_add(s, at, SIZE_MAX);
+}
+static P_APART int P_oer_set_end(P_bw *w, P_set *s) {
+  if (!s->ordered) {
+    const size_t n = (size_t)(w->p - s->base);
+    uint8_t *copy;
+    P_elem e;
+    uint32_t i;
+    if ((size_t)(w->end - w->p) < n) return P_E_SPACE;
+    i = P_set_sort(s);
+    copy = w->end - n;
+    memcpy(copy, s->base, n);
+    w->p = s->base;
+    while (i != UINT32_MAX) {
+      i = P_set_get(s->table, i, &e);
+      memcpy(w->p, copy + (e.at >> 3), (e.end - e.at) >> 3);
+      w->p += (e.end - e.at) >> 3;
+    }
+  }
+  w->end = s->end;
+  return P_OK;
 }
 /* 20.1 NOTE 3: an untagged CHOICE's outermost tag is the one its own encoding begins with, so the tag at
  * `*start` is there twice: once in front of the encoding, which moves up by it, and `*start` with it. */
@@ -1901,11 +2065,15 @@ static inline P_HOT int P_get_svar(P_pr *r, int64_t *v) {
 }
 /* APER (X.691 11.1.4): an octet-aligned field starts on an octet boundary, the bits before it
  * zero -- written so, and on reading a set pad bit refused, as the oracle's BitReader does. */
-static inline P_HOT int P_align(P_pw *w) { return P_put(w, 0u, (8u - (w->n & 7u)) & 7u); }
+static inline P_HOT int P_align(P_pw *w) {
+  if (w->mark == SIZE_MAX) w->mark = 8u * (size_t)(w->p - w->start) + w->n; /* @mark */
+  return P_put(w, 0u, (8u - (w->n & 7u)) & 7u);
+}
 static inline P_HOT int P_ralign(P_pr *r) {
   unsigned pad = (unsigned)((8u - (r->pos & 7u)) & 7u);
   uint64_t v;
   int st;
+  if (r->mark == SIZE_MAX) r->mark = r->pos; /* @mark */
   if (pad == 0u) return P_OK;
   st = P_get(r, pad, &v);
   if (st != P_OK) return st;
@@ -1946,6 +2114,103 @@ static int P_skip_frag_a(P_pr *r) {
     if (chunk > (r->len - r->pos) / 8u) return P_E_TRUNC;
     r->pos += 8u * chunk;
   }
+  return P_OK;
+}
+/* A SET OF of two elements or more (`P_set`; X.691 22.1) begun. `more`: its length was put as the first
+ * of several (11.9.3.8), for `stop` elements. */
+static P_APART int P_per_set_begin(P_pw *w, P_set *s, size_t n, size_t stop, int more, int aligned) {
+  int st = P_flush(w);
+  if (st != P_OK) return st;
+  s->acc = w->acc;
+  s->lead = w->n;
+  s->at = w->n;
+  s->stop = s->stop0 = stop;
+  s->more = s->more0 = more;
+  s->aligned = aligned;
+  s->mark = s->mark0 = w->mark; /* @mark */
+  w->mark = SIZE_MAX; /* @mark */
+  return P_set_open(s, w->p, &w->end, n, w->sort);
+}
+/* Its next element is written. The octet the last bits are in is stored, for a comparison to read. */
+static P_APART int P_per_set_put(P_pw *w, P_set *s) {
+  size_t at = s->at, first = SIZE_MAX;
+  int st = P_flush(w);
+  if (st != P_OK) return st;
+  if ((size_t)(w->p - w->start) >= SIZE_MAX / 8u) return P_E_LIMIT;
+  if (w->n != 0u) {
+    if (w->p == w->end) return P_E_SPACE;
+    *w->p = (uint8_t)(w->acc >> 56);
+  }
+  s->at = 8u * (size_t)(w->p - s->base) + w->n;
+  if (w->mark != SIZE_MAX) first = w->mark - 8u * (size_t)(s->base - w->start); /* @mark */
+  if (s->mark == SIZE_MAX) s->mark = w->mark; /* @mark */
+  w->mark = SIZE_MAX; /* @mark */
+  return P_set_add(s, at, first);
+}
+/* The length after `i` elements, of those that follow. */
+static P_COLD int P_per_set_frag(P_pw *w, P_set *s, size_t i) {
+  size_t n = 0u;
+  int st = s->aligned ? P_align(w) : P_OK;
+  if (st == P_OK) st = P_put_frag(w, s->n - i, &n);
+  s->stop = i + n;
+  s->more = n >= 16384u;
+  return st;
+}
+static P_COLD int P_per_set_next(P_pw *w, P_set *s) { /* the same between two elements, or after them all */
+  int st;
+  w->mark = 0u; /* its padding is no element's, and the set's first length had one before: @mark */
+  st = P_per_set_frag(w, s, s->i);
+  w->mark = SIZE_MAX; /* @mark */
+  s->at = 8u * (size_t)(w->p - s->base) + w->n;
+  return st;
+}
+static int P_put_from(P_pw *w, const uint8_t *src, size_t at, size_t end) { /* those bits of `src` */
+  const unsigned s = (unsigned)(at & 7u);
+  if (s != 0u && at < end) { /* up to its next octet */
+    unsigned k = 8u - s;
+    int st;
+    if (end - at < k) k = (unsigned)(end - at);
+    st = P_put(w, ((uint64_t)src[at >> 3] >> (8u - s - k)) & ((1u << k) - 1u), k);
+    if (st != P_OK) return st;
+    at += k;
+  }
+  return P_put_bitrun(w, src + (at >> 3), end - at);
+}
+/* It ends: its elements put in their order, each padded where it now stands, and the lengths between them. */
+static P_APART int P_per_set_end(P_pw *w, P_set *s) {
+  if (!s->ordered) {
+    const size_t n = (s->last.end + 7u) >> 3; /* up to the last of them: all in the output */
+    const uint8_t *copy;
+    P_elem e;
+    uint32_t next;
+    size_t i;
+    int st = P_OK;
+    if ((size_t)(w->end - s->base) - n < n) return P_E_SPACE;
+    next = P_set_sort(s);
+    memcpy(w->end -= n, s->base, n);
+    copy = w->end; /* which the writer now ends before */
+    w->p = s->base;
+    w->acc = s->acc;
+    w->n = s->lead;
+    s->stop = s->stop0;
+    s->more = s->more0;
+    w->mark = s->mark0; /* @mark */
+    for (i = 0; i < s->n; i++) {
+      if (s->more && i == s->stop) st = P_per_set_frag(w, s, i);
+      next = P_set_get(s->table, next, &e);
+      if (st == P_OK) st = P_put_from(w, copy, e.at, e.first == SIZE_MAX ? e.end : e.first);
+      if (st == P_OK && e.first != SIZE_MAX) {
+        st = P_align(w);
+        if (st == P_OK) st = P_put_from(w, copy, (e.first + 7u) & ~(size_t)7u, e.end);
+      }
+      if (st != P_OK) return st;
+    }
+    if (s->more) st = P_per_set_frag(w, s, s->n);
+    if (st != P_OK) return st;
+    s->mark = w->mark; /* @mark */
+  }
+  w->mark = s->mark; /* @mark */
+  w->end = s->end;
   return P_OK;
 }
 """
@@ -2008,6 +2273,8 @@ class _Emitter:
         #: An extensible SIZE's two forms under PER (X.691 16.6, 17.3, 30.4), by C type while
         #: one is written: "root" holds the count to the root's bounds, "ext" to none.
         self._size_mode: dict[int, str] = {}
+        #: Whether this file's bit cursors keep where a first padding begins (`marks`; `generate`).
+        self.keeps_marks = False
         #: The views `_settle` made, each with the count of the caller's own bits when its size may
         #: pass them (None when it never does).
         self._settled: dict[str, str | None] = {}
@@ -2036,48 +2303,21 @@ class _Emitter:
             for t, sym in self.__dict__.get("_alphas", {}).items()
         ]
 
-    def _sorted_sets(self) -> list[CType]:
-        """The SET OFs this rule's encoder sorts: each gets an own-encoding helper."""
-        if self.rule not in (COER, UPER, APER):
-            return []
-        return [c for c in self.m.structs() if c.kind == "seqof" and c.setof]
-
-    def _own(self, c: CType) -> str:
-        return f"{self.P}{self.rname}_own_{c.cname}"
-
-    def _own_fn(self, c: CType) -> str:
-        """One element of SET OF `c` as its own complete encoding into [at, end): the string a
-        canonical SET OF is ordered by (X.690 11.6 via X.696 31.8, CANONICAL-PER)."""
-        elem = self._ctype_decl(c.element)
-        body = self._enc_member(c.element, "(*e)")
-        if self.rule == COER:
-            start = "  wo.p = at; wo.end = end;\n"
-            finish = ""
-        else:
-            start = "  wo.p = at; wo.end = end; wo.start = at; wo.acc = 0; wo.n = 0;\n"
-            finish = "  st = P_pw_finish(win);\n  if (st != P_OK) return st;\n"
-        return (
-            f"static int {self._own(c)}(const {elem} *e, uint8_t *at, uint8_t *end, size_t *len, "
-            f"unsigned depth) {{\n"
-            f"  int st = P_OK;\n  {self.W} wo;\n  {self.W} *win = &wo;\n  {self.W} ws;\n"
-            f"  {self.W} *w = &ws;\n  (void)depth;\n"
-            + start
-            + "  ws = *win;\n"
-            + _unused("w", body)
-            + body
-            + "".join(f"  win->{f} = ws.{f};\n" for f in self._mutable("enc"))
-            + finish
-            + "  *len = (size_t)(wo.p - at);\n  return st;\n}\n"
+    @property
+    def sorts(self) -> bool:
+        """Whether this rule's encoders put a SET OF in its order through the library's table (`P_set`)."""
+        return self.rule in (COER, UPER, APER) and any(
+            c.kind == "seqof" and c.setof for c in self.m.structs()
         )
+
+    @property
+    def marks(self) -> bool:
+        """Whether this rule's cursors keep where the first padding to an octet begins: aligned PER's,
+        in a file with a SET OF, which is ordered by its elements' own encodings (`P_elem`)."""
+        return self.aligned and self.sorts
 
     def prototypes(self) -> list[str]:
         out = []
-        for c in self._sorted_sets():
-            elem = self._ctype_decl(c.element)
-            out.append(
-                f"static int {self._own(c)}(const {elem} *e, uint8_t *at, uint8_t *end, "
-                f"size_t *len, unsigned depth);"
-            )
         for c in self.m.structs():
             if c.kind == "octfix":
                 continue
@@ -2093,7 +2333,7 @@ class _Emitter:
         return out
 
     def bodies(self) -> list[str]:
-        out = [self._own_fn(c) for c in self._sorted_sets()]
+        out = []
         for c in self.m.structs():
             if c.kind == "octfix":
                 continue
@@ -2112,13 +2352,14 @@ class _Emitter:
             if self.byte:
                 out.append(
                     f"int {pub_e}(const {T} *v, uint8_t *out, size_t cap, size_t *len) {{\n"
-                    f"  {self.W} w;\n  int st;\n  w.p = out; w.end = out + cap;\n"
-                    f"  st = {enc}(&w, v, 0u);\n  if (st != P_OK) return st;\n"
-                    f"  *len = (size_t)(w.p - out);\n  return P_OK;\n}}\n"
+                    f"  {self.W} w;\n  int st;\n"
+                    + self._whole(c, f"  w.p = out; w.end = out + cap;\n  st = {enc}(&w, v, 0u);\n")
+                    + "  if (st != P_OK) return st;\n"
+                    "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n"
                 )
                 out.append(
                     f"int {pub_d}(const uint8_t *in, size_t len, {T} *v, {self.P}arena *a) {{\n"
-                    f"  {self.R} r;\n  int st;\n  r.p = in; r.end = in + len;{self._none_later('r')}\n"
+                    f"  {self.R} r;\n  int st;\n  r.p = in; r.end = in + len;{self._begins('r')}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"  return r.p == r.end ? P_OK : P_E_MALFORMED; /* nothing may follow */\n}}\n"
                 )
@@ -2126,17 +2367,20 @@ class _Emitter:
                 out.append(
                     f"int {pub_e}(const {T} *v, uint8_t *out, size_t cap, size_t *len) {{\n"
                     f"  {self.W} w;\n  int st;\n"
-                    f"  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;\n"
-                    f"  st = {enc}(&w, v, 0u);\n  if (st == P_OK) st = P_pw_finish(&w);\n"
-                    f"  if (st != P_OK) return st;\n"
-                    f"  *len = (size_t)(w.p - out);\n  return P_OK;\n}}\n"
+                    + self._whole(
+                        c,
+                        "  w.p = out; w.end = out + cap; w.start = out; w.acc = 0; w.n = 0;"
+                        f"{self._begins('w', False)}\n  st = {enc}(&w, v, 0u);\n",
+                    )
+                    + "  if (st == P_OK) st = P_pw_finish(&w);\n  if (st != P_OK) return st;\n"
+                    "  *len = (size_t)(w.p - out);\n  return P_OK;\n}\n"
                 )
                 out.append(
                     f"int {pub_d}(const uint8_t *in, size_t len, {T} *v, {self.P}arena *a) {{\n"
                     f"  {self.R} r;\n  int st;\n  size_t used;\n"
                     f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
                     f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;"
-                    f"{self._none_later('r')}\n"
+                    f"{self._begins('r')}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"  /* 11.1: the encoding is the value's bits padded with ZERO bits to an\n"
                     f"   * octet -- one octet when the value has no bits -- and nothing more. */\n"
@@ -2149,6 +2393,21 @@ class _Emitter:
                     f"  return P_OK;\n}}\n"
                 )
         return out
+
+    def _whole(self, c: CType, written: str) -> str:
+        """`written`, which writes a message of `c` from its first octet on; and where the message can hold
+        a SET OF, writes it once more if one is not given in its order (`P_set`): this time each is put
+        in it, so that the second answer is not P_UNSORTED."""
+        if not self.sorts:
+            return written
+        held: dict = {}
+        _struct_closure(c, held)
+        if not any(k.kind == "seqof" and k.setof for k in held.values()):
+            return "  w.sort = 0;\n" + written
+        return (
+            f"  for (w.sort = 0; w.sort < 2; w.sort++) {{\n{_indent(written)}"
+            "    if (st != P_UNSORTED) break;\n  }\n"
+        )
 
     def sink_entry(self, name: str, sink: str) -> tuple[str, str, str]:
         """IF-5c's typed sink for root `name`, a SEQUENCE OF INTEGER: its elements decoded
@@ -2234,7 +2493,7 @@ class _Emitter:
         if self.byte:
             return (
                 f"{signature} {{\n  {self.R} r;\n  int st;\n{locals_}"
-                f"  r.p = in; r.end = in + len;{self._none_later('r')}\n"
+                f"  r.p = in; r.end = in + len;{self._begins('r')}\n"
                 f"  st = {call};\n  if (st != P_OK) return st;\n"
                 f"  if (r.p != r.end) return P_E_MALFORMED; /* nothing may follow */\n"
                 f"{done}  return P_OK;\n}}\n"
@@ -2242,7 +2501,7 @@ class _Emitter:
         return (
             f"{signature} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{locals_}"
             f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
-            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;{self._none_later('r')}\n"
+            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;{self._begins('r')}\n"
             f"  st = {call};\n  if (st != P_OK) return st;\n"
             f"  used = r.pos == 0u ? 8u : (r.pos + 7u) & ~(size_t)7u;\n"
             f"  if (used != r.len) return P_E_MALFORMED;\n"
@@ -2302,9 +2561,10 @@ class _Emitter:
     def _mutable(self, direction: str) -> tuple[str, ...]:
         """The cursor fields a call can change: a reader only moves, a bit writer also carries
         its pending bits. Everything else in the cursor is invariant for the whole decode."""
+        mark = ("mark",) if self.keeps_marks else ()
         if direction == "dec":
-            return ("p",) if self.byte else ("pos",)
-        return ("p",) if self.byte else ("p", "acc", "n")
+            return ("p",) if self.byte else ("pos", *mark)
+        return ("p",) if self.byte else ("p", "acc", "n", *mark)
 
     def _sync_call(self, call: str, direction: str) -> str:
         """`call` on the CALLER's cursor: its mutable fields written back before and reloaded
@@ -2674,7 +2934,8 @@ class _Emitter:
         return (
             f"{self.W} {t};\nsize_t {g} = P_open_gap(w);\n"
             f"if ((size_t)(w->end - w->p) < {g}) return P_E_SPACE;\n"
-            f"{t}.start = {t}.p = w->p + {g}; {t}.end = w->end; {t}.acc = 0u; {t}.n = 0u;\n"
+            f"{t}.start = {t}.p = w->p + {g}; {t}.end = w->end; {t}.acc = 0u; {t}.n = 0u;"
+            f"{' ' + t + '.sort = w->sort;' if self.sorts else ''}{self._begins(t, False)}\n"
             f"st = {helper}(&{t}, {value}, {depth});\nif (st != P_OK) return st;\n"
             f"st = P_pw_finish(&{t});\nif (st != P_OK) return st;\n"
             + self._put_free(
@@ -2693,7 +2954,7 @@ class _Emitter:
         t = self.t()
         if self.rule == COER:
             return (
-                f"{self.R} {t};\n{t}.p = r->p; {t}.end = r->p + {length};{self._none_later(t)}\n"
+                f"{self.R} {t};\n{t}.p = r->p; {t}.end = r->p + {length};{self._begins(t)}\n"
                 f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
                 f"if ({t}.p != {t}.end) return P_E_MALFORMED;\n" + self._later_too(t)
             )
@@ -2702,16 +2963,19 @@ class _Emitter:
             f"const uint8_t *{b} = NULL;\nsize_t {n} = 0u;\n{self.R} {t};\n"
             + self._octets_get(b, n)
             + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};"
-            f"{self._none_later(t)}\n"
+            f"{self._begins(t)}\n"
             f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
             f"st = P_complete(&{t});\nif (st != P_OK) return st;\n" + self._later_too(t)
         )
 
-    def _none_later(self, reader: str) -> str:
-        """`reader` begins: it has passed over no addition of a later version. The count is there only in
-        a file whose codecs ask for it (`CModel.counts_later`), and is the caller's reader's: a decoder
-        writes it through `rin`, so that the local copy of the cursor stays the cursor alone."""
-        return f" {reader}.later = 0u;" if self.m.counts_later else ""
+    def _begins(self, cursor: str, reader: bool = True) -> str:
+        """What `cursor`, which begins an encoding of its own, is given beside its place. A reader has
+        passed over no addition of a later version: the count is there only in a file whose codecs ask
+        for it (`CModel.counts_later`), and is the caller's reader's: a decoder writes it through `rin`,
+        so that the local copy of the cursor stays the cursor alone. And no padding of this encoding is
+        to be marked, until an element of a SET OF begins (`marks`)."""
+        later = f" {cursor}.later = 0u;" if reader and self.m.counts_later else ""
+        return later + (f" {cursor}.mark = 0u;" if self.keeps_marks else "")
 
     def _later_too(self, reader: str) -> str:
         """What the open type's `reader` passed over, the one around it has passed over."""
@@ -2810,13 +3074,13 @@ class _Emitter:
         if self.rule == COER:
             cursor = (
                 f"{self.R} {r};\n{r}.p = {octets}.p; {r}.end = {octets}.p + {octets}.n;"
-                f"{self._none_later(r)}\n"
+                f"{self._begins(r)}\n"
             )
             whole = f"if ({cs} == P_OK && {r}.p != {r}.end) {cs} = P_E_MALFORMED;\n"
         else:
             cursor = (
                 f"{self.R} {r};\n{r}.base = {octets}.p; {r}.pos = 0u; {r}.len = 8u * {octets}.n; "
-                f"{r}.nbytes = {octets}.n;{self._none_later(r)}\n"
+                f"{r}.nbytes = {octets}.n;{self._begins(r)}\n"
             )
             whole = f"if ({cs} == P_OK) {cs} = P_complete(&{r});\n"
         return (
@@ -3228,8 +3492,10 @@ class _Emitter:
                 f"cgen: {c.cname} has an extensible SIZE, which {self.rname} has no way to spell"
             )
         out = ["  size_t i;\n"]
-        if self._free_count(c) and c.setof:  # where a length's elements end, and if another follows
-            out.append("  size_t stop = v->n;\n  int more = 0;\n")
+        if c.setof:
+            out.append("  P_set set;\n  const int many = v->n > 1u; /* fewer have one order */\n")
+            if self._free_count(c):  # a length's elements, and if another length follows them
+                out.append("  size_t stop = 0u;\n  int more = 0;\n")
         elif self._free_count(c):  # a fragment's elements, read as the list, and what follows them
             out.append(f"  struct {{ {self.P}{c.cname} list; size_t left; }} part;\n")
         out.append("  if (v->n != 0u && v->v == NULL) return P_E_VALUE;\n")
@@ -3310,7 +3576,7 @@ class _Emitter:
         if high is not None:
             return self._per_put_length("v->n", low, high)
         begin = (
-            self._next_put("0u")
+            "  st = P_put_frag(w, v->n, &stop);\n  if (st != P_OK) return st;\n  more = 1;\n"
             if c.setof
             else "  part.list = *v;\n  part.left = v->n;\n  v = &part.list;\n" + self._next_part()
         )
@@ -3323,66 +3589,36 @@ class _Emitter:
         """The next fragment's length, and `part` the view of its elements (`P_put_piece`)."""
         return self._sync_call("P_put_piece({cur}, &part.left, &part.list.n)", "enc")
 
-    def _next_put(self, done: str) -> str:
-        """A SET OF's next length in fragments, of the elements from `done` on in its order: `stop`
-        is where it ends, and `more` true while another follows it."""
-        n = self.t()
-        return (
-            f"  {{\n    size_t {n} = 0u;\n"
-            + _indent(self._sync_call(f"P_put_frag({{cur}}, v->n - {done}, &{n})", "enc"))
-            + f"    stop = {done} + {n};\n    more = {n} >= 16384u;\n  }}\n"
-        )
-
     def _enc_sorted(self, c: CType) -> str:
         """A SET OF's elements in the canonical order (X.690 11.6, X.696 31.8, CANONICAL-PER):
-        ascending by each one's own complete encoding, the shorter zero-padded, equal ones in
-        the order given -- the oracle's stable sort. An encoder allocates nothing, so this is
-        a selection: each round emits the least (encoding, index) above the one emitted last,
-        its encodings compared in the output's free tail. The tail must hold two elements'
-        encodings beyond what is written; short of that the encode answers P_E_SPACE. A
-        fragment's length (11.9.3.8) goes before its first element, the order running over the
-        whole set (X.691 22.1), and a final zero after a full fragment."""
-        own = self._own(c)
-        head = tail = ""
-        if self._free_count(c):
-            head = (
-                "      if (more && done == stop) {\n"
-                + _indent(_indent(_indent(self._next_put("done"))))
-                + "      }\n"
-            )
-            tail = "    if (more) {\n" + _indent(_indent(self._next_put("done"))) + "    }\n"
+        ascending by each one's own complete encoding, the shorter zero-padded. Each is encoded in the
+        place the order given has for it, and the library compares it there with the one before
+        (`P_set`): a set given in its order -- a decoder's own value -- is written then, and of any other
+        the encodings are sorted and written again, once the whole message was begun again. A fragment's
+        length (11.9.3.8) goes before its first element, the order running over the whole set (X.691
+        22.1), and a final zero after a full fragment."""
+        # The library's calls take the local cursor itself, which every one of them moves: a set is
+        # not on the hot path that `_sync_call` keeps the cursor's address off. Its room is less
+        # while the set is written, for the elements' own functions too, which take the caller's.
+        free = self._free_count(c)
+        kind = "oer" if self.rule == COER else "per"
+        given = "v->n"
+        if self.per:
+            given += f", {'stop, more' if free else '0u, 0'}, {int(self.aligned)}"
+
+        def call(name: str, *args: str) -> str:
+            return f"st = P_{kind}_set_{name}({', '.join(('w', '&set', *args))});"
+
+        held = " if (st != P_OK) return st;"
+        following = f"{{ {call('next')}{held} }}\n"
         return (
-            "  {\n"
-            "    size_t done, best, last = (size_t)-1, len0, len1, len2 = 0;\n"
-            "    uint8_t *base;\n    for (done = 0; done < v->n; done++) {\n"
-            + head
-            + "      base = w->p;\n"
-            "      len0 = 0;\n      len1 = 0;\n"
-            "      if (last != (size_t)-1) {\n"
-            f"        st = {own}(&v->v[last], base, w->end, &len0, depth);\n"
-            "        if (st != P_OK) return st;\n"
-            "      }\n"
-            "      best = (size_t)-1;\n"
-            "      for (i = 0; i < v->n; i++) {\n"
-            "        int cmp;\n"
-            f"        st = {own}(&v->v[i], base + len0 + len1, w->end, &len2, depth);\n"
-            "        if (st != P_OK) return st;\n"
-            "        if (last != (size_t)-1) {\n"
-            "          cmp = P_cmp_padded(base + len0 + len1, len2, base, len0);\n"
-            "          if (cmp < 0 || (cmp == 0 && i <= last)) continue;\n"
-            "        }\n"
-            "        if (best != (size_t)-1) {\n"
-            "          cmp = P_cmp_padded(base + len0 + len1, len2, base + len0, len1);\n"
-            "          if (cmp >= 0) continue;\n"
-            "        }\n"
-            "        memmove(base + len0, base + len0 + len1, len2);\n"
-            "        len1 = len2;\n"
-            "        best = i;\n"
-            "      }\n"
-            "      if (best == (size_t)-1) return P_E_VALUE;\n"
-            + _indent(_indent(_indent(self._enc_member(c.element, "v->v[best]"))))
-            + "      last = best;\n"
-            "    }\n" + tail + "  }\n"
+            f"  if (many) {{\n    {call('begin', given)}\n   {held}\n    win->end = ws.end;\n  }}\n"
+            "  for (i = 0; i < v->n; i++) {\n"
+            + (f"    if (P_RARE(more && set.more && i == set.stop)) {following}" if free else "")
+            + _indent(self._enc_member(c.element, "v->v[i]"))
+            + f"    if (many) {{ {call('put')}{held} }}\n  }}\n"
+            + (f"  if (P_RARE(more && set.more)) {following}" if free else "")
+            + f"  if (many) {{\n    {call('end')}\n   {held}\n    win->end = ws.end;\n  }}\n"
         )
 
     def _dec_seqof(self, c: CType) -> str:
@@ -3518,28 +3754,38 @@ class _Emitter:
                 + _indent(self._dec_member(c.element, "v->v[i]"))
                 + "  }\n"
             )
-        # A canonical SET OF is in one order (X.696 31.8, CANONICAL-PER): an element sorting
-        # below the one before it is a second spelling of the set, refused as the oracle does.
+        # A canonical SET OF is in one order (X.696 31.8, CANONICAL-PER): an element sorting below
+        # the one before it is a second spelling of the set, refused as the oracle does. A fragment's
+        # first follows the last before it (X.691 22.1); the first of all sorts at or above no octets,
+        # so it needs no test of its own.
+        decoded = _indent(_indent(_indent(self._dec_member(c.element, "v->v[i]"))))
+        test = "" if free else "i > 0u && "
         if self.rule == COER:
-            at, after, cmp = "r->p", "(size_t)(r->p - at)", "P_cmp_padded(at, here, prev, prev_len)"
-            kind = "const uint8_t *"
-        else:
-            at, after, cmp = (
-                "r->pos",
-                "r->pos - at",
-                "P_cmp_bits(r->base, at, here, prev, prev_len)",
+            out.insert(0, "  const uint8_t *prev = NULL;\n  size_t prev_len = 0u;\n")
+            return every_piece(
+                f"  for ({first}; i < v->n; i++) {{\n"
+                "    {\n      const uint8_t *at = r->p;\n      size_t here;\n"
+                + decoded
+                + "      here = (size_t)(r->p - at);\n"
+                f"      if ({test}P_cmp_padded(at, here, prev, prev_len) < 0) return P_E_MALFORMED;\n"
+                "      prev = at;\n      prev_len = here;\n    }\n  }\n"
             )
-            kind = "size_t "
-        out.insert(0, f"  {kind}prev = 0;\n  size_t prev_len = 0;\n")
-        # A fragment's first follows the last before it (X.691 22.1); the first of all sorts at or
-        # above no octets, so it needs no test of its own.
+        # Aligned PER orders the elements by encodings of their own, each from an octet boundary
+        # (11.1): the reader marks where an element's first padding begins, and hands it on to an
+        # element around this one that has had none.
+        marks = self.marks
+        out.insert(0, "  P_elem prev = {0u, SIZE_MAX, 0u};\n")
         return every_piece(
             f"  for ({first}; i < v->n; i++) {{\n"
-            + f"    {{\n      {kind}at = {at};\n      size_t here;\n"
-            + _indent(_indent(_indent(self._dec_member(c.element, "v->v[i]"))))
-            + f"      here = {after};\n"
-            f"      if ({'' if free else 'i > 0u && '}{cmp} < 0) return P_E_MALFORMED;\n"
-            "      prev = at;\n      prev_len = here;\n    }\n  }\n"
+            "    {\n      P_elem e;\n"
+            + ("      const size_t outer = r->mark;\n      r->mark = SIZE_MAX;\n" if marks else "")
+            + "      e.at = r->pos;\n"
+            + decoded
+            + f"      e.first = {'r->mark' if marks else 'SIZE_MAX'};\n      e.end = r->pos;\n"
+            f"      if ({test}P_cmp_own(r->base, &e, &prev) < 0) return P_E_MALFORMED;\n"
+            "      prev = e;\n"
+            + ("      if (outer != SIZE_MAX) r->mark = outer;\n" if marks else "")
+            + "    }\n  }\n"
         )
 
     def _list_of(self, c: CType, elem: str) -> str:
@@ -5713,6 +5959,9 @@ def generate(
     model = CModel(types, roots, prefix, wide=wide)
     emitters = [DerEmitter(model) if rule == DER else _Emitter(model, rule) for rule in rules]
     der = any(isinstance(e, DerEmitter) for e in emitters)
+    marks = any(e.marks for e in emitters)
+    for e in emitters:
+        e.keeps_marks = marks and e.per
     names = [e.rname for e in emitters]
     if len(set(names)) != len(names):
         raise Asn1Error(f"cgen: two rules share a name: {names}")
@@ -5759,6 +6008,13 @@ def generate(
         f"#define {up}E_VALUE 4     /* a value outside its type, handed to an encoder */\n"
         f"#define {up}E_LIMIT 5     /* the arena, the depth, or a length this codec carries */\n"
     )
+    if any(e.sorts for e in emitters):
+        statuses += (
+            "/* An encoder allocates nothing. A value whose SET OFs are in the canonical order, as a decoder gives\n"
+            " * them, needs the room of its encoding. Where one is not, encoders other than DER's take room in\n"
+            " * the output buffer behind what they write: sixteen octets for each element of a SET OF while it\n"
+            " * is written, and its encoding once more while it is put in order. */\n"
+        )
     if equality:
         proto += [
             f"int {prefix}eq_{c.cname}(const {prefix}{c.cname} *x, const {prefix}{c.cname} *y);\n"
@@ -5777,7 +6033,10 @@ def generate(
     library = _PRELUDE.replace("P_arena", f"{prefix}arena").replace("@MAXDEPTH@", str(MAX_DEPTH))
     library += _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
     if model.counts_later:
-        library = _counting(library)
+        library = _with_fields(library, "size_t later", "P_br", "P_pr")
+    library = _marking(library, marks)
+    if any(e.sorts for e in emitters):
+        library = _with_fields(library, "int sort", "P_bw", "P_pw")
     if der:
         library += DER_IO
     byte_rules = [r for r in rules if isinstance(r, ByteRule)]
@@ -5832,13 +6091,21 @@ def generate(
     )
 
 
-def _counting(library: str) -> str:
-    """The readers of `library` with a count of the additions passed over (`_Emitter._none_later`)."""
-    for fields, name in (("*p, *end;", "P_br"), ("*base; size_t pos, len, nbytes;", "P_pr")):
-        plain = f"typedef struct {{ const uint8_t {fields} }} {name};"
-        if library.count(plain) != 1:
-            raise AssertionError(f"cgen: the reader {name} is not as `_counting` knows it")
-        library = library.replace(plain, plain.replace(" }", " size_t later; }"))
+def _marking(library: str, marks: bool) -> str:
+    """`library` with what its bit cursors do to keep where a first padding to an octet begins
+    (`_Emitter.marks`: the lines tagged `@mark`, and the cursors' `mark`), or without it."""
+    if not marks:
+        return "".join(line for line in library.splitlines(True) if "@mark */" not in line)
+    library = _with_fields(library, "size_t mark", "P_pw", "P_pr")
+    return library.replace(" /* @mark */", "").replace(": @mark */", " */")
+
+
+def _with_fields(library: str, field: str, *cursors: str) -> str:
+    """`library`, each of `cursors` with one `field` more: one that only some files' codecs ask for."""
+    for name in cursors:
+        if library.count(f" }} {name};") != 1:
+            raise AssertionError(f"cgen: the cursor {name} is not as `_with_fields` knows it")
+        library = library.replace(f" }} {name};", f" {field}; }} {name};")
     return library
 
 
@@ -5885,8 +6152,7 @@ def _used_helpers(library: str, code: str) -> str:
             re.match(r"static[^(]*?\b(P_[A-Za-z0-9_]+)\s*\(", body)
             or re.match(r"#define (P_[A-Za-z0-9_]+)", body)
             or re.search(
-                r"\}\s*(P_[A-Za-z0-9_]+)\s*;",
-                body.split("\n")[0] if body.startswith("typedef") else "",
+                r"^.*\}\s*(P_[A-Za-z0-9_]+)\s*;", body if body.startswith("typedef") else "", re.M
             )
         )
         return {m.group(1)} if m else set()

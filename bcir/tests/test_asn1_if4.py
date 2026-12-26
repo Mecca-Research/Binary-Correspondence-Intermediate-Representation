@@ -885,8 +885,8 @@ END
 
 def test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other():
     """X.696 31.8 and CANONICAL-PER: a SET OF's elements ascending by each one's own encoding,
-    the shorter zero-padded, equal ones kept. cgen's encoders sort by selection in the output's
-    free tail (they allocate nothing); its decoders refuse any other order, as the oracle does.
+    the shorter zero-padded, equal ones kept. cgen's encoders sort what they have written in the
+    output itself (they allocate nothing); its decoders refuse any other order, as the oracle does.
     `E`'s elements are the case a length-first comparison gets wrong: `{b ''AABB''H}` encodes
     `40 02 AA BB` under COER and sorts before `{a 5}`'s shorter `80 05`. A SET encodes its
     components in X.680 8.6's tag order: `c` (APPLICATION) before `a` [0] before `b` [1]."""

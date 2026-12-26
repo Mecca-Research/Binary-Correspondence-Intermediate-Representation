@@ -834,7 +834,7 @@ def test_the_generated_codec_compares_what_was_sent_within_a_component():
 
 
 def test_the_generated_codec_compares_what_was_sent_of_a_set_of():
-    _generated_compares("Set", "Picks")
+    _generated_compares("Set", "Same", "Picks")
 
 
 # --- the model ----------------------------------------------------------------------------------------------------------------

@@ -263,18 +263,18 @@
       "new": "            if octets < previous:\n                return index\n"
     },
     {
-      "label": "IF4-T1 cgen's SET OF selection keeping the later of two equal encodings",
+      "label": "IF4-T1 cgen's encoders writing a SET OF in the order it is given in",
       "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
       "path": "bcir/asn1/cgen.py",
-      "old": "            \"          if (cmp >= 0) continue;\\n\"\n",
-      "new": "            \"          if (cmp > 0) continue;\\n\"\n"
+      "old": "  if (s->i != 0u && s->ordered) s->ordered = P_cmp_own(s->base, &s->last, &e) <= 0;\n",
+      "new": "  if (s->i != 0u && s->ordered) s->ordered = P_cmp_own(s->base, &s->last, &e) <= 1;\n"
     },
     {
       "label": "IF4-T2 cgen's SET OF decoder reading any order",
       "expects": "test_cgen_writes_a_set_of_in_the_one_canonical_order_and_reads_no_other",
       "path": "bcir/asn1/cgen.py",
-      "old": "            f\"      if ({'' if free else 'i > 0u && '}{cmp} < 0) return P_E_MALFORMED;\\n\"\n",
-      "new": "            f\"      (void){cmp};\\n\"\n"
+      "old": "            f\"      if ({test}P_cmp_own(r->base, &e, &prev) < 0) return P_E_MALFORMED;\\n\"\n",
+      "new": "            \"      (void)P_cmp_own(r->base, &e, &prev);\\n\"\n"
     },
     {
       "label": "IF4-T3 cgen's SET OF order compared length first",

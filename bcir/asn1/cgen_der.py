@@ -192,25 +192,59 @@ static void P_der_reverse(uint8_t *a, uint8_t *b) {
   }
 }
 /* The encodings in [base, end) sorted in place: by tag (10.3, a SET) or as octet strings, the
- * shorter zero-padded (11.6, a SET OF), equal ones in the order written. An insertion sort
- * whose every move is a rotation: an encoder allocates nothing, and needs no spare output. */
-static void P_der_sort(uint8_t *base, uint8_t *end, int by_tag) {
-  uint8_t *done = base;
-  while (done < end) {
-    size_t n = P_der_size(done);
-    uint8_t *q = base;
-    while (q < done) {
-      size_t m = P_der_size(q);
-      if ((by_tag ? P_der_tag_cmp(done, q) : P_cmp_padded(done, n, q, m)) < 0) break;
-      q += m;
-    }
-    if (q < done) {
-      P_der_reverse(q, done);
-      P_der_reverse(done, done + n);
-      P_der_reverse(q, done + n);
-    }
-    done += n;
+ * shorter zero-padded (11.6, a SET OF), equal ones in the order written. An encoder allocates
+ * nothing, and this one needs no spare output: a merge sort whose every move is an exchange of two
+ * neighbouring runs, so that a set a peer chose costs its size times the square of a logarithm. */
+static int P_der_below(const uint8_t *x, const uint8_t *y, int by_tag) { /* whether x goes before y */
+  return (by_tag ? P_der_tag_cmp(x, y) : P_cmp_padded(x, P_der_size(x), y, P_der_size(y))) < 0;
+}
+static uint8_t *P_der_over(uint8_t *at, size_t n) { /* past the `n` encodings from `at` on */
+  while (n-- > 0u) at += P_der_size(at);
+  return at;
+}
+/* The `na` encodings from `a` and the `nb` after them, from `m`, each in order, made one run: the middle
+ * one of the longer run and its place in the other divide both, what stands between them is exchanged,
+ * and that one is where it belongs. Left are the two parts before it and the two after it. */
+static void P_der_merge(uint8_t *a, size_t na, uint8_t *m, size_t nb, int by_tag) {
+  while (na != 0u && nb != 0u) {
+    const int first = na >= nb;
+    size_t i = first ? na / 2u : 0u, k = first ? 0u : nb / 2u;
+    uint8_t *x = P_der_over(a, i), *y = P_der_over(m, k), *to, *middle;
+    if (first)
+      for (; k < nb && P_der_below(y, x, by_tag); k++) y += P_der_size(y);
+    else
+      for (; i < na && !P_der_below(y, x, by_tag); i++) x += P_der_size(x);
+    to = first ? y : y + P_der_size(y); /* the run after `m` that goes before `x` */
+    P_der_reverse(x, m);
+    P_der_reverse(m, to);
+    P_der_reverse(x, to);
+    middle = x + (y - m);
+    P_der_merge(a, i, x, k, by_tag);
+    a = middle + P_der_size(middle);
+    na -= first ? i + 1u : i;
+    nb -= first ? k : k + 1u;
+    m = to;
   }
+}
+static uint8_t *P_der_order(uint8_t *at, size_t n, int by_tag) { /* `n` encodings from `at` on; their end */
+  uint8_t *m, *b;
+  if (n < 2u) return P_der_over(at, n);
+  m = P_der_order(at, n / 2u, by_tag);
+  b = P_der_order(m, n - n / 2u, by_tag);
+  P_der_merge(at, n / 2u, m, n - n / 2u, by_tag);
+  return b;
+}
+static void P_der_sort(uint8_t *base, uint8_t *end, int by_tag) {
+  uint8_t *at = base;
+  size_t n = 0u;
+  int ordered = 1;
+  while (at < end) {
+    uint8_t *const next = at + P_der_size(at);
+    if (next < end && P_der_below(next, at, by_tag)) ordered = 0;
+    at = next;
+    n++;
+  }
+  if (!ordered) (void)P_der_order(base, n, by_tag);
 }
 
 /* runtime/c's walker statuses as this file's: a child past its parent's contents is a

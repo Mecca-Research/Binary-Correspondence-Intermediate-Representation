@@ -1603,11 +1603,23 @@ DEFAULT by name for COER, UPER and APER.
 the elements of a SET OF by their encodings. A decoder asks both of the octets that arrived, not of
 the value it read encoded once more. A component of a later version, which differs from its DEFAULT
 only in an addition that this version does not know, is therefore read and not refused, in the
-generated C too. CANONICAL-JER still refuses it.
+generated C too. CANONICAL-JER still refuses it. An element of a SET OF is placed by the encoding
+that it has by itself, which begins at an octet boundary (X.691 11.1, 22.1). Aligned PER can pad an
+element otherwise where it stands in a message, so on no rail are the bits compared as they stand
+there.
 
 **In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
 OPTIONAL ones of the extension root. One that any other component tells is there as its octets. A
 DEFAULT is refused by name if an open type in it is told by a component outside of it.
+
+An encoder takes the elements of a SET OF in any order, and allocates nothing to sort them. COER's and
+PER's write a message in one pass if every set in it is given in the canonical order, as a decoder
+gives it. If one is not, they write the message a second time and sort. So no element is encoded more
+than twice, however deep the sets stand in one another, and the sort of n elements takes no more than
+n log n comparisons. The second pass needs room in the output buffer behind what it writes: sixteen
+octets for each element of a set while that set is written, and the set's encoding once more. Without
+it the answer is `E_SPACE`. A set to be sorted whose encoding has 2^32 - 1 bits or more is refused with
+`E_LIMIT`. DER's encoder sorts within its output and needs no more room than the encoding.
 
 Imports are resolved by the module's object identifier first and then by its name. Three spellings
 real modules use are read although X.680 asks for more: an identifier left out of the
