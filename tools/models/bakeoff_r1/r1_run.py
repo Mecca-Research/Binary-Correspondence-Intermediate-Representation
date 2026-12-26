@@ -88,6 +88,9 @@ ARMS: dict[str, dict] = {
     # A6 (2026-12-25): our reading of a Gemini arm, A6_MPK32_WideGQA: MPK with 32 slots alternating
     # with one-key-value-group GQA. K1mh11h8: K1's pick at R1, MPK beside GQA with 8 heads, 2 groups.
     "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
+    # A6WT (2026-12-26): our reading of the other platform's A6W_Triad, [MPK32, wedge, wide GQA] repeated;
+    # at 6 layers that is two of each, the GQA layers with heads of 64 and one key-value group.
+    "A6WT": dict(pattern=("mpk", "wedge", "gqa"), kv=1, mpk_states=32),
     "K1mh11h8": dict(pattern=("mpk", "gqa"), heads=8, kv=2),
 }
 

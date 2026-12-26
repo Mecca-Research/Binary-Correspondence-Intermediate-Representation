@@ -122,6 +122,9 @@ ARMS: dict[str, dict] = {
     # with GQA that keeps one key-value group, the MLP widened to B0's count. Its quoted 4K cache, 25.8%
     # of attention's, fits half the layers holding a one-group cache; the exact Gemini shape is unknown.
     "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
+    # A6WT (2026-12-26): our reading of the other platform's A6W_Triad, [MPK32, wedge, wide GQA] repeated;
+    # at 6 layers that is two of each, the GQA layers with heads of 64 and one key-value group.
+    "A6WT": dict(pattern=("mpk", "wedge", "gqa"), kv=1, mpk_states=32),
     # Second-lookup track (2026-12-25): copying a value back needs one step that tags the previous token
     # and one that looks it up. Which cheap layer can take the first step from a second attention layer?
     # One GQA layer, last, after cheap layers:
