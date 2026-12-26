@@ -122,6 +122,19 @@ ARMS: dict[str, dict] = {
     # with GQA that keeps one key-value group, the MLP widened to B0's count. Its quoted 4K cache, 25.8%
     # of attention's, fits half the layers holding a one-group cache; the exact Gemini shape is unknown.
     "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
+    # Second-lookup track (2026-12-25): copying a value back needs one step that tags the previous token
+    # and one that looks it up. Which cheap layer can take the first step from a second attention layer?
+    # One GQA layer, last, after cheap layers:
+    "M31": dict(pattern=("mpk", "mpk", "mpk", "gqa")),  # = K1m31, MPK slots only
+    "MWMG": dict(pattern=("mpk", "wedge", "mpk", "gqa")),  # MPK and wedge (the "Triad" idea)
+    "W31": dict(pattern=("wedge", "wedge", "wedge", "gqa")),  # wedge only
+    # The same with Canon-A, a causal 4-tap convolution on every mixer's input (a learned token shift
+    # that can hand the attention layer the previous token directly):
+    "M31c": dict(pattern=("mpk", "mpk", "mpk", "gqa"), canon_mode="canon_a"),
+    "MWMGc": dict(pattern=("mpk", "wedge", "mpk", "gqa"), canon_mode="canon_a"),
+    "W31c": dict(pattern=("wedge", "wedge", "wedge", "gqa"), canon_mode="canon_a"),
+    # Two attention layers, the first one windowed (32 tokens), so only one holds a full cache:
+    "MSMG": dict(pattern=("mpk", "swa", "mpk", "gqa")),
 }
 
 
