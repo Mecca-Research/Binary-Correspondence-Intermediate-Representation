@@ -132,8 +132,8 @@
    "label": "X6-17 two components of one name taken",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if item.name in names:",
-   "new": "                if False:"
+   "old": "        if len(items) < sum(isinstance(item, ast.ComponentNode) for item in _unbracketed(nodes)):\n",
+   "new": "        if False:\n"
   },
   {
    "label": "X6-18 one name for two items taken",

@@ -305,9 +305,10 @@ def test_value_parameters_bind_at_the_point_of_application():
 
 
 def test_braced_and_parameterized_object_sets_build_the_tables_their_names_would():
-    """An object set written in place -- a braced actual, a union in a table constraint, a
+    """An object set written in place -- a braced actual, a union in a simple table constraint, a
     parameterized object set, an inline object -- builds the same associated table as the
-    named set it spells. Each used to be refused or silently untabled."""
+    named set it spells, and is the same set to a component relation constraint, which names one
+    (X.682 10.7, 10.15). Each used to be refused or silently untabled."""
     body = (
         _CLASS
         + """
@@ -320,8 +321,10 @@ def test_braced_and_parameterized_object_sets_build_the_tables_their_names_would
     AV {ATTRIBUTE:S} ::= SEQUENCE { type ATTRIBUTE.&id ({S}), value ATTRIBUTE.&Type ({S}{@type}) }
     ByName ::= AV {Named}
     Braced ::= AV {{ cn | c }}
-    Union ::= SEQUENCE { type ATTRIBUTE.&id ({A | B}), value ATTRIBUTE.&Type ({A | B}{@type}) }
-    Picked ::= SEQUENCE { type ATTRIBUTE.&id ({Pick {cn} | B}), value ATTRIBUTE.&Type ({Pick {cn} | B}{@type}) }
+    Union ::= SEQUENCE { type ATTRIBUTE.&id ({A | B}), value ATTRIBUTE.&Type ({Both}{@type}) }
+    Both ATTRIBUTE ::= { A | B }
+    Picked ::= SEQUENCE { type ATTRIBUTE.&id ({Pick {cn} | B}), value ATTRIBUTE.&Type ({Join {cn, B}}{@type}) }
+    Join {ATTRIBUTE:o, ATTRIBUTE:S} ATTRIBUTE ::= { Pick {o} | S }
     Inline ::= SEQUENCE { type ATTRIBUTE.&id ({ {UTF8String IDENTIFIED BY {2 5 4 3}} | c }) }
 """
     )
@@ -479,7 +482,7 @@ def test_the_round_trip_law_holds_for_parameterized_modules():
     Small ::= INTEGER (0..lim)
     T ::= INTEGER (Small ^ 0..3)
     Valid INTEGER ::= {1 | 2 | 3}
-    U ::= SEQUENCE { type ATTRIBUTE.&id ({A | Pick {cn}}), value ATTRIBUTE.&Type ({A | Pick {cn}}{@type}) }
+    U ::= SEQUENCE { type ATTRIBUTE.&id ({A | Pick {cn}}), value ATTRIBUTE.&Type ({Pick {cn}}{@type}) }
     X ::= AV {{ cn }}
     B ::= Bounded {4}
     lim INTEGER ::= 7

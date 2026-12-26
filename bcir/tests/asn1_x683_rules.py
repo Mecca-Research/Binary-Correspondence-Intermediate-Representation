@@ -151,8 +151,8 @@ SCOPE = (
                 None,
             ),
             ("v {INTEGER : a} INTEGER { a(3) } (0..a) ::= a\nA ::= INTEGER (v {9})", None),
-            ("v {INTEGER : a} F (CONSTRAINED BY {a}) ::= a\nF ::= E", None),
-            (_LATER + "v {INTEGER : z} L (CONSTRAINED BY {z}) ::= z", None),
+            ("v {INTEGER : a} F (CONSTRAINED BY {INTEGER : a}) ::= a\nF ::= E", None),
+            (_LATER + "v {INTEGER : z} L (CONSTRAINED BY {INTEGER : z}) ::= z", None),
             (
                 _LATER
                 + _SEQ % ("KLN : z", "x L DEFAULT z, y INTEGER (0..z.&n)")
@@ -1074,6 +1074,11 @@ REFERENCES = (
         "'Gone.T' is referenced with actual parameters but is not a parameterized assignment",
     ),
     (
+        "9.5",
+        "T {X} ::= INTEGER (CONSTRAINED BY {X})\nA ::= T {Gone}",
+        "type 'Gone' is referenced but never assigned",
+    ),
+    (
         "9.6",
         _SEQ % ("X, Y", "a X, b Y") + "A ::= T {INTEGER}",
         "T takes 2 parameter(s), 1 supplied (X.683 9.6)",
@@ -1312,8 +1317,6 @@ TOLERATED = (
         _KLN + _SEQ % ("KLN : S", "a KLN.&n ({S})") + "R KLN ::= {{&n 1}}\nA ::= T {R}",
     ),
     ("9.5", _HELD + "A ::= SEQUENCE { a U {o.&O}, b U {Ob {12}} }"),
-    # A type that only the parameters of a user-defined constraint name is not looked for, in the module that has both.
-    ("9.5", "T {X} ::= INTEGER (CONSTRAINED BY {X})\nA ::= T {Gone}"),
     # A class is known before the types of its fields are, so that one of these leads back is no hindrance.
     (
         "8.11",

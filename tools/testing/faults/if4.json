@@ -252,8 +252,8 @@
       "label": "IF4-S5 CANONICAL-PER reading a SET OF in any order",
       "expects": "test_every_canonical_rule_reads_a_set_of_in_the_one_order_it_writes",
       "path": "bcir/asn1/per.py",
-      "old": "    _require_set_of_order(kind, out, reader.variant, rules)\n    return out\n\n\ndef _require_set_of_order",
-      "new": "    return out\n\n\ndef _require_set_of_order"
+      "old": "    index = set_of_order_break(encodings)\n    if index is not None:\n        raise Asn1Error(\n            f\"{kind.name}: CANONICAL-PER orders a SET OF's elements by their own encodings; \"\n",
+      "new": "    index = None\n    if index is not None:\n        raise Asn1Error(\n            f\"{kind.name}: CANONICAL-PER orders a SET OF's elements by their own encodings; \"\n"
     },
     {
       "label": "IF4-S6 the SET OF order compared unpadded",
@@ -301,22 +301,22 @@
       "label": "IF4-D1 cgen reading a DEFAULT's second spelling",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                return (\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            return code\n",
-      "new": "                eq = _default_eq(self.m, m, f\"v->{m.field}\")\n                return (\n                    f\"  if (d_{m.field}) {{\\n{_indent(code)}\"\n                    f\"    (void)0;\\n\"\n                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            return code\n"
+      "old": "            return code + f\"  if ({eq}) return P_E_MALFORMED;\\n\"\n",
+      "new": "            return code\n"
     },
     {
       "label": "IF4-D2 cgen writing a DEFAULT equal to its default",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "            return f\"!({_default_eq(self.m, m, f'{base}{m.field}')})\"\n",
+      "old": "            return f\"!({_default_eq(self, m, f'{base}{m.field}')})\"\n",
       "new": "            return \"1\"\n"
     },
     {
       "label": "IF4-D3 cgen leaving an absent DEFAULT unfilled",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n                    f\"  }} else {{\\n    v->{m.field} = {m.default_sym};\\n  }}\\n\"\n                )\n            return code\n\n        out += self._with_runs(root, code_of, \"dec\")\n",
-      "new": "                    f\"    if ({eq}) return P_E_MALFORMED;\\n\"\n                    f\"  }} else {{\\n    (void){m.default_sym};\\n  }}\\n\"\n                )\n            return code\n\n        out += self._with_runs(root, code_of, \"dec\")\n"
+      "old": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, self.rule)};\\n  }}\\n\"\n",
+      "new": "            f\"  }} else {{\\n    (void){_default_sym(m, self.rule)};\\n  }}\\n\"\n"
     },
     {
       "label": "IF4-D4 cgen's value writer leaving an absent DEFAULT unset",
@@ -329,8 +329,8 @@
       "label": "IF4-D5 cgen comparing a BOOLEAN DEFAULT as a number",
       "expects": "test_cgen_omits_a_default_and_reads_its_second_spelling_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py",
-      "old": "        return f\"(({lv}) != 0u) == (({m.default_sym}) != 0u)\"\n",
-      "new": "        return f\"({lv}) == ({m.default_sym}) + 1u\"\n"
+      "old": "        return f\"(({lv}) != 0u) == (({default}) != 0u)\"\n",
+      "new": "        return f\"({lv}) == ({default}) + 1u\"\n"
     },
     {
       "label": "IF4-A1 PER spelling a natural code outside the effective alphabet",
@@ -663,29 +663,29 @@
     },
     {
       "label": "IF4-X3 cgen reading a DEFAULT addition present and equal",
-      "old": "                    f\"  if ({_default_eq(self.m, m, f'v->{m.field}')}) return P_E_MALFORMED;\\n\"\n",
-      "new": "                    \"\"\n",
+      "old": "                return self._dec_default(m)\n",
+      "new": "                return self._dec_member(m, f\"v->{m.field}\")\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },
     {
       "label": "IF4-X4 cgen reading a version bracket at its defaults",
-      "old": "        out.append(f\"  if (!({supplied})) return P_E_MALFORMED;\\n\")\n",
-      "new": "",
+      "old": "            out.append(f\"  if (!({' || '.join(targets)})) return P_E_MALFORMED;\\n\")\n",
+      "new": "            pass\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },
     {
       "label": "IF4-X5 cgen refusing an addition a newer version added",
-      "old": "                f\"  default: {later}break; /* an addition a newer version added: skipped */\\n  }}\\n\"\n",
+      "old": "                f\"  default: {passed}break; /* an addition a newer version added: skipped */\\n  }}\\n\"\n",
       "new": "                f\"  default: return P_E_MALFORMED;\\n  }}\\n\"\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },
     {
       "label": "IF4-X6 cgen reading octets after an open type's value",
-      "old": "                f\"if ({t}.p != {t}.end) return P_E_MALFORMED;\\n\"\n",
-      "new": "",
+      "old": "                f\"if ({t}.p != {t}.end) return P_E_MALFORMED;\\n\" + self._later_too(t)\n",
+      "new": "                \"\" + self._later_too(t)\n",
       "expects": "test_cgen_writes_extension_additions_and_alternatives_as_the_oracle_does",
       "path": "bcir/asn1/cgen.py"
     },
@@ -788,24 +788,24 @@
       "new": "    if (h != 0u) p += h;\n"
     },
     {
-      "label": "IF4-M1 PER writing an open type's octets without resolving its Contained value",
+      "label": "IF4-M1 PER writing DER in an open type given as a value",
       "path": "bcir/asn1/per.py",
-      "old": "    return open_type_octets(comp, value, value[comp.name], complete)\n",
-      "new": "    return open_type_octets(comp, value, value[comp.name], lambda k, v: complete(k, v) if False else __import__('bcir.asn1.codec', fromlist=['encode_tlv']).encode_tlv(k.encode(v)))\n",
+      "old": "        octets = open_octets(kind, value, carrier(writer.variant, rules))\n",
+      "new": "        octets = open_octets(kind, value, __import__(\"bcir.asn1.schema\", fromlist=[\"DER\"]).DER)\n",
       "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
     },
     {
       "label": "IF4-M2 OER's decoders resolving no open type",
       "path": "bcir/asn1/oer.py",
-      "old": "        resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))\n",
-      "new": "        pass\n",
+      "old": "    return opened(kind, out, rule, there, offset), cursor\n",
+      "new": "    return out, cursor\n",
       "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
     },
     {
       "label": "IF4-M3 PER resolving an open type's octets as DER",
       "path": "bcir/asn1/per.py",
-      "old": "            comp, out, lambda t, octets: _decode_complete(octets, t, reader.variant, rules)\n",
-      "new": "            comp, out, lambda t, octets: t.decode(__import__('bcir.asn1.tlv', fromlist=['decode_one']).decode_one(octets), strictness=__import__('bcir.asn1.codec', fromlist=['Strictness']).Strictness.BER)\n",
+      "old": "    return opened(kind, out, rule, there)\n",
+      "new": "    return opened(kind, out, __import__(\"bcir.asn1.schema\", fromlist=[\"BER\"]).BER, there)\n",
       "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
     },
     {
@@ -818,15 +818,15 @@
     {
       "label": "IF4-M5 JER refusing a Contained value",
       "path": "bcir/asn1/jer.py",
-      "old": "    if not isinstance(value, (bytes, bytearray, Contained)):\n",
-      "new": "    if not isinstance(value, (bytes, bytearray)):\n",
+      "old": "    typed = typed_value(kind, value)\n    if typed is None:\n        raise _no_type(kind)\n",
+      "new": "    raise _no_type(kind)\n    typed = None\n",
       "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
     },
     {
       "label": "IF4-M6 the transcoder keeping a decode's octets over its resolution",
       "path": "bcir/asn1/schema.py",
-      "old": "            if isinstance(comp.type, OpenType) and resolved_key in value:\n",
-      "new": "            if False:\n",
+      "old": "        return given if told is None else Contained(as_contained(told, typed, rule, depth))\n",
+      "new": "        return given\n",
       "expects": "test_an_open_type_is_its_contained_value_under_each_rules_own_encoding"
     },
     {

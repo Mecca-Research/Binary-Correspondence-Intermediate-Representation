@@ -1382,9 +1382,10 @@ tags, constraints and extension markers, with unsupported notation failing **clo
 
 - **X.681** information objects, object sets, and open types resolved through their
   associated tables.
-- **X.682** table, component-relation and user-defined constraints. These are deliberately
-  *not* PER-visible (X.691 §10.3.4/§10.3.5), so they narrow no field's width — a verifier
-  reads them, no encoder does.
+- **X.682** table, component-relation, user-defined and contents constraints. None is
+  PER-visible (X.691 §10.3.3 to §10.3.6), so none narrows a field's width: the checker reads
+  what they say of a value. A codec reads one thing in them, the type of what is in an open type
+  or in a string.
 - **X.683** parameterization, including the `{<`/`>}` spelling ECN's Annex C rewrites it
   into.
 
@@ -1533,6 +1534,80 @@ Beyond the standard, the front end reads a value outside its governor's constrai
 elsewhere (X.680 §51.2); an object set given by its name alone, without the braces of an ObjectSet
 (X.681 §12.3); a list or an extension addition as the end of a recursion (§8.8), as X.680 §3.8.61 has
 it; and what no instance shows to be wrong. The table's `TOLERATED` rows name each case.
+
+**Table, contents and user-defined constraints** are held to X.682 (02/2021) the same way, by
+`bcir/tests/asn1_x682_rules.py`.
+
+- **What an at-notation names.** `@a.b` begins at the outermost SEQUENCE, SET or CHOICE around it,
+  and `@.a` at the innermost SEQUENCE or SET; each dot after that goes out by one, a SEQUENCE OF or
+  SET OF counted (§10.10). The names lead down from there. The component they end at is of a value or
+  value set field of the same class and constrained by the same object set (§10.15), which is one with
+  the same objects, whatever its name. It is another component than the constrained one (§3.4.1), and
+  not in another alternative of one CHOICE (§10.14).
+- **Several at-notations** select the rows that agree with every one of them (§10.19). A component
+  that the relation names has to be there if the constrained one is (§10.18).
+- **A parameter of a user-defined constraint** is a type, a class, an object set, or a value or an
+  object after its governor (§9.3), and what it names has to exist. What the constraint is, its
+  comments say, and no tool of BCIR's reads those.
+- **A contents constraint** stands alone: the string has no other constraint, not by a reference
+  either (§11.3).
+
+One thing is read although X.682 forbids it: a relation with a component that is not written within
+the type itself, but in a type that it names (§10.13; RFC 5958 and RFC 5912 have such). Refused by
+name although legal are a second table constraint on one field (§10.21), a relation with a field
+whose type another field holds (§10.19), and an at-notation that names a component outside of the
+actual parameter, the constraint or the COMPONENTS OF that it is written in (§10.10); the table's
+`UNREAD` rows name each case. A table constraint on a type that is no field of a class (§10.1) is not
+told from other constraints yet: it is kept as text, like a subtype element that the front end does
+not know, and no value is held to it.
+
+**What an open type or a string contains.** An open type has in it the encoding of a value of the
+type its row selects, by the rules that the message is encoded with. A string with a contents
+constraint has the same (§11.4), or an encoding by the rules that ENCODED BY names (§11.6). The
+Python codecs work both out alike, whether the component that tells the type is beside the open type,
+further in or further out, and through the lists and strings that lie between.
+
+- **A decoder** gives the octets as they arrived, and what they say beside them, under
+  `<name>.resolved`. **An encoder** takes the octets, or a value as `Contained(value)`.
+  `schema.as_contained` makes the first form the second, which is how `tool.transcode` hands a
+  message from one rule to another, and `as_octets` the reverse.
+- **Octets are of the rule that the message is in**: PER's and OER's own, and BER's as they arrived,
+  their outermost length alone written as DER writes it. XER, JER and GSER write the value itself, and
+  a value read from their text has DER's octets there.
+- **ENCODED BY** may name DER, BER, each variant of PER and OER, BASIC-XER, CXER, JER, or RFC 3641's
+  GSER. Under any other object identifier the octets stay as they are, and an encoder refuses to make
+  them from a value. A string that has ENCODED BY keeps the octets its sender gave it, whatever rule
+  the message is written in next.
+- **What nothing tells the type of stays octets**: an open type that no component is related to, or
+  one whose rows have several types or none, since an extensible set may have objects that the module
+  does not show. The binary rules and BASIC-XER carry those octets, and the other text rules refuse
+  them by name.
+- **Octets in a string that are no encoding of what it should contain** are not refused by a decoder.
+  It gives them without a value beside them, and the checker reports them. CANONICAL-JER has the value
+  itself in its text, and refuses.
+
+`admit.violations` holds a value to every constraint of this section, and is told the rule whose
+octets the value has in it (`rule`, DER's by default); a component that is left out is held to its
+relations at its DEFAULT. `generate.random_value` draws related components together, from one row, and
+gives open types as octets of the rule asked for (`octets`), or as `Contained` values.
+
+**A DEFAULT with an open type in it** is a value, and no rule's octets: its octets under each rule are
+that rule's. The generated C has a constant for each. Where nothing tells of which type the open type
+is, there are only the schema's octets for it, which are DER's: `020105` is 5 there, and 261 in OER and
+PER. The decoders of BER and DER give a component that was left out those octets. Those of the other
+rules, and the transcoder, leave it out of the value too. What a peer sent there by OER or PER is its
+own value, even if it is those very octets, and never the DEFAULT. The generated C refuses such a
+DEFAULT by name for COER, UPER and APER.
+
+**What a canonical decoder compares.** A canonical rule sends no component at its DEFAULT, and sorts
+the elements of a SET OF by their encodings. A decoder asks both of the octets that arrived, not of
+the value it read encoded once more. A component of a later version, which differs from its DEFAULT
+only in an addition that this version does not know, is therefore read and not refused, in the
+generated C too. CANONICAL-JER still refuses it.
+
+**In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
+OPTIONAL ones of the extension root. One that any other component tells is there as its octets. A
+DEFAULT is refused by name if an open type in it is told by a component outside of it.
 
 Imports are resolved by the module's object identifier first and then by its name. Three spellings
 real modules use are read although X.680 asks for more: an identifier left out of the

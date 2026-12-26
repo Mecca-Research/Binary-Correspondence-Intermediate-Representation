@@ -916,7 +916,7 @@ struct Module {
 class Parser {
  public:
   Parser(V<Tok> tokens, std::string_view src, Mem *m, bool bootstrap)
-      : tk_(std::move(tokens)), src_(src), m_(m), nodes_(m), bootstrap_(bootstrap), exceptions_(m), classes_(m),
+      : tk_(std::move(tokens)), src_(src), m_(m), nodes_(m), around_(m), bootstrap_(bootstrap), exceptions_(m), classes_(m),
         types_(m), imported_(m), default_reference_("TAG", m) {
     for (auto &t : tk_)  // X.680 12.38 reserves the useful classes' names; as references they are classes
       if (t.kind == K::Reserved && (t.text == "TYPE-IDENTIFIER" || t.text == "ABSTRACT-SYNTAX")) t.kind = K::TypeRef;
@@ -1001,10 +1001,31 @@ class Parser {
     templates_of_ = module;
   }
   // The productions the lowering re-reads kept text in (`Lowerer._reparse`), beside `parse_type` and `parse_value`: an
-  // object's settings by its class, an object set and a value set.
+  // object's settings by its class, an object set, a value set and the parameters of a user-defined constraint.
   void reparse_object(const ClassInfo &cls, V<Node *> &settings) { object_settings(cls, settings); }
   Node *reparse_object_set() { return object_set(); }
   Node *reparse_value_set() { return value_set(); }
+  // `constraint_parameters`: X.682 9.3's UserDefinedConstraintParameters in their braces, none or more: a type, an object
+  // set or a class as a type is read, since a name in capitals can be each of them; and a value or an object after its
+  // governor as a VOpen, one in braces as their text.
+  void constraint_parameters(V<Node *> &found) {
+    expect_punct("{");
+    if (accept_punct("}")) return;
+    {
+      const Apart apart(*this, "a user-defined constraint");
+      do {
+        Node *parameter = parse_type();
+        if (accept_punct(":")) {
+          Node *v = node(T::VOpen);
+          v->p = parameter;
+          v->q = at_punct("{") ? braced() : parse_value();
+          parameter = v;
+        }
+        found.push_back(parameter);
+      } while (accept_punct(","));
+    }
+    expect_punct("}");
+  }
   // `parse_real_element`: one element of a REAL's constraint that `constraint_element` kept as its text, not knowing the
   // type: a value or a range (X.680 51.2, 51.4) of the values 21.6 writes, as CSingle or CRange, each end the value's
   // node (`p`, `q`) or nullptr for MIN and MAX.
@@ -1695,6 +1716,7 @@ class Parser {
   Node *braced() {  // `_braced`: braces kept as their text
     const std::size_t start = i_;
     skip_balanced("{", "}");
+    hold_kept(start, "braces");
     Node *n = node(T::ActBraced);
     n->a = raw_span(start, i_);
     return n;
@@ -1952,13 +1974,15 @@ class Parser {
     return !at_punct("}") && !(in_braces && kind == "type");
   }
 
-  // `_parse_table_constraint`: X.682 10.3 and 10.7, when `({ObjectSet})` or `({ObjectSet} {@a, @.b})` comes next, and
-  // nullptr otherwise, with nothing read: the ordinary constraints of a type follow, which a fixed-type value field takes
-  // too, whose value in braces, `({1 2 3})`, is no object set. What can be both is a table constraint (X.681 14.3).
-  Node *table_constraint() {
+  // `_parse_table_constraint`: X.682 10.3 and 10.7, when `({ObjectSet})` or `({DefinedObjectSet} {@a, @.b})` comes next;
+  // only the first of them where `simple` says why. nullptr otherwise, with nothing read, and it is an ordinary constraint
+  // of a type: a fixed-type value field takes those too, whose value in braces, `({1 2 3})`, is no object set. What can be
+  // both is a table constraint (X.681 14.3).
+  static constexpr std::string_view kSimpleOnly = "INSTANCE OF takes a simple table constraint (X.681 C.10)";
+  Node *table_constraint(std::string_view simple = {}) {
     if (!at_punct("(") || !at_punct("{", 1)) return nullptr;
     const std::size_t save = i_;
-    take();
+    const Tok &opening = take();
     Node *spec = nullptr;
     try {
       spec = object_set();
@@ -1969,15 +1993,21 @@ class Parser {
       i_ = save;
       return nullptr;
     }
+    const bool named = spec->p && spec->p->t == T::ActName && capital(spec->p->a) && !spec->f;
     Node *table = node(T::Table);
-    if (accept_punct("{")) {
+    if (at_punct("{")) {
+      if (!simple.empty()) fail_at(simple, opening);
+      const bool of_a_template = spec->p && spec->p->t == T::ParamRef && capital(spec->p->a) && !spec->f;
+      if (!(named || of_a_template) || tk_[save + 2].kind != K::TypeRef)
+        fail_at("a component relation constraint names one object set (X.682 10.7)", tk_[save + 1]);
+      take();
       do table->ss.push_back(at_notation());
       while (accept_punct(","));
       expect_punct("}");
     }
     exception_spec();
     expect_punct(")");
-    if (spec->p && spec->p->t == T::ActName && capital(spec->p->a) && !spec->f) {
+    if (named) {
       table->a = spec->p->a;  // one plain object set reference
     } else {
       table->f = true;
@@ -1988,14 +2018,85 @@ class Parser {
   // `_at_notation`: X.682 10.7's AtNotation as written: `@a.b`, or `@.a` and `@..a` with a dot for each level (10.10),
   // which is what the lowering counts.
   S at_notation() {
-    S text(expect_punct("@").text, m_);
+    const Tok &at = expect_punct("@");
+    S text(at.text, m_);
     while (cur().kind == K::Punct && in(cur().text, {".", "..", "..."})) text += take().text;
+    const std::size_t dots = text.size() - 1;
     text += expect(K::Ident).text;
     while (accept_punct(".")) {
       text += '.';
       text += expect(K::Ident).text;
     }
+    hold_levels(text, dots, at);
     return text;
+  }
+  // The types the text can be inside of: the levels an at-notation goes up (X.682 10.10).
+  enum class Level : std::uint8_t { Seq, Set, Choice, SeqOf, SetOf };
+  // `_hold_levels`: X.682 10.10 of an at-notation: it is within a SEQUENCE or SET. With no dot, its first name is one of
+  // the outermost SEQUENCE, SET or CHOICE around it, and with one of the innermost SEQUENCE or SET, or of what is a level
+  // further out for each more dot. That has components, so it is no list (10.8), and is part of what the lowering reads
+  // with it (`Apart`).
+  void hold_levels(const S &written, std::size_t dots, const Tok &at) {
+    const auto a_list = [&](std::size_t k) { return around_[k] == Level::SeqOf || around_[k] == Level::SetOf; };
+    std::size_t innermost = around_.size();
+    while (innermost && around_[innermost - 1] != Level::Seq && around_[innermost - 1] != Level::Set) --innermost;
+    if (!innermost--) fail_at("an at-notation is for a component within a SEQUENCE or SET (X.682 10.10)", at);
+    std::size_t parent = 0;
+    if (!dots) {
+      while (a_list(parent)) ++parent;
+    } else if (dots - 1 > innermost) {
+      S msg(written, m_);
+      msg += " goes up ";
+      put_int(msg, static_cast<long>(dots - 1));
+      msg += dots == 2 ? " level" : " levels";
+      msg += " from the innermost SEQUENCE or SET, which has ";
+      put_int(msg, static_cast<long>(innermost));
+      msg += " around it (X.682 10.10)";
+      fail_at(msg, at);
+    } else {
+      parent = innermost - (dots - 1);
+    }
+    if (a_list(parent))
+      fail_at(text_of(m_, {written, " goes up to a ", around_[parent] == Level::SeqOf ? "SEQUENCE OF" : "SET OF",
+                           ", which has no component to name (X.682 10.8)"}),
+              at);
+    if (parent < beyond_)
+      fail_at(text_of(m_, {written, " is in ", apart_, " and names a component outside of it, which this compiler does not "
+                           "read (X.682 10.10)"}),
+              at);
+  }
+  // `_inside`: while the parts of a type are read, one more level.
+  struct Inside {
+    Inside(Parser &of, Level kind) : around(of.around_) { around.push_back(kind); }
+    ~Inside() { around.pop_back(); }
+    Inside(const Inside &) = delete;
+    Inside &operator=(const Inside &) = delete;
+    V<Level> &around;
+  };
+  // `_apart`: while `what` is read, which the lowering reads apart from what is around it: an at-notation in it that points
+  // out of it would be bound to nothing there, or to another component of the same name, so it is refused (`hold_levels`).
+  struct Apart {
+    Apart(Parser &parser, std::string_view what) : of(parser), beyond(parser.beyond_), before(parser.apart_) {
+      of.beyond_ = of.around_.size();
+      of.apart_ = what;
+    }
+    ~Apart() {
+      of.beyond_ = beyond;
+      of.apart_ = before;
+    }
+    Apart(const Apart &) = delete;
+    Apart &operator=(const Apart &) = delete;
+    Parser &of;
+    std::size_t beyond;
+    std::string_view before;
+  };
+  // `_hold_kept`: the tokens from `start` on are kept as text, `what`, and read apart from what is around them, where an
+  // at-notation says which component it names (`Apart`).
+  void hold_kept(std::size_t start, std::string_view what) {
+    if (around_.empty()) return;
+    for (std::size_t k = start; k < i_; ++k)
+      if (tk_[k].kind == K::Punct && tk_[k].text == "@")
+        fail_at(text_of(m_, {"an at-notation in ", what, " is not read by this compiler (X.682 10.10)"}), tk_[k]);
   }
 
   S raw_span(std::size_t start, std::size_t stop) {
@@ -2033,9 +2134,16 @@ class Parser {
   Node *parse_type() {
     Depth d(depth_);
     Node *n = untagged_type();
+    const bool of_a_class = n->t == T::InstOf || (n->t == T::Open && n->f);
+    bool held_by_a_table = of_a_class && n->p;
     Node *c = nullptr;
     while (at_punct("(") || ((at_word("SIZE") || at_word("FROM")) && at_punct("(", 1))) {
-      Node *built = constraint();
+      const Tok &opening = cur();
+      Node *built = of_a_class ? table_constraint(n->t == T::InstOf ? kSimpleOnly : std::string_view{}) : nullptr;
+      if (built && held_by_a_table)
+        fail_at("a second table constraint of one type is not read by this compiler (X.682 10.21)", opening);
+      held_by_a_table = held_by_a_table || built;
+      if (!built) built = constraint();
       if (!c) {
         c = node(T::Constrained);
         c->p = n;
@@ -2099,6 +2207,7 @@ class Parser {
       if (tok.text == "SET") return set();
       if (tok.text == "CHOICE") {
         take();
+        const Inside inside(*this, Level::Choice);
         Node *n = node(T::Choice);
         component_list(n->xs, true);
         return n;
@@ -2175,9 +2284,7 @@ class Parser {
     expect_word("OF");
     Node *n = node(T::InstOf);
     n->a = class_reference();
-    const Tok &opening = cur();
-    n->p = table_constraint();
-    if (n->p && !n->p->ss.empty()) fail_at("INSTANCE OF takes a simple table constraint (X.681 C.10)", opening);
+    n->p = table_constraint(kSimpleOnly);
     return n;
   }
 
@@ -2199,7 +2306,11 @@ class Parser {
       } else if (starts_an_actual_value()) {
         actuals.push_back(parse_value());
       } else {
-        Node *actual = parse_type();
+        Node *actual = nullptr;
+        {
+          const Apart apart(*this, "an actual parameter");
+          actual = parse_type();
+        }
         if (accept_punct(":")) {  // a value of an open type (X.681 14.6)
           Node *v = node(T::VOpen);
           v->p = actual;
@@ -2275,7 +2386,10 @@ class Parser {
       n->a = take().text;
       n->f = true;
     }
-    n->p = parse_type();
+    {
+      const Inside inside(*this, kind == T::SeqOf ? Level::SeqOf : Level::SetOf);
+      n->p = parse_type();
+    }
     if (!c) return n;
     c->p = n;
     return c;
@@ -2283,6 +2397,7 @@ class Parser {
   Node *sequence() {
     expect_word("SEQUENCE");
     if (at_word("OF") || at_punct("(") || at_word("SIZE")) return of_type(T::SeqOf);
+    const Inside inside(*this, Level::Seq);
     Node *n = node(T::Seq);
     component_list(n->xs, false);
     return n;
@@ -2290,6 +2405,7 @@ class Parser {
   Node *set() {
     expect_word("SET");
     if (at_word("OF") || at_punct("(") || at_word("SIZE")) return of_type(T::SetOf);
+    const Inside inside(*this, Level::Set);
     Node *n = node(T::Set);
     component_list(n->xs, false);
     return n;
@@ -2361,6 +2477,7 @@ class Parser {
     take();
     expect_word("OF");
     Node *c = node(T::CompsOf);
+    const Apart apart(*this, "the type of a COMPONENTS OF");
     c->p = parse_type();
     return c;
   }
@@ -2456,7 +2573,11 @@ class Parser {
                        (tok.kind == K::Reserved && !is_value_word(tok.text))))) {
       std::size_t save = i_;  // X.681 14.6 `Type : Value`
       try {
-        Node *open_type = parse_type();
+        Node *open_type = nullptr;
+        {
+          const Apart apart(*this, "the type of a value");
+          open_type = parse_type();
+        }
         if (at_punct(":")) {
           take();
           Node *v = node(T::VOpen);
@@ -2660,13 +2781,15 @@ class Parser {
     expect_punct(")");
     return n;
   }
+  // `_user_defined_constraint`: X.682 9.1's `( CONSTRAINED BY { ... } )`. What the constraint is, its comments say; its
+  // parameters are read here, for their notation, and their text is kept, which the lowering reads for what they name.
   Node *user_defined_constraint() {
     expect_punct("(");
-    if (at_word("CONSTRAINED")) expect_word("CONSTRAINED");
-    else take();
-    if (at_word("BY")) take();
-    std::size_t start = i_;
-    if (at_punct("{")) skip_balanced("{", "}");
+    expect_word("CONSTRAINED");
+    expect_word("BY");
+    const std::size_t start = i_;
+    V<Node *> parameters(m_);
+    constraint_parameters(parameters);
     Node *n = node(T::CUser);
     n->a = raw_span(start, i_);
     exception_spec();
@@ -2711,7 +2834,10 @@ class Parser {
     } else if ((at_kind(K::Ident) || external_value()) && !at_punct("<", 1) && !fields_ahead().count) {
       defined_value();
     } else {
-      parse_type();
+      {
+        const Apart apart(*this, "an exception specification");
+        parse_type();
+      }
       expect_punct(":");
       parse_value();
     }
@@ -2808,7 +2934,10 @@ class Parser {
   // `_contained_type`: a type by its name, or by its text when it is written in place (X.680 51.3, 51.6).
   Node *contained_type() {
     std::size_t start = i_;
-    parse_type();
+    {
+      const Apart apart(*this, "a constraint");
+      parse_type();
+    }
     Node *n = node(T::CTypeRef);
     n->a = raw_span(start, i_);
     return n;
@@ -2823,6 +2952,7 @@ class Parser {
       put_repr(msg, tok.text);
       fail_at(msg, tok);
     }
+    hold_kept(start, "a constraint");
     if (within_ != Within::None) {
       S msg(within_ == Within::Size ? "SIZE" : "a permitted alphabet", m_);
       msg += " holds an element this compiler does not read (X.680 51)";
@@ -2935,6 +3065,9 @@ class Parser {
   V<Node *> nodes_;
   std::size_t i_ = 0;
   int depth_ = 0;
+  V<Level> around_;         // the types the text is inside of here, the outermost first (`Parser._around`)
+  std::size_t beyond_ = 0;  // how many of those are around notation the lowering reads apart from them (`Apart`)
+  std::string_view apart_;  // and what that is
   // Which constraint's elements are being read, a SIZE's or a FROM's (`Parser._within`).
   enum class Within : std::uint8_t { None, Size, Alphabet };
   Within within_ = Within::None;

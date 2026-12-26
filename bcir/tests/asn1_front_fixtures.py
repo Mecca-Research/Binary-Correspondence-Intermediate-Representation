@@ -9,6 +9,7 @@ end to the oracle over them.
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import os
 import random
@@ -125,7 +126,7 @@ CONSTRUCTS = (
         'W ::= INTEGER (0..7 ! IA5String : "bad")\nX ::= INTEGER (0..7 ! Mod.err)\n'
         "Y ::= SEQUENCE { a INTEGER, ... ! 3, b NULL, ..., c NULL }\nZ ::= ENUMERATED { a, ... ! INTEGER : 4, b }\n"
         "A ::= CHOICE { a INTEGER, ... ! e }\nB ::= OCTET STRING (CONTAINING INTEGER ! 1)\n"
-        "C ::= OCTET STRING (CONSTRAINED BY { x } ! 2)\nD ::= INTEGER (SIZE (1 ! 2) | 4 ! 3)\nEND",
+        "C ::= OCTET STRING (CONSTRAINED BY { INTEGER : x } ! 2)\nD ::= INTEGER (SIZE (1 ! 2) | 4 ! 3)\nEND",
     ),
     (
         "exception specifications of a table and of REAL's components",
@@ -158,7 +159,7 @@ CONSTRUCTS = (
         + 'T ::= IA5String (SIZE (1..4) ^ PATTERN "a*")\nU ::= SEQUENCE OF INTEGER (WITH COMPONENT (1..5))\n'
         'V ::= TIME (SETTINGS "Basic=Date Date=YMD")\nW ::= OBJECT IDENTIFIER ({1 2 3} | { iso 4 })\n'
         "X ::= OCTET STRING ('0F'H | '01'B)\nY ::= CHOICE { a INTEGER } (a : 5)\nZ ::= NULL (NULL)\n"
-        "A ::= INTEGER ({Set}{@x})\nB ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\n"
+        "A ::= INTEGER ({Set})\nB ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\n"
         "C ::= SEQUENCE OF Ty (WITH COMPONENTS { ... } ^ PATTERN 5)\nEND",
     ),
     ("an unread element in a SIZE", H + "T ::= OCTET STRING (SIZE (1 | '0F'H))\nEND"),
@@ -313,8 +314,8 @@ CONSTRUCTS = (
         "inline objects in a table constraint, an optional group first",
         H
         + "CLS ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL } WITH SYNTAX { [TYPE &Type] ID &id }\n"
-        "H ::= SEQUENCE { id CLS.&id ({ { ID 1 } | { TYPE BOOLEAN ID 2 } }), "
-        "val CLS.&Type ({ { ID 1 } | { TYPE BOOLEAN ID 2 } }{@id}) }\nEND",
+        "Both CLS ::= { { ID 1 } | { TYPE BOOLEAN ID 2 } }\n"
+        "H ::= SEQUENCE { id CLS.&id ({ { ID 1 } | { TYPE BOOLEAN ID 2 } }), val CLS.&Type ({Both}{@id}) }\nEND",
     ),
     (
         "value forms",
@@ -619,6 +620,26 @@ class Gen:
         self.assigned: set[str] = set()
         self.numbered = False
         self.outside = (("Mod.Type",), ("Mod.err",))
+        #: The structures around what is being written, outermost first, for the levels of an at-notation (X.682
+        #: 10.10): "s" a SEQUENCE or SET, "c" a CHOICE, "l" a list. None in a text that is kept inside of one.
+        self.around: list[str] | None = []
+
+    @contextlib.contextmanager
+    def inside(self, kind: str):
+        """One more structure around what is written."""
+        before = self.around
+        self.around = None if before is None else [*before, kind]
+        yield
+        self.around = before
+
+    @contextlib.contextmanager
+    def apart(self, kept: bool = False):
+        """A type that is read on its own, whose at-notations stay in it; or, `kept`, text no at-notation may be in
+        where a structure is around it."""
+        before = self.around
+        self.around = None if before is None or kept and before else []
+        yield
+        self.around = before
 
     def pick(self, xs):
         return self.r.choice(xs)
@@ -706,7 +727,9 @@ class Gen:
         if k == 11:
             return f"{self.pick(LOWER)} : {self.value(depth + 1)}"
         if k == 12:
-            return f"{self.type(depth + 2)} : {self.value(depth + 1)}"
+            with self.apart():
+                governor = self.type(depth + 2)
+            return f"{governor} : {self.value(depth + 1)}"
         return self.pick(("o1.&id", "o2.&val", "o1.&obj.&val", "made { INTEGER, 5 }.&val"))
 
     def endpoint(self, lower: bool) -> str:
@@ -745,15 +768,17 @@ class Gen:
     def element(self, depth: int) -> str:
         k = self.r.randrange(16 if depth < 3 else 4)
         if k == 12:
-            return self.type(depth + 1)
+            with self.apart():
+                return self.type(depth + 1)
         if k == 13:
             return self.pick(
-                ("'0F'H", "NULL", self.pick(LOWER) + " : 5", "{ 1 2 }", "{Set}{@id}", "1.5")
+                ("'0F'H", "NULL", self.pick(LOWER) + " : 5", "{ 1 2 }", "{Set}", "1.5")
             )
         if k == 14:
-            return self.pick(
-                ('SETTINGS "Basic=Date"', "WITH COMPONENT " + self.constraint(depth + 1))
-            )
+            with self.apart(kept=True):
+                return self.pick(
+                    ('SETTINGS "Basic=Date"', "WITH COMPONENT " + self.constraint(depth + 1))
+                )
         if k == 15:
             return self.cells()
         if k == 0:
@@ -835,7 +860,8 @@ class Gen:
     def component(self, depth: int, choice: bool) -> str:
         if not choice and self.r.random() < 0.08:
             return "COMPONENTS OF " + self.pick(UPPER)
-        text = self.pick(LOWER) + " " + self.type(depth + 1)
+        of = self.field() if self.r.random() < 0.12 else self.type(depth + 1)
+        text = self.pick(LOWER) + " " + of
         if not choice:
             k = self.r.randrange(4)
             if k == 0:
@@ -879,13 +905,16 @@ class Gen:
         if k == 5:
             return self.enumerated()
         if k in (6, 7):
-            return self.pick(("SEQUENCE ", "SET ")) + self.components(depth, False)
+            with self.inside("s"):
+                return self.pick(("SEQUENCE ", "SET ")) + self.components(depth, False)
         if k == 8:
-            return "CHOICE " + self.components(depth, True)
+            with self.inside("c"):
+                return "CHOICE " + self.components(depth, True)
         if k == 9:
             size = self.pick(("", "SIZE (1..8) ", "(SIZE (2)) ", "(SIZE (1..MAX)) (SIZE (3)) "))
             name = self.pick(("", self.pick(LOWER) + " "))
-            return self.pick(("SEQUENCE ", "SET ")) + size + "OF " + name + self.type(depth + 1)
+            with self.inside("l"):
+                return self.pick(("SEQUENCE ", "SET ")) + size + "OF " + name + self.type(depth + 1)
         if k == 10:
             cls = self.pick(("", "UNIVERSAL ", "APPLICATION ", "PRIVATE "))
             mode = self.pick(("", " IMPLICIT", " EXPLICIT"))
@@ -901,31 +930,20 @@ class Gen:
             return self.pick(self.outside[0])
         if k == 15:
             acts = []
-            for _ in range(self.r.randrange(1, 4)):
-                a = self.r.randrange(4)
-                acts.append(
-                    self.pick(UPPER) if a == 0 else self.value(depth + 2) if a == 1 else "{ 1 2 }" if a == 2
-                    else self.type(depth + 2)
-                )  # fmt: skip
+            with self.apart():
+                for _ in range(self.r.randrange(1, 4)):
+                    a = self.r.randrange(4)
+                    acts.append(
+                        self.pick(UPPER) if a == 0 else self.value(depth + 2) if a == 1 else "{ 1 2 }" if a == 2
+                        else self.type(depth + 2)
+                    )  # fmt: skip
             return self.pick(UPPER) + " { " + ", ".join(acts) + " }"
         if k == 16:
             return self.pick(LOWER) + " < " + self.pick(UPPER)
         if k == 17:
             return self.pick(("ANY", "ANY DEFINED BY " + self.pick(LOWER)))
         if k == 18:
-            if (
-                self.r.random() < 0.3
-            ):  # a type an object has (X.681 15.1), which no table constrains
-                return self.pick(("o1.&Type", "o1.&obj.&Type", "made { INTEGER, 5 }.&Vs"))
-            levels = self.pick(("{@id}", "{@.a, @..b}", "{@alpha.id, @id}"))
-            table = self.pick(
-                ("", f" ({self.object_set()}{self.pick(('', levels))}{self.exception()})")
-            )
-            return (
-                self.pick(("CLS", "CLS", "Set", self.pick(self.outside[0])))
-                + self.pick(FIELDS)
-                + table
-            )
+            return self.field()
         if k == 19:
             return (
                 "INSTANCE OF "
@@ -933,6 +951,39 @@ class Gen:
                 + self.pick(("", " ({Set})", f" ({self.object_set()})"))
             )
         return self.pick(SIMPLE)
+
+    def field(self) -> str:
+        """X.681 14.1's ObjectClassFieldType, a table constraint on it perhaps, among others; or a type an object has
+        (15.1), which no table constrains."""
+        if self.r.random() < 0.25:
+            return self.pick(("o1.&Type", "o1.&obj.&Type", "made { INTEGER, 5 }.&Vs"))
+        table = self.pick(
+            ("", f" ({self.object_set()}{self.exception()})", self.relation(), self.relation())
+        )
+        return (
+            self.pick(("CLS", "CLS", "Set", self.pick(self.outside[0])))
+            + self.pick(FIELDS)
+            + self.pick(("", "", "", " (0..9)"))
+            + table
+            + self.pick(("", "", "", " (1 | 5)"))
+        )
+
+    def relation(self) -> str:
+        """X.682 10.7's component relation constraint, where a SEQUENCE or SET is around: its set by one reference, and
+        each at-notation to a structure that has components, or now and then to none."""
+        around = self.around or []
+        if "s" not in around:
+            return ""
+        innermost = max(at for at, kind in enumerate(around) if kind == "s")
+        ups = [up for up in range(innermost + 1) if around[innermost - up] != "l"]
+        ats = []
+        for _ in range(self.pick((1, 1, 2, 3))):
+            up = self.pick(ups) if self.r.random() < 0.97 else self.r.randrange(4)
+            dots = self.pick(("", "." * (up + 1), "." * (up + 1)))
+            names = [self.pick(LOWER) for _ in range(self.pick((1, 1, 2, 3)))]
+            ats.append("@" + dots + ".".join(names))
+        named = self.pick(("Set", "Set", "Made { { o1 } }", self.pick(self.outside[0])))
+        return f" ({{{named}}}{{{', '.join(ats)}}}{self.exception()})"
 
     def klass(self) -> str:
         """`CLS`, some of whose fields are of each of X.681 9.4's kinds, and perhaps its syntax: a word for
@@ -963,8 +1014,10 @@ class Gen:
 
     def braced(self) -> str:
         """An object in braces, whose class's syntax it need not follow: only the lowering reads it."""
+        with self.apart(kept=True):
+            of = self.type(2)
         settings = {
-            "&id": "{ 1 2 " + self.pick(("3", "x(4)")) + " }", "&Type": self.type(2), "&val": self.number(),
+            "&id": "{ 1 2 " + self.pick(("3", "x(4)")) + " }", "&Type": of, "&val": self.number(),
             "&Set": "{ o1 | o2, ... }", "&obj": self.pick(("o1", "{ ID { 9 } }")), "&Vs": "{ 1 | 2 }", "&code": "1",
         }  # fmt: skip
         chosen = [f for f in settings if self.r.random() < 0.5]

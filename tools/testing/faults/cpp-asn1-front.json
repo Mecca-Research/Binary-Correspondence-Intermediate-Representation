@@ -11,7 +11,8 @@
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_lexer_is_the_oracles",
   "bcir.tests.test_cpp_asn1_front:test_the_depth_bound_is_declared_where_it_falls",
   "bcir.tests.test_cpp_asn1_front:test_the_cpp_contracts_hold",
-  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does"
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_front:test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -414,11 +415,11 @@
    "new": "          bool keep = true;\n"
   },
   {
-   "label": "AR4 an absent brace list printed {}",
-   "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
+   "label": "AR4 a table constraint among others printed with its space",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_print.hpp",
-   "old": "        out += c->a.empty() ? std::string_view(\"{ }\") : std::string_view(c->a);  // `{}`'s tokens render `{ }`",
-   "new": "        out += c->a.empty() ? std::string_view(\"{}\") : std::string_view(c->a);"
+   "old": "      case T::Table: return S(std::string_view(table(c)).substr(1), m_);",
+   "new": "      case T::Table: return table(c);"
   },
   {
    "label": "AR5 a variable-type field's type field dropped",
@@ -648,8 +649,8 @@
    "label": "AP44 the name of a list's items dropped",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "      n->a = take().text;\n      n->f = true;\n    }\n    n->p = parse_type();\n    if (!c) return n;",
-   "new": "      take();\n    }\n    n->p = parse_type();\n    if (!c) return n;"
+   "old": "      n->a = take().text;\n      n->f = true;\n    }\n    {\n      const Inside inside(*this, kind == T::SeqOf",
+   "new": "      take();\n    }\n    {\n      const Inside inside(*this, kind == T::SeqOf"
   },
   {
    "label": "AP45 a module's IRI dropped",
@@ -713,6 +714,90 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "    } else if ((at_kind(K::Ident) || external_value()) && !at_punct(\"<\", 1) && !fields_ahead().count) {\n",
    "new": "    } else if ((at_kind(K::Ident) || external_value()) && !at_punct(\"<\", 1)) {\n"
+  },
+  {
+   "label": "AP54 a relation with an object set written in place",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!(named || of_a_template) || tk_[save + 2].kind != K::TypeRef)\n",
+   "new": "      if (!(named || of_a_template) && tk_[save].kind == K::End)\n"
+  },
+  {
+   "label": "AP55 a relation with a parenthesized object set",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!(named || of_a_template) || tk_[save + 2].kind != K::TypeRef)\n",
+   "new": "      if (!(named || of_a_template))\n"
+  },
+  {
+   "label": "AP56 INSTANCE OF takes a component relation",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (!simple.empty()) fail_at(simple, opening);\n",
+   "new": "      if (simple == \"-\") fail_at(simple, opening);\n"
+  },
+  {
+   "label": "AP57 no dot means the outermost type, a list too",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      while (a_list(parent)) ++parent;\n",
+   "new": "      parent = 0;\n"
+  },
+  {
+   "label": "AP58 each dot one level more",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      parent = innermost - (dots - 1);\n",
+   "new": "      parent = innermost ? innermost - std::min(innermost, dots) : 0;\n"
+  },
+  {
+   "label": "AP59 an at-notation that goes up past the outermost type",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    } else if (dots - 1 > innermost) {\n",
+   "new": "    } else if (dots > around_.size() + 9) {\n"
+  },
+  {
+   "label": "AP60 a list taken for what has components",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (a_list(parent))\n",
+   "new": "    if (parent > around_.size())\n"
+  },
+  {
+   "label": "AP61 an at-notation out of what is read apart",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (parent < beyond_)\n",
+   "new": "    if (false)\n"
+  },
+  {
+   "label": "AP62 an at-notation in what is kept as text",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (tk_[k].kind == K::Punct && tk_[k].text == \"@\")\n",
+   "new": "      if (tk_[k].kind == K::End)\n"
+  },
+  {
+   "label": "AP63 what follows a part read apart is read apart too",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      of.beyond_ = beyond;\n",
+   "new": "      of.beyond_ = beyond ? beyond : of.beyond_;\n"
+  },
+  {
+   "label": "AP64 a list is no level",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      const Inside inside(*this, kind == T::SeqOf ? Level::SeqOf : Level::SetOf);\n      n->p = parse_type();\n",
+   "new": "      n->p = parse_type();\n"
+  },
+  {
+   "label": "AP65 a user-defined constraint's parameter without what its governor governs",
+   "expects": "test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (accept_punct(\":\")) {\n          Node *v = node(T::VOpen);\n",
+   "new": "        if (accept_punct(\":\") && !at_punct(\"}\")) {\n          Node *v = node(T::VOpen);\n"
   }
  ]
 }

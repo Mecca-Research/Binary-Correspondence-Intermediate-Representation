@@ -2039,7 +2039,7 @@ def test_an_open_type_is_its_contained_value_under_each_rules_own_encoding():
     writes -- DER to PER, octet for octet what PER writes from the abstract value."""
     from bcir.asn1 import admit, jer, xer
     from bcir.asn1.codec import Oid, encode_tlv
-    from bcir.asn1.schema import Contained, as_contained, selected_type
+    from bcir.asn1.schema import DER, Contained, as_contained, selected_type
 
     types = compile_module(_TABLE_SRC, "t.asn1").module.types
     kind, ai = types["S"], types["AI"]
@@ -2080,16 +2080,22 @@ def test_an_open_type_is_its_contained_value_under_each_rules_own_encoding():
     assert jer.encode_jer(kind, value) == jer.encode_jer(kind, octets(der_inner))
     assert xer.encode_xer(kind, value) == xer.encode_xer(kind, octets(der_inner))
     # PER and OER resolve under their own rules; a decode of any rule transcodes through it.
-    for rule, decode in (
-        ("UPER", lambda b: per.decode_per(b, kind)),
-        ("APER", lambda b: per.decode_per(b, kind, variant=A)),
-        ("COER", lambda b: oer.decode_oer(kind, b, rules=COER)),
-        ("DER", lambda b: kind.decode(decode_one(b), strictness=Strictness.DER)),
+    CANONICAL = per.PerRules.CANONICAL
+    for rule, decode, carrier in (
+        (
+            "UPER",
+            lambda b: per.decode_per(b, kind),
+            per.carrier(per.PerVariant.UNALIGNED, CANONICAL),
+        ),
+        ("APER", lambda b: per.decode_per(b, kind, variant=A), per.carrier(A, CANONICAL)),
+        ("COER", lambda b: oer.decode_oer(kind, b, rules=COER), oer.carrier(COER)),
+        ("DER", lambda b: kind.decode(decode_one(b), strictness=Strictness.DER), DER),
     ):
         decoded = decode(written[rule])
         assert decoded["a"]["parameters.resolved"] == inner, rule
         assert decoded["b"]["parameters.resolved"] == 700, rule
-        portable = as_contained(kind, decoded)
+        assert admit.violations(kind, decoded, carrier) == [], rule
+        portable = as_contained(kind, decoded, carrier)
         assert portable == value, (rule, portable)
         assert per.encode_per(kind, portable) == written["UPER"], rule
     # Octets after the contained value's own: the open type stays unresolved, its octets kept.

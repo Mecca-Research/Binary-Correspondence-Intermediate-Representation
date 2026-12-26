@@ -16,7 +16,10 @@
   "bcir.tests.test_asn1_extension_additions:test_an_unknown_alternative_or_item_is_told_by_name",
   "bcir.tests.test_asn1_extension_additions:test_the_root_is_sorted_and_the_additions_are_not",
   "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_keeps_the_same_order",
-  "bcir.tests.test_asn1_extension_additions:test_what_a_decoder_passes_over_is_no_part_of_the_type"
+  "bcir.tests.test_asn1_extension_additions:test_what_a_decoder_passes_over_is_no_part_of_the_type",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_compares_what_was_sent_of_a_component",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_compares_what_was_sent_of_an_addition",
+  "bcir.tests.test_asn1_extension_additions:test_the_generated_codec_compares_what_was_sent_within_a_component"
  ],
  "faults": [
   {
@@ -44,8 +47,8 @@
    "label": "EA-4 an addition at its DEFAULT taken to be there",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/schema.py",
-   "old": "                if member.name not in value or holds_default(member, value[member.name]):",
-   "new": "                if member.name not in value:"
+   "old": "                if holds_default(member, told[member.name], rule):\n                    continue\n",
+   "new": ""
   },
   {
    "label": "EA-5 the BER decoder of a SEQUENCE that asks nothing",
@@ -58,36 +61,36 @@
    "label": "EA-6 the BER decoder of a SET that asks nothing",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/schema.py",
-   "old": "        violation = additions_violation(self, out)\n        if violation:\n            raise Asn1Error(violation, tlv.offset)\n        return out\n\n\n@dataclass(repr=False)\n",
-   "new": "        return out\n\n\n@dataclass(repr=False)\n"
+   "old": "        violation = additions_violation(self, out)\n        if violation:\n            raise Asn1Error(violation, tlv.offset)\n",
+   "new": ""
   },
   {
    "label": "EA-7 the PER decoder silent on a later version's addition",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/per.py",
-   "old": "    violation = additions_violation(kind, out, later)",
-   "new": "    violation = additions_violation(kind, out)"
+   "old": "    violation = additions_violation(kind, out, later, rule)\n",
+   "new": "    violation = additions_violation(kind, out, False, rule)\n"
   },
   {
    "label": "EA-8 the PER encoder that asks nothing",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/per.py",
-   "old": "    violation = additions_violation(kind, value)",
-   "new": "    violation = None"
+   "old": "    violation = additions_violation(kind, value, rule=rule)\n",
+   "new": "    violation = None\n"
   },
   {
    "label": "EA-9 the OER decoder silent on a later version's addition",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/oer.py",
-   "old": "    violation = additions_violation(kind, out, later)",
-   "new": "    violation = additions_violation(kind, out)"
+   "old": "    violation = additions_violation(kind, out, later, rule)\n",
+   "new": "    violation = additions_violation(kind, out, False, rule)\n"
   },
   {
    "label": "EA-10 the OER encoder that asks nothing",
    "expects": "test_every_rule_holds_a_values_additions_to_the_ones_before_them",
    "path": "bcir/asn1/oer.py",
-   "old": "    violation = additions_violation(kind, value)",
-   "new": "    violation = None"
+   "old": "    violation = additions_violation(kind, value, rule=rule)\n",
+   "new": "    violation = None\n"
   },
   {
    "label": "EA-11 the JER decoder silent on a later version's addition",
@@ -233,8 +236,8 @@
    "label": "EA-31 PER leaves an absent addition's DEFAULT out",
    "expects": "test_an_older_version_reads_a_newer_ones_values_and_the_reverse",
    "path": "bcir/asn1/per.py",
-   "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    violation = additions_violation(kind, out, later)",
-   "new": "    violation = additions_violation(kind, out, later)"
+   "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    return out, later\n",
+   "new": "    return out, later\n"
   },
   {
    "label": "EA-32 a SET's and a CHOICE's root as written",
@@ -284,6 +287,48 @@
    "path": "bcir/asn1/cgen.py",
    "old": "        root, ext = split_root(c.asn1)\n",
    "new": "        root, ext = split_root(c.asn1)\n        root = [m for m in c.asn1.alternatives if not m.extension]\n"
+  },
+  {
+   "label": "EA-39 the generated decoder passes over an addition and says nothing",
+   "expects": "test_the_generated_codec_compares_what_was_sent_of_an_addition",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            passed += \"rin->later++; \"\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "EA-40 the generated decoder forgets what an open type or an addition passed over",
+   "expects": "test_the_generated_codec_compares_what_was_sent_within_a_component",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return f\"rin->later += {reader}.later;\\n\" if self.m.counts_later else \"\"\n",
+   "new": "        return \"\"\n"
+  },
+  {
+   "label": "EA-41 the generated decoder compares with its DEFAULT whatever it passed over",
+   "expects": "test_the_generated_codec_compares_what_was_sent_of_an_addition",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if not self.m.passes_over(m):\n            return code +",
+   "new": "        if True:\n            return code +"
+  },
+  {
+   "label": "EA-42 the generated decoder counts what was passed over before the component",
+   "expects": "test_the_generated_codec_compares_what_was_sent_of_a_component",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"    if (rin->later == {before} && ({eq})) return P_E_MALFORMED;\\n  }}\\n\"\n",
+   "new": "            f\"    (void){before};\\n    if (rin->later == 0u && ({eq})) return P_E_MALFORMED;\\n  }}\\n\"\n"
+  },
+  {
+   "label": "EA-43 what an open type contains is thought to pass over nothing",
+   "expects": "test_the_generated_codec_compares_what_was_sent_within_a_component",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            todo += [CMember(m.name, t) for t in m.contained if t is not None]\n",
+   "new": ""
+  },
+  {
+   "label": "EA-44 what a component or an element is made of is thought to pass over nothing",
+   "expects": "test_the_generated_codec_compares_what_was_sent_of_a_component",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            todo += c.members\n            if c.element is not None:\n                todo.append(c.element)\n        return False\n",
+   "new": "        return False\n"
   }
  ]
 }

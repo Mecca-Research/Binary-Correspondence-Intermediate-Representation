@@ -35,6 +35,12 @@ bytes.
     §24.7.4  — `INT-TO-CHARS` inverted with `int()`, which accepts PEP 515 underscores and
                every Unicode decimal digit. `4_2` and `۴۲` both decoded to 42.
 
+And what the order of a SET OF and the comparison with a DEFAULT may cost. Both ask for the
+encoding of a part before the whole is written, or once more after it is read; a part encoded
+again at every level it stands in takes 2^n times for n levels, and a decoder is given its
+levels by whoever sent the bytes. Every part is encoded once, and what a decoder compares is
+the octets that arrived.
+
 Every case below asserts BOTH halves: the bad spelling is refused, and the encoder's own
 output still round-trips. A canonicality check that also rejects valid encodings would be a
 worse defect than the one it replaced.
@@ -43,16 +49,21 @@ worse defect than the one it replaced.
 from __future__ import annotations
 
 import math
+import random
+import sys
 
+from bcir.asn1 import tool
 from bcir.asn1.codec import Strictness, from_tlv, to_tlv
 from bcir.asn1.der import der_violations, require_der
 from bcir.asn1.ecn_transform import IntToChars
 from bcir.asn1.jer_bounded import JerBoundedError, JerLimits, scan
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
-from bcir.asn1.schema import Component, Primitive, Sequence, Set
+from bcir.asn1.per import PerVariant, decode_per, encode_per
+from bcir.asn1.schema import Component, Contained, Primitive, Sequence, Set
 from bcir.asn1.tags import Tag, TagClass, Universal
 from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
 from bcir.asn1.values import Asn1Error, decode_string
+from bcir.frontends.asn1 import compile_module
 
 _INT = Primitive(Universal.INTEGER, "INTEGER")
 
@@ -401,3 +412,154 @@ def test_int_to_chars_inverts_over_the_clauses_repertoire_only() -> None:
     # Round-tripping the encoder's own output is unaffected.
     for value in (0, 7, 42, -42, 1000, -1):
         assert transform.inverse_one(transform.apply_one(value)) == value, value
+
+
+# --- X.690 11.5, 11.6; X.691 19.5, 22.1; X.696 31.8, 31.9: each part is encoded once ---------
+
+#: A SET OF in a SET OF; one of open types, and one in a string; and a DEFAULT in a DEFAULT.
+_NESTED = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+KLT ::= CLASS { &id INTEGER UNIQUE, &Type }
+S KLT ::= { {&id 1, &Type Open} | {&id 2, &Type INTEGER} }
+Sets ::= SET OF Sets
+Open ::= SEQUENCE { id KLT.&id ({S}), v SET OF KLT.&Type ({S}{@id}) }
+Held ::= SET OF OCTET STRING (CONTAINING Held)
+Plain ::= SEQUENCE { d CHOICE { a SEQUENCE { a INTEGER }, d Plain } DEFAULT a:{a 5} }
+Z KLT ::= { {&id 1, &Type Told} | {&id 2, &Type INTEGER} }
+Told ::= SEQUENCE { id KLT.&id ({Z}), o OCTET STRING (CONTAINING SEQUENCE {
+  id KLT.&id ({Z}), v KLT.&Type ({Z}{@.id}), w KLT.&Type ({Z}{@..id}) }) }
+END"""
+
+
+def _nested(name: str, depth: int):
+    """A value with `depth` levels, each of them a second part beside the next."""
+    if name == "Sets":
+        return [] if not depth else [_nested(name, depth - 1), []]
+    if name == "Held":
+        return [] if not depth else [Contained(_nested(name, depth - 1)), Contained([])]
+    if name == "Open":
+        inner = [Contained(5), Contained(7)]
+        if depth:
+            inner = [Contained(_nested(name, depth - 1)), Contained({"id": 2, "v": []})]
+        return {"id": 1 if depth else 2, "v": inner}
+    if (
+        name == "Told"
+    ):  # v is told by what is beside it in the string, w by what is beside the string
+        within = Contained(_nested(name, depth - 1) if depth else 5)
+        held = {"id": 1 if depth else 2, "v": within, "w": Contained(6)}
+        return {"id": 2, "o": Contained(held)}
+    return {"d": ("d", _nested(name, depth - 1)) if depth else ("a", {"a": 1})}
+
+
+def _calls(action, *args):
+    """What `action` gives, and how many functions were called for it: a cost no host changes."""
+    calls = 0
+
+    def count(_frame, event, _arg):
+        nonlocal calls
+        calls += event == "call"
+
+    kept = sys.getprofile()
+    sys.setprofile(count)
+    try:
+        return action(*args), calls
+    finally:
+        sys.setprofile(kept)
+
+
+def test_a_part_is_encoded_once_however_deep_it_stands() -> None:
+    """Ten levels take at most four times what five take, each being compared as often as it is deep; they took
+    thirty-two times that while each level encoded its parts again. So it is with what is read again."""
+    kinds = compile_module(_NESTED, "nested").module.types
+    for name in ("Sets", "Open", "Held", "Plain", "Told"):
+        kind = kinds[name]
+        for rule in tool.RULE_NAMES:
+            costs = {}
+            for depth in (1, 5, 10):  # the first works out the plan of the type, which is kept
+                value = _nested(name, depth)
+                data, writing = _calls(tool.encode, kind, value, "der" if rule == "ber" else rule)
+                back, reading = _calls(tool.decode, kind, data, rule)
+                assert back is not None
+                costs[depth] = writing, reading
+            for five, ten in zip(costs[5], costs[10]):
+                assert ten < 4 * five, (name, rule, costs)
+
+
+# --- X.691 11.1, 22.1: a SET OF whose elements begin within an octet --------------------------
+
+
+def _bits(value: int, width: int) -> str:
+    return f"{value:0{width}b}" if width else ""
+
+
+def _written(fields: list, before: str = "", aligned: bool = True) -> str:
+    """The fields after the bits `before`: (bits, whether the field begins an octet of the message)."""
+    out = before
+    for bits, whole in fields:
+        if whole and aligned:
+            out += "0" * (-len(out) % 8)
+        out += bits
+    return out
+
+
+def _message(head: str, elements: list, aligned: bool) -> bytes:
+    bits = head
+    for fields in elements:
+        bits = _written(fields, bits, aligned)
+    bits += "0" * (-len(bits) % 8)
+    return bytes(int(bits[i : i + 8], 2) for i in range(0, len(bits), 8))
+
+
+def test_the_elements_of_a_set_of_are_ordered_by_encodings_of_their_own() -> None:
+    """`SET OF SEQUENCE { a INTEGER (0..7), o OCTET STRING, b INTEGER (0..7) }` after a field of two bits, by hand: an
+    element is three bits, an octet string that begins an octet under ALIGNED PER, and three bits more, so that the bits
+    between them depend on the place where it stands, and its order does not. Two of them exchanged are refused."""
+    kind = compile_module(
+        """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+T ::= SEQUENCE { k INTEGER (0..3), s SET (SIZE (0..7)) OF SEQUENCE {
+  a INTEGER (0..7), o OCTET STRING, b INTEGER (0..7) } }
+END""",
+        "sets",
+    ).module.types["T"]
+    rng = random.Random(2222)
+    exchanged = 0
+    for trial in range(300):
+        items = [
+            {"a": rng.randrange(2), "o": rng.randbytes(rng.randrange(3)), "b": rng.randrange(8)}
+            for _ in range(rng.randrange(5))
+        ]
+        value = {"k": trial % 4, "s": items}
+        head = _bits(value["k"], 2) + _bits(len(items), 3)
+        for variant in PerVariant:
+            aligned = variant is PerVariant.ALIGNED
+            parts = []
+            for item in items:
+                octets = "".join(_bits(octet, 8) for octet in item["o"])
+                parts.append(
+                    [
+                        (_bits(item["a"], 3), False),
+                        (_bits(len(item["o"]), 8), True),
+                        (octets, bool(octets)),
+                        (_bits(item["b"], 3), False),
+                    ]
+                )
+
+            def own(fields: list, whole: bool = aligned) -> str:
+                return _written(fields, aligned=whole).ljust(64, "0")
+
+            parts.sort(key=own)
+            data = _message(head, parts, aligned)
+            assert encode_per(kind, value, variant=variant) == data, (value, variant)
+            back = decode_per(data, kind, variant=variant)
+            assert back["k"] == value["k"] and sorted(map(str, back["s"])) == sorted(
+                map(str, items)
+            )
+            for i in range(len(parts) - 1):
+                if own(parts[i]) != own(parts[i + 1]):
+                    wrong = [*parts[:i], parts[i + 1], parts[i], *parts[i + 2 :]]
+                    sent = _message(head, wrong, aligned)
+                    _refused(
+                        lambda sent=sent, variant=variant: decode_per(sent, kind, variant=variant),
+                        "orders a SET OF",
+                    )
+                    exchanged += 1
+    assert exchanged == 738, exchanged

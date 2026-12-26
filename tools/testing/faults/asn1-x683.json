@@ -654,7 +654,7 @@
    "label": "PM-90 an actual still being built taken for untagged",
    "expects": "test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                return node.written[1]._reads_as(node.written[0], seen, body)\n",
+   "old": "                return node.written[1]._reads_as(node.written[0], seen, body, passed)\n",
    "new": "                return end\n"
   },
   {

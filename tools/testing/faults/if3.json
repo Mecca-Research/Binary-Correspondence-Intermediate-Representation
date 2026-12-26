@@ -13,12 +13,15 @@
     "bcir.tests.test_asn1_random_values:test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one",
     "bcir.tests.test_asn1_random_values:test_every_corpus_type_generates_values_the_checker_admits",
     "bcir.tests.test_asn1_random_values:test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
-    "bcir.tests.test_asn1_random_values:test_every_rule_round_trips_every_value_on_the_oracle",
+    "bcir.tests.test_asn1_random_values:test_der_and_oer_round_trip_every_value_on_the_oracle",
+    "bcir.tests.test_asn1_random_values:test_per_round_trips_every_value_on_the_oracle",
+    "bcir.tests.test_asn1_random_values:test_the_text_rules_round_trip_every_value_on_the_oracle",
     "bcir.tests.test_asn1_random_values:test_jer_carries_the_der_octets_of_a_teletex_string_as_text",
     "bcir.tests.test_asn1_random_values:test_the_checker_admits_this_versions_value_set_and_no_more",
     "bcir.tests.test_asn1_random_values:test_the_plan_rail_writes_the_oracles_octets",
     "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused",
-    "bcir.tests.test_cpp_asn1_lower:test_if3s_set_elements_lower_on_the_oracle_as_x681_says"
+    "bcir.tests.test_cpp_asn1_lower:test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+    "bcir.tests.test_asn1_random_values:test_the_comparison_of_two_values_sees_every_difference_and_no_other"
   ],
   "faults": [
     {
@@ -46,15 +49,50 @@
       "label": "IF3-A3 the checker never decodes an open type as its row's type",
       "expects": "test_an_open_type_holds_the_type_its_row_selects",
       "path": "bcir/asn1/admit.py",
-      "old": "        try:\n            inner = contained.decode(tlv, strictness=_der())\n",
-      "new": "        return\n        try:\n            inner = contained.decode(tlv, strictness=_der())\n"
+      "old": "        self.typed(kind, rows, value, path)\n",
+      "new": ""
     },
     {
       "label": "IF3-A4 a SET OF compared in order",
-      "expects": "test_every_rule_round_trips_every_value_on_the_oracle",
+      "expects": "test_der_and_oer_round_trip_every_value_on_the_oracle",
       "path": "bcir/asn1/admit.py",
-      "old": "        return (\"SET OF\",) + tuple(\n            sorted((_canon(kind.element, i, depth) for i in value), key=repr)\n        )\n",
-      "new": "        return (\"SET OF\",) + tuple(_canon(kind.element, i, depth) for i in value)\n"
+      "old": "        return (\"SET OF\",) + tuple(\n            sorted((_canon(kind.element, i, depth, around, rule) for i in value), key=repr)\n        )\n",
+      "new": "        return (\"SET OF\",) + tuple(_canon(kind.element, i, depth, around, rule) for i in value)\n"
+    },
+    {
+      "label": "IF3-A5 every SET OF one value to the checker",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "        return (\"SET OF\",) + tuple(\n            sorted((_canon(kind.element, i, depth, around, rule) for i in value), key=repr)\n        )\n",
+      "new": "        return (\"SET OF\",)\n"
+    },
+    {
+      "label": "IF3-A6 a bit string compared without its length",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "            return (\"BIT\", bytes(octets), value.unused)\n",
+      "new": "            return (\"BIT\", bytes(octets))\n"
+    },
+    {
+      "label": "IF3-A7 the alternatives of a CHOICE taken for one",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "                return (value[0], _canon(alt.type, value[1], depth, around, rule))\n",
+      "new": "                return _canon(alt.type, value[1], depth, around, rule)\n"
+    },
+    {
+      "label": "IF3-A8 a component at its DEFAULT and one left out two values",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "                if comp.has_default:\n                    out[comp.name] =",
+      "new": "                if comp.has_default and rule.text:\n                    out[comp.name] ="
+    },
+    {
+      "label": "IF3-A9 the bits of a named bit list compared with the 0 bits after them",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "            if kind.named_bits:\n                value = trimmed",
+      "new": "            if kind.named_bits and octets[-1:] != b\"\\0\":\n                value = trimmed"
     },
     {
       "label": "IF3-O1 PER decodes an OBJECT IDENTIFIER as a plain tuple",
@@ -74,8 +112,8 @@
       "label": "IF3-O3 a DEFAULT compared with the enrichment present",
       "expects": "test_a_default_is_omitted_whatever_a_decoder_enriched_it_with",
       "path": "bcir/asn1/schema.py",
-      "old": "        return encode_tlv(comp.type.encode(value)) == want\n",
-      "new": "        return value == default\n"
+      "old": "    return encode_tlv(tlv) == want, tlv\n",
+      "new": "    return value == default, tlv\n"
     },
     {
       "label": "IF3-O4 the time checks match a prefix",
@@ -92,18 +130,18 @@
       "new": "        return _string(_hex(value.encode(\"utf-8\")))\n"
     },
     {
-      "label": "IF3-O6 JER drops the siblings at a CONTAINING octet string",
+      "label": "IF3-O6 JER encodes what an octet string contains without the components around the string",
       "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
       "path": "bcir/asn1/jer.py",
-      "old": "        inner = kind.contains.decode(decode_one(bytes(value)), strictness=Strictness.BER)\n        return (\n            \"{\" + _string(\"containing\") + \":\" + _encode(kind.contains, inner, opts, context) + \"}\"\n",
-      "new": "        inner = kind.contains.decode(decode_one(bytes(value)), strictness=Strictness.BER)\n        return (\n            \"{\" + _string(\"containing\") + \":\" + _encode(kind.contains, inner, opts) + \"}\"\n"
+      "old": "    value = placed(kind, require_components(kind, value), TEXT)\n",
+      "new": "    value = require_components(kind, value)\n"
     },
     {
       "label": "IF3-F1 an open type behind CONTAINING left unbound",
       "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "            if isinstance(kind, Primitive) and kind.contains is not None:\n                contains = bind(kind.contains)\n",
-      "new": "            if False:\n                contains = bind(kind.contains)\n"
+      "old": "                    self._type(spec.contained, f\"{label} CONTAINING\", around)\n",
+      "new": "                    self._type(spec.contained, f\"{label} CONTAINING\")\n"
     },
     {
       "label": "IF3-F2 an external object set reference fails the set's body",
@@ -172,8 +210,8 @@
       "label": "IF3-F8 an open type in a SEQUENCE OF left unbound",
       "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
       "path": "bcir/frontends/asn1/lower.py",
-      "old": "                element = bind(kind.element)\n",
-      "new": "                element = kind.element\n"
+      "old": "            within = _Level(node, label, {}, None, around)\n",
+      "new": "            within = None\n"
     }
   ]
 }

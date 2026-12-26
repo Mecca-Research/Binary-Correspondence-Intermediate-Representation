@@ -127,12 +127,33 @@ def decode(kind, data: bytes, rule: str):
     return decoder(kind, data)
 
 
+def carrier(rule: str):
+    """Whose octets a value that `decode` gives has where it contains another, in its open types and
+    in its strings with a contents constraint: a `schema.Carrier`. A text rule's has DER's."""
+    from .oer import OerRules
+    from .oer import carrier as oer
+    from .per import PerRules, PerVariant
+    from .per import carrier as per
+    from .schema import BER, DER
+
+    _rule(rule)
+    return {
+        "der": DER,
+        "coer": oer(OerRules.CANONICAL),
+        "boer": oer(OerRules.BASIC),
+        "uper": per(PerVariant.UNALIGNED, PerRules.CANONICAL),
+        "aper": per(PerVariant.ALIGNED, PerRules.CANONICAL),
+        "buper": per(PerVariant.UNALIGNED, PerRules.BASIC),
+        "baper": per(PerVariant.ALIGNED, PerRules.BASIC),
+    }.get(rule, BER)
+
+
 def transcode(kind, data: bytes, source: str, target: str) -> bytes:
     """`data`, an encoding under `source`, as the encoding of the same value under `target`."""
     from .schema import as_contained
 
     value = decode(kind, data, source)
-    return encode(kind, as_contained(kind, value), target)
+    return encode(kind, as_contained(kind, value, carrier(source)), target)
 
 
 @dataclass(frozen=True)
@@ -163,8 +184,8 @@ def validate(kind, data: bytes, rule: str) -> Verdict:
         value = decode(kind, data, rule)
     except (Asn1Error, RecursionError, ValueError) as exc:
         return Verdict(rule, False, str(exc) or type(exc).__name__, ())
-    found = tuple(violations(kind, value))
+    found = tuple(violations(kind, value, carrier(rule)))
     return Verdict(rule, not found, None, found)
 
 
-__all__ = ["RULE_NAMES", "Verdict", "decode", "encode", "transcode", "validate"]
+__all__ = ["RULE_NAMES", "Verdict", "carrier", "decode", "encode", "transcode", "validate"]

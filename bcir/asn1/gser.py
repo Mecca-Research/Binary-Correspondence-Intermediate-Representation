@@ -26,11 +26,12 @@ The writer has one spelling per value, the decoder takes the forms RFC 3641 §3 
   `{ value, ... }`; CHOICE as `name:value`.
 
 An open type is written by its specific type (RFC 3641 §3), the one its table selects from the
-governing siblings (X.682 10.19), and read back as that type's DER octets, the value model every
-rail shares. One the table does not resolve is refused by name, as JER refuses it. A CONTAINING
-string is written as the string it is, since RFC 3641 gives a contents constraint no form of its
-own. Also refused by name: the TIME and IRI types of X.680 (2008), which RFC 3641 predates, and a
-named-bit or named-number spelling the decoder has no table for.
+components it is related to (X.682 10.19), and read back as that type's DER octets, the value model
+every rail shares. One the table does not resolve is refused by name, as JER refuses it. A string
+with a contents constraint is written as the string it is, since RFC 3641 gives the constraint no
+form of its own, and what is in it is GSER text (X.682 11.4), or what ENCODED BY names. Also refused
+by name: the TIME and IRI types of X.680 (2008), which RFC 3641 predates, and a named-bit or
+named-number spelling the decoder has no table for.
 
 `grammar_for(kind)` derives an ABNF grammar from the ASN.1 type, for the GSER this module writes:
 interoperability level A2, a schema generating an eligible ABNF grammar. ABNF-7's gate recognizes
@@ -46,11 +47,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from decimal import Decimal
 
 from . import schema
-from .codec import NULL, Asn1Error, Oid, RelativeOid, Strictness
-from .tlv import decode_one, encode_tlv
+from .codec import NULL, Asn1Error, Oid, RelativeOid, require_null
 from .values import (
     BitString,
     base2_parts,
@@ -60,21 +61,37 @@ from .values import (
     exact_binary64,
     integer_text,
     oid_violation,
+    padding_set,
     real_violation,
 )
 
 CANONICAL = False
+#: RFC 3641 §4: what ENCODED BY names these rules with (X.682 11.6).
+GSER_OID: tuple[int, ...] = (1, 2, 36, 79672281, 0, 0)
 MAX_DEPTH = 64
 MAX_INPUT = 1 << 22
 
 _STRINGS = frozenset({7, 12, 18, 19, 20, 21, 22, 25, 26, 27, 28, 30, 23, 24})
 _X680_2008 = frozenset({14, 31, 32, 33, 34, 35, 36})
+#: What a value of each of these types is in Python, and how a refusal calls it, as every rail does.
+_GIVEN: dict = {
+    1: (bool, "bool"),
+    2: (int, "int"),
+    3: (BitString, "BitString"),
+    4: ((bytes, bytearray), "bytes"),
+    6: ((tuple, list), "a tuple of arcs"),
+    10: (int, "int"),
+    13: ((tuple, list), "a tuple of arcs"),
+    **dict.fromkeys(_STRINGS, (str, "str")),
+}
 _REAL = re.compile(rb"([1-9][0-9]*)(?:\.([0-9]*))?E(0|-?[1-9][0-9]*)")
 _REAL_SMALL = re.compile(rb"0\.(0*)([1-9][0-9]*)E(0|-?[1-9][0-9]*)")
 _IDENT = re.compile(rb"[a-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
 _INT = re.compile(rb"0|-?[1-9][0-9]*")
 _ARC = re.compile(rb"0|[1-9][0-9]*")
 _BASE = re.compile(rb"10|2")
+#: What `_Reader.skip` looks at: a StringValue, a string of digits, or a mark outside of both.
+_OUTSIDE = re.compile(rb"\"[^\"]*\"?|'[^']*'?|[{},]")
 
 
 def _kind(kind):
@@ -111,44 +128,31 @@ def _real_text(x: float | Decimal) -> str:
 def encode_gser(kind, value) -> bytes:
     """The GSER text of `value`, a value of `kind`, as UTF-8 octets."""
     out: list = []
-    _write(kind, value, out, 0, None)
+    _write(kind, value, out, 0)
     return "".join(out).encode("utf-8")
 
 
-def _governed(kind, context):
-    """The type an open type's table selects from the enclosing SEQUENCE's values (X.682
-    10.19), or None."""
-    if not context:
-        return None
-    return kind.resolve({p: context[p[-1]] for p in kind.governing if p[-1] in context})
-
-
-def _write(kind, value, out: list, depth: int, context) -> None:
+def _write(kind, value, out: list, depth: int) -> None:
     if depth > MAX_DEPTH:
         raise Asn1Error(f"a GSER value nests past {MAX_DEPTH} levels")
     kind = _kind(kind)
     if isinstance(kind, schema.OpenType):
         # RFC 3641 §3: "A value of an open type ... is encoded according to the specific type
-        # of the value" -- the type its table selects from the governing siblings
-        chosen = _governed(kind, context)
-        if chosen is None:
+        # of the value" -- the type its table selects from the components it is related to
+        typed = schema.typed_value(kind, value)
+        if typed is None:
             raise Asn1Error(
                 f"{kind.name}: GSER writes an open type as its specific type, and the table "
                 f"selects none for the governing values given (X.682 10.19)"
             )
-        if isinstance(value, schema.Contained):
-            _write(chosen, value.value, out, depth + 1, None)
-            return
-        if not isinstance(value, (bytes, bytearray)):
-            raise Asn1Error(f"{kind.name}: an open type's value is octets or a contained value")
-        inner = chosen.decode(decode_one(bytes(value)), strictness=Strictness.BER)
-        _write(chosen, inner, out, depth + 1, None)
+        _write(*typed, out, depth + 1)
         return
     if isinstance(kind, (schema.Sequence, schema.Set)):
         components = schema.flat_components(kind.components)
-        unknown = schema.unknown_components(components, value)
+        unknown = schema.unknown_components(components, schema.require_components(kind, value))
         if unknown:
             raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
+        value = schema.placed(kind, value, schema.TEXT)
         violation = schema.additions_violation(kind, value)
         if violation:
             raise Asn1Error(violation)
@@ -163,41 +167,47 @@ def _write(kind, value, out: list, depth: int, context) -> None:
             ):
                 continue
             inner: list = []
-            _write(comp.type, _plain(comp.type, value[comp.name], value), inner, depth + 1, value)
+            _write(comp.type, value[comp.name], inner, depth + 1)
             parts.append(f"{comp.name} {''.join(inner)}")
         out.append("{ " + ", ".join(parts) + " }" if parts else "{ }")
         return
     if isinstance(kind, (schema.SequenceOf, schema.SetOf)):
         element = kind.element
         parts = []
-        for item in value:
+        for item in schema.require_items(kind, value):
             inner = []
-            _write(element, item, inner, depth + 1, context)
+            _write(element, item, inner, depth + 1)
             parts.append("".join(inner))
         out.append("{ " + ", ".join(parts) + " }" if parts else "{ }")
         return
     if isinstance(kind, schema.Choice):
-        name, inner_value = value
+        name, inner_value = schema.choice_parts(kind, value)
         for alt in kind.alternatives:
             if alt.name == name:
                 out.append(f"{name}:")
-                _write(alt.type, inner_value, out, depth + 1, context)
+                _write(alt.type, inner_value, out, depth + 1)
                 return
         raise Asn1Error(f"CHOICE has no alternative {name!r}")
     u = _universal(kind)
+    if u in (3, 4):
+        value = _octets(kind, value, depth)
+    wanted, called = _GIVEN.get(u, (object, ""))
+    if not isinstance(value, wanted) or (wanted is int and isinstance(value, bool)):
+        raise Asn1Error(f"{kind.name}: expected {called}, got {type(value).__name__}")
     if u == 1:
         out.append("TRUE" if value else "FALSE")
     elif u == 2:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise Asn1Error(f"an INTEGER is an int, not {type(value).__name__}")
         out.append(integer_text(value))
     elif u == 5:
+        require_null(value, kind.name)
         out.append("NULL")
     elif u == 9:
         out.append(_real_text(value))
     elif u == 4:
         out.append("'" + bytes(value).hex().upper() + "'H")
     elif u == 3:
+        if padding_set(value):
+            raise Asn1Error(f"{kind.name}: a padding bit is set (X.690 11.2.1)")
         value = schema.settled_bits(kind, value)
         out.append("'" + "".join(str(value[i]) for i in range(value.bit_length)) + "'B")
     elif u in (6, 13):
@@ -216,23 +226,15 @@ def _write(kind, value, out: list, depth: int, context) -> None:
         raise Asn1Error(f"GSER here has no form for {getattr(kind, 'name', type(kind).__name__)}")
 
 
-def _plain(kind, value, siblings: dict):
-    """A CONTAINING string's value as the octets GSER writes: RFC 3641 gives a contents
-    constraint no form of its own, so the string is written as the string it is."""
-    if not isinstance(value, schema.Contained) or isinstance(_kind(kind), schema.OpenType):
-        return value
-    kind = _kind(kind)
-    inner = getattr(kind, "contains", None)
-    if inner is None:
-        raise Asn1Error("a contained value under a type with no CONTAINING constraint")
-    inner = _kind(inner)
-    if isinstance(inner, schema.OpenType):
-        context = {p: siblings[p[-1]] for p in inner.governing if p[-1] in siblings}
-        inner = inner.resolve(context)
-        if inner is None:
-            raise Asn1Error("a CONTAINING open type the table does not resolve (X.682 10.19)")
-    octets = encode_tlv(inner.encode(value.value))
-    return BitString(octets, 0) if _universal(kind) == 3 else octets
+def _octets(kind, value, depth: int):
+    """A string's own value: with a contents constraint, the GSER text of what it contains (X.682
+    11.4), or the octets of the rules that ENCODED BY names (11.6)."""
+    if not schema.own_contents(kind):
+        return schema.string_octets(kind, value, schema.TEXT)
+    inner: list = []
+    _write(kind.contains, schema.contained_value(kind, value), inner, depth + 1)
+    octets = "".join(inner).encode("utf-8")
+    return octets if _universal(kind) == 4 else BitString(octets, 0)
 
 
 def _string_check(text: str) -> None:
@@ -292,18 +294,12 @@ class _Reader:
     def ident(self) -> str:
         return self.match(_IDENT).decode("ascii")
 
-    def value(self, kind, depth: int, context=None):
+    def value(self, kind, depth: int):
         if depth > MAX_DEPTH:
             self.fail(f"nesting past {MAX_DEPTH} levels")
         kind = _kind(kind)
         if isinstance(kind, schema.OpenType):
-            chosen = _governed(kind, context)
-            if chosen is None:
-                self.fail(
-                    f"{kind.name}: the open type's table selects no type from the components "
-                    f"read before it (X.682 10.19)"
-                )
-            return encode_tlv(chosen.encode(self.value(chosen, depth + 1)))
+            return self.open_type(kind, depth)
         if isinstance(kind, (schema.Sequence, schema.Set)):
             return self.sequence(kind, depth, isinstance(kind, schema.Set))
         if isinstance(kind, (schema.SequenceOf, schema.SetOf)):
@@ -313,7 +309,7 @@ class _Reader:
             items = []
             if not self.lit(b"}"):
                 while True:
-                    items.append(self.value(element, depth + 1, context))
+                    items.append(self.value(element, depth + 1))
                     if self.lit(b","):
                         self.sp()
                         continue
@@ -326,9 +322,65 @@ class _Reader:
             self.want(b":", "CHOICE")
             for alt in kind.alternatives:
                 if alt.name == name:
-                    return (name, self.value(alt.type, depth + 1, context))
+                    return (name, self.value(alt.type, depth + 1))
             self.fail(f"CHOICE has no alternative {name!r}")
-        return self.primitive(kind)
+        read = self.primitive(kind)
+        if _universal(kind) in (3, 4) and schema.own_contents(kind):
+            return self.contents(kind, read, depth)
+        return read
+
+    def open_type(self, kind, depth: int):
+        """An open type's value, for whoever knows the components that tell its type: they may be after
+        it, and around the SEQUENCE it is in."""
+        start = self.i
+
+        def untold(error: Asn1Error | None):
+            raise error or Asn1Error(
+                f"GSER offset {start}: {kind.name}: the open type's table selects no type for the "
+                f"components it is related to (X.682 10.19)"
+            )
+
+        if not schema.waits(kind):
+            untold(None)
+        self.skip()
+        end = self.i
+
+        def read(told):
+            here, self.i = self.i, start
+            try:
+                value = self.value(told, depth + 1)
+                if self.i != end:
+                    self.fail(f"octets follow a value of {told.name}")
+                return value
+            finally:
+                self.i = here
+
+        return schema.Unread(read, untold)
+
+    def skip(self) -> None:
+        """Pass a value of any type: up to the "," or the "}" of what it is in, and the spaces before
+        that, outside its own braces and quotes."""
+        start, depth = self.i, 0
+        for m in _OUTSIDE.finditer(self.d, start):
+            c = m.group()[0]
+            if c == 0x7B:  # {
+                depth += 1
+            elif c == 0x7D and depth:  # }
+                depth -= 1
+            elif c in b",}" and not depth:
+                self.i = m.start()
+                while self.i > start and self.d[self.i - 1] == 0x20:
+                    self.i -= 1
+                return
+        self.i = len(self.d)
+
+    def contents(self, kind, value, depth: int):
+        """What a string with a contents constraint contains, from the GSER text that it is."""
+        if _universal(kind) == 3:
+            if value.unused:
+                self.fail(f"{kind.name}: a complete encoding is whole octets (X.682 11.4)")
+            value = value.octets
+        return schema.from_contents(kind, lambda of: _read(value, of, depth + 1))
 
     def sequence(self, kind, depth: int, any_order: bool) -> dict:
         comps = list(schema.flat_components(kind.components))
@@ -354,7 +406,7 @@ class _Reader:
                 self.fail(f"component {name!r} is out of definition order")
             at = k + 1
             self.msp()
-            out[name] = self.value(comps[k].type, depth + 1, out)
+            out[name] = self.value(comps[k].type, depth + 1)
             if self.lit(b","):
                 self.sp()
                 continue
@@ -366,6 +418,7 @@ class _Reader:
         for c in comps:
             if c.name not in out and not schema.may_be_absent(c):
                 self.fail(f"{kind.name} lacks its mandatory component {c.name!r}")
+        schema.opened(kind, out, schema.TEXT)
         violation = schema.additions_violation(kind, out)
         if violation:
             self.fail(violation)
@@ -509,18 +562,39 @@ def _bits(bits: str) -> BitString:
 
 def decode_gser(data: bytes, kind):
     """The value of `kind` that the GSER text `data` writes, all of it; `Asn1Error` otherwise."""
+    return schema.finished(kind, read_document(data, kind)[0], schema.TEXT)
+
+
+def read_document(data: bytes, kind) -> tuple[object, Callable[[object], None]]:
+    """The value of a GSER text of `kind`, with what waits for components around it `Unread`; no text of
+    a value is refused for another, GSER having no canonical form."""
     if not isinstance(data, (bytes, bytearray)):
         raise Asn1Error("GSER is read from octets")
     if len(data) > MAX_INPUT:
         raise Asn1Error(f"a GSER text past {MAX_INPUT} octets")
-    r = _Reader(bytes(data))
     try:
-        value = r.value(kind, 0)
+        return _read(bytes(data), kind, 0), lambda value: None
     except RecursionError:  # pragma: no cover - MAX_DEPTH stops it first
         raise Asn1Error("a GSER value nests too deeply") from None
+
+
+def _read(data: bytes, kind, depth: int):
+    r = _Reader(data)
+    value = r.value(kind, depth)
     if r.i != len(r.d):
         r.fail("octets follow the value")
     return value
+
+
+#: GSER by its object identifier, as ENCODED BY names it (X.682 11.6).
+CARRIERS = {
+    GSER_OID: schema.TEXT._replace(
+        name="GSER",
+        contents=schema.TEXT,
+        written=encode_gser,
+        read=lambda kind, octets: read_document(octets, kind),
+    )
+}
 
 
 # --- the derived grammar (A2) ---------------------------------------------------------------------
@@ -634,4 +708,4 @@ def grammar_for(kind, root: str = "gser-value") -> str:
     return "\n".join(lines) + "\n" + _SHARED
 
 
-__all__ = ["CANONICAL", "decode_gser", "encode_gser", "grammar_for"]
+__all__ = ["CANONICAL", "GSER_OID", "decode_gser", "encode_gser", "grammar_for"]

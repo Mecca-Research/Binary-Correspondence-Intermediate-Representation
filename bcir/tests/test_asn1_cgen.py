@@ -20,9 +20,14 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import tempfile
 
+from bcir.asn1 import tool
 from bcir.asn1.cgen import APER, COER, UPER, ByteRule, generate
+from bcir.asn1.codec import NULL as _NULL
+from bcir.asn1.schema import Contained as _Contained
+from bcir.asn1.schema import as_octets
 from bcir.asn1.tags import Asn1Error
 from bcir.frontends.asn1 import compile_module
 
@@ -553,12 +558,21 @@ def _schema_codec(
     out = generate(types, [root], prefix="t_", rules=list(rules), wide=wide)
     model = CModel(types, [root], "t_", wide=wide)
     cname = model.root_type(root).cname
+    names = [_rule_name(r) for r in rules]
+    # One C value for every rule, or one each where a DEFAULT that it leaves out has an open type in it.
+    each = model.open_defaults
     writer = ValueWriter(model)
     decls = ""
-    for i, value in enumerate(values):
-        decls = writer.define(f"t_value{i}", root, value)
-    names = [_rule_name(r) for r in rules]
-    refs = ", ".join(f"&t_value{i}" for i in range(len(values))) or "0"
+    for rule in rules if each else rules[:1]:
+        writer.rule = rule
+        for i, value in enumerate(values):
+            decls = writer.define(f"t_{_rule_name(rule)}_value{i}", root, value)
+    refs = ",\n".join(
+        "{"
+        + (", ".join(f"&t_{n if each else names[0]}_value{i}" for i in range(len(values))) or "0")
+        + "}"
+        for n in names
+    )
     enc = "".join(
         f'  if (!strcmp(rule, "{n}")) return t_{n}_encode_{cname}(v, out, cap, len);\n'
         for n in names
@@ -570,14 +584,23 @@ def _schema_codec(
         enc += f'  if (!strcmp(rule, "der!")) return t_der_encode_{cname}(v, out, cap, len);\n'
         dec += f'  if (!strcmp(rule, "der!")) return t_der_decode_der_{cname}(in, len, v, a);\n'
 
+    which = "".join(
+        f'  if (!strcmp(rule, "{n}")) return VALUES[{k}];\n' for k, n in enumerate(names) if k
+    )
+    if "der" in names:
+        which += f'  if (!strcmp(rule, "der!")) return VALUES[{names.index("der")}];\n'
     probe_c = f'printf(" %u", (unsigned)({probe}));' if probe else ""
     driver = f"""#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "t_codec.h"
 {decls}
-static const t_{cname} *const VALUES[] = {{{refs}}};
+static const t_{cname} *const VALUES[][{max(len(values), 1)}] = {{{refs}}};
 #define N_VALUES {len(values)}
+static const t_{cname} *const *values_of(const char *rule) {{
+{which}  (void)rule;
+  return VALUES[0];
+}}
 static int nibble(char c) {{
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -602,11 +625,11 @@ int main(void) {{
     if (!strcmp(op, "enc") || !strcmp(op, "encm")) {{
       if (sscanf(line, "%*s %*s %ld", &i) != 1 || i < 0 || i >= N_VALUES) {{ puts("ERR usage"); continue; }}
       if (!strcmp(op, "encm")) {{
-        t_{cname} m = *VALUES[i];
+        t_{cname} m = *values_of(rule)[i];
         {mutate}
         st = enc(rule, &m, out, sizeof out, &len);
       }} else {{
-        st = enc(rule, VALUES[i], out, sizeof out, &len);
+        st = enc(rule, values_of(rule)[i], out, sizeof out, &len);
       }}
     }} else {{
       t_{cname} v;
@@ -1105,6 +1128,245 @@ def test_an_open_type_decodes_as_the_type_its_table_selects():
         line = run([f"decx der {_ARENA} {der.hex()}"])[0].split()
         assert line[0] == "OK" and line[2] == der.hex() and line[3] == "0", line
         assert decode_one(der)  # the oracle's DER, read back whole
+
+
+#: Types with a component whose DEFAULT, between `<<` and `>>`, has an open type in it, and values:
+#: whether the component is at its DEFAULT.
+_OPEN_DEFAULTS = {
+    "INTEGER": (
+        "R ::= SEQUENCE { e E <<DEFAULT {id 1, v INTEGER : 5}>>, z INTEGER }",
+        [
+            ({"z": 7}, True),
+            ({"e": {"id": 1, "v": _Contained(5)}, "z": 7}, True),
+            ({"e": {"id": 1, "v": _Contained(6)}, "z": 7}, False),
+            ({"e": {"id": 2, "v": _Contained(True)}, "z": 7}, False),
+        ],
+    ),
+    "NULL": (
+        "R ::= SEQUENCE { e E <<DEFAULT {id 3, v NULL : NULL}>>, z INTEGER }",
+        [
+            ({"e": {"id": 3, "v": _Contained(_NULL)}, "z": 7}, True),
+            ({"e": {"id": 3}, "z": 7}, False),
+        ],
+    ),
+    "SEQUENCE": (
+        "R ::= SEQUENCE { z INTEGER, ..., e E <<DEFAULT {id 4, v T : {x 300, y TRUE}}>> }",
+        [
+            ({"z": 7}, True),
+            ({"e": {"id": 4, "v": _Contained({"x": 300, "y": True})}, "z": 7}, True),
+            ({"e": {"id": 4, "v": _Contained({"x": 300, "y": False})}, "z": 7}, False),
+        ],
+    ),
+    # A DEFAULT that leaves out a component whose own DEFAULT has the open type.
+    "within": (
+        "F ::= SEQUENCE { e E DEFAULT {id 1, v INTEGER : 5}, k INTEGER }\n"
+        "R ::= SEQUENCE { f F <<DEFAULT {k 1}>>, z INTEGER }",
+        [
+            ({"z": 7}, True),
+            ({"f": {"k": 1, "e": {"id": 1, "v": _Contained(5)}}, "z": 7}, True),
+            ({"f": {"k": 1, "e": {"id": 1, "v": _Contained(4)}}, "z": 7}, False),
+            ({"f": {"k": 2}, "z": 7}, False),
+        ],
+    ),
+}
+_OPEN_HEAD = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+C ::= CLASS { &id INTEGER UNIQUE, &Type }
+Rows C ::= { {&id 1, &Type INTEGER} | {&id 2, &Type BOOLEAN} | {&id 3, &Type NULL} | {&id 4, &Type T} }
+T ::= SEQUENCE { x INTEGER, y BOOLEAN }
+E ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}) OPTIONAL }
+"""
+
+
+def _open_default(name: str) -> None:
+    """The generated codec of `_OPEN_DEFAULTS[name]` against the oracle. What is at its DEFAULT is
+    not written; where it is, it is refused; and a decoder gives the DEFAULT in the octets of the
+    rule it reads, so that what it read is encoded again as it was."""
+    from bcir.asn1.cgen_der import DER
+
+    body, rows = _OPEN_DEFAULTS[name]
+    text = _OPEN_HEAD + body + "\nEND"
+    plain = text.replace("<<", "").replace(">>", "")
+    kind = _types(plain)["R"]
+    sender = _types(re.sub("<<.*?>>", "OPTIONAL", text))["R"]  # one that writes a DEFAULT too
+    run = _schema_codec(plain, "R", [COER, UPER, APER, DER], [value for value, _same in rows])
+    if run is None:
+        return
+    for rule in ("coer", "uper", "aper", "der"):
+        absent = tool.encode(kind, {"z": 7}, rule)
+        for i, (value, same) in enumerate(rows):
+            octets = tool.encode(kind, value, rule)
+            assert (octets == absent) == same, (name, rule, value)
+            typed = "Contained" in repr(value)  # which DER's encoder is not given (IF-5b)
+            assert run([f"enc {rule} {i}"]) == (
+                ["ERR 4"] if typed and rule == "der" else [f"OK {octets.hex()}"]
+            ), (name, rule, value)
+            for called in ("der", "der!") if rule == "der" else (rule,):
+                got = run([f"dec {called} {_ARENA} {octets.hex()}"])[0].split()
+                assert got[0] == "OK" and got[2] == octets.hex(), (name, called, value, got)
+                if same and len(value) > 1:
+                    sent = tool.encode(sender, value, rule).hex()
+                    got = run([f"dec {called} {_ARENA} {sent}"])[0]
+                    if called == "der":  # BER's reader takes what a sender may write (8.9.3 NOTE)
+                        assert got.split()[0] == "OK" and got.split()[2] == octets.hex(), got
+                    else:
+                        assert got == "ERR 3", (name, called, value, got)
+
+
+def test_a_default_with_an_open_type_in_it_is_each_rules_own():
+    """The schema's DEFAULT has the open type's value in DER, and an encoding has it in the octets of
+    its own rule (X.691 11.2, X.696 30): one C constant for each. The first three are by hand."""
+    kind = _types(
+        _OPEN_HEAD + _OPEN_DEFAULTS["INTEGER"][0].replace("<<", "").replace(">>", "") + "\nEND"
+    )["R"]
+    assert [tool.encode(kind, {"z": 7}, r).hex() for r in ("coer", "uper", "aper", "der")] == [
+        "000107",
+        "008380",
+        "000107",
+        "3003810107",
+    ]
+    _open_default("INTEGER")
+    _open_default("NULL")
+
+
+def test_an_additions_default_with_an_open_type_in_it_is_each_rules_own():
+    _open_default("SEQUENCE")
+
+
+def test_a_default_within_a_default_with_an_open_type_in_it_is_each_rules_own():
+    _open_default("within")
+
+
+def test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule():
+    """INTEGER 5 is `01 05` under OER and PER and `02 01 05` under DER, BOOLEAN TRUE `ff`, `80` and
+    `01 01 ff`, and it is the contained value too where the rule reads those: in the root, and where the
+    message is of a version before the addition."""
+    from bcir.asn1.cgen_der import DER
+
+    integer = _OPEN_DEFAULTS["INTEGER"][0].replace("<<", "").replace(">>", "")
+    root = {"coer": "000107", "uper": "008380", "aper": "000107", "der": "3003810107"}
+    for body, sent, want in (
+        (integer, root, (0x2011, 0x2011, 0x2011, 0x3020)),
+        (integer.replace("id 1, v INTEGER : 5", "id 2, v BOOLEAN : TRUE"), root, (0x1FF2, 0x1802, 0x1802, 0x3010)),
+        (
+            "R ::= SEQUENCE { z INTEGER, ..., e E DEFAULT {id 2, v BOOLEAN : TRUE} }",
+            {**root, "der": "3003800107"},
+            (0x1FF2, 0x1802, 0x1802, 0x3010),
+        ),
+    ):  # fmt: skip
+        kind = _types(f"{_OPEN_HEAD}{body}\nEND")["R"]
+        run = _schema_codec(
+            f"{_OPEN_HEAD}{body}\nEND",
+            "R",
+            [COER, UPER, APER, DER],
+            probe="(v.e.v.n << 12) + (v.e.v.p[0] << 4) + v.e.v_sel",
+        )
+        for rule, hexed, value in zip(sent, sent.values(), want):
+            assert tool.encode(kind, {"z": 7}, rule).hex() == hexed, (body, rule)
+            if run is not None:
+                got = run([f"decx {rule} {_ARENA} {hexed}"])[0].split()
+                assert int(got[3]) == value, (body, rule, got)
+
+
+def test_a_default_no_constant_can_hold_is_refused_by_name():
+    """A DEFAULT that is an open type, or holds one, told by a component beside it, whose value it
+    depends on; and a value that leaves out a component for a DEFAULT with an open type, written for no
+    rule."""
+    from bcir.asn1.cgen import CModel, ValueWriter
+
+    told = "R ::= SEQUENCE { id C.&id ({Rows}), v C.&Type ({Rows}{@id}) DEFAULT INTEGER : 5 }"
+    held = (
+        "R ::= SEQUENCE { id C.&id ({Rows}), l SEQUENCE OF C.&Type ({Rows}{@id})"
+        " DEFAULT {INTEGER : 5} }"
+    )
+    for body in (told, held):
+        types = _types(_OPEN_HEAD + body + "\nEND")
+        try:
+            generate(types, ["R"], prefix="t_", rules=[COER])
+        except Asn1Error as refusal:
+            assert "a DEFAULT with an open type whose type a component beside it tells" in str(
+                refusal
+            )
+        else:
+            raise AssertionError(f"generated: {body}")
+    text = _OPEN_DEFAULTS["INTEGER"][0].replace("<<", "").replace(">>", "")
+    writer = ValueWriter(CModel(_types(_OPEN_HEAD + text + "\nEND"), ["R"], "t_"))
+    try:
+        writer.define("t_v", "R", {"z": 7})
+    except Asn1Error as refusal:
+        assert "each rule's own: name the rule" in str(refusal), refusal
+    else:
+        raise AssertionError("a DEFAULT's octets were written for no rule")
+
+
+def test_a_default_that_nothing_tells_the_type_of_is_ders_alone():
+    """What an open type has in a DEFAULT are the module's octets, DER's; where no table tells of which type they are, no
+    other rule has any for that value. DER's codec has the DEFAULT, and none is generated for a rule that has not."""
+    from bcir.asn1.cgen_der import DER
+
+    text = f"{_OPEN_HEAD}R ::= SEQUENCE {{ v C.&Type DEFAULT INTEGER : 5, n INTEGER }}\nEND"
+    for rule in (COER, UPER, APER):
+        try:
+            generate(_types(text), ["R"], prefix="t_", rules=[rule])
+        except Asn1Error as refusal:
+            words = (
+                f"nothing tells which of its values that is, for {rule} to have octets of its own"
+            )
+            assert words in str(refusal), refusal
+        else:
+            raise AssertionError(f"generated for {rule}")
+    run = _schema_codec(
+        text,
+        "R",
+        [DER],
+        [{"n": 1}, {"v": b"\x02\x01\x05", "n": 1}],
+        probe="(v.v.n << 8) + v.v.p[2]",
+    )
+    if run is not None:
+        assert run(["enc der 0", "enc der 1"]) == ["OK 3003810101"] * 2
+        assert run([f"decx der {_ARENA} 3003810101"])[0].split()[2:] == ["3003810101", str(0x305)]
+        assert run([f"dec der! {_ARENA} 3008a003020105810101"]) == ["ERR 3"]
+
+
+def test_an_open_type_that_no_component_beside_it_tells_stays_octets():
+    """X.682 10.10: the referenced component may be within another, or outside of the SEQUENCE. The
+    generated C reads a key beside the open type alone, not one of the same name that is no key of it, and
+    carries the octets of any other as they are;
+    where all the rows that a key selects have one type, that is the type."""
+    text = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+C ::= CLASS { &id INTEGER, &n INTEGER, &Type }
+Rows C ::= { {&id 1, &n 1, &Type INTEGER} | {&id 1, &n 2, &Type INTEGER} | {&id 2, &n 1, &Type BOOLEAN}
+  | {&id 3, &n 1, &Type BOOLEAN} | {&id 3, &n 2, &Type NULL} }
+R ::= SEQUENCE {
+  a SEQUENCE { id C.&id ({Rows}) },
+  down C.&Type ({Rows}{@a.id}),
+  in SEQUENCE { id C.&id ({Rows}), up C.&Type ({Rows}{@id}), k BOOLEAN },
+  id C.&id ({Rows}),
+  one C.&Type ({Rows}{@id}) }
+END"""
+    kind = _types(text)["R"]
+    values = [
+        {"a": {"id": 2}, "down": _Contained(True), "in": {"id": 2, "up": _Contained(300), "k": True},
+         "id": 1, "one": _Contained(300)},
+        {"a": {"id": 1}, "down": _Contained(9), "in": {"id": 2, "up": b"\x00", "k": False}, "id": 3, "one": b"\x00"},
+    ]  # fmt: skip
+    header = generate(_types(text), ["R"], prefix="t_", rules=[COER]).header
+    assert [f"{name}_sel" in header for name in ("down", "up", "one")] == [False, False, True]
+    rules = ("coer", "uper", "aper")
+    given = [as_octets(kind, value, tool.carrier(rule)) for rule in rules for value in values]
+    run = _schema_codec(text, "R", [COER, UPER, APER], given, probe="v.one_sel")
+    for k, rule in enumerate(rules):
+        want = [tool.encode(kind, value, rule) for value in values]
+        back = [tool.decode(kind, octets, rule) for octets in want]
+        assert [value["down.resolved"] for value in back] == [True, 9]
+        assert [value["in"].get("up.resolved") for value in back] == [300, None]
+        assert [value.get("one.resolved") for value in back] == [300, None]  # 3 has two types
+        if run is None:
+            continue
+        assert run(f"enc {rule} {2 * k + i}" for i in range(2)) == [f"OK {w.hex()}" for w in want]
+        lines = [ln.split() for ln in run(f"decx {rule} {_ARENA} {w.hex()}" for w in want)]
+        assert [(ln[0], ln[2], ln[3]) for ln in lines] == [
+            ("OK", w.hex(), sel) for w, sel in zip(want, ("1", "0"))
+        ], (rule, lines)
 
 
 #: X.691 16.6, 17.3, 20.4 and 30.4: one extensible SIZE of each kind PER writes a count for, a

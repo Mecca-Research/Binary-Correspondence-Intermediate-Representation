@@ -79,7 +79,7 @@
   },
   {
    "label": "TC-10 an ambiguous key resolved to its first row",
-   "old": "                held = rows[0].get(kind.field) if len(rows) == 1 else None\n",
+   "old": "                held = _one_type(rows, kind.field)\n",
    "new": "                held = rows[0].get(kind.field)\n",
    "expects": "test_an_open_type_decodes_as_the_type_its_table_selects",
    "path": "bcir/asn1/cgen.py"

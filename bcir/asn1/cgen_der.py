@@ -42,6 +42,7 @@ from .cgen import (
     _bits_check,
     _c_int,
     _ctype_range,
+    _default_sym,
     _Emitter,
     _indent,
     _least_size,
@@ -1085,7 +1086,7 @@ class DerEmitter(_Emitter):
 
     def _absent(self, m: CMember) -> str:
         if m.default:
-            return f"    v->{m.field} = {m.default_sym};\n"
+            return f"    v->{m.field} = {_default_sym(m, DER)};\n"
         if m.optional:
             return f"    v->has_{m.field} = 0u;\n"
         return "    return P_E_MALFORMED;\n"

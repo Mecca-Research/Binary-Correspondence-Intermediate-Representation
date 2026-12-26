@@ -289,6 +289,58 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-26 — IF-4, PORT-9: table and contents constraints on both front ends and in every codec,
+  read against X.682 (02/2021)** (`bcir/frontends/asn1/`, `bcir/asn1/`,
+  `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`, `bcir_asn1_lower.cpp`).
+  - **The table.** `bcir/tests/asn1_x682_rules.py` holds X.682 clause by clause, as those of X.680,
+    X.681 and X.683 do. The front end took 104 of the 163 modules that it forbids, and refused 2 of
+    the 129 that it permits. Both front ends answer every row alike now.
+  - **An open type could have another component's type.** Of the names in an at-notation only the last
+    counted, and it was looked for beside the open type. Where `{@a.id}` stood next to a component
+    `id`, that one chose the row: a wrong value, and no refusal. Which component the names lead to is
+    settled in the front end now, by clauses 10.8 to 10.15.
+  - **Wherever that component is**, every codec, the checker and the generator resolve the open type:
+    beside it, further in, further out, in a SET, and through the lists and strings between. Two
+    at-notations on one column each count, where the second had replaced the first.
+  - **A string with a contents constraint** has in it an encoding by the rules of its message (11.4),
+    or by those that ENCODED BY names (11.6). ENCODED BY was passed over, and what a string contains
+    was read only under a component, and as DER under the text rules. XER writes the element of the
+    contained type now, JER the member `containing`, and a transcoder writes the string's contents by
+    the rules it writes the message by.
+  - **A DEFAULT with an open type in it** is a value and no rule's octets. The generated C had one
+    constant for all, in DER. So its COER, UPER and APER encoders sent such a component at its
+    DEFAULT, and its decoders took that second spelling. Seven DEFAULTs of the corpus have one,
+    RSASSA-PSS-params' among them. Each rule has its own constant now. Where nothing tells of which
+    type the open type is, only DER has octets for it, and a component left out stays left out under
+    every other rule, instead of being sent on as another value.
+  - **A canonical decoder compares the octets that it received.** Each encoded the value once more
+    that it had read. A later version's component was refused where it differed from the DEFAULT only
+    in an addition that this version does not know, by the generated C too, and so was a SET OF in
+    CANONICAL-PER whose order such an addition decided. And each level of nesting doubled the work, so
+    that a short message could keep a Python decoder busy for as long as its sender liked. Every part
+    is encoded once now, which a test counts.
+  - **One value, one verdict.** The checker holds a component that is left out to its relations at its
+    DEFAULT, says nothing of the rows of an extensible set but those it can tell (X.681 12.9), and
+    reads octets by the rule that they are of.
+  - **What is no value of its type** is refused by name on every rule: no encoder takes the names of a
+    mapping for the items of a list, and GSER writes neither `TRUE` nor `NULL` for anything else.
+  - **What is read beyond the standard, and what is refused by name**, are in LangRef 17.3. Two things
+    are known and next. The generated APER decoder compares a SET OF's elements where they stand,
+    their padding included, so it can refuse a legal one that the oracle reads. And a table constraint
+    on a type that is no field of a class is still kept as text.
+  - **Evidence.** The table on both front ends, each module with its assignments in other orders; 4,000
+    generated structures whose relations a second statement of clause 10 judges; values of each legal
+    one under every rule, and with one component changed, which the checker has to see. The comparison of
+    two values, which every differential asks, is held to what it must tell apart in each type. Of the
+    generated C for the corpus, 2,348 files, 2,062 are the same octet for octet, 274 differ by a pair
+    of parentheses, and 12 are the three types whose DEFAULTs changed. Of 829 modules collected from
+    other projects, 668 compile; it was 669. The one that went out is asn1c's own test of
+    `CONSTRAINED BY { ... }`, which 9.1 does not have.
+  - **Faults.** `asn1-x682.json` (71), `asn1-x682-values.json` (90), `asn1-canonical-octets.json` (16),
+    `asn1-open-defaults.json` (11), `asn1-value-model.json` (13), 6 new rows for the additions' table, 5
+    for the comparison of values and 39 for the C++ twin; 65 rows of 16 other tables moved with the
+    code. All RED.
+
 - **2026-12-25 — IF-4, PORT-9: parameterization on both front ends, read against X.683 (02/2021)**
   (`bcir/frontends/asn1/`, `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`, `bcir_asn1_lower.cpp`).
   - **The table.** `bcir/tests/asn1_x683_rules.py` holds X.683 clause by clause, as those of X.680 and

@@ -137,8 +137,10 @@ def _constraint(node) -> str:
             parts.append(f"ENCODED BY {_value(node.encoded_by)}")
         return "(" + " ".join(parts) + ")"
     if isinstance(node, ast.UserDefinedConstraintNode):  # X.682 9.1, kept as its tokens
-        # no brace list at all prints as the one it re-reads as: `{}`'s tokens render `{ }`
+        # a node made without them prints the braces it has to have: `{}`'s tokens render `{ }`
         return f"(CONSTRAINED BY {node.raw or '{ }'})"
+    if isinstance(node, ast.TableConstraintNode):  # one after another constraint of its field
+        return _table(node).strip()
     return str(node)
 
 

@@ -16,6 +16,7 @@ set.
 
 from __future__ import annotations
 
+from bcir.asn1 import xer
 from bcir.asn1.codec import NULL, Asn1Error
 from bcir.asn1.schema import (
     Choice,
@@ -195,6 +196,22 @@ def test_a_cxer_encoding_is_also_a_basic_xer_encoding():
     kind, names = _annex_a()
     canonical = encode_xer(kind, _PERSONNEL_RECORD, names=names)
     assert decode_xer(canonical, kind, names=names, rules=XerRules.BASIC) == _PERSONNEL_RECORD
+
+
+def test_a_canonical_document_is_what_the_encoder_writes_of_its_value():
+    """CXER has one encoding of a value (9.1), so the decoder holds a document to its own encoder once each
+    clause has been asked of it. An encoder that writes the value in another way shows that it does: the
+    document is refused where the two part, and BASIC-XER reads both."""
+    kind, names = _annex_a()
+    text = encode_xer(kind, _PERSONNEL_RECORD, names=names)
+    encoder = xer.encode_xer
+    xer.encode_xer = lambda *args, **how: encoder(*args, **how).replace(b"Smith", b"Smyth")
+    try:
+        _refuses(lambda: decode_xer(text, kind, names=names), "CXER writes this value with 'yth</")
+        assert decode_xer(text, kind, names=names, rules=XerRules.BASIC) == _PERSONNEL_RECORD
+    finally:
+        xer.encode_xer = encoder
+    assert decode_xer(text, kind, names=names) == _PERSONNEL_RECORD
 
 
 def test_the_set_components_move_into_canonical_tag_order():
@@ -695,19 +712,29 @@ def _inner_and_octets():
     return inner, encode_tlv(inner.encode({"n": 7}))
 
 
-def test_a_containing_constraint_chooses_the_encoding_under_cxer():
-    """§9.4 with X.680 §23.4 — "if ... can be used, then it shall be used"."""
+def test_a_string_with_a_containing_constraint_is_the_type_it_contains():
+    """X.680 23.4 lets it be the contained type's element, which BASIC-XER writes, and 9.4 makes CXER do so. Its other
+    form, for a BASIC-XER decoder alone, is hexadecimal of what the constraint says the string holds: the encoding by
+    the rules of the string itself (X.682 11.4), which is an XML document and no DER."""
     inner, octets = _inner_and_octets()
     names = XerTypeNames({"Inner": inner})
     kind = Primitive(Universal.OCTET_STRING, "OCTET STRING", contains=inner)
-    assert (
-        encode_xer(kind, octets, name="T", names=names).decode() == "<T><Inner><n>7</n></Inner></T>"
+    element = "<Inner><n>7</n></Inner>"
+    for rules in (XerRules.CANONICAL, XerRules.BASIC):
+        text = encode_xer(kind, octets, name="T", names=names, rules=rules).decode()
+        assert text == f"<T>{element}</T>"
+        assert decode_xer(text, kind, name="T", names=names, rules=rules) == octets
+    in_hex = f"<T>{element.encode().hex().upper()}</T>"
+    assert decode_xer(in_hex, kind, name="T", names=names, rules=XerRules.BASIC) == octets
+    _refuses(
+        lambda: decode_xer(in_hex, kind, name="T", names=names),
+        "as a value of its type, not as digits",
     )
-    assert (
-        encode_xer(kind, octets, name="T", names=names, rules=XerRules.BASIC).decode()
-        == f"<T>{octets.hex().upper()}</T>"
+    of_der = f"<T>{octets.hex().upper()}</T>"
+    _refuses(
+        lambda: decode_xer(of_der, kind, name="T", names=names, rules=XerRules.BASIC),
+        "expected a tag",
     )
-    assert decode_xer("<T><Inner><n>7</n></Inner></T>", kind, name="T", names=names) == octets
 
 
 def test_an_encoded_by_constraint_keeps_the_string_form():

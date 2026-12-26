@@ -241,17 +241,41 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
                 active.discard(key)
         return f"{label}#{memo[key]}"
 
+    def related(of, field: str, table) -> str:
+        """What an open type, or the `Relation` of a value field, is related to and by which table
+        (X.682 10): the components, each with a `^` for every SEQUENCE or SET that its at-notation goes
+        up, and their fields; the class with its identifier fields; and each row's cells (a type cell by
+        its shape, a value cell by its value), the rows as a set. Without it, an object read wrong is
+        invisible here."""
+        rows = ""
+        if table is not None:
+            cells = sorted(
+                ";".join(
+                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
+                    for f, v in sorted(row.items())
+                )
+                for row in table.rows
+            )
+            unique = f"[{','.join(table.identifiers)}]" if table.identifiers else ""
+            rows = f"{table.object_class}{unique}{'+' if table.extensible else ''}"
+            rows += f"{{{'|'.join(cells)}}}"
+        levels = of.governing_levels or (0,) * len(of.governing)
+        paths = ",".join("^" * up + ".".join(p) for p, up in zip(of.governing, levels))
+        return f"{field}<{paths}:{','.join(of.governing_fields)}>{rows}"
+
     cls = type(kind).__name__
     constraint = getattr(kind, "constraint", None)
     head = f"{cls}[{_tag(getattr(kind, 'tags', ()))}]" + (
         "" if constraint is None else f"({constraint})"
     )
-    # A value field under a table constraint: the column its value is to be in (X.682 10.6), which
-    # no encoding sees, so that a wrong one was invisible here.
+    # A value field under a table constraint: the column its value is to be in (X.682 10.6), and what
+    # selects its rows, which no encoding sees, so that a wrong one was invisible here.
     column = getattr(kind, "table_values", None)
     if column is not None:
         cells = ",".join(sorted(map(_value, column)))
         head += f"in{'+' if kind.table_extensible else ''}{{{cells}}}"
+        of = kind.table_relation
+        head += f"by {related(of, of.field, of.table)} " if of is not None else ""
     if isinstance(kind, s.Reference):
         return f"{head}->{kind.target_name}"
     if isinstance(kind, s.Primitive):
@@ -275,23 +299,8 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
         named = "".join(f"{name} " for name in (kind.identifier, kind.reference) if name)
         return f"{head}of({named}{sub(kind.element)})"
     if isinstance(kind, s.OpenType):
-        # What the open type resolves to is its table (X.682 10): the class, each row's cells
-        # (a type cell by its shape, a value cell by its value), the rows as a set, and which
-        # sibling selects the row. Without it, an object read wrong is invisible here.
-        table = kind.table
-        rows = ""
-        if table is not None:
-            cells = sorted(
-                ";".join(
-                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
-                    for f, v in sorted(row.items())
-                )
-                for row in table.rows
-            )
-            rows = f"{table.object_class}{'+' if table.extensible else ''}{{{'|'.join(cells)}}}"
-        paths = ",".join(".".join(p) for p in kind.governing)
         field = (kind.field or "") + (f"={kind.value_field}" if kind.value_field else "")
-        return f"{head}{field}<{paths}:{','.join(kind.governing_fields)}>{rows}"
+        return head + related(kind, field, kind.table)
     members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
     if members is not None:
         rows = []
@@ -645,11 +654,6 @@ def _here(pattern: str):
     return lambda row, text, here, before: bool(rx.search(here))
 
 
-def _text(pattern: str):
-    rx = re.compile(pattern)
-    return lambda row, text, here, before: bool(rx.search(text))
-
-
 def _macro_above(row, text, here, before) -> bool:
     found = _SITE.search(row.get("message", ""))
     head = "\n".join(text.split("\n")[: int(found.group(1))]) if found else ""
@@ -688,13 +692,13 @@ CONSTRUCTS = (
         _all(_before(r"^\s*$"), _here(r"^\s*[a-z][a-z ,.;:()'-]*$")),
     ),
     (
-        # The wrapped line ends in `--`, which opens a comment that swallows the braces after
-        # it, so the parser meets the module's END inside a brace (RFC 8017's CONSTRAINED BY).
+        # The wrapped line stands where a parameter of a user-defined constraint would, and the `--` that
+        # ends it opens a comment, which swallows the closing brace (RFC 8017's CONSTRAINED BY).
         "parse",
         "a comment wrapped onto a line without its -- (a source defect)",
         _all(
-            _message(r"unterminated \{"),
-            _text(r"--[^\n]*\n[ \t]*[a-z][A-Za-z ,.;:()']*--"),
+            _message(r"expected a type, found '[a-z]"),
+            _here(r"^[ \t]*[a-z][A-Za-z ,.;:()']*--"),
         ),
     ),
 )

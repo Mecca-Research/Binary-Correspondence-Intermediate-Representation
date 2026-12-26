@@ -338,9 +338,10 @@ class Printer {
       }
       case T::CUser:
         out += "(CONSTRAINED BY ";
-        out += c->a.empty() ? std::string_view("{ }") : std::string_view(c->a);  // `{}`'s tokens render `{ }`
+        out += c->a;
         out += ')';
         return out;
+      case T::Table: return S(std::string_view(table(c)).substr(1), m_);  // one after another constraint of its field
       default: return out;
     }
   }

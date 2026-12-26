@@ -28,6 +28,7 @@ from .lexer import Asn1SyntaxError, Token, tokenize
 #: unbounded one.
 _UNREAD = object()
 _ONLY_IN_A_RANGE = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
+_SIMPLE_ONLY = "INSTANCE OF takes a simple table constraint (X.681 C.10)"
 
 #: X.680 Table 1 built-in types that need no extra notation to parse.
 _SIMPLE_BUILTINS = {
@@ -146,6 +147,12 @@ class Parser:
         #: The text of each exception specification read (X.680 53), for the parameterized assignment
         #: it is in.
         self.exceptions: list[str] = []
+        #: The SEQUENCE, SET, CHOICE, SEQUENCE OF and SET OF types the text is inside of here, the outermost
+        #: first: the levels an at-notation goes up (X.682 10.10).
+        self._around: list[str] = []
+        #: How many of those are around notation that the lowering reads apart from them, and what it is
+        #: (`_apart`).
+        self._beyond: tuple[int, str] = (0, "")
         self._bootstrap = _bootstrap
         self._new_module()
 
@@ -878,6 +885,7 @@ class Parser:
     def _braced(self) -> ast.BracedActual:
         start = self.index
         self._skip_balanced("{", "}")
+        self._hold_kept(start, "braces")
         return ast.BracedActual(self._raw_span(start, self.index))
 
     def _object(self):
@@ -1090,16 +1098,17 @@ class Parser:
             return braced or self.current.kind in ("identifier", "typereference")
         return not self.at_punct("}") and not (braced and kind == "type")
 
-    def _parse_table_constraint(self):
-        """X.682 10.3 and 10.7, when `({ObjectSet})` or `({ObjectSet} {@a, @.b})` comes next.
+    def _parse_table_constraint(self, simple: str = ""):
+        """X.682 10.3 and 10.7, when `({ObjectSet})` or `({DefinedObjectSet} {@a, @.b})` comes next; only
+        the first of them where `simple` says why.
 
-        None otherwise, with nothing read, and the ordinary constraints of a type follow: a
-        fixed-type value field takes those too, whose value in braces, `({1 2 3})`, is no object
-        set. What can be both is a table constraint (X.681 14.3)."""
+        None otherwise, with nothing read, and it is an ordinary constraint of a type: a fixed-type
+        value field takes those too, whose value in braces, `({1 2 3})`, is no object set. What can
+        be both is a table constraint (X.681 14.3)."""
         if not (self.at_punct("(") and self.at_punct("{", 1)):
             return None
         save = self.index
-        self.take()
+        opening = self.take()
         try:
             spec = self._object_set()
         except Asn1SyntaxError:
@@ -1107,30 +1116,109 @@ class Parser:
         if spec is None or not any(self.at_punct(mark) for mark in "{!)"):
             self.index = save
             return None
+        root = spec.root
+        named = isinstance(root, str) and _unqualified(root)[0].isupper() and not spec.extensible
         notations = []
-        if self.accept("punct", "{"):
+        if self.at_punct("{"):
+            if simple:
+                raise self.error(simple, opening)
+            of_a_template = isinstance(root, ast.ParameterizedRef) and root.name[0].isupper()
+            if (
+                not (named or (of_a_template and not spec.extensible))
+                or self.tokens[save + 2].kind != "typereference"
+            ):
+                raise self.error(
+                    "a component relation constraint names one object set (X.682 10.7)",
+                    self.tokens[save + 1],
+                )
+            self.take()
             notations.append(self._at_notation())
             while self.accept("punct", ","):
                 notations.append(self._at_notation())
             self.expect_punct("}")
         self._exception_spec()
         self.expect_punct(")")
-        root = spec.root
-        if isinstance(root, str) and _unqualified(root)[0].isupper() and not spec.extensible:
+        if named:
             return ast.TableConstraintNode(root, tuple(notations))
         return ast.TableConstraintNode("", tuple(notations), spec)
 
     def _at_notation(self) -> str:
         """X.682 10.7's AtNotation as written: `@a.b`, or `@.a` and `@..a` with a dot for each level
         (10.10), which is what the lowering counts."""
-        self.expect_punct("@")
-        text = "@"
+        at = self.expect_punct("@")
+        dots = ""
         while self.current.kind == "punct" and self.current.text in (".", "..", "..."):
-            text += self.take().text
+            dots += self.take().text
         names = [self.expect("identifier").text]
         while self.accept("punct", "."):
             names.append(self.expect("identifier").text)
-        return text + ".".join(names)
+        written = f"@{dots}{'.'.join(names)}"
+        self._hold_levels(written, len(dots), at)
+        return written
+
+    def _hold_levels(self, written: str, dots: int, at: Token) -> None:
+        """X.682 10.10 of an at-notation: it is within a SEQUENCE or SET. With no dot, its first name is one
+        of the outermost SEQUENCE, SET or CHOICE around it, and with one of the innermost SEQUENCE or
+        SET, or of what is a level further out for each more dot. That has components, so it is no
+        list (10.8), and is part of what the lowering reads with it (`_apart`)."""
+        structures = [k for k, kind in enumerate(self._around) if kind in ("SEQUENCE", "SET")]
+        if not structures:
+            raise self.error(
+                "an at-notation is for a component within a SEQUENCE or SET (X.682 10.10)", at
+            )
+        if dots:
+            parent = structures[-1] - (dots - 1)
+        else:
+            parent = next(k for k, kind in enumerate(self._around) if not kind.endswith(" OF"))
+        if parent < 0:
+            raise self.error(
+                f"{written} goes up {_levels(dots - 1)} from the innermost SEQUENCE or SET, which has "
+                f"{structures[-1]} around it (X.682 10.10)",
+                at,
+            )
+        if self._around[parent].endswith(" OF"):
+            raise self.error(
+                f"{written} goes up to a {self._around[parent]}, which has no component to name "
+                f"(X.682 10.8)",
+                at,
+            )
+        outside, what = self._beyond
+        if parent < outside:
+            raise self.error(
+                f"{written} is in {what} and names a component outside of it, which this compiler "
+                f"does not read (X.682 10.10)",
+                at,
+            )
+
+    @contextlib.contextmanager
+    def _inside(self, kind: str):
+        """While the parts of a `kind` are read, one more level (X.682 10.10)."""
+        self._around.append(kind)
+        try:
+            yield
+        finally:
+            self._around.pop()
+
+    @contextlib.contextmanager
+    def _apart(self, what: str):
+        """While `what` is read, which the lowering reads apart from what is around it: an at-notation in it
+        that points out of it would be bound to nothing there, or to another component of the same
+        name, so it is refused (`_hold_levels`)."""
+        before, self._beyond = self._beyond, (len(self._around), what)
+        try:
+            yield
+        finally:
+            self._beyond = before
+
+    def _hold_kept(self, start: int, what: str) -> None:
+        """The tokens from `start` on are kept as text, `what`, and read apart from what is around them,
+        where an at-notation says which component it names (`_apart`)."""
+        if self._around:
+            for at in self.tokens[start : self.index]:
+                if at.kind == "punct" and at.text == "@":
+                    raise self.error(
+                        f"an at-notation in {what} is not read by this compiler (X.682 10.10)", at
+                    )
 
     def _raw_span(self, start: int, stop: int) -> str:
         """The tokens in [start, stop) as normalized text.
@@ -1150,11 +1238,24 @@ class Parser:
         # structure -- so DER never sees it -- but OER and PER choose the encoding from
         # it, so it is attached to the node rather than dropped. A serial application of
         # constraints (§49.9) intersects: each one further restricts the last.
+        of_a_class = isinstance(node, ast.InstanceOf) or (
+            isinstance(node, ast.OpenTypeNode) and node.object_class is not None
+        )
+        held_by_a_table = of_a_class and node.table is not None
         collected = []
         while self.at_punct("(") or (
             (self.at_word("SIZE") or self.at_word("FROM")) and self.at_punct("(", 1)
         ):
-            collected.append(self._constraint())
+            opening = self.current
+            simple = _SIMPLE_ONLY if isinstance(node, ast.InstanceOf) else ""
+            table = self._parse_table_constraint(simple) if of_a_class else None
+            if table is not None and held_by_a_table:
+                raise self.error(
+                    "a second table constraint of one type is not read by this compiler (X.682 10.21)",
+                    opening,
+                )
+            held_by_a_table = held_by_a_table or table is not None
+            collected.append(self._constraint() if table is None else table)
         if collected:
             node = ast.Constrained(node, tuple(collected))
         return node
@@ -1262,11 +1363,7 @@ class Parser:
         self.expect("reserved", "INSTANCE")
         self.expect("reserved", "OF")
         name = self._class_reference()
-        opening = self.current
-        table = self._parse_table_constraint()
-        if table is not None and table.at_notations:
-            raise self.error("INSTANCE OF takes a simple table constraint (X.681 C.10)", opening)
-        return ast.InstanceOf(name, table)
+        return ast.InstanceOf(name, self._parse_table_constraint(_SIMPLE_ONLY))
 
     def _actual_parameter_list(self) -> tuple:
         """X.683 §9.5 `{ ActualParameter , ... }`.
@@ -1294,7 +1391,8 @@ class Parser:
             elif self._starts_an_actual_value():
                 actuals.append(self.parse_value())
             else:
-                actual = self.parse_type()
+                with self._apart("an actual parameter"):
+                    actual = self.parse_type()
                 if self.accept("punct", ":"):  # a value of an open type (X.681 14.6)
                     actual = ast.OpenTypeValue(actual, self.parse_value())
                 actuals.append(actual)
@@ -1358,7 +1456,8 @@ class Parser:
         self.expect("reserved", "SEQUENCE")
         if self.at_word("OF") or self.at_punct("(") or self.at_word("SIZE"):
             return self._sequence_of()
-        return ast.SequenceType(self.parse_component_list())
+        with self._inside("SEQUENCE"):
+            return ast.SequenceType(self.parse_component_list())
 
     def _sequence_of(self):
         # `SEQUENCE SIZE (1..64) OF T` -- the constraint bounds the OCCURRENCE COUNT
@@ -1367,7 +1466,8 @@ class Parser:
         while self.at_punct("(") or self.at_word("SIZE"):
             collected.append(self._constraint())
         self.expect("reserved", "OF")
-        name, element = self.parse_maybe_named_type()
+        with self._inside("SEQUENCE OF"):
+            name, element = self.parse_maybe_named_type()
         node = ast.SequenceOfType(element, name)
         return ast.Constrained(node, tuple(collected)) if collected else node
 
@@ -1378,14 +1478,17 @@ class Parser:
             while self.at_punct("(") or self.at_word("SIZE"):
                 collected.append(self._constraint())
             self.expect("reserved", "OF")
-            name, element = self.parse_maybe_named_type()
+            with self._inside("SET OF"):
+                name, element = self.parse_maybe_named_type()
             node = ast.SetOfType(element, name)
             return ast.Constrained(node, tuple(collected)) if collected else node
-        return ast.SetType(self.parse_component_list())
+        with self._inside("SET"):
+            return ast.SetType(self.parse_component_list())
 
     def parse_choice(self):
         self.expect("reserved", "CHOICE")
-        return ast.ChoiceType(self.parse_component_list(choice=True))
+        with self._inside("CHOICE"):
+            return ast.ChoiceType(self.parse_component_list(choice=True))
 
     def parse_maybe_named_type(self):
         """`Type` or `identifier Type` (§25.1) -- the identifier is documentation."""
@@ -1484,7 +1587,8 @@ class Parser:
             raise self.error("COMPONENTS OF has no place in a CHOICE (X.680 29.1)")
         self.take()
         self.expect("reserved", "OF")
-        return ast.ComponentsOf(self.parse_type())
+        with self._apart("the type of a COMPONENTS OF"):
+            return ast.ComponentsOf(self.parse_type())
 
     def parse_component(self, choice: bool) -> ast.ComponentNode:
         name = self.expect("identifier").text
@@ -1591,7 +1695,8 @@ class Parser:
             # type field follows one), and no value starts with `[`, which a tagged type does.
             save = self.index
             try:
-                open_type = self.parse_type()
+                with self._apart("the type of a value"):
+                    open_type = self.parse_type()
                 if self.at_punct(":"):
                     self.take()
                     return ast.OpenTypeValue(open_type, self.parse_value())
@@ -1831,20 +1936,38 @@ class Parser:
         return ast.ContentsConstraintNode(contained, encoded_by)
 
     def _user_defined_constraint(self):
-        """X.682 §9.1: `( CONSTRAINED BY { ... } )`, recorded verbatim."""
+        """X.682 9.1's `( CONSTRAINED BY { ... } )`. What the constraint is, its comments say; its parameters
+        are read here, for their notation, and their text is kept, which the lowering reads for what
+        they name."""
         self.expect_punct("(")
-        self.expect("reserved", "CONSTRAINED") if self.at(
-            "reserved", "CONSTRAINED"
-        ) else self.take()
-        if self.at_word("BY"):
-            self.take()
+        self.expect("reserved", "CONSTRAINED")
+        self.expect("reserved", "BY")
         start = self.index
-        if self.at_punct("{"):
-            self._skip_balanced("{", "}")
+        self.constraint_parameters()
         raw = self._raw_span(start, self.index)
         self._exception_spec()
         self.expect_punct(")")
         return ast.UserDefinedConstraintNode(raw)
+
+    def constraint_parameters(self) -> tuple:
+        """X.682 9.3's UserDefinedConstraintParameters in their braces, none or more: a type, an object set or
+        a class as a type is read, since a name in capitals can be each of them; and a value or an
+        object after its governor as an `OpenTypeValue`, one in braces as their text."""
+        self.expect_punct("{")
+        found: list[object] = []
+        if self.accept("punct", "}"):
+            return ()
+        with self._apart("a user-defined constraint"):
+            while True:
+                parameter = self.parse_type()
+                if self.accept("punct", ":"):
+                    held = self._braced() if self.at_punct("{") else self.parse_value()
+                    parameter = ast.OpenTypeValue(parameter, held)
+                found.append(parameter)
+                if not self.accept("punct", ","):
+                    break
+        self.expect_punct("}")
+        return tuple(found)
 
     def _constraint_spec(self):
         """X.680 49.6 `"(" ElementSetSpecs ExceptionSpec ")"`."""
@@ -1882,7 +2005,8 @@ class Parser:
         ):
             self._defined_value()
         else:
-            self.parse_type()
+            with self._apart("an exception specification"):
+                self.parse_type()
             self.expect_punct(":")
             self.parse_value()
         self.exceptions.append(self._raw_span(start, self.index))
@@ -2001,7 +2125,8 @@ class Parser:
         (`IA5String`, `INTEGER (0..3)`, `Module.Type`). Only the lowering knows the type
         constrained, so it reads the one as the other."""
         start = self.index
-        self.parse_type()
+        with self._apart("a constraint"):
+            self.parse_type()
         return constraints.TypeReference(self._raw_span(start, self.index))
 
     def _unread(self, start: int):
@@ -2011,6 +2136,7 @@ class Parser:
         self._skip_element()
         if self.index == start:
             raise self.error(f"expected a subtype element, found {tok.text!a}", tok)
+        self._hold_kept(start, "a constraint")
         if self._within:
             of = "SIZE" if self._within == "size" else "a permitted alphabet"
             raise self.error(f"{of} holds an element this compiler does not read (X.680 51)", tok)
@@ -2109,6 +2235,10 @@ class Parser:
 def _unqualified(name: str) -> str:
     """A reference without the module `Module.name` names (X.680 14.6)."""
     return name.rpartition(".")[2]
+
+
+def _levels(count: int) -> str:
+    return f"{count} level" if count == 1 else f"{count} levels"
 
 
 def numbered_items(

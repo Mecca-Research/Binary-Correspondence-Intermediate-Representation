@@ -550,9 +550,11 @@ class ComponentNode:
 @dataclass(frozen=True)
 class IncludedComponent(ComponentNode):
     """A component that COMPONENTS OF brought into a list, whose type is read `inside` the bodies that led to it
-    (`lower._Shared.inside`). It exists only inside the front end; nothing prints or parses it."""
+    (`lower._Shared.inside`) and with what is `around` it where it is written (`lower._Level`). It exists only inside
+    the front end; nothing prints or parses it."""
 
     inside: tuple = ()
+    around: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

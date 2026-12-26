@@ -138,8 +138,8 @@
   },
   {
    "label": "ABNF7-G9 an open type written with no governing context",
-   "old": "            _write(comp.type, _plain(comp.type, value[comp.name], value), inner, depth + 1, value)\n",
-   "new": "            _write(comp.type, _plain(comp.type, value[comp.name], value), inner, depth + 1, None)\n",
+   "old": "        value = schema.placed(kind, value, schema.TEXT)\n        violation = schema.additions_violation(kind, value)\n",
+   "new": "        violation = schema.additions_violation(kind, value)\n",
    "expects": "test_gser_carries_every_generated_value_back_and_its_derived_grammar_reads_it",
    "path": "bcir/asn1/gser.py"
   }

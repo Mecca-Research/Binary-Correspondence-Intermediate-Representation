@@ -1,0 +1,100 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_per_value_model:test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule"
+ ],
+ "faults": [
+  {
+   "label": "VM-1 GSER writes a truth of anything",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/gser.py",
+   "old": "    1: (bool, \"bool\"),\n",
+   "new": ""
+  },
+  {
+   "label": "VM-2 GSER writes NULL for anything",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/gser.py",
+   "old": "        require_null(value, kind.name)\n",
+   "new": ""
+  },
+  {
+   "label": "VM-3 GSER drops a padding bit that is set",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/gser.py",
+   "old": "        if padding_set(value):\n            raise Asn1Error(f\"{kind.name}: a padding bit is set (X.690 11.2.1)\")\n",
+   "new": ""
+  },
+  {
+   "label": "VM-4 GSER has True be an INTEGER",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/gser.py",
+   "old": " or (wanted is int and isinstance(value, bool))",
+   "new": ""
+  },
+  {
+   "label": "VM-5 GSER asks nothing of an identifier's arcs",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/gser.py",
+   "old": "    6: ((tuple, list), \"a tuple of arcs\"),\n",
+   "new": ""
+  },
+  {
+   "label": "VM-6 GSER lists what a mapping has for names",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/gser.py",
+   "old": "        for item in schema.require_items(kind, value):\n",
+   "new": "        for item in value:\n"
+  },
+  {
+   "label": "VM-7 DER lists what a mapping has for names",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "        items = require_items(self, value)\n",
+   "new": "        items = value\n"
+  },
+  {
+   "label": "VM-8 DER takes a string for a SET OF its characters",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "        children = [self.element.encode(v) for v in require_items(self, value)]\n",
+   "new": "        children = [self.element.encode(v) for v in value]\n"
+  },
+  {
+   "label": "VM-9 a SEQUENCE's components looked up in anything",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if not isinstance(value, dict):\n        raise Asn1Error(f\"{kind.name}: expected a dict, got {type(value).__name__}\")\n    return value\n\n\ndef require_items",
+   "new": "    return value\n\n\ndef require_items"
+  },
+  {
+   "label": "VM-10 OER counts the names of a mapping for items",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/oer.py",
+   "old": "        items = require_items(kind, value)\n",
+   "new": "        items = list(value)\n"
+  },
+  {
+   "label": "VM-11 PER counts the characters of a string for items",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/per.py",
+   "old": "    items = list(require_items(kind, value))\n",
+   "new": "    items = list(value)\n"
+  },
+  {
+   "label": "VM-12 JER lists the names of a mapping",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/jer.py",
+   "old": "    require_items(kind, value)\n    if isinstance(kind, SetOf)",
+   "new": "    if isinstance(kind, SetOf)"
+  },
+  {
+   "label": "VM-13 XER lists the names of a mapping",
+   "expects": "test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule",
+   "path": "bcir/asn1/xer.py",
+   "old": "    for item in require_items(kind, value):\n",
+   "new": "    for item in value:\n"
+  }
+ ]
+}

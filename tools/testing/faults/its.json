@@ -204,8 +204,8 @@
     {
       "expects": "test_canonical_oer_refuses_a_present_addition_equal_to_its_default",
       "label": "RV11 CANONICAL-OER accepts an addition sent equal to its DEFAULT",
-      "new": "            if rules is OerRules.CANONICAL and comp.group is not None and not _supplied(\n",
-      "old": "            if rules is OerRules.CANONICAL and not _supplied(\n",
+      "new": "            elif comp.group is None:\n                pass\n",
+      "old": "            elif comp.group is None:\n                if comp.has_default:\n                    there[comp.name] = octets\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -253,15 +253,15 @@
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV18 OER fills no addition's DEFAULT",
-      "new": "    violation = additions_violation(kind, out, later)\n    if violation:\n        raise Asn1Error(violation, cursor)\n",
-      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    violation = additions_violation(kind, out, later)\n    if violation:\n        raise Asn1Error(violation, cursor)\n",
+      "new": "    return out, cursor, later\n",
+      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    return out, cursor, later\n",
       "path": "bcir/asn1/oer.py"
     },
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV19 PER with the extension bit clear returns before the shared defaults (the old early return)",
-      "new": "    if not has_additions:\n        for comp in additions:\n            if comp.has_default:\n                out[comp.name] = comp.default\n        return out\n    later = _decode_additions(reader, additions, rules, out)\n",
-      "old": "    later = _decode_additions(reader, additions, rules, out) if has_additions else False\n",
+      "new": "    if not has_additions:\n        for comp in additions:\n            if comp.has_default:\n                out[comp.name] = comp.default\n        return out, False\n    later = _decode_additions(reader, additions, rules, there, out)\n",
+      "old": "    later = _decode_additions(reader, additions, rules, there, out) if has_additions else False\n",
       "path": "bcir/asn1/per.py"
     },
     {
@@ -316,15 +316,15 @@
     {
       "expects": "test_canonical_oer_refuses_a_present_bracket_that_carries_nothing",
       "label": "RV28 CANONICAL-OER takes a present version bracket that carries nothing",
-      "new": "            if rules is OerRules.CANONICAL and comp.group is None and not _supplied(\n",
-      "old": "            if rules is OerRules.CANONICAL and not _supplied(\n",
+      "new": "            elif False:\n",
+      "old": "            elif not any(\n                member.name in there or (member.name in members and not member.has_default)\n                for member in comp.group\n            ):\n",
       "path": "bcir/asn1/oer.py"
     },
     {
       "expects": "test_canonical_per_refuses_a_present_addition_its_encoder_omits",
       "label": "RV29 CANONICAL-PER takes a present addition equal to its DEFAULT",
-      "new": "        if rules is PerRules.CANONICAL and comp.group is not None and not _supplied(\n",
-      "old": "        if rules is PerRules.CANONICAL and not _supplied(\n",
+      "new": "        elif comp.group is None:\n            pass\n",
+      "old": "        elif comp.group is None:\n            if comp.has_default:\n                there[comp.name] = wrapper\n",
       "path": "bcir/asn1/per.py"
     },
     {

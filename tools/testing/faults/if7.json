@@ -19,14 +19,14 @@
   "faults": [
     {
       "label": "IF7-A1 holds_default blind to a resolved open type",
-      "old": "        return encode_tlv(comp.type.encode(value)) == want\n",
-      "new": "        return _plain(value) == _plain(default)\n",
+      "old": "    return encode_tlv(tlv) == want, tlv\n",
+      "new": "    return _plain(value) == _plain(default), tlv\n",
       "expects": "test_a_default_is_left_out_whichever_spelling_its_open_type_takes",
       "path": "bcir/asn1/schema.py"
     },
     {
       "label": "IF7-A2 a transcode carrying an open type's octets from the source rule",
-      "old": "    return encode(kind, as_contained(kind, value), target)\n",
+      "old": "    return encode(kind, as_contained(kind, value, carrier(source)), target)\n",
       "new": "    return encode(kind, value, target)\n",
       "expects": "test_the_cli_transcodes_every_built_rule_pair_over_the_corpus",
       "path": "bcir/asn1/tool.py"
@@ -61,7 +61,7 @@
     },
     {
       "label": "IF7-A7 validate not holding a value to its constraints",
-      "old": "    found = tuple(violations(kind, value))\n",
+      "old": "    found = tuple(violations(kind, value, carrier(rule)))\n",
       "new": "    found = ()\n",
       "expects": "test_validate_reports_a_refusal_and_a_value_outside_its_constraints",
       "path": "bcir/asn1/tool.py"

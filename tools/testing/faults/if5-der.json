@@ -48,7 +48,7 @@
     },
     {
       "label": "IF5-B6 an absent DEFAULT not filled in",
-      "old": "            return f\"    v->{m.field} = {m.default_sym};\\n\"\n",
+      "old": "            return f\"    v->{m.field} = {_default_sym(m, DER)};\\n\"\n",
       "new": "            return \"\"\n",
       "expects": "test_cgen_writes_der_as_the_oracle_does",
       "path": "bcir/asn1/cgen_der.py"

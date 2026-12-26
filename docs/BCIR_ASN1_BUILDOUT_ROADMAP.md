@@ -58,7 +58,7 @@ rule.
 |---|---|---|---|
 | X.680 | 8824-1:2021 | Basic notation | **supported subset built** — parser/printer/lowering consume the module and type surface used by the current rails; unsupported notation fails closed |
 | X.681 | 8824-2:2021 | Information object specification | **built**, and held to the text clause by clause (`bcir/tests/asn1_x681_rules.py`) — classes, WITH SYNTAX, objects, object sets, associated tables with the columns of linked objects (cl. 13), INSTANCE OF, information from objects (cl. 15). What is read beyond the standard, and what is bounded, is in LangRef §17.3 |
-| X.682 | 8824-3:2021 | Constraint specification | **built** — table + component relation (cl. 10), user-defined (cl. 9), contents (cl. 11) |
+| X.682 | 8824-3:2021 | Constraint specification | **built**, and held to the text clause by clause (`bcir/tests/asn1_x682_rules.py`) — table and component relation constraints (cl. 10), on open types and on value fields, with the component each at-notation names; user-defined ones and what their parameters name (cl. 9); contents constraints with the rules that ENCODED BY names (cl. 11). What is read beyond the standard, what is refused by name, and what each codec makes of them are in LangRef §17.3 |
 | X.683 | 8824-4:2021 | Parameterization | **built**, and held to the text clause by clause (`bcir/tests/asn1_x683_rules.py`) — parameterized types, values, value sets, classes, objects and object sets, the rules of cl. 8 on the templates themselves, every kind of dummy (type, value, value set, class, object, object set) substituted lexically, actuals of every form, and §9.8's templates of another module with the actual's names and tagging environment. What is read beyond the standard, and the bound of 64 nested instances, are in LangRef §17.3 |
 | X.690 | 8825-1:2021 | BER / CER / DER | **built** (DER out, BER in; CER by design excluded) |
 | X.691 | 8825-2:2021 | PER | **built** (CANONICAL-PER out, BASIC-PER in; both variants; validated against Annex A.1–A.4) |
@@ -215,12 +215,19 @@ encoding *from* a constraint. X.682's own three forms are now built on top:
   half that resolves open types.
 * **User-defined constraints** (cl. 9) — `CONSTRAINED BY {...}` is recorded and never
   consulted by an encoder. §9 NOTE 1 calls it "a special form of ASN.1 comment" and X.691
-  §10.3.3 makes it not PER-visible, so recording without acting is the whole contract.
+  §10.3.3 makes it not PER-visible. What its parameters name has to exist (§9.3).
 * **Contents constraints** (cl. 11) — `CONTAINING Type [ENCODED BY oid]`. Unlike a value-set
   constraint this one says what the contents octets *are*, so it is modelled rather than
-  discarded, and it resolves the same way a table-constrained open type does. It used to be
-  refused outright, which was the honest answer while unimplemented. §11.3's restriction to
-  OCTET STRING and BIT STRING is enforced.
+  discarded, and it resolves the same way a table-constrained open type does: by the rule the
+  string itself is encoded with (§11.4), or the one ENCODED BY names (§11.6). It used to be
+  refused outright, which was the honest answer while unimplemented. §11.3 is enforced: an
+  OCTET STRING, or a BIT STRING without a NamedBitList, with no other constraint.
+
+**Which component an at-notation names is settled in the front end** (2026-12-26), and the model
+says it in one way: the SEQUENCE or SET that is the innermost around both components, and the names
+that lead down from it. Every codec resolves an open type there, once, whatever lies between the
+two. Until then only the last of the names counted, and was looked for beside the open type: a
+relation with any other component selected no row, or the row of another component of that name.
 
 The governing law across all three is negative: **none of them may move a bit**. X.691
 §10.3.3–§10.3.6 make user-defined, table, component relation and table-dependent constraints

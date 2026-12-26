@@ -49,8 +49,10 @@ from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import (
     asn1_x680_rules,
     asn1_x681_rules,
+    asn1_x682_rules,
     asn1_x683_rules,
     test_asn1_x681,
+    test_asn1_x682,
     test_asn1_x683,
 )
 from bcir.tests.handoff_fixtures import compiler, cxx_compiler
@@ -330,6 +332,35 @@ def _in_each_order(sets) -> list[tuple[list, None]]:
     ]
 
 
+def test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints():
+    """X.682: each rule's module, those whose meaning `test_asn1_x682` works out, the modules that use one another's sets
+    in every order they can be read in, and components related to others in generated structures; with mutants."""
+    exe = _build()
+    if exe is None:
+        return
+    rules = asn1_x682_rules.modules()
+    seen = _parity(exe, [_single(f"t{k}", text) for k, (_, text) in enumerate(rules)])
+    assert seen.get("compiled", 0) >= 120 and seen.get("refused", 0) >= 150, seen
+    worked = test_asn1_x682.worked()
+    seen = _parity(exe, [_single(f"w{k}", text) for k, (_, text) in enumerate(worked)])
+    assert set(seen) == {"compiled"} and seen["compiled"] >= 12, seen
+    seen = _parity(exe, _in_each_order(modules for _, modules in asn1_x682_rules.SETS))
+    assert set(seen) == {"compiled"} and seen["compiled"] >= 24, seen
+    seen = _parity(exe, _in_each_order(modules for _, modules, _ in asn1_x682_rules.NO_SETS))
+    assert seen.get("compiled", 0) >= 5 and seen.get("refused", 0) >= 10, seen
+    drawn = [gen.text for gen in lf.relation_modules(900, seed=26)]
+    seen = _parity(exe, [_single("r", text) for text in drawn])
+    assert seen.get("compiled", 0) >= 250 and seen.get("refused", 0) >= 400, seen
+    rng = random.Random(27)
+    cases = [
+        _single("m", mutant)
+        for text in [text for _, text in rules] + drawn[:150]
+        for _, mutant in fx.mutants("m", text, rng, 6)
+    ]
+    seen = _parity(exe, cases)
+    assert seen.get("compiled", 0) >= 25 and seen.get("refused", 0) >= len(cases) // 2, seen
+
+
 def test_the_cpp_census_is_the_oracles_over_parameterized_assignments():
     """X.683: each rule's module, and those whose meaning `test_asn1_x683` works out."""
     exe = _build()
@@ -363,12 +394,12 @@ def test_the_cpp_census_is_the_oracles_over_templates_whatever_the_order():
 
 
 def test_the_cpp_census_is_the_oracles_whatever_the_order_of_the_assignments():
-    """The modules of the rules of X.680, X.681 and X.683, their assignments the other way round and shuffled: the
-    oracle's verdict is the same (its own tests ask), and the twin's words are the oracle's for each order."""
+    """The modules of the rules of X.680 to X.683, their assignments the other way round and shuffled: the oracle's
+    verdict is the same (its own tests ask), and the twin's words are the oracle's for each order."""
     exe = _build()
     if exe is None:
         return
-    for rules in (asn1_x680_rules, asn1_x681_rules, asn1_x683_rules):
+    for rules in (asn1_x680_rules, asn1_x681_rules, asn1_x682_rules, asn1_x683_rules):
         drawn = lf.in_other_orders(rules.rules(), seed=16)
         seen = _parity(exe, [_single(f"o{k}", text) for k, (_, text, *_) in enumerate(drawn)])
         assert seen.get("compiled", 0) >= 100 and seen.get("refused", 0) >= 90, seen
@@ -474,7 +505,7 @@ def test_the_cpp_tree_is_the_oracles():
         return
     rng = random.Random(13)
     bases = fx.corpus() + list(fx.CONSTRUCTS) + lf.modules(150, seed=14)
-    bases += asn1_x683_rules.modules()
+    bases += asn1_x682_rules.modules() + asn1_x683_rules.modules()
     cases = bases + [m for source, text in bases[:60] for m in fx.mutants(source, text, rng, 6)]
     got = _run(exe, [f"key {_hex(source)} {_hex(text)}" for source, text in cases])
     read = 0

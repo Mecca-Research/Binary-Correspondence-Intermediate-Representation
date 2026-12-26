@@ -407,7 +407,7 @@ class LowerGen:
                 " (WITH COMPONENTS { mantissa (ALL EXCEPT -9..9), base (ALL EXCEPT 10) } ^ 0.0001..1.5E9)",
                 " (MIN<..<MAX EXCEPT NOT-A-NUMBER)",
                 " (-0<..{mantissa 3, base 2, exponent -5}, ..., NOT-A-NUMBER)",
-                " (ALL EXCEPT 0 | WITH COMPONENTS { ..., base (2) }) (0..<PLUS-INFINITY)",
+                " ((ALL EXCEPT 0) | WITH COMPONENTS { ..., base (2) }) (0..<PLUS-INFINITY)",
             ]
             if self.oops():
                 forms = [
@@ -827,11 +827,13 @@ class LowerGen:
             self.lines.append(
                 f"{two} {cls} ::= {{ ID 6 TYPE {self.reference() or 'NULL'} NEXT {one} }}"
             )
+            sole = self.fresh("Sole-")  # a component relation constraint names its set (X.682 10.7)
+            self.lines.append(f"{sole} {{ {cls} : one }} {cls} ::= {{ one }}")
             body = self.rng.choice(
                 [
                     f"SEQUENCE {{ v {cls}.&Type ({{ob}}), n INTEGER DEFAULT ob.&id }}",
                     f"SEQUENCE {{ n INTEGER (0..ob.&id), s {cls}.&id ({{ob, ...}}) }}",
-                    f"SEQUENCE {{ i {cls}.&id ({{ob}}), v {cls}.&Type ({{ob}}{{@i}}) }}",
+                    f"SEQUENCE {{ i {cls}.&id ({{ob}}), v {cls}.&Type ({{{sole} {{ob}}}}{{@i}}) }}",
                 ]
             )
             self.lines.append(f"{name} {{ {cls} : ob }} ::= {body}")
@@ -900,14 +902,22 @@ class LowerGen:
             f"{objset} {cls} ::= {{ {members}{', ...' if self.chance(0.4) else ''} }}"
         )
         name = self.fresh("Msg")
-        if self.chance(0.25):  # X.682 10.3: the object set written in place
+        if self.chance(0.25):
+            # X.682 10.3: the object set of a simple table constraint, written in place; a component relation constraint
+            # names one (10.7), which is the same for having the same objects (10.15)
             spec = " | ".join(objs[: self.rng.randint(1, len(objs))]) + (
                 ", ..." if self.chance(0.5) else ""
             )
+            few = self.fresh("Few-")
+            self.lines.append(f"{few} {cls} ::= {{ {spec} }}")
+            related = spec if self.oops() else few
             self.lines.append(
-                f"{name} ::= SEQUENCE {{ id {cls}.&id ({{{spec}}}), val {cls}.&Type ({{{spec}}}{{@id}}) }}"
+                f"{name} ::= SEQUENCE {{ id {cls}.&id ({{{spec}}}), val {cls}.&Type ({{{related}}}{{@id}}) }}"
             )
             self.types[name] = "seq"
+            return
+        if self.chance(0.25):
+            self.related(cls, objset, name)
             return
         if self.chance(
             0.25
@@ -936,6 +946,47 @@ class LowerGen:
             self.lines.append(
                 f"{self.fresh('Open')} ::= SEQUENCE {{ v {cls}.&Type DEFAULT {self.open_value()} }}"
             )
+
+    def related(self, cls: str, objset: str, name: str) -> None:
+        """X.682 10.8 to 10.15: a relation of a type or of a value, up out of the structure it is in or down into one
+        beside it, by one name or more."""
+        rng = self.rng
+
+        def by(*ats: str) -> str:
+            of = rng.choice(["&Type", "&Type", "&flag", "&id", "&next.&id"])
+            return f"{cls}.{of} ({{{objset}}}{{{rng.choice(ats)}}})"
+
+        key = f"id {cls}.&id ({{{objset}}})"
+        forms = [
+            [f"a {by('@head.id', '@.head.id')}", f"head SEQUENCE {{ {key}, n NULL }}"],
+            [key, f"in SEQUENCE {{ n NULL, a {by('@id', '@..id')} }}"],
+            [key, f"in SEQUENCE OF SEQUENCE {{ a {by('@id', '@...id')} OPTIONAL }}"],
+            [key, f"in SEQUENCE OF {by('@id', '@.id')}"],
+            [key, f"in CHOICE {{ a [0] {by('@id', '@.id')}, b [1] NULL }}"],
+            [
+                key,
+                f"two SET {{ id [0] {cls}.&next.&id ({{{objset}}}), a [1] {by('@id, @.id', '@.id', '@two.id')} }}",
+            ],
+            [key, f"in OCTET STRING (CONTAINING {by('@id', '@.id')})"],
+            [f"pick CHOICE {{ {key}, b NULL }}", f"a {by('@pick.id', '@.pick.id')} OPTIONAL"],
+            [key, f"a {by('@other')}", f"other {cls}.&flag ({{{objset}}}{{@id}})"],
+        ]
+        if (
+            self.oops()
+        ):  # to nothing, to a list, past the outermost, to a component of another kind, to itself
+            forms = [
+                [key, f"a {by('@no', '@.id.no', '@..id', '@a')}"],
+                [key, f"in SEQUENCE OF SEQUENCE {{ a {by('@..id', '@....id', '@.id')} }}"],
+                [f"id {rng.choice([f'{cls}.&id', 'INTEGER', f'{cls}.&Type'])}", f"a {by('@id')}"],
+                [f"pick CHOICE {{ {key}, a [1] {by('@pick.id')} }}"],
+            ]
+        parts = rng.choice(forms)
+        if self.chance(0.6):  # whatever the module's default is, no two have one tag
+            split = [part.split(" ", 1) for part in parts]
+            parts = [f"{name} [{number}] {of}" for number, (name, of) in enumerate(split)]
+        of = rng.choice(["SEQUENCE", "SEQUENCE", "SET"])
+        self.lines.append(f"{name} ::= {of} {{ {', '.join(parts)} }}")
+        self.types[name] = "seq"
 
     def open_value(self) -> str:
         """An open type value (X.681 14.6): its DER is the default the inventory carries -- a sign octet, a long
@@ -1423,30 +1474,36 @@ class ObjectGen:
         self.lines.append(f"{name} {self.cls()} ::= {self.spec(2, self.sets)}")
         self.sets.append(name)
 
-    def held(self) -> str:
-        """An object set where a table constraint has one."""
+    def held(self, name: str) -> tuple[str, str]:
+        """An object set where a simple table constraint has one, and where a component relation constraint does, which
+        names it (X.682 10.7)."""
         if self.chance(0.15):
-            return self.spec(1, self.sets)
-        return f"{{{self.rng.choice(self.sets)}}}"
+            spec = self.spec(1, self.sets)
+            self.lines.append(f"Of{name} {self.cls()} ::= {spec}")
+            return spec, spec if self.chance(0.03) else f"{{Of{name}}}"
+        named = f"{{{self.rng.choice(self.sets)}}}"
+        return named, named
 
     def user(self, name: str) -> None:
         """A type with a component of each column it takes, those of one table by the row their identifier has."""
-        rng, cls, held = self.rng, self.cls(), self.held()
+        rng, cls = self.rng, self.cls()
+        held, by = self.held(name)
         parts = [f"id {cls}.&id ({held})"]
         some = [
-            f"t {cls}.&Type ({held}{{@id}})",
-            f"v {cls}.&val ({held}{{@id}})",
-            f"w {cls}.&Vals ({held}{{@id}})",
-            f"n {cls}.&num ({held}{{@id}})",
+            f"t {cls}.&Type ({by}{{@id}})",
+            f"v {cls}.&val ({by}{{@id}})",
+            f"w {cls}.&Vals ({by}{{@id}})",
+            f"n {cls}.&num ({by}{{@id}})",
             f"m {cls}.&Nums ({held})",
-            f"nt {cls}.&next.&Type ({held}{{@id}})",
+            f"nt {cls}.&next.&Type ({by}{{@id}})",
             f"ni {cls}.&next.&id ({held})",
             f"si {cls}.&Subs.&id ({held})",
             f"any {cls}.&Type",
             f"num {cls}.&num",
             f"x INTEGER ({rng.choice(self.sets)}.&num | 250)",
-            f"y SEQUENCE OF {cls}.&Type ({held}{{@id}})",
-            f"z OCTET STRING (CONTAINING {cls}.&Type ({held}{{@id}}))",
+            f"y SEQUENCE OF {cls}.&Type ({by}{{@id}})",
+            f"z OCTET STRING (CONTAINING {cls}.&Type ({by}{{@id}}))",
+            f"q SEQUENCE {{ t {cls}.&Type ({by}{{{rng.choice(['@id', '@..id'])}}}) }}",
         ]
         parts += [f"{part} OPTIONAL" for part in some if self.chance(0.35)]
         rng.shuffle(parts)
@@ -1478,8 +1535,8 @@ class ObjectGen:
                     f"T{k} ::= SEQUENCE {{ t KLS.&Type DEFAULT INTEGER : {k} }}",
                     f"P{k} {{KLS : Of}} ::= SEQUENCE {{ i KLS.&id ({{Of}}), t KLS.&Type ({{Of}}{{@i}}) }}\n"
                     f"T{k} ::= P{k} {{{{{some}}}}}",
-                    f"P{k} {{KLS : of}} ::= SEQUENCE {{ i KLS.&id ({{of}}), t KLS.&Type ({{of}}{{@i}}), n INTEGER (-9..of.&num) }}\n"
-                    f"T{k} ::= P{k} {{{one}}}",
+                    f"P{k} {{KLS : of}} ::= SEQUENCE {{ i KLS.&id ({{of}}), t KLS.&Type ({{Q{k} {{of}}}}{{@i}}), n INTEGER (-9..of.&num) }}\n"
+                    f"Q{k} {{KLS : of}} KLS ::= {{of}}\nT{k} ::= P{k} {{{one}}}",
                 ]
             )
         )
@@ -1890,6 +1947,164 @@ def refused_export(body: str) -> list[Module]:
     return [offering("K"), offering("N"), importing(None, body)]
 
 
+class RelationGen:
+    """A module of one structure with a related type in it (X.682 10.7), and what 10.8 to 10.15 make of its
+    at-notations. That is found here from where both components are in the whole, as the steps that lead to each: a name,
+    or `of` into a list or into what a string contains. No front end has the whole when it reads an at-notation."""
+
+    HEAD = (
+        "KLT ::= CLASS { &id INTEGER UNIQUE, &n INTEGER, &Type }\n"
+        "S KLT ::= {{&id 1, &n 10, &Type INTEGER} | {&id 2, &n 20, &Type BOOLEAN}}\n"
+        "S2 KLT ::= {{&id 1, &n 10, &Type NULL}}\n"
+    )
+    #: What a component can be related to, by the field it is of.
+    KEYS = {"KLT.&id ({S})": "&id", "KLT.&n ({S})": "&n"}
+    OTHERS = ("NULL", "INTEGER", "KLT.&id ({S2})", "KLT.&Type ({S})", "KLT.&id")
+    RECORDS, STRUCTURES = ("SEQUENCE", "SET"), ("SEQUENCE", "SET", "CHOICE")
+
+    def __init__(self, rng: random.Random):
+        self.rng = rng
+        #: What is at each place: a structure, `SEQUENCE OF`, `SET OF`, `CONTAINING`, or the type itself.
+        self.kinds: dict[tuple[str, ...], str] = {}
+        self.parts: dict[tuple[str, ...], list[str]] = {}
+        self._draw(())
+        leaves = [place for place in self.kinds if place not in self.parts]
+        self.place = rng.choice(leaves)
+        self.field = rng.choice(("&Type", "&Type", "&n"))
+        self.ats = [self._at() for _ in range(rng.choice((1, 1, 1, 2)))]
+        #: The names down and the levels up of each component it is related to, or None where one names none it can be.
+        found = [self.related(*at) for at in self.ats]
+        self.relation = None if None in found else found
+        ats = ", ".join(f"@{'.' * dots}{'.'.join(names)}" for dots, names in self.ats)
+        self.kinds[self.place] = f"KLT.{self.field} ({{S}}{{{ats}}})"
+        apart: list[str] = []
+        body = self._written((), apart)
+        rng.shuffle(apart)
+        at = rng.randint(0, len(apart))
+        lines = [*apart[:at], f"A ::= {body}", *apart[at:]]
+        self.text = (
+            "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n" + self.HEAD + "\n".join(lines) + "\nEND\n"
+        )
+
+    def _draw(self, place: tuple[str, ...]) -> None:
+        rng, draw = self.rng, self.rng.random()
+        if len(place) == 4 or (place and draw < 0.35):
+            self.kinds[place] = rng.choice((*self.KEYS, *self.KEYS, *self.OTHERS))
+            return
+        if draw < 0.55 if place else draw < 0.1:
+            self.kinds[place] = rng.choice(("SEQUENCE OF", "SET OF", "CONTAINING"))
+            self.parts[place] = ["of"]
+        else:
+            self.kinds[place] = rng.choice(("SEQUENCE", *self.STRUCTURES))
+            self.parts[place] = rng.sample("abcd", rng.randint(1, 4))
+        for name in self.parts[place]:
+            self._draw((*place, name))
+
+    def _at(self) -> tuple[int, tuple[str, ...]]:
+        """The dots and the names of an at-notation: of a component that can be named, more often than not."""
+        rng, drawn = self.rng, []
+        keys = [place for place, kind in self.kinds.items() if kind in self.KEYS]
+        for _ in range(12):
+            names = tuple(rng.choices("abcd", k=rng.randint(1, 3)))
+            if keys and rng.random() < 0.9:
+                to = rng.choice(keys)
+                names = tuple(name for name in to[rng.randrange(len(to) or 1) :] if name != "of")
+            drawn.append((rng.choice((0, 1, 1, 2, 3, 4)), names or ("a",)))
+        legal = [at for at in drawn if self.related(*at)]
+        return rng.choice(legal if legal and rng.random() < 0.8 else drawn)
+
+    def related(self, dots: int, names: tuple[str, ...]) -> tuple[tuple[str, ...], int, str] | None:
+        """The names that lead down to the component from the innermost structure both are in, how many SEQUENCEs and
+        SETs up from the related type's own that one is, and the field the component is of; None where 10.8 to 10.15
+        have the at-notation name none."""
+        around = [self.place[:k] for k in range(len(self.place))]
+        records = [place for place in around if self.kinds[place] in self.RECORDS]
+        if not records:
+            return None
+        start = next(place for place in around if self.kinds[place] in self.STRUCTURES)
+        if dots:
+            levels = [place for place in around if self.kinds[place] != "CONTAINING"]
+            up = levels.index(records[-1]) - (dots - 1)
+            if up < 0:
+                return None
+            start = levels[up]
+        to = start
+        for name in names:
+            if self.kinds[to] not in self.STRUCTURES or name not in self.parts[to]:
+                return None
+            to = (*to, name)
+        if to == self.place or self.kinds[to] not in self.KEYS:
+            return None
+        both = next(k for k, (a, b) in enumerate(zip(to, self.place)) if a != b)
+        if self.kinds[to[:both]] == "CHOICE":
+            return None
+        return to[both:], sum(len(place) > both for place in records), self.KEYS[self.kinds[to]]
+
+    def _written(self, place: tuple[str, ...], apart: list[str]) -> str:
+        """The type at `place`; a structure the related type is not in may be one of `apart`, by its name."""
+        rng, kind = self.rng, self.kinds[place]
+        if place not in self.parts:
+            return kind
+        inside = [self._written((*place, name), apart) for name in self.parts[place]]
+        if kind == "CONTAINING":
+            return f"OCTET STRING (CONTAINING {inside[0]})"
+        if kind not in self.STRUCTURES:
+            return f"{kind} {inside[0]}"
+        shown = [f"{name} {text}" for name, text in zip(self.parts[place], inside)]
+        if kind != "CHOICE":
+            shown = [f"{text} OPTIONAL" if rng.random() < 0.25 else text for text in shown]
+        if rng.random() < 0.15:
+            shown.insert(rng.randint(1, len(shown)), "...")
+        text = f"{kind} {{ {', '.join(shown)} }}"
+        if place == self.place[: len(place)] or rng.random() < 0.7:
+            return text
+        apart.append(f"Part{len(apart)} ::= {text}")
+        return f"Part{len(apart) - 1}"
+
+    def within(self, value) -> list[tuple[object, list]]:
+        """Each value of the related type in `value`, a value of the structure with no octets in it (`Contained`), with
+        those of the components it is related to: None for one that is absent."""
+        found = []
+
+        def part(place, there, name):
+            if self.kinds[place] == "CHOICE":
+                return there[1] if there[0] == name else None
+            return there.get(name)
+
+        def down(place, there, around):
+            if there is None:
+                return
+            around = {**around, place: there}
+            if place == self.place:
+                beside = []
+                for names, up, _field in self.relation:
+                    records = [p for p in around if p != place and self.kinds[p] in self.RECORDS]
+                    at = records[-1 - up]
+                    to = around[at]
+                    for name in names:
+                        to = None if to is None else part(at, to, name)
+                        at = (*at, name)
+                    beside.append(to)
+                found.append((there, beside))
+                return
+            step = self.place[len(place)]
+            if self.kinds[place] == "CONTAINING":
+                down((*place, step), there.value, around)
+            elif step == "of":
+                for each in there:
+                    down((*place, step), each, around)
+            else:
+                down((*place, step), part(place, there, step), around)
+
+        down((), value, {})
+        return found
+
+
+def relation_modules(count: int, seed: int) -> list[RelationGen]:
+    """`count` modules of a structure with a relation in it, each with what the relation is (`RelationGen`)."""
+    return [RelationGen(random.Random(f"{seed}.{k}")) for k in range(count)]
+
+
 def modules(count: int, seed: int) -> list[tuple[str, str]]:
     """`count` single modules, each about a dozen assignments."""
     rng = random.Random(seed)
@@ -1933,9 +2148,19 @@ def meaning(kind, depth: int = 8, over: tuple = ()):
     for name in (
         "universal", "enumeration", "enum_extension", "enum_extensible", "named_bits", "numbers", "encoded_by",
         "table_values", "table_extensible", "extensible", "trailing", "identifier", "field", "value_field", "governing",
-        "governing_fields",
+        "governing_fields", "governing_levels",
     ):  # fmt: skip
         out.append(repr(getattr(kind, name, None)))
+    relation = getattr(kind, "table_relation", None)
+    if relation is not None:
+        out.append(
+            (
+                relation.field,
+                relation.governing,
+                relation.governing_fields,
+                relation.governing_levels,
+            )
+        )
     for name in ("contains", "element"):
         inner = getattr(kind, name, None)
         out.append(None if inner is None else meaning(inner, depth - 1))

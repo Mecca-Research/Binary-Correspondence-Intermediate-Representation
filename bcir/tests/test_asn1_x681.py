@@ -632,7 +632,7 @@ def test_a_table_has_a_row_for_each_object_its_links_lead_to():
         body = "".join(f"c{k} KLS.{each} ({{{spec}}}), " for k, each in enumerate(given))
         ats = ", ".join(f"@c{k}" for k in range(len(given)))
         table = _component(
-            f"{_LINKS}T ::= SEQUENCE {{ {body}x KLS.{last} ({{{spec}}}{{{ats}}}) }}"
+            f"{_LINKS}Set KLS ::= {{{spec}}}\nT ::= SEQUENCE {{ {body}x KLS.{last} ({{Set}}{{{ats}}}) }}"
         ).table
         said = [
             tuple(

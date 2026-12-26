@@ -620,7 +620,7 @@ def test_a_value_of_an_open_type_may_name_a_tagged_type():
 
 
 def test_a_user_defined_constraint_of_no_parameters_prints_as_it_rereads():
-    for written in ("(CONSTRAINED BY {})", "(CONSTRAINED BY { })", "(CONSTRAINED)"):
+    for written in ("(CONSTRAINED BY {})", "(CONSTRAINED BY { -- in words -- })"):
         text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
         assert "T ::= INTEGER (CONSTRAINED BY { })\n" in _printed(text), (written, _printed(text))
         assert _printed(_printed(text)) == _printed(text)

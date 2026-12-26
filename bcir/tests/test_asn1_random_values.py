@@ -50,21 +50,26 @@ from bcir.asn1.generate import Budget, GenerationRefused, der_seeds, random_valu
 from bcir.asn1.schema import (
     Choice,
     Component,
+    Contained,
     ObjectSetTable,
     OpenType,
     Primitive,
     Reference,
     Sequence,
     SequenceOf,
+    as_octets,
 )
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import decode_one, encode_tlv
+from bcir.asn1.tool import carrier
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.frontends.asn1.corpus import compiled_vendored
 
 _THOROUGH = os.environ.get("BCIR_THOROUGH") == "1"
-#: Seeds per corpus type. Every census entry is reached at two (`test_the_census_is_reached`).
+#: Whose octets a value has in its open types unless it is said: DER's (`schema.Carrier`).
+_DER = carrier("der")
+#: Seeds per corpus type. Every census entry is reached at two.
 _SEEDS = 4 if _THOROUGH else 2
 #: what `check_tests.py --require` asks of this module: a fault run with no C compiler exits 2
 #: instead of passing over the C-rail tests that returned early (tools/testing/faults/if3.json)
@@ -89,9 +94,11 @@ def _corpus() -> tuple:
 
 @functools.lru_cache(maxsize=1)
 def _values() -> tuple:
-    """(module key, type name, type, seed, value) for `_SEEDS` seeds of every corpus type."""
+    """(module key, type name, type, seed, value) for `_SEEDS` seeds of every corpus type. What an open
+    type or a string has in it is there as a value (`Contained`): each rule writes it by itself (X.691
+    11.2, X.696 30, X.697 41, X.682 11.4)."""
     return tuple(
-        (key, name, kind, seed, random_value(kind, seed))
+        (key, name, kind, seed, random_value(kind, seed, octets=None))
         for key, name, kind in _corpus()
         for seed in range(_SEEDS)
     )
@@ -109,7 +116,11 @@ def test_every_corpus_type_generates_values_the_checker_admits():
     problems = [
         (key, name, seed, found[:2])
         for key, name, kind, seed, value in _values()
-        if (found := violations(kind, value))
+        for given in (
+            value,
+            as_octets(kind, value, _DER),
+        )  # DER's octets, as a value has them unless told
+        if (found := violations(kind, given))
     ]
     assert not problems, problems[:5]
 
@@ -233,6 +244,63 @@ def test_the_checker_admits_this_versions_value_set_and_no_more():
     assert violations(enumerated, 8)
 
 
+#: Values of a type: those of one group are one value in several forms, and those of two groups are two.
+_APART = (
+    ("BOOLEAN", ((False,), (True,))),
+    ("INTEGER", ((0,), (1,), (-1,), (1 << 70,))),
+    ("ENUMERATED { a, b }", ((0,), (1,))),
+    ("OBJECT IDENTIFIER", ((Oid((1, 2, 3)),), (Oid((1, 2, 4)),), (Oid((1, 2)),))),
+    ("RELATIVE-OID", ((RelativeOid((1, 2)),), (RelativeOid((2, 1)),), (RelativeOid((1,)),))),
+    ("REAL", ((1.5,), (Decimal("1.5"), Decimal("1.50")), (0.0,), (-0.0,), (math.nan, -math.nan),
+              (math.inf,), (-math.inf,), (Decimal("1.5000000000000000000000000000000000000000001"),))),
+    ("BIT STRING", ((BitString(b"\x80", 4),), (BitString(b"\x80", 0),), (BitString(b"\xa0", 4),),
+                    (BitString(b"", 0),), (BitString(b"\x00\x80", 4),))),
+    ("BIT STRING { a(0), b(1) }", ((BitString(b"\x80", 7), BitString(b"\x80", 0), BitString(b"\x80\0", 3)),
+                                   (BitString(b"", 0), BitString(b"\0", 2)), (BitString(b"\xc0", 6),))),
+    ("OCTET STRING", ((b"\x01", bytearray(b"\x01")), (b"\x01\x00",), (b"",))),
+    ("UTF8String", (("a",), ("b",), ("",))),
+    ("DATE", (("2020-01-01",), ("2020-01-02",))),
+    ("DURATION", (("P1Y0M3D", "P1Y3D"), ("P1Y4D",), ("P1Y",))),
+    ("SEQUENCE { a INTEGER, b BOOLEAN OPTIONAL, c INTEGER DEFAULT 5 }", (
+        ({"a": 1}, {"a": 1, "c": 5}, {"c": 5, "a": 1}), ({"a": 1, "c": 6},), ({"a": 2},),
+        ({"a": 1, "b": False}, {"b": False, "a": 1, "c": 5}), ({"a": 1, "b": True},))),
+    ("SET { a INTEGER, b BOOLEAN OPTIONAL, c SET OF INTEGER DEFAULT {1, 2} }", (
+        ({"a": 1}, {"a": 1, "c": [2, 1]}), ({"a": 1, "c": [1]},), ({"a": 1, "b": True},))),
+    ("SEQUENCE OF INTEGER", (([1, 2],), ([2, 1],), ([1],), ([1, 2, 2],), ([],))),
+    ("SET OF INTEGER", (([1, 2], [2, 1]), ([1],), ([1, 2, 2], [2, 1, 2]), ([1, 1, 2],), ([],))),
+    ("SET OF SET OF INTEGER", (([[1, 2], [3]], [[3], [2, 1]]), ([[1], [2, 3]],), ([[1, 2, 3]],))),
+    ("CHOICE { a INTEGER, b INTEGER, c SET OF INTEGER }", (
+        (("a", 1),), (("a", 2),), (("b", 1),), (("c", [1, 2]), ("c", [2, 1])), (("c", [1]),))),
+    ("SEQUENCE { n INTEGER, t N OPTIONAL }", (
+        ({"n": 1},), ({"n": 1, "t": {"n": 1}},), ({"n": 1, "t": {"n": 1, "t": {"n": 1}}},),
+        ({"n": 1, "t": {"n": 1, "t": {"n": 2}}},))),
+    ("OCTET STRING (CONTAINING SET OF INTEGER)", (
+        (Contained([1, 2]), Contained([2, 1]), bytes.fromhex("3106020101020102")),
+        (Contained([1]), bytearray.fromhex("3103020101")), (Contained([]), b"\x31\x00"))),
+    ("BIT STRING (CONTAINING INTEGER)", (
+        (Contained(5), BitString(b"\x02\x01\x05", 0)), (Contained(6),))),
+)  # fmt: skip
+
+
+def test_the_comparison_of_two_values_sees_every_difference_and_no_other():
+    """`canonical` and `same_value` are what every differential here asks, so a comparison that is blind to
+    a type would pass each codec of it. Two forms of one value are one (X.680 22.7, 25.12 and 28, X.690
+    11.9.1), and two values are two, alone and within another value."""
+    for notation, groups in _APART:
+        for name in ("N", "SEQUENCE OF CHOICE { x N }"):
+            kind = _type(f"N ::= {notation}  T ::= {name}")
+            within = (lambda value: value) if name == "N" else (lambda value: [("x", value)])
+            forms = [(at, within(value)) for at, group in enumerate(groups) for value in group]
+            for at, one in forms:
+                assert violations(kind, one) == [], (notation, one)
+                for other, two in forms:
+                    same = (
+                        canonical(kind, one) == canonical(kind, two),
+                        same_value(kind, one, two),
+                    )
+                    assert same == (at == other, at == other), (notation, one, two, same)
+
+
 def test_an_open_type_holds_the_type_its_row_selects():
     """X.682 §10: the generator gives the governing component a row's value and the open type a
     value of that row's type; the checker refuses octets of another type, and octets under an
@@ -337,7 +405,6 @@ _CONSTRUCTS = (
     ("RELATIVE-OID", r"universal type 13\b"),
     ("UTCTime", r"(universal type 23\b|UTCTime: universal tag 23 has no OER)"),
     ("GeneralizedTime", r"(universal type 24\b|GeneralizedTime: universal tag 24 has no OER)"),
-    ("open type element name", r"OpenType has no XML tag name"),
     ("unresolved open type", r"(could not be resolved|CXER forbids the xmlhstring alternative)"),
 )
 
@@ -349,8 +416,8 @@ ORACLE_CENSUS = {
     "APER": frozenset(),
     "COER": frozenset(),  # IF-4a: BIT STRING (X.696 13), the times; an untagged CHOICE (20.1 NOTE 3)
     "BOER": frozenset(),
-    "CXER": frozenset({"open type element name", "unresolved open type"}),
-    "XER": frozenset({"open type element name"}),
+    "CXER": frozenset({"unresolved open type"}),
+    "XER": frozenset(),  # a value of a type that nothing tells is the digits of its octets (8.5)
     "CJER": frozenset({"unresolved open type"}),
     "JER": frozenset({"unresolved open type"}),
 }
@@ -360,38 +427,58 @@ def _construct(message: str) -> str | None:
     return next((label for label, pattern in _CONSTRUCTS if re.search(pattern, message)), None)
 
 
-@functools.lru_cache(maxsize=1)
-def _oracle_outcomes() -> tuple:
-    """(rule, outcome, detail, where) for every value under every rule: `ok`, `refused` with its
-    construct, or a failure (`mismatch`, `self-refusal`, `crash`, `unclassified`)."""
-    out = []
+def _round_trips(rules: tuple[str, ...]) -> None:
+    """Every value under each of `rules`: encoded, decoded, the same value again, and the same octets
+    from the value a decoder gives, which has the rule's own octets in an open type. A refusal's
+    construct is in the rule's census row, and each construct of that row is refused somewhere: no
+    entry outlives what it records."""
+    failures, refused, done = [], {rule: set() for rule in rules}, 0
     for key, name, kind, seed, value in _values():
-        where = (key, name, seed)
-        for rule, (encode, decode) in RULES.items():
+        mine, read = canonical(kind, value), None
+        holds = "Contained(" in repr(value)
+        for rule in rules:
+            encode, decode = RULES[rule]
+            octets = carrier(rule.lower())
+            where = (rule, key, name, seed)
             try:
                 data = encode(kind, value)
             except Asn1Error as exc:
                 label = _construct(str(exc))
-                out.append(
-                    (rule, "refused" if label else "unclassified", label or str(exc)[:200], where)
-                )
-                continue
-            except Exception as exc:  # noqa: BLE001 -- a crash is a finding, never a lost row
-                out.append((rule, "crash", f"encode {type(exc).__name__}: {exc}"[:200], where))
+                refused[rule].add(label or f"unclassified: {str(exc)[:160]}")
                 continue
             try:
                 back = decode(kind, data)
+                wrong = violations(kind, back, octets) if _THOROUGH or not seed else []
+                if (
+                    wrong
+                ):  # what a decoder gives, with the DEFAULTs in it, is a value of the type too
+                    failures.append((where, f"no value of its type: {wrong[0]}"[:200]))
+                same = mine == canonical(kind, back, octets)
+                if not same and rule in ("XER", "CXER"):
+                    read = read or canonical(kind, _in_notation(value))
+                    same = read == canonical(kind, _in_notation(back), octets)
+                if holds and (_THOROUGH or not seed):
+                    again = encode(kind, as_octets(kind, value, octets))
+                    if rule in ("XER", "JER"):  # as digits, or a SET OF in the order DER has it in
+                        same = same and mine == canonical(kind, decode(kind, again), octets)
+                    else:
+                        same = same and again == data
             except Asn1Error as exc:
-                out.append((rule, "self-refusal", str(exc)[:200], where))
+                failures.append((where, f"refuses its own: {exc}"[:200]))
                 continue
-            except Exception as exc:  # noqa: BLE001
-                out.append((rule, "crash", f"decode {type(exc).__name__}: {exc}"[:200], where))
+            except Exception as exc:  # noqa: BLE001 -- a crash is a finding, never a lost row
+                failures.append((where, f"{type(exc).__name__}: {exc}"[:200]))
                 continue
-            same = same_value(kind, value, back)
-            if not same and rule in ("XER", "CXER"):
-                same = same_value(kind, _in_notation(value), _in_notation(back))
-            out.append((rule, "ok" if same else "mismatch", "", where))
-    return tuple(out)
+            done += 1
+            if not same:
+                failures.append((where, "another value"))
+    assert not failures, failures[:6]
+    for rule in rules:
+        assert refused[rule] == ORACLE_CENSUS[rule], (
+            f"{rule} refuses {sorted(refused[rule] - ORACLE_CENSUS[rule])} outside its census, and no "
+            f"longer {sorted(ORACLE_CENSUS[rule] - refused[rule])}: move the census"
+        )
+    assert done > len(rules) * len(_values()) * 0.7, "most values round-trip"
 
 
 def _in_notation(value):
@@ -400,6 +487,8 @@ def _in_notation(value):
     other rules in nothing else."""
     if isinstance(value, float) and value and math.isfinite(value):
         return Decimal(repr(value))
+    if isinstance(value, Contained):
+        return Contained(_in_notation(value.value))
     if isinstance(value, dict):
         return {name: _in_notation(item) for name, item in value.items()}
     if type(value) in (list, tuple):
@@ -407,28 +496,32 @@ def _in_notation(value):
     return value
 
 
-def test_every_rule_round_trips_every_value_on_the_oracle():
-    """The second half of the gate, on the Python rails: each value encodes and decodes back to
-    itself under DER, aligned and unaligned PER, canonical and basic OER, canonical and basic
-    XER and JER, or the rule refuses a construct its census row names."""
-    outcomes = _oracle_outcomes()
-    failures = [o for o in outcomes if o[1] not in ("ok", "refused")]
-    assert not failures, failures[:6]
-    for rule, census in ORACLE_CENSUS.items():
-        refused = {o[2] for o in outcomes if o[0] == rule and o[1] == "refused"}
-        assert refused <= census, f"{rule} refuses {sorted(refused - census)} outside its census"
-    assert sum(o[1] == "ok" for o in outcomes) > len(outcomes) * 0.7, "most values round-trip"
+def test_der_and_oer_round_trip_every_value_on_the_oracle():
+    """The second half of the gate, on the Python rails: each value encodes and decodes back to itself
+    under DER and canonical and basic OER, or the rule refuses a construct its census row names."""
+    _round_trips(("DER", "COER", "BOER"))
 
 
-def test_the_census_is_reached():
-    """No census entry outlives what it records: when IF-4 or IF-5 builds a construct, the row
-    must move with it, as IF-1's census moved for IF-2."""
-    outcomes = _oracle_outcomes()
-    for rule, census in ORACLE_CENSUS.items():
-        refused = {o[2] for o in outcomes if o[0] == rule and o[1] == "refused"}
-        assert census <= refused, (
-            f"{rule}: {sorted(census - refused)} no longer refused; move the census"
-        )
+def test_per_round_trips_every_value_on_the_oracle():
+    """As under DER and OER, under CANONICAL-PER, unaligned and aligned."""
+    _round_trips(("UPER", "APER"))
+
+
+def test_the_text_rules_round_trip_every_value_on_the_oracle():
+    """As under DER and OER, under canonical and basic XER and JER."""
+    _round_trips(("CXER", "XER", "CJER", "JER"))
+
+
+def test_every_rule_is_among_those_that_round_trip():
+    """No rule of `RULES` is left out of the three tests above."""
+    held = [r for name in ("der_and_oer", "per", "the_text_rules") for r in _rules_of(name)]
+    assert sorted(held) == sorted(RULES) and set(RULES) == set(ORACLE_CENSUS)
+
+
+def _rules_of(name: str) -> tuple[str, ...]:
+    """The rules that a test above hands `_round_trips`."""
+    test = next(f for n, f in globals().items() if n.startswith(f"test_{name}_round_trip"))
+    return next(c for c in test.__code__.co_consts if isinstance(c, tuple))
 
 
 # --- the plan rail --------------------------------------------------------------------------------
@@ -777,17 +870,23 @@ def _codecs_round_trip(group: int) -> None:
         for root in roots:
             cname = model.root_type(root).cname
             for seed in range(_SEEDS):
-                value = random_value(types[root], seed)
-                if not _fits(model, root, value):
+                value = random_value(types[root], seed, octets=None)
+                given = {rule: as_octets(types[root], value, carrier(rule)) for rule in rules}
+                if not _fits(model, root, given[DER]):
                     continue
                 case = len(cases)
-                writer.define(f"v{case}", root, value)
-                cases.append((key, root, seed, types[root], value))
-                for rname in names:
+                # One C value, or one for each rule where an open type is in it, or in a DEFAULT that
+                # it leaves out: the octets there are the rule's own, which its decoder resolves.
+                apart = model.open_defaults or "Contained(" in repr(value)
+                for writer.rule in rules if apart else rules[:1]:
+                    writer.define(f"v{case}_{writer.rule}", root, given[writer.rule])
+                cases.append((key, root, seed, types[root], given))
+                for rname, rule in zip(names, (*rules, DER)):
                     enc, dec = calls[rname]
+                    c_value = f"v{case}_{rule if apart else rules[0]}"
                     wrappers.append(
                         f"static int e{case}_{rname}(uint8_t *o, size_t c, size_t *n) "
-                        f"{{ return {prefix}{enc}{cname}(&v{case}, o, c, n); }}\n"
+                        f"{{ return {prefix}{enc}{cname}(&{c_value}, o, c, n); }}\n"
                         f"static int d{case}_{rname}(const uint8_t *i, size_t l, uint8_t *o, "
                         f"size_t c, size_t *n) {{ {prefix}{cname} v; {prefix}arena a; int s; "
                         f"memset(&v, 0, sizeof v); a.base = arena_mem; a.cap = sizeof arena_mem; "
@@ -811,7 +910,7 @@ def _codecs_round_trip(group: int) -> None:
         )).replace("@N@", str(len(cases)))
     )  # fmt: skip
     lines = []
-    for i, (_key, _root, _seed, kind, value) in enumerate(cases):
+    for i in range(len(cases)):
         for r in names:
             lines.append(f"enc {r} {i}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -834,9 +933,9 @@ def _codecs_round_trip(group: int) -> None:
         failures, decode_lines, decode_expect = [], [], []
         for reply, line in zip(replies, lines):
             _, r, i = line.split()
-            key, root, seed, kind, value = cases[int(i)]
+            key, root, seed, kind, given = cases[int(i)]
             try:
-                want = oracle[r](kind, value)
+                want = oracle[r](kind, given["der" if r == "ber" else r])
             except Asn1Error as exc:
                 failures.append(
                     ((key, root, seed, r), f"the oracle refuses what cgen compiled: {exc}"[:200])
@@ -853,7 +952,7 @@ def _codecs_round_trip(group: int) -> None:
             _, r, i, octets = line.split()
             if r != "der":
                 continue
-            key, root, seed, kind, value = cases[int(i)]
+            key, root, seed, kind, _given = cases[int(i)]
             respelled = _ber_respell(bytes.fromhex(octets), seed * 7919 + int(i))
             if respelled.hex() == octets:
                 continue
@@ -921,10 +1020,11 @@ def _generated_against_interpreted(cases, generated: dict, failures: list) -> in
 
     plans = {(key, name): plan for key, name, _kind, plan in _plans()[0]}
     lines, expect = [], []
-    for i, (key, root, seed, _kind, value) in enumerate(cases):
+    for i, (key, root, seed, _kind, given) in enumerate(cases):
         plan = plans.get((key, root))
         if plan is None or plan.plan_version != PLAN_VERSION:
             continue
+        value = given["der"]  # which no rule has other octets of: such a plan has no open type
         stream = flatten(plan, value)
         lines.append("plan " + plan.serialize().hex())
         expect.append(None)

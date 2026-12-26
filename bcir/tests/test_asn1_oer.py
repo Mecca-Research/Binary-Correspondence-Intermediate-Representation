@@ -325,7 +325,7 @@ def _extensible_types():
                    [[ c BOOLEAN OPTIONAL, d INTEGER (0..255) DEFAULT 3 ]],
                    f INTEGER (0..255) DEFAULT 9 }
       WD ::= SEQUENCE { a INTEGER (0..255), ...,
-                        [[ g INTEGER (0..255), d INTEGER (0..255) DEFAULT 3 ]] }
+                        [[ g INTEGER (0..255), d INTEGER DEFAULT 70000 ]] }
     END"""
     return compile_module(source, "t.asn1").module.types
 
@@ -559,7 +559,7 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
     for name, encode, decode in _bracket_rails():
         for kind, value in ((w, {"a": 1}), (w, {"a": 1, "d": 2}), (t["WD"], {"a": 1})):
             got = decode(kind, encode(kind, value))
-            expected = dict(value, d=3) if kind is t["WD"] else value
+            expected = dict(value, d=70000) if kind is t["WD"] else value
             assert got == expected, (name, value, got)
         for bad in ({"a": 1, "e": True}, {"a": 1, pseudo: {"d": 2}}):
             try:

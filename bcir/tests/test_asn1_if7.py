@@ -41,9 +41,9 @@ END
 def _reference(kind, value):
     """`value` as a decoder hands it over -- its open types the contained values a table
     resolves, its DEFAULTs filled in -- the form every rule writes the same abstract value from."""
-    from bcir.asn1.schema import as_contained
+    from bcir.asn1.schema import DER, as_contained
 
-    return as_contained(kind, tool.decode(kind, tool.encode(kind, value, "der"), "der"))
+    return as_contained(kind, tool.decode(kind, tool.encode(kind, value, "der"), "der"), DER)
 
 
 def test_the_cli_transcodes_every_built_rule_pair_over_the_corpus():

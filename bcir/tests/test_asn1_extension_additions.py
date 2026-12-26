@@ -17,9 +17,10 @@ import copy
 import itertools
 import pickle
 import random
+import re
 from dataclasses import replace
 
-from bcir.asn1 import cgen, generate
+from bcir.asn1 import cgen, generate, tool
 from bcir.asn1.admit import same_value
 from bcir.asn1.cgen_der import DER
 from bcir.asn1.codec import NULL, Strictness
@@ -27,7 +28,7 @@ from bcir.asn1.gser import decode_gser, encode_gser
 from bcir.asn1.jer import JerRules, decode_jer, encode_jer
 from bcir.asn1.oer import decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
-from bcir.asn1.schema import Choice, Sequence, SequenceOf, Set, SetOf, flat_components
+from bcir.asn1.schema import Choice, Contained, Sequence, SequenceOf, Set, SetOf, flat_components
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.asn1.xer import XerRules, decode_xer, encode_xer
@@ -81,25 +82,26 @@ def _tried(call, *args, **named):
 #: Types of additions in every arrangement. Beside each is the same type with every addition OPTIONAL and one more, `x`,
 #: that only this second type knows: what it writes, legal or not, is what a decoder is held to. PER and OER write a
 #: version bracket as one addition, the SEQUENCE of its members (X.691 19.9, X.696 16.5.3), so for them there is a third,
-#: with each bracket so written out, which can lack one bracket and have a later one.
+#: with each bracket so written out, which can lack one bracket and have a later one. The DEFAULT is a number Python has
+#: no one object for: a value at it is equal to the component's own and is another object, as a caller's is.
 _VERSIONS = {
     "T1": (
         "SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER }",
         "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER OPTIONAL, x INTEGER OPTIONAL }",
     ),
     "T2": (
-        "SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER OPTIONAL, d INTEGER, e INTEGER DEFAULT 5, ..., z INTEGER }",
+        "SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER OPTIONAL, d INTEGER, e INTEGER DEFAULT 70000, ..., z INTEGER }",
         "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER OPTIONAL, d INTEGER OPTIONAL, "
-        "e INTEGER DEFAULT 5, x INTEGER OPTIONAL, ..., z INTEGER }",
+        "e INTEGER DEFAULT 70000, x INTEGER OPTIONAL, ..., z INTEGER }",
     ),
     "T3": (
-        "SEQUENCE { a INTEGER, ..., [[ b INTEGER, c INTEGER OPTIONAL ]], [[ d INTEGER OPTIONAL, e INTEGER DEFAULT 5 ]], "
+        "SEQUENCE { a INTEGER, ..., [[ b INTEGER, c INTEGER OPTIONAL ]], [[ d INTEGER OPTIONAL, e INTEGER DEFAULT 70000 ]], "
         "[[ f INTEGER, g INTEGER ]], h INTEGER OPTIONAL }",
         "SEQUENCE { a INTEGER, ..., [[ b INTEGER OPTIONAL, c INTEGER OPTIONAL ]], "
-        "[[ d INTEGER OPTIONAL, e INTEGER DEFAULT 5 ]], [[ f INTEGER OPTIONAL, g INTEGER OPTIONAL ]], "
+        "[[ d INTEGER OPTIONAL, e INTEGER DEFAULT 70000 ]], [[ f INTEGER OPTIONAL, g INTEGER OPTIONAL ]], "
         "h INTEGER OPTIONAL, x INTEGER OPTIONAL }",
         "SEQUENCE { a INTEGER, ..., g1 SEQUENCE { b INTEGER, c INTEGER OPTIONAL } OPTIONAL, "
-        "g2 SEQUENCE { d INTEGER OPTIONAL, e INTEGER DEFAULT 5 } OPTIONAL, "
+        "g2 SEQUENCE { d INTEGER OPTIONAL, e INTEGER DEFAULT 70000 } OPTIONAL, "
         "g3 SEQUENCE { f INTEGER, g INTEGER } OPTIONAL, h INTEGER OPTIONAL, x INTEGER OPTIONAL }",
     ),
     "T4": (
@@ -110,8 +112,8 @@ _VERSIONS = {
         "e INTEGER OPTIONAL, x INTEGER OPTIONAL }",
     ),
     "T5": (
-        "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER DEFAULT 5 }",
-        "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER DEFAULT 5, x INTEGER OPTIONAL }",
+        "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER DEFAULT 70000 }",
+        "SEQUENCE { a INTEGER, ..., b INTEGER OPTIONAL, c INTEGER DEFAULT 70000, x INTEGER OPTIONAL }",
     ),
     "T6": (
         "SEQUENCE { ..., b INTEGER }",
@@ -123,18 +125,23 @@ _WHOLE_BRACKETS = ("coer", "uper", "aper")
 #: The additions of each, in order: the name, whether it is mandatory, its DEFAULT, and the bracket it is in (0: none).
 _ADDITIONS = {
     "T1": (("b", True, None, 0), ("c", True, None, 0)),
-    "T2": (("b", True, None, 0), ("c", False, None, 0), ("d", True, None, 0), ("e", False, 5, 0)),
+    "T2": (
+        ("b", True, None, 0),
+        ("c", False, None, 0),
+        ("d", True, None, 0),
+        ("e", False, 70000, 0),
+    ),
     "T3": (
         ("b", True, None, 1),
         ("c", False, None, 1),
         ("d", False, None, 2),
-        ("e", False, 5, 2),
+        ("e", False, 70000, 2),
         ("f", True, None, 3),
         ("g", True, None, 3),
         ("h", False, None, 0),
     ),
     "T4": (("b", True, None, 0), ("c", True, None, 1), ("d", False, None, 1), ("e", True, None, 0)),
-    "T5": (("b", False, None, 0), ("c", False, 5, 0)),
+    "T5": (("b", False, None, 0), ("c", False, 70000, 0)),
     "T6": (("b", True, None, 0),),
 }
 
@@ -600,6 +607,234 @@ def test_the_generated_codec_keeps_the_same_order():
             return
         lines = [f"enc {rule} {k}" for k in range(len(mine)) for rule in ("coer", "uper", "aper")]
         assert run(lines) == [f"OK {octets}" for row in mine for octets in row[2:]], name
+
+
+# --- what a canonical rule compares --------------------------------------------------------------------------------------------
+#
+# A canonical rule has an absent component for one at its DEFAULT and the elements of a SET OF in the order of their
+# encodings (X.690 11.5, 11.6; X.691 19.5, 22.1; X.696 31.8, 31.9). A decoder of an earlier version sees less of a value
+# than was sent: with an addition that it passes over, a component differs from its DEFAULT and an element sorts elsewhere
+# than what it has read of them does. So it is the octets that arrived that are compared.
+
+#: The two versions of E: what the later one adds is `b`.
+_E = "SEQUENCE { a INTEGER (0..7), ... }", "SEQUENCE { a INTEGER (0..7), ..., b INTEGER OPTIONAL }"
+_LATE = {"a": 5, "b": 6}
+_PLAIN = {"a": 5}
+
+#: Types with a component whose DEFAULT is between `<<` and `>>`, or a list, and values: whether an earlier version's
+#: decoder reads what a later one's sender encodes, by hand. The sender writes what it is given, a DEFAULT included, which
+#: no canonical sender does: such an encoding is refused by either version.
+_SENT = {
+    "D": (
+        "SEQUENCE { d E <<DEFAULT {a 5}>>, z INTEGER (0..7) }",
+        [
+            ({"d": _LATE, "z": 1}, True),
+            ({"d": _PLAIN, "z": 1}, False),
+            ({"d": {"a": 4, "b": 2}, "z": 1}, True),
+            ({"z": 1}, True),
+        ],
+    ),
+    "Two": (
+        "SEQUENCE { d E <<DEFAULT {a 5}>>, e E <<DEFAULT {a 5}>>, z INTEGER (0..7) }",
+        [
+            ({"d": _LATE, "e": _PLAIN, "z": 1}, False),
+            ({"d": _PLAIN, "e": _LATE, "z": 1}, False),
+            ({"d": _LATE, "e": _LATE, "z": 1}, True),
+        ],
+    ),
+    "Members": (
+        "SET { d E <<DEFAULT {a 5}>>, z INTEGER (0..7) }",
+        [({"d": _LATE, "z": 1}, True), ({"d": _PLAIN, "z": 1}, False)],
+    ),
+    "Added": (
+        "SEQUENCE { z INTEGER (0..7), ..., d E <<DEFAULT {a 5}>> }",
+        [({"d": _LATE, "z": 1}, True), ({"d": _PLAIN, "z": 1}, False), ({"z": 1}, True)],
+    ),
+    # A bracket is there for a member that is not at its DEFAULT, and holds none that is.
+    "Bracket": (
+        "SEQUENCE { z INTEGER (0..7), ..., [[ d E <<DEFAULT {a 5}>>, y BOOLEAN <<DEFAULT TRUE>> ]] }",
+        [
+            ({"d": _LATE, "z": 1}, True),
+            ({"d": _PLAIN, "z": 1}, False),
+            ({"d": _LATE, "y": True, "z": 1}, False),
+            ({"d": _LATE, "y": False, "z": 1}, True),
+            ({"d": _PLAIN, "y": False, "z": 1}, False),
+            ({"y": False, "z": 1}, True),
+        ],
+    ),
+    "Mixed": (
+        "SEQUENCE { z INTEGER (0..7), ..., [[ d E <<DEFAULT {a 5}>>, y BOOLEAN ]] }",
+        [
+            ({"d": _LATE, "y": True, "z": 1}, True),
+            ({"d": _PLAIN, "y": True, "z": 1}, False),
+            ({"y": True, "z": 1}, True),
+        ],
+    ),
+    # The addition may be at any depth of the DEFAULT: in a component, a list, an alternative or an open type.
+    "Deep": (
+        "SEQUENCE { o SEQUENCE { d E, k BOOLEAN OPTIONAL } <<DEFAULT {d {a 5}}>>, z INTEGER (0..7) }",
+        [({"o": {"d": _LATE}, "z": 1}, True), ({"o": {"d": _PLAIN}, "z": 1}, False)],
+    ),
+    "List": (
+        "SEQUENCE { l SEQUENCE OF E <<DEFAULT {{a 5}, {a 6}}>>, z INTEGER (0..7) }",
+        [
+            ({"l": [_LATE, {"a": 6}], "z": 1}, True),
+            ({"l": [_PLAIN, {"a": 6}], "z": 1}, False),
+            ({"l": [_PLAIN, {"a": 6, "b": 1}], "z": 1}, True),
+        ],
+    ),
+    "Pick": (
+        "SEQUENCE { c CHOICE { p NULL, q E } <<DEFAULT q:{a 5}>>, z INTEGER (0..7) }",
+        [
+            ({"c": ("q", _LATE), "z": 1}, True),
+            ({"c": ("q", _PLAIN), "z": 1}, False),
+            ({"c": ("p", NULL), "z": 1}, True),
+        ],
+    ),
+    "Open": (
+        "SEQUENCE { f F <<DEFAULT {id 1, v E : {a 5}}>>, z INTEGER (0..7) }",
+        [
+            ({"f": {"id": 1, "v": Contained(_LATE)}, "z": 1}, True),
+            ({"f": {"id": 1, "v": Contained(_PLAIN)}, "z": 1}, False),
+            ({"f": {"id": 2, "v": Contained(True)}, "z": 1}, True),
+        ],
+    ),
+    # In the order of what is sent, `{a 2}` comes before `{a 1, b 5}`, which sorts first by what is left of it.
+    "Set": ("SET OF E", [([{"a": 2}, {"a": 1, "b": 5}], True), ([{"a": 0}, {"a": 7}], True)]),
+    "Same": ("SET OF E", [([{"a": 1, "b": 5}, {"a": 1, "b": 9}, {"a": 1}], True)]),
+    "Picks": (
+        "SET OF CHOICE { p NULL, q E }",
+        [([("q", {"a": 3}), ("q", {"a": 1, "b": 1}), ("p", NULL)], True)],
+    ),
+}  # fmt: skip
+
+
+def _sent(name: str) -> tuple[str, str, str]:
+    """The modules of `name` in the earlier version, in the later one, and in the later one with OPTIONAL for each DEFAULT:
+    a sender that writes a component at its DEFAULT too."""
+    body = _SENT[name][0]
+    earlier, later = (
+        f"""M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+KLT ::= CLASS {{ &id INTEGER UNIQUE, &Type }}
+E ::= {of}
+S KLT ::= {{ {{&id 1, &Type E}} | {{&id 2, &Type BOOLEAN}} }}
+F ::= SEQUENCE {{ id KLT.&id ({{S}}), v KLT.&Type ({{S}}{{@.id}}) }}
+R ::= {body}
+END"""
+        for of in _E
+    )
+    plain = [text.replace("<<", "").replace(">>", "") for text in (earlier, later)]
+    return plain[0], plain[1], re.sub("<<.*?>>", "OPTIONAL", later)
+
+
+def _without_b(value):
+    """What the earlier version reads of a value."""
+    if isinstance(value, Contained):
+        return Contained(_without_b(value.value))
+    if isinstance(value, dict):
+        return {name: _without_b(inner) for name, inner in value.items() if name != "b"}
+    if isinstance(value, list):
+        return [_without_b(item) for item in value]
+    return (value[0], _without_b(value[1])) if isinstance(value, tuple) else value
+
+
+_CANONICAL = ("coer", "uper", "aper", "der")
+
+
+def test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it():
+    """The basic rules read each of these; so does canonical XER, whose sender writes every component at its DEFAULT."""
+    seen = refused = 0
+    for name, (_body, rows) in _SENT.items():
+        one, two, free = (compile_module(text, name).module.types["R"] for text in _sent(name))
+        for value, read in rows:
+            for rule in (*_CANONICAL, "boer", "buper", "baper", "ber", "xer", "jer", "cxer"):
+                sender = two if rule == "cxer" else free
+                octets = tool.encode(sender, value, "der" if rule == "ber" else rule)
+                taken, said = _tried(tool.decode, one, octets, rule)
+                assert taken == (read or rule not in _CANONICAL), (name, value, rule, said)
+                if not taken:
+                    assert "DEFAULT" in str(said), (name, rule, said)
+                    refused += 1
+                    continue
+                want = _without_b(value)
+                assert same_value(one, want, said, tool.carrier(rule)), (name, value, rule, said)
+                seen += 1
+    assert (seen, refused) == (344, 52), (seen, refused)
+
+
+def test_the_octets_of_a_later_versions_message_are_the_ones_worked_by_hand():
+    """`{a 2}` is the bits 0 010 and `{a 1, b 5}` 1 001 0000000 1 with the open type `02 01 05`: the first sorts before
+    the other, and not before 0 001, all that an earlier version reads of the other."""
+    want = {
+        ("Set", 0): "310d 3003800102 3006 800101 810105 | 02 29 01 020105 | 02 29 01 020105"
+        " | 0102 0002 8001 020780 020105",
+        ("D", 0): "300b a006800105810106 810101 | e8 08 10 08 31 | e8 08 020106 20"
+        " | 80 8005 020780 020106 01",
+        ("D", 1): "3008 a003800105 810101 | a9 | a9 | 80 0005 01",
+    }
+    for (name, row), hexed in want.items():
+        sender = compile_module(_sent(name)[2], name).module.types["R"]
+        value = _SENT[name][1][row][0]
+        made = [tool.encode(sender, value, rule).hex() for rule in ("der", "uper", "aper", "coer")]
+        assert made == ["".join(part.split()) for part in hexed.split("|")], (name, made)
+
+
+def _generated_compares(*names: str) -> None:
+    """The generated decoders read and refuse the same, and write back what the oracle writes of what is read. DER's
+    answers `ERR 5` for an addition that it does not know (see above), and both it and BER's keep the octets of an open
+    type, which has a type of its own in the other rules' C."""
+    for name in names:
+        rows = _SENT[name][1]
+        one, two, sender = (compile_module(text, name).module.types["R"] for text in _sent(name))
+        run = _schema_codec(_sent(name)[0], "R", [cgen.COER, cgen.UPER, cgen.APER, DER])
+        if run is None:
+            return
+        asked = [(rule, value, read) for rule in (*_CANONICAL, "ber") for value, read in rows]
+        octets = [
+            tool.encode(sender, value, "der" if rule == "ber" else rule)
+            for rule, value, _r in asked
+        ]
+        called = {"der": "der!", "ber": "der"}
+        answers = run(
+            f"dec {called.get(rule, rule)} {_ARENA} {data.hex()}"
+            for (rule, _value, _read_), data in zip(asked, octets)
+        )
+        for (rule, value, read), data, got in zip(asked, octets, answers):
+            if rule == "der" and "'b'" in repr(value) and name != "Open":
+                assert got == "ERR 5" or not read and got == "ERR 3", (name, value, rule, got)
+            elif rule != "ber" and not read:
+                assert got == "ERR 3", (name, value, rule, got)
+            else:
+                keeps = name == "Open" and rule in called
+                own = tool.encode(
+                    two if keeps else one,
+                    value if keeps else _without_b(value),
+                    "der" if rule in called else rule,
+                )
+                assert got.startswith("OK ") and got.endswith(" " + own.hex()), (
+                    name,
+                    value,
+                    rule,
+                    data.hex(),
+                    got,
+                    own.hex(),
+                )
+
+
+def test_the_generated_codec_compares_what_was_sent_of_a_component():
+    _generated_compares("D", "Two", "Members", "Deep")
+
+
+def test_the_generated_codec_compares_what_was_sent_of_an_addition():
+    _generated_compares("Added", "Bracket", "Mixed")
+
+
+def test_the_generated_codec_compares_what_was_sent_within_a_component():
+    _generated_compares("List", "Pick", "Open")
+
+
+def test_the_generated_codec_compares_what_was_sent_of_a_set_of():
+    _generated_compares("Set", "Picks")
 
 
 # --- the model ----------------------------------------------------------------------------------------------------------------

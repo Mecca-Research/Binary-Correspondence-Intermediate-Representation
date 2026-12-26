@@ -52,6 +52,7 @@ from bcir.asn1.schema import (
     OpenType,
     Primitive,
     Reference,
+    Relation,
     Sequence,
     SequenceOf,
     Set,
@@ -303,10 +304,8 @@ class _Shared:
     another, so what waits for the types to be built waits here."""
 
     def __init__(self):
-        #: The set each associated table is of, by the table's identity (and so kept with it).
-        self.sets: dict[int, _Objects] = {}
         #: The tables with columns of linked objects (X.681 13.4 b), by the set's own and the columns.
-        self.wide: dict[tuple, ObjectSetTable] = {}
+        self.wide: dict[tuple, tuple[ObjectSetTable, ObjectSetTable]] = {}
         #: What is to be done once the types are built: the lowerer it is for, and it. It stays here
         #: until it is done, so what a refused module leaves is there for the module it belongs to.
         self.later: collections.deque = collections.deque()
@@ -324,14 +323,28 @@ class _Shared:
         self.finished: dict[int, Asn1Type] = {}
 
 
+class _Level(NamedTuple):
+    """One of the types around the one being built, as they are written: a SEQUENCE, SET, CHOICE, SEQUENCE OF
+    or SET OF, which is a level of X.682 10.10. `items` are the components or alternatives by their names, with
+    those that COMPONENTS OF brought in, and none in a list; `name` is the one on the way down to that type,
+    None in a list; and `outer` is what is around this one."""
+
+    node: object
+    label: str
+    items: dict[str, ast.ComponentNode]
+    name: str | None
+    outer: _Level | None
+
+
 class _Body(NamedTuple):
     """The type some notation denotes as it is written, with the lowerer that reads what is in it, a name for
-    it, and how many instances of parameterized types led to it."""
+    it, how many instances of parameterized types led to it, and what is around it (`_Level`)."""
 
     node: object
     owner: Lowerer
     name: str
     instances: int
+    around: _Level | None = None
 
 
 @dataclass
@@ -407,6 +420,9 @@ class Lowerer:
         #: The substituted body of each instance being built, by key: what a tag over a
         #: recursive reference to that instance is decided from (§31.2.7).
         self._instance_bodies: dict[str, object] = {}
+        #: The components of each structure an at-notation has led into, or its alternatives, by their
+        #: names, and by the identity of its notation, which is kept (`_items_of`).
+        self._read_items: dict[int, tuple] = {}
         #: What each reference with actual parameters read here is an instance of, by the reference
         #: itself, which is kept: known before the types of its actuals are built, which may lead back to it.
         self._known_instances: dict[int, tuple] = {}
@@ -964,7 +980,10 @@ class Lowerer:
         self._forwards.append(forward)
         return forward
 
-    def _type(self, node, label: str) -> Asn1Type:
+    def _type(self, node, label: str, around: _Level | None = None) -> Asn1Type:
+        """The type `node` denotes. `around` is what it is written in, which an at-notation in it counts (X.682
+        10.10): a tag, a constraint and a contents constraint are no level, and what a reference
+        leads to is written elsewhere."""
         if isinstance(node, ast.PreLowered):
             if node.kind != _TYPE:
                 raise Asn1SemanticError(
@@ -992,11 +1011,13 @@ class Lowerer:
             return self._instantiate(node, label)
 
         if isinstance(node, ast.Constrained):
-            built = self._type(node.inner, label)
-            return self._apply_constraints(built, node.constraints, label)
+            node = _with_its_table(node)
+            built = self._type(node.inner, label, around)
+            self._hold_contents(node, built, label)
+            return self._apply_constraints(built, node.constraints, label, around)
 
         if isinstance(node, ast.OpenTypeNode):
-            return self._open_type(node, label)
+            return self._open_type(node, label, around)
 
         if isinstance(node, ast.ObjectFieldRef):
             return self._type_from(node, label)
@@ -1017,31 +1038,30 @@ class Lowerer:
             # and an outermost encode all dropped one (audit 2026-10-06 §4.4).
             inner, number, mode, cls = self._peel(node, label)
             self.assigned_tags[label] = (cls, number, mode)
-            built = self._type(inner, label)
+            built = self._type(inner, label, around)
             return self._with_tag(built, cls, number, self._explicit(mode, built, inner))
 
-        if isinstance(node, ast.SequenceOfType):
-            element = self._type(node.element, f"{label} element")
-            name = f"SEQUENCE OF {_render_name(node.element)}"
-            return SequenceOf(element, name, **_item_names(node))
-
-        if isinstance(node, ast.SetOfType):
-            element = self._type(node.element, f"{label} element")
-            return SetOf(element, f"SET OF {_render_name(node.element)}", **_item_names(node))
+        if isinstance(node, (ast.SequenceOfType, ast.SetOfType)):
+            of, name = SetOf, "SET OF"
+            if isinstance(node, ast.SequenceOfType):
+                of, name = SequenceOf, "SEQUENCE OF"
+            within = _Level(node, label, {}, None, around)
+            element = self._type(node.element, f"{label} element", within)
+            return of(element, f"{name} {_render_name(node.element)}", **_item_names(node))
 
         if isinstance(node, ast.SequenceType):
-            comps, ext, trailing = self._components(node.components, label, ast.SequenceType)
+            comps, ext, trailing = self._components(node, label, around)
             return self._held_tags(Sequence(comps, label, ext, trailing=trailing))
 
         if isinstance(node, ast.SetType):
-            comps, ext, trailing = self._components(node.components, label, ast.SetType)
+            comps, ext, trailing = self._components(node, label, around)
             return self._held_tags(Set(comps, label, ext, trailing=trailing))
 
         if isinstance(node, ast.SelectionType):
             return self._selection(node, label)
 
         if isinstance(node, ast.ChoiceType):
-            alts, ext, _ = self._components(node.alternatives, label, ast.ChoiceType)
+            alts, ext, _ = self._components(node, label, around)
             built = _refusing(lambda: Choice(alts, label, ext))
             if not built.tags_checked:  # a recursive alternative: decided once the module is
                 self._deferred_tags.append(built)
@@ -1049,7 +1069,92 @@ class Lowerer:
 
         raise Asn1SemanticError(f"{label}: unsupported type node {type(node).__name__}")
 
-    def _apply_constraints(self, built: Asn1Type, applied, label: str) -> Asn1Type:
+    def _hold_contents(self, node: ast.Constrained, built: Asn1Type, label: str) -> None:
+        """X.682 11.3: a type with a contents constraint has no other constraint, beside it or by the references
+        it is reached through. A table constraint is one of a class's field, not of the type it has."""
+        applied = [c for c in node.constraints if not isinstance(c, ast.TableConstraintNode)]
+        held = getattr(built, "contains", None) or getattr(built, "encoded_by", None)
+        if any(isinstance(c, ast.ContentsConstraintNode) for c in applied):
+            before: list = []
+            self._reads_as(node.inner, frozenset(), True, before)
+            held = held or len(applied) > 1 or before or getattr(built, "constraint", None)
+        if applied and held:
+            raise Asn1SemanticError(
+                f"{label}: a type with a contents constraint has no other constraint, written with it "
+                f"or by a reference (X.682 11.3)"
+            )
+
+    def _hold_parameters(self, node: ast.UserDefinedConstraintNode, label: str) -> None:
+        """X.682 9.3: each parameter of a user-defined constraint is a type, an object set or a class that there
+        is, or a value of its governor, a type, or an object of it, a class."""
+        for parameter in self._reparse(node.raw or "{}", "parameter list", label):
+            governor, held = parameter, None
+            if isinstance(parameter, ast.OpenTypeValue):
+                governor, held = parameter.type, parameter.value
+            cls, built = self._names(governor, node.scope or {}, label)
+            if held is None:
+                continue
+            if isinstance(held, ast.BracedActual):
+                held = replace(held, scope=node.scope)
+            elif node.scope and not (cls is not None and isinstance(held, ast.RefValue)):
+                held = _substitute(held, node.scope)
+            if cls is not None:
+                self._hold_object(held, cls, node.scope or {}, label)
+            elif built is not None:
+                self.value(held, built, label)
+            else:
+                raise Asn1SemanticError(
+                    f"{label}: a value in a user-defined constraint has a type, or a class, before it "
+                    f"(X.682 9.3)"
+                )
+
+    def _hold_object(self, node, cls: _Class, scope: dict, label: str) -> None:
+        """An object after its class in a user-defined constraint (X.682 9.3), as a value is read."""
+        if isinstance(node, ast.RefValue):
+            node = _renamed(node.name, scope, _OBJECT)
+        written = (str, ast.BracedActual, ast.FieldValue, ast.ParameterizedRef)
+        if not isinstance(node, written):
+            raise Asn1SemanticError(
+                f"{label}: an object of {cls.name} follows it in a user-defined constraint (X.682 9.3)"
+            )
+        obj = self._object_of(node, cls, f"{cls.name} object", label)
+        self._later(lambda: self._complete(obj))
+
+    def _names(self, node, scope: dict, label: str) -> tuple[_Class | None, Asn1Type | None]:
+        """What a parameter of a user-defined constraint names, or the governor of one: a class, a type, or
+        neither for an object set."""
+        name = _reference(node) if isinstance(node, (ast.TypeRef, ast.ParameterizedRef)) else ""
+        if isinstance(node, ast.TypeRef) and name in scope:
+            binding = scope[name]
+            if binding.kind == _CLASS:
+                return self._class_of(binding.as_name(name, (_CLASS,)), label), None
+            if binding.kind == _OBJECT_SET:
+                self._object_set(binding.as_name(name, (_OBJECT_SET,)), label)
+                return None, None
+            return None, self._type(ast.DummyType(binding.as_type(name)), label)
+        if isinstance(node, ast.TypeRef):
+            cls = self._class(name)
+            if cls is not None:
+                return cls, None
+            if self._has_objects(name, _OBJECT_SET):
+                self._object_set(name, label)
+                return None, None
+        node = _substitute(node, scope) if scope else node
+        if isinstance(node, ast.ParameterizedRef):
+            kinds = (ast.TypeAssignment, ast.ClassAssignment, ast.ObjectSetAssignment)
+            what = "a type, an object set or a class"
+            template, _, _ = self._instance(node, kinds, what, label)
+            if isinstance(template.body, ast.ClassAssignment):
+                return self._class_instance(node, label, ()), None
+            if isinstance(template.body, ast.ObjectSetAssignment):
+                held = self._object_instance(node, label)
+                self._later(lambda: [self._complete(obj) for obj in _objects_in(held)])
+                return None, None
+        return None, self._type(node, label)
+
+    def _apply_constraints(
+        self, built: Asn1Type, applied, label: str, around: _Level | None = None
+    ) -> Asn1Type:
         """Attach a constraint to the type it constrains.
 
         Only the types whose ENCODING depends on a constraint carry one: an integer or a
@@ -1063,10 +1168,14 @@ class Lowerer:
         built = self._followed(built)
         # X.682 §11 CONTAINING / ENCODED BY and §9 CONSTRAINED BY are not element set specs
         # and never reach the value-set machinery: §11 says what the contents octets ARE,
-        # and §9 is explicitly "a special form of ASN.1 comment" (§9 NOTE 1). Each keeps its
-        # place in the series as None, since a constraint no encoding sees still ends the
-        # extensibility of the ones before it (X.691 §10.3.20).
+        # and §9 is explicitly "a special form of ASN.1 comment" (§9 NOTE 1). Nor does a table
+        # constraint, which is the field's (`_open_type`). Each keeps its place in the series as
+        # None, since a constraint no encoding sees still ends the extensibility of the ones
+        # before it (X.691 §10.3.20).
         applied = [self._set_written(c, label) for c in applied]
+        for constraint in applied:
+            if isinstance(constraint, ast.UserDefinedConstraintNode):
+                self._hold_parameters(constraint, label)
         contents = [c for c in applied if isinstance(c, ast.ContentsConstraintNode)]
         identified = pdv_name(built)
         if identified in ("EMBEDDED PDV", "CHARACTER STRING") and any(
@@ -1082,10 +1191,13 @@ class Lowerer:
         for constraint in applied:
             if component_lists_only(constraint) and not (real or isinstance(built, Reference)):
                 _held_constraint(constraint, built, label)
+        unseen = (
+            ast.ContentsConstraintNode,
+            ast.UserDefinedConstraintNode,
+            ast.TableConstraintNode,
+        )
         applied = [
-            None
-            if isinstance(c, (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode))
-            else c
+            None if isinstance(c, unseen) else c
             for c in applied
             if real or not component_lists_only(c)
         ]
@@ -1103,7 +1215,7 @@ class Lowerer:
             built = replace(
                 built,
                 contains=(
-                    self._type(spec.contained, f"{label} CONTAINING")
+                    self._type(spec.contained, f"{label} CONTAINING", around)
                     if spec.contained is not None
                     else None
                 ),
@@ -1262,12 +1374,15 @@ class Lowerer:
                     f"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING "
                     f"without a NamedBitList (X.682 11.3), not to a REAL's {name}"
                 )
-            if constraint is None or isinstance(constraint, ast.UserDefinedConstraintNode):
-                held.append((name, None))
-                continue
             where, kind = f"{label}.{name}", _REAL_PARTS[name]
             if node.scope:
                 constraint = _substitute_constraint(constraint, node.scope)
+            if isinstance(constraint, ast.UserDefinedConstraintNode):
+                self._hold_parameters(constraint, where)
+                constraint = None
+            if constraint is None:
+                held.append((name, None))
+                continue
             read = self._read_constraints(kind, [constraint], where)[0]
             whole = _constraints.serial([kind.constraint, read])
             _refusing(lambda c=whole, at=where: _constraints.require_satisfiable(c, at))
@@ -1953,7 +2068,9 @@ class Lowerer:
 
     # --- the types of a class's fields, and associated tables (X.681 13, 14) ----------------------
 
-    def _open_type(self, node: ast.OpenTypeNode, label: str) -> Asn1Type:
+    def _open_type(
+        self, node: ast.OpenTypeNode, label: str, around: _Level | None = None
+    ) -> Asn1Type:
         """`ANY [DEFINED BY x]`; the type of a class's field, `CLASS.&field` (X.681 14); or the type a
         field of an object set gives, `Set.&field` (15.8), which reads the same.
 
@@ -1982,8 +2099,12 @@ class Lowerer:
                 f"{'object' if f.kind == 'object' else 'object set'} field, and the type of a field "
                 f"is that of one with values or a type (X.681 14.5)"
             )
-        held = None if node.table is None else self._table_for(node.table, cls, label)
+        held, relation = None, {}
+        if node.table is not None:
+            held = self._table_for(node.table, cls, label)
+            relation = self._relation(node.table, cls, held, around, label)
         path = node.field.removesuffix(f.name)  # "&link." for each link on the way
+        columns = relation.get("governing_fields", ())
         if f.type is not None:
             built = self._fixed_type(holder, f)
             if held is None:
@@ -1991,7 +2112,10 @@ class Lowerer:
             objects, extensible = _linked(held, node.field.split(".")[:-1])
             cells = [self._cell(obj, f.name) for obj in objects]
             cells = [cell for cell in cells if cell is not None]
-            return self._with_column(built, cells, extensible, label)
+            if relation:
+                table = self._spread(held, (node.field, *columns))
+                relation = {"table_relation": Relation(table, node.field, **relation)}
+            return self._with_column(built, cells, extensible, label, relation)
         built = OpenType(
             f"{cls.name}{node.field}",  # alike whether or not the reference names the class's module
             field=path + (f.type_field or f.name),
@@ -1999,8 +2123,145 @@ class Lowerer:
         )
         if held is None:
             return built
-        table = self._spread(held, (built.field, built.value_field))
-        return replace(built, table=table, governing=_governing(node.table))
+        table = self._spread(held, (built.field, built.value_field, *columns))
+        return replace(built, table=table, **relation)
+
+    def _relation(
+        self, table: ast.TableConstraintNode, cls: _Class, held: _Objects, around, label: str
+    ) -> dict:
+        """What the at-notations of a component relation constraint name (X.682 10.7), for the type that has it
+        (`OpenType.governing`, `Relation`): the way down to each referenced component, how many SEQUENCE and
+        SET types up it begins, and the field each is of, whose column its value is looked for in."""
+        named = [self._referenced(at, cls, held, around, label) for at in table.at_notations]
+        if not named:
+            return {}
+        levels, paths, fields = zip(*named)
+        levels = levels if any(levels) else ()
+        return {"governing": paths, "governing_fields": fields, "governing_levels": levels}
+
+    def _referenced(
+        self, at: str, cls: _Class, held: _Objects, around: _Level | None, label: str
+    ) -> tuple[int, tuple[str, ...], str]:
+        """The referenced component `at` names from a component of `cls` constrained by `held`, `around`
+        which is what encloses it: how many SEQUENCE and SET types up the innermost one with both of them
+        is, the names that lead down from there, and the field of the class it is of."""
+        names = at.lstrip("@.").split(".")
+        dots = len(at) - len(at.lstrip("@.")) - 1
+        way: list[_Level] = []  # from the innermost out
+        while around is not None:
+            way.append(around)
+            around = around.outer
+        structures = [
+            k
+            for k, level in enumerate(way)
+            if isinstance(level.node, (ast.SequenceType, ast.SetType))
+        ]
+        if not structures:
+            raise Asn1SemanticError(
+                f"{label}: an at-notation is for a component within a SEQUENCE or SET (X.682 10.10)"
+            )
+        if dots:  # 10.10 b), and else a): the outermost one that has components
+            here = structures[0] + dots - 1
+        else:
+            here = max(k for k, level in enumerate(way) if not _is_a_list(level.node))
+        if here >= len(way) or _is_a_list(way[here].node):
+            raise Asn1SemanticError(
+                f"{label}: {at} goes up to no SEQUENCE, SET or CHOICE (X.682 10.10)"
+            )
+        said = f"{label}: {at}"
+        # As long as the names lead down the way to the referencing component, the two are in one structure.
+        while True:
+            level, name = way[here], names[0]
+            item = self._item(level.items, name, level.node, level.label, said)
+            if not (
+                len(names) > 1
+                and here
+                and level.name == name
+                and _beneath(item.type) is way[here - 1].node
+            ):
+                break
+            here -= 1
+            del names[0]
+        if isinstance(level.node, ast.ChoiceType) and level.name != name:
+            raise Asn1SemanticError(
+                f"{said}: {name} and {level.name} are alternatives of one CHOICE, and a value has "
+                f"only one of them (X.682 10.14)"
+            )
+        # From there on the names lead down by themselves, through what a reference names too.
+        owner = self
+        for before, name in itertools.pairwise(names):
+            body = owner._written(item.type, said, 0, "a SEQUENCE, SET or CHOICE", name=before)
+            node, owner = body.node, body.owner
+            if not isinstance(node, (ast.SequenceType, ast.SetType, ast.ChoiceType)):
+                raise Asn1SemanticError(
+                    f"{said}: {before} is no SEQUENCE, SET or CHOICE, and has no {name} (X.682 10.8)"
+                )
+            item = self._item(owner._items_of(node, said), name, node, before, said)
+        field = owner._hold_referenced(item, names[-1], cls, held, said)
+        if len(names) == 1 and level.name == names[0]:
+            raise Asn1SemanticError(
+                f"{said}: {names[0]} is the component this constraint is on, and a relation is with others "
+                f"(X.682 3.4.1)"
+            )
+        return structures.index(here), tuple(names), field
+
+    @staticmethod
+    def _item(items: dict, name: str, node, of: str, said: str) -> ast.ComponentNode:
+        """The component, or the alternative, `name` of the structure `node` (X.682 10.9)."""
+        if name not in items:
+            what = "alternative" if isinstance(node, ast.ChoiceType) else "component"
+            raise Asn1SemanticError(f"{said}: {of} has no {what} {name} (X.682 10.9)")
+        return items[name]
+
+    def _items_of(self, node, label: str) -> dict[str, ast.ComponentNode]:
+        """The components of a SEQUENCE or SET this module writes, those it includes among them, or the
+        alternatives of a CHOICE, by their names."""
+        known = self._read_items.get(id(node))
+        if known is None:
+            nodes = node.alternatives if isinstance(node, ast.ChoiceType) else node.components
+            if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):
+                nodes = self._components_of(nodes, type(node), label, _NOWHERE)
+            known = self._read_items[id(node)] = node, _by_name(nodes)
+        return known[1]
+
+    def _hold_referenced(
+        self, item: ast.ComponentNode, name: str, cls: _Class, held: _Objects, said: str
+    ) -> str:
+        """X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
+        `cls`, constrained by the object set `held`. That field."""
+        body = self._written(item.type, said, 0, "a field's", name=name, field=True)
+        node, owner, of = body.node, body.owner, None
+        if isinstance(node, ast.OpenTypeNode) and node.object_class is not None:
+            of = owner._class(node.object_class)
+        if of is None:
+            raise Asn1SemanticError(
+                f"{said}: {name} is of no field of {cls.name}, as a referenced component is "
+                f"(X.682 10.15)"
+            )
+        if of.identity != cls.identity:
+            theirs, ours = of.name, cls.name
+            if theirs == ours:
+                theirs, ours = of.identity, cls.identity
+            raise Asn1SemanticError(
+                f"{said}: {name} is of a field of {theirs}, not of {ours} (X.682 10.15)"
+            )
+        _, f, _ = owner._field(of, node.field, said)
+        if f.kind not in ("value", "value-set"):
+            raise Asn1SemanticError(
+                f"{said}: {name} is of {node.field}, which is no value or value set field "
+                f"(X.682 10.15)"
+            )
+        if node.table is None or owner._table_for(node.table, of, said).key != held.key:
+            raise Asn1SemanticError(
+                f"{said}: {name} is not constrained by {held.name}, as a referenced component is "
+                f"(X.682 10.15)"
+            )
+        if f.type is None:
+            raise Asn1SemanticError(
+                f"{said}: the type of {name}, {node.field}, is what {f.type_field} holds, and a "
+                f"relation with one is not read by this compiler (X.682 10.19)"
+            )
+        return node.field
 
     def _table_for(self, node: ast.TableConstraintNode, cls: _Class, label: str) -> _Objects:
         """The object set a table constraint on a field of `cls` names, or writes in place (X.682
@@ -2020,7 +2281,9 @@ class Lowerer:
             )
         return held
 
-    def _with_column(self, built: Asn1Type, cells, extensible: bool, label: str) -> Asn1Type:
+    def _with_column(
+        self, built: Asn1Type, cells, extensible: bool, label: str, relation: dict | None = None
+    ) -> Asn1Type:
         """`built`, the type of a value or value set field, whose values are to be in a column of an
         associated table (X.682 10.6 b). This rides on `table_values`, NOT `constraint` -- X.691
         10.3.4 makes a table constraint invisible to PER, so narrowing `constraint` here would change
@@ -2039,9 +2302,8 @@ class Lowerer:
             known = built.table_values
             cells = known if extensible else _cells_shared(known, cells)
             extensible = False
-        built = _refusing(
-            lambda: replace(built, table_values=tuple(cells), table_extensible=extensible)
-        )
+        held = {"table_values": tuple(cells), "table_extensible": extensible, **(relation or {})}
+        built = _refusing(lambda: replace(built, **held))
         if isinstance(built, Choice) and not built.tags_checked:
             self._deferred_tags.append(built)
         return built
@@ -2051,9 +2313,7 @@ class Lowerer:
         the objects' own, and have their types once the module's are built (`_finish`): one of
         them may be the type being built here."""
         if held.table is None:
-            rows = tuple(obj.row for obj in held.objects)
-            held.table = ObjectSetTable(held.cls.name, rows, held.extensible)
-            self._shared.sets[id(held.table)] = held
+            held.table = _table_of(held, tuple(obj.row for obj in held.objects))
         if not held.completed:
 
             def complete():
@@ -2072,13 +2332,12 @@ class Lowerer:
         chains = tuple(sorted({column for column in columns if column and "." in column}))
         if not chains:
             return table
-        wide = self._shared.wide.get((id(table), chains))
-        if wide is None:
-            wide = ObjectSetTable(held.cls.name, (), held.extensible)
-            self._shared.wide[id(table), chains] = wide
-            self._shared.sets[id(wide)] = held
+        made = self._shared.wide.get((id(table), chains))
+        if made is None:
+            wide = _table_of(held, ())
+            made = self._shared.wide[id(table), chains] = table, wide
             self._later(lambda: self._fill(wide, held, chains))
-        return wide
+        return made[1]
 
     def _fill(self, wide: ObjectSetTable, held: _Objects, chains: tuple[str, ...]) -> None:
         """The rows of a table with columns of linked objects (X.681 13.4 b): each object's, once for
@@ -2883,6 +3142,8 @@ class Lowerer:
                 out = parser.parse_real_element()
             elif production == "component list":
                 out = parser.parse_real_components()
+            elif production == "parameter list":
+                out = parser.constraint_parameters()
             else:
                 out = parser._value_set()
         except Asn1SyntaxError as exc:
@@ -2897,23 +3158,10 @@ class Lowerer:
         return (_substitute_constraint if production == "value-set" else _substitute)(out, scope)
 
     def _encoded_by(self, node, label: str) -> tuple | None:
-        """X.682 §11.2: the ENCODED BY value, which shall be an OBJECT IDENTIFIER.
-
-        `{2 1 1}` is ambiguous in isolation -- the parser reads a braced literal as a
-        `BracedValue` carrying BOTH readings -- so the arcs are taken from whichever shape
-        arrived rather than assuming one. Anything that is not an object identifier is a
-        specification error under §11.2 and is refused instead of being dropped.
-        """
+        """X.682 11.2: the value after ENCODED BY, which is one of type OBJECT IDENTIFIER, however written."""
         if node is None:
             return None
-        if isinstance(node, ast.OidValue):
-            return self._oid(node, label)
-        arcs = getattr(node, "arcs", None)
-        if arcs:
-            return self._oid(ast.OidValue(arcs), label)
-        raise Asn1SemanticError(
-            f"{label}: ENCODED BY takes an object identifier value (X.682 11.2)"
-        )
+        return tuple(self.value(node, _AN_OBJECT_IDENTIFIER, f"{label} ENCODED BY"))
 
     def _builtin(self, node: ast.Builtin, label: str) -> Asn1Type:
         universal = UNIVERSAL_OF.get(node.name)
@@ -2961,31 +3209,33 @@ class Lowerer:
             named, added = numbered_items(named, added)
         return replace(node, named=named, extension_named=added)
 
-    def _components(self, nodes, label: str, of) -> tuple[tuple[Component, ...], bool, int]:
-        """The component list of a SEQUENCE or SET, or the alternatives of a CHOICE (`of` is the
-        node class), built; whether the type is extensible; and how many root components follow a
-        second marker.
+    def _components(
+        self, node, label: str, around: _Level | None = None
+    ) -> tuple[tuple[Component, ...], bool, int]:
+        """The component list of a SEQUENCE or SET, or the alternatives of a CHOICE, built; whether the
+        type is extensible; and how many root components follow a second marker. `around` is what
+        the type is written in (`_type`).
 
         One `...` ends the extension root and opens the additions; a second closes the pair, and what
         is written after it is root again (X.680 25.1), which PER encodes as if it stood before the
         markers (X.691 19.9 NOTE 2)."""
+        of = type(node)
+        nodes = node.alternatives if of is ast.ChoiceType else node.components
         automatic = self._automatic_tags(nodes, label, of)
         if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):
             nodes = self._components_of(nodes, of, label, self._shared.inside)
-        return self._component_entries(nodes, label, of, automatic)
+        return self._component_entries(node, nodes, label, automatic, around)
 
-    def _component_entries(self, nodes, label: str, of, automatic: bool):
-        """`_components` once COMPONENTS OF is expanded."""
-        choice = of is ast.ChoiceType
-        names: set[str] = set()
-        for item in _unbracketed(nodes):
-            if isinstance(item, ast.ComponentNode):
-                if item.name in names:
-                    raise Asn1SemanticError(
-                        f"{label}: {item.name!a} names two "
-                        + ("alternatives (X.680 29.10)" if choice else "components (X.680 25.14)")
-                    )
-                names.add(item.name)
+    def _component_entries(self, of, nodes, label: str, automatic: bool, around: _Level | None):
+        """`_components` of `of` once COMPONENTS OF is expanded, which gives `nodes`."""
+        choice = isinstance(of, ast.ChoiceType)
+        items = _by_name(nodes)
+        if len(items) < sum(isinstance(item, ast.ComponentNode) for item in _unbracketed(nodes)):
+            names = [item.name for item in _unbracketed(nodes) if hasattr(item, "name")]
+            raise Asn1SemanticError(
+                f"{label}: {_second(names)!a} names two "
+                + ("alternatives (X.680 29.10)" if choice else "components (X.680 25.14)")
+            )
         # X.680 25.10: automatic tags number the root first, what follows a second marker with it,
         # and the additions after all of it, a bracket's members each on its own, so that a later
         # version's addition gives no component a new tag.
@@ -2993,7 +3243,6 @@ class Lowerer:
         added = itertools.count(sum(isinstance(n, ast.ComponentNode) for n in _root(nodes)))
 
         out: list[Component] = []
-        written: list = []  # what each entry of `out` was built from
         markers = trailing = 0
         for item in nodes:
             if isinstance(item, ast.ExtensionMarker):
@@ -3014,8 +3263,11 @@ class Lowerer:
                     # names one shows it untagged, and a tag of the component's own is one more layer
                     # (or, IMPLICIT, replaces the type's outermost).
                     inner, tag, mode, cls = self._peel(member.type, where)
+                # One that COMPONENTS OF brought in is read where it is written.
+                within_this = _Level(of, label, items, member.name, around)
+                level = getattr(member, "around", None) or within_this
                 with self._reading(getattr(member, "inside", self._shared.inside)):
-                    kind = self._type(inner, where)
+                    kind = self._type(inner, where, level)
                 explicit = self._explicit(mode, kind, inner)
                 default, has_default = self._default(member, kind, where)
                 made.append(
@@ -3034,70 +3286,15 @@ class Lowerer:
                 # An addition of its own: one open type to PER and OER, which hold its members as a
                 # SEQUENCE (X.691 19.9, X.696 16.5). A CHOICE's is only a way to write them (X.691
                 # 23.8 NOTE): each is an alternative with its own index.
-                group = self._bind_governing(tuple(made), members, label)
+                group = tuple(made)
                 held = Sequence(group, f"{label}.group")
                 name = f"[[{len(out)}]]"
                 out.append(Component(name, held, extension=True, optional=True, group=group))
-                written.append(item)
             else:
                 out.extend(made)
-                written.extend(members)
             trailing += markers == 2
         extensible = markers > 0 or self.node.extensibility_implied
-        return self._bind_governing(tuple(out), written, label), extensible, trailing
-
-    def _bind_governing(self, built: tuple, entries, label: str) -> tuple:
-        """Fill in each table-constrained open type's governing COLUMNS (X.682 §10.15).
-
-        §10.15 requires the referenced components to be ObjectClassFieldTypes of the same
-        class as the referencing one, so a referenced component's own `&field` is what names
-        the column its value has to match. That is knowable only once the sibling list
-        exists, which is why it happens here and not in `_open_type`.
-
-        A path this list cannot resolve is left unbound rather than guessed: `OpenType.resolve`
-        returns None for an incomplete binding, so the open type keeps its octets instead of
-        being decoded as the wrong type.
-        """
-        fields: dict[str, str] = {}
-        for item in entries:
-            if not isinstance(item, ast.ComponentNode):
-                continue  # a version bracket
-            node = _beneath(item.type)
-            while isinstance(node, ast.PreLowered) and node.written is not None:
-                node = _beneath(node.written[0])
-            if isinstance(node, ast.OpenTypeNode) and node.field:
-                fields[item.name] = node.field
-
-        def bind(kind):
-            """`kind` with each unbound open type it holds bound to its sibling's column: the
-            component itself, or held behind a CONTAINING constraint (`extnValue OCTET STRING
-            (CONTAINING EXTENSION.&ExtnType({ExtensionSet}{@extnID}))`, X.682 §11 over §10), or
-            as the element of a SEQUENCE OF or SET OF. Only the component itself was bound, so
-            every X.509 extension's value resolved to all of its table's rows at once and no
-            JER encoder could encode it (found by IF-3's differential)."""
-            if isinstance(kind, OpenType) and kind.governing and not kind.governing_fields:
-                columns = tuple(fields.get(path[-1], "") for path in kind.governing)
-                if not all(columns):
-                    return kind
-                table, held = kind.table, self._shared.sets.get(id(kind.table))
-                if held is not None:
-                    table = self._spread(held, (kind.field, kind.value_field, *columns))
-                return replace(kind, governing_fields=columns, table=table)
-            if isinstance(kind, Primitive) and kind.contains is not None:
-                contains = bind(kind.contains)
-                return kind if contains is kind.contains else replace(kind, contains=contains)
-            if isinstance(kind, (SequenceOf, SetOf)) and not isinstance(kind.element, Reference):
-                element = bind(kind.element)
-                return kind if element is kind.element else replace(kind, element=element)
-            return kind
-
-        out = []
-        for comp in built:
-            inner = bind(comp.type)
-            if inner is not comp.type:
-                comp = replace(comp, type=inner)
-            out.append(comp)
-        return tuple(out)
+        return tuple(out), extensible, trailing
 
     def _components_of(self, nodes, of, label: str, inside: tuple) -> tuple:
         """X.680 25.5, 27.2: each `COMPONENTS OF Type` replaced by the components the referenced type
@@ -3106,7 +3303,8 @@ class Lowerer:
         referenced type's own module, and as they are written: automatic tagging of that type is not
         theirs (25.10 NOTE 3). Type is a SEQUENCE in a SEQUENCE and a SET in a SET. A component
         another module wrote is lowered there, with its tag resolved by that module's TagDefault, and
-        arrives here pre-lowered; one of this module keeps what it is to be read `inside`."""
+        arrives here pre-lowered; one of this module keeps what it is to be read `inside`, and what
+        is `around` it where it is written: the components included with it, and no others."""
         out: list = []
         for node in nodes:
             if isinstance(node, ast.ExtensionGroup):
@@ -3133,13 +3331,17 @@ class Lowerer:
                 inside, body, body.node, f"{label}: COMPONENTS OF {body.name} includes itself"
             )
             owner, where = body.owner, f"{label}.{body.name}"
-            for item in owner._components_of(tuple(_root(body.node.components)), of, where, within):
-                if type(item) is ast.ComponentNode and owner is self:
+            root = tuple(_root(body.node.components))
+            included = owner._components_of(root, of, where, within)
+            items = _by_name(included)
+            for item in included:
+                if type(item) is ast.ComponentNode:
                     parts = item.name, item.type, item.optional, item.default, item.has_default
-                    item = ast.IncludedComponent(*parts, inside=within)
-                elif isinstance(item, ast.ComponentNode) and owner is not self:
+                    level = _Level(body.node, where, items, item.name, body.around)
+                    item = ast.IncludedComponent(*parts, inside=within, around=level)
+                if isinstance(item, ast.IncludedComponent) and owner is not self:
                     if not isinstance(item.type, ast.PreLowered):  # as what a third module wrote is
-                        with self._reading(getattr(item, "inside", within)):
+                        with self._reading(item.inside):
                             item = owner._pre_lowered_component(item, where)
                 out.append(item)
         return tuple(out)
@@ -3154,7 +3356,7 @@ class Lowerer:
         with self._reading(
             self._step(inside, body, item, f"{label}: {chosen} selects itself (X.680 30)")
         ):
-            return body.owner._type(item.type, f"{label} ({chosen})")
+            return body.owner._type(item.type, f"{label} ({chosen})", _in_a_choice(item, body))
 
     def _alternative(self, node: ast.SelectionType, label: str, instances: int, seen: tuple = ()):
         """The alternative a selection names, as its CHOICE writes it, and that CHOICE."""
@@ -3178,22 +3380,27 @@ class Lowerer:
         what: str = "a SEQUENCE or SET",
         seen: tuple = (),
         name: str | None = None,
+        around: _Level | None = None,
+        field: bool = False,
     ) -> _Body:
-        """The SEQUENCE, SET or CHOICE that COMPONENTS OF or a selection names, as it is written: an inline
-        type, or what a reference leads to, whatever kind it is of (X.680 14, 16.3): the name of a type of this
-        module or of one it imports, an instance of a parameterized type (X.683 9.2), a type given for a dummy, the
-        type of a field (X.681 14, 15) and that of an alternative. A tag and a constraint are not the body's.
-        `name` is the last of the references gone through, which are `seen`, and `instances` how many of
-        parameterized types led here."""
+        """The SEQUENCE, SET or CHOICE that COMPONENTS OF, a selection or an at-notation names, as it is written:
+        an inline type, or what a reference leads to, whatever kind it is of (X.680 14, 16.3): the name of a type of
+        this module or of one it imports, an instance of a parameterized type (X.683 9.2), a type given for a dummy,
+        the type of a field (X.681 14, 15) and that of an alternative. A tag and a constraint are not the body's.
+        `name` is the last of the references gone through, which are `seen`, `instances` how many of
+        parameterized types led here, and `around` what `node` is written in. With `field` a field of a
+        class, `CLASS.&field`, is what is looked for, and not the type it has."""
         node = _beneath(node)
         while isinstance(node, ast.PreLowered) and node.written is not None:
             node, owner = node.written
             if owner is not self:
-                return owner._written(node, label, instances, what, seen, name)
+                return owner._written(node, label, instances, what, seen, name, around, field)
             node = _beneath(node)
         if isinstance(node, (ast.SequenceType, ast.SetType, ast.ChoiceType)):
-            return _Body(node, self, name or "(inline)", instances)
-        body, owner, through = None, self, False
+            return _Body(node, self, name or "(inline)", instances, around)
+        if field and isinstance(node, ast.OpenTypeNode) and self._class(node.object_class or ""):
+            return _Body(node, self, name, instances)
+        body, owner, through, around = None, self, False, None
         if isinstance(node, ast.TypeRef):
             name, body = node.name, self.assignments.get(node.name)
             if node.module not in (None, self.node.name) or body is None:
@@ -3219,7 +3426,7 @@ class Lowerer:
         elif isinstance(node, ast.SelectionType):
             item, held = self._alternative(node, label, instances, seen)
             name, body, owner = f"{node.name} < {held.name}", item.type, held.owner
-            instances = held.instances
+            instances, around = held.instances, _in_a_choice(item, held)
         if body is None:  # a builtin type, or an open one
             if name is None:
                 raise Asn1SemanticError(f"{label}: {what} type is needed here")
@@ -3229,14 +3436,15 @@ class Lowerer:
             raise Asn1SemanticError(
                 f"{label}: {name} is defined only as a reference to itself, so it is not {what} type"
             )
-        return owner._written(body, label, instances + through, what, (*seen, step), name)
+        seen = (*seen, step)
+        return owner._written(body, label, instances + through, what, seen, name, around, field)
 
-    def _pre_lowered_component(self, item: ast.ComponentNode, label: str) -> ast.ComponentNode:
+    def _pre_lowered_component(self, item: ast.IncludedComponent, label: str) -> ast.ComponentNode:
         """A component this module wrote, lowered here for a list another module includes it in:
         its type built and its tag resolved by this module's TagDefault (X.683 9.8's rule for an
         actual, which is the same question), its DEFAULT value lowered against it."""
         inner, number, mode, cls = self._peel(item.type, f"{label}.{item.name}")
-        built = self._type(inner, f"{label}.{item.name}")
+        built = self._type(inner, f"{label}.{item.name}", item.around)
         tag = None if number is None else (cls, number, self._explicit(mode, built, inner))
         default = item.default
         if item.has_default:
@@ -3330,17 +3538,21 @@ class Lowerer:
             return self._built_choice_or_open(at, seen)
         return isinstance(at, (ast.ChoiceType, ast.OpenTypeNode))
 
-    def _reads_as(self, node, seen: frozenset, body: bool) -> tuple:
+    def _reads_as(self, node, seen: frozenset, body: bool, passed: list | None = None) -> tuple:
         """What the syntax `node` denotes in this module, read without building anything: the type at the end of
         its references as it is written, or as it was built where it is already, with the lowerer that reads what is in
         it and what was `seen`; None for one that has no end, or is refused where the reference itself is lowered. It
         follows what `_type` builds from it: a constraint is looked through, a name is followed to its definition, a
         selection to its alternative, and a reference with actual parameters to the instance it was found to be, which is
         none while its values and objects are still being read. With `body` it looks through a tag too and takes no type
-        that was built, as `_written` does."""
+        that was built, as `_written` does. Every constraint it looks through is added to `passed`."""
         end = (None, self, seen)
         while True:
-            if isinstance(node, ast.Constrained) or (body and isinstance(node, ast.Tagged)):
+            if isinstance(node, ast.Constrained):
+                if passed is not None:
+                    passed.extend(node.constraints)
+                node = node.inner
+            elif body and isinstance(node, ast.Tagged):
                 node = node.inner
             elif isinstance(node, ast.DummyType):
                 node = node.actual
@@ -3352,7 +3564,7 @@ class Lowerer:
                 key = (id(owner), id(written))
                 if written is None:
                     return ast.OpenTypeNode(), owner, seen
-                return end if key in seen else owner._reads_as(written, seen | {key}, body)
+                return end if key in seen else owner._reads_as(written, seen | {key}, body, passed)
             elif isinstance(node, ast.PreLowered):
                 tagged = node.tag is not None and not body  # which is a type of its own
                 if node.kind != _TYPE or tagged:
@@ -3361,7 +3573,7 @@ class Lowerer:
                     return node.payload, self, seen
                 if node.written is None:
                     return end
-                return node.written[1]._reads_as(node.written[0], seen, body)
+                return node.written[1]._reads_as(node.written[0], seen, body, passed)
             elif isinstance(node, (str, ast.TypeRef)):
                 ref = ast.TypeRef(node) if isinstance(node, str) else node
                 own = ref.module in (None, self.node.name)
@@ -3373,7 +3585,7 @@ class Lowerer:
                         key = (id(found and found[1]), id(found and found[0]))
                         if found is None or key in seen:
                             return end
-                        return found[1]._reads_as(found[0].type, seen | {key}, body)
+                        return found[1]._reads_as(found[0].type, seen | {key}, body, passed)
                     built = self._imported_type(ref.name) if own else self._named_type(ref)
                     return built, self, seen
                 key = (id(self), ref.name)
@@ -3386,7 +3598,7 @@ class Lowerer:
                 _, template, owner, bindings = self._known_instances[id(node)]
                 written = owner._instance_body(template, bindings)
                 key = (id(owner), id(written))
-                return end if key in seen else owner._reads_as(written, seen | {key}, body)
+                return end if key in seen else owner._reads_as(written, seen | {key}, body, passed)
             elif isinstance(node, ast.SelectionType):
                 choice, lowerer, _ = self._reads_as(node.type, seen, True)
                 for item in _unbracketed(getattr(choice, "alternatives", ())):
@@ -3394,7 +3606,7 @@ class Lowerer:
                         key = (id(lowerer), id(item))
                         if key in seen:
                             return end
-                        return lowerer._reads_as(item.type, seen | {key}, body)
+                        return lowerer._reads_as(item.type, seen | {key}, body, passed)
                 return end
             else:  # a tagged type, SEQUENCE, SET, their OFs and every builtin: a tag of its own
                 return node, self, seen
@@ -3894,7 +4106,9 @@ def _peel_tag(node):
 def _beneath(node):
     """The type `node` is, under its tags and constraints and the mark of a dummy."""
     while True:
-        if isinstance(node, (ast.Tagged, ast.Constrained)):
+        if isinstance(node, ast.Constrained):
+            node = _with_its_table(node).inner
+        elif isinstance(node, ast.Tagged):
             node = node.inner
         elif isinstance(node, ast.DummyType):
             node = node.actual
@@ -3907,6 +4121,36 @@ def _is_dummy(node) -> bool:
     while isinstance(node, ast.Constrained):
         node = node.inner
     return isinstance(node, ast.DummyType)
+
+
+def _with_its_table(node: ast.Constrained) -> ast.Constrained:
+    """`node` with a table constraint that comes after another constraint of a class's field given to the field,
+    as one that comes first is (X.682 10.1). It keeps its place among the constraints."""
+    for constraint in node.constraints:
+        if isinstance(constraint, ast.TableConstraintNode):
+            return replace(node, inner=replace(node.inner, table=constraint))
+    return node
+
+
+def _is_a_list(node) -> bool:
+    return isinstance(node, (ast.SequenceOfType, ast.SetOfType))
+
+
+def _by_name(nodes) -> dict[str, ast.ComponentNode]:
+    """The components, or the alternatives, of a list by their names."""
+    return {item.name: item for item in _unbracketed(nodes) if isinstance(item, ast.ComponentNode)}
+
+
+def _second(names: list[str]) -> str:
+    """The first of `names` that is there again before it."""
+    seen: set[str] = set()
+    return next(name for name in names if name in seen or seen.add(name))
+
+
+def _in_a_choice(item: ast.ComponentNode, body: _Body) -> _Level:
+    """What is around the type of `item`, an alternative of the CHOICE `body` (`Lowerer._type`)."""
+    items = _by_name(body.node.alternatives)
+    return _Level(body.node, body.name, items, item.name, body.around)
 
 
 def _unbracketed(nodes):
@@ -4249,15 +4493,11 @@ def _cells_shared(known, cells) -> tuple:
     return tuple(shared)
 
 
-def _governing(node: ast.TableConstraintNode) -> tuple[tuple[str, ...], ...]:
-    """X.682 10.7's AtNotations as paths of component names.
-
-    §10.10's level counting is deliberately NOT resolved to an absolute path here: the dots count
-    enclosing constructions, and the decoder walks the value it is building, so the path is kept
-    relative and the leading dots are dropped. The column each path matches comes from §10.15 -- the
-    referenced components are ObjectClassFieldTypes of the same class, so their FIELD is what names
-    the column, and it is looked up when the constrained type is assembled (`_bind_governing`)."""
-    return tuple(tuple(at.lstrip("@.").split(".")) for at in node.at_notations)
+def _table_of(held: _Objects, rows: tuple[dict, ...]) -> ObjectSetTable:
+    """A table of `held`. The identifier fields are those of its own class (X.681 9.9): several of its
+    objects may be linked to one object, with one value of an identifier field there."""
+    unique = tuple(f.name for f in held.cls.fields.values() if f.unique)
+    return ObjectSetTable(held.cls.name, rows, held.extensible, unique)
 
 
 def _leads_to(node) -> list:
@@ -4280,8 +4520,14 @@ def _leads_to(node) -> list:
     return []
 
 
+def _reaches(node) -> list:
+    """What `_leads_to` says, and the table of the relation a value is in, which is no part of its type."""
+    relation = getattr(node, "table_relation", None)
+    return _leads_to(node) if relation is None else [relation.table, *_leads_to(node)]
+
+
 def _strong_components(roots) -> dict[int, int]:
-    """Which strongly connected component each node `_leads_to` reaches from `roots` is in, by the
+    """Which strongly connected component each node `_reaches` finds from `roots` is in, by the
     nodes' identities (Tarjan's algorithm, iterative as in `recursive_types`)."""
     index: dict[int, int] = {}
     low: dict[int, int] = {}
@@ -4292,14 +4538,14 @@ def _strong_components(roots) -> dict[int, int]:
             continue
         index[id(root)] = low[id(root)] = len(index)
         stack.append(id(root))
-        work = [(id(root), iter(_leads_to(root)))]
+        work = [(id(root), iter(_reaches(root)))]
         while work:
             at, others = work[-1]
             for other in others:
                 if id(other) not in index:
                     index[id(other)] = low[id(other)] = len(index)
                     stack.append(id(other))
-                    work.append((id(other), iter(_leads_to(other))))
+                    work.append((id(other), iter(_reaches(other))))
                     break
                 if id(other) not in found:  # on the stack
                     low[at] = min(low[at], index[id(other)])
@@ -4592,10 +4838,6 @@ def _needs_explicit_tag(built: Asn1Type) -> bool:
     return isinstance(built, (Choice, OpenType))
 
 
-def _element_of(built: Asn1Type | None):
-    return built.element if isinstance(built, (SequenceOf, SetOf)) else None
-
-
 def _reference_name(node) -> str | None:
     """The type reference `node` is written as under its tags and constraints, which names it in XML
     (X.680 26.10), or None."""
@@ -4820,6 +5062,8 @@ def lower_modules(
 
 #: The governor of a SIZE bound: a length is an INTEGER value (X.680 §51.5).
 _INTEGER = Primitive(Universal.INTEGER, "INTEGER")
+#: The governor of the value after ENCODED BY (X.682 11.2).
+_AN_OBJECT_IDENTIFIER = Primitive(Universal.OBJECT_IDENTIFIER, "OBJECT IDENTIFIER")
 #: The components of REAL's associated type (X.680 21.5).
 _REAL_PARTS = {
     "mantissa": _INTEGER,
@@ -5336,7 +5580,12 @@ def _substitute_element(element, bindings: dict):
 def _substitute_constraint(constraint, bindings: dict):
     """A subtype constraint: what it names keeps the dummies it names with it, and is read when the
     constraint is attached, by the type that tells an item of its own from a value."""
-    kept = (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode, ast.BracedActual)
+    kept = (
+        ast.ContentsConstraintNode,
+        ast.UserDefinedConstraintNode,
+        ast.TableConstraintNode,
+        ast.BracedActual,
+    )
     if isinstance(constraint, kept):
         return _substitute(constraint, bindings)
     if not isinstance(constraint, _constraints.Constraint):

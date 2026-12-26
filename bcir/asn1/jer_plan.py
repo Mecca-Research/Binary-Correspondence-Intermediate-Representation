@@ -50,6 +50,7 @@ from .jer import (
     Unwrapped,
     _bitstring_size,
     _flatten,
+    _has_containing,
     _json_kinds,
     _member_name,
     _Opts,
@@ -331,7 +332,7 @@ def _compile_node(
             constraint = f"size={low}..{high}" if low is not None else "size=variable"
             if kind.named_bits:
                 constraint += ";named"  # its trailing 0 bits are the encoder's (X.680 22.7)
-        if kind.contains is not None and kind.encoded_by is None:
+        if _has_containing(kind, opts):
             constraint = (constraint + ";" if constraint else "") + "containing"
         return PlanNode(
             node_kind,

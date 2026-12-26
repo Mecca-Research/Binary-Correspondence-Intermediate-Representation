@@ -1998,11 +1998,23 @@ struct Table;
 struct LNode;
 using Registry = OMap<struct Ty *>;
 
+// What a component relation constraint names (X.682 10.7): the way down to each referenced component, how many SEQUENCE
+// and SET types up from the innermost one around the type it begins (`levels`, empty where each begins in that one), and
+// the field of the class it is of. The rows are selected in `table`, where the value is to be in the column of `field`;
+// neither is said of an open type, which has both itself.
+struct Relation : Obj {
+  explicit Relation(Mem *m) : field(m), governing(m), fields(m), levels(m) {}
+  const Table *table = nullptr;
+  S field;
+  V<V<S>> governing;
+  V<S> fields;
+  V<int> levels;
+};
+
 struct Ty : Obj {
   Ty(TK kind, Mem *m)
       : k(kind), name(m), tags(m), table_values(m), encoded_by(m), enumeration(m), enum_extension(m), numbers(m),
-        comps(m), identifier(m), reference(m), target(m), cycle(m), field(m), value_field(m), governing(m),
-        governing_fields(m) {}
+        comps(m), identifier(m), reference(m), target(m), cycle(m), field(m), value_field(m) {}
   TK k;
   S name;
   V<OwnTag> tags;
@@ -2013,6 +2025,7 @@ struct Ty : Obj {
   // may gain more
   bool has_table_values = false, table_extensible = false;
   V<Cell> table_values;
+  const Relation *relation = nullptr;  // schema.py's `table_relation`; of an open type its `governing` columns and levels
   const Ty *contains = nullptr;
   bool has_encoded_by = false;
   V<S> encoded_by;
@@ -2045,8 +2058,6 @@ struct Ty : Obj {
   bool has_field = false, has_value_field = false;
   S field;        // the type field
   S value_field;  // the value field whose type that field has (X.681 9.8)
-  V<V<S>> governing;
-  V<S> governing_fields;
 };
 
 struct Comp : Obj {
@@ -2085,10 +2096,11 @@ struct Row : Obj {
   }
 };
 struct Table : Obj {
-  explicit Table(Mem *m) : object_class(m), rows(m) {}
+  explicit Table(Mem *m) : object_class(m), rows(m), identifiers(m) {}
   S object_class;
   V<const Row *> rows;
   bool extensible = false;
+  V<S> identifiers;  // the UNIQUE fields of the set's class (X.681 9.9)
 };
 
 
@@ -2132,7 +2144,7 @@ inline const char *pk_name(PK k) {
 //   ObjectSetSpec c1 f1 c2 written | PreLowered pk(kind) s2(key) payload tag s3?h3(reference), and of a type c2 owner(written)
 //   and unbuilt s4 mode, of a value gov, of a value set c1(governor), of an object a dummy names s(its name) |
 //   DummyType c1 | SequenceOfType/SetOfType c1 s?h1 |
-//   ComponentNode s c1 f1 c2 f2, and included inside for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
+//   ComponentNode s c1 f1 c2 f2, and included inside around for the IncludedComponent | SelectionType s c1 | ComponentsOf c1 |
 //   ExtensionGroup l1 n?hn | SequenceType/SetType/ChoiceType l1 | TypeAssignment s c1 | ValueAssignment s c1 c2 |
 //   SymbolsFromModule ss s c1, s2?h2 or c2(defined_value) s3?h3 l1(templates) |
 //   ModuleNode s c1 s2 f1 l1 ss?hss l2 s3?h3 l3(exported_templates) | Constraint con | ObjectFieldRef as FieldValue
@@ -2173,7 +2185,8 @@ struct LNode : Obj {
   bool unbuilt = false;       // of a type that is not built yet: `s4` says where a refusal of it is
   int mode = 0;               // and how its tag is written: 0 as neither, 1 IMPLICIT, 2 EXPLICIT
   bool included = false;      // a component that COMPONENTS OF brought into a list, whose type is read
-  const Obj *inside = nullptr;  // `inside` the bodies that led to it (the lowering's `Inside`)
+  const Obj *inside = nullptr;  // `inside` the bodies that led to it (the lowering's `Inside`),
+  const Obj *around = nullptr;  // and which has `around` it what the list it is written in has (its `Level`)
 };
 
 // A field-by-field copy (`dataclasses.replace` before the changes are made).
@@ -2207,7 +2220,7 @@ inline LNode *copy_node(const LNode *a, Pool &pool) {
   b->tag_explicit = a->tag_explicit;
   b->gov = a->gov, b->owner = a->owner;
   b->unbuilt = a->unbuilt, b->mode = a->mode;
-  b->included = a->included, b->inside = a->inside;
+  b->included = a->included, b->inside = a->inside, b->around = a->around;
   return b;
 }
 

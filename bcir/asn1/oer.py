@@ -49,8 +49,10 @@ from .oer_time import OER_TIMES
 from .schema import (
     MAX_RECURSION,
     Asn1Type,
+    Carrier,
     Choice,
     Component,
+    Contained,
     OpenType,
     Primitive,
     Reference,
@@ -63,12 +65,18 @@ from .schema import (
     choice_parts,
     empty_element,
     enumerator_violation,
+    finished,
     flat_components,
     holds_default,
+    in_message,
     one_message,
-    open_type_octets,
+    open_octets,
+    opened,
+    placed,
+    require_components,
+    require_items,
     resolve,
-    resolve_open_type,
+    string_octets,
     through,
     unknown_components,
     settled_bits,
@@ -381,6 +389,9 @@ def _encode_primitive(kind: Primitive, value, rules: OerRules) -> bytes:
     if universal == Universal.NULL:  # §15
         require_null(value, kind.name)
         return b""
+
+    if isinstance(value, Contained):  # a string's contents (X.682 11.4)
+        value = string_octets(kind, value, _CARRIERS[rules])
 
     if universal == Universal.OCTET_STRING:  # §14
         if not isinstance(value, (bytes, bytearray)):
@@ -703,15 +714,15 @@ def _decode_bitstring(kind: Primitive, data: bytes, offset: int, rules: OerRules
 # --- §16 / §18 SEQUENCE and SET ---------------------------------------------------------
 
 
-def _supplied(comp: Component, value: dict) -> bool:
+def _supplied(comp: Component, value: dict, rule: Carrier) -> bool:
     """Whether a component's encoding is present. §31.9's DEFAULT rule applies on both rule
     sets here, as it always has on this rail's encoder (COER out); a version bracket is
     present when any of its members is (X.696 16.5, as X.691 19.9 says it for PER)."""
     if comp.group is not None:
-        return any(_supplied(member, value) for member in comp.group)
+        return any(_supplied(member, value, rule) for member in comp.group)
     if comp.name not in value:
         return False
-    return not holds_default(comp, value[comp.name])
+    return not holds_default(comp, value[comp.name], rule)
 
 
 def _bits_to_octets(bits: list[int]) -> bytes:
@@ -721,20 +732,12 @@ def _bits_to_octets(bits: list[int]) -> bytes:
     )
 
 
-def _addition_value(comp: Component, value: dict, rules: OerRules = OerRules.CANONICAL):
+def _addition_value(comp: Component, value: dict):
     # A version bracket's members live FLAT in the parent value (as on the PER rail), and the
     # bracket is encoded as a SEQUENCE of them; a plain addition is its own value.
     if comp.group is not None:
         return {m.name: value[m.name] for m in comp.group if m.name in value}
-    return _open_octets(comp, value, rules)
-
-
-def _open_octets(comp: Component, value: dict, rules: OerRules):
-    """A component's value as OER carries it: an open type's `Contained` value encoded as the
-    type its table selects, under OER's own rules (X.696 30)."""
-    return open_type_octets(
-        comp, value, value[comp.name], lambda kind, inner: encode_value(kind, inner, rules=rules)
-    )
+    return value[comp.name]
 
 
 def _decode_whole(kind, octets: bytes, rules: OerRules):
@@ -761,11 +764,14 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     unknown = unknown_components(flat_components(root + additions), value)
     if unknown:
         raise Asn1Error(f"{kind.name}: unknown component(s) {unknown}")
-    violation = additions_violation(kind, value)
+    rule = _CARRIERS[rules]
+    value = placed(kind, value, rule)
+    violation = additions_violation(kind, value, rule=rule)
     if violation:
         raise Asn1Error(violation)
 
-    present_additions = [c for c in additions if _supplied(c, value)]
+    flags = [1 if _supplied(comp, value, rule) else 0 for comp in additions]
+    present_additions = [comp for comp, here in zip(additions, flags) if here]
     if present_additions and not kind.extensible:  # pragma: no cover - the lowering guards it
         raise Asn1Error(f"{kind.name}: extension additions on a non-extensible type")
 
@@ -781,11 +787,11 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
             continue
         if comp.optional or comp.has_default:  # §16.2.3: one bit per OPTIONAL/DEFAULT root
             # §31.9: a DEFAULT component is encoded as ABSENT when it equals its default.
-            here = _supplied(comp, value)
+            here = _supplied(comp, value, rule)
             bits.append(1 if here else 0)
             if not here:
                 continue
-        body += encode_value(comp.type, _open_octets(comp, value, rules), rules=rules)
+        body += encode_value(comp.type, value[comp.name], rules=rules)
 
     # §16.2.4: no bits, no preamble; otherwise zero-padded to whole octets.
     out = (_bits_to_octets(bits) if bits else b"") + bytes(body)
@@ -795,11 +801,10 @@ def _encode_fields(kind, value: dict, rules: OerRules) -> bytes:
     # (§16.4.1: a length determinant over the initial octet and the bitmap, the initial octet
     # counting the unused trailing bits). It has one bit per addition IN THE TYPE, so a
     # decoder of an older version knows how many open types follow.
-    flags = [1 if _supplied(c, value) else 0 for c in additions]
     bitmap = _bits_to_octets(flags)
     out += encode_length(1 + len(bitmap)) + bytes([(-len(flags)) % 8]) + bitmap
     for comp in present_additions:  # §16.5: each present addition as an open type (§30)
-        inner = encode_value(comp.type, _addition_value(comp, value, rules), rules=rules)
+        inner = encode_value(comp.type, _addition_value(comp, value), rules=rules)
         out += encode_length(len(inner)) + inner
     return out
 
@@ -814,6 +819,28 @@ def _decode_open_type(data: bytes, offset: int, what: str, rules: OerRules) -> t
 
 
 def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dict, int]:
+    rule = _CARRIERS[rules]
+    there: dict[str, bytes] | None = {} if rules is OerRules.CANONICAL else None
+    out, cursor, later = _decode_components(kind, data, offset, rules, there)
+    violation = additions_violation(kind, out, later, rule)
+    if violation:
+        raise Asn1Error(violation, cursor)
+    # §31.9: under CANONICAL-OER "each component that is marked DEFAULT shall be encoded as absent if
+    # its value is identical to the default value". The encoder has always obeyed it; the decoder did
+    # not, so `80 01 01 01 07` and `00 01 07` both decoded to the same abstract value under the
+    # CANONICAL rules. A canonical encoding that admits two spellings of one value is not canonical,
+    # and BCIR digests these octets. BASIC-OER keeps accepting it -- §31 is a clause-31 restriction,
+    # not a clause-16 one.
+    return opened(kind, out, rule, there, offset), cursor
+
+
+def _decode_components(
+    kind, data: bytes, offset: int, rules: OerRules, there: dict[str, bytes] | None
+) -> tuple[dict, int, bool]:
+    """The components of a SEQUENCE or SET, or the members of a version bracket, which is a SEQUENCE of
+    them (§16.5): the octets of an open type as they are, for the components around it say what they are.
+    Whether a later version's addition was there comes last. `there`, under CANONICAL-OER, is given the
+    encoding of each component with a DEFAULT that was."""
     root, additions = split_root(kind)
     optional = [c for c in root if c.optional or c.has_default]
     width_bits = len(optional) + (1 if kind.extensible else 0)
@@ -841,21 +868,10 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
     out: dict[str, object] = {}
     for comp in root:
         if flags[comp.name]:
+            start = cursor
             out[comp.name], cursor = _decode_value(comp.type, data, cursor, rules)
-            # §31.9: under CANONICAL-OER "each component that is marked DEFAULT shall be
-            # encoded as absent if its value is identical to the default value". The encoder
-            # has always obeyed it; the decoder did not, so `80 01 01 01 07` and `00 01 07`
-            # both decoded to the same abstract value under the CANONICAL rules. A canonical
-            # encoding that admits two spellings of one value is not canonical, and BCIR
-            # digests these octets. BASIC-OER keeps accepting it -- §31 is a clause-31
-            # restriction, not a clause-16 one.
-            if rules is OerRules.CANONICAL and holds_default(comp, out[comp.name]):
-                raise Asn1Error(
-                    f"{kind.name}: component {comp.name!r} is present and equal to its "
-                    f"DEFAULT {comp.default!r}; CANONICAL-OER encodes it as absent "
-                    f"(X.696 31.9)",
-                    offset,
-                )
+            if there is not None and comp.has_default:
+                there[comp.name] = data[start:cursor]
         elif comp.has_default:
             out[comp.name] = comp.default  # absent MEANS the default
 
@@ -893,45 +909,39 @@ def _decode_fields(kind, data: bytes, offset: int, rules: OerRules) -> tuple[dic
                 later = True
                 continue
             comp = additions[index]
-            item, used = _decode_value(comp.type, octets, 0, rules)
+            if comp.group is not None:
+                members, used, _later = _decode_components(comp.type, octets, 0, rules, there)
+            else:
+                item, used = _decode_value(comp.type, octets, 0, rules)
+                members = {comp.name: item}
             if used != len(octets):
                 raise Asn1Error(
                     f"{kind.name}: {len(octets) - used} octet(s) after addition "
                     f"{comp.name!r} inside its open type (X.696 16.5)",
                     cursor,
                 )
-            # §31.9 holds for an addition exactly as for a root component (checked above):
-            # the encoder leaves out one equal to its DEFAULT, and a version bracket whose
-            # members are all absent or at their defaults (`_supplied`, X.696 16.5), so sent
-            # anyway either is the second spelling of the value without it. The encoder's own
-            # predicate decides, so the two cannot disagree about what is present.
-            if rules is OerRules.CANONICAL and not _supplied(
-                comp, item if comp.group is not None else {comp.name: item}
+            if there is None:
+                pass
+            elif comp.group is None:
+                if comp.has_default:
+                    there[comp.name] = octets
+            elif not any(
+                member.name in there or (member.name in members and not member.has_default)
+                for member in comp.group
             ):
+                # The encoder leaves out a version bracket whose members are all absent or at their
+                # DEFAULTs (`_supplied`), so one sent with none of them is a second spelling of the
+                # value without it. A member sent at its DEFAULT is refused with the root's (`opened`).
                 raise Asn1Error(
-                    (
-                        f"{kind.name}: addition {comp.name!r} is present and equal to its "
-                        f"DEFAULT {comp.default!r}"
-                        if comp.group is None
-                        else f"{kind.name}: version bracket "
-                        f"[[{', '.join(m.name for m in comp.group)}]] is present with every "
-                        f"member absent or at its DEFAULT"
-                    )
-                    + "; CANONICAL-OER encodes it as absent (X.696 16.5, 31.9)",
+                    f"{kind.name}: version bracket [[{', '.join(m.name for m in comp.group)}]] is "
+                    f"present with every member absent or at its DEFAULT; CANONICAL-OER encodes it "
+                    f"as absent (X.696 16.5, 31.9)",
                     cursor,
                 )
-            if comp.group is not None:
-                out.update(item)  # a version bracket's members are flat
-            else:
-                out[comp.name] = item
+            out.update(members)  # a version bracket's are flat
     for name, default in addition_defaults(additions):
         out.setdefault(name, default)
-    violation = additions_violation(kind, out, later)
-    if violation:
-        raise Asn1Error(violation, cursor)
-    for comp in flat_components(root + additions):  # X.682 10.19 under OER's own rules
-        resolve_open_type(comp, out, lambda kind, octets: _decode_whole(kind, octets, rules))
-    return out, cursor
+    return out, cursor, later
 
 
 # --- §20 CHOICE -------------------------------------------------------------------------
@@ -1023,7 +1033,7 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         return _encode_primitive(kind, value, rules)
 
     if isinstance(kind, (SequenceOf, SetOf)):  # §17 / §19
-        items = list(value)
+        items = require_items(kind, value)
         encoded = [encode_value(kind.element, item, rules=rules) for item in items]
         if isinstance(kind, SetOf) and rules is OerRules.CANONICAL:
             # §31.8: ascending order as octet strings, the shorter zero-padded for the
@@ -1036,18 +1046,16 @@ def encode_value(kind: Asn1Type, value, *, rules: OerRules = OerRules.CANONICAL)
         return encode_length(len(count)) + count + b"".join(encoded)
 
     if isinstance(kind, (Sequence, Set)):  # §16 / §18, and §25, §26 and §28's three (`pdv`)
-        if not isinstance(value, dict):
-            raise Asn1Error(f"{kind.name}: expected a dict, got {type(value).__name__}")
-        return _encode_fields(kind, value, rules)
+        return _encode_fields(kind, require_components(kind, value), rules)
 
     if isinstance(kind, OpenType):  # §30
         # An open type is a length determinant then the contained value's encoding. The
         # contained TYPE is unknown here by definition, so the octets pass through
         # unchanged rather than being re-encoded -- re-encoding would require knowing the
-        # type, and guessing it is the one thing an open type forbids.
-        if not isinstance(value, (bytes, bytearray)):
-            raise Asn1Error(f"{kind.name}: an open type value must be bytes")
-        return encode_length(len(value)) + bytes(value)
+        # type, and guessing it is the one thing an open type forbids. A `Contained` value's type
+        # is the one its table tells.
+        octets = open_octets(kind, value, _CARRIERS[rules])
+        return encode_length(len(octets)) + octets
 
     if isinstance(kind, Choice):  # §20
         chosen, payload = choice_parts(kind, value)
@@ -1075,7 +1083,38 @@ def decode_value(
     Pass `rules=OerRules.CANONICAL` at a trust boundary that stores or digests what it
     receives, since otherwise a peer picks the digest by picking a spelling.
     """
-    return one_message(_decode_value, kind, data, offset, rules)
+
+    def message():
+        value, end = _decode_value(kind, data, offset, rules)
+        return finished(kind, value, _CARRIERS[rules]), end
+
+    return one_message(message)
+
+
+def _as_carrier(rules: OerRules) -> Carrier:
+    def encode(kind, value) -> bytes:
+        return encode_value(kind, value, rules=rules)
+
+    def decode(kind, octets: bytes):
+        return in_message(_decode_whole, kind, octets, rules)
+
+    omits = "CANONICAL-OER encodes it as absent (X.696 31.9)" if rules is OerRules.CANONICAL else ""
+    return Carrier(f"{rules.name}-OER", encode, decode, omits=omits)
+
+
+#: How each rule has one value inside another's encoding: an open type's (§30), and what a string
+#: contains.
+_CARRIERS = {rules: _as_carrier(rules) for rules in OerRules}
+#: The two by their object identifiers, as ENCODED BY names one (X.682 11.6).
+CARRIERS = {
+    BASIC_OER_OID: _CARRIERS[OerRules.BASIC],
+    CANONICAL_OER_OID: _CARRIERS[OerRules.CANONICAL],
+}
+
+
+def carrier(rules: OerRules) -> Carrier:
+    """How this rule has one value inside another's encoding (`_CARRIERS`)."""
+    return _CARRIERS[rules]
 
 
 def _decode_value(kind: Asn1Type, data: bytes, offset: int, rules: OerRules) -> tuple[object, int]:

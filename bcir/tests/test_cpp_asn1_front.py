@@ -41,8 +41,10 @@ from bcir.tests import asn1_lower_fixtures as lf
 from bcir.tests import (
     asn1_x680_rules,
     asn1_x681_rules,
+    asn1_x682_rules,
     asn1_x683_rules,
     test_asn1_x681,
+    test_asn1_x682,
     test_asn1_x683,
 )
 from bcir.tests.handoff_fixtures import cxx_compiler
@@ -172,6 +174,23 @@ def test_the_cpp_front_end_reads_each_construct_as_the_oracle_does():
         cases += [module for _, modules in asn1_x681_rules.SETS for module in modules]
         seen = _parity(exe, tmp, cases)
         assert seen.get(_OK, 0) >= 500 and seen.get(_SYNTAX, 0) >= 190, seen
+
+
+def test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build()
+        if exe is None:
+            return
+        sets = [*asn1_x682_rules.SETS, *asn1_x682_rules.NO_SETS]
+        cases = asn1_x682_rules.modules() + test_asn1_x682.worked()
+        cases += [module for _, modules, *_ in sets for module in modules]
+        cases += [("r", gen.text) for gen in lf.relation_modules(500, 28)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 400 and seen.get(_SYNTAX, 0) >= 200, seen
+        rng = random.Random(29)
+        cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 200, seen
 
 
 def test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does():

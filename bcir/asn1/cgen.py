@@ -73,6 +73,7 @@ this module's ECN backend, `cgen_ecn.py`, over `runtime/c/bcir_ecn.c`.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from dataclasses import dataclass, field
@@ -163,6 +164,56 @@ UPER = "uper"
 APER = "aper"
 
 
+def _carrier(rule):
+    """How `rule` has one value inside another's encoding (`schema.Carrier`)."""
+    from . import oer, per, schema
+
+    if rule == COER:
+        return oer.carrier(oer.OerRules.CANONICAL)
+    if rule in (UPER, APER):
+        aligned = per.PerVariant.ALIGNED if rule == APER else per.PerVariant.UNALIGNED
+        return per.carrier(aligned, per.PerRules.CANONICAL)
+    return schema.DER
+
+
+def _default_sym(m: "CMember", rule) -> str:
+    """The constant that `rule` has the DEFAULT of `m` in."""
+    return m.default_sym if m.default_in is None else f"{m.default_sym}_{_rule_name(rule)}"
+
+
+def _default_value(m: "CMember", rule):
+    """The DEFAULT of `m` as `rule` has it: an open type in it holds the octets of the rule that the
+    whole is written by (X.691 11.2, X.696 30), and the schema's are DER."""
+    if m.default_in is None:
+        return m.default_value
+    if rule is None:
+        raise Asn1Error(
+            f"cgen: the DEFAULT of {m.name} has an open type in it, whose octets are each rule's own: "
+            f"name the rule"
+        )
+    from .schema import default_by
+
+    try:
+        return default_by(m.default_in, m.comp, _carrier(rule))
+    except Asn1Error as untold:
+        raise Asn1Error(
+            f"cgen: the DEFAULT of {m.name} has an open type in it, and nothing tells which of its "
+            f"values that is, for {_rule_name(rule)} to have octets of its own for"
+        ) from untold
+
+
+def _leaves_open(k: "CType", value) -> bool:
+    """Whether a value of `k` leaves out a component whose DEFAULT has an open type in it."""
+    if k.kind == "seq":
+        return any(
+            _leaves_open(m.kind, value[m.name]) if m.name in value else m.default_in is not None
+            for m in k.members
+        )
+    if k.kind == "choice":
+        return any(m.name == value[0] and _leaves_open(m.kind, value[1]) for m in k.members)
+    return k.kind == "seqof" and any(_leaves_open(k.element.kind, item) for item in value)
+
+
 def _rule_name(rule) -> str:
     if rule in (COER, UPER, APER, "der"):  # "der": cgen_der.DER, X.690's DER out and BER in
         return rule
@@ -192,6 +243,9 @@ class CMember:
     default: bool = False
     default_value: object = None
     default_sym: str = ""
+    #: The SEQUENCE or SET it is in, where its DEFAULT has an open type in it: then each rule has a
+    #: constant of its own (`_default_value`).
+    default_in: object = None
     #: A SEQUENCE's extension addition: its slot in the presence bitmap (X.696 16.4, X.691 19.7).
     #: A version bracket's members share one slot and sit flat in the struct, as in the oracle's
     #: value; each is held as OPTIONAL is (`has_`), its DEFAULT as a root DEFAULT is.
@@ -386,7 +440,7 @@ class CModel:
                         m.in_group = group is not None
                         m.mandatory = not (g.optional or g.has_default)
                         if g.has_default:
-                            self._default(m, g, f"{hint}.{g.name}")
+                            self._default(m, g, f"{hint}.{g.name}", kind)
                         else:
                             m.optional = True  # an older version's encoding leaves it out
                         c.members.append(m)
@@ -394,7 +448,7 @@ class CModel:
                     continue
                 m = self._member(comp, f"{c.cname}_{comp.name}")
                 if comp.has_default:
-                    self._default(m, comp, f"{hint}.{comp.name}")
+                    self._default(m, comp, f"{hint}.{comp.name}", kind)
                 c.members.append(m)
             self._contained(c)
             return c
@@ -435,30 +489,71 @@ class CModel:
             f"cgen: {hint} is a {type(kind).__name__}, which this compiler does not translate"
         )
 
-    def _default(self, m: CMember, comp, where: str) -> None:
-        """A DEFAULT member: held always, its default a C constant the encoder compares with
-        (absent when equal, X.696 31.9 and X.691 19.5's canonical rule) and the decoder fills
+    def _default(self, m: CMember, comp, where: str, holder) -> None:
+        """A DEFAULT member of `holder`: held always, its default a C constant the encoder compares
+        with (absent when equal, X.696 31.9 and X.691 19.5's canonical rule) and the decoder fills
         in (and refuses as a second spelling when present and equal)."""
+        from .schema import has_open_default, waits
+
         if m.pointer or m.kind.kind == "null":
             raise Asn1Error(
                 f"cgen: {where} has a DEFAULT of a {'recursive' if m.pointer else 'NULL'} type, "
                 f"which this compiler does not build"
             )
+        if waits(comp.type):
+            raise Asn1Error(
+                f"cgen: {where} has a DEFAULT with an open type whose type a component beside it "
+                f"tells, which this compiler does not build"
+            )
         m.default = True
         m.default_value = comp.default
+        if has_open_default(holder, comp) or _leaves_open(m.kind, comp.default):
+            m.default_in = holder
         m.default_sym = f"{self.prefix}dflt_{len(self._defaults)}"
         self._defaults.append(m)
 
+    @property
+    def open_defaults(self) -> bool:
+        """Whether a DEFAULT has an open type in it, so that what a member at its DEFAULT holds is
+        another value by each rule."""
+        return any(m.default_in is not None for m in self._defaults)
+
+    @functools.cached_property
+    def counts_later(self) -> bool:
+        """Whether a decoder has to know, of a component that has its DEFAULT, that it passed over an
+        addition of a later version in it (`_Emitter._dec_default`)."""
+        return any(map(self.passes_over, self._defaults))
+
+    @staticmethod
+    def passes_over(m: CMember) -> bool:
+        """Whether a decoder may pass over an addition of a later version in a value of `m`: an
+        extensible SEQUENCE or SET is in it, or in what an open type in it contains."""
+        seen: set[int] = set()
+        todo = [m]
+        while todo:
+            m = todo.pop()
+            todo += [CMember(m.name, t) for t in m.contained if t is not None]
+            c = m.kind
+            if id(c) in seen:
+                continue
+            seen.add(id(c))
+            if c.kind == "seq" and c.extensible:
+                return True
+            todo += c.members
+            if c.element is not None:
+                todo.append(c.element)
+        return False
+
     def _contained(self, c: CType) -> None:
-        """X.682 10.19 in C, as the oracle resolves it (`schema.resolve_open_type`): a root open
-        type component whose table selects its type from the values of sibling components. Each
-        governing path's last name must be a root INTEGER sibling, mandatory or OPTIONAL (a
-        DEFAULT one, an addition, an ENUMERATED or a non-integer column is left as the octets it
-        carries); a key resolves where exactly one row matches it and that row holds the type
-        field (X.682 10.21), as `OpenType.resolve` decides. A row's type is decoded from the
-        octets after the whole SEQUENCE is read, and an encoder given `<field>_sel` encodes the
-        selected value as the open type (X.691 11.2, X.696 30)."""
-        from .schema import OpenType, Reference, resolve
+        """X.682 10.19 in C, as the oracle resolves it (`schema.opened`): a root open type
+        component whose table selects its type from the values of sibling components. Each at-notation
+        must name a root INTEGER sibling, mandatory or OPTIONAL (one that leads down into a component
+        or up out of the SEQUENCE, a DEFAULT one, an addition, an ENUMERATED or a non-integer column
+        is left as the octets it carries); a key resolves where the rows it matches have one type
+        (X.682 10.21), as `schema.told_type` decides. A row's type is decoded from the octets
+        after the whole SEQUENCE is read, and an encoder given `<field>_sel` encodes the selected
+        value as the open type (X.691 11.2, X.696 30)."""
+        from .schema import OpenType, Reference, _one_type, resolve
 
         by_name = {m.name: m for m in c.members}
         fields = {m.field for m in c.members}
@@ -474,8 +569,9 @@ class CModel:
             if {f"{m.field}_sel", f"{m.field}_val"} & fields:
                 continue  # a sibling already spells the companion's name
             governing = []
-            for path in kind.governing:
-                g = by_name.get(path[-1])
+            for at, path in enumerate(kind.governing):
+                here = len(path) == 1 and not (kind.governing_levels and kind.governing_levels[at])
+                g = by_name.get(path[0]) if here else None
                 if (
                     g is None
                     or g is m
@@ -502,9 +598,9 @@ class CModel:
                     matches.setdefault(tuple(key), []).append(row)
             sels: dict[int, int] = {}
             for key, rows in matches.items():
-                held = rows[0].get(kind.field) if len(rows) == 1 else None
+                held = _one_type(rows, kind.field)
                 if held is None:
-                    continue  # no row, two rows, or a row without the type: unresolved
+                    continue  # rows of several types, or without one: unresolved
                 t = self._contained_type(held, f"{c.cname}_{m.field}_row")
                 ident = id(t) if t is not None else 0
                 if ident not in sels:
@@ -2022,7 +2118,7 @@ class _Emitter:
                 )
                 out.append(
                     f"int {pub_d}(const uint8_t *in, size_t len, {T} *v, {self.P}arena *a) {{\n"
-                    f"  {self.R} r;\n  int st;\n  r.p = in; r.end = in + len;\n"
+                    f"  {self.R} r;\n  int st;\n  r.p = in; r.end = in + len;{self._none_later('r')}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"  return r.p == r.end ? P_OK : P_E_MALFORMED; /* nothing may follow */\n}}\n"
                 )
@@ -2039,7 +2135,8 @@ class _Emitter:
                     f"int {pub_d}(const uint8_t *in, size_t len, {T} *v, {self.P}arena *a) {{\n"
                     f"  {self.R} r;\n  int st;\n  size_t used;\n"
                     f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
-                    f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;\n"
+                    f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;"
+                    f"{self._none_later('r')}\n"
                     f"  st = {dec}(&r, v, a, 0u);\n  if (st != P_OK) return st;\n"
                     f"  /* 11.1: the encoding is the value's bits padded with ZERO bits to an\n"
                     f"   * octet -- one octet when the value has no bits -- and nothing more. */\n"
@@ -2137,7 +2234,7 @@ class _Emitter:
         if self.byte:
             return (
                 f"{signature} {{\n  {self.R} r;\n  int st;\n{locals_}"
-                f"  r.p = in; r.end = in + len;\n"
+                f"  r.p = in; r.end = in + len;{self._none_later('r')}\n"
                 f"  st = {call};\n  if (st != P_OK) return st;\n"
                 f"  if (r.p != r.end) return P_E_MALFORMED; /* nothing may follow */\n"
                 f"{done}  return P_OK;\n}}\n"
@@ -2145,7 +2242,7 @@ class _Emitter:
         return (
             f"{signature} {{\n  {self.R} r;\n  int st;\n  size_t used;\n{locals_}"
             f"  if (len > SIZE_MAX / 8u) return P_E_LIMIT;\n"
-            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;\n"
+            f"  r.base = in; r.pos = 0; r.len = 8u * len; r.nbytes = len;{self._none_later('r')}\n"
             f"  st = {call};\n  if (st != P_OK) return st;\n"
             f"  used = r.pos == 0u ? 8u : (r.pos + 7u) & ~(size_t)7u;\n"
             f"  if (used != r.len) return P_E_MALFORMED;\n"
@@ -2228,7 +2325,7 @@ class _Emitter:
         """The C test that member `m` is in the encoding: OPTIONAL by its flag, DEFAULT when
         it differs from its default (X.696 31.9, X.691 19.5), any other always."""
         if m.default:
-            return f"!({_default_eq(self.m, m, f'{base}{m.field}')})"
+            return f"!({_default_eq(self, m, f'{base}{m.field}')})"
         if m.optional:
             return f"{base}has_{m.field}"
         return "1"
@@ -2370,14 +2467,9 @@ class _Emitter:
         out = []
         if not slot[0].in_group:
             m = slot[0]
-            out.append(self._dec_member(m, f"v->{m.field}"))
             if m.default:
-                out.append(
-                    f"  if ({_default_eq(self.m, m, f'v->{m.field}')}) return P_E_MALFORMED;\n"
-                )
-            else:
-                out.append(f"  v->has_{m.field} = 1u;\n")
-            return "".join(out)
+                return self._dec_default(m)
+            return self._dec_member(m, f"v->{m.field}") + f"  v->has_{m.field} = 1u;\n"
         out += [f"  uint8_t d_{m.field} = 0u;\n" for m in slot if m.default]
         targets = [
             f"d_{m.field}" if m.default else f"v->has_{m.field}" for m in slot if not m.mandatory
@@ -2385,21 +2477,38 @@ class _Emitter:
         if targets:
             out.append(self._get_bits(targets))
         for m in slot:
+            if m.default:
+                out.append(self._dec_defaulted(m))
+                continue
             code = self._dec_member(m, f"v->{m.field}")
             if m.mandatory:
                 out.append(code + f"  v->has_{m.field} = 1u;\n")
-            elif m.default:
-                eq = _default_eq(self.m, m, f"v->{m.field}")
-                out.append(
-                    f"  if (d_{m.field}) {{\n{_indent(code)}"
-                    f"    if ({eq}) return P_E_MALFORMED;\n"
-                    f"  }} else {{\n    v->{m.field} = {m.default_sym};\n  }}\n"
-                )
             else:
                 out.append(f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n")
-        supplied = " || ".join(f"({self._present(m)})" for m in slot)
-        out.append(f"  if (!({supplied})) return P_E_MALFORMED;\n")
+        if len(targets) == len(slot):  # none is mandatory: one is there, and is not at its DEFAULT
+            out.append(f"  if (!({' || '.join(targets)})) return P_E_MALFORMED;\n")
         return "".join(out)
+
+    def _dec_default(self, m: CMember) -> str:
+        """The component `m` that is there, decoded, and refused with its DEFAULT, which a canonical
+        encoding leaves out: X.696 31.9, X.691 19.5. One in which an addition of a later version was
+        passed over has more than what is left of it, whether that is the DEFAULT or not, as the oracle
+        sees by its octets (`schema.opened`)."""
+        code, eq = self._dec_member(m, f"v->{m.field}"), _default_eq(self, m, f"v->{m.field}")
+        if not self.m.passes_over(m):
+            return code + f"  if ({eq}) return P_E_MALFORMED;\n"
+        before = self.t()
+        return (
+            f"  {{\n    const size_t {before} = rin->later;\n{_indent(code)}"
+            f"    if (rin->later == {before} && ({eq})) return P_E_MALFORMED;\n  }}\n"
+        )
+
+    def _dec_defaulted(self, m: CMember) -> str:
+        """The DEFAULT component `m`, there or not as the flag `d_` that was read says."""
+        return (
+            f"  if (d_{m.field}) {{\n{_indent(self._dec_default(m))}"
+            f"  }} else {{\n    v->{m.field} = {_default_sym(m, self.rule)};\n  }}\n"
+        )
 
     def _enc_seq(self, c: CType) -> str:
         out = []
@@ -2584,18 +2693,29 @@ class _Emitter:
         t = self.t()
         if self.rule == COER:
             return (
-                f"{self.R} {t};\n{t}.p = r->p; {t}.end = r->p + {length};\n"
+                f"{self.R} {t};\n{t}.p = r->p; {t}.end = r->p + {length};{self._none_later(t)}\n"
                 f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
-                f"if ({t}.p != {t}.end) return P_E_MALFORMED;\n"
+                f"if ({t}.p != {t}.end) return P_E_MALFORMED;\n" + self._later_too(t)
             )
         b, n = self.t(), self.t()
         return (
             f"const uint8_t *{b} = NULL;\nsize_t {n} = 0u;\n{self.R} {t};\n"
             + self._octets_get(b, n)
-            + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\n"
+            + f"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};"
+            f"{self._none_later(t)}\n"
             f"st = {helper}(&{t}, v, a, depth);\nif (st != P_OK) return st;\n"
-            f"st = P_complete(&{t});\nif (st != P_OK) return st;\n"
+            f"st = P_complete(&{t});\nif (st != P_OK) return st;\n" + self._later_too(t)
         )
+
+    def _none_later(self, reader: str) -> str:
+        """`reader` begins: it has passed over no addition of a later version. The count is there only in
+        a file whose codecs ask for it (`CModel.counts_later`), and is the caller's reader's: a decoder
+        writes it through `rin`, so that the local copy of the cursor stays the cursor alone."""
+        return f" {reader}.later = 0u;" if self.m.counts_later else ""
+
+    def _later_too(self, reader: str) -> str:
+        """What the open type's `reader` passed over, the one around it has passed over."""
+        return f"rin->later += {reader}.later;\n" if self.m.counts_later else ""
 
     def _dec_seq(self, c: CType) -> str:
         out = []
@@ -2619,7 +2739,7 @@ class _Emitter:
         for slot in slots:
             for m in slot:
                 out.append(
-                    f"  v->{m.field} = {m.default_sym};\n"
+                    f"  v->{m.field} = {_default_sym(m, self.rule)};\n"
                     if m.default
                     else f"  v->has_{m.field} = 0u;\n"
                 )
@@ -2627,19 +2747,10 @@ class _Emitter:
             out.append(self._get_bits(targets))
 
         def code_of(m: CMember) -> str:
-            code = self._dec_member(m, f"v->{m.field}")
-            if m.optional:
-                return f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n"
             if m.default:
-                # Present and equal is the second spelling a canonical encoding never writes
-                # (X.696 31.9, X.691 19.5), refused as the oracle refuses it; absent is the value.
-                eq = _default_eq(self.m, m, f"v->{m.field}")
-                return (
-                    f"  if (d_{m.field}) {{\n{_indent(code)}"
-                    f"    if ({eq}) return P_E_MALFORMED;\n"
-                    f"  }} else {{\n    v->{m.field} = {m.default_sym};\n  }}\n"
-                )
-            return code
+                return self._dec_defaulted(m)
+            code = self._dec_member(m, f"v->{m.field}")
+            return f"  if (v->has_{m.field}) {{\n{_indent(code)}  }}\n" if m.optional else code
 
         out += self._with_runs(root, code_of, "dec")
         if c.extensible:
@@ -2661,7 +2772,7 @@ class _Emitter:
         the arena. Octets the selected type does not decode -- malformed, truncated, or past a
         limit of this codec (the depth, the arena, a length or an extension it does not carry) --
         leave it unresolved (`_sel` 0) and the arena as it was, as the oracle leaves octets its
-        decoder raises on (`schema.resolve_open_type`); the octets are the value either way."""
+        decoder raises on (`schema.opened`); the octets are the value either way."""
         f = m.field
         cases = []
         for key, sel in m.keys:
@@ -2697,12 +2808,15 @@ class _Emitter:
         T = f"{self.P}{t.cname}"
         x, r, cs, mark = self.t(), self.t(), self.t(), self.t()
         if self.rule == COER:
-            cursor = f"{self.R} {r};\n{r}.p = {octets}.p; {r}.end = {octets}.p + {octets}.n;\n"
+            cursor = (
+                f"{self.R} {r};\n{r}.p = {octets}.p; {r}.end = {octets}.p + {octets}.n;"
+                f"{self._none_later(r)}\n"
+            )
             whole = f"if ({cs} == P_OK && {r}.p != {r}.end) {cs} = P_E_MALFORMED;\n"
         else:
             cursor = (
                 f"{self.R} {r};\n{r}.base = {octets}.p; {r}.pos = 0u; {r}.len = 8u * {octets}.n; "
-                f"{r}.nbytes = {octets}.n;\n"
+                f"{r}.nbytes = {octets}.n;{self._none_later(r)}\n"
             )
             whole = f"if ({cs} == P_OK) {cs} = P_complete(&{r});\n"
         return (
@@ -2713,7 +2827,9 @@ class _Emitter:
                 cursor
                 + f"int {cs} = {self.fn('dec', t)}(&{r}, {x}, a, depth + 1u);\n"
                 + whole
-                + f"if ({cs} == P_OK) {{\n  v->{f}_sel = {sel}u;\n  v->{f}_val.{t.cname} = {x};\n}}"
+                + f"if ({cs} == P_OK) {{\n  v->{f}_sel = {sel}u;\n  v->{f}_val.{t.cname} = {x};\n"
+                + _indent(self._later_too(r))
+                + "}"
                 f" else {{\n  a->used = {mark}; /* nothing the attempt allocated is held */\n}}\n"
             )
             + "}\n"
@@ -2757,7 +2873,9 @@ class _Emitter:
         told = self._passes_later(c)
         if told:
             out.append("unsigned x_later = 0u;\n")
-        later = "x_later = 1u; " if told else ""
+        passed = "x_later = 1u; " if told else ""
+        if self.m.counts_later:
+            passed += "rin->later++; "
         cases = []
         for i, slot in enumerate(slots):
             helper = self._helper("dec", c, f"x{i}", self._dec_slot(c, slot))
@@ -2788,7 +2906,7 @@ class _Emitter:
                     + "  } break;\n"
                 )
             out.append(
-                f"  default: {later}break; /* an addition a newer version added: skipped */\n  }}\n"
+                f"  default: {passed}break; /* an addition a newer version added: skipped */\n  }}\n"
                 "  r->p += x_ol;\n}\n"
             )
         else:
@@ -2812,7 +2930,7 @@ class _Emitter:
                 )
             out.append(
                 "  default: /* a newer version's addition: skipped */\n"
-                f"    st = P_skip_frag(r);\n    if (st != P_OK) return st;\n    {later}break;\n"
+                f"    st = P_skip_frag(r);\n    if (st != P_OK) return st;\n    {passed}break;\n"
                 "  }\n}\n"
             )
         out.append("if (!x_any) return P_E_MALFORMED;\n")
@@ -4996,11 +5114,12 @@ def _check_sink(c: CType, name: str, sink: str) -> None:
         )
 
 
-def _default_eq(model: "CModel", m: CMember, lv: str) -> str:
+def _default_eq(emitter: "_Emitter", m: CMember, lv: str) -> str:
     """The C condition that member `lv` equals its DEFAULT: by value, a BOOLEAN by its truth."""
+    default = _default_sym(m, emitter.rule)
     if m.kind.kind == "bool":
-        return f"(({lv}) != 0u) == (({m.default_sym}) != 0u)"
-    return _eq_member(model, m, lv, m.default_sym)
+        return f"(({lv}) != 0u) == (({default}) != 0u)"
+    return _eq_member(emitter.m, m, lv, default)
 
 
 def _oid_check(k: CType, lv: str, status: str) -> str:
@@ -5292,6 +5411,8 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
         if c.kind == "seq":
             for m in c.members:
                 cond = _eq_member(model, m, f"x->{m.field}", f"y->{m.field}")
+                if m.keys:
+                    cond = _eq_contained(model, m, cond)
                 if m.optional:
                     body.append(f"  if (x->has_{m.field} != y->has_{m.field}) return 0;\n")
                     if cond:
@@ -5327,6 +5448,26 @@ def _eq_functions(model: CModel, only=None, static: bool = False) -> str:
     return "".join(out)
 
 
+def _eq_contained(model: CModel, m: CMember, octets: str) -> str:
+    """Whether two open types are equal: by the values they contain where both name them (`_sel`),
+    which an encoder writes in place of the octets, and else by the octets."""
+    x, y = f"x->{m.field}", f"y->{m.field}"
+    each = []
+    for sel, t in enumerate(m.contained, 1):
+        if t is None:
+            each.append(f"{x}_sel == {sel}u")
+            continue
+        a, b = (f"{side}_val.{t.cname}" for side in (x, y))
+        each.append(
+            f"({x}_sel == {sel}u && {a} != NULL && {b} != NULL && "
+            f"{model.prefix}eq_{t.cname}({a}, {b}))"
+        )
+    return (
+        f"({x}_sel != 0u && {y}_sel != 0u) ? {x}_sel == {y}_sel && ({' || '.join(each)}) : "
+        f"({octets})"
+    )
+
+
 def _member_ctype(model: CModel, m: CMember) -> str:
     """Member `m`'s C type as a declaration spells it (the emitter's `_ctype_decl`)."""
     k = m.kind
@@ -5348,13 +5489,17 @@ def _struct_closure(k: CType, out: dict) -> None:
     out[id(k)] = k
     for m in k.members:
         _struct_closure(m.kind, out)
+        for t in m.contained:
+            if t is not None:
+                _struct_closure(t, out)
     if k.element is not None:
         _struct_closure(k.element.kind, out)
 
 
-def _default_constants(model: CModel, equality: bool) -> str:
-    """Each DEFAULT's value as a static constant, and -- when the file exports no equality -- the
-    static equality functions a constructed default is compared with."""
+def _default_constants(model: CModel, equality: bool, rules) -> str:
+    """Each DEFAULT's value as a static constant, one for each rule where they differ, and -- when
+    the file exports no equality -- the static equality functions a constructed default is
+    compared with."""
     if not model._defaults:
         return ""
 
@@ -5366,8 +5511,11 @@ def _default_constants(model: CModel, equality: bool) -> str:
     writer = _Writer(model)
     consts = []
     for m in model._defaults:
-        init = writer._init(m, m.default_value)
-        consts.append(f"static const {_member_ctype(model, m)} {m.default_sym} = {init};\n")
+        for rule in rules[:1] if m.default_in is None else rules:
+            writer.rule = rule
+            writer.resolves = rule != "der"  # as the decoders do: DER's leaves the octets
+            symbol, init = _default_sym(m, rule), writer._init(m, _default_value(m, rule))
+            consts.append(f"static const {_member_ctype(model, m)} {symbol} = {init};\n")
     # The nested data keeps the writer's spelling: an element array behind a struct's non-const
     # pointer cannot itself be const without a cast.
     text = "".join(writer.decls) + "".join(consts)
@@ -5409,10 +5557,16 @@ def _eq_member(model: CModel, m: CMember, a: str, b: str) -> str:
 
 class ValueWriter:
     """Writes Python values of the model's types as static C data: `define(name, root, value)`
-    returns the declarations that make `name` a `const` value of that root type."""
+    returns the declarations that make `name` a `const` value of that root type. Octets in open types
+    are taken as they are; `rule` is the one a value will be written by, whose octets are then in the
+    open types of a DEFAULT that the value leaves out."""
 
-    def __init__(self, model: CModel):
+    #: Whether `<name>.resolved` in a value, which a decoder puts there, names the contained value too.
+    resolves = False
+
+    def __init__(self, model: CModel, rule=None):
         self.m = model
+        self.rule = rule
         self.decls: list[str] = []
         self._n = 0
 
@@ -5455,17 +5609,19 @@ class ValueWriter:
             self.decls.append(f"static {P}{k.cname} {sym} = {inner};\n")
             return f"&{sym}"
         if k.kind == "seq":
-            from .schema import Contained
+            from .schema import RESOLVED_SUFFIX, Contained
 
             parts = []
             for mm in k.members:
                 if mm.optional:
                     parts.append(f".has_{mm.field} = {1 if mm.name in value else 0}")
-                held = value[mm.name] if mm.name in value else mm.default_value
+                held = value[mm.name] if mm.name in value else _default_value(mm, self.rule)
                 if isinstance(held, Contained):
                     parts += self._contained(mm, value, held.value)
                 elif (mm.name in value or mm.default) and mm.kind.kind != "null":
                     parts.append(f".{mm.field} = {self._init(mm, held)}")
+                    if mm.keys and self.resolves and f"{mm.name}{RESOLVED_SUFFIX}" in value:
+                        parts += self._contained(mm, value, value[f"{mm.name}{RESOLVED_SUFFIX}"])
             return "{" + ", ".join(parts) + "}" if parts else "{0}"
         if k.kind == "choice":
             name, inner = value
@@ -5620,6 +5776,8 @@ def generate(
     )
     library = _PRELUDE.replace("P_arena", f"{prefix}arena").replace("@MAXDEPTH@", str(MAX_DEPTH))
     library += _BYTE_IO + _REAL_IO + _COER_IO + _UPER_IO
+    if model.counts_later:
+        library = _counting(library)
     if der:
         library += DER_IO
     byte_rules = [r for r in rules if isinstance(r, ByteRule)]
@@ -5638,7 +5796,7 @@ def generate(
     for e in emitters:
         body += e._alpha_tables()  # the alphabets the bodies named, before the bodies
     body += bodies
-    code = _default_constants(model, equality) + "\n".join(body)
+    code = _default_constants(model, equality, rules) + "\n".join(body)
     if equality:
         code += _eq_functions(model)
     links: tuple[str, ...] = ()
@@ -5672,6 +5830,16 @@ def generate(
         header_name=header_name,
         links=links,
     )
+
+
+def _counting(library: str) -> str:
+    """The readers of `library` with a count of the additions passed over (`_Emitter._none_later`)."""
+    for fields, name in (("*p, *end;", "P_br"), ("*base; size_t pos, len, nbytes;", "P_pr")):
+        plain = f"typedef struct {{ const uint8_t {fields} }} {name};"
+        if library.count(plain) != 1:
+            raise AssertionError(f"cgen: the reader {name} is not as `_counting` knows it")
+        library = library.replace(plain, plain.replace(" }", " size_t later; }"))
+    return library
 
 
 def _used_helpers(library: str, code: str) -> str:

@@ -106,7 +106,7 @@ def messages(asn1c: str, types: dict, count: int = GENERATED) -> list[bytes]:
     """The captures, then `count` generated messages with every open type resolved; each the
     oracle's canonical APER, which it decodes back to a value that re-encodes to the same octets."""
     from bcir.asn1.generate import random_value
-    from bcir.asn1.schema import Strictness, as_contained
+    from bcir.asn1.schema import DER, Strictness, as_contained
     from bcir.asn1.tlv import decode_one, encode_tlv
 
     pdu = types[ROOT]
@@ -120,7 +120,7 @@ def messages(asn1c: str, types: dict, count: int = GENERATED) -> list[bytes]:
         value = random_value(pdu, seed)
         der = decode_one(encode_tlv(pdu.encode(value)))
         resolved = pdu.decode(der, strictness=Strictness.DER)  # DER resolves each open type
-        data = _aper(pdu, as_contained(pdu, resolved))
+        data = _aper(pdu, as_contained(pdu, resolved, DER))
         if _aper(pdu, _read(pdu, data)) != data:
             raise TelecomError(f"seed {seed}: the oracle does not read back what it wrote")
         out.append(data)

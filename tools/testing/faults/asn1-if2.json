@@ -164,8 +164,8 @@
    "label": "I2-18 COMPONENTS OF brings the extension additions too",
    "expects": "test_components_of_is_the_extension_root_of_the_type_it_names",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            for item in owner._components_of(tuple(_root(body.node.components)), of, where, within):\n",
-   "new": "            for item in owner._components_of(tuple(body.node.components), of, where, within):\n"
+   "old": "            root = tuple(_root(body.node.components))\n",
+   "new": "            root = tuple(body.node.components)\n"
   },
   {
    "label": "I2-19 automatic tagging is decided after COMPONENTS OF",
@@ -185,15 +185,15 @@
    "label": "I2-21 a component another module wrote takes this module's TagDefault",
    "expects": "test_components_of_a_type_another_module_wrote",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                elif isinstance(item, ast.ComponentNode) and owner is not self:\n",
-   "new": "                elif False and isinstance(item, ast.ComponentNode):\n"
+   "old": "                if isinstance(item, ast.IncludedComponent) and owner is not self:\n",
+   "new": "                if False and isinstance(item, ast.IncludedComponent):\n"
   },
   {
    "label": "I2-22 a selection type drops the alternative's tag",
    "expects": "test_selection_types_are_the_alternative_as_written",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\")\n",
-   "new": "            return body.owner._type(_peel_tag(item.type)[0], f\"{label} ({chosen})\")\n"
+   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", _in_a_choice(item, body))\n",
+   "new": "            return body.owner._type(_peel_tag(item.type)[0], f\"{label} ({chosen})\", _in_a_choice(item, body))\n"
   },
   {
    "label": "I2-23 an identifier after FROM M is always a symbol",

@@ -571,8 +571,8 @@
    "label": "OB-79 a value outside the column of an extensible set",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "        if cells is not None and not kind.table_extensible and len(self.out) == found:\n",
-   "new": "        if cells is not None and len(self.out) == found:\n"
+   "old": "        relation, cells, known = kind.table_relation, kind.table_values, not kind.table_extensible\n",
+   "new": "        relation, cells, known = kind.table_relation, kind.table_values, True\n"
   },
   {
    "label": "OB-80 a value set as a cell, matched as a value",
@@ -585,36 +585,36 @@
    "label": "OB-81 two values with parts, told apart by their spelling",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "        if kind is not None:\n            return same_value(kind, cell, value)\n",
+   "old": "        if kind is not None:\n            return _one_value(kind, (cell, _written(rule)), (value, rule))\n",
    "new": ""
   },
   {
    "label": "OB-82 an open type's value that is not its row's",
    "expects": "test_the_checker_holds_a_value_to_its_column",
    "path": "bcir/asn1/admit.py",
-   "old": "        cells = (row[kind.value_field],) if kind.value_field in row else ()\n        self.column(contained, cells, inner, path)\n",
+   "old": "            self.column(of, cells, inner, path)\n",
    "new": ""
   },
   {
    "label": "OB-83 a drawn value that is in no row",
    "expects": "test_the_generator_draws_from_the_columns",
    "path": "bcir/asn1/generate.py",
-   "old": "        if cells:\n            return self.constrained(kind, lambda: self.from_cell(kind, cells, context))\n",
+   "old": "            if cells:\n                return self.constrained(kind, lambda: self.from_cell(kind, cells))\n",
    "new": ""
   },
   {
    "label": "OB-84 a value drawn for a column that has none",
    "expects": "test_the_generator_draws_from_the_columns",
    "path": "bcir/asn1/generate.py",
-   "old": "        if cells is not None and not kind.table_extensible:\n",
+   "old": "        if not cells and not extensible:\n",
    "new": "        if False:\n"
   },
   {
    "label": "OB-85 an open type's value drawn without its row's",
    "expects": "test_the_generator_draws_from_the_columns",
    "path": "bcir/asn1/generate.py",
-   "old": "            value = self.from_cell(contained, (row[kind.value_field],), {})\n",
-   "new": "            value = self.value(contained, {})\n"
+   "old": "            value = self.from_cell(of, (row[kind.value_field],))\n",
+   "new": "            value = self.value(of, None)\n"
   },
   {
    "label": "OB-86 a value set's rows selected by none of its values",
@@ -627,8 +627,8 @@
    "label": "OB-87 the first of two rows selected",
    "expects": "test_a_table_answers_for_a_value_set_as_for_its_values",
    "path": "bcir/asn1/schema.py",
-   "old": "        if len(selected) != 1:\n            # \u00a710.21 wants",
-   "new": "        if not selected:\n            # \u00a710.21 wants"
+   "old": "    if not types or any(t is not types[0] and t != types[0] for t in types):\n",
+   "new": "    if not types:\n"
   },
   {
    "label": "OB-88 a value dummy handed on refused",
@@ -725,8 +725,8 @@
    "label": "OB-101 an open type governed by a column of a link, unbound",
    "expects": "test_a_table_has_a_row_for_each_object_its_links_lead_to",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            self._shared.sets[id(held.table)] = held\n",
-   "new": ""
+   "old": "        table = self._spread(held, (built.field, built.value_field, *columns))\n",
+   "new": "        table = self._spread(held, (built.field, built.value_field))\n"
   },
   {
    "label": "OB-102 a link's columns under another link",
@@ -844,7 +844,7 @@
    "label": "OB-118 an included component governs no column",
    "expects": "test_an_included_component_governs_a_column_as_one_written_there",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            while isinstance(node, ast.PreLowered) and node.written is not None:\n                node = _beneath(node.written[0])\n",
+   "old": "        while isinstance(node, ast.PreLowered) and node.written is not None:\n            node, owner = node.written\n            if owner is not self:\n                return owner._written(node, label, instances, what, seen, name, around, field)\n            node = _beneath(node)\n",
    "new": ""
   }
  ]
