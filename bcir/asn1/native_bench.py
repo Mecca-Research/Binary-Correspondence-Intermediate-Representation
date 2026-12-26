@@ -539,10 +539,14 @@ def per_fields_for(plan) -> str:
                     )
                 fields.append(f"{_PER_FIXED_OCTETS}:0:0:0:{upper}:{optional}")
             else:
-                # `lb` is §11.9.3.3's lower bound for the constrained length form; the decoder
-                # reads it only while `ub` (the `fixed` slot) is below 64K.
+                # The SIZE, whole: `lb` and (under _PER_CONSTRAINED) `ub` are its own bounds,
+                # held on every length form; the `fixed` slot is §11.9.3.3's constrained length
+                # bound, only below 64K. The plan wrote `lb` as zero, and no `ub`, wherever the
+                # upper bound was absent or at least 64K, so the decoder read three octets as a
+                # `SIZE (5..MAX)` string the oracle refuses.
                 bound = upper if upper is not None and upper < 65536 else 0
-                fields.append(f"{_PER_VAR_OCTETS}:0:{lower if bound else 0}:0:{bound}:{optional}")
+                shape, top = (_PER_CONSTRAINED, upper) if upper is not None else (0, 0)
+                fields.append(f"{_PER_VAR_OCTETS}:{shape}:{lower}:{top}:{bound}:{optional}")
         else:
             raise Asn1Error(
                 f"X.691: the schema-directed decode arm has no field kind for a {node.kind!r} "

@@ -1,0 +1,189 @@
+"""IF-25: HTTP/1.1 (RFC 9112), sans I/O, on IF-12's grammar. curl, OpenSSL and Python's
+http.server are `tools/net/transports.py`'s; these witnesses need nothing outside the tree."""
+
+from __future__ import annotations
+
+from bcir.net import http
+from bcir.net.http import HttpError, Limits, Reader
+
+
+def _status(kind: str, data: bytes, limits: Limits = Limits(), *, expect=None) -> int | str:
+    reader = Reader(kind, limits)
+    if expect:
+        reader.expect(expect)
+    try:
+        reader.feed(data)
+    except HttpError as exc:
+        return exc.status
+    return "accepted"
+
+
+def _request(*lines: bytes, body: bytes = b"") -> bytes:
+    return b"\r\n".join(lines) + b"\r\n\r\n" + body
+
+
+def test_requests_are_framed_as_rfc_9112_section_6_says():
+    reader = Reader("request")
+    stream = (
+        b"\r\n"  # §2.2: an empty line before a request is ignored
+        + _request(b"GET /a?b=1 HTTP/1.1", b"Host: x", b"Accept: */*")
+        + _request(b"POST /p HTTP/1.1", b"Host: x", b"Content-Length: 5", body=b"hello")
+        + _request(b"PUT /c HTTP/1.1", b"Host: x", b"Transfer-Encoding: chunked")
+        + b"5;name=value\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: done\r\n\r\n"
+        + _request(b"GET / HTTP/1.0")
+    )
+    messages = []
+    for i in range(len(stream)):  # one octet at a time: the reader is incremental
+        messages += reader.feed(stream[i : i + 1])
+    assert [(m.method, m.target, m.body) for m in messages] == [
+        ("GET", b"/a?b=1", b""),
+        ("POST", b"/p", b"hello"),
+        ("PUT", b"/c", b"hello world"),
+        ("GET", b"/", b""),
+    ]
+    assert messages[0].field("accept") == b"*/*" and messages[2].trailers == [
+        ("x-trailer", b"done")
+    ]
+    assert messages[0].keep_alive and not messages[3].keep_alive  # HTTP/1.0 closes by default
+    assert reader.close() == []
+    assert Reader("request").feed(_request(b"OPTIONS * HTTP/1.1", b"Host: x"))[0].target == b"*"
+    assert (
+        Reader("request")
+        .feed(_request(b"CONNECT a.example:443 HTTP/1.1", b"Host: a.example:443"))[0]
+        .method
+        == "CONNECT"
+    )
+    half = Reader("request")
+    half.feed(b"GET / HTTP/1.1\r\nHost")
+    try:
+        half.close()
+    except HttpError as exc:
+        assert exc.status == 400
+    else:
+        raise AssertionError("a request cut by the connection's close was read")
+
+
+def test_responses_are_framed_by_their_request_and_status():
+    reader = Reader("response")
+    for method in ("GET", "HEAD", "GET", "GET"):
+        reader.expect(method)
+    stream = (
+        http.response(200, b"OK", [], b"body")
+        + http.response(200, b"OK", [], b"ignored", head=True)
+        + http.response(204, b"No Content", [], b"")
+        + b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+    )
+    got = reader.feed(stream)
+    assert [(m.status, m.body) for m in got] == [
+        (200, b"body"),
+        (200, b""),
+        (204, b""),
+        (200, b"abc"),
+    ]
+    assert got[1].field("content-length") == b"7"  # HEAD: the length of what GET would send
+    until = Reader("response")
+    until.expect("GET")
+    assert until.feed(b"HTTP/1.0 200 OK\r\n\r\npart one, ") == []
+    assert until.feed(b"part two") == []
+    assert [m.body for m in until.close()] == [b"part one, part two"]
+    informational = Reader("response")
+    informational.expect("GET")
+    assert informational.feed(b"HTTP/1.1 100 Continue\r\n\r\n")[0].status == 100
+    # what this side writes, it reads
+    request = http.request("POST", b"/x", [("Host", b"a")], b"data")
+    assert request == b"POST /x HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\n\r\ndata"
+    chunked = http.request("POST", b"/x", [("Host", b"a")], b"data", chunked=True)
+    assert Reader("request").feed(chunked)[0].body == b"data"
+    assert http.chunk(b"") == b"0\r\n\r\n" and http.chunk(b"abc") == b"3\r\nabc\r\n"
+    for bad in (
+        lambda: http.request("GET", b"no target", []),
+        lambda: http.response(200, b"OK", [("bad name", b"v")]),
+    ):
+        try:
+            bad()
+        except HttpError:
+            pass
+        else:
+            raise AssertionError("this side wrote what it would refuse to read")
+
+
+def test_every_refusal_names_the_status_a_server_answers_with():
+    limits = Limits(line=128, header_block=512, fields=4, body=100, chunk_line=32)
+    host = b"Host: x"
+    cases = {
+        "a bare LF": (b"GET / HTTP/1.1\r\nHost: xy\n\r\n", 400),
+        "a bare CR inside a line": (b"GET / HTTP/1.1\r\nHost: x\ry\r\n\r\n", 400),
+        "whitespace before a field's colon": (_request(b"GET / HTTP/1.1", b"Host : x"), 400),
+        "obsolete line folding": (_request(b"GET / HTTP/1.1", host, b"X: a", b" b"), 400),
+        "a field line outside the grammar": (_request(b"GET / HTTP/1.1", host, b"X\x01: a"), 400),
+        "no Host": (_request(b"GET / HTTP/1.1"), 400),
+        "two Hosts": (_request(b"GET / HTTP/1.1", host, host), 400),
+        "a request line of two parts": (_request(b"GET /", host), 400),
+        "a method that is not a token": (_request(b"G(T / HTTP/1.1", host), 400),
+        "an HTTP-version outside the grammar": (_request(b"GET / HTTP/1.10", host), 400),
+        "HTTP/2.0": (_request(b"GET / HTTP/2.0", host), 505),
+        "a request target of no form": (_request(b"GET a|b HTTP/1.1", host), 400),
+        "an asterisk not for OPTIONS": (_request(b"GET * HTTP/1.1", host), 400),
+        "an authority form not for CONNECT": (_request(b"CONNECT /x HTTP/1.1", host), 400),
+        "Transfer-Encoding with Content-Length": (_request(b"POST / HTTP/1.1", host, b"Content-Length: 1", b"Transfer-Encoding: chunked"), 400),
+        "two Content-Lengths": (_request(b"POST / HTTP/1.1", host, b"Content-Length: 1", b"Content-Length: 1"), 400),
+        "a Content-Length that is a list": (_request(b"POST / HTTP/1.1", host, b"Content-Length: 1, 1"), 400),
+        "a Content-Length that is not a number": (_request(b"POST / HTTP/1.1", host, b"Content-Length: +1"), 400),
+        "a request coding other than chunked last": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked, gzip"), 400),
+        "a coding this side does not read": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: gzip, chunked"), 501),
+        "a chunk size outside the grammar": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"x\r\n", 400),
+        "chunk data not followed by CRLF": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"1\r\naXY", 400),
+        "a line past the bound": (b"GET /" + b"a" * 200 + b" HTTP/1.1\r\n", 400),
+        "a field line past the bound": (b"GET / HTTP/1.1\r\nX: " + b"a" * 200, 431),
+        "a header block past the bound": (b"GET / HTTP/1.1\r\n" + b"X: " + b"a" * 100 + b"\r\n" + b"Y: " + b"a" * 100 + b"\r\n" + b"Z: " + b"a" * 100 + b"\r\n" + b"W: " + b"a" * 100 + b"\r\n" + b"V: " + b"a" * 100 + b"\r\n", 431),
+        "more fields than the bound": (_request(b"GET / HTTP/1.1", host, b"A: 1", b"B: 1", b"C: 1", b"D: 1"), 431),
+        "a body past the bound": (_request(b"POST / HTTP/1.1", host, b"Content-Length: 101"), 413),
+        "a chunked body past the bound": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"65\r\n", 413),
+        "a chunk size of 16 digits": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"1" + b"0" * 15 + b"\r\n", 413),
+        "trailers past the bound": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"0\r\n" + (b"T: " + b"t" * 100 + b"\r\n") * 5, 431),
+        "more empty lines than the bound before a request": (b"\r\n" * 6 + b"GET / HTTP/1.1\r\n", 400),
+    }  # fmt: skip
+    for what, (data, status) in cases.items():
+        assert _status("request", data, limits) == status, what
+    # the block's and the trailers' bounds, with room for the fields
+    roomy = Limits(line=128, header_block=300, fields=100)
+    fields = b"".join(b"X-%d: " % i + b"v" * 110 + b"\r\n" for i in range(3))
+    assert _status("request", b"GET / HTTP/1.1\r\nHost: x\r\n" + fields + b"\r\n", roomy) == 431
+    chunked = _request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"0\r\n"
+    assert _status("request", chunked + fields + b"\r\n", roomy) == 431
+    try:
+        Reader("request").feed(_request(b"GET / HTTP/1.1", host, b"X: a", b"\tb"))
+    except HttpError as exc:
+        assert "folding" in exc.detail, exc.detail  # named as what it is (RFC 9112 §5.2)
+    responses = {
+        "a status line outside the grammar": (b"HTTP/1.1 20 OK\r\n\r\n", 400),
+        "an empty status line": (b"\r\n", 400),
+        "a response body past the bound until close": (
+            b"HTTP/1.1 200 OK\r\n\r\n" + b"a" * 101,
+            413,
+        ),
+    }
+    for what, (data, status) in responses.items():
+        assert _status("response", data, limits, expect="GET") == status, what
+
+
+def test_the_request_target_is_rfc_3986s():
+    syntax = http.request_target_syntax
+    assert syntax(b"/a/b?c=%41&d") == {"origin"}
+    assert syntax(b"http://[::1]:80/x?y") == {"absolute"}
+    assert syntax(b"https://u:p@h.example:8443") == {"absolute"}
+    assert syntax(b"http://[v1.fe]/") == {"absolute"}
+    assert syntax(b"*") == {"asterisk"}
+    assert syntax(b"[::1]:443") == {"authority"}
+    assert syntax(b"example.com:443") == {"absolute", "authority"}
+    for refused in (b"", b"a b", b"/%4", b"/%zz", b"http://a:b:c/", b"http://a:1:2/", b"http://[1:2:3:4:5:6:7:8:9]/",
+                    b"http://[::ffff:256.0.0.1]/", b"1http:x", b"/\xc3\xa9", b"/a#frag", b"[::1]"):  # fmt: skip
+        assert not syntax(refused), refused
+    form = http.request_target_form
+    assert (
+        form("GET", b"/") == "origin"
+        and form("GET", b"*") is None
+        and form("OPTIONS", b"*") == "asterisk"
+    )
+    assert form("CONNECT", b"a.example:443") == "authority" and form("CONNECT", b"/") is None
+    assert form("CONNECT", b":443") is None and form("CONNECT", b"a.example:") is None

@@ -1,0 +1,520 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_compare:test_every_dataset_reads_and_writes_its_own_tapes",
+  "bcir.tests.test_compare:test_a_tape_that_is_no_value_of_its_schema_is_refused",
+  "bcir.tests.test_compare:test_the_fold_is_the_one_driver_h_computes",
+  "bcir.tests.test_compare:test_the_t_quantile_and_the_paired_ratio",
+  "bcir.tests.test_compare:test_a_rows_verdict_needs_its_control_inside_the_band",
+  "bcir.tests.test_compare:test_a_claim_needs_every_condition_of_section_4_3",
+  "bcir.tests.test_compare:test_every_comparators_schema_and_driver_is_emitted_for_every_dataset",
+  "bcir.tests.test_compare:test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+  "bcir.tests.test_compare:test_the_harness_holds_the_census_and_its_floors",
+  "bcir.tests.test_compare:test_the_harness_measures_only_the_tapes_it_pins",
+  "bcir.tests.test_compare:test_asn1cs_pointer_members_are_read_from_its_headers",
+  "bcir.tests.test_compare:test_ci_runs_the_comparator_harness",
+  "bcir.tests.test_compare:test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+  "bcir.tests.test_compare:test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule",
+  "bcir.tests.test_compare:test_the_committed_record_claims_exactly_its_claiming_rows",
+  "bcir.tests.test_compare:test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it",
+  "bcir.tests.test_compare:test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes",
+  "bcir.tests.test_compare:test_the_s1ap_tape_is_framed_and_refused_whole_when_it_is_not",
+  "bcir.tests.test_compare:test_a_cached_workload_tape_is_used_only_while_it_is_the_pinned_one",
+  "bcir.tests.test_compare:test_the_harness_runs_every_workload_by_default",
+  "bcir.tests.test_compare:test_each_dataset_runs_its_own_codecs",
+  "bcir.tests.test_compare:test_the_its_tapes_are_signed_over_each_encoding_less_its_signature",
+  "bcir.tests.test_compare:test_a_provider_without_deterministic_ecdsa_signs_no_its_tape",
+  "bcir.tests.test_compare:test_the_its_drivers_verify_every_signature_and_fold_as_the_reference",
+  "bcir.tests.test_compare:test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk",
+  "bcir.tests.test_compare:test_selected_field_access_is_a_whole_process_metric_with_its_losses_in_the_table",
+  "bcir.tests.test_compare:test_the_bcir_driver_over_a_json_contract_reproduces_the_same",
+  "bcir.tests.test_compare:test_the_bounded_twin_holds_every_list_and_text_to_what_the_dataset_holds",
+  "bcir.tests.test_compare:test_a_comparator_released_for_one_host_class_has_rows_and_carries_no_claim"
+ ],
+ "faults": [
+  {
+   "label": "CM-1 a bool past 1 read from a tape",
+   "old": "            if value > 1:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-2 an option flag past 1 read",
+   "old": "        if flag > 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-3 an enum past its variants read",
+   "old": "        if index >= len(t.variants):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-4 octets past the value's end read",
+   "old": "    if r.pos != len(r.data):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-5 an integer out of its range written",
+   "old": "            if not bounds[0] <= value <= bounds[1]:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_tape_that_is_no_value_of_its_schema_is_refused",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-6 a list's count left out of the fold",
+   "old": "        h = _mix(h, len(value))\n        for item in value:\n            h = _fold(h, t.of, item)\n",
+   "new": "        for item in value:\n            h = _fold(h, t.of, item)\n",
+   "expects": "test_the_fold_is_the_one_driver_h_computes",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-7 an absent option left out of the fold",
+   "old": "            return _mix(h, 0)\n",
+   "new": "            return h\n",
+   "expects": "test_the_fold_is_the_one_driver_h_computes",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-8 a string folded four octets at a time",
+   "old": "    for i in range(0, len(raw), 8):\n",
+   "new": "    for i in range(0, len(raw), 4):\n",
+   "expects": "test_the_fold_is_the_one_driver_h_computes",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-9 the normal quantile for Student's t",
+   "old": "    half = t_quantile(0.975, n - 1) * math.sqrt(var / n)\n",
+   "new": "    half = 1.96 * math.sqrt(var / n)\n",
+   "expects": "test_the_t_quantile_and_the_paired_ratio",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-10 a paired ratio of two rounds",
+   "old": "    if len(numerator) < 3:\n",
+   "new": "    if len(numerator) < 2:\n",
+   "expects": "test_the_t_quantile_and_the_paired_ratio",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-11 an A/A control that only contains 1",
+   "old": "    return aa.low >= 1.0 / (1.0 + band) and aa.high <= 1.0 + band\n",
+   "new": "    return aa.low <= 1.0 <= aa.high\n",
+   "expects": "test_a_rows_verdict_needs_its_control_inside_the_band",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-12 the verdict's direction reversed",
+   "old": "    if ratio.low > 1.0:\n        return \"bcir-faster\"\n",
+   "new": "    if ratio.low > 1.0:\n        return \"comparator-faster\"\n",
+   "expects": "test_a_rows_verdict_needs_its_control_inside_the_band",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-13 a claim on one host class",
+   "old": "    if missing:\n        return None, f\"no row on",
+   "new": "    if False:\n        return None, f\"no row on",
+   "expects": "test_a_claim_needs_every_condition_of_section_4_3",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-14 a claim on other values",
+   "old": "    if not all(r.same_work for r in mine):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_claim_needs_every_condition_of_section_4_3",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-15 a refusal outside the census passed",
+   "old": "        if key not in CENSUS:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-16 a census entry no codec refuses passed",
+   "old": "        if key not in seen and any((x[\"dataset\"], x[\"codec\"]) == key for x in rows):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-17 a row of other values passed",
+   "old": "        elif not row.get(\"same_work\"):\n",
+   "new": "        elif False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-18 a run short of its floors passed",
+   "old": "for k, v in floors(excluded_here(host)).items() if counts[k] < v}\n",
+   "new": "for k, v in floors(excluded_here(host)).items() if False}\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-19 a missing comparator skipped where it is required",
+   "old": "        if require:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-20 a tape off its pin measured",
+   "old": "    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_harness_measures_only_the_tapes_it_pins",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-21 a string's last octets left out of the C fold",
+   "old": "  if (i < n) {\n",
+   "new": "  if (0) {\n",
+   "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "tools/compare/driver.h"
+  },
+  {
+   "label": "CM-22 an option's presence left out of BCIR's fold",
+   "old": "                f.append(f\"  h = dr_fold(h, x->has_{m.field});\\n  if (x->has_{m.field}) {{\\n\")\n",
+   "new": "                f.append(f\"  if (x->has_{m.field}) {{\\n\")\n",
+   "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-24 asn1c's canonical octets passed unequal to BCIR's",
+   "old": "        problems += _spelling_problems(row)\n",
+   "new": "        problems += []\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-25 asn1c's pointer members left unread",
+   "old": "                found.add((name, member))\n",
+   "new": "                pass\n",
+   "expects": "test_asn1cs_pointer_members_are_read_from_its_headers",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-26 a member asn1c holds by pointer built in place",
+   "old": "            if not isinstance(ft, s.Opt) and (t.name, idl.asn1_name(name)) in pointers:\n",
+   "new": "            if False:\n",
+   "expects": "test_asn1cs_pointer_members_are_read_from_its_headers",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-23 the harness run without --require-comparators",
+   "old": "tools/compare/compare.py --work build/compare --run --require-comparators",
+   "new": "tools/compare/compare.py --work build/compare --run",
+   "expects": "test_ci_runs_the_comparator_harness",
+   "path": ".github/workflows/ci.yml"
+  },
+  {
+   "label": "CM-27 a size claim called faster",
+   "path": "tools/compare/claims.py",
+   "old": "    word = \"smaller\" if \" smaller \" in sentence else \"faster\"\n",
+   "new": "    word = \"faster\"\n",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve"
+  },
+  {
+   "label": "CM-28 BCIR's own rule taken as a comparator",
+   "path": "tools/compare/claims.py",
+   "old": "        if r[\"codec\"] == r[\"reference\"] or r[\"codec\"].startswith(\"bcir-\"):\n",
+   "new": "        if r[\"codec\"] == r[\"reference\"]:\n",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve"
+  },
+  {
+   "label": "CM-29 an encode timed as a whole process",
+   "path": "tools/compare/claims.py",
+   "old": "r[\"encode\"][\"verdict\"], r[\"same_work\"], False))",
+   "new": "r[\"encode\"][\"verdict\"], r[\"same_work\"], True))",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve"
+  },
+  {
+   "label": "CM-30 a host with no rows recorded",
+   "path": "tools/compare/claims.py",
+   "old": "    if empty:\n        print(f\"claims: INVALID-VACUOUS no rows from {', '.join(empty)}\")\n        return 1\n",
+   "new": "",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
+  },
+  {
+   "label": "CM-31 a claim scoped to a rule the record does not know",
+   "path": "tools/compare/claims.py",
+   "old": "    if rule not in RULES or metric not in METRICS:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
+  },
+  {
+   "label": "CM-32 the oracle's fold calls every procedure resolved",
+   "path": "bcir/compare/telecom.py",
+   "old": "        h = _f(h, 0 if resolved is None else 1)\n",
+   "new": "        h = _f(h, 1)\n",
+   "expects": "test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it"
+  },
+  {
+   "label": "CM-33 BCIR's handler calls every IE resolved",
+   "path": "bcir/compare/telecom.py",
+   "old": "\"x->protocolIEs.v[i].value_sel != 0u\" if item is not None and item.keys else \"0u\"",
+   "new": "\"1u\"",
+   "expects": "test_the_s1ap_driver_dispatches_every_message_and_folds_as_the_oracle_reads_it"
+  },
+  {
+   "label": "CM-34 asn1c's unknown IE counted resolved",
+   "path": "bcir/compare/telecom.py",
+   "old": "(int)(x)->protocolIEs.list.array[i_]->value.present != (int)(unknown)); \\\\\\n\"",
+   "new": "1); \\\\\\n\"",
+   "expects": "test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes"
+  },
+  {
+   "label": "CM-35 a PrivateMessage's IEs walked as protocol IEs",
+   "path": "bcir/compare/telecom.py",
+   "old": "            if not held:\n                procs.append((name, None, None))\n                continue\n",
+   "new": "            if not held:\n                procs.append((name, header, \"0\"))\n                continue\n",
+   "expects": "test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes"
+  },
+  {
+   "label": "CM-36 octets after the last message framed",
+   "path": "bcir/compare/telecom.py",
+   "old": "    if pos != len(data):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_s1ap_tape_is_framed_and_refused_whole_when_it_is_not"
+  },
+  {
+   "label": "CM-37 a cached workload tape kept off its pin",
+   "path": "tools/compare/compare.py",
+   "old": "            if _off_pin(\"s1ap\", fh.read(), *WORKLOAD_TAPES[\"s1ap\"]) is None:\n",
+   "new": "            if True:\n",
+   "expects": "test_a_cached_workload_tape_is_used_only_while_it_is_the_pinned_one"
+  },
+  {
+   "label": "CM-38 the IE definitions left out of asn1c's driver",
+   "path": "bcir/compare/telecom.py",
+   "old": "            [*(h for outcome in procs.values() for _name, h, _u in outcome if h), *ies]",
+   "new": "            [*(h for outcome in procs.values() for _name, h, _u in outcome if h)]",
+   "expects": "test_asn1cs_s1ap_handler_reads_its_procedures_from_the_headers_asn1c_writes"
+  },
+  {
+   "label": "CM-39 the workload left out of the default datasets",
+   "path": "tools/compare/compare.py",
+   "old": "    ap.add_argument(\"--datasets\", default=\",\".join([*TAPES, *WORKLOADS]))\n",
+   "new": "    ap.add_argument(\"--datasets\", default=\",\".join(TAPES))\n",
+   "expects": "test_the_harness_runs_every_workload_by_default"
+  },
+  {
+   "label": "CM-40 one workload's record holding another's rows",
+   "path": "tools/compare/claims.py",
+   "old": "        hosts = {h: only(p, keep) for h, p in hosts.items()}\n",
+   "new": "        pass\n",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule"
+  },
+  {
+   "label": "CM-41 an ITS signature taken as one octet shorter than it is",
+   "path": "bcir/compare/its.py",
+   "old": "SUFFIX = {\"bcir-coer\": 66, \"its-v111\": 67}",
+   "new": "SUFFIX = {\"bcir-coer\": 65, \"its-v111\": 67}",
+   "expects": "test_the_its_tapes_are_signed_over_each_encoding_less_its_signature"
+  },
+  {
+   "label": "CM-42 an ITS signature counted verified unchecked",
+   "path": "bcir/compare/its.py",
+   "old": "      ok = its_verify(key, F_[i], L_[i] - @SUFFIX@u, r, s) == 1;",
+   "new": "      ok = 1;",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-43 the digest-signed profile verified without its named key",
+   "path": "bcir/compare/its.py",
+   "old": "    if (kind == 0u) memcpy(key, KNOWN_, 33);\n",
+   "new": "",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-44 the ITS reference fold without the signer's kind",
+   "path": "bcir/compare/its.py",
+   "old": "        h = _f(h, 1 if headers[\"signerInfo\"][0] == \"certificate\" else 0)\n",
+   "new": "",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-45 a dataset running the ITS study's binary control",
+   "path": "tools/compare/compare.py",
+   "old": "    return [c for c in codecs if c not in WORKLOAD_ONLY]\n",
+   "new": "    return list(codecs)\n",
+   "expects": "test_each_dataset_runs_its_own_codecs"
+  },
+  {
+   "label": "CM-46 r and s swapped in the shared verifier",
+   "path": "tools/compare/its_verify.h",
+   "old": "  br = BN_bin2bn(r, 32, NULL);\n  bs = BN_bin2bn(s, 32, NULL);\n",
+   "new": "  br = BN_bin2bn(s, 32, NULL);\n  bs = BN_bin2bn(r, 32, NULL);\n",
+   "expects": "test_the_its_drivers_verify_every_signature_and_fold_as_the_reference"
+  },
+  {
+   "label": "CM-47 the harness run without the ITS workload's signing provider",
+   "path": ".github/workflows/ci.yml",
+   "old": "        run: build/compare-venv/bin/python tools/compare/compare.py --work build/compare --fetch --build --require-comparators\n",
+   "new": "        run: python3 tools/compare/compare.py --work build/compare --fetch --build --require-comparators\n",
+   "expects": "test_ci_runs_the_comparator_harness"
+  },
+  {
+   "label": "CM-48 an ITS tape signed by a provider without RFC 6979",
+   "old": "    try:\n        ec.ECDSA(hashes.SHA256(), deterministic_signing=True)\n    except (TypeError, ValueError) as exc:\n",
+   "new": "    try:\n        pass\n    except (TypeError, ValueError) as exc:\n",
+   "expects": "test_a_provider_without_deterministic_ecdsa_signs_no_its_tape",
+   "path": "bcir/compare/its.py"
+  },
+  {
+   "label": "CM-49 one host class's ratio claimed for both",
+   "old": "        ratio, low, high = rows[host][dataset, comparator][key][\"ratio\"]",
+   "new": "        ratio, low, high = rows[\"x86-64\"][dataset, comparator][key][\"ratio\"]",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-50 a time claim on ITS without its signatures",
+   "old": "    if metric == \"decode\" and dataset in INCLUDES:",
+   "new": "    if False:",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-51 a size saving as a share of BCIR's octets",
+   "old": "{100.0 * (theirs - ours) / theirs:.2f}% fewer",
+   "new": "{100.0 * (theirs - ours) / ours:.2f}% fewer",
+   "expects": "test_a_claim_is_scoped_and_made_only_where_both_host_classes_resolve",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-52 a size claim over two hosts' different sizes",
+   "old": "        if len(sizes) != 1:\n            raise SystemExit(f\"claims: FAIL {dataset}'s sizes differ",
+   "new": "        if False:\n            raise SystemExit(f\"claims: FAIL {dataset}'s sizes differ",
+   "expects": "test_a_record_with_nothing_measured_is_vacuous_and_a_claim_names_a_known_rule",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-53 a selection folded without its count",
+   "old": "    h = _mix(FOLD_INIT, len(items))",
+   "new": "    h = FOLD_INIT",
+   "expects": "test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-54 a selected path ending at a struct taken",
+   "old": "    if not isinstance(t, Scalar):\n        raise TypeError(f\"{name}: the selected path ends at",
+   "new": "    if False:\n        raise TypeError(f\"{name}: the selected path ends at",
+   "expects": "test_a_selected_path_ends_at_a_scalar_and_every_selecting_codec_emits_its_walk",
+   "path": "bcir/compare/schema.py"
+  },
+  {
+   "label": "CM-55 a selection of other values kept as a row",
+   "old": "        if row.get(\"select_same\") is False:",
+   "new": "        if False:",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-56 selected-field access taken as no whole process",
+   "old": "                                 r[\"select_process\"][\"verdict\"], r[\"same_work\"], True))  # fmt: skip",
+   "new": "                                 r[\"select_process\"][\"verdict\"], r[\"same_work\"], False))  # fmt: skip",
+   "expects": "test_selected_field_access_is_a_whole_process_metric_with_its_losses_in_the_table",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-57 BCIR's select stopping a step short",
+   "old": "    for field in path:\n        expr = step(expr, field)",
+   "new": "    for field in path[:-1]:\n        expr = step(expr, field)",
+   "expects": "test_the_bcir_driver_reproduces_the_fold_the_tape_and_the_oracles_octets",
+   "path": "bcir/compare/drivers.py"
+  },
+  {
+   "label": "CM-58 a comparator excluded where it runs passed",
+   "old": "    if excluded - excluded_here(host):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-59 a second spelling BCIR reads passed",
+   "old": "    if row.get(\"refuses_theirs\") is None:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-60 a comparator that does not read BCIR's octets passed",
+   "old": "    if row.get(\"reads_ours\") is not True:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-61 a spellings entry whose octets are BCIR's now passed",
+   "old": "        return [f\"{at}: in the spellings census, but its octets are BCIR's now\"] if known else []\n",
+   "new": "        return []\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-62 the floors of a host its comparators do not all run on left whole",
+   "old": "            out[k] -= v\n",
+   "new": "            pass\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-63 asn1scc's row left out of what a complete run examines",
+   "old": "\"timed\": 5, \"octets-equal\": 1}\n",
+   "new": "\"timed\": 4, \"octets-equal\": 1}\n",
+   "expects": "test_the_harness_holds_the_census_and_its_floors",
+   "path": "tools/compare/compare.py"
+  },
+  {
+   "label": "CM-64 the bounded twin's lists one element short",
+   "old": "            out[f\"{hint}List\"] = max(out.get(f\"{hint}List\", 1), len(v))\n",
+   "new": "            out[f\"{hint}List\"] = max(out.get(f\"{hint}List\", 1), len(v) - 1)\n",
+   "expects": "test_the_bounded_twin_holds_every_list_and_text_to_what_the_dataset_holds",
+   "path": "bcir/compare/idl.py"
+  },
+  {
+   "label": "CM-65 the bounded twin taking text IA5String cannot hold",
+   "old": "            ok = ok and all(0 < ord(c) < 128 for c in v)\n",
+   "new": "            ok = ok and all(ord(c) < 256 for c in v)\n",
+   "expects": "test_the_bounded_twin_holds_every_list_and_text_to_what_the_dataset_holds",
+   "path": "bcir/compare/idl.py"
+  },
+  {
+   "label": "CM-66 a size claimed for a host class that has no row",
+   "old": "    missing = [h for h in HOST_CLASSES if h not in {r.host for r in mine}]\n",
+   "new": "    missing = [] if metric == \"size\" else [h for h in HOST_CLASSES if h not in {r.host for r in mine}]\n",
+   "expects": "test_a_claim_needs_every_condition_of_section_4_3",
+   "path": "bcir/compare/stats.py"
+  },
+  {
+   "label": "CM-67 the record silent on a comparator that did not run",
+   "old": "            excluded.append({\"dataset\": m.group(1), \"codec\": m.group(2)})\n",
+   "new": "            pass\n",
+   "expects": "test_a_comparator_released_for_one_host_class_has_rows_and_carries_no_claim",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-68 the record silent on how a second spelling is read",
+   "old": "                row[\"reads_ours\"] = cross.group(1) == \"True\"\n",
+   "new": "",
+   "expects": "test_a_comparator_released_for_one_host_class_has_rows_and_carries_no_claim",
+   "path": "tools/compare/claims.py"
+  },
+  {
+   "label": "CM-69 BCIR's bounded codec answering as its unbounded one",
+   "old": "\"-bounded\" if bounds is not None else \"\"",
+   "new": "\"\"",
+   "expects": "test_the_bounded_twin_holds_every_list_and_text_to_what_the_dataset_holds",
+   "path": "bcir/compare/drivers.py"
+  }
+ ]
+}

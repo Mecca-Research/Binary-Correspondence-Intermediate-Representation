@@ -1,5 +1,6 @@
 """UC-8a. Installed-wheel witnesses for the Unicode record transfer syntax."""
 
+import copy
 from pathlib import Path
 
 from bcir.asn1 import Asn1Error, unicode_record as der
@@ -89,6 +90,11 @@ def test_unicode_record_refusals():
     for bad in (raw + b"\x00", b"\x30\x00", b"\x00" * (der.MAX_BYTES + 1)):
         _reject(der.decode_records, bad)
     _reject(der.decode_records, indefinite(single), strictness="BER")
+    # A sender that holds no record to its schema's enumerations: the reader has to.
+    sender = copy.deepcopy(der.MODULE)
+    for kind in sender.types.values():
+        if getattr(kind, "enumeration", None):
+            kind.enum_extensible = True
     for changed in (
         {"codePoint": 0xD800},
         {"codePoint": 0x110000},
@@ -104,13 +110,14 @@ def test_unicode_record_refusals():
         {"confusableClass": 1},
         {"properties": BitString(b"\x00")},
         {"idna": {"status": 2}},
+        {"idna": {"status": len(der.IDNA)}},
         {"name": "a" * 257},
         {"aliases": values[0]["aliases"] * 2},
         {"simpleCase": {"lower": 0, "upper": 0, "title": 0xDFFF}},
     ):
         bad = [values[0] | changed]
         _reject(der.encode_records, bad)
-        _reject(der.decode_records, der.MODULE.encode(der.ROOT, bad))
+        _reject(der.decode_records, sender.encode(der.ROOT, bad))
     for bad in ([], values[:2][::-1], [values[0]] * 2, [values[0]] * (der.MAX_RECORDS + 1)):
         _reject(der.encode_records, bad)
     _reject(der.encode_records, [values[0] | {"unknown": 1}])

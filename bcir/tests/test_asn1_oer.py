@@ -325,7 +325,7 @@ def _extensible_types():
                    [[ c BOOLEAN OPTIONAL, d INTEGER (0..255) DEFAULT 3 ]],
                    f INTEGER (0..255) DEFAULT 9 }
       WD ::= SEQUENCE { a INTEGER (0..255), ...,
-                        [[ g INTEGER (0..255), d INTEGER (0..255) DEFAULT 3 ]] }
+                        [[ g INTEGER (0..255), d INTEGER DEFAULT 70000 ]] }
     END"""
     return compile_module(source, "t.asn1").module.types
 
@@ -388,7 +388,7 @@ def _typed_decode(kind, octets: bytes, strictness):
 
     tlv = decode_one(octets)
     if strictness is Strictness.DER:
-        require_der(tlv)
+        require_der(tlv, schema=True)
     return kind.decode(tlv, strictness=strictness)
 
 
@@ -510,24 +510,27 @@ def test_a_version_bracket_is_flat_on_ber_and_der():
 def test_the_annex_a4_record_is_flat_on_der_in_the_definitions_order():
     """X.691 Annex A.4's type on the typed rail: its bracket holds a mandatory member (`g`), its
     CHOICE holds a bracket (presentational, X.691 §23.8 NOTE), and two root components follow
-    the extension-marker pair. The record's DER is asn1tools' and pycrate's; with the bracket
-    absent, both read the value, as every rule here does. Where the two codecs part is the third
-    value: pycrate keeps the definition's order (§8.9.2, `g` before `i`), asn1tools emits the
-    root first (`i` before `g`); this rail keeps the definition's order, with pycrate."""
+    the extension-marker pair. Automatic tags number the root before the additions -- `i` [3]
+    and `j` [4], then `g` [5] and `h` [6] -- so that an addition at the insertion point changes
+    no other component's tag (X.680 §25.9), and the components stand in the definition's order
+    (X.690 §8.9.2: `g` before `i`). The first and the third value's octets are Erlang/OTP's, which
+    cannot write the second: it takes the absent bracket's `g` for a component that is missing.
+    (asn1tools and pycrate number the tags in textual order, which moves `i` and `j` when the
+    bracket is added.)"""
     from bcir.asn1.codec import Strictness
     from bcir.frontends.asn1 import compile_module
     from bcir.tests.test_asn1_per import _A4_MODULE, _A4_RECORD
 
     module = compile_module(_A4_MODULE, "<annex>").module
     vectors = (
-        (_A4_RECORD, "3014800200fd8101ffa2038101ff83033132338401ff"),
+        (_A4_RECORD, "3014800200fd8101ffa2038101ff85033132338601ff"),
         (
             {"a": 253, "b": True, "c": ("d", 7), "i": "hi", "j": "pq"},
-            "3016800200fd8101ffa20380010785040068006986027071",
+            "3016800200fd8101ffa20380010783040068006984027071",
         ),
         (
             {"a": 250, "b": False, "c": ("f", "x"), "g": "999", "i": "z"},
-            "3015800200fa810100a20382017883033939398502007a",
+            "3015800200fa810100a20382017885033939398302007a",
         ),
     )
     for value, octets in vectors:
@@ -546,9 +549,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
     bracket's own pseudo-name (`[[2]]`) is no component on any rule: PER and OER used to let
     it through, ignored."""
     from bcir.asn1.codec import Strictness
-    from bcir.asn1.jer import decode_jer, encode_jer
+    from bcir.asn1.jer import JerRules, decode_jer, encode_jer
     from bcir.asn1.tlv import encode_tlv
-    from bcir.asn1.xer import decode_xer, encode_xer
+    from bcir.asn1.xer import XerRules, decode_xer, encode_xer
 
     t = _extensible_types()
     w = t["W"]
@@ -556,7 +559,7 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
     for name, encode, decode in _bracket_rails():
         for kind, value in ((w, {"a": 1}), (w, {"a": 1, "d": 2}), (t["WD"], {"a": 1})):
             got = decode(kind, encode(kind, value))
-            expected = dict(value, d=3) if kind is t["WD"] else value
+            expected = dict(value, d=70000) if kind is t["WD"] else value
             assert got == expected, (name, value, got)
         for bad in ({"a": 1, "e": True}, {"a": 1, pseudo: {"d": 2}}):
             try:
@@ -577,7 +580,9 @@ def test_a_bracket_is_absent_whole_or_present_with_its_mandatory_members_on_ever
         ("BER", lambda: _typed_decode(w, der, Strictness.BER)),
         ("DER", lambda: _typed_decode(w, der, Strictness.DER)),
         ("JER", lambda: decode_jer(jer, w)),
+        ("BASIC-JER", lambda: decode_jer(jer, w, rules=JerRules.BASIC)),
         ("XER", lambda: decode_xer(xer, w)),
+        ("BASIC-XER", lambda: decode_xer(xer, w, rules=XerRules.BASIC)),
     )
     for name, decode in refusals:
         try:
@@ -696,25 +701,25 @@ def test_a_bracket_member_separates_no_unwrapped_alternatives():
 _MANDATORY_ADDITIONS = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   N  ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255) }
   NC ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255), c INTEGER (0..255) OPTIONAL }
-  NS ::= SET { a INTEGER (0..255), ..., b INTEGER (0..255) }
+  NO ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255) OPTIONAL,
+                    c INTEGER (0..255) OPTIONAL }
+  NS ::= SET { a INTEGER (0..255), ..., b INTEGER (0..255), c INTEGER (0..255) OPTIONAL }
 END"""
 
-#: Values without the mandatory addition `b`, as two independent codecs encode them. pycrate
-#: 0.8.1 writes every row; asn1tools 0.169.0 writes the rows without `c` and, given `c`, drops it
-#: without a word -- an addition after an absent mandatory one -- which this rail does not copy.
-#: (type, value, rail, octets)
+#: Values without the addition `b`, as two independent codecs encode them: pycrate 0.8.1 writes
+#: every row, asn1tools 0.169.0 those without `c`. (type, value, rail, octets)
 _WITHOUT_B = (
     ("N", {"a": 1}, "typed/DER", "3003800101"),
     ("NS", {"a": 1}, "typed/DER", "3103800101"),
-    ("NC", {"a": 1, "c": 3}, "typed/DER", "3006800101820103"),
+    ("NO", {"a": 1, "c": 3}, "typed/DER", "3006800101820103"),
     ("N", {"a": 1}, "PER/UNALIGNED/BASIC", "0080"),
     ("NS", {"a": 1}, "PER/UNALIGNED/BASIC", "0080"),
-    ("NC", {"a": 1, "c": 3}, "PER/UNALIGNED/BASIC", "80814040c0"),
+    ("NO", {"a": 1, "c": 3}, "PER/UNALIGNED/BASIC", "80814040c0"),
     ("N", {"a": 1}, "PER/ALIGNED/BASIC", "0001"),
-    ("NC", {"a": 1, "c": 3}, "PER/ALIGNED/BASIC", "800102800103"),
+    ("NO", {"a": 1, "c": 3}, "PER/ALIGNED/BASIC", "800102800103"),
     ("N", {"a": 1}, "OER/BASIC", "0001"),
     ("NS", {"a": 1}, "OER/BASIC", "0001"),
-    ("NC", {"a": 1, "c": 3}, "OER/BASIC", "80010206400103"),
+    ("NO", {"a": 1, "c": 3}, "OER/BASIC", "80010206400103"),
 )
 
 
@@ -724,21 +729,36 @@ def test_a_value_without_a_mandatory_addition_is_a_value_on_every_rule():
     X.696 §16.4 carry its absence, one presence bit per addition (LangRef §17.3). PER and OER
     read and wrote such values; the typed BER/DER rail, JER and XER refused them both ways
     ("component 'b' is mandatory"), so a relay that decoded `N` from a PER peer could not
-    re-encode it under DER. Every rule now carries `N` without `b`, the SET `NS` without it,
-    and `NC` with the later `c` but without `b`: each addition is judged on its own, as its
-    presence bit is. The octets are two independent codecs', not a round trip, and so are the
-    text spellings the decoders read. A root component stays mandatory on every rule."""
-    from bcir.asn1.jer import decode_jer
+    re-encode it under DER. Every rule now carries `N` without `b` and the SET `NS` without it.
+
+    No version of the SEQUENCE `NC` has `c` without the mandatory `b` before it, so that is no value
+    of it (X.680 25.15): every rule refuses to write it, and to read what pycrate writes for it --
+    `NO`'s octets, whose `b` is OPTIONAL. X.680 27.4 leaves a SET out of that rule, so `NS` has
+    such a value. The octets are two independent codecs', not a round trip, and so are the text
+    spellings the decoders read. A root component stays mandatory on every rule."""
+    from bcir.asn1.jer import JerRules, decode_jer
     from bcir.asn1.xer import decode_xer
     from bcir.frontends.asn1 import compile_module
 
     t = compile_module(_MANDATORY_ADDITIONS, "t.asn1").module.types
     rails = {name: (encode, decode) for name, encode, decode in _bracket_rails()}
-    values = (("N", {"a": 1}), ("N", {"a": 1, "b": 2}), ("NC", {"a": 1, "c": 3}), ("NS", {"a": 1}))
+    whole, no_b = {"a": 1, "b": 2, "c": 3}, {"a": 1, "c": 3}
+    values = (("N", {"a": 1}), ("N", {"a": 1, "b": 2}), ("NC", {"a": 1}), ("NC", whole))
+    values += (("NO", no_b), ("NS", {"a": 1}), ("NS", no_b))
+    unordered = "extension addition 'c' is present without 'b', a mandatory one before it"
     for name, (encode, decode) in rails.items():
         for type_name, value in values:
             got = decode(t[type_name], encode(t[type_name], value))
             assert got == value, (name, type_name, value, got)
+        for refused in (
+            lambda encode=encode: encode(t["NC"], no_b),
+            lambda encode=encode, decode=decode: decode(t["NC"], encode(t["NO"], no_b)),
+        ):
+            try:
+                refused()
+                raise AssertionError(f"{name}: NC took c without b")
+            except Asn1Error as error:
+                assert unordered in str(error), (name, error)
         try:
             encode(t["N"], {"b": 2})
             raise AssertionError(f"{name}: N was encoded without its root component a")
@@ -749,18 +769,19 @@ def test_a_value_without_a_mandatory_addition_is_a_value_on_every_rule():
         assert encode(t[type_name], value).hex() == octets, (rail, type_name, value)
         assert decode(t[type_name], bytes.fromhex(octets)) == value, (rail, type_name, octets)
     # pycrate's JER and asn1tools' XER spellings of `N` without `b`.
-    assert decode_jer('{\n "a": 1\n}', t["N"]) == {"a": 1}
-    assert decode_jer('{\n "a": 1,\n "c": 3\n}', t["NC"]) == {"a": 1, "c": 3}
+    basic = JerRules.BASIC
+    assert decode_jer('{\n "a": 1\n}', t["N"], rules=basic) == {"a": 1}
+    assert decode_jer('{\n "a": 1,\n "c": 3\n}', t["NO"], rules=basic) == {"a": 1, "c": 3}
     assert decode_xer(b"<N><a>1</a></N>", t["N"], name="N") == {"a": 1}
 
 
 def test_jer_carries_a_value_without_a_mandatory_addition_in_both_forms():
     """X.697 §27.2.1's ARRAY writes an absent addition as `null`, and the canonical profile drops
-    the trailing ones (§27.2.2): `N` without `b` is `[1]`, `NC` without `b` is `[1,null,3]`. And
+    the trailing ones (§27.2.2): `N` without `b` is `[1]`, `NO` without `b` is `[1,null,3]`. And
     the flat view's OPTIONAL stand-in for `b` files a JER instruction under `b` itself
     (`Component.origin`), so a NAME assigned to the component the schema holds still renames
     the member."""
-    from bcir.asn1.jer import Array, JerInstructions, Name, decode_jer, encode_jer
+    from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, decode_jer, encode_jer
     from bcir.asn1.schema import flat_components
     from bcir.frontends.asn1 import compile_module
 
@@ -768,13 +789,15 @@ def test_jer_carries_a_value_without_a_mandatory_addition_in_both_forms():
     rows = (
         ("N", {"a": 1}, b"[1]", (b"[1]", b"[1,null]")),
         ("N", {"a": 1, "b": 2}, b"[1,2]", (b"[1,2]",)),
-        ("NC", {"a": 1, "c": 3}, b"[1,null,3]", (b"[1,null,3]",)),
+        ("NO", {"a": 1, "c": 3}, b"[1,null,3]", (b"[1,null,3]",)),
     )
     for name, value, octets, spellings in rows:
         array = JerInstructions().assign(t[name], Array())
         assert encode_jer(t[name], value, instructions=array) == octets, (name, value)
         for text in spellings:
-            assert decode_jer(text, t[name], instructions=array) == value, (name, text)
+            basic = decode_jer(text, t[name], rules=JerRules.BASIC, instructions=array)
+            assert basic == value, (name, text)
+        assert decode_jer(octets, t[name], instructions=array) == value, name
     b = t["N"].components[1]
     stand_in = flat_components(t["N"].components)[1]
     assert stand_in is not b and stand_in.origin is b and stand_in.optional and not b.optional
@@ -804,7 +827,7 @@ def test_canonical_oer_refuses_a_present_bracket_that_carries_nothing():
 def test_canonical_oer_spells_every_length_and_number_once():
     """§31.2 (a length determinant short below 128, else in the fewest octets), §31.4 (a
     variable-size number in the fewest octets), §11.3 (an ENUMERATED 0..127 in the short
-    form), §8.7.2 (a tag in its shortest form) and §31.8 (a SET OF in its encodings' order).
+    form) and §31.8 (a SET OF in its encodings' order).
     Each second spelling below is the canonical one padded at one of those sites -- among
     them the extension bitmap's and an addition's open-type lengths. BASIC reads each as the
     same value; CANONICAL accepted every one, so a peer chose the digest by choosing the
@@ -821,7 +844,6 @@ def test_canonical_oer_spells_every_length_and_number_once():
       E  ::= ENUMERATED { a(1), big(200), neg(-5) }
       Q  ::= SEQUENCE OF BOOLEAN
       SO ::= SET OF OCTET STRING
-      CH ::= CHOICE { x [5] BOOLEAN, y [70] BOOLEAN }
     END""",
         "t.asn1",
     ).module.types
@@ -840,8 +862,6 @@ def test_canonical_oer_spells_every_length_and_number_once():
         ("E", -5, "81fb", ["82fffb"]),
         ("Q", [True], "0101ff", ["020001ff", "810101ff"]),
         ("SO", [b"\x01", b"\x02"], "010201010102", ["010201020101"]),
-        ("CH", ("x", True), "85ff", ["bf05ff"]),
-        ("CH", ("y", True), "bf46ff", ["bf8046ff"]),
         ("Y", {"a": 1, "c": 2}, "80010206800102", ["8001810206800102", "8001020680810102"]),
         ("C", ("y", 2), "810102", ["81810102"]),
     ]
@@ -890,21 +910,20 @@ def _refused_under(kind, octets: str, rules) -> str:
     raise AssertionError(f"{octets} decoded under {rules}")
 
 
-def test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap():
-    """§16.2.4 pads the root preamble with zero bits, and the additions' bitmap (§16.4) has
-    zero unused bits. A set one leaves every presence bit as it was, so under CANONICAL each
-    is a second spelling of one value: the C plan decoder reports the preamble's as
-    non-canonical and the generated codecs refuse it, while this rail accepted both. BASIC
-    still reads them, as the plan decoder does."""
+def test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules():
+    """§16.2.4 pads the root preamble with zero bits, and the additions' bitmap (§16.4.3) has
+    zero unused bits. A set one leaves every presence bit as it was, so it would be a second
+    spelling of one value -- and not one that BASIC-OER leaves to the sender: both clauses are
+    the encoding's own, and clause 31 lists neither."""
     t = _extensible_types()
     cases = [
         (t["S2"], "800506", "810506", {"a": 5, "b": 6}),  # the root preamble's padding
         (t["Y"], "80010206800102", "80010206810102", {"a": 1, "c": 2}),  # the bitmap's
     ]
     for kind, good, bad, value in cases:
-        assert decode_oer(kind, bytes.fromhex(good), rules=OerRules.CANONICAL) == value
-        assert "not zero" in _refused_under(kind, bad, OerRules.CANONICAL)
-        assert decode_oer(kind, bytes.fromhex(bad), rules=OerRules.BASIC) == value
+        for rules in OerRules:
+            assert decode_oer(kind, bytes.fromhex(good), rules=rules) == value
+            assert "an unused" in _refused_under(kind, bad, rules)
 
 
 def test_canonical_oer_refuses_a_present_addition_equal_to_its_default():
@@ -992,16 +1011,6 @@ def test_an_extension_alternative_is_an_open_type_and_an_unknown_one_is_refused(
         raise AssertionError("octets after an alternative inside its open type decoded")
     except Asn1Error as exc:
         assert "20.2" in str(exc), exc
-
-
-def test_an_untagged_choice_alternative_is_refused_rather_than_guessed():
-    inner = Choice((Component("a", _INT, tag=0),), name="Inner")
-    outer = Choice((Component("nested", inner),), name="Outer")
-    try:
-        encode_oer(outer, ("nested", ("a", 1)))
-        raise AssertionError("encoded an untagged CHOICE alternative")
-    except Asn1Error as exc:
-        assert "20.1" in str(exc), exc
 
 
 # --- §6.2 self-delimiting only with the type -------------------------------------------

@@ -1,0 +1,229 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_xdr:_TIRPC",
+  "bcir.tests.test_xdr:test_a_float_is_a_binary32_value_exactly",
+  "bcir.tests.test_xdr:test_each_type_as_section_4_describes_it",
+  "bcir.tests.test_xdr:test_every_read_refusal_is_named",
+  "bcir.tests.test_xdr:test_every_unsupported_type_and_malformed_text_is_refused",
+  "bcir.tests.test_xdr:test_libtirpc_reads_what_this_writes_and_this_reads_libtirpcs_both_ways",
+  "bcir.tests.test_xdr:test_rfc_4506s_example_is_written_and_read",
+  "bcir.tests.test_xdr:test_the_reader_is_total_on_mutations",
+  "bcir.tests.test_xdr:test_where_libtirpc_and_this_reader_disagree_is_declared",
+  "bcir.tests.test_xdr:test_zero_width_items_and_counts_are_bounded_before_they_are_read"
+ ],
+ "faults": [
+  {
+   "label": "XDR-L1 a minus sign on a hex or octal constant",
+   "old": "r\"\\s+|/\\*.*?\\*/|([A-Za-z][A-Za-z0-9_]*)|(0x[0-9A-Fa-f]+|0[0-7]*|-?[1-9][0-9]*)",
+   "new": "r\"\\s+|/\\*.*?\\*/|([A-Za-z][A-Za-z0-9_]*)|(-?0x[0-9A-Fa-f]+|-?0[0-7]*|-?[1-9][0-9]*)",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L2 a constant run into a letter",
+   "old": "            if m.end() < len(text) and (text[m.end()].isalnum() or text[m.end()] == \"_\"):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L3 an enumeration identifier as a size",
+   "old": "            elif v in self.items and not size:\n",
+   "new": "            elif v in self.items:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L4 a negative size",
+   "old": "        if size and not 0 <= n <= _U32:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L5 enumeration identifiers outside the one name space",
+   "old": "or name in self.items\n",
+   "new": "\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L6 a name twice in a union's scope",
+   "old": "        if dup is not None:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L7 a case outside an integral discriminant",
+   "old": " or lo is not None and not lo <= v <= hi",
+   "new": "",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L8 a type that embeds itself",
+   "old": "            if t.name == root:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L9 nesting unbounded in the language",
+   "old": "        if self.depth > MAX_DEPTH:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L10 quadruple read as double",
+   "old": "            raise XdrError(\n                \"quadruple is refused",
+   "new": "            return Base(\"double\")\n            raise XdrError(\n                \"quadruple is refused",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-L11 a typedef chain refused by its length",
+   "old": "            if t.name in seen:\n",
+   "new": "            if len(seen) > 256:\n",
+   "expects": "test_every_unsupported_type_and_malformed_text_is_refused",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C1 non-zero padding read",
+   "old": "        if any(self.take(_pad(n))):\n",
+   "new": "        if any(self.take(_pad(n))) and False:\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C2 opaque padded with ones",
+   "old": "        out += b + bytes(_pad(len(b)))\n",
+   "new": "        out += b + b\"\\x01\" * _pad(len(b))\n",
+   "expects": "test_rfc_4506s_example_is_written_and_read",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C3 a bool of 2 read",
+   "old": "                if n not in (0, 1):\n",
+   "new": "                if n < 0:\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C4 an optional's flag of 2 read",
+   "old": "            if flag not in (0, 1):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C5 an undeclared enum value read",
+   "old": "            self.fail(f\"{n} is no value of the enum (RFC 4506 §4.3)\")\n",
+   "new": "            return str(n)\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C6 an opaque length past its maximum read",
+   "old": "            if n > _bound(t, self.p):\n                self.i = at\n                self.fail(f\"a length of",
+   "new": "            if False:\n                self.i = at\n                self.fail(f\"a length of",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C7 NUL read in a string",
+   "old": "            if b\"\\x00\" in b and not self.p.nul_in_strings:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C8 a discriminant no arm selects",
+   "old": "            if arm is None:\n                self.i = at\n",
+   "new": "            if False:\n                self.i = at\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C9 trailing octets read",
+   "old": "    if r.i != len(r.d):\n",
+   "new": "    if False:\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C10 an array count believed",
+   "old": "            if n * least > len(self.d) - self.i:\n",
+   "new": "            if False:\n",
+   "expects": "test_zero_width_items_and_counts_are_bounded_before_they_are_read",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C11 zero-width items unbounded",
+   "old": "                if self.zero > self.p.max_items:\n",
+   "new": "                if False:\n",
+   "expects": "test_zero_width_items_and_counts_are_bounded_before_they_are_read",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C12 a float rounded to binary32",
+   "old": "    if struct.unpack(\">f\", raw)[0] != x and x == x:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_float_is_a_binary32_value_exactly",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C13 a float NaN read through the host",
+   "old": "    if (bits >> 23) & 0xFF == 0xFF and bits & 0x7FFFFF:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_float_is_a_binary32_value_exactly",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C14 an int outside its range written",
+   "old": "or isinstance(v, bool) or not lo <= v <= hi:\n",
+   "new": "or isinstance(v, bool):\n",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C15 a value given to void",
+   "old": "            if v is not None:\n                raise XdrError(\"void carries no value (None)\")\n",
+   "new": "            if False:\n                raise XdrError(\"void carries no value (None)\")\n",
+   "expects": "test_zero_width_items_and_counts_are_bounded_before_they_are_read",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C16 a struct value with a member too many",
+   "old": "set(v) != {n for n, _ in t.fields}",
+   "new": "not set(v) >= {n for n, _ in t.fields}",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C17 reading recurses past the depth",
+   "old": "        if depth > self.p.max_depth:\n            self.fail(",
+   "new": "        if False:\n            self.fail(",
+   "expects": "test_every_read_refusal_is_named",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C18 an enum written by its position",
+   "old": "                out += struct.pack(\">i\", n)\n                return\n",
+   "new": "                out += struct.pack(\">i\", t.items.index((name, n)))\n                return\n",
+   "expects": "test_libtirpc_reads_what_this_writes_and_this_reads_libtirpcs_both_ways",
+   "path": "bcir/formats/xdr.py"
+  },
+  {
+   "label": "XDR-C19 unsigned hyper written signed",
+   "old": "    \"unsigned hyper\": (0, (1 << 64) - 1, \">Q\"),",
+   "new": "    \"unsigned hyper\": (0, (1 << 63) - 1, \">q\"),",
+   "expects": "test_each_type_as_section_4_describes_it",
+   "path": "bcir/formats/xdr.py"
+  }
+ ]
+}

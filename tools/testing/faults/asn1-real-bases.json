@@ -1,0 +1,141 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_real_bases:test_each_base_has_its_own_octets_and_its_own_text",
+  "bcir.tests.test_asn1_real_bases:test_a_value_of_the_other_base_is_another_value",
+  "bcir.tests.test_asn1_real_bases:test_ber_reads_every_form_of_a_value_and_der_one",
+  "bcir.tests.test_asn1_real_bases:test_the_notation_says_which_base",
+  "bcir.tests.test_asn1_real_bases:test_a_base_ten_exponent_has_a_bound_and_every_rail_the_same",
+  "bcir.tests.test_asn1_real_bases:test_what_is_no_real_is_refused_by_every_encoder",
+  "bcir.tests.test_asn1_real_bases:test_random_base_ten_values_come_back_exactly_on_every_rail"
+ ],
+ "faults": [
+  {
+   "label": "RB-1 a base-10 REAL written in base 2",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/values.py",
+   "old": "    if isinstance(value, Decimal):\n        return encode_real_decimal(value)\n",
+   "new": "    value = float(value)\n"
+  },
+  {
+   "label": "RB-2 a decimal form read as the nearest binary64",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/values.py",
+   "old": "    return base10_value(text.replace(\",\", \".\"))\n",
+   "new": "    return float(text.replace(\",\", \".\"))\n"
+  },
+  {
+   "label": "RB-3 the two bases one value",
+   "expects": "test_a_value_of_the_other_base_is_another_value",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if isinstance(value, Decimal):\n            negative, digits, exponent = base10_parts(value)\n",
+   "new": "        value = float(value)\n        if isinstance(value, Decimal):\n            negative, digits, exponent = base10_parts(value)\n"
+  },
+  {
+   "label": "RB-4 JER's base10Value read as the nearest binary64",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/jer.py",
+   "old": "        value = base10_value(written)\n",
+   "new": "        value = binary64(written)\n"
+  },
+  {
+   "label": "RB-5 a base-10 REAL written in JER as a base-2 one",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return number if only else \"{\" + _string(\"base10Value\") + \":\" + number + \"}\"\n",
+   "new": "        return number\n"
+  },
+  {
+   "label": "RB-6 XER's number of a base-2 type read in base 10",
+   "expects": "test_the_notation_says_which_base",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return binary64(body) if binary else base10_value(body)\n",
+   "new": "    return base10_value(body)\n"
+  },
+  {
+   "label": "RB-7 XER's number read in base 2",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return binary64(body) if binary else base10_value(body)\n",
+   "new": "    return binary64(body)\n"
+  },
+  {
+   "label": "RB-8 a base-2 REAL written in GSER as a realnumber",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/gser.py",
+   "old": "    negative, mantissa, exponent = base2_parts(x)\n    return f\"{{ mantissa",
+   "new": "    return repr(x)\n    return f\"{{ mantissa"
+  },
+  {
+   "label": "RB-9 a realnumber of a base-2 type lowered in base 10",
+   "expects": "test_the_notation_says_which_base",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return binary64(text) if binary else base10_value(text)\n",
+   "new": "            return base10_value(text)\n"
+  },
+  {
+   "label": "RB-10 a base-10 SequenceValue lowered in base 2",
+   "expects": "test_the_notation_says_which_base",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return base10_value(f\"{mantissa}E{exponent}\")\n",
+   "new": "                return binary64(f\"{mantissa}E{exponent}\")\n"
+  },
+  {
+   "label": "RB-11 a mantissa of 0 in braces",
+   "expects": "test_the_notation_says_which_base",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if mantissa == 0 or base not in (2, 10):\n",
+   "new": "        if base not in (2, 10):\n"
+  },
+  {
+   "label": "RB-12 a base-10 exponent of any size",
+   "expects": "test_a_base_ten_exponent_has_a_bound_and_every_rail_the_same",
+   "path": "bcir/asn1/values.py",
+   "old": "    if len(tens) > 18 or abs(exponent) > MAX_REAL_EXPONENT:\n",
+   "new": "    if len(tens) > 18:\n"
+  },
+  {
+   "label": "RB-13 a mantissa's last 0 kept",
+   "expects": "test_a_value_of_the_other_base_is_another_value",
+   "path": "bcir/asn1/values.py",
+   "old": "    kept = text.rstrip(\"0\")\n",
+   "new": "    kept = text\n"
+  },
+  {
+   "label": "RB-14 a Decimal zero taken",
+   "expects": "test_what_is_no_real_is_refused_by_every_encoder",
+   "path": "bcir/asn1/values.py",
+   "old": "(isinstance(value, Decimal) and value and value.is_finite())",
+   "new": "(isinstance(value, Decimal) and value.is_finite())"
+  },
+  {
+   "label": "RB-15 an int taken for a REAL in JER",
+   "expects": "test_what_is_no_real_is_refused_by_every_encoder",
+   "path": "bcir/asn1/jer.py",
+   "old": "    problem = real_violation(value)\n",
+   "new": "    value = float(value) if type(value) is int else value\n    problem = real_violation(value)\n"
+  },
+  {
+   "label": "RB-16 an int taken for a REAL in XER",
+   "expects": "test_what_is_no_real_is_refused_by_every_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "    problem = real_violation(value)\n",
+   "new": "    value = float(value) if type(value) is int else value\n    problem = real_violation(value)\n"
+  },
+  {
+   "label": "RB-17 DER reads any NR3 spelling",
+   "expects": "test_ber_reads_every_form_of_a_value_and_der_one",
+   "path": "bcir/asn1/values.py",
+   "old": "    if not _DER_NR3.fullmatch(text):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RB-18 an even mantissa written",
+   "expects": "test_each_base_has_its_own_octets_and_its_own_text",
+   "path": "bcir/asn1/values.py",
+   "old": "    return value < 0, mantissa >> zeros, exponent - 53 + zeros\n",
+   "new": "    return value < 0, mantissa, exponent - 53\n"
+  }
+ ]
+}

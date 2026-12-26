@@ -26,12 +26,16 @@ from __future__ import annotations
 
 import contextvars
 import reprlib
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from dataclasses import field as _field  # OpenType has a member named `field`
+from typing import NamedTuple
 
 from .codec import Strictness, from_tlv, require_null, to_tlv
+from .der import set_of_ordered, tag_ordered
 from .tags import Asn1Error, Tag, TagClass, Universal
 from .tlv import DEFAULT_MAX_DEPTH, Tlv, decode_one, encode_tlv
+from .values import BitString, padding_set, trimmed_bits, widened_bits
 
 #: How many times one value may pass through a recursive type reference, on every encoding
 #: rule and in both directions. A recursive type admits values of any depth; a codec that
@@ -63,6 +67,44 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
         _RECURSION_LEVEL.reset(token)
 
 
+#: How many list elements that take no bits of it one message may have. A NULL, an empty SEQUENCE and,
+#: in PER, any type of one value are encoded as nothing, so nothing a peer sends bounds how many of
+#: them it claims: `SEQUENCE OF NULL` is a count of up to 2^1016 in OER, and in PER a `SIZE (60000)`
+#: list of such lists is 3.6 billion elements in no bits at all. One bound for the whole message,
+#: since a bound on each list is multiplied by however many lists the message has.
+MAX_EMPTY_ELEMENTS = 1 << 20
+
+_EMPTY_ELEMENTS = contextvars.ContextVar("bcir_asn1_empty_elements", default=None)
+
+
+def one_message(fn, *args, **kwargs):
+    """`fn(*args, **kwargs)`, a decoder of one message, with one count of its empty list elements
+    (`empty_element`). A rail's entry point calls it and nothing inside the message does, so every list
+    of the message is under the one count."""
+    token = _EMPTY_ELEMENTS.set([0])
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _EMPTY_ELEMENTS.reset(token)
+
+
+def in_message(fn, *args):
+    """`fn(*args)`, a decoder of a value inside another's encoding: under the count of the message that
+    is being decoded, where one is, and under one of its own where the octets come alone."""
+    return one_message(fn, *args) if _EMPTY_ELEMENTS.get() is None else fn(*args)
+
+
+def empty_element(rail: str, kind) -> None:
+    """Count one element of the list `kind` that took no bits, refused past MAX_EMPTY_ELEMENTS."""
+    count = _EMPTY_ELEMENTS.get()
+    count[0] += 1
+    if count[0] > MAX_EMPTY_ELEMENTS:
+        raise Asn1Error(
+            f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
+            f"that take no bits, the bound this decoder keeps on them"
+        )
+
+
 class _NoDefault:
     """Sentinel distinguishing "no DEFAULT" from "DEFAULT is None".
 
@@ -75,9 +117,18 @@ class _NoDefault:
     three runs of the same program over the same schema produced three different
     certificates. Stable within a process, which is why no test caught it, and different
     on every run, which is the opposite of what a content address is for.
+
+    It is compared by identity, so there is one: a copy of a component, or one unpickled, that
+    came with a sentinel of its own would have that for its DEFAULT.
     """
 
     __slots__ = ()
+    _instance: "_NoDefault | None" = None
+
+    def __new__(cls) -> "_NoDefault":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
 
     def __repr__(self) -> str:
         return "<no-default>"
@@ -157,9 +208,7 @@ class Component:
         lets `[4] Name` work when `Name` is a CHOICE and has no base tag to ask for.
         """
         if self.tag is None:
-            kind = self.type
-            if isinstance(kind, Reference) and not kind.tags:  # it shows what it names
-                kind = kind.resolved()
+            kind = _shown_by(self.type)
             if isinstance(kind, (Choice, OpenType)) and not kind.tags:
                 return None
             return kind.base_tag()
@@ -178,10 +227,42 @@ class Component:
         """
         tag = self.outer_tag()
         if tag is None:
-            if isinstance(self.type, OpenType):
+            if isinstance(_shown_by(self.type), OpenType):
                 return ()
             return self.type.alternative_tags()
         return (tag,)
+
+
+def canonical_rank(comp: Component) -> tuple[int, int]:
+    """Where X.680 8.6's canonical order puts a SET's component or a CHOICE's alternative: its tag,
+    class before number. An untagged CHOICE, which shows no one tag, is ranked by the smallest tag
+    in the EXTENSION ROOT of that CHOICE or of any untagged CHOICE nested in it (X.691 21 and 23.3,
+    X.696 18.2, X.693 9.6.1): an alternative a later version adds must not be able to move the
+    component it is added to."""
+    tag = comp.outer_tag()
+    if tag is not None:
+        return int(tag.cls), tag.number
+    if not comp.expected_tags():  # which also refuses a CHOICE that is its own alternative (29.3)
+        raise Asn1Error(
+            f"component {comp.name!r} is an untagged open type, which shows no tag, so it has no "
+            f"place in the canonical order of X.680 8.6"
+        )
+    return min(
+        canonical_rank(alt) for alt in _shown_by(comp.type).alternatives if not alt.extension
+    )
+
+
+def split_root(kind) -> tuple[tuple[Component, ...], tuple[Component, ...]]:
+    """(extension root, extension additions) of a SEQUENCE, SET or CHOICE, each in the order PER, OER
+    and canonical XER take it: the root of a SET, and of a CHOICE, in X.680 8.6's canonical order
+    (X.691 21 and 23.2, X.696 18.2, X.693 9.6.1), a SEQUENCE's as written; the additions always as
+    written, a version bracket standing where it does among them. Sorting the additions too put
+    every bracket of a SET before its other additions, since what holds a bracket is a SEQUENCE."""
+    members = kind.alternatives if isinstance(kind, Choice) else kind.components
+    root = [c for c in members if not c.extension]
+    if not isinstance(kind, Sequence):
+        root.sort(key=canonical_rank)
+    return tuple(root), tuple(c for c in members if c.extension)
 
 
 def flat_components(components: tuple[Component, ...]) -> tuple[Component, ...]:
@@ -197,7 +278,7 @@ def flat_components(components: tuple[Component, ...]) -> tuple[Component, ...]:
     bracket's member is an extension addition, which is where JER's ARRAY (X.697 §27.2.1) and
     canonical XER's SET (X.693 §9.6.2) put it. Every extension addition that is mandatory as
     written -- a bracket's member or not -- is OPTIONAL here, because a value of an earlier
-    version lacks it (`may_be_absent`); `bracket_violation` holds a present bracket to its
+    version lacks it (`may_be_absent`); `additions_violation` holds a present bracket to its
     mandatory members. The view is made once per component (`Component.flat`), so every call
     returns the same objects, and a copy leads back to the component it stands for
     (`Component.origin`).
@@ -226,10 +307,33 @@ def may_be_absent(comp: Component, *, member: bool = False) -> bool:
     extension addition, mandatory or not, a version bracket's `member` included: a value
     without it is a value of an earlier version of the type, which X.691 §19.8 and X.696 §16.4
     carry with one presence bit per addition, so every rule encodes and decodes it
-    (docs/BCIR_LANGREF.md §17.3). Each addition is judged on its own, as those bits are; a
-    bracket is one addition, absent whole or present with its mandatory members
-    (`bracket_violation`). A mandatory root component may not be absent."""
+    (docs/BCIR_LANGREF.md §17.3). It answers for one component: which additions a value may lack
+    together is `additions_violation`'s to say, since a bracket is absent whole or present with its
+    mandatory members, and a SEQUENCE that has one addition has every mandatory one before it
+    (X.680 §25.13, §25.15). A mandatory root component may not be absent."""
     return comp.optional or comp.has_default or comp.extension or member
+
+
+def insertion_point(kind) -> int:
+    """Where in `flat_components(kind.components)` a later version of an extensible SEQUENCE or SET
+    has the additions this one does not name: after the last it names, or at the marker when it
+    names none (X.680 §25.1). A SEQUENCE's value has one nowhere else, on any rule that writes
+    components in the definition's order: before a root component it is a component out of place.
+    """
+    flat = flat_components(kind.components)
+    for at in range(len(flat), 0, -1):
+        if flat[at - 1].extension:
+            return at
+    return len(flat) - kind.trailing
+
+
+def _hold_later(child: Tlv, strictness: Strictness) -> None:
+    """An addition of a later version, passed over: this version knows no type to hold it to, and
+    under DER it is still DER as far as an encoding shows without one."""
+    if strictness is Strictness.DER:
+        from .der import require_der
+
+        require_der(child, schema=True)
 
 
 def _as_component(comp: Component, *, member: bool = False) -> Component:
@@ -245,33 +349,270 @@ def _as_component(comp: Component, *, member: bool = False) -> Component:
     return replace(comp, extension=extension, optional=optional, origin=comp)
 
 
-def bracket_violation(kind_name: str, components: tuple[Component, ...], value) -> str | None:
-    """The refusal for a value that carries a version bracket without one of the bracket's
-    mandatory members, or None. A bracket is carried when one of its members is present with
-    a value other than its DEFAULT -- PER's §19.5 reading (`_supplied`), and the one a decoder
-    can apply to its finished value, since a DEFAULT it fills in never counts. Called on the
-    value an encoder is given and on the value a decoder returns, by every rule that flattens a
-    bracket (`flat_components`); PER and OER hold a present bracket to its members by encoding
-    it as a SEQUENCE of them."""
+def additions_violation(
+    kind,
+    value,
+    later: bool = False,
+    rule: "Carrier | None" = None,
+    around: "Enclosing | None" = None,
+) -> str | None:
+    """Why the extension additions in `value` are those of no version of the SEQUENCE or SET `kind`,
+    or None. Every rule asks it of the value an encoder is given and of the one a decoder returns.
+
+    A version bracket is there with its mandatory members, or not at all (X.680 25.13). And an
+    addition to a SEQUENCE is there only with every mandatory one before it, a bracket's members
+    among them, since each version adds to the last (25.15, which 27.4 does not extend to a SET).
+    The rule on distinct tags counts on that (25.6.3): BER read `{a 1, c 3}` of `SEQUENCE {a INTEGER,
+    ..., b INTEGER, c INTEGER}` back as `{a 1, b 3}`. What a `later` version added comes after every
+    addition this one names.
+
+    An addition is there when it has a value other than its DEFAULT -- PER's §19.5 reading
+    (`_supplied`), and the one a decoder can apply to its finished value, since a DEFAULT it fills
+    in, the component's own object, never counts. `rule` is as in `holds_default`, and `around` what
+    is around `kind`, for the types that the components there tell."""
     if not isinstance(value, dict):
         return None
-    for comp in components:
-        if comp.group is None:
+    lacking = None  # the first mandatory addition to a SEQUENCE the value is without
+    told = None  # `value` with the types of its open types, worked out where one is asked for
+    for comp in kind.components:
+        if comp.group is None and not comp.extension:
             continue
-        carried = any(
-            m.name in value and not (m.has_default and value[m.name] == m.default)
-            for m in comp.group
+        members = (comp,) if comp.group is None else comp.group
+        missing = next(
+            (m.name for m in members if m.name not in value and not (m.optional or m.has_default)),
+            None,
         )
-        if not carried:
-            continue
-        for member in comp.group:
-            if not (member.optional or member.has_default) and member.name not in value:
-                members = ", ".join(m.name for m in comp.group)
+        if lacking is not None or missing is not None:
+            for member in members:
+                if value.get(member.name, member.default) is member.default:
+                    continue
+                told = _all_told(kind, value, rule, around) if told is None else told
+                if holds_default(member, told[member.name], rule):
+                    continue
+                if lacking is not None:
+                    return (
+                        f"{kind.name}: extension addition {member.name!r} is present without "
+                        f"{lacking!r}, a mandatory one before it (X.680 25.15)"
+                    )
                 return (
-                    f"{kind_name}: the version bracket [[{members}]] is present without its "
-                    f"mandatory component {member.name!r} (X.680 25.1, X.691 19.9)"
+                    f"{kind.name}: the version bracket [[{', '.join(m.name for m in members)}]] is "
+                    f"present without its mandatory component {missing!r} (X.680 25.13)"
                 )
+        if lacking is None and isinstance(kind, Sequence):
+            lacking = missing
+    if later and lacking is not None:
+        return (
+            f"{kind.name}: an addition of a later version is present without {lacking!r}, a "
+            f"mandatory one before it (X.680 25.15)"
+        )
     return None
+
+
+#: Where tags are compared, the one of what a later version adds: no type of this version has it
+#: (X.680 52.7.3).
+_UNNAMED = "a tag this version does not name"
+#: The one of an untagged open type, which is whatever its value has, and so distinct from none (X.681
+#: 14.2 b) and its NOTE 2).
+_ANY = "whatever tag its value has"
+
+
+def _shown_tags(comp: Component) -> list:
+    """The tags an encoding of `comp` can begin with, as X.680 8.6 compares them: class and number,
+    and what stands for those the schema does not name."""
+    return [Tag(tag.cls, tag.number) for tag in comp.expected_tags()] + _marks(comp)
+
+
+def _marks(comp: Component) -> list:
+    """`_ANY` for an untagged open type, `_UNNAMED` for what a later version adds to an untagged CHOICE
+    (X.680 29.9), and for one of those that is an alternative of an untagged CHOICE, the same."""
+    kind = _shown_by(comp.type)
+    if comp.tag is not None or kind.tags:
+        return []
+    if isinstance(kind, OpenType):
+        return [_ANY]
+    if not isinstance(kind, Choice):
+        return []
+    found = [_UNNAMED] if kind.extensible else []
+    for alt in kind.alternatives:
+        found += [mark for mark in _marks(alt) if mark not in found]
+    return found
+
+
+def _hold_distinct(name: str, run, clause: str) -> None:
+    """Refuse two members of `run` that show one tag: each is what it is called, and its tags. A tag
+    that can be any is no other member's to share."""
+    open_ones = [called for called, tags in run if _ANY in tags]
+    if open_ones and len(run) > 1:
+        other = next((called for called, _ in run if called != open_ones[0]), open_ones[0])
+        raise Asn1Error(
+            f"{name}: {open_ones[0]} is an open type without a tag, which begins with {_ANY}, so "
+            f"nothing tells it from {other} (X.681 14.2)"
+        )
+    shown: dict = {}
+    for at, (called, tags) in enumerate(run):
+        for tag in tags:
+            first, other = shown.setdefault(tag, (at, called))
+            if first == at:
+                continue
+            if tag is _UNNAMED:
+                raise Asn1Error(
+                    f"{name}: {other} and {called} can each begin with {tag}, so nothing tells them "
+                    f"apart (X.680 52.7)"
+                )
+            raise Asn1Error(f"{name}: {other} and {called} share the tag {tag} (X.680 {clause})")
+
+
+def _hold_ascending(name: str, additions, clause: str) -> None:
+    """Refuse an addition to a SET or CHOICE whose tag does not come after those of the additions
+    before it, in the canonical order of X.680 8.6."""
+    last = None
+    for called, tags in additions:
+        ranked = [(int(tag.cls), tag.number) for tag in tags if isinstance(tag, Tag)]
+        if not ranked:
+            continue
+        if last is not None and min(ranked) < last[0]:
+            raise Asn1Error(
+                f"{name}: the tag of extension addition {called} is below that of {last[1]}, an "
+                f"addition before it (X.680 {clause})"
+            )
+        last = (max(ranked), called)
+
+
+def _listed(kind) -> tuple[list, list]:
+    """The components of a SEQUENCE or SET as the rules on their tags read them, in the order
+    written: each as (what it is called, the tags it shows), with what a later version adds where it
+    goes (X.680 52.7.1); and beside each, whether it is OPTIONAL or DEFAULT, and an addition."""
+    shown, marks = [], []
+    for seen in flat_components(kind.components):
+        comp = seen.origin or seen
+        shown.append((repr(comp.name), _shown_tags(comp)))
+        marks.append((comp.optional or comp.has_default, seen.extension))
+    if kind.extensible:
+        at = insertion_point(kind)
+        shown.insert(at, _LATER)
+        marks.insert(at, (False, True))
+    return shown, marks
+
+
+_LATER = ("what a later version adds", (_UNNAMED,))
+
+
+#: The key a decoder adds beside a component whose octets it resolves -- an open type selected
+#: by its table, a string whose constraint says what it contains (`opened`) -- holding the decoded
+#: contained value: `<name>.resolved`. An enrichment of a decoded value, not a component.
+RESOLVED_SUFFIX = ".resolved"
+
+
+def unknown_components(components, value: dict) -> list:
+    """The names in a SEQUENCE or SET `value` that are no component of the type, in a fixed
+    order: the one predicate every encoder refuses unknown components by (laws.md L14). A
+    component's `.resolved` enrichment is not unknown -- every decoder may add it, so every
+    encoder must take back what a decoder gave; only XER and JER did, and a value the DER, PER
+    or OER rail decoded with a resolvable open type in it was refused by that rail's own
+    encoder, and by JER's and XER's open-type decoders, which re-encode the contents through
+    DER (IF-3's differential found it). Only `<component>.resolved` is excused, not every key
+    that happens to end so."""
+    names = {c.name for c in components}
+    return sorted((k for k in value if k not in names and not _is_enrichment(k, names)), key=repr)
+
+
+def holds_default(comp: "Component", value, rule: "Carrier | None" = None) -> bool:
+    """Whether `value` is `comp`'s DEFAULT -- the question X.690 §11.5, X.691 §19.5 and the
+    canonical text rules each ask before omitting a component: the one predicate for it (laws.md
+    L14). DER is canonical, so two values are one exactly when their DER is one. `rule` is the one
+    that the octets in `value` are of, an open type's and a string's contents, where that is not DER,
+    of which they are in the DEFAULT.
+
+    Comparing the Python objects answered it wrongly both ways, and each wrong answer was DER this
+    module's own strict decoder refuses (X.690 11.5), or a value lost. Unequal objects that are one
+    value: a SET OF in another order; an open type's octets and the `Contained` a reader resolved
+    them to; a decoder's `.resolved` enrichment; a component left out and the same at its DEFAULT;
+    `'1'B` and `'1000'B` where the type has a NamedBitList (X.680 22.7). Equal objects that are
+    two: `0.0 == -0.0`, and `True == 1`."""
+    if not comp.has_default:
+        return False
+    if rule is not None and not rule.tlv:
+        try:
+            value = _place_all(comp.type, value, rule)
+        except Asn1Error:
+            return False
+    try:
+        return _beside_default(comp, value)[0]
+    except (Asn1Error, RecursionError):
+        return False  # a value outside its type, for the caller's own encoder to refuse
+
+
+def _beside_default(comp: "Component", value) -> tuple[bool, Tlv | None]:
+    """`holds_default`, of a component that has one, and the DER of `value` where that took it: for
+    the DER encoder to write and not to encode again, which for n components at a DEFAULT, one in
+    another, would be 2^n times."""
+    default = comp.default
+    if type(value) is type(default) and isinstance(value, (bool, int, str, bytes)):
+        return value == default, None  # one object for one value, whatever the type
+    if isinstance(value, list) and isinstance(default, list) and len(value) != len(default):
+        return False, None
+    try:
+        want = encode_tlv(comp.type.encode(default))
+    except (Asn1Error, RecursionError):  # a type the DER rail does not carry
+        return type(value) is type(default) and _plain(value) == _plain(default), None
+    tlv = comp.type.encode(value)
+    return encode_tlv(tlv) == want, tlv
+
+
+def _component_der(comp: "Component", value) -> Tlv | None:
+    """What DER writes for `comp` at `value`: nothing where that is its DEFAULT (X.690 11.5)."""
+    same, tlv = _beside_default(comp, value) if comp.has_default else (False, None)
+    return None if same else _apply_tag(comp, comp.type.encode(value) if tlv is None else tlv)
+
+
+def choice_parts(kind, value) -> tuple[str, object]:
+    """The (alternative, value) pair of a CHOICE value. It is a pair (`Choice`); PER took a
+    single-entry mapping before it was, and both forms stay read, here for every rule that asks."""
+    if isinstance(value, tuple) and len(value) == 2:
+        return value[0], value[1]
+    if isinstance(value, dict) and len(value) == 1:
+        ((name, inner),) = value.items()
+        return name, inner
+    raise Asn1Error(
+        f"{kind.name}: a CHOICE value must be an (alternative, value) pair, or a mapping of the "
+        f"one alternative to it; got {type(value).__name__}"
+    )
+
+
+def require_components(kind, value) -> dict:
+    """`value`, given for a SEQUENCE or SET, once it is seen to be a mapping of component names: what every
+    encoder asks before it looks one up."""
+    if not isinstance(value, dict):
+        raise Asn1Error(f"{kind.name}: expected a dict, got {type(value).__name__}")
+    return value
+
+
+def require_items(kind, value) -> list | tuple:
+    """`value`, given for a SEQUENCE OF or SET OF, once it is seen to be a list: Python goes through a string
+    and a mapping as well, by its characters and by its names, and neither is a list of values."""
+    if not isinstance(value, (list, tuple)):
+        raise Asn1Error(f"{kind.name}: expected a list, got {type(value).__name__}")
+    return value
+
+
+def _plain(value):
+    """`value` without the decoder enrichment `unknown_components` excuses."""
+    if isinstance(value, dict):
+        names = set(value)
+        return {k: _plain(v) for k, v in value.items() if not _is_enrichment(k, names)}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+        return (value[0], _plain(value[1]))
+    return value
+
+
+def _is_enrichment(key, names) -> bool:
+    return (
+        isinstance(key, str)
+        and key.endswith(RESOLVED_SUFFIX)
+        and key[: -len(RESOLVED_SUFFIX)] in names
+    )
 
 
 def addition_defaults(additions):
@@ -318,9 +659,27 @@ class Asn1Type:
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        """A dataclass's repr, with `tags` shown only when there are some: an untagged type
-        reprs exactly as it did before types carried tags, and `certified.py` digests it."""
+        """A dataclass's repr, with `tags`, a BIT STRING's `named_bits`, the `trailing` root
+        components of a SEQUENCE, the names of a list's items and what a table constraint says of a
+        constructed type shown only when there are some: a type without them reprs as it did before
+        types carried any, and `certified.py` digests it."""
         shown = [f"{f.name}={getattr(self, f.name)!r}" for f in fields(self) if f.repr]
+        if getattr(self, "named_bits", False):
+            shown.append("named_bits=True")
+        if getattr(self, "trailing", 0):
+            shown.append(f"trailing={self.trailing}")
+        shown += [
+            f"{name}={getattr(self, name)!r}"
+            for name in ("identifier", "reference", "value_field", "table_extensible")
+            if getattr(self, name, None)
+        ]
+        shown += [
+            f"{name}={getattr(self, name)!r}"
+            for name in ("governing_levels", "table_relation")
+            if getattr(self, name, None)
+        ]
+        if getattr(self, "table_values", None) is not None and not isinstance(self, Primitive):
+            shown.append(f"table_values={self.table_values!r}")
         if self.tags:
             shown.append(f"tags={self.tags!r}")
         return f"{type(self).__qualname__}({', '.join(shown)})"
@@ -438,6 +797,16 @@ _TAGS_IN_PROGRESS: contextvars.ContextVar = contextvars.ContextVar(
 )
 
 
+def _shown_by(kind: Asn1Type) -> Asn1Type:
+    """The type whose tag an encoding of `kind` begins with: `kind` itself, or what a reference
+    without a tag of its own names."""
+    for _ in range(MAX_RECURSION):
+        if not isinstance(kind, Reference) or kind.tags:
+            return kind
+        kind = kind.resolved()
+    raise Asn1Error(f"{kind.name} is defined only as a reference to itself")
+
+
 def resolve(kind: Asn1Type) -> Asn1Type:
     """The type `kind` names, through any chain of references (every rail's one predicate)."""
     for _ in range(MAX_RECURSION):
@@ -473,19 +842,14 @@ class Primitive(Asn1Type):
     #: way regardless -- but load-bearing for OER and PER, which CHOOSE the encoding from
     #: it (X.696 §8.2.7/§8.2.8).
     constraint: object | None = None
-    #: For ENUMERATED: the `identifier(number)` list of the enumeration ROOT, in source
-    #: order. Like `constraint`, this is invisible to BER/DER/OER -- all three encode the
-    #: enumeration *value* (X.690 §8.4, X.696 §11) -- but PER encodes the enumeration
-    #: *INDEX* (X.691 §14.1/§14.2: sort the root ascending by value, number from zero, then
-    #: encode as a constrained whole number with lb=0 and ub=the largest index). Without the
-    #: enumeration a PER codec cannot know either the index or the bit width, so a bare
-    #: ENUMERATED is encodable under the other three rules and not under this one.
     #: X.682 §10.6 b): the permitted values of a table-constrained VALUE field, i.e. one
     #: column of an associated table. Deliberately NOT `constraint`: X.691 §10.3.4 and
     #: §10.3.5 make table and component relation constraints NOT PER-visible, and X.696 is
     #: the same, so putting these in `constraint` would narrow a PER field's WIDTH from a
     #: constraint the standard says the encoder must not see. A verifier reads this; no
-    #: encoder does.
+    #: encoder does. An entry is a value, or for a value SET field the `Constraint` its values
+    #: meet; and with none at all, which only an object set that is empty so far gives, no value
+    #: the set admits today is one of the type's (X.681 15.9).
     table_values: tuple | None = None
     #: X.682 §11.4: the type whose ENCODING this octet/bit string's value is. Set by a
     #: `CONTAINING` constraint. Like a table-constrained open type this is resolvable -- the
@@ -496,6 +860,13 @@ class Primitive(Asn1Type):
     #: Recorded, not dispatched on -- naming a rule this rail does not implement is a
     #: statement about the data, not licence to guess at it.
     encoded_by: tuple | None = None
+    #: For ENUMERATED: the `identifier(number)` list of the enumeration ROOT, in source
+    #: order. BER, DER and OER encode the enumeration *value* (X.690 §8.4, X.696 §11), and hold
+    #: it to this list when the type has no marker (`enumerator_violation`); PER encodes the
+    #: enumeration *INDEX* (X.691 §14.1/§14.2: sort the root ascending by value, number from
+    #: zero, then encode as a constrained whole number with lb=0 and ub=the largest index).
+    #: Without the enumeration a PER codec cannot know either the index or the bit width, so a
+    #: bare ENUMERATED is encodable under the other three rules and not under this one.
     enumeration: tuple[tuple[str, int], ...] | None = None
     #: §20.1's items declared AFTER the `...`. Held apart from `enumeration`, which is the
     #: extension ROOT: X.691 §14.2 encodes a root value as an INDEX into the sorted root, so
@@ -505,8 +876,29 @@ class Primitive(Asn1Type):
     #: True when the "Enumerations" production carried an extension marker (X.680 §20.1).
     #: X.691 §10.3.22 a) makes such a type extensible for PER, which adds the §14.3 bit.
     enum_extensible: bool = False
+    #: The identifiers an INTEGER's NamedNumberList or a BIT STRING's NamedBitList gives numbers, which
+    #: value notation may write for them (X.680 19, 22) wherever the type is used (13.18).
+    numbers: tuple[tuple[str, int], ...] = _field(default=(), repr=False)
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: Whether the object set `table_values` comes from is extensible, which lets a peer use an
+    #: object, and so a value, that is not in it (X.681 12.9).
+    table_extensible: bool = _field(default=False, repr=False)
+    #: The component relation constraint that `table_values` is of (X.682 10.7), if it is of one: which of
+    #: those values may be here is what other components' values say.
+    table_relation: Relation | None = _field(default=None, repr=False)
+
+    @property
+    def named_bits(self) -> bool:
+        """Whether this is a BIT STRING defined with a NamedBitList. Such a value's trailing 0 bits
+        carry nothing (X.680 22.7), and each rule says which of them it writes: X.690 11.2.2 and
+        X.693 9.3.2 none, X.691 16.3 as few as the type's SIZE allows (`settled_bits`)."""
+        return bool(self.numbers) and self.universal == Universal.BIT_STRING
+
+    def enum_items(self) -> tuple[tuple[str, int], ...]:
+        """Every item this version of an ENUMERATED names, the root's and then the additions': what
+        a rule that writes the identifier, or the value itself, carries."""
+        return (self.enumeration or ()) + (self.enum_extension or ())
 
     def enum_indices(self) -> dict[int, int]:
         """X.691 §14.1: enumeration value -> enumeration index, root sorted ascending."""
@@ -537,8 +929,29 @@ class Primitive(Asn1Type):
             tlv = Tlv(self.untagged_tag(), encode_string(self.universal, value))
             return _with_own_tags(self, tlv) if self.tags else tlv
 
+        if self.universal in _TIME_UNIVERSALS:
+            from .codec import encode_time_value
+
+            tlv = Tlv(self.untagged_tag(), encode_time_value(self.universal, value))
+            return _with_own_tags(self, tlv) if self.tags else tlv
+
+        if self.universal in _IRIS:
+            if not isinstance(value, str):
+                raise Asn1Error(f"{self.name}: expected str, got {type(value).__name__}")
+            from .values import encode_oid_iri, encode_relative_oid_iri
+
+            write = (
+                encode_oid_iri if self.universal == Universal.OID_IRI else encode_relative_oid_iri
+            )
+            tlv = Tlv(self.untagged_tag(), write(value))
+            return _with_own_tags(self, tlv) if self.tags else tlv
+
         if self.universal == Universal.NULL:
             require_null(value, self.name)
+        if isinstance(value, Contained):
+            value = string_octets(self, value, DER)
+        if self.named_bits and isinstance(value, BitString) and not padding_set(value):
+            value = trimmed_bits(value)  # X.690 11.2.2
         tlv = to_tlv(value)
         if tlv.tag.is_universal and tlv.tag.number == self.universal:
             tlv = tlv
@@ -549,6 +962,9 @@ class Primitive(Asn1Type):
             and tlv.tag.is_universal
             and tlv.tag.number == Universal.INTEGER
         ):
+            problem = enumerator_violation(self, value)
+            if problem:
+                raise Asn1Error(problem)
             tlv = Tlv(self.untagged_tag(), tlv.content)
             return _with_own_tags(self, tlv) if self.tags else tlv
         raise Asn1Error(
@@ -559,8 +975,75 @@ class Primitive(Asn1Type):
         if self.tags:
             tlv = _without_own_tags(self, tlv)
         self.require_tag(tlv)
-        return from_tlv(tlv, strictness=strictness)
+        value = from_tlv(tlv, strictness=strictness)
+        if self.named_bits and isinstance(value, BitString):
+            if strictness is Strictness.DER and trimmed_bits(value) != value:
+                raise Asn1Error(
+                    f"{self.name}: the last bit is 0, and DER writes a BIT STRING with a "
+                    f"NamedBitList without its trailing 0 bits (X.690 11.2.2)",
+                    tlv.offset,
+                )
+            return settled_bits(self, value)
+        if self.universal == Universal.ENUMERATED:
+            problem = enumerator_violation(self, value)
+            if problem:
+                raise Asn1Error(problem, tlv.offset)
+        return value
 
+
+def enumerator_violation(kind: "Primitive", value: int) -> str | None:
+    """Why `value` is no value of the ENUMERATED `kind`, or None. The rules that write the number
+    itself (X.690 8.4, X.696 11) could carry any; a type with no extension marker has the numbers
+    it names and no other, and with one, a number it does not name is a later version's. (X.680
+    requires an enumerator; a model with none listed names no set to hold the value to.)"""
+    if kind.enum_extensible or not kind.enumeration:
+        return None
+    if value in {number for _name, number in kind.enumeration}:
+        return None
+    return f"{kind.name}: {value} names none of its enumerators (X.680 20)"
+
+
+def settled_bits(kind: "Primitive", value, canonical: str | None = None):
+    """The value that stands for every one a BIT STRING with a NamedBitList has that differs from
+    it in trailing 0 bits alone: the shortest its SIZE allows. PER writes that one (X.691 16.2,
+    16.3), and a DER decoder, which reads none of those bits, hands it back (X.690 11.2.2 NOTE 1);
+    every rail reads it, so one value is one value whichever rule carried it. A value of any other
+    type is returned as it is, and so is one with a padding bit set, for its encoder to refuse.
+    `canonical` names the rule a decoder reads under, which writes that value and no other: read
+    under one, any other is a second spelling, and refused."""
+    if not (kind.named_bits and isinstance(value, BitString)) or padding_set(value):
+        return value
+    from .constraints import size_carrying
+
+    short = trimmed_bits(value)
+    settled = widened_bits(short, size_carrying(kind.constraint, short.bit_length))
+    if canonical and settled != value:
+        raise Asn1Error(
+            f"{kind.name}: {value.bit_length} bits, and {canonical} carries a BIT STRING with a "
+            f"NamedBitList in the {settled.bit_length} that hold its value within its SIZE"
+        )
+    return settled
+
+
+#: The time types (X.680 §38, §46, §47), each a `str` in its value notation on every rail: the
+#: schema-free value mapping sends a `str` to UTF8String, so only the schema can say a string is
+#: a time, and until it did the typed BER/DER rail refused every UTCTime and GeneralizedTime
+#: value (IF-3's generator found it: X.509 validity and CMS signing times were unencodable).
+_TIME_UNIVERSALS = frozenset(
+    {
+        Universal.UTC_TIME,
+        Universal.GENERALIZED_TIME,
+        Universal.DATE,
+        Universal.TIME_OF_DAY,
+        Universal.DATE_TIME,
+        Universal.TIME,
+        Universal.DURATION,
+    }
+)
+
+#: The two types whose value is the `str` of an IRI's path (X.680 34.3, 35.3), which only the
+#: schema tells from a UTF8String.
+_IRIS = frozenset({Universal.OID_IRI, Universal.RELATIVE_OID_IRI})
 
 #: The restricted character string types of X.680 §41, which §8.23.3 unifies as
 #: implicitly-tagged octet strings and which therefore all accept a Python `str`.
@@ -596,6 +1079,10 @@ class ObjectSetTable:
     selected rows -- so for a type field, a selected row names the type the open type's
     octets actually are.
 
+    A value set field's cell is the `Constraint` its values meet. A table is as wide as the columns
+    something uses: a column of a linked object, `&link.&field` (§13.2 b), §13.4), is there only
+    in the table of a constraint that names one.
+
     `extensible` records §12.3's `...`. It matters at resolution time rather than encoding
     time: §12.9 lets a conforming peer use an object outside an extensible set, so an
     unmatched row is a legitimate "cannot resolve", not a malformed value.
@@ -604,18 +1091,44 @@ class ObjectSetTable:
     object_class: str
     rows: tuple[dict, ...] = ()
     extensible: bool = False
+    #: The columns of the class's identifier fields (X.681 9.9). No object of an extensible set, not
+    #: one that this version does not know either, has the value there that a row has (X.681 12.9).
+    identifiers: tuple[str, ...] = _field(default=(), repr=False)
 
     def column(self, field: str) -> tuple:
         """Every non-empty cell of one column, in row order (§13.2 a))."""
         return tuple(row[field] for row in self.rows if field in row)
 
-    def select(self, criteria: dict) -> tuple[dict, ...]:
-        """§10.19: the rows whose referenced columns all equal the given values."""
+    def select(self, criteria) -> tuple[dict, ...]:
+        """§10.19: the rows whose referenced columns all equal the given values, or hold them where
+        the column is a value set field's. `criteria` maps a column to its value, or lists such
+        pairs: two referenced components can be of one field."""
+        from .constraints import cell_admits
+
+        pairs = criteria.items() if isinstance(criteria, dict) else criteria
         return tuple(
             row
             for row in self.rows
-            if all(field in row and row[field] == want for field, want in criteria.items())
+            if all(field in row and cell_admits(row[field], want) for field, want in pairs)
         )
+
+    def complete(self, columns) -> bool:
+        """Whether the rows that values of `columns` select are all the objects that have those: the set
+        has no others, or one of them is an identifier field's (X.682 10.21)."""
+        return not self.extensible or any(column in self.identifiers for column in columns)
+
+
+@dataclass(frozen=True)
+class Relation:
+    """A component relation constraint (X.682 10.7) on a type that the schema fixes, a value or a value set
+    field's: a value of it is in the column `field` of the rows of `table` that the referenced components'
+    values select. Those are given as an `OpenType` has them. No encoding is another for it (X.691 10.3.5)."""
+
+    table: ObjectSetTable
+    field: str
+    governing: tuple[tuple[str, ...], ...] = ()
+    governing_fields: tuple[str, ...] = ()
+    governing_levels: tuple[int, ...] = ()
 
 
 @dataclass(repr=False)
@@ -648,40 +1161,37 @@ class OpenType(Asn1Type):
     table: ObjectSetTable | None = None
     #: The class field this open type IS (`&Type`), i.e. which column of `table` to select.
     field: str | None = None
-    #: The AtNotation component paths of §10.7, as dotted paths relative to the constrained
-    #: type. `("errorCategory",)` for `@errorCategory`. Empty for a SimpleTableConstraint,
-    #: which selects no rows and therefore cannot resolve to a single type.
+    #: The referenced components of X.682 10.7's at-notations: the names that lead to each from the
+    #: innermost SEQUENCE or SET with it and this type in it. `("errorCategory",)` for `@errorCategory`.
+    #: Empty for a SimpleTableConstraint, which selects no rows and so cannot resolve to a single type.
     governing: tuple[tuple[str, ...], ...] = ()
     #: The class fields the governing paths correspond to, positionally -- §10.15 requires
     #: the referenced components to be ObjectClassFieldTypes of the same class, so each
     #: governing path has a column that its value must match.
     governing_fields: tuple[str, ...] = ()
+    #: How many SEQUENCE and SET types up from the innermost one around this type each path begins,
+    #: positionally; empty where all begin in that one, which is most of them.
+    governing_levels: tuple[int, ...] = _field(default=(), repr=False)
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: For a variable-type value or value set field (X.681 9.8, 9.10, 14.4), its own column: `field` is
+    #: then that of the type field its values are of, and the value one that this column has.
+    value_field: str | None = _field(default=None, repr=False)
 
     def resolve(self, context: dict):
         """The contained type, per §10.19/§10.20, or None when it cannot be determined.
 
-        `context` maps a governing path to the value already decoded for it. Returning None
-        rather than raising is deliberate: §12.9 permits a peer to use an object outside an
-        extensible set, and §10.21 only requires exactly one selected row when a referenced
-        component is an identifier field. An unresolvable open type keeps its octets, which
-        is what this type models anyway -- resolution is an enrichment, not a precondition.
+        `context` maps a governing path to the value of the component it leads to, whatever level
+        it begins at; every encoding rule asks `governed`, which finds the values itself.
         """
-        if self.table is None or self.field is None or not self.governing:
-            return None
-        criteria = {}
-        for path, column in zip(self.governing, self.governing_fields):
-            if path not in context:
-                return None  # §10.18: a referenced component
-            criteria[column] = context[path]  #         is absent
-        selected = self.table.select(criteria)
-        if len(selected) != 1:
-            # §10.21 wants exactly one row when the field is a type field and a referenced
-            # component is an identifier field. Zero rows is an unknown object; more than
-            # one is genuinely ambiguous. Neither is a type this layer may invent.
-            return None
-        return selected[0].get(self.field)
+        if (
+            self.table is None
+            or not self.governing
+            or any(p not in context for p in self.governing)
+        ):
+            return None  # §10.18: a referenced component is absent
+        pairs = [(column, context[p]) for p, column in zip(self.governing, self.governing_fields)]
+        return _one_type(self.table.select(pairs), self.field)
 
     def untagged_tag(self) -> Tag:
         raise Asn1Error(
@@ -693,12 +1203,29 @@ class OpenType(Asn1Type):
         return _own_tag(self, 0) if self.tags else self.untagged_tag()
 
     def encode(self, value) -> Tlv:
-        if not isinstance(value, (bytes, bytearray)):
+        given = value.given if isinstance(value, Placed) else value
+        if isinstance(given, Contained) or (isinstance(value, Placed) and not value.rule.tlv):
+            known = typed_value(self, value)
+            if known is None:
+                raise Asn1Error(
+                    f"{self.name}: the octets are {value.rule.name}'s, and no table says of which type"
+                )
+            tlv = known[0].encode(known[1])
+            return _with_own_tags(self, tlv) if self.tags else tlv
+        tlv = decode_one(_as_octets(self, given))
+        # DER out is DER inside an open type too: octets a sender chose -- `01 01 01` for TRUE,
+        # an indefinite length, a constructed string -- were written as given (lengths respelled
+        # by encode_tlv, nothing else), a second spelling of the contained value. Refused by the
+        # walk's rules a schema-free reader can see (`schema=True`: a universal SET may close a
+        # SET or a SET OF); a contained value given as `Contained` is written as DER already.
+        from .der import der_violations
+
+        bad = der_violations(tlv, schema=True)
+        if bad:
             raise Asn1Error(
-                f"{self.name}: an open type value is the contained value's complete "
-                f"encoding, so it must be bytes, not {type(value).__name__}"
+                f"{self.name}: an open type's octets are the contained value's DER, and these "
+                f"are not: {bad[0]}"
             )
-        tlv = decode_one(bytes(value))
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> bytes:
@@ -717,6 +1244,15 @@ class SequenceOf(Asn1Type):
     constraint: object | None = None
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
+    #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
+    #: that type is written as, under its tags and constraints (§26.10).
+    identifier: str | None = _field(default=None, repr=False)
+    reference: str | None = _field(default=None, repr=False)
+    #: As in a `Primitive`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
+    table_relation: Relation | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -727,7 +1263,8 @@ class SequenceOf(Asn1Type):
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
 
     def encode(self, value) -> Tlv:
-        tlv = Tlv(self.untagged_tag(), b"", [self.element.encode(v) for v in value])
+        items = require_items(self, value)
+        tlv = Tlv(self.untagged_tag(), b"", [self.element.encode(v) for v in items])
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> list:
@@ -753,6 +1290,13 @@ class Sequence(Asn1Type):
     extensible: bool = False
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: How many of its root components come after a second marker (X.680 §25.1), which is where an
+    #: addition goes when none is named yet (`insertion_point`).
+    trailing: int = _field(default=0, repr=False)
+    #: As in a `Primitive`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
+    table_relation: Relation | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
@@ -762,13 +1306,38 @@ class Sequence(Asn1Type):
             return _own_tag(self, 0)
         return Tag(TagClass.UNIVERSAL, Universal.SEQUENCE, True)
 
+    def check_tags(self) -> None:
+        """X.680 §25.6, §25.7: the tags that tell a decoder which component it has are distinct.
+        Those are the tags of each run of OPTIONAL and DEFAULT components and of the component after
+        it, in the root and in the whole list; and an addition's and those of everything after it, as
+        far as the first root component that has to be there."""
+        shown, marks = _listed(self)
+        root = [at for at, (_optional, addition) in enumerate(marks) if not addition]
+        for places in (root, range(len(shown))):
+            run = []
+            for at in places:
+                run.append(shown[at])
+                if not marks[at][0]:
+                    _hold_distinct(self.name, run, "25.6")
+                    run = []
+            _hold_distinct(self.name, run, "25.6")
+        if self.trailing:
+            first = next(at for at, (_optional, addition) in enumerate(marks) if addition)
+            window = []
+            for at in range(first, len(shown)):
+                window.append(shown[at])
+                if marks[at] == (False, False):
+                    break
+            _hold_distinct(self.name, window, "25.7")
+
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SEQUENCE (X.690 §8.9.2).
         components = flat_components(self.components)
-        unknown = set(value) - {c.name for c in components}
+        unknown = unknown_components(components, require_components(self, value))
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {sorted(unknown)}")
-        violation = bracket_violation(self.name, self.components, value)
+            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
+        value = placed(self, value, DER)
+        violation = additions_violation(self, value)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -777,11 +1346,9 @@ class Sequence(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
-            item = value[comp.name]
-            # §11.5: DER shall not encode a component equal to its DEFAULT.
-            if comp.has_default and item == comp.default:
-                continue
-            children.append(_apply_tag(comp, comp.type.encode(item)))
+            child = _component_der(comp, value[comp.name])
+            if child is not None:
+                children.append(child)
         tlv = Tlv(self.untagged_tag(), b"", children)
         return _with_own_tags(self, tlv) if self.tags else tlv
 
@@ -792,17 +1359,18 @@ class Sequence(Asn1Type):
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.9.1)", tlv.offset)
         out: dict[str, object] = {}
+        there: dict[str, bytes] = {}
         children = list(tlv.children)
-        index = 0
-        for comp in flat_components(self.components):
+        index = known = 0
+        flat = flat_components(self.components)
+        later = insertion_point(self) if self.extensible else -1
+        for at, comp in enumerate(flat):
+            if at == later:
+                known = index
+                index = _after_additions(self, children, index, flat, at, strictness)
+                known = index - known
             if index < len(children) and _matches_any(children[index], comp):
-                out[comp.name] = comp.type.decode(
-                    _strip_tag(comp, children[index]), strictness=strictness
-                )
-                _refuse_present_default(
-                    self, comp, out[comp.name], strictness, children[index].offset
-                )
-                _resolve_open_type(comp, out, strictness)
+                out[comp.name] = _decode_component(comp, children[index], strictness, there)
                 index += 1
             elif comp.has_default:
                 out[comp.name] = comp.default  # §11.5: absent means DEFAULT
@@ -815,14 +1383,18 @@ class Sequence(Asn1Type):
                     f"missing or out of order (X.690 8.9.2)",
                     tlv.offset,
                 )
+        if later == len(flat):
+            known = index
+            index = _after_additions(self, children, index, flat, later, strictness)
+            known = index - known
         if index != len(children):
             raise Asn1Error(
                 f"{self.name}: {len(children) - index} unexpected trailing component(s)", tlv.offset
             )
-        violation = bracket_violation(self.name, self.components, out)
+        violation = additions_violation(self, out, later=known > 0)
         if violation:
             raise Asn1Error(violation, tlv.offset)
-        return out
+        return _hold_der_defaults(self, out, there, strictness, tlv.offset)
 
 
 @dataclass(repr=False)
@@ -841,6 +1413,15 @@ class SetOf(Asn1Type):
     constraint: object | None = None
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: What the notation calls an item, in a value and in XER, shown in the repr only when present:
+    #: the identifier written before the element's type (X.680 §26.9, §26.12), and the type reference
+    #: that type is written as, under its tags and constraints (§26.10).
+    identifier: str | None = _field(default=None, repr=False)
+    reference: str | None = _field(default=None, repr=False)
+    #: As in a `Primitive`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
+    table_relation: Relation | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -851,7 +1432,7 @@ class SetOf(Asn1Type):
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
 
     def encode(self, value) -> Tlv:
-        children = [self.element.encode(v) for v in value]
+        children = [self.element.encode(v) for v in require_items(self, value)]
         tlv = Tlv(self.untagged_tag(), b"", _sorted_set_of(children))
         return _with_own_tags(self, tlv) if self.tags else tlv
 
@@ -861,6 +1442,12 @@ class SetOf(Asn1Type):
         self.require_tag(tlv)
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.12.1)", tlv.offset)
+        # §11.6, here and not only in the schema-free walk, which sees no SET OF under an
+        # IMPLICIT tag: `[0] IMPLICIT SET OF INTEGER` read `a0 06 02 01 02 02 01 01` as DER.
+        if strictness is Strictness.DER and not set_of_ordered(tlv.children):
+            raise Asn1Error(
+                f"{self.name}: components are not in ascending order (X.690 11.6)", tlv.offset
+            )
         return [self.element.decode(c, strictness=strictness) for c in tlv.children]
 
 
@@ -879,6 +1466,12 @@ class Set(Asn1Type):
     extensible: bool = False
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: As `Sequence.trailing`: only the rules that write a SET in the definition's order read it.
+    trailing: int = _field(default=0, repr=False)
+    #: As in a `Primitive`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
+    table_relation: Relation | None = _field(default=None, repr=False)
 
     def untagged_tag(self) -> Tag:
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
@@ -888,13 +1481,22 @@ class Set(Asn1Type):
             return _own_tag(self, 0)
         return Tag(TagClass.UNIVERSAL, Universal.SET, True)
 
+    def check_tags(self) -> None:
+        """X.680 §27.3: the components' tags are distinct, and each addition's comes after those of
+        the additions before it."""
+        shown, marks = _listed(self)
+        _hold_distinct(self.name, shown, "27.3")
+        additions = [item for item, (_optional, addition) in zip(shown, marks) if addition]
+        _hold_ascending(self.name, additions, "27.3")
+
     def encode(self, value: dict) -> Tlv:
         # A version bracket's members are components of this SET (X.690 §8.11.2).
         components = flat_components(self.components)
-        unknown = set(value) - {c.name for c in components}
+        unknown = unknown_components(components, require_components(self, value))
         if unknown:
-            raise Asn1Error(f"{self.name}: unknown component(s) {sorted(unknown)}")
-        violation = bracket_violation(self.name, self.components, value)
+            raise Asn1Error(f"{self.name}: unknown component(s) {unknown}")
+        value = placed(self, value, DER)
+        violation = additions_violation(self, value)
         if violation:
             raise Asn1Error(violation)
         children: list[Tlv] = []
@@ -903,11 +1505,13 @@ class Set(Asn1Type):
                 if comp.optional or comp.has_default:
                     continue
                 raise Asn1Error(f"{self.name}: component {comp.name!r} is mandatory")
-            item = value[comp.name]
-            if comp.has_default and item == comp.default:  # §11.5
-                continue
-            children.append(_apply_tag(comp, comp.type.encode(item)))
-        tlv = Tlv(self.untagged_tag(), b"", _sorted_set_of(children))
+            child = _component_der(comp, value[comp.name])
+            if child is not None:
+                children.append(child)
+        # §10.3: by tag (X.680 8.6), an untagged CHOICE by its chosen alternative's. Sorted as
+        # a SET OF's octets (§11.6) instead, `[1] INTEGER` (81) went before `[0] SEQUENCE` (A0).
+        children.sort(key=lambda c: (int(c.tag.cls), c.tag.number))
+        tlv = Tlv(self.untagged_tag(), b"", children)
         return _with_own_tags(self, tlv) if self.tags else tlv
 
     def decode(self, tlv: Tlv, *, strictness: Strictness) -> dict:
@@ -916,15 +1520,18 @@ class Set(Asn1Type):
         self.require_tag(tlv)
         if not tlv.constructed:
             raise Asn1Error(f"{self.name} must be constructed (X.690 8.11.1)", tlv.offset)
+        if strictness is Strictness.DER and not tag_ordered(tlv.children):
+            raise Asn1Error(
+                f"{self.name}: components are not in ascending tag order (X.690 10.3)", tlv.offset
+            )
         remaining = list(tlv.children)
         out: dict[str, object] = {}
-        for comp in flat_components(self.components):
+        there: dict[str, bytes] = {}
+        flat = flat_components(self.components)
+        for comp in flat:
             for position, child in enumerate(remaining):
                 if _matches_any(child, comp):
-                    out[comp.name] = comp.type.decode(
-                        _strip_tag(comp, child), strictness=strictness
-                    )
-                    _refuse_present_default(self, comp, out[comp.name], strictness, child.offset)
+                    out[comp.name] = _decode_component(comp, child, strictness, there)
                     del remaining[position]
                     break
             else:
@@ -935,14 +1542,19 @@ class Set(Asn1Type):
                         f"{self.name}: mandatory component {comp.name!r} is missing (X.690 8.11.2)",
                         tlv.offset,
                     )
+        if self.extensible:  # what is left is a later version's, or a component written twice
+            twice = [child for child in remaining if any(_matches_any(child, c) for c in flat)]
+            for child in remaining:
+                _hold_later(child, strictness)
+            remaining = twice
         if remaining:
             raise Asn1Error(
                 f"{self.name}: {len(remaining)} component(s) match no alternative", tlv.offset
             )
-        violation = bracket_violation(self.name, self.components, out)
+        violation = additions_violation(self, out)
         if violation:
             raise Asn1Error(violation, tlv.offset)
-        return out
+        return _hold_der_defaults(self, out, there, strictness, tlv.offset)
 
 
 @dataclass(repr=False)
@@ -969,6 +1581,10 @@ class Choice(Asn1Type):
     extensible: bool = False
     #: The type's own tags (`Asn1Type.tags`), shown in the repr only when present.
     tags: tuple = _field(default=(), repr=False)
+    #: As in a `Primitive`.
+    table_values: tuple | None = _field(default=None, repr=False)
+    table_extensible: bool = _field(default=False, repr=False)
+    table_relation: Relation | None = _field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         for alt in self.alternatives:
@@ -992,14 +1608,12 @@ class Choice(Asn1Type):
             self.tags_checked = True
 
     def check_tags(self) -> None:
-        """X.680 §29.3: the alternatives' tags are distinct."""
-        tags = [t for alt in self.alternatives for t in alt.expected_tags()]
-        duplicate = {t for t in tags if tags.count(t) > 1}
-        if duplicate:
-            raise Asn1Error(
-                f"{self.name}: alternatives share tag {sorted(map(str, duplicate))}; "
-                f"X.680 29.3 requires distinct tags"
-            )
+        """X.680 §29.3, §29.7: the alternatives' tags are distinct, and each addition's comes after
+        those of the additions before it."""
+        shown = [(repr(alt.name), _shown_tags(alt)) for alt in self.alternatives]
+        _hold_distinct(self.name, shown + [_LATER] * self.extensible, "29.3")
+        additions = [item for item, alt in zip(shown, self.alternatives) if alt.extension]
+        _hold_ascending(self.name, additions, "29.7")
 
     def untagged_tag(self) -> Tag:
         raise Asn1Error(
@@ -1016,12 +1630,7 @@ class Choice(Asn1Type):
         return tuple(t for alt in self.alternatives for t in alt.expected_tags())
 
     def encode(self, value) -> Tlv:
-        if not (isinstance(value, tuple) and len(value) == 2):
-            raise Asn1Error(
-                f"{self.name}: value must be an (alternative, value) pair, got "
-                f"{type(value).__name__}"
-            )
-        chosen, payload = value
+        chosen, payload = choice_parts(self, value)
         for alt in self.alternatives:
             if alt.name == chosen:
                 tlv = _apply_tag(alt, alt.type.encode(payload))
@@ -1037,52 +1646,1011 @@ class Choice(Asn1Type):
         raise Asn1Error(f"{self.name}: {tlv.tag} matches no alternative (X.680 29.1)", tlv.offset)
 
 
-def _resolve_open_type(comp: Component, decoded: dict, strictness: Strictness) -> None:
-    """X.682 §10.19/§10.20: decode a table-constrained open type as its selected type.
+@dataclass(frozen=True)
+class Contained:
+    """What an open type's value is, or what a string with a contents constraint has in it, as the
+    ABSTRACT value and not as octets, for every encoding rule to write with its own rules: the
+    contained value's DER inside DER, its PER inside a PER open type (X.691 11.2), its OER inside an
+    OER one (X.696 30), its JER and XER in theirs; and a string's by the rule after ENCODED BY where
+    there is one (X.682 11.4, 11.6). An open type given as bytes is carried as the octets it is, the
+    contained value's encoding under the rule writing it, which is the one representation left when
+    no table names the type; given as `Contained`, its type is what its table selects for the
+    components it is related to (`told_type`), and a value no row selects is refused by name rather
+    than written in some rule's octets. A decoder hands the octets back with `<name>.resolved` beside
+    them (`opened`), which a transcoder wraps here (`as_contained`)."""
 
-    An open type's octets are the contained value's COMPLETE encoding, so once the governing
-    siblings are known the contained type is decodable in place. Because a SEQUENCE decodes
-    its components in definition order and §10.15 requires the referenced components to be
-    in the same enclosing type, the governing values are already in `decoded` by the time the
-    referencing component arrives -- which is the whole reason this can happen during the
-    walk rather than in a second pass.
+    value: object
 
-    The resolved value is added ALONGSIDE the octets rather than replacing them, under
-    `<name>.resolved`. Replacing them would break the encode/decode round trip (the encoder
-    needs the octets back) and would also throw away the one honest representation when the
-    row is unknown. §12.9 permits a peer to use an object outside an extensible set, so an
-    unresolvable open type is ordinary traffic, not a fault.
-    """
-    inner = comp.type
-    if isinstance(inner, Primitive) and inner.contains is not None:
-        # X.682 §11.4: the octets ARE an encoding of `contains`, so no sibling is needed.
-        octets = decoded.get(comp.name)
-        if isinstance(octets, (bytes, bytearray)):
-            try:
-                decoded[f"{comp.name}.resolved"] = inner.contains.decode(
-                    decode_one(bytes(octets)), strictness=strictness
-                )
-            except Asn1Error:
-                pass
-        return
-    if not isinstance(inner, OpenType) or inner.table is None or not inner.governing:
-        return
-    octets = decoded.get(comp.name)
-    if not isinstance(octets, (bytes, bytearray)):
-        return
-    context = {path: decoded.get(path[-1]) for path in inner.governing if path[-1] in decoded}
-    contained = inner.resolve(context)
-    if contained is None:
-        return
-    try:
-        decoded[f"{comp.name}.resolved"] = contained.decode(
-            decode_one(bytes(octets)), strictness=strictness
+
+class Carrier(NamedTuple):
+    """How an encoding rule has one value inside another's encoding, which is as octets: an open
+    type's (X.681 14) and what a string contains (X.682 11.4)."""
+
+    name: str
+    #: A value's complete encoding, and the value of one: each takes the type first.
+    encode: Callable[["Asn1Type", object], bytes]
+    decode: Callable[["Asn1Type", bytes], object]
+    #: Whether the octets are BER's, as they are in a value of DER, BER and the text rules.
+    tlv: bool = False
+    #: The rule of a string's contents, where it is not this one.
+    contents: "Carrier | None" = None
+    #: Whether the rule writes what a string contains itself, in the place of its octets.
+    text: bool = False
+    #: Whether it writes a component that is absent as one at its DEFAULT (X.693 9.5).
+    defaults: bool = False
+    #: Of a canonical rule whose decoder compares octets: that it leaves out a component at its DEFAULT.
+    omits: str = ""
+    #: Of a rule of text, whose values have BER's octets in them, where its text is itself the octets of a
+    #: string (X.682 11.6): the text of a value; and what its decoder has of one, for `read_contents`: the
+    #: value, with what the components around the string are to tell `Unread`, and what refuses the text,
+    #: once that is read, where it is not the one the rule writes for that value.
+    written: "Callable[[Asn1Type, object], bytes] | None" = None
+    read: "Callable[[Asn1Type, bytes], tuple[object, Callable[[object], None]]] | None" = None
+
+
+def _der_of(kind, value) -> bytes:
+    return encode_tlv(kind.encode(value))
+
+
+def _of_der_contents(kind, octets: bytes):
+    """X.682 11.4: what a string in DER contains is DER too, which the walk of the encoding around
+    it cannot tell."""
+    from .der import require_der
+
+    tlv = decode_one(octets)
+    require_der(tlv, schema=True)
+    return kind.decode(tlv, strictness=Strictness.DER)
+
+
+DER = Carrier(
+    "DER",
+    _der_of,
+    lambda kind, octets: kind.decode(decode_one(octets), strictness=Strictness.DER),
+    tlv=True,
+    contents=Carrier("DER", _der_of, _of_der_contents, tlv=True),
+    omits="DER shall not encode it (X.690 11.5)",
+)
+#: DER out and BER in: also what a text rule's open types have in a value.
+BER = Carrier(
+    "BER",
+    _der_of,
+    lambda kind, octets: kind.decode(decode_one(octets), strictness=Strictness.BER),
+    tlv=True,
+)
+#: As `BER`, of a rule that writes what a string contains itself (X.697 24, 25; X.693 9).
+TEXT = BER._replace(text=True)
+
+
+def _as_the_schema(rule: Carrier) -> bool:
+    """Whether an open type has in a message of `rule` the octets that it has in the schema, in a DEFAULT:
+    in DER, and in BER, which has those too. Other rules have octets of their own there, or the value."""
+    return rule.tlv and not rule.text
+
+
+class Placed(NamedTuple):
+    """An open type's value as an encoder has it: what was `given`, the octets of `rule` or a
+    `Contained`, and the type its table selects in this place, None where it selects none."""
+
+    given: object
+    told: "Asn1Type | None"
+    rule: Carrier
+
+
+class Unread(NamedTuple):
+    """An open type's value, or what a string contains, that a decoder has found and can read only
+    once its type is told: `read` gives the abstract value for a type, and `untold` what is left where
+    none is, or where that failed with the error it is given: the octets, or a refusal."""
+
+    read: Callable[["Asn1Type"], object]
+    untold: Callable[["Asn1Error | None"], object]
+
+
+class Enclosing(NamedTuple):
+    """A SEQUENCE or SET value around a place, and the one around that: where the components that an
+    at-notation names are (X.682 10.10)."""
+
+    kind: "Sequence | Set"
+    values: dict
+    outer: "Enclosing | None" = None
+
+
+def governed(relation, around: Enclosing | None) -> list[tuple[str, object]] | None:
+    """The field and the value of each component that an open type, or a `Relation`, is related to
+    (X.682 10.10); None where one of them is absent (10.18)."""
+    levels = relation.governing_levels or (0,) * len(relation.governing)
+    pairs = []
+    for path, column, level in zip(relation.governing, relation.governing_fields, levels):
+        place = around
+        while level and place is not None:
+            place, level = place.outer, level - 1
+        value = _ABSENT if place is None else _referenced(place.kind, place.values, path)
+        if value is _ABSENT:
+            return None
+        pairs.append((column, value))
+    return pairs
+
+
+_ABSENT = object()
+
+
+def _referenced(kind, value, path: tuple[str, ...]):
+    """The value of the component that `path` leads to from a SEQUENCE or SET `value`, by way of
+    SEQUENCE, SET and CHOICE values (X.682 10.8). One left out at its DEFAULT has that value."""
+    for at, name in enumerate(path):
+        if at == len(path) - 1 and isinstance(value, dict) and name in value:
+            return value[name]
+        kind = resolve(kind)
+        if isinstance(kind, Choice):
+            chosen = _parts(value)
+            if chosen is None or chosen[0] != name:
+                return _ABSENT
+            comp, value = _named(kind.alternatives, name), chosen[1]
+        elif isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+            comp = _named(kind.components, name)
+            if name in value:
+                value = value[name]
+            elif comp is not None and comp.has_default:
+                value = comp.default
+            else:
+                return _ABSENT
+        else:
+            return _ABSENT
+        if comp is None:
+            return _ABSENT
+        kind = comp.type
+    return value
+
+
+def _named(components, name: str) -> Component | None:
+    return next((c for c in flat_components(components) if c.name == name), None)
+
+
+def _parts(value) -> tuple[str, object] | None:
+    """`choice_parts`, or None where `value` is no CHOICE value."""
+    if isinstance(value, tuple) and len(value) == 2:
+        return value
+    if isinstance(value, dict) and len(value) == 1:
+        return next(iter(value.items()))
+    return None
+
+
+def told_type(kind: OpenType, around: Enclosing | None) -> Asn1Type | None:
+    """The type that `kind`'s table selects in this place (X.682 10.19, 10.20), or None: no table, a
+    referenced component that is absent (10.18), a value in no row (X.681 12.9 lets a peer use an
+    object outside of an extensible set), or rows that do not agree."""
+    if kind.table is None or not kind.governing:
+        return None
+    pairs = governed(kind, around)
+    return None if pairs is None else _one_type(kind.table.select(pairs), kind.field)
+
+
+def _one_type(rows, column: str | None) -> Asn1Type | None:
+    """The one type in `column` of the selected `rows`, or None. X.682 10.21 has one row where a
+    referenced component is an identifier field; several leave no doubt where they agree."""
+    types = [row[column] for row in rows if column in row]
+    if not types or any(t is not types[0] and t != types[0] for t in types):
+        return None
+    return types[0]
+
+
+def selected_type(comp: Component, siblings: dict) -> Asn1Type | None:
+    """The type that the table of `comp`, an open type, selects among the components `siblings`."""
+    kind = comp.type
+    return told_type(kind, Enclosing(None, siblings)) if isinstance(kind, OpenType) else None
+
+
+# --- where an open type's value and a string's contents are complete ---------------------------------
+#
+# A component relation reaches as far out as its at-notation says (X.682 10.10), so a decoder can read
+# an open type's value only when the SEQUENCE or SET with the last of the referenced components is
+# there, and an encoder has to tell its type from there on the way in. Both ask `_plan`, which is worked
+# out once for each type: every open type and every string with contents is dealt with once, by the one
+# SEQUENCE or SET that makes it complete. Twice would be 2^n times for n of them, one in another.
+
+
+class _Held(NamedTuple):
+    """A component that is an open type or a string with contents, or a list or CHOICE of them, and
+    that is complete `level` SEQUENCE and SET types up from its own; or that has a SEQUENCE or SET in it
+    with such components, each complete at one of the levels `deeper`, counted from here too."""
+
+    component: Component
+    level: int | None
+    deeper: frozenset
+
+
+class _Levels(NamedTuple):
+    """`_Held.level` and `_Held.deeper` of a type, whether any of it waits for a component around the
+    type, which a string's contents alone do not, and whether a component relation constrains any of
+    it, an open type or a value."""
+
+    level: int | None = None
+    deeper: frozenset = frozenset()
+    waits: bool = False
+    relates: bool = False
+
+
+class _Plan(NamedTuple):
+    components: tuple
+    held: tuple[_Held, ...]
+    #: The components whose DEFAULT has an open type's octets in it, which are DER.
+    defaults: tuple[Component, ...]
+    #: Those with a DEFAULT and a component relation in their type, and whether any has the latter.
+    related: tuple[Component, ...]
+    relates: bool
+
+
+_NOTHING = _Levels()
+_RELATED = _Levels(relates=True)
+
+
+def _levels(kind, unready: list | None = None) -> _Levels:
+    """Where what a component of type `kind` holds is complete. A type of its own name is a scope of its
+    own, out of which nothing reaches; one still being defined is added to `unready`."""
+    unready = [] if unready is None else unready
+    if isinstance(kind, OpenType):
+        if kind.table is None or kind.field is None or not kind.governing:
+            return _NOTHING
+        return _Levels(max(kind.governing_levels, default=0), waits=True, relates=True)
+    related = getattr(kind, "table_relation", None) is not None
+    if isinstance(kind, Primitive):
+        if kind.contains is None:
+            return _RELATED if related else _NOTHING
+        inside = _levels(kind.contains, unready)  # read at once, with all that is in it
+        level = max((0, inside.level or 0, *inside.deeper))
+        return _Levels(level, waits=inside.waits, relates=related or inside.relates)
+    if isinstance(kind, (SequenceOf, SetOf)):
+        inside = _levels(kind.element, unready)
+        return inside._replace(relates=True) if related else inside
+    if isinstance(kind, Choice):
+        known = kind.__dict__.get("_levels")
+        if known is not None and known[0] is kind.alternatives:
+            return known[1]
+        before = len(unready)
+        each = [_levels(alt.type, unready) for alt in flat_components(kind.alternatives)]
+        found = _Levels(
+            max((one.level for one in each if one.level is not None), default=None),
+            frozenset().union(*(one.deeper for one in each)),
+            any(one.waits for one in each),
+            related or any(one.relates for one in each),
         )
+        if len(unready) == before:
+            kind._levels = (kind.alternatives, found)
+        return found
+    if isinstance(kind, (Sequence, Set)):
+        plan = _plan(kind, unready)
+        up = (u for held in plan.held for u in (held.level, *held.deeper))
+        outside = frozenset(u - 1 for u in up if u)
+        return _Levels(None, outside, bool(outside), related or plan.relates)
+    if isinstance(kind, Reference):
+        return _Levels(0) if _has_contents(kind, unready) else _NOTHING
+    return _NOTHING
+
+
+def waits(kind) -> bool:
+    """Whether a value of `kind` can be read only together with components around it: what a decoder
+    that reads the values itself leaves `Unread`."""
+    return _levels(kind).waits
+
+
+def _has_contents(kind, unready: list) -> bool:
+    """Whether a type of its own name is a string with contents, or a list or CHOICE of them."""
+    pending, seen = [kind], set()
+    while pending:
+        kind = pending.pop()
+        if id(kind) in seen:
+            continue
+        seen.add(id(kind))
+        if isinstance(kind, Reference):
+            if kind.ready():
+                pending.append(kind.resolved())
+            else:
+                unready.append(kind)
+        elif isinstance(kind, (SequenceOf, SetOf)):
+            pending.append(kind.element)
+        elif isinstance(kind, Choice):
+            pending += [alt.type for alt in flat_components(kind.alternatives)]
+        elif isinstance(kind, Primitive) and kind.contains is not None:
+            return True
+    return False
+
+
+def _plan(kind, unready: list | None = None) -> _Plan:
+    """What a SEQUENCE or SET holds that `opened` and `placed` deal with, worked out once."""
+    known = kind.__dict__.get("_plan")
+    if known is not None and known.components is kind.components:
+        return known
+    unready = [] if unready is None else unready
+    before = len(unready)
+    held, defaults, related, relates = [], [], [], False
+    for comp in flat_components(kind.components):
+        found = _levels(comp.type, unready)
+        if found.level is not None or found.deeper:
+            held.append(_Held(comp, found.level, found.deeper))
+        if comp.has_default and _has_open_type(comp.type, comp.default):
+            defaults.append(comp)
+        if comp.has_default and found.relates:
+            related.append(comp)
+        relates = relates or found.relates
+    plan = _Plan(kind.components, tuple(held), tuple(defaults), tuple(related), relates)
+    if len(unready) == before:
+        kind._plan = plan
+    return plan
+
+
+def _has_open_type(kind, value) -> bool:
+    """Whether a DEFAULT has the octets of an open type in it."""
+    kind = resolve(kind)
+    if isinstance(kind, OpenType):
+        return True
+    if isinstance(kind, (SequenceOf, SetOf)):
+        return any(_has_open_type(kind.element, item) for item in value)
+    if isinstance(kind, Choice):
+        name, inner = choice_parts(kind, value)
+        comp = _named(kind.alternatives, name)
+        return comp is not None and _has_open_type(comp.type, inner)
+    if isinstance(kind, (Sequence, Set)):
+        return any(
+            _has_open_type(comp.type, value[comp.name])
+            for comp in flat_components(kind.components)
+            if comp.name in value
+        )
+    return False
+
+
+def _due(level: int | None, depth: int, beyond: bool) -> bool:
+    """Whether what is complete `level` types up from a SEQUENCE or SET, `depth` down from the one now
+    read, is to be dealt with: what that one completes, or, `beyond` it, what a string's contents
+    leave to the components around the string."""
+    return level is not None and (level > depth if beyond else level == depth)
+
+
+def _contents_rule(kind: Primitive, rule: Carrier) -> Carrier | None:
+    """The rule of what a string contains: the one after ENCODED BY (X.682 11.6), None where that is
+    not one BCIR has, or else that of the string (11.4)."""
+    if kind.encoded_by is None:
+        return rule.contents or rule
+    from .contents import named
+
+    return named(kind.encoded_by)
+
+
+# --- decoding ----------------------------------------------------------------------------------------
+
+#: What became of the open types and contents that a component is, or is a list or CHOICE of: there is
+#: none, each was read, or one could not be. The greatest is that of a list.
+_NONE, _READ, _UNTOLD = range(3)
+
+
+def opened(
+    kind, values: dict, rule: Carrier, there: dict[str, bytes] | None = None, offset=-1
+) -> dict:
+    """`values`, which a decoder of `rule` has read of the SEQUENCE or SET `kind`, with what its
+    components complete the relation of (X.682 10.19, 10.20) or that contains a value (11.4) read as
+    that, `<name>.resolved` beside the octets of the component `name`: a list for a list, and an
+    alternative with its name for a CHOICE.
+
+    The octets stay: an encoder takes them back, and they are the one honest representation where no
+    row is selected, or where they do not decode as the type that is. X.681 12.9 permits a peer to use
+    an object outside of an extensible set, so that is ordinary traffic and no fault. A text rule, which
+    has read the value itself (`Unread`), gives its DER in their place.
+
+    A component that was left out has its DEFAULT in `values`, that object itself. `there`, from the
+    decoder of a canonical rule, is as in `_hold_defaults`, and `offset` where the SEQUENCE or SET
+    began, for the refusal."""
+    plan = _plan(kind)
+    absent = [comp for comp in plan.defaults if values.get(comp.name) is comp.default]
+    for comp in absent:
+        if _as_the_schema(rule):
+            values[comp.name] = _as_read(comp.type, comp.default, rule)
+        else:
+            del values[comp.name]
+    if plan.held:
+        _open_in(kind, values, 0, None, rule, False)
+    if there:
+        _hold_defaults(kind, values, there, rule, offset)
+    if absent and not _as_the_schema(rule):
+        _fill_in(kind, values, absent, rule)
+    return values
+
+
+#: Where a SEQUENCE or SET that a decoder has read keeps what `_hold_defaults` cannot ask yet, and what
+#: `_fill_in` cannot give.
+_SENT, _LEFT = object(), object()
+
+
+def _hold_defaults(
+    kind, values: dict, there: dict[str, bytes], rule: Carrier, offset=-1, up=(0, None, False)
+) -> None:
+    """A canonical rule leaves out a component that is at its DEFAULT (X.690 11.5, X.691 19.5, X.696
+    31.9), so an encoding with one there is refused: a second spelling of one value. `there` has the
+    octets, as an encoding of its own, of each component with a DEFAULT that was in the encoding of
+    `values`, a SEQUENCE or SET `kind`.
+
+    The octets are compared, and not the value read encoded again: what a later version has added in
+    it is passed over in that, and one with such an addition is not at the DEFAULT; and for n
+    components with a DEFAULT, one in another, it would be 2^n times. A DEFAULT with an open type in
+    it, whose type a component further out than `kind` tells, is asked for from there, `up`; where
+    nothing tells it, what was sent may be of any type, and no DEFAULT."""
+    depth, outer, beyond = up
+    waiting = {}
+    for comp in flat_components(kind.components):
+        if comp.name not in there:
+            continue
+        if not rule.tlv and not beyond and _told_at(kind, comp) > depth:
+            waiting[comp.name] = there[comp.name]
+            continue
+        try:
+            default = _default_here(kind, comp, values, rule, outer)[comp.name]
+            same = rule.encode(comp.type, default) == there[comp.name]
+        except Asn1Error:
+            continue  # it is not told, or no value that the rule has an encoding of
+        if same:
+            raise Asn1Error(
+                f"{kind.name}: component {comp.name!r} is present and equal to its DEFAULT "
+                f"{comp.default!r}; {rule.omits}",
+                offset,
+            )
+    values.pop(_SENT, None)
+    if waiting:
+        values[_SENT] = waiting
+
+
+def _fill_in(kind, values: dict, absent, rule: Carrier, up=(0, None, False)) -> None:
+    """`absent` are the components of `values`, a SEQUENCE or SET `kind`, that were left out of the
+    encoding and have a DEFAULT with an open type in it: each is given that, with the octets of `rule`
+    there and not the schema's DER, once the type is told, `up` being as in `_hold_defaults`.
+
+    Where nothing tells it, no one here knows those octets, and the component stays left out, which says
+    the same under every rule (X.680 25.12). The DER would be another value to a peer that does: 5 is
+    `020105` there, and that is 261 in OER and PER."""
+    depth, outer, beyond = up
+    waiting = []
+    for comp in absent:
+        if not beyond and _told_at(kind, comp) > depth:
+            waiting.append(comp)
+            continue
+        try:
+            values.update(_default_here(kind, comp, values, rule, outer))
+        except Asn1Error:
+            continue
+    values.pop(_LEFT, None)
+    if waiting:
+        values[_LEFT] = waiting
+
+
+def _told_at(kind, comp: Component) -> int:
+    """How many types up from the SEQUENCE or SET `kind` the last of the components is that tell the
+    open types in the DEFAULT of `comp`: 0 where there are none, or none that a component tells."""
+    held = (held for held in _plan(kind).held if held.component is comp)
+    levels = (level for one in held for level in (one.level or 0, *one.deeper))
+    return max(levels, default=0) if has_open_default(kind, comp) else 0
+
+
+def default_by(kind, comp: Component, rule: Carrier):
+    """The DEFAULT of `comp`, a component of the SEQUENCE or SET `kind`, as a decoder of `rule` gives it:
+    with that rule's octets in its open types, and not the schema's DER (X.691 11.2, X.696 30). One with
+    an open type that nothing in it tells the type of is refused, but for a rule that has DER there."""
+    return _default_here(kind, comp, {}, rule)[comp.name]
+
+
+def default_told(comp: Component, around: Enclosing) -> bool:
+    """Whether something tells the type of each open type in the DEFAULT of `comp`, a component of `around`,
+    a SEQUENCE or SET value. A DEFAULT of which that is not so has the octets of the schema, DER's, and no
+    others: under a rule that has its own, the component can only be left out."""
+    try:
+        _default_here(around.kind, comp, around.values, TEXT, around.outer)
     except Asn1Error:
-        # The row said one type and the octets are another. That is a real disagreement, but
-        # it belongs to the caller that chose to trust the table, not to the structural
-        # decode -- the octets are still exactly what arrived, and they stay available.
-        return
+        return False
+    return True
+
+
+def has_open_default(kind, comp: Component) -> bool:
+    """Whether the DEFAULT of `comp`, of the SEQUENCE or SET `kind`, has an open type in it."""
+    return any(one is comp for one in _plan(kind).defaults)
+
+
+def related_defaults(kind) -> tuple[Component, ...]:
+    """The components of the SEQUENCE or SET `kind` whose DEFAULT may be right beside one value of the
+    components around it and wrong beside another: a component relation is in their type."""
+    return _plan(kind).related
+
+
+def _default_here(kind, comp: Component, values: dict, rule: Carrier, outer=None) -> dict:
+    """The DEFAULT of `comp` as `rule` has it beside `values`, by its name, and by that of `.resolved`
+    what is read of it: with the rule's own octets in an open type, one whose type nothing tells being
+    refused."""
+    name, typed = comp.name, comp.name + RESOLVED_SUFFIX
+    if not has_open_default(kind, comp):
+        return {name: comp.default}
+    values = {key: value for key, value in values.items() if key != typed}
+    values[name] = _as_read(comp.type, comp.default, rule)
+    here = Enclosing(kind, values, outer)
+    for held in _plan(kind).held:
+        if held.component is comp:
+            _open_component(held, values, 0, here, rule, False)
+            _open_component(held, values, 0, here, rule, True)
+    return {key: values[key] for key in (name, typed) if key in values}
+
+
+def finished(kind, value, rule: Carrier):
+    """`value`, all that a decoder of `rule` was given: what would need a component around `kind`
+    has none, and is what `Unread.untold` says."""
+    return _open_beyond(kind, value, None, rule)[0] if _levels(kind).waits else value
+
+
+def _open_in(kind, values: dict, depth: int, outer, rule: Carrier, beyond: bool) -> None:
+    here = Enclosing(kind, values, outer)
+    for held in _plan(kind).held:
+        if held.component.name in values:
+            _open_component(held, values, depth, here, rule, beyond)
+    if _SENT in values:
+        _hold_defaults(kind, values, values[_SENT], rule, up=(depth, outer, beyond))
+    if _LEFT in values:
+        _fill_in(kind, values, values[_LEFT], rule, up=(depth, outer, beyond))
+
+
+def _open_component(
+    held: _Held, values: dict, depth: int, here, rule: Carrier, beyond: bool
+) -> None:
+    comp, level, deeper = held
+    name = comp.name
+    if _due(level, depth, beyond):
+        values[name], typed, state = _open(comp.type, values[name], here, rule)
+        if state is _READ:
+            values[name + RESOLVED_SUFFIX] = typed
+    if any(_due(u, depth, beyond) for u in deeper):
+        _open_below(comp.type, values[name], depth + 1, here, rule, beyond)
+
+
+def _open_below(kind, value, depth: int, around, rule: Carrier, beyond: bool) -> None:
+    """`_open_in` of each SEQUENCE and SET in `value`, reached by way of lists and CHOICEs."""
+    if isinstance(kind, (Sequence, Set)):
+        _open_in(kind, value, depth, around, rule, beyond)
+    elif isinstance(kind, (SequenceOf, SetOf)):
+        for item in value:
+            _open_below(kind.element, item, depth, around, rule, beyond)
+    elif isinstance(kind, Choice):
+        name, inner = value
+        alt = _named(kind.alternatives, name)
+        if alt is not None:  # XER hands on one that it does not know (X.693 8.6.3)
+            _open_below(alt.type, inner, depth, around, rule, beyond)
+
+
+def _open_beyond(kind, value, around, rule: Carrier):
+    """`_open`, of what a string contains: of that which is complete only with the components around
+    the string. The rest is, the contents having been decoded as a value of their own."""
+    found = _levels(kind)
+    if found.deeper:
+        _open_below(kind, value, 0, around, rule, True)
+    return (value, value, _NONE) if found.level is None else _open(kind, value, around, rule)
+
+
+def _open(kind, value, around, rule: Carrier):
+    """What a decoder has read of `kind`: its value with octets in every place, the same with the
+    values that those are of, and which of `_NONE`, `_READ`, `_UNTOLD` it is."""
+    if isinstance(kind, Reference):
+        kind = kind.resolved()
+    if isinstance(kind, (SequenceOf, SetOf)):
+        typed, state = [], _NONE
+        for at, item in enumerate(value):
+            value[at], inner, its = _open(kind.element, item, around, rule)
+            typed.append(inner)
+            state = max(state, its)
+        return value, typed, state
+    if isinstance(kind, Choice):
+        name, inner = value
+        alt = _named(kind.alternatives, name)
+        if alt is None:  # as in `_open_below`
+            return value, value, _NONE
+        given, typed, state = _open(alt.type, inner, around, rule)
+        return (value if given is inner else (name, given)), (name, typed), state
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        return _open_contents(kind, value, around, rule)
+    if not isinstance(kind, OpenType) or not _levels(kind).waits:
+        return value, value, _NONE
+    told = told_type(kind, around)
+    if told is None:
+        return (value.untold(None) if isinstance(value, Unread) else value), None, _UNTOLD
+    if isinstance(value, Unread):
+        try:
+            typed = value.read(told)
+            return rule.encode(told, typed), typed, _READ
+        except Asn1Error as error:
+            return value.untold(error), None, _UNTOLD
+    try:
+        return value, rule.decode(told, value), _READ
+    except Asn1Error:
+        # The row said one type and the octets are another. That is for whoever trusts the table to
+        # judge, not for the decoder: the octets are what arrived.
+        return value, None, _UNTOLD
+
+
+def _open_contents(kind: Primitive, value, around, rule: Carrier):
+    """`_open`, of a string with a contents constraint (X.682 11.4, 11.6)."""
+    own = _contents_rule(kind, rule)
+    if isinstance(value, Unread):  # a text rule's, which has the value itself
+        inside = _open_beyond(kind.contains, value.read(kind.contains), around, rule)[0]
+        value = _as_string(kind, rule.encode(kind.contains, inside))
+    octets = _whole_octets(value)
+    if own is None or octets is None:
+        return value, None, _UNTOLD
+    try:
+        _octets, typed, state = read_contents(kind, octets, around, own)
+    except Asn1Error:
+        return value, None, _UNTOLD
+    return value, typed, max(state, _READ)
+
+
+def read_contents(kind: Primitive, octets: bytes, around: Enclosing | None, own: Carrier):
+    """What `octets`, an encoding by `own` in a string with a contents constraint, hold: as `_open` has
+    it, with what the components `around` the string tell of it."""
+    if own.read is None:
+        return _open_beyond(kind.contains, own.decode(kind.contains, octets), around, own)
+    value, hold = own.read(kind.contains, octets)
+    given, typed, state = _open_beyond(kind.contains, value, around, own)
+    hold(_beside(kind, given, around, own, kind.name))
+    return given, typed, state
+
+
+def _as_string(kind: Primitive, octets: bytes):
+    return octets if kind.universal == Universal.OCTET_STRING else BitString(octets, 0)
+
+
+def _whole_octets(value) -> bytes | None:
+    """The octets of a string that contains an encoding; None of bits that are no octets (11.4)."""
+    if isinstance(value, BitString):
+        return None if value.unused else value.octets
+    return bytes(value) if isinstance(value, (bytes, bytearray)) else None
+
+
+def _as_read(kind, value, rule: Carrier):
+    """A DEFAULT, `value`, as a decoder of `rule` gives a component that is there: a copy, with
+    `.resolved` in it, and in an open type's place the octets of that rule and not the schema's DER,
+    `Unread` until its type is told, and refused where nothing does."""
+    kind = resolve(kind)
+    if isinstance(kind, OpenType):
+        if _as_the_schema(rule):
+            return value
+
+        def untold(error):
+            raise error or Asn1Error(f"{kind.name}: no table says of which type the DEFAULT is")
+
+        def read(of):
+            inside = as_contained(of, BER.decode(of, value), BER)
+            return rule.decode(of, rule.encode(of, inside))
+
+        return Unread(read, untold) if _levels(kind).waits else untold(None)
+    if isinstance(kind, (SequenceOf, SetOf)):
+        return [_as_read(kind.element, item, rule) for item in value]
+    if isinstance(kind, Choice):
+        name, inner = choice_parts(kind, value)
+        return name, _as_read(_named(kind.alternatives, name).type, inner, rule)
+    if isinstance(kind, (Sequence, Set)):
+        out = {
+            comp.name: _as_read(comp.type, value[comp.name], rule)
+            for comp in flat_components(kind.components)
+            if comp.name in value
+        }
+        return opened(kind, out, rule)
+    return value
+
+
+def as_contained(kind, value, rule: Carrier, depth: int = 0, *, around: Enclosing | None = None):
+    """`value`, which a decoder of `rule` gave for `kind`, with every open type and every string's
+    contents that it read (`<name>.resolved`) replaced by `Contained` of that, and the `.resolved` keys
+    dropped: a value that any rule can encode with its own rules, which is what transcoding one rule's
+    octets into another's needs (X.691 11.2, X.696 30, X.682 11.4). An open type whose type no table
+    told stays the octets it arrived in, in a string too; so does a string with ENCODED BY, whose octets
+    no rule changes (11.6), and one that is no encoding of what it is to contain. A component at its
+    DEFAULT is left out where that has such an open type in it: its octets, the schema's, are DER's."""
+    if isinstance(kind, Reference):
+        # Every value within one of its own type, or in an open type of its own table, passes here, as
+        # it does in a decoder (`through`).
+        if depth >= MAX_RECURSION:
+            raise Asn1Error(f"{kind.target_name}: nested past {MAX_RECURSION} levels")
+        return as_contained(kind.resolved(), value, rule, depth + 1)
+    if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+        here = Enclosing(kind, value, around)
+        out = {}
+        for comp in flat_components(kind.components):
+            if comp.name not in value:
+                continue
+            given, typed = value[comp.name], value.get(comp.name + RESOLVED_SUFFIX, _ABSENT)
+            if rule.tlv and has_open_default(kind, comp) and holds_default(comp, given, rule):
+                if not default_told(comp, here):
+                    continue
+            out[comp.name] = (
+                as_contained(comp.type, given, rule, depth, around=here)
+                if typed is _ABSENT
+                else _wrapped(comp.type, given, typed, rule, depth, here)
+            )
+        return out
+    if isinstance(kind, (SequenceOf, SetOf)) and isinstance(value, list):
+        return [as_contained(kind.element, v, rule, depth, around=around) for v in value]
+    if isinstance(kind, Choice) and isinstance(value, tuple) and len(value) == 2:
+        alt = _named(kind.alternatives, value[0])
+        if alt is not None:
+            return value[0], as_contained(alt.type, value[1], rule, depth, around=around)
+    if isinstance(kind, OpenType):  # in a list with one that no table told
+        told = told_type(kind, around)
+        try:
+            typed = None if told is None else rule.decode(told, _as_octets(kind, value))
+        except Asn1Error:
+            return value
+        return value if told is None else Contained(as_contained(told, typed, rule, depth))
+    if isinstance(kind, Primitive) and own_contents(kind):
+        own, octets = rule.contents or rule, _whole_octets(value)
+        if octets is not None:
+            try:
+                given = read_contents(kind, octets, around, own)[0]
+            except Asn1Error:
+                return value
+            return Contained(as_contained(kind.contains, given, own, depth, around=around))
+    return value
+
+
+def _wrapped(kind, given, typed, rule: Carrier, depth: int, around):
+    """What `as_contained` gives for a component of type `kind` that its decoder read: `typed` is
+    what stands in its `.resolved`, and `given` in its own place."""
+    if isinstance(kind, Reference):
+        return _wrapped(kind.resolved(), given, typed, rule, depth, around)
+    if isinstance(kind, OpenType):
+        told = told_type(kind, around)
+        return given if told is None else Contained(as_contained(told, typed, rule, depth))
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        if kind.encoded_by is not None:
+            return given
+        own = rule.contents or rule
+        if _levels(kind.contains).level is None:
+            return Contained(as_contained(kind.contains, typed, own, depth, around=around))
+        return Contained(_wrapped(kind.contains, typed, typed, own, depth, around))
+    if isinstance(kind, (SequenceOf, SetOf)):
+        return [_wrapped(kind.element, g, t, rule, depth, around) for g, t in zip(given, typed)]
+    if isinstance(kind, Choice):
+        alt = _named(kind.alternatives, given[0])
+        return given[0], _wrapped(alt.type, given[1], typed[1], rule, depth, around)
+    return as_contained(kind, given, rule, depth, around=around)
+
+
+# --- encoding ----------------------------------------------------------------------------------------
+
+
+def placed(kind, values, rule: Carrier):
+    """`values`, of the SEQUENCE or SET `kind` that `rule` is about to encode, with each open type's
+    value that its components complete the relation of `Placed`: the type told beside what was given.
+    The caller's values are not changed."""
+    if not isinstance(values, dict) or not _plan(kind).held:
+        return values
+    return _place_in(kind, values, 0, None, rule, False)
+
+
+def _all_told(kind, values: dict, rule: Carrier | None, around: Enclosing | None) -> dict:
+    """`placed`, with what the components further out, `around`, tell as well: `values` as they are for
+    a rule that needs no type to read them, None, or where a value has none here."""
+    if rule is None:
+        return values
+    try:
+        values = placed(kind, values, rule)
+        return values if around is None else _place_in(kind, values, 0, around, rule, True)
+    except Asn1Error:
+        return values
+
+
+def _place_in(kind, values: dict, depth: int, outer, rule: Carrier, beyond: bool) -> dict:
+    here, out = Enclosing(kind, values, outer), values
+    for comp, level, deeper in _plan(kind).held:
+        now, below = _due(level, depth, beyond), any(_due(u, depth, beyond) for u in deeper)
+        if not now and not below:
+            continue
+        if comp.name in values:
+            given = made = values[comp.name]
+        elif rule.defaults and comp.has_default:
+            given, made = _ABSENT, comp.default
+        else:
+            continue
+        if now:
+            made = _place(comp.type, made, here, rule, comp.name)
+        if below:
+            made = _place_below(comp.type, made, depth + 1, here, rule, beyond)
+        if made is not given:
+            out = dict(values) if out is values else out
+            out[comp.name] = made
+    return out
+
+
+def _each(kind, value, put):
+    """`value`, a list or CHOICE value, with `put(type, value)` for what is in it. One that is no value
+    of `kind` stays as it is, for the encoder to refuse."""
+    if isinstance(kind, Choice):
+        parts = _parts(value)
+        alt = parts and _named(kind.alternatives, parts[0])
+        if not alt:
+            return value
+        made = put(alt.type, parts[1])
+        return value if made is parts[1] else (parts[0], made)
+    if not isinstance(value, (list, tuple)):
+        return value
+    items = [put(kind.element, item) for item in value]
+    return items if any(new is not old for new, old in zip(items, value)) else value
+
+
+def _place_below(kind, value, depth: int, around, rule: Carrier, beyond: bool):
+    """`_place_in` of each SEQUENCE and SET in `value`, reached by way of lists and CHOICEs."""
+    if isinstance(kind, (Sequence, Set)):
+        if not isinstance(value, dict):
+            return value
+        return _place_in(kind, value, depth, around, rule, beyond)
+    if isinstance(kind, (SequenceOf, SetOf, Choice)):
+        return _each(
+            kind, value, lambda of, inner: _place_below(of, inner, depth, around, rule, beyond)
+        )
+    return value
+
+
+def _place(kind, value, around, rule: Carrier, name: str):
+    """`value`, of the component `name` of type `kind`, with the type told of each open type that it is
+    or is a list or CHOICE of, and of those in what a string contains that need this place."""
+    if isinstance(kind, (SequenceOf, SetOf, Choice)):
+        return _each(kind, value, lambda of, inner: _place(of, inner, around, rule, name))
+    if isinstance(kind, Primitive) and kind.contains is not None:
+        own = _contents_rule(kind, rule)
+        if own is None or not _levels(kind.contains).waits:
+            return value
+        if rule.text and own_contents(kind) and not isinstance(value, Contained):
+            octets = _whole_octets(value)
+            try:
+                value = value if octets is None else Contained(own.decode(kind.contains, octets))
+            except Asn1Error:
+                return value  # no encoding of the type: for the encoder to say so
+        if not isinstance(value, Contained):
+            return value
+        made = _beside(kind, value.value, around, own, name)
+        return value if made is value.value else Contained(made)
+    if not isinstance(kind, OpenType) or isinstance(value, Placed):
+        return value
+    if not _levels(kind).waits:
+        return value
+    told = told_type(kind, around)
+    if told is None and isinstance(value, Contained):
+        raise Asn1Error(
+            f"{name}: a Contained value names no type -- the open type's table selects no "
+            f"single row for the governing values given (X.682 10.19-10.21)"
+        )
+    return Placed(value, told, rule)
+
+
+def _beside(kind: Primitive, value, around, own: Carrier, name: str):
+    """`value`, which a string of the component `name` contains and `own` writes, with what the components
+    `around` the string tell of it."""
+    inside = _levels(kind.contains)
+    if inside.level is not None:
+        value = _place(kind.contains, value, around, own, name)
+    if inside.deeper:
+        value = _place_below(kind.contains, value, 0, around, own, True)
+    return value
+
+
+def _place_all(kind, value, rule: Carrier):
+    """`value` with every open type's in it `Placed`, not only those that need the components around
+    `kind`, and every string's octets in it: one that another rule can be asked for."""
+    kind = resolve(kind)
+    if isinstance(kind, OpenType):
+        return value if isinstance(value, Placed) else Placed(value, None, rule)
+    if isinstance(kind, (SequenceOf, SetOf, Choice)):
+        return _each(kind, value, lambda of, inner: _place_all(of, inner, rule))
+    if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+        out = dict(placed(kind, value, rule))
+        for comp in flat_components(kind.components):
+            if comp.name in out:
+                out[comp.name] = _place_all(comp.type, out[comp.name], rule)
+        return out
+    if isinstance(kind, Primitive) and isinstance(value, Contained):
+        return string_octets(kind, value, rule)
+    return value
+
+
+def as_octets(kind, value, rule: Carrier):
+    """`value` with the octets of `rule` in the place of each `Contained`, as a decoder of that rule
+    gives it: the inverse of `as_contained`."""
+    kind = resolve(kind)
+    if isinstance(kind, OpenType):
+        return open_octets(kind, value, rule)
+    if isinstance(kind, (SequenceOf, SetOf, Choice)):
+        return _each(kind, value, lambda of, inner: as_octets(of, inner, rule))
+    if isinstance(kind, (Sequence, Set)) and isinstance(value, dict):
+        types = {comp.name: comp.type for comp in flat_components(kind.components)}
+        return {
+            name: as_octets(types[name], inner, rule) if name in types else inner
+            for name, inner in placed(kind, value, rule).items()
+        }
+    return string_octets(kind, value, rule) if isinstance(value, Contained) else value
+
+
+def typed_value(kind: OpenType, value) -> tuple[Asn1Type, object] | None:
+    """The type of an open type's `value` and the value itself, which a rule encodes that writes it or
+    that has other octets than the ones given; None where only octets are there, of a type not told."""
+    given, told, rule = value if isinstance(value, Placed) else (value, None, None)
+    if isinstance(given, Contained):
+        if told is None:
+            raise Asn1Error(
+                f"{kind.name}: a Contained value names no type -- no table of the open type selects "
+                f"one here (X.682 10.19-10.21)"
+            )
+        return told, given.value
+    if told is None:
+        return None
+    return told, as_contained(told, rule.decode(told, _as_octets(kind, given)), rule)
+
+
+def own_contents(kind: Primitive) -> bool:
+    """Whether a string has a contents constraint with no ENCODED BY: it contains an encoding by the
+    rule the string itself is written with (X.682 11.4), and a rule that writes text has a form for
+    the value itself (X.697 7.2.1 e, X.680 22.11, 23.4)."""
+    return kind.contains is not None and kind.encoded_by is None
+
+
+def from_contents(kind: Primitive, read: Callable[["Asn1Type"], object]):
+    """The value of a string, for a decoder that `read`s what it contains: the octets of that in DER,
+    canonical and so the same for every spelling, or `Unread` where the components around the string
+    are needed to read it."""
+    if waits(kind):
+        return Unread(read, lambda _error: None)
+    return string_octets(kind, Contained(read(kind.contains)), BER)
+
+
+def contained_value(kind: Primitive, value):
+    """What the string `value` contains, a `Contained` or the octets of BER, as a value that a rule
+    writes itself (X.682 11.4)."""
+    if isinstance(value, Contained):
+        return value.value
+    if not isinstance(value, (bytes, bytearray, BitString)):
+        raise Asn1Error(
+            f"{kind.name}: expected the string or a Contained value, got {type(value).__name__}"
+        )
+    octets = _whole_octets(value)
+    if octets is None:
+        raise Asn1Error(
+            f"{kind.name}: a CONTAINING bitstring's bits are a complete encoding (X.682 11.4), so "
+            f"it cannot end {value.unused} bits into an octet"
+        )
+    return as_contained(kind.contains, BER.decode(kind.contains, octets), BER)
+
+
+def open_octets(kind: OpenType, value, rule: Carrier) -> bytes:
+    """The octets that an open type has in an encoding of `rule` for `value` (X.691 11.2, X.696 30)."""
+    given = value.given if isinstance(value, Placed) else value
+    if isinstance(given, Contained):
+        return rule.encode(*typed_value(kind, value))
+    return _as_octets(kind, given)
+
+
+def _as_octets(kind: OpenType, given) -> bytes:
+    if not isinstance(given, (bytes, bytearray)):
+        raise Asn1Error(
+            f"{kind.name}: an open type value is the contained value's complete encoding, so it "
+            f"must be bytes, not {type(given).__name__}"
+        )
+    return bytes(given)
+
+
+def string_octets(kind: Primitive, value, rule: Carrier):
+    """The value of a string that is given as `Contained`, what its contents constraint says it
+    contains: the octets of that by the rule the string is written with (X.682 11.4), or by the one
+    after ENCODED BY (11.6). Any other `value` is the string's own."""
+    if not isinstance(value, Contained):
+        return value
+    if getattr(kind, "contains", None) is None:
+        raise Asn1Error(
+            f"{kind.name}: a Contained value is one of an open type, or of a string whose "
+            f"constraint says what it contains (X.682 11)"
+        )
+    own = _contents_rule(kind, rule)
+    if own is None:
+        raise Asn1Error(
+            f"{kind.name}: ENCODED BY {{{' '.join(map(str, kind.encoded_by))}}} is no encoding rule "
+            f"of BCIR's: give the octets (X.682 11.6)"
+        )
+    return _as_string(kind, (own.written or own.encode)(kind.contains, value.value))
 
 
 def _sorted_set_of(children: list[Tlv]) -> list[Tlv]:
@@ -1110,15 +2678,53 @@ def _matches_any(tlv: Tlv, comp: Component) -> bool:
     # so there is nothing to compare against (X.681 14). This is what lets
     # `parameters ANY OPTIONAL` sit at the end of AlgorithmIdentifier and absorb whatever
     # the algorithm actually carries.
-    if comp.tag is None and isinstance(comp.type, OpenType) and not comp.type.tags:
-        return True
+    if comp.tag is None:
+        kind = _shown_by(comp.type)
+        if isinstance(kind, OpenType) and not kind.tags:
+            return True
     return any(_matches(tlv, tag) for tag in comp.expected_tags())
 
 
-def _refuse_present_default(
-    kind, comp: Component, value, strictness: Strictness, offset: int
-) -> None:
-    """X.690 §11.5: under DER a component equal to its DEFAULT shall not be encoded.
+def _after_additions(kind, children, index: int, flat, at: int, strictness: Strictness) -> int:
+    """Where a SEQUENCE's `children` go on after the additions of a later version, which start at
+    `index` when there are any, before the component `flat[at]`: at the first that one of the root
+    components after them takes, up to the first of those that has to be there. X.680 §25.7 keeps the
+    two apart by their tags, and §25.6 the first addition from the OPTIONAL and DEFAULT components
+    just before it: with the tag of one of those, it is that one out of its place, or there twice."""
+    stops = []
+    for comp in flat[at:]:
+        stops.append(comp)
+        if not (comp.optional or comp.has_default):
+            break
+    first = index
+    while index < len(children) and not any(_matches_any(children[index], c) for c in stops):
+        child = children[index]
+        for comp in reversed(flat[:at]) if index == first else ():
+            written = comp.origin or comp
+            if not (written.optional or written.has_default):
+                break
+            if any(_matches(child, tag) for tag in comp.expected_tags()):
+                raise Asn1Error(
+                    f"{kind.name}: component {comp.name!r} is out of its place or there twice "
+                    f"(X.690 8.9.2, X.680 25.6)",
+                    child.offset,
+                )
+        _hold_later(child, strictness)
+        index += 1
+    return index
+
+
+def _decode_component(comp: Component, child: Tlv, strictness: Strictness, there: dict):
+    """What `child` holds of `comp`; its octets go into `there` for `_hold_der_defaults`."""
+    tlv = _strip_tag(comp, child)
+    if comp.has_default and strictness is Strictness.DER:
+        there[comp.name] = encode_tlv(tlv)
+    return comp.type.decode(tlv, strictness=strictness)
+
+
+def _hold_der_defaults(kind, out: dict, there: dict, strictness: Strictness, offset: int) -> dict:
+    """`out`, all that was read of a SEQUENCE or SET, `opened`: and under DER held to X.690 §11.5, a
+    component equal to its DEFAULT shall not be encoded.
 
     The encoders have always honoured this -- `encode` skips such a component -- but the
     decoders did not, so `30 06 02 01 01 02 01 07` and `30 03 02 01 07` BOTH decoded to
@@ -1130,14 +2736,7 @@ def _refuse_present_default(
     Only under DER. §11.5 is a clause-11 restriction; BER permits the redundant component
     and the BER decode path must keep accepting it.
     """
-    if strictness is not Strictness.DER or not comp.has_default:
-        return
-    if value == comp.default:
-        raise Asn1Error(
-            f"{kind.name}: component {comp.name!r} is present and equal to its DEFAULT "
-            f"{comp.default!r}; DER shall not encode it (X.690 11.5)",
-            offset,
-        )
+    return opened(kind, out, DER if strictness is Strictness.DER else BER, there, offset)
 
 
 def _own_tag(kind, index: int) -> Tag:
@@ -1239,15 +2838,19 @@ class Module:
         if strictness is Strictness.DER:
             from .der import require_der
 
-            require_der(tlv)
+            # The schema tells a SET (10.3) from a SET OF (11.6); the walk checks the rest.
+            require_der(tlv, schema=True)
         return self.types[type_name].decode(tlv, strictness=strictness)
 
 
 __all__ = [
     "MAX_RECURSION",
     "Asn1Type",
+    "as_contained",
     "Choice",
+    "choice_parts",
     "Component",
+    "Contained",
     "IncompleteReference",
     "Module",
     "OpenType",
@@ -1255,8 +2858,13 @@ __all__ = [
     "Reference",
     "Sequence",
     "SequenceOf",
+    "RESOLVED_SUFFIX",
     "Set",
     "SetOf",
     "resolve",
+    "holds_default",
+    "selected_type",
+    "settled_bits",
     "through",
+    "unknown_components",
 ]

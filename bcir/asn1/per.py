@@ -34,14 +34,23 @@ value under BASIC-PER too, so both variants refuse it, on this rail and on the C
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from enum import Enum
 
 from .codec import NULL, Asn1Error, require_null
-from .constraints import UNBOUNDED, root_size_bounds, root_value_bounds
+from .constraints import (
+    UNBOUNDED,
+    real_spelling_held,
+    real_violation_of,
+    root_size_bounds,
+    root_value_bounds,
+)
 from .schema import (
     Asn1Type,
+    Carrier,
     Choice,
     Component,
+    Contained,
     OpenType,
     Primitive,
     Reference,
@@ -50,10 +59,36 @@ from .schema import (
     Set,
     SetOf,
     addition_defaults,
+    additions_violation,
+    choice_parts,
+    empty_element,
+    finished,
     flat_components,
+    holds_default,
+    in_message,
+    one_message,
+    open_octets,
+    opened,
+    placed,
+    require_components,
+    require_items,
+    resolve,
+    string_octets,
     through,
+    unknown_components,
+    settled_bits,
+    split_root,
 )
+from .per_time import PER_TIMES
 from .tags import Tag, Universal
+from .values import (
+    CONTENTS_CODECS,
+    char_admitted,
+    contents_octets,
+    contents_value,
+    set_of_order_break,
+    time_violation,
+)
 
 # X.691 §33.2. joint-iso-itu-t(2) asn1(1) packed-encoding(3), then basic(0)/canonical(1)
 # and aligned(0)/unaligned(1). Same shape as the OER pair in `oer.py`.
@@ -110,6 +145,12 @@ def bits_for_range(range_: int) -> int:
     return (range_ - 1).bit_length()
 
 
+#: The eight bits of each octet, first to last.
+_OCTET_BITS = tuple(tuple(octet >> shift & 1 for shift in range(7, -1, -1)) for octet in range(256))
+#: The digits that `int` reads in base 2, by a bit.
+_DIGITS = bytes.maketrans(b"\x00\x01", b"01")
+
+
 class BitWriter:
     """A field-list under construction (§10.5): bits, plus the ALIGNED padding rule.
 
@@ -119,10 +160,12 @@ class BitWriter:
     concatenated without padding").
     """
 
-    __slots__ = ("bits", "variant")
+    __slots__ = ("bits", "marks", "variant")
 
     def __init__(self, variant: PerVariant) -> None:
         self.bits: list[int] = []
+        #: Where the zero bits before each octet-aligned field begin and end, in the ALIGNED variant.
+        self.marks: list[tuple[int, int]] = []
         self.variant = variant
 
     def __len__(self) -> int:
@@ -137,17 +180,27 @@ class BitWriter:
             raise Asn1Error("PER: negative bit-field width")
         if width and (value < 0 or value >> width):
             raise Asn1Error(f"PER: value {value} does not fit in {width} bits")
-        for shift in range(width - 1, -1, -1):
-            self.bits.append((value >> shift) & 1)
+        self.bits += [value >> shift & 1 for shift in range(width - 1, -1, -1)]
 
     def put_octets(self, data: bytes) -> None:
-        for byte in data:
-            self.put_bits(byte, 8)
+        for octet in data:
+            self.bits += _OCTET_BITS[octet]
 
     def align(self) -> None:
         if self.variant is PerVariant.ALIGNED:
-            while len(self.bits) % 8:
-                self.bits.append(0)
+            before = len(self.bits)
+            self.bits += (0,) * (-before % 8)
+            self.marks.append((before, len(self.bits)))
+
+    def put_fields(self, other: BitWriter) -> None:
+        """The fields that `other` has, written on their own, as if they had been written here: their
+        bits, with an octet-aligned one aligned anew."""
+        written = 0
+        for before, after in other.marks:
+            self.bits += other.bits[written:before]
+            self.align()
+            written = after
+        self.bits += other.bits[written:]
 
     def to_bytes(self) -> bytes:
         """§11.1.3.1/§11.1.4: pad the complete encoding out to a whole number of octets.
@@ -159,23 +212,20 @@ class BitWriter:
         bits = self.bits
         if not bits:
             return b"\x00"
-        pad = (-len(bits)) % 8
-        packed = bits + [0] * pad
-        out = bytearray(len(packed) // 8)
-        for index, bit in enumerate(packed):
-            if bit:
-                out[index >> 3] |= 0x80 >> (index & 7)
-        return bytes(out)
+        packed = bytes(bits).translate(_DIGITS) + b"0" * (-len(bits) % 8)
+        return int(packed, 2).to_bytes(len(packed) // 8, "big")
 
 
 class BitReader:
     """The decoding counterpart of `BitWriter`, over a fixed octet string."""
 
-    __slots__ = ("data", "pos", "variant")
+    __slots__ = ("data", "marks", "pos", "variant")
 
     def __init__(self, data: bytes, variant: PerVariant) -> None:
         self.data = data
         self.pos = 0
+        #: As in a `BitWriter`.
+        self.marks: list[tuple[int, int]] = []
         self.variant = variant
 
     @property
@@ -195,24 +245,43 @@ class BitReader:
             raise Asn1Error("PER: negative bit-field width")
         if self.pos + width > self._limit:
             raise Asn1Error("PER: truncated encoding (bit-field runs past the end)")
-        value = 0
-        for _ in range(width):
-            value = (value << 1) | self.get_bit()
+        value = self._between(self.pos, self.pos + width)
+        self.pos += width
         return value
+
+    def _between(self, start: int, end: int) -> int:
+        octets = int.from_bytes(self.data[start >> 3 : (end + 7) >> 3], "big")
+        return octets >> (-end % 8) & ((1 << (end - start)) - 1)
 
     def get_octets(self, count: int) -> bytes:
         if count < 0:
             raise Asn1Error("PER: negative octet count")
-        return bytes(self.get_bits(8) for _ in range(count))
+        return self.get_bits(8 * count).to_bytes(count, "big")
 
     def align(self) -> None:
         if self.variant is PerVariant.ALIGNED:
+            before = self.pos
             while self.pos % 8:
                 # §11.1.4 pads with ZERO bits. A non-zero pad bit is a malformed encoding,
                 # not a spelling choice -- refusing it keeps the decoder from silently
                 # accepting two distinct octet strings as the same abstract value.
                 if self.get_bit():
                     raise Asn1Error("PER: non-zero pad bit before an octet-aligned field")
+            self.marks.append((before, self.pos))
+
+    def octets_since(self, start: int) -> bytes:
+        """The fields read from the bit `start` on, as a complete encoding of their own (§11.1): what
+        `BitWriter.to_bytes` gives of them, whatever bit of an octet they began at here."""
+        fields, width, written = [], 0, start
+        ends = self.marks[bisect_left(self.marks, (start, start)) :]
+        for before, after in (*ends, (self.pos, self.pos)):
+            if before > written:
+                fields.append(f"{self._between(written, before):0{before - written}b}")
+                width += before - written
+            fields.append("0" * (-width % 8))
+            width += -width % 8
+            written = after
+        return int("".join(fields), 2).to_bytes(width // 8, "big") if width else b"\x00"
 
 
 # --------------------------------------------------------------------------------------
@@ -356,23 +425,42 @@ def _encode_semi_constrained(writer: BitWriter, value: int, lower: int) -> None:
     if value < lower:
         raise Asn1Error(f"PER: {value} is below the lower bound {lower}")
     offset = value - lower
-    octets = max(1, (offset.bit_length() + 7) // 8)
-    _encode_unconstrained_length(writer, octets)
-    writer.align()
-    writer.put_octets(offset.to_bytes(octets, "big"))
+    _encode_number_octets(writer, offset.to_bytes(max(1, (offset.bit_length() + 7) // 8), "big"))
+
+
+def _encode_number_octets(writer: BitWriter, octets: bytes) -> None:
+    """§13.2.6 b): a whole number's octets by §11.9 after an unconstrained length, which from 16K
+    octets fragments like any other -- the case §13's note calls "not of any practical interest, but
+    specified for completeness". This rail refused it until IF-4h, whose C carries it."""
+
+    def emit(start: int, stop: int) -> None:
+        writer.align()
+        writer.put_octets(octets[start:stop])
+
+    _encode_length_and_payload(writer, len(octets), 0, None, emit)
+
+
+def _decode_number_octets(reader: BitReader) -> bytes:
+    chunks: list[bytes] = []
+
+    def consume(count: int) -> None:
+        reader.align()
+        chunks.append(reader.get_octets(count))
+
+    _decode_length_and_payload(reader, 0, None, consume)
+    return b"".join(chunks)
 
 
 def _decode_semi_constrained(reader: BitReader, lower: int) -> int:
-    octets = _decode_unconstrained_length(reader)
-    if octets == 0:
+    octets = _decode_number_octets(reader)
+    if not octets:
         # §11.7.4 encodes the offset into "the minimum number of octets", and the minimum for
         # an offset of zero is one octet holding zero -- never none. See _decode_unconstrained.
         raise Asn1Error(
             "PER 11.7.4: a semi-constrained whole number needs at least one "
             "contents octet; a zero length determinant is malformed"
         )
-    reader.align()
-    return lower + _minimal_unsigned(reader.get_octets(octets), "11.7.4")
+    return lower + _minimal_unsigned(octets, "11.7.4")
 
 
 def _encode_unconstrained(writer: BitWriter, value: int) -> None:
@@ -387,14 +475,12 @@ def _encode_unconstrained(writer: BitWriter, value: int) -> None:
     negative by one before measuring is what makes the boundary land on the right side.
     """
     octets = (value + (1 if value < 0 else 0)).bit_length() // 8 + 1
-    _encode_unconstrained_length(writer, octets)
-    writer.align()
-    writer.put_octets(value.to_bytes(octets, "big", signed=True))
+    _encode_number_octets(writer, value.to_bytes(octets, "big", signed=True))
 
 
 def _decode_unconstrained(reader: BitReader) -> int:
-    octets = _decode_unconstrained_length(reader)
-    if octets == 0:
+    octets = _decode_number_octets(reader)
+    if not octets:
         # §11.8.2: the value occupies "the minimum number of octets", and there is no
         # two's-complement spelling of any integer in zero octets. Python would have read
         # int.from_bytes(b"", signed=True) as 0, so b"\x00" decoded as a valid zero whose real
@@ -403,8 +489,7 @@ def _decode_unconstrained(reader: BitReader) -> int:
             "PER 11.8.2: an unconstrained whole number needs at least one "
             "contents octet; a zero length determinant is malformed"
         )
-    reader.align()
-    return _minimal_signed(reader.get_octets(octets))
+    return _minimal_signed(octets)
 
 
 # --------------------------------------------------------------------------------------
@@ -415,9 +500,9 @@ def _decode_unconstrained(reader: BitReader) -> int:
 def _encode_unconstrained_length(writer: BitWriter, count: int) -> None:
     """§11.9.3.6/§11.9.3.7: the one- and two-octet unconstrained length forms.
 
-    The fragmented form (§11.9.3.8) is handled by `_encode_length_and_payload`, which is
-    the only caller that has the payload available to split. Reaching a count of 16K here
-    would mean a caller tried to spell a single un-fragmentable length that large.
+    The fragmented form (§11.9.3.8) is `_encode_length_and_payload`'s, which has the payload
+    to split; it calls this for the length below 16K that ends one, and so does a normally
+    small length (`_encode_additions_present` splits one at or past 16K).
     """
     writer.align()
     if count <= _LEN_1_OCTET_MAX:
@@ -531,6 +616,7 @@ def _decode_length_and_payload(
 def _decode_unconstrained_count(reader: BitReader, consume) -> int:
     """§11.9.3.6-§11.9.3.8's unconstrained determinant, looping over any fragments."""
     total = 0
+    small = False  # the last fragment was fewer than four blocks
     while True:
         reader.align()
         first = reader.get_bits(8)
@@ -545,6 +631,16 @@ def _decode_unconstrained_count(reader: BitReader, consume) -> int:
         blocks = first & 0x3F
         if not 1 <= blocks <= 4:  # §11.9.3.8 restricts m to 1..4
             raise Asn1Error(f"PER: fragment block count {blocks} outside 1..4")
+        if small:
+            # §11.9.3.8.1 takes as many blocks as the units left allow, up to four: a fragment
+            # of fewer leaves fewer than 16K units, so only the final length may follow it.
+            # Another fragment here is a second spelling of the same count, which this decoder
+            # read and cgen's generated C refuses.
+            raise Asn1Error(
+                "PER 11.9.3.8.1: a fragment follows one of fewer than four blocks; the count "
+                "takes the largest fragments first"
+            )
+        small = blocks < 4
         chunk = blocks * _FRAG_UNIT
         consume(chunk)
         total += chunk
@@ -571,14 +667,20 @@ _PRINTABLE_ALPHABET = " '()+,-./0123456789:=?ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi
 
 
 def _alphabet_of(kind: Primitive) -> str | None:
-    """The effective permitted alphabet (§10.3.12) as an ordered string, or None."""
-    from .constraints import Constraint
+    """The effective permitted alphabet (§10.3.12) as an ordered string, or None: the characters
+    of the type its constraint keeps (`constraints.type_alphabet`)."""
+    from .constraints import Constraint, type_alphabet
 
     constraint = kind.constraint
     if isinstance(constraint, Constraint):
-        alphabet = constraint.alphabet()
-        if alphabet:
-            return "".join(sorted(set(alphabet)))
+        alphabet = type_alphabet(kind.universal, constraint)
+        if alphabet is not None:
+            if not alphabet:
+                raise Asn1Error(
+                    f"PER: {kind.name}'s permitted alphabet holds no character of the type "
+                    f"(X.680 51.7)"
+                )
+            return "".join(sorted(alphabet))
     return default_alphabet(kind.universal)
 
 
@@ -614,6 +716,65 @@ def char_bits_for(
         return bits, {}, {}
     forward = {ch: index for index, ch in enumerate(alphabet)}
     return bits, forward, {v: k for k, v in forward.items()}
+
+
+def char_code(universal: int, alphabet: str | None, forward: dict, ch: str, what: str) -> int:
+    """§30.5.4: one character's code -- its index in the effective alphabet when renumbered, its
+    natural value otherwise -- or a refusal for a character the alphabet does not hold. The one
+    check every PER string writer makes (this rail and E1's plan emitter). A renumbered alphabet
+    looked the character up unguarded, so a NumericString carrying `a` raised KeyError; and the
+    natural path held a character only to the type's code RANGE, so PrintableString, whose 74
+    characters are spelled in their 7-bit natural codes, carried `!` and `*` (IF-4e)."""
+    if forward:
+        code = forward.get(ch)
+        if code is None:
+            raise Asn1Error(
+                f"{what}: character {ch!r} is outside the effective permitted alphabet "
+                f"(X.691 30.5.4)"
+            )
+        return code
+    code = ord(ch)
+    low, high = _KNOWN_MULTIPLIER[universal]
+    if not low <= code <= high:
+        raise Asn1Error(
+            f"{what}: character {ch!r} (code {code}) is outside the type's repertoire {low}..{high}"
+        )
+    if not char_admitted(universal, code):
+        raise Asn1Error(f"{what}: character {ch!r} (code {code}) is outside the type's repertoire")
+    if alphabet is not None and ch not in alphabet:
+        raise Asn1Error(
+            f"{what}: character {ch!r} is outside the effective permitted alphabet (X.691 30.5.4)"
+        )
+    return code
+
+
+def char_of(universal: int, alphabet: str | None, back: dict, raw: int, what: str) -> str:
+    """The decoding half of `char_code`: a code read off the wire as its character, or a
+    refusal. A renumbered alphabet's unused codes (NumericString's 11..15 in four bits) raised
+    KeyError on a peer's input, and natural codes inside the type's range but outside its
+    alphabet (`!` to a PrintableString) were read as characters the type does not hold."""
+    if back:
+        ch = back.get(raw)
+        if ch is None:
+            raise Asn1Error(
+                f"{what}: character code {raw} names no character of the effective permitted "
+                f"alphabet (X.691 30.5.4)"
+            )
+        return ch
+    low, high = _KNOWN_MULTIPLIER[universal]
+    if not low <= raw <= high:
+        raise Asn1Error(
+            f"{what}: character code {raw} is outside the type's repertoire {low}..{high}"
+        )
+    if not char_admitted(universal, raw):
+        raise Asn1Error(f"{what}: character code {raw} is outside the type's repertoire")
+    ch = chr(raw)
+    if alphabet is not None and ch not in alphabet:
+        raise Asn1Error(
+            f"{what}: character code {raw} is outside the effective permitted alphabet "
+            f"(X.691 30.5.4)"
+        )
+    return ch
 
 
 def default_alphabet(universal: int) -> str | None:
@@ -658,6 +819,61 @@ def _size_bounds(kind) -> tuple[int, int | None, bool]:
         lower, upper = _length_bounds(bounds)
         return lower, upper, extensible
     return 0, None, False
+
+
+def _size_root(kind) -> tuple[int, int | None]:
+    """The SIZE extension root's own bounds, `ub` None where there is none. §11.9's pair from
+    `_size_bounds` forgets an upper bound at or past 64K, as a length's range has to: an
+    inside-the-root test read from it called 80000 octets inside `SIZE (0..70000, ...)`, and a
+    decoder held to it read 80000 octets as a `SIZE (0..70000)` value."""
+    from .constraints import Constraint
+
+    constraint = getattr(kind, "constraint", None)
+    if not isinstance(constraint, Constraint):
+        return 0, None
+    (low, high), _ = root_size_bounds(constraint)
+    return (0 if low is None else int(low)), (None if high is None else int(high))
+
+
+def _size_inside(kind, count: int) -> bool:
+    low, high = _size_root(kind)
+    return count >= low and (high is None or count <= high)
+
+
+def _size_verdict(kind, count: int, extended: bool, unit: str) -> None:
+    """The one check every PER size decode ends with (§16.6, §17.3, §20.4, §30.4). A count read
+    after the extension bit is OUTSIDE the root, since one inside takes the root form (accepting
+    the bit there gave every root value a second spelling); a count read without it is inside,
+    which §11.9's length range checks only below 64K. cgen's C holds INTEGER the same way."""
+    inside = _size_inside(kind, count)
+    if extended and inside:
+        raise Asn1Error(
+            f"PER: {count} {unit} is inside {kind.name}'s SIZE root, yet the extension bit is "
+            f"set; a value inside the root takes the root form"
+        )
+    if not extended and not inside:
+        raise Asn1Error(f"PER 11.9: {count} {unit} is outside {kind.name}'s SIZE root")
+
+
+def _size_extension_bit(writer: BitWriter, kind, count: int, extensible: bool) -> bool:
+    """§16.6, §17.3, §20.4, §30.4: the extension bit an extensible SIZE takes, zero inside the
+    root and one outside it, and whether the count is outside; a non-extensible SIZE refuses a
+    count outside it here, which §11.9's length range checks only below 64K."""
+    inside = _size_inside(kind, count)
+    if extensible:
+        writer.put_bit(0 if inside else 1)
+        return not inside
+    if not inside:
+        raise Asn1Error(f"PER 11.9: {count} unit(s) is outside {kind.name}'s SIZE")
+    return False
+
+
+def _enum_additions(kind) -> list[int]:
+    """§14.1: an extensible ENUMERATED's additions, by enumeration index -- the order they are
+    defined in, which X.680 20.3 makes ascending -- or none."""
+    if not kind.enum_extensible:
+        return []
+    return [number for _name, number in kind.enum_extension or ()]
 
 
 def _encode_integer_root(writer: BitWriter, value: int, low, high) -> None:
@@ -707,7 +923,15 @@ def _encode_integer(writer: BitWriter, kind: Primitive, value: int) -> None:
 def _decode_integer(reader: BitReader, kind: Primitive) -> int:
     (low, high), extensible = _value_bounds(kind)
     if extensible and reader.get_bit():
-        return _decode_unconstrained(reader)
+        value = _decode_unconstrained(reader)
+        # §13.1: the bit is one only outside the root; inside, a value takes the root form, and
+        # reading it here too gave every root value a second spelling (cgen's C refused it).
+        if (low is None or value >= low) and (high is None or value <= high):
+            raise Asn1Error(
+                f"PER 13.1: {value} is inside {kind.name}'s root, yet the extension bit is set; "
+                f"a value inside the root takes the root form"
+            )
+        return value
     return _decode_integer_root(reader, low, high)
 
 
@@ -715,13 +939,10 @@ def _encode_octets(writer: BitWriter, kind, data: bytes) -> None:
     """§17: octet strings. Fixed short lengths stay unaligned; the rest take a length."""
     lower, upper, extensible = _size_bounds(kind)
     count = len(data)
-    if extensible:
-        # §17.3: one bit, set when the LENGTH is outside the extension root. Outside, the
-        # length becomes a semi-constrained whole number and the size constraint is ignored.
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §17.3: one bit, set when the LENGTH is outside the extension root. Outside, the length
+    # becomes a semi-constrained whole number and the size constraint is ignored.
+    if _size_extension_bit(writer, kind, count, extensible):
+        lower, upper = 0, None
     if upper is not None and lower == upper:
         if count != upper:
             raise Asn1Error(f"PER: octet string is {count} octets, fixed size is {upper}")
@@ -744,7 +965,8 @@ def _encode_octets(writer: BitWriter, kind, data: bytes) -> None:
 
 def _decode_octets(reader: BitReader, kind) -> bytes:
     lower, upper, extensible = _size_bounds(kind)
-    if extensible and reader.get_bit():
+    extended = bool(extensible and reader.get_bit())
+    if extended:
         lower, upper = 0, None
     if upper is not None and lower == upper:
         if upper == 0:
@@ -761,47 +983,47 @@ def _decode_octets(reader: BitReader, kind) -> bytes:
         chunks.append(reader.get_octets(count))
 
     _decode_length_and_payload(reader, lower, upper, consume)
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    _size_verdict(kind, len(data), extended, "octet(s)")
+    return data
+
+
+def characters_aligned(lower: int, upper: int | None, bits: int) -> bool:
+    """Whether the ALIGNED variant octet-aligns a known-multiplier string's characters.
+
+    `aub` times `b` against 16, and the two subclauses part at exactly 16: a string of one fixed
+    length under 64K is aligned when the product is GREATER (X.691 30.5.6), one written after a
+    length when it is greater OR EQUAL (30.5.7, and the NOTE under it says so outright). Every
+    rail compared with `>` in both, so `IA5String (SIZE (0..2))` -- 2 x 8 bits -- was written
+    unaligned, and no conforming peer could read it, nor BCIR a peer's."""
+    if upper is None:
+        return True
+    if lower == upper and upper < _64K:
+        return upper * bits > 16
+    return upper * bits >= 16
 
 
 def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> None:
     """§30.5: one of the six known-multiplier types."""
     bits, forward, _ = _char_bits(kind, writer.variant)
-    _low, _high = _KNOWN_MULTIPLIER[kind.universal]
+    alphabet = _alphabet_of(kind)
     lower, upper, extensible = _size_bounds(kind)
     count = len(text)
-    if extensible:
-        # §30.4: zero when the value is within the extension root, one otherwise. Outside,
-        # the encoding proceeds "as if there was no effective size constraint" -- the
-        # permitted ALPHABET still applies, since an extensible alphabet is not PER-visible
-        # at all (§10.3.11) and a non-extensible one is unaffected by the size marker.
-        inside = count >= lower and (upper is None or count <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
+    # §30.4: zero when the value is within the extension root, one otherwise. Outside, the
+    # encoding proceeds "as if there was no effective size constraint" -- the permitted
+    # ALPHABET still applies, since an extensible alphabet is not PER-visible at all (§10.3.11)
+    # and a non-extensible one is unaffected by the size marker.
+    if _size_extension_bit(writer, kind, count, extensible):
+        lower, upper = 0, None
 
     def emit(start: int, stop: int) -> None:
-        # §30.5.6/§30.5.7: align only when the whole field is wider than 16 bits.
-        if upper is not None and upper * bits > 16:
-            writer.align()
-        elif upper is None:
+        if characters_aligned(lower, upper, bits):
             writer.align()
         for ch in text[start:stop]:
-            if forward:
-                writer.put_bits(forward[ch], bits)
-                continue
-            # §30.5.4 a)'s NATURAL code path. `forward` is empty here, so nothing consulted
-            # the type's repertoire and the only test was whether the code fit `bits` -- which
-            # let an unconstrained VisibleString carry the control characters below space and
-            # DEL, though _KNOWN_MULTIPLIER states its range as 32..126. The permitted-alphabet
-            # path (b) never had the gap, because renumbering can only spell what it listed.
-            code = ord(ch)
-            if not _low <= code <= _high:
-                raise Asn1Error(
-                    f"{kind.name}: character {ch!r} (code {code}) is outside the type's "
-                    f"repertoire {_low}..{_high}"
-                )
-            writer.put_bits(code, bits)
+            # §30.5.4: renumbered or natural, the character is held to the effective alphabet
+            # (the natural path checked only the code range, so an unconstrained VisibleString
+            # carried the control characters below space, and PrintableString `!`).
+            writer.put_bits(char_code(kind.universal, alphabet, forward, ch, kind.name), bits)
 
     if upper is not None and lower == upper and upper < _64K:
         if count != upper:
@@ -814,41 +1036,146 @@ def _encode_known_multiplier(writer: BitWriter, kind: Primitive, text: str) -> N
 
 def _decode_known_multiplier(reader: BitReader, kind: Primitive) -> str:
     bits, _, back = _char_bits(kind, reader.variant)
-    low, high = _KNOWN_MULTIPLIER[kind.universal]
+    alphabet = _alphabet_of(kind)
     lower, upper, extensible = _size_bounds(kind)
-    if extensible and reader.get_bit():
+    extended = bool(extensible and reader.get_bit())
+    if extended:
         lower, upper = 0, None
     out: list[str] = []
 
     def consume(count: int) -> None:
-        if upper is None or upper * bits > 16:
+        if characters_aligned(lower, upper, bits):
             reader.align()
         for _ in range(count):
+            # Checked here rather than after the fact, so the reader stops at the offending
+            # character: an unused code, or one outside the effective alphabet.
             raw = reader.get_bits(bits)
-            if back:
-                out.append(back[raw])
-                continue
-            # The decoding half of the same §30.5.4 a) gap: the natural-code path built a
-            # character from any code the bit-field could hold, so a peer could send 0x7f to
-            # an unconstrained VisibleString and get DEL back out of a type whose repertoire
-            # stops at 126. Checked here rather than after the fact so the reader stops at
-            # the offending character.
-            if not low <= raw <= high:
-                raise Asn1Error(
-                    f"{kind.name}: character code {raw} is outside the type's repertoire "
-                    f"{low}..{high}"
-                )
-            out.append(chr(raw))
+            out.append(char_of(kind.universal, alphabet, back, raw, kind.name))
 
     if upper is not None and lower == upper and upper < _64K:
         if upper:
             consume(upper)
         return "".join(out)
     _decode_length_and_payload(reader, lower, upper, consume)
+    _size_verdict(kind, len(out), extended, "character(s)")
     return "".join(out)
 
 
-def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
+def _put_bit_range(writer: BitWriter, value, start: int, stop: int) -> None:
+    """Bits [start, stop) of a `BitString`, and never one of its padding bits."""
+    width = stop - start
+    if width:
+        whole = int.from_bytes(value.octets, "big") >> (len(value.octets) * 8 - stop)
+        writer.put_bits(whole & ((1 << width) - 1), width)
+
+
+def _bits_value(raw: int, count: int):
+    """`count` bits read as one number, as the `BitString` the rest of the oracle carries:
+    the bits in the leading octets, the padding of the last one zero."""
+    from .values import BitString
+
+    if not count:
+        return BitString(b"", 0)
+    pad = (-count) % 8
+    return BitString((raw << pad).to_bytes((count + 7) // 8, "big"), pad)
+
+
+def _encode_bits(writer: BitWriter, kind: Primitive, value) -> None:
+    """§16: a bitstring, its bits and never its padding. An extensible SIZE takes one bit, set
+    when the length is outside the root, and then encodes as if unconstrained (§16.6, as §17.3
+    for octets); a fixed size of zero is no bits at all, one of up to 16 bits is not
+    octet-aligned (§16.9) and one below 64K is octet-aligned in the ALIGNED variant (§16.10);
+    any other is a length determinant counting BITS, the bits octet-aligned in the ALIGNED
+    variant and fragmented in 16K-bit blocks (§16.11, §11.9). A type with a NamedBitList sends
+    the fewest trailing 0 bits its SIZE allows, and none when it has none (§16.2, §16.3)."""
+    from .values import BitString, padding_set
+
+    if not isinstance(value, BitString):
+        raise Asn1Error(f"{kind.name}: expected BitString, got {type(value).__name__}")
+    if padding_set(value):  # one predicate: every encoder refuses it, none clears it
+        raise Asn1Error(f"{kind.name}: a padding bit is set (X.691 16, X.690 11.2.1)")
+    value = settled_bits(kind, value)
+    count = value.bit_length
+    lower, upper, extensible = _size_bounds(kind)
+    if _size_extension_bit(writer, kind, count, extensible):
+        lower, upper = 0, None
+    if upper is not None and lower == upper:
+        if count != upper:
+            raise Asn1Error(f"PER: bitstring is {count} bits, fixed size is {upper}")
+        if upper > 16:  # §16.10
+            writer.align()
+        _put_bit_range(writer, value, 0, count)  # §16.8, §16.9 (nothing when the size is 0)
+        return
+
+    def emit(start: int, stop: int) -> None:
+        writer.align()
+        _put_bit_range(writer, value, start, stop)
+
+    _encode_length_and_payload(writer, count, lower, upper, emit)  # §16.11
+
+
+def _decode_bits(reader: BitReader, kind: Primitive, rules: PerRules):
+    canonical = "CANONICAL-PER (X.691 16.2, 16.3)" if rules is PerRules.CANONICAL else None
+    return settled_bits(kind, _read_bits(reader, kind), canonical)
+
+
+def _read_bits(reader: BitReader, kind: Primitive):
+    lower, upper, extensible = _size_bounds(kind)
+    extended = bool(extensible and reader.get_bit())
+    if extended:
+        lower, upper = 0, None
+    if upper is not None and lower == upper:
+        if upper > 16:
+            reader.align()
+        return _bits_value(reader.get_bits(upper), upper)
+    read = [0, 0]  # the bits so far as one number, and how many
+
+    def consume(count: int) -> None:
+        reader.align()
+        read[0] = (read[0] << count) | reader.get_bits(count)
+        read[1] += count
+
+    _decode_length_and_payload(reader, lower, upper, consume)
+    _size_verdict(kind, read[1], extended, "bit(s)")
+    return _bits_value(read[0], read[1])
+
+
+#: X.680 §46.1 and §47.1 define the two useful time types as `[UNIVERSAL n] IMPLICIT
+#: VisibleString`: PER encodes the VisibleString (§30's known-multiplier form, no PER-visible
+#: constraint), and CANONICAL-PER holds its spelling to DER's (X.690 §11.7, §11.8), the one
+#: spelling a value has.
+_TIME_STRINGS = frozenset({Universal.UTC_TIME, Universal.GENERALIZED_TIME})
+
+
+def _time_octets(kind: Primitive, value, rules: PerRules) -> bytes:
+    """A time value's octets: DER's spelling for CANONICAL-PER, X.680's syntax for BASIC."""
+    from .values import (
+        decode_generalizedtime,
+        decode_utctime,
+        encode_generalizedtime,
+        encode_utctime,
+    )
+
+    if not isinstance(value, str):
+        raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+    utc = kind.universal == Universal.UTC_TIME
+    if rules is PerRules.CANONICAL:
+        return encode_utctime(value) if utc else encode_generalizedtime(value)
+    try:
+        octets = value.encode("ascii")
+    except UnicodeEncodeError:
+        raise Asn1Error(f"{kind.name}: {value!r} is not a time X.680 spells") from None
+    (decode_utctime if utc else decode_generalizedtime)(octets)  # X.680 §47.3, §46.3
+    return octets
+
+
+def _visible(kind: Primitive) -> Primitive:
+    return Primitive(Universal.VISIBLE_STRING, kind.name)
+
+
+def _encode_primitive(
+    writer: BitWriter, kind: Primitive, value, rules: PerRules = PerRules.CANONICAL
+) -> None:
     universal = kind.universal
     if universal == Universal.BOOLEAN:  # §12
         if not isinstance(value, bool):
@@ -872,35 +1199,31 @@ def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
             raise Asn1Error(f"{kind.name}: expected int, got {type(value).__name__}")
         if value not in indices:
             # §14.3 gives an item declared after the `...` its own encoding: the extension bit
-            # is ONE and the value is a normally small index into the additions, not a §14.2
-            # index into the root. The lowering used to put both halves in one list, so `b` in
-            # `ENUMERATED { a(0), ..., b(1) }` was encoded with a zero extension bit and the
-            # root index 1 -- octets whose abstract meaning is a different enumerator. The two
-            # lists are separate now, and until §14.3's form is built this is a refusal by
-            # name rather than an encoding that is quietly wrong. The decoder already refuses
-            # the mirror case, so neither direction invents an answer.
-            for name, number in kind.enum_extension or ():
-                if number == value:
-                    raise Asn1Error(
-                        f"{kind.name}: {name}({number}) is an extension addition; X.691 14.3's "
-                        f"encoding for one is not built, and encoding it as a root value would "
-                        f"mean a different enumerator"
-                    )
+            # is ONE and the value is a normally small number (§11.6), its index among the
+            # additions in the order they are defined (§14.1, which X.680 makes ascending), not
+            # a §14.2 index into the root. The lowering once put both halves in one list, so `b`
+            # in `ENUMERATED { a(0), ..., b(1) }` was encoded with a zero extension bit and the
+            # root index 1 -- octets whose abstract meaning is a different enumerator.
+            additions = _enum_additions(kind)
+            if value in additions:
+                writer.put_bit(1)
+                _encode_normally_small(writer, additions.index(value))
+                return
             raise Asn1Error(f"{kind.name}: {value} is not an enumeration value of this type")
         index = indices[value]
         if kind.enum_extensible:  # §14.3
             writer.put_bit(0)
         _encode_constrained(writer, index, 0, len(indices) - 1)  # §14.2
         return
+    if isinstance(value, Contained):  # a string's contents (X.682 11.4)
+        value = string_octets(kind, value, carrier(writer.variant, rules))
     if universal == Universal.OCTET_STRING:
         if not isinstance(value, (bytes, bytearray)):
             raise Asn1Error(f"{kind.name}: expected bytes")
         _encode_octets(writer, kind, bytes(value))
         return
-    if universal == Universal.OBJECT_IDENTIFIER:  # §24
-        from .values import encode_oid
-
-        octets = encode_oid(value)
+    if universal in CONTENTS_CODECS:  # §24 to §27
+        octets = contents_octets(universal, value, kind.name)
         _encode_length_and_payload(
             writer,
             len(octets),
@@ -908,6 +1231,32 @@ def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
             None,
             lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
         )
+        return
+    if universal in PER_TIMES.types:  # §32
+        if not isinstance(value, str):
+            raise Asn1Error(f"{kind.name}: expected str, got {type(value).__name__}")
+        _encode(writer, PER_TIMES.types[universal], PER_TIMES.components(universal, value), rules)
+        return
+    if universal == Universal.BIT_STRING:  # §16
+        _encode_bits(writer, kind, value)
+        return
+    if universal == Universal.REAL:  # §15: CER's contents octets (X.690 §11.3) and their count
+        from .values import encode_real, real_violation
+
+        problem = real_violation(value) or real_violation_of(kind.constraint, value)
+        if problem:
+            raise Asn1Error(f"{kind.name}: {problem}")
+        octets = encode_real(value)
+        _encode_length_and_payload(
+            writer,
+            len(octets),
+            0,
+            None,
+            lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
+        )
+        return
+    if universal in _TIME_STRINGS:
+        _encode_known_multiplier(writer, _visible(kind), _time_octets(kind, value, rules).decode())
         return
     if universal in _KNOWN_MULTIPLIER:
         if not isinstance(value, str):
@@ -928,10 +1277,24 @@ def _encode_primitive(writer: BitWriter, kind: Primitive, value) -> None:
             lambda start, stop: (writer.align(), writer.put_octets(octets[start:stop])),
         )
         return
+    if universal == Universal.TIME:  # §32.1.1: the rows its property settings choose
+        raise Asn1Error(time_violation(universal, value))
     raise Asn1Error(f"PER: no encoding for universal type {universal}")
 
 
-def _decode_primitive(reader: BitReader, kind: Primitive):
+def _decode_octet_run(reader: BitReader) -> bytes:
+    """An unconstrained length determinant and the octets it counts (§11.9), fragments joined."""
+    chunks: list[bytes] = []
+
+    def consume(count: int) -> None:
+        reader.align()
+        chunks.append(reader.get_octets(count))
+
+    _decode_length_and_payload(reader, 0, None, consume)
+    return b"".join(chunks)
+
+
+def _decode_primitive(reader: BitReader, kind: Primitive, rules: PerRules = PerRules.CANONICAL):
     universal = kind.universal
     if universal == Universal.BOOLEAN:
         return bool(reader.get_bit())
@@ -945,8 +1308,15 @@ def _decode_primitive(reader: BitReader, kind: Primitive):
         return _decode_integer(reader, kind)
     if universal == Universal.ENUMERATED:
         indices = kind.enum_indices()
-        if kind.enum_extensible and reader.get_bit():
-            raise Asn1Error(f"{kind.name}: extension-addition enumeration values are not supported")
+        if kind.enum_extensible and reader.get_bit():  # §14.3: an addition, by its index
+            index = _decode_normally_small(reader)
+            additions = _enum_additions(kind)
+            if index >= len(additions):
+                raise Asn1Error(
+                    f"{kind.name}: enumeration addition {index} is one a newer version added; this "
+                    f"version has {len(additions)}"
+                )
+            return additions[index]
         index = _decode_constrained(reader, 0, len(indices) - 1)
         for number, position in indices.items():
             if position == index:
@@ -954,17 +1324,32 @@ def _decode_primitive(reader: BitReader, kind: Primitive):
         raise Asn1Error(f"{kind.name}: enumeration index {index} is out of range")
     if universal == Universal.OCTET_STRING:
         return _decode_octets(reader, kind)
-    if universal == Universal.OBJECT_IDENTIFIER:
-        from .values import decode_oid
+    if universal in CONTENTS_CODECS:  # §24 to §27
+        return contents_value(universal, _decode_octet_run(reader))
+    if universal in PER_TIMES.types:  # §32
+        return PER_TIMES.text(universal, _decode(reader, PER_TIMES.types[universal], rules))
+    if universal == Universal.BIT_STRING:
+        return _decode_bits(reader, kind, rules)
+    if universal == Universal.REAL:
+        from .values import decode_real
 
-        chunks: list[bytes] = []
+        # §15 sends CER's contents octets on every PER, BASIC included: §11.3's one spelling
+        content = _decode_octet_run(reader)
+        if not real_spelling_held(kind.constraint, content):
+            raise Asn1Error(
+                f"{kind.name}: a base-2 value is spelt in the binary form only (X.690 11.3.1)"
+            )
+        value = decode_real(content, der=True)
+        problem = real_violation_of(kind.constraint, value)
+        if problem:
+            raise Asn1Error(f"{kind.name}: {problem}")
+        return value
+    if universal in _TIME_STRINGS:
+        from .values import decode_generalizedtime, decode_utctime
 
-        def consume(count: int) -> None:
-            reader.align()
-            chunks.append(reader.get_octets(count))
-
-        _decode_length_and_payload(reader, 0, None, consume)
-        return decode_oid(b"".join(chunks))
+        text = _decode_known_multiplier(reader, _visible(kind))
+        read = decode_utctime if universal == Universal.UTC_TIME else decode_generalizedtime
+        return read(text.encode("ascii"), der=rules is PerRules.CANONICAL)
     if universal in _KNOWN_MULTIPLIER:
         return _decode_known_multiplier(reader, kind)
     if universal in _OTHER_STRINGS:
@@ -984,6 +1369,8 @@ def _decode_primitive(reader: BitReader, kind: Primitive):
         # decoding the octets here and losing the check.
         tlv = Tlv(Tag(TagClass.UNIVERSAL, universal, False), b"".join(chunks))
         return decode_string(tlv, der=True)
+    if universal == Universal.TIME:
+        raise Asn1Error(time_violation(universal, ""))
     raise Asn1Error(f"PER: no decoding for universal type {universal}")
 
 
@@ -1002,84 +1389,140 @@ _OTHER_STRINGS = frozenset(
 )
 
 
-def _root_components(kind) -> tuple[Component, ...]:
-    """The root component list, in the order PER encodes it.
-
-    SEQUENCE/SET name the list `components`; CHOICE names it `alternatives`. §21 makes a
-    SET encode "as if it had been declared a sequence type" once its root is sorted into
-    the X.680 §8.6 canonical tag order, and §23.2 orders CHOICE alternatives the same way
-    to assign the index -- which is the same rule OER's `_ordered` already implements for
-    X.696 §18.2, so it is imported rather than restated.
-    """
-    from .oer import _ordered
-
-    if isinstance(kind, Choice):
-        return _ordered_alternatives(kind)
-    if isinstance(kind, Set):
-        return _ordered(kind)
-    return tuple(kind.components)
-
-
-def _ordered_alternatives(kind: Choice) -> tuple[Component, ...]:
-    """§23.2: CHOICE indices follow the X.680 §8.6 canonical order of the alternatives."""
-
-    def key(comp: Component):
-        tag = comp.outer_tag()
-        if tag is None:  # §23.3: an untagged CHOICE
-            nested = comp.type.alternative_tags()  # takes its smallest tag
-            tag = min(nested, key=lambda t: (int(t.cls), t.number))
-        return (int(tag.cls), tag.number)
-
-    return tuple(sorted(kind.alternatives, key=key))
-
-
-def _split_root(kind) -> tuple[tuple[Component, ...], tuple[Component, ...]]:
-    """(extension root, extension additions) in encoding order (X.680 §25.1)."""
-    components = _root_components(kind)
-    root = tuple(c for c in components if not c.extension)
-    additions = tuple(c for c in components if c.extension)
-    return root, additions
-
-
-def _supplied(comp: Component, value: dict, rules: PerRules) -> bool:
+def _supplied(comp: Component, value: dict, rules: PerRules, rule: Carrier) -> bool:
     """Whether a component's encoding is present, applying the §19.5 DEFAULT rule."""
     if comp.group is not None:
         # §19.9: "If all components values of the ExtensionAdditionGroup are missing then
         # the ExtensionAdditionGroup shall be encoded as a missing extension addition."
-        return any(_supplied(member, value, rules) for member in comp.group)
+        return any(_supplied(member, value, rules, rule) for member in comp.group)
     if comp.name not in value:
         return False
-    if comp.has_default and rules is PerRules.CANONICAL:
-        # §19.5: under CANONICAL-PER a DEFAULT component whose value IS the default must be
-        # absent, so the bitmap bit is zero and no field is emitted. BASIC-PER leaves it to
-        # the sender, which is exactly the implementation freedom §7.5 removes.
-        return value[comp.name] != comp.default
+    if comp.has_default and (rules is PerRules.CANONICAL or not _is_composite(comp.type)):
+        # §19.5: a DEFAULT component whose value IS the default must be absent, so the bitmap
+        # bit is zero and no field is emitted: under CANONICAL-PER whatever its type, and under
+        # BASIC-PER where the type is simple. Of a composite type BASIC-PER leaves it to the
+        # sender, which is exactly the implementation freedom §7.5 removes.
+        return not holds_default(comp, value[comp.name], rule)
     return True
+
+
+def _is_composite(kind: Asn1Type) -> bool:
+    """§3.7.5: a set, sequence, set-of, sequence-of or choice, and the three types whose values
+    are sequences, which are SEQUENCEs here (`pdv`). Every other type is a simple one (§3.7.25)."""
+    return isinstance(resolve(kind), (Sequence, Set, SequenceOf, SetOf, Choice))
+
+
+def _encode_presence(writer: BitWriter, flags: list[bool]) -> None:
+    """§19.2, §19.3: a bit for each OPTIONAL or DEFAULT component of the root. 64K of them and
+    more go under a length, whose value the type already fixes: it is there to fragment them."""
+
+    def emit(start: int, stop: int) -> None:
+        for flag in flags[start:stop]:
+            writer.put_bit(1 if flag else 0)
+
+    if len(flags) < _64K:
+        emit(0, len(flags))
+    else:
+        _encode_length_and_payload(writer, len(flags), 0, None, emit)
+
+
+def _decode_presence(reader: BitReader, count: int, name: str) -> list[bool]:
+    flags: list[bool] = []
+
+    def consume(n: int) -> None:
+        flags.extend(bool(reader.get_bit()) for _ in range(n))
+
+    if count < _64K:
+        consume(count)
+    elif _decode_unconstrained_count(reader, consume) != count:
+        raise Asn1Error(
+            f"{name}: {len(flags)} presence bits for {count} OPTIONAL and DEFAULT components "
+            f"(X.691 19.3)"
+        )
+    return flags
+
+
+def _encode_additions_present(writer: BitWriter, flags: list[bool]) -> None:
+    """§19.7, §19.8: a bit for each extension addition of the type, after their number as a
+    normally small length, which from 16K of them fragments the bits (§11.9.3.4)."""
+
+    def emit(start: int, stop: int) -> None:
+        for flag in flags[start:stop]:
+            writer.put_bit(1 if flag else 0)
+
+    if len(flags) < _FRAG_UNIT:
+        _encode_normally_small_length(writer, len(flags))
+        emit(0, len(flags))
+    else:
+        writer.put_bit(1)
+        _encode_length_and_payload(writer, len(flags), 0, None, emit)
+
+
+def _decode_additions_present(reader: BitReader) -> list[bool]:
+    flags: list[bool] = []
+
+    def consume(n: int) -> None:
+        flags.extend(bool(reader.get_bit()) for _ in range(n))
+
+    if reader.get_bit() == 0:
+        consume(reader.get_bits(6) + 1)
+    else:
+        _require_long_form(_decode_unconstrained_count(reader, consume))
+    return flags
+
+
+def _encode_normally_small_length(writer: BitWriter, count: int) -> None:
+    """§11.9.3.4: a normally small LENGTH -- note the n-1 bias, unlike §11.6's plain n."""
+    if count <= 64:
+        writer.put_bit(0)
+        writer.put_bits(count - 1, 6)
+        return
+    writer.put_bit(1)
+    _encode_unconstrained_length(writer, count)
+
+
+def _decode_normally_small_length(reader: BitReader) -> int:
+    if reader.get_bit() == 0:
+        return reader.get_bits(6) + 1
+    count = _decode_unconstrained_length(reader)
+    _require_long_form(count)
+    return count
+
+
+def _require_long_form(count: int) -> None:
+    if count <= 64:
+        raise Asn1Error(
+            f"PER 11.9.3.4: the normally small length {count} takes the 6-bit form, not the "
+            f"unconstrained one"
+        )
 
 
 def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> None:
     """§19: an optional extension bit, the root presence bitmap, then the components."""
-    if not isinstance(value, dict):
-        raise Asn1Error(f"{kind.name}: expected a mapping")
-    root, additions = _split_root(kind)
-    known = {comp.name for comp in flat_components(root + additions)}
-    unknown = set(value) - known
+    root, additions = split_root(kind)
+    unknown = unknown_components(flat_components(root + additions), require_components(kind, value))
     if unknown:
-        raise Asn1Error(f"{kind.name}: unknown components {sorted(unknown)}")
+        raise Asn1Error(f"{kind.name}: unknown components {unknown}")
+    rule = carrier(writer.variant, rules)
+    value = placed(kind, value, rule)
+    violation = additions_violation(kind, value, rule=rule)
+    if violation:
+        raise Asn1Error(violation)
 
-    present_additions = [c for c in additions if _supplied(c, value, rules)]
+    flags = [_supplied(comp, value, rules, rule) for comp in additions]
+    present_additions = [comp for comp, here in zip(additions, flags) if here]
     if kind.extensible:  # §19.1
         writer.put_bit(1 if present_additions else 0)
     elif present_additions:  # pragma: no cover - guarded
         raise Asn1Error(f"{kind.name}: extension additions on a non-extensible type")
 
     present: dict[str, bool] = {}
-    for comp in root:  # §19.2
+    for comp in root:
         if comp.optional or comp.has_default:
-            present[comp.name] = _supplied(comp, value, rules)
-            writer.put_bit(1 if present[comp.name] else 0)
+            present[comp.name] = _supplied(comp, value, rules, rule)
         elif comp.name not in value:
             raise Asn1Error(f"{kind.name}: missing component {comp.name!r}")
+    _encode_presence(writer, list(present.values()))
 
     for comp in root:  # §19.4
         if (comp.optional or comp.has_default) and not present[comp.name]:
@@ -1088,15 +1531,10 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
 
     if not present_additions:
         return  # §19.6
-    # §19.8: the addition bitmap is preceded by its length as a NORMALLY SMALL length,
-    # and §19.7 sizes the bitmap by the number of additions in the type, not the number
-    # present -- a decoder built against an older version relies on that width.
-    _encode_normally_small_length(writer, len(additions))
-    for comp in additions:  # §19.7
-        writer.put_bit(1 if _supplied(comp, value, rules) else 0)
-    for comp in additions:  # §19.9: each as an open type
-        if not _supplied(comp, value, rules):
-            continue
+    # §19.7 sizes the bitmap by the number of additions in the type, not the number present --
+    # a decoder built against an older version relies on that width.
+    _encode_additions_present(writer, flags)
+    for comp in present_additions:  # §19.9: each as an open type
         inner = BitWriter(writer.variant)
         if comp.group is not None:
             # A version bracket is encoded as a SEQUENCE of its members (§19.2-§19.6), then
@@ -1117,49 +1555,72 @@ def _encode_sequence(writer: BitWriter, kind, value: dict, rules: PerRules) -> N
 
 
 def _decode_sequence(reader: BitReader, kind, rules: PerRules) -> dict:
-    root, additions = _split_root(kind)
+    rule = carrier(reader.variant, rules)
+    there: dict[str, bytes] | None = {} if rules is PerRules.CANONICAL else None
+    out, later = _decode_components(reader, kind, rules, there)
+    violation = additions_violation(kind, out, later, rule)
+    if violation:
+        raise Asn1Error(violation)
+    # §19.5's canonical rule: a DEFAULT component whose value IS the default shall be omitted, so its
+    # presence bit is zero. The encoder already omits it (`_supplied`), and a decoder that accepted
+    # the long spelling anyway left CANONICAL-PER with two encodings of one abstract value -- which is
+    # the property the digest rests on. BASIC-PER permits either spelling of a composite type's, and
+    # its decoder reads either of any type's, so this is for the one rule set alone.
+    return opened(kind, out, rule, there)
+
+
+def _decode_components(
+    reader: BitReader, kind, rules: PerRules, there: dict[str, bytes] | None
+) -> tuple[dict, bool]:
+    """The components of a SEQUENCE or SET, or the members of a version bracket, which is a SEQUENCE of
+    them (§19.9): the octets of an open type as they are, for the components around it say what they are.
+    Whether a later version's addition was there comes second. `there`, under CANONICAL-PER, is given
+    the encoding of each component with a DEFAULT that was."""
+    root, additions = split_root(kind)
     has_additions = bool(reader.get_bit()) if kind.extensible else False
-    present: dict[str, bool] = {}
-    for comp in root:
-        if comp.optional or comp.has_default:
-            present[comp.name] = bool(reader.get_bit())
+    asked = [comp.name for comp in root if comp.optional or comp.has_default]
+    present = dict(zip(asked, _decode_presence(reader, len(asked), kind.name)))
     out: dict = {}
     for comp in root:
         if (comp.optional or comp.has_default) and not present[comp.name]:
             if comp.has_default:
                 out[comp.name] = comp.default
             continue
-        decoded = _decode(reader, comp.type, rules)
-        if (
-            comp.has_default
-            and rules is PerRules.CANONICAL
-            and decoded == comp.default
-            and type(decoded) is type(comp.default)
-        ):
-            # §18.2's canonical rule: a DEFAULT component whose value IS the default shall be
-            # omitted, so its presence bit is zero. The encoder already omits it (`_supplied`),
-            # and a decoder that accepted the long spelling anyway left CANONICAL-PER with two
-            # encodings of one abstract value -- which is the property the digest rests on.
-            # BASIC-PER permits either spelling, so this is gated on the rule set.
-            raise Asn1Error(
-                f"{kind.name}: CANONICAL-PER 18.2 omits {comp.name!r} when it equals its "
-                f"DEFAULT ({comp.default!r}), but it was present in the encoding"
-            )
-        out[comp.name] = decoded
-    if has_additions:
-        _decode_additions(reader, additions, rules, out)
+        start = reader.pos
+        out[comp.name] = _decode(reader, comp.type, rules)
+        if there is not None and comp.has_default:
+            there[comp.name] = reader.octets_since(start)
+    later = _decode_additions(reader, additions, rules, there, out) if has_additions else False
     # An addition the encoding leaves out -- the extension bit clear, its bitmap bit clear, or
     # a member of a bracket left out whole -- has its DEFAULT, as on every other rule.
     for name, default in addition_defaults(additions):
         out.setdefault(name, default)
-    return out
+    return out, later
 
 
-def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) -> None:
+def _decode_complete(octets: bytes, kind, variant: PerVariant, rules: PerRules):
+    """`octets` as one complete PER encoding of `kind` (X.691 11.1), as an open type holds it."""
+    reader = BitReader(octets, variant)
+    value = _decode(reader, kind, rules)
+    _check_complete(reader, octets, "PER 11.2")
+    return value
+
+
+def _decode_additions(
+    reader: BitReader, additions, rules: PerRules, there: dict[str, bytes] | None, out: dict
+) -> bool:
     """§19.7-19.9: the extension-addition bitmap, then each present addition's open-type
-    wrapper, decoded into `out` (a bracket's members flat)."""
-    count = _decode_normally_small_length(reader)
-    flags = [bool(reader.get_bit()) for _ in range(count)]
+    wrapper, decoded into `out` (a bracket's members flat). Whether a later version's addition was
+    there, passed over."""
+    flags = _decode_additions_present(reader)
+    if rules is PerRules.CANONICAL and not any(flags):
+        # §19.6 sets the extension bit only when an addition is present: a set bit over a
+        # bitmap naming none is the second spelling of "no additions" -- what CANONICAL-OER
+        # already refused (X.696 16.2.2), and what cgen's generated decoders refuse.
+        raise Asn1Error(
+            "CANONICAL-PER: the extension bit is set but the addition bitmap names no "
+            "addition (X.691 19.6)"
+        )
     for index, flag in enumerate(flags):
         if not flag:
             continue
@@ -1181,55 +1642,35 @@ def _decode_additions(reader: BitReader, additions, rules: PerRules, out: dict) 
         comp = additions[index]
         wrapper = b"".join(chunks)
         inner = BitReader(wrapper, reader.variant)
-        decoded = _decode(inner, comp.type, rules)
+        if comp.group is not None:
+            members, _later = _decode_components(inner, comp.type, rules, there)
+        else:
+            members = {comp.name: _decode(inner, comp.type, rules)}
         # §19.9 wraps the addition as a COMPLETE encoding, so §11.1 governs its contents too.
         _check_complete(inner, wrapper, f"PER 19.9 ({comp.name})")
-        if rules is PerRules.CANONICAL and not _supplied(
-            comp, decoded if comp.group is not None else {comp.name: decoded}, rules
+        if there is None:
+            pass
+        elif comp.group is None:
+            if comp.has_default:
+                there[comp.name] = wrapper
+        elif not any(
+            member.name in there or (member.name in members and not member.has_default)
+            for member in comp.group
         ):
-            # The encoder's own predicate: CANONICAL-PER leaves out an addition equal to its
-            # DEFAULT (§19.5) and a version bracket whose members are all absent or at their
-            # defaults (§19.9), so one sent anyway spells the value without it a second way --
-            # what the root's presence bits already refuse (`_decode_sequence`), for the
-            # additions' bitmap.
-            label = (
-                comp.name if comp.group is None else f"[[{', '.join(m.name for m in comp.group)}]]"
-            )
+            # The encoder leaves out a version bracket whose members are all absent or at their
+            # DEFAULTs (`_supplied`), so one sent with none of them spells the value without it a
+            # second way. A member sent at its DEFAULT is refused with the root's (`opened`).
             raise Asn1Error(
-                f"{label}: CANONICAL-PER omits an addition equal to its DEFAULT and a "
-                f"version bracket with nothing but absent or default members (X.691 19.5, "
-                f"19.9), but it was present in the encoding"
+                f"[[{', '.join(m.name for m in comp.group)}]]: CANONICAL-PER omits a version bracket "
+                f"with nothing but absent or default members (X.691 19.5, 19.9), but it was present "
+                f"in the encoding"
             )
-        if comp.group is not None:
-            out.update(decoded)  # the bracket's members are flat
-        else:
-            out[comp.name] = decoded
+        out.update(members)  # a bracket's are flat
+    return any(flags[len(additions) :])
 
 
-def _encode_normally_small_length(writer: BitWriter, count: int) -> None:
-    """§11.9.3.4: a normally small LENGTH -- note the n-1 bias, unlike §11.6's plain n."""
-    if count <= 64:
-        writer.put_bit(0)
-        writer.put_bits(count - 1, 6)
-        return
-    writer.put_bit(1)
-    _encode_unconstrained_length(writer, count)
-
-
-def _decode_normally_small_length(reader: BitReader) -> int:
-    if reader.get_bit() == 0:
-        return reader.get_bits(6) + 1
-    count = _decode_unconstrained_length(reader)
-    if count <= 64:
-        raise Asn1Error(
-            f"PER 11.9.3.4: the normally small length {count} takes the 6-bit form, not the "
-            f"unconstrained one"
-        )
-    return count
-
-
-def _canonical_set_of_order(items: list, kind, variant: PerVariant, rules: PerRules) -> list:
-    """A SET OF's components in the order a canonical encoding places them.
+def _canonical_set_of(items: list, kind, variant: PerVariant, rules: PerRules) -> list[BitWriter]:
+    """A SET OF's components, each written on its own, in the order a canonical encoding places them.
 
     SET OF is UNORDERED as an abstract value, so a canonical encoding has to fix an order or
     two peers holding the same set produce different octets -- and the byte-identity and
@@ -1241,91 +1682,87 @@ def _canonical_set_of_order(items: list, kind, variant: PerVariant, rules: PerRu
     (`_sorted_set_of`) and X.696 §31.8 for OER: ascending as octet strings, the shorter padded
     at its trailing end with zero bits. Each element is encoded on its own to get the string
     to compare, which is also what makes the order independent of where in the field-list the
-    SET OF happens to sit.
+    SET OF happens to sit; and written from there (`BitWriter.put_fields`), for encoding it again
+    would take 2^n times for n SET OFs, one in another.
     """
     encoded = []
     for item in items:
         one = BitWriter(variant)
         _encode(one, kind.element, item, rules)
-        encoded.append((one.to_bytes(), item))
-    width = max((len(raw) for raw, _item in encoded), default=0)
-    # `key=` rather than a plain sort, so two elements with equal encodings never fall through
-    # to comparing the VALUES -- which need not be orderable at all.
+        encoded.append((one.to_bytes(), one))
+    width = max((len(raw) for raw, _one in encoded), default=0)
+    # `key=` rather than a plain sort: two elements with equal encodings have no order.
     encoded.sort(key=lambda entry: entry[0].ljust(width, b"\x00"))
-    return [item for _raw, item in encoded]
+    return [one for _raw, one in encoded]
 
 
 def _encode_sequence_of(writer: BitWriter, kind, value, rules: PerRules) -> None:
     """§20: a count (unless fixed), then the components' field-lists concatenated."""
-    if not isinstance(value, (list, tuple)):
-        raise Asn1Error(f"{kind.name}: expected a list")
-    items = list(value)
-    if isinstance(kind, SetOf) and rules is PerRules.CANONICAL:
-        items = _canonical_set_of_order(items, kind, writer.variant, rules)
+    items = list(require_items(kind, value))
+    ordered = isinstance(kind, SetOf) and rules is PerRules.CANONICAL
+    if ordered:
+        items = _canonical_set_of(items, kind, writer.variant, rules)
     lower, upper, extensible = _size_bounds(kind)
-    if extensible:
-        # §20.4: one bit, set when the COUNT is outside the extension root; outside, the
-        # length determinant becomes a semi-constrained whole number.
-        inside = len(items) >= lower and (upper is None or len(items) <= upper)
-        writer.put_bit(0 if inside else 1)
-        if not inside:
-            lower, upper = 0, None
-    if upper is not None and lower == upper and upper < _64K:
-        if len(items) != upper:  # §20.5: no length determinant
-            raise Asn1Error(f"{kind.name}: expected exactly {upper} components")
-        for item in items:
-            _encode(writer, kind.element, item, rules)
-        return
+    # §20.4: one bit, set when the COUNT is outside the extension root; outside, the length
+    # determinant becomes a semi-constrained whole number.
+    if _size_extension_bit(writer, kind, len(items), extensible):
+        lower, upper = 0, None
 
     def emit(start: int, stop: int) -> None:
         for item in items[start:stop]:
-            _encode(writer, kind.element, item, rules)
+            if ordered:
+                writer.put_fields(item)
+            else:
+                _encode(writer, kind.element, item, rules)
 
+    if upper is not None and lower == upper and upper < _64K:
+        if len(items) != upper:  # §20.5: no length determinant
+            raise Asn1Error(f"{kind.name}: expected exactly {upper} components")
+        emit(0, upper)
+        return
     _encode_length_and_payload(writer, len(items), lower, upper, emit)  # §20.6
 
 
 def _decode_sequence_of(reader: BitReader, kind, rules: PerRules) -> list:
     lower, upper, extensible = _size_bounds(kind)
-    if extensible and reader.get_bit():
+    extended = bool(extensible and reader.get_bit())
+    if extended:
         lower, upper = 0, None
+    ordered = isinstance(kind, SetOf) and rules is PerRules.CANONICAL
     out: list = []
-    if upper is not None and lower == upper and upper < _64K:
-        for _ in range(upper):
-            out.append(_decode(reader, kind.element, rules))
-        return out
+    encodings: list[bytes] = []
 
     def consume(count: int) -> None:
         for _ in range(count):
+            before = reader.pos
             out.append(_decode(reader, kind.element, rules))
+            if reader.pos == before:
+                empty_element("PER", kind)
+            if ordered:
+                encodings.append(reader.octets_since(before))
 
-    _decode_length_and_payload(reader, lower, upper, consume)
+    if upper is not None and lower == upper and upper < _64K:
+        consume(upper)
+    else:
+        _decode_length_and_payload(reader, lower, upper, consume)
+        _size_verdict(kind, len(out), extended, "component(s)")
+    # CANONICAL-PER's SET OF is in the order `_canonical_set_of` writes, each element's own complete
+    # encoding ascending; any other is a second spelling of one SET OF value, which the decoder read as
+    # a different list (X.696 §31.8's rule, held on OER already). The encodings are those that arrived,
+    # with what a later version has added to an element, which this one passes over.
+    index = set_of_order_break(encodings)
+    if index is not None:
+        raise Asn1Error(
+            f"{kind.name}: CANONICAL-PER orders a SET OF's elements by their own encodings; "
+            f"element {index} sorts below the one before it"
+        )
     return out
-
-
-def _choice_parts(kind, value) -> tuple[str, object]:
-    """The `(alternative, value)` pair out of either shape a caller may hold.
-
-    `schema.Choice` says a CHOICE value IS an `(alternative_name, value)` pair, and that is
-    what DER and OER both encode from and decode to. PER accepted only a single-entry mapping,
-    so a CHOICE decoded on one rail could not be re-encoded on this one -- which defeats the
-    point of a schema-level abstract value shared across the rules. Both shapes are accepted
-    here; `_decode_choice` returns the pair, so a PER round-trip now agrees with the others.
-    """
-    if isinstance(value, tuple) and len(value) == 2:
-        return value[0], value[1]
-    if isinstance(value, dict) and len(value) == 1:
-        ((name, inner),) = value.items()
-        return name, inner
-    raise Asn1Error(
-        f"{kind.name}: a CHOICE value is an (alternative, value) pair -- a single-entry "
-        f"mapping is also accepted; got {type(value).__name__}"
-    )
 
 
 def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
     """§23: an index over the alternatives, then the chosen alternative's fields."""
-    name, inner = _choice_parts(kind, value)
-    root, additions = _split_root(kind)
+    name, inner = choice_parts(kind, value)
+    root, additions = split_root(kind)
     for index, comp in enumerate(root):
         if comp.name == name:
             if kind.extensible:  # §23.5
@@ -1359,7 +1796,7 @@ def _encode_choice(writer: BitWriter, kind, value, rules: PerRules) -> None:
 
 
 def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
-    root, additions = _split_root(kind)
+    root, additions = split_root(kind)
     if kind.extensible and reader.get_bit():  # §23.8
         index = _decode_normally_small(reader)
         chunks: list[bytes] = []
@@ -1392,7 +1829,7 @@ def _decode_choice(reader: BitReader, kind, rules: PerRules) -> tuple:
 
 def _encode(writer: BitWriter, kind: Asn1Type, value, rules: PerRules) -> None:
     if isinstance(kind, Primitive):
-        _encode_primitive(writer, kind, value)
+        _encode_primitive(writer, kind, value, rules)
     elif isinstance(kind, (Sequence, Set)):
         _encode_sequence(writer, kind, value, rules)
     elif isinstance(kind, (SequenceOf, SetOf)):
@@ -1403,9 +1840,7 @@ def _encode(writer: BitWriter, kind: Asn1Type, value, rules: PerRules) -> None:
         # §11.2: an open type is a complete encoding of the inner value, carried as an
         # unconstrained octet count. The inner encoding is padded to an octet boundary in
         # its own right, which is why it cannot simply be inlined into the field-list.
-        if not isinstance(value, (bytes, bytearray)):
-            raise Asn1Error(f"{kind.name}: an open type value is raw bytes")
-        octets = bytes(value)
+        octets = open_octets(kind, value, carrier(writer.variant, rules))
         _encode_length_and_payload(
             writer,
             len(octets),
@@ -1421,7 +1856,7 @@ def _encode(writer: BitWriter, kind: Asn1Type, value, rules: PerRules) -> None:
 
 def _decode(reader: BitReader, kind: Asn1Type, rules: PerRules):
     if isinstance(kind, Primitive):
-        return _decode_primitive(reader, kind)
+        return _decode_primitive(reader, kind, rules)
     if isinstance(kind, (Sequence, Set)):
         return _decode_sequence(reader, kind, rules)
     if isinstance(kind, (SequenceOf, SetOf)):
@@ -1472,9 +1907,35 @@ def decode_per(
     if not isinstance(data, (bytes, bytearray)):
         raise Asn1Error("PER: expected bytes")
     reader = BitReader(bytes(data), variant)
-    value = _decode(reader, kind, rules)
-    _check_complete(reader, bytes(data), "PER")
-    return value
+
+    def message():
+        value = _decode(reader, kind, rules)
+        _check_complete(reader, bytes(data), "PER")
+        return finished(kind, value, carrier(variant, rules))
+
+    return one_message(message)
+
+
+def _as_carrier(variant: PerVariant, rules: PerRules) -> Carrier:
+    def encode(kind, value) -> bytes:
+        return encode_per(kind, value, variant=variant, rules=rules)
+
+    def decode(kind, octets: bytes):
+        return in_message(_decode_complete, octets, kind, variant, rules)
+
+    omits = "CANONICAL-PER omits it (X.691 19.5)" if rules is PerRules.CANONICAL else ""
+    return Carrier(f"{rules.name}-PER, {variant.name}", encode, decode, omits=omits)
+
+
+_CARRIERS = {(v, r): _as_carrier(v, r) for v in PerVariant for r in PerRules}
+#: The four by their object identifiers, as ENCODED BY names one (X.682 11.6).
+CARRIERS = {rules_oid(r, v): one for (v, r), one in _CARRIERS.items()}
+
+
+def carrier(variant: PerVariant, rules: PerRules) -> Carrier:
+    """How this rule has one value inside another's encoding: an open type's (§11.2), and what a
+    string contains."""
+    return _CARRIERS[variant, rules]
 
 
 def _check_complete(reader: BitReader, data: bytes, where: str) -> None:

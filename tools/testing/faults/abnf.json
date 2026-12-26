@@ -1,0 +1,191 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_abnf:test_a_dangling_reference_is_refused_with_every_site",
+  "bcir.tests.test_abnf:test_a_rule_deriving_itself_without_consuming_input_is_refused",
+  "bcir.tests.test_abnf:test_ambiguity_is_counted_never_resolved",
+  "bcir.tests.test_abnf:test_an_import_binding_scopes_to_the_import_and_case_collisions_stay_apart",
+  "bcir.tests.test_abnf:test_an_unbound_prose_value_is_refused_by_name_and_a_binding_resolves_it",
+  "bcir.tests.test_abnf:test_budgets_end_in_limit_never_in_an_exception",
+  "bcir.tests.test_abnf:test_case_rules_and_octet_terminals",
+  "bcir.tests.test_abnf:test_core_rules_resolve_and_a_grammar_may_redefine_one",
+  "bcir.tests.test_abnf:test_each_constructs_refusal_is_named",
+  "bcir.tests.test_abnf:test_every_alternative_is_explored_never_the_first_match",
+  "bcir.tests.test_abnf:test_every_construct_reads_to_its_model",
+  "bcir.tests.test_abnf:test_every_corpus_source_is_pinned_and_licensed",
+  "bcir.tests.test_abnf:test_extraction_joins_pages_and_rewrites_rfc822_notation_as_stated",
+  "bcir.tests.test_abnf:test_incremental_alternatives_and_duplicates",
+  "bcir.tests.test_abnf:test_line_ends_continuations_margins_and_comments",
+  "bcir.tests.test_abnf:test_need_input_is_not_syntax_and_crlf_may_straddle_windows",
+  "bcir.tests.test_abnf:test_one_verdict_whatever_the_split",
+  "bcir.tests.test_abnf:test_red_an_unpinned_file_a_changed_octet_and_a_missing_file_are_refused",
+  "bcir.tests.test_abnf:test_rfc_5234s_own_grammar_is_ambiguous_and_reported_so",
+  "bcir.tests.test_abnf:test_rule_names_compare_case_insensitively_and_keep_their_spelling",
+  "bcir.tests.test_abnf:test_the_corpus_grammars_recognize_their_own_examples",
+  "bcir.tests.test_abnf:test_the_printer_round_trips_every_vendored_grammar_and_is_a_fixed_point",
+  "bcir.tests.test_abnf:test_the_reader_is_total_on_mutated_grammars",
+  "bcir.tests.test_abnf:test_the_recognizer_counts_what_two_independent_oracles_count",
+  "bcir.tests.test_abnf:test_the_report_names_unreachable_prose_and_imported_rules",
+  "bcir.tests.test_abnf:test_the_strict_reader_accepts_exactly_what_abnfs_own_grammar_derives",
+  "bcir.tests.test_abnf:test_the_utf8_profile_matches_scalar_values_as_their_utf8_octets_only",
+  "bcir.tests.test_abnf:test_the_vendored_census_is_the_committed_one",
+  "bcir.tests.test_abnf:test_the_worked_request_example"
+ ],
+ "faults": [
+  {
+   "label": "ABNF1-A1 the rules' margin ignored, so an indented grammar's rules continue each other",
+   "old": "            if self.margin is None:\n                self.margin = indent\n",
+   "new": "            if self.margin is None:\n                self.margin = 0\n",
+   "expects": "test_line_ends_continuations_margins_and_comments",
+   "path": "bcir/frontends/abnf/reader.py"
+  },
+  {
+   "label": "ABNF1-A2 an inverted repeat read as meaningful",
+   "old": "            if hi is not None and lo > hi:\n",
+   "new": "            if False:\n",
+   "expects": "test_each_constructs_refusal_is_named",
+   "path": "bcir/frontends/abnf/reader.py"
+  },
+  {
+   "label": "ABNF1-A3 a comment holding a control character",
+   "old": "            if not (ch in \" \\t\" or 0x21 <= ord(ch) <= 0x7E):\n",
+   "new": "            if False:\n",
+   "expects": "test_each_constructs_refusal_is_named",
+   "path": "bcir/frontends/abnf/reader.py"
+  },
+  {
+   "label": "ABNF1-A4 the printer writing m*m for an exact repeat as an open one",
+   "old": "            return f\"{node.min}{inner}\"\n",
+   "new": "            return f\"{node.min}*{inner}\"\n",
+   "expects": "test_the_printer_round_trips_every_vendored_grammar_and_is_a_fixed_point",
+   "path": "bcir/frontends/abnf/reader.py"
+  },
+  {
+   "label": "ABNF1-A5 %s read as case-insensitive",
+   "old": "                return self.quoted(kind in \"sS\", kind in \"iI\", at)\n",
+   "new": "                return self.quoted(False, kind in \"iI\", at)\n",
+   "expects": "test_every_construct_reads_to_its_model",
+   "path": "bcir/frontends/abnf/reader.py"
+  },
+  {
+   "label": "ABNF1-A6 ABNF's own grammar losing the bare repeat",
+   "old": "repeat         =  1*DIGIT / (*DIGIT \"*\" *DIGIT)\n",
+   "new": "repeat         =  1*DIGIT / (1*DIGIT \"*\" *DIGIT)\n",
+   "expects": "test_the_strict_reader_accepts_exactly_what_abnfs_own_grammar_derives",
+   "path": "bcir/frontends/abnf/reader.py"
+  },
+  {
+   "label": "ABNF2-B1 a duplicate rule overwriting the first",
+   "old": "        if r.name in defs:\n            first = positions[r.name]\n",
+   "new": "        if False:\n            first = positions[r.name]\n",
+   "expects": "test_incremental_alternatives_and_duplicates",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF2-B2 validation not requiring prose bindings",
+   "old": "    require_bound(g, roots)\n",
+   "new": "    pass\n",
+   "expects": "test_an_unbound_prose_value_is_refused_by_name_and_a_binding_resolves_it",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF2-B3 validation not refusing a rule deriving itself",
+   "old": "    require_acyclic(g, roots)\n    return g\n",
+   "new": "    return g\n",
+   "expects": "test_a_rule_deriving_itself_without_consuming_input_is_refused",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF2-B4 references resolved in the root grammar, not their own",
+   "old": "                hit = owner.lookup(ref.name)\n                if hit is not None and (id(hit[0]), ref.name) not in marked:\n",
+   "new": "                hit = self.lookup(ref.name)\n                if hit is not None and (id(hit[0]), ref.name) not in marked:\n",
+   "expects": "test_an_import_binding_scopes_to_the_import_and_case_collisions_stay_apart",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF2-B5 a stale prose binding accepted",
+   "old": "    stale = sorted(set(by_text) - used)\n",
+   "new": "    stale = []\n",
+   "expects": "test_an_unbound_prose_value_is_refused_by_name_and_a_binding_resolves_it",
+   "path": "bcir/frontends/abnf/grammar.py"
+  },
+  {
+   "label": "ABNF3-C1 the count taking an empty iteration past the minimum",
+   "old": "            if j < origin or (nonempty and j == i):\n                continue\n",
+   "new": "            if j < origin:\n                continue\n",
+   "expects": "test_ambiguity_is_counted_never_resolved",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF3-C2 the merged repetition count losing its self-predecessor",
+   "old": "        if hi is None and count == lo + 1:\n            preds.append(count)\n",
+   "new": "        pass\n",
+   "expects": "test_the_recognizer_counts_what_two_independent_oracles_count",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF3-C3 only the first matching item scanned (an ordered choice)",
+   "old": "            nxt = [_advance(item, self.c.reps) for mask, item in self._scan if mask >> octet & 1]\n",
+   "new": "            nxt = [_advance(item, self.c.reps) for mask, item in self._scan if mask >> octet & 1][:1]\n",
+   "expects": "test_every_alternative_is_explored_never_the_first_match",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF3-C4 an ambiguous input reported COMPLETE",
+   "old": "        status = Status.COMPLETE if total == 1 else Status.AMBIGUOUS\n",
+   "new": "        status = Status.COMPLETE if total >= 1 else Status.AMBIGUOUS\n",
+   "expects": "test_ambiguity_is_counted_never_resolved",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF3-C5 a nullable rule completed before its waiter never advancing it",
+   "old": "        if not nonempty and nt in self._empty:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_recognizer_counts_what_two_independent_oracles_count",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF3-C6 the UTF-8 profile encoding the surrogates",
+   "old": "    (0x800, 0xD7FF, 3),\n    (0xE000, 0xFFFF, 3),\n",
+   "new": "    (0x800, 0xFFFF, 3),\n",
+   "expects": "test_the_utf8_profile_matches_scalar_values_as_their_utf8_octets_only",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF4-D1 input ending inside a rule reported invalid",
+   "old": "            self._fail(Status.SYNTAX, n, \"truncated\")\n",
+   "new": "            self._fail(Status.SYNTAX, n, \"invalid\")\n",
+   "expects": "test_the_worked_request_example",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF4-D2 a window that dropped needed octets accepted",
+   "old": "        if base > self.cursor or end < self.cursor:\n",
+   "new": "        if False:\n",
+   "expects": "test_need_input_is_not_syntax_and_crlf_may_straddle_windows",
+   "path": "bcir/frontends/abnf/recognize.py"
+  },
+  {
+   "label": "ABNF0-E1 a vendored grammar not held to its pin",
+   "old": "        require_digest(data, source[\"grammar\"][\"sha256\"], name)\n",
+   "new": "        pass\n",
+   "expects": "test_red_an_unpinned_file_a_changed_octet_and_a_missing_file_are_refused",
+   "path": "bcir/frontends/abnf/corpus.py"
+  },
+  {
+   "label": "ABNF0-E2 an unpinned file under the corpus accepted",
+   "old": "    for name in sorted(present - set(expected)):\n",
+   "new": "    for name in []:\n",
+   "expects": "test_red_an_unpinned_file_a_changed_octet_and_a_missing_file_are_refused",
+   "path": "bcir/frontends/abnf/corpus.py"
+  },
+  {
+   "label": "ABNF0-E3 a page break's padding kept inside a rule",
+   "old": "            while out and not out[-1].strip():\n                out.pop()\n",
+   "new": "            pass\n",
+   "expects": "test_extraction_joins_pages_and_rewrites_rfc822_notation_as_stated",
+   "path": "bcir/frontends/abnf/corpus.py"
+  }
+ ]
+}

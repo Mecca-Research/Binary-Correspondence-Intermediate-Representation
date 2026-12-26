@@ -1,0 +1,801 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x683:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x683:test_a_module_of_each_rule_prints_as_it_rereads",
+  "bcir.tests.test_asn1_x683:test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+  "bcir.tests.test_asn1_x683:test_an_instance_is_the_type_written_out",
+  "bcir.tests.test_asn1_x683:test_instances_of_other_actuals_are_other_types",
+  "bcir.tests.test_asn1_x683:test_a_generated_instance_is_the_type_written_out",
+  "bcir.tests.test_asn1_x683:test_a_dummy_hides_the_modules_names_and_no_identifier",
+  "bcir.tests.test_asn1_x683:test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
+  "bcir.tests.test_asn1_x683:test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it",
+  "bcir.tests.test_asn1_x683:test_a_value_becomes_the_governors",
+  "bcir.tests.test_asn1_x683:test_a_type_for_a_value_set_selects_the_governors_values",
+  "bcir.tests.test_asn1_x683:test_a_type_that_leads_back_to_itself_is_one_type",
+  "bcir.tests.test_asn1_x683:test_what_has_no_end_is_refused_and_nothing_else",
+  "bcir.tests.test_asn1_x683:test_a_template_is_held_to_its_rules_in_proportion_to_it",
+  "bcir.tests.test_asn1_x683:test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
+  "bcir.tests.test_asn1_x683:test_an_instance_of_each_other_kind_is_what_its_assignment_makes",
+  "bcir.tests.test_asn1_x683:test_a_template_of_another_hands_its_dummies_on",
+  "bcir.tests.test_asn1_x683:test_a_dummy_that_governs_is_what_its_actual_is",
+  "bcir.tests.test_asn1_x683:test_an_actual_may_be_what_another_object_has",
+  "bcir.tests.test_asn1_x683:test_the_worked_examples_mean_what_the_standard_says_of_them",
+  "bcir.tests.test_asn1_x683:test_a_parameterized_abstract_syntax_has_a_type_once_it_has_its_actuals",
+  "bcir.tests.test_asn1_x683:test_modules_say_one_thing_in_any_order",
+  "bcir.tests.test_asn1_x683:test_modules_that_are_none_are_refused_in_any_order"
+ ],
+ "faults": [
+  {
+   "label": "PM-1 a template used as what it does not assign",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not isinstance(body, kinds):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-2 actuals counted by no one",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(node.actuals) != len(template.params):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-3 a name of two templates taken for none",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        except Asn1SemanticError:\n            return True\n        return any(\n            plain in item.templates",
+   "new": "        except Asn1SemanticError:\n            return False\n        return any(\n            plain in item.templates"
+  },
+  {
+   "label": "PM-4 braces after a name in IMPORTS say nothing",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            plain in item.templates and module in (\"\", item.module) for item in self.node.imports\n",
+   "new": "            False for item in self.node.imports\n"
+  },
+  {
+   "label": "PM-5 a parameterized name without actuals only unknown",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if self._is_template(name):\n            return Asn1SemanticError(\n",
+   "new": "        if False:\n            return Asn1SemanticError(\n"
+  },
+  {
+   "label": "PM-6 two dummies of one name taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if place.setdefault(dummy, index) != index:\n",
+   "new": "            if place.setdefault(dummy, index) != index and False:\n"
+  },
+  {
+   "label": "PM-7 a value dummy without a governor taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if governors[dummy] is None and _names_a_value(dummy):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-8 a dummy governed by itself taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if other == dummy:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "PM-9 a governor that has a governor taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if governors[other] is not None:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "PM-10 a dummy that only governs, taken for unused",
+   "expects": "test_the_worked_examples_mean_what_the_standard_says_of_them",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                used.add(other)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "PM-11 a value in braces that is none, taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._reparse(body.value.raw, \"value\", name)  # which it is not (`_read_at_last`)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "PM-12 a value set in braces that is none, taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    self._reparse(held.raw, \"value-set\", name)\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "PM-13 an assignment of the dummy alone taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if alone in params and not (\n",
+   "new": "        if False and not (\n"
+  },
+  {
+   "label": "PM-14 a dummy in an exception specification alone, taken for unused",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for text in template.exceptions:\n",
+   "new": "        for text in ():\n"
+  },
+  {
+   "label": "PM-15 uses that do not agree taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not fits[dummy] or (\n",
+   "new": "            if fits[dummy] and (\n"
+  },
+  {
+   "label": "PM-16 a dummy nothing uses taken",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if dummy not in uses and dummy not in used:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-17 what a known governor is, not asked",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return (value, held) if a_class is None else (held,) if a_class else (value,)\n",
+   "new": "        return (value, held)\n"
+  },
+  {
+   "label": "PM-18 what a dummy governs, read as of a class only",
+   "expects": "test_a_dummy_that_governs_is_what_its_actual_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    for kind in (_CLASS, _TYPE):\n        trial = _Trial(dummies, kind)",
+   "new": "    for kind in (_CLASS,):\n        trial = _Trial(dummies, kind)"
+  },
+  {
+   "label": "PM-19 what a dummy governs, read as of a type only",
+   "expects": "test_a_dummy_that_governs_is_what_its_actual_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    for kind in (_CLASS, _TYPE):\n        trial = _Trial(dummies, kind)",
+   "new": "    for kind in (_TYPE,):\n        trial = _Trial(dummies, kind)"
+  },
+  {
+   "label": "PM-20 a dummy used as a type stands for no value set",
+   "expects": "test_a_type_for_a_value_set_selects_the_governors_values",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self.fits &= {_TYPE, _VALUE_SET}\n",
+   "new": "        self.fits &= {_TYPE}\n"
+  },
+  {
+   "label": "PM-21 a dummy used as a value stands for anything",
+   "expects": "test_a_value_becomes_the_governors",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self.fits &= {_VALUE, _OBJECT}\n",
+   "new": "        self.fits &= {_TYPE}\n"
+  },
+  {
+   "label": "PM-22 a dummy used by its name stands for anything",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self.fits &= set(kinds)\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "PM-23 a dummy with actual parameters taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    def with_actuals(self, dummy: str) -> None:\n        self.fits.clear()\n",
+   "new": "    def with_actuals(self, dummy: str) -> None:\n        pass\n"
+  },
+  {
+   "label": "PM-24 a governor that needs the template taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if back(governor):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-25 what a governor names, no way round",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                            for ref in _with_actuals((each.governors, each.body))\n",
+   "new": "                            for ref in _with_actuals(each.body)\n"
+  },
+  {
+   "label": "PM-26 a value defined in terms of itself taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if around and isinstance(body, of_values):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-27 an actual that grows on the way round taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if _alone(actual) not in dummies and _uses(actual, dummies):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "PM-28 a template without an end taken",
+   "expects": "test_what_has_no_end_is_refused_and_nothing_else",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if name in self._endless_templates:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-29 a dummy leads where a type of its name does",
+   "expects": "test_a_type_that_leads_back_to_itself_is_one_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    and not (ref.module is None and ref.name in hidden)\n",
+   "new": ""
+  },
+  {
+   "label": "PM-30 a plain type leads nowhere",
+   "expects": "test_what_has_no_end_is_refused_and_nothing_else",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        defined.update({name: (node, ()) for name, node in self.assignments.items()})\n",
+   "new": ""
+  },
+  {
+   "label": "PM-31 what only needs a type without an end, refused for it",
+   "expects": "test_what_has_no_end_is_refused_and_nothing_else",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            name for name in self.parameterized if name in endless and comes_back(name)\n",
+   "new": "            name for name in self.parameterized if name in endless\n"
+  },
+  {
+   "label": "PM-32 what has an end found by no one",
+   "expects": "test_a_template_is_held_to_its_rules_in_proportion_to_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if name in endless and not needs_its_own(name):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-33 a component that is OPTIONAL needed",
+   "expects": "test_a_type_that_leads_back_to_itself_is_one_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            [_needs(item.type, leads) for item in items if not getattr(item, \"optional\", False)]\n",
+   "new": "            [_needs(item.type, leads) for item in items]\n"
+  },
+  {
+   "label": "PM-34 one alternative that leads back is enough",
+   "expects": "test_a_template_is_held_to_its_rules_in_proportion_to_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return bool(items) and all([_needs(item.type, leads) for item in items])\n",
+   "new": "        return bool(items) and any([_needs(item.type, leads) for item in items])\n"
+  },
+  {
+   "label": "PM-35 an extension addition needed",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        items = _root(node.components)\n        return any(\n",
+   "new": "        items = [each for each in _unbracketed(node.components) if hasattr(each, \"type\")]\n        return any(\n"
+  },
+  {
+   "label": "PM-36 what a contained subtype names, not needed",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return [_written(constraints)]\n    if isinstance(constraints, ast.ContentsConstraintNode):",
+   "new": "        return []\n    if isinstance(constraints, ast.ContentsConstraintNode):"
+  },
+  {
+   "label": "PM-37 what an encoding is of, not needed",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return [constraints.contained]\n",
+   "new": "        return []\n"
+  },
+  {
+   "label": "PM-38 what a constraint writes with actuals leads nowhere",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _with_actuals(_written(notation)) if \"{\" in notation.name else []\n",
+   "new": "        return []\n"
+  },
+  {
+   "label": "PM-39 a dummy bound before the one that governs it",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return sorted(numbered, key=lambda each: any(governors[each[0] : each[0] + 1]))\n",
+   "new": "        return numbered\n"
+  },
+  {
+   "label": "PM-40 a dummy in a governor's actuals stays the dummy",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            governor = _substitute(governor, bound)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "PM-41 a class for a dummy used as a type taken",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(fits) == 1:\n            return fits[0]\n",
+   "new": ""
+  },
+  {
+   "label": "PM-42 a class handed on for a type",
+   "expects": "test_a_dummy_that_governs_is_what_its_actual_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _CLASS if named and self._class(name) is not None else _TYPE\n",
+   "new": "        return _TYPE\n"
+  },
+  {
+   "label": "PM-43 a kind of another sort bound",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        _hold_kind(kind, actual, where)\n        passed = isinstance(actual, ast.PreLowered) and actual.kind == kind\n        if kind == _VALUE:",
+   "new": "        passed = isinstance(actual, ast.PreLowered) and actual.kind == kind\n        if kind == _VALUE:"
+  },
+  {
+   "label": "PM-44 a value set handed on where a type is due, refused",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if {kind, actual.kind} != {_TYPE, _VALUE_SET}:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "PM-45 two values make one instance",
+   "expects": "test_a_generated_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return _Binding(kind, held, key=\"value:\" + held.key)\n",
+   "new": "            return _Binding(kind, held, key=\"value:\")\n"
+  },
+  {
+   "label": "PM-46 two classes of one name make one instance",
+   "expects": "test_instances_of_other_actuals_are_other_types",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return _Binding(_CLASS, name, key=\"class:\" + cls.identity)\n",
+   "new": "            return _Binding(_CLASS, name, key=\"class:\")\n"
+  },
+  {
+   "label": "PM-47 two objects make one instance",
+   "expects": "test_an_actual_may_be_what_another_object_has",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _Binding(kind, name, key=f\"{kind}:{held.key}\")\n",
+   "new": "        return _Binding(kind, name, key=f\"{kind}:\")\n"
+  },
+  {
+   "label": "PM-48 a governor that is being built taken",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not self._is_finished(built):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-49 a governor that holds what is being built taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                waiting.extend(_leads_to(node))\n        self._shared.finished",
+   "new": "                pass\n        self._shared.finished"
+  },
+  {
+   "label": "PM-50 a set handed on for one of another type",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                _hold_mapping(\"each value of the set\", passed, governor, where)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "PM-51 a name in a set's actual read where the template is",
+   "expects": "test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        element = self._written_constraint(element, governor, before, where)\n",
+   "new": ""
+  },
+  {
+   "label": "PM-52 a set's actual held to nothing",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        self._read_constraints(governor, [element], where)\n\n        def contained",
+   "new": "\n        def contained"
+  },
+  {
+   "label": "PM-53 a contained subtype in an actual read where the template is",
+   "expects": "test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return _constraints.resolve_references(element, lambda name, context: name, contained)\n",
+   "new": "        return element\n"
+  },
+  {
+   "label": "PM-54 a class given for a type",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            or (isinstance(name, str) and self._is_class(name))\n",
+   "new": ""
+  },
+  {
+   "label": "PM-55 a value set for a type is its governor",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return ast.Constrained(actual.governor, (actual.payload,))\n",
+   "new": "            return actual.governor\n"
+  },
+  {
+   "label": "PM-56 NULL given for a value refused",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(actual, ast.Builtin) and actual.name == \"NULL\":\n            return ast.NullValue()",
+   "new": "        if False:\n            return ast.NullValue()"
+  },
+  {
+   "label": "PM-57 a type given for a value read as one",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        raise Asn1SemanticError(f\"{where} must be a value (X.683 9.6)\")\n",
+   "new": "        return actual\n"
+  },
+  {
+   "label": "PM-58 a value given for a value set",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(actual, ast.VALUES) or _is_a_value(actual):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-59 an object set given for an object",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(held, _Object) != (kind == _OBJECT):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-60 an object of another class given",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return name, _of_class(held, cls, where, \"X.683 8.12\")\n",
+   "new": "        return name, held\n"
+  },
+  {
+   "label": "PM-61 two objects written in place are one",
+   "expects": "test_an_actual_may_be_what_another_object_has",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            name = self._synthetic(\"Inline\", f\"{kind} {cls.identity} {_key(actual)}\")\n",
+   "new": "            name = self._synthetic(\"Inline\", f\"{kind} {cls.identity}\")\n"
+  },
+  {
+   "label": "PM-62 two objects handed on are one",
+   "expects": "test_an_actual_may_be_what_another_object_has",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        name = self._synthetic(\"Actual\", f\"{kind} {held.identity if kind == _CLASS else held.key}\")\n",
+   "new": "        name = self._synthetic(\"Actual\", kind)\n"
+  },
+  {
+   "label": "PM-63 a type handed on wrapped again by each module",
+   "expects": "test_a_type_that_leads_back_to_itself_is_one_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if kind == _TYPE and passed:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-64 types of one name in two modules make one instance",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                key=f\"{here}:{_key(node)}\",\n",
+   "new": "                key=_key(node),\n"
+  },
+  {
+   "label": "PM-65 a value set of one text in two modules makes one instance",
+   "expects": "test_a_name_in_an_actual_is_the_one_of_the_module_that_writes_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            key = actual.key if passed else f\"{here}:{_key(element)}\"\n",
+   "new": "            key = \"\"\n"
+  },
+  {
+   "label": "PM-66 an actual's tag dropped",
+   "expects": "test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                tag=None if number is None else (cls, number, None),\n                reference=",
+   "new": "                tag=None,\n                reference="
+  },
+  {
+   "label": "PM-67 an actual tagged as the template's module says",
+   "expects": "test_what_is_written_in_an_actual_is_tagged_as_its_module_says",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    tag = (*actual.tag[:2], owner._explicit(mode, built, node))\n",
+   "new": "                    tag = (*actual.tag[:2], self._explicit(mode, built, node))\n"
+  },
+  {
+   "label": "PM-68 an actual nothing asks for never built",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._built_actual(binding.actual)  # one that only a constraint kept as text names\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "PM-69 an instance more than the bound taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(self._instances_in_progress) >= _MAX_INSTANCE_DEPTH:\n",
+   "new": "        if len(self._instances_in_progress) > _MAX_INSTANCE_DEPTH:\n"
+  },
+  {
+   "label": "PM-70 a class's instance more than the bound taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if len(via) > _MAX_INSTANCE_DEPTH:\n",
+   "new": "            if len(via) > _MAX_INSTANCE_DEPTH + 1:\n"
+  },
+  {
+   "label": "PM-71 a value of another type taken from an instance",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        _hold_mapping(ascii(_reference(ref)), made[0], wanted, label)\n",
+   "new": ""
+  },
+  {
+   "label": "PM-72 two instances of an object are one",
+   "expects": "test_an_actual_may_be_what_another_object_has",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        name = self._synthetic(template.name, _instance_key(template, bindings))\n        read = ",
+   "new": "        name = self._synthetic(template.name, template.name)\n        read = "
+  },
+  {
+   "label": "PM-73 two instances of a class are one",
+   "expects": "test_a_template_of_another_hands_its_dummies_on",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        name = owner._synthetic(template.name, _instance_key(template, bindings))\n",
+   "new": "        name = owner._synthetic(template.name, template.name)\n"
+  },
+  {
+   "label": "PM-74 two instances of a class have one identity",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                identity = f\"{owner._called}.{template.name}#{name.rpartition('-')[2]}\"\n",
+   "new": "                identity = f\"{owner._called}.{template.name}\"\n"
+  },
+  {
+   "label": "PM-75 a name before braces in an object's syntax always a template",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                parser.templates = lambda name: (\n                    name not in (scope or {}) and self._is_template(name)\n                )\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "PM-76 a dummy hides a number of the type",
+   "expects": "test_a_dummy_hides_the_modules_names_and_no_identifier",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if node.bound is not None and _item_value(node.name, built) is None:\n",
+   "new": "            if node.bound is not None:\n"
+  },
+  {
+   "label": "PM-77 a dummy's value taken for one of any type",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        _hold_mapping(what, held.governor, wanted, label)\n        return held.payload\n",
+   "new": "        return held.payload\n"
+  },
+  {
+   "label": "PM-78 a number's dummy held to no type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            value = self._mapped(number.bound, f\"dummy {number.name}\", _INTEGER, label)\n",
+   "new": "            value = number.bound.payload\n"
+  },
+  {
+   "label": "PM-79 a dummy in an object identifier unknown",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif arc.bound is not None:\n",
+   "new": "            elif False:\n"
+  },
+  {
+   "label": "PM-80 a dummy leads to the type it hides",
+   "expects": "test_a_dummy_hides_the_modules_names_and_no_identifier",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        names = assigned - set(getattr(assignment, \"params\", ()))\n",
+   "new": "        names = assigned\n"
+  },
+  {
+   "label": "PM-81 what CONSTRAINED BY writes, no use",
+   "expects": "test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(node, (ast.BracedActual, ast.UserDefinedConstraintNode)):\n",
+   "new": "    if isinstance(node, ast.BracedActual):\n"
+  },
+  {
+   "label": "PM-82 a field governed by a type that a dummy is, read as an object",
+   "expects": "test_an_instance_of_each_other_kind_is_what_its_assignment_makes",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if governor is not None and governor.kind != _CLASS:  # a type in capitals (`_made`)\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PM-83 an assignment governed by a dummy always of an object",
+   "expects": "test_a_dummy_that_governs_is_what_its_actual_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return body if governor is None or governor.kind == _CLASS else _made_of_a_type(body)\n",
+   "new": "    return body\n"
+  },
+  {
+   "label": "PM-84 EXPORTS and IMPORTS write braces after anything",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if found is not None and not isinstance(found[0], ast.ParameterizedAssignment):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "PM-85 braces in IMPORTS not asked about",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                listed.append((\"IMPORTS\", name, self._offered(item.module, name, object)))\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "PM-86 a name of a class's instance, taken for a type",
+   "expects": "test_an_instance_of_each_other_kind_is_what_its_assignment_makes",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return ast.ClassAssignment(made.name, alias=made.type) if a_class else made\n",
+   "new": "                return made\n"
+  },
+  {
+   "label": "PM-87 a name of two templates ends the whole census",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            with contextlib.suppress(Asn1SemanticError):  # a name of two things, as in `_is_class`\n",
+   "new": "            with contextlib.nullcontext():\n"
+  },
+  {
+   "label": "PM-88 an included component read where it is included",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                with self._reading(getattr(member, \"inside\", self._shared.inside)):\n",
+   "new": "                with self._reading(self._shared.inside):\n"
+  },
+  {
+   "label": "PM-89 an instance still being built taken for untagged",
+   "expects": "test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if id(node) not in self._known_instances:\n                    return end\n                _, template",
+   "new": "                if True:\n                    return end\n                _, template"
+  },
+  {
+   "label": "PM-90 an actual still being built taken for untagged",
+   "expects": "test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return node.written[1]._reads_as(node.written[0], seen, body, passed)\n",
+   "new": "                return end\n"
+  },
+  {
+   "label": "PM-91 a tagged actual taken for what it tags",
+   "expects": "test_a_tag_over_what_leads_back_is_as_explicit_as_over_any_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                tagged = node.tag is not None and not body  # which is a type of its own\n",
+   "new": "                tagged = False\n"
+  },
+  {
+   "label": "PM-92 a dummy that hides a class, read as the class",
+   "expects": "test_a_dummy_that_governs_is_what_its_actual_is",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            names -= those\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "PM-93 a dummy called TYPE-IDENTIFIER taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                or self.current.text in PREDEFINED_CLASS_DEFINITIONS  # reserved (X.680 12.38)\n",
+   "new": ""
+  },
+  {
+   "label": "PM-94 the text of an exception specification lost",
+   "expects": "test_an_instance_is_the_type_written_out",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self.exceptions.append(self._raw_span(start, self.index))\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "PM-95 the braces of EXPORTS and IMPORTS lost",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                templates.append(symbols[-1])\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "PM-96 a value with actuals, given for a dummy, refused",
+   "expects": "test_an_actual_may_be_what_another_object_has",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            return tok.kind == \"identifier\" or self._external_value()\n",
+   "new": "            return False\n"
+  },
+  {
+   "label": "PM-97 a name of an instance always a type's",
+   "expects": "test_an_instance_of_each_other_kind_is_what_its_assignment_makes",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            isinstance(node, (ast.TypeRef, ast.ParameterizedRef))\n",
+   "new": "            isinstance(node, ast.TypeRef)\n"
+  },
+  {
+   "label": "PM-98 the actuals of an endpoint lost",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                name = self._raw_span(start, self.index)\n            return constraints.ValueReference(name)",
+   "new": "                name = name.name\n            return constraints.ValueReference(name)"
+  },
+  {
+   "label": "PM-99 the braces of EXPORTS and IMPORTS not printed",
+   "expects": "test_a_module_of_each_rule_prints_as_it_rereads",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "    return \", \".join(f\"{name} {{}}\" if name in templates else name for name in names)\n",
+   "new": "    return \", \".join(names)\n"
+  },
+  {
+   "label": "PM-100 an item on the right side taken for the dummy of its name",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            isinstance(body, ast.ValueAssignment) and self._has_item(body.type, alone, params)\n",
+   "new": "            False\n"
+  },
+  {
+   "label": "PM-101 an object as the value of a type written there taken",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    value == dummy and self._has_item(kind, value, params) is False\n",
+   "new": "                    False\n"
+  },
+  {
+   "label": "PM-102 the items of a type known by the name of another not looked for",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            node = _beneath(body)\n        if isinstance(node, ast.Builtin):\n",
+   "new": "            return None\n        if isinstance(node, ast.Builtin):\n"
+  },
+  {
+   "label": "PM-103 an item added after the marker is none",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            items = () if node.name == \"BIT STRING\" else (*node.named, *node.extension_named)\n",
+   "new": "            items = () if node.name == \"BIT STRING\" else node.named\n"
+  },
+  {
+   "label": "PM-104 an actual is what its dummy stands for, item or not",
+   "expects": "test_a_dummy_hides_the_modules_names_and_no_identifier",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            ast.RefValue(actual, binding.as_named())\n            if _names_a_value(actual)\n",
+   "new": "            binding.as_actual()\n            if _names_a_value(actual)\n"
+  },
+  {
+   "label": "PM-105 an object given where a value is asked for taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if held.kind != _VALUE:\n            raise",
+   "new": "        if False:\n            raise"
+  },
+  {
+   "label": "PM-106 a name bound to an object is refused before its type is known",
+   "expects": "test_a_dummy_hides_the_modules_names_and_no_identifier",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if self.kind == _VALUE:\n            return self.actual\n        return ast.PreLowered(self.kind, self.actual, key=self.key)\n",
+   "new": "        if self.kind == _VALUE:\n            return self.actual\n        raise Asn1SemanticError(f\"a {self.kind}, not a value\")\n"
+  },
+  {
+   "label": "PM-107 a dummy passed on for an object is a value",
+   "expects": "test_the_worked_examples_mean_what_the_standard_says_of_them",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if kind == _VALUE or not isinstance(actual, ast.RefValue) or actual.bound is None:\n        return actual\n",
+   "new": "    if True:\n        return actual\n"
+  },
+  {
+   "label": "PM-108 a class of another module given for a type",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        name = _reference(actual) if isinstance(actual, ast.TypeRef) else actual\n        if (\n            isinstance(actual, (ast.BracedActual, *ast.VALUES))\n",
+   "new": "        name = actual.name if isinstance(actual, ast.TypeRef) else actual\n        if (\n            isinstance(actual, (ast.BracedActual, *ast.VALUES))\n"
+  },
+  {
+   "label": "PM-109 the dummies that notation kept as text names, unknown",
+   "expects": "test_a_parameterized_abstract_syntax_has_a_type_once_it_has_its_actuals",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return node if node.scope else replace(node, scope=_named_in(node.raw, bindings))\n",
+   "new": "        return node\n"
+  },
+  {
+   "label": "PM-110 a value set another one for each spelling",
+   "expects": "test_instances_of_other_actuals_are_other_types",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "key=\"valueset:\" + (actual.key if passed else _key(element)))",
+   "new": "key=\"valueset:\" + (actual.key if passed else _key(actual)))"
+  }
+ ]
+}

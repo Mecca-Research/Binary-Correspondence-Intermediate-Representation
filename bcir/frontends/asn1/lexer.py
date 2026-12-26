@@ -11,7 +11,9 @@ a module means:
 * **§12.2/§12.3 hyphens.** A typereference or identifier may contain a hyphen, but not
   two in a row (that would be a comment) and not as its last character. So
   `identified-organization` is one lexeme while `a-b` in `SIZE (a-b)` is not — the
-  decision needs one character of lookahead past the hyphen.
+  decision needs one character of lookahead past the hyphen. A NON-BREAKING HYPHEN in a
+  name is the same character as a HYPHEN-MINUS (§11.8), which text copied out of a typeset
+  document has.
 * **§12.8 numbers.** A leading zero is not permitted (`0` alone is, `01` is not), which
   is what keeps `0` unambiguous as an OID arc.
 
@@ -21,6 +23,7 @@ that the parser reads against the grammar in the standard rather than a paraphra
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 #: X.680 §12.38 Table 3 — the reserved words. A word in this set is never a
@@ -82,14 +85,14 @@ class Asn1SyntaxError(Exception):
 
 @dataclass(frozen=True)
 class Token:
-    kind: str  # typereference | identifier | number | bstring | hstring
+    kind: str  # typereference | identifier | number | realnumber | bstring | hstring
     # | cstring | reserved | punct | end
     text: str
     line: int
     column: int
 
     def __repr__(self) -> str:  # pragma: no cover - debug aid
-        return f"{self.kind}({self.text!r})@{self.line}:{self.column}"
+        return f"{self.kind}({self.text!a})@{self.line}:{self.column}"
 
 
 def _is_alnum(ch: str) -> bool:
@@ -97,8 +100,14 @@ def _is_alnum(ch: str) -> bool:
 
 
 #: X.680 12.1.6: the white-space characters, and the only ones. `str.split()` and `isspace` also
-#: take the ASCII separators U+001C-U+001F and every Unicode space, none of which X.680 names.
-WHITESPACE = " \t\n\v\f\r"
+#: take the ASCII separators U+001C-U+001F and every other Unicode space, none of which X.680 names.
+WHITESPACE = " \t\n\v\f\r\u00a0"
+
+#: X.680 12.1.6: the characters that end a line, and so a `--` comment (12.6.3).
+_NEWLINE = "\n\v\f\r"
+
+#: X.680 11.8: HYPHEN-MINUS and NON-BREAKING HYPHEN, one character in every name.
+_HYPHEN = "-\u2011"
 
 
 def _is_digit(ch: str) -> bool:
@@ -106,6 +115,27 @@ def _is_digit(ch: str) -> bool:
     digits (and superscripts), which no ASN.1 number is: the host's notion of a digit is not the
     notation's, so one predicate decides it, here and in the C++ front end alike."""
     return "0" <= ch <= "9"
+
+
+#: The most characters one number has: CPython converts no more than 4300 digits, and a number an
+#: enumeration counts on from one, or a range's open end, stays below that.
+MAX_NUMBER = 4096
+
+#: X.680 12.9's realnumber past its integer part, where it is more than a number: a decimal point
+#: that is no part of `..`, digits after it, and an exponent. The exponent's sign is `-` alone:
+#: `+` is no character of ASN.1's (11.1 Table 2).
+_REAL_TAIL = re.compile(r"\.(?!\.)[0-9]*(?:[eE]-?[0-9]+)?|[eE]-?[0-9]+")
+
+#: X.680 12.9: a realnumber whose first digit is 0 is `0.`, or `0.` and a fractional part with a
+#: digit that is not zero: zero is `0`, never `0.0` or `0E5`.
+_ZERO_REAL = re.compile(r"0\.(?:[0-9]*[1-9][0-9]*(?:[eE]-?[0-9]+)?)?")
+
+#: A line end inside a cstring, with the white space around it: no part of the string (X.680 12.14).
+_LINE_END = re.compile(r"[ \t\u00a0]*[\n\v\f\r][ \t\n\v\f\r\u00a0]*")
+
+#: ISO/IEC 10646's control characters but the white space among them: no graphic symbol and no spacing
+#: character, which is what a cstring holds (X.680 12.14.1). A value has one by its cells (41.8).
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
 
 
 class Lexer:
@@ -141,10 +171,11 @@ class Lexer:
                 return
 
     def _skip_line_comment(self) -> None:
-        """§12.6.3: a `--` comment ends at the next `--` OR at the end of the line."""
+        """§12.6.3: a `--` comment ends at the next `--` OR at the end of the line, which any of
+        the four newline characters is (§12.1.6)."""
         self._advance(2)
         while self.pos < len(self.text):
-            if self.text[self.pos] == "\n":
+            if self.text[self.pos] in _NEWLINE:
                 return  # newline terminates, unconsumed
             if self.text.startswith("--", self.pos):
                 self._advance(2)  # explicit terminator
@@ -179,27 +210,57 @@ class Lexer:
         self._advance()
         while self.pos < len(self.text):
             ch = self.text[self.pos]
-            if _is_alnum(ch) or ch == "_":
+            if _is_alnum(ch):
                 self._advance()
-            elif ch == "-" and self.pos + 1 < len(self.text) and _is_alnum(self.text[self.pos + 1]):
+            elif (
+                ch in _HYPHEN
+                and self.pos + 1 < len(self.text)
+                and _is_alnum(self.text[self.pos + 1])
+            ):
                 self._advance(2)
             else:
                 break
-        text = self.text[start : self.pos]
+        if self.text.startswith("_", self.pos):
+            raise self._error(
+                "a name holds letters, digits and hyphens, and no '_' (X.680 12.2, 12.3)"
+            )
+        text = self.text[start : self.pos].replace("\u2011", "-")
         if text in RESERVED:
             return Token("reserved", text, line, col)
         kind = "typereference" if text[0].isupper() else "identifier"
         return Token(kind, text, line, col)
 
     def _number(self) -> Token:
-        """§12.8: `0`, or a non-zero digit followed by digits. No leading zeros."""
+        """§12.8's number, `0` or a non-zero digit followed by digits, or §12.9's realnumber, which has
+        a decimal point or an exponent: `1.5`, `2E-3`. `1..5` is a number, `..` and a number."""
         line, col, start = self.line, self.col, self.pos
         while self.pos < len(self.text) and _is_digit(self.text[self.pos]):
             self._advance()
+        tail = _REAL_TAIL.match(self.text, self.pos)
+        if tail is not None:
+            self._advance(len(tail.group()))
         text = self.text[start : self.pos]
+        if len(text) > MAX_NUMBER:
+            raise Asn1SyntaxError(
+                f"a number of {len(text)} characters is longer than the {MAX_NUMBER} this front "
+                f"end reads",
+                line,
+                col,
+                self.source,
+            )
+        if tail is not None:
+            if text[0] == "0" and _ZERO_REAL.fullmatch(text) is None:
+                raise Asn1SyntaxError(
+                    f"realnumber {text!a} starts with a zero that no fractional part with a digit "
+                    f"above 0 follows (X.680 12.9)",
+                    line,
+                    col,
+                    self.source,
+                )
+            return Token("realnumber", text, line, col)
         if len(text) > 1 and text[0] == "0":
             raise Asn1SyntaxError(
-                f"number {text!r} has a leading zero (X.680 12.8)", line, col, self.source
+                f"number {text!a} has a leading zero (X.680 12.8)", line, col, self.source
             )
         return Token("number", text, line, col)
 
@@ -221,13 +282,16 @@ class Lexer:
                     self._advance()
                     continue
                 break
+            if quote == '"' and _CONTROL.match(ch):
+                raise self._error(f"a cstring holds no control character, {ch!a} (X.680 12.14.1)")
             chunk.append(ch)
             self._advance()
         body = "".join(chunk)
         if quote == '"':
-            return Token("cstring", body, line, col)
-        # A `'...'` literal is bstring or hstring depending on the letter that follows.
-        suffix = self.text[self.pos : self.pos + 1].upper()
+            return Token("cstring", _LINE_END.sub("", body), line, col)
+        # A `'...'` literal is bstring or hstring depending on the letter that follows, an upper-case
+        # one, as an hstring's digits are: ASN.1 tells the two cases apart (X.680 11.6).
+        suffix = self.text[self.pos : self.pos + 1]
         stripped = "".join(c for c in body if c not in WHITESPACE)  # X.680 12.10, 12.12
         if suffix == "B":
             self._advance()
@@ -238,11 +302,14 @@ class Lexer:
             return Token("bstring", stripped, line, col)
         if suffix == "H":
             self._advance()
-            if any(c not in "0123456789ABCDEFabcdef" for c in stripped):
+            if any(c not in "0123456789ABCDEF" for c in stripped):
                 raise Asn1SyntaxError(
-                    "hstring must be hexadecimal (X.680 12.12)", line, col, self.source
+                    "hstring must contain only 0 to 9 and A to F (X.680 12.12)",
+                    line,
+                    col,
+                    self.source,
                 )
-            return Token("hstring", stripped.upper(), line, col)
+            return Token("hstring", stripped, line, col)
         raise Asn1SyntaxError(
             "a '...' literal must be followed by B or H (X.680 12.10/12.12)", line, col, self.source
         )
@@ -287,7 +354,7 @@ class Lexer:
                         out.append(Token("punct", punct, line, col))
                         break
                 else:
-                    raise self._error(f"unexpected character {ch!r}")
+                    raise self._error(f"unexpected character {ch!a}")
 
 
 def tokenize(text: str, source: str = "<asn1>") -> list[Token]:

@@ -114,7 +114,7 @@ pointed at those grammars today. Real protocol modules are where front ends brea
 nested information object classes, tag conflicts across imports, constraint expressions nobody
 writes by hand. Two PKIX files did not exercise that. IF-1's census did: most of its refusals
 stood on X.681's `TYPE-IDENTIFIER`, SEQUENCE value notation and object-set fields, which IF-2
-closed; 45 of its 62 modules compile now. The 3GPP and ETSI ITS modules and asn1c's and asn1scc's grammars are still to come.
+closed. Its census (`python3 tools/asn1/corpus.py --report`) counts what compiles and names what stops the rest. The 3GPP and ETSI ITS modules and asn1c's and asn1scc's grammars are still to come.
 
 ### 5.2 Random value generation (ffasn1, asn1c)
 

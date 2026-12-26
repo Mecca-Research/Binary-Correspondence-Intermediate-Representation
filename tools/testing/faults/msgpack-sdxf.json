@@ -1,0 +1,244 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_msgpack_sdxf:test_a_float_takes_float_32_when_binary32_holds_it_exactly",
+  "bcir.tests.test_msgpack_sdxf:test_arrays_short_chunks_and_run_length_1",
+  "bcir.tests.test_msgpack_sdxf:test_both_readers_are_total_on_mutations",
+  "bcir.tests.test_msgpack_sdxf:test_each_messagepack_refusal_is_named",
+  "bcir.tests.test_msgpack_sdxf:test_each_sdxf_refusal_is_named",
+  "bcir.tests.test_msgpack_sdxf:test_every_format_of_the_specifications_table_is_written_and_read",
+  "bcir.tests.test_msgpack_sdxf:test_one_budget_bounds_every_decompression_of_a_read",
+  "bcir.tests.test_msgpack_sdxf:test_one_spelling_the_smallest_format_and_its_respellings",
+  "bcir.tests.test_msgpack_sdxf:test_rfc_3072s_header_examples",
+  "bcir.tests.test_msgpack_sdxf:test_rfc_3072s_nested_example_round_trips",
+  "bcir.tests.test_msgpack_sdxf:test_the_extension_registry_is_per_profile",
+  "bcir.tests.test_msgpack_sdxf:test_the_timestamp_takes_the_smallest_of_its_three_forms"
+ ],
+ "faults": [
+  {
+   "label": "MP-1 127 not a positive fixint",
+   "old": "        if 0 <= v <= 0x7F:\n",
+   "new": "        if 0 <= v < 0x7F:\n",
+   "expects": "test_every_format_of_the_specifications_table_is_written_and_read",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-2 -32 not a negative fixint",
+   "old": "        elif -32 <= v < 0:\n",
+   "new": "        elif -31 <= v < 0:\n",
+   "expects": "test_every_format_of_the_specifications_table_is_written_and_read",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-3 every Float written in float 64",
+   "old": "    return raw if struct.unpack(\">f\", raw)[0] == x else None\n",
+   "new": "    return None\n",
+   "expects": "test_a_float_takes_float_32_when_binary32_holds_it_exactly",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-4 a NaN narrowed with its low payload lost",
+   "old": "        if mant & ((1 << 29) - 1):\n            return None\n",
+   "new": "",
+   "expects": "test_a_float_takes_float_32_when_binary32_holds_it_exactly",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-5 a float 64 that float 32 holds read strictly",
+   "old": "            if self.p.strict and _narrow(x) is not None:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_float_takes_float_32_when_binary32_holds_it_exactly",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-6 timestamp 32 stops at 2**31",
+   "old": "    if t.nanoseconds == 0 and 0 <= t.seconds < 1 << 32:\n",
+   "new": "    if t.nanoseconds == 0 and 0 <= t.seconds < 1 << 31:\n",
+   "expects": "test_the_timestamp_takes_the_smallest_of_its_three_forms",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-7 a wider timestamp read strictly",
+   "old": "        if self.p.strict and _ts_bytes(t) != data:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_timestamp_takes_the_smallest_of_its_three_forms",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-8 uint 8 holding a fixint read strictly",
+   "old": "                n, n <= 0x7F or (w > 1",
+   "new": "                n, (w > 1",
+   "expects": "test_each_messagepack_refusal_is_named",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-9 0xc1 read as map 32",
+   "old": "        if b == 0xC1:\n",
+   "new": "        if b == 0xC1 and False:\n",
+   "expects": "test_each_messagepack_refusal_is_named",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-10 a lenient reader compares keys by spelling",
+   "old": "            raw = self.d[at : self.i] if self.p.strict else pack(k)\n",
+   "new": "            raw = self.d[at : self.i]\n",
+   "expects": "test_each_messagepack_refusal_is_named",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-11 the extension registry not consulted",
+   "old": "        if etype not in self.p.extensions:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_extension_registry_is_per_profile",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-12 a declared array count believed",
+   "old": "        if n > len(self.d) - self.i:\n            self.fail(f\"an array of",
+   "new": "        if False:\n            self.fail(f\"an array of",
+   "expects": "test_each_messagepack_refusal_is_named",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-13 nesting unbounded",
+   "old": "        if depth > self.p.max_depth:\n",
+   "new": "        if False:\n",
+   "expects": "test_each_messagepack_refusal_is_named",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-14 a str not held to UTF-8",
+   "old": "            return raw.decode(\"utf-8\")\n",
+   "new": "            return raw.decode(\"latin-1\")\n",
+   "expects": "test_each_messagepack_refusal_is_named",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "MP-15 the fixext respelling read strictly",
+   "old": "            self.shortest(n, fixed or (w > 1",
+   "new": "            self.shortest(n, (w > 1",
+   "expects": "test_one_spelling_the_smallest_format_and_its_respellings",
+   "path": "bcir/formats/msgpack.py"
+  },
+  {
+   "label": "SD-1 a 24-bit numeric not carried short",
+   "old": "-(1 << 23) <= c.value < 1 << 23",
+   "new": "-(1 << 15) <= c.value < 1 << 15",
+   "expects": "test_arrays_short_chunks_and_run_length_1",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-2 character data short below three octets",
+   "old": "c.type in (BITS, CHAR, UTF8) and len(body) == 3",
+   "new": "c.type in (BITS, CHAR, UTF8) and len(body) <= 3",
+   "expects": "test_arrays_short_chunks_and_run_length_1",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-3 a pair replaced by a run",
+   "old": "        if run > 2:\n",
+   "new": "        if run > 1:\n",
+   "expects": "test_arrays_short_chunks_and_run_length_1",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-4 -128 read as a run",
+   "old": "        if n == -128:\n            continue\n",
+   "new": "",
+   "expects": "test_arrays_short_chunks_and_run_length_1",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-5 the declared original length checked only at the end",
+   "old": "        if len(out) > original:\n            raise",
+   "new": "        if False:\n            raise",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-6 no budget across a read",
+   "old": "        if original > budget[0]:\n",
+   "new": "        if False:\n",
+   "expects": "test_one_budget_bounds_every_decompression_of_a_read",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-7 the filler ignored",
+   "old": "    if len(out) < original and filler is not None:\n",
+   "new": "    if False:\n",
+   "expects": "test_arrays_short_chunks_and_run_length_1",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-8 the reserved flag bit read",
+   "old": "    if flags & RESERVED:\n",
+   "new": "    if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-9 array and short together read",
+   "old": "    if short and array:\n",
+   "new": "    if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-10 an encrypted chunk read as plain",
+   "old": "    if flags & ENCRYPTED:\n",
+   "new": "    if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-11 deflate read as Run Length 1",
+   "old": "        if method != 1:\n",
+   "new": "        if method > 2:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-12 a length past the octets left believed",
+   "old": "    if length > end - (i + 6):\n",
+   "new": "    if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-13 an array count that does not split read",
+   "old": "        if len(rest) % count:\n",
+   "new": "        if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-14 a numeric past 8 octets read",
+   "old": "        if len(raw) > 8:\n",
+   "new": "        if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-15 a zero-width element divides by its width",
+   "old": "        values = [_value(t, rest[k * w : (k + 1) * w], i) for k in range(count)]\n",
+   "new": "        values = [_value(t, rest[k : k + w], i) for k in range(0, len(rest), w)]\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-16 a short numeric read unsigned",
+   "old": "        return int.from_bytes(raw, \"big\", signed=True)\n",
+   "new": "        return int.from_bytes(raw, \"big\", signed=False)\n",
+   "expects": "test_arrays_short_chunks_and_run_length_1",
+   "path": "bcir/formats/sdxf.py"
+  },
+  {
+   "label": "SD-17 trailing octets after the chunk read",
+   "old": "    if end != len(data):\n",
+   "new": "    if False:\n",
+   "expects": "test_each_sdxf_refusal_is_named",
+   "path": "bcir/formats/sdxf.py"
+  }
+ ]
+}

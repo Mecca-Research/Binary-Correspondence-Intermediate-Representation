@@ -1,0 +1,47 @@
+; Extracted from RFC 7468 (https://www.rfc-editor.org/rfc/rfc7468.txt), pinned by length and
+; SHA-256 in MANIFEST.json; only the RFC's pagination and the prose around its rules
+; are removed (bcir.frontends.abnf.corpus.extract_rfc_grammar).
+;
+; Copyright (c) 2015 IETF Trust and the persons identified as authors of the code.
+; All rights reserved.
+;
+; Redistribution and use in source and binary forms, with or without modification, is
+; permitted pursuant to, and subject to the license terms contained in, the Simplified BSD
+; License set forth in Section 4.c of the IETF Trust's Legal Provisions Relating to IETF
+; Documents (https://trustee.ietf.org/license-info). Provided without warranty, as
+; described in the Simplified BSD License.
+
+textualmsg = preeb *WSP eol
+             *eolWSP
+             base64text
+             posteb *WSP [eol]
+preeb      = "-----BEGIN " label "-----" ; unlike [RFC1421] (A)BNF,
+                                         ; eol is not required (but
+posteb     = "-----END " label "-----"   ; see [RFC1421], Section 4.4)
+base64char = ALPHA / DIGIT / "+" / "/"
+base64pad  = "="
+base64line = 1*base64char *WSP eol
+base64finl = *base64char (base64pad *WSP eol base64pad /
+                          *2base64pad) *WSP eol
+                     ; ...AB= <EOL> = <EOL> is not good, but is valid
+base64text = *base64line base64finl
+       ; we could also use <encbinbody> from RFC 1421, which requires
+       ; 16 groups of 4 chars, which means exactly 64 chars per
+       ; line, except the final line, but this is more accurate
+labelchar  = %x21-2C / %x2E-7E    ; any printable character,
+                                  ; except hyphen-minus
+label      = [ labelchar *( ["-" / SP] labelchar ) ]       ; empty ok
+eol        = CRLF / CR / LF
+eolWSP     = WSP / CR / LF                        ; compare with LWSP
+laxtextualmsg    = *W preeb
+                   laxbase64text
+                   posteb *W
+W                = WSP / CR / LF / %x0B / %x0C           ; whitespace
+laxbase64text    = *(W / base64char) [base64pad *W [base64pad *W]]
+stricttextualmsg = preeb eol
+                   strictbase64text
+                   posteb eol
+strictbase64finl = *15(4base64char) (4base64char / 3base64char
+                     base64pad / 2base64char 2base64pad) eol
+base64fullline   = 64base64char eol
+strictbase64text = *base64fullline strictbase64finl

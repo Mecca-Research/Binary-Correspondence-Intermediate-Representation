@@ -16,6 +16,7 @@ set.
 
 from __future__ import annotations
 
+from bcir.asn1 import xer
 from bcir.asn1.codec import NULL, Asn1Error
 from bcir.asn1.schema import (
     Choice,
@@ -197,6 +198,22 @@ def test_a_cxer_encoding_is_also_a_basic_xer_encoding():
     assert decode_xer(canonical, kind, names=names, rules=XerRules.BASIC) == _PERSONNEL_RECORD
 
 
+def test_a_canonical_document_is_what_the_encoder_writes_of_its_value():
+    """CXER has one encoding of a value (9.1), so the decoder holds a document to its own encoder once each
+    clause has been asked of it. An encoder that writes the value in another way shows that it does: the
+    document is refused where the two part, and BASIC-XER reads both."""
+    kind, names = _annex_a()
+    text = encode_xer(kind, _PERSONNEL_RECORD, names=names)
+    encoder = xer.encode_xer
+    xer.encode_xer = lambda *args, **how: encoder(*args, **how).replace(b"Smith", b"Smyth")
+    try:
+        _refuses(lambda: decode_xer(text, kind, names=names), "CXER writes this value with 'yth</")
+        assert decode_xer(text, kind, names=names, rules=XerRules.BASIC) == _PERSONNEL_RECORD
+    finally:
+        xer.encode_xer = encoder
+    assert decode_xer(text, kind, names=names) == _PERSONNEL_RECORD
+
+
 def test_the_set_components_move_into_canonical_tag_order():
     """§9.6.1 with X.680 §8.6 — the single most visible difference in Annex A.
 
@@ -322,7 +339,10 @@ def test_octetstring_hex_is_upper_case_with_no_white_space():
     """§9.4, and X.680 §12.13's `xmlhstring` on the way back."""
     kind = Primitive(Universal.OCTET_STRING, "OCTET STRING")
     assert encode_xer(kind, b"\xde\xad\xbe\xef", name="T").decode() == "<T>DEADBEEF</T>"
-    assert decode_xer("<T>de ad\tbe\nef</T>", kind, name="T") == b"\xde\xad\xbe\xef"
+    spaced = "<T>de ad\tbe\nef</T>"
+    assert decode_xer(spaced, kind, name="T", rules=XerRules.BASIC) == b"\xde\xad\xbe\xef"
+    for text in (spaced, "<T>deadbeef</T>", "<T>DE ADBEEF</T>"):  # no CXER encoder writes these
+        _refuses(lambda t=text: decode_xer(t, kind, name="T"), "CXER writes")
     _refuses(lambda: decode_xer("<T>DEA</T>", kind, name="T"), "even number")
 
 
@@ -360,12 +380,30 @@ def test_canonical_time_trims_the_fraction_and_demands_zulu_and_seconds():
     )
 
 
-def test_the_time_type_is_refused_by_cxer_rather_than_approximated():
-    """§9.13 b)-d) operate on a parsed duration or interval, which this rail has not got."""
-    for universal in (Universal.TIME, Universal.DURATION, Universal.DATE_TIME):
-        kind = Primitive(universal, "TIME")
-        _refuses(lambda k=kind: encode_xer(k, "P1Y2M", name="T"), "9.13")
-        assert encode_xer(kind, "P1Y2M", name="T", rules=XerRules.BASIC).decode() == "<T>P1Y2M</T>"
+def test_the_time_type_is_refused_by_name_and_the_useful_time_types_are_carried():
+    """§9.13 b)-d) rewrite an interval or a duration, and which a TIME value is, is said by the
+    property settings of X.680 §38, which this compiler does not model. A useful time type says
+    it itself: a DATE, a TIME-OF-DAY and a DATE-TIME have one notation, and a DURATION §9.13's."""
+    for rules in XerRules:
+        kind = Primitive(Universal.TIME, "TIME")
+        _refuses(lambda k=kind, r=rules: encode_xer(k, "P1Y2M", name="T", rules=r), "X.680 38")
+        _refuses(lambda k=kind, r=rules: decode_xer("<T>P1Y</T>", k, name="T", rules=r), "38")
+        for universal, text in (
+            (Universal.DATE, "2020-02-29"),
+            (Universal.TIME_OF_DAY, "24:00:00"),
+            (Universal.DATE_TIME, "2016-12-31T23:59:60"),
+            (Universal.DURATION, "P1Y2M"),
+        ):
+            kind = Primitive(universal, "X")
+            assert encode_xer(kind, text, name="T", rules=rules).decode() == f"<T>{text}</T>"
+            assert decode_xer(f"<T>{text}</T>", kind, name="T", rules=rules) == text
+            _refuses(lambda k=kind, r=rules: encode_xer(k, "2020-1-1", name="T", rules=r), "is not")
+    duration = Primitive(Universal.DURATION, "D")
+    assert encode_xer(duration, "P1Y0M3DT0,50H", name="T").decode() == "<T>P1Y3DT0.50H</T>"
+    basic = decode_xer("<T>P1Y0M3D</T>", duration, name="T", rules=XerRules.BASIC)
+    assert basic == "P1Y3D"
+    for text in ("P1Y0M3D", "PT0,5H"):  # the zero element and the comma §9.13 removes
+        _refuses(lambda t=text: decode_xer(f"<T>{t}</T>", duration, name="T"), "CXER writes")
 
 
 # --- clause 8: the BASIC-XER restrictions on X.680's notation ----------------------------
@@ -385,7 +423,8 @@ def test_integer_is_an_xmlsignednumber_only():
     kind = Primitive(Universal.INTEGER, "INTEGER")
     assert encode_xer(kind, -42, name="T").decode() == "<T>-42</T>"
     assert encode_xer(kind, 0, name="T").decode() == "<T>0</T>"  # X.680 §19.13
-    assert decode_xer("<T> -42 </T>", kind, name="T") == -42
+    assert decode_xer("<T> -42 </T>", kind, name="T", rules=XerRules.BASIC) == -42
+    _refuses(lambda: decode_xer("<T> -42 </T>", kind, name="T"), "CXER writes")
     _refuses(lambda: decode_xer("<T><one/></T>", kind, name="T"), "8.3.6")
     _refuses(lambda: decode_xer("<T>01</T>", kind, name="T"), "leading zero")
     _refuses(lambda: decode_xer("<T>-0</T>", kind, name="T"), "19.13")
@@ -421,10 +460,11 @@ def test_null_and_every_empty_value_use_the_empty_element_tag():
         == "<T/>"
     )
     # X.680 §17.8: `<T></T>` denotes the same value and is what the option replaces.
-    assert decode_xer("<T></T>", Primitive(Universal.NULL, "NULL"), name="T") is NULL
-    assert (
-        decode_xer("<T></T>", SequenceOf(Primitive(Universal.INTEGER, "INTEGER")), name="T") == []
-    )
+    null, numbers = Primitive(Universal.NULL, "NULL"), SequenceOf(Primitive(Universal.INTEGER))
+    assert decode_xer("<T></T>", null, name="T", rules=XerRules.BASIC) is NULL
+    assert decode_xer("<T></T>", numbers, name="T", rules=XerRules.BASIC) == []
+    for kind in (null, numbers, Primitive(Universal.UTF8_STRING, "UTF8String")):
+        _refuses(lambda k=kind: decode_xer("<T></T>", k, name="T"), "9.1.4")
 
 
 def test_sequence_of_null_spells_each_element_as_an_empty_element():
@@ -529,7 +569,9 @@ def test_a_character_outside_the_xmlcstring_repertoire_is_refused():
 
 def test_white_space_is_stripped_around_a_number_and_kept_inside_a_string():
     """X.680 §16.2 permits it around an XMLValue; §41.9 carves out the string case."""
-    assert decode_xer("<T>\n  42 </T>", Primitive(Universal.INTEGER, "INTEGER"), name="T") == 42
+    number = Primitive(Universal.INTEGER, "INTEGER")
+    assert decode_xer("<T>\n  42 </T>", number, name="T", rules=XerRules.BASIC) == 42
+    _refuses(lambda: decode_xer("<T>\n  42 </T>", number, name="T"), "CXER writes")
     assert (
         decode_xer("<T> a b </T>", Primitive(Universal.UTF8_STRING, "UTF8String"), name="T")
         == " a b "
@@ -574,11 +616,34 @@ def test_a_set_accepts_its_components_in_any_order():
         Component("a", Primitive(Universal.INTEGER, "INTEGER"), tag=0),
         Component("b", Primitive(Universal.INTEGER, "INTEGER"), tag=1),
     )
-    assert decode_xer("<T><b>2</b><a>1</a></T>", Set(components), name="T") == {"a": 1, "b": 2}
+    swapped, basic = "<T><b>2</b><a>1</a></T>", XerRules.BASIC
+    assert decode_xer(swapped, Set(components), name="T", rules=basic) == {"a": 1, "b": 2}
+    # §9.6: CXER writes a SET in the order of its tags, so the other order is no CXER encoding.
+    assert decode_xer("<T><a>1</a><b>2</b></T>", Set(components), name="T") == {"a": 1, "b": 2}
+    _refuses(lambda: decode_xer(swapped, Set(components), name="T"), "missing or out of order")
     _refuses(
         lambda: decode_xer("<T><b>2</b><a>1</a></T>", Sequence(components), name="T"),
         "missing or out of order",
     )
+
+
+def test_a_component_written_twice_or_late_is_no_unknown_extension():
+    """§8.6.2 has a decoder pass over an element whose name is "distinct" from every one the type
+    expects. One the type does name was passed over with it: `<b>` before an OPTIONAL `<a>` in an
+    extensible SEQUENCE lost `a`, and a second `<a>` was dropped, with nothing said."""
+    number = Primitive(Universal.INTEGER, "INTEGER")
+    twice, late = "<T><a>1</a><a>2</a><b>3</b></T>", "<T><b>3</b><a>1</a></T>"
+    for make in (Sequence, Set):
+        kind = make(
+            (Component("a", number, tag=0, optional=True), Component("b", number, tag=1)),
+            extensible=True,
+        )
+        for rules in XerRules:
+            _refuses(lambda k=kind, r=rules: decode_xer(twice, k, name="T", rules=r), "twice")
+            if make is Set and rules is XerRules.BASIC:  # X.680 27.9: a SET is in any order
+                assert decode_xer(late, kind, name="T", rules=rules) == {"a": 1, "b": 3}
+            else:
+                _refuses(lambda k=kind, r=rules: decode_xer(late, k, name="T", rules=r), "order")
 
 
 # --- clause 8.2/8.1.2: the document, and what is not part of one -------------------------
@@ -622,7 +687,9 @@ def test_the_constructs_a_conforming_encoder_never_produces_are_refused_by_name(
 def test_one_document_element_and_no_more():
     """§8.1.1 — an XER encoding is a prolog and ONE document element."""
     kind = Primitive(Universal.INTEGER, "INTEGER")
-    assert decode_xer("<T>1</T>\n ", kind, name="T") == 1  # §8.2.1 b) white-space
+    after = "<T>1</T>\n "  # §8.2.1 b) white-space
+    assert decode_xer(after, kind, name="T", rules=XerRules.BASIC) == 1
+    _refuses(lambda: decode_xer(after, kind, name="T"), "9.1.2")
     _refuses(lambda: decode_xer("<T>1</T><T>2</T>", kind, name="T"), "8.1.1")
 
 
@@ -631,14 +698,9 @@ def test_the_encoding_is_utf_8_octets():
     kind = Primitive(Universal.UTF8_STRING, "UTF8String")
     assert encode_xer(kind, "é", name="T") == b"<T>\xc3\xa9</T>"
     assert decode_xer(b"<T>\xc3\xa9</T>", kind, name="T") == "é"
-    assert (
-        decode_xer(
-            b"\xef\xbb\xbf<T>1</T>",  # a byte order mark
-            Primitive(Universal.INTEGER, "INTEGER"),
-            name="T",
-        )
-        == 1
-    )
+    marked, number = b"\xef\xbb\xbf<T>1</T>", Primitive(Universal.INTEGER, "INTEGER")
+    assert decode_xer(marked, number, name="T", rules=XerRules.BASIC) == 1
+    _refuses(lambda: decode_xer(marked, number, name="T"), "byte order mark")
     _refuses(lambda: decode_xer(b"<T>\xff</T>", kind, name="T"), "8.1.3")
 
 
@@ -650,19 +712,29 @@ def _inner_and_octets():
     return inner, encode_tlv(inner.encode({"n": 7}))
 
 
-def test_a_containing_constraint_chooses_the_encoding_under_cxer():
-    """§9.4 with X.680 §23.4 — "if ... can be used, then it shall be used"."""
+def test_a_string_with_a_containing_constraint_is_the_type_it_contains():
+    """X.680 23.4 lets it be the contained type's element, which BASIC-XER writes, and 9.4 makes CXER do so. Its other
+    form, for a BASIC-XER decoder alone, is hexadecimal of what the constraint says the string holds: the encoding by
+    the rules of the string itself (X.682 11.4), which is an XML document and no DER."""
     inner, octets = _inner_and_octets()
     names = XerTypeNames({"Inner": inner})
     kind = Primitive(Universal.OCTET_STRING, "OCTET STRING", contains=inner)
-    assert (
-        encode_xer(kind, octets, name="T", names=names).decode() == "<T><Inner><n>7</n></Inner></T>"
+    element = "<Inner><n>7</n></Inner>"
+    for rules in (XerRules.CANONICAL, XerRules.BASIC):
+        text = encode_xer(kind, octets, name="T", names=names, rules=rules).decode()
+        assert text == f"<T>{element}</T>"
+        assert decode_xer(text, kind, name="T", names=names, rules=rules) == octets
+    in_hex = f"<T>{element.encode().hex().upper()}</T>"
+    assert decode_xer(in_hex, kind, name="T", names=names, rules=XerRules.BASIC) == octets
+    _refuses(
+        lambda: decode_xer(in_hex, kind, name="T", names=names),
+        "as a value of its type, not as digits",
     )
-    assert (
-        encode_xer(kind, octets, name="T", names=names, rules=XerRules.BASIC).decode()
-        == f"<T>{octets.hex().upper()}</T>"
+    of_der = f"<T>{octets.hex().upper()}</T>"
+    _refuses(
+        lambda: decode_xer(of_der, kind, name="T", names=names, rules=XerRules.BASIC),
+        "expected a tag",
     )
-    assert decode_xer("<T><Inner><n>7</n></Inner></T>", kind, name="T", names=names) == octets
 
 
 def test_an_encoded_by_constraint_keeps_the_string_form():

@@ -26,8 +26,10 @@ directly.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -317,6 +319,35 @@ def test_every_committed_table_loads_and_anchors_exactly_once():
                 f"in {fault.path.name} -- the table has drifted from the code it injects into"
             )
             assert fault.old != fault.new, f"{table.name}: {fault.label!r} changes nothing"
+
+
+def test_every_test_a_committed_table_runs_is_defined():
+    """A table's gate names its tests, `MODULE:FUNCTION`. One that was renamed left its table's
+    control run red, so nothing in that table could be judged (exit 2), and nobody learned of it
+    until someone ran the table by hand. Read from the source, so no test module is imported."""
+    defined: dict[str, set[str]] = {}
+    named = 0
+    for table in sorted((_REPO_ROOT / "tools" / "testing" / "faults").glob("*.json")):
+        command, faults = load_table(table)
+        runs = set()
+        for at, part in enumerate(command):
+            if not re.fullmatch(r"bcir(\.\w+)+:\w+(,\w+)*", part) or command[at - 1] == "--require":
+                continue  # `--require` names a constant: a compiler the host must have
+            module, names = part.split(":")
+            if module not in defined:
+                source = _REPO_ROOT.joinpath(*module.split(".")).with_suffix(".py")
+                body = ast.parse(source.read_text(encoding="utf-8")).body
+                defined[module] = {n.name for n in body if isinstance(n, ast.FunctionDef)}
+            for name in names.split(","):
+                assert name in defined[module], f"{table.name} runs {part}, which is not defined"
+                runs.add(name)
+                named += 1
+        for fault in faults if runs else ():
+            if fault.expects.startswith("test_"):
+                assert any(name.startswith(fault.expects) for name in runs), (
+                    f"{table.name}: {fault.label!r} expects {fault.expects}, which its gate never runs"
+                )
+    assert named > 1000, named
 
 
 def test_a_malformed_table_is_refused_rather_than_partly_run():

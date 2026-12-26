@@ -101,15 +101,9 @@ def test_a_class_alias_of_type_identifier_is_the_class_written_out():
         "M DEFINITIONS ::= BEGIN\nCONTENT-TYPE ::= TYPE-IDENTIFIER" + _CMS + "END\n", "M"
     )
     alias = parsed.assignments[0]
-    assert (
-        alias.alias == "TYPE-IDENTIFIER"
-        and alias.fields == predefined_classes()["TYPE-IDENTIFIER"].fields
-    )
+    assert alias.alias == "TYPE-IDENTIFIER" and alias.fields == ()  # a name for the class, no copy
     data = next(a for a in parsed.assignments if getattr(a, "name", "") == "ct-Data")
-    assert [s.name for s in data.settings] == [
-        "&Type",
-        "&id",
-    ]  # read in the alias's syntax at parse time
+    assert data.object.raw == "{ OCTET STRING IDENTIFIED BY id-data }"  # read where its class is
     table = aliased.module.types["ContentInfo"].components[1].type.table
     assert table.rows[0]["&Type"].name == "OCTET STRING" and table.extensible
     _round_trips("M DEFINITIONS ::= BEGIN\nCONTENT-TYPE ::= TYPE-IDENTIFIER" + _CMS + "END\n")
@@ -146,18 +140,11 @@ def test_instance_of_is_its_annex_c_sequence():
     )
     lowered = _module(body, "IMPLICIT")
     assert _same_shape(lowered, "Via", "Hand")
-    parsed = {
-        a.name: a
-        for a in parse_module(
-            f"M DEFINITIONS IMPLICIT TAGS ::= BEGIN\n{body}END\n", "M"
-        ).assignments
-    }
-    assert parsed["Via"].type == parsed["Hand"].type  # the expansion IS the hand-written AST
     inner = bytes.fromhex("0c026869")  # UTF8String "hi"
     value = ("otherName", {"type-id": Oid((1, 2, 3)), "value": inner})
     assert lowered.module.encode("Via", value) == lowered.module.encode("Hand", value)
     _refused(
-        lambda: _module("C ::= TYPE-IDENTIFIER\nS C ::= { }\nT ::= INSTANCE OF C ({S}{@x})"),
+        lambda: _module("C ::= TYPE-IDENTIFIER\nS C ::= { ... }\nT ::= INSTANCE OF C ({S}{@x})"),
         "simple table constraint",
     )
 
@@ -176,7 +163,7 @@ _ALGORITHMS = """
   mda-sha1 DIGEST-ALGORITHM ::= { IDENTIFIER { 1 3 14 3 2 26 } PARAMS TYPE NULL ARE preferredAbsent }
   mda-sha256 DIGEST-ALGORITHM ::= { IDENTIFIER { 2 16 840 1 101 3 4 2 1 } PARAMS ARE preferredAbsent }
   sa-x SIGNATURE-ALGORITHM ::= { IDENTIFIER { 1 2 3 } PARAMS NULL
-     HASHES { mda-sha1 | { IDENTIFIER { 9 9 } } } CAP mda-sha256 }
+     HASHES { mda-sha1 | { IDENTIFIER { 1 9 } } } CAP mda-sha256 }
   Sigs SIGNATURE-ALGORITHM ::= { sa-x, ... }
   Digs DIGEST-ALGORITHM ::= { mda-sha1 | mda-sha256 }
   AlgorithmIdentifier{ALGORITHM-TYPE, ALGORITHM-TYPE:AlgorithmSet} ::= SEQUENCE {
@@ -241,7 +228,7 @@ def test_sequence_choice_open_type_and_object_values():
                       certHash OCTET STRING }
   Cap ::= SEQUENCE { capabilityID OBJECT IDENTIFIER, parameters ANY DEFINED BY capabilityID OPTIONAL }
   Ch ::= CHOICE { a INTEGER, b BOOLEAN }
-  WithChoice ::= SEQUENCE { c Ch DEFAULT b : TRUE, n INTEGER }
+  WithChoice ::= SEQUENCE { c Ch DEFAULT b : TRUE, n NULL }
 """
     )
     types = lowered.module.types
@@ -264,7 +251,7 @@ def test_sequence_choice_open_type_and_object_values():
     lowerer = Lowerer(node)
     lowerer.run()
     cap = next(a for a in node.assignments if getattr(a, "name", "") == "cap")
-    assert lowerer._assigned_value(cap, "cap") == {
+    assert lowerer._assigned_value(cap)[1] == {
         "capabilityID": (2, 16, 840, 1, 101, 3, 4, 2, 1),
         "parameters": b"\x05\x00",  # the open type holds NULL's complete encoding
     }
@@ -303,12 +290,21 @@ def test_named_bits_named_numbers_and_defined_object_identifier_components():
     assert tuple(types["E"].components[0].default) == (1, 3, 6, 1, 5, 5, 7, 1, 3)
     _refused(
         lambda: _module("B ::= BIT STRING { a(0) }\nT ::= SEQUENCE { b B DEFAULT { z } }"),
-        "named bit 'z'",
+        "'z' is no named bit of BIT STRING",
     )
-    _refused(
-        lambda: _module("v INTEGER ::= 3\nT ::= SEQUENCE { o OBJECT IDENTIFIER DEFAULT { v 1 } }"),
-        "not an object identifier",
-    )
+    # X.680 32.5: a component may also name an INTEGER value, which is its number
+    for v, words in (
+        ("3", "first object identifier component is 0, 1 or 2"),
+        ("-1", "v is no non-negative INTEGER value (X.680 32.4)"),
+    ):
+        _refused(
+            lambda v=v: _module(
+                f"v INTEGER ::= {v}\nT ::= SEQUENCE {{ o OBJECT IDENTIFIER DEFAULT {{ v 1 }} }}"
+            ),
+            words,
+        )
+    named = _module("v INTEGER ::= 2\nT ::= SEQUENCE { o OBJECT IDENTIFIER DEFAULT { v 1 } }")
+    assert tuple(named.module.types["T"].components[0].default) == (2, 1)
 
 
 # --- X.680: COMPONENTS OF, selection types, IMPORTS, 1988 restatements ------------------------------
@@ -354,11 +350,20 @@ def test_red_components_of_refusals():
     )
     _refused(
         lambda: _module(
-            "A ::= SEQUENCE { a [3] INTEGER }\nB ::= SEQUENCE { COMPONENTS OF A, b BOOLEAN }",
+            "B ::= SEQUENCE { b BOOLEAN, ..., [[ c NULL, COMPONENTS OF C ]] }\nC ::= SEQUENCE { ... }",
             "AUTOMATIC",
         ),
-        "automatic tagging",
+        "COMPONENTS OF C has no component to include (X.680 25.5)",
     )
+    # A tag in what COMPONENTS OF brings leaves automatic tagging on, and stays under the automatic
+    # one (X.680 25.4's NOTE, 25.10 e): `x` is `[1]` over `[7]`, as in the example of X.690 8.14
+    kept = _module(
+        "A ::= SEQUENCE { x [7] INTEGER, y [8] EXPLICIT BOOLEAN }\n"
+        "B ::= SEQUENCE { a INTEGER, COMPONENTS OF A }",
+        "AUTOMATIC",
+    )
+    octets = kept.module.encode("B", {"a": 5, "x": 6, "y": True}).hex()
+    assert octets == "300b800105810106a2030101ff", octets
 
 
 def test_components_of_a_type_another_module_wrote():
@@ -397,7 +402,7 @@ def test_selection_types_are_the_alternative_as_written():
 def test_imports_with_a_defined_value_and_a_selection_option():
     node = parse_module(
         "M DEFINITIONS ::= BEGIN IMPORTS A FROM X b, c FROM Y y D FROM Z { 1 2 } WITH SUCCESSORS"
-        " E FROM W WITH DESCENDANTS F FROM V v; T ::= INTEGER END",
+        " E FROM W w WITH DESCENDANTS F FROM V v; T ::= INTEGER END",
         "M",
     )
     shape = [(i.symbols, i.module, i.defined_value, i.selection) for i in node.imports]
@@ -405,7 +410,7 @@ def test_imports_with_a_defined_value_and_a_selection_option():
         (("A",), "X", None, None),
         (("b", "c"), "Y", "y", None),  # `y` is followed by neither `,` nor FROM: a DefinedValue
         (("D",), "Z", None, "SUCCESSORS"),
-        (("E",), "W", None, "DESCENDANTS"),
+        (("E",), "W", "w", "DESCENDANTS"),
         (("F",), "V", "v", None),
     ]
     assert parse_module(print_module(node), "M") == node  # every group, in one IMPORTS
@@ -505,12 +510,14 @@ def test_a_bit_or_hex_string_admits_only_x680_white_space():
     from bcir.frontends.asn1 import tokenize
 
     assert tokenize("v BIT STRING ::= '01 \t\n0'B", "m")[4].text == "010"
-    for space in ("\x1c", "\u2003", "\xa0"):  # a separator and two Unicode spaces: no X.680 space
+    assert tokenize("v BIT STRING ::= '01\xa00'B", "m")[4].text == "010"  # NO-BREAK SPACE is one
+    for space in ("\x1c", "\u2003", "\u202f"):  # a separator and two Unicode spaces that are not
         _refused(
             lambda space=space: tokenize(f"v BIT STRING ::= '01{space}0'B", "m"), "only 0 and 1"
         )
         _refused(
-            lambda space=space: tokenize(f"v OCTET STRING ::= 'A{space}B'H", "m"), "hexadecimal"
+            lambda space=space: tokenize(f"v OCTET STRING ::= 'A{space}B'H", "m"),
+            "only 0 to 9 and A to F",
         )
 
 
@@ -540,53 +547,72 @@ def _printed(text: str) -> str:
 
 
 def test_a_set_spec_part_keeps_the_parentheses_that_bind_it():
-    # X.680 46.1: `^` binds tighter than `|`, and an extensible spec is a whole ElementSetSpecs,
-    # so a part of either kind under a tighter operator keeps its parentheses
+    # X.680 50.1: `^` binds tighter than `|`, so a union under an intersection keeps its
+    # parentheses; and an extension marker belongs to a whole constraint, never to a part of one
     for written, printed in (
         ("((1 | 2) ^ 3)", "((1 | 2) ^ 3)"),
-        ("((1, ...) | 2)", "((1, ...) | 2)"),
-        ("(3 ^ (1, ..., 2))", "(3 ^ (1, ..., 2))"),
-        ("((1, ...), ...)", "((1, ...), ...)"),
-        ("(1, ..., (2, ...))", "(1, ..., (2, ...))"),
         ("(1 ^ 2 | 3)", "(1 ^ 2 | 3)"),
         ("((1 ^ 2) | (3 ^ 4), ..., (5 | 6))", "(1 ^ 2 | 3 ^ 4, ..., 5 | 6)"),
     ):
         text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
         assert f"T ::= INTEGER {printed}\n" in _printed(text), (written, _printed(text))
         _round_trips(text)
-
-
-def test_min_or_max_alone_is_no_constraint():
-    # X.680 51.4.4: MIN and MAX are range endpoints, never a single value; alone the element is
-    # outside this model, so the type is unconstrained -- not `(None)`, which re-reads as a type
-    for written in ("(MIN)", "(MAX)", "(MIN | 1)", "(1 ^ MIN)", "(MIN<)"):
+    for written in ("((1, ...) | 2)", "(3 ^ (1, ..., 2))", "((1, ...), ...)", "(1, ..., (2, ...))"):
         text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
-        assert "T ::= INTEGER\n" in _printed(text), (written, _printed(text))
+        _refused(lambda t=text: parse_module(t, "M"), "expected ')', found ','")
+
+
+def test_min_or_max_alone_is_refused():
+    # X.680 51.4.4: MIN and MAX are range endpoints, never a single value. Alone they are a syntax
+    # error in the module, which was read as no constraint at all, and `INTEGER (1 ^ MIN)` encoded
+    # as an unconstrained INTEGER; `ALL` alone is the same (50.8)
+    alone = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)"
+    ends = "MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)"
+    for written, needle in (
+        ("(MIN)", alone),
+        ("(MIN | 1)", alone),
+        ("(1 ^ MIN)", alone),
+        ("(MIN<)", alone),
+        ("(5<)", alone),
+        ("(MAX)", ends),
+        ("(1 | MAX)", ends),
+        ("(MAX..5)", ends),
+        ("(5..MIN)", ends),
+    ):
+        text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
+        _refused(lambda t=text: parse_module(t, "M"), needle)
+    _refused(
+        lambda: parse_module("M DEFINITIONS ::= BEGIN\nT ::= INTEGER (ALL)\nEND\n", "M"),
+        "expected 'EXCEPT', found ')'",
+    )
 
 
 def test_a_set_spec_element_outside_the_model_ends_at_its_brace():
-    # X.680 16.7: a value set's spec is braced; an element this model skips (ALL EXCEPT, PATTERN, WITH
+    # X.680 16.7: a value set's spec is braced; an element this model keeps unread (PATTERN, WITH
     # COMPONENTS) ends at the brace closing it, and braces inside the element nest
     text = (
         'M DEFINITIONS ::= BEGIN\nVU INTEGER ::= { ALL EXCEPT 1 }\nVP IA5String ::= { PATTERN "a*" }\n'
         "T ::= SEQUENCE { a INTEGER } (WITH COMPONENTS { a (1) } | WITH COMPONENTS { a (2) })\nEND\n"
     )
     printed = _printed(text)
-    for line in ("VU ::= INTEGER\n", "VP ::= IA5String\n", "T ::= SEQUENCE {\n"):
+    for line in (
+        "VU ::= INTEGER (ALL EXCEPT 1)\n",
+        'VP ::= IA5String (PATTERN "a*")\n',
+        "T ::= SEQUENCE {\n",
+    ):
         assert line in printed, (line, printed)
     assert _printed(printed) == printed
 
 
 def test_a_value_of_an_open_type_may_name_a_tagged_type():
-    # X.681 14.6: `Type : Value` takes any type; INSTANCE OF's associated type prints tagged
+    # X.681 14.6: `Type : Value` takes any type, an instance-of one (Annex C) too
     for value in ("[0] INTEGER : 5", "[APPLICATION 2] IMPLICIT BOOLEAN : TRUE"):
         text = f"M DEFINITIONS ::= BEGIN\nv Values ::= {value}\nEND\n"
         assert f"v Values ::= {value}\n" in _printed(text), _printed(text)
         _round_trips(text)
     text = "M DEFINITIONS ::= BEGIN\nv Values ::= INSTANCE OF TYPE-IDENTIFIER : x : 1\nEND\n"
-    printed = _printed(text)
-    assert "v Values ::= [UNIVERSAL 8] IMPLICIT SEQUENCE {" in printed, printed
-    assert _printed(printed) == printed
+    assert "v Values ::= INSTANCE OF TYPE-IDENTIFIER : x : 1\n" in _printed(text), _printed(text)
+    _round_trips(text)
     _refused(
         lambda: parse_module("M DEFINITIONS ::= BEGIN\nv Values ::= [0] 5\nEND\n", "M"),
         "expected a value, found '['",
@@ -594,7 +620,7 @@ def test_a_value_of_an_open_type_may_name_a_tagged_type():
 
 
 def test_a_user_defined_constraint_of_no_parameters_prints_as_it_rereads():
-    for written in ("(CONSTRAINED BY {})", "(CONSTRAINED BY { })", "(CONSTRAINED)"):
+    for written in ("(CONSTRAINED BY {})", "(CONSTRAINED BY { -- in words -- })"):
         text = f"M DEFINITIONS ::= BEGIN\nT ::= INTEGER {written}\nEND\n"
         assert "T ::= INTEGER (CONSTRAINED BY { })\n" in _printed(text), (written, _printed(text))
         assert _printed(_printed(text)) == _printed(text)
@@ -688,6 +714,10 @@ def test_components_of_a_type_inside_its_own_component_is_refused():
     _module(
         "T ::= SEQUENCE { COMPONENTS OF SEQUENCE { a INTEGER }, x SEQUENCE { COMPONENTS OF SEQUENCE { b INTEGER } } }"
     )
+    nested = _module(
+        "T ::= SEQUENCE { COMPONENTS OF SEQUENCE { a SEQUENCE { COMPONENTS OF SEQUENCE { b INTEGER } } } }"
+    )
+    assert [comp.name for comp in nested.module.types["T"].components[0].type.components] == ["b"]
 
 
 def test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read():
@@ -710,18 +740,22 @@ def test_a_selection_type_that_selects_itself_is_refused():
 
 
 def test_a_dummy_governed_by_itself_is_refused():
-    """X.683 8.3: a DummyGovernor is another dummy; `{X : X}` governs X by X, which the oracle asked about itself
+    """X.683 8.11: a DummyGovernor is another dummy; `{X : X}` governs X by X, which the oracle asked about itself
     until the stack ran out."""
     words = _refusal("P {X : X} ::= SEQUENCE { a INTEGER }\nQ ::= P {1}")
-    assert "dummy X is governed by itself (X.683 8.3)" in words, words
+    assert "dummy X is governed by itself (X.683 8.11)" in words, words
 
 
 def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():
     """X.680 51.4.2: a value range applies to integer and real types, and to a permitted alphabet's characters.
     A string range outside FROM had no bounds to compute and raised TypeError (a crash row), and a BOOLEAN bound
     was read as 1."""
+    words = _refusal('T ::= IA5String ("a".."z")')
+    assert (
+        "a value range constrains an INTEGER" in words and "not IA5String (X.680 51.4.2)" in words
+    )
     for body, bound in (
-        ('T ::= IA5String ("a".."z")', "'a'"),
+        ('T ::= INTEGER ("a".."z")', "'a'"),
         ("T ::= INTEGER (TRUE..5)", "True"),
         ('T ::= IA5String (SIZE ("a".."b"))', "'a'"),
         ('T ::= INTEGER (1..5 | "a".."z")', "'a'"),
@@ -737,11 +771,15 @@ def test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet():
 
 
 def test_an_object_identifier_component_names_an_object_identifier_value():
-    """X.680 32.3: a defined value in an OBJECT IDENTIFIER is an OBJECT IDENTIFIER value (first) or a RELATIVE-OID
-    value. `int(a) for a in value` took a SEQUENCE OF INTEGER value, or a string of digits, as arcs."""
-    for value in ("x SEQUENCE OF INTEGER ::= { 1, 2 }", 'x IA5String ::= "12"'):
+    """X.680 32.3, 32.5, 32.6: a defined value in an OBJECT IDENTIFIER is an OBJECT IDENTIFIER value (first), a
+    RELATIVE-OID value or an INTEGER one, its number. `int(a) for a in value` took a SEQUENCE OF INTEGER value,
+    or a string of digits, as arcs."""
+    for value, kind in (
+        ("x SEQUENCE OF INTEGER ::= { 1, 2 }", "SEQUENCE OF or SET OF value"),
+        ('x IA5String ::= "12"', "character string"),
+    ):
         words = _refusal(f"{value}\nT ::= SEQUENCE {{ a OBJECT IDENTIFIER DEFAULT {{ x 3 }} }}")
-        assert "'x' is a value, but not an object identifier (X.680 32.3)" in words, words
+        assert f"'x' is a {kind}, which has no place there (X.680 32.5, 32.6)" in words, words
     lowered = _module(
         "base OBJECT IDENTIFIER ::= { 1 2 }\nrel RELATIVE-OID ::= { 7 8 }\n"
         "T ::= SEQUENCE { a OBJECT IDENTIFIER DEFAULT { base rel 9 } }"
@@ -757,9 +795,9 @@ def test_a_schema_refusal_met_while_lowering_is_the_modules():
     from bcir.frontends.asn1.corpus import Module, census
 
     for body, words in (
-        ("C ::= CHOICE { a INTEGER, b INTEGER }", "alternatives share tag ['INTEGER']"),
+        ("C ::= CHOICE { a INTEGER, b INTEGER }", "'a' and 'b' share the tag INTEGER (X.680 29.3)"),
         ("T ::= INTEGER (10..1)", "permits no value at all"),
-        ('T ::= IA5String ("a".."z")', "bounds a value range by 'a'"),
+        ('T ::= INTEGER ("a".."z")', "bounds a value range by 'a'"),
     ):
         row = census([Module("s", "M", f"M DEFINITIONS ::= BEGIN\n{body}\nEND\n")])["s/M"]
         assert row["stage"] == "lower" and words in row["message"], row
@@ -772,8 +810,8 @@ def test_a_schema_refusal_met_while_lowering_is_the_modules():
 
 def test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module():
     """X.683 9.8: a value set written as an actual of another module's template is lowered where it is written.
-    One the model cannot narrow (`{ ALL EXCEPT 1 }`) stands for MIN..MAX in the template's own module; across
-    modules it was None, a constraint of nothing, and the two inventories differed."""
+    `{ ALL EXCEPT 1 }` stood for MIN..MAX in the template's own module and for None across modules, a constraint
+    of nothing, and the two inventories differed; it is one constraint in both now."""
     template = "T {INTEGER : VS} ::= SEQUENCE { x INTEGER (VS) }"
     same = _module(f"{template}\nU ::= T {{ {{ ALL EXCEPT 1 }} }}")
     nodes = {
@@ -786,4 +824,4 @@ def test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module
     assert [line.split("#")[0] for line in type_inventory(same) if line.startswith("U ")] == [
         line.split("#")[0] for line in type_inventory(across) if line.startswith("U ")
     ]
-    assert str(across.module.types["U"].components[0].type.constraint) == "(MIN..MAX)"
+    assert str(across.module.types["U"].components[0].type.constraint) == "(ALL EXCEPT 1)"

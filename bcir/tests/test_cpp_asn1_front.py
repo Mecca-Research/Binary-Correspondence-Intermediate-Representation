@@ -12,9 +12,9 @@ What holds it here:
   `BCIR_ASN1_SOURCES`, a directory of fetched `<id>.txt` sources as `tools/asn1/corpus.py --sources` reads, the
   fetched corpus too), the repository's own modules, a list of constructs each named below, modules generated from
   the notation's grammar, token-level mutants of all of them (a module cut short, a token dropped, doubled or
-  replaced by another of the same module) and character-level texts aimed at the lexer. The one declared boundary
-  is the header's: a refusal whose words quote non-ASCII is the oracle's words with Python's escapes of non-ASCII
-  code points undone.
+  replaced by another of the same module) and character-level texts aimed at the lexer. A character outside ASCII is
+  quoted by its escape on both rails (`ascii`, never `repr`, whose choice is the interpreter's Unicode database's), so
+  the words are one text on every host.
 - **The depth bound.** Each nesting form at BCIR_AF_MAX_DEPTH levels read by both; one past it refused by the ABI
   alone (the oracle still reads it); far past it refused by the ABI and by the oracle's RecursionError.
 - **The facade's contracts** run in `test_asn1_front` itself: a worked module and its refusals pinned, every refusal
@@ -29,7 +29,6 @@ import atexit
 import hashlib
 import os
 import random
-import re
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +37,16 @@ from bcir.frontends.asn1.lexer import Asn1SyntaxError
 from bcir.frontends.asn1.parser import parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import asn1_front_fixtures as fx
+from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests import (
+    asn1_x680_rules,
+    asn1_x681_rules,
+    asn1_x682_rules,
+    asn1_x683_rules,
+    test_asn1_x681,
+    test_asn1_x682,
+    test_asn1_x683,
+)
 from bcir.tests.handoff_fixtures import cxx_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -58,6 +67,7 @@ _BUILT: dict[str, str] = {}
 _INPUTS = (
     os.path.join(_CPP, "bcir_asn1_front.h"),
     os.path.join(_CPP, "bcir_asn1_parse.hpp"),
+    os.path.join(_CPP, "bcir_asn1_print.hpp"),
     os.path.join(_CPP, "bcir_solver.hpp"),
     os.path.join(_C, "bcir_host_alloc.h"),
 )
@@ -102,20 +112,6 @@ def _oracle(text: str, source: str) -> tuple[int, str]:
         return _DEPTH, ""
 
 
-_ESCAPE = re.compile(r"\\x([0-9a-f]{2})|\\u([0-9a-f]{4})|\\U([0-9a-f]{8})")
-
-
-def _unescaped(words: str) -> str:
-    """The oracle's words with each escape Python's `repr` writes for a NON-ASCII code point undone (the declared
-    boundary: whether `repr` escapes one is the interpreter's Unicode database's call)."""
-
-    def back(match: re.Match) -> str:
-        code = int(match.group(1) or match.group(2) or match.group(3), 16)
-        return chr(code) if code >= 0x80 else match.group(0)
-
-    return _ESCAPE.sub(back, words)
-
-
 def _answers(exe: str, tmp: str, cases: list[tuple[str, str]]) -> list[tuple[int, str]]:
     path = os.path.join(tmp, "cases.txt")
     # LF on every host: the driver reads octets, and a text-mode write on Windows ends each line CRLF
@@ -142,14 +138,10 @@ def _parity(exe: str, tmp: str, cases: list[tuple[str, str]]) -> dict[int, int]:
     a corpus to reading as well as refusing)."""
     got = _answers(exe, tmp, cases)
     seen: dict[int, int] = {}
-    boundary = 0
     for (source, text), (status, words) in zip(cases, got):
         want = _oracle(text, source)
         seen[want[0]] = seen.get(want[0], 0) + 1
         if (status, words) == want:
-            continue
-        if status == want[0] == _SYNTAX and words == _unescaped(want[1]):
-            boundary += 1
             continue
         raise AssertionError(
             f"{source}: the C++ front end answered {status} {words[:400]!r}, the oracle {want[0]} {want[1][:400]!r}"
@@ -177,8 +169,45 @@ def test_the_cpp_front_end_reads_each_construct_as_the_oracle_does():
         exe = _build()
         if exe is None:
             return
-        seen = _parity(exe, tmp, [(name, text) for name, text in fx.CONSTRUCTS])
-        assert seen.get(_OK, 0) >= 20 and seen.get(_SYNTAX, 0) >= 15, seen
+        cases = list(fx.CONSTRUCTS) + asn1_x680_rules.modules() + asn1_x681_rules.modules()
+        cases += test_asn1_x681.worked()
+        cases += [module for _, modules in asn1_x681_rules.SETS for module in modules]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 500 and seen.get(_SYNTAX, 0) >= 190, seen
+
+
+def test_the_cpp_front_end_reads_table_and_contents_constraints_as_the_oracle_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build()
+        if exe is None:
+            return
+        sets = [*asn1_x682_rules.SETS, *asn1_x682_rules.NO_SETS]
+        cases = asn1_x682_rules.modules() + test_asn1_x682.worked()
+        cases += [module for _, modules, *_ in sets for module in modules]
+        cases += [("r", gen.text) for gen in lf.relation_modules(500, 28)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 400 and seen.get(_SYNTAX, 0) >= 200, seen
+        rng = random.Random(29)
+        cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 200, seen
+
+
+def test_the_cpp_front_end_reads_parameterized_assignments_as_the_oracle_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build()
+        if exe is None:
+            return
+        sets = [*asn1_x683_rules.SETS, *asn1_x683_rules.NO_SETS]
+        cases = asn1_x683_rules.modules() + test_asn1_x683.worked()
+        cases += [module for _, modules, *_ in sets for module in modules]
+        cases += [(m.name, m.text) for mods, _ in lf.template_modules(150, 24) for m in mods]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_OK, 0) >= 650 and seen.get(_SYNTAX, 0) >= 12, seen
+        rng = random.Random(25)
+        cases = [m for source, text in cases for m in fx.mutants(source, text, rng, 6)]
+        seen = _parity(exe, tmp, cases)
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 2 and seen.get(_OK, 0) >= 200, seen
 
 
 def test_the_cpp_front_end_reads_generated_modules_as_the_oracle_does():
@@ -188,7 +217,7 @@ def test_the_cpp_front_end_reads_generated_modules_as_the_oracle_does():
             return
         cases = fx.generated(600, seed=9)
         seen = _parity(exe, tmp, cases)
-        assert seen.get(_OK, 0) >= 300 and seen.get(_SYNTAX, 0) >= 30, seen  # both readings, often
+        assert seen.get(_OK, 0) >= 550, seen  # legal modules: what is refused is the mutants'
 
 
 def test_the_cpp_front_end_refuses_mutants_where_the_oracle_does():
@@ -200,7 +229,7 @@ def test_the_cpp_front_end_refuses_mutants_where_the_oracle_does():
         bases = fx.corpus() + list(fx.CONSTRUCTS) + fx.generated(150, seed=10)
         cases = [m for source, text in bases for m in fx.mutants(source, text, rng, 16)]
         seen = _parity(exe, tmp, cases)
-        assert seen.get(_SYNTAX, 0) >= len(cases) // 3 and seen.get(_OK, 0) >= len(cases) // 10, (
+        assert seen.get(_SYNTAX, 0) >= len(cases) // 3 and seen.get(_OK, 0) >= len(cases) // 12, (
             seen
         )
 
@@ -215,7 +244,16 @@ def test_the_cpp_lexer_is_the_oracles():
         assert seen.get(_OK, 0) >= 100, seen
 
 
+_NODE = "KLS ::= CLASS { &n INTEGER OPTIONAL, &o KLS OPTIONAL }"
+
+
 def _nested(form: str, depth: int) -> str:
+    if form == "object":
+        return f"{fx.H}{_NODE}\no KLS ::= {'{ &o ' * depth}{{ }}{' }' * depth}\nEND\n"
+    if form == "object set":
+        return f"{fx.H}{_NODE}\nS KLS ::= {{ {'(' * depth}o{')' * depth} }}\nEND\n"
+    if form == "syntax":
+        return f"{fx.H}{_NODE} WITH SYNTAX {{ {'[' * depth}N &n{']' * depth} }}\nEND\n"
     if form == "sequence":
         return fx.H + "T ::= " + "SEQUENCE { a " * depth + "INTEGER" + " }" * depth + "\nEND\n"
     if form == "value":
@@ -225,9 +263,20 @@ def _nested(form: str, depth: int) -> str:
     return fx.H + "T ::= " + "".join(f"[{k}] " for k in range(depth)) + "NULL\nEND\n"
 
 
-# The readings a form takes beside its levels: the leaf (INTEGER, 1, NULL), and for a constraint the constrained
-# type and the constraint around its parentheses.
-_BESIDE = {"sequence": 1, "value": 1, "constraint": 2, "tag": 1}
+# The readings a form takes beside its levels: the leaf (INTEGER, 1, NULL, an object in braces, a set's elements), and
+# for a constraint the constrained type and the constraint around its parentheses.
+_BESIDE = {
+    "sequence": 1,
+    "value": 1,
+    "constraint": 2,
+    "tag": 1,
+    "object": 1,
+    "object set": 1,
+    "syntax": 0,
+}
+# What the oracle's parser reads without nesting: an object's text, and the groups of a syntax. Its lowering goes into
+# them, as this ABI's does, whose bound is asked where they are first read.
+_READ_FLAT = {"object", "syntax"}
 
 
 def test_the_depth_bound_is_declared_where_it_falls():
@@ -246,7 +295,8 @@ def test_the_depth_bound_is_declared_where_it_falls():
             assert (status, words) == (_DEPTH, ""), (source, status, words[:200])
         # the ABI's own bound: one past it the oracle still reads; far past it, the oracle's stack is spent too
         assert [_oracle(text, source)[0] for source, text in past] == [_OK] * len(past)
-        assert [_oracle(text, source)[0] for source, text in far] == [_DEPTH] * len(far)
+        spent = [_OK if form in _READ_FLAT else _DEPTH for form in _BESIDE]
+        assert [_oracle(text, source)[0] for source, text in far] == spent
 
 
 def test_the_cpp_contracts_hold():

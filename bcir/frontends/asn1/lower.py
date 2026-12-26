@@ -25,36 +25,63 @@ graph (`containment_graph`, `recursive_types`) names each cycle for a rail that 
 
 from __future__ import annotations
 
+import collections
+import contextlib
 import dataclasses
 import enum
 import hashlib
+import itertools
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from typing import NamedTuple
 
 from bcir.asn1 import constraints as _constraints
-
+from bcir.asn1.codec import NULL, Asn1Null, Oid, RelativeOid
+from bcir.asn1.pdv import associated_type, pdv_name
 from bcir.asn1.schema import (
     MAX_RECURSION,
     Asn1Type,
     Choice,
     Component,
+    IncompleteReference,
     Module,
     ObjectSetTable,
     OpenType,
     Primitive,
     Reference,
+    Relation,
     Sequence,
     SequenceOf,
     Set,
     SetOf,
+    additions_violation,
     flat_components,
     resolve,
+    settled_bits,
 )
 from bcir.asn1.tags import Asn1Error, TagClass, Universal
+from bcir.asn1.values import (
+    MAX_NAMED_BITS,
+    BitString,
+    base10_value,
+    binary64,
+    char_admitted,
+    character_at,
+    exact_binary64,
+    iri_violation,
+    is_restricted_string,
+    oid_violation,
+    real_key,
+    time_violation,
+)
 
-from . import ast
+from . import ast, printer
+from .defined_syntax import grouped, violation
 from .lexer import Asn1SyntaxError
+from .parser import PREDEFINED_CLASS_DEFINITIONS, Parser, predefined_classes
 
 #: X.680 Table 1: built-in type name -> universal class tag number.
 UNIVERSAL_OF = {
@@ -117,6 +144,16 @@ def _refusing(build):
         raise _SchemaRefusal(str(exc)) from None
 
 
+class _NotAtHand(Asn1SemanticError):
+    """A name IMPORTS takes from a module that is not there to read. What needs it is refused where
+    something uses it, and otherwise passed over, as the import itself is (`Lowerer._hold_objects`)."""
+
+
+class _EmptyColumn(Asn1SemanticError):
+    """Information from objects none of which has the field it is taken from (X.681 15.13): refused, but
+    where it is all there is of the setting of a field that may be left out (`_left_out`)."""
+
+
 class _Forward(Reference):
     """A forward reference to a type still being built (a recursive definition).
 
@@ -124,11 +161,190 @@ class _Forward(Reference):
     and it also names the lowerer building its target. A tag over the reference has to be
     decided before that target exists (X.680 §31.2.7: EXPLICIT over a CHOICE or an open
     type), and only that lowerer can read the definition it is building
-    (`Lowerer._forward_choice_or_open`). The link is dropped once the module is complete."""
+    (`Lowerer._forward_choice_or_open`): `definition`, where no name of the module says it.
+    The links are dropped once the module is complete."""
 
-    def __init__(self, target_name: str, registry: dict, name: str, cycle, lowerer, tags=()):
+    def __init__(
+        self, target_name: str, registry: dict, name: str, cycle, lowerer, tags=(), definition=None
+    ):
         super().__init__(target_name, registry, name, cycle, tags)
         self.lowerer = lowerer
+        self.definition = definition
+
+
+@dataclass(eq=False)
+class _Class:
+    """An information object class (X.681 9). A name for a class is that class (8.2), under the name."""
+
+    name: str
+    #: Its fields by name, in the order written.
+    fields: dict
+    #: Its WITH SYNTAX, `defined_syntax.grouped`.
+    syntax: list
+    #: The lowerer of the module that defines it, whose names its fields' types and defaults use (X.680
+    #: 14.4): S1AP's `&id ProtocolIE-ID` is written in S1AP-Containers, which imports ProtocolIE-ID; a
+    #: module that only imports the class need not import the field's type, and may not see it.
+    home: "Lowerer"
+    #: Which definition it is, `Module{oid}.NAME`; the name alone of one of X.681's own; and with what
+    #: its actuals are, after a `#`, for an instance of a parameterized one.
+    identity: str
+    #: The types of its fixed-type value and value set fields, by the names `_fixed_type` gives them,
+    #: and which are being built.
+    types: dict = field(default_factory=dict)
+    building: set = field(default_factory=set)
+
+    @property
+    def defined(self) -> str:
+        """The name its definition has."""
+        return self.identity.rpartition(".")[2].partition("#")[0]
+
+
+@dataclass(eq=False)
+class _Object:
+    """An information object (X.681 11): what it has in each field of its class.
+
+    A value, a value set, an object and an object set are read when the object is. A type is read when
+    something needs it, for good once the module's own types are all built (`Lowerer._finish`), and
+    so is a value whose type is one: a message's object holds the message, whose parameters are an open
+    type over the object set that object is in, and reading it at once left either the type or the
+    table without the other."""
+
+    cls: _Class
+    name: str
+    #: Each field with a setting, a DEFAULT's among them (9.6), in the class's order: as written, and
+    #: the lowerer that reads it.
+    settings: dict = field(default_factory=dict)
+    #: What those are: a type, a value, a value set as its constraint, an `_Object` or an `_Objects`.
+    cells: dict = field(default_factory=dict)
+    #: The types, values and value sets of `cells`: the object's row of an associated table (13.4 a).
+    row: dict = field(default_factory=dict)
+    #: The name of each type of the row, for a reference to it.
+    called: dict = field(default_factory=dict)
+    #: The types of the row by the name `Lowerer._forward` gives them while they are being built.
+    typed: dict = field(default_factory=dict)
+    building: set = field(default_factory=set)
+    #: Its content, by which one object is told from another (X.680 50 over X.681 12.3).
+    key: str = ""
+    completed: bool = False
+
+
+@dataclass(eq=False)
+class _Objects:
+    """An information object set (X.681 12), or the objects a field gives (15)."""
+
+    cls: _Class
+    name: str
+    objects: tuple
+    extensible: bool
+    #: Its associated table (13), once a table constraint names it.
+    table: ObjectSetTable | None = None
+    completed: bool = False
+
+    @property
+    def key(self) -> str:
+        marker = "+" if self.extensible else ""
+        return _digest(
+            self.cls.identity + marker + ",".join(sorted(obj.key for obj in self.objects))
+        )
+
+
+@dataclass(eq=False)
+class _Column:
+    """What a reference to a field of an object or an object set names (X.681 15.2): the cells that
+    `objects`, of the class `cls`, have in `field`."""
+
+    cls: _Class
+    field: ast.ClassField
+    objects: list
+    #: Whether the first part of the notation is an object, not an object set (15.4).
+    single: bool
+    #: Whether there may be other objects, an extensible set's.
+    extensible: bool
+    text: str
+
+    @property
+    def means(self) -> str | None:
+        """X.681 15.5's Table 1: which of the five things it is, None for what it does not permit."""
+        kind = self.field.kind
+        if self.field.type_field is not None:
+            return "a value" if self.single and kind == "value" else None
+        return _FROM_AN_OBJECT[kind] if self.single else _FROM_A_SET[kind]
+
+    def empty(self, label: str) -> _EmptyColumn:
+        """The refusal where not one of the objects has the field (X.681 15.13)."""
+        return _EmptyColumn(
+            f"{label}: {self.text}: no object has a {self.field.name} there (X.681 15.13)"
+        )
+
+
+#: X.681 Table 1's third column for each kind of field, of an object and of an object set.
+_FROM_AN_OBJECT = {
+    "value": "a value",
+    "value-set": "a value set",
+    "type": "a type",
+    "object": "an object",
+    "object-set": "an object set",
+}
+_FROM_A_SET = {
+    "value": "a value set",
+    "value-set": "a value set",
+    "type": None,
+    "object": "an object set",
+    "object-set": "an object set",
+}
+
+
+#: Inside no body (`_Shared.inside`).
+_NOWHERE: tuple[frozenset, int] = (frozenset(), 0)
+
+
+class _Shared:
+    """What the lowerers of modules lowered together have in common: those of the modules, and one of
+    each imported module whose templates or objects they use. A table of one may hold types of
+    another, so what waits for the types to be built waits here."""
+
+    def __init__(self):
+        #: The tables with columns of linked objects (X.681 13.4 b), by the set's own and the columns.
+        self.wide: dict[tuple, tuple[ObjectSetTable, ObjectSetTable]] = {}
+        #: What is to be done once the types are built: the lowerer it is for, and it. It stays here
+        #: until it is done, so what a refused module leaves is there for the module it belongs to.
+        self.later: collections.deque = collections.deque()
+        #: The rows whose types were read since `_cut_cycles` last saw them, and what each is called.
+        self.rows: list[tuple[dict, dict]] = []
+        #: The objects and object sets being defined, from the first asked for to the innermost, and
+        #: whether each is an instance of a parameterized one.
+        self.defining: list[tuple] = []
+        #: The bodies being read in place of a reference to each, since the last type with a name of its own
+        #: was entered: what a COMPONENTS OF includes, and what a selection takes, as its lowerer's identity
+        #: and its own; and how many instances of parameterized types led to the last. One inside itself
+        #: has no end: `S ::= SEQUENCE { c SEQUENCE { COMPONENTS OF S } }`.
+        self.inside: tuple[frozenset, int] = _NOWHERE
+        #: The types found to hold no reference to one still being built, by their identity (and so kept).
+        self.finished: dict[int, Asn1Type] = {}
+
+
+class _Level(NamedTuple):
+    """One of the types around the one being built, as they are written: a SEQUENCE, SET, CHOICE, SEQUENCE OF
+    or SET OF, which is a level of X.682 10.10. `items` are the components or alternatives by their names, with
+    those that COMPONENTS OF brought in, and none in a list; `name` is the one on the way down to that type,
+    None in a list; and `outer` is what is around this one."""
+
+    node: object
+    label: str
+    items: dict[str, ast.ComponentNode]
+    name: str | None
+    outer: _Level | None
+
+
+class _Body(NamedTuple):
+    """The type some notation denotes as it is written, with the lowerer that reads what is in it, a name for
+    it, how many instances of parameterized types led to it, and what is around it (`_Level`)."""
+
+    node: object
+    owner: Lowerer
+    name: str
+    instances: int
+    around: _Level | None = None
 
 
 @dataclass
@@ -137,8 +353,6 @@ class LoweredModule:
 
     module: Module
     tag_default: str
-    #: type name -> {enumeration item name: number}, for reading DEFAULT values back.
-    enumerations: dict[str, dict[str, int]] = field(default_factory=dict)
     node: ast.ModuleNode | None = None
     #: type name -> (TagClass, number, mode) for a type ASSIGNED a tag
     #: (`Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {...}`), as written. The type itself
@@ -167,29 +381,36 @@ class LoweredModule:
 
 
 class Lowerer:
-    def __init__(self, node: ast.ModuleNode, imports: dict[str, Module] | None = None):
-        self.node = node
-        self.assignments = node.type_assignments()
-        #: X.681 §9 class definitions, by name. Needed because `CLASS.&field` resolves to
-        #: the field's DECLARED type when it is a value field, and only to an open type
-        #: when it is a type field -- the class definition is the only place that says
-        #: which, so a front-end without this table has to guess.
-        self.classes = {a.name: a for a in node.assignments if isinstance(a, ast.ClassAssignment)}
+    def __init__(
+        self,
+        node: ast.ModuleNode,
+        imports: dict[str, Module] | None = None,
+        shared: _Shared | None = None,
+    ):
+        self._shared = shared or _Shared()
+        #: Which of the modules lowered together this is, as `SiblingRefused` names it, and the lowerer
+        #: of the one this works for: itself, or for a module read for its templates the one that reads it.
+        self.key: str | None = None
+        self.lowered_for: Lowerer = self
+        #: The module as a key names it, with its identifier if it has one: two can have one name.
+        arcs = " ".join(map(str, identifier(node.oid) or ()))
+        self._called = f"{node.name}{{{arcs}}}" if arcs else node.name
+        self._enter(node)
         self.imported = imports or {}
         self.types: dict[str, Asn1Type] = {}
-        self.enumerations: dict[str, dict[str, int]] = {}
         self.assigned_tags: dict[str, tuple] = {}
-        self.objects = {a.name: a for a in node.assignments if isinstance(a, ast.ObjectAssignment)}
-        self.object_sets = {
-            a.name: a for a in node.assignments if isinstance(a, ast.ObjectSetAssignment)
-        }
-        self._tables: dict[str, ObjectSetTable] = {}
-        #: X.683 §8.2 parameterized assignments, by name. They are NOT lowered eagerly:
-        #: §9.7 makes instantiation a substitution of actuals for dummy references, so
-        #: there is nothing to build until a reference supplies them.
-        self.parameterized = {
-            a.name: a for a in node.assignments if isinstance(a, ast.ParameterizedAssignment)
-        }
+        #: What names of this module denote, once read: its own, those it imports, and the ones
+        #: `_synthetic` makes for what is written in place.
+        self._read_classes: dict[str, _Class] = {}
+        #: Whether a name is a class's, as far as `_is_class` has been asked.
+        self._class_names: dict[str, bool | None] = {}
+        self._read_objects: dict[str, _Object] = {}
+        self._read_sets: dict[str, _Objects] = {}
+        #: Instances of parameterized values, each with its type, by their structural key.
+        self._read_values: dict[str, tuple[Asn1Type, object]] = {}
+        #: The parameterized assignments of this module found to be ones (`_hold_template`), each with
+        #: what its uses of each dummy let that stand for.
+        self._held_templates: dict[str, dict[str, tuple[str, ...]]] = {}
         #: Instances of parameterized types, by their structural key (X.683 §9.7). The key
         #: is built from actuals in which every enclosing dummy has already been replaced,
         #: so it names what the instance MEANS; nothing is ever installed in the module's
@@ -199,64 +420,229 @@ class Lowerer:
         #: The substituted body of each instance being built, by key: what a tag over a
         #: recursive reference to that instance is decided from (§31.2.7).
         self._instance_bodies: dict[str, object] = {}
+        #: The components of each structure an at-notation has led into, or its alternatives, by their
+        #: names, and by the identity of its notation, which is kept (`_items_of`).
+        self._read_items: dict[int, tuple] = {}
+        #: What each reference with actual parameters read here is an instance of, by the reference
+        #: itself, which is kept: known before the types of its actuals are built, which may lead back to it.
+        self._known_instances: dict[int, tuple] = {}
         #: Lowerers of imported modules whose templates this module instantiates, by name.
         self._children: dict[str, Lowerer] = {}
-        #: Rows of objects lowered in ANOTHER module and handed in as actuals (§9.8).
-        self._prebuilt_rows: dict[str, dict] = {}
         self._in_progress: set[str] = set()
         #: The types and instances being built, in the order their definitions were entered,
         #: as (key, name): the path a recursive reference's containment cycle is read from.
         self._building: list[tuple[str, str]] = []
         #: Every recursive reference this lowerer made, checked once the module is complete.
         self._forwards: list[_Forward] = []
-        #: The CHOICEs whose distinct-tag check waited for a recursive alternative's type.
-        self._deferred_choices: list[Choice] = []
+        #: The SEQUENCEs, SETs and CHOICEs whose distinct tags wait for a type still being built.
+        self._deferred_tags: list[Sequence | Set | Choice] = []
+        #: The constraints written on a type still being built, each as its refusal.
+        self._unapplied: list[str] = []
         #: Tags decided over a reference before its type was built, with the decision:
         #: confirmed against the built type once the module is complete.
         self._decided_early: list[tuple[_Forward, bool]] = []
         #: Value assignments being lowered: `a INTEGER ::= b` with `b INTEGER ::= a` names
         #: itself, and is refused rather than recursed (`_assigned_value`).
         self._values_in_progress: set[str] = set()
-        #: What each template's dummies stand for, by (template, position): it depends on the
-        #: template alone, so it is decided once rather than at every instantiation.
-        self._dummy_kinds: dict[tuple[str, int], str] = {}
-        #: The dummies whose kind is being decided: one governed by itself is refused, not followed.
-        self._classifying: set[tuple[str, int]] = set()
-        #: The COMPONENTS OF expansions whose components are being lowered, as (id(owner), id(body)), since
-        #: the last named type entered: `S ::= SEQUENCE { c SEQUENCE { COMPONENTS OF S } }` would include
-        #: S's components inside one of them again at every level, a type with no end.
-        self._including: list[tuple[int, str]] = []
-        #: The selection types being built, as (id(owner), CHOICE, alternative): `a < C` naming itself.
-        self._selecting: set[tuple[int, str, str]] = set()
+
+    def _enter(self, node: ast.ModuleNode) -> None:
+        """The module this lowerer reads, `node`, and its assignments by kind and name."""
+        self.node = node
+        self.assignments = node.type_assignments()
+        by_kind = {
+            kind: {a.name: a for a in node.assignments if isinstance(a, kind)}
+            for kind in (
+                ast.ClassAssignment,
+                ast.ObjectAssignment,
+                ast.ObjectSetAssignment,
+                ast.ParameterizedAssignment,
+            )
+        }
+        #: X.681's assignments: classes (9), objects (11) and object sets (12). `CLASS.&field` is the
+        #: type the class gives a value field, and an open type only of a type field, so a front end
+        #: that does not read the class has to guess which.
+        self.classes = by_kind[ast.ClassAssignment]
+        self.objects = by_kind[ast.ObjectAssignment]
+        self.object_sets = by_kind[ast.ObjectSetAssignment]
+        #: X.683 §8.2 parameterized assignments. They are NOT lowered eagerly: §9.7 makes
+        #: instantiation a substitution of actuals for dummy references, so there is nothing to
+        #: build until a reference supplies them.
+        self.parameterized = by_kind[ast.ParameterizedAssignment]
+        #: Which of them lead back to themselves, and what needs which (`_hold_template`), once asked for.
+        self._template_cycles: dict[str, tuple[str, ...]] | None = None
+        self._endless_templates: frozenset[str] | None = None
+
+    # --- names in capitals (X.680 12.2, X.681 7.1) ----------------------------------------------
+
+    def settle(self) -> None:
+        """Settle what the parser had to take by its spelling. A class's name has no lower-case letter
+        (X.681 7.1) and a type's may have none (X.680 12.2), so `x SEQ ::= {a 1}`, `Few SEQ ::= {x | y}`,
+        `&v SEQ` and `TMSI ::= IMSI` are of a class or of a type by what SEQ and IMSI turn out to be, further
+        on in the module or in another. To be asked once the modules it imports from are known, and
+        before anything of it is read."""
+        assignments = [self._settled_as(made) for made in self.node.assignments]
+        if any(new is not old for new, old in zip(assignments, self.node.assignments)):
+            self._enter(replace(self.node, assignments=assignments))
+
+    def _settled_as(self, made, dummies: tuple[str, ...] = ()):
+        """The assignment `made`, or the one of another kind its text is; `dummies` are what names in it
+        denote before anything else has them (X.683 8.4)."""
+        if isinstance(made, ast.ParameterizedAssignment):
+            body = self._settled_as(made.body, made.params)
+            return made if body is made.body else replace(made, body=body)
+
+        def of(name: str | None) -> bool | None:
+            return None if name is None or name in dummies else self._is_class(name)
+
+        if isinstance(made, ast.TypeAssignment):
+            if isinstance(made.type, ast.ParameterizedRef):  # of a class's template (X.683 9.2)
+                a_class = self._makes_a_class(made.type)
+                return ast.ClassAssignment(made.name, alias=made.type) if a_class else made
+            named = _reference(made.type) if isinstance(made.type, ast.TypeRef) else None
+            return ast.ClassAssignment(made.name, alias=named) if of(named) else made
+        if isinstance(made, ast.ClassAssignment):
+            if isinstance(made.alias, str) and of(made.alias) is False:
+                return ast.TypeAssignment(made.name, ast.type_called(made.alias))
+            fields = tuple(f if of(f.governor) is not False else _of_a_type(f) for f in made.fields)
+            return made if fields == made.fields else replace(made, fields=fields)
+        if isinstance(made, (ast.ObjectAssignment, ast.ObjectSetAssignment)):
+            if of(made.object_class) is False:
+                return _made_of_a_type(made)
+        return made
+
+    def _makes_a_class(self, ref: ast.ParameterizedRef) -> bool:
+        """Whether the parameterized assignment `ref` names defines a class, or names one that does."""
+        at, seen = self, set()
+        while (id(at), _reference(ref)) not in seen:
+            seen.add((id(at), _reference(ref)))
+            found = None
+            with contextlib.suppress(Asn1SemanticError):  # a name of two things, as in `_is_class`
+                found = at._parameterized(_reference(ref))
+            if found is None:
+                return False
+            template, at = found
+            if isinstance(template.body, ast.ClassAssignment):
+                return True
+            ref = getattr(template.body, "type", None)
+            if isinstance(ref, ast.TypeRef) and _reference(ref) not in template.params:
+                return at._is_class(_reference(ref)) is True
+            if not isinstance(ref, ast.ParameterizedRef):
+                return False
+        return False
+
+    def _is_class(self, name: str) -> bool | None:
+        """Whether `name` denotes a class here, or a type; None where nothing at hand says, as of a name
+        that is only another one for itself. It is asked once of each name on the way."""
+        at, through, says = self, [], None
+        while name not in at._class_names:
+            at._class_names[name] = None
+            through.append((at, name))
+            made, owner = at.classes.get(name) or at.assignments.get(name), at
+            if made is None:
+                with contextlib.suppress(
+                    Asn1SemanticError
+                ):  # a name of two things, which its use refuses
+                    found = at._elsewhere(name, (ast.ClassAssignment, ast.TypeAssignment))
+                    made, owner = found or (None, at)
+            if made is None:
+                says = True if name in PREDEFINED_CLASS_DEFINITIONS else None
+                break
+            a_class = isinstance(made, ast.ClassAssignment)
+            if isinstance(made, ast.TypeAssignment):
+                made = made.type
+            another = made.alias if a_class else None
+            if isinstance(made, ast.TypeRef):
+                another = _reference(made)
+            elif isinstance(made, ast.ParameterizedRef):
+                a_class = owner._makes_a_class(made)
+            if not isinstance(another, str) or any(c.islower() for c in another.rpartition(".")[2]):
+                says = a_class
+                break
+            at, name = owner, another
+        else:
+            says = at._class_names[name]
+        for each, name in through:
+            each._class_names[name] = says
+        return says
 
     # --- entry point ------------------------------------------------------------------
 
     def run(self) -> LoweredModule:
+        """The module lowered. What is wrong in it may be come upon in lowering a module it imports from,
+        and is this one's own refusal still."""
+        try:
+            return self._lowered()
+        except SiblingRefused as exc:
+            if exc.key != self.key:
+                raise
+            raise exc.cause from None
+
+    def _lowered(self) -> LoweredModule:
+        for name in self.node.exports or ():
+            listed = [
+                item.module for item in self.node.imports for each in item.symbols if each == name
+            ]
+            made = len(listed) + (_assigned(self.node, name, object) is not None)
+            if made != 1:
+                raise Asn1SemanticError(
+                    f"module {self.node.name}: EXPORTS lists {name!a}, which the module "
+                    f"{'assigns or imports more than once' if made else 'neither assigns nor imports'} "
+                    f"(X.680 13.13 a)"
+                )
+        self._hold_symbols()
+        for template in self.parameterized.values():
+            self._hold_template(template)
         for name in self.assignments:
             self._type_by_name(name)
         self._finish(self.node.name)
-        oid = self._oid(self.node.oid) if self.node.oid else ()
+        for name, assignment in self.node.value_assignments().items():
+            self._assigned_value(assignment)  # one no type uses is held to its type too
+        self._hold_objects()
+        self._finish(self.node.name)
+        label = f"module {self.node.name}"
+        oid = self._oid(self.node.oid, label, definitive=True) if self.node.oid else ()
         module = Module(self.node.name, oid, dict(self.types))
         return LoweredModule(
             module,
             self.node.tag_default,
-            self.enumerations,
             self.node,
             dict(self.assigned_tags),
             dict(self.imported),
         )
 
+    def _hold_symbols(self) -> None:
+        """X.683 9.1: what EXPORTS or IMPORTS writes `Name {}` is what a parameterized assignment
+        defines, where the module that makes it is at hand."""
+        listed = [("EXPORTS", name, self._any(name)) for name in self.node.exported_templates]
+        for item in self.node.imports:
+            for name in item.templates:
+                listed.append(("IMPORTS", name, self._offered(item.module, name, object)))
+        for clause, name, found in listed:
+            if found is not None and not isinstance(found[0], ast.ParameterizedAssignment):
+                raise Asn1SemanticError(
+                    f"module {self.node.name}: {clause} lists {name} {{}}, which is no parameterized "
+                    f"assignment (X.683 9.1)"
+                )
+
+    def _any(self, name: str):
+        """The assignment `name` denotes here, whatever its kind, with its module's lowerer."""
+        made = _assigned(self.node, name, object)
+        return (made, self) if made is not None else self._elsewhere(name, object)
+
     def _finish(self, module: str) -> None:
-        """What waited for the module to be complete, decided now -- over this lowerer and the
-        lowerers of imported modules whose templates it instantiated (§9.8), each check over
-        all of them before the next:
+        """What waited for the module to be complete: the associated tables its types hold, whose own
+        types may be any of the module's (`_use`), and then, over this lowerer and the lowerers of
+        imported modules whose templates it instantiated (§9.8), each check over all of them before
+        the next:
 
           * every recursive reference names a type: `A ::= B` with `B ::= A` passes through
             no constructor, so it names no type at all and has no value to encode;
+          * no constraint was written on one of them, whose type was not there to read it on;
           * a tag decided over a reference before its type existed agrees with the type built
             (§31.2.7), so a definition the syntax was misread from is refused, never encoded;
-          * X.680 §29.3 for every CHOICE whose alternatives' tags needed a type still being
-            built when the CHOICE was."""
+          * the distinct tags of every SEQUENCE, SET and CHOICE that holds one still being built
+            when it was (X.680 §25.6, §27.3, §29.3)."""
+        self._complete_tables()
         lowerers: list[Lowerer] = []
         pending = [self]
         while pending:
@@ -274,6 +660,8 @@ class Lowerer:
                     f"through a SEQUENCE, SET, CHOICE, SEQUENCE OF or SET OF, or it names no "
                     f"type"
                 ) from None
+        for message in (m for lowerer in lowerers for m in lowerer._unapplied):
+            raise Asn1SemanticError(message)
         for reference, decided in (d for lowerer in lowerers for d in lowerer._decided_early):
             if _refusing(lambda reference=reference: _needs_explicit_tag(reference)) != decided:
                 raise Asn1SemanticError(
@@ -282,48 +670,138 @@ class Lowerer:
                     f"built, and the type built disagrees (X.680 31.2.7); tag the reference "
                     f"EXPLICITly"
                 )
-        for kind in (c for lowerer in lowerers for c in lowerer._deferred_choices):
+        for kind in (c for lowerer in lowerers for c in lowerer._deferred_tags):
             try:
                 kind.check_tags()
             except Asn1Error as exc:
                 raise Asn1SemanticError(f"module {module}: {exc}") from None
-            kind.tags_checked = True
+            if isinstance(kind, Choice):
+                kind.tags_checked = True
         for lowerer in lowerers:
             for forward in lowerer._forwards:
-                forward.lowerer = None  # the schema does not keep a lowerer alive
-            lowerer._forwards, lowerer._decided_early, lowerer._deferred_choices = [], [], []
+                forward.lowerer = forward.definition = None  # the schema keeps no lowerer alive
+            lowerer._forwards, lowerer._decided_early, lowerer._deferred_tags = [], [], []
 
-    def _oid(self, value: ast.OidValue) -> tuple[int, ...]:
-        """X.680 32.3: each component a number, a `name(number)`, an X.660 arc name, or a
-        DefinedValue -- an OBJECT IDENTIFIER value first (`{ id-pkix 1 }`), a RELATIVE-OID
-        value after -- whose arcs it stands for."""
+    def _later(self, what) -> None:
+        """Have `what()` done once the types being built are (`_complete_tables`)."""
+        self._shared.later.append((self, what))
+
+    def _complete_tables(self) -> None:
+        """Do what waited for the types to be built, and what that makes wait, in order. What is refused
+        stays, and is refused of every module that comes to it: its table has not all its types."""
+        while self._shared.later:
+            lowerer, what = self._shared.later[0]
+            with self._asking(lowerer):
+                what()
+            self._shared.later.popleft()
+        _cut_cycles(self._shared)
+
+    @contextlib.contextmanager
+    def _asking(self, owner: "Lowerer"):
+        """While `owner` reads what its module says: what it refuses is that module's refusal, whichever
+        module's lowering came to it, and stays the first one's it is laid to (`SiblingRefused`)."""
+        try:
+            yield
+        except (SiblingRefused, _NotAtHand):
+            raise
+        except (Asn1SemanticError, Asn1SyntaxError) as exc:
+            if owner.lowered_for is self.lowered_for:
+                raise
+            raise SiblingRefused(owner.lowered_for, exc) from exc
+
+    def _held_tags(self, built):
+        """`built`, a SEQUENCE or SET, once the tags of its components are known to be distinct."""
+        try:
+            built.check_tags()
+        except IncompleteReference:
+            self._deferred_tags.append(built)  # decided once the module is complete
+        except Asn1Error as exc:
+            raise Asn1SemanticError(str(exc)) from None
+        return built
+
+    def _oid(
+        self, value: ast.OidValue, label: str, *, relative: bool = False, definitive: bool = False
+    ) -> tuple[int, ...]:
+        """The arcs an object identifier value lists (X.680 32.3), or a RELATIVE-OID one (33.3). Each
+        is a number, `name(number)`, a name X.660 gives an arc from where the value has come to --
+        which wins over a value of that name (32.8), and which a RELATIVE-OID value has no use for --
+        or a DefinedValue: an INTEGER's one arc, or all of an OBJECT IDENTIFIER value's at the start
+        (32.5) and of a RELATIVE-OID value's from the second arc on (32.6). A module's own object
+        identifier (`definitive`) names no defined value (13.8)."""
         arcs: list[int] = []
-        for arc in value.arcs:
-            if arc.number is None:
-                defined = self._defined_value(arc.name)
-                if defined is not _MISSING:
-                    from bcir.asn1.codec import Oid, RelativeOid
-
-                    # X.680 32.3: an OBJECT IDENTIFIER value first, a RELATIVE-OID value after. `int(a)` over
-                    # whatever the name denoted took a SEQUENCE OF INTEGER value, or a string of digits, as arcs.
-                    if not isinstance(defined, (Oid, RelativeOid)):
-                        raise Asn1SemanticError(
-                            f"module {self.node.name}: object identifier component "
-                            f"{arc.name!r} is a value, but not an object identifier (X.680 32.3)"
-                        )
-                    arcs.extend(defined)
-                    continue
-                number = _WELL_KNOWN_ARCS.get(arc.name)
-                if number is None:
-                    raise Asn1SemanticError(
-                        f"module {self.node.name}: object identifier arc {arc.name!r} "
-                        f"has no number and is not a well-known arc name; write it as "
-                        f"{arc.name}(n)"
-                    )
-                arcs.append(number)
+        for at, arc in enumerate(value.arcs):
+            name, instance = arc.name, None
+            if name is None and isinstance(arc.number, ast.ParameterizedRef):
+                instance = arc.number  # of any of the three types a component may be a value of
+                name = _reference(instance)
+            elif arc.number is not None:
+                arcs.append(self._number(arc.number, label, "32.4"))
+                continue
+            known = None if relative else _ARC_NAMES.get(tuple(arcs), {}).get(name)
+            if known is not None and instance is None:
+                arcs.append(known)
+                continue
+            if instance is not None:
+                defined = self._value_instance(instance, label)
+            elif arc.bound is not None:
+                defined = self._mapped(arc.bound, f"dummy {name}", None, label)  # X.683 9.7
             else:
-                arcs.append(arc.number)
+                found = None if definitive else self._value_named(name)
+                if found is None:
+                    problem = f"{label}: object identifier arc {name!a} " + (
+                        "names no value"
+                        if "." in name
+                        else f"has no number and is not a well-known arc name; write it as "
+                        f"{name}(n)"
+                    )
+                    raise (
+                        Asn1SemanticError(problem)
+                        if definitive
+                        else self._unknown(name, label, problem)
+                    )
+                defined = self._value_of(found, name)
+            if type(defined) is int:
+                number = instance or ast.RefValue(name, arc.bound)
+                arcs.append(self._number(number, label, "32.4"))
+            elif isinstance(defined, RelativeOid) and (relative or len(arcs) > 1):
+                arcs.extend(defined)
+            elif isinstance(defined, Oid) and not (relative or at):
+                arcs.extend(defined)
+            else:
+                called = next(text for kinds, text in _HELD_AS if isinstance(defined, kinds))
+                raise Asn1SemanticError(
+                    f"{label}: object identifier component {name!a} is {called}, which has no place there "
+                    f"(X.680 {'33.5' if relative else '32.5, 32.6'})"
+                )
+        problem = oid_violation(arcs, relative=relative)
+        if problem:
+            raise Asn1SemanticError(f"{label}: {problem}")
         return tuple(arcs)
+
+    def _number(self, number, label: str, clause: str, signed: bool = False) -> int:
+        """A number as the notation writes it, or the INTEGER value named in its place: the module's
+        value of that name, never the name the type itself gives a number (X.680 19.4, 22.5)."""
+        if isinstance(number, ast.ParameterizedRef):
+            value = self._value_instance(number, label, _INTEGER)
+        elif isinstance(number, ast.RefValue) and number.bound is not None:
+            value = self._mapped(number.bound, f"dummy {number.name}", _INTEGER, label)
+        elif isinstance(number, ast.RefValue):
+            found = self._value_named(number.name)
+            if found is None:
+                raise self._unknown(
+                    number.name,
+                    label,
+                    f"{label}: {number.name!a} stands for a number and names no value (X.680 {clause})",
+                )
+            value = self._value_of(found, number.name, _INTEGER)
+        else:
+            value = number
+        if type(value) is not int or (value < 0 and not signed):
+            raise Asn1SemanticError(
+                f"{label}: {number if isinstance(number, int) else number.name} is no "
+                f"{'' if signed else 'non-negative '}INTEGER value (X.680 {clause})"
+            )
+        return value
 
     # --- types ------------------------------------------------------------------------
 
@@ -336,54 +814,182 @@ class Lowerer:
             found = self._imported_type(name)
             if found is not None:
                 return found
-            raise Asn1SemanticError(
-                f"module {self.node.name}: type {name!r} is referenced but never "
+            source = self._source(name)
+            raise self._unknown(
+                name,
+                f"module {self.node.name}",
+                f"module {self.node.name}: type {name!a} is referenced but never "
                 f"assigned, and no IMPORTS provides it"
+                if source is None
+                else f"module {self.node.name}: type {name!a} is imported from {source}, which "
+                + ("does not offer it" if source in self.imported else "is not available"),
             )
-        self._in_progress.add(name)
-        self._building.append((name, name))
-        # a named type: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it
-        including, self._including = self._including, []
-        try:
+        with self._entering(name, name, self._in_progress):
             built = self._type(self.assignments[name], name)
-        finally:
-            self._in_progress.discard(name)
-            self._building.pop()
-            self._including = including
         self.types[name] = built
         return built
 
-    def _imported_type(self, name: str):
-        """A type this module imports: from the module its IMPORTS names for it, following that
-        module's own imports when it only re-exports the name (X.680 13.13 lets a module export
-        what it imports -- RFC 5912's PKIX1Explicit-2009 passes ORAddress on), then, for a
-        name no IMPORTS lists, from any imported module that defines it."""
-        for item in self.node.imports:
-            if name in item.symbols and item.module in self.imported:
-                found = _exported_type(self.imported[item.module], name, ())
-                if found is not None:
-                    return found
-        for module in self.imported.values():
-            if name in module.types:
-                return module.types[name]
-        return None
+    @contextlib.contextmanager
+    def _entering(self, key: str, name: str, building: set):
+        """While the type `key` stands for, called `name`, is built: a type of its own, so its recursion is a
+        reference to it (`_forward`), and it is inside no body read in place. (A `with` block, for a call
+        that builds it would be one more Python frame at each level of nesting.)"""
+        building.add(key)
+        self._building.append((key, name))
+        try:
+            with self._reading(_NOWHERE):
+                yield
+        finally:
+            building.discard(key)
+            self._building.pop()
 
-    def _forward(self, key: str, registry: dict, name: str) -> _Forward:
+    @contextlib.contextmanager
+    def _reading(self, inside: tuple):
+        """While what is `inside` those bodies is read (`_Shared.inside`)."""
+        outer, self._shared.inside = self._shared.inside, inside
+        try:
+            yield
+        finally:
+            self._shared.inside = outer
+
+    @staticmethod
+    def _step(inside: tuple, body: _Body, held, refusal: str) -> tuple:
+        """`inside`, and in it `held`, which is the notation of `body` or a part of it, unless it is there."""
+        step = (id(body.owner), id(held))
+        if step in inside[0]:
+            raise Asn1SemanticError(refusal)
+        return inside[0] | {step}, body.instances
+
+    def _unknown(self, name: str, where: str, message: str) -> Asn1SemanticError:
+        """The refusal, at `where`, of a reference that nothing answers: `message`, unless the name is a
+        parameterized assignment's and is written as if it were not."""
+        if self._is_template(name):
+            return Asn1SemanticError(
+                f"{where}: {name} is parameterized, and is written without its actual parameters "
+                f"(X.683 9.2)"
+            )
+        return self._unanswered(name, message)
+
+    def _unanswered(self, name: str, message: str) -> Asn1SemanticError:
+        """The refusal of a reference that nothing answers: of its own kind (`_NotAtHand`) where a module
+        IMPORTS takes it from is not there to ask."""
+        module, _dot, plain = name.rpartition(".")
+        asked = [module] if module else _sources(self.node, plain)
+        absent = any(each not in self.imported for each in asked)
+        return (_NotAtHand if absent else Asn1SemanticError)(message)
+
+    # --- names of other modules (X.680 13) -----------------------------------------------
+
+    def _source(self, name: str) -> str | None:
+        """The module IMPORTS lists `name` from, None where it lists it from none. A name two
+        modules' lists share means neither by itself: it is written with its module."""
+        sources = _sources(self.node, name)
+        if len(sources) > 1:
+            raise Asn1SemanticError(
+                f"module {self.node.name}: {name!a} is imported from {' and from '.join(sources)}; "
+                f"write it with its module, as {sources[0]}.{name} (X.680 13)"
+            )
+        return sources[0] if sources else None
+
+    def _named_modules(self) -> list[tuple[str, object]]:
+        """The modules IMPORTS takes something from, in its order: where a name it does not list may
+        still come from. A module it does not mention is out of reach, whatever file it is in."""
+        named = dict.fromkeys(item.module for item in self.node.imports)
+        return [(name, self.imported[name]) for name in named if name in self.imported]
+
+    def _only(self, name: str, found: dict):
+        """The one thing the imported modules assign under `name`, which IMPORTS does not list:
+        `found` by module. Two that differ are not chosen between."""
+        if len(found) > 1:
+            raise Asn1SemanticError(
+                f"module {self.node.name}: {name!a} is not imported, and {' and '.join(found)} "
+                f"each assign one; name its module in IMPORTS"
+            )
+        return next(iter(found.values()), None)
+
+    def _imported_type(self, name: str):
+        """The type `name`, which this module does not assign, denotes: the one its module offers
+        when IMPORTS lists it (`_exported_type`), else the one an imported module assigns
+        (RFC 6960's OCSP-2013-08 uses CRLReason and never imports it). None when there is none."""
+        source = self._source(name)
+        if source is not None:
+            return _exported_type(self.imported.get(source), name)
+        reach = self._named_modules()
+        only = self._only(
+            name, {key: m for key, m in reach if name in m.types and _exports(m, name)}
+        )
+        return None if only is None else only.types[name]
+
+    def _named_type(self, node: ast.TypeRef):
+        """The type a reference denotes, None when its module offers none of that name."""
+        if node.module is None or node.module == self.node.name:
+            return self._type_by_name(node.name)
+        return _exported_type(self.imported.get(node.module), node.name)
+
+    def _imported_assignment(self, name: str, kind):
+        """The assignment of `kind` that `name`, which this module does not assign, denotes, with
+        the lowerer of the module that makes it: from the module IMPORTS lists it from, else from
+        the one imported module that makes one. None when no module does."""
+        source = self._source(name)
+        if source is not None:
+            return self._offered(source, name, kind)
+        found = {}
+        for module_name, imported in self._named_modules():
+            made = _assigned(getattr(imported, "node", None), name, kind)
+            if made is not None and _exports(imported, name):
+                found[module_name] = (made, module_name, imported)
+        only = self._only(name, found)
+        return None if only is None else (only[0], self._child(*only[1:]))
+
+    def _offered(self, module_name: str, name: str, kind, via: tuple = ()):
+        """The assignment of `kind` a module offers under `name`, with its lowerer: one it makes, or
+        one it imports from one module, and so passes on (RFC 5912's PKIX1Explicit-2009 passes
+        ORAddress on). `_exported_type` asks the same of a type."""
+        imported = self.imported.get(module_name)
+        inner = getattr(imported, "node", None)
+        if inner is None or id(inner) in via or not _exports(imported, name):
+            return None
+        made = _assigned(inner, name, kind)
+        if made is not None:
+            return made, self._child(module_name, imported)
+        sources = _sources(inner, name)
+        if len(sources) != 1:
+            return None
+        return self._child(module_name, imported)._offered(
+            sources[0], name, kind, via + (id(inner),)
+        )
+
+    def _elsewhere(self, name: str, kind):
+        """`_imported_assignment` for a reference as written: `Module.name` is what that module
+        offers, or this module's own when it names this one."""
+        module_name, dot, plain = name.rpartition(".")
+        if not dot:
+            return self._imported_assignment(name, kind)
+        if module_name != self.node.name:
+            return self._offered(module_name, plain, kind)
+        made = _assigned(self.node, plain, kind)
+        return (made, self) if made is not None else self._imported_assignment(plain, kind)
+
+    def _forward(self, key: str, registry: dict, name: str, definition=None) -> _Forward:
         """A reference to the type or instance `key`, still being built: it closes the
         containment cycle from `key` through everything entered since, back to `key`."""
         keys = [entry[0] for entry in self._building]
         start = keys.index(key) if key in keys else len(keys)
         cycle = tuple(entry[1] for entry in self._building[start:]) + (name,)
-        forward = _Forward(key, registry, name, cycle, self)
+        forward = _Forward(key, registry, name, cycle, self, definition=definition)
         self._forwards.append(forward)
         return forward
 
-    def _type(self, node, label: str) -> Asn1Type:
+    def _type(self, node, label: str, around: _Level | None = None) -> Asn1Type:
+        """The type `node` denotes. `around` is what it is written in, which an at-notation in it counts (X.682
+        10.10): a tag, a constraint and a contents constraint are no level, and what a reference
+        leads to is written elsewhere."""
         if isinstance(node, ast.PreLowered):
             if node.kind != _TYPE:
                 raise Asn1SemanticError(
                     f"{label}: a {node.kind} actual is used where a type is required"
                 )
+            node = self._built_actual(node)
             if node.tag is None:
                 return node.payload
             # A tagged actual standing where no component peels its tag -- the whole body of
@@ -391,26 +997,33 @@ class Lowerer:
             # resolved in the module that wrote it (X.683 9.8).
             cls, number, explicit = node.tag
             return self._with_tag(node.payload, cls, number, explicit)
+        if isinstance(node, ast.DummyType):
+            return self._type(node.actual, label)
         if isinstance(node, ast.TypeRef):
-            if node.module is not None:
-                target = self.imported.get(node.module)
-                if target is None or node.name not in target.types:
-                    raise Asn1SemanticError(
-                        f"{label}: external reference {node.module}.{node.name} is not "
-                        f"available; pass the module in `imports`"
-                    )
-                return target.types[node.name]
-            return self._type_by_name(node.name)
+            found = self._named_type(node)
+            if found is None:
+                hint = "" if node.module in self.imported else "; pass the module in `imports`"
+                what = f"{label}: external reference {_reference(node)} is not available{hint}"
+                raise self._unknown(_reference(node), label, what)
+            return found
 
         if isinstance(node, ast.ParameterizedRef):
             return self._instantiate(node, label)
 
         if isinstance(node, ast.Constrained):
-            built = self._type(node.inner, label)
-            return self._apply_constraints(built, node.constraints, label)
+            node = _with_its_table(node)
+            built = self._type(node.inner, label, around)
+            self._hold_contents(node, built, label)
+            return self._apply_constraints(built, node.constraints, label, around)
 
         if isinstance(node, ast.OpenTypeNode):
-            return self._open_type(node, label)
+            return self._open_type(node, label, around)
+
+        if isinstance(node, ast.ObjectFieldRef):
+            return self._type_from(node, label)
+
+        if isinstance(node, ast.InstanceOf):
+            return self._instance_of(node, label)
 
         if isinstance(node, ast.Builtin):
             return self._builtin(node, label)
@@ -423,40 +1036,125 @@ class Lowerer:
             # and CHOICEs of X.691 §21 / X.696 §18.2. The type model used to carry tags on
             # components only, so a component's own tag over a tagged type, an element's tag
             # and an outermost encode all dropped one (audit 2026-10-06 §4.4).
-            inner, number, mode, cls = _peel_tag(node)
+            inner, number, mode, cls = self._peel(node, label)
             self.assigned_tags[label] = (cls, number, mode)
-            built = self._type(inner, label)
-            return self._with_tag(built, cls, number, self._explicit(mode, built))
+            built = self._type(inner, label, around)
+            return self._with_tag(built, cls, number, self._explicit(mode, built, inner))
 
-        if isinstance(node, ast.SequenceOfType):
-            element = self._type(node.element, f"{label} element")
-            return SequenceOf(element, f"SEQUENCE OF {_render_name(node.element)}")
-
-        if isinstance(node, ast.SetOfType):
-            element = self._type(node.element, f"{label} element")
-            return SetOf(element, f"SET OF {_render_name(node.element)}")
+        if isinstance(node, (ast.SequenceOfType, ast.SetOfType)):
+            of, name = SetOf, "SET OF"
+            if isinstance(node, ast.SequenceOfType):
+                of, name = SequenceOf, "SEQUENCE OF"
+            within = _Level(node, label, {}, None, around)
+            element = self._type(node.element, f"{label} element", within)
+            return of(element, f"{name} {_render_name(node.element)}", **_item_names(node))
 
         if isinstance(node, ast.SequenceType):
-            comps, ext = self._components(node.components, label, of=ast.SequenceType)
-            return Sequence(comps, label, ext)
+            comps, ext, trailing = self._components(node, label, around)
+            return self._held_tags(Sequence(comps, label, ext, trailing=trailing))
 
         if isinstance(node, ast.SetType):
-            comps, ext = self._components(node.components, label, of=ast.SetType)
-            return Set(comps, label, ext)
+            comps, ext, trailing = self._components(node, label, around)
+            return self._held_tags(Set(comps, label, ext, trailing=trailing))
 
         if isinstance(node, ast.SelectionType):
             return self._selection(node, label)
 
         if isinstance(node, ast.ChoiceType):
-            alts, ext = self._components(node.alternatives, label, choice=True)
+            alts, ext, _ = self._components(node, label, around)
             built = _refusing(lambda: Choice(alts, label, ext))
             if not built.tags_checked:  # a recursive alternative: decided once the module is
-                self._deferred_choices.append(built)
+                self._deferred_tags.append(built)
             return built
 
         raise Asn1SemanticError(f"{label}: unsupported type node {type(node).__name__}")
 
-    def _apply_constraints(self, built: Asn1Type, applied, label: str) -> Asn1Type:
+    def _hold_contents(self, node: ast.Constrained, built: Asn1Type, label: str) -> None:
+        """X.682 11.3: a type with a contents constraint has no other constraint, beside it or by the references
+        it is reached through. A table constraint is one of a class's field, not of the type it has."""
+        applied = [c for c in node.constraints if not isinstance(c, ast.TableConstraintNode)]
+        held = getattr(built, "contains", None) or getattr(built, "encoded_by", None)
+        if any(isinstance(c, ast.ContentsConstraintNode) for c in applied):
+            before: list = []
+            self._reads_as(node.inner, frozenset(), True, before)
+            held = held or len(applied) > 1 or before or getattr(built, "constraint", None)
+        if applied and held:
+            raise Asn1SemanticError(
+                f"{label}: a type with a contents constraint has no other constraint, written with it "
+                f"or by a reference (X.682 11.3)"
+            )
+
+    def _hold_parameters(self, node: ast.UserDefinedConstraintNode, label: str) -> None:
+        """X.682 9.3: each parameter of a user-defined constraint is a type, an object set or a class that there
+        is, or a value of its governor, a type, or an object of it, a class."""
+        for parameter in self._reparse(node.raw or "{}", "parameter list", label):
+            governor, held = parameter, None
+            if isinstance(parameter, ast.OpenTypeValue):
+                governor, held = parameter.type, parameter.value
+            cls, built = self._names(governor, node.scope or {}, label)
+            if held is None:
+                continue
+            if isinstance(held, ast.BracedActual):
+                held = replace(held, scope=node.scope)
+            elif node.scope and not (cls is not None and isinstance(held, ast.RefValue)):
+                held = _substitute(held, node.scope)
+            if cls is not None:
+                self._hold_object(held, cls, node.scope or {}, label)
+            elif built is not None:
+                self.value(held, built, label)
+            else:
+                raise Asn1SemanticError(
+                    f"{label}: a value in a user-defined constraint has a type, or a class, before it "
+                    f"(X.682 9.3)"
+                )
+
+    def _hold_object(self, node, cls: _Class, scope: dict, label: str) -> None:
+        """An object after its class in a user-defined constraint (X.682 9.3), as a value is read."""
+        if isinstance(node, ast.RefValue):
+            node = _renamed(node.name, scope, _OBJECT)
+        written = (str, ast.BracedActual, ast.FieldValue, ast.ParameterizedRef)
+        if not isinstance(node, written):
+            raise Asn1SemanticError(
+                f"{label}: an object of {cls.name} follows it in a user-defined constraint (X.682 9.3)"
+            )
+        obj = self._object_of(node, cls, f"{cls.name} object", label)
+        self._later(lambda: self._complete(obj))
+
+    def _names(self, node, scope: dict, label: str) -> tuple[_Class | None, Asn1Type | None]:
+        """What a parameter of a user-defined constraint names, or the governor of one: a class, a type, or
+        neither for an object set."""
+        name = _reference(node) if isinstance(node, (ast.TypeRef, ast.ParameterizedRef)) else ""
+        if isinstance(node, ast.TypeRef) and name in scope:
+            binding = scope[name]
+            if binding.kind == _CLASS:
+                return self._class_of(binding.as_name(name, (_CLASS,)), label), None
+            if binding.kind == _OBJECT_SET:
+                self._object_set(binding.as_name(name, (_OBJECT_SET,)), label)
+                return None, None
+            return None, self._type(ast.DummyType(binding.as_type(name)), label)
+        if isinstance(node, ast.TypeRef):
+            cls = self._class(name)
+            if cls is not None:
+                return cls, None
+            if self._has_objects(name, _OBJECT_SET):
+                self._object_set(name, label)
+                return None, None
+        node = _substitute(node, scope) if scope else node
+        if isinstance(node, ast.ParameterizedRef):
+            kinds = (ast.TypeAssignment, ast.ClassAssignment, ast.ObjectSetAssignment)
+            what = "a type, an object set or a class"
+            template, _, _ = self._instance(node, kinds, what, label)
+            if isinstance(template.body, ast.ClassAssignment):
+                return self._class_instance(node, label, ()), None
+            if isinstance(template.body, ast.ObjectSetAssignment):
+                held = self._object_instance(node, label)
+                self._later(lambda: [self._complete(obj) for obj in _objects_in(held)])
+                return None, None
+        return None, self._type(node, label)
+
+    def _apply_constraints(
+        self, built: Asn1Type, applied, label: str, around: _Level | None = None
+    ) -> Asn1Type:
         """Attach a constraint to the type it constrains.
 
         Only the types whose ENCODING depends on a constraint carry one: an integer or a
@@ -465,23 +1163,50 @@ class Lowerer:
         encoding decision for it to inform -- and it is still checked for satisfiability
         first, so an empty value set is not silently discarded along with it.
         """
-        from bcir.asn1.constraints import Intersection, require_satisfiable
+        from bcir.asn1.constraints import component_lists_only
 
+        built = self._followed(built)
         # X.682 §11 CONTAINING / ENCODED BY and §9 CONSTRAINED BY are not element set specs
         # and never reach the value-set machinery: §11 says what the contents octets ARE,
-        # and §9 is explicitly "a special form of ASN.1 comment" (§9 NOTE 1). Both are split
-        # off here so `Intersection` is only ever handed real element set specs.
+        # and §9 is explicitly "a special form of ASN.1 comment" (§9 NOTE 1). Nor does a table
+        # constraint, which is the field's (`_open_type`). Each keeps its place in the series as
+        # None, since a constraint no encoding sees still ends the extensibility of the ones
+        # before it (X.691 §10.3.20).
+        applied = [self._set_written(c, label) for c in applied]
+        for constraint in applied:
+            if isinstance(constraint, ast.UserDefinedConstraintNode):
+                self._hold_parameters(constraint, label)
         contents = [c for c in applied if isinstance(c, ast.ContentsConstraintNode)]
+        identified = pdv_name(built)
+        if identified in ("EMBEDDED PDV", "CHARACTER STRING") and any(
+            not isinstance(c, ast.UserDefinedConstraintNode) for c in applied
+        ):
+            raise Asn1SemanticError(
+                f"{label}: a constraint on {identified} can fix its identification, and PER then "
+                f"encodes the data value alone (X.691 10.3.15, 28.1, 31.1); this compiler does "
+                f"not read one"
+            )
+        # A component list on any type but REAL says nothing about an encoding, and REAL's are read.
+        real = _universal_of(built) == Universal.REAL
+        for constraint in applied:
+            if component_lists_only(constraint) and not (real or isinstance(built, Reference)):
+                _held_constraint(constraint, built, label)
+        unseen = (
+            ast.ContentsConstraintNode,
+            ast.UserDefinedConstraintNode,
+            ast.TableConstraintNode,
+        )
         applied = [
-            c
+            None if isinstance(c, unseen) else c
             for c in applied
-            if not isinstance(c, (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode))
+            if real or not component_lists_only(c)
         ]
         if contents:
             spec = contents[0]
-            if not isinstance(built, Primitive) or built.universal not in (
-                Universal.OCTET_STRING,
-                Universal.BIT_STRING,
+            if (
+                not isinstance(built, Primitive)
+                or built.universal not in (Universal.OCTET_STRING, Universal.BIT_STRING)
+                or built.named_bits
             ):
                 raise Asn1SemanticError(
                     f"{label}: a contents constraint applies only to OCTET STRING and to "
@@ -490,7 +1215,7 @@ class Lowerer:
             built = replace(
                 built,
                 contains=(
-                    self._type(spec.contained, f"{label} CONTAINING")
+                    self._type(spec.contained, f"{label} CONTAINING", around)
                     if spec.contained is not None
                     else None
                 ),
@@ -498,9 +1223,29 @@ class Lowerer:
             )
         if not applied:
             return built
-        applied = [self._resolve_constraint(c, built, label) for c in applied]
-        combined = applied[0] if len(applied) == 1 else Intersection(tuple(applied))
+        unread = next((c for c in applied if c is not None), None)
+        if unread is not None and isinstance(built, Reference):
+            # Refused once the module is complete (`_finish`): a type that names only itself is that
+            # before it is a type this constraint cannot be read on.
+            self._unapplied.append(
+                f"{label}: constraint {unread} is applied to {built.name}, a type that contains "
+                f"itself and is still being built here; write it where {built.name} is defined"
+            )
+            return built
+        combined = self._combined(built, applied, label)
+        if isinstance(built, (Primitive, SequenceOf, SetOf)):
+            return replace(built, constraint=combined)
+        return built
+
+    def _combined(self, built: Asn1Type, applied, label: str):
+        """The one constraint that `applied`, each after the other, and the one `built` has make."""
+        from bcir.asn1.constraints import require_satisfiable, serial
+
         inner = getattr(built, "constraint", None)
+        characters = None
+        if isinstance(built, Primitive) and is_restricted_string(built.universal):
+            characters = int(built.universal)
+        combined = serial(self._read_constraints(built, applied, label))
         if inner is not None:
             # SERIAL APPLICATION (X.680 §50.11, X.691 §10.3.20/§10.3.21). `NameString
             # (SIZE(1))` constrains a type that is ALREADY constrained, and the effective
@@ -513,134 +1258,1159 @@ class Lowerer:
             # §50.11 also DROPS the parent's extension marker: the serially applied
             # constraint behaves "as if the constraint had been applied to the parent type
             # without its extension marker". So the parent is stripped before intersecting,
-            # and the result is extensible only if the OUTER constraint says so.
-            from bcir.asn1.constraints import without_extension
+            # and the result is extensible only if the OUTER constraint says so. The same holds
+            # of two constraints written one after the other on one type, which `serial` applies
+            # above: `(SIZE (1..10, ...)) (FROM ("A".."D"))` kept its bit (X.691 B.3, A14).
+            combined = serial((inner, combined))
+        _refusing(lambda: require_satisfiable(combined, label, characters))
+        return combined
 
-            combined = Intersection((without_extension(inner), combined))
-        _refusing(lambda: require_satisfiable(combined, label))
-        if isinstance(built, (Primitive, SequenceOf, SetOf)):
-            return replace(built, constraint=combined)
-        return built
+    def _read_constraints(self, built: Asn1Type, applied, label: str) -> list:
+        """Each of the constraints `applied` to `built` one after another, None for one that holds no
+        values, with its names and contained subtypes replaced by what they stand for and every value
+        it writes one that the type has."""
+        from bcir.asn1.constraints import closed_ends, outside_root, serial
 
-    def _resolve_constraint(self, constraint, built: Asn1Type, label: str):
+        inner = getattr(built, "constraint", None)
+        universal = _universal_of(built)
+        ended = universal == Universal.REAL or (universal and is_restricted_string(universal))
+        resolved = []
+        for constraint in applied:
+            if constraint is not None:
+                before = serial([inner, *resolved, None])
+                # The parent type holds what the constraint itself writes. A contained subtype may be
+                # wider than its parent, and then contributes the values the two share (X.680 51.3).
+                read = self._written_constraint(constraint, built, before, label)
+                read = self._resolve_constraint(read, built, label, parent=before)
+                constraint = _refusing(
+                    lambda c=read, parent=before: closed_ends(
+                        c, parent, int(universal) if ended else None, label
+                    )
+                )
+            resolved.append(constraint)
+        if universal == Universal.INTEGER:
+            for index, constraint in enumerate(applied):
+                parent = serial([inner, *resolved[:index], None])
+                if parent is None or constraint is None:
+                    continue
+                written = self._resolve_constraint(constraint, built, label, contained=False)
+                named = outside_root(parent, written)
+                if named:
+                    raise Asn1SemanticError(
+                        f"{label}: constraint {written} names {named[0]}, which the type it is "
+                        f"applied to does not have in its extension root (X.680 50.11; X.691 B.3)"
+                    )
+        return resolved
+
+    def _written_constraint(self, constraint, built: Asn1Type, before, label: str):
+        """`constraint`, applied to `built` after what `before` says of it, with each name of a value in it
+        replaced by that value, one of the type's. A contained subtype stays the name it is."""
+        if _universal_of(built) == Universal.REAL:
+            constraint = self._real_constraint(constraint, built, before, label)
+        read = self._resolve_constraint(constraint, built, label, contained=False)
+        return _held_constraint(read, built, label)
+
+    def _real_constraint(self, constraint, built: Asn1Type, before, label: str):
+        """`constraint` of a REAL with the elements read that the parser kept as text, not knowing the
+        type: its component lists, and the values and ranges only a REAL has. A number is a REAL
+        value here, base 2 where `before`, the constraint so far, leaves no other (X.680 21.8)."""
+        governor = replace(built, constraint=before)
+
+        def value(node, scope=None):
+            if isinstance(node, int) and not isinstance(node, bool):
+                node = ast.IntValue(node)
+            if not isinstance(node, (*ast.VALUES, ast.ParameterizedRef)):
+                return node  # MIN or MAX, a name, or a value of another type
+            return self.value(_substitute(node, scope) if scope else node, governor, label)
+
+        def go(node, scope=None):
+            if isinstance(node, _constraints.Unmodelled):
+                if node.text.startswith("WITH COMPONENTS "):
+                    return self._real_components(node, label)
+                if node.text.startswith(("WITH ", "PATTERN ", "SETTINGS ")):
+                    return node  # no element of a REAL: `_held_constraint` refuses it
+                return go(self._reparse(node.text, "REAL value or range", label), node.scope)
+            if isinstance(node, _constraints.SingleValue):
+                return _constraints.SingleValue(value(node.value, scope))
+            if isinstance(node, _constraints.ValueRange):
+                low, high = value(node.lower, scope), value(node.upper, scope)
+                return replace(node, lower=low, upper=high)
+            if isinstance(node, (_constraints.Union, _constraints.Intersection)):
+                return type(node)(tuple(map(go, node.parts)))
+            if isinstance(node, _constraints.Extensible):
+                return _constraints.Extensible(
+                    go(node.root), None if node.additions is None else go(node.additions)
+                )
+            if isinstance(node, _constraints.Except):
+                return _constraints.Except(
+                    None if node.base is None else go(node.base), go(node.excluded)
+                )
+            return node
+
+        return go(constraint)
+
+    def _real_components(self, node, label: str) -> _constraints.RealComponents:
+        """X.680 51.8's inner type constraint on REAL's associated type (21.5), kept as the text of
+        `node`: its components in order, each at most once, none of them OPTIONAL, and each
+        constraint one of an INTEGER."""
+        partial, written = self._reparse(node.text, "component list", label)
+        held, left = [], list(_REAL_PARTS)
+        for name, constraint, present in written:
+            if name not in left:
+                known = name in _REAL_PARTS
+                why = "once each, in that order (X.680 51.8.6)" if known else "and no other (21.5)"
+                raise Asn1SemanticError(
+                    f"{label}: {name!a} in a REAL's WITH COMPONENTS: it has the components mantissa, "
+                    f"base and exponent, {why}"
+                )
+            del left[: left.index(name) + 1]
+            if present:
+                raise Asn1SemanticError(
+                    f"{label}: {present} constrains a component marked OPTIONAL (X.680 51.8.10.1), and "
+                    f"a REAL's {name} is not"
+                )
+            if isinstance(constraint, ast.ContentsConstraintNode):
+                raise Asn1SemanticError(
+                    f"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING "
+                    f"without a NamedBitList (X.682 11.3), not to a REAL's {name}"
+                )
+            where, kind = f"{label}.{name}", _REAL_PARTS[name]
+            if node.scope:
+                constraint = _substitute_constraint(constraint, node.scope)
+            if isinstance(constraint, ast.UserDefinedConstraintNode):
+                self._hold_parameters(constraint, where)
+                constraint = None
+            if constraint is None:
+                held.append((name, None))
+                continue
+            read = self._read_constraints(kind, [constraint], where)[0]
+            whole = _constraints.serial([kind.constraint, read])
+            _refusing(lambda c=whole, at=where: _constraints.require_satisfiable(c, at))
+            held.append((name, read))
+        return _constraints.RealComponents(tuple(held), partial)
+
+    def _resolve_constraint(
+        self, constraint, built: Asn1Type, label: str, contained: bool = True, parent=None
+    ):
         """Resolve every name a subtype constraint mentions (X.680 §51).
 
         A value reference becomes the value it names -- a value of this module, of a module it
         imports, or an item of the constrained type -- and a contained subtype becomes its
         type's own constraint. A name that resolves to nothing is a refusal: the constraint is
         never attached with one left in it, because under PER and OER dropping it changes the
-        octets (`constraints.require_satisfiable` refuses any that survives)."""
+        octets (`constraints.require_satisfiable` refuses any that survives). Without `contained`,
+        a contained subtype stays the name it is, for a reader of what the constraint writes. With it,
+        one that has no value of the type `parent` leaves is refused (§C.6.2)."""
         if not isinstance(constraint, _constraints.Constraint) or not _constraints.references(
             constraint
         ):
             return constraint
 
         def value_of(reference, context):
-            return self._constraint_value(reference.name, context, built, label)
+            return self._constraint_value(reference, context, built, label)
+
+        characters = None
+        if isinstance(built, Primitive) and is_restricted_string(built.universal):
+            characters = int(built.universal)
 
         def subtype_of(reference, context):
-            return self._contained_subtype(reference.name, context, built, label)
+            shared = self._contained_subtype(reference, context, built, label)
+            there = _constraints.PermittedAlphabet(shared) if context == "alphabet" else shared
+            governing = _constraints.ValueRange(0, None) if context == "size" else parent
+            if _constraints.is_unsatisfiable(_constraints.serial([governing, there]), characters):
+                raise Asn1SemanticError(
+                    f"{label}: contained subtype {reference.name} shares no value with the type "
+                    f"that governs it (X.680 C.6.2)"
+                )
+            return shared
 
-        return _constraints.resolve_references(constraint, value_of, subtype_of)
+        return _constraints.resolve_references(
+            constraint, value_of, subtype_of if contained else None
+        )
 
-    def _constraint_value(self, name: str, context: str, built: Asn1Type, label: str):
-        governor = _INTEGER if context == "size" else built
-        value = self._named_value(name, governor, label, what="the constraint names")
+    def _constraint_value(self, reference, context: str, built: Asn1Type, label: str):
+        name, governor = reference.name, _INTEGER if context == "size" else built
+        dummy = (reference.scope or {}).get(name)
+        if dummy is not None:
+            value = self.value(ast.RefValue(name, dummy.as_named()), governor, label)
+        elif "&" in name or "{" in name:  # from an object (X.681 15), or with actual parameters
+            value = self.value(
+                self._reparse(name, "value", label, reference.scope), governor, label
+            )
+        else:
+            value = self._named_value(name, governor, label, what="the constraint names")
         if context == "size":
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise Asn1SemanticError(
-                    f"{label}: SIZE bound {name!r} is {value!r}, not a non-negative integer "
+                    f"{label}: SIZE bound {name!a} is {_constraints.shown(value)}, not a non-negative integer "
                     f"(X.680 51.5)"
                 )
         elif context == "alphabet":
             if not isinstance(value, str):
                 raise Asn1SemanticError(
-                    f"{label}: FROM bound {name!r} is not a character string (X.680 51.7)"
+                    f"{label}: FROM bound {name!a} is not a character string (X.680 51.7)"
                 )
         elif isinstance(built, Primitive) and built.universal == Universal.INTEGER:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise Asn1SemanticError(
-                    f"{label}: value bound {name!r} is {value!r}, not an INTEGER value (X.680 51.4)"
+                    f"{label}: value bound {name!a} is {_constraints.shown(value)}, not an INTEGER value "
+                    f"(X.680 51.4)"
                 )
         return value
 
-    def _contained_subtype(self, name: str, context: str, built: Asn1Type, label: str):
-        """§51.3: the element is every value of the named type -- its constraint, or MIN..MAX."""
-        target = self._type_by_name(name)
+    def _contained_subtype(self, reference, context: str, built: Asn1Type, label: str):
+        """§51.3: the element is every value of the type `name` names or writes that the type
+        constrained has too -- its constraint, or MIN..MAX, and between two string types the
+        characters they share (`constraints.contained_characters`).
+
+        Of an extensible type, every value of its extension root: the type being defined inherits
+        neither the marker nor the additions (§52.4), and is extensible only by a marker of its
+        own. After `A ::= INTEGER (0..10, ..., 12)`, `INTEGER (A)` is `0..10` and takes no
+        extension bit, and `INTEGER (A, ...)` takes one. On an open type it is §51.6's
+        TypeConstraint, which says what the octets hold and changes none.
+
+        A value set taken from objects, `INTEGER (Set.&id)`, is that field's type under a table
+        constraint (X.681 15.8), which no encoding rule sees and a checker of values does."""
+        name = reference.name
+        target = self._type(self._contained_type(reference, label), f"{label}.contained")
+        if isinstance(built, OpenType):
+            return _constraints.ValueRange(None, None)
         if isinstance(target, Reference):
             if not target.ready():
                 raise Asn1SemanticError(
                     f"{label}: {name} is used as a contained subtype of itself (X.680 51.3)"
                 )
             target = _refusing(lambda: resolve(target))
-        if (
-            context == "value"
-            and isinstance(built, Primitive)
-            and isinstance(target, Primitive)
-            and built.universal != target.universal
+        everything = _constraints.ValueRange(None, None)
+        parent, parts = _INTEGER if context == "size" else built, []
+        if not isinstance(parent, Reference) and (
+            type(parent) is not type(target)
+            or (isinstance(parent, Primitive) and parent.universal != target.universal)
         ):
-            raise Asn1SemanticError(
-                f"{label}: contained subtype {name} is a {target.name}, not a subtype of "
-                f"{built.name} (X.680 51.3.1)"
-            )
-        constraint = getattr(target, "constraint", None)
-        if constraint is None:
-            return _constraints.ValueRange(None, None)
-        if context == "alphabet":
-            if isinstance(constraint, _constraints.PermittedAlphabet):
-                return constraint.inner
-            raise Asn1SemanticError(
-                f"{label}: contained subtype {name} inside FROM states no permitted alphabet"
-            )
-        return constraint
-
-    def _open_type(self, node: ast.OpenTypeNode, label: str) -> Asn1Type:
-        """Resolve `ANY [DEFINED BY x]` and `CLASS.&field` (X.681 §14/§15).
-
-        A `CLASS.&Type` reference is genuinely open. A `CLASS.&id` reference is NOT: the
-        class declared a type for that value field, so lowering it to an open type would
-        throw away information the module supplied and turn a checkable OBJECT IDENTIFIER
-        into opaque octets.
-        """
-        if node.object_class is not None:
-            declared = self._class(node.object_class)
-            if declared is None:
+            shared = None
+            if all(
+                isinstance(t, Primitive) and is_restricted_string(t.universal)
+                for t in (parent, target)
+            ):
+                shared = _constraints.contained_characters(parent.universal, target.universal)
+            if shared is None:
                 raise Asn1SemanticError(
-                    f"{label}: information object class {node.object_class!r} is "
-                    f"referenced but never defined in this module"
+                    f"{label}: contained subtype {name} is of type {target.name}, not a subtype of "
+                    f"{parent.name} (X.680 51.3)"
                 )
-            for field in declared.fields:
-                if field.name != node.field:
+            if shared != everything:
+                parts.append(
+                    shared if context == "alphabet" else _constraints.PermittedAlphabet(shared)
+                )
+        constraint = getattr(target, "constraint", None)
+        if constraint is not None:
+            constraint = _constraints.without_extension(constraint)
+            if context == "alphabet" and isinstance(constraint, _constraints.PermittedAlphabet):
+                constraint = constraint.inner  # its values' characters, as FROM itself reads them
+            parts.append(constraint)
+        column = getattr(target, "table_values", None)
+        if column is not None:
+            if context != "value":
+                raise Asn1SemanticError(
+                    f"{label}: {name} takes its values from objects, and this compiler does not read "
+                    f"a {'SIZE' if context == 'size' else 'FROM'} that does"
+                )
+            parts.append(_constraints.FromObjects(name, None, column, target.table_extensible))
+        if not parts:
+            return everything
+        return parts[0] if len(parts) == 1 else _constraints.Intersection(tuple(parts))
+
+    def _contained_type(self, reference, label: str):
+        """The type a contained subtype names or writes, as a node: what its `scope` has for all of it, a
+        dummy's or one built where it was written, or its text read here."""
+        held = (reference.scope or {}).get(reference.name)
+        if held is not None:
+            return held.as_type(reference.name)
+        return self._reparse(reference.name, "type", label, reference.scope)
+
+    # --- information object classes (X.681 9, 10) --------------------------------------------
+    #
+    # A class, an object and an object set are each read once, when something first names them, by the
+    # lowerer of the module that defines them, and those no type uses before the module is done.
+
+    def _class(self, name: str, _via: tuple = ()) -> _Class | None:
+        """The class `name` denotes here, None for none: one this module or an imported one defines,
+        under any name either has for it (X.681 8.2, 9.2), or one of X.681's own (8.4)."""
+        cls = self._read_classes.get(name)
+        if cls is not None:
+            return cls
+        step = (id(self), name)
+        if step in _via:
+            names = [each for each, _ in itertools.groupby(said for _, said in (*_via, step))]
+            raise Asn1SemanticError(
+                f"class {name} is defined in terms of itself: {' -> '.join(names)}"
+            )
+        made, owner = self.classes.get(name), self
+        if made is None:
+            made, owner = self._elsewhere(name, ast.ClassAssignment) or (None, self)
+        if made is None:
+            made = predefined_classes().get(name)
+            return None if made is None else self._defined_class(made, name)
+        if owner is not self or made.name != name:
+            with self._asking(owner):
+                cls = owner._class(made.name, (*_via, step))
+        elif made.alias is None:
+            return self._defined_class(made, f"{self._called}.{name}")
+        else:
+            cls = self._class_called(made.alias, name, f"class {name}", (*_via, step))
+        if cls is not None:
+            self._read_classes[name] = cls
+        return cls
+
+    def _class_called(self, other, name: str, label: str, via: tuple) -> _Class | None:
+        """The class `other` names, called `name`: a class's name, or with actual parameters a
+        parameterized one's (X.681 9.2, X.683 9.2)."""
+        if isinstance(other, ast.ParameterizedRef):
+            target = self._class_instance(other, label, via)
+        else:
+            target = self._class(other, via)
+        return None if target is None else replace(target, name=name)
+
+    def _class_instance(self, ref: ast.ParameterizedRef, label: str, via: tuple) -> _Class:
+        """The class a parameterized reference denotes (X.683 9.7), the same one for the same actuals:
+        its fields are those of the template, read where that is."""
+        template, owner, bindings = self._instance(ref, ast.ClassAssignment, "a class", label)
+        name = owner._synthetic(template.name, _instance_key(template, bindings))
+        cls = owner._read_classes.get(name)
+        if cls is None:
+            if len(via) > _MAX_INSTANCE_DEPTH:
+                raise Asn1SemanticError(
+                    f"{label}: {template.name} is {_MAX_INSTANCE_DEPTH} instances deep; an instance "
+                    f"that changes its own actuals has no end (X.683 9.7)"
+                )
+            made = _substitute(template.body, bindings)
+            if made.alias is None:
+                identity = f"{owner._called}.{template.name}#{name.rpartition('-')[2]}"
+                return owner._defined_class(made, identity, name)
+            step = (id(owner), name)
+            cls = owner._class_called(made.alias, template.name, label, (*via, step))
+            if cls is None:
+                raise owner._unknown(
+                    made.alias, label, f"{label}: {made.alias!a} is no class (X.681 9.2)"
+                )
+            owner._read_classes[name] = cls
+        return cls
+
+    def _class_of(self, name: str, label: str) -> _Class:
+        cls = self._class(name)
+        if cls is None:
+            raise self._unknown(
+                name,
+                label,
+                f"{label}: information object class {name!a} is referenced but never defined in "
+                f"this module",
+            )
+        return cls
+
+    def _defined_class(
+        self, made: ast.ClassAssignment, identity: str, known: str | None = None
+    ) -> _Class:
+        """The class an ObjectClassDefn defines (X.681 9.3), `known` here by its name or, an instance
+        of a parameterized one, by another."""
+        known = known or made.name
+        fields = {f.name: f for f in made.fields}
+        if len(fields) < len(made.fields):
+            names = [f.name for f in made.fields]
+            twice = next(name for name in names if names.count(name) > 1)
+            raise Asn1SemanticError(f"class {made.name} has two fields {twice} (X.681 9.13)")
+        cls = _Class(made.name, fields, grouped(made.with_syntax), self, identity)
+        self._read_classes[known] = cls  # a field may be of objects of the class itself (9.11)
+        try:
+            for f in made.fields:
+                with contextlib.suppress(_NotAtHand):  # which the objects with that field mind
+                    if f.governor is not None:
+                        _governor_class(cls, f)
+                    elif f.type_field is not None:
+                        _hold_type_field(cls, f)
+            _hold_finite(cls)
+            problem = violation(cls.fields, cls.syntax) if cls.syntax else None
+            if problem:
+                raise Asn1SemanticError(f"class {made.name}: {problem}")
+        except Asn1SemanticError:
+            del self._read_classes[known]
+            raise
+        return cls
+
+    def _fixed_type(self, cls: _Class, f: ast.ClassField) -> Asn1Type:
+        """The type a value or value set field is given in the class (X.681 9.6, 9.9), built once, by the
+        names of the module that defines the class, and called `CLASS.&field`."""
+        where, home = f"{cls.defined}.{f.name}", cls.home
+        built = cls.types.get(where)
+        if built is None:
+            if where in cls.building:
+                return home._forward(where, cls.types, where, f.type)
+            with self._asking(home), home._entering(where, where, cls.building):
+                built = home._type(f.type, where)
+            if not isinstance(built, _Forward):
+                cls.types[where] = built
+        return built
+
+    def _hold_class(self, name: str) -> None:
+        """The class this module defines as `name`, with what only its objects would read: the types
+        of its fields, and their defaults (X.681 9.5 to 9.12)."""
+        cls, made = self._class(name), self.classes[name]
+        if any(c.islower() for c in name):
+            raise Asn1SemanticError(
+                f"class {name}: a class's name has no lower-case letter (X.681 7.1)"
+            )
+        if cls is None:
+            raise self._unknown(
+                made.alias,
+                f"class {name}",
+                f"class {name}: {made.alias!a} is no information object class (X.681 9.2)",
+            )
+        for f in made.fields:
+            where = f"{name}.{f.name}"
+            if f.type is not None and _has_field_type(self._fixed_type(cls, f)):
+                raise Asn1SemanticError(
+                    f"class {name}: the type of {f.name} holds the open type of a class's field "
+                    f"(X.681 14.2 a)"
+                )
+            if not f.has_default:
+                continue
+            if f.kind == "type":
+                self._type(f.default, where)
+            elif f.type_field is None:
+                self._setting(cls, f, f.default, where)
+            else:  # the DEFAULT is of the one the type field has, in this class or a linked one (9.8 b)
+                holder, named, _ = self._field(cls, f.type_field, where)
+                kind = holder.home._type(named.default, f"{holder.defined}.{named.name}")
+                self._read_as(f, f.default, kind, where)
+
+    def _field(self, cls: _Class, name: str, label: str) -> tuple[_Class, ast.ClassField, bool]:
+        """The field a FieldName reaches from `cls` (X.681 9.14), with the class that has it, and
+        whether an object set field is on the way."""
+        *links, last = name.split(".")
+        sets = False
+        for link in links:
+            f = cls.fields.get(link)
+            if f is None or f.governor is None:
+                raise Asn1SemanticError(
+                    f"{label}: {link} is not an object or object set field of {cls.name} "
+                    f"(X.681 9.14)"
+                )
+            cls, sets = _governor_class(cls, f), sets or f.kind == "object-set"
+        f = cls.fields.get(last)
+        if f is None:
+            raise Asn1SemanticError(f"{label}: {cls.name} has no field {last!a}")
+        return cls, f, sets
+
+    # --- information objects (X.681 11) --------------------------------------------------------
+
+    def _hold_objects(self) -> None:
+        """What the module says of classes, objects and object sets, all of it read: what no type uses
+        is held to X.681 too. What is out of reach is left, as an import no type uses is."""
+        for name in self.classes:
+            with contextlib.suppress(_NotAtHand):
+                self._hold_class(name)
+        pending: list[_Object] = []
+        for name in self.objects:
+            with contextlib.suppress(_NotAtHand):
+                pending.append(self._object(name, name))
+        for name in self.object_sets:
+            with contextlib.suppress(_NotAtHand):
+                pending.extend(self._object_set(name, name).objects)
+        seen: set[int] = set()
+        for obj in pending:  # which grows by the objects each of them is linked to
+            if id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            with contextlib.suppress(_NotAtHand):
+                self._complete(obj)
+            for cell in obj.cells.values():
+                pending.extend(_objects_in(cell))
+
+    def _has_objects(self, name: str, kind: str) -> bool:
+        """Whether `name` denotes an object here, or with `kind` _OBJECT_SET an object set."""
+        read, assigned, node = self._read_objects, self.objects, ast.ObjectAssignment
+        if kind == _OBJECT_SET:
+            read, assigned, node = self._read_sets, self.object_sets, ast.ObjectSetAssignment
+        return name in read or name in assigned or self._elsewhere(name, node) is not None
+
+    @contextlib.contextmanager
+    def _defining(self, key: str, what: str, clause: str, instance: bool = False):
+        """While the object or object set `key` stands for is read, or an `instance` of a parameterized
+        one or of a value: it shall not need itself, nor instances without end."""
+        step, defining = (id(self), key, instance), self._shared.defining
+        if step in defining:
+            raise Asn1SemanticError(f"{what} is defined in terms of itself ({clause})")
+        if instance and sum(1 for *_, made in defining if made) >= _MAX_INSTANCE_DEPTH:
+            raise Asn1SemanticError(
+                f"{what} is {_MAX_INSTANCE_DEPTH} instances deep; an instance that changes its own "
+                f"actuals has no end (X.683 9.7)"
+            )
+        defining.append(step)
+        try:
+            yield
+        finally:
+            defining.pop()
+
+    def _object(self, name: str, label: str) -> _Object:
+        """The information object `name` denotes: one written under that name, or the one that name's
+        assignment refers to (X.681 11.3)."""
+        obj = self._read_objects.get(name)
+        if obj is not None:
+            return obj
+        made, owner = self.objects.get(name), self
+        if made is None:
+            made, owner = self._elsewhere(name, ast.ObjectAssignment) or (None, self)
+        if made is None:
+            raise self._unknown(
+                name, label, f"{label}: {name!a} is not an information object (X.681 15)"
+            )
+        if owner is not self or made.name != name:
+            with self._asking(owner):
+                obj = owner._object(made.name, label)
+        else:
+            with self._defining(name, f"object {name}", "X.681 11.2"):
+                cls = self._class_of(made.object_class, name)
+                obj = self._object_of(made.object, cls, name, name)
+        self._read_objects[name] = obj
+        return obj
+
+    def _object_of(self, node, cls: _Class, name: str, label: str) -> _Object:
+        """The object one of X.681 11.3's notations defines, of the class `cls`; one written in place
+        is called `name`."""
+        if isinstance(node, ast.BracedActual):
+            return self._written_object(node, cls, name, label)
+        held = self._denoted(node, label)
+        if not isinstance(held, _Object):
+            raise Asn1SemanticError(f"{label}: {held.name} is an object set, not an object")
+        return _of_class(held, cls, label, "X.681 11.3")
+
+    def _denoted(self, node, label: str) -> _Object | _Objects:
+        """The object or the object set a notation without braces denotes (X.681 11.3, 12.10)."""
+        if isinstance(node, ast.ParameterizedRef):
+            return self._object_instance(node, label)
+        if isinstance(node, (ast.ObjectFieldRef, ast.FieldValue)):
+            return self._objects_from(node, label)
+        held = self._read_objects.get(node) or self._read_sets.get(node)
+        if held is not None:
+            return held
+        return self._object(node, label) if _names_a_value(node) else self._object_set(node, label)
+
+    def _written_object(
+        self, node: ast.BracedActual, cls: _Class, name: str, label: str
+    ) -> _Object:
+        """An object in braces, in the syntax of its class (X.681 11.4), called `name`. A field the
+        text leaves out has its DEFAULT, if there is one (9.5 to 9.12)."""
+        written = {
+            setting.name: setting.value
+            for setting in self._reparse(node.raw, "object", label, node.scope, cls)
+        }
+        obj = _Object(cls, name)
+        for f in cls.fields.values():
+            if f.name in written:
+                obj.settings[f.name] = (written[f.name], self)
+            elif f.has_default:
+                obj.settings[f.name] = (f.default, cls.home)
+            elif not f.optional:
+                raise Asn1SemanticError(
+                    f"{label}: {f.name} is not set, and every object of {cls.name} has one "
+                    f"(X.681 11.5)"
+                )
+        for f in cls.fields.values():
+            if f.kind == "type" or f.type_field is not None:
+                continue
+            while f.name in obj.settings and f.name not in obj.cells:
+                setting, owner = obj.settings[f.name]
+                try:
+                    cell = owner._setting(cls, f, setting, f"{name}.{f.name}")
+                except _EmptyColumn as problem:
+                    _left_out(obj, f, problem)
                     continue
-                table = self._table_for(node, label)
-                if field.is_type_field:
-                    governing, columns = self._governing(node, declared, label)
-                    return OpenType(
-                        f"{node.object_class}{node.field}",
-                        table=table,
-                        field=node.field,
-                        governing=governing,
-                        governing_fields=columns,
-                    )
-                if field.type is None:
-                    raise Asn1SemanticError(
-                        f"{label}: {node.object_class}{node.field} is a value field with "
-                        f"no declared type, so it has no encoding"
-                    )
-                built = self._type(field.type, label)
-                if table is not None and isinstance(built, Primitive):
-                    # X.682 §10.6 b): a value field is restricted to its column. This rides
-                    # on `table_values`, NOT `constraint` -- X.691 §10.3.4 makes a table
-                    # constraint invisible to PER, so narrowing `constraint` here would
-                    # change the field's encoded WIDTH from a constraint the encoder is
-                    # required not to see.
-                    column = table.column(node.field)
-                    if column:
-                        built = replace(built, table_values=tuple(column))
+                obj.cells[f.name] = cell
+                if f.governor is None:
+                    obj.row[f.name] = cell
+        content = [cls.identity]
+        for field_name, (setting, owner) in obj.settings.items():
+            cell = obj.cells.get(field_name)
+            if isinstance(cell, (_Object, _Objects)):
+                content.append(f"{field_name} {cell.key}")
+            elif cell is not None:
+                content.append(f"{field_name} {_key(cell)}")
+            else:
+                content.append(f"{field_name} {owner._called} {_key(setting)}")
+        obj.key = _digest("\n".join(content))
+        return obj
+
+    def _setting(self, cls: _Class, f: ast.ClassField, node, where: str):
+        """What `node` sets a field of `cls` to that is no type, nor has one for its type (X.681 11.7)."""
+        if f.kind == "object":
+            return self._object_of(node, _governor_class(cls, f), where, where)
+        if f.kind == "object-set":
+            return self._objects_of(node, _governor_class(cls, f), where, where)
+        return self._read_as(f, node, self._fixed_type(cls, f), where)
+
+    def _read_as(self, f: ast.ClassField, node, kind: Asn1Type, where: str):
+        """The value, or for a value set field the constraint its values meet, that `node` writes of
+        the type `kind`."""
+        kind = self._followed(kind)
+        if isinstance(kind, Reference):
+            raise Asn1SemanticError(
+                f"{where}: {kind.name}, the type of the field, is still being built here, and needs "
+                f"what the field has"
+            )
+        if f.kind == "value":
+            return self.value(node, kind, where)
+        return self._combined(kind, (self._set_written(node, where),), where)
+
+    def _cell(self, obj: _Object, name: str):
+        """What `obj` has in the field `name`, read if it is not yet; None for nothing."""
+        if name in obj.cells or name not in obj.settings:
+            return obj.cells.get(name)
+        f, (node, owner) = obj.cls.fields[name], obj.settings[name]
+        where = f"{obj.name}.{name}"
+        if where in obj.building:
+            return owner._forward(where, obj.typed, where, node)
+        with self._asking(owner):
+            try:
+                if f.kind != "type":  # a value or a value set whose type another field has
+                    cell = owner._read_as(f, node, self._type_field(obj, f, where), where)
+                else:
+                    with owner._entering(where, where, obj.building):
+                        cell = owner._type(node, where)
+            except _EmptyColumn as problem:
+                _left_out(obj, f, problem)
+                return self._cell(obj, name)
+        if f.kind == "type":
+            cell = self._followed(cell)  # a name for a recursive type is a reference to it for good
+            if isinstance(cell, Reference):
+                return cell  # a type still being built, read again when it is not
+            obj.typed[where] = cell
+            obj.called[name] = _reference_name(node) or where
+        obj.cells[name] = obj.row[name] = cell
+        return cell
+
+    def _type_field(self, obj: _Object, f: ast.ClassField, where: str) -> Asn1Type:
+        """The type `obj` has for the field `f`, which is set, in the field that holds it (X.681 11.8,
+        11.9). A field set to information from objects that have none is not set (15.13)."""
+        kind = self._linked_cell(obj, f.type_field)
+        if kind is None:
+            node, owner = obj.settings[f.name]
+            owner._hold_taken(node, where)
+            raise Asn1SemanticError(
+                f"{where}: it is set, and {f.type_field}, which has its type, is not "
+                f"(X.681 {'11.8' if f.kind == 'value' else '11.9'})"
+            )
+        return kind
+
+    def _hold_taken(self, node, label: str) -> None:
+        """Hold a value or a value set taken from objects to be there to take (X.681 15.13)."""
+        if isinstance(node, ast.FieldValue):
+            self._taken_value(node, label)
+        elif _takes_values(node):
+            self._type(self._reparse(node.name, "type", label, node.scope), f"{label}.contained")
+
+    def _linked_cell(self, obj: _Object, name: str):
+        """`_cell` for a FieldName that goes through object fields (X.681 9.8)."""
+        *links, last = name.split(".")
+        for link in links:
+            obj = obj.cells.get(link)
+            if obj is None:
+                return None
+        return self._cell(obj, last)
+
+    def _complete(self, obj: _Object) -> None:
+        """Read what is left of `obj`, its types and the values that have one for their type. The
+        types of the module are all built by now, so none of them is a reference to one that is not."""
+        if obj.completed:
+            return
+        for name in list(obj.settings):
+            self._cell(obj, name)
+        row = {name: obj.row[name] for name in obj.cls.fields if name in obj.row}
+        obj.row.clear()  # the tables hold this one
+        obj.row.update(row)
+        self._shared.rows.append((obj.row, obj.called))
+        obj.completed = True
+
+    # --- information object sets (X.681 12) ------------------------------------------------------
+
+    def _object_set(self, name: str, label: str) -> _Objects:
+        """The information object set `name` denotes (X.681 12.1)."""
+        held = self._read_sets.get(name)
+        if held is not None:
+            return held
+        made, owner = self.object_sets.get(name), self
+        if made is None:
+            made, owner = self._elsewhere(name, ast.ObjectSetAssignment) or (None, self)
+        if made is None:
+            raise self._unknown(
+                name, label, f"{label}: {name!a} is not an information object set (X.681 12)"
+            )
+        if owner is not self or made.name != name:
+            with self._asking(owner):
+                held = owner._object_set(made.name, label)
+        else:
+            with self._defining(name, f"object set {name}", "X.681 12.2"):
+                cls = self._class_of(made.object_class, name)
+                held = self._objects_of(made.spec, cls, name, name)
+        self._read_sets[name] = held
+        return held
+
+    def _objects_of(self, spec: ast.ObjectSetSpec, cls: _Class, name: str, label: str) -> _Objects:
+        """The set an ObjectSetSpec gives: its root and its additions (X.681 12.3), by X.680 50's set
+        arithmetic, an object being itself by its content. A set that has a part in it, one that is
+        taken away among them, makes it extensible when it is (X.681 12.5, X.680 50.9)."""
+        numbers, extensible = itertools.count(1), spec.extensible
+
+        def gather(node) -> dict[str, _Object]:
+            nonlocal extensible
+            if node is None:
+                return {}
+            if isinstance(node, ast.BracedActual):
+                obj = self._written_object(node, cls, f"{name}.{next(numbers)}", label)
+                return {obj.key: obj}
+            if not isinstance(node, ast.SetOperation):
+                held = self._denoted(node, label)
+                if (
+                    _objects_in(held) or not held.extensible
+                ):  # RFC 5958 has `{...}` of another class
+                    _of_class(held, cls, label, "X.681 12.10")
+                extensible = extensible or getattr(held, "extensible", False)
+                return {obj.key: obj for obj in _objects_in(held)}
+            found, *others = map(gather, node.parts)
+            for other in others:
+                if node.op == "|":
+                    found = {**found, **{key: other[key] for key in other if key not in found}}
+                else:
+                    wanted = node.op == "^"
+                    found = {key: found[key] for key in found if (key in other) == wanted}
+            return found
+
+        objects = gather(ast.SetOperation("|", (spec.root, spec.additions)))
+        _hold_identifiers(cls, objects.values(), label)
+        return _Objects(cls, name, tuple(objects.values()), extensible)
+
+    # --- information from objects (X.681 15) ------------------------------------------------------
+
+    def _column_of(self, node, label: str, *wanted: str) -> _Column:
+        """What `node`, a reference to a field of an object or of an object set, denotes, which is to
+        be one of `wanted` (X.681 15.5)."""
+        held = self._denoted(node.object, label)
+        text = ".".join((held.name, *node.fields))
+        cls, f, sets = self._field(held.cls, ".".join(node.fields), f"{label}: {text}")
+        objects, extensible = _linked(held, node.fields[:-1])
+        column = _Column(cls, f, objects, isinstance(held, _Object) and not sets, extensible, text)
+        if column.means is None:
+            field = "a type" if f.kind == "type" else f"a variable-type {f.kind.replace('-', ' ')}"
+            raise Asn1SemanticError(
+                f"{label}: {text}: {field} field of {'an object' if column.single else 'a set'} gives "
+                f"nothing (X.681 15.5, 15.11)"
+            )
+        if column.means not in wanted:
+            raise Asn1SemanticError(
+                f"{label}: {text} is {column.means}, and {' or '.join(wanted)} is needed here "
+                f"(X.681 15.5)"
+            )
+        return column
+
+    def _type_from(self, node: ast.ObjectFieldRef, label: str) -> Asn1Type:
+        """The type an object has in a type field; or the values objects have in a value or a value set
+        field, which are the type of that field under a table constraint (X.681 15.7, 15.8)."""
+        column = self._column_of(node, label, "a type", "a value set")
+        cells = [self._cell(obj, column.field.name) for obj in column.objects]
+        cells = [cell for cell in cells if cell is not None]
+        if not cells and not column.extensible:
+            raise column.empty(label)
+        if column.field.kind == "type":
+            return cells[0]
+        return self._with_column(
+            self._fixed_type(column.cls, column.field), cells, column.extensible, label
+        )
+
+    def _objects_from(self, node, label: str) -> _Object | _Objects:
+        """The object an object field of an object holds, or the union of what such a field, or an object
+        set field, holds for each of a set's objects (X.681 15.10), which may be empty (15.12)."""
+        column = self._column_of(node, label, "an object", "an object set")
+        cells = [obj.cells.get(column.field.name) for obj in column.objects]
+        if column.means == "an object":
+            if not cells or cells[0] is None:
+                raise column.empty(label)
+            return cells[0]
+        objects: dict[str, _Object] = {}
+        for obj in (obj for cell in cells for obj in _objects_in(cell)):
+            objects.setdefault(obj.key, obj)
+        extensible = column.extensible or any(getattr(cell, "extensible", False) for cell in cells)
+        governor = _governor_class(column.cls, column.field)
+        return _Objects(governor, column.text, tuple(objects.values()), extensible)
+
+    def _field_value(self, node: ast.FieldValue, built: Asn1Type, label: str):
+        """The value an object has in a value field (X.681 15.1), read with that object, of a type whose
+        values are ones of `built` (X.680 C.6.1)."""
+        column, obj, cell = self._taken_value(node, label)
+        f = column.field
+        governor = (
+            self._linked_cell(obj, f.type_field)
+            if f.type_field
+            else self._fixed_type(column.cls, f)
+        )
+        if not _maps_to(governor, built):
+            raise Asn1SemanticError(
+                f"{label}: {column.text} is a value of {_resolved(governor).name}, which is none of "
+                f"{_resolved(built).name} (X.680 C.6.1)"
+            )
+        return cell
+
+    def _taken_value(self, node: ast.FieldValue, label: str) -> tuple:
+        """The column `node` names of an object, that object, and the value it has there."""
+        column = self._column_of(node, label, "a value")
+        for obj in column.objects:  # one, or none where a link on the way is not set
+            cell = self._cell(obj, column.field.name)
+            if cell is not None:
+                return column, obj, cell
+        raise column.empty(label)
+
+    # --- the types of a class's fields, and associated tables (X.681 13, 14) ----------------------
+
+    def _open_type(
+        self, node: ast.OpenTypeNode, label: str, around: _Level | None = None
+    ) -> Asn1Type:
+        """`ANY [DEFINED BY x]`; the type of a class's field, `CLASS.&field` (X.681 14); or the type a
+        field of an object set gives, `Set.&field` (15.8), which reads the same.
+
+        A type field, and a value or value set field whose type is one, is an open type. A value field
+        with a type of its own is that type and no open one: lowering it to an open type would throw
+        away information the module supplied and turn a checkable OBJECT IDENTIFIER into opaque
+        octets."""
+        if node.object_class is None:
+            governed = f" DEFINED BY {node.governed_by}" if node.governed_by else ""
+            return OpenType(f"ANY{governed}")
+        if self._class(node.object_class) is None and self._has_objects(
+            node.object_class, _OBJECT_SET
+        ):
+            if node.table is not None:
+                raise Asn1SemanticError(
+                    f"{label}: a table constraint is one on a field of a class, and "
+                    f"{node.object_class} is an object set (X.682 10.1)"
+                )
+            fields = tuple(node.field.split("."))
+            return self._type_from(ast.ObjectFieldRef(node.object_class, fields), label)
+        cls = self._class_of(node.object_class, label)
+        holder, f, _ = self._field(cls, node.field, label)
+        if f.governor is not None:
+            raise Asn1SemanticError(
+                f"{label}: {cls.name}.{node.field} is an "
+                f"{'object' if f.kind == 'object' else 'object set'} field, and the type of a field "
+                f"is that of one with values or a type (X.681 14.5)"
+            )
+        held, relation = None, {}
+        if node.table is not None:
+            held = self._table_for(node.table, cls, label)
+            relation = self._relation(node.table, cls, held, around, label)
+        path = node.field.removesuffix(f.name)  # "&link." for each link on the way
+        columns = relation.get("governing_fields", ())
+        if f.type is not None:
+            built = self._fixed_type(holder, f)
+            if held is None:
                 return built
-            raise Asn1SemanticError(f"{label}: {node.object_class} has no field {node.field!r}")
-        governed = f" DEFINED BY {node.governed_by}" if node.governed_by else ""
-        return OpenType(f"ANY{governed}")
+            objects, extensible = _linked(held, node.field.split(".")[:-1])
+            cells = [self._cell(obj, f.name) for obj in objects]
+            cells = [cell for cell in cells if cell is not None]
+            if relation:
+                table = self._spread(held, (node.field, *columns))
+                relation = {"table_relation": Relation(table, node.field, **relation)}
+            return self._with_column(built, cells, extensible, label, relation)
+        built = OpenType(
+            f"{cls.name}{node.field}",  # alike whether or not the reference names the class's module
+            field=path + (f.type_field or f.name),
+            value_field=node.field if f.type_field else None,
+        )
+        if held is None:
+            return built
+        table = self._spread(held, (built.field, built.value_field, *columns))
+        return replace(built, table=table, **relation)
+
+    def _relation(
+        self, table: ast.TableConstraintNode, cls: _Class, held: _Objects, around, label: str
+    ) -> dict:
+        """What the at-notations of a component relation constraint name (X.682 10.7), for the type that has it
+        (`OpenType.governing`, `Relation`): the way down to each referenced component, how many SEQUENCE and
+        SET types up it begins, and the field each is of, whose column its value is looked for in."""
+        named = [self._referenced(at, cls, held, around, label) for at in table.at_notations]
+        if not named:
+            return {}
+        levels, paths, fields = zip(*named)
+        levels = levels if any(levels) else ()
+        return {"governing": paths, "governing_fields": fields, "governing_levels": levels}
+
+    def _referenced(
+        self, at: str, cls: _Class, held: _Objects, around: _Level | None, label: str
+    ) -> tuple[int, tuple[str, ...], str]:
+        """The referenced component `at` names from a component of `cls` constrained by `held`, `around`
+        which is what encloses it: how many SEQUENCE and SET types up the innermost one with both of them
+        is, the names that lead down from there, and the field of the class it is of."""
+        names = at.lstrip("@.").split(".")
+        dots = len(at) - len(at.lstrip("@.")) - 1
+        way: list[_Level] = []  # from the innermost out
+        while around is not None:
+            way.append(around)
+            around = around.outer
+        structures = [
+            k
+            for k, level in enumerate(way)
+            if isinstance(level.node, (ast.SequenceType, ast.SetType))
+        ]
+        if not structures:
+            raise Asn1SemanticError(
+                f"{label}: an at-notation is for a component within a SEQUENCE or SET (X.682 10.10)"
+            )
+        if dots:  # 10.10 b), and else a): the outermost one that has components
+            here = structures[0] + dots - 1
+        else:
+            here = max(k for k, level in enumerate(way) if not _is_a_list(level.node))
+        if here >= len(way) or _is_a_list(way[here].node):
+            raise Asn1SemanticError(
+                f"{label}: {at} goes up to no SEQUENCE, SET or CHOICE (X.682 10.10)"
+            )
+        said = f"{label}: {at}"
+        # As long as the names lead down the way to the referencing component, the two are in one structure.
+        while True:
+            level, name = way[here], names[0]
+            item = self._item(level.items, name, level.node, level.label, said)
+            if not (
+                len(names) > 1
+                and here
+                and level.name == name
+                and _beneath(item.type) is way[here - 1].node
+            ):
+                break
+            here -= 1
+            del names[0]
+        if isinstance(level.node, ast.ChoiceType) and level.name != name:
+            raise Asn1SemanticError(
+                f"{said}: {name} and {level.name} are alternatives of one CHOICE, and a value has "
+                f"only one of them (X.682 10.14)"
+            )
+        # From there on the names lead down by themselves, through what a reference names too.
+        owner = self
+        for before, name in itertools.pairwise(names):
+            body = owner._written(item.type, said, 0, "a SEQUENCE, SET or CHOICE", name=before)
+            node, owner = body.node, body.owner
+            if not isinstance(node, (ast.SequenceType, ast.SetType, ast.ChoiceType)):
+                raise Asn1SemanticError(
+                    f"{said}: {before} is no SEQUENCE, SET or CHOICE, and has no {name} (X.682 10.8)"
+                )
+            item = self._item(owner._items_of(node, said), name, node, before, said)
+        field = owner._hold_referenced(item, names[-1], cls, held, said)
+        if len(names) == 1 and level.name == names[0]:
+            raise Asn1SemanticError(
+                f"{said}: {names[0]} is the component this constraint is on, and a relation is with others "
+                f"(X.682 3.4.1)"
+            )
+        return structures.index(here), tuple(names), field
+
+    @staticmethod
+    def _item(items: dict, name: str, node, of: str, said: str) -> ast.ComponentNode:
+        """The component, or the alternative, `name` of the structure `node` (X.682 10.9)."""
+        if name not in items:
+            what = "alternative" if isinstance(node, ast.ChoiceType) else "component"
+            raise Asn1SemanticError(f"{said}: {of} has no {what} {name} (X.682 10.9)")
+        return items[name]
+
+    def _items_of(self, node, label: str) -> dict[str, ast.ComponentNode]:
+        """The components of a SEQUENCE or SET this module writes, those it includes among them, or the
+        alternatives of a CHOICE, by their names."""
+        known = self._read_items.get(id(node))
+        if known is None:
+            nodes = node.alternatives if isinstance(node, ast.ChoiceType) else node.components
+            if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):
+                nodes = self._components_of(nodes, type(node), label, _NOWHERE)
+            known = self._read_items[id(node)] = node, _by_name(nodes)
+        return known[1]
+
+    def _hold_referenced(
+        self, item: ast.ComponentNode, name: str, cls: _Class, held: _Objects, said: str
+    ) -> str:
+        """X.682 10.15 of a referenced component this module writes: the type of a value or value set field of
+        `cls`, constrained by the object set `held`. That field."""
+        body = self._written(item.type, said, 0, "a field's", name=name, field=True)
+        node, owner, of = body.node, body.owner, None
+        if isinstance(node, ast.OpenTypeNode) and node.object_class is not None:
+            of = owner._class(node.object_class)
+        if of is None:
+            raise Asn1SemanticError(
+                f"{said}: {name} is of no field of {cls.name}, as a referenced component is "
+                f"(X.682 10.15)"
+            )
+        if of.identity != cls.identity:
+            theirs, ours = of.name, cls.name
+            if theirs == ours:
+                theirs, ours = of.identity, cls.identity
+            raise Asn1SemanticError(
+                f"{said}: {name} is of a field of {theirs}, not of {ours} (X.682 10.15)"
+            )
+        _, f, _ = owner._field(of, node.field, said)
+        if f.kind not in ("value", "value-set"):
+            raise Asn1SemanticError(
+                f"{said}: {name} is of {node.field}, which is no value or value set field "
+                f"(X.682 10.15)"
+            )
+        if node.table is None or owner._table_for(node.table, of, said).key != held.key:
+            raise Asn1SemanticError(
+                f"{said}: {name} is not constrained by {held.name}, as a referenced component is "
+                f"(X.682 10.15)"
+            )
+        if f.type is None:
+            raise Asn1SemanticError(
+                f"{said}: the type of {name}, {node.field}, is what {f.type_field} holds, and a "
+                f"relation with one is not read by this compiler (X.682 10.19)"
+            )
+        return node.field
+
+    def _table_for(self, node: ast.TableConstraintNode, cls: _Class, label: str) -> _Objects:
+        """The object set a table constraint on a field of `cls` names, or writes in place (X.682
+        10.3), which is of that class (10.4)."""
+        if node.spec is None:
+            held = self._object_set(node.object_set, label)
+        else:
+            name = self._synthetic("Spec", f"{cls.identity} {_key(node.spec)}")
+            held = self._read_sets.get(name)
+            if held is None:
+                held = self._objects_of(node.spec, cls, cls.name, label)
+                self._read_sets[name] = held
+        _of_class(held, cls, label, "X.682 10.4")
+        if not held.objects and not held.extensible:
+            raise Asn1SemanticError(
+                f"{label}: a table constraint's object set is empty (X.681 12.3, 15.12)"
+            )
+        return held
+
+    def _with_column(
+        self, built: Asn1Type, cells, extensible: bool, label: str, relation: dict | None = None
+    ) -> Asn1Type:
+        """`built`, the type of a value or value set field, whose values are to be in a column of an
+        associated table (X.682 10.6 b). This rides on `table_values`, NOT `constraint` -- X.691
+        10.3.4 makes a table constraint invisible to PER, so narrowing `constraint` here would change
+        the field's encoded WIDTH from a constraint the encoder is required not to see."""
+        built = self._followed(built)
+        if isinstance(built, Reference):
+            self._unapplied.append(
+                f"{label}: a table constraint is applied to {built.name}, a type that contains "
+                f"itself and is still being built here"
+            )
+            return built
+        if isinstance(built, OpenType):  # ANY: no value of it is told from another here
+            return built
+        if built.table_values is not None and not built.table_extensible:
+            # A field whose own type is taken from an object set: a value is in both columns.
+            known = built.table_values
+            cells = known if extensible else _cells_shared(known, cells)
+            extensible = False
+        held = {"table_values": tuple(cells), "table_extensible": extensible, **(relation or {})}
+        built = _refusing(lambda: replace(built, **held))
+        if isinstance(built, Choice) and not built.tags_checked:
+            self._deferred_tags.append(built)
+        return built
+
+    def _use(self, held: _Objects) -> ObjectSetTable:
+        """The associated table of an object set (X.681 13), which a type is now to hold. Its rows are
+        the objects' own, and have their types once the module's are built (`_finish`): one of
+        them may be the type being built here."""
+        if held.table is None:
+            held.table = _table_of(held, tuple(obj.row for obj in held.objects))
+        if not held.completed:
+
+            def complete():
+                for obj in held.objects:
+                    self._complete(obj)
+                held.completed = True
+
+            self._later(complete)
+        return held.table
+
+    def _spread(self, held: _Objects, columns) -> ObjectSetTable:
+        """The associated table of `held` with those of `columns` that belong to linked objects, named
+        `&link.&field` (X.681 13.2 b). A table with every such column has no end where a class is
+        linked to itself (13.2 NOTE), and what a link nothing names holds is no reason for a row."""
+        table = self._use(held)
+        chains = tuple(sorted({column for column in columns if column and "." in column}))
+        if not chains:
+            return table
+        made = self._shared.wide.get((id(table), chains))
+        if made is None:
+            wide = _table_of(held, ())
+            made = self._shared.wide[id(table), chains] = table, wide
+            self._later(lambda: self._fill(wide, held, chains))
+        return made[1]
+
+    def _fill(self, wide: ObjectSetTable, held: _Objects, chains: tuple[str, ...]) -> None:
+        """The rows of a table with columns of linked objects (X.681 13.4 b): each object's, once for
+        each row of what its links hold. A link that is not set leaves the row, its cells empty; one
+        that holds an empty set leaves none."""
+        extensible = held.extensible
+
+        def hold(count: int) -> None:
+            if count > _MAX_ROWS:
+                raise Asn1SemanticError(
+                    f"{held.name}: its associated table with the columns of linked objects takes "
+                    f"more than {_MAX_ROWS} rows to make"
+                )
+
+        def rows(obj: _Object, names, chains) -> list[dict]:
+            """The rows `obj` gives, of its own columns `names` and of `chains`: each cell with what
+            its type is called."""
+            nonlocal extensible
+            self._complete(obj)
+            found = [{name: (obj.row[name], obj.called.get(name)) for name in names}]
+            for link in dict.fromkeys(chain.partition(".")[0] for chain in chains):
+                cell = obj.cells.get(link)
+                if cell is None:
+                    continue
+                extensible = extensible or getattr(cell, "extensible", False)
+                inner = [c.removeprefix(link + ".") for c in chains if c.startswith(link + ".")]
+                more = []
+                for other in _objects_in(cell):
+                    own = [name for name in other.cls.fields if name in inner]
+                    self._complete(other)
+                    more += rows(
+                        other, [n for n in own if n in other.row], [c for c in inner if "." in c]
+                    )
+                    hold(len(more) * len(found))  # before they are made
+                found = [
+                    {**row, **{f"{link}.{name}": cell for name, cell in each.items()}}
+                    for row in found
+                    for each in more
+                ]
+            return found
+
+        filled = []
+        for obj in held.objects:
+            self._complete(obj)
+            filled += rows(obj, list(obj.row), chains)
+            hold(len(filled))
+        made = []
+        for row in filled:
+            made.append({name: cell for name, (cell, _) in row.items()})
+            self._shared.rows.append((made[-1], {name: said for name, (_, said) in row.items()}))
+        object.__setattr__(wide, "rows", tuple(made))
+        object.__setattr__(wide, "extensible", extensible)
+
+    def _instance_of(self, node: ast.InstanceOf, label: str) -> Asn1Type:
+        """X.681 Annex C: `INSTANCE OF Class` is the SEQUENCE of C.7 with the tag of C.4, and under a
+        table constraint that of X.682 Annex A."""
+        cls = self._class_of(node.object_class, label)
+        if cls.identity != "TYPE-IDENTIFIER":
+            raise Asn1SemanticError(
+                f"{label}: INSTANCE OF is of a class that is TYPE-IDENTIFIER, and {cls.name} is "
+                f"another one (X.681 C.1)"
+            )
+        chosen = node.table and replace(node.table, at_notations=("@.type-id",))
+        named = ast.OpenTypeNode(None, node.object_class, "&id", node.table)
+        held = ast.OpenTypeNode(None, node.object_class, "&Type", chosen)
+        held = ast.SequenceType(
+            (
+                ast.ComponentNode("type-id", named),
+                ast.ComponentNode("value", ast.Tagged("", 0, held, "EXPLICIT")),
+            )
+        )
+        built = replace(self._type(held, label), extensible=False)
+        return self._with_tag(built, TagClass.UNIVERSAL, int(Universal.EXTERNAL), False)
 
     # --- X.683 parameterization ----------------------------------------------------------
     #
@@ -655,19 +2425,43 @@ class Lowerer:
 
     def _instantiate(self, node: ast.ParameterizedRef, label: str) -> Asn1Type:
         """X.683 §9.7: build the type a parameterized reference denotes."""
+        template, owner, bindings = self._instance(node, ast.TypeAssignment, "a type", label)
+        return owner._lower_instance(template, bindings, label)
+
+    def _instance(self, node: ast.ParameterizedRef, kinds, what: str, label: str) -> tuple:
+        """What a parameterized reference used where `what` is required is an instance of (X.683 9.2 to
+        9.8): the template, which assigns one of `kinds`, the lowerer of its module, and what its
+        dummies stand for there. A reference read again is what it was found to be, which is known
+        while the types of its actuals are built."""
+
+        def held(body):
+            if not isinstance(body, kinds):
+                raise Asn1SemanticError(
+                    f"{label}: {node.name} is a parameterized {_CALLED[type(body)]}, used where "
+                    f"{what} is required (X.683 9.2)"
+                )
+
+        if id(node) in self._known_instances:
+            _, template, owner, bindings = self._known_instances[id(node)]
+            held(template.body)
+            return template, owner, bindings
         template, owner = self._template(node, label)
         self._check_arity(template, node, label)
-        if not isinstance(template.body, ast.TypeAssignment):
-            raise Asn1SemanticError(
-                f"{label}: only a parameterized TYPE assignment can be referenced as a "
-                f"type; {node.name} assigns a {type(template.body).__name__}"
-            )
+        if getattr(template.body, "object_class", None) not in template.params:
+            held(template.body)
+        bindings = self._bound(owner, template, node, label)
+        body = _made(template.body, bindings)
+        held(body)
+        template = replace(template, body=body)
+        self._known_instances[id(node)] = node, template, owner, bindings
+        return template, owner, bindings
+
+    def _bound(self, owner: "Lowerer", template, node: ast.ParameterizedRef, label: str) -> dict:
+        """What the dummies of `template`, which `owner` has, stand for in the reference `node`
+        written here: an actual for a template of another module is lowered first (§9.8)."""
         if owner is not self:
-            bindings = owner._bind(
-                template, self._prelower_all(owner, template, node, label), label
-            )
-            return owner._lower_instance(template, bindings, label)
-        return self._lower_instance(template, self._bind(template, node.actuals, label), label)
+            return owner._bind(template, self._prelower_all(owner, template, node, label), label)
+        return self._bind(template, node.actuals, label)
 
     def _check_arity(self, template, node, label: str) -> None:
         if len(node.actuals) != len(template.params):
@@ -677,28 +2471,248 @@ class Lowerer:
             )
 
     def _template(self, node: ast.ParameterizedRef, label: str):
-        """The parameterized assignment a reference names, and the lowerer of its module."""
-        if node.module is None and node.name in self.parameterized:
-            return self.parameterized[node.name], self
-        for module_name, imported in self.imported.items():
-            if node.module is not None and module_name != node.module:
-                continue
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                continue
-            for assignment in inner.assignments:
-                if (
-                    isinstance(assignment, ast.ParameterizedAssignment)
-                    and assignment.name == node.name
-                ):
-                    return assignment, self._child(module_name, imported)
-        if node.module is None:  # a template an imported module only re-exports (X.680 13.13)
-            found = self._imported_assignment(node.name, ast.ParameterizedAssignment)
-            if found is not None:
-                return found
-        raise Asn1SemanticError(
-            f"{label}: {node.name!r} is referenced with actual parameters but is not a "
-            f"parameterized assignment of this module or of a module it imports (X.683 9.2)"
+        """The parameterized assignment a reference names, and the lowerer of its module, which refuses
+        one that is none (X.683 8)."""
+        found = self._parameterized(_reference(node))
+        if found is None:
+            raise self._unanswered(
+                _reference(node),
+                f"{label}: {_reference(node)!a} is referenced with actual parameters but is not a "
+                f"parameterized assignment of this module or of a module it imports (X.683 9.2)",
+            )
+        template, owner = found
+        with self._asking(owner):
+            owner._hold_template(template)
+        return template, owner
+
+    def _parameterized(self, name: str):
+        """The parameterized assignment `name` denotes, with the lowerer of its module, or None."""
+        module, _dot, plain = name.rpartition(".")
+        if module in ("", self.node.name) and plain in self.parameterized:
+            return self.parameterized[plain], self
+        return self._elsewhere(name, ast.ParameterizedAssignment)
+
+    def _is_template(self, name: str) -> bool:
+        """Whether `name` is known to be of a parameterized assignment: one at hand, or one IMPORTS writes
+        with braces (X.683 9.1). A name of two things is taken for one, which the reference is refused for."""
+        module, _dot, plain = name.rpartition(".")
+        try:
+            if self._parameterized(name) is not None:
+                return True
+        except Asn1SemanticError:
+            return True
+        return any(
+            plain in item.templates and module in ("", item.module) for item in self.node.imports
+        )
+
+    # --- what a parameterized assignment is (X.683 8) ------------------------------------------
+
+    def _hold_template(self, template: ast.ParameterizedAssignment) -> None:
+        """Hold a parameterized assignment of this module to what X.683 8 says of it whatever its actuals
+        are. Whether the notation in it is right for what a dummy stands for is asked of each instance
+        (8.2 NOTE 2)."""
+        if template.name in self._held_templates:
+            return
+        name, params, body = template.name, template.params, template.body
+        governors = dict(zip(params, template.governors or (None,) * len(params)))
+        place: dict[str, int] = {}
+        for index, dummy in enumerate(params):
+            if place.setdefault(dummy, index) != index:
+                raise Asn1SemanticError(f"{name} has two dummies {dummy} (X.683 8.4)")
+        for dummy in params:
+            if governors[dummy] is None and _names_a_value(dummy):
+                raise Asn1SemanticError(
+                    f"{name}: dummy {dummy} stands for a value or an object, and has no governor "
+                    f"(X.683 8.3)"
+                )
+        used: set[str] = set()  # by a governor or an exception specification
+        for dummy, governor in governors.items():
+            for other in sorted(_uses(governor, place), key=place.__getitem__):
+                if other == dummy:
+                    raise Asn1SemanticError(
+                        f"{name}: dummy {dummy} is governed by itself (X.683 8.11)"
+                    )
+                if governors[other] is not None:
+                    raise Asn1SemanticError(
+                        f"{name}: dummy {dummy} is governed by {other}, which has a governor of its "
+                        f"own (X.683 8.9)"
+                    )
+                used.add(other)
+        if isinstance(body, ast.ValueAssignment) and isinstance(body.value, ast.BracedActual):
+            self._reparse(body.value.raw, "value", name)  # which it is not (`_read_at_last`)
+        if isinstance(body, ast.TypeAssignment) and isinstance(body.type, ast.Constrained):
+            for held in body.type.constraints:
+                if isinstance(held, ast.BracedActual):
+                    self._reparse(held.raw, "value-set", name)
+        alone = _right_side(body)
+        if alone in params and not (
+            isinstance(body, ast.ValueAssignment) and self._has_item(body.type, alone, params)
+        ):
+            raise Asn1SemanticError(f"{name} is assigned its dummy {alone} alone (X.683 8.10)")
+        for text in template.exceptions:
+            used.update(_named_in(text, place) or ())
+        values = list(_typed_values(body))
+        fits, uses = {}, _uses(body, place)
+        for dummy in params:
+            kinds = self._kinds(dummy, governors[dummy])
+            fits[dummy] = tuple(kind for kind in kinds if kind in uses.get(dummy, kinds))
+            if not fits[dummy] or (
+                fits[dummy] == (_OBJECT,)
+                and any(
+                    value == dummy and self._has_item(kind, value, params) is False
+                    for kind, value in values
+                )
+            ):
+                raise Asn1SemanticError(
+                    f"{name}: the uses of dummy {dummy} do not agree with one another, or not with "
+                    f"its governor (X.683 8.5)"
+                )
+            if dummy not in uses and dummy not in used:
+                raise Asn1SemanticError(f"{name}: dummy {dummy} is not used (X.683 8.6)")
+        self._hold_recursion(template)
+        self._held_templates[name] = fits
+
+    def _kinds(self, dummy: str, governor) -> tuple[str, ...]:
+        """What a dummy may stand for (X.683 8.3), by its spelling and by what governs it, where that is
+        known to be a type or a class."""
+        if governor is None:
+            return _TYPE, _CLASS
+        a_class = (
+            self._is_class(_reference(governor)) if isinstance(governor, ast.TypeRef) else False
+        )
+        value, held = (_VALUE, _OBJECT) if _names_a_value(dummy) else (_VALUE_SET, _OBJECT_SET)
+        return (value, held) if a_class is None else (held,) if a_class else (value,)
+
+    def _has_item(self, node, name: str, dummies) -> bool | None:
+        """Whether `name` is an item or a number of the type written as `node` in a template that has
+        `dummies`, and so no reference where a value of the type is written (X.680 19.12, 20.11). None
+        where an instance alone can say."""
+        node, owner, seen = _beneath(node), self, set()
+        if _alone(node) in dummies:
+            return None
+        while isinstance(node, ast.TypeRef):
+            body = (
+                None
+                if node.module not in (None, owner.node.name)
+                else owner.assignments.get(node.name)
+            )
+            if body is None:
+                found = owner._elsewhere(_reference(node), ast.TypeAssignment)
+                if found is None:
+                    return None
+                body, owner = found[0].type, found[1]
+            if id(body) in seen:
+                return None
+            seen.add(id(body))
+            node = _beneath(body)
+        if isinstance(node, ast.Builtin):
+            items = () if node.name == "BIT STRING" else (*node.named, *node.extension_named)
+            return any(item.name == name for item in items)
+        listed = (ast.SequenceType, ast.SetType, ast.ChoiceType, ast.SequenceOfType, ast.SetOfType)
+        return False if isinstance(node, listed) else None
+
+    def _hold_recursion(self, template: ast.ParameterizedAssignment) -> None:
+        """What X.683 8.6 to 8.8 and 8.11 say of a parameterized assignment that leads back to itself, by
+        references with actual parameters and, a type, by any."""
+        name, body, dummies = template.name, template.body, frozenset(template.params)
+        if self._template_cycles is None:
+            self._template_cycles = _cycles(
+                {
+                    each.name: tuple(
+                        dict.fromkeys(
+                            ref.name
+                            for ref in _with_actuals((each.governors, each.body))
+                            if ref.module in (None, self.node.name)
+                            and ref.name in self.parameterized
+                        )
+                    )
+                    for each in self.parameterized.values()
+                }
+            )
+        around = self._template_cycles.get(name, ())
+
+        def back(notation) -> list[ast.ParameterizedRef]:
+            return [
+                ref
+                for ref in _with_actuals(notation)
+                if ref.module in (None, self.node.name) and ref.name in around
+            ]
+
+        for dummy, governor in zip(template.params, template.governors):
+            if back(governor):
+                raise Asn1SemanticError(
+                    f"{name}: the governor of dummy {dummy} needs {name} itself (X.683 8.11)"
+                )
+        of_values = (ast.ValueAssignment, ast.ObjectAssignment, ast.ObjectSetAssignment)
+        if around and isinstance(body, of_values):
+            raise Asn1SemanticError(
+                f"{_CALLED[type(body)]} {name} is defined in terms of itself (X.683 8.6)"
+            )
+        for ref in back(body):
+            for actual in ref.actuals:
+                if _alone(actual) not in dummies and _uses(actual, dummies):
+                    raise Asn1SemanticError(
+                        f"{name}: {ref.name} leads back to it, and has an actual that holds a dummy "
+                        f"among other notation (X.683 8.7)"
+                    )
+        if self._endless_templates is None:
+            self._endless_templates = self._without_end()
+        if name in self._endless_templates:
+            raise Asn1SemanticError(
+                f"{_CALLED[type(body)]} {name} leads back to itself, and neither through what is "
+                f"OPTIONAL nor through a choice with an alternative that does not (X.683 8.8)"
+            )
+
+    def _without_end(self) -> frozenset[str]:
+        """The parameterized types and classes of this module of which each instance needs another of the
+        same (X.683 8.8), by the definitions of this module."""
+        defined = {
+            each.name: (_defines(each.body), frozenset(each.params))
+            for each in self.parameterized.values()
+        }
+        defined.update({name: (node, ()) for name, node in self.assignments.items()})
+
+        def needs(name: str, leads) -> bool:
+            node, hidden = defined[name]
+            return _needs(
+                node,
+                lambda ref: (
+                    ref.module in (None, self.node.name)
+                    and ref.name in defined
+                    and not (ref.module is None and ref.name in hidden)
+                    and leads(ref.name)
+                ),
+            )
+
+        needed_by: dict[str, dict[str, None]] = {name: {} for name in defined}
+        for name in defined:
+            needs(name, lambda other, name=name: needed_by[other].setdefault(name))
+        around = _cycles({name: tuple(by) for name, by in needed_by.items()})
+        endless, waiting = set(around), list(around)
+
+        def needs_its_own(name: str) -> bool:
+            """Whether it needs one of its own circle that is not known to have an end."""
+            return needs(name, lambda other: other in endless and around[other] is around[name])
+
+        def comes_back(start: str) -> bool:
+            back, waiting = {start}, [start]  # what holds one of `start` in each of its values
+            while waiting:
+                for name in needed_by[waiting.pop()]:
+                    if name in endless and needs(name, back.__contains__):
+                        if name == start:
+                            return True
+                        if name not in back:
+                            back.add(name)
+                            waiting.append(name)
+            return False
+
+        while waiting:
+            name = waiting.pop()
+            if name in endless and not needs_its_own(name):
+                endless.discard(name)
+                waiting.extend(other for other in needed_by[name] if other in endless)
+        return frozenset(
+            name for name in self.parameterized if name in endless and comes_back(name)
         )
 
     def _child(self, module_name: str, imported) -> "Lowerer":
@@ -707,342 +2721,392 @@ class Lowerer:
             return imported.lowerer  # lowered beside this one: its own lowerer is its environment
         child = self._children.get(module_name)
         if child is None:
-            child = Lowerer(imported.node, getattr(imported, "imports", None) or {})
+            child = Lowerer(imported.node, getattr(imported, "imports", None) or {}, self._shared)
+            child.lowered_for = self.lowered_for
             child.types.update(imported.module.types)
-            child.enumerations.update(getattr(imported, "enumerations", {}) or {})
             child.assigned_tags.update(getattr(imported, "assigned_tags", {}) or {})
             self._children[module_name] = child
         return child
 
-    def _governor(self, template, index: int):
+    def _governor(self, template, index: int, bound: dict) -> tuple:
+        """What governs the dummy at `index` (X.683 8.3), with the kind of thing the dummy then stands
+        for: a class, or a type as the node this module reads it from. What it names dummies for, itself
+        one or not, they are `bound` to. (None, None) for no governor."""
         governors = template.governors or ()
-        return governors[index] if index < len(governors) else None
-
-    def _dummy_kind(self, template, index: int) -> str:
-        """X.683 §8.3/§8.4: what the dummy at `index` stands for, from its governor."""
-        key = (template.name, index)
-        kind = self._dummy_kinds.get(key)
-        if kind is None:
-            if key in self._classifying:
-                raise Asn1SemanticError(
-                    f"{template.name}: dummy {template.params[index]} is governed by itself (X.683 8.3)"
-                )
-            self._classifying.add(key)
-            try:
-                kind = self._dummy_kinds[key] = self._classify_dummy(template, index)
-            finally:
-                self._classifying.discard(key)
-        return kind
-
-    def _classify_dummy(self, template, index: int) -> str:
-        dummy, governor = template.params[index], self._governor(template, index)
+        governor = governors[index] if index < len(governors) else None
         if governor is None:
-            return _CLASS if _used_as_class(template.body, dummy) else _TYPE
-        if isinstance(governor, ast.TypeRef) and governor.module is None:
-            other = governor.name
-            if other in template.params:  # a DummyGovernor
-                governed = self._dummy_kind(template, template.params.index(other))
-                if governed == _CLASS:
-                    return _OBJECT if dummy[:1].islower() else _OBJECT_SET
-                return _VALUE if dummy[:1].islower() else _VALUE_SET
-            if self._class(other) is not None:
-                return _OBJECT if dummy[:1].islower() else _OBJECT_SET
-        return _VALUE if dummy[:1].islower() else _VALUE_SET
+            return None, None
+        dummy = template.params[index]
+        if not isinstance(governor, ast.TypeRef):
+            governor = _substitute(governor, bound)
+        elif _reference(governor) not in bound:
+            governor = self._class(_reference(governor)) or governor
+        else:
+            held = bound[governor.name]
+            governor = self._class(held.actual) if held.kind == _CLASS else held.actual
+        if isinstance(governor, _Class):
+            return governor, _OBJECT if dummy[:1].islower() else _OBJECT_SET
+        return governor, _VALUE if dummy[:1].islower() else _VALUE_SET
 
-    def _class(self, name: str, _via: tuple = ()):
-        """A class definition visible here: this module's, an imported module's, or one of
-        X.681's useful classes. An alias the parser could not fill in (`POLICY ::= ATTRIBUTE`
-        of an imported ATTRIBUTE) is the class it names, under its own name (X.681 9.1)."""
-        found = self.classes.get(name)
-        if found is None and name not in _via:
-            imported = self._imported_assignment(name, ast.ClassAssignment)
-            if imported is not None:  # resolved in the module that defines it, aliases and all
-                return imported[1]._class(name, _via + (name,))
-        if found is None:
-            from .parser import predefined_classes
+    def _dummies(self, template) -> list[tuple[int, str]]:
+        """The dummies of a template, those a governor may name, which have none themselves (X.683
+        8.9), before the others."""
+        governors = template.governors or ()
+        numbered = list(enumerate(template.params))
+        return sorted(numbered, key=lambda each: any(governors[each[0] : each[0] + 1]))
 
-            found = predefined_classes().get(name)
-        if found is not None and found.alias is not None and not found.fields:
-            if name in _via:
-                raise Asn1SemanticError(
-                    f"class {name} is defined in terms of itself: {' -> '.join(_via + (name,))}"
-                )
-            target = self._class(found.alias, _via + (name,))
-            return None if target is None else replace(target, name=name, alias=found.alias)
-        return found
+    def _ungoverned(self, owner: "Lowerer", template, dummy: str, actual) -> str:
+        """Whether a dummy without a governor stands for a class or for a type (X.683 8.3 a): which its
+        template, one of `owner`'s, uses it as, and where it may be either, which its actual is."""
+        fits = owner._held_templates[template.name][dummy]
+        if len(fits) == 1:
+            return fits[0]
+        if isinstance(actual, ast.PreLowered):
+            return _CLASS if actual.kind == _CLASS else _TYPE
+        name = _reference(actual) if isinstance(actual, ast.TypeRef) else actual
+        named = isinstance(name, str) and not _names_a_value(name)
+        return _CLASS if named and self._class(name) is not None else _TYPE
 
     def _bind(self, template, actuals, label: str) -> dict:
         """One binding per dummy, each checked against what its dummy stands for (§9.6)."""
-        out = {}
-        for index, (dummy, actual) in enumerate(zip(template.params, actuals)):
-            out[dummy] = self._binding(template, index, actual, f"{label}[{template.name}]", out)
-        return out
-
-    def _binding(self, template, index: int, actual, label: str, bound=None) -> _Binding:
-        dummy = template.params[index]
-        kind = self._dummy_kind(template, index)
-        governor = self._governor(template, index)
-        if (
-            bound
-            and isinstance(governor, ast.TypeRef)
-            and governor.module is None
-            and governor.name in template.params
-            and governor.name in bound
-        ):
-            # X.683 8.3 a DummyGovernor (`{ALGORITHM-TYPE, ALGORITHM-TYPE:AlgorithmSet}`): the
-            # governor is what the earlier dummy is bound to, the class or type it names here.
-            held = bound[governor.name]
-            if held.kind == _CLASS:
-                governor = ast.TypeRef(held.actual)
-            elif held.kind in (_TYPE, _VALUE_SET):
-                governor = held.as_type(governor.name)
-        where = f"{label}: the actual for {dummy}"
-        if isinstance(actual, ast.PreLowered):
-            return self._adopt(kind, governor, actual, where)
-        if kind == _TYPE:
-            if isinstance(actual, str):
-                actual = ast.TypeRef(actual)
-            if isinstance(actual, ast.BracedActual) or isinstance(actual, _VALUE_NODES):
-                raise Asn1SemanticError(f"{where} must be a type (X.683 9.6)")
-            return _Binding(_TYPE, actual, key="type:" + _key(actual))
-        if kind == _VALUE:
-            node = actual
-            if isinstance(node, str):
-                node = ast.RefValue(node)
-            elif isinstance(node, ast.BracedActual):
-                node = self._reparse(node.raw, "value", where)
-            elif isinstance(node, ast.Builtin) and node.name == "NULL":
-                node = ast.NullValue()  # NULL is both a type and a value; the governor decides
-            elif not isinstance(node, _VALUE_NODES):
-                raise Asn1SemanticError(f"{where} must be a value (X.683 9.6)")
-            value = self.value(node, self._type(governor, f"{where} governor"), where)
-            return _Binding(
-                _VALUE, ast.PreLowered(_VALUE, value, key=_key(value)), key="value:" + _key(value)
-            )
-        if kind == _VALUE_SET:
-            if isinstance(actual, ast.BracedActual):
-                element = self._reparse(actual.raw, "value-set", where)
-            elif isinstance(actual, (str, ast.TypeRef)):
-                element = _constraints.TypeReference(
-                    actual if isinstance(actual, str) else actual.name
-                )
+        out, bound = {}, {}
+        for index, dummy in self._dummies(template):
+            where = f"{label}[{template.name}]: the actual for {dummy}"
+            governor, kind = self._governor(template, index, bound)
+            if kind is None:
+                kind = self._ungoverned(self, template, dummy, actuals[index])
+                bound[dummy] = self._binding(kind, None, actuals[index], where, dummy)
+                out[dummy] = bound[dummy]
             else:
-                raise Asn1SemanticError(f"{where} must be a value set (X.683 9.6)")
-            if element is None:
-                element = _constraints.ValueRange(None, None)  # the model cannot narrow it
-            return _Binding(
-                _VALUE_SET,
-                ast.Constrained(governor, (element,)),
-                element,
-                key="valueset:" + _key(element) + "/" + _key(governor),
-            )
+                out[dummy] = self._binding(kind, governor, actuals[index], where, dummy)
+        return {dummy: out[dummy] for dummy in template.params}
+
+    def _binding(self, kind: str, governor, actual, where: str, dummy: str) -> _Binding:
+        """What binds a dummy to its actual: one written here, one of its kind another module lowered
+        (§9.8), or one a dummy of this module passes on."""
+        actual = _passed_on(kind, actual)
+        _hold_kind(kind, actual, where)
+        passed = isinstance(actual, ast.PreLowered) and actual.kind == kind
+        if kind == _VALUE:
+            wanted = self._governor_type(governor, where)
+            held = self._held_value(self._value_actual(actual, where), wanted, where)
+            return _Binding(kind, held, key="value:" + held.key)
+        if kind == _VALUE_SET:
+            element = self._held_set(actual, self._governor_type(governor, where), where, dummy)
+            held = ast.Constrained(governor, (element,))
+            return _Binding(kind, held, key="valueset:" + (actual.key if passed else _key(element)))
+        if passed:
+            return self._adopt(kind, actual)
+        if kind == _TYPE:
+            actual = self._type_actual(actual, where)
+            return _Binding(_TYPE, actual, key="type:" + _key(actual))
         if kind == _CLASS:
-            name = (
-                actual.name if isinstance(actual, ast.TypeRef) and actual.module is None else actual
+            name, cls = self._class_actual(actual, where)
+            return _Binding(_CLASS, name, key="class:" + cls.identity)
+        name, held = self._object_actual(kind, governor, actual, where)
+        return _Binding(kind, name, key=f"{kind}:{held.key}")
+
+    def _governor_type(self, governor, where: str) -> Asn1Type:
+        """The type that governs a dummy, one that is complete without the instance (X.683 8.11): what is
+        being built needs the instance, and so would a type that holds it, whichever is read first."""
+        built = self._type(governor, f"{where} governor")
+        if not self._is_finished(built):
+            name = built.name if isinstance(built, Reference) else _reference_name(governor)
+            raise Asn1SemanticError(
+                f"{where} is of {f'{name},' if name else 'a type'} whose own definition needs this "
+                f"instance (X.683 8.11)"
             )
-            if not isinstance(name, str) or self._class(name) is None:
-                raise Asn1SemanticError(f"{where} must be an information object class (X.683 9.6)")
-            return _Binding(_CLASS, name, key="class:" + name)
-        # an object or an object set
-        class_name = governor.name if isinstance(governor, ast.TypeRef) else None
+        return built
+
+    def _is_finished(self, built: Asn1Type) -> bool:
+        """Whether `built` holds no reference to a type still being built. What an open type's table has is
+        no part of it."""
+        found, waiting = {}, [built]
+        while waiting:
+            node = waiting.pop()
+            if id(node) in found or id(node) in self._shared.finished:
+                continue
+            found[id(node)] = node
+            if isinstance(node, Reference):
+                if not node.ready():
+                    return False
+                waiting.append(node.resolved())
+            elif not isinstance(node, OpenType):
+                waiting.extend(_leads_to(node))
+        self._shared.finished.update(found)
+        return True
+
+    def _held_value(self, node, governor: Asn1Type, where: str) -> ast.PreLowered:
+        """The actual `node` for a value, one of the type that governs its dummy (X.680 C.6.3)."""
+        value = self.value(node, governor, where)
+        return ast.PreLowered(_VALUE, value, key=_value_key(value, governor), governor=governor)
+
+    def _held_set(self, actual, governor: Asn1Type, where: str, dummy: str):
+        """The actual for a value set, a constraint on the type that governs its dummy, whose values it
+        selects (X.680 C.6.3, C.6.4): one that says the same wherever it is read again, with its names
+        replaced by what they stand for here, and by its type each contained subtype."""
+        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE_SET:
+            element = actual.payload
+            if actual.governor is not None:
+                passed = self._type(actual.governor, where)
+                _hold_mapping("each value of the set", passed, governor, where)
+        else:
+            element = self._set_actual(actual, where, dummy)
+        governor = self._followed(governor)
+        before = getattr(governor, "constraint", None)
+        element = self._written_constraint(element, governor, before, where)
+        self._read_constraints(governor, [element], where)
+
+        def contained(reference, context):
+            node = self._contained_type(reference, where)
+            if not isinstance(node, ast.PreLowered):
+                key = f"{self._called}:{_key(node)}"
+                node = ast.PreLowered(_TYPE, self._type(node, f"{where}.contained"), key=key)
+            return replace(reference, scope={reference.name: _Binding(_TYPE, node, key=node.key)})
+
+        return _constraints.resolve_references(element, lambda name, context: name, contained)
+
+    def _type_actual(self, actual, where: str):
+        """The type an actual names or writes (X.683 9.6)."""
+        name = _reference(actual) if isinstance(actual, ast.TypeRef) else actual
+        if (
+            isinstance(actual, (ast.BracedActual, *ast.VALUES))
+            or _is_a_value(actual)
+            or (isinstance(name, str) and self._is_class(name))
+        ):
+            raise Asn1SemanticError(f"{where} must be a type (X.683 9.6)")
+        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE_SET:
+            return ast.Constrained(actual.governor, (actual.payload,))
+        return ast.type_called(actual) if isinstance(actual, str) else actual
+
+    def _value_actual(self, actual, where: str):
+        """The value an actual names or writes (X.683 9.6), or a dummy passes on."""
+        if isinstance(actual, ast.PreLowered) and actual.kind == _VALUE:
+            return actual
+        if isinstance(actual, ast.Builtin) and actual.name == "NULL":
+            return ast.NullValue()  # NULL is both a type and a value; the governor decides
+        if isinstance(actual, (ast.BracedActual, *ast.VALUES)):
+            return actual
+        if _is_a_value(actual):
+            return ast.RefValue(actual) if isinstance(actual, str) else actual
+        raise Asn1SemanticError(f"{where} must be a value (X.683 9.6)")
+
+    def _set_actual(self, actual, where: str, dummy: str):
+        """The element an actual writes for a value set (X.683 9.6), or the one that a type is, which
+        selects the values of the governor that are values of it (X.680 C.6.4)."""
         if isinstance(actual, ast.BracedActual):
-            name = self._register_inline(kind, actual.raw, class_name, where)
-        elif isinstance(actual, ast.ParameterizedRef):
-            name = self._object_instance(actual, where)
-        elif isinstance(actual, (str, ast.TypeRef)):
-            name = actual if isinstance(actual, str) else actual.name
-            known = self.object_sets if kind == _OBJECT_SET else self.objects
-            if name not in known and name not in self._tables and name not in self._prebuilt_rows:
-                what = "an object set" if kind == _OBJECT_SET else "an object"
-                raise Asn1SemanticError(f"{where} must be {what}; {name!r} is not one (X.683 9.6)")
+            return self._set_written(actual, where)
+        if isinstance(actual, ast.VALUES) or _is_a_value(actual):
+            raise Asn1SemanticError(f"{where} must be a value set (X.683 9.6)")
+        if isinstance(actual, (str, ast.TypeRef)):
+            return _constraints.TypeReference(_spelled(actual))
+        held = _Binding(_TYPE, actual, key="type:" + _key(actual))
+        return _constraints.TypeReference(dummy, {dummy: held})
+
+    def _set_written(self, node, label: str):
+        """The constraint a value set in braces is (X.680 16.7), one kept as its text read now."""
+        if isinstance(node, ast.BracedActual):
+            return self._reparse(node.raw, "value-set", label, node.scope)
+        return node
+
+    def _class_actual(self, actual, where: str) -> tuple[str, _Class]:
+        """The class an actual names, with that name (X.683 9.6)."""
+        name = _reference(actual) if isinstance(actual, ast.TypeRef) else actual
+        cls = self._class(name) if isinstance(name, str) else None
+        if cls is None:
+            problem = f"{where} must be an information object class (X.683 9.6)"
+            raise (
+                self._unknown(name, where, problem)
+                if isinstance(name, str)
+                else Asn1SemanticError(problem)
+            )
+        return name, cls
+
+    def _object_actual(self, kind: str, cls: _Class, actual, where: str) -> tuple:
+        """The object or object set an actual names or writes in place (X.683 9.6), of the class that
+        governs its dummy, and the name the instance uses for it."""
+        what = "an object" if kind == _OBJECT else "an object set"
+        if isinstance(actual, ast.BracedActual):
+            name = self._synthetic("Inline", f"{kind} {cls.identity} {_key(actual)}")
+            read = self._read_objects if kind == _OBJECT else self._read_sets
+            if name not in read:
+                if kind == _OBJECT:
+                    read[name] = self._written_object(actual, cls, cls.name, where)
+                else:
+                    spec = self._reparse(actual.raw, "object-set", where, actual.scope)
+                    read[name] = self._objects_of(spec, cls, cls.name, where)
+            return name, read[name]
+        if isinstance(actual, (str, ast.TypeRef)):
+            name = actual if isinstance(actual, str) else _reference(actual)
+            if not self._has_objects(name, kind):
+                raise self._unknown(
+                    name, where, f"{where} must be {what}; {name!a} is not one (X.683 9.6)"
+                )
+            held = self._object(name, where) if kind == _OBJECT else self._object_set(name, where)
+        elif isinstance(actual, (ast.ParameterizedRef, ast.ObjectFieldRef, ast.FieldValue)):
+            held = self._denoted(actual, where)
+            if isinstance(held, _Object) != (kind == _OBJECT):
+                raise Asn1SemanticError(f"{where} must be {what} (X.683 9.6)")
+            name = self._filed(kind, held)
         else:
             raise Asn1SemanticError(f"{where} must be an object or object set (X.683 9.6)")
-        return _Binding(kind, name, key=f"{kind}:{name}")
+        return name, _of_class(held, cls, where, "X.683 8.12")
 
-    def _adopt(self, kind: str, governor, actual: ast.PreLowered, where: str) -> _Binding:
-        """Bind an actual another module lowered (§9.8) under a content-addressed name."""
-        if actual.kind != kind:
-            raise Asn1SemanticError(f"{where} must be a {kind}, not a {actual.kind} (X.683 9.6)")
-        key = f"pre:{kind}:{actual.key}"
-        if kind in (_TYPE, _VALUE):
-            return _Binding(kind, actual, key=key)
-        if kind == _VALUE_SET:
-            return _Binding(
-                kind, ast.Constrained(governor, (actual.payload,)), actual.payload, key=key
-            )
-        name = self._synthetic("Imported", key)
-        if kind == _CLASS:
-            self.classes.setdefault(name, replace(actual.payload, name=name))
-        elif kind == _OBJECT_SET:
-            self._tables.setdefault(name, actual.payload)
-        else:
-            self._prebuilt_rows.setdefault(name, actual.payload)
-        return _Binding(kind, name, key=key)
+    def _filed(self, kind: str, held) -> str:
+        """The name under which this module's notation can say `held`, a class, an object or an object
+        set that has none here: named by its content, and it keeps its own name for a reader."""
+        name = self._synthetic("Actual", f"{kind} {held.identity if kind == _CLASS else held.key}")
+        read = {
+            _CLASS: self._read_classes,
+            _OBJECT: self._read_objects,
+            _OBJECT_SET: self._read_sets,
+        }[kind]
+        read.setdefault(name, held)
+        return name
+
+    def _adopt(self, kind: str, actual: ast.PreLowered) -> _Binding:
+        """Bind a type, a class, an object or an object set another module lowered (§9.8). Its key is its
+        content, wherever it was lowered, so that a template's reference to itself is the instance it
+        is."""
+        if kind == _TYPE:
+            return _Binding(kind, actual, key=f"pre:{kind}:{actual.key}")
+        return _Binding(kind, self._filed(kind, actual.payload), key=f"{kind}:{actual.key}")
 
     def _prelower_all(self, owner: "Lowerer", template, node: ast.ParameterizedRef, label: str):
         """Lower each actual HERE, where it is written, for a template of another module."""
-        out = []
-        written: dict = {}
-        for index, actual in enumerate(node.actuals):
-            kind = owner._dummy_kind(template, index)
-            governor = owner._governor(template, index)
-            if (
-                isinstance(governor, ast.TypeRef)
-                and governor.module is None
-                and governor.name in written
-            ):
-                # X.683 8.3 a DummyGovernor: the class or type the earlier actual names, as
-                # written here (`AlgorithmIdentifier{DIGEST-ALGORITHM, {HashAlgs}}`).
-                held_kind, held_actual, held = written[governor.name]
-                if held_kind == _CLASS:
-                    governor = ast.TypeRef(
-                        held_actual.name if isinstance(held_actual, ast.TypeRef) else held_actual
-                    )
-                elif held_kind in (_TYPE, _VALUE_SET):
-                    governor = held
-            out.append(self._prelower(kind, governor, owner, actual, f"{label}[{node.name}]"))
-            written[template.params[index]] = (kind, actual, out[-1])
-        return tuple(out)
+        out, bound = {}, {}
+        for index, dummy in owner._dummies(template):
+            actual, where = node.actuals[index], f"{label}[{node.name}]"
+            governor, kind = owner._governor(template, index, bound)
+            if kind is None:
+                kind = self._ungoverned(owner, template, dummy, actual)
+                lowered = self._prelower(kind, None, owner, actual, where, dummy)
+                bound[dummy] = owner._adopt(kind, lowered)
+            else:
+                lowered = self._prelower(kind, governor, owner, actual, where, dummy)
+            out[dummy] = lowered
+        return tuple(out[dummy] for dummy in template.params)
 
     def _prelower(
-        self, kind: str, governor, owner: "Lowerer", actual, label: str
+        self, kind: str, governor, owner: "Lowerer", actual, label: str, dummy: str
     ) -> ast.PreLowered:
-        here = self.node.name
+        here = self._called
+        where = f"{label}: the actual for {dummy}"
+        actual = _passed_on(kind, actual)
+        _hold_kind(kind, actual, where)
+        passed = isinstance(actual, ast.PreLowered) and actual.kind == kind
+        if kind == _TYPE and passed:
+            return actual  # by its own key: templates that hand it to one another come to an end
         if kind == _TYPE:
-            node = ast.TypeRef(actual) if isinstance(actual, str) else actual
-            inner, number, mode, cls = _peel_tag(node)
-            built = self._type(inner, label)
-            tag = None if number is None else (cls, number, self._explicit(mode, built))
-            return ast.PreLowered(_TYPE, built, key=f"{here}:{_key(node)}", tag=tag)
-        if kind == _VALUE:
-            node = actual
-            if isinstance(node, str):
-                node = ast.RefValue(node)
-            elif isinstance(node, ast.BracedActual):
-                node = self._reparse(node.raw, "value", label)
-            elif isinstance(node, ast.Builtin) and node.name == "NULL":
-                node = ast.NullValue()
-            value = self.value(node, owner._type(governor, f"{label} governor"), label)
-            return ast.PreLowered(_VALUE, value, key=_key(value))
-        if kind == _VALUE_SET:
-            if isinstance(actual, ast.BracedActual):
-                element = self._reparse(actual.raw, "value-set", label)
-            else:
-                element = _constraints.TypeReference(
-                    actual if isinstance(actual, str) else actual.name
-                )
-            if element is None:  # as `_binding`: the model cannot narrow it
-                element = _constraints.ValueRange(None, None)
-            element = self._resolve_constraint(element, owner._type(governor, label), label)
-            return ast.PreLowered(_VALUE_SET, element, key=f"{here}:{_key(element)}")
-        if kind == _CLASS:
-            name = actual.name if isinstance(actual, ast.TypeRef) else actual
-            found = self._class(name) if isinstance(name, str) else None
-            if found is None:
-                raise Asn1SemanticError(
-                    f"{label}: {name!r} is not an information object class (X.683 9.6)"
-                )
-            return ast.PreLowered(_CLASS, found, key=f"{here}:class:{name}")
-        class_name = governor.name if isinstance(governor, ast.TypeRef) else None
-        if isinstance(actual, ast.BracedActual):
-            name = self._register_inline(kind, actual.raw, class_name, label)
-        elif isinstance(actual, ast.ParameterizedRef):
-            name = self._object_instance(actual, label)
-        else:
-            name = actual.name if isinstance(actual, ast.TypeRef) else actual
-        if kind == _OBJECT_SET:
+            node = self._type_actual(actual, where)
+            inner, number, mode, cls = self._peel(node, label)
             return ast.PreLowered(
-                _OBJECT_SET, self._object_set_table(name, label), key=f"{here}:set:{name}"
+                _TYPE,
+                None,
+                key=f"{here}:{_key(node)}",
+                tag=None if number is None else (cls, number, None),
+                reference=_reference_name(node),
+                written=(inner, self),
+                unbuilt=(label, mode),
             )
-        obj = self.objects.get(name)
-        if obj is None:
-            raise Asn1SemanticError(f"{label}: {name!r} is not an object (X.683 9.6)")
-        return ast.PreLowered(
-            _OBJECT,
-            self._row(self._settings_of(obj, label), obj.object_class, label),
-            key=f"{here}:obj:{name}",
-        )
+        if kind == _VALUE:
+            node = self._value_actual(actual, where)
+            return self._held_value(node, owner._governor_type(governor, where), where)
+        if kind == _VALUE_SET:
+            element = self._held_set(actual, owner._governor_type(governor, where), where, dummy)
+            key = actual.key if passed else f"{here}:{_key(element)}"
+            return ast.PreLowered(_VALUE_SET, element, key=key)
+        if kind == _CLASS:
+            cls = self._class_actual(actual, where)[1]
+            return ast.PreLowered(_CLASS, cls, key=cls.identity)
+        held = self._object_actual(kind, governor, actual, where)[1]
+        return ast.PreLowered(kind, held, key=held.key)
+
+    def _built_actual(self, actual: ast.PreLowered) -> ast.PreLowered:
+        """`actual` with the type it is, which the lowerer that wrote it builds when it is first asked for:
+        by then the reference it is an actual of is known for the instance it denotes."""
+        if actual.unbuilt is not None:
+            (label, mode), (node, owner) = actual.unbuilt, actual.written
+            with self._asking(owner):
+                built = owner._type(node, label)
+                if actual.tag is not None:
+                    tag = (*actual.tag[:2], owner._explicit(mode, built, node))
+                    object.__setattr__(actual, "tag", tag)
+            object.__setattr__(actual, "payload", built)
+            object.__setattr__(actual, "unbuilt", None)
+        return actual
 
     def _lower_instance(self, template, bindings: dict, label: str) -> Asn1Type:
-        key = (
-            f"{self.node.name}.{template.name}{{" + ",".join(b.key for b in bindings.values()) + "}"
-        )
+        """The type an instance of `template` is, one for every reference with the same actuals. It is called
+        by the place of the first that is read, which is a name for messages and no part of what it is: of
+        modules that import from one another, any may be read first."""
+        key = f"{self.node.name}.{_instance_key(template, bindings)}"
         built = self._instances.get(key)
         if built is not None:
             return built
+        name = f"{template.name}{{...}}"
         if key in self._instances_in_progress:
             # A template that refers to itself with the same actuals is a recursive TYPE,
             # which X.680 permits; it is a lazy reference to the instance being built.
-            return self._forward(key, self._instances, f"{template.name}{{...}}")
+            return self._forward(key, self._instances, name)
         if len(self._instances_in_progress) >= _MAX_INSTANCE_DEPTH:
-            raise Asn1SemanticError(
-                f"{label}: instantiating {template.name} nests {_MAX_INSTANCE_DEPTH} templates "
-                f"deep; a template whose recursive reference changes its own actuals denotes "
-                f"an infinite family of types (X.683 9.7)"
-            )
-        substituted = _substitute(template.body.type, bindings)
-        self._instances_in_progress.add(key)
-        self._instance_bodies[key] = substituted
-        self._building.append((key, f"{template.name}{{...}}"))
-        # an instance: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it
-        including, self._including = self._including, []
-        try:
-            built = self._type(substituted, f"{label}[{template.name}]")
-        finally:
-            self._instances_in_progress.discard(key)
-            del self._instance_bodies[key]
-            self._building.pop()
-            self._including = including
+            raise _endless(label, template.name)
+        body = self._instance_body(template, bindings)
+        with self._entering(key, name, self._instances_in_progress):
+            built = self._type(body, f"{label}[{template.name}]")
         self._instances[key] = built
+        for binding in bindings.values():
+            if isinstance(binding.actual, ast.PreLowered):
+                self._built_actual(binding.actual)  # one that only a constraint kept as text names
         return built
 
-    def _object_instance(self, ref: ast.ParameterizedRef, label: str) -> str:
-        """Instantiate a parameterized object or object set; its content-addressed name."""
-        template, owner = self._template(ref, label)
-        self._check_arity(template, ref, label)
-        body = template.body
-        if not isinstance(body, (ast.ObjectSetAssignment, ast.ObjectAssignment)):
-            raise Asn1SemanticError(
-                f"{label}: {ref.name} is a parameterized {type(body).__name__}, used where an "
-                f"object or object set is required (X.683 9.2)"
-            )
-        if owner is not self:
-            bindings = owner._bind(template, self._prelower_all(owner, template, ref, label), label)
-            name = owner._object_instance_bound(template, bindings, label)
-            key = f"{owner.node.name}:{name}"
-            if isinstance(body, ast.ObjectSetAssignment):
-                return self._adopt(
-                    _OBJECT_SET,
-                    None,
-                    ast.PreLowered(_OBJECT_SET, owner._object_set_table(name, label), key=key),
-                    label,
-                ).actual
-            obj = owner.objects[name]
-            row = owner._row(owner._settings_of(obj, label), obj.object_class, label)
-            return self._adopt(_OBJECT, None, ast.PreLowered(_OBJECT, row, key=key), label).actual
-        return self._object_instance_bound(
-            template, self._bind(template, ref.actuals, label), label
-        )
+    def _instance_body(self, template, bindings: dict):
+        """The type an instance of `template` is, as it is written with the actuals for the dummies: the same
+        notation for the same actuals, whose identity `_Shared.inside` goes by."""
+        key = f"{self.node.name}.{_instance_key(template, bindings)}"
+        body = self._instance_bodies.get(key)
+        if body is None:
+            body = self._instance_bodies[key] = _substitute(template.body.type, bindings)
+        return body
 
-    def _object_instance_bound(self, template, bindings: dict, label: str) -> str:
-        key = f"{template.name}{{" + ",".join(b.key for b in bindings.values()) + "}"
-        name = self._synthetic(template.name, key)
-        body = _substitute(template.body, bindings)
-        if isinstance(body, ast.ObjectSetAssignment):
-            if name not in self.object_sets:
-                elements = tuple(
-                    self._set_element(e, body.object_class, label) for e in body.elements
-                )
-                self.object_sets[name] = replace(body, name=name, elements=elements)
-        elif name not in self.objects:
-            self.objects[name] = replace(body, name=name)
-        return name
+    def _value_instance(
+        self, ref: ast.ParameterizedRef, label: str, wanted: Asn1Type | None = None
+    ):
+        """The value a parameterized reference denotes (X.683 9.2, 9.7), one that maps to a value of
+        `wanted` as one an assignment names does (`_value_of`)."""
+        template, owner, bindings = self._instance(ref, ast.ValueAssignment, "a value", label)
+        key, where = _instance_key(template, bindings), f"{label}[{template.name}]"
+        made = owner._read_values.get(key)
+        if made is None:
+            body = _substitute(template.body, bindings)
+            with owner._defining(key, f"value {template.name}", "X.683 8.6", instance=True):
+                governor = owner._type(body.type, where)
+                made = governor, owner.value(body.value, governor, where)
+            owner._read_values[key] = made
+        _hold_mapping(ascii(_reference(ref)), made[0], wanted, label)
+        return made[1]
 
-    def _set_element(self, element, class_name: str, label: str):
-        """A parameterized reference inside an object set becomes the instance's name."""
-        if isinstance(element, ast.ParameterizedRef):
-            return self._object_instance(element, label)
-        return element
+    def _object_instance(self, ref: ast.ParameterizedRef, label: str) -> _Object | _Objects:
+        """The object or object set a parameterized reference denotes (X.683 9.2, 9.7)."""
+        kinds = (ast.ObjectSetAssignment, ast.ObjectAssignment)
+        template, owner, bindings = self._instance(ref, kinds, "an object or object set", label)
+        return owner._object_instance_bound(template, bindings, label)
+
+    def _object_instance_bound(self, template, bindings: dict, label: str) -> _Object | _Objects:
+        single = isinstance(template.body, ast.ObjectAssignment)
+        name = self._synthetic(template.name, _instance_key(template, bindings))
+        read = self._read_objects if single else self._read_sets
+        if name not in read:
+            body = _substitute(template.body, bindings)
+            cls = self._class_of(body.object_class, label)
+            what, clause, build = "object", "X.681 11.2", self._object_of
+            if not single:
+                what, clause, build = "object set", "X.681 12.2", self._objects_of
+            node = body.object if single else body.spec
+            with self._defining(name, f"{what} {template.name}", clause, instance=True):
+                held = build(node, cls, template.name, label)
+            read[name] = held
+        return read[name]
 
     def _synthetic(self, prefix: str, key: str) -> str:
         """A content-addressed name for something written in place: a lexable reference (it
@@ -1052,417 +3116,233 @@ class Lowerer:
             stem = stem.replace("--", "-")
         name = f"Bcir-{stem}-{_digest(key)}"
         if name in self.assignments or name in self.parameterized:
-            raise Asn1SemanticError(f"the module assigns {name!r}, a name the front end reserves")
+            raise Asn1SemanticError(f"the module assigns {name!a}, a name the front end reserves")
         return name
 
-    def _register_inline(self, kind: str, raw: str, class_name: str | None, label: str) -> str:
-        """An object or object set written as a braced actual, registered once by content."""
-        if class_name is None or self._class(class_name) is None:
-            raise Asn1SemanticError(f"{label}: a braced {kind} needs its class as the governor")
-        name = self._synthetic("Inline", f"{kind}\x00{class_name}\x00{raw}")
-        if kind == _OBJECT_SET and name not in self.object_sets:
-            elements, extensible = self._reparse(raw, "object-set", label, class_name)
-            elements = tuple(self._set_element(e, class_name, label) for e in elements)
-            self.object_sets[name] = ast.ObjectSetAssignment(
-                name, class_name, (), raw, elements, extensible
-            )
-        elif kind == _OBJECT and name not in self.objects:
-            settings = self._reparse(raw, "object", label, class_name)
-            self.objects[name] = ast.ObjectAssignment(name, class_name, raw, tuple(settings))
-        return name
-
-    def _reparse(self, raw: str, production: str, label: str, class_name: str | None = None):
-        """Read a braced actual in the production its dummy names (§9.6)."""
-        from .parser import Parser
-
+    def _reparse(
+        self, raw: str, production: str, label: str, scope=None, cls: _Class | None = None
+    ):
+        """Read a braced actual in the production its dummy names (§9.6), an object in braces in the
+        syntax of `cls`, or what a constraint writes in place and only its type can read: another
+        type, or a REAL's value, range or components. `scope` is what the dummies in it stand for."""
         parser = Parser(raw, f"{label}<actual>")
-        parser.class_lookup = self._class
-        cls = self._class(class_name) if class_name else None
         try:
             if production == "object-set":
-                out = parser._parse_object_set_body(cls)
+                out = parser._object_set()
             elif production == "object":
-                out = parser._parse_object_body(cls)
+                parser.templates = lambda name: (
+                    name not in (scope or {}) and self._is_template(name)
+                )
+                out = parser.object_settings(cls.fields, cls.syntax)
             elif production == "value":
                 out = parser.parse_value()
+            elif production == "type":
+                out = parser.parse_type()
+            elif production == "REAL value or range":
+                out = parser.parse_real_element()
+            elif production == "component list":
+                out = parser.parse_real_components()
+            elif production == "parameter list":
+                out = parser.constraint_parameters()
             else:
                 out = parser._value_set()
         except Asn1SyntaxError as exc:
+            article = "an" if production[0] == "o" else "a"
             raise Asn1SemanticError(
-                f"{label}: the braced actual {raw!r} is not a {production}: {exc}"
+                f"{label}: {raw!a} is not {article} {production}: {exc}"
             ) from None
         if parser.current.kind != "end":
-            raise Asn1SemanticError(
-                f"{label}: the braced actual {raw!r} has text after the {production}"
-            )
-        return out
+            raise Asn1SemanticError(f"{label}: {raw!a} has text after the {production}")
+        if not scope:
+            return out
+        return (_substitute_constraint if production == "value-set" else _substitute)(out, scope)
 
     def _encoded_by(self, node, label: str) -> tuple | None:
-        """X.682 §11.2: the ENCODED BY value, which shall be an OBJECT IDENTIFIER.
-
-        `{2 1 1}` is ambiguous in isolation -- the parser reads a braced literal as a
-        `BracedValue` carrying BOTH readings -- so the arcs are taken from whichever shape
-        arrived rather than assuming one. Anything that is not an object identifier is a
-        specification error under §11.2 and is refused instead of being dropped.
-        """
+        """X.682 11.2: the value after ENCODED BY, which is one of type OBJECT IDENTIFIER, however written."""
         if node is None:
             return None
-        if isinstance(node, ast.OidValue):
-            return self._oid(node)
-        arcs = getattr(node, "arcs", None)
-        if arcs:
-            return self._oid(ast.OidValue(arcs))
-        raise Asn1SemanticError(
-            f"{label}: ENCODED BY takes an object identifier value (X.682 11.2)"
-        )
-
-    def _table_for(self, node: ast.OpenTypeNode, label: str):
-        """The associated table (X.681 §13) of the object set a table constraint names."""
-        if node.table is None:
-            return None
-        if node.table.spec is not None:
-            return self._object_set_table(
-                self._spec_set(node.table.spec, node.object_class, label), label
-            )
-        return self._object_set_table(node.table.object_set, label)
-
-    def _spec_set(self, spec: ast.ObjectSetSpec, class_name: str, label: str) -> str:
-        """X.682 §10.3: a table constraint's ObjectSet written in place, registered by content."""
-        elements = tuple(self._set_element(e, class_name, label) for e in spec.elements)
-        name = self._synthetic("Spec", _key((class_name, elements, spec.extensible)))
-        if name not in self.object_sets:
-            self.object_sets[name] = ast.ObjectSetAssignment(
-                name, class_name, (), "", elements, spec.extensible
-            )
-        return name
-
-    def _object_set_table(self, name: str, label: str):
-        """Build one object set's associated table, resolving references and unions."""
-        if name in self._tables:
-            return self._tables[name]
-        assignment = self.object_sets.get(name)
-        if assignment is None:
-            imported = self._imported_assignment(name, ast.ObjectSetAssignment)
-            if imported is not None:  # an imported set: its table is built in its own module
-                found, owner = imported
-                self._tables[name] = owner._object_set_table(found.name, label)
-                return self._tables[name]
-            raise Asn1SemanticError(
-                f"{label}: table constraint names object set {name!r}, which this module "
-                f"does not define (X.682 10.4)"
-            )
-        rows: list[dict] = []
-        extensible = assignment.extensible
-        self._tables[name] = ObjectSetTable(assignment.object_class, (), extensible)
-        for element in assignment.elements:
-            if isinstance(element, ast.ParameterizedRef):
-                element = self._object_instance(element, label)
-            if isinstance(element, str):
-                if element in self._prebuilt_rows:  # an object lowered in another module
-                    rows.append(self._prebuilt_rows[element])
-                    continue
-                if element in self._tables and element not in self.object_sets:
-                    inner = self._tables[element]  # a set lowered in another module
-                    rows.extend(inner.rows)
-                    extensible = extensible or inner.extensible
-                    continue
-                # §12.5: a referenced object set is spliced in and its extension marker is
-                # inherited; a referenced OBJECT contributes its single row.
-                nested = self.object_sets.get(element)
-                if nested is not None:
-                    inner = self._object_set_table(element, label)
-                    rows.extend(inner.rows)
-                    extensible = extensible or inner.extensible
-                    continue
-                obj = self.objects.get(element)
-                if obj is None:
-                    imported_set = self._imported_assignment(element, ast.ObjectSetAssignment)
-                    if imported_set is not None:
-                        inner = imported_set[1]._object_set_table(imported_set[0].name, label)
-                        rows.extend(inner.rows)
-                        extensible = extensible or inner.extensible
-                        continue
-                    imported_obj = self._imported_assignment(element, ast.ObjectAssignment)
-                    if imported_obj is not None:
-                        found, owner = imported_obj
-                        settings = owner._settings_of(found, label)
-                        rows.append(owner._row(settings, found.object_class, label))
-                        continue
-                    raise Asn1SemanticError(
-                        f"{label}: object set {name!r} references {element!r}, which is "
-                        f"neither a defined object nor a defined object set"
-                    )
-                rows.append(
-                    self._row(self._settings_of(obj, label), assignment.object_class, label)
-                )
-                continue
-            rows.append(self._row(element, assignment.object_class, label))
-        table = ObjectSetTable(assignment.object_class, tuple(rows), extensible)
-        self._tables[name] = table
-        return table
-
-    def _row(self, settings, class_name: str, label: str) -> dict:
-        """One row of the associated table: a field name -> cell mapping (§13.4 a)).
-
-        A type field's cell is a lowered `Asn1Type`; a value field's cell is a Python value.
-        That asymmetry is §13.1's, not an implementation shortcut -- the columns of a class
-        genuinely hold different kinds of thing.
-        """
-        declared = self._class(class_name)
-        by_name = {f.name: f for f in declared.fields} if declared else {}
-        row: dict = {}
-        for setting in settings:
-            field = by_name.get(setting.name)
-            if isinstance(setting.value, ast.ObjectsSetting):
-                continue  # an object, object set or value set: no column of the table (X.682 10)
-            is_type = (
-                field.is_type_field
-                if field is not None
-                else len(setting.name) > 1 and setting.name[1].isupper()
-            )
-            if is_type:
-                row[setting.name] = self._type(setting.value, f"{label}.{setting.name}")
-            else:
-                governor = (
-                    self._type(field.type, label)
-                    if field is not None and field.type is not None
-                    else None
-                )
-                row[setting.name] = self.value(setting.value, governor, f"{label}.{setting.name}")
-        return row
-
-    def _governing(self, node: ast.OpenTypeNode, declared, label: str):
-        """Turn §10.7's AtNotation list into (component paths, matching class columns).
-
-        §10.10's level counting is deliberately NOT resolved to an absolute path here: the
-        dots count enclosing constructions, and the decoder walks the value it is building,
-        so the path is kept relative and the leading dots are recorded by stripping them.
-        The column each path matches comes from §10.15 -- the referenced components are
-        ObjectClassFieldTypes of the same class, so their FIELD is what names the column,
-        and it is looked up when the constrained type is assembled (see `_bind_governing`).
-        """
-        if node.table is None or not node.table.at_notations:
-            return (), ()
-        paths: list[tuple[str, ...]] = []
-        for at in node.table.at_notations:
-            body = at.lstrip("@").lstrip(".")
-            paths.append(tuple(body.split(".")))
-        return tuple(paths), ()
+        return tuple(self.value(node, _AN_OBJECT_IDENTIFIER, f"{label} ENCODED BY"))
 
     def _builtin(self, node: ast.Builtin, label: str) -> Asn1Type:
         universal = UNIVERSAL_OF.get(node.name)
         if universal is None:
-            raise Asn1SemanticError(f"{label}: unknown built-in type {node.name!r}")
-        if node.named or node.extension_named:
-            # The module-level side table answers "what does this DEFAULT identifier mean",
-            # which an extension item can be as legitimately as a root one -- so both halves
-            # go in here, unlike the codec-facing lists below.
-            self.enumerations[label] = {n.name: n.number for n in node.named + node.extension_named}
+            raise Asn1SemanticError(f"{label}: unknown built-in type {node.name!a}")
+        node = self._numbered(node, label)
+        _check_named(node, label)
+        named = tuple((n.name, n.number) for n in node.named)
         if universal == Universal.ENUMERATED:
-            # Carry the enumeration ONTO the type, not just into the module-level side
-            # table. The side table answers "what does this DEFAULT identifier mean"; PER
-            # asks a different question -- X.691 §14.1 encodes the enumeration INDEX, so
-            # the codec needs the whole root list at the point of use. BER/DER/OER never
-            # needed it because they encode the value itself.
             return Primitive(
                 int(universal),
                 node.name,
-                enumeration=tuple((n.name, n.number) for n in node.named),
-                enum_extensible=bool(node.extensible),
+                enumeration=named,
+                enum_extensible=bool(node.extensible or self.node.extensibility_implied),
                 enum_extension=tuple((n.name, n.number) for n in node.extension_named) or None,
             )
-        return Primitive(int(universal), node.name)
+        associated = associated_type(universal)
+        if associated is not None:
+            return associated  # EXTERNAL, EMBEDDED PDV, CHARACTER STRING: the SEQUENCE of each
+        return Primitive(int(universal), node.name, numbers=named)
 
-    def _components(self, nodes, label: str, choice: bool = False, of=None):
-        # X.680 §25.1: `...` splits the list into the extension ROOT and the extension
-        # ADDITIONS. BER/DER/OER encode both alike, so this pass used to drop the marker;
-        # PER does not (X.691 §19.1/§19.7), so the split is recorded on each component.
-        # X.680 §25.1 / X.691 §19.9 NOTE 2. One `...` opens the extension additions; a
-        # SECOND `...` closes the pair, and anything written after it is part of the
-        # extension ROOT again ("encoded as if they were defined immediately before the
-        # extension marker pair"). Tracking a bare boolean would put those trailing root
-        # components in the additions and shift every bit after the preamble.
-        # X.680 25.3: whether automatic tagging applies is decided on the components as WRITTEN,
-        # before the COMPONENTS OF transformation (25.4) puts the referenced type's in place.
-        written = [n for n in nodes if isinstance(n, ast.ComponentNode)]
-        automatic = self._use_automatic_tags(written)
-        included: list[tuple[int, str]] = []
-        if any(isinstance(n, ast.ComponentsOf) for n in nodes):
-            nodes = self._components_of(
-                nodes, of or ast.SequenceType, label, automatic, tuple(self._including), included
+    def _numbered(self, node: ast.Builtin, label: str) -> ast.Builtin:
+        """`node` with a number for each name it lists: the value a DefinedValue names (X.680 19.1,
+        20.1, 22.1), and one for each enumeration item written without (20.3, 20.6), which waits for
+        those."""
+        items = node.named + node.extension_named
+        if all(type(item.number) is int for item in items):
+            return node
+        clause = {"INTEGER": "19.4", "ENUMERATED": "20.1", "BIT STRING": "22.3"}[node.name]
+        numbers = iter(
+            [
+                item.number
+                if item.number is None
+                else self._number(item.number, label, clause, signed=node.name != "BIT STRING")
+                for item in items
+            ]
+        )
+        named, added = (
+            tuple(replace(item, number=next(numbers)) for item in listed)
+            for listed in (node.named, node.extension_named)
+        )
+        if node.name == "ENUMERATED":
+            from .parser import numbered_items
+
+            named, added = numbered_items(named, added)
+        return replace(node, named=named, extension_named=added)
+
+    def _components(
+        self, node, label: str, around: _Level | None = None
+    ) -> tuple[tuple[Component, ...], bool, int]:
+        """The component list of a SEQUENCE or SET, or the alternatives of a CHOICE, built; whether the
+        type is extensible; and how many root components follow a second marker. `around` is what
+        the type is written in (`_type`).
+
+        One `...` ends the extension root and opens the additions; a second closes the pair, and what
+        is written after it is root again (X.680 25.1), which PER encodes as if it stood before the
+        markers (X.691 19.9 NOTE 2)."""
+        of = type(node)
+        nodes = node.alternatives if of is ast.ChoiceType else node.components
+        automatic = self._automatic_tags(nodes, label, of)
+        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):
+            nodes = self._components_of(nodes, of, label, self._shared.inside)
+        return self._component_entries(node, nodes, label, automatic, around)
+
+    def _component_entries(self, of, nodes, label: str, automatic: bool, around: _Level | None):
+        """`_components` of `of` once COMPONENTS OF is expanded, which gives `nodes`."""
+        choice = isinstance(of, ast.ChoiceType)
+        items = _by_name(nodes)
+        if len(items) < sum(isinstance(item, ast.ComponentNode) for item in _unbracketed(nodes)):
+            names = [item.name for item in _unbracketed(nodes) if hasattr(item, "name")]
+            raise Asn1SemanticError(
+                f"{label}: {_second(names)!a} names two "
+                + ("alternatives (X.680 29.10)" if choice else "components (X.680 25.14)")
             )
-        self._including.extend(included)
-        try:
-            return self._component_entries(nodes, label, choice, automatic)
-        finally:
-            del self._including[len(self._including) - len(included) :]
+        # X.680 25.10: automatic tags number the root first, what follows a second marker with it,
+        # and the additions after all of it, a bracket's members each on its own, so that a later
+        # version's addition gives no component a new tag.
+        root = itertools.count()
+        added = itertools.count(sum(isinstance(n, ast.ComponentNode) for n in _root(nodes)))
 
-    def _component_entries(self, nodes, label: str, choice: bool, automatic: bool):
-        """`_components` once COMPONENTS OF is expanded: the entries, lowered in order."""
-        entries, markers, extension_of, groups = [], 0, {}, {}
-        for node in nodes:
-            if isinstance(node, ast.ExtensionMarker):
+        out: list[Component] = []
+        markers = trailing = 0
+        for item in nodes:
+            if isinstance(item, ast.ExtensionMarker):
                 markers += 1
                 continue
-            if isinstance(node, ast.ExtensionGroup):
-                # The group is one addition; it is lowered below into a single Component
-                # carrying its members.
-                marker = object()
-                extension_of[id(marker)] = True
-                groups[id(marker)] = node
-                entries.append(marker)
-                continue
-            if isinstance(node, ast.ComponentNode):
-                extension_of[id(node)] = markers == 1
-                entries.append(node)
-        out: list[Component] = []
-        position = -1
-        for item in entries:
-            position += 1
-            if id(item) in groups:
-                members, _ = self._components(
-                    groups[id(item)].components, f"{label}.group{position}", choice
-                )
-                if choice:
-                    # X.691 §23.8 NOTE: "Version brackets in the definition of choice
-                    # extension additions have no effect on how ExtensionAdditionAlternatives
-                    # are encoded." A bracket in a CHOICE is presentational only -- each
-                    # member is its own alternative with its own index (§23.2), so grouping
-                    # them would invent a nesting the encoding does not have.
-                    for i, m in enumerate(members):
-                        out.append(
-                            replace(
-                                m,
-                                extension=True,
-                                **(
-                                    {"tag": position + i, "tag_class": TagClass.CONTEXT}
-                                    if automatic
-                                    else {}
-                                ),
-                            )
-                        )
-                    position += len(members) - 1
-                    continue
+            bracket = isinstance(item, ast.ExtensionGroup)
+            members = item.components if bracket else (item,)
+            within = f"{label}.group{len(out)}" if bracket else label
+            made = []
+            for member in members:
+                where = f"{within}.{member.name}"
                 if automatic:
-                    # §12.3 numbers a group's members in the enclosing list's sequence, so
-                    # the group consumes as many tag numbers as it holds.
-                    members = tuple(
-                        replace(m, tag=position + i, tag_class=TagClass.CONTEXT)
-                        for i, m in enumerate(members)
-                    )
-                    position += len(members) - 1
-                out.append(
+                    # Over the type as it is written or included, a tag of its own and all.
+                    number = next(added if markers == 1 else root)
+                    inner, tag, mode, cls = member.type, number, None, TagClass.CONTEXT
+                else:
+                    # A type ASSIGNED a tag carries it itself (`Asn1Type.tags`), so a component that
+                    # names one shows it untagged, and a tag of the component's own is one more layer
+                    # (or, IMPLICIT, replaces the type's outermost).
+                    inner, tag, mode, cls = self._peel(member.type, where)
+                # One that COMPONENTS OF brought in is read where it is written.
+                within_this = _Level(of, label, items, member.name, around)
+                level = getattr(member, "around", None) or within_this
+                with self._reading(getattr(member, "inside", self._shared.inside)):
+                    kind = self._type(inner, where, level)
+                explicit = self._explicit(mode, kind, inner)
+                default, has_default = self._default(member, kind, where)
+                made.append(
                     Component(
-                        name=f"[[{position}]]",
-                        type=Sequence(members, f"{label}.group"),
-                        extension=True,
-                        optional=True,
-                        group=members,
+                        name=member.name,
+                        type=kind,
+                        tag=tag,
+                        explicit=explicit,
+                        optional=member.optional,
+                        extension=markers == 1 and (choice or not bracket),
+                        **({"tag_class": cls} if cls is not None else {}),
+                        **({"default": default} if has_default else {}),
                     )
                 )
-                continue
-            inner, tag, mode, tag_cls = _peel_tag(item.type)
-            if tag is None and automatic:
-                tag, mode, tag_cls = position, None, TagClass.CONTEXT  # §12.3
-            # A type ASSIGNED a tag carries it itself (`Asn1Type.tags`), so a component that
-            # names one shows it untagged, and a tag of the component's own is one more layer
-            # (or, IMPLICIT, replaces the type's outermost).
-            built = self._type(inner, f"{label}.{item.name}")
-            explicit = self._explicit(mode, built)
-            default, has_default = self._default(item, built, f"{label}.{item.name}")
-            out.append(
-                Component(
-                    name=item.name,
-                    type=built,
-                    tag=tag,
-                    explicit=explicit,
-                    optional=item.optional,
-                    extension=extension_of[id(item)],
-                    **({"tag_class": tag_cls} if tag_cls is not None else {}),
-                    **({"default": default} if has_default else {}),
-                )
-            )
-        return (
-            self._bind_governing(tuple(out), entries, label),
-            any(isinstance(n, ast.ExtensionMarker) for n in nodes),
-        )
+            if bracket and not choice:
+                # An addition of its own: one open type to PER and OER, which hold its members as a
+                # SEQUENCE (X.691 19.9, X.696 16.5). A CHOICE's is only a way to write them (X.691
+                # 23.8 NOTE): each is an alternative with its own index.
+                group = tuple(made)
+                held = Sequence(group, f"{label}.group")
+                name = f"[[{len(out)}]]"
+                out.append(Component(name, held, extension=True, optional=True, group=group))
+            else:
+                out.extend(made)
+            trailing += markers == 2
+        extensible = markers > 0 or self.node.extensibility_implied
+        return tuple(out), extensible, trailing
 
-    def _bind_governing(self, built: tuple, entries, label: str) -> tuple:
-        """Fill in each table-constrained open type's governing COLUMNS (X.682 §10.15).
-
-        §10.15 requires the referenced components to be ObjectClassFieldTypes of the same
-        class as the referencing one, so a referenced component's own `&field` is what names
-        the column its value has to match. That is knowable only once the sibling list
-        exists, which is why it happens here and not in `_open_type`.
-
-        A path this list cannot resolve is left unbound rather than guessed: `OpenType.resolve`
-        returns None for an incomplete binding, so the open type keeps its octets instead of
-        being decoded as the wrong type.
-        """
-        fields: dict[str, str] = {}
-        for item in entries:
-            if not isinstance(item, ast.ComponentNode):
-                continue  # an extension-group marker
-            node = item.type
-            while isinstance(node, (ast.Tagged, ast.Constrained)):
-                node = node.inner
-            if isinstance(node, ast.OpenTypeNode) and node.field:
-                fields[item.name] = node.field
-        out = []
-        for comp in built:
-            inner = comp.type
-            if isinstance(inner, OpenType) and inner.governing and not inner.governing_fields:
-                columns = tuple(fields.get(path[-1], "") for path in inner.governing)
-                if all(columns):
-                    inner = replace(inner, governing_fields=columns)
-                    comp = replace(comp, type=inner)
-            out.append(comp)
-        return tuple(out)
-
-    def _components_of(
-        self, nodes, of, label: str, automatic: bool, via: tuple, included: list | None = None
-    ) -> tuple:
-        """X.680 25.4: each `COMPONENTS OF Type` replaced by the referenced type's extension
-        ROOT -- its components before the first `...` and after the second, never an extension
+    def _components_of(self, nodes, of, label: str, inside: tuple) -> tuple:
+        """X.680 25.5, 27.2: each `COMPONENTS OF Type` replaced by the components the referenced type
+        writes in its extension ROOT -- before the first `...` and after the second, never an
         addition, a version bracket or a marker -- in order, nested inclusions expanded in the
-        referenced type's own module. Type must be a SEQUENCE in a SEQUENCE and a SET in a SET
-        (27.?). A component another module wrote is lowered there, with its tag resolved by
-        that module's TagDefault, and arrives here pre-lowered."""
+        referenced type's own module, and as they are written: automatic tagging of that type is not
+        theirs (25.10 NOTE 3). Type is a SEQUENCE in a SEQUENCE and a SET in a SET. A component
+        another module wrote is lowered there, with its tag resolved by that module's TagDefault, and
+        arrives here pre-lowered; one of this module keeps what it is to be read `inside`, and what
+        is `around` it where it is written: the components included with it, and no others."""
         out: list = []
         for node in nodes:
+            if isinstance(node, ast.ExtensionGroup):
+                node = replace(
+                    node, components=self._components_of(node.components, of, label, inside)
+                )
             if not isinstance(node, ast.ComponentsOf):
                 out.append(node)
                 continue
-            body, owner, name = self._referenced_body(node.type, label)
-            kind = "SEQUENCE" if of is ast.SequenceType else "SET"
-            if not isinstance(body, of):
+            body = self._written(node.type, label, inside[1])
+            kind, clause = ("SEQUENCE", "25.5") if of is ast.SequenceType else ("SET", "27.2")
+            if not isinstance(body.node, of):
                 raise Asn1SemanticError(
-                    f"{label}: COMPONENTS OF {name} needs a {kind} type (X.680 25.4)"
+                    f"{label}: COMPONENTS OF {body.name} needs a {kind} type (X.680 {clause})"
                 )
-            key = (id(owner), id(body))  # the body, not the name: two inline types are two types
-            if key in via:
-                raise Asn1SemanticError(f"{label}: COMPONENTS OF {name} includes itself")
-            if included is not None:
-                included.append(key)
-            root, markers = [], 0
-            for item in body.components:
-                if isinstance(item, ast.ExtensionMarker):
-                    markers += 1
-                elif markers != 1 and isinstance(item, (ast.ComponentNode, ast.ComponentsOf)):
-                    root.append(item)
-            spliced = owner._components_of(
-                tuple(root), of, f"{label}.{name}", False, via + (key,), included
+            if of is ast.SequenceType and not any(
+                isinstance(item, (ast.ComponentNode, ast.ComponentsOf))
+                for item in _unbracketed(body.node.components)
+            ):
+                raise Asn1SemanticError(
+                    f"{label}: COMPONENTS OF {body.name} has no component to include (X.680 25.5)"
+                )
+            within = self._step(
+                inside, body, body.node, f"{label}: COMPONENTS OF {body.name} includes itself"
             )
-            for item in spliced:
-                if owner is not self and isinstance(item, ast.ComponentNode):
-                    item = owner._pre_lowered_component(item, f"{label}.{name}")
-                if automatic and _peel_tag(item.type)[1] is not None:
-                    raise Asn1SemanticError(
-                        f"{label}: COMPONENTS OF {name} brings the tagged component "
-                        f"{item.name!r} into a list automatic tagging numbers; X.680 25.3 "
-                        f"decides automatic tagging before the inclusion, and this front end "
-                        f"does not yet say what that does to a written tag"
-                    )
+            owner, where = body.owner, f"{label}.{body.name}"
+            root = tuple(_root(body.node.components))
+            included = owner._components_of(root, of, where, within)
+            items = _by_name(included)
+            for item in included:
+                if type(item) is ast.ComponentNode:
+                    parts = item.name, item.type, item.optional, item.default, item.has_default
+                    level = _Level(body.node, where, items, item.name, body.around)
+                    item = ast.IncludedComponent(*parts, inside=within, around=level)
+                if isinstance(item, ast.IncludedComponent) and owner is not self:
+                    if not isinstance(item.type, ast.PreLowered):  # as what a third module wrote is
+                        with self._reading(item.inside):
+                            item = owner._pre_lowered_component(item, where)
                 out.append(item)
         return tuple(out)
 
@@ -1470,104 +3350,147 @@ class Lowerer:
         """X.680 30: `alt < Choice` is the type of the alternative `alt` as the CHOICE writes it
         -- a tag written on the alternative included, an automatic tag (a transformation of the
         CHOICE, not of the alternative's type) not -- built in the module that wrote it."""
-        body, owner, name = self._referenced_body(node.type, label, "a CHOICE")
-        if not isinstance(body, ast.ChoiceType):
+        inside = self._shared.inside
+        item, body = self._alternative(node, label, inside[1])
+        chosen = f"{node.name} < {body.name}"
+        with self._reading(
+            self._step(inside, body, item, f"{label}: {chosen} selects itself (X.680 30)")
+        ):
+            return body.owner._type(item.type, f"{label} ({chosen})", _in_a_choice(item, body))
+
+    def _alternative(self, node: ast.SelectionType, label: str, instances: int, seen: tuple = ()):
+        """The alternative a selection names, as its CHOICE writes it, and that CHOICE."""
+        body = self._written(node.type, label, instances, "a CHOICE", seen)
+        if not isinstance(body.node, ast.ChoiceType):
             raise Asn1SemanticError(
-                f"{label}: {node.name} < {name} needs a CHOICE type (X.680 30.2)"
+                f"{label}: {node.name} < {body.name} needs a CHOICE type (X.680 30.2)"
             )
-        key = (id(owner), name, node.name)
-        if key in self._selecting:
-            raise Asn1SemanticError(f"{label}: {node.name} < {name} selects itself (X.680 30)")
-        alternatives = []
-        for item in body.alternatives:
-            if isinstance(item, ast.ExtensionGroup):
-                alternatives.extend(item.components)
-            elif isinstance(item, ast.ComponentNode):
-                alternatives.append(item)
-        for item in alternatives:
+        for item in _unbracketed(body.node.alternatives):
             if isinstance(item, ast.ComponentNode) and item.name == node.name:
-                self._selecting.add(key)
-                try:
-                    return owner._type(item.type, f"{label} ({node.name} < {name})")
-                finally:
-                    self._selecting.discard(key)
-        raise Asn1SemanticError(f"{label}: {name} has no alternative {node.name!r} (X.680 30.2)")
+                return item, body
+        raise Asn1SemanticError(
+            f"{label}: {body.name} has no alternative {node.name!a} (X.680 30.2)"
+        )
 
-    def _referenced_body(self, node, label: str, what: str = "a SEQUENCE or SET", seen: tuple = ()):
-        """The SEQUENCE or SET a COMPONENTS OF names, as written, with the lowerer of the module
-        that wrote it: an inline type, a type of this module, or one an import brings."""
-        while isinstance(node, (ast.Tagged, ast.Constrained)):
-            node = node.inner
+    def _written(
+        self,
+        node,
+        label: str,
+        instances: int,
+        what: str = "a SEQUENCE or SET",
+        seen: tuple = (),
+        name: str | None = None,
+        around: _Level | None = None,
+        field: bool = False,
+    ) -> _Body:
+        """The SEQUENCE, SET or CHOICE that COMPONENTS OF, a selection or an at-notation names, as it is written:
+        an inline type, or what a reference leads to, whatever kind it is of (X.680 14, 16.3): the name of a type of
+        this module or of one it imports, an instance of a parameterized type (X.683 9.2), a type given for a dummy,
+        the type of a field (X.681 14, 15) and that of an alternative. A tag and a constraint are not the body's.
+        `name` is the last of the references gone through, which are `seen`, `instances` how many of
+        parameterized types led here, and `around` what `node` is written in. With `field` a field of a
+        class, `CLASS.&field`, is what is looked for, and not the type it has."""
+        node = _beneath(node)
+        while isinstance(node, ast.PreLowered) and node.written is not None:
+            node, owner = node.written
+            if owner is not self:
+                return owner._written(node, label, instances, what, seen, name, around, field)
+            node = _beneath(node)
         if isinstance(node, (ast.SequenceType, ast.SetType, ast.ChoiceType)):
-            return node, self, "(inline)"
-        if not isinstance(node, ast.TypeRef):
-            raise Asn1SemanticError(f"{label}: {what} type is needed here")
-        owner, name = self, node.name
-        if node.module is None and name in self.assignments:
-            body = self.assignments[name]
-        else:
-            found = None
-            if node.module is not None and node.module in self.imported:
-                imported = self.imported[node.module]
-                inner = getattr(imported, "node", None)
-                if inner is not None and name in inner.type_assignments():
-                    found = (inner.type_assignments()[name], self._child(node.module, imported))
-            if found is None:
-                found = self._imported_type_assignment(name)
-            if found is None:
-                raise Asn1SemanticError(f"{label}: COMPONENTS OF {name}: no such type is visible")
-            body, owner = found
-        while isinstance(body, (ast.Tagged, ast.Constrained)):
-            body = body.inner
-        if isinstance(body, ast.TypeRef):  # `B ::= A`: follow it, in the module that wrote it
-            key = (id(owner), name)
-            if key in seen:
-                raise Asn1SemanticError(
-                    f"{label}: {name} is defined only as a reference to itself, so it is not {what} type"
-                )
-            return owner._referenced_body(body, label, what, seen + (key,))
-        return body, owner, name
+            return _Body(node, self, name or "(inline)", instances, around)
+        if field and isinstance(node, ast.OpenTypeNode) and self._class(node.object_class or ""):
+            return _Body(node, self, name, instances)
+        body, owner, through, around = None, self, False, None
+        if isinstance(node, ast.TypeRef):
+            name, body = node.name, self.assignments.get(node.name)
+            if node.module not in (None, self.node.name) or body is None:
+                found = self._elsewhere(_reference(node), ast.TypeAssignment)
+                if found is None:
+                    missing = f"{label}: {what} type is needed here, and no type {_reference(node)} is visible"
+                    raise self._unknown(_reference(node), label, missing)
+                body, owner = found[0].type, found[1]
+        elif isinstance(node, ast.ParameterizedRef):
+            name, through = f"{_reference(node)}{{...}}", True
+            if instances >= _MAX_INSTANCE_DEPTH:
+                raise _endless(label, node.name)
+            template, owner, bindings = self._instance(node, ast.TypeAssignment, "a type", label)
+            body = owner._instance_body(template, bindings)
+        elif isinstance(node, ast.ObjectFieldRef) or getattr(node, "field", None) is not None:
+            held = node.object if isinstance(node, ast.ObjectFieldRef) else node.object_class
+            fields = node.fields if isinstance(node, ast.ObjectFieldRef) else (node.field,)
+            through = isinstance(held, ast.ParameterizedRef)
+            name = ".".join((f"{_reference(held)}{{...}}" if through else str(held), *fields))
+            if through and instances >= _MAX_INSTANCE_DEPTH:
+                raise _endless(label, held.name)
+            body, owner = self._written_as(node, label)
+        elif isinstance(node, ast.SelectionType):
+            item, held = self._alternative(node, label, instances, seen)
+            name, body, owner = f"{node.name} < {held.name}", item.type, held.owner
+            instances, around = held.instances, _in_a_choice(item, held)
+        if body is None:  # a builtin type, or an open one
+            if name is None:
+                raise Asn1SemanticError(f"{label}: {what} type is needed here")
+            return _Body(node, self, name, instances)
+        step = (id(owner), id(body))
+        if step in seen:
+            raise Asn1SemanticError(
+                f"{label}: {name} is defined only as a reference to itself, so it is not {what} type"
+            )
+        seen = (*seen, step)
+        return owner._written(body, label, instances + through, what, seen, name, around, field)
 
-    def _imported_type_assignment(self, name: str, via: tuple = ()):
-        """A type assignment an imported module makes (or re-exports), with its lowerer."""
-        listed = [item.module for item in self.node.imports if name in item.symbols]
-        for module_name in listed + [m for m in self.imported if m not in listed]:
-            imported = self.imported.get(module_name)
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                continue
-            if name in inner.type_assignments():
-                return inner.type_assignments()[name], self._child(module_name, imported)
-            if module_name in listed and id(inner) not in via:
-                found = self._child(module_name, imported)._imported_type_assignment(
-                    name, via + (id(inner),)
-                )
-                if found is not None:
-                    return found
-        return None
-
-    def _pre_lowered_component(self, item: ast.ComponentNode, label: str) -> ast.ComponentNode:
+    def _pre_lowered_component(self, item: ast.IncludedComponent, label: str) -> ast.ComponentNode:
         """A component this module wrote, lowered here for a list another module includes it in:
         its type built and its tag resolved by this module's TagDefault (X.683 9.8's rule for an
         actual, which is the same question), its DEFAULT value lowered against it."""
-        inner, number, mode, cls = _peel_tag(item.type)
-        built = self._type(inner, f"{label}.{item.name}")
-        tag = None if number is None else (cls, number, self._explicit(mode, built))
+        inner, number, mode, cls = self._peel(item.type, f"{label}.{item.name}")
+        built = self._type(inner, f"{label}.{item.name}", item.around)
+        tag = None if number is None else (cls, number, self._explicit(mode, built, inner))
         default = item.default
         if item.has_default:
             value = self.value(item.default, built, f"{label}.{item.name}")
             default = ast.PreLowered(_VALUE, value, key=_key(value))
         return replace(
             item,
-            type=ast.PreLowered(_TYPE, built, key=f"{self.node.name}:{label}.{item.name}", tag=tag),
+            type=ast.PreLowered(
+                _TYPE,
+                built,
+                key=f"{self.node.name}:{label}.{item.name}",
+                tag=tag,
+                written=(inner, self),
+            ),
             default=default,
         )
 
-    def _use_automatic_tags(self, entries) -> bool:
-        """§12.3: automatic tagging applies only when NO component carries a tag."""
+    def _automatic_tags(self, nodes, label: str, of) -> bool:
+        """X.680 25.3, 29.2: whether automatic tagging numbers this list's components. It does in a
+        module of AUTOMATIC TAGS when none of them is written with a tag, a bracket's members
+        included; what COMPONENTS OF brings in has no say (25.4). An addition with a tag would take
+        the numbers of a root written without one, so it is refused (25.9, 29.4)."""
         if self.node.tag_default != "AUTOMATIC":
             return False
-        return all(_peel_tag(item.type)[1] is None for item in entries)
+        root = [item for item in _root(nodes) if isinstance(item, ast.ComponentNode)]
+        if any(_peel_tag(item.type)[1] is not None for item in root):
+            return False
+        for item in _unbracketed(nodes):
+            if isinstance(item, ast.ComponentNode) and _peel_tag(item.type)[1] is not None:
+                if not root:
+                    return False
+                raise Asn1SemanticError(
+                    f"{label}: extension addition {item.name!a} has a tag, and automatic tagging "
+                    f"numbers the root, which has none "
+                    f"(X.680 {'29.4' if of is ast.ChoiceType else '25.9'})"
+                )
+        return True
+
+    def _peel(self, node, label: str):
+        """`_peel_tag`, its number read where a value names it (X.680 31.2.3)."""
+        if isinstance(node, ast.PreLowered) and node.tag is not None:
+            node = self._built_actual(node)  # whose tag is EXPLICIT over some types
+        inner, number, mode, cls = _peel_tag(node)
+        if number is not None:
+            number = self._number(number, label, "31.2.3")
+        return inner, number, mode, cls
 
     def _needs_explicit_tag(self, built: Asn1Type) -> bool:
         """§31.2.7 for `built`, including a recursive reference whose type is not built yet.
@@ -1600,81 +3523,113 @@ class Lowerer:
     def _forward_choice_or_open(self, forward: Reference, seen: frozenset) -> bool:
         """Whether the type or instance this lowerer is still building under `forward`'s name
         is a CHOICE or an open type, read from its definition."""
-        key = (id(self), forward.target_name)
+        definition = forward.definition
+        key = (id(self) if definition is None else id(forward.registry), forward.target_name)
         if key in seen:
             return False  # no constructor on the way round: refused when the module completes
-        if forward.registry is self._instances:
+        if definition is not None:
+            pass  # the type of a class's field, or of an object's (`_fixed_type`, `_cell`)
+        elif forward.registry is self._instances:
             definition = self._instance_bodies.get(forward.target_name)
         else:
             definition = self.assignments.get(forward.target_name)
-        return self._reads_as_choice_or_open(definition, {}, seen | {key})
+        at, _lowerer, seen = self._reads_as(definition, seen | {key}, False)
+        if isinstance(at, Asn1Type):
+            return self._built_choice_or_open(at, seen)
+        return isinstance(at, (ast.ChoiceType, ast.OpenTypeNode))
 
-    def _reads_as_choice_or_open(self, node, dummies: dict, seen: frozenset) -> bool:
-        """Whether the type the syntax `node` denotes in this module is a CHOICE or an open
-        type, following what `_type` builds from it: constraints and an assignment's own tag
-        are looked through (the type built is the inner one), names are followed to their
-        definitions, and a template's dummies -- `dummies` maps each to (the lowerer that
-        wrote the actual, the actual, that lowerer's dummies) -- are read as their actuals."""
+    def _reads_as(self, node, seen: frozenset, body: bool, passed: list | None = None) -> tuple:
+        """What the syntax `node` denotes in this module, read without building anything: the type at the end of
+        its references as it is written, or as it was built where it is already, with the lowerer that reads what is in
+        it and what was `seen`; None for one that has no end, or is refused where the reference itself is lowered. It
+        follows what `_type` builds from it: a constraint is looked through, a name is followed to its definition, a
+        selection to its alternative, and a reference with actual parameters to the instance it was found to be, which is
+        none while its values and objects are still being read. With `body` it looks through a tag too and takes no type
+        that was built, as `_written` does. Every constraint it looks through is added to `passed`."""
+        end = (None, self, seen)
         while True:
             if isinstance(node, ast.Constrained):
+                if passed is not None:
+                    passed.extend(node.constraints)
                 node = node.inner
-            elif isinstance(node, ast.Tagged):  # a tagged type is built with a tag of its own
-                return False
-            elif isinstance(node, ast.ChoiceType):
-                return True
-            elif isinstance(node, ast.OpenTypeNode):
-                # `ANY` and `CLASS.&Type` are open; `CLASS.&id` is the type the class
-                # declared for that value field, as `_open_type` builds it.
-                declared = self._class(node.object_class) if node.object_class else None
-                field = next(
-                    (f for f in getattr(declared, "fields", ()) if f.name == node.field), None
-                )
-                if field is None or field.is_type_field or field.type is None:
-                    return True
-                node, dummies = field.type, {}
+            elif body and isinstance(node, ast.Tagged):
+                node = node.inner
+            elif isinstance(node, ast.DummyType):
+                node = node.actual
+            elif isinstance(node, (ast.OpenTypeNode, ast.ObjectFieldRef)):
+                try:
+                    written, owner = self._written_as(node, "X.680 31.2.7")
+                except Asn1SemanticError:
+                    return end
+                key = (id(owner), id(written))
+                if written is None:
+                    return ast.OpenTypeNode(), owner, seen
+                return end if key in seen else owner._reads_as(written, seen | {key}, body, passed)
             elif isinstance(node, ast.PreLowered):
-                if node.kind != _TYPE or node.tag is not None:  # a tagged actual is tagged
-                    return False
-                return self._built_choice_or_open(node.payload, seen)
+                tagged = node.tag is not None and not body  # which is a type of its own
+                if node.kind != _TYPE or tagged:
+                    return end
+                if not body and node.payload is not None:
+                    return node.payload, self, seen
+                if node.written is None:
+                    return end
+                return node.written[1]._reads_as(node.written[0], seen, body, passed)
             elif isinstance(node, (str, ast.TypeRef)):
                 ref = ast.TypeRef(node) if isinstance(node, str) else node
-                if ref.module is None and ref.name in dummies:
-                    lowerer, actual, outer = dummies[ref.name]
-                    return lowerer._reads_as_choice_or_open(actual, outer, seen)
-                if ref.module is not None:
-                    found = getattr(self.imported.get(ref.module), "types", {}).get(ref.name)
-                    return found is not None and self._built_choice_or_open(found, seen)
-                if ref.name in self.types:
-                    return self._built_choice_or_open(self.types[ref.name], seen)
-                if ref.name not in self.assignments:
-                    found = next(
-                        (m.types[ref.name] for m in self.imported.values() if ref.name in m.types),
-                        None,
-                    )
-                    return found is not None and self._built_choice_or_open(found, seen)
+                own = ref.module in (None, self.node.name)
+                if own and not body and ref.name in self.types:
+                    return self.types[ref.name], self, seen
+                if not own or ref.name not in self.assignments:
+                    if body:
+                        found = self._elsewhere(_reference(ref), ast.TypeAssignment)
+                        key = (id(found and found[1]), id(found and found[0]))
+                        if found is None or key in seen:
+                            return end
+                        return found[1]._reads_as(found[0].type, seen | {key}, body, passed)
+                    built = self._imported_type(ref.name) if own else self._named_type(ref)
+                    return built, self, seen
                 key = (id(self), ref.name)
                 if key in seen:
-                    return False
-                node, dummies, seen = self.assignments[ref.name], {}, seen | {key}
+                    return end
+                node, seen = self.assignments[ref.name], seen | {key}
             elif isinstance(node, ast.ParameterizedRef):
-                try:
-                    template, owner = self._template(node, "X.680 31.2.7")
-                except Asn1SemanticError:
-                    return False  # refused where the reference itself is lowered
-                key = (id(owner), "template", template.name)
-                if (
-                    key in seen
-                    or not isinstance(template.body, ast.TypeAssignment)
-                    or len(template.params) != len(node.actuals)
-                ):
-                    return False
-                inner = {
-                    param: (self, actual, dummies)
-                    for param, actual in zip(template.params, node.actuals)
-                }
-                return owner._reads_as_choice_or_open(template.body.type, inner, seen | {key})
-            else:  # SEQUENCE, SET, their OFs and every builtin have a base tag
-                return False
+                if id(node) not in self._known_instances:
+                    return end
+                _, template, owner, bindings = self._known_instances[id(node)]
+                written = owner._instance_body(template, bindings)
+                key = (id(owner), id(written))
+                return end if key in seen else owner._reads_as(written, seen | {key}, body, passed)
+            elif isinstance(node, ast.SelectionType):
+                choice, lowerer, _ = self._reads_as(node.type, seen, True)
+                for item in _unbracketed(getattr(choice, "alternatives", ())):
+                    if isinstance(item, ast.ComponentNode) and item.name == node.name:
+                        key = (id(lowerer), id(item))
+                        if key in seen:
+                            return end
+                        return lowerer._reads_as(item.type, seen | {key}, body, passed)
+                return end
+            else:  # a tagged type, SEQUENCE, SET, their OFs and every builtin: a tag of its own
+                return node, self, seen
+
+    def _written_as(self, node, what: str) -> tuple:
+        """The type a reference to a field denotes, as it is written in the class or in the object that
+        gives it, and the lowerer that reads it there; None for an open type (X.681 14, 15). `what` says
+        where a refusal is."""
+        if isinstance(node, ast.OpenTypeNode):
+            if node.object_class is None:
+                return None, self
+            cls = self._class(node.object_class)
+            if cls is not None:
+                holder, f, _ = self._field(cls, node.field, what)
+                return f.type, holder.home
+            node = ast.ObjectFieldRef(node.object_class, tuple(node.field.split(".")))
+        column = self._column_of(node, what, "a type", "a value set")
+        if column.field.kind != "type":
+            return column.field.type, column.cls.home
+        for obj in column.objects:
+            if column.field.name in obj.settings:
+                return obj.settings[column.field.name]
+        raise column.empty(what)
 
     def _with_tag(self, built: Asn1Type, cls, number: int, explicit: bool) -> Asn1Type:
         """`built` under one more tag of its own, outermost (X.680 §31), as a copy: the type
@@ -1694,30 +3649,44 @@ class Lowerer:
                 built.cycle,
                 getattr(built, "lowerer", None),
                 tags,
+                getattr(built, "definition", None),
             )
             self._forwards.append(forward)
             return forward
         tagged = _refusing(lambda: replace(built, tags=tags))
         if isinstance(tagged, Choice) and not tagged.tags_checked:
-            self._deferred_choices.append(tagged)
+            self._deferred_tags.append(tagged)
         return tagged
 
-    def _explicit(self, mode: str | None, built: Asn1Type) -> bool:
-        """Resolve IMPLICIT/EXPLICIT for a component tag (§31.2.1 + §31.2.7)."""
+    def _followed(self, built: Asn1Type) -> Asn1Type:
+        """The type a recursive reference names, once that is built, under the tags the reference was
+        given; any other type itself. `A ::= B` met while `B` was being built leaves A a reference
+        to B for good, and a constraint on A is one on B's type: on the reference it was dropped."""
+        if not isinstance(built, Reference) or isinstance(_resolved(built), Reference):
+            return built
+        target = self._followed(built.resolved())
+        for cls, number, explicit in reversed(built.tags):
+            target = self._with_tag(target, cls, number, explicit)
+        return target
+
+    def _explicit(self, mode: str | None, built: Asn1Type, node) -> bool:
+        """X.680 31.2.7, 31.2.9: whether a tag written with `mode` over `node`, the type `built`, is
+        EXPLICIT. Over a CHOICE or an open type without a tag it is, whatever the module's default,
+        and over a dummy reference, which may stand for one."""
         if mode == "EXPLICIT":
             return True
+        dummy = _is_dummy(node)
+        untagged = dummy or self._needs_explicit_tag(built)
         if mode == "IMPLICIT":
-            if self._needs_explicit_tag(built):
+            if untagged:
                 raise Asn1SemanticError(
-                    "IMPLICIT cannot tag a CHOICE or an open type: an implicit tag "
-                    "replaces the base tag and neither has one (X.680 29.1/31.2.7)"
+                    f"IMPLICIT cannot tag {'a dummy reference' if dummy else 'a CHOICE or an open type'}: "
+                    f"an implicit tag replaces the base tag and "
+                    f"{'it may stand for a type without one' if dummy else 'neither has one'} "
+                    f"(X.680 31.2.9)"
                 )
             return False
-        # No keyword: the module's default decides -- except that §31.2.7 forces
-        # EXPLICIT over a CHOICE or an open type even in an IMPLICIT/AUTOMATIC module.
-        if self._needs_explicit_tag(built):
-            return True
-        return self.node.tag_default == "EXPLICIT"
+        return untagged or self.node.tag_default == "EXPLICIT"
 
     # --- values -----------------------------------------------------------------------
 
@@ -1727,50 +3696,135 @@ class Lowerer:
         return self.value(item.default, built, label), True
 
     def value(self, node, built: Asn1Type, label: str):
-        """Turn a parsed value into the Python object the encoder model expects."""
+        """Turn a parsed value into the Python object the encoder model expects, one `built` has."""
+        built = _resolved(built)
+        value = self._value(node, built, label)
+        problem = _misfit(built, value)
+        if problem:
+            raise Asn1SemanticError(f"{label}: {problem}")
+        return value
+
+    def _value(self, node, built: Asn1Type, label: str):
         if isinstance(node, ast.PreLowered):
             if node.kind != _VALUE:
                 raise Asn1SemanticError(
                     f"{label}: a {node.kind} actual is used where a value is required"
                 )
-            return node.payload  # lowered where the instantiation is written (X.683 9.8)
+            return self._mapped(node, "the actual", built, label)
+        if isinstance(node, ast.ParameterizedRef):
+            return self._value_instance(node, label, built)
+        if pdv_name(built) == "EXTERNAL" and not isinstance(node, ast.RefValue):
+            raise Asn1SemanticError(
+                f"{label}: a value of EXTERNAL is written as X.680 37.5's associated type, not "
+                f"the SEQUENCE that encodes it (X.690 8.18.1), and this compiler does not read one"
+            )
+        if isinstance(node, ast.BracedActual):
+            written = self._reparse(node.raw, "value", label, node.scope)
+            return self._value(written, built, label)
         if isinstance(node, ast.IntValue):
+            universal = _universal_of(built)
+            if universal == Universal.REAL:
+                return self._real(str(node.value), built, label)
+            if universal == Universal.ENUMERATED:
+                raise Asn1SemanticError(
+                    f"{label}: a value of {built.name} is one of its identifiers, not the number "
+                    f"{node.value} (X.680 20)"
+                )
             return node.value
+        if isinstance(node, ast.RealNumber):
+            return self._real(node.text, built, label)
+        if isinstance(node, ast.SpecialReal):
+            return _SPECIAL_REALS[node.name]
         if isinstance(node, ast.StrValue):
             return node.value
         if isinstance(node, ast.BoolValue):
             return node.value
         if isinstance(node, ast.NullValue):
-            from bcir.asn1.codec import NULL
-
+            if isinstance(built, OpenType):
+                # `parameters NULL` of X.208's ANY (RFC 3370): the one value that names its type,
+                # held as every open type's value is, by its encoding.
+                return b"\x05\x00"
             return NULL
         if isinstance(node, ast.BitsValue):
             if isinstance(built, Primitive) and built.universal == int(Universal.BIT_STRING):
                 # A BIT STRING value keeps its length in bits (X.680 22): `'101'B` is three bits,
                 # not the octet that holds them.
-                from bcir.asn1.values import BitString
-
-                return BitString(node.data, len(node.data) * 8 - node.bits)
+                bits = BitString(node.data, len(node.data) * 8 - node.bits)
+                return self._settled(built, bits, label)
+            if isinstance(built, OpenType):
+                raise Asn1SemanticError(
+                    f"{label}: a bstring or hstring is not a value of {built.name}, which is "
+                    f"`Type : Value` (X.681 14.6)"
+                )
             return node.data
         if isinstance(node, ast.OidValue):
-            from bcir.asn1.codec import Oid
-
-            return Oid(self._oid(node))
+            return Oid(self._oid(node, label))
         if isinstance(node, ast.BracedValue):
             return self._braced(node, built, label)
         if isinstance(node, ast.RefValue):
+            if node.bound is not None and _item_value(node.name, built) is None:
+                return self._mapped(node.bound, f"dummy {node.name}", built, label)
             return self._named_value(node.name, built, label)
         if isinstance(node, ast.ChoiceValue):
             return self._choice_value(node, built, label)
         if isinstance(node, ast.OpenTypeValue):
-            return self._open_type_value(node, label)
+            return self._open_type_value(node, built, label)
         if isinstance(node, ast.FieldValue):
             return self._field_value(node, built, label)
+        if isinstance(node, ast.ContainingValue):
+            raise Asn1SemanticError(
+                f"{label}: a CONTAINING value is what an encoding of the value in it holds, which "
+                f"depends on the rules in use (X.680 22.9, 23.3), and this compiler does not write one"
+            )
         raise Asn1SemanticError(f"{label}: unsupported value {type(node).__name__}")
+
+    @staticmethod
+    def _mapped(held: ast.PreLowered, what: str, wanted: Asn1Type | None, label: str):
+        """The value an actual parameter is, read where the instance is written (X.683 9.8): one of the type
+        that governs its dummy, which maps to one of the type `wanted` where the dummy stands. An object
+        is none."""
+        if held.kind != _VALUE:
+            raise Asn1SemanticError(
+                f"{label}: {what} stands for a {held.kind}, not a value (X.683 9.6)"
+            )
+        _hold_mapping(what, held.governor, wanted, label)
+        return held.payload
+
+    @staticmethod
+    def _real(text: str, built: Asn1Type, label: str) -> float | Decimal:
+        """X.680 21.8: a realnumber names the base-10 value it writes, or, of a REAL held to base 2,
+        the base-2 value nearest it. Zero has no base."""
+        binary = _constraints.real_bases(getattr(built, "constraint", None)) == {2}
+        try:
+            return binary64(text) if binary else base10_value(text)
+        except Asn1Error as exc:
+            raise Asn1SemanticError(f"{label}: {exc}") from None
+
+    def _real_sequence(self, node: ast.BracedValue, label: str) -> float | Decimal:
+        """X.680 21.5's associated type, `{mantissa 5, base 10, exponent -1}`: the one notation that
+        says which base a value has."""
+        parts = [(n.name, n.value) for n in node.named or ()]
+        if [name for name, _value in parts] != ["mantissa", "base", "exponent"]:
+            raise Asn1SemanticError(
+                f"{label}: a REAL in braces is {{mantissa M, base B, exponent E}} (X.680 21.5)"
+            )
+        mantissa, base, exponent = (
+            self.value(value, _INTEGER, f"{label}.{name}") for name, value in parts
+        )
+        if mantissa == 0 or base not in (2, 10):
+            raise Asn1SemanticError(
+                f"{label}: a REAL in braces has a mantissa that is not 0 and base 2 or 10 "
+                f"(X.680 21.5), not mantissa {mantissa} and base {base}"
+            )
+        try:
+            if base == 10:
+                return base10_value(f"{mantissa}E{exponent}")
+            return exact_binary64(mantissa < 0, abs(mantissa), exponent)
+        except Asn1Error as exc:
+            raise Asn1SemanticError(f"{label}: {exc}") from None
 
     def _choice_value(self, node: ast.ChoiceValue, built: Asn1Type, label: str):
         """X.680 29.11: `identifier : Value`, the (alternative, value) pair a CHOICE encodes."""
-        built = _resolved(built)
         if not isinstance(built, Choice):
             raise Asn1SemanticError(
                 f"{label}: `{node.name} : ...` is a CHOICE value, not a {built.name}"
@@ -1778,13 +3832,18 @@ class Lowerer:
         for alt in built.alternatives:
             if alt.name == node.name:
                 return (node.name, self.value(node.value, alt.type, f"{label}.{node.name}"))
-        raise Asn1SemanticError(f"{label}: {node.name!r} is not an alternative of {built.name}")
+        raise Asn1SemanticError(f"{label}: {node.name!a} is not an alternative of {built.name}")
 
-    def _open_type_value(self, node: ast.OpenTypeValue, label: str) -> bytes:
+    def _open_type_value(self, node: ast.OpenTypeValue, built: Asn1Type, label: str) -> bytes:
         """X.681 14.6: `Type : Value` -- an open type holds the complete encoding of a value of
         the type written before the colon (`OpenType`), so that is what it lowers to."""
         from bcir.asn1.tlv import encode_tlv
 
+        if built is not None and not isinstance(built, (OpenType, Reference)):
+            raise Asn1SemanticError(
+                f"{label}: `Type : Value` is a value of an open type, not of {built.name} "
+                f"(X.681 14.6)"
+            )
         contained = self._type(node.type, f"{label} (open type value)")
         value = self.value(node.value, contained, label)
         try:
@@ -1793,85 +3852,6 @@ class Lowerer:
             raise Asn1SemanticError(
                 f"{label}: the open type value does not encode: {exc}"
             ) from None
-
-    def _settings_of(self, obj: ast.ObjectAssignment, label: str) -> tuple:
-        """An object's field settings. The parser reads an object in its class's syntax only
-        when it has seen the class; an object of an imported class, whose WITH SYNTAX it did not
-        have, is kept as its text and read here, where the class is visible (X.681 11.4) --
-        never taken as an object with no settings, which would put an empty row in its table."""
-        if obj.settings or not obj.raw or not obj.raw.lstrip().startswith("{"):
-            return obj.settings
-        settings = tuple(self._reparse(obj.raw, "object", label, obj.object_class))
-        if self.objects.get(obj.name) is obj:
-            self.objects[obj.name] = replace(obj, settings=settings)
-        return settings
-
-    def _imported_assignment(self, name: str, kind, via: tuple = ()):
-        """An assignment of `kind` (an object or object set) another module makes and this one
-        imports, with the lowerer of the module that made it -- following a module that only
-        re-exports the name (X.680 13.13). None when no imported module offers it."""
-        listed = [item.module for item in self.node.imports if name in item.symbols]
-        for module_name in listed + [m for m in self.imported if m not in listed]:
-            imported = self.imported.get(module_name)
-            inner = getattr(imported, "node", None)
-            if inner is None:
-                continue
-            for assignment in inner.assignments:
-                if isinstance(assignment, kind) and assignment.name == name:
-                    return assignment, self._child(module_name, imported)
-            if module_name in listed and id(inner) not in via:
-                owner = self._child(module_name, imported)
-                found = owner._imported_assignment(name, kind, via + (id(inner),))
-                if found is not None:
-                    return found
-        return None
-
-    def _object_named(self, name: str, label: str):
-        """An information object by name, with the lowerer of the module that assigned it: its
-        settings are read in that module, by its names."""
-        found = self.objects.get(name)
-        if found is not None:
-            return found, self
-        for module_name, imported in self.imported.items():
-            inner = getattr(imported, "node", None)
-            for assignment in getattr(inner, "assignments", ()):
-                if isinstance(assignment, ast.ObjectAssignment) and assignment.name == name:
-                    return assignment, self._child(module_name, imported)
-        raise Asn1SemanticError(f"{label}: {name!r} is not an information object (X.681 15)")
-
-    def _field_value(self, node: ast.FieldValue, built: Asn1Type, label: str):
-        """X.681 15 ValueFromObject: `obj.&field`, following each object field on the way
-        (`kwa.&smimeCaps.&id`). The last field is a value field; its setting is read in the
-        module of the object that holds it, against the type the value stands for here."""
-        obj, owner = self._object_named(node.object, label)
-        for index, field_name in enumerate(node.fields):
-            settings = owner._settings_of(obj, label)
-            setting = next((s for s in settings if s.name == field_name), None)
-            if setting is None:
-                raise Asn1SemanticError(
-                    f"{label}: object {obj.name} sets no {field_name} (X.681 15)"
-                )
-            if index == len(node.fields) - 1:
-                if isinstance(setting.value, ast.ObjectsSetting):
-                    raise Asn1SemanticError(
-                        f"{label}: {obj.name}.{field_name} is an object or set, not a value"
-                    )
-                return owner.value(setting.value, built, label)
-            held = setting.value
-            if not (isinstance(held, ast.ObjectsSetting) and held.kind == "object"):
-                raise Asn1SemanticError(
-                    f"{label}: {obj.name}.{field_name} is not an object field (X.681 15)"
-                )
-            declared = owner._class(obj.object_class)
-            governor = next(
-                (f.governor for f in getattr(declared, "fields", ()) if f.name == field_name), None
-            )
-            if held.raw.replace("-", "").isalnum():  # a defined object
-                obj, owner = owner._object_named(held.raw, label)
-            else:  # an object written in place, in its class's syntax
-                inline = owner._reparse(held.raw, "object", label, governor)
-                obj = ast.ObjectAssignment(f"{obj.name}{field_name}", governor, "", tuple(inline))
-        raise Asn1SemanticError(f"{label}: a value from an object names no field (X.681 15)")
 
     def _braced(self, node: ast.BracedValue, built: Asn1Type, label: str):
         """Resolve a `{ ... }` value against the type that governs it.
@@ -1882,31 +3862,39 @@ class Lowerer:
         rather than a default, because a DEFAULT the encoder can never compare equal to
         would quietly disable X.690 §11.5 for that component.
         """
-        element = _element_of(built)
-        if element is not None or isinstance(built, (SequenceOf, SetOf)):
-            if node.items is None:
+        if isinstance(built, (SequenceOf, SetOf)):
+            items, name = node.items, built.identifier
+            if name is not None and items != ():  # X.680 26.12: each item is written with its name
+                items = None if node.named is None else [item.value for item in node.named]
+                if items is None or any(item.name != name for item in node.named):
+                    raise Asn1SemanticError(
+                        f"{label}: {built.name} needs a value {{ {name} value, ... }} (X.680 26.12)"
+                    )
+            if items is None:
                 raise Asn1SemanticError(
-                    f"{label}: {built.name} needs a value list, but the braced value "
-                    f"is an object identifier arc list"
+                    f"{label}: {built.name} needs a value list, {{ value, ... }} (X.680 26.11)"
                 )
-            return [self.value(v, element, label) for v in node.items]
+            return [self.value(item, built.element, label) for item in items]
         if isinstance(built, Primitive) and built.universal in (
             int(Universal.OBJECT_IDENTIFIER),
             int(Universal.RELATIVE_OID),
         ):
-            from bcir.asn1.codec import Oid, RelativeOid
-
             if node.arcs is None:
                 raise Asn1SemanticError(
                     f"{label}: {built.name} needs object identifier arcs, but the "
                     f"braced value is a comma-separated value list"
                 )
-            wrap = Oid if built.universal == int(Universal.OBJECT_IDENTIFIER) else RelativeOid
-            return wrap(self._oid(ast.OidValue(node.arcs)))
-        if isinstance(_resolved(built), (Sequence, Set)):
-            return self._component_values(node, _resolved(built), label)
+            relative = built.universal == int(Universal.RELATIVE_OID)
+            arcs = self._oid(ast.OidValue(node.arcs), label, relative=relative)
+            return RelativeOid(arcs) if relative else Oid(arcs)
+        if isinstance(built, (Sequence, Set)):
+            return self._component_values(node, built, label)
         if isinstance(built, Primitive) and built.universal == int(Universal.BIT_STRING):
             return self._named_bits(node, built, label)
+        if isinstance(built, Primitive) and is_restricted_string(built.universal):
+            return self._characters(node, built, label)
+        if _universal_of(built) == Universal.REAL:
+            return self._real_sequence(node, label)
         if node.items == ():
             # `{}` against a constructed type with no element: an empty SEQUENCE/SET.
             return {}
@@ -1915,29 +3903,67 @@ class Lowerer:
             f"IDENTIFIER type, not {built.name}"
         )
 
-    def _named_bits(self, node: ast.BracedValue, built: Asn1Type, label: str):
-        """X.680 22.? a BIT STRING value as the named bits that are one, `{ secret, topSecret }`:
-        those bits set, and the value as long as its highest one (X.690 11.2.2 then drops no
-        trailing one bit; `{}` is the empty bitstring)."""
-        from bcir.asn1.values import BitString
+    def _characters(self, node: ast.BracedValue, built: Asn1Type, label: str) -> str:
+        """X.680 41.8 a character string value in braces: a Quadruple `{group, plane, row, cell}`
+        of a UniversalString, UTF8String or BMPString, a Tuple `{column, row}` of an IA5String,
+        or a CharacterStringList of those, strings and value references end to end."""
+        items = node.items or ()
+        cells = tuple(v.value for v in items if isinstance(v, ast.IntValue))
+        if cells and len(cells) == len(items):
+            wide = built.universal in _QUADRUPLE_STRINGS
+            found = character_at(cells) if len(cells) == (4 if wide else 2) else None
+            if found is None or not (wide or built.universal == Universal.IA5_STRING):
+                raise Asn1SemanticError(
+                    f"{label}: {{{', '.join(map(str, cells))}}} is no character of {built.name}: a "
+                    f"UniversalString, UTF8String or BMPString one is {{group, plane, row, cell}} and "
+                    f"an IA5String one {{column, row}} (X.680 41.8)"
+                )
+            return found
+        parts = [self.value(v, built, label) for v in items if not isinstance(v, ast.IntValue)]
+        if not items or len(parts) != len(items) or not all(isinstance(p, str) for p in parts):
+            raise Asn1SemanticError(
+                f"{label}: a character string value in braces lists strings, characters by their "
+                f"cells and value references (X.680 41.8)"
+            )
+        return "".join(parts)
 
+    def _named_bits(self, node: ast.BracedValue, built: Asn1Type, label: str):
+        """X.680 22.7: a BIT STRING value as the named bits that are one, `{ secret, topSecret }`:
+        those bits set, and no more after the last of them than the type's SIZE asks for
+        (`settled_bits`; `{}` is the empty bitstring where it asks for none)."""
         if node.items is None or not all(isinstance(v, ast.RefValue) for v in node.items):
             raise Asn1SemanticError(
                 f"{label}: a BIT STRING value in braces lists named bits, `{{ name, ... }}`"
             )
-        positions = {self._named_value(v.name, built, label, "named bit") for v in node.items}
-        if not positions:
-            return BitString(b"", 0)
-        if min(positions) < 0:
-            raise Asn1SemanticError(f"{label}: a named bit has a negative number")
-        length = max(positions) + 1
+        names, positions = dict(built.numbers), set()
+        for item in node.items:
+            bit = names.get(item.name)
+            if bit is None:
+                raise Asn1SemanticError(
+                    f"{label}: {item.name!a} is no named bit of {built.name} (X.680 22)"
+                )
+            if bit >= MAX_NAMED_BITS:
+                raise Asn1SemanticError(
+                    f"{label}: {item.name!a} is bit {bit}, and a value of named bits has at most "
+                    f"{MAX_NAMED_BITS} here"
+                )
+            positions.add(bit)
+        length = max(positions, default=-1) + 1
         octets = bytearray((length + 7) // 8)
         for bit in positions:
             octets[bit // 8] |= 0x80 >> (bit % 8)
-        return BitString(bytes(octets), len(octets) * 8 - length)
+        return self._settled(built, BitString(bytes(octets), len(octets) * 8 - length), label)
+
+    @staticmethod
+    def _settled(built: Asn1Type, bits: BitString, label: str) -> BitString:
+        """`settled_bits`, its refusal the value's."""
+        try:
+            return settled_bits(built, bits)
+        except Asn1Error as exc:
+            raise Asn1SemanticError(f"{label}: {exc}") from None
 
     def _component_values(self, node: ast.BracedValue, built: Asn1Type, label: str) -> dict:
-        """X.680 25.18, 27.?: a SEQUENCE or SET value, `{ identifier Value, ... }`, as the dict
+        """X.680 25.18, 27.7: a SEQUENCE or SET value, `{ identifier Value, ... }`, as the dict
         the encoder takes: each named component once, in the SEQUENCE's order, every component
         that is neither OPTIONAL, DEFAULT nor an extension addition present."""
         if node.named is None:
@@ -1950,12 +3976,12 @@ class Lowerer:
         last = -1
         for named in node.named:
             if named.name not in position:
-                raise Asn1SemanticError(f"{label}: {built.name} has no component {named.name!r}")
+                raise Asn1SemanticError(f"{label}: {built.name} has no component {named.name!a}")
             if named.name in out:
-                raise Asn1SemanticError(f"{label}: component {named.name!r} is given twice")
+                raise Asn1SemanticError(f"{label}: component {named.name!a} is given twice")
             if isinstance(built, Sequence) and position[named.name] < last:
                 raise Asn1SemanticError(
-                    f"{label}: {named.name!r} is out of the SEQUENCE's order (X.680 25.18)"
+                    f"{label}: {named.name!a} is out of the SEQUENCE's order (X.680 25.18)"
                 )
             last = position[named.name]
             component = components[last]
@@ -1967,98 +3993,87 @@ class Lowerer:
         ]
         if missing:
             raise Asn1SemanticError(f"{label}: {built.name} value lacks {', '.join(missing)}")
+        violation = additions_violation(built, out)
+        if violation:
+            raise Asn1SemanticError(f"{label}: {violation}")
         return out
 
-    def _defined_value(self, name: str):
-        """The value a valuereference assigned here or in an imported module denotes, lowered in
-        its own module; `_MISSING` when no value of that name is visible."""
-        assignment = self.node.value_assignments().get(name)
-        if assignment is not None:
-            return self._assigned_value(assignment, name)
-        for module_name, imported in self.imported.items():
-            inner = getattr(imported, "node", None)
-            found = inner.value_assignments().get(name) if inner is not None else None
-            if found is not None:
-                return self._child(module_name, imported)._assigned_value(found, name)
-        return _MISSING
+    def _value_named(self, name: str):
+        """The value assignment a reference names, with the lowerer of the module that makes it."""
+        own = self.node.value_assignments().get(name)
+        return (own, self) if own is not None else self._elsewhere(name, ast.ValueAssignment)
 
-    def _assigned_value(self, assignment: ast.ValueAssignment, label: str):
-        """The value a value assignment denotes, lowered against the type IT was assigned
-        (X.680 §16.2): `x C ::= red` is C's `red` wherever `x` is used, so it cannot be read
-        against the type that names it. A value that names itself on the way is refused."""
+    def _assigned_value(self, assignment: ast.ValueAssignment) -> tuple[Asn1Type, object]:
+        """The type a value assignment gives its value, and the value read against that type (X.680
+        16.2), by the names of this module. One that names itself on the way is refused. What is wrong
+        with it is said of it, whatever it is needed for."""
         name = assignment.name
         if name in self._values_in_progress:
-            raise Asn1SemanticError(
-                f"{label}: value {name!r} is defined in terms of itself (X.680 16.2)"
-            )
+            raise Asn1SemanticError(f"value {name!a} is defined in terms of itself (X.680 16.2)")
         self._values_in_progress.add(name)
         try:
-            governor = self._type(assignment.type, f"{label} (value {name})")
-            return self.value(assignment.value, governor, label)
+            governor = self._type(assignment.type, name)
+            return governor, self.value(assignment.value, governor, name)
         finally:
             self._values_in_progress.discard(name)
 
+    def _value_of(self, found: tuple, label: str, wanted: Asn1Type | None = None):
+        """The value of `found`, an assignment `_value_named` found: `x C ::= red` is C's `red` wherever
+        `x` is used, so it is not read against the type that names it, `wanted`, which has to be one
+        its values map to (X.680 C.6.1)."""
+        assignment, owner = found
+        with self._asking(owner):
+            governor, value = owner._assigned_value(assignment)
+        _hold_mapping(ascii(assignment.name), governor, wanted, label)
+        return value
+
     def _named_value(self, name: str, built: Asn1Type, label: str, what: str = "DEFAULT"):
-        """A bare identifier as a value: an ENUMERATED/INTEGER item, or a
+        """A bare identifier as a value: one the type names (`_item_value`), or a
         valuereference assigned elsewhere in the module."""
-        if isinstance(built, Primitive):
-            # An ENUMERATED carries its items on the type (X.680 20), wherever it was built:
-            # `ARE absent` of an imported ParamOptions is read from the type, not a side table.
-            for item, number in (built.enumeration or ()) + (built.enum_extension or ()):
-                if item == name:
-                    return number
-        target = built.name if isinstance(built, Primitive) else None
-        # An inline type's named numbers are registered under the label of the component that
-        # wrote them (`version INTEGER {v1-0(16)} (v1-0)`, RFC 8018): its own constraint names
-        # them, so that label and each enclosing one are holders too (X.680 19.6).
-        parts = label.split(" ")[0].split(".")
-        prefixes = [".".join(parts[:n]) for n in range(len(parts), 1, -1)]
-        for holder in ([target] if target else []) + prefixes + [label.split(".")[0]]:
-            table = self.enumerations.get(holder or "")
-            if table and name in table:
-                return table[name]
-        # The enumeration is registered under the ASSIGNED type name, which for a
-        # component like `lane [3] Lane` is `Lane` -- look through every table whose
-        # type the component actually resolved to.
-        for holder, table in self.enumerations.items():
-            if name in table and holder in self.types and self.types[holder] is built:
-                return table[name]
-        # A type built in another module (`KeyUsage`'s named bits, read in a PUBLIC-KEY object of
-        # a module that imports it): that module's table, for the very type built there.
-        for imported in self.imported.values():
-            types = getattr(imported, "types", None)
-            for holder, table in (getattr(imported, "enumerations", None) or {}).items():
-                if (
-                    name in table
-                    and types is not None
-                    and holder in types
-                    and types[holder] is built
-                ):
-                    return table[name]
-        assignment = self.node.value_assignments().get(name)
-        if assignment is not None:
-            return self._assigned_value(assignment, label)
-        for module_name, imported in self.imported.items():
-            inner = getattr(imported, "node", None)
-            found = inner.value_assignments().get(name) if inner is not None else None
-            if found is not None:  # lowered in ITS module: its names, its enumerations
-                return self._child(module_name, imported)._assigned_value(found, label)
-        raise Asn1SemanticError(
-            f"{label}: {what} {name!r}, which is neither an enumeration item of "
+        item = _item_value(name, built)
+        if item is not None:
+            return item
+        found = self._value_named(name)
+        if found is not None:
+            return self._value_of(found, label, built)
+        raise self._unknown(
+            name,
+            label,
+            f"{label}: {what} {name!a}, which is neither an enumeration item of "
             f"{built.name} nor a value assigned in this module or one it imports"
             if what != "DEFAULT"
-            else f"{label}: DEFAULT {name!r} is neither an enumeration item of "
-            f"{built.name} nor a value assigned in this module or one it imports"
+            else f"{label}: DEFAULT {name!a} is neither an enumeration item of "
+            f"{built.name} nor a value assigned in this module or one it imports",
         )
 
 
-#: Arc names X.660 fixes, so `{ iso 3 6 1 }` resolves without a number in parentheses.
-_WELL_KNOWN_ARCS = {
-    "itu-t": 0,
-    "ccitt": 0,
-    "iso": 1,
-    "joint-iso-itu-t": 2,
-    "joint-iso-ccitt": 2,
+def _item_value(name: str, built) -> int | None:
+    """The number `built` gives the identifier `name`: an ENUMERATED's item or an INTEGER's named number.
+    None where it gives it none. A BIT STRING's bits are named in braces, and nowhere else (X.680 22.9)."""
+    if not isinstance(built, Primitive) or built.universal == Universal.BIT_STRING:
+        return None
+    return dict(built.enum_items() + built.numbers).get(name)
+
+
+#: The names X.660 gives arcs, by the arcs that lead to them: what an object identifier value may write
+#: with no number (X.680 32.7), so that `{ iso standard 8571 1 }` is 1.0.8571.1.
+_ARC_NAMES: dict[tuple[int, ...], dict[str, int]] = {
+    (): {"itu-t": 0, "ccitt": 0, "iso": 1, "joint-iso-itu-t": 2, "joint-iso-ccitt": 2},
+    (0,): {
+        "recommendation": 0,
+        "question": 1,
+        "administration": 2,
+        "network-operator": 3,
+        "identified-organization": 4,
+        "r-recommendation": 5,
+    },
+    (0, 0): {letter: number for number, letter in enumerate("abcdefghijklmnopqrstuvwxyz", 1)},
+    (1,): {
+        "standard": 0,
+        "registration-authority": 1,
+        "member-body": 2,
+        "identified-organization": 3,
+    },
 }
 
 
@@ -2083,9 +4098,79 @@ def _peel_tag(node):
     if isinstance(node, ast.Tagged):
         cls = _TAG_CLASSES.get(node.tag_class)
         if cls is None:
-            raise Asn1SemanticError(f"unknown tag class {node.tag_class!r}")
+            raise Asn1SemanticError(f"unknown tag class {node.tag_class!a}")
         return node.inner, node.number, node.mode, cls
     return node, None, None, None
+
+
+def _beneath(node):
+    """The type `node` is, under its tags and constraints and the mark of a dummy."""
+    while True:
+        if isinstance(node, ast.Constrained):
+            node = _with_its_table(node).inner
+        elif isinstance(node, ast.Tagged):
+            node = node.inner
+        elif isinstance(node, ast.DummyType):
+            node = node.actual
+        else:
+            return node
+
+
+def _is_dummy(node) -> bool:
+    """Whether the type a tag is written over is a dummy reference, constrained or not."""
+    while isinstance(node, ast.Constrained):
+        node = node.inner
+    return isinstance(node, ast.DummyType)
+
+
+def _with_its_table(node: ast.Constrained) -> ast.Constrained:
+    """`node` with a table constraint that comes after another constraint of a class's field given to the field,
+    as one that comes first is (X.682 10.1). It keeps its place among the constraints."""
+    for constraint in node.constraints:
+        if isinstance(constraint, ast.TableConstraintNode):
+            return replace(node, inner=replace(node.inner, table=constraint))
+    return node
+
+
+def _is_a_list(node) -> bool:
+    return isinstance(node, (ast.SequenceOfType, ast.SetOfType))
+
+
+def _by_name(nodes) -> dict[str, ast.ComponentNode]:
+    """The components, or the alternatives, of a list by their names."""
+    return {item.name: item for item in _unbracketed(nodes) if isinstance(item, ast.ComponentNode)}
+
+
+def _second(names: list[str]) -> str:
+    """The first of `names` that is there again before it."""
+    seen: set[str] = set()
+    return next(name for name in names if name in seen or seen.add(name))
+
+
+def _in_a_choice(item: ast.ComponentNode, body: _Body) -> _Level:
+    """What is around the type of `item`, an alternative of the CHOICE `body` (`Lowerer._type`)."""
+    items = _by_name(body.node.alternatives)
+    return _Level(body.node, body.name, items, item.name, body.around)
+
+
+def _unbracketed(nodes):
+    """The items of a component list, a version bracket's in its place."""
+    for node in nodes:
+        if isinstance(node, ast.ExtensionGroup):
+            yield from node.components
+        else:
+            yield node
+
+
+def _root(nodes):
+    """The items of a component list's extension root: those before its first marker and after its
+    second (X.680 25.1)."""
+    markers = 0
+    for node in nodes:
+        if isinstance(node, ast.ExtensionMarker):
+            markers += 1
+        elif markers != 1:
+            yield node
 
 
 def containment_graph(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
@@ -2093,12 +4178,14 @@ def containment_graph(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
 
     The edges are the references a value's encoding follows: components, elements,
     alternatives, tagged and constrained types, and the template a parameterized reference
-    instantiates. A name in a constraint (a contained subtype) is not containment, and a
-    reference into another module cannot close a cycle in this one."""
-    names = set(node.type_assignments())
-    names |= {a.name for a in node.assignments if isinstance(a, ast.ParameterizedAssignment)}
+    instantiates. A name in a constraint (a contained subtype) is not containment, a template's
+    dummy hides a type of its name (X.683 8.4), and a reference into another module cannot close a
+    cycle in this one."""
+    assigned = set(node.type_assignments())
+    assigned |= {a.name for a in node.assignments if isinstance(a, ast.ParameterizedAssignment)}
     graph: dict[str, tuple[str, ...]] = {}
     for assignment in node.assignments:
+        names = assigned - set(getattr(assignment, "params", ()))
         if isinstance(assignment, ast.TypeAssignment):
             body = assignment.type
         elif isinstance(assignment, ast.ParameterizedAssignment) and isinstance(
@@ -2112,7 +4199,7 @@ def containment_graph(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
         while stack:
             item = stack.pop()
             if isinstance(item, (ast.TypeRef, ast.ParameterizedRef)):
-                if item.module is None and item.name in names:
+                if item.module in (None, node.name) and item.name in names:
                     found.add(item.name)
                 if isinstance(item, ast.ParameterizedRef):
                     stack.extend(item.actuals)
@@ -2127,10 +4214,14 @@ def containment_graph(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
 
 
 def recursive_types(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
-    """Every type on a cycle of the containment graph, with its strongly connected component
-    (Tarjan's algorithm, iterative so a long chain of definitions cannot exhaust the stack).
-    A type is recursive when its component has more than one member or it names itself."""
-    graph = containment_graph(node)
+    """Every type on a cycle of the containment graph, with its strongly connected component."""
+    return _cycles(containment_graph(node))
+
+
+def _cycles(graph: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """Every name on a cycle of `graph`, with its strongly connected component (Tarjan's algorithm,
+    iterative so a long chain of definitions cannot exhaust the stack): one whose component has more
+    than one member, or that names itself."""
     index: dict[str, int] = {}
     low: dict[str, int] = {}
     on_stack: set[str] = set()
@@ -2182,6 +4273,555 @@ def recursive_types(node: ast.ModuleNode) -> dict[str, tuple[str, ...]]:
     return dict(sorted(out.items()))
 
 
+# --- information objects (X.681) -----------------------------------------------------------
+
+#: How many rows an associated table may have once it has columns of linked objects: each object's row
+#: is there once for every combination of what its links hold (X.681 13.4 b).
+_MAX_ROWS = 65_536
+
+
+def _as_value(node):
+    """What an object's notation says where the class it was read for is a type: a value by its reference,
+    or from an object's field, or in braces."""
+    if isinstance(node, str):
+        return ast.RefValue(node)
+    if isinstance(node, ast.BracedActual):
+        return _read_at_last(node, "value")
+    return (
+        ast.FieldValue(node.object, node.fields) if isinstance(node, ast.ObjectFieldRef) else node
+    )
+
+
+def _as_values(spec: ast.ObjectSetSpec):
+    """What an object set's notation says where its class is a type: a value set."""
+    return _read_at_last(ast.BracedActual(printer.object_set(spec)), "value-set")
+
+
+def _read_at_last(text: ast.BracedActual, production: str):
+    """`text` read as the value or the value set it turned out to be; it stays text where it is none, for
+    what asks for it to say so."""
+    parser = Parser(text.raw, "<text>")
+    try:
+        read = parser.parse_value() if production == "value" else parser._value_set()
+    except Asn1SyntaxError:
+        return text
+    return read if parser.current.kind == "end" else text
+
+
+def _made_of_a_type(made):
+    """The object or object set assignment `made`, read as one of a value or of a value set: what its
+    class was taken for is a type."""
+    governor = ast.type_called(made.object_class)
+    if isinstance(made, ast.ObjectAssignment):
+        return ast.ValueAssignment(made.name, governor, _as_value(made.object))
+    return ast.TypeAssignment(made.name, ast.Constrained(governor, (_as_values(made.spec),)))
+
+
+def _of_a_type(f: ast.ClassField) -> ast.ClassField:
+    """The field `f`, read as one of objects, of the type its governor turned out to be."""
+    kind = "value" if f.kind == "object" else "value-set"
+    default = f.default
+    if f.has_default:
+        default = _as_value(default) if kind == "value" else _as_values(default)
+    return replace(f, type=ast.type_called(f.governor), governor=None, kind=kind, default=default)
+
+
+def _governor_class(cls: _Class, f: ast.ClassField) -> _Class:
+    """The class that governs an object or object set field of `cls` (X.681 9.11, 9.12)."""
+    governor = cls.home._class(f.governor)
+    if governor is None:
+        raise cls.home._unknown(
+            f.governor,
+            f"class {cls.defined}",
+            f"class {cls.defined}: its field {f.name} is governed by {f.governor!a}, which is no "
+            f"information object class (X.681 {'9.11' if f.kind == 'object' else '9.12'})",
+        )
+    return governor
+
+
+def _hold_type_field(cls: _Class, f: ast.ClassField) -> None:
+    """X.681 9.8, 9.10: the field that has the type of a variable-type value or value set field is a
+    type field, of the class itself or of one its object fields lead to; and it may be left out, or
+    has a DEFAULT, as the values do that need it."""
+    clause = "9.8" if f.kind == "value" else "9.10"
+    *links, last = f.type_field.split(".")
+    holder = cls
+    for link in links:
+        step = holder.fields.get(link)
+        holder = _governor_class(holder, step) if step and step.kind == "object" else None
+        if holder is None:
+            break
+    named = holder.fields.get(last) if holder is not None else None
+    if named is None or named.kind != "type":
+        raise Asn1SemanticError(
+            f"class {cls.name}: {f.name} takes its type from {f.type_field}, which is no type field "
+            f"of the class or of one that its object fields lead to (X.681 {clause})"
+        )
+    if named.optional and not f.optional:
+        raise Asn1SemanticError(
+            f"class {cls.name}: {f.name} is not OPTIONAL, and {f.type_field}, which has its type, is "
+            f"(X.681 {clause} a)"
+        )
+    if f.has_default and not named.has_default:
+        raise Asn1SemanticError(
+            f"class {cls.name}: {f.name} has a DEFAULT, and {f.type_field}, which has its type, has "
+            f"none (X.681 {clause} b)"
+        )
+
+
+def _hold_finite(cls: _Class) -> None:
+    """X.681 9.15: where an object of a class needs others, and those one of that class again, one of
+    the fields on the way is OPTIONAL or has a DEFAULT; there would be no first object of it."""
+    seen, pending = set(), [(cls, ())]
+    while pending:
+        at, way = pending.pop()
+        for f in at.fields.values():
+            if f.governor is None or f.optional or f.has_default:
+                continue
+            try:
+                governor = _governor_class(at, f)
+            except _NotAtHand:
+                continue
+            fields = (*way, f"{at.defined}.{f.name}")
+            if governor.identity == cls.identity:
+                raise Asn1SemanticError(
+                    f"class {cls.name} has no finite object: {', '.join(fields)} "
+                    f"{'leads' if len(fields) == 1 else 'lead'} back to it, and "
+                    f"{'is not' if len(fields) == 1 else 'none of them is'} OPTIONAL or given a "
+                    f"DEFAULT (X.681 9.15)"
+                )
+            if governor.identity not in seen:
+                seen.add(governor.identity)
+                pending.append((governor, fields))
+
+
+def _has_field_type(kind: Asn1Type) -> bool:
+    """Whether `kind` is, or holds, the open type of a class's field."""
+    seen: set[int] = set()
+    pending = [kind]
+    while pending:
+        at = pending.pop()
+        if id(at) in seen:
+            continue
+        seen.add(id(at))
+        if isinstance(at, OpenType):
+            if at.field is not None:
+                return True
+        elif isinstance(at, Reference):
+            if at.ready():
+                pending.append(at.resolved())
+        else:
+            pending.extend(_leads_to(at))
+    return False
+
+
+def _of_class(held, cls: _Class, label: str, clause: str):
+    """`held`, an object or an object set, once it is one of `cls`: the class its own assignment names,
+    under whatever name (X.681 8.2). Two definitions alike in every way are two classes."""
+    if held.cls.identity != cls.identity:
+        theirs, ours = held.cls.name, cls.name
+        if theirs == ours:
+            theirs, ours = held.cls.identity, cls.identity
+        raise Asn1SemanticError(
+            f"{label}: {held.name} is an object{' set' if isinstance(held, _Objects) else ''} of "
+            f"{theirs}, not of {ours} ({clause})"
+        )
+    return held
+
+
+def _objects_in(cell) -> tuple:
+    """The objects a cell holds: an object field's one, an object set field's, and none of any other."""
+    if isinstance(cell, _Objects):
+        return cell.objects
+    return (cell,) if isinstance(cell, _Object) else ()
+
+
+def _hold_identifiers(cls: _Class, objects, label: str) -> None:
+    """X.681 9.7: a value of a UNIQUE field is one object's among the objects of a set."""
+    for name in [f.name for f in cls.fields.values() if f.unique]:
+        first: dict[str, _Object] = {}
+        for obj in objects:
+            if name in obj.cells:
+                other = first.setdefault(_key(obj.cells[name]), obj)
+                if other is not obj:
+                    raise Asn1SemanticError(
+                        f"{label}: {other.name} and {obj.name} have one value in {name}, which is "
+                        f"UNIQUE (X.681 9.7)"
+                    )
+
+
+def _linked(held: _Object | _Objects, links) -> tuple[list[_Object], bool]:
+    """The objects that `links`, names of object and object set fields, lead to from `held` one after
+    another, and whether there may be others: an extensible set's (X.681 15.3)."""
+    objects, extensible = list(_objects_in(held)), getattr(held, "extensible", False)
+    for link in links:
+        cells = [obj.cells.get(link) for obj in objects]
+        extensible = extensible or any(getattr(cell, "extensible", False) for cell in cells)
+        objects = [obj for cell in cells for obj in _objects_in(cell)]
+    return objects, extensible
+
+
+def _takes_values(node) -> bool:
+    """Whether a value set is all of it one taken from objects, `{Set.&id}` (X.681 15.8)."""
+    return isinstance(node, _constraints.TypeReference) and "&" in node.name
+
+
+def _left_out(obj: _Object, f: ast.ClassField, problem: _EmptyColumn) -> None:
+    """X.681 15.13: information from objects that have none is no setting, except of a field that may
+    be left out, and nothing else beside it. Such a field is left out, or has its DEFAULT."""
+    node, owner = obj.settings[f.name]
+    alone = isinstance(node, (ast.FieldValue, ast.ObjectFieldRef, ast.OpenTypeNode))
+    if not (alone or _takes_values(node)) or node is f.default or not (f.optional or f.has_default):
+        raise Asn1SemanticError(str(problem)) from None
+    if f.has_default:
+        obj.settings[f.name] = (f.default, obj.cls.home)
+    else:
+        del obj.settings[f.name]
+
+
+def _cells_shared(known, cells) -> tuple:
+    """What a cell of one column and a cell of another both hold: each is a value, or a value set as
+    the constraint its values meet."""
+    shared = []
+    for one, other in itertools.product(known, cells):
+        if isinstance(other, _constraints.Constraint) and isinstance(one, _constraints.Constraint):
+            shared.append(_constraints.Intersection((one, other)))
+        elif isinstance(one, _constraints.Constraint):
+            shared.extend([other] if _constraints.cell_admits(one, other) else [])
+        elif _constraints.cell_admits(other, one):
+            shared.append(one)
+    return tuple(shared)
+
+
+def _table_of(held: _Objects, rows: tuple[dict, ...]) -> ObjectSetTable:
+    """A table of `held`. The identifier fields are those of its own class (X.681 9.9): several of its
+    objects may be linked to one object, with one value of an identifier field there."""
+    unique = tuple(f.name for f in held.cls.fields.values() if f.unique)
+    return ObjectSetTable(held.cls.name, rows, held.extensible, unique)
+
+
+def _leads_to(node) -> list:
+    """What `node`, a type or a row or table of types, holds: every type in it, and an open type's table.
+    A reference to a type by its name holds none."""
+    if isinstance(node, dict):
+        return [cell for cell in node.values() if isinstance(cell, Asn1Type)]
+    if isinstance(node, ObjectSetTable):
+        return list(node.rows)
+    if isinstance(node, OpenType):
+        return [node.table] if node.table is not None else []
+    if isinstance(node, Primitive):
+        return [node.contains] if node.contains is not None else []
+    if isinstance(node, (SequenceOf, SetOf)):
+        return [node.element]
+    if isinstance(node, Choice):
+        return [alt.type for alt in node.alternatives]
+    if isinstance(node, (Sequence, Set)):
+        return [comp.type for comp in node.components]
+    return []
+
+
+def _reaches(node) -> list:
+    """What `_leads_to` says, and the table of the relation a value is in, which is no part of its type."""
+    relation = getattr(node, "table_relation", None)
+    return _leads_to(node) if relation is None else [relation.table, *_leads_to(node)]
+
+
+def _strong_components(roots) -> dict[int, int]:
+    """Which strongly connected component each node `_reaches` finds from `roots` is in, by the
+    nodes' identities (Tarjan's algorithm, iterative as in `recursive_types`)."""
+    index: dict[int, int] = {}
+    low: dict[int, int] = {}
+    found: dict[int, int] = {}
+    stack: list[int] = []
+    for root in roots:
+        if id(root) in index:
+            continue
+        index[id(root)] = low[id(root)] = len(index)
+        stack.append(id(root))
+        work = [(id(root), iter(_reaches(root)))]
+        while work:
+            at, others = work[-1]
+            for other in others:
+                if id(other) not in index:
+                    index[id(other)] = low[id(other)] = len(index)
+                    stack.append(id(other))
+                    work.append((id(other), iter(_reaches(other))))
+                    break
+                if id(other) not in found:  # on the stack
+                    low[at] = min(low[at], index[id(other)])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[at])
+                if low[at] == index[at]:
+                    while at not in found:
+                        found[stack.pop()] = at
+    return found
+
+
+def _cut_cycles(shared: _Shared) -> None:
+    """Put a reference in each row where a type of it leads back to the row, as a type that contains
+    itself has one (`_Forward`): a message's object holds the message, whose parameters are an open type
+    over the object set that object is in."""
+    rows, shared.rows = shared.rows, []
+    component = _strong_components([row for row, _ in rows])
+    cuts = [
+        (row, name, called.get(name) or name)
+        for row, called in rows
+        for name, cell in row.items()
+        if isinstance(cell, Asn1Type) and component[id(cell)] == component[id(row)]
+    ]
+    for row, name, called in cuts:
+        row[name] = Reference(called, {called: row[name]}, called, (called, called))
+
+
+#: X.680 21.6's special values, as the model's floats.
+_SPECIAL_REALS = {
+    "PLUS-INFINITY": math.inf,
+    "MINUS-INFINITY": -math.inf,
+    "NOT-A-NUMBER": math.nan,
+}
+
+
+def _universal_of(built) -> int | None:
+    built = _resolved(built)
+    return built.universal if isinstance(built, Primitive) else None
+
+
+#: What a value is called where the type it is written for has none such, by how the model holds it.
+_HELD_AS = (
+    (Asn1Null, "NULL"),
+    (bool, "a BOOLEAN value"),
+    (int, "an INTEGER value"),
+    ((float, Decimal), "a REAL value"),
+    (str, "a character string"),
+    (BitString, "a BIT STRING value"),
+    (bytes, "a bstring or hstring"),
+    (Oid, "an OBJECT IDENTIFIER value"),
+    (RelativeOid, "a RELATIVE-OID value"),
+    (dict, "a SEQUENCE or SET value"),
+    (list, "a SEQUENCE OF or SET OF value"),
+    (tuple, "a CHOICE value"),
+)
+#: How the model holds each type's values, a character string and a time being a `str`.
+_HOLDS = {
+    Universal.BOOLEAN: bool,
+    Universal.INTEGER: int,
+    Universal.BIT_STRING: BitString,
+    Universal.OCTET_STRING: bytes,
+    Universal.NULL: Asn1Null,
+    Universal.OBJECT_IDENTIFIER: Oid,
+    Universal.REAL: (float, Decimal),
+    Universal.ENUMERATED: int,
+    Universal.RELATIVE_OID: RelativeOid,
+}
+
+
+def _misfit(built: Asn1Type | None, value) -> str | None:
+    """Why `value` is no value of `built`, or None: the one check a DEFAULT, an assigned value, an
+    actual parameter and an object's field are held to. A DEFAULT of another type equals no value
+    the encoder meets, so it switched X.690 11.5 off for its component, and a decoder gave it back
+    for one that is absent. Asked of each value where it is read, so a composite is held to its
+    kind and what is in it was already held to its own; whether a value meets its type's constraint
+    is not asked here."""
+    built = _resolved(built)
+    if isinstance(built, Primitive):
+        wanted = _HOLDS.get(built.universal, str)
+    elif isinstance(built, (Sequence, Set)):
+        wanted = dict
+    elif isinstance(built, (SequenceOf, SetOf)):
+        wanted = list
+    elif isinstance(built, Choice):
+        wanted = tuple
+    elif isinstance(built, OpenType):
+        wanted = bytes  # the encoding of a `Type : Value` (X.681 14.6)
+    else:
+        return None  # no governor is known, or one that is still being built
+    held, called = next(pair for pair in _HELD_AS if isinstance(value, pair[0]))
+    if held != wanted:
+        return f"{called} is not a value of {built.name}"
+    if not isinstance(value, str):
+        return None
+    number = built.universal
+    if number in (Universal.OID_IRI, Universal.RELATIVE_OID_IRI):
+        return iri_violation(number, value)
+    if not is_restricted_string(number):
+        return time_violation(number, value)
+    strange = next((c for c in value if not char_admitted(number, ord(c))), None)
+    if strange is not None:
+        return f"{value!a} holds {strange!a}, which is no character of {built.name} (X.680 41)"
+    return None
+
+
+#: The string types whose values map to one another's (X.680 C.5.2).
+_MAPPED_STRINGS = frozenset(
+    (
+        Universal.UTF8_STRING,
+        Universal.NUMERIC_STRING,
+        Universal.PRINTABLE_STRING,
+        Universal.IA5_STRING,
+        Universal.VISIBLE_STRING,
+        Universal.UNIVERSAL_STRING,
+        Universal.BMP_STRING,
+    )
+)
+
+
+def _maps_to(governor: Asn1Type, wanted: Asn1Type | None) -> bool:
+    """Whether a value of `governor` can stand where one of `wanted` is asked for (X.680 C.4-C.6):
+    of two types with no components they are the same type under their tags, constraints and named
+    numbers, or two strings of C.5.2. What a type with components needs is asked of its values
+    (`_misfit`)."""
+    here, there = _resolved(governor), _resolved(wanted)
+    if not (isinstance(here, Primitive) and isinstance(there, Primitive)):
+        return True
+    return here.universal == there.universal or {here.universal, there.universal} <= _MAPPED_STRINGS
+
+
+def _hold_mapping(what: str, governor: Asn1Type, wanted: Asn1Type | None, label: str) -> None:
+    """X.680 C.6.1: `what`, a value of `governor`, is written where a value of `wanted` is asked for."""
+    if not _maps_to(governor, wanted):
+        raise Asn1SemanticError(
+            f"{label}: {what} is a value of {_resolved(governor).name}, which is none of "
+            f"{_resolved(wanted).name} (X.680 C.6.1)"
+        )
+
+
+def _held_constraint(constraint, built: Asn1Type, label: str):
+    """`constraint` once every value it writes is one of `built`'s: `INTEGER ("a")` names no INTEGER,
+    bounded nothing, and the type was encoded as an unconstrained one.
+
+    A range of a DATE, TIME-OF-DAY, DATE-TIME or DURATION is kept by its text alone. X.680 orders
+    times by rules of their own, and no encoding sees such a range (X.691 10.3.18), so the checker
+    answers that it does not know what one admits."""
+    universal = _universal_of(built)
+    kind = _resolved(built)
+    described = universal == Universal.OBJECT_DESCRIPTOR  # a string, of no restricted string type
+    strings = universal is not None and is_restricted_string(universal) and not described
+    lists = isinstance(kind, (SequenceOf, SetOf))
+    fielded = isinstance(kind, (Sequence, Set, Choice)) or universal in _FIELDED
+
+    def held(value) -> None:
+        problem = _misfit(built, value)
+        if universal == Universal.ENUMERATED and not problem:
+            # One of its identifiers, or the number one of them has, which is the same item to every rail.
+            if value not in {number for _name, number in kind.enum_items()}:
+                problem = f"{value} is the number of no item of {built.name} (X.680 20)"
+        if problem:
+            raise Asn1SemanticError(f"{label}: constraint {constraint}: {problem}")
+
+    def applies(applicable: bool, what: str, clause: str) -> None:
+        if not applicable:
+            raise Asn1SemanticError(
+                f"{label}: constraint {constraint}: {what}, not {kind.name} (X.680 {clause})"
+            )
+
+    def go(node):
+        if isinstance(node, _constraints.SingleValue):
+            held(node.value)
+        elif isinstance(node, _constraints.Size):
+            sized = lists or strings or described or universal in _SIZED
+            applies(sized, "SIZE constrains a string, a SEQUENCE OF or a SET OF", "51.5")
+        elif isinstance(node, _constraints.PermittedAlphabet):
+            applies(strings or described, "FROM constrains a restricted character string", "51.7")
+            for value in _constraints.written(node.inner):  # the parent's values too (51.7.3)
+                if isinstance(value, str):
+                    held(value)
+        elif isinstance(node, _constraints.FromObjects):
+            return (
+                node  # what an actual of another module took from objects, held to its type there
+            )
+        elif isinstance(node, _constraints.Unmodelled):
+            for word, applicable, what, clause in (
+                ("PATTERN ", strings, "a restricted character string", "51.9"),
+                ("WITH COMPONENT ", lists, "a SEQUENCE OF or a SET OF", "51.8.4"),
+                ("WITH COMPONENTS ", fielded, "a type with components", "51.8.5"),
+                ("SETTINGS ", universal == Universal.TIME, "a TIME type", "51.10"),
+            ):
+                if node.text.startswith(word):
+                    applies(applicable, f"{word}constrains {what}", clause)
+            if _writes_a_real(node.text):
+                applies(False, "a REAL value constrains a REAL", "51.2.2")
+            if isinstance(kind, OpenType) and node.text.startswith("{"):
+                raise Asn1SemanticError(
+                    f"{label}: constraint {constraint}: a value of an open type is written "
+                    f"`Type : Value` (X.681 14.6)"
+                )
+            return _constraints.Unmodelled(node.text)
+        elif isinstance(node, _constraints.ValueRange) and universal in _ORDERED_TIMES:
+            for end in (node.lower, node.upper):
+                if end is not None:
+                    held(end)
+            return _constraints.Unmodelled(str(node).removeprefix("(").removesuffix(")"))
+        elif isinstance(node, _constraints.ValueRange) and node != _EVERY_VALUE:
+            ranged = universal in (Universal.INTEGER, Universal.REAL)
+            applies(
+                ranged,
+                "a value range constrains an INTEGER, a REAL or a DATE, TIME-OF-DAY, DATE-TIME or "
+                "DURATION",
+                "51.4.2",
+            )
+        elif isinstance(node, (_constraints.Union, _constraints.Intersection)):
+            return type(node)(tuple(map(go, node.parts)))
+        elif isinstance(node, _constraints.Extensible):
+            additions = None if node.additions is None else go(node.additions)
+            return _constraints.Extensible(go(node.root), additions)
+        elif isinstance(node, _constraints.Except):
+            base = None if node.base is None else go(node.base)
+            return _constraints.Except(base, go(node.excluded))
+        return node
+
+    return go(constraint)
+
+
+def _writes_a_real(text: str) -> bool:
+    """Whether a subtype element kept as `text` is a value, or a range with an end, in a notation that
+    only a REAL has (X.680 21.6): a realnumber with a point or an exponent, minus zero, or a special
+    value."""
+    from .lexer import tokenize
+
+    depth, starts, negative = 0, True, False
+    for tok in tokenize(text, "<element>"):
+        if starts and tok.text not in ("<", "-"):
+            special = tok.kind == "reserved" and tok.text in _SPECIAL_REALS
+            if tok.kind == "realnumber" or special or (negative and tok.text == "0"):
+                return True
+            starts = False
+        negative = tok.text == "-"
+        depth += (tok.text in ("(", "{")) - (tok.text in (")", "}"))
+        starts = starts or (depth == 0 and tok.text == "..")
+    return False
+
+
+#: X.680's clause on each type whose notation names numbers.
+_NAMING_CLAUSES = {"INTEGER": 19, "ENUMERATED": 20, "BIT STRING": 22}
+
+
+def _check_named(node: ast.Builtin, label: str) -> None:
+    """The identifiers of an INTEGER's named numbers, an enumeration's items or a BIT STRING's named
+    bits are distinct, and so are their numbers, the additions' with the root's (X.680 19, 20, 22).
+    An enumeration's additions ascend (X.691 14.1). Two of one name were the last one's number."""
+    clause = f"(X.680 {_NAMING_CLAUSES.get(node.name)})"
+    names: set[str] = set()
+    held: dict[int, str] = {}
+    for item in node.named + node.extension_named:
+        if item.name in names:
+            raise Asn1SemanticError(f"{label}: {node.name} names {item.name!a} twice {clause}")
+        if item.number in held:
+            raise Asn1SemanticError(
+                f"{label}: {node.name} gives {held[item.number]!a} and {item.name!a} the one value "
+                f"{item.number} {clause}"
+            )
+        names.add(item.name)
+        held[item.number] = item.name
+    for before, item in zip(node.extension_named, node.extension_named[1:]):
+        if item.number < before.number:
+            raise Asn1SemanticError(
+                f"{label}: ENUMERATED's addition {item.name!a} has the value {item.number}, below "
+                f"the {before.number} of {before.name!a} before it (X.680 20, X.691 14.1)"
+            )
+
+
 def _needs_explicit_tag(built: Asn1Type) -> bool:
     """X.680 §31.2.7: a tag over a CHOICE or an OPEN TYPE is always EXPLICIT.
 
@@ -2198,11 +4838,23 @@ def _needs_explicit_tag(built: Asn1Type) -> bool:
     return isinstance(built, (Choice, OpenType))
 
 
-def _element_of(built: Asn1Type | None):
-    return built.element if isinstance(built, (SequenceOf, SetOf)) else None
+def _reference_name(node) -> str | None:
+    """The type reference `node` is written as under its tags and constraints, which names it in XML
+    (X.680 26.10), or None."""
+    node = _beneath(node)
+    if isinstance(node, ast.PreLowered):
+        return node.reference
+    return node.name if isinstance(node, ast.TypeRef) else None
+
+
+def _item_names(node) -> dict:
+    """What a SEQUENCE OF or SET OF calls its items (X.680 26.9, 26.10)."""
+    return {"identifier": node.element_name, "reference": _reference_name(node.element)}
 
 
 def _render_name(node) -> str:
+    if isinstance(node, ast.DummyType):
+        return _render_name(node.actual)
     if isinstance(node, ast.TypeRef):
         return node.name
     if isinstance(node, ast.Builtin):
@@ -2217,26 +4869,44 @@ def _render_name(node) -> str:
 
 
 def lower(node: ast.ModuleNode, imports: dict[str, Module] | None = None) -> LoweredModule:
-    return Lowerer(node, imports).run()
+    """One module, against the `imports` lowered already, each by its name (`lower_modules`)."""
+    return lower_modules({node.name: node}, imports)[node.name]
 
 
-def _exported_type(module, name: str, via: tuple):
-    """`name` as `module` offers it: its own type, or one it imports and so re-exports."""
-    if name in module.types:
-        return module.types[name]
-    node = getattr(module, "node", None)
-    if node is None or id(module) in via:
-        return None
-    for item in node.imports:
-        if name in item.symbols:
-            source = (getattr(module, "imports", None) or {}).get(item.module)
-            if source is not None:
-                return _exported_type(source, name, via + (id(module),))
+def _sources(node: ast.ModuleNode, name: str) -> list[str]:
+    """The modules a module's IMPORTS lists `name` from, each once."""
+    return list(dict.fromkeys(item.module for item in node.imports if name in item.symbols))
+
+
+def _assigned(node: ast.ModuleNode | None, name: str, kind):
+    """The assignment of `kind` a module makes under `name`, None where it makes none."""
+    for assignment in node.assignments if node is not None else ():
+        if isinstance(assignment, kind) and assignment.name == name:
+            return assignment
     return None
 
 
-#: No value of that name is visible (`Lowerer._defined_value`).
-_MISSING = object()
+def _exports(module, name: str) -> bool:
+    """Whether other modules may refer to `name` in `module`: where it lists what it EXPORTS, only
+    what it lists (X.680 13.13 b, 13.14)."""
+    node = getattr(module, "node", None)
+    return node is None or node.exports is None or name in node.exports
+
+
+def _exported_type(module, name: str, via: tuple = ()):
+    """`name` as `module` offers it: its own type, or one it imports from one module and so passes
+    on. None where it offers none, or where the module is not there to ask."""
+    if module is None or id(module) in via or not _exports(module, name):
+        return None
+    if name in module.types:
+        return module.types[name]
+    node = getattr(module, "node", None)
+    sources = _sources(node, name) if node is not None else ()
+    if len(sources) != 1:  # none, or two: X.680 13 lets a module pass on neither of those
+        return None
+    return _exported_type(
+        (getattr(module, "imports", None) or {}).get(sources[0]), name, via + (id(module),)
+    )
 
 
 def _resolved(built):
@@ -2250,12 +4920,13 @@ def _resolved(built):
 
 
 class SiblingRefused(Asn1SemanticError):
-    """A sibling module (`lower_modules`) could not build a type this module needs from it: the
-    refusal is the sibling's, and is reported as the sibling's, not as this module's."""
+    """A sibling module (`lower_modules`) could not build a type this module needs from it, or one of
+    an object of it: the refusal, `cause`, is the sibling's, and is reported as the sibling's, not
+    as this module's, whatever modules it was needed through."""
 
-    def __init__(self, module: str, cause: Exception):
-        super().__init__(f"imports from {module}, which refuses: {cause}")
-        self.module = module
+    def __init__(self, sibling: "Lowerer", cause: Exception):
+        super().__init__(f"imports from {sibling.node.name}, which refuses: {cause}")
+        self.module, self.key, self.cause = sibling.node.name, sibling.key, cause
 
 
 class _SiblingTypes(Mapping):
@@ -2272,8 +4943,10 @@ class _SiblingTypes(Mapping):
             raise KeyError(name)
         try:
             return self._lowerer._type_by_name(name)
+        except SiblingRefused:
+            raise
         except (Asn1SemanticError, Asn1SyntaxError) as exc:
-            raise SiblingRefused(self._lowerer.node.name, exc) from exc
+            raise SiblingRefused(self._lowerer, exc) from exc
 
     def __iter__(self):
         return iter(self._lowerer.assignments)
@@ -2300,39 +4973,116 @@ class _Sibling:
         return self.lowerer.imported
 
     @property
-    def enumerations(self):
-        return self.lowerer.enumerations
-
-    @property
     def assigned_tags(self):
         return self.lowerer.assigned_tags
 
 
 def sibling_lowerers(
-    nodes: dict[str, ast.ModuleNode], imports: dict[str, Module] | None = None
+    nodes: dict[str, ast.ModuleNode], reach: dict[str, dict[str, object]]
 ) -> dict[str, "Lowerer"]:
-    """One lowerer per module of a set that import one another, each seeing the others as
-    `_Sibling`s and `imports` as everything else. X.680 lets two modules import from each
-    other (RFC 5912's PKIX1Explicit-2009 and PKIX1Implicit-2009 do), which no import order
-    can lower one at a time; a type one of them needs from the other is built, by the other's
-    lowerer, when it is first referenced. `run()` each to lower it."""
-    lowerers = {name: Lowerer(node, {}) for name, node in nodes.items()}
-    for name, lowerer in lowerers.items():
-        env = dict(imports or {})
-        env.update({other: _Sibling(sib) for other, sib in lowerers.items() if other != name})
-        lowerer.imported = env
+    """One lowerer per module of a set that import one another. `reach[key]` is what the names of
+    modules denote in the module `key`: a key of `nodes`, seen as a `_Sibling`, or a module already
+    lowered. X.680 lets two modules import from each other (RFC 5912's PKIX1Explicit-2009 and
+    PKIX1Implicit-2009 do), which no import order can lower one at a time; a type one of them needs
+    from the other is built, by the other's lowerer, when it is first referenced. `run()` each to
+    lower it."""
+    shared = _Shared()
+    lowerers = {key: Lowerer(node, {}, shared) for key, node in nodes.items()}
+    siblings = {key: _Sibling(lowerer) for key, lowerer in lowerers.items()}
+    for key, lowerer in lowerers.items():
+        lowerer.key = key
+        lowerer.imported = {
+            name: siblings[found] if isinstance(found, str) else found
+            for name, found in reach[key].items()
+        }
+    for lowerer in lowerers.values():
+        lowerer.settle()
     return lowerers
+
+
+def identifier(oid: ast.OidValue | None) -> tuple[int, ...] | None:
+    """The arcs of a module's object identifier, its own or the one IMPORTS gives it, where each is a
+    number or a name X.660 gives one. None for none, and for one that names a defined value, whose
+    module the name decides."""
+    arcs: list[int] = []
+    for arc in oid.arcs if oid is not None else ():
+        number = arc.number
+        if number is None:
+            number = _ARC_NAMES.get(tuple(arcs), {}).get(arc.name)
+        if type(number) is not int:
+            return None
+        arcs.append(number)
+    return tuple(arcs) or None
+
+
+def denoted(item: ast.SymbolsFromModule, known: dict, named):
+    """Which module an IMPORTS list takes from, as its key in `known`, which gives each module's
+    `identifier`; `named` is the key of the one of that name, or None. The object identifier decides
+    where a module has it (X.680 13.11): that module; WITH SUCCESSORS, the latest of it and those
+    that differ from it by a greater last arc; WITH DESCENDANTS, the largest of it and those beneath
+    it (13.16 f). Where none has it the name decides, whatever its module's identifier (RFC 6268
+    prints a wrong one), but for a selection, which said what else would do."""
+    wanted = identifier(item.oid)
+    if wanted is None:
+        return named
+
+    def meets(arcs: tuple[int, ...]) -> bool:
+        if item.selection == "SUCCESSORS":
+            return arcs[:-1] == wanted[:-1] and arcs[-1] >= wanted[-1]
+        return (arcs[: len(wanted)] if item.selection == "DESCENDANTS" else arcs) == wanted
+
+    found = [(arcs, key) for key, arcs in known.items() if arcs is not None and meets(arcs)]
+    if found:
+        return max(found, key=lambda pair: pair[0])[1]
+    return None if item.selection and known.get(named) is not None else named
 
 
 def lower_modules(
     nodes: dict[str, ast.ModuleNode], imports: dict[str, Module] | None = None
 ) -> dict[str, LoweredModule]:
-    """`lower` for modules that import one another (`sibling_lowerers`), by module name."""
-    return {name: lowerer.run() for name, lowerer in sibling_lowerers(nodes, imports).items()}
+    """`lower` for modules that import one another (`sibling_lowerers`), by module name, beside the
+    `imports` lowered already. What a module's IMPORTS calls a module is the one `denoted` finds;
+    any other name of a module is its own (X.680 13.17)."""
+    imports = imports or {}
+    modules = {**imports, **{name: name for name in nodes}}
+    known = {name: module.oid or None for name, module in imports.items()}
+    known.update({name: identifier(node.oid) for name, node in nodes.items()})
+    reach = {}
+    for name, node in nodes.items():
+        others = {key: arcs for key, arcs in known.items() if key != name}
+        reach[name] = {key: modules[key] for key in others}
+        for item in node.imports:
+            found = denoted(item, others, item.module if item.module in others else None)
+            if found is not None:
+                reach[name][item.module] = modules[found]
+            else:
+                reach[name].pop(item.module, None)
+    return {name: lowerer.run() for name, lowerer in sibling_lowerers(nodes, reach).items()}
 
 
 #: The governor of a SIZE bound: a length is an INTEGER value (X.680 §51.5).
 _INTEGER = Primitive(Universal.INTEGER, "INTEGER")
+#: The governor of the value after ENCODED BY (X.682 11.2).
+_AN_OBJECT_IDENTIFIER = Primitive(Universal.OBJECT_IDENTIFIER, "OBJECT IDENTIFIER")
+#: The components of REAL's associated type (X.680 21.5).
+_REAL_PARTS = {
+    "mantissa": _INTEGER,
+    "base": replace(
+        _INTEGER,
+        constraint=_constraints.Union((_constraints.SingleValue(2), _constraints.SingleValue(10))),
+    ),
+    "exponent": _INTEGER,
+}
+#: The types whose subtypes X.680 51 also writes as a range of times.
+_ORDERED_TIMES = (Universal.DATE, Universal.TIME_OF_DAY, Universal.DATE_TIME, Universal.DURATION)
+#: The types besides the restricted strings and the lists a SIZE constrains, and the ones besides
+#: SEQUENCE, SET and CHOICE that WITH COMPONENTS does (X.680 Tables 11 and 12).
+_SIZED = (Universal.BIT_STRING, Universal.OCTET_STRING)
+_FIELDED = (Universal.REAL, Universal.TIME)
+#: MIN..MAX: what a contained subtype of any type at all is, where that type has no constraint.
+_EVERY_VALUE = _constraints.ValueRange(None, None)
+#: The string types whose characters a Quadruple names; a Tuple is IA5String's (X.680 41.8).
+_QUADRUPLE_STRINGS = (Universal.UTF8_STRING, Universal.UNIVERSAL_STRING, Universal.BMP_STRING)
 
 #: X.683 §8.3-§8.4: what a dummy reference stands for.
 _TYPE, _VALUE, _VALUE_SET, _CLASS, _OBJECT, _OBJECT_SET = (
@@ -2349,17 +5099,6 @@ _TYPE, _VALUE, _VALUE_SET, _CLASS, _OBJECT, _OBJECT_SET = (
 #: X}`) denotes an infinite family; it is refused rather than allowed to exhaust the stack.
 _MAX_INSTANCE_DEPTH = 64
 
-_VALUE_NODES = (
-    ast.IntValue,
-    ast.StrValue,
-    ast.BoolValue,
-    ast.NullValue,
-    ast.BitsValue,
-    ast.OidValue,
-    ast.BracedValue,
-    ast.RefValue,
-)
-
 
 @dataclass(frozen=True)
 class _Binding:
@@ -2367,13 +5106,12 @@ class _Binding:
 
     `actual` is the replacement in AST form: a type node for a type, a `PreLowered` value for
     a value (lowered against the governor where the instantiation is written), a constrained
-    governor for a value set, a module-level or synthetic NAME for a class, object or object
-    set. `element` is a value set's constraint element. `key` is the structural identity the
-    instance is memoised under."""
+    governor for a value set, and for a class, object or object set a NAME the template's module
+    has for it, its own or a synthetic one. `key` is the structural identity the instance is
+    memoised under."""
 
     kind: str
     actual: object
-    element: object = None
     key: str = ""
 
     def as_type(self, dummy: str):
@@ -2381,10 +5119,13 @@ class _Binding:
             return self.actual
         raise Asn1SemanticError(f"dummy {dummy} stands for a {self.kind}, not a type (X.683 9.6)")
 
-    def as_value(self, dummy: str):
+    def as_named(self) -> ast.PreLowered:
+        """What a name in small letters is bound to where a value is written, or an actual parameter that
+        may be one: the value, or an object by its name here, which is no value but where the type has an
+        item of the dummy's name (X.683 8.4 NOTE)."""
         if self.kind == _VALUE:
             return self.actual
-        raise Asn1SemanticError(f"dummy {dummy} stands for a {self.kind}, not a value (X.683 9.6)")
+        return ast.PreLowered(self.kind, self.actual, key=self.key)
 
     def as_name(self, dummy: str, kinds: tuple[str, ...]) -> str:
         if self.kind in kinds and isinstance(self.actual, str):
@@ -2394,17 +5135,102 @@ class _Binding:
             f"(X.683 9.6)"
         )
 
-    def as_actual(self, dummy: str):
-        """The binding passed on as an actual parameter of a nested reference."""
-        if self.kind == _VALUE_SET:
-            return ast.PreLowered(_VALUE_SET, self.element, key=self.key)
-        return self.actual
+    def with_actuals(self, dummy: str) -> None:
+        raise Asn1SemanticError(
+            f"dummy {dummy} stands for a {self.kind}, and takes no actual parameters (X.683 9.3)"
+        )
+
+    def as_actual(self):
+        """The binding as the actual parameter of a reference in its template. A value set is passed on as
+        the one it is, so that a template that hands its own to itself is the instance it is."""
+        if self.kind != _VALUE_SET:
+            return self.actual
+        key, governor = self.key.removeprefix("valueset:"), self.actual.inner
+        return ast.PreLowered(_VALUE_SET, self.actual.constraints[0], key=key, governor=governor)
+
+
+class _Use:
+    """What stands for a dummy where its template is read for what it is used as (`_uses`): it does for
+    every use, and `fits` is what the dummy can stand for in all of them (X.683 8.5). What it governs is
+    read as of `kind`, a class or a type."""
+
+    key = ""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.fits = {_TYPE, _VALUE, _VALUE_SET, _CLASS, _OBJECT, _OBJECT_SET}
+
+    def as_type(self, dummy: str):
+        self.fits &= {_TYPE, _VALUE_SET}
+        return ast.TypeRef(dummy)
+
+    def as_named(self) -> ast.PreLowered:
+        self.fits &= {_VALUE, _OBJECT}
+        return ast.PreLowered(_VALUE, None)
+
+    def as_name(self, dummy: str, kinds: tuple[str, ...]) -> str:
+        self.fits &= set(kinds)
+        return dummy
+
+    def as_actual(self):
+        return ast.PreLowered(self.kind, None)
+
+    def with_actuals(self, dummy: str) -> None:
+        self.fits.clear()
+
+
+class _Trial(dict):
+    """The `dummies` of a template, each bound to what it is used as once it is asked for."""
+
+    def __init__(self, dummies, kind: str):
+        self.dummies, self.kind = dummies, kind
+
+    def __contains__(self, name) -> bool:
+        return name in self.dummies
+
+    def __missing__(self, name) -> _Use:
+        self[name] = _Use(self.kind)
+        return self[name]
+
+    def get(self, name, default=None):
+        return self[name] if name in self else default
+
+
+def _endless(label: str, name: str) -> Asn1SemanticError:
+    return Asn1SemanticError(
+        f"{label}: instantiating {name} nests {_MAX_INSTANCE_DEPTH} templates deep; a template whose recursive "
+        f"reference changes its own actuals denotes an infinite family of types (X.683 9.7)"
+    )
+
+
+#: What each assignment a parameterized one may be (X.683 8.2) is called.
+_CALLED = {
+    ast.TypeAssignment: "type",
+    ast.ValueAssignment: "value",
+    ast.ClassAssignment: "class",
+    ast.ObjectAssignment: "object",
+    ast.ObjectSetAssignment: "object set",
+}
+
+
+def _instance_key(template, bindings: dict) -> str:
+    """The structural identity of an instance: the template, and what each dummy stands for."""
+    return f"{template.name}{{" + ",".join(b.key for b in bindings.values()) + "}"
+
+
+def _value_key(value, governor: Asn1Type) -> str:
+    """The structural identity of a value of `governor`: it, and the types it maps to (`_maps_to`)."""
+    kind = _resolved(governor)
+    called = str(int(kind.universal)) if isinstance(kind, Primitive) else type(kind).__name__
+    return f"{called} {_key(value)}"
 
 
 def _key(node) -> str:
     """A structural identity for memoising an instance: equal for actuals that mean the same
     thing, built from content -- never from `repr`, which is not a content address."""
-    if node is None or isinstance(node, (bool, int, float, str)):
+    if isinstance(node, (float, Decimal)):
+        return f"real({real_key(node)})"
+    if node is None or isinstance(node, (bool, int, str)):
         return json.dumps(node)
     if isinstance(node, (bytes, bytearray)):
         return "x" + bytes(node).hex()
@@ -2423,6 +5249,8 @@ def _key(node) -> str:
         inner = ",".join(
             f"{f.name}={_key(getattr(node, f.name))}" for f in dataclasses.fields(node) if f.compare
         )
+        bound = getattr(node, "scope", None) or {}  # text means what the dummies it names stand for
+        inner += "".join(f",{name}={bound[name].key}" for name in sorted(bound))
         return f"{type(node).__name__}({inner})"
     state = getattr(node, "__dict__", None)
     if state is not None:
@@ -2439,17 +5267,134 @@ def _digest(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
-def _used_as_class(body, dummy: str) -> bool:
-    """Whether a template body uses `dummy` as an information object class (`dummy.&f`)."""
-    if isinstance(body, ast.OpenTypeNode):
-        return body.object_class == dummy or (
-            body.table is not None and _used_as_class(body.table, dummy)
+def _made(body, bindings: dict):
+    """What a template's body assigns once its dummies are bound. One governed by a dummy in capitals was
+    taken for an object or an object set, and is that where the dummy stands for a class (X.683 8.5
+    NOTE)."""
+    if not isinstance(body, (ast.ObjectAssignment, ast.ObjectSetAssignment)):
+        return body
+    governor = bindings.get(body.object_class)
+    return body if governor is None or governor.kind == _CLASS else _made_of_a_type(body)
+
+
+def _uses(notation, dummies) -> dict[str, set[str]]:
+    """The `dummies` that a template's `notation` names, each with what it can stand for wherever that is
+    (X.683 8.5), which what an instance does with it (`_substitute`) says. What a dummy in capitals governs
+    is of a class or of a type, and is read as either."""
+    uses: dict[str, set[str]] = {}
+    for kind in (_CLASS, _TYPE):
+        trial = _Trial(dummies, kind)
+        _substitute(_made(notation, trial), trial)
+        for dummy, use in trial.items():
+            uses.setdefault(dummy, set()).update(use.fits)
+    return uses
+
+
+def _alone(notation) -> str | None:
+    """The name a governor or an actual parameter consists of, None where it is more."""
+    if isinstance(notation, ast.TypeRef) and notation.module is None:
+        return notation.name
+    return notation if isinstance(notation, str) else None
+
+
+def _right_side(body) -> str | None:
+    """The name that is all of what an assignment assigns, or None (X.683 8.10)."""
+    made = _defines(body)
+    if isinstance(body, ast.ValueAssignment):
+        made = body.value.name if isinstance(body.value, ast.RefValue) else None
+    elif isinstance(body, ast.ObjectAssignment):
+        made = body.object
+    return _alone(made)
+
+
+def _typed_values(notation):
+    """Each reference in small letters that is a value of a type written with it, in `notation`: the type and
+    the name."""
+    if isinstance(notation, (tuple, list)):
+        for part in notation:
+            yield from _typed_values(part)
+    elif dataclasses.is_dataclass(notation) and not isinstance(notation, type):
+        kind = getattr(notation, "type", None)
+        value = getattr(notation, "default", None) or getattr(notation, "value", None)
+        if kind is not None and isinstance(value, ast.RefValue):
+            yield kind, value.name
+        for f in dataclasses.fields(notation):
+            yield from _typed_values(getattr(notation, f.name))
+
+
+def _defines(body):
+    """The type a type assignment gives, or the class a class assignment names, if it names one."""
+    return (
+        getattr(body, "type", None)
+        if isinstance(body, ast.TypeAssignment)
+        else getattr(body, "alias", None)
+    )
+
+
+def _written(reference):
+    """What a constraint names or writes in place, read from its text."""
+    parser = Parser(reference.name, "<constraint>")
+    a_type = isinstance(reference, _constraints.TypeReference)
+    return parser.parse_type() if a_type else parser.parse_value()
+
+
+def _with_actuals(notation) -> list[ast.ParameterizedRef]:
+    """Every reference with actual parameters in `notation`, in its order: those of its actual parameters
+    and of what its constraints write too, and none of what is kept as its text, which only a class or a
+    governor can read. Of a value in braces, those that every reading of it has: as components, where it can
+    be a list of them, it has no others."""
+    if isinstance(notation, (_constraints.TypeReference, _constraints.ValueReference)):
+        return _with_actuals(_written(notation)) if "{" in notation.name else []
+    if isinstance(notation, ast.BracedValue):
+        readings = (notation.named, notation.items, notation.arcs)
+        return _with_actuals(next((each for each in readings if each is not None), None))
+    found = [notation] if isinstance(notation, ast.ParameterizedRef) else []
+    if isinstance(notation, (tuple, list)):
+        parts = notation
+    elif dataclasses.is_dataclass(notation) and not isinstance(notation, type):
+        parts = [getattr(notation, f.name) for f in dataclasses.fields(notation)]
+    else:
+        return found
+    for part in parts:
+        found.extend(_with_actuals(part))
+    return found
+
+
+def _needs(node, leads) -> bool:
+    """Whether every value of the type `node` holds one of a type that `leads` says yes of, each reference
+    it needs asked: not what an OPTIONAL component or an extension addition holds, nor a list, which may be
+    empty, nor an alternative beside one that needs none (X.683 8.8)."""
+    if isinstance(node, (ast.TypeRef, ast.ParameterizedRef)):
+        return bool(leads(node))
+    if isinstance(node, ast.Tagged):
+        return _needs(node.inner, leads)
+    if isinstance(node, ast.Constrained):
+        held = [_needs(node.inner, leads)]
+        held += [_needs(each, leads) for each in _contained_in(node.constraints)]
+        return any(held)
+    if isinstance(node, (ast.SequenceType, ast.SetType)):
+        items = _root(node.components)
+        return any(
+            [_needs(item.type, leads) for item in items if not getattr(item, "optional", False)]
         )
-    if isinstance(body, (tuple, list)):
-        return any(_used_as_class(item, dummy) for item in body)
-    if dataclasses.is_dataclass(body) and not isinstance(body, type):
-        return any(_used_as_class(getattr(body, f.name), dummy) for f in dataclasses.fields(body))
+    if isinstance(node, ast.ChoiceType):
+        items = [each for each in _unbracketed(node.alternatives) if hasattr(each, "type")]
+        return bool(items) and all([_needs(item.type, leads) for item in items])
     return False
+
+
+def _contained_in(constraints) -> list:
+    """The types whose values `constraints` say something is, or holds the encoding of."""
+    if isinstance(constraints, _constraints.TypeReference):
+        return [_written(constraints)]
+    if isinstance(constraints, ast.ContentsConstraintNode):
+        return [constraints.contained]
+    if isinstance(constraints, (tuple, list)):
+        return [each for item in constraints for each in _contained_in(item)]
+    if isinstance(constraints, _constraints.Constraint):
+        parts = tuple(getattr(constraints, f.name) for f in dataclasses.fields(constraints))
+        return _contained_in(parts)
+    return []
 
 
 def _substitute(node, bindings: dict):
@@ -2466,28 +5411,47 @@ def _substitute(node, bindings: dict):
         return node
     if isinstance(node, ast.TypeRef):
         binding = bindings.get(node.name) if node.module is None else None
-        return node if binding is None else binding.as_type(node.name)
-    if isinstance(node, ast.RefValue):
+        return node if binding is None else ast.DummyType(binding.as_type(node.name))
+    if isinstance(node, ast.RefValue) or (isinstance(node, ast.OidArc) and node.number is None):
+        # A name the type has for an item, a number or a bit, or X.660 for an arc, is that still (X.683
+        # 8.4 NOTE), so the name stays with what it stands for elsewhere.
         binding = bindings.get(node.name)
-        return node if binding is None else binding.as_value(node.name)
+        return node if binding is None else replace(node, bound=binding.as_named())
     if isinstance(node, ast.ParameterizedRef):
+        if node.module is None and node.name in bindings:
+            bindings[node.name].with_actuals(node.name)
         return replace(node, actuals=tuple(_substitute_actual(a, bindings) for a in node.actuals))
+    if isinstance(node, (ast.BracedActual, ast.UserDefinedConstraintNode)):
+        # Text, read where what it is for is known, and the dummies it names with it.
+        return node if node.scope else replace(node, scope=_named_in(node.raw, bindings))
+    if isinstance(node, (ast.FieldValue, ast.ObjectFieldRef)):  # `obj.&field` (X.681 15)
+        return replace(node, object=_substitute_element(node.object, bindings))
+    if isinstance(node, ast.SetOperation):
+        return replace(node, parts=tuple(_substitute_element(p, bindings) for p in node.parts))
+    if isinstance(node, ast.ObjectSetSpec):
+        return replace(
+            node,
+            root=_substitute_element(node.root, bindings),
+            additions=_substitute_element(node.additions, bindings),
+        )
     if isinstance(node, ast.TableConstraintNode):
-        object_set = node.object_set
-        if object_set in bindings:
-            object_set = bindings[object_set].as_name(object_set, (_OBJECT_SET,))
-        spec = node.spec
-        if spec is not None:
-            spec = replace(
-                spec, elements=tuple(_substitute_element(e, bindings) for e in spec.elements)
-            )
-        return replace(node, object_set=object_set, spec=spec)
+        return replace(
+            node,
+            object_set=_renamed(node.object_set, bindings, _OBJECT_SET),
+            spec=_substitute(node.spec, bindings),
+        )
     if isinstance(node, ast.OpenTypeNode):
-        object_class = node.object_class
-        if object_class is not None and object_class in bindings:
-            object_class = bindings[object_class].as_name(object_class, (_CLASS,))
-        table = _substitute(node.table, bindings)
-        return replace(node, object_class=object_class, table=table)
+        return replace(
+            node,
+            object_class=_renamed(node.object_class, bindings, _CLASS, _OBJECT_SET),
+            table=_substitute(node.table, bindings),
+        )
+    if isinstance(node, ast.InstanceOf):
+        return replace(
+            node,
+            object_class=_renamed(node.object_class, bindings, _CLASS),
+            table=_substitute(node.table, bindings),
+        )
     if isinstance(node, ast.Constrained):
         return replace(
             node,
@@ -2496,12 +5460,28 @@ def _substitute(node, bindings: dict):
         )
     if isinstance(node, ast.ObjectSetAssignment):
         return replace(
-            node, elements=tuple(_substitute_element(e, bindings) for e in node.elements)
+            node,
+            object_class=_renamed(node.object_class, bindings, _CLASS),
+            spec=_substitute(node.spec, bindings),
         )
     if isinstance(node, ast.ObjectAssignment):
-        return replace(node, settings=tuple(_substitute(f, bindings) for f in node.settings))
+        return replace(
+            node,
+            object_class=_renamed(node.object_class, bindings, _CLASS),
+            object=_substitute_element(node.object, bindings),
+        )
     if isinstance(node, ast.FieldSetting):
-        return replace(node, value=_substitute(node.value, bindings))
+        return replace(node, value=_substitute_setting(node.value, bindings))
+    if isinstance(node, ast.ClassField):
+        governor = bindings.get(node.governor)
+        if governor is not None and governor.kind != _CLASS:  # a type in capitals (`_made`)
+            node = _of_a_type(node)
+        return replace(
+            node,
+            type=_substitute(node.type, bindings),
+            governor=_renamed(node.governor, bindings, _CLASS),
+            default=_substitute_setting(node.default, bindings),
+        )
     if isinstance(node, (tuple, list)):
         return type(node)(_substitute(item, bindings) for item in node)
     if dataclasses.is_dataclass(node) and not isinstance(node, type):
@@ -2518,99 +5498,121 @@ def _substitute(node, bindings: dict):
     return node
 
 
+def _names_a_value(name: str) -> bool:
+    """Whether `name`, or `Module.name`, is a valuereference and no typereference (X.680 12.2, 12.4)."""
+    return name.rpartition(".")[2][:1].islower()
+
+
+def _reference(node: ast.TypeRef | ast.ParameterizedRef) -> str:
+    """A reference as written: `Name`, or `Module.Name`."""
+    return node.name if node.module is None else f"{node.module}.{node.name}"
+
+
+def _spelled(reference: str | ast.TypeRef) -> str:
+    """A reference as the parser keeps one inside a constraint, `Module . Name` for an external one."""
+    if isinstance(reference, str):
+        return reference
+    return f"{reference.module} . {reference.name}" if reference.module else reference.name
+
+
 def _substitute_actual(actual, bindings: dict):
     """An actual parameter of a NESTED reference: a dummy name is replaced by what it is bound
-    to, so the nested instance's memo key names its meaning, not the enclosing spelling."""
+    to, so the nested instance's memo key names its meaning, not the enclosing spelling. One in small
+    letters stays with it: the type that governs the nested dummy may have an item of the name, which is
+    what it is then (X.680 19.12, 20.11)."""
+    if isinstance(actual, ast.TypeRef) and actual.module is None:
+        actual = actual.name
     if isinstance(actual, str):
         binding = bindings.get(actual)
-        return actual if binding is None else binding.as_actual(actual)
-    if isinstance(actual, ast.BracedActual):
-        return _substitute_braced(actual, bindings)
+        if binding is None:
+            return actual
+        return (
+            ast.RefValue(actual, binding.as_named())
+            if _names_a_value(actual)
+            else binding.as_actual()
+        )
     return _substitute(actual, bindings)
 
 
+def _passed_on(kind: str, actual):
+    """An actual for a dummy that stands for a `kind`: where it is a dummy of the template it is written
+    in, in small letters, and no value is asked for, what that one stands for, whatever it is called."""
+    if kind == _VALUE or not isinstance(actual, ast.RefValue) or actual.bound is None:
+        return actual
+    return actual.bound if actual.bound.kind == _VALUE else actual.bound.payload
+
+
+def _hold_kind(kind: str, actual, where: str) -> None:
+    """X.683 9.6: what a dummy that is passed on stands for is of the `kind` asked for. A value set does
+    for a type (8.5), and a type for a value set (X.680 C.6.4)."""
+    if isinstance(actual, ast.PreLowered) and actual.kind != kind:
+        if {kind, actual.kind} != {_TYPE, _VALUE_SET}:
+            raise Asn1SemanticError(f"{where} must be a {kind}, not a {actual.kind} (X.683 9.6)")
+
+
+def _is_a_value(actual) -> bool:
+    """Whether an actual parameter is a value or an object by the spelling of the reference it is, with
+    actual parameters or without."""
+    if isinstance(actual, ast.ParameterizedRef):
+        actual = actual.name
+    return isinstance(actual, str) and _names_a_value(actual)
+
+
+def _substitute_setting(setting, bindings: dict):
+    """What a field of a class is set to, or defaults to."""
+    if isinstance(setting, _constraints.Constraint):
+        return _substitute_constraint(setting, bindings)
+    return _substitute_element(setting, bindings)
+
+
+def _renamed(name: str | None, bindings: dict, *kinds: str) -> str | None:
+    """`name`, or the name of what it stands for where it is a dummy, which is to be one of `kinds`."""
+    return bindings[name].as_name(name, kinds) if name in bindings else name
+
+
 def _substitute_element(element, bindings: dict):
-    """An element of an object set: a reference, a parameterized reference, an inline object."""
+    """An object or object set where one is written: a reference, or another notation for one."""
     if isinstance(element, str):
-        binding = bindings.get(element)
-        return element if binding is None else binding.as_name(element, (_OBJECT, _OBJECT_SET))
-    if isinstance(element, tuple):  # an inline object: its settings may name dummies
-        return tuple(_substitute(setting, bindings) for setting in element)
+        return _renamed(element, bindings, _OBJECT, _OBJECT_SET)
     return _substitute(element, bindings)
 
 
 def _substitute_constraint(constraint, bindings: dict):
-    """A subtype constraint: a value dummy (`SIZE (1..ub)`) becomes the value it is bound to,
-    and a value-set dummy used as a contained subtype becomes that set's element."""
-    if isinstance(constraint, (ast.ContentsConstraintNode, ast.UserDefinedConstraintNode)):
+    """A subtype constraint: what it names keeps the dummies it names with it, and is read when the
+    constraint is attached, by the type that tells an item of its own from a value."""
+    kept = (
+        ast.ContentsConstraintNode,
+        ast.UserDefinedConstraintNode,
+        ast.TableConstraintNode,
+        ast.BracedActual,
+    )
+    if isinstance(constraint, kept):
         return _substitute(constraint, bindings)
     if not isinstance(constraint, _constraints.Constraint):
         return constraint
 
     def value_of(reference, context):
-        binding = bindings.get(reference.name)
-        if binding is None:
-            return reference  # a module value: resolved when the constraint is attached
-        if binding.kind != _VALUE:
-            raise Asn1SemanticError(
-                f"dummy {reference.name} stands for a {binding.kind}, but the constraint "
-                f"uses it as a value (X.683 9.6)"
-            )
-        return binding.actual.payload
+        return replace(reference, scope=_named_in(reference.name, bindings))
 
     def subtype_of(reference, context):
-        binding = bindings.get(reference.name)
-        if binding is None:
-            return reference
-        if binding.kind == _VALUE_SET:
-            return binding.element
-        if binding.kind == _TYPE:
-            return (
-                reference
-                if not isinstance(binding.actual, ast.TypeRef)
-                else _constraints.TypeReference(binding.actual.name)
-            )
-        raise Asn1SemanticError(
-            f"dummy {reference.name} stands for a {binding.kind}, but the constraint uses it "
-            f"as a contained subtype (X.683 9.6)"
-        )
+        if reference.name in bindings:
+            bindings[reference.name].as_type(reference.name)
+        return replace(reference, scope=_named_in(reference.name, bindings))
 
-    return _constraints.resolve_references(constraint, value_of, subtype_of)
+    def unread(node):  # read once its type is known, and the dummies it names with it
+        return replace(node, scope=_named_in(node.text, bindings))
+
+    return _constraints.resolve_references(constraint, value_of, subtype_of, unread)
 
 
-def _substitute_braced(actual: ast.BracedActual, bindings: dict) -> ast.BracedActual:
-    """A braced actual inside a template body is kept as tokens, so a dummy it mentions is
-    replaced token by token -- the whole token, never a substring -- by the NAME or literal
-    value it is bound to. A dummy bound to a type or a structured value has no token
-    spelling, and is refused rather than spliced as text."""
-    from .lexer import Token, tokenize
-    from .parser import render_tokens
+def _named_in(text: str, bindings: dict) -> dict | None:
+    """The dummies that notation kept as its `text` names, each with what it stands for, or None. The
+    others are no part of what the text means: a key that held them told a template's reference to
+    itself from the instance it is, as soon as one of its actuals held such a text."""
+    from .lexer import tokenize
 
-    tokens = tokenize(actual.raw, "<actual>")
-    if not any(t.text in bindings for t in tokens if t.kind in ("identifier", "typereference")):
-        return actual
-    out = []
-    for tok in tokens:
-        binding = bindings.get(tok.text) if tok.kind in ("identifier", "typereference") else None
-        if binding is None:
-            out.append(tok)
-            continue
-        if binding.kind in (_CLASS, _OBJECT, _OBJECT_SET) and isinstance(binding.actual, str):
-            out.append(Token("typereference", binding.actual, tok.line, tok.column))
-            continue
-        value = binding.actual.payload if binding.kind == _VALUE else None
-        if isinstance(value, bool):
-            out.append(Token("reserved", "TRUE" if value else "FALSE", tok.line, tok.column))
-        elif isinstance(value, int):
-            out.append(Token("number", str(value), tok.line, tok.column))
-        elif isinstance(value, str):
-            out.append(Token("cstring", value, tok.line, tok.column))
-        else:
-            raise Asn1SemanticError(
-                f"the braced actual {actual.raw!r} names dummy {tok.text}, bound to a "
-                f"{binding.kind} that has no single-token spelling; name it instead (X.683 9.7)"
-            )
-    return ast.BracedActual(render_tokens(out))
+    words = (t.text for t in tokenize(text, "<text>") if t.kind in ("identifier", "typereference"))
+    return {name: bindings[name] for name in dict.fromkeys(words) if name in bindings} or None
 
 
 def compile_module(

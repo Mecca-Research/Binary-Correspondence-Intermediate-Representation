@@ -1,0 +1,285 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_xml10:test_bounds_end_in_refusals",
+  "bcir.tests.test_xml10:test_ci_fetches_the_pinned_suite_and_requires_it",
+  "bcir.tests.test_xml10:test_every_fatal_error_is_refused_by_name",
+  "bcir.tests.test_xml10:test_namespaces_in_xml_1_0",
+  "bcir.tests.test_xml10:test_reading_is_linear_in_adjacent_text_pieces",
+  "bcir.tests.test_xml10:test_the_canonical_form_the_suite_uses",
+  "bcir.tests.test_xml10:test_the_encodings_read_and_the_contradictions_refused",
+  "bcir.tests.test_xml10:test_the_profile_refuses_every_expansion_and_every_fetch",
+  "bcir.tests.test_xml10:test_the_reader_is_total_on_mutations",
+  "bcir.tests.test_xml10:test_the_w3c_suite_passes_over_the_declared_subset",
+  "bcir.tests.test_xml10:test_the_writer_round_trips_and_refuses_what_has_no_xml_form"
+ ],
+ "faults": [
+  {
+   "label": "XML-1 a character outside Char read",
+   "old": "        bad = _NOT_CHAR.search(text)\n",
+   "new": "        bad = None\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-2 line ends not normalized",
+   "old": "        self.s = text.replace(\"\\r\\n\", \"\\n\").replace(\"\\r\", \"\\n\")  # §2.11\n",
+   "new": "        self.s = text\n",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-3 an end tag closing another element",
+   "old": "                    if en != stack[-1].name:\n",
+   "new": "                    if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-4 an attribute given twice",
+   "old": "                if an in seen:\n",
+   "new": "                if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-5 '<' in an attribute value",
+   "old": "            if c == \"<\":\n",
+   "new": "            if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-6 ']]>' in character data",
+   "old": "                    k = chunk.find(\"]]>\")\n",
+   "new": "                    k = -1\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-7 '--' inside a comment",
+   "old": "        if not self.s.startswith(\"-->\", end):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-8 a PI named xml",
+   "old": "        if target.lower() == \"xml\":\n",
+   "new": "        if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-9 an illegal character reference",
+   "old": "        if n > 0x10FFFF or not _is_char(chr(n)):\n",
+   "new": "        if n > 0x10FFFF:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-10 an undeclared entity called outside the profile",
+   "old": "        if applies:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-11 a declared entity expanded to nothing",
+   "old": "        self.profile(\n            f\"&{name}; expands a declared entity: only the five predefined entities are\",\n",
+   "new": "        return \"\"\n        self.profile(\n            f\"&{name}; expands a declared entity: only the five predefined entities are\",\n",
+   "expects": "test_the_profile_refuses_every_expansion_and_every_fetch",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-12 an external entity not told apart",
+   "old": "        if self.general.get(name):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_profile_refuses_every_expansion_and_every_fetch",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-13 a PE reference inside a declaration",
+   "old": "    def pe_in_decl(self):\n        if self.startswith(\"%\"):\n",
+   "new": "    def pe_in_decl(self):\n        if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-14 white space in an attribute value kept",
+   "old": "            out.append(\" \" if c in \"\\t\\n\" else c)\n",
+   "new": "            out.append(c)\n",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-15 a tokenized attribute not collapsed",
+   "old": "        if decl_type not in (None, \"CDATA\"):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-16 attribute defaults not applied",
+   "old": "                if an not in seen and d.default in (\"VALUE\", \"#FIXED\"):\n",
+   "new": "                if False:\n",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-17 the last attribute declaration binding",
+   "old": "            if an not in defs:\n                defs[an] = _AttDef(an, t, d, v)\n",
+   "new": "            defs[an] = _AttDef(an, t, d, v)\n",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-18 UTF-16 declared over UTF-8 octets",
+   "old": "        if family == \"UTF-8\" and up == \"UTF-16\":\n",
+   "new": "        if False:\n",
+   "expects": "test_the_encodings_read_and_the_contradictions_refused",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-19 a UTF-16 mark under another declaration",
+   "old": "        if family == \"UTF-16\" and up != \"UTF-16\":\n",
+   "new": "        if False:\n",
+   "expects": "test_the_encodings_read_and_the_contradictions_refused",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-20 XML 1.1 read as 1.0",
+   "old": "        if v != \"1.0\":\n",
+   "new": "        if False:\n",
+   "expects": "test_the_profile_refuses_every_expansion_and_every_fetch",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-21 an undeclared prefix on an element",
+   "old": "            if prefix and prefix not in scope:\n",
+   "new": "            if False:\n",
+   "expects": "test_namespaces_in_xml_1_0",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-22 two attributes of one expanded name",
+   "old": "                if key in seen:\n",
+   "new": "                if False:\n",
+   "expects": "test_namespaces_in_xml_1_0",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-23 the prefix xmlns declared",
+   "old": "                    if prefix == \"xmlns\":\n",
+   "new": "                    if False:\n",
+   "expects": "test_namespaces_in_xml_1_0",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-24 a prefix bound to the empty name",
+   "old": "                    if prefix and v == \"\":\n",
+   "new": "                    if False:\n",
+   "expects": "test_namespaces_in_xml_1_0",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-25 element depth unbounded",
+   "old": "                stack.append(el)\n                if len(stack) > self.p.max_depth:\n",
+   "new": "                stack.append(el)\n                if False:\n",
+   "expects": "test_bounds_end_in_refusals",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-26 content-model depth unbounded",
+   "old": "                    if len(stack) > self.p.max_depth:\n                        self.fail(f\"a content model nested",
+   "new": "                    if False:\n                        self.fail(f\"a content model nested",
+   "expects": "test_bounds_end_in_refusals",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-27 attributes unbounded",
+   "old": "                if len(seen) > self.p.max_attributes:\n",
+   "new": "                if False:\n",
+   "expects": "test_bounds_end_in_refusals",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-28 nodes unbounded",
+   "old": "        if self.nodes > self.p.max_nodes:\n",
+   "new": "        if False:\n",
+   "expects": "test_bounds_end_in_refusals",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-29 octets unbounded",
+   "old": "    if len(data) > profile.max_bytes:\n",
+   "new": "    if False:\n",
+   "expects": "test_bounds_end_in_refusals",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-30 ']]>' written unescaped",
+   "old": ".replace(\"]]>\", \"]]&gt;\")",
+   "new": "",
+   "expects": "test_the_writer_round_trips_and_refuses_what_has_no_xml_form",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-31 a comment holding '--' written",
+   "old": "        if \"--\" in item.data or item.data.endswith(\"-\"):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_writer_round_trips_and_refuses_what_has_no_xml_form",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-32 canonical attributes unsorted",
+   "old": "for n, v in sorted(node.attributes))",
+   "new": "for n, v in node.attributes)",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-33 notations dropped from the canonical form",
+   "old": "    if doc.notations:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-34 text pieces never joined",
+   "old": "        _join_runs(doc.root)\n",
+   "new": "",
+   "expects": "test_the_canonical_form_the_suite_uses",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-35 '|' and ',' in one group",
+   "old": "                elif stack[-1] != c:\n",
+   "new": "                elif False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-36 standalone neither yes nor no",
+   "old": "            if sd not in (\"yes\", \"no\"):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-37 a public ID with a forbidden character",
+   "old": "        if not _PUBID.fullmatch(pub):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_fatal_error_is_refused_by_name",
+   "path": "bcir/formats/xml10.py"
+  },
+  {
+   "label": "XML-38 an encoding outside the profile decoded",
+   "old": "        if up not in _ENCODINGS:\n",
+   "new": "        if up not in _ENCODINGS and False:\n",
+   "expects": "test_the_encodings_read_and_the_contradictions_refused",
+   "path": "bcir/formats/xml10.py"
+  }
+ ]
+}

@@ -210,15 +210,17 @@ static bcir_emit_status plan_read_constraint(plan_build *b, uint32_t self) {
   return BCIR_EMIT_OK;
 }
 
-/* The node line's `enum=` field: `-`, or `name:number|name:number|...`. Parsed into the
- * caller's enum table, whose slots are contiguous per node so a node needs only a first
- * index and a count. */
+/* The node line's `enum=` field: `-`, or `name:number|name:number|...`, with the items an
+ * ENUMERATED has after its `...` behind a `+`. Parsed into the caller's enum table, whose slots
+ * are contiguous per node so a node needs only a first index and two counts. */
 static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char *text,
                                        size_t len) {
   size_t at = 0;
+  int added = 0;
 
   b->t.nodes[self].first_enum = b->enum_count;
   b->t.nodes[self].enum_count = 0;
+  b->t.nodes[self].enum_root = 0;
   if (len == 1 && text[0] == '-') return BCIR_EMIT_OK;
   while (at < len) {
     size_t name_start = at, name_len, number_len, i;
@@ -232,7 +234,7 @@ static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char 
     if (name_len > BCIR_EMIT_NAME_MAX) return plan_fail(b, BCIR_EMIT_PLAN_TOO_BIG);
     at++;                                             /* the ':' */
     number_len = at;
-    while (at < len && text[at] != '|') at++;
+    while (at < len && text[at] != '|' && text[at] != '+') at++;
     number_len = at - number_len;
     /* A bound rather than a plain integer: an enumeration number is signed, and X.680
      * 20.1 puts no ceiling on it. `plan_bound` refuses overflow instead of wrapping. */
@@ -245,7 +247,14 @@ static bcir_emit_status plan_read_enum(plan_build *b, uint32_t self, const char 
     item->name_len = (uint8_t)name_len;
     item->number = number.negative ? -(int64_t)number.magnitude : (int64_t)number.magnitude;
     b->t.nodes[self].enum_count++;
-    if (at < len) at++;                               /* the '|' */
+    if (!added) b->t.nodes[self].enum_root++;
+    if (at < len) {                                   /* the '|', or the one '+' */
+      if (text[at] == '+') {
+        if (added || at + 1 == len) return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
+        added = 1;
+      }
+      at++;
+    }
   }
   return BCIR_EMIT_OK;
 }
@@ -343,8 +352,8 @@ static bcir_emit_status plan_read_member(plan_build *b, uint32_t self, uint32_t 
     if (!plan_field(&b->r, "tag", &start, &len)) return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
     if (len == 1 && b->r.text[start] == '-') {
       m->tag = -1;
-    } else if (plan_uint(b->r.text + start, len, &value) && value <= 0x7FFFFFFFu) {
-      m->tag = (int32_t)value;
+    } else if (plan_uint(b->r.text + start, len, &value) && value <= 0xFFFFFFFFu) {
+      m->tag = (int64_t)value;
     } else {
       return plan_fail(b, BCIR_EMIT_PLAN_MALFORMED);
     }
@@ -672,7 +681,7 @@ static int member_present(emit_ctx *c, const bcir_emit_member *m, int omit_defau
   if (!(m->optional || m->has_default)) return 1;
   if (!rd_u8(c, &byte)) return 0;
   if (!byte) { *present = 0; return 1; }
-  if (!omit_default || !m->has_default || m->default_len == 0) return 1;
+  if (!omit_default || !m->has_default) return 1;  /* a DEFAULT of no stream octets (NULL's) is one too */
   start = c->at;
   if (!skip_node(c, m->node, depth, start + (size_t)m->default_len + 1)) return 0;
   if (c->at - start == (size_t)m->default_len &&
@@ -764,21 +773,22 @@ static size_t identifier_size(uint32_t number) {
   return n;
 }
 
-/* 8.1.2, with 8.1.2.4's high-tag-number form above 30. */
-static void put_identifier(emit_ctx *c, uint8_t tag_class, int constructed, uint32_t number) {
+/* A tag number in as few base-128 groups as hold it, bit 8 set on every one but the last: 8.1.2.4.2's octets
+ * after the first, and X.696 8.7.2.3's. */
+static void put_tag_number(emit_ctx *c, uint32_t number) {
   uint8_t group[5];
   int n = 0, i;
-  uint32_t value = number;
-  if (number < 31) {
-    put(c, (uint8_t)(tag_class | (constructed ? 0x20 : 0) | number));
-    return;
-  }
   do {
-    group[n++] = (uint8_t)(value & 0x7F);
-    value >>= 7;
-  } while (value != 0);
-  put(c, (uint8_t)(tag_class | (constructed ? 0x20 : 0) | 0x1F));
+    group[n++] = (uint8_t)(number & 0x7F);
+    number >>= 7;
+  } while (number != 0);
   for (i = n - 1; i >= 0; i--) put(c, (uint8_t)(group[i] | (i > 0 ? 0x80 : 0)));
+}
+
+/* 8.1.2, with 8.1.2.4's high-tag-number form above 30. */
+static void put_identifier(emit_ctx *c, uint8_t tag_class, int constructed, uint32_t number) {
+  put(c, (uint8_t)(tag_class | (constructed ? 0x20 : 0) | (number < 31 ? number : 0x1F)));
+  if (number >= 31) put_tag_number(c, number);
 }
 
 static size_t definite_length_size(size_t count) {
@@ -832,9 +842,23 @@ static int oid_octets(emit_ctx *c, const uint8_t *text, size_t len, int measure_
     if (!have_digit) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
     arcs_seen++;
     if (arcs_seen == 1) {
+      /* X.690 8.19.4 NOTE: the first arc is 0, 1 or 2. Past it, 40 * first + second reads back
+       * as another identifier (3.1 as 2.41), the oracle's values.encode_oid refuses it, and so
+       * does this. */
+      if (arc > 2u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       first = arc;
     } else {
-      uint32_t value = (arcs_seen == 2) ? (40u * first + arc) : arc;
+      uint32_t value;
+      if (arcs_seen == 2) {
+        /* Under arc 0 or 1 the second arc is 0..39 (8.19.4 NOTE); under arc 2 the combined
+         * subidentifier must still fit 32 bits. `40u * first + arc` wrapped silently: 2.4294967295
+         * came out as 06 01 4f, another identifier (found by IF-3's differential). */
+        if ((first < 2u && arc > 39u) || arc > 0xFFFFFFFFu - 40u * first)
+          return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+        value = 40u * first + arc;
+      } else {
+        value = arc;
+      }
       uint32_t rest = value;
       uint8_t group[5];
       int n = 0, k;
@@ -1749,6 +1773,12 @@ static int jer_node(emit_ctx *c, uint32_t root) {
 
 static void put_oer_length(emit_ctx *c, size_t count) { put_definite_length(c, count); }
 
+/* 8.7.2: the class, then the number in the other six bits, or above 62 in octets of its own. */
+static void put_oer_tag(emit_ctx *c, uint8_t tag_class, uint32_t number) {
+  put(c, (uint8_t)(tag_class | (number < 63 ? number : 0x3F)));
+  if (number >= 63) put_tag_number(c, number);
+}
+
 /* 10.3 / 10.4: the fixed word width the constraint selects, and its sign. Width 0 is
  * 10.3 e) / 10.4 e), the length-prefixed variable-size form.
  *
@@ -1844,6 +1874,56 @@ typedef struct oer_frame {
 
 /* One pass on an explicit stack, where it had recursed per constructed value (R18): a frame per open SEQUENCE or
  * SEQUENCE OF, one per depth; a CHOICE's alternative takes the CHOICE's place. A 0 from anywhere is the pass's 0. */
+static int per_int_magnitude(emit_ctx *c, const uint8_t *data, size_t len, int *negative,
+                             uint64_t *magnitude);
+static int per_compare(int a_neg, uint64_t a_mag, int b_neg, uint64_t b_mag);
+
+/* X.696 10 and 11: the value an OER encoding is shaped by -- an INTEGER inside its effective
+ * value bounds (the extensible ones excluded, as `value_low`/`value_high` record them), a
+ * non-extensible ENUMERATED one of its enumerators -- emit.py's `_oer_hold`, as oer.py's
+ * `_value_violation`. This wrote 21 as `INTEGER (10..20)` and 3 as a three-item ENUMERATED,
+ * octets the oracle's OER decoder refuses. */
+static int oer_hold(emit_ctx *c, const bcir_emit_node *node, const uint8_t *data, size_t len) {
+  int negative = 0;
+  uint64_t magnitude = 0;
+  if (node->kind == BCIR_EMIT_ENUMERATED) {
+    uint32_t k;
+    int64_t value;
+    if (node->extensible || node->enum_count == 0) return 1; /* none listed: no set to hold */
+    if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
+    if (magnitude > (negative ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX))
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    value = negative ? (int64_t)(0u - magnitude) : (int64_t)magnitude;
+    for (k = 0; k < node->enum_count; k++)
+      if (c->plan->enums[node->first_enum + k].number == value) return 1;
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  if (node->constraint < 0) return 1;
+  {
+    const bcir_emit_constraint *k = &c->plan->constraints[node->constraint];
+    if (!k->value_low.present && !k->value_high.present) return 1;
+    if (len == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+    /* A value past 64 bits is past every bound the plan can record, on its own side only:
+     * `INTEGER (0..MAX)` holds 2^70 (IF-3's differential found it refused). */
+    if (len > 9 || (len == 9 && data[0] != ((data[0] & 0x80u) ? 0xFFu : 0x00u)) ||
+        (len == 9 && data[0] == 0xFFu && data[1] == 0x00u && (data[2] | data[3] | data[4] |
+         data[5] | data[6] | data[7] | data[8]) == 0u)) {
+      int below = (data[0] & 0x80u) != 0u;
+      if (below ? k->value_low.present : k->value_high.present)
+        return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      return 1;
+    }
+    if (!per_int_magnitude(c, data, len, &negative, &magnitude)) return 0;
+    if (k->value_low.present &&
+        per_compare(negative, magnitude, k->value_low.negative, k->value_low.magnitude) < 0)
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+    if (k->value_high.present &&
+        per_compare(negative, magnitude, k->value_high.negative, k->value_high.magnitude) > 0)
+      return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  return 1;
+}
+
 static int oer_node(emit_ctx *c, uint32_t root) {
   oer_frame f[EMIT_FRAMES];
   uint32_t n = 0, node = root, depth = 0;
@@ -1862,7 +1942,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
       switch ((bcir_emit_kind)node_p->kind) {
         case BCIR_EMIT_BOOLEAN:
           if (!rd_u8(c, &byte)) return 0;
-          /* 11: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF. */
+          /* 9: any non-zero octet is TRUE, and CANONICAL-OER fixes it at 0xFF. */
           put(c, byte ? 0xFF : 0x00);
           break;
         case BCIR_EMIT_INTEGER: {
@@ -1871,6 +1951,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           unsigned width = 0;
           int is_signed = 1;
           if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
+          if (!oer_hold(c, node_p, data, byte)) return 0;
           oer_integer_form(c, node_p, &width, &is_signed);
           if (width != 0) {
             if (!oer_fixed_word(c, data, byte, width, is_signed)) return 0;
@@ -1878,9 +1959,12 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           }
           if (!is_signed) {
             /* 10.3 e) is UNSIGNED, and the stream carries the minimal SIGNED form -- which
-             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. */
-            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
+             * gives a value at or above 0x80 a leading zero octet the unsigned form drops. A
+             * NEGATIVE value is the one whose signed form has its top bit set, so that is read
+             * before the zero is dropped: read after it, every value whose magnitude fills its
+             * top octet (128, 32768, 2^55) was refused as negative (IF-3's differential). */
             if ((data[0] & 0x80u) != 0) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            while (byte > 1 && data[0] == 0x00) { data++; byte--; }
           }
           put_oer_length(c, byte);
           put_bytes(c, data, byte);
@@ -1894,13 +1978,14 @@ static int oer_node(emit_ctx *c, uint32_t root) {
            * enumerated ever encoded through this plan. */
           if (!rd_u8(c, &byte) || !rd_take(c, byte, &data)) return 0;
           if (byte == 0) return ctx_fail(c, BCIR_EMIT_STREAM_SHORT);
+          if (!oer_hold(c, node_p, data, byte)) return 0;
           if (byte == 1 && data[0] < 0x80u) { put(c, data[0]); break; }      /* 11.3 */
           if (byte > 0x7Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);       /* 11.4 */
           put(c, (uint8_t)(0x80u | byte));
           put_bytes(c, data, byte);
           break;
         case BCIR_EMIT_NULL:
-          break; /* 12: no octets at all */
+          break; /* 15: no octets at all */
         case BCIR_EMIT_OCTETSTRING: /* 14 */
         case BCIR_EMIT_STRING: {    /* 27 */
           uint64_t fixed = 0;
@@ -1919,7 +2004,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           put_bytes(c, data, count);
           break;
         }
-        case BCIR_EMIT_OID: {       /* 14 */
+        case BCIR_EMIT_OID: {       /* 21 */
           size_t size = 0;
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           if (!oid_octets(c, data, count, 1, &size)) return 0;
@@ -1929,7 +2014,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
         }
         case BCIR_EMIT_SEQUENCE: {
           /* 16.2: a preamble of one bit per OPTIONAL/DEFAULT component, MSB first, zero-padded to an octet
-           * boundary -- and 16.2.2 makes that padding zero in CANONICAL-OER.
+           * boundary (16.2.4).
            *
            * The preamble precedes the components on the wire, but the presence octets are INTERLEAVED with values in
            * the stream, so it cannot simply be written first. The first version walked the members twice, once to
@@ -1964,7 +2049,7 @@ static int oer_node(emit_ctx *c, uint32_t root) {
           continue;
         }
         case BCIR_EMIT_SEQUENCE_OF: {
-          /* 19.1: the quantity is itself a length-prefixed unsigned integer, NOT a fixed word. An empty SEQUENCE
+          /* 17.2: the quantity is itself a length-prefixed unsigned integer, NOT a fixed word. An empty SEQUENCE
            * OF is `01 00`; four zero octets instead produce a document a conforming decoder reads as a
            * three-element sequence. */
           uint8_t quantity[4];
@@ -1991,27 +2076,27 @@ static int oer_node(emit_ctx *c, uint32_t root) {
         }
         case BCIR_EMIT_CHOICE: {
           /* 20.1: the alternative's TAG identifies it -- a CHOICE is the one place OER puts a tag on the wire
-           * (8.7.1). */
-          const bcir_emit_member *m;
-          uint32_t tag;
-          uint8_t tag_class;
+           * (8.7.1). An untagged alternative shows its type's universal tag -- never its index, which made
+           * `CHOICE { a INTEGER, ... }` under EXPLICIT TAGS `80 01 03` where the oracle writes `02 01 03`.
+           *
+           * An untagged CHOICE has no tag of its own, and NOTE 3 gives it that of the alternative chosen in IT,
+           * which the stream names next: the cursor reads ahead to the one that shows a tag and comes back. */
+          const bcir_emit_member *m, *shown;
+          size_t resume;
           if (!rd_u32(c, &count)) return 0;
           if (count >= node_p->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-          m = &c->plan->members[node_p->first_member + count];
-          if (m->tag >= 0) {
-            tag = (uint32_t)m->tag;
-            tag_class = m->tag_class;
-          } else if (c->plan->nodes[m->node].kind == BCIR_EMIT_CHOICE) {
-            /* 20.1 NOTE 3: an untagged CHOICE alternative has no outermost tag of its own. */
-            return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
-          } else {
-            /* An untagged alternative shows its type's universal tag -- never its index, which made `CHOICE { a
-             * INTEGER, ... }` under EXPLICIT TAGS `80 01 03` where the oracle writes `02 01 03`. */
-            tag = c->plan->nodes[m->node].universal;
-            tag_class = 0x00u;
+          m = shown = &c->plan->members[node_p->first_member + count];
+          resume = c->at;
+          for (i = depth; shown->tag < 0 && c->plan->nodes[shown->node].kind == BCIR_EMIT_CHOICE; i++) {
+            const bcir_emit_node *inner = &c->plan->nodes[shown->node];
+            if (i == c->max_depth) return ctx_fail(c, BCIR_EMIT_TOO_DEEP);
+            if (!rd_u32(c, &count)) return 0;
+            if (count >= inner->member_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            shown = &c->plan->members[inner->first_member + count];
           }
-          if (tag >= 0x3Fu) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED); /* 8.7: multi-octet form */
-          put(c, (uint8_t)(tag_class | tag));
+          c->at = resume;
+          if (shown->tag >= 0) put_oer_tag(c, shown->tag_class, (uint32_t)shown->tag);
+          else put_oer_tag(c, 0x00u, c->plan->nodes[shown->node].universal);
           node = m->node;                           /* the alternative, in the CHOICE's place */
           depth++;
           continue;
@@ -2177,6 +2262,10 @@ static int per_int_magnitude(emit_ctx *c, const uint8_t *data, size_t len, int *
     /* Two's complement to magnitude, within the width the octets actually occupy. */
     uint64_t mask = (len >= 8) ? 0xFFFFFFFFFFFFFFFFull : ((1ull << (8u * len)) - 1u);
     value = ((~value) & mask) + 1u;
+    /* -2^64 (`FF` and eight zero octets) has a magnitude one past uint64_t, which wrapped to
+     * 0: a constrained PER integer then wrote the offset of 0 for it, where the Python rail
+     * refuses the value. */
+    if (value == 0u) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
   }
   *magnitude = value;
   return 1;
@@ -2245,6 +2334,25 @@ static void per_size_bounds(const emit_ctx *c, const bcir_emit_node *node, uint6
     *upper = k->root_size_high.magnitude;
   }
   *extensible = k->size_extensible;
+}
+
+/* 11.9.1 with 16.6, 17.3, 20.4 and 30.4, per.py's `_size_extension_bit` and emit.py's `_per_size_hold`: the count held
+ * to the SIZE's own root -- an extensible SIZE writes its bit, zero inside the root and one outside it, and then reads
+ * as unconstrained; a count outside a SIZE with no marker is refused -- and then the length's range made one 11.9 can
+ * use: an upper bound at or past 64K is none (11.9.3.3's constrained form is for one below it). This passed every
+ * upper bound to the constrained form, so `SIZE (0..65536)` wrote a 17-bit length where the oracle writes the
+ * unconstrained one; and it held no count below the lower bound on the unconstrained path. */
+static int per_size_hold(emit_ctx *c, uint64_t count, uint64_t *lower, int *has_upper, uint64_t *upper,
+                         int extensible) {
+  int inside = count >= *lower && (!*has_upper || count <= *upper);
+  if (extensible) {
+    put_bit(c, inside ? 0 : 1);
+    if (!inside) { *lower = 0; *has_upper = 0; }
+  } else if (!inside) {
+    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+  }
+  if (*has_upper && *upper >= PER_64K) *has_upper = 0;
+  return 1;
 }
 
 /* 23.2's sort key for one CHOICE alternative: its outer tag, class first. An untagged alternative uses its type's own
@@ -2338,6 +2446,12 @@ typedef struct per_payload {
   unsigned char_bits;       /* 30.5's bits per character */
   const uint8_t *char_map;  /* 30.5.4 b)'s renumbering, or null for the natural code */
   unsigned char_map_len;
+  /* The natural code's check: the type's range, then the effective alphabet when there is one
+   * (a PrintableString's 74 characters, a FROM constraint's) -- per.py's `char_code`. The
+   * natural path checked neither, so a VisibleString carried DEL and a PrintableString `!`. */
+  unsigned char_low, char_high;
+  const uint8_t *alphabet;
+  unsigned alphabet_len;
   int align_chars;          /* 30.5.6/30.5.7's alignment decision, made by the caller */
 } per_payload;
 
@@ -2359,6 +2473,14 @@ static int per_emit_payload(emit_ctx *c, const per_payload *pay, uint64_t start,
         if (pay->char_map[k] == pay->data[i]) { found = k; break; }
       if (found == pay->char_map_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
       value = found;
+    } else {
+      if (value < pay->char_low || value > pay->char_high) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      if (pay->alphabet) {
+        unsigned k;
+        for (k = 0; k < pay->alphabet_len; k++)
+          if (pay->alphabet[k] == pay->data[i]) break;
+        if (k == pay->alphabet_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+      }
     }
     if (!put_bits(c, (uint64_t)value, pay->char_bits)) return 0;
   }
@@ -2429,11 +2551,12 @@ static int per_known_multiplier(uint32_t universal, unsigned *low, unsigned *hig
  * a) keeps the natural code value when it fits in `b` bits; b) renumbers the permitted
  * characters 0..N-1 in canonical order. Doing the fit test explicitly is what makes
  * IA5String cost 7 bits unaligned while a FROM("0".."9") alphabet costs 4. */
-static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, unsigned *bits,
-                          const uint8_t **map, unsigned *map_len) {
+static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, per_payload *pay) {
   unsigned low = 0, high = 0, count, widest = 0, i;
   const char *alphabet = 0;
   unsigned alphabet_len = 0;
+  unsigned *bits = &pay->char_bits, *map_len = &pay->char_map_len;
+  const uint8_t **map = &pay->char_map;
 
   *map = 0;
   *map_len = 0;
@@ -2449,6 +2572,10 @@ static void per_char_bits(const emit_ctx *c, const bcir_emit_node *node, unsigne
     alphabet_len = (unsigned)(sizeof(per_printable_alphabet) - 1u);
   }
 
+  pay->char_low = low;
+  pay->char_high = high;
+  pay->alphabet = (const uint8_t *)alphabet;
+  pay->alphabet_len = alphabet_len;
   count = alphabet ? alphabet_len : (high - low + 1u);
   *bits = bits_for_range((uint64_t)count);
   if (c->per_aligned && *bits) {
@@ -2570,7 +2697,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           value = negative ? -(int64_t)magnitude : (int64_t)magnitude;
           /* The index is the count of DISTINCT numbers below this one. Counted rather than
            * sorted for the same reason the CHOICE index is: a scan needs no scratch. */
-          for (k = 0; k < node_p->enum_count; k++) {
+          for (k = 0; k < node_p->enum_root; k++) {
             int64_t other = c->plan->enums[node_p->first_enum + k].number;
             if (other == value) { found = 1; continue; }
             if (other < value) {
@@ -2581,11 +2708,24 @@ static int per_node(emit_ctx *c, uint32_t root) {
               if (!duplicate) position++;
             }
           }
-          if (!found) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+          if (!found) {        /* 14.3: an addition, by its index among them, normally small */
+            for (k = node_p->enum_root; k < node_p->enum_count; k++)
+              if (c->plan->enums[node_p->first_enum + k].number == value) break;
+            if (k == node_p->enum_count) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
+            k -= node_p->enum_root;
+            put_bit(c, 1);
+            if (k < 64u) {                                     /* 11.6.1: a 0 bit, then six */
+              if (!put_bits(c, k, 7)) return 0;
+              break;
+            }
+            put_bit(c, 1);
+            if (!per_semi_constrained(c, k)) return 0;         /* 11.6.2 */
+            break;
+          }
           if (node_p->extensible) put_bit(c, 0);               /* 14.3 */
           {
             uint32_t distinct = 0;
-            for (k = 0; k < node_p->enum_count; k++) {
+            for (k = 0; k < node_p->enum_root; k++) {
               uint32_t j;
               int duplicate = 0;
               for (j = 0; j < k; j++)
@@ -2602,11 +2742,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           per_payload pay;
           if (!rd_u32(c, &count) || !rd_take(c, count, &data)) return 0;
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);                      /* 17.3 */
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;   /* 17.3, 11.9.1 */
           if (has_upper && lower == upper) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
             if (upper == 0) break;                        /* 17.5 */
@@ -2616,6 +2752,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           pay.kind = PER_PAY_OCTETS;
           pay.data = data;
           pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
           { if (!per_length_and_payload(c, count, lower, has_upper, upper, &pay)) return 0; break; }   /* 17.8 */
         }
         case BCIR_EMIT_STRING: {
@@ -2630,22 +2767,21 @@ static int per_node(emit_ctx *c, uint32_t root) {
             pay.kind = PER_PAY_OCTETS;
             pay.data = data;
             pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
             { if (!per_length_and_payload(c, count, 0, 0, 0, &pay)) return 0; break; }
           }
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            /* 30.4. The permitted ALPHABET still applies outside the root: 10.3.11 makes an
-             * extensible alphabet not PER-visible at all, and a non-extensible one is
-             * unaffected by a SIZE marker. */
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          /* 30.4. The permitted ALPHABET still applies outside the root: 10.3.11 makes an extensible alphabet not
+           * PER-visible at all, and a non-extensible one is unaffected by a SIZE marker. */
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;
           pay.kind = PER_PAY_CHARS;
           pay.data = data;
-          per_char_bits(c, node_p, &pay.char_bits, &pay.char_map, &pay.char_map_len);
-          /* 30.5.6/30.5.7: align only when the whole field could exceed 16 bits. */
-          pay.align_chars = (!has_upper) || (upper * pay.char_bits > 16u);
+          per_char_bits(c, node_p, &pay);
+          /* "aub" times "b" against 16, and the two subclauses part at exactly 16: one fixed length under 64K
+           * aligns when the product is greater (30.5.6), a length before the characters when it is greater or
+           * equal (30.5.7 and its NOTE). `per.characters_aligned` is this predicate. */
+          pay.align_chars = !has_upper || (lower == upper && upper < PER_64K ? upper * pay.char_bits > 16u
+                                                                             : upper * pay.char_bits >= 16u);
           if (has_upper && lower == upper && upper < PER_64K) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);
             if (count) { if (!per_emit_payload(c, &pay, 0, count)) return 0; break; }   /* 30.5.6 */
@@ -2676,6 +2812,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
             pay.kind = PER_PAY_OCTETS;
             pay.data = body;
             pay.char_bits = 0; pay.char_map = 0; pay.char_map_len = 0; pay.align_chars = 0;
+          pay.char_low = 0; pay.char_high = 0; pay.alphabet = 0; pay.alphabet_len = 0;
             { if (!per_length_and_payload(c, (uint64_t)size, 0, 0, 0, &pay)) return 0; break; }
           }
         }
@@ -2710,11 +2847,7 @@ static int per_node(emit_ctx *c, uint32_t root) {
           if (node_p->element < 0) return ctx_fail(c, BCIR_EMIT_PLAN_MALFORMED);
           if (!bound_elements(c, (uint32_t)node_p->element, count)) return 0;
           per_size_bounds(c, node_p, &lower, &has_upper, &upper, &extensible);
-          if (extensible) {
-            int inside = count >= lower && (!has_upper || count <= upper);
-            put_bit(c, inside ? 0 : 1);                      /* 20.4 */
-            if (!inside) { lower = 0; has_upper = 0; }
-          }
+          if (!per_size_hold(c, count, &lower, &has_upper, &upper, extensible)) return 0;   /* 20.4, 11.9.1 */
           if (has_upper && lower == upper && upper < PER_64K) {
             if (count != upper) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);   /* 20.5: no determinant */
             stop = count;
@@ -2763,9 +2896,12 @@ static int per_node(emit_ctx *c, uint32_t root) {
       while (t->i < nd->member_count) {
         const bcir_emit_member *m = &c->plan->members[nd->first_member + t->i];
         int present = 1;
-        /* 19.5 is CANONICAL-PER's; BASIC-PER leaves the sender free, which is the only difference between the two
-         * profiles for the schemas this plan compiles. */
-        if (!member_present(c, m, c->per_canonical, t->depth + 1, &present)) return 0;
+        /* 19.5: a value equal to its DEFAULT is left out. BASIC-PER leaves the sender free with a composite type's
+         * (3.7.5), and only with that: the one difference between the two profiles for the schemas this plan
+         * compiles. */
+        uint8_t held = c->plan->nodes[m->node].kind;
+        int simple = held != BCIR_EMIT_SEQUENCE && held != BCIR_EMIT_SEQUENCE_OF && held != BCIR_EMIT_CHOICE;
+        if (!member_present(c, m, simple || c->per_canonical, t->depth + 1, &present)) return 0;
         if (m->optional || m->has_default) {
           patch_bit(c, t->bitmap_at + t->seen, present);
           t->seen++;

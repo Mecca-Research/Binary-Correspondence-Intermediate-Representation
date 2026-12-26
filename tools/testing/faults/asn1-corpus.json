@@ -22,7 +22,9 @@
   "bcir.tests.test_asn1_corpus:test_modules_that_import_one_another_are_lowered_together",
   "bcir.tests.test_asn1_corpus:test_an_import_with_an_object_identifier_finds_its_module_by_it",
   "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_an_open_type_resolves_to",
-  "bcir.tests.test_asn1_corpus:test_every_vendored_module_that_parses_prints_and_reparses_to_itself"
+  "bcir.tests.test_asn1_corpus:test_every_vendored_module_that_parses_prints_and_reparses_to_itself",
+  "bcir.tests.test_asn1_corpus:test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
+  "bcir.tests.test_asn1_corpus:test_the_corpus_quotes_only_errata_that_make_a_module_readable"
  ],
  "faults": [
   {
@@ -43,15 +45,15 @@
    "label": "AC3 a vendored file is read without its digest",
    "expects": "test_red_a_changed_octet_is_refused",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            require_digest(data, entry[\"sha256\"], f\"{source['id']}/{file}\")\n",
+   "old": "    require_digest(data, entry[\"sha256\"], key)\n",
    "new": ""
   },
   {
    "label": "AC4 a pinned file that is missing is skipped",
    "expects": "test_red_a_missing_file_and_an_empty_pin_are_refused",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "                raise CorpusError(f\"{source['id']}/{file}: pinned but missing\")\n",
-   "new": "                continue\n"
+   "old": "        out += [read_vendored(source, entry, root) for entry in pinned.values()]\n",
+   "new": "        out += [\n            read_vendored(source, entry, root) for file, entry in pinned.items() if file in present\n        ]\n"
   },
   {
    "label": "AC5 a source's length is not held to its pin",
@@ -141,15 +143,15 @@
    "label": "AC17 an import resolves to the earliest source, not the latest",
    "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        return next((f\"{s}/{name}\" for s in reversed(sources) if f\"{s}/{name}\" in by_key), None)\n",
-   "new": "        return next((f\"{s}/{name}\" for s in sources if f\"{s}/{name}\" in by_key), None)\n"
+   "old": "        carrying = [key.split(\"/\", 1)[0], *reversed(sources)]\n",
+   "new": "        carrying = [key.split(\"/\", 1)[0], *sources]\n"
   },
   {
    "label": "AC18 an import resolves past its own source",
    "expects": "test_imports_resolve_in_the_own_source_then_the_latest_and_refuse_honestly",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if own in by_key:\n            return own\n",
-   "new": ""
+   "old": "        carrying = [key.split(\"/\", 1)[0], *reversed(sources)]\n",
+   "new": "        carrying = [*reversed(sources)]\n"
   },
   {
    "label": "AC19 an unclassified refusal passes the census",
@@ -159,11 +161,25 @@
    "new": "            if row.get(\"stage\") == \"crash\":\n"
   },
   {
-   "label": "AC20 a comma inside a comment is no longer named",
-   "expects": "test_each_construct_rule_names_its_own_witness",
+   "label": "AC20 an erratum corrects what is printed twice, or not at all",
+   "expects": "test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        _all(_message(r\"expected '\\}', found '[a-z]\"), _before_raw(r\"--[^\\n]*,\\s*$\")),\n",
-   "new": "        _all(_message(r\"expected '\\}', found '[a-z]\"), _before_raw(r\"--[^\\n]*;\\s*$\")),\n"
+   "old": "        if printed != 1:\n",
+   "new": "        if printed < 0:\n"
+  },
+  {
+   "label": "AC20b a module is compiled as it is printed, its errata only quoted",
+   "expects": "test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        text = text.replace(erratum[\"printed\"], erratum[\"corrected\"])\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "AC20c a vendored module's errata are not applied",
+   "expects": "test_the_corpus_quotes_only_errata_that_make_a_module_readable",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    return Module(source[\"id\"], entry[\"name\"], corrected(data.decode(\"utf-8\"), entry, key))\n",
+   "new": "    return Module(source[\"id\"], entry[\"name\"], data.decode(\"utf-8\"))\n"
   },
   {
    "label": "AC21 a wrapped comment is no longer named",
@@ -197,15 +213,15 @@
    "label": "AC25 an import's object identifier does not find its module",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if arcs is not None and arcs in by_oid:\n",
-   "new": "        if False and arcs is not None and arcs in by_oid:\n"
+   "old": "        found = denoted(item, others, named)\n",
+   "new": "        found = named\n"
   },
   {
    "label": "AC26 a module found by object identifier under another name goes unrecorded",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "            if nodes[found].name != item.module:\n",
-   "new": "            if False:\n"
+   "old": "        if found in nodes and nodes[found].name != name:\n",
+   "new": "        if False:\n"
   },
   {
    "label": "AC27 an open type's table leaves the inventory",
@@ -213,6 +229,27 @@
    "path": "bcir/frontends/asn1/corpus.py",
    "old": "    if isinstance(kind, s.OpenType):\n",
    "new": "    if False:\n"
+  },
+  {
+   "label": "the inventory without its contents constraint (X.682 11)",
+   "expects": "test_the_inventory_digest_separates_what_differs_and_ignores_order",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return f\"{head}U{int(kind.universal)}{enum}{contains}{encoded}\"\n",
+   "new": "        return f\"{head}U{int(kind.universal)}{enum}\"\n"
+  },
+  {
+   "label": "AC28 an erratum applied wherever its words stand",
+   "expects": "test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if printed != 1:\n",
+   "new": "        if printed < 1:\n"
+  },
+  {
+   "label": "AC29 a source's modules read as printed, their errata unread",
+   "expects": "test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        out.append(Module(what, entry[\"name\"], corrected(text, entry, key)))\n",
+   "new": "        out.append(Module(what, entry[\"name\"], text))\n"
   }
  ]
 }

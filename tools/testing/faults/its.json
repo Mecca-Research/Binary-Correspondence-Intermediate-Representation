@@ -24,7 +24,7 @@
     "bcir.tests.test_asn1_cgen:test_the_byte_rule_holds_a_strings_size_as_coer_does",
     "bcir.tests.test_asn1_cgen:test_a_vector_grows_in_place_in_the_arena",
     "bcir.tests.test_asn1_cgen:test_the_harness_refuses_what_is_not_hex",
-    "bcir.tests.test_asn1_oer:test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap",
+    "bcir.tests.test_asn1_oer:test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules",
     "bcir.tests.test_asn1_oer:test_canonical_oer_refuses_a_present_addition_equal_to_its_default",
     "bcir.tests.test_its_security:test_a_vector_is_read_against_its_own_end",
     "bcir.tests.test_its_security:test_a_vector_of_empty_elements_is_refused_rather_than_read_forever",
@@ -36,7 +36,7 @@
     "bcir.tests.test_asn1_oer:test_canonical_oer_spells_every_length_and_number_once",
     "bcir.tests.test_asn1_per:test_canonical_per_refuses_a_present_addition_its_encoder_omits",
     "bcir.tests.test_c_oer:test_a_padded_variable_size_integer_is_reported_as_non_canonical",
-    "bcir.tests.test_asn1_cgen:test_a_fixed_size_of_64k_or_more_is_refused_for_uper_in_both_directions",
+    "bcir.tests.test_asn1_cgen:test_a_fixed_size_of_64k_or_more_takes_its_length_in_uper",
     "bcir.tests.test_its_security:test_the_tmsao_mapping_refuses_a_value_v111_cannot_carry"
   ],
   "faults": [
@@ -57,8 +57,8 @@
     {
       "expects": "test_an_extensible_sequence_leads_its_preamble_with_the_extension_bit",
       "label": "OE1 the oracle's OER preamble omits an extensible SEQUENCE's extension bit",
-      "new": "    if False:  # \u00a716.2.2\n        bits.append(1 if present_additions else 0)\n",
-      "old": "    if kind.extensible:  # \u00a716.2.2\n        bits.append(1 if present_additions else 0)\n",
+      "new": "    if False:  # §16.2.2\n        bits.append(1 if present_additions else 0)\n",
+      "old": "    if kind.extensible:  # §16.2.2\n        bits.append(1 if present_additions else 0)\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -188,24 +188,24 @@
       "path": "bcir/asn1/its_native.py"
     },
     {
-      "expects": "test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap",
-      "label": "RV9 CANONICAL-OER accepts a set padding bit in the root preamble",
-      "new": "        if False:\n",
-      "old": "        if rules is OerRules.CANONICAL and \"1\" in bits[width_bits:]:\n",
+      "expects": "test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules",
+      "label": "RV9 BASIC-OER accepts a set padding bit in the root preamble",
+      "new": "        if \"1\" in bits[width_bits:] and rules is OerRules.CANONICAL:\n",
+      "old": "        if \"1\" in bits[width_bits:]:\n",
       "path": "bcir/asn1/oer.py"
     },
     {
-      "expects": "test_canonical_oer_refuses_a_set_padding_bit_in_either_bitmap",
-      "label": "RV10 CANONICAL-OER accepts set unused bits in the additions' bitmap",
-      "new": "        if False:\n",
-      "old": "        if rules is OerRules.CANONICAL and bitmap[-1] & ((1 << bitmap[0]) - 1):\n",
+      "expects": "test_a_set_padding_bit_in_either_bitmap_is_refused_under_both_rules",
+      "label": "RV10 BASIC-OER accepts set unused bits in the additions' bitmap",
+      "new": "        if bitmap[-1] & ((1 << bitmap[0]) - 1) and rules is OerRules.CANONICAL:\n",
+      "old": "        if bitmap[-1] & ((1 << bitmap[0]) - 1):  # on both rules, as the preamble's\n",
       "path": "bcir/asn1/oer.py"
     },
     {
       "expects": "test_canonical_oer_refuses_a_present_addition_equal_to_its_default",
       "label": "RV11 CANONICAL-OER accepts an addition sent equal to its DEFAULT",
-      "new": "            if rules is OerRules.CANONICAL and comp.group is not None and not _supplied(\n",
-      "old": "            if rules is OerRules.CANONICAL and not _supplied(\n",
+      "new": "            elif comp.group is None:\n                pass\n",
+      "old": "            elif comp.group is None:\n                if comp.has_default:\n                    there[comp.name] = octets\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -253,15 +253,15 @@
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV18 OER fills no addition's DEFAULT",
-      "new": "    return out, cursor\n",
-      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    return out, cursor\n",
+      "new": "    return out, cursor, later\n",
+      "old": "    for name, default in addition_defaults(additions):\n        out.setdefault(name, default)\n    return out, cursor, later\n",
       "path": "bcir/asn1/oer.py"
     },
     {
       "expects": "test_an_absent_bracket_leaves_its_default_members_at_their_defaults_on_every_rule",
       "label": "RV19 PER with the extension bit clear returns before the shared defaults (the old early return)",
-      "new": "    if not has_additions:\n        for comp in additions:\n            if comp.has_default:\n                out[comp.name] = comp.default\n        return out\n    _decode_additions(reader, additions, rules, out)\n",
-      "old": "    if has_additions:\n        _decode_additions(reader, additions, rules, out)\n",
+      "new": "    if not has_additions:\n        for comp in additions:\n            if comp.has_default:\n                out[comp.name] = comp.default\n        return out, False\n    later = _decode_additions(reader, additions, rules, there, out)\n",
+      "old": "    later = _decode_additions(reader, additions, rules, there, out) if has_additions else False\n",
       "path": "bcir/asn1/per.py"
     },
     {
@@ -274,8 +274,8 @@
     {
       "expects": "test_canonical_oer_spells_every_length_and_number_once",
       "label": "RV21 an open type's length is read under BASIC whatever the caller's rules",
-      "new": "    \"\"\"\u00a730: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset)\n",
-      "old": "    \"\"\"\u00a730: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset, rules)\n",
+      "new": "    \"\"\"§30: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset)\n",
+      "old": "    \"\"\"§30: a length determinant and that many octets, returned for a nested decode.\"\"\"\n    length, cursor = decode_length(data, offset, rules)\n",
       "path": "bcir/asn1/oer.py"
     },
     {
@@ -308,13 +308,6 @@
     },
     {
       "expects": "test_canonical_oer_spells_every_length_and_number_once",
-      "label": "RV26 CANONICAL-OER takes a high tag number padded with a leading 0x80",
-      "new": "    if rules is OerRules.CANONICAL and number < 63:\n",
-      "old": "    if rules is OerRules.CANONICAL and (number < 63 or data[offset + 1] == 0x80):\n",
-      "path": "bcir/asn1/oer.py"
-    },
-    {
-      "expects": "test_canonical_oer_spells_every_length_and_number_once",
       "label": "RV27 CANONICAL-OER takes a SET OF out of its encodings' order",
       "new": "            if isinstance(kind, SequenceOf) and rules is OerRules.CANONICAL:\n",
       "old": "            if isinstance(kind, SetOf) and rules is OerRules.CANONICAL:\n",
@@ -323,15 +316,15 @@
     {
       "expects": "test_canonical_oer_refuses_a_present_bracket_that_carries_nothing",
       "label": "RV28 CANONICAL-OER takes a present version bracket that carries nothing",
-      "new": "            if rules is OerRules.CANONICAL and comp.group is None and not _supplied(\n",
-      "old": "            if rules is OerRules.CANONICAL and not _supplied(\n",
+      "new": "            elif False:\n",
+      "old": "            elif not any(\n                member.name in there or (member.name in members and not member.has_default)\n                for member in comp.group\n            ):\n",
       "path": "bcir/asn1/oer.py"
     },
     {
       "expects": "test_canonical_per_refuses_a_present_addition_its_encoder_omits",
       "label": "RV29 CANONICAL-PER takes a present addition equal to its DEFAULT",
-      "new": "        if rules is PerRules.CANONICAL and comp.group is not None and not _supplied(\n",
-      "old": "        if rules is PerRules.CANONICAL and not _supplied(\n",
+      "new": "        elif comp.group is None:\n            pass\n",
+      "old": "        elif comp.group is None:\n            if comp.has_default:\n                there[comp.name] = wrapper\n",
       "path": "bcir/asn1/per.py"
     },
     {
@@ -349,17 +342,17 @@
       "path": "runtime/c/bcir_oer.c"
     },
     {
-      "expects": "test_a_fixed_size_of_64k_or_more_is_refused_for_uper_in_both_directions",
+      "expects": "test_a_fixed_size_of_64k_or_more_takes_its_length_in_uper",
       "label": "RV32 the UPER decoder reads a SIZE(64K) OCTET STRING bare",
-      "new": "            return f\"  st = P_get_octets(r, {lv}.b, {k.size});\\n  if (st != P_OK) return st;\\n\"\n",
-      "old": "            _uper_bare_size(k)\n            return f\"  st = P_get_octets(r, {lv}.b, {k.size});\\n  if (st != P_OK) return st;\\n\"\n",
+      "new": "            if k.size > 1 << 32:\n",
+      "old": "            if k.size >= 65536:  # 17.8 with 11.9.3.8, straight into the value's own octets\n",
       "path": "bcir/asn1/cgen.py"
     },
     {
-      "expects": "test_a_fixed_size_of_64k_or_more_is_refused_for_uper_in_both_directions",
-      "label": "RV33 the UPER refusal starts one octet past 64K",
-      "new": "    if k.size > _64K:\n",
-      "old": "    if k.size >= _64K:\n",
+      "expects": "test_a_fixed_size_of_64k_or_more_takes_its_length_in_uper",
+      "label": "RV33 the UPER length starts one octet past 64K",
+      "new": "            if k.size > 65536:\n",
+      "old": "            if k.size >= 65536:  # 17.8 with 11.9.3.8: fragments, whose counts add up to the SIZE\n",
       "path": "bcir/asn1/cgen.py"
     },
     {

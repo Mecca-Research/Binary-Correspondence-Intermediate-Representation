@@ -1,0 +1,20 @@
+-- BCIR-Ethernet.ecn: an Ethernet II frame (IEEE 802.3 clause 3, DIX): addresses, EtherType, payload
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIREthernet ENCODING-DEFINITIONS ::= BEGIN
+#Mac ::= #INT
+#EtherType ::= #INT
+#Payload ::= #OCTETS
+#Pdu ::= #CONCATENATION
+Pdu-structure ::= #Pdu { dst #Mac, src #Mac, etherType #EtherType, payload #Payload }
+w16 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 16 MULTIPLE OF bit ENCODING positive-int }
+w48 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 48 MULTIPLE OF bit ENCODING positive-int }
+macObj #Mac ::= { ENCODING w48 }
+ethertypeObj #EtherType ::= { ENCODING w16 }
+rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
+payloadObj #Payload ::= { REPETITION-ENCODING rest }
+pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+END

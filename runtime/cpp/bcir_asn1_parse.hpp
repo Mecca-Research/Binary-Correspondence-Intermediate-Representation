@@ -22,6 +22,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "bcir_asn1_front.h"
@@ -116,6 +117,23 @@ inline void put_utf8(S &s, char32_t c) {
   }
 }
 
+// `values.character_at`: the character X.680 41.8's Tuple `{column, row}` or Quadruple `{group, plane, row, cell}` names.
+inline bool character_at(const long *cells, std::size_t count, char32_t &out) {
+  if (count == 2 && cells[0] >= 0 && cells[0] <= 7 && cells[1] >= 0 && cells[1] <= 15) {
+    out = static_cast<char32_t>(cells[0] << 4 | cells[1]);
+    return true;
+  }
+  if (count != 4) return false;
+  char32_t code = 0;
+  for (std::size_t k = 0; k < 4; ++k) {
+    if (cells[k] < 0 || cells[k] > 255) return false;
+    code = code << 8 | static_cast<char32_t>(cells[k]);
+  }
+  if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return false;
+  out = code;
+  return true;
+}
+
 // A decimal into an arena's string, with no string of the global heap between (std::to_string's is one).
 inline void put_int(S &s, long v) {
   char buf[24];
@@ -124,21 +142,60 @@ inline void put_int(S &s, long v) {
   s.append(buf, end);
 }
 
+// A string value as `constraints._render` writes it: quoted, its quotes doubled (X.680 12.14), but a control character
+// by its cells (X.680 41.8), since a cstring drops a line end and the white space around it.
+inline void put_string_value(S &out, std::string_view utf8) {
+  unsigned code = ' ';  // the lone character's when it can be a control one: C0 is one octet, C1 is 0xC2 and itself
+  if (utf8.size() == 1) code = static_cast<unsigned char>(utf8[0]);
+  else if (utf8.size() == 2 && static_cast<unsigned char>(utf8[0]) == 0xC2) code = static_cast<unsigned char>(utf8[1]);
+  if (code < 0x20 || (code >= 0x7F && code < 0xA0)) {
+    out += code < 0x80 ? "{" : "{0, 0, 0";
+    if (code < 0x80) put_int(out, static_cast<long>(code >> 4));
+    out += ", ";
+    put_int(out, static_cast<long>(code < 0x80 ? code & 15 : code));
+    out += '}';
+    return;
+  }
+  out += '"';
+  for (char c : utf8) {
+    if (c == '"') out += '"';
+    out += c;
+  }
+  out += '"';
+}
+
 inline bool is_ascii_alpha(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 inline bool is_digit(char32_t c) { return c >= '0' && c <= '9'; }
 inline bool is_ascii_alnum(char32_t c) { return is_ascii_alpha(c) || is_digit(c); }
-inline bool is_space(char32_t c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
+// X.680 12.1.6: the characters that end a line, and a `--` comment with it (12.6.3), and the white-space characters.
+inline bool is_newline(char32_t c) { return c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
+inline bool is_space(char32_t c) { return c == ' ' || c == '\t' || c == 0xA0 || is_newline(c); }
+// X.680 11.8: HYPHEN-MINUS and NON-BREAKING HYPHEN, one character in every name.
+inline bool is_hyphen(char32_t c) { return c == '-' || c == 0x2011; }
 
-// Python's `repr` of a str, for the words of a refusal: the quote it chooses, the escapes it writes for ASCII. A
-// character outside ASCII is kept as UTF-8 (the header's declared boundary: Python decides by Unicode category).
+// X.680 51.3.1: whether a contained subtype is the null type, before which INCLUDES is written: `(NULL)` is the value.
+inline bool names_null(std::string_view type) { return type.substr(0, type.find(' ')) == "NULL"; }
+
+// Python's `ascii` of a str, for the words of a refusal: the quote it chooses, and an escape for each control
+// character and each character outside ASCII.
 inline void put_repr(S &out, std::string_view utf8) {
+  static const char hex[] = "0123456789abcdef";
   bool has_single = utf8.find('\'') != std::string_view::npos;
   bool has_double = utf8.find('"') != std::string_view::npos;
   char q = (has_single && !has_double) ? '"' : '\'';
   out.push_back(q);
-  for (char ch : utf8) {
+  for (std::size_t k = 0; k < utf8.size(); ++k) {
+    char ch = utf8[k];
     unsigned char c = static_cast<unsigned char>(ch);
-    if (ch == q || ch == '\\') {
+    if (c >= 0x80) {
+      int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+      std::uint32_t code = c & (0x3Fu >> more);
+      for (; more > 0 && k + 1 < utf8.size(); --more) code = (code << 6) | (static_cast<unsigned char>(utf8[++k]) & 0x3Fu);
+      int digits = code < 0x100 ? 2 : code < 0x10000 ? 4 : 8;
+      out.push_back('\\');
+      out.push_back(digits == 2 ? 'x' : digits == 4 ? 'u' : 'U');
+      while (digits--) out.push_back(hex[(code >> (4 * digits)) & 15]);
+    } else if (ch == q || ch == '\\') {
       out.push_back('\\');
       out.push_back(ch);
     } else if (ch == '\t') {
@@ -148,7 +205,6 @@ inline void put_repr(S &out, std::string_view utf8) {
     } else if (ch == '\r') {
       out += "\\r";
     } else if (c < 0x20 || c == 0x7F) {
-      static const char hex[] = "0123456789abcdef";
       out += "\\x";
       out.push_back(hex[c >> 4]);
       out.push_back(hex[c & 15]);
@@ -159,15 +215,67 @@ inline void put_repr(S &out, std::string_view utf8) {
   out.push_back(q);
 }
 
+inline S text_of(Mem *m, std::initializer_list<std::string_view> parts) {
+  S out(m);
+  for (std::string_view p : parts) out += p;
+  return out;
+}
+
+// UTF-8 to code points; the front end's strings are the lexer's, so the text is valid.
+inline char32_t next_cp(std::string_view s, std::size_t &i) {
+  unsigned char c = static_cast<unsigned char>(s[i++]);
+  if (c < 0x80) return c;
+  int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+  char32_t cp = c & (0x3F >> n);
+  while (n-- && i < s.size()) cp = (cp << 6) | (static_cast<unsigned char>(s[i++]) & 0x3F);
+  return cp;
+}
+
+// --- X.680 34, 35: OID-IRI and RELATIVE-OID-IRI (values.py) ----------------------------------------------------------
+
+// `_label_character`: RFC 3987 2.2's `iunreserved`, what a Unicode label is made of.
+inline bool label_character(char32_t c) {
+  if (c < 0x80) return is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~';
+  if (c < 0x10000) return (c >= 0xA0 && c <= 0xD7FF) || (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFEF);
+  if (c < 0xE0000) return (c & 0xFFFF) <= 0xFFFD;
+  return c >= 0xE1000 && c <= 0xEFFFD;
+}
+// `iri_violation`: why the text is not the notation of an OID-IRI (35) or a RELATIVE-OID-IRI (36).
+inline S iri_violation(int universal, std::string_view text, Mem *m) {
+  bool absolute = universal == 35;
+  std::string_view name = absolute ? "an OID-IRI" : "a RELATIVE-OID-IRI";
+  S shown(m);
+  put_repr(shown, text);
+  if ((!text.empty() && text[0] == '/') != absolute)
+    return text_of(m, {shown, ": ", name, absolute ? " begins with" : " does not begin with",
+                       " a solidus (X.680 34.3, 35.3)"});
+  for (std::string_view rest = absolute ? text.substr(1) : text;;) {
+    std::size_t slash = rest.find('/');
+    std::string_view arc = rest.substr(0, slash);
+    if (arc.empty()) return text_of(m, {shown, ": ", name, " has an empty arc (X.680 34.3)"});
+    bool digits = std::all_of(arc.begin(), arc.end(), [](char c) { return is_digit(static_cast<unsigned char>(c)); });
+    bool label = true;
+    for (std::size_t i = 0; i < arc.size();) label = label_character(next_cp(arc, i)) && label;
+    S quoted(m);
+    put_repr(quoted, arc);
+    if (digits && arc.size() > 1 && arc[0] == '0')
+      return text_of(m, {shown, ": the arc ", quoted, " has a leading zero (X.680 12.26)"});
+    if (!label) return text_of(m, {shown, ": the arc ", quoted, " is not a Unicode label (X.680 12.27)"});
+    if (slash == std::string_view::npos) return S(m);
+    rest.remove_prefix(slash + 1);
+  }
+}
+
 // --- the lexer (lexer.py) ------------------------------------------------------------------------------------------
 
-enum class K : std::uint8_t { TypeRef, Ident, Number, BStr, HStr, CStr, Reserved, Punct, FieldRef, End };
+enum class K : std::uint8_t { TypeRef, Ident, Number, RealNumber, BStr, HStr, CStr, Reserved, Punct, FieldRef, End };
 
 inline const char *kind_name(K k) {
   switch (k) {
     case K::TypeRef: return "typereference";
     case K::Ident: return "identifier";
     case K::Number: return "number";
+    case K::RealNumber: return "realnumber";
     case K::BStr: return "bstring";
     case K::HStr: return "hstring";
     case K::CStr: return "cstring";
@@ -206,6 +314,8 @@ inline bool is_reserved(std::string_view w) {
 
 constexpr std::string_view kPunct[] = {"::=", "...", "[[", "]]", "..", "{", "}", "<", ">", ",", ".", "/",
                                        "(", ")", "[", "]", "-", ":", "=", ";", "@", "|", "!", "^"};
+
+constexpr std::size_t kMaxNumber = 4096;  // `lexer.MAX_NUMBER`: the most characters one number has
 
 class Lexer {
  public:
@@ -291,7 +401,7 @@ class Lexer {
       } else if (starts("--")) {
         advance(2);  // X.680 12.6.3: to the next `--` or the end of the line
         while (pos_ < t_.size()) {
-          if (t_[pos_] == '\n') break;
+          if (is_newline(t_[pos_])) break;
           if (starts("--")) {
             advance(2);
             break;
@@ -324,19 +434,44 @@ class Lexer {
     advance(1);
     while (pos_ < t_.size()) {
       char32_t ch = t_[pos_];
-      if (is_ascii_alnum(ch) || ch == '_') {
+      if (is_ascii_alnum(ch)) {
         advance(1);
-      } else if (ch == '-' && pos_ + 1 < t_.size() && is_ascii_alnum(t_[pos_ + 1])) {
+      } else if (is_hyphen(ch) && pos_ + 1 < t_.size() && is_ascii_alnum(t_[pos_ + 1])) {
         advance(2);
       } else {
         break;
       }
     }
+    if (pos_ < t_.size() && t_[pos_] == '_')
+      fail("a name holds letters, digits and hyphens, and no '_' (X.680 12.2, 12.3)", line_, col_);
     S text(m_);
-    for (std::size_t i = start; i < pos_; ++i) text.push_back(static_cast<char>(t_[i]));
+    for (std::size_t i = start; i < pos_; ++i) text.push_back(is_hyphen(t_[i]) ? '-' : static_cast<char>(t_[i]));
     if (is_reserved(text)) return Tok{K::Reserved, std::move(text), line, col};
     K kind = (text[0] >= 'A' && text[0] <= 'Z') ? K::TypeRef : K::Ident;
     return Tok{kind, std::move(text), line, col};
+  }
+  // `_REAL_TAIL`: how many characters past the integer part make a realnumber of it -- a decimal point that is no part
+  // of `..`, digits after it, and an exponent -- or 0.
+  std::size_t real_tail() const {
+    auto ch = [&](std::size_t k) { return k < t_.size() ? t_[k] : U'\0'; };
+    std::size_t at = pos_;
+    if (ch(at) == '.' && ch(at + 1) != '.') {
+      ++at;
+      while (is_digit(ch(at))) ++at;
+    }
+    if (ch(at) == 'e' || ch(at) == 'E') {
+      std::size_t digits = at + (ch(at + 1) == '-' ? 2 : 1), end = digits;
+      while (is_digit(ch(end))) ++end;
+      if (end > digits) at = end;
+    }
+    return at - pos_;
+  }
+  // `_ZERO_REAL`: X.680 12.9's realnumber whose first digit is 0 is `0.`, or `0.` and a fractional part with a digit
+  // that is not zero: zero is `0`, never `0.0` or `0E5`.
+  static bool zero_real(std::string_view text) {
+    if (text[1] != '.') return false;
+    std::string_view fraction = text.substr(2, text.find_first_of("eE") - 2);
+    return text.size() == 2 || fraction.find_first_not_of('0') != std::string_view::npos;
   }
   Tok number() {
     long line = line_, col = col_;
@@ -344,6 +479,26 @@ class Lexer {
     while (pos_ < t_.size() && is_digit(t_[pos_])) {
       text.push_back(static_cast<char>(t_[pos_]));
       advance(1);
+    }
+    std::size_t tail = real_tail();  // X.680 12.9
+    for (std::size_t k = 0; k < tail; ++k) text.push_back(static_cast<char>(t_[pos_ + k]));
+    advance(tail);
+    if (text.size() > kMaxNumber) {
+      S msg("a number of ", m_);
+      put_int(msg, static_cast<long>(text.size()));
+      msg += " characters is longer than the ";
+      put_int(msg, static_cast<long>(kMaxNumber));
+      msg += " this front end reads";
+      fail(msg, line, col);
+    }
+    if (tail) {
+      if (text[0] == '0' && !zero_real(text)) {
+        S msg("realnumber ", m_);
+        put_repr(msg, text);
+        msg += " starts with a zero that no fractional part with a digit above 0 follows (X.680 12.9)";
+        fail(msg, line, col);
+      }
+      return Tok{K::RealNumber, std::move(text), line, col};
     }
     if (text.size() > 1 && text[0] == '0') {
       S msg("number ", m_);
@@ -370,37 +525,47 @@ class Lexer {
         }
         break;
       }
+      // X.680 12.14.1: graphic symbols and spacing characters, so no control character but the white space among them
+      if (quote == '"' && (ch < 0x20 ? !is_space(ch) : ch >= 0x7F && ch < 0xA0)) {
+        S msg("a cstring holds no control character, ", m_), at(m_);
+        put_utf8(at, ch);
+        put_repr(msg, at);
+        msg += " (X.680 12.14.1)";
+        fail(msg, line_, col_);
+      }
       body.push_back(ch);
       advance(1);
     }
     if (quote == '"') {
       S text(m_);
-      for (char32_t c : body) put_utf8(text, c);
+      for (std::size_t k = 0; k < body.size();) {  // X.680 12.14: a line end and the white space around it are no part
+        std::size_t end = k;
+        bool line_end = false;
+        for (; end < body.size() && is_space(body[end]); ++end) line_end |= is_newline(body[end]);
+        if (!line_end)
+          for (std::size_t j = k; j < end; ++j) put_utf8(text, body[j]);
+        if (end < body.size()) put_utf8(text, body[end++]);
+        k = end;
+      }
       return Tok{K::CStr, std::move(text), line, col};
     }
+    // A `'...'` literal is bstring or hstring depending on the letter that follows, an upper-case one, as an hstring's
+    // digits are: ASN.1 tells the two cases apart (X.680 11.6).
     char32_t suffix = pos_ < t_.size() ? t_[pos_] : 0;
     S stripped(m_);
-    bool ascii = true;
-    for (char32_t c : body) {
-      if (is_space(c)) continue;  // X.680 12.10, 12.12: white space only
-      if (c >= 0x80) ascii = false;
-      put_utf8(stripped, c);
-    }
-    if (suffix == 'B' || suffix == 'b') {
+    for (char32_t c : body)
+      if (!is_space(c)) put_utf8(stripped, c);  // X.680 12.10, 12.12: white space only
+    if (suffix == 'B') {
       advance(1);
       for (char c : stripped)
         if (c != '0' && c != '1') fail("bstring must contain only 0 and 1 (X.680 12.10)", line, col);
-      if (!ascii) fail("bstring must contain only 0 and 1 (X.680 12.10)", line, col);
       return Tok{K::BStr, std::move(stripped), line, col};
     }
-    if (suffix == 'H' || suffix == 'h') {
+    if (suffix == 'H') {
       advance(1);
-      for (char &c : stripped) {
-        bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-        if (!hex) fail("hstring must be hexadecimal (X.680 12.12)", line, col);
-        if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 32);
-      }
-      if (!ascii) fail("hstring must be hexadecimal (X.680 12.12)", line, col);
+      for (char c : stripped)
+        if (!(is_digit(static_cast<unsigned char>(c)) || (c >= 'A' && c <= 'F')))
+          fail("hstring must contain only 0 to 9 and A to F (X.680 12.12)", line, col);
       return Tok{K::HStr, std::move(stripped), line, col};
     }
     fail("a '...' literal must be followed by B or H (X.680 12.10/12.12)", line, col);
@@ -420,17 +585,27 @@ enum class T : std::uint8_t {
   TypeRef, Builtin, Tagged, Constrained, ParamRef, Open, SeqOf, SetOf, Seq, Set, Choice, Selection,
   // component-list items
   Comp, Marker, Group, CompsOf,
-  // values
-  VInt, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VField, VNamed,
+  // values: what `parse_value` reads (ast.VALUES), then an item of a braced one
+  VInt, VReal, VSpecial, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VContaining, VField, VNamed,
   // constraints (X.680 49-51, X.682 9 and 11)
-  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CTypeRef, CContents, CUser,
-  // the rest
+  CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CExcept, CUnmod, CTypeRef, CContents, CUser,
+  // a component list's MultipleTypeConstraints (`f`: it begins with `...`), and one component it names: `a`, its
+  // constraint `p` or nullptr, its presence word `b` (`parse_real_components`)
+  CComps, CComp,
+  // the rest; the number of a NamedNum, an Arc and a Tagged is `b`, and with `h` the name of the value that gives it, or
+  // where that is an instance of a parameterized one its ParamRef `q`; an Import has its symbols in `ss`, those written
+  // `Name {}` in `xs` (each an ActName) and a DefinedValue after the module's name in `b`, or a ParamRef `q`; a
+  // ParamAssign has in `ys` the text of each exception specification in it (X.680 53, each an ActBraced)
   NamedNum, Arc, ActName, ActBraced, Table, Field,
   TypeAssign, ValueAssign, ClassAssign, ObjAssign, ParamAssign, Import,
-  // X.681's objects as the lowering reads them: an object set's assignment, a field setting, the setting of an object,
-  // object set or value set field (ObjectsSetting), an object written in place among a set's elements
-  ObjSetAssign, Setting, ObjsSetting, Inline,
+  // X.681: an object set's assignment; `ref.&field[.&field...]` where a type, an object or a set's element stands (15.1:
+  // the reference `a`, or the ParamRef `p`, and the fields `ss`, as in the VField of a value); an ObjectSet (12.3: the
+  // root `p` and the additions `q`, each nullptr where there is none, `f` with its marker) and elements joined by `a`,
+  // one of `|`, `^` and `EXCEPT`; an InstanceOf (Annex C: the class `a`, the table `p`); and a field's setting in an
+  // object, `a` and `p`. An object is an ActName, an ActBraced (its text), an ObjField or a ParamRef.
+  ObjSetAssign, ObjField, SetSpec, SetOp, InstOf, Setting,
 };
+inline bool is_value(T kind) { return kind >= T::VInt && kind <= T::VField; }  // a ParamRef may be one (X.683 9.2)
 
 struct Node {
   Node(T kind, Mem *m) : t(kind), a(m), b(m), c(m), xs(m), ys(m), zs(m), ss(m) {}
@@ -442,15 +617,170 @@ struct Node {
   bool f = false, g = false, h = false;
 };
 
-// A class as the parser keeps it (`classes_seen`): what reading one of its objects needs.
+// The kind of a class's field (T::Field: its name `a`, the class `b` that governs it, with `f`, the type field `c` that
+// gives its type, its own type `p`): "type", "value", "value-set", "object" or "object-set" (X.681 9.4).
+inline std::string_view field_kind(const Node *field) {
+  const bool a_set = field->a[1] >= 'A' && field->a[1] <= 'Z';
+  if (field->f) return a_set ? "object-set" : "object";
+  if (field->p || !field->c.empty()) return a_set ? "value-set" : "value";
+  return "type";
+}
+
+// What reading an object of a class needs of the class: its fields' names and kinds, and its syntax.
 struct FieldInfo {
-  S name, kind, governor;
-  bool is_type = false, has_governor = false;
+  S name, kind;
 };
 struct ClassInfo {
   V<FieldInfo> fields;
   V<S> syntax;
 };
+inline const FieldInfo *field_of(const ClassInfo &cls, std::string_view name) {
+  for (const FieldInfo &field : cls.fields)
+    if (field.name == name) return &field;
+  return nullptr;
+}
+
+// --- the syntax a class gives its objects (defined_syntax.py) --------------------------------------------------------
+//
+// X.681 clause 10's `WITH SYNTAX { ... }` as its items in order: a word, a comma, a field name, `[` and `]`. Items are
+// named by their place in the list, and an optional group by the places its brackets are at.
+
+using Places = std::pmr::vector<std::size_t>;
+
+// `NO_LITERAL`, X.681 10.6: the words a syntax cannot have, since each begins a setting, or ends the module.
+inline bool no_literal(std::string_view word) {
+  for (std::string_view w :
+       {"ABSTRACT-SYNTAX", "BIT", "BOOLEAN", "CHARACTER", "CHOICE", "CONTAINING", "DATE", "DATE-TIME", "DURATION",
+        "EMBEDDED", "END", "ENUMERATED", "EXTERNAL", "FALSE", "INSTANCE", "INTEGER", "MINUS-INFINITY", "NOT-A-NUMBER",
+        "NULL", "OBJECT", "OCTET", "OID-IRI", "PLUS-INFINITY", "REAL", "RELATIVE-OID", "RELATIVE-OID-IRI", "SEQUENCE",
+        "SET", "TIME", "TIME-OF-DAY", "TRUE", "TYPE-IDENTIFIER"})
+    if (w == word) return true;
+  return false;
+}
+inline bool is_field(const S &item) { return !item.empty() && item[0] == '&'; }
+// The place after the `]` that ends the group whose `[` is at `k`.
+inline std::size_t past_group(const V<S> &syntax, std::size_t k) {
+  for (long depth = 0; k < syntax.size(); ++k) {
+    if (syntax[k] == "[") ++depth;
+    else if (syntax[k] == "]" && --depth == 0) return k + 1;
+  }
+  return k;
+}
+// `first`: what the items from `k` up to `to` can begin with, a group's items among them while everything before is a
+// group; whether all of them can be absent.
+inline bool first_of(const V<S> &syntax, std::size_t k, std::size_t to, Places &out) {
+  while (k < to) {
+    if (syntax[k] != "[") {
+      out.push_back(k);
+      return false;
+    }
+    const std::size_t past = past_group(syntax, k);
+    first_of(syntax, k + 1, past - 1, out);
+    k = past;
+  }
+  return true;
+}
+// `after`: what can come next where the group that ends before `past` is absent, or has ended: what the items up to `to`
+// can begin with, and `follow`, what comes after the list, when all of those can be absent.
+inline Places after(const V<S> &syntax, std::size_t past, std::size_t to, const Places &follow, Mem *m) {
+  Places out(m);
+  if (first_of(syntax, past, to, out)) out.insert(out.end(), follow.begin(), follow.end());
+  return out;
+}
+// `_either`: whether one setting could be that of either field. A type is never written as an object or a set is; but
+// `NULL` is a type and a value, and braces hold a value, an object and a set alike.
+inline bool either(const FieldInfo &one, const FieldInfo &other) {
+  const bool a_type = one.kind == "type" || other.kind == "type";
+  return !a_type || ((one.kind == "type" || one.kind == "value") && (other.kind == "type" || other.kind == "value"));
+}
+// `_ambiguity`: X.681 10.12 a) to c) for the groups among the items from `from` up to `to`, after which `follow` can
+// come. Empty where they hold.
+inline S ambiguity(const ClassInfo &cls, std::size_t from, std::size_t to, const Places &follow, Mem *m) {
+  const V<S> &syntax = cls.syntax;
+  for (std::size_t k = from; k < to; ++k) {
+    if (syntax[k] != "[") continue;
+    const std::size_t past = past_group(syntax, k);
+    S words(m);
+    bool only_words = true;
+    for (std::size_t j = k + 1; j + 1 < past; ++j) {
+      only_words = only_words && !is_field(syntax[j]) && syntax[j] != "[";
+      if (!words.empty()) words += ' ';
+      words += syntax[j];
+    }
+    if (only_words)
+      return text_of(m, {"an optional group of its WITH SYNTAX, [", words, "], has no field (X.681 10.12 a)"});
+    Places begin(m);
+    first_of(syntax, k + 1, past - 1, begin);
+    const Places rest = after(syntax, past, to, follow, m);
+    auto clash = [&](const S &one, const S &other) { return either(*field_of(cls, one), *field_of(cls, other)); };
+    for (std::size_t i : begin)
+      for (std::size_t j : rest)
+        if (is_field(syntax[i]) && is_field(syntax[j]) && clash(syntax[i], syntax[j]))
+          return text_of(m, {"in its WITH SYNTAX a setting could be that of ", syntax[i], " or of ", syntax[j],
+                             " (X.681 10.12 b)"});
+    const S *word = nullptr, *next_field = nullptr, *again = nullptr;
+    for (std::size_t j : begin)
+      if (!word && !is_field(syntax[j])) word = &syntax[j];
+    for (std::size_t j : rest)
+      if (!next_field && is_field(syntax[j])) next_field = &syntax[j];
+    if (word && next_field) {
+      S said("in its WITH SYNTAX the group that begins with ", m);
+      put_repr(said, *word);
+      return text_of(m, {said, " is followed by ", *next_field, ", not by a word (X.681 10.12 c)"});
+    }
+    for (std::size_t j : begin)
+      for (std::size_t i : rest)
+        if (!again && !is_field(syntax[j]) && syntax[i] == syntax[j]) again = &syntax[j];
+    if (again) {
+      S said("in its WITH SYNTAX ", m);
+      put_repr(said, *again);
+      said += " begins an optional group and what follows it (X.681 10.12 c)";
+      return said;
+    }
+    S found = ambiguity(cls, k + 1, past - 1, rest, m);
+    if (!found.empty()) return found;
+    k = past - 1;
+  }
+  return S(m);
+}
+// `violation`: why the class's syntax breaks the rules of X.681 10, or an empty text.
+inline S syntax_violation(const ClassInfo &cls, Mem *m) {
+  const V<S> &syntax = cls.syntax;
+  V<const S *> named(m);  // the fields it names, those of a group after what is around it
+  Places pending(m);      // the ends of the lists still to be read, a pair each: its first item and past its last
+  pending.push_back(0);
+  pending.push_back(syntax.size());
+  while (!pending.empty()) {
+    const std::size_t to = pending.back();
+    pending.pop_back();
+    std::size_t k = pending.back();
+    pending.pop_back();
+    while (k < to) {
+      if (syntax[k] == "[") {
+        const std::size_t past = past_group(syntax, k);
+        pending.push_back(k + 1);
+        pending.push_back(past - 1);
+        k = past;
+        continue;
+      }
+      if (is_field(syntax[k])) named.push_back(&syntax[k]);
+      ++k;
+    }
+  }
+  auto times = [&](const S &name) {
+    std::size_t n = 0;
+    for (const S *one : named) n += *one == name;
+    return n;
+  };
+  for (const S *name : named) {
+    if (!field_of(cls, *name))
+      return text_of(m, {"its WITH SYNTAX names ", *name, ", which is no field of the class (X.681 10.9)"});
+    if (times(*name) > 1) return text_of(m, {"its WITH SYNTAX has ", *name, " twice (X.681 10.9)"});
+  }
+  for (const FieldInfo &field : cls.fields)
+    if (!times(field.name)) return text_of(m, {"its WITH SYNTAX leaves out ", field.name, " (X.681 10.9)"});
+  return ambiguity(cls, 0, syntax.size(), Places(m), m);
+}
 
 // A signed decimal of any length, for the one sum the parser does (an enumeration's next implicit number).
 struct Dec {
@@ -466,6 +796,10 @@ inline int cmp(const Dec &x, const Dec &y) {
   if (x.neg != y.neg) return x.neg ? -1 : 1;
   int r = cmp_mag(x.digits, y.digits);
   return x.neg ? -r : r;
+}
+inline Dec dec_of(std::string_view text, Mem *m) {
+  bool neg = !text.empty() && text[0] == '-';
+  return Dec{neg, S(neg ? text.substr(1) : text, m)};
 }
 inline Dec plus_one(const Dec &from) {
   Dec x{from.neg, S(from.digits, from.digits.get_allocator())};  // a copy constructor would take the global heap
@@ -533,13 +867,48 @@ constexpr const char *kAbstractSyntax =
     "CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type, &property BIT STRING { handles-invalid-encodings(0) } DEFAULT {} }"
     " WITH SYNTAX { &Type IDENTIFIED BY &id [HAS PROPERTY &property] }";
 
+// `numbered_items`, half of it: X.680 20.3's and 20.6's values for the enumeration items written without one, whose
+// numbers are `items` in the order written, an empty one where none is. In the root they are the integers from 0 up
+// that no item of the root names; after the marker (`ascending`) each is the smallest that the root does not have and
+// that is above every addition before it.
+inline void number_items(const V<S *> &items, const V<S *> &root, bool ascending, Mem *m) {
+  V<Dec> taken(m);
+  for (const S *number : root)
+    if (!number->empty()) taken.push_back(dec_of(*number, m));
+  std::sort(taken.begin(), taken.end(), [](const Dec &x, const Dec &y) { return cmp(x, y) < 0; });
+  std::size_t at = 0;  // the first taken value at or above `next`, which only grows
+  Dec next{false, S("0", m)};
+  for (S *number : items) {
+    if (number->empty()) {
+      for (; at < taken.size() && cmp(taken[at], next) <= 0; ++at)
+        if (cmp(taken[at], next) == 0) next = plus_one(next);
+      *number = dec_text(next, m);
+      next = plus_one(next);
+    } else if (ascending) {
+      Dec above = plus_one(dec_of(*number, m));
+      if (cmp(above, next) > 0) next = std::move(above);
+    }
+  }
+}
+// `numbered_items`: a number for every item of an enumeration's root and additions.
+inline void numbered_items(const V<S *> &root, const V<S *> &additions, Mem *m) {
+  number_items(root, root, false, m);
+  number_items(additions, root, true, m);
+}
+
+constexpr const char *kOnlyInARange = "MIN, MAX or `Value <` is a subtype element only in a range (X.680 51.4)";
+
 struct Module {
-  explicit Module(Mem *m) : name(m), tag_default(m), exports(m), imports(m), assignments(m) {}
+  explicit Module(Mem *m)
+      : name(m), iri(m), tag_default(m), exports(m), exported_templates(m), imports(m), assignments(m) {}
   S name;
   Node *oid = nullptr;
+  S iri;  // the OID-IRI after the object identifier (X.680 13.1), empty where there is none
   S tag_default;
   bool extensible = false, has_exports = false;
+  bool has_imports = false;  // `IMPORTS;` lists nothing, which is not the same as no such clause (X.680 13.16 NOTE 2)
   V<S> exports;
+  V<S> exported_templates;  // those of `exports` written `Name {}`, each of a parameterized assignment (X.683 9.1)
   V<Node *> imports;
   V<Node *> assignments;
 };
@@ -547,10 +916,13 @@ struct Module {
 class Parser {
  public:
   Parser(V<Tok> tokens, std::string_view src, Mem *m, bool bootstrap)
-      : tk_(std::move(tokens)), src_(src), m_(m), nodes_(m), classes_(m), class_names_(m), class_nodes_(m), types_(m), imported_(m) {
+      : tk_(std::move(tokens)), src_(src), m_(m), nodes_(m), around_(m), bootstrap_(bootstrap), exceptions_(m), classes_(m),
+        types_(m), imported_(m), default_reference_("TAG", m) {
     for (auto &t : tk_)  // X.680 12.38 reserves the useful classes' names; as references they are classes
       if (t.kind == K::Reserved && (t.text == "TYPE-IDENTIFIER" || t.text == "ABSTRACT-SYNTAX")) t.kind = K::TypeRef;
-    if (!bootstrap) seed_useful_classes();
+    if (bootstrap) return;
+    classes_.names.push_back(S("TYPE-IDENTIFIER", m_));
+    classes_.names.push_back(S("ABSTRACT-SYNTAX", m_));
   }
   Parser(const Parser &) = delete;
   Parser &operator=(const Parser &) = delete;
@@ -564,11 +936,22 @@ class Parser {
     }
   }
 
+  // A module's name, spelled as a type reference is (X.680 12.5), so no reserved word: the useful classes' names are read
+  // as references everywhere else.
+  const Tok &module_reference() {
+    if (cur().text == "TYPE-IDENTIFIER" || cur().text == "ABSTRACT-SYNTAX") expected(kind_name(K::TypeRef));
+    return expect(K::TypeRef);
+  }
+
   Module parse_module() {
     Module mod(m_);
-    mod.name = expect(K::TypeRef).text;
-    if (at_punct("{")) mod.oid = parse_oid_value();
+    mod.name = module_reference().text;
+    definitive_identification(mod);
     expect_word("DEFINITIONS");
+    if (at_kind(K::TypeRef) && at_word("INSTRUCTIONS", 1)) {
+      default_reference_ = encoding_reference();
+      take();
+    }
     mod.tag_default = S("EXPLICIT", m_);
     for (const char *kw : {"EXPLICIT", "IMPLICIT", "AUTOMATIC"}) {
       if (at_word(kw)) {
@@ -586,13 +969,23 @@ class Parser {
     expect_punct("::=");
     expect_word("BEGIN");
     body_header(mod);
-    while (!at_word("END")) {
-      if (cur().kind == K::End) fail("module is missing its END (X.680 13.1)");
+    std::size_t from = i_;
+    std::pmr::unordered_set<std::string_view> assigned(m_);
+    while (!at_word("END") && !at_word("ENCODING-CONTROL")) {
+      const Tok &tok = cur();
+      if (tok.kind == K::End) fail("module is missing its END (X.680 13.1)");
       Node *a = parse_assignment();
+      if (!assigned.insert(a->a).second) {  // which of the two a reference means, nothing says
+        S msg(a->a, m_);
+        msg += " is assigned twice in this module";
+        fail_at(msg, tok);
+      }
       Node *body = a->t == T::ParamAssign ? a->p : a;
-      if (body->t == T::TypeAssign) types_.push_back(a->a);
+      if (body->t == T::TypeAssign && !may_name_a_class(body->p)) types_.names.push_back(S(a->a, m_));
       mod.assignments.push_back(a);
     }
+    hold_external_references(from, i_, mod);
+    encoding_control_sections();
     expect_word("END");
     return mod;
   }
@@ -600,44 +993,79 @@ class Parser {
   const Tok &cur() const { return tk_[i_]; }
   [[noreturn]] void fail(std::string_view words) { fail_at(words, cur()); }
 
-  // The useful classes' fields and syntax, as the bootstrap module reads them.
-  // The bootstrap parser's classes, adopted with the nodes that define them: the nodes move into this parser, which
-  // destroys them (`~Parser`), so a class alias of a useful class and the lowering's `predefined_classes` read them.
-  void adopt_classes(Parser &boot) {
-    for (std::size_t k = 0; k < boot.class_names_.size(); ++k) {
-      class_names_.push_back(boot.class_names_[k]);  // a string element is made with the vector's arena
-      classes_.push_back(copy_of(boot.classes_[k]));
-      class_nodes_.push_back(boot.class_nodes_[k]);
-    }
-    nodes_.reserve(nodes_.size() + boot.nodes_.size());
-    for (Node *n : boot.nodes_) nodes_.push_back(n);
-    boot.nodes_.clear();
+  // `templates`: whether a name is one of a parameterized assignment, for text read again where the module's assignments
+  // are known; without it, every name is taken to be (`takes_actuals`).
+  using IsTemplate = bool (*)(void *module, std::string_view name);
+  void known_templates(IsTemplate is_one, void *module) {
+    is_template_ = is_one;
+    templates_of_ = module;
   }
-  // The ClassAssign node of a class seen so far (the latest of that name), or nullptr.
-  const Node *class_node(std::string_view name) const {
-    int k = class_index(name);
-    return k < 0 ? nullptr : class_nodes_[k];
-  }
-  // Where a class this parser has not seen is looked up (`Parser.class_lookup`): the lowering re-reads an object of an
-  // imported class with the imports in hand (`Lowerer._reparse`).
-  using ClassLookup = const ClassInfo *(*)(void *context, std::string_view name);
-  void set_class_lookup(ClassLookup lookup, void *context) {
-    lookup_ = lookup;
-    lookup_context_ = context;
-  }
-  // The productions the lowering re-reads a braced actual or an object's text in (`Lowerer._reparse`): an object set's
-  // body, an object's body (its settings), a value set; `parse_value` is the fourth.
-  bool reparse_object_set(const ClassInfo *cls, V<Node *> &elements) { return object_set_body(cls, elements); }
-  void reparse_object(const ClassInfo *cls, V<Node *> &settings) { object_body(cls, settings); }
+  // The productions the lowering re-reads kept text in (`Lowerer._reparse`), beside `parse_type` and `parse_value`: an
+  // object's settings by its class, an object set, a value set and the parameters of a user-defined constraint.
+  void reparse_object(const ClassInfo &cls, V<Node *> &settings) { object_settings(cls, settings); }
+  Node *reparse_object_set() { return object_set(); }
   Node *reparse_value_set() { return value_set(); }
-  // A class record in this parser's arena: a record's copy constructor would copy its strings onto the global heap
-  // (a polymorphic allocator copied by a copy constructor is the default resource).
-  ClassInfo copy_of(const ClassInfo &c) const {
-    ClassInfo out{V<FieldInfo>(m_), V<S>(c.syntax, m_)};
-    out.fields.reserve(c.fields.size());
-    for (const FieldInfo &f : c.fields)
-      out.fields.push_back(FieldInfo{S(f.name, m_), S(f.kind, m_), S(f.governor, m_), f.is_type, f.has_governor});
-    return out;
+  // `constraint_parameters`: X.682 9.3's UserDefinedConstraintParameters in their braces, none or more: a type, an object
+  // set or a class as a type is read, since a name in capitals can be each of them; and a value or an object after its
+  // governor as a VOpen, one in braces as their text.
+  void constraint_parameters(V<Node *> &found) {
+    expect_punct("{");
+    if (accept_punct("}")) return;
+    {
+      const Apart apart(*this, "a user-defined constraint");
+      do {
+        Node *parameter = parse_type();
+        if (accept_punct(":")) {
+          Node *v = node(T::VOpen);
+          v->p = parameter;
+          v->q = at_punct("{") ? braced() : parse_value();
+          parameter = v;
+        }
+        found.push_back(parameter);
+      } while (accept_punct(","));
+    }
+    expect_punct("}");
+  }
+  // `parse_real_element`: one element of a REAL's constraint that `constraint_element` kept as its text, not knowing the
+  // type: a value or a range (X.680 51.2, 51.4) of the values 21.6 writes, as CSingle or CRange, each end the value's
+  // node (`p`, `q`) or nullptr for MIN and MAX.
+  Node *parse_real_element() {
+    Node *low = at_word("MIN") ? nullptr : parse_value();
+    if (!low) take();
+    bool lower_open = accept_punct("<");
+    Node *n = node(at_punct("..") ? T::CRange : T::CSingle);
+    n->p = low;
+    if (!accept_punct("..")) {
+      if (lower_open || !low) fail(kOnlyInARange);
+      return n;
+    }
+    n->f = lower_open;
+    n->g = accept_punct("<");
+    if (at_word("MAX")) take();
+    else n->q = parse_value();
+    return n;
+  }
+  // `parse_real_components`: X.680 51.8.5's MultipleTypeConstraints after `WITH COMPONENTS`, as a CComps node.
+  Node *parse_real_components() {
+    take();  // WITH
+    take();  // COMPONENTS
+    expect_punct("{");
+    Node *all = node(T::CComps);
+    all->f = accept_punct("...");
+    if (all->f) expect_punct(",");
+    do {
+      Node *one = node(T::CComp);
+      one->a = expect(K::Ident).text;
+      if (at_punct("(")) one->p = constraint();
+      for (const char *word : {"PRESENT", "ABSENT", "OPTIONAL"})  // X.680 51.8.10's PresenceConstraint
+        if (at_word(word)) {
+          one->b = take().text;
+          break;
+        }
+      all->xs.push_back(one);
+    } while (accept_punct(","));
+    expect_punct("}");
+    return all;
   }
 
  private:
@@ -730,50 +1158,106 @@ class Parser {
     int &d_;
   };
 
-  // ---- classes seen
-  int class_index(std::string_view name) const {
-    for (std::size_t k = 0; k < class_names_.size(); ++k)
-      if (class_names_[k] == name) return static_cast<int>(k);
-    return -1;
-  }
-  const ClassInfo *class_of(std::string_view name) const {
-    int k = class_index(name);
-    return k < 0 ? nullptr : &classes_[k];
-  }
-  void see_class(const S &name, ClassInfo info, Node *assignment) {
-    int k = class_index(name);
-    if (k >= 0) {
-      classes_[k] = std::move(info);
-      class_nodes_[k] = assignment;
-    } else {
-      class_names_.push_back(name);
-      classes_.push_back(std::move(info));
-      class_nodes_.push_back(assignment);
-    }
-  }
-  const ClassInfo *lookup_class(std::string_view name) {
-    const ClassInfo *found = class_of(name);
-    if (!found && lookup_) found = lookup_(lookup_context_, name);
-    return found;
-  }
-  bool type_seen(std::string_view name) const {
-    for (auto &n : types_)
-      if (n == name) return true;
+  // ---- the names seen
+  // Names this module has said something of; the first `before` of them it had when the parameterized assignment began
+  // whose `dummies_` are set (`_hiding`).
+  struct Seen {
+    explicit Seen(Mem *m) : names(m) {}
+    V<S> names;
+    std::size_t before = 0;
+  };
+  static bool among(const V<S> &names, std::string_view name, std::size_t from = 0) {
+    for (std::size_t k = from; k < names.size(); ++k)
+      if (names[k] == name) return true;
     return false;
   }
-  bool symbol_imported(std::string_view name) const {
-    for (auto &n : imported_)
-      if (n == name) return true;
-    return false;
+  bool seen(const Seen &those, std::string_view name) const {
+    return among(those.names, name, dummies_ && among(*dummies_, name) ? those.before : 0);
+  }
+  bool class_seen(std::string_view name) const { return seen(classes_, name); }
+  bool type_seen(std::string_view name) const { return seen(types_, name); }
+  bool symbol_imported(std::string_view name) const { return seen(imported_, name); }
+  // `_hiding`: while the rest of a parameterized assignment is read, its dummies hide what else has their names (X.683
+  // 8.4), so what this module has said of those says nothing here; nullptr when it has been read.
+  void hide(const V<S> *dummies) {
+    dummies_ = dummies;
+    for (Seen *those : {&classes_, &types_, &imported_}) those->before = those->names.size();
   }
   bool names_a_class(std::string_view name) const {
-    if (class_index(name) >= 0) return true;
+    if (class_seen(name)) return true;
     if (type_seen(name) || name == "ANY") return false;  // ANY: X.208's open type, a typereference here
     return !has_lower(name);
   }
-  void seed_useful_classes();
+  // `_may_name_a_class`: whether `n`, read as a type, is a reference spelled as a class's is and not known to be a type's,
+  // with actual parameters or without: what is assigned it is a class or a type by what it turns out to name, further on
+  // or in another module (`Lowerer.settle`).
+  bool may_name_a_class(const Node *n) const {
+    return (n->t == T::TypeRef || n->t == T::ParamRef) && !has_lower(n->a) && (n->g || !type_seen(n->a));
+  }
 
   // ---- clause 13
+  // `_definitive_identification`: X.680 13.1's: the module's own object identifier, written in numbers and X.660's names
+  // and with no defined value (13.8), and the IRIValue that may follow it.
+  void definitive_identification(Module &mod) {
+    const Tok &opening = cur();
+    if (!at_punct("{")) return;
+    mod.oid = module_identifier();
+    for (const Node *arc : mod.oid->xs)
+      if (arc->h || (!arc->g && arc->a.find('.') != S::npos))
+        fail_at("a module's own object identifier holds no defined value (X.680 13.8)", opening);
+    if (!at_kind(K::CStr)) return;
+    const Tok &label = take();
+    S problem = iri_violation(35, label.text, m_);
+    if (!problem.empty()) fail_at(problem, label);
+    mod.iri = label.text;
+  }
+  // `_module_identifier`: the object identifier that names a module, its own or the one IMPORTS takes from.
+  Node *module_identifier() {
+    const Tok &opening = cur();
+    Node *oid = parse_oid_value();
+    if (oid->xs.empty()) fail_at("an object identifier value has at least one component (X.680 32.3)", opening);
+    return oid;
+  }
+
+  // ---- encoding references (X.680 13.5, 31.3, 54)
+  // `_encoding_reference`: a typereference with no lower-case letter (X.680 12.25).
+  S encoding_reference() {
+    const Tok &token = expect(K::TypeRef);
+    if (has_lower(token.text))
+      fail_at(text_of(m_, {token.text, " is no encoding reference, which has no lower-case letter (X.680 12.25)"}), token);
+    return S(token.text, m_);
+  }
+  // `_ignore_instructions`: past the encoding instructions of `reference` to a prefix's `]` or, of a `section`, to the
+  // next one or END. Those of a reference X.680 Annex E lists are refused by name; one it does not list says nothing to
+  // the encoding rules known here and is passed over (31.3.2 NOTE 2, 54.4 NOTE 1).
+  void ignore_instructions(std::string_view reference, const Tok &from, bool section) {
+    std::string_view standard = reference == "XER"   ? "X.693"
+                                : reference == "PER" ? "X.695"
+                                : reference == "JER" ? "X.697"
+                                                     : "";
+    if (!standard.empty())
+      fail_at(text_of(m_, {reference, " encoding instructions (", standard, ") are not supported"}), from);
+    while (!(section ? at_word("END") || at_word("ENCODING-CONTROL") : at_punct("]"))) {
+      if (at_kind(K::End) || (!section && (at_punct("[") || at_punct("[[") || at_punct("]]"))))
+        fail_at(text_of(m_, {"the ", reference, " encoding instruction that begins here has no end"}), from);
+      take();
+    }
+  }
+  // `_encoding_control_sections`: X.680 54.1's, after the assignments, one for each encoding reference.
+  void encoding_control_sections() {
+    V<S> read(m_);
+    while (at_word("ENCODING-CONTROL")) {
+      const Tok &section = take();
+      S reference = encoding_reference();
+      bool tag = reference == "TAG";
+      if (tag || std::find(read.begin(), read.end(), reference) != read.end())
+        fail_at(text_of(m_, {reference, tag ? " has no" : " has one", " encoding control section (X.680 54.2, 54.3)"}),
+                section);
+      ignore_instructions(reference, section, true);
+      read.push_back(std::move(reference));
+    }
+  }
+
   void body_header(Module &mod) {
     if (at_word("EXPORTS")) {
       take();
@@ -781,108 +1265,118 @@ class Parser {
         take();
       } else {
         mod.has_exports = true;
-        mod.exports = symbol_list();
+        if (!at_punct(";")) mod.exports = symbol_list(mod.exported_templates);
       }
       expect_punct(";");
     }
     if (at_word("IMPORTS")) {
       take();
+      mod.has_imports = true;
       while (!at_punct(";")) {
         Node *g = node(T::Import);
-        g->ss = symbol_list();
-        for (auto &s : g->ss) imported_.push_back(s);
+        V<S> templates(m_);
+        g->ss = symbol_list(templates);
+        for (auto &s : g->ss) imported_.names.push_back(s);
+        for (auto &s : templates) {
+          Node *one = node(T::ActName);
+          one->a = s;
+          g->xs.push_back(one);
+        }
         expect_word("FROM");
-        g->a = expect(K::TypeRef).text;
+        const Tok &from = module_reference();
+        g->a = from.text;
+        bool itself = g->a == mod.name;
+        if (itself || std::any_of(mod.imports.begin(), mod.imports.end(), [&](Node *o) { return o->a == g->a; }))
+          fail_at(text_of(m_, {"IMPORTS lists symbols of ", g->a, itself ? " itself" : " twice", " (X.680 13.16 e)"}), from);
         if (at_punct("{")) {
-          g->p = parse_oid_value();
-        } else if (cur().kind == K::Ident && !(at_punct(",", 1) || at_word("FROM", 1) || at_punct("{", 1))) {
-          g->b = take().text;  // an AssignedIdentifier that is a DefinedValue
+          g->p = module_identifier();
+        } else if (external_value() ||
+                   (at_kind(K::Ident) && !(at_punct(",", 1) || at_word("FROM", 1) ||
+                                           (at_punct("{", 1) && at_punct("}", 2))))) {
+          // X.680 13.1's AssignedIdentifier as a DefinedValue: an identifier after the module reference is the next
+          // list's first symbol only when a comma, FROM or `{}` follows it
+          defined_value(g->b, g->q);
           g->f = true;
         }
         if (at_word("WITH") && (peek(1).text == "SUCCESSORS" || peek(1).text == "DESCENDANTS")) {
           take();
           g->c = take().text;
           g->g = true;
+          if (!g->p && !g->f)
+            fail_at(text_of(m_, {"WITH ", g->c, " selects by the object identifier of ", g->a,
+                                 ", and none is given (X.680 13.16 f)"}),
+                    from);
         }
         mod.imports.push_back(g);
       }
       expect_punct(";");
     }
   }
-  V<S> symbol_list() {
+  // `parse_symbol_list`: X.680 13.1's SymbolList: one Symbol, or more with a comma between each two; and those written
+  // `Name {}`, as only what a parameterized assignment defines may be (X.683 9.1), into `templates`.
+  V<S> symbol_list(V<S> &templates) {
     V<S> out(m_);
-    while (cur().kind == K::TypeRef || cur().kind == K::Ident ||
-           (cur().kind == K::Reserved && restatable(cur().text) >= 0)) {
+    do {
+      const Tok &tok = cur();
+      if (tok.kind != K::TypeRef && tok.kind != K::Ident && !(tok.kind == K::Reserved && restatable(tok.text) >= 0))
+        expected("a symbol");
       out.push_back(take().text);
       if (at_punct("{") && at_punct("}", 1)) {
         take();
         take();
+        templates.push_back(S(out.back(), m_));
       }
-      if (!accept_punct(",")) break;
-    }
+    } while (accept_punct(","));
     return out;
+  }
+  // `_hold_external_references`: X.680 14.6, 14.7, 13.16 c: what tokens [from, to), the module's body, write as
+  // `Module.name` names another module, and, where the module has an IMPORTS clause, a symbol that clause lists from it.
+  void hold_external_references(std::size_t from, std::size_t to, const Module &mod) {
+    for (std::size_t k = from; k + 2 < to; ++k) {
+      const Tok &module = tk_[k], &dot = tk_[k + 1], &symbol = tk_[k + 2];
+      if (module.kind != K::TypeRef || dot.kind != K::Punct || dot.text != "." ||
+          !(symbol.kind == K::TypeRef || symbol.kind == K::Ident))
+        continue;
+      S named = text_of(m_, {module.text, ".", symbol.text});
+      if (module.text == mod.name)
+        fail_at(text_of(m_, {named, " names this module, and an external reference names another (X.680 14.6)"}), module);
+      if (!mod.has_imports) continue;
+      bool listed = std::any_of(mod.imports.begin(), mod.imports.end(), [&](const Node *g) {
+        return g->a == module.text && std::find(g->ss.begin(), g->ss.end(), symbol.text) != g->ss.end();
+      });
+      if (!listed)
+        fail_at(text_of(m_, {named, " refers to what IMPORTS does not list from ", module.text, " (X.680 13.16 c, 14.7)"}),
+                module);
+    }
   }
 
   Node *parse_assignment() {
     const Tok &tok = cur();
     if (tok.kind == K::Reserved && restatable(tok.text) >= 0 && at_punct("::=", 1)) return universal_restatement();
-    if (at_word("ENCODING-CONTROL")) fail("X.692 encoding control sections are not supported (roadmap phase G)");
-    if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && peek(1).kind == K::TypeRef && at_punct("::=", 2) &&
-        names_a_class(peek(1).text) && !(tok.kind == K::Ident && starts_a_literal(3)))
-      return parse_object_or_set(nullptr);
-    if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && at_punct("{", 1)) {
-      std::size_t save = i_;
-      S name(take().text, m_);
-      V<S> params(m_);
-      V<Node *> governors(m_);
-      if (parameter_list(params, governors)) {
-        Node *pa = node(T::ParamAssign);
-        pa->a = name;
-        pa->ss = std::move(params);
-        pa->xs = std::move(governors);
-        pa->p = assignment_body(name);
-        return pa;
-      }
-      i_ = save;
+    bool useful = tok.text == "TYPE-IDENTIFIER" || tok.text == "ABSTRACT-SYNTAX";  // reserved (X.680 12.38)
+    if ((tok.kind != K::TypeRef && tok.kind != K::Ident) || (useful && !bootstrap_)) {
+      S msg("expected an assignment, found ", m_);
+      put_repr(msg, tok.text);
+      fail(msg);
     }
-    if (tok.kind == K::TypeRef) {
-      S name(take().text, m_);
-      if (!at_punct("::=")) {  // X.680 15.6 a ValueSetTypeAssignment
-        Node *vt = parse_type();
-        expect_punct("::=");
-        Node *spec = value_set();
-        Node *ta = node(T::TypeAssign);
-        ta->a = name;
-        if (!spec) {
-          ta->p = vt;
-        } else {
-          Node *c = node(T::Constrained);
-          c->p = vt;
-          c->xs.push_back(spec);
-          ta->p = c;
-        }
-        return ta;
-      }
-      expect_punct("::=");
-      if (at_word("CLASS")) return parse_class(name);
-      if (class_alias_ahead(name)) return class_alias(name);
-      Node *ta = node(T::TypeAssign);
-      ta->a = name;
-      ta->p = parse_type();
-      return ta;
+    S name(take().text, m_);
+    V<S> params(m_);
+    V<Node *> governors(m_);
+    if (!parameter_list(params, governors)) return assignment_body(name);
+    Node *pa = node(T::ParamAssign);  // X.683 8.2: an ordinary assignment, a ParameterList after its name
+    pa->a = name;
+    pa->ss = std::move(params);
+    pa->xs = std::move(governors);
+    const std::size_t excepted = exceptions_.size();
+    hide(&pa->ss);
+    pa->p = assignment_body(name);
+    hide(nullptr);
+    for (std::size_t k = excepted; k < exceptions_.size(); ++k) {
+      Node *exception = node(T::ActBraced);
+      exception->a = exceptions_[k];
+      pa->ys.push_back(exception);
     }
-    if (tok.kind == K::Ident) {
-      S name(take().text, m_);
-      Node *va = node(T::ValueAssign);
-      va->a = name;
-      va->p = parse_type();
-      expect_punct("::=");
-      va->q = parse_value();
-      return va;
-    }
-    S msg("expected an assignment, found ", m_);
-    put_repr(msg, tok.text);
-    fail(msg);
+    return pa;
   }
 
   Node *universal_restatement() {
@@ -912,433 +1406,697 @@ class Parser {
     if (has_lower(name) || target.kind != K::TypeRef) return false;
     if (has_lower(target.text) || type_seen(target.text)) return false;
     if (at_punct(".", 1) || at_punct("{", 1) || at_punct("(", 1)) return false;
-    return class_index(target.text) >= 0 || symbol_imported(target.text);
+    return class_seen(target.text) || symbol_imported(target.text);
   }
   Node *class_alias(const S &name) {
-    S target(take().text, m_);
-    const ClassInfo *seen = class_of(target);
     Node *ca = node(T::ClassAssign);
     ca->a = name;
-    ca->b = target;
+    ca->b = take().text;
     ca->f = true;  // an alias: printed `NAME ::= OTHER`
-    if (const Node *seen_node = class_node(target)) {  // the seen class's fields and syntax, as the oracle copies them
-      ca->xs.assign(seen_node->xs.begin(), seen_node->xs.end());
-      for (const S &w : seen_node->ss) ca->ss.push_back(w);
-    }
-    ClassInfo info = seen ? copy_of(*seen) : ClassInfo{V<FieldInfo>(m_), V<S>(m_)};
-    see_class(name, std::move(info), ca);
+    if (class_seen(ca->b)) classes_.names.push_back(S(name, m_));  // and not only imported: it may be a type's name
     return ca;
   }
 
-  bool starts_a_literal(std::size_t off) const {
+  // `_LITERALS`: the lexical items that are values as they stand.
+  static bool is_literal(K k) {
+    return k == K::Number || k == K::RealNumber || k == K::CStr || k == K::BStr || k == K::HStr;
+  }
+  // `_starts_no_object`: whether the token at `off` begins a value no information object can be. An object is braced, or a
+  // reference, perhaps to another module's or from another object's field (X.681 11.3, 15): not a literal, not
+  // `identifier : Value`, and not the `Type : Value` of an open type.
+  bool starts_no_object(std::size_t off) const {
     const Tok &t = peek(off);
-    if (t.kind == K::Number || t.kind == K::CStr || t.kind == K::BStr || t.kind == K::HStr) return true;
-    if (t.kind == K::Punct && t.text == "-") return true;
-    return t.kind == K::Reserved &&
-           in(t.text, {"TRUE", "FALSE", "NULL", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"});
+    if (t.kind == K::Ident) return at_punct(":", off + 1) || at_punct("<", off + 1);
+    if (t.kind == K::TypeRef) return !(at_punct(".", off + 1) && at_kind(K::Ident, off + 2));
+    return t.kind != K::Punct || t.text == "-" || t.text == "[";
+  }
+  // `_VALUE_WORDS`: the reserved words that begin a value and no type.
+  static bool is_value_word(const S &word) {
+    return in(word, {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER", "CONTAINING"});
   }
 
-  Node *value_set() {
+  Node *value_set() {  // X.680 16.7 `ValueSet ::= "{" ElementSetSpecs "}"`, as a constraint
     expect_punct("{");
-    Node *root = unions();
-    bool extensible = false;
-    Node *additions = nullptr;
-    if (accept_punct(",")) {
-      expect_punct("...");
-      extensible = true;
-      if (accept_punct(",")) additions = unions();
-    }
+    Node *spec = element_set_specs();
     expect_punct("}");
-    if (!root) return nullptr;
-    if (!extensible) return root;
-    Node *e = node(T::CExt);
-    e->p = root;
-    e->q = additions;
-    return e;
+    return spec;
   }
 
+  // `parse_assignment_body`: what `name`, already consumed with its ParameterList if it has one, is assigned.
   Node *assignment_body(const S &name) {
-    if (at_kind(K::TypeRef) && at_punct("::=", 1) && names_a_class(cur().text) &&
-        !(!name.empty() && name[0] >= 'a' && name[0] <= 'z' && starts_a_literal(2)))
-      return parse_object_or_set(&name);
-    if (at_punct("::=")) {
-      take();
-      if (at_word("CLASS")) return parse_class(name);
-      Node *ta = node(T::TypeAssign);
-      ta->a = name;
-      ta->p = parse_type();
+    bool a_value = name[0] >= 'a' && name[0] <= 'z';
+    // X.681 11.1/12.1: `<name> CLASSNAME ::= { ... }`, two references before the `::=`; the second may name its module
+    // (`Module.CLASSNAME`), of which only the spelling says what it is
+    bool external = at_punct(".", 1) && at_kind(K::TypeRef, 2);
+    std::size_t after = external ? 3 : 1;
+    if (at_kind(K::TypeRef) && at_punct("::=", after) &&
+        (external ? !has_lower(peek(2).text) : names_a_class(cur().text)) && !(a_value && starts_no_object(after + 1)))
+      return parse_object_or_set(name);
+    if (a_value) {
+      Node *va = node(T::ValueAssign);
+      va->a = name;
+      va->p = parse_type();
+      expect_punct("::=");
+      va->q = parse_value();
+      return va;
+    }
+    Node *ta = node(T::TypeAssign);
+    ta->a = name;
+    if (!at_punct("::=")) {  // X.680 15.6 a ValueSetTypeAssignment: a constrained type, and lowered as one
+      Node *c = node(T::Constrained);
+      c->p = parse_type();
+      expect_punct("::=");
+      c->xs.push_back(value_set());
+      ta->p = c;
       return ta;
     }
-    Node *va = node(T::ValueAssign);
-    va->a = name;
-    va->p = parse_type();
-    expect_punct("::=");
-    va->q = parse_value();
-    return va;
+    take();
+    if (at_word("CLASS")) {
+      classes_.names.push_back(S(name, m_));
+      return parse_class(name);
+    }
+    if (class_alias_ahead(name)) return class_alias(name);
+    ta->p = parse_type();
+    return ta;
   }
 
-  // X.683 8.3: a ParameterList, or false with nothing consumed.
+  // `_parameter_list`: X.683 8.3 `{ [Governor ":"] DummyReference , ... }`, or false with nothing consumed where the braces
+  // are none: a braced value or an enumeration's items are not.
   bool parameter_list(V<S> &params, V<Node *> &governors) {
-    std::size_t save = i_;
     if (!at_punct("{")) return false;
+    const std::size_t save = i_;
+    if (parameters_ahead(params, governors)) return true;
+    i_ = save;
+    params.clear();
+    governors.clear();
+    return false;
+  }
+  bool parameters_ahead(V<S> &params, V<Node *> &governors) {
     take();
-    while (!at_punct("}")) {
+    do {
       Node *governor = nullptr;
-      if (!(at_punct(",", 1) || at_punct("}", 1))) {
+      if (!at_punct(",", 1) && !at_punct("}", 1)) {  // a Governor and its colon
         try {
           governor = parse_type();
         } catch (const Syntax &) {
-          i_ = save;
           return false;
         }
-        if (!at_punct(":")) {
-          i_ = save;
-          return false;
-        }
-        take();
+        if (!accept_punct(":")) return false;
       }
-      K k = cur().kind;
-      if (!(k == K::TypeRef || k == K::Ident || k == K::FieldRef)) {
-        i_ = save;
-        return false;
-      }
-      params.push_back(take().text);
+      if (!at_kind(K::TypeRef) && !at_kind(K::Ident)) return false;
+      if (cur().text == "TYPE-IDENTIFIER" || cur().text == "ABSTRACT-SYNTAX") return false;  // reserved (X.680 12.38)
+      params.push_back(S(take().text, m_));
       governors.push_back(governor);
-      if (!accept_punct(",")) break;
-    }
-    if (!at_punct("}") || params.empty()) {
-      i_ = save;
-      params.clear();
-      governors.clear();
-      return false;
-    }
-    take();
-    if (!(at_punct("::=") || at_kind(K::TypeRef) || at_kind(K::Reserved) || at_kind(K::Ident))) {
-      i_ = save;
-      params.clear();
-      governors.clear();
-      return false;
-    }
-    return true;
+    } while (accept_punct(","));
+    // the rest of the assignment follows a ParameterList; where nothing that can begin it does, the braces were another's
+    return accept_punct("}") &&
+           (at_punct("::=") || at_kind(K::TypeRef) || at_kind(K::Reserved) || at_kind(K::Ident));
   }
 
-  // ---- X.681
+  // ---- X.681: information object classes, objects and object sets
+  // `parse_class`: X.681 9.3's ObjectClassDefn, `CLASS { FieldSpec, ... }`, and the WITH SYNTAX clause. The syntax is how
+  // an object of the class is written (10), and no choice: 11.4 makes every object of a class that has one use it. So the
+  // list is kept whole, and an object is read back into its settings by it (`object_settings`).
   Node *parse_class(const S &name) {
     expect_word("CLASS");
     expect_punct("{");
     Node *ca = node(T::ClassAssign);
     ca->a = name;
-    ClassInfo info{V<FieldInfo>(m_), V<S>(m_)};
-    while (!at_punct("}")) {
-      const Tok &token = expect(K::FieldRef);
-      if (token.text.size() < 2) fail_at("a field reference needs a name after '&'", token);
-      bool upper = token.text[1] >= 'A' && token.text[1] <= 'Z';
-      FieldInfo fi{S(token.text, m_), str(upper ? "type" : "value"), S(m_), false, false};
-      Node *f = node(T::Field);
-      f->a = token.text;
-      if (!(at_punct(",") || at_punct("}") || at_word("OPTIONAL") || at_word("UNIQUE") || at_word("DEFAULT"))) {
-        if (cur().kind == K::TypeRef && names_a_class(cur().text) && !at_punct(".", 1)) {
-          fi.governor = take().text;
-          fi.has_governor = true;
-          fi.kind = str(upper ? "object-set" : "object");
-          f->b = fi.governor;
-          f->f = true;
-        } else if (cur().kind == K::FieldRef) {
-          f->c = take().text;  // X.681 9.8, 9.9: the type field whose setting is this field's type
-          fi.kind = str(upper ? "value-set" : "value");
-        } else {
-          f->p = parse_type();
-          fi.kind = str(upper ? "value-set" : "value");
-        }
-      }
-      f->g = accept_word("UNIQUE");
-      f->h = accept_word("OPTIONAL");
-      if (at_word("DEFAULT")) {
-        take();
-        skip_setting(fi.kind);
-      }
-      fi.is_type = fi.kind == "type";
-      info.fields.push_back(std::move(fi));
-      ca->xs.push_back(f);
-      if (!accept_punct(",")) break;
-    }
+    do ca->xs.push_back(field_spec());
+    while (accept_punct(","));
     expect_punct("}");
-    if (at_word("WITH")) {
-      take();
+    if (accept_word("WITH")) {
       expect_word("SYNTAX");
-      std::size_t start = i_;
-      if (!at_punct("{")) expect_punct("{");  // X.681 10.1: the SyntaxList is braced
-      skip_balanced("{", "}");
-      for (std::size_t k = start + 1; k + 1 < i_; ++k) {
-        const S &text = tk_[k].text;
-        if (text == "[[" || text == "]]") {  // two optional-group brackets, not a version bracket
-          info.syntax.push_back(S(1, text[0], m_));
-          info.syntax.push_back(S(1, text[0], m_));
-        } else {
-          info.syntax.push_back(text);
-        }
-      }
-      long depth = 0;
-      for (auto &text : info.syntax) {
-        depth += text == "[" ? 1 : text == "]" ? -1 : 0;
-        if (depth < 0) break;
-      }
-      if (depth != 0) fail("the WITH SYNTAX list's optional groups do not balance (X.681 10.5)");
+      syntax_list(ca->ss);
     }
-    ca->ss = info.syntax;
-    see_class(name, std::move(info), ca);
     return ca;
   }
 
-  Node *parse_object_or_set(const S *given) {
-    S name(given ? *given : take().text, m_);
-    S object_class(expect(K::TypeRef).text, m_);
-    expect_punct("::=");
-    std::size_t start = i_;
-    Node *oa = node(T::ObjAssign);
-    oa->a = name;
-    oa->b = object_class;
-    if (!at_punct("{")) {
-      take();
-      oa->c = raw_span(start, i_);
-      return oa;
+  // `_field_spec`: one of X.681 9.4's seven FieldSpecs. The letter after `&` and what follows the name say which: nothing,
+  // a type field; another field, a value (set) field of the type that one holds (9.8, 9.10); a class, an object (set)
+  // field; and a type, a value (set) field of that type. The DEFAULT is `q`, in the form a setting takes.
+  Node *field_spec() {
+    const Tok &token = expect(K::FieldRef);
+    if (token.text.size() < 2) fail_at("a field reference needs a name after '&'", token);
+    const bool a_set = token.text[1] >= 'A' && token.text[1] <= 'Z';
+    Node *f = node(T::Field);
+    f->a = token.text;
+    if (at_punct(",") || at_punct("}") || at_word("UNIQUE") || at_word("OPTIONAL") || at_word("DEFAULT")) {
+      if (!a_set) fail_at(text_of(m_, {"the value field ", token.text, " has no type (X.681 9.6)"}), token);
+    } else if (at_kind(K::FieldRef)) {
+      f->c = take().text;
+      while (accept_punct(".")) {
+        f->c += '.';
+        f->c += expect(K::FieldRef).text;
+      }
+    } else if (class_ahead()) {
+      f->b = class_reference();
+      f->f = true;
+    } else {
+      f->p = parse_type();
+      f->g = !a_set && accept_word("UNIQUE");
     }
-    bool is_set = name[0] >= 'A' && name[0] <= 'Z';
-    if (is_set) oa->t = T::ObjSetAssign;
-    const ClassInfo *cls = class_of(object_class);
+    if (at_word("UNIQUE")) fail("UNIQUE is said of a value field with a type of its own (X.681 9.6)");
+    f->h = accept_word("OPTIONAL");
+    if (f->h || !at_word("DEFAULT")) return f;
+    if (f->g) fail(text_of(m_, {f->a, " is UNIQUE, and such a field has no DEFAULT (X.681 9.6)"}));
+    take();
+    const std::size_t start = i_;
     try {
-      if (is_set) oa->f = object_set_body(cls, oa->xs);
-      else object_body(cls, oa->xs);
-    } catch (const Syntax &) {
-      // X.681 11.3's forms this front end cannot read yet: the raw span, which is what is printed.
+      f->q = setting(field_kind(f));
+      if (!at_punct(",") && !at_punct("}")) expected("'}'");
+    } catch (Syntax &problem) {
+      if (!f->f || class_seen(f->b)) throw;
+      // A type named in capitals, as in `parse_object_or_set`, and a value (set) of it.
       i_ = start;
-      skip_balanced("{", "}");
-      oa->xs.clear();
-      oa->f = false;
+      f->p = type_called(f->b);
+      f->b = std::string_view();
+      f->f = false;
+      try {
+        f->q = setting(field_kind(f));
+      } catch (const Syntax &) {
+        throw Syntax{std::move(problem.message)};
+      }
     }
-    oa->c = raw_span(start, i_);
-    if (is_set)  // the set's `objects`: every reference among its tokens
-      for (std::size_t k = start; k < i_; ++k)
-        if (tk_[k].kind == K::TypeRef || tk_[k].kind == K::Ident) oa->ss.push_back(tk_[k].text);
-    return oa;
+    return f;
+  }
+  // `ast.type_called`: the reference to a type that `name`, `Type` or `Module.Type`, writes.
+  Node *type_called(std::string_view name) {
+    Node *n = node(T::TypeRef);
+    const std::size_t dot = name.rfind('.');
+    n->g = dot != std::string_view::npos;
+    if (n->g) n->b = name.substr(0, dot);
+    n->a = n->g ? name.substr(dot + 1) : name;
+    return n;
   }
 
-  // X.681 11.5 DefaultSyntax / 11.6 DefinedSyntax: the object's field settings, appended to `settings`.
-  void object_body(const ClassInfo *cls, V<Node *> &settings) {
-    Depth d(depth_);
-    expect_punct("{");
-    if (cls && !cls->syntax.empty()) {
-      match_syntax(cls, cls->syntax, 0, cls->syntax.size(), settings);
-    } else {
-      while (!at_punct("}")) {
-        S field(expect(K::FieldRef).text, m_);
-        Node *value = parse_setting(cls, field);
-        settings.push_back(setting(field, value));
-        if (!accept_punct(",")) break;
+  // `_class_ahead`: whether a class's name comes next, `CLASS` or `Module.CLASS`, and stands alone: `CLASS.&Type` is a
+  // type, and so is a name with braces or a constraint after it.
+  bool class_ahead() const {
+    if (!at_kind(K::TypeRef)) return false;
+    const bool external = at_punct(".", 1) && at_kind(K::TypeRef, 2);
+    const std::size_t end = external ? 3 : 1;
+    const bool a_class = external ? !has_lower(peek(2).text) : names_a_class(cur().text);
+    if (at_word("UNIQUE", end) && (external || !class_seen(cur().text)))
+      return false;  // it is a type's name: the one kind of field that can be UNIQUE has a type
+    return a_class && !at_punct(".", end) && !at_punct("{", end) && !at_punct("(", end);
+  }
+  S class_reference() {  // X.681 9.2's DefinedObjectClass, `CLASS` or `Module.CLASS`
+    S name(expect(K::TypeRef).text, m_);
+    if (at_punct(".") && at_kind(K::TypeRef, 1)) {
+      name += take().text;
+      name += take().text;
+    }
+    return name;
+  }
+
+  // `_syntax_list`: X.681 10.5's SyntaxList: words, commas, field names and the brackets of its optional groups, in the
+  // order written. `[[` and `]]` are two brackets each here (10.5 NOTE 2).
+  void syntax_list(V<S> &items) {
+    static constexpr const char *kUnbalanced = "the WITH SYNTAX list's optional groups do not balance (X.681 10.5)";
+    const Tok &opening = expect_punct("{");
+    Places held(1, 0, m_);  // how many items each open list has so far, the innermost last
+    while (!at_punct("}")) {
+      const Tok &token = cur();
+      if (token.kind == K::Punct && in(token.text, {"[", "[[", "]", "]]"})) {
+        for (char mark : token.text) {
+          items.push_back(S(1, mark, m_));
+          if (mark == '[') {
+            if (held.size() > BCIR_AF_MAX_DEPTH) throw TooDeep{};
+            ++held.back();
+            held.push_back(0);
+            continue;
+          }
+          if (held.size() == 1) fail(kUnbalanced);
+          if (!held.back()) fail("an optional group of a WITH SYNTAX is empty (X.681 10.5)");
+          held.pop_back();
+        }
+      } else {
+        hold_syntax_item(token);
+        items.push_back(S(token.text, m_));
+        ++held.back();
       }
+      take();
+    }
+    if (held.size() > 1) fail(kUnbalanced);
+    if (items.empty()) fail_at("a WITH SYNTAX list is empty (X.681 10.5)", opening);
+    take();
+  }
+  // `_hold_syntax_item`: refuse a token that is no field name, comma or word a syntax can have (X.681 7.9, 10.6, 10.7).
+  void hold_syntax_item(const Tok &token) {
+    if (token.kind == K::FieldRef || (token.kind == K::Punct && token.text == ",")) return;
+    if (token.kind != K::TypeRef && token.kind != K::Reserved) {
+      S said("a WITH SYNTAX has words, commas and field names, and ", m_);
+      put_repr(said, token.text);
+      said += " is none (X.681 10.5)";
+      fail_at(said, token);
+    }
+    for (char c : token.text)
+      if (!((c >= 'A' && c <= 'Z') || c == '-'))
+        fail_at(text_of(m_, {token.text, " is no word of a WITH SYNTAX: one has capital letters and hyphens only "
+                                         "(X.681 7.9)"}),
+                token);
+    if (no_literal(token.text))
+      fail_at(text_of(m_, {token.text, " cannot be a word of a WITH SYNTAX (X.681 10.6)"}), token);
+  }
+
+  // `_setting`: X.681 11.7's Setting for a field of `kind`, which decides how it is read.
+  Node *setting(std::string_view kind) {
+    if (kind == "type") return parse_type();
+    if (kind == "value") return parse_value();
+    if (kind == "value-set") return value_set();
+    return kind == "object" ? object() : object_set();
+  }
+
+  // `parse_object_or_set`: an information object (X.681 11.1), or for a capital `name` an object set (12.1). An object in
+  // braces is kept as its text: what it says, only the syntax of its class tells, and that class may be defined further
+  // on, or in another module.
+  Node *parse_object_or_set(const S &name) {
+    const S object_class = class_reference();
+    expect_punct("::=");
+    const bool a_set = name[0] >= 'A' && name[0] <= 'Z';
+    Node *made = node(a_set ? T::ObjSetAssign : T::ObjAssign);
+    made->a = name;
+    made->b = object_class;
+    const std::size_t start = i_;
+    if (!a_set) {
+      made->p = object();
+      if (!at_punct(":") || class_seen(object_class)) return made;
+      // `object.&Type : Value`: a value, of an open type named in capitals (X.681 14.6)
+      i_ = start;
+      Node *va = node(T::ValueAssign);
+      va->a = name;
+      va->p = type_called(object_class);
+      va->q = parse_value();
+      return va;
+    }
+    Node *values = nullptr;
+    try {
+      made->p = object_set();
+      return made;
+    } catch (Syntax &problem) {
+      // A type named in capitals that this module assigns further on, or imports: a value set of it (X.680 16.6). A class
+      // seen so far is a class, and the braces are then wrong.
+      if (class_seen(object_class)) throw;
+      i_ = start;
+      try {
+        values = value_set();
+      } catch (const Syntax &) {
+        throw Syntax{std::move(problem.message)};
+      }
+    }
+    Node *ta = node(T::TypeAssign);
+    ta->a = name;
+    ta->p = node(T::Constrained);
+    ta->p->p = type_called(object_class);
+    ta->p->xs.push_back(values);
+    return ta;
+  }
+
+  Node *braced() {  // `_braced`: braces kept as their text
+    const std::size_t start = i_;
+    skip_balanced("{", "}");
+    hold_kept(start, "braces");
+    Node *n = node(T::ActBraced);
+    n->a = raw_span(start, i_);
+    return n;
+  }
+  // `_object`: X.681 11.3's Object: one written in braces, a reference, one taken from another object or a parameterized
+  // one.
+  Node *object() {
+    if (at_punct("{")) return braced();
+    if (at_kind(K::Ident) || external_value()) return referenced_objects();
+    expected("an information object");
+  }
+  // `_object_set`: X.681 12.3's ObjectSet: `{ Root }`, `{ Root, ..., Additional }` and the forms between.
+  Node *object_set() {
+    expect_punct("{");
+    if (at_punct("}")) fail("an object set has an object, or `...` (X.681 12.3)");
+    Node *spec = node(T::SetSpec);
+    spec->f = accept_punct("...");
+    if (!spec->f) {
+      spec->p = object_unions();
+      if (accept_punct(",")) {
+        expect_punct("...");
+        spec->f = true;
+      }
+    }
+    if (spec->f && accept_punct(",")) spec->q = object_unions();
+    expect_punct("}");
+    return spec;
+  }
+  // `_object_unions`: X.680 50.1's set arithmetic over objects (X.681 12.3): unions, of intersections, of elements with an
+  // exclusion each.
+  Node *object_unions() {
+    Depth d(depth_);
+    Node *first = object_intersections();
+    if (!at_punct("|") && !at_word("UNION")) return first;
+    Node *n = set_operation("|", first);
+    while (at_punct("|") || at_word("UNION")) {
+      take();
+      n->xs.push_back(object_intersections());
+    }
+    return n;
+  }
+  Node *object_intersections() {
+    Node *first = object_exclusion();
+    if (!at_punct("^") && !at_word("INTERSECTION")) return first;
+    Node *n = set_operation("^", first);
+    while (at_punct("^") || at_word("INTERSECTION")) {
+      take();
+      n->xs.push_back(object_exclusion());
+    }
+    return n;
+  }
+  Node *object_exclusion() {
+    Node *base = object_element();
+    if (!accept_word("EXCEPT")) return base;
+    Node *n = set_operation("EXCEPT", base);
+    n->xs.push_back(object_element());
+    return n;
+  }
+  Node *set_operation(std::string_view op, Node *first) {
+    Node *n = node(T::SetOp);
+    n->a = op;
+    n->xs.push_back(first);
+    return n;
+  }
+  // `_object_element`: X.681 12.10's ObjectSetElements, or an ElementSetSpec in parentheses.
+  Node *object_element() {
+    if (accept_punct("(")) {
+      Node *held = object_unions();
+      expect_punct(")");
+      return held;
+    }
+    if (at_punct("{")) return braced();
+    if (at_kind(K::Ident) || at_kind(K::TypeRef)) return referenced_objects();
+    if (at_word("ALL")) fail("ALL EXCEPT is of values, not of objects (X.680 50.3)");
+    fail("an object set element must be an object, a reference or '...' (X.681 12.3)");
+  }
+
+  // `_object_reference`: a DefinedObject or DefinedObjectSet (X.681 11.3, 12.3): a reference, or X.680 14.6's external
+  // reference `modulereference.reference`, kept as `Module.Name` -- no ASN.1 reference contains a dot, so the spelling is
+  // unambiguous and the lowerer resolves it in the named module.
+  S object_reference() {
+    S name(take().text, m_);
+    if (capital(name) && at_punct(".") && (at_kind(K::TypeRef, 1) || at_kind(K::Ident, 1))) {
+      name += take().text;
+      name += take().text;
+    }
+    return name;
+  }
+  // Whether the reference `name`, perhaps `Module.Name`, begins with a capital letter after its module.
+  static bool capital(std::string_view name) {
+    const std::size_t at = name.rfind('.') + 1;  // npos + 1 is 0
+    return at < name.size() && name[at] >= 'A' && name[at] <= 'Z';
+  }
+  // `_instance_or_name`: a reference to a value, an object or an object set: its name (ActName), or with actual parameters
+  // a parameterized one (X.683 9.2, ParamRef).
+  Node *instance_or_name() {
+    Node *found = node(T::ActName);
+    found->a = object_reference();
+    if (!(at_punct("{") && takes_actuals(found->a))) return found;
+    found->t = T::ParamRef;
+    const std::size_t dot = found->a.rfind('.');
+    if (dot != S::npos) {  // `Module.Set { ... }`: the module as a type's reference keeps it
+      found->b.assign(found->a, 0, dot);
+      found->g = true;
+      found->a.erase(0, dot + 1);
+    }
+    found->xs = actual_parameter_list();
+    return found;
+  }
+  // `_takes_actuals`: whether braces after the reference `name` are its actual parameters. Nothing else can come there,
+  // except in an object written in the syntax of its class, `{v {1 | 2}}` for `&v &Set`: there it is what
+  // `known_templates` says of the name.
+  bool takes_actuals(std::string_view name) const { return !is_template_ || is_template_(templates_of_, name); }
+  // `_defined_value`: X.680 14.1's DefinedValue, by its name (VRef) or with actual parameters (ParamRef); or into `name`
+  // and `instance`, where what it gives a number to keeps it.
+  Node *defined_value() {
+    Node *found = instance_or_name();
+    if (found->t == T::ActName) found->t = T::VRef;
+    return found;
+  }
+  void defined_value(S &name, Node *&instance) {
+    Node *found = instance_or_name();
+    if (found->t == T::ActName) name = found->a;
+    else instance = found;
+  }
+  // `_referenced_objects`: X.681 15.1's ReferencedObjects -- an object or an object set by its reference, or a
+  // parameterized one -- and the FieldName after it, if there is one, which makes it information taken from them
+  // (ObjField).
+  Node *referenced_objects() {
+    Node *found = instance_or_name();
+    if (!at_punct(".") || !at_kind(K::FieldRef, 1)) return found;
+    Node *taken = node(T::ObjField);
+    if (found->t == T::ParamRef) taken->p = found;
+    else taken->a = found->a;
+    while (at_punct(".") && at_kind(K::FieldRef, 1)) {
+      take();
+      taken->ss.push_back(S(take().text, m_));
+    }
+    return taken;
+  }
+  // `_fields_ahead`: the FieldName after the reference that comes next, `ref.&a.&b`, `Module.ref.&a` or `ref { ... }.&a`:
+  // how many fields it has, none where the reference is of something else, whether the name of each is a small one, and
+  // whether the last one's is a capital one.
+  struct FieldsAhead {
+    std::size_t count = 0;
+    bool all_small = true, last_capital = false;
+  };
+  FieldsAhead fields_ahead() const {
+    std::size_t k = at_kind(K::TypeRef) && at_punct(".", 1) && (at_kind(K::TypeRef, 2) || at_kind(K::Ident, 2)) ? 3 : 1;
+    FieldsAhead found;
+    if (at_punct("{", k)) {
+      long depth = 0;
+      do {
+        const Tok &t = peek(k++);
+        if (t.kind == K::End) return found;
+        if (t.kind == K::Punct) depth += t.text == "{" ? 1 : t.text == "}" ? -1 : 0;
+      } while (depth);
+    }
+    for (; at_punct(".", k) && at_kind(K::FieldRef, k + 1); k += 2) {
+      const S &name = peek(k + 1).text;
+      const char letter = name.size() > 1 ? name[1] : '&';
+      ++found.count;
+      found.all_small = found.all_small && letter >= 'a' && letter <= 'z';
+      found.last_capital = letter >= 'A' && letter <= 'Z';
+    }
+    return found;
+  }
+
+  // `object_settings`: the settings of an object written in braces. X.681 11.4 leaves no choice: a class with a WITH
+  // SYNTAX has its objects in it (11.6), and any other in `{ &field Setting, ... }` (11.5).
+  void object_settings(const ClassInfo &cls, V<Node *> &settings) {
+    expect_punct("{");
+    if (!cls.syntax.empty()) {
+      defined_syntax(cls, 0, cls.syntax.size(), Places(m_), settings);
+    } else if (!at_punct("}")) {
+      do {
+        const Tok &token = expect(K::FieldRef);
+        const FieldInfo *field = field_of(cls, token.text);
+        if (!field) fail_at(text_of(m_, {token.text, " is no field of the class (X.681 11.5)"}), token);
+        for (const Node *made : settings)
+          if (made->a == token.text) fail_at(text_of(m_, {token.text, " is set twice (X.681 11.5)"}), token);
+        set_field(*field, settings);
+      } while (accept_punct(","));
     }
     expect_punct("}");
   }
-  Node *setting(const S &field, Node *value) {
-    Node *s = node(T::Setting);
-    s->a = field;
-    s->p = value;
-    return s;
+  void set_field(const FieldInfo &field, V<Node *> &settings) {
+    Node *value = setting(field.kind);
+    Node *made = node(T::Setting);
+    made->a = field.name;
+    made->p = value;
+    settings.push_back(made);
   }
-
-  void skip_setting(const S &kind) {
-    if (kind == "type") parse_type();
-    else if (at_punct("{")) skip_balanced("{", "}");
-    else parse_value();
-  }
-
-  void match_syntax(const ClassInfo *cls, const V<S> &syntax, std::size_t from, std::size_t to,
-                    V<Node *> &settings) {
+  // `_defined_syntax`: read what the items of the syntax from `k` up to `to` ask for, where `follow` can come after them
+  // (X.681 11.6).
+  void defined_syntax(const ClassInfo &cls, std::size_t k, std::size_t to, const Places &follow, V<Node *> &settings) {
     Depth d(depth_);
-    std::size_t k = from;
     while (k < to) {
-      const S &token = syntax[k];
-      if (token == "[") {
-        long depth = 1;
-        std::size_t j = k + 1;
-        while (depth) {
-          if (j == to) fail("an optional group of the WITH SYNTAX is not closed");
-          depth += syntax[j] == "[" ? 1 : syntax[j] == "]" ? -1 : 0;
-          ++j;
+      const S &item = cls.syntax[k];
+      if (item == "[") {
+        const std::size_t past = past_group(cls.syntax, k);
+        const Places rest = after(cls.syntax, past, to, follow, m_);
+        if (begins(cls, k + 1, past - 1, rest)) {
+          const std::size_t before = settings.size();
+          const Tok &token = cur();
+          defined_syntax(cls, k + 1, past - 1, rest, settings);
+          if (settings.size() == before)
+            fail_at(text_of(m_, {token.text, " is written without a setting of its optional group (X.681 10.12 d)"}),
+                    token);
         }
-        std::size_t g0 = k + 1, g1 = j - 1;  // the group, without its brackets
-        bool present = g0 < g1 && !at_punct("}") &&
-                       (syntax[g0][0] == '&' || syntax[g0] == "[" || cur().text == syntax[g0]);
-        if (present) match_syntax(cls, syntax, g0, g1, settings);
-        k = j;
+        k = past;
         continue;
       }
-      if (!token.empty() && token[0] == '&') {
-        Node *value = parse_setting(cls, token);
-        settings.push_back(setting(token, value));
-      } else if (cur().text == token) {
+      if (is_field(item)) {
+        set_field(*field_of(cls, item), settings);
+      } else if (const S *word = literal(); word && *word == item) {
         take();
       } else {
-        S msg("object does not match the WITH SYNTAX of its class: expected ", m_);
-        put_repr(msg, token);
-        msg += " (X.681 11.4/11.6)";
-        fail(msg);
+        S said("object does not match the WITH SYNTAX of its class: expected ", m_);
+        put_repr(said, item);
+        said += " (X.681 11.4/11.6)";
+        fail(said);
       }
-      accept_punct(",");
       ++k;
     }
   }
-
-  // X.681 11.7: the setting's value -- a type for a type field, a value for a value field, an ObjsSetting for an
-  // object, object set or value set field.
-  Node *parse_setting(const ClassInfo *cls, const S &field_name) {
-    const FieldInfo *field = nullptr;
-    if (cls)
-      for (auto &f : cls->fields)
-        if (f.name == field_name) {
-          field = &f;
-          break;
-        }
-    S kind(m_);
-    if (field && !field->kind.empty()) kind = field->kind;
-    if (kind == "object" || kind == "object-set" || kind == "value-set") {
-      std::size_t start = i_;
-      if (at_punct("{")) {
-        V<Node *> scratch(m_);  // read to its end; the setting keeps its text (X.681 11.7)
-        if (kind == "object") object_body(field->has_governor ? lookup_class(field->governor) : nullptr, scratch);
-        else if (kind == "object-set")
-          object_set_body(field->has_governor ? lookup_class(field->governor) : nullptr, scratch);
-        else skip_balanced("{", "}");
-      } else {
-        take();
-      }
-      Node *o = node(T::ObjsSetting);
-      o->a = kind;
-      o->b = raw_span(start, i_);
-      return o;
-    }
-    bool is_type = field ? field->is_type : (field_name.size() > 1 && field_name[1] >= 'A' && field_name[1] <= 'Z');
-    if (is_type) return parse_type();
-    return parse_value();
+  // `_literal`: the word or the comma that comes next in an object, which a syntax can ask for (10.7), or nullptr.
+  const S *literal() const {
+    const Tok &token = cur();
+    return token.kind == K::TypeRef || token.kind == K::Reserved || at_punct(",") ? &token.text : nullptr;
+  }
+  // `_begins`: X.681 10.10: whether the optional group from `k` up to `to` is there, since the next item can be its first.
+  // A word the syntax has there is that word, and not a type's name in a setting (10.6 NOTE).
+  bool begins(const ClassInfo &cls, std::size_t k, std::size_t to, const Places &follow) const {
+    Places begin(m_);
+    first_of(cls.syntax, k, to, begin);
+    const S *word = literal();
+    auto among = [&](const Places &places) {
+      for (std::size_t j : places)
+        if (word && cls.syntax[j] == *word) return true;
+      return false;
+    };
+    if (among(begin)) return true;
+    if (among(follow)) return false;
+    for (std::size_t j : begin)
+      if (is_field(cls.syntax[j]) && starts(field_of(cls, cls.syntax[j])->kind)) return true;
+    return false;
+  }
+  // `_starts`: whether the next item can be the first of a setting of a field of that kind: a set is in braces, an object
+  // in them or a reference, and a type is never in braces.
+  bool starts(std::string_view kind) const {
+    const bool in_braces = at_punct("{");
+    if (kind == "value-set" || kind == "object-set") return in_braces;
+    if (kind == "object") return in_braces || at_kind(K::Ident) || at_kind(K::TypeRef);
+    return !at_punct("}") && !(in_braces && kind == "type");
   }
 
-  // X.681 12.3: the set's elements, appended to `elements` (ActName, ParamRef, Inline), and whether it is extensible.
-  bool object_set_body(const ClassInfo *cls, V<Node *> &elements) {
-    Depth d(depth_);
-    expect_punct("{");
-    bool extensible = false;
-    while (!at_punct("}")) {
-      if (at_punct("...")) {
-        take();
-        extensible = true;
-      } else if (at_punct("{")) {
-        Node *e = node(T::Inline);
-        object_body(cls, e->xs);
-        elements.push_back(e);
-      } else if (at_kind(K::TypeRef) || at_kind(K::Ident)) {
-        elements.push_back(set_reference());
-      } else {
-        fail("an object set element must be an object, a reference or '...' (X.681 12.3)");
-      }
-      if (!(accept_punct("|") || accept_punct(","))) break;
-    }
-    expect_punct("}");
-    return extensible;
-  }
-  // A defined object or object set (ActName), or a parameterized one (X.683 9.2, ParamRef).
-  Node *set_reference() {
-    Node *e = node(T::ActName);
-    e->a = take().text;
-    if (at_punct("{")) {
-      e->xs = actual_parameter_list();
-      e->t = T::ParamRef;
-    }
-    return e;
-  }
-
-  // X.682 10.3/10.7: `({ObjectSet} [{@...}])`, or nullptr with nothing consumed.
-  Node *table_constraint(const S &class_name) {
-    if (!(at_punct("(") && at_punct("{", 1))) return nullptr;
-    std::size_t save = i_;
-    take();
+  // `_parse_table_constraint`: X.682 10.3 and 10.7, when `({ObjectSet})` or `({DefinedObjectSet} {@a, @.b})` comes next;
+  // only the first of them where `simple` says why. nullptr otherwise, with nothing read, and it is an ordinary constraint
+  // of a type: a fixed-type value field takes those too, whose value in braces, `({1 2 3})`, is no object set. What can be
+  // both is a table constraint (X.681 14.3).
+  static constexpr std::string_view kSimpleOnly = "INSTANCE OF takes a simple table constraint (X.681 C.10)";
+  Node *table_constraint(std::string_view simple = {}) {
+    if (!at_punct("(") || !at_punct("{", 1)) return nullptr;
+    const std::size_t save = i_;
+    const Tok &opening = take();
     Node *spec = nullptr;
     try {
-      spec = table_object_set(class_name);
+      spec = object_set();
     } catch (const Syntax &) {
       spec = nullptr;
     }
-    if (!spec) {
+    if (!spec || !(at_punct("{") || at_punct("!") || at_punct(")"))) {
       i_ = save;
       return nullptr;
     }
-    V<S> ats(m_);
+    const bool named = spec->p && spec->p->t == T::ActName && capital(spec->p->a) && !spec->f;
+    Node *table = node(T::Table);
     if (at_punct("{")) {
+      if (!simple.empty()) fail_at(simple, opening);
+      const bool of_a_template = spec->p && spec->p->t == T::ParamRef && capital(spec->p->a) && !spec->f;
+      if (!(named || of_a_template) || tk_[save + 2].kind != K::TypeRef)
+        fail_at("a component relation constraint names one object set (X.682 10.7)", tk_[save + 1]);
       take();
-      while (!at_punct("}")) {
-        if (!at_punct("@")) {
-          i_ = save;
-          return nullptr;
-        }
-        take();
-        S text("@", m_);
-        while (at_punct(".")) {
-          take();
-          text += '.';
-        }
-        text += expect(K::Ident).text;
-        while (at_punct(".")) {
-          take();
-          text += '.';
-          text += expect(K::Ident).text;
-        }
-        ats.push_back(text);
-        if (!accept_punct(",")) break;
-      }
+      do table->ss.push_back(at_notation());
+      while (accept_punct(","));
       expect_punct("}");
     }
-    if (!at_punct(")")) {
-      i_ = save;
-      return nullptr;
-    }
-    take();
-    Node *table = node(T::Table);
-    table->ss = std::move(ats);
-    if (spec->xs.size() == 1 && spec->xs[0]->t == T::ActName && !spec->xs[0]->a.empty() &&
-        spec->xs[0]->a[0] >= 'A' && spec->xs[0]->a[0] <= 'Z' && !spec->f) {
-      table->a = spec->xs[0]->a;  // one plain object set reference
+    exception_spec();
+    expect_punct(")");
+    if (named) {
+      table->a = spec->p->a;  // one plain object set reference
     } else {
-      table->c = spec->c;  // the spec, printed as its tokens
       table->f = true;
-      table->q = spec;  // ObjectSetSpec: its elements (xs), its extension marker (f) and its text (c)
+      table->q = spec;
     }
     return table;
   }
-  // An ObjectSetSpec in a table constraint, or nullptr where the braces are a value.
-  Node *table_object_set(const S &class_name) {
-    std::size_t start = i_;
-    expect_punct("{");
-    const ClassInfo *cls = class_name.empty() ? nullptr : class_of(class_name);
-    Node *spec = node(T::Table);
-    while (!at_punct("}")) {
-      if (at_punct("...")) {
-        take();
-        spec->f = true;
-      } else if (at_punct("{")) {
-        Node *e = node(T::Inline);
-        object_body(cls, e->xs);
-        spec->xs.push_back(e);
-      } else if (at_kind(K::TypeRef) || at_kind(K::Ident)) {
-        spec->xs.push_back(set_reference());
-      } else {
-        return nullptr;
-      }
-      if (at_word("UNION")) take();
-      else if (!(accept_punct("|") || accept_punct(","))) break;
+  // `_at_notation`: X.682 10.7's AtNotation as written: `@a.b`, or `@.a` and `@..a` with a dot for each level (10.10),
+  // which is what the lowering counts.
+  S at_notation() {
+    const Tok &at = expect_punct("@");
+    S text(at.text, m_);
+    while (cur().kind == K::Punct && in(cur().text, {".", "..", "..."})) text += take().text;
+    const std::size_t dots = text.size() - 1;
+    text += expect(K::Ident).text;
+    while (accept_punct(".")) {
+      text += '.';
+      text += expect(K::Ident).text;
     }
-    expect_punct("}");
-    if (spec->xs.empty() && !spec->f) return nullptr;
-    spec->c = raw_span(start, i_);
-    return spec;
+    hold_levels(text, dots, at);
+    return text;
+  }
+  // The types the text can be inside of: the levels an at-notation goes up (X.682 10.10).
+  enum class Level : std::uint8_t { Seq, Set, Choice, SeqOf, SetOf };
+  // `_hold_levels`: X.682 10.10 of an at-notation: it is within a SEQUENCE or SET. With no dot, its first name is one of
+  // the outermost SEQUENCE, SET or CHOICE around it, and with one of the innermost SEQUENCE or SET, or of what is a level
+  // further out for each more dot. That has components, so it is no list (10.8), and is part of what the lowering reads
+  // with it (`Apart`).
+  void hold_levels(const S &written, std::size_t dots, const Tok &at) {
+    const auto a_list = [&](std::size_t k) { return around_[k] == Level::SeqOf || around_[k] == Level::SetOf; };
+    std::size_t innermost = around_.size();
+    while (innermost && around_[innermost - 1] != Level::Seq && around_[innermost - 1] != Level::Set) --innermost;
+    if (!innermost--) fail_at("an at-notation is for a component within a SEQUENCE or SET (X.682 10.10)", at);
+    std::size_t parent = 0;
+    if (!dots) {
+      while (a_list(parent)) ++parent;
+    } else if (dots - 1 > innermost) {
+      S msg(written, m_);
+      msg += " goes up ";
+      put_int(msg, static_cast<long>(dots - 1));
+      msg += dots == 2 ? " level" : " levels";
+      msg += " from the innermost SEQUENCE or SET, which has ";
+      put_int(msg, static_cast<long>(innermost));
+      msg += " around it (X.682 10.10)";
+      fail_at(msg, at);
+    } else {
+      parent = innermost - (dots - 1);
+    }
+    if (a_list(parent))
+      fail_at(text_of(m_, {written, " goes up to a ", around_[parent] == Level::SeqOf ? "SEQUENCE OF" : "SET OF",
+                           ", which has no component to name (X.682 10.8)"}),
+              at);
+    if (parent < beyond_)
+      fail_at(text_of(m_, {written, " is in ", apart_, " and names a component outside of it, which this compiler does not "
+                           "read (X.682 10.10)"}),
+              at);
+  }
+  // `_inside`: while the parts of a type are read, one more level.
+  struct Inside {
+    Inside(Parser &of, Level kind) : around(of.around_) { around.push_back(kind); }
+    ~Inside() { around.pop_back(); }
+    Inside(const Inside &) = delete;
+    Inside &operator=(const Inside &) = delete;
+    V<Level> &around;
+  };
+  // `_apart`: while `what` is read, which the lowering reads apart from what is around it: an at-notation in it that points
+  // out of it would be bound to nothing there, or to another component of the same name, so it is refused (`hold_levels`).
+  struct Apart {
+    Apart(Parser &parser, std::string_view what) : of(parser), beyond(parser.beyond_), before(parser.apart_) {
+      of.beyond_ = of.around_.size();
+      of.apart_ = what;
+    }
+    ~Apart() {
+      of.beyond_ = beyond;
+      of.apart_ = before;
+    }
+    Apart(const Apart &) = delete;
+    Apart &operator=(const Apart &) = delete;
+    Parser &of;
+    std::size_t beyond;
+    std::string_view before;
+  };
+  // `_hold_kept`: the tokens from `start` on are kept as text, `what`, and read apart from what is around them, where an
+  // at-notation says which component it names (`Apart`).
+  void hold_kept(std::size_t start, std::string_view what) {
+    if (around_.empty()) return;
+    for (std::size_t k = start; k < i_; ++k)
+      if (tk_[k].kind == K::Punct && tk_[k].text == "@")
+        fail_at(text_of(m_, {"an at-notation in ", what, " is not read by this compiler (X.682 10.10)"}), tk_[k]);
   }
 
   S raw_span(std::size_t start, std::size_t stop) {
@@ -1376,16 +2134,21 @@ class Parser {
   Node *parse_type() {
     Depth d(depth_);
     Node *n = untagged_type();
+    const bool of_a_class = n->t == T::InstOf || (n->t == T::Open && n->f);
+    bool held_by_a_table = of_a_class && n->p;
     Node *c = nullptr;
-    while (at_punct("(") || at_word("SIZE") || at_word("WITH") || at_word("FROM")) {
-      Node *built = constraint();
-      if (built) {
-        if (!c) {
-          c = node(T::Constrained);
-          c->p = n;
-        }
-        c->xs.push_back(built);
+    while (at_punct("(") || ((at_word("SIZE") || at_word("FROM")) && at_punct("(", 1))) {
+      const Tok &opening = cur();
+      Node *built = of_a_class ? table_constraint(n->t == T::InstOf ? kSimpleOnly : std::string_view{}) : nullptr;
+      if (built && held_by_a_table)
+        fail_at("a second table constraint of one type is not read by this compiler (X.682 10.21)", opening);
+      held_by_a_table = held_by_a_table || built;
+      if (!built) built = constraint();
+      if (!c) {
+        c = node(T::Constrained);
+        c->p = n;
       }
+      c->xs.push_back(built);
     }
     return c ? c : n;
   }
@@ -1396,8 +2159,6 @@ class Parser {
     const Tok &tok = cur();
     if (tok.kind == K::Reserved) {
       if (tok.text == "INSTANCE") return instance_of();
-      if (tok.text == "CLASS") fail("X.681 information object classes are not supported");
-      if (tok.text == "ENCODING-CONTROL") fail("X.692 encoding control sections are not supported");
       for (auto b : kSimpleBuiltins)
         if (tok.text == b) {
           take();
@@ -1419,7 +2180,7 @@ class Parser {
         take();
         expect_word("STRING");
         Node *n = builtin("BIT STRING");
-        named_numbers(n->xs);
+        named_numbers(n->xs, false);
         return n;
       }
       if (tok.text == "OCTET") {
@@ -1446,6 +2207,7 @@ class Parser {
       if (tok.text == "SET") return set();
       if (tok.text == "CHOICE") {
         take();
+        const Inside inside(*this, Level::Choice);
         Node *n = node(T::Choice);
         component_list(n->xs, true);
         return n;
@@ -1462,6 +2224,7 @@ class Parser {
       n->p = parse_type();
       return n;
     }
+    if (tok.kind == K::Ident && fields_ahead().count) return field_type();
     if (tok.kind == K::TypeRef) {
       if (tok.text == "ANY") {  // the X.680:1988 spelling of an open type
         take();
@@ -1474,37 +2237,39 @@ class Parser {
         }
         return n;
       }
-      if (at_punct(".", 1) && peek(2).kind == K::FieldRef) {  // CLASS.&field
-        Node *n = node(T::Open);
-        n->f = true;
-        n->a = take().text;
-        take();
-        n->b = take().text;
-        n->p = table_constraint(n->a);
-        return n;
-      }
-      if (at_punct(".", 1) && peek(2).kind == K::TypeRef) {  // Module.Type
-        Node *n = node(T::TypeRef);
+      if (fields_ahead().count) return field_type();
+      Node *n = node(T::TypeRef);
+      if (at_punct(".", 1) && at_kind(K::TypeRef, 2)) {  // Module.Type
         n->b = take().text;
         n->g = true;
         take();
-        n->a = take().text;
-        return n;
       }
-      S name(take().text, m_);
-      if (at_punct("{")) {  // X.683 9.2
-        Node *n = node(T::ParamRef);
-        n->a = name;
+      n->a = take().text;
+      if (at_punct("{") && takes_actuals(text_of(m_, {n->b, n->g ? "." : "", n->a}))) {  // X.683 9.2
+        n->t = T::ParamRef;
         n->xs = actual_parameter_list();
-        return n;
       }
-      Node *n = node(T::TypeRef);
-      n->a = name;
       return n;
     }
     S msg("expected a type, found ", m_);
     put_repr(msg, tok.text);
     fail(msg);
+  }
+  // `_field_type`: `CLASS.&Field` (X.681 14.1), or a type or a value set taken from an object or an object set, `obj.&Type`
+  // and `Set.&id` (15.1). A table constraint applies to an ObjectClassFieldType alone (X.682 10.1), so it is read here and
+  // not among a type's constraints: `({Set}{@a})` is no ElementSetSpec, and `({Set})` would read as a value in braces.
+  Node *field_type() {
+    Node *found = referenced_objects();
+    if (found->p || !capital(found->a)) return found;
+    Node *n = node(T::Open);
+    n->f = true;
+    n->a = found->a;
+    for (const S &field : found->ss) {
+      if (!n->b.empty()) n->b += '.';
+      n->b += field;
+    }
+    n->p = table_constraint();
+    return n;
   }
 
   Node *builtin(std::string_view name) {
@@ -1513,87 +2278,93 @@ class Parser {
     return n;
   }
 
-  Node *instance_of() {  // X.681 Annex C, built as its associated SEQUENCE
+  // `_instance_of`: X.681 Annex C: `INSTANCE OF Class`, and `INSTANCE OF Class ({Set})` with the set its objects are of.
+  Node *instance_of() {
     expect_word("INSTANCE");
     expect_word("OF");
-    S class_name(expect(K::TypeRef).text, m_);
-    Node *id_table = table_constraint(class_name);
-    Node *value_table = nullptr;
-    if (id_table) {
-      if (!id_table->ss.empty()) fail("INSTANCE OF takes a simple table constraint (X.681 C.10)");
-      value_table = node(T::Table);
-      value_table->a = id_table->a;
-      value_table->c = id_table->c;
-      value_table->f = id_table->f;
-      value_table->q = id_table->q;
-      value_table->ss.push_back(str("@.type-id"));
-    }
-    auto open = [&](std::string_view field, Node *table) {
-      Node *o = node(T::Open);
-      o->f = true;
-      o->a = class_name;
-      o->b = str(field);
-      o->p = table;
-      return o;
-    };
-    Node *seq = node(T::Seq);
-    Node *c1 = node(T::Comp);
-    c1->a = str("type-id");
-    c1->p = open("&id", id_table);
-    Node *c2 = node(T::Comp);
-    c2->a = str("value");
-    Node *inner = node(T::Tagged);
-    inner->b = str("0");
-    inner->c = str("EXPLICIT");
-    inner->p = open("&Type", value_table);
-    c2->p = inner;
-    seq->xs.push_back(c1);
-    seq->xs.push_back(c2);
-    Node *outer = node(T::Tagged);
-    outer->a = str("UNIVERSAL");
-    outer->b = str("8");
-    outer->c = str("IMPLICIT");
-    outer->p = seq;
-    return outer;
+    Node *n = node(T::InstOf);
+    n->a = class_reference();
+    n->p = table_constraint(kSimpleOnly);
+    return n;
   }
 
+  // `_actual_parameter_list`: X.683 9.5 `{ ActualParameter , ... }`. A bare reference is kept as its name (ActName), and
+  // braces as their text (ActBraced): only the dummy each binds says what it is (9.6).
   V<Node *> actual_parameter_list() {
     Depth d(depth_);
     expect_punct("{");
     V<Node *> actuals(m_);
-    while (!at_punct("}")) {
+    do {
       const Tok &tok = cur();
-      if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && (at_punct(",", 1) || at_punct("}", 1))) {
+      const std::size_t end = external_value() ? 3 : 1;  // a reference, or `Module.value`
+      if ((tok.kind == K::TypeRef || tok.kind == K::Ident) && (at_punct(",", end) || at_punct("}", end))) {
         Node *a = node(T::ActName);
-        a->a = take().text;
+        a->a = object_reference();
         actuals.push_back(a);
       } else if (at_punct("{")) {
-        std::size_t start = i_;
-        skip_balanced("{", "}");
-        Node *a = node(T::ActBraced);
-        a->a = raw_span(start, i_);
-        actuals.push_back(a);
-      } else if (tok.kind == K::Number || tok.kind == K::CStr || tok.kind == K::BStr || tok.kind == K::HStr ||
-                 at_punct("-") || (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE"))) {
+        actuals.push_back(braced());
+      } else if (starts_an_actual_value()) {
         actuals.push_back(parse_value());
       } else {
-        actuals.push_back(parse_type());
+        Node *actual = nullptr;
+        {
+          const Apart apart(*this, "an actual parameter");
+          actual = parse_type();
+        }
+        if (accept_punct(":")) {  // a value of an open type (X.681 14.6)
+          Node *v = node(T::VOpen);
+          v->p = actual;
+          v->q = parse_value();
+          actual = v;
+        }
+        actuals.push_back(actual);
       }
-      if (!accept_punct(",")) break;
-    }
+    } while (accept_punct(","));
     expect_punct("}");
     return actuals;
   }
+  // `_starts_an_actual_value`: at an ActualParameter that is a Value by its first tokens (X.683 9.5): a literal,
+  // `CONTAINING Value`, `identifier : Value`, a value from an object, `object.&field` (X.681 15.1), or a value or an
+  // object with actual parameters of its own.
+  bool starts_an_actual_value() const {
+    const Tok &tok = cur();
+    if (is_literal(tok.kind) || at_punct("-")) return true;
+    if (tok.kind == K::Reserved) return is_value_word(tok.text);
+    if (tok.kind == K::Ident && at_punct(":", 1)) return true;
+    const bool external = external_value();
+    if (at_punct("{", external ? 3 : 1) && !fields_ahead().count) return tok.kind == K::Ident || external;
+    return from_object_value();
+  }
+  // `_from_object_value`: at `object.&field` or `object.&link.&field` with every name in it a small one: a value, or an
+  // object, taken from an object (X.681 15.5). One of a set, or of a field that is a set or a type, is no single value.
+  bool from_object_value() const {
+    if (!at_kind(K::Ident) && !external_value()) return false;
+    const FieldsAhead fields = fields_ahead();
+    return fields.count && fields.all_small;
+  }
 
+  // `parse_tagged_type`: X.680 31.1.5's PrefixedType: a tag, `[ EncodingReference Class ClassNumber ]` with IMPLICIT or
+  // EXPLICIT before the type (31.2.1), or the encoding instruction of an encoding reference that is not TAG (31.3.1). One
+  // that names no reference has the module's default.
   Node *tagged_type() {
-    expect_punct("[");
+    const Tok &opening = expect_punct("[");
+    S reference(default_reference_, m_);
+    if (at_kind(K::TypeRef) && at_punct(":", 1)) {
+      reference = encoding_reference();
+      take();
+    }
+    if (reference != "TAG") {
+      ignore_instructions(reference, opening, false);
+      take();
+      return parse_type();
+    }
     Node *n = node(T::Tagged);
     for (const char *kw : {"UNIVERSAL", "APPLICATION", "PRIVATE"})
       if (at_word(kw)) {
         n->a = take().text;
         break;
       }
-    n->b = expect(K::Number).text;
+    defined_number(n, false);
     expect_punct("]");
     if (at_word("IMPLICIT") || at_word("EXPLICIT")) n->c = take().text;
     n->p = parse_type();
@@ -1604,18 +2375,21 @@ class Parser {
     Node *c = nullptr;
     while (at_punct("(") || at_word("SIZE")) {
       Node *built = constraint();
-      if (built) {
-        if (!c) c = node(T::Constrained);
-        c->xs.push_back(built);
-      }
+      if (!c) c = node(T::Constrained);
+      c->xs.push_back(built);
     }
     expect_word("OF");
     Node *n = node(kind);
-    if (cur().kind == K::Ident && !at_punct(",", 1) && !at_punct("}", 1)) {
+    if (cur().kind == K::Ident && !at_punct(",", 1) && !at_punct("}", 1) &&
+        !at_punct("<", 1) &&                           // `identifier < Type`, a SelectionType (X.680 30.1)
+        !at_punct(".", 1) && !at_punct("{", 1)) {  // `object.&Type`, or a parameterized object's
       n->a = take().text;
       n->f = true;
     }
-    n->p = parse_type();
+    {
+      const Inside inside(*this, kind == T::SeqOf ? Level::SeqOf : Level::SetOf);
+      n->p = parse_type();
+    }
     if (!c) return n;
     c->p = n;
     return c;
@@ -1623,6 +2397,7 @@ class Parser {
   Node *sequence() {
     expect_word("SEQUENCE");
     if (at_word("OF") || at_punct("(") || at_word("SIZE")) return of_type(T::SeqOf);
+    const Inside inside(*this, Level::Seq);
     Node *n = node(T::Seq);
     component_list(n->xs, false);
     return n;
@@ -1630,44 +2405,81 @@ class Parser {
   Node *set() {
     expect_word("SET");
     if (at_word("OF") || at_punct("(") || at_word("SIZE")) return of_type(T::SetOf);
+    const Inside inside(*this, Level::Set);
     Node *n = node(T::Set);
     component_list(n->xs, false);
     return n;
   }
 
+  // `parse_component_list`: X.680 25.1's ComponentTypeLists, or a CHOICE's AlternativeTypeLists (29.1): the extension root,
+  // a marker, the additions, and a second marker, after which a SEQUENCE or SET goes on with its root. A CHOICE has an
+  // alternative before its marker, and nothing after the second.
   void component_list(V<Node *> &items, bool choice) {
     expect_punct("{");
-    if (accept_punct("}")) return;
-    for (;;) {
-      if (at_punct("...")) {
+    int markers = 0;
+    S version("1", m_);  // of the last bracket: "the specification with no additions is version 1"
+    if (!choice && accept_punct("}")) return;
+    do {
+      const Tok &first = cur();
+      if (at_punct("...") && (!items.empty() || !choice)) {
+        if (markers == 2) fail("a component list has two extension markers at most (X.680 25.1)");
         take();
+        if (!markers) exception_spec();
+        ++markers;
         items.push_back(node(T::Marker));
+        if (choice && markers == 2) break;
       } else if (at_punct("[[")) {
-        take();
-        if (at_kind(K::Number) && at_punct(":", 1)) {
-          take();
-          take();
-        }
-        Node *g = node(T::Group);
-        while (!at_punct("]]")) {
-          g->xs.push_back(component(choice));
-          if (!accept_punct(",")) break;
-        }
-        expect_punct("]]");
-        items.push_back(g);
-      } else if (at_word("COMPONENTS")) {
-        if (choice) fail("COMPONENTS OF has no place in a CHOICE (X.680 29.1)");
-        take();
-        expect_word("OF");
-        Node *c = node(T::CompsOf);
-        c->p = parse_type();
-        items.push_back(c);
+        if (markers != 1)
+          fail("a version bracket holds extension additions, which come after the first extension marker and before the "
+               "second (X.680 25.1)");
+        Node *group = extension_group(choice);
+        hold_version(group->a, version, first);
+        if (!group->a.empty()) version = group->a;
+        items.push_back(group);
       } else {
-        items.push_back(component(choice));
+        if (markers == 1) hold_version({}, version, first);
+        items.push_back(component_type(choice));
       }
-      if (!accept_punct(",")) break;
-    }
+    } while (accept_punct(","));
     expect_punct("}");
+  }
+  // `_hold_version`: X.680 25.16, which 29.6 asks of a CHOICE too: a module numbers all of its extension additions, each in
+  // a bracket `[[ 2: ... ]]`, or none; and the numbers of one insertion point ascend from 2. `number` is empty where the
+  // addition has none.
+  void hold_version(std::string_view number, const S &before, const Tok &from) {
+    int numbered = !number.empty();
+    if (versioned_ < 0) versioned_ = numbered;
+    if (versioned_ != numbered)
+      fail_at("a module gives every one of its extension additions a version number, or none of them (X.680 25.16)", from);
+    if (numbered && cmp_mag(S(number, m_), before) <= 0)
+      fail_at(text_of(m_, {"version number ", number, " is not above ", before, ", the version before it (X.680 25.16)"}),
+              from);
+  }
+  // `parse_extension_group`: X.680 25.1's ExtensionAdditionGroup, `[[ a INTEGER, b BOOLEAN OPTIONAL ]]`, or a CHOICE's
+  // ExtensionAdditionAlternativesGroup (29.1): one component or more, after the number of the version that added them
+  // (`a`) where the module numbers its versions.
+  Node *extension_group(bool choice) {
+    expect_punct("[[");
+    Node *g = node(T::Group);
+    if (at_kind(K::Number) && at_punct(":", 1)) {
+      g->a = take().text;
+      take();
+    }
+    do g->xs.push_back(component_type(choice));
+    while (accept_punct(","));
+    expect_punct("]]");
+    return g;
+  }
+  // `_component_type`: X.680 25.1's ComponentType, or the NamedType that is a CHOICE's alternative (29.1).
+  Node *component_type(bool choice) {
+    if (!at_word("COMPONENTS")) return component(choice);
+    if (choice) fail("COMPONENTS OF has no place in a CHOICE (X.680 29.1)");
+    take();
+    expect_word("OF");
+    Node *c = node(T::CompsOf);
+    const Apart apart(*this, "the type of a COMPONENTS OF");
+    c->p = parse_type();
+    return c;
   }
 
   Node *component(bool choice) {
@@ -1687,74 +2499,85 @@ class Parser {
     return c;
   }
 
-  void named_numbers(V<Node *> &out) {
-    if (!at_punct("{")) return;
-    take();
-    if (accept_punct("}")) return;
-    for (;;) {
-      Node *nn = node(T::NamedNum);
-      nn->a = expect(K::Ident).text;
-      expect_punct("(");
-      nn->b = signed_number();
-      expect_punct(")");
-      out.push_back(nn);
-      if (!accept_punct(",")) break;
-    }
+  // `parse_named_numbers`: X.680 19.1, 22.1: `{ name(number), ... }` where the type has one: an INTEGER's has a sign, and a
+  // named bit's has none.
+  void named_numbers(V<Node *> &out, bool has_sign = true) {
+    if (!accept_punct("{")) return;
+    do out.push_back(named_number(has_sign, true));
+    while (accept_punct(","));
     expect_punct("}");
   }
+  // `_named_number`: `identifier ( SignedNumber | DefinedValue )`, or an enumeration's item, which may have no number, an
+  // empty `b` (X.680 20.1).
+  Node *named_number(bool has_sign, bool required) {
+    Node *n = node(T::NamedNum);
+    n->a = expect(K::Ident).text;
+    if (!required && !at_punct("(")) return n;
+    expect_punct("(");
+    defined_number(n, has_sign);
+    expect_punct(")");
+    return n;
+  }
+  // `_defined_number`: the number of `n`, or the DefinedValue X.680 admits in its place: the INTEGER value a module names,
+  // which the lowering looks up (19.4, 20.2, 22.3, 31.2.3, 32.4).
+  void defined_number(Node *n, bool has_sign) {
+    n->h = at_kind(K::Ident) || external_value();
+    if (n->h) defined_value(n->b, n->q);
+    else n->b = has_sign ? signed_number() : S(expect(K::Number).text, m_);
+  }
 
+  // `parse_enumerations`: X.680 20.1: one item or more, and after them a marker, which additions may follow. An item
+  // written without a number is given its own here, unless a value gives some item one: then the lowering does.
   void enumerations(Node *n) {
     expect_punct("{");
-    Dec next{false, S("0", m_)};
-    bool any = false;
-    Dec high{false, S(m_)};
-    for (;;) {
-      if (at_punct("...")) {
-        take();
+    do {
+      if (!n->xs.empty() && !n->f && accept_punct("...")) {
+        exception_spec();
         n->f = true;
       } else {
-        Node *nn = node(T::NamedNum);
-        nn->a = expect(K::Ident).text;
-        Dec number{false, S(m_)};
-        if (accept_punct("(")) {
-          bool neg = accept_punct("-");
-          number = Dec{neg, S(expect(K::Number).text, m_)};
-          if (number.digits == "0") number.neg = false;
-          expect_punct(")");
-        } else {
-          number = next;
-        }
-        nn->b = dec_text(number, m_);
-        (n->f ? n->ys : n->xs).push_back(nn);
-        if (!any || cmp(number, high) > 0) high = number;
-        any = true;
-        next = plus_one(high);
+        (n->f ? n->ys : n->xs).push_back(named_number(true, false));
       }
-      if (!accept_punct(",")) break;
-    }
+    } while (accept_punct(","));
     expect_punct("}");
+    V<S *> root(m_), additions(m_);
+    for (const V<Node *> *items : {&n->xs, &n->ys})
+      for (Node *item : *items) {
+        if (item->h) return;
+        (items == &n->xs ? root : additions).push_back(&item->b);
+      }
+    numbered_items(root, additions, m_);
   }
 
   S signed_number() {
-    bool neg = accept_punct("-");
+    const Tok *sign = at_punct("-") ? &take() : nullptr;
     S digits(expect(K::Number).text, m_);
+    if (sign && digits == "0") fail_at("-0 is no SignedNumber (X.680 19.2)", *sign);
     S out(m_);
-    if (neg && digits != "0") out += '-';
+    if (sign) out += '-';
     out += digits;
     return out;
   }
 
   // ---- clause 17: values
+  // `_external_value`: at `Module.value`, a value or an object of another module (X.680 14.6).
+  bool external_value() const { return at_kind(K::TypeRef) && at_punct(".", 1) && at_kind(K::Ident, 2); }
+
  public:
   Node *parse_value() {
     Depth d(depth_);
     const Tok &tok = cur();
-    if (tok.kind == K::TypeRef || at_punct("[") ||
-        (tok.kind == K::Reserved &&
-         !in(tok.text, {"TRUE", "FALSE", "PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER", "CONTAINING"}))) {
+    const bool external = external_value();
+    const FieldsAhead taken = tok.kind == K::Ident || external ? fields_ahead() : FieldsAhead{};
+    if (taken.last_capital ||
+        (!external && (tok.kind == K::TypeRef || at_punct("[") || (tok.kind == K::Ident && at_punct("<", 1)) ||
+                       (tok.kind == K::Reserved && !is_value_word(tok.text))))) {
       std::size_t save = i_;  // X.681 14.6 `Type : Value`
       try {
-        Node *open_type = parse_type();
+        Node *open_type = nullptr;
+        {
+          const Apart apart(*this, "the type of a value");
+          open_type = parse_type();
+        }
         if (at_punct(":")) {
           take();
           Node *v = node(T::VOpen);
@@ -1766,9 +2589,14 @@ class Parser {
       }
       i_ = save;
     }
-    if (cur().kind == K::Number || at_punct("-")) {
-      Node *v = node(T::VInt);
-      v->a = signed_number();
+    if (cur().kind == K::Number || cur().kind == K::RealNumber || at_punct("-")) {
+      // X.680 21.6 `realnumber | "-" realnumber`: a number is kept as the integer until the lowering knows its type;
+      // `-0` is only a REAL's
+      bool neg = accept_punct("-");
+      bool real = at_kind(K::RealNumber) || (neg && at_kind(K::Number) && cur().text == "0");
+      Node *v = node(real ? T::VReal : T::VInt);
+      if (neg) v->a += '-';
+      v->a += real ? take().text : expect(K::Number).text;
       return v;
     }
     const Tok &t = cur();
@@ -1803,8 +2631,18 @@ class Parser {
         take();
         return node(T::VNull);
       }
+      if (in(t.text, {"PLUS-INFINITY", "MINUS-INFINITY", "NOT-A-NUMBER"})) {
+        Node *v = node(T::VSpecial);
+        v->a = take().text;
+        return v;
+      }
     }
-    if (t.kind == K::Ident) {
+    if (accept_word("CONTAINING")) {  // X.680 22.9, 23.3
+      Node *v = node(T::VContaining);
+      v->p = parse_value();
+      return v;
+    }
+    if (t.kind == K::Ident || external) {
       if (at_punct(":", 1)) {  // X.680 29.11
         Node *v = node(T::VChoice);
         v->a = take().text;
@@ -1812,19 +2650,12 @@ class Parser {
         v->p = parse_value();
         return v;
       }
-      if (at_punct(".", 1) && peek(2).kind == K::FieldRef) {  // X.681 15
-        Node *v = node(T::VField);
-        v->a = take().text;
-        while (at_punct(".") && peek(1).kind == K::FieldRef) {
-          take();
-          v->b += '.';
-          v->b += take().text;
-        }
-        return v;
+      if (taken.count) {  // X.681 15: a value from an object, through any object fields on the way
+        Node *found = referenced_objects();
+        found->t = T::VField;
+        return found;
       }
-      Node *v = node(T::VRef);
-      v->a = take().text;
-      return v;
+      return defined_value();
     }
     if (at_punct("{")) return braced_value();
     S msg("expected a value, found ", m_);
@@ -1897,23 +2728,28 @@ class Parser {
     expect_punct("{");
     Node *oid = node(T::VOid);
     while (!at_punct("}")) {
-      const Tok &tok = take();
       Node *arc = node(T::Arc);
-      if (tok.kind == K::Number) {
+      arc->f = at_kind(K::Ident) && at_punct("(", 1);
+      if (arc->f) {
+        arc->a = take().text;
+        take();
+        defined_number(arc, false);
+        arc->g = true;
+        expect_punct(")");
+      } else if (at_kind(K::Ident) || external_value()) {
+        // A name, or an OBJECT IDENTIFIER, RELATIVE-OID or INTEGER value (X.680 32.3)
+        defined_value(arc->a, arc->q);
+        arc->f = arc->q == nullptr;
+        arc->g = arc->h = !arc->f;
+      } else {
+        const Tok &tok = take();
+        if (tok.kind != K::Number) {
+          S msg("expected an object identifier arc, found ", m_);
+          put_repr(msg, tok.text);
+          fail_at(msg, tok);
+        }
         arc->b = tok.text;
         arc->g = true;
-      } else if (tok.kind == K::Ident) {
-        arc->a = tok.text;
-        arc->f = true;
-        if (accept_punct("(")) {
-          arc->b = expect(K::Number).text;
-          arc->g = true;
-          expect_punct(")");
-        }
-      } else {
-        S msg("expected an object identifier arc, found ", m_);
-        put_repr(msg, tok.text);
-        fail_at(msg, tok);
       }
       oid->xs.push_back(arc);
     }
@@ -1926,34 +2762,8 @@ class Parser {
     Depth d(depth_);
     if (at_punct("(") && (at_word("CONTAINING", 1) || at_word("ENCODED", 1))) return contents_constraint();
     if (at_punct("(") && at_word("CONSTRAINED", 1)) return user_defined_constraint();
-    bool is_size = false, is_alphabet = false;
-    if (at_word("SIZE")) {
-      take();
-      is_size = true;
-    } else if (at_word("FROM")) {
-      take();
-      is_alphabet = true;
-    } else if (at_word("WITH")) {
-      take();
-      if (at_word("COMPONENT") || at_word("COMPONENTS")) take();
-    }
-    if (!at_punct("(")) return nullptr;
-    std::size_t start = i_;
-    Node *inner = nullptr;
-    try {
-      inner = element_set_specs();
-    } catch (const Syntax &) {
-      inner = nullptr;
-      i_ = start;
-      consume_constraint();
-    }
-    if (!inner) return nullptr;
-    if (is_size || is_alphabet) {
-      Node *n = node(is_size ? T::CSize : T::CFrom);
-      n->p = inner;
-      return n;
-    }
-    return inner;
+    if (at_word("SIZE") || at_word("FROM")) return specs_within();
+    return constraint_spec();
   }
   Node *contents_constraint() {
     expect_punct("(");
@@ -1967,165 +2777,254 @@ class Parser {
       expect_word("BY");
       n->q = parse_value();
     }
+    exception_spec();
     expect_punct(")");
     return n;
   }
+  // `_user_defined_constraint`: X.682 9.1's `( CONSTRAINED BY { ... } )`. What the constraint is, its comments say; its
+  // parameters are read here, for their notation, and their text is kept, which the lowering reads for what they name.
   Node *user_defined_constraint() {
     expect_punct("(");
-    if (at_word("CONSTRAINED")) expect_word("CONSTRAINED");
-    else take();
-    if (at_word("BY")) take();
-    std::size_t start = i_;
-    if (at_punct("{")) skip_balanced("{", "}");
+    expect_word("CONSTRAINED");
+    expect_word("BY");
+    const std::size_t start = i_;
+    V<Node *> parameters(m_);
+    constraint_parameters(parameters);
     Node *n = node(T::CUser);
     n->a = raw_span(start, i_);
+    exception_spec();
     expect_punct(")");
     return n;
   }
-  void consume_constraint() {
-    long depth = 0;
-    const Tok &start = cur();
-    for (;;) {
-      if (cur().kind == K::End) fail_at("unterminated constraint", start);
-      if (at_word("CONTAINING") || at_word("ENCODED"))
-        fail("a CONTAINING / ENCODED BY constraint changes the contents octets (X.680 36), so it cannot be "
-             "discarded like a value-set constraint");
-      if (at_punct("(")) {
-        ++depth;
-      } else if (at_punct(")")) {
-        if (--depth == 0) {
-          take();
-          return;
-        }
-      }
-      take();
-    }
-  }
-  Node *element_set_specs() {
-    Depth d(depth_);
+  // `_constraint_spec`: X.680 49.6 `"(" ElementSetSpecs ExceptionSpec ")"`.
+  Node *constraint_spec() {
     expect_punct("(");
-    if (at_word("CONTAINING") || at_word("ENCODED"))
-      fail("a CONTAINING / ENCODED BY constraint changes the contents octets (X.680 36), so it cannot be "
-           "discarded like a value-set constraint");
-    Node *root = unions();
-    bool extensible = false;
-    Node *additions = nullptr;
-    if (accept_punct(",")) {
-      expect_punct("...");
-      extensible = true;
-      if (accept_punct(",")) additions = unions();
-    }
+    Node *spec = element_set_specs();
+    exception_spec();
     expect_punct(")");
-    if (!root) return nullptr;
-    if (!extensible) return root;
+    return spec;
+  }
+  // `_element_set_specs`: X.680 50.1 `RootElementSetSpec [ "," "..." [ "," AdditionalElementSetSpec ] ]`.
+  Node *element_set_specs() {
+    Node *root = element_set_spec();
+    if (!accept_punct(",")) return root;
+    expect_punct("...");
     Node *e = node(T::CExt);
     e->p = root;
-    e->q = additions;
+    if (accept_punct(",")) e->q = element_set_spec();
     return e;
   }
-  Node *unions() {
-    V<Node *> parts(m_);
-    parts.push_back(intersections());
-    while (at_punct("|") || at_word("UNION")) {
-      take();
-      parts.push_back(intersections());
-    }
-    for (Node *p : parts)
-      if (!p) return nullptr;
-    if (parts.size() == 1) return parts[0];
-    Node *u = node(T::CUnion);
-    u->xs = std::move(parts);
-    return u;
-  }
-  Node *intersections() {
-    V<Node *> parts(m_);
-    parts.push_back(constraint_element());
-    while (at_punct("^") || at_word("INTERSECTION")) {
-      take();
-      parts.push_back(constraint_element());
-    }
-    if (at_word("EXCEPT")) {
-      take();
-      constraint_element();
-      return nullptr;
-    }
-    for (Node *p : parts)
-      if (!p) return nullptr;
-    if (parts.size() == 1) return parts[0];
-    Node *n = node(T::CInter);
-    n->xs = std::move(parts);
+  // `_element_set_spec`: X.680 50.1 `ElementSetSpec ::= Unions | ALL Exclusions`: ALL EXCEPT is a whole set, or one in
+  // parentheses, and never one side of another operator.
+  Node *element_set_spec() {
+    Depth d(depth_);
+    if (!accept_word("ALL")) return unions();
+    expect_word("EXCEPT");
+    Node *n = node(T::CExcept);
+    n->q = constraint_element();
     return n;
   }
-  Node *constraint_element() {
-    if (at_punct("(")) return element_set_specs();
-    if (at_word("SIZE") || at_word("FROM")) {
-      bool size = at_word("SIZE");
+  // `_exception_spec`: X.680 53's `"!" ExceptionIdentification`, which a constraint or an extension marker ends with. It
+  // restricts no value and no encoding sees it: read, and only its text kept, apart (`exceptions_`).
+  void exception_spec() {
+    if (!accept_punct("!")) return;
+    const std::size_t start = i_;
+    if (at_kind(K::Number) || at_punct("-")) {
+      signed_number();
+    } else if ((at_kind(K::Ident) || external_value()) && !at_punct("<", 1) && !fields_ahead().count) {
+      defined_value();
+    } else {
+      {
+        const Apart apart(*this, "an exception specification");
+        parse_type();
+      }
+      expect_punct(":");
+      parse_value();
+    }
+    exceptions_.push_back(raw_span(start, i_));
+  }
+  // At SIZE or FROM: the constraint it writes. Every element of its specs decides octets, so one this model does not read
+  // is refused there (`unread`), never kept (`_specs_within`).
+  Node *specs_within() {
+    struct Restore {
+      ~Restore() { *slot = outer; }
+      Within *slot, outer;
+    } restore{&within_, within_};
+    Node *n = node(at_word("SIZE") ? T::CSize : T::CFrom);
+    within_ = n->t == T::CSize ? Within::Size : Within::Alphabet;
+    take();
+    n->p = constraint_spec();
+    return n;
+  }
+  Node *unions() {  // X.680 50.1 `A | B`
+    Node *first = intersections();
+    if (!at_punct("|") && !at_word("UNION")) return first;
+    Node *u = node(T::CUnion);
+    u->xs.push_back(first);
+    while (at_punct("|") || at_word("UNION")) {
       take();
-      Node *inner = element_set_specs();
-      if (!inner) return nullptr;
-      Node *n = node(size ? T::CSize : T::CFrom);
-      n->p = inner;
-      return n;
+      u->xs.push_back(intersections());
     }
-    if (at_word("INCLUDES") && at_kind(K::TypeRef, 1)) take();
-    if (at_kind(K::TypeRef) && !at_punct(".", 1) && !at_punct("{", 1)) {
-      Node *n = node(T::CTypeRef);
-      n->a = take().text;
-      return n;
+    return u;
+  }
+  Node *intersections() {  // X.680 50.1 `A ^ B`
+    Node *first = exclusion();
+    if (!at_punct("^") && !at_word("INTERSECTION")) return first;
+    Node *n = node(T::CInter);
+    n->xs.push_back(first);
+    while (at_punct("^") || at_word("INTERSECTION")) {
+      take();
+      n->xs.push_back(exclusion());
     }
-    if (at_word("ALL") || at_word("WITH") || at_word("PATTERN") || at_word("SETTINGS") || at_word("INCLUDES")) {
-      skip_element();
-      return nullptr;
+    return n;
+  }
+  // `_exclusion`: X.680 50.1's `A EXCEPT B`, one element each side, bound more tightly than `^`.
+  Node *exclusion() {
+    Node *base = constraint_element();
+    if (!accept_word("EXCEPT")) return base;
+    Node *n = node(T::CExcept);
+    n->p = base;
+    n->q = constraint_element();
+    return n;
+  }
+  // `_constraint_element`: an element of X.680 51 read, kept as its text (CUnmod), or refused.
+  Node *constraint_element() {
+    if (accept_punct("(")) {  // `"(" ElementSetSpec ")"`: no marker of its own (X.680 50.6)
+      Node *spec = element_set_spec();
+      expect_punct(")");
+      return spec;
     }
-    bool unrep = false, low_min = false;
-    S low = endpoint_value(true, unrep, low_min);
-    if (unrep) {
-      skip_element();
-      return nullptr;
+    if (at_word("ALL")) fail("ALL EXCEPT among other elements is written in parentheses (X.680 50.1)");
+    if (at_word("CONTAINING") || at_word("ENCODED"))
+      fail("a contents constraint is a constraint of its own, and no element of a set of values (X.680 22.19, "
+           "X.682 11.1)");
+    if (at_word("SIZE") || at_word("FROM")) return specs_within();
+    if (at_word("WITH") || at_word("PATTERN") || at_word("SETTINGS")) return unread(i_);
+    if (at_word("INCLUDES")) {
+      take();  // X.680 51.3 `INCLUDES Type`: the same element as a bare `Type`
+      return contained_type();
     }
+    const Tok &tok = cur();
+    if ((tok.kind == K::TypeRef && !(at_punct(".", 1) && at_kind(K::Ident, 2))) ||
+        (tok.kind == K::Reserved && !is_value_word(tok.text) && !in(tok.text, {"NULL", "MIN", "MAX"})) ||
+        (tok.kind == K::Ident && at_punct("<", 1) && !at_punct("..", 2)))  // `identifier < Type`, no open end of a range
+      return contained_type();
+    if (fields_ahead().count && !from_object_value()) return contained_type();  // `object.&Type` (X.681 15.5)
+    std::size_t start = i_;
+    S low(m_), high(m_);
+    if (!endpoint_value(true, low)) return unread(start);
     bool lower_open = accept_punct("<");
     if (!at_punct("..")) {
-      if (lower_open || low_min) return nullptr;
+      if (lower_open || low == "MIN") fail(kOnlyInARange);
+      if (at_punct(":")) return unread(start);  // `identifier : Value`
       Node *n = node(T::CSingle);
       n->a = std::move(low);
       return n;
     }
     take();
     bool upper_open = accept_punct("<");
-    bool high_max = false;
-    S high = endpoint_value(false, unrep, high_max);
-    if (unrep) return nullptr;
+    if (!endpoint_value(false, high)) return unread(start);
     Node *n = node(T::CRange);
-    n->a = low_min ? std::string_view("MIN") : std::string_view(low);  // assigned: the node's arena, no copy between
-    n->b = high_max ? std::string_view("MAX") : std::string_view(high);
+    n->a = std::move(low);
+    n->b = std::move(high);
     n->f = lower_open;
     n->g = upper_open;
     return n;
   }
-  // X.680 51.4.4 an endpoint, rendered as `constraints._render` writes it; `unbounded` is MIN or MAX.
-  S endpoint_value(bool lower, bool &unrep, bool &unbounded) {
-    unrep = unbounded = false;
+  // `_contained_type`: a type by its name, or by its text when it is written in place (X.680 51.3, 51.6).
+  Node *contained_type() {
+    std::size_t start = i_;
+    {
+      const Apart apart(*this, "a constraint");
+      parse_type();
+    }
+    Node *n = node(T::CTypeRef);
+    n->a = raw_span(start, i_);
+    return n;
+  }
+  // `_unread`: the element that begins at token `start`, kept as its text.
+  Node *unread(std::size_t start) {
+    i_ = start;
+    const Tok &tok = cur();
+    skip_element();
+    if (i_ == start) {
+      S msg("expected a subtype element, found ", m_);
+      put_repr(msg, tok.text);
+      fail_at(msg, tok);
+    }
+    hold_kept(start, "a constraint");
+    if (within_ != Within::None) {
+      S msg(within_ == Within::Size ? "SIZE" : "a permitted alphabet", m_);
+      msg += " holds an element this compiler does not read (X.680 51)";
+      fail_at(msg, tok);
+    }
+    Node *n = node(T::CUnmod);
+    n->a = raw_span(start, i_);
+    return n;
+  }
+  // `_endpoint_value`: X.680 51.4.4's `Value | MIN` or `Value | MAX` as `constraints._render` writes it, into `out`; false
+  // for a value the constraint model does not read (`_UNREAD`). No name is `MIN` or `MAX`: both are reserved words.
+  bool endpoint_value(bool lower, S &out) {
     if (lower ? at_word("MIN") : at_word("MAX")) {
-      take();
-      unbounded = true;
-      return S(m_);
+      out = take().text;
+      return true;
     }
     const Tok &tok = cur();
-    if (tok.kind == K::Number || at_punct("-")) return signed_number();
-    if (tok.kind == K::CStr) {
-      S out("\"", m_);
-      for (char c : take().text) {
-        if (c == '"') out += "\"\"";
-        else out += c;
-      }
-      out += '"';
-      return out;
+    if (at_word("MIN") || at_word("MAX"))
+      fail("MIN is a range's lower endpoint and MAX its upper one (X.680 51.4)");
+    if (at_punct("-") && (peek(1).kind == K::RealNumber || peek(1).text == "0"))
+      return false;  // a REAL's value, minus zero among them (21.6)
+    if (tok.kind == K::Number || at_punct("-")) {
+      out = signed_number();
+      return true;
     }
-    // a string returned by copy would be the global heap's: each is made in the arena
-    if (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE")) return S(take().text, m_);
-    if (tok.kind == K::Ident) return S(take().text, m_);  // a DefinedValue endpoint, printed as written
-    unrep = true;
-    return S(m_);
+    if (tok.kind == K::CStr) {
+      put_string_value(out, take().text);
+      return true;
+    }
+    if (tok.kind == K::Reserved && (tok.text == "TRUE" || tok.text == "FALSE")) {
+      out = take().text;
+      return true;
+    }
+    if (from_object_value()) {  // `object.&field` (X.681 15.5), kept as its text
+      const std::size_t start = i_;
+      referenced_objects();
+      out = raw_span(start, i_);
+      return true;
+    }
+    if (tok.kind == K::Ident || external_value()) {  // a DefinedValue, one with actual parameters kept as its text
+      const std::size_t start = i_;
+      Node *instance = nullptr;
+      defined_value(out, instance);
+      if (instance) out = raw_span(start, i_);
+      return true;
+    }
+    return within_ == Within::Alphabet && at_punct("{") && cells(out);
+  }
+  // `_cells`: X.680 41.8's Quadruple or Tuple inside FROM, as the character it names; false, with nothing consumed, for
+  // braces holding anything else.
+  bool cells(S &out) {
+    std::size_t start = i_;
+    long cell[4] = {0, 0, 0, 0};
+    int count = 0;
+    take();
+    while (at_kind(K::Number) && count < 4) {
+      const S &digits = take().text;
+      cell[count] = digits.size() > 3 ? 256 : 0;  // past every cell's range
+      if (!cell[count])
+        for (char c : digits) cell[count] = cell[count] * 10 + (c - '0');
+      ++count;
+      if (!accept_punct(",")) break;
+    }
+    char32_t c;
+    if (!accept_punct("}") || !character_at(cell, count, c)) {
+      i_ = start;
+      return false;
+    }
+    S text(m_);
+    put_utf8(text, c);
+    put_string_value(out, text);
+    return true;
   }
   void skip_element() {  // to the end of the element, or the `)` or `}` closing the spec around it
     long depth = 0;
@@ -2135,7 +3034,8 @@ class Parser {
       } else if (at_punct(")") || at_punct("}")) {
         if (depth == 0) return;
         --depth;
-      } else if (depth == 0 && (at_punct("|") || at_punct("^") || at_punct(","))) {
+      } else if (depth == 0 && (at_punct("|") || at_punct("^") || at_punct(",") || at_punct("!") || at_word("UNION") ||
+                                at_word("INTERSECTION") || at_word("EXCEPT"))) {
         return;
       }
       take();
@@ -2145,7 +3045,7 @@ class Parser {
     long depth = 0;
     while (cur().kind != K::End) {
       if (at_punct(opener)) {
-        ++depth;
+        if (++depth > BCIR_AF_MAX_DEPTH) throw TooDeep{};  // what reads the braces goes as deep
       } else if (at_punct(closer)) {
         if (--depth == 0) {
           take();
@@ -2165,28 +3065,32 @@ class Parser {
   V<Node *> nodes_;
   std::size_t i_ = 0;
   int depth_ = 0;
-  V<ClassInfo> classes_;
-  V<S> class_names_;
-  V<Node *> class_nodes_;
-  ClassLookup lookup_ = nullptr;
-  void *lookup_context_ = nullptr;
-  V<S> types_;
-  V<S> imported_;
+  V<Level> around_;         // the types the text is inside of here, the outermost first (`Parser._around`)
+  std::size_t beyond_ = 0;  // how many of those are around notation the lowering reads apart from them (`Apart`)
+  std::string_view apart_;  // and what that is
+  // Which constraint's elements are being read, a SIZE's or a FROM's (`Parser._within`).
+  enum class Within : std::uint8_t { None, Size, Alphabet };
+  Within within_ = Within::None;
+  bool bootstrap_;
+  IsTemplate is_template_ = nullptr;
+  void *templates_of_ = nullptr;
+  V<S> exceptions_;                // the text of each exception specification read (`Parser.exceptions`)
+  const V<S> *dummies_ = nullptr;  // those of the parameterized assignment being read (`hide`)
+  // Whether the module's extension additions so far are all brackets with a version number, or none of them is
+  // (X.680 25.16); -1 before the first.
+  int versioned_ = -1;
+  Seen classes_;  // the names assigned a class so far, and those of the useful classes (`Parser.classes_seen`)
+  Seen types_;
+  Seen imported_;
+  S default_reference_;  // the encoding reference of a `[...]` that names none (X.680 13.5)
 };
 
-// The useful classes (X.681 Annex A, B), read by this parser from their definitions, as the oracle's are.
-inline void Parser::seed_useful_classes() {
-  S text("X681 DEFINITIONS ::= BEGIN\nTYPE-IDENTIFIER ::= ", m_);
-  text += kTypeIdentifier;
-  text += "\nABSTRACT-SYNTAX ::= ";
-  text += kAbstractSyntax;
-  text += "\nEND\n";
-  V<char32_t> cps(m_);
-  decode_utf8(reinterpret_cast<const unsigned char *>(text.data()), text.size(), cps);
-  Lexer lex(cps, "<X.681 Annex A, Annex B>", m_);
-  Parser boot(lex.tokens(), "<X.681 Annex A, Annex B>", m_, true);
-  boot.parse_module();
-  adopt_classes(boot);
+// `PREDEFINED_CLASS_DEFINITIONS`: the module that defines the useful classes (X.681 Annex A, B), which a `bootstrap`
+// parser reads: elsewhere their names are reserved.
+inline constexpr const char *kUsefulSource = "<X.681 Annex A, Annex B>";
+inline S useful_classes(Mem *m) {
+  return text_of(m, {"X681 DEFINITIONS ::= BEGIN\nTYPE-IDENTIFIER ::= ", kTypeIdentifier, "\nABSTRACT-SYNTAX ::= ",
+                     kAbstractSyntax, "\nEND\n"});
 }
 
 }  // namespace bcir::asn1_front

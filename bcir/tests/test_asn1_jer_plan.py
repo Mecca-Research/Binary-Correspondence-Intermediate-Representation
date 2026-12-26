@@ -15,10 +15,20 @@ runtime limits and J3's C interface must take its capacity from the caller.
 from __future__ import annotations
 
 import hashlib
+import json
 
 from bcir.asn1.codec import Asn1Error
 from bcir.asn1.constraints import Size, ValueRange
-from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, NameKeyword, Unwrapped, encode_jer
+from bcir.asn1.jer import (
+    Array,
+    Base64,
+    JerInstructions,
+    JerRules,
+    Name,
+    NameKeyword,
+    Unwrapped,
+    encode_jer,
+)
 from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode
 from bcir.asn1.jer_plan import (
     FAMILY,
@@ -33,6 +43,7 @@ from bcir.asn1.jer_plan import (
 from bcir.asn1.schema import (
     Choice,
     Component,
+    Contained,
     ObjectSetTable,
     OpenType,
     Primitive,
@@ -40,6 +51,7 @@ from bcir.asn1.schema import (
     SequenceOf,
 )
 from bcir.asn1.tags import Universal
+from bcir.asn1.values import BitString
 from bcir.frontends.asn1.lower import compile_module
 
 #: The ASN.1 schema for `channel.json`, whose fields are the ones
@@ -397,6 +409,47 @@ def test_instructions_are_resolved_into_the_plan_and_hashed():
     assert renamed.root.members[0].name == "NAME"
     assert renamed.root.members[0].identifier == "name"
     assert renamed.root.kind == "array" and "ARRAY" in renamed.root.instructions
+
+
+def test_a_node_contains_a_value_where_the_encoder_writes_the_member_containing():
+    """§24.1 and §25.1 ask, in this order, for BASE64 or a size that is one number of bits, for a JER-visible contents
+    constraint (§7.2.1 e: with no `ENCODED BY`), and for nothing. The plan's node says of each string what its JSON is."""
+    kind = compile_module(
+        """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+T ::= SEQUENCE { o OCTET STRING (CONTAINING INTEGER), b BIT STRING (CONTAINING INTEGER),
+  by OCTET STRING (CONTAINING INTEGER ENCODED BY {2 1 1}), no OCTET STRING, u BIT STRING }
+END"""
+    ).module.types["T"]
+    fixed = Primitive(
+        Universal.BIT_STRING,
+        "Fixed",
+        constraint=Size(ValueRange(8, 8)),
+        contains=kind.components[0].type.contains,
+    )  # which no notation writes (X.682 11.3)
+    kind = Sequence((*kind.components, Component("f", fixed)), "T")
+    five = b"\x02\x01\x05"
+    value = {
+        "o": five,
+        "b": BitString(five, 0),
+        "by": five,
+        "no": five,
+        "u": BitString(five, 0),
+        "f": Contained(5),
+    }
+    for instructions, want in (
+        (None, {"o", "b"}),
+        (JerInstructions().assign(kind.components[0].type, Base64()), {"b"}),
+        (JerInstructions().assign(kind.components[2].type, Base64()), {"o", "b"}),
+    ):
+        plan = compile_plan(kind, module="M", type_name="T", instructions=instructions)
+        said = {m.name for m in plan.root.members if "containing" in m.node.constraint.split(";")}
+        document = json.loads(encode_jer(kind, value, instructions=instructions))
+        written = {
+            name
+            for name, part in document.items()
+            if isinstance(part, dict) and "containing" in part
+        }
+        assert said == written == want, (said, written, want)
 
 
 def test_the_instruction_hash_is_over_the_resolved_set_not_the_assignment_order():

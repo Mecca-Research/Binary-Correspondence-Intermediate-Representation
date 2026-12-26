@@ -1,0 +1,503 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_x680:test_a_module_of_each_rule_prints_as_it_rereads",
+  "bcir.tests.test_asn1_x680:test_a_reserved_word_names_nothing",
+  "bcir.tests.test_asn1_x680:test_the_tags_of_a_definition",
+  "bcir.tests.test_asn1_x680:test_extensibility_implied_is_the_marker_written_out",
+  "bcir.tests.test_asn1_x680:test_an_enumeration_numbers_what_its_notation_leaves",
+  "bcir.tests.test_asn1_x680:test_an_object_identifier_value_is_its_arcs",
+  "bcir.tests.test_asn1_x680:test_a_value_belongs_to_the_type_that_governs_it",
+  "bcir.tests.test_asn1_x680:test_xer_names_a_lists_items_as_the_type_notation_does",
+  "bcir.tests.test_asn1_x680:test_what_a_permitted_alphabet_and_a_contained_subtype_keep",
+  "bcir.tests.test_asn1_x680:test_an_actual_parameter_is_what_its_dummy_takes",
+  "bcir.tests.test_asn1_x680:test_a_value_of_an_open_type_names_its_type"
+ ],
+ "faults": [
+  {
+   "label": "X6-1 a vertical tab or a form feed that ends no comment",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "_NEWLINE = \"\\n\\v\\f\\r\"",
+   "new": "_NEWLINE = \"\\n\\r\""
+  },
+  {
+   "label": "X6-2 a NO-BREAK SPACE that is no white space",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "WHITESPACE = \" \\t\\n\\v\\f\\r\\u00a0\"",
+   "new": "WHITESPACE = \" \\t\\n\\v\\f\\r\""
+  },
+  {
+   "label": "X6-3 a NON-BREAKING HYPHEN that is no hyphen",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "_HYPHEN = \"-\\u2011\"",
+   "new": "_HYPHEN = \"-\""
+  },
+  {
+   "label": "X6-4 a low line in a name taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "        if self.text.startswith(\"_\", self.pos):",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-5 a realnumber of a needless zero taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "            if text[0] == \"0\" and _ZERO_REAL.fullmatch(text) is None:",
+   "new": "            if False:"
+  },
+  {
+   "label": "X6-6 a control character in a cstring taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "            if quote == '\"' and _CONTROL.match(ch):",
+   "new": "            if False:"
+  },
+  {
+   "label": "X6-7 an hstring's lower-case digits taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lexer.py",
+   "old": "c not in \"0123456789ABCDEF\" for c in stripped",
+   "new": "c not in \"0123456789ABCDEFabcdef\" for c in stripped"
+  },
+  {
+   "label": "X6-8 a module named by a reserved word",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.current.text in PREDEFINED_CLASS_DEFINITIONS:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-9 an assignment to a useful class's name taken",
+   "expects": "test_a_reserved_word_names_nothing",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "tok.text in PREDEFINED_CLASS_DEFINITIONS and not self._bootstrap",
+   "new": "False"
+  },
+  {
+   "label": "X6-10 a module that names itself in an external reference",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if module.text == name:",
+   "new": "            if False:"
+  },
+  {
+   "label": "X6-11 an encoding instruction no rule here applies passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if standard:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-12 a third extension marker taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if markers == 2:",
+   "new": "                if False:"
+  },
+  {
+   "label": "X6-13 a version bracket outside the additions taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if markers != 1:",
+   "new": "                if False:"
+  },
+  {
+   "label": "X6-14 version numbers on some of the additions taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.versioned != (number is not None):",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-15 version numbers in any order taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if number is not None and number <= before:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-16 ALL EXCEPT read as an element",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.at_word(\"ALL\"):\n            raise self.error(\n                \"ALL EXCEPT among",
+   "new": "        if False:\n            raise self.error(\n                \"ALL EXCEPT among"
+  },
+  {
+   "label": "X6-17 two components of one name taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(items) < sum(isinstance(item, ast.ComponentNode) for item in _unbracketed(nodes)):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "X6-18 one name for two items taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if item.name in names:\n            raise Asn1SemanticError(f\"{label}: {node.name} names {item.name!a} twice {clause}\")",
+   "new": "        if False:\n            raise Asn1SemanticError(f\"{label}: {node.name} names {item.name!a} twice {clause}\")"
+  },
+  {
+   "label": "X6-19 one number for two items taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if item.number in held:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-20 enumeration additions in any order taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if item.number < before.number:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-21 COMPONENTS OF a SET in a SEQUENCE taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not isinstance(body.node, of):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "X6-22 COMPONENTS OF a type without one taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if of is ast.SequenceType and not any(\n                isinstance(item, (ast.ComponentNode, ast.ComponentsOf))\n                for item in _unbracketed(body.node.components)\n            ):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "X6-23 a tagged addition to an untagged root taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if not root:\n                    return False\n                raise Asn1SemanticError(",
+   "new": "                if True:\n                    return False\n                raise Asn1SemanticError("
+  },
+  {
+   "label": "X6-24 an IMPLICIT tag on what has none taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if untagged:",
+   "new": "            if False:"
+  },
+  {
+   "label": "X6-25 a tag on a dummy reference as on its actual",
+   "expects": "test_the_tags_of_a_definition",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "untagged = dummy or self._needs_explicit_tag(built)",
+   "new": "untagged = self._needs_explicit_tag(built)"
+  },
+  {
+   "label": "X6-26 automatic tags counted as the components are written",
+   "expects": "test_the_tags_of_a_definition",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "added = itertools.count(sum(isinstance(n, ast.ComponentNode) for n in _root(nodes)))",
+   "new": "added = root"
+  },
+  {
+   "label": "X6-27 an addition's tag ending automatic tagging",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        root = [item for item in _root(nodes) if isinstance(item, ast.ComponentNode)]\n        if any(",
+   "new": "        root = [item for item in _unbracketed(nodes) if isinstance(item, ast.ComponentNode)]\n        if any("
+  },
+  {
+   "label": "X6-28 EXTENSIBILITY IMPLIED of no component list",
+   "expects": "test_extensibility_implied_is_the_marker_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "extensible = markers > 0 or self.node.extensibility_implied",
+   "new": "extensible = markers > 0"
+  },
+  {
+   "label": "X6-29 EXTENSIBILITY IMPLIED of no enumeration",
+   "expects": "test_extensibility_implied_is_the_marker_written_out",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "enum_extensible=bool(node.extensible or self.node.extensibility_implied)",
+   "new": "enum_extensible=bool(node.extensible)"
+  },
+  {
+   "label": "X6-30 an enumeration number the root already has",
+   "expects": "test_an_enumeration_numbers_what_its_notation_leaves",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            while free in taken:\n                free += 1\n            number = free",
+   "new": "            number = free"
+  },
+  {
+   "label": "X6-31 an addition numbered below the ones before it",
+   "expects": "test_an_enumeration_numbers_what_its_notation_leaves",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        elif ascending:\n            free = max(free, number + 1)\n",
+   "new": ""
+  },
+  {
+   "label": "X6-32 a list's items named by the type its element refers to",
+   "expects": "test_xer_names_a_lists_items_as_the_type_notation_does",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return {\"identifier\": node.element_name, \"reference\": _reference_name(node.element)}",
+   "new": "return {\"identifier\": node.element_name}"
+  },
+  {
+   "label": "X6-33 an identifier that names a NULL item",
+   "expects": "test_xer_names_a_lists_items_as_the_type_notation_does",
+   "path": "bcir/asn1/xer.py",
+   "old": "if kind.identifier and getattr(target, \"universal\", None) != Universal.NULL:",
+   "new": "if kind.identifier:"
+  },
+  {
+   "label": "X6-34 the root's own tags unread past an addition",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "for places in (root, range(len(shown))):",
+   "new": "for places in (range(len(shown)),):"
+  },
+  {
+   "label": "X6-35 an addition's tag shared with the root after it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if self.trailing:\n            first = next(",
+   "new": "        if False:\n            first = next("
+  },
+  {
+   "label": "X6-36 nothing standing for a later version's additions",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "        shown.insert(at, _LATER)\n        marks.insert(at, (False, True))\n",
+   "new": ""
+  },
+  {
+   "label": "X6-37 nothing standing for a later version's alternatives",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "_hold_distinct(self.name, shown + [_LATER] * self.extensible, \"29.3\")",
+   "new": "_hold_distinct(self.name, shown, \"29.3\")"
+  },
+  {
+   "label": "X6-38 a SET's additions of tags in any order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "_hold_ascending(self.name, additions, \"27.3\")",
+   "new": ""
+  },
+  {
+   "label": "X6-39 a CHOICE's additions of tags in any order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "_hold_ascending(self.name, additions, \"29.7\")",
+   "new": ""
+  },
+  {
+   "label": "X6-40 a SET of two components of one tag",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "_hold_distinct(self.name, shown, \"27.3\")",
+   "new": ""
+  },
+  {
+   "label": "X6-41 arcs that identify no object taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "problem = oid_violation(arcs, relative=relative)",
+   "new": "problem = None"
+  },
+  {
+   "label": "X6-42 an arc's name read as a first arc's anywhere",
+   "expects": "test_an_object_identifier_value_is_its_arcs",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "known = None if relative else _ARC_NAMES.get(tuple(arcs), {}).get(name)",
+   "new": "known = _ARC_NAMES[()].get(name)"
+  },
+  {
+   "label": "X6-43 a RELATIVE-OID value in place of a first arc",
+   "expects": "test_an_object_identifier_value_is_its_arcs",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "isinstance(defined, RelativeOid) and (relative or len(arcs) > 1)",
+   "new": "isinstance(defined, RelativeOid)"
+  },
+  {
+   "label": "X6-44 an OBJECT IDENTIFIER value past the start of another",
+   "expects": "test_an_object_identifier_value_is_its_arcs",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "isinstance(defined, Oid) and not (relative or at)",
+   "new": "isinstance(defined, Oid) and not relative"
+  },
+  {
+   "label": "X6-45 a named item's value without its name taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if items is None or any(item.name != name for item in node.named):",
+   "new": "                if False:"
+  },
+  {
+   "label": "X6-46 a SEQUENCE value without a component taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if missing:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-47 a value of additions no version has taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if violation:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-48 a CONTAINING value read as another",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, ast.ContainingValue):",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-49 a value reference of any type taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not _maps_to(governor, wanted):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "X6-50 a value assignment no type uses unread",
+   "expects": "test_a_value_belongs_to_the_type_that_governs_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for name, assignment in self.node.value_assignments().items():\n            self._assigned_value(assignment)",
+   "new": "        for name, assignment in ():\n            self._assigned_value(assignment)"
+  },
+  {
+   "label": "X6-51 a constraint on a type it does not apply to taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not applicable:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-52 a constraint's value of another type taken",
+   "expects": "test_a_value_belongs_to_the_type_that_governs_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if problem:\n            raise Asn1SemanticError(f\"{label}: constraint {constraint}: {problem}\")",
+   "new": "        if False:\n            raise Asn1SemanticError(f\"{label}: constraint {constraint}: {problem}\")"
+  },
+  {
+   "label": "X6-53 a number of no enumeration item in a constraint taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if universal == Universal.ENUMERATED and not problem:",
+   "new": "        if False:"
+  },
+  {
+   "label": "X6-54 a contained subtype of another type taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if shared is None:",
+   "new": "            if False:"
+  },
+  {
+   "label": "X6-55 a constraint's value outside the parent type taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                if named:",
+   "new": "                if False:"
+  },
+  {
+   "label": "X6-56 a CHOICE value read as no actual parameter",
+   "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if tok.kind == \"identifier\" and self.at_punct(\":\", 1):\n            return True\n        fields = self._fields_ahead()\n",
+   "new": "        fields = self._fields_ahead()\n"
+  },
+  {
+   "label": "X6-57 `Type : Value` read as no actual parameter",
+   "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if self.accept(\"punct\", \":\"):  # a value of an open type (X.681 14.6)\n                    actual = ast.OpenTypeValue(actual, self.parse_value())\n",
+   "new": ""
+  },
+  {
+   "label": "X6-58 NULL read as a type alone",
+   "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(actual, ast.Builtin) and actual.name == \"NULL\":\n            return ast.NullValue()  # NULL is both a type and a value; the governor decides\n",
+   "new": ""
+  },
+  {
+   "label": "X6-59 a value taken for a type dummy",
+   "expects": "test_an_actual_parameter_is_what_its_dummy_takes",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            isinstance(actual, (ast.BracedActual, *ast.VALUES))\n            or _is_a_value(actual)\n            or (isinstance(name, str) and self._is_class(name))\n",
+   "new": "            isinstance(name, str) and self._is_class(name)\n"
+  },
+  {
+   "label": "X6-60 a contained subtype held to the parent type",
+   "expects": "test_what_a_permitted_alphabet_and_a_contained_subtype_keep",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "read = self._resolve_constraint(constraint, built, label, contained=False)",
+   "new": "read = self._resolve_constraint(constraint, built, label)"
+  },
+  {
+   "label": "X6-61 a version number unprinted",
+   "expects": "test_a_module_of_each_rule_prints_as_it_rereads",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "            version = \"\" if item.version is None else f\"{item.version}: \"",
+   "new": "            version = \"\""
+  },
+  {
+   "label": "X6-62 a module's IRI unprinted",
+   "expects": "test_a_module_of_each_rule_prints_as_it_rereads",
+   "path": "bcir/frontends/asn1/printer.py",
+   "old": "    if node.iri is not None:\n        header += f' \"{node.iri}\"'",
+   "new": ""
+  },
+  {
+   "label": "X6-63 a selection type read as no open type value's type",
+   "expects": "test_a_value_of_an_open_type_names_its_type",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            or (tok.kind == \"identifier\" and self.at_punct(\"<\", 1))\n",
+   "new": ""
+  },
+  {
+   "label": "X6-64 a contained NULL printed as the value",
+   "expects": "test_a_module_of_each_rule_prints_as_it_rereads",
+   "path": "bcir/asn1/constraints.py",
+   "old": "{'INCLUDES ' if self.name.split(' ')[0] == 'NULL' else ''}{self.name}",
+   "new": "{self.name}"
+  },
+  {
+   "label": "X6-65 a contained subtype that contributes no value taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if _constraints.is_unsatisfiable(_constraints.serial([governing, there]), characters):",
+   "new": "            if False:"
+  },
+  {
+   "label": "X6-66 a contained subtype of negative lengths taken in a SIZE",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            governing = _constraints.ValueRange(0, None) if context == \"size\" else parent\n",
+   "new": "            governing = parent\n"
+  },
+  {
+   "label": "X6-67 a contained subtype held to the type alone, not to the constraints before it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                read = self._resolve_constraint(read, built, label, parent=before)\n",
+   "new": "                read = self._resolve_constraint(read, built, label, parent=inner)\n"
+  },
+  {
+   "label": "X6-68 a permitted alphabet of another string type's characters",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if universal is not None and type_alphabet(universal, constraint) == frozenset():\n        return True\n",
+   "new": ""
+  },
+  {
+   "label": "X6-69 a bit named without its braces",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not isinstance(built, Primitive) or built.universal == Universal.BIT_STRING:\n        return None\n",
+   "new": "    if not isinstance(built, Primitive):\n        return None\n"
+  }
+ ]
+}

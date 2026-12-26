@@ -1,0 +1,352 @@
+{
+ "schema": "bcir.abnf.corpus.census/1",
+ "about": "ABNF-0's census: per source, the reader's, resolution's and validation's verdict (python3 tools/abnf/corpus.py --sources DIR --update rewrites it).",
+ "vendored": {
+  "rfc7405": {
+   "grammar": "e857b37ab8def59a144c0abee9ab9f6be429684cc0f988d973e7f51def28aaeb",
+   "rules": 4,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [],
+   "roots": {
+    "char-val": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc7468": {
+   "grammar": "7e98d14faa177e5fb2b01a558deff05197b155ddf4dc071859f183180359f034",
+   "rules": 19,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [],
+   "roots": {
+    "textualmsg": "valid",
+    "laxtextualmsg": "valid",
+    "stricttextualmsg": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc8259": {
+   "grammar": "0f63807862f993804f787278c6a880117e2a505631fa5c9fde96d6bece42faec",
+   "rules": 30,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "char"
+   ],
+   "roots": {
+    "JSON-text": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc8610": {
+   "grammar": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095",
+   "rules": 47,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "hexdig",
+    "sp",
+    "crlf"
+   ],
+   "roots": {
+    "cddl": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc9110": {
+   "grammar": "da91e4b4233000067e5a5bd09e553f3f0388c54298cc70ec926f163a477f9661",
+   "rules": 142,
+   "incremental": 0,
+   "imports_missing": [
+    "rfc3986",
+    "rfc5322"
+   ],
+   "prose": [
+    "uri-reference",
+    "absolute-uri",
+    "authority",
+    "language-range",
+    "language-tag",
+    "mailbox",
+    "path-abempty",
+    "port",
+    "query",
+    "relative-part",
+    "segment",
+    "uri-host"
+   ],
+   "unreachable": 116,
+   "core_redefined": [],
+   "roots": {
+    "field-value": "valid",
+    "Host": "prose values need an explicit binding before recognition: uri-host holds <host, see [URI], Section 3.2.2>; port holds <port, see [URI], Section 3.2.3>",
+    "Content-Length": "valid",
+    "Content-Type": "valid",
+    "Accept-Language": "prose values need an explicit binding before recognition: language-range holds <language-range, see [RFC4647], Section 2.1>"
+   },
+   "status": "partial"
+  },
+  "rfc9112": {
+   "grammar": "9cfa129da90ecf47e3c509ff5419810303e155f1e2c87fc4159e816c87e635e1",
+   "rules": 42,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 1,
+   "core_redefined": [],
+   "roots": {
+    "HTTP-message": "prose values need an explicit binding before recognition: segment holds <segment, see [URI], Section 3.3>; query holds <query, see [URI], Section 3.4>; absolute-URI holds <absolute-URI, see [URI], Section 4.3>; uri-host holds <host, see [URI], Section 3.2.2>; port holds <port, see [URI], Section 3.2.3>",
+    "chunked-body": "valid",
+    "Transfer-Encoding": "valid"
+   },
+   "status": "partial"
+  }
+ },
+ "all": {
+  "rfc2045": {
+   "grammar": "875fda607b9e21fdb732e8737b648e8e0cea2ec08e67d16b3a5737f50dbdde29",
+   "rules": 32,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 3,
+   "core_redefined": [],
+   "roots": {
+    "entity-headers": "valid",
+    "quoted-printable": "valid",
+    "version": "valid",
+    "encoding": "valid",
+    "id": "valid",
+    "description": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc3641": {
+   "grammar": "f644d4a85da200d137c903205cc86b81d0424ebe7d2df865e1e7ec43aef1b542",
+   "rules": 56,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "dquote",
+    "sp"
+   ],
+   "roots": {
+    "Value": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc3642": {
+   "grammar": "19e9d38aa16201ae6155d0a73368b6e03189313050ea089829f627bc9d7184a9",
+   "rules": 101,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 26,
+   "core_redefined": [
+    "sp",
+    "dquote"
+   ],
+   "roots": {
+    "boolean": "valid",
+    "character-string": "valid",
+    "integer-0-max": "valid",
+    "real": "valid",
+    "utctime": "valid",
+    "generalizedtime": "valid",
+    "relative-oid": "valid",
+    "DistinguishedName": "valid",
+    "ORAddress": "valid",
+    "embedded-pdv": "valid",
+    "external": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc3986": {
+   "grammar": "3fa87c218d60a1df80b4cbb138c606d318eedb20b995615cee30c4bd3477496b",
+   "rules": 36,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 3,
+   "core_redefined": [],
+   "roots": {
+    "URI-reference": "valid",
+    "URI": "valid",
+    "absolute-URI": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc4512": {
+   "grammar": "320f092d6b0173891c9cf35210d8784ada0374eba96e4238572043679953206f",
+   "rules": 41,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 29,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "sp",
+    "wsp",
+    "dquote",
+    "octet"
+   ],
+   "roots": {
+    "oid": "valid",
+    "descr": "valid",
+    "numericoid": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc4514": {
+   "grammar": "5eb9a6c7d4cd46629eec8e77a37b302797eaa885ac79a200725dc8019feb88be",
+   "rules": 17,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [],
+   "roots": {
+    "distinguishedName": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc5234": {
+   "grammar": "89d86874e7112f58f4f784619315b10feeab38e445c6b7723b83ef4ffbb5908c",
+   "rules": 37,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 4,
+   "core_redefined": [
+    "alpha",
+    "bit",
+    "char",
+    "cr",
+    "crlf",
+    "ctl",
+    "digit",
+    "dquote",
+    "hexdig",
+    "htab",
+    "lf",
+    "lwsp",
+    "octet",
+    "sp",
+    "vchar",
+    "wsp"
+   ],
+   "roots": {
+    "rulelist": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc5322": {
+   "grammar": "4dca48ddf1376d7be6dee4f233e0e1d76a658d50c0a9ec9933ad9a5ee9de73ab",
+   "rules": 133,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 1,
+   "core_redefined": [],
+   "roots": {
+    "message": "valid",
+    "address-list": "valid",
+    "date-time": "valid",
+    "msg-id": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc7405": {
+   "grammar": "e857b37ab8def59a144c0abee9ab9f6be429684cc0f988d973e7f51def28aaeb",
+   "rules": 4,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [],
+   "roots": {
+    "char-val": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc7468": {
+   "grammar": "7e98d14faa177e5fb2b01a558deff05197b155ddf4dc071859f183180359f034",
+   "rules": 19,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [],
+   "roots": {
+    "textualmsg": "valid",
+    "laxtextualmsg": "valid",
+    "stricttextualmsg": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc8259": {
+   "grammar": "0f63807862f993804f787278c6a880117e2a505631fa5c9fde96d6bece42faec",
+   "rules": 30,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "char"
+   ],
+   "roots": {
+    "JSON-text": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc8610": {
+   "grammar": "de89d1a6592e5d9bb4cc2275406d35008d1c4192e22b08cba72812fabc7ed095",
+   "rules": 47,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 0,
+   "core_redefined": [
+    "alpha",
+    "digit",
+    "hexdig",
+    "sp",
+    "crlf"
+   ],
+   "roots": {
+    "cddl": "valid"
+   },
+   "status": "valid"
+  },
+  "rfc9110": {
+   "grammar": "da91e4b4233000067e5a5bd09e553f3f0388c54298cc70ec926f163a477f9661",
+   "rules": 142,
+   "incremental": 0,
+   "prose": [
+    "language-range",
+    "language-tag"
+   ],
+   "unreachable": 108,
+   "core_redefined": [],
+   "roots": {
+    "field-value": "valid",
+    "Host": "valid",
+    "Content-Length": "valid",
+    "Content-Type": "valid",
+    "Accept-Language": "prose values need an explicit binding before recognition: language-range holds <language-range, see [RFC4647], Section 2.1>"
+   },
+   "status": "partial"
+  },
+  "rfc9112": {
+   "grammar": "9cfa129da90ecf47e3c509ff5419810303e155f1e2c87fc4159e816c87e635e1",
+   "rules": 42,
+   "incremental": 0,
+   "prose": [],
+   "unreachable": 1,
+   "core_redefined": [],
+   "roots": {
+    "HTTP-message": "valid",
+    "chunked-body": "valid",
+    "Transfer-Encoding": "valid"
+   },
+   "status": "valid"
+  }
+ }
+}

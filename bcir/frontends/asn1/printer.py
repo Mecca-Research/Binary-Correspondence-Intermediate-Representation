@@ -19,15 +19,20 @@ from . import ast
 _INDENT = "    "
 
 
+def _number(number) -> str:
+    """A number, or the value that is one (X.680 19.1, 20.1, 22.1, 31.2.1, 32.3)."""
+    return str(number) if isinstance(number, int) else _value(number)
+
+
 def _oid(value: ast.OidValue) -> str:
     parts = []
     for arc in value.arcs:
         if arc.name is not None and arc.number is not None:
-            parts.append(f"{arc.name}({arc.number})")
+            parts.append(f"{arc.name}({_number(arc.number)})")
         elif arc.name is not None:
             parts.append(arc.name)
         else:
-            parts.append(str(arc.number))
+            parts.append(_number(arc.number))
     return "{ " + " ".join(parts) + " }"
 
 
@@ -40,6 +45,10 @@ def _value(node) -> str:
         return "TRUE" if node.value else "FALSE"
     if isinstance(node, ast.NullValue):
         return "NULL"
+    if isinstance(node, ast.SpecialReal):
+        return node.name
+    if isinstance(node, ast.RealNumber):
+        return node.text
     if isinstance(node, ast.BitsValue):
         # Print as hstring when the bit count is a whole number of hex digits, so a
         # value written that way survives the round trip in the same form.
@@ -61,13 +70,60 @@ def _value(node) -> str:
         return "{ " + ", ".join(f"{n.name} {_value(n.value)}" for n in node.named or ()) + " }"
     if isinstance(node, ast.RefValue):
         return node.name
+    if isinstance(node, ast.ParameterizedRef):
+        return _reference(node)
     if isinstance(node, ast.ChoiceValue):
         return f"{node.name} : {_value(node.value)}"
     if isinstance(node, ast.OpenTypeValue):
         return f"{_type(node.type, 0)} : {_value(node.value)}"
     if isinstance(node, ast.FieldValue):
-        return node.object + "".join(f".{f}" for f in node.fields)
+        return _from_objects(node)
+    if isinstance(node, ast.ContainingValue):
+        return f"CONTAINING {_value(node.value)}"
     raise TypeError(f"cannot print value {type(node).__name__}")
+
+
+def _reference(node) -> str:
+    """A reference, or a parameterized one with its actual parameters (X.683 9.2)."""
+    if isinstance(node, str):
+        return node
+    head = f"{node.module}.{node.name}" if node.module else node.name
+    return head + " { " + ", ".join(_actual(a) for a in node.actuals) + " }"
+
+
+def _from_objects(node) -> str:
+    """`ref.&field`, a value, a type, an object or a set taken from objects (X.681 15.1)."""
+    return ".".join((_reference(node.object), *node.fields))
+
+
+#: How tightly each operator of an object set binds (X.680 50.1): EXCEPT the most, a union the least.
+_BINDS = {"|": 0, "^": 1, "EXCEPT": 2}
+
+
+def _object(node) -> str:
+    """An object (X.681 11.3), or an element of an object set (12.10): set arithmetic has parentheses
+    where an operator inside another would otherwise read as part of it."""
+    if isinstance(node, ast.BracedActual):
+        return node.raw
+    if isinstance(node, ast.ObjectFieldRef):
+        return _from_objects(node)
+    if not isinstance(node, ast.SetOperation):
+        return _reference(node)
+    parts = []
+    for part in node.parts:
+        inner = isinstance(part, ast.SetOperation) and _BINDS[part.op] <= _BINDS[node.op]
+        parts.append(f"({_object(part)})" if inner else _object(part))
+    return f" {node.op} ".join(parts)
+
+
+def object_set(spec: ast.ObjectSetSpec) -> str:
+    """X.681 12.3 `{ root, ..., additions }`."""
+    parts = [] if spec.root is None else [_object(spec.root)]
+    if spec.extensible:
+        parts.append("...")
+    if spec.additions is not None:
+        parts.append(_object(spec.additions))
+    return "{ " + ", ".join(parts) + " }"
 
 
 def _constraint(node) -> str:
@@ -81,8 +137,10 @@ def _constraint(node) -> str:
             parts.append(f"ENCODED BY {_value(node.encoded_by)}")
         return "(" + " ".join(parts) + ")"
     if isinstance(node, ast.UserDefinedConstraintNode):  # X.682 9.1, kept as its tokens
-        # no brace list at all prints as the one it re-reads as: `{}`'s tokens render `{ }`
+        # a node made without them prints the braces it has to have: `{}`'s tokens render `{ }`
         return f"(CONSTRAINED BY {node.raw or '{ }'})"
+    if isinstance(node, ast.TableConstraintNode):  # one after another constraint of its field
+        return _table(node).strip()
     return str(node)
 
 
@@ -91,11 +149,15 @@ def _named_numbers(
 ) -> str:
     """`{ a(0), ..., b(1) }`: the root, the marker, and the additions after it (X.680 20.1), which
     a printer that stopped at the marker dropped from every extensible ENUMERATED."""
-    parts = [f"{n.name}({n.number})" for n in named]
+    parts = [_named_number(n) for n in named]
     if extensible:
         parts.append("...")
-        parts.extend(f"{n.name}({n.number})" for n in additions)
+        parts.extend(map(_named_number, additions))
     return " { " + ", ".join(parts) + " }"
+
+
+def _named_number(item: ast.NamedNumber) -> str:
+    return item.name if item.number is None else f"{item.name}({_number(item.number)})"
 
 
 def _type(node, depth: int) -> str:
@@ -110,7 +172,8 @@ def _type(node, depth: int) -> str:
         return node.name
 
     if isinstance(node, ast.Tagged):
-        head = f"[{node.tag_class} {node.number}]" if node.tag_class else f"[{node.number}]"
+        number = _number(node.number)
+        head = f"[{node.tag_class} {number}]" if node.tag_class else f"[{number}]"
         mode = f" {node.mode}" if node.mode else ""
         return f"{head}{mode} {_type(node.inner, depth)}"
 
@@ -125,8 +188,13 @@ def _type(node, depth: int) -> str:
         return f"{_type(node.inner, depth)} {rendered}"
 
     if isinstance(node, ast.ParameterizedRef):
-        head = f"{node.module}.{node.name}" if node.module else node.name
-        return head + " { " + ", ".join(_actual(a) for a in node.actuals) + " }"
+        return _reference(node)
+
+    if isinstance(node, ast.ObjectFieldRef):
+        return _from_objects(node)
+
+    if isinstance(node, ast.InstanceOf):
+        return f"INSTANCE OF {node.object_class}{_table(node.table)}"
 
     if isinstance(node, ast.OpenTypeNode):
         if node.object_class is not None:
@@ -160,7 +228,7 @@ def _actual(actual) -> str:
         return actual
     if isinstance(actual, ast.BracedActual):
         return actual.raw
-    if isinstance(actual, _VALUES):
+    if isinstance(actual, ast.VALUES):
         return _value(actual)
     return _type(actual, 1)
 
@@ -169,7 +237,7 @@ def _table(table) -> str:
     """X.682 §10.3/§10.7 the table constraint after `CLASS.&field`, or nothing."""
     if table is None:
         return ""
-    body = table.spec.raw if table.spec is not None else "{" + table.object_set + "}"
+    body = object_set(table.spec) if table.spec is not None else "{" + table.object_set + "}"
     ats = "{" + ", ".join(table.at_notations) + "}" if table.at_notations else ""
     return f" ({body}{ats})"
 
@@ -191,27 +259,17 @@ def _assignment(assignment, params: str = "") -> str:
     if isinstance(assignment, ast.ValueAssignment):
         return f"{name} {_type(assignment.type, 0)} ::= {_value(assignment.value)}"
     if isinstance(assignment, ast.ClassAssignment) and assignment.alias is not None:
-        return f"{name} ::= {assignment.alias}"
+        return f"{name} ::= {_reference(assignment.alias)}"
     if isinstance(assignment, ast.ClassAssignment):
         syntax = ""
         if assignment.with_syntax:
             syntax = " WITH SYNTAX { " + " ".join(assignment.with_syntax) + " }"
         return f"{name} ::= CLASS {_class_fields(assignment)}{syntax}"
-    if isinstance(assignment, (ast.ObjectAssignment, ast.ObjectSetAssignment)):
-        return f"{name} {assignment.object_class} ::= {assignment.raw}"
+    if isinstance(assignment, ast.ObjectAssignment):
+        return f"{name} {assignment.object_class} ::= {_object(assignment.object)}"
+    if isinstance(assignment, ast.ObjectSetAssignment):
+        return f"{name} {assignment.object_class} ::= {object_set(assignment.spec)}"
     raise TypeError(f"cannot print assignment {type(assignment).__name__}")
-
-
-_VALUES = (
-    ast.IntValue,
-    ast.StrValue,
-    ast.BoolValue,
-    ast.NullValue,
-    ast.BitsValue,
-    ast.OidValue,
-    ast.BracedValue,
-    ast.RefValue,
-)
 
 
 def _components(items: tuple[object, ...], depth: int) -> str:
@@ -223,18 +281,18 @@ def _components(items: tuple[object, ...], depth: int) -> str:
         if isinstance(item, ast.ExtensionMarker):
             rendered.append(pad + "...")
             continue
-        if isinstance(item, ast.ComponentsOf):
-            rendered.append(f"{pad}COMPONENTS OF {_type(item.type, depth + 1)}")
-            continue
         if isinstance(item, ast.ExtensionGroup):  # a version bracket (X.680 25.1)
+            version = "" if item.version is None else f"{item.version}: "
             members = ", ".join(_component(m, depth + 1) for m in item.components)
-            rendered.append(f"{pad}[[ {members} ]]")
+            rendered.append(f"{pad}[[ {version}{members} ]]")
             continue
         rendered.append(pad + _component(item, depth))
     return "{\n" + ",\n".join(rendered) + "\n" + _INDENT * depth + "}"
 
 
 def _component(item, depth: int) -> str:
+    if isinstance(item, ast.ComponentsOf):
+        return f"COMPONENTS OF {_type(item.type, depth + 1)}"
     line = f"{item.name} {_type(item.type, depth + 1)}"
     if item.optional:
         line += " OPTIONAL"
@@ -250,18 +308,41 @@ def _class_fields(assignment: ast.ClassAssignment) -> str:
     parts = []
     for field in assignment.fields:
         piece = field.name
-        if field.governor is not None:  # an object or object set field (X.681 9.10, 9.11)
+        if field.governor is not None:  # an object or object set field (X.681 9.11, 9.12)
             piece += f" {field.governor}"
         elif field.type is not None:
             piece += f" {_type(field.type, 1)}"
-        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.9)
+        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.10)
             piece += f" {field.type_field}"
         if field.unique:
             piece += " UNIQUE"
         if field.optional:
             piece += " OPTIONAL"
+        if field.has_default:
+            piece += f" DEFAULT {_setting(field.kind, field.default)}"
         parts.append(piece)
-    return "{ " + ", ".join(parts) + " }" if parts else "{}"
+    return "{ " + ", ".join(parts) + " }"
+
+
+def _setting(kind: str, value) -> str:
+    """X.681 11.7's Setting for a field of `kind`."""
+    if kind == "type":
+        return _type(value, 1)
+    if kind == "value":
+        return _value(value)
+    if kind == "value-set":
+        return _value_set(value)
+    return _object(value) if kind == "object" else object_set(value)
+
+
+def _value_set(spec) -> str:
+    """X.680 16.7 `{ ElementSetSpecs }`: a constraint's elements, in braces for its parentheses."""
+    return "{ " + str(spec)[1:-1] + " }"
+
+
+def _symbols(names: tuple[str, ...], templates: tuple[str, ...]) -> str:
+    """X.680 13.1's SymbolList, `templates` with the braces of X.683 9.1."""
+    return ", ".join(f"{name} {{}}" if name in templates else name for name in names)
 
 
 def print_module(node: ast.ModuleNode) -> str:
@@ -269,6 +350,8 @@ def print_module(node: ast.ModuleNode) -> str:
     header = node.name
     if node.oid is not None:
         header += " " + _oid(node.oid)
+    if node.iri is not None:
+        header += f' "{node.iri}"'
     lines.append(header)
     tags = f"{node.tag_default} TAGS "
     extend = "EXTENSIBILITY IMPLIED " if node.extensibility_implied else ""
@@ -276,16 +359,16 @@ def print_module(node: ast.ModuleNode) -> str:
     lines.append("")
 
     if node.exports is not None:
-        lines.append("EXPORTS " + ", ".join(node.exports) + ";")
+        lines.append(f"EXPORTS {_symbols(node.exports, node.exported_templates)};")
     elif node.imports:
         lines.append("EXPORTS ALL;")
     if node.imports:
         groups = []
         for group in node.imports:
             target = group.module + (f" {_oid(group.oid)}" if group.oid else "")
-            target += f" {group.defined_value}" if group.defined_value else ""
+            target += f" {_reference(group.defined_value)}" if group.defined_value else ""
             target += f" WITH {group.selection}" if group.selection else ""
-            groups.append(f"{', '.join(group.symbols)} FROM {target}")
+            groups.append(f"{_symbols(group.symbols, group.templates)} FROM {target}")
         lines.append("IMPORTS " + "\n    ".join(groups) + ";")
     if node.exports is not None or node.imports:
         lines.append("")

@@ -1,0 +1,78 @@
+{
+ "certificates": {
+  "license": "MPL-2.0 (Mozilla's certdata.txt as certifi bundles it): fetched by SHA-256, never vendored",
+  "member": "certifi-2026.11.20/certifi/cacert.pem",
+  "sha256": "af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e",
+  "url": "https://files.pythonhosted.org/packages/51/33/4cd27639502f010084bcef7a2036391dd637439901341ce1a530f36f6e51/certifi-2026.11.20.tar.gz"
+ },
+ "comparators": {
+  "asn1c": {
+   "commit": "2483a0168f2c6854f7cd59f39fd18fd9f19a8487",
+   "license": "BSD-2-Clause",
+   "repo": "https://github.com/mouse07410/asn1c"
+  },
+  "asn1scc": {
+   "host": "x86_64 Linux: the release's only binary, a self-contained .NET build",
+   "license": "GPL-2.0-or-later, with the ASN1SCC exception for its runtime libraries and the code it generates (LICENSE.txt at the release's tag): run beside BCIR, never vendored or linked into it",
+   "repo": "https://github.com/esa/asn1scc",
+   "sha256": "30fa931b5dafa3c4a4521ccc852194c126d246e009cc50fecabbb5c9676b8e65",
+   "url": "https://github.com/esa/asn1scc/releases/download/4.9.235.0/asn1scc-bin-4.9.235.0.tar.bz2",
+   "version": "4.9.235.0"
+  },
+  "capnproto": {
+   "commit": "b34ec28cceaf15b1082b74b50f03f770873c3636",
+   "license": "MIT",
+   "repo": "https://github.com/capnproto/capnproto"
+  },
+  "flatbuffers": {
+   "commit": "1c514626e83c20fffa8557e75641848e1e15cd5e",
+   "license": "Apache-2.0",
+   "repo": "https://github.com/google/flatbuffers"
+  },
+  "libtirpc": {
+   "license": "BSD-3-Clause",
+   "sha256": "bbd26a8f0df5690a62a47f6aa30f797f3ef8d02560d1bc449a83066b5a1d3508",
+   "url": "https://sourceforge.net/projects/libtirpc/files/libtirpc/1.3.6/libtirpc-1.3.6.tar.bz2/download"
+  },
+  "msgpack-c": {
+   "commit": "445880108a1d171f755ff6ac77e03fbebbb23729",
+   "license": "BSL-1.0",
+   "repo": "https://github.com/msgpack/msgpack-c"
+  },
+  "protobuf": {
+   "commit": "0ff1aa5eaf4fca1b1c1c6c857182328d02c475b3",
+   "license": "BSD-3-Clause",
+   "repo": "https://github.com/protocolbuffers/protobuf"
+  },
+  "rpcsvc-proto": {
+   "license": "BSD-3-Clause",
+   "sha256": "81c3aa27edb5d8a18ef027081ebb984234d5b5860c65bd99d4ac8f03145a558b",
+   "url": "https://github.com/thkukuk/rpcsvc-proto/releases/download/v1.4.4/rpcsvc-proto-1.4.4.tar.xz"
+  },
+  "simdjson": {
+   "commit": "e341c8b43861b43de29c48ab65f292d997096953",
+   "license": "Apache-2.0",
+   "repo": "https://github.com/simdjson/simdjson"
+  },
+  "tinycbor": {
+   "commit": "d393c16f3eb30d0c47e6f9d92db62272f0ec4dc7",
+   "license": "MIT",
+   "repo": "https://github.com/intel/tinycbor"
+  },
+  "yyjson": {
+   "commit": "6447536015f3d600f3d65323b10976103b337ca7",
+   "license": "MIT",
+   "repo": "https://github.com/ibireme/yyjson"
+  }
+ },
+ "documents": {
+  "commit": "4197c425e857f0ec38e89822fdd0bd9ea21f4daf",
+  "license": "none stated: each corpus is fetched by commit, held to its SHA-256 (bcir/compare/jsondocs.py) and never vendored",
+  "repo": "https://github.com/simdjson/simdjson-data"
+ },
+ "rsb": {
+  "commit": "c7420bc1bae55402cd4594602be20c585e9cecec",
+  "license": "MIT",
+  "repo": "https://github.com/djkoloski/rust_serialization_benchmark"
+ }
+}

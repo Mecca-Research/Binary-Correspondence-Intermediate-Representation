@@ -1,0 +1,99 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_pdv:test_each_is_the_sequence_its_clause_gives",
+  "bcir.tests.test_asn1_pdv:test_the_text_rails_write_the_type_their_standard_names",
+  "bcir.tests.test_asn1_pdv:test_the_name_is_the_types_under_any_tags",
+  "bcir.tests.test_asn1_pdv:test_a_rail_that_would_write_another_type_refuses_each_by_name",
+  "bcir.tests.test_asn1_pdv:test_an_external_says_what_its_data_value_is",
+  "bcir.tests.test_asn1_pdv:test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused",
+  "bcir.tests.test_asn1_pdv:test_a_component_list_on_any_other_type_says_nothing_about_its_encoding"
+ ],
+ "faults": [
+  {
+   "label": "PV-1 one of the three known by its universal tag",
+   "expects": "test_the_name_is_the_types_under_any_tags",
+   "path": "bcir/asn1/pdv.py",
+   "old": "            if kind.components is known.components:\n",
+   "new": "            if kind.components is known.components and kind.tags[-1:] == known.tags:\n"
+  },
+  {
+   "label": "PV-2 a module's own SEQUENCE taken for one",
+   "expects": "test_the_name_is_the_types_under_any_tags",
+   "path": "bcir/asn1/pdv.py",
+   "old": "            if kind.components is known.components:\n",
+   "new": "            if kind.components == known.components:\n"
+  },
+  {
+   "label": "PV-3 the removed descriptor's tag given to the data value",
+   "expects": "test_each_is_the_sequence_its_clause_gives",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    Component(\"data-value\", _OCTETS, tag=2),\n",
+   "new": "    Component(\"data-value\", _OCTETS, tag=1),\n"
+  },
+  {
+   "label": "PV-4 a CHARACTER STRING under EMBEDDED PDV's tag",
+   "expects": "test_each_is_the_sequence_its_clause_gives",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    Universal.CHARACTER_STRING,\n",
+   "new": "    Universal.EMBEDDED_PDV,\n"
+  },
+  {
+   "label": "PV-5 an EXTERNAL with no reference admitted",
+   "expects": "test_an_external_says_what_its_data_value_is",
+   "path": "bcir/asn1/pdv.py",
+   "old": "    if \"direct-reference\" in value or \"indirect-reference\" in value:\n",
+   "new": "    if True:\n"
+  },
+  {
+   "label": "PV-6 an EXTERNAL's octets under a constructed tag",
+   "expects": "test_each_is_the_sequence_its_clause_gives",
+   "path": "bcir/asn1/pdv.py",
+   "old": "                Component(\"octet-aligned\", _OCTETS, tag=1),\n",
+   "new": "                Component(\"octet-aligned\", _OCTETS, tag=1, explicit=True),\n"
+  },
+  {
+   "label": "PV-7 a constraint that fixes the identification dropped",
+   "expects": "test_what_the_notation_can_say_of_them_that_is_not_modelled_is_refused",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if identified in (\"EMBEDDED PDV\", \"CHARACTER STRING\") and any(\n",
+   "new": "        if identified is Ellipsis and any(\n"
+  },
+  {
+   "label": "PV-8 a component list kept on every type",
+   "expects": "test_a_component_list_on_any_other_type_says_nothing_about_its_encoding",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if real or not component_lists_only(c)\n",
+   "new": ""
+  },
+  {
+   "label": "PV-9 an EXTERNAL written in XER as the type of its octets",
+   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "path": "bcir/asn1/xer.py",
+   "old": "        refuse_pdv(kind, _OTHER_TYPE, (\"EXTERNAL\",))\n        return _components_value(",
+   "new": "        return _components_value("
+  },
+  {
+   "label": "PV-10 an EXTERNAL read in XER as the type of its octets",
+   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "path": "bcir/asn1/xer.py",
+   "old": "        refuse_pdv(kind, _OTHER_TYPE, (\"EXTERNAL\",))\n        return _decode_components(",
+   "new": "        return _decode_components("
+  },
+  {
+   "label": "PV-13 one of the three written in JER unread",
+   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "path": "bcir/asn1/jer.py",
+   "old": "        refuse_pdv(kind, _UNBUILT)\n        return _encode_components(",
+   "new": "        return _encode_components("
+  },
+  {
+   "label": "PV-14 one of the three read in JER unread",
+   "expects": "test_a_rail_that_would_write_another_type_refuses_each_by_name",
+   "path": "bcir/asn1/jer.py",
+   "old": "    refuse_pdv(kind, _UNBUILT)\n    if isinstance(kind, Primitive):\n",
+   "new": "    if isinstance(kind, Primitive):\n"
+  }
+ ]
+}

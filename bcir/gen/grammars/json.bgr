@@ -1,0 +1,69 @@
+// Migration rung M3 (docs/languages/BCIR_GENERATOR_ROADMAP.md, section 8): JSON text, RFC 8259.
+//
+// The input is octets and the automaton itself validates UTF-8 (RFC 3629 section 4's
+// well-formed sequences: no overlong form, no surrogate, nothing past U+10FFFF) inside
+// strings, where RFC 8259 section 8.1 requires UTF-8 and section 7 admits every scalar value
+// from U+0020 except the quotation mark and the reverse solidus. Outside strings only the
+// four white-space octets and the structural characters are admitted, so a byte-order mark
+// is a syntax error (section 8.1 permits refusing it).
+grammar Json version 1;
+
+encoding BYTE;
+start document;
+
+limits {
+    stack_depth = 1024;
+    token_bytes = 1048576;
+}
+
+lexer {
+    fragment HEX    = [0-9A-Fa-f];
+    fragment UTF8_2 = [\xc2-\xdf] [\x80-\xbf];
+    fragment UTF8_3 = "\xe0" [\xa0-\xbf] [\x80-\xbf]
+                    | [\xe1-\xec\xee\xef] [\x80-\xbf] [\x80-\xbf]
+                    | "\xed" [\x80-\x9f] [\x80-\xbf];
+    fragment UTF8_4 = "\xf0" [\x90-\xbf] [\x80-\xbf] [\x80-\xbf]
+                    | [\xf1-\xf3] [\x80-\xbf] [\x80-\xbf] [\x80-\xbf]
+                    | "\xf4" [\x80-\x8f] [\x80-\xbf] [\x80-\xbf];
+    fragment ESCAPE = "\\" ([\"\\/bfnrt] | "u" HEX{4});
+    fragment CHAR   = [\x20\x21\x23-\x5b\x5d-\x7f] | UTF8_2 | UTF8_3 | UTF8_4 | ESCAPE;
+
+    STRING   = "\"" CHAR* "\"";
+    NUMBER   = "-"? ("0" | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+\-]? [0-9]+)?;
+    TRUE     = "true";
+    FALSE    = "false";
+    NULL     = "null";
+    LBRACE   = "{";
+    RBRACE   = "}";
+    LBRACKET = "[";
+    RBRACKET = "]";
+    COLON    = ":";
+    COMMA    = ",";
+
+    skip WS = [ \t\n\r]+;
+}
+
+parser {
+    document : value                   => Document($1);
+    value    : object                  => $1
+             | array                   => $1
+             | STRING                  => String(span($1))
+             | NUMBER                  => Number(span($1))
+             | TRUE                    => True()
+             | FALSE                   => False()
+             | NULL                    => Null();
+    object   : LBRACE RBRACE           => Object()
+             | LBRACE members RBRACE   => $2;
+    members  : member                  => Object($1)
+             | members COMMA member    => append($1, $3);
+    member   : STRING COLON value      => Member(span($1), $3);
+    array    : LBRACKET RBRACKET       => Array()
+             | LBRACKET elements RBRACKET => $2;
+    elements : value                   => Array($1)
+             | elements COMMA value    => append($1, $3);
+}
+
+target {
+    strategy = lalr1;
+    backup = bounded;
+}

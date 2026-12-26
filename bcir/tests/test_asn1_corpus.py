@@ -26,6 +26,7 @@ import tempfile
 
 from bcir.frontends.asn1 import compile_module
 from bcir.frontends.asn1 import corpus as C
+from bcir.tests import asn1_lower_fixtures as lf
 
 
 def _refused(text: str) -> dict:
@@ -234,6 +235,73 @@ def test_a_source_is_held_to_its_length_digest_module_set_and_module_digests():
     )
 
 
+def _with_errata(source: dict, name: str, *errata: tuple[str, str]) -> dict:
+    """`source` whose module `name` quotes these errata, each (printed, corrected)."""
+    quoted = [
+        {"id": 7000 + k, "url": f"https://www.rfc-editor.org/errata/eid{7000 + k}"}
+        | {"printed": printed, "corrected": corrected}
+        for k, (printed, corrected) in enumerate(errata)
+    ]
+    modules = [dict(m, errata=quoted) if m["name"] == name else m for m in source["modules"]]
+    return dict(source, modules=modules)
+
+
+def test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses():
+    """The RFC Editor's verified errata of a module that is no ASN.1 as it is printed. The pin is
+    of the text as printed; the reader is given the text as corrected."""
+    source, data = _pinned_source(_RFC), _RFC.encode("utf-8")
+    plain = {m.name: m.text for m in C.extract_source(source, data)}
+    once = _with_errata(
+        source, "Test-Module", ("T ::= INTEGER", "T ::= REAL"), ("T ::= REAL", "U ::= REAL")
+    )
+    read = {m.name: m.text for m in C.extract_source(once, data)}
+    assert read["Test-Module"] == plain["Test-Module"].replace("T ::= INTEGER", "U ::= REAL")
+    assert read["Twice"] == plain["Twice"]  # an erratum is of the module that quotes it
+    for printed in ("T ::= BOOLEAN", " ::="):  # nowhere, and in more places than one
+        count = plain["Test-Module"].count(printed)
+        assert count != 1  # the test's own premise
+        wrong = _with_errata(source, "Test-Module", (printed, "x"))
+        _expect_corpus_error(
+            lambda wrong=wrong: C.extract_source(wrong, data),
+            "rfc9999/Test-Module: what erratum 7000 corrects",
+            f"is printed {count} times, not once",
+        )
+
+
+def test_the_corpus_quotes_only_errata_that_make_a_module_readable():
+    """What the manifest says of its errata: each names its page, changes the text, and stands on a
+    module that is refused without it, which the census therefore could not hold otherwise."""
+    quoting = {
+        (source["id"], entry["name"]): entry
+        for source in C.load_manifest()["sources"]
+        for entry in source["modules"]
+        if "errata" in entry
+    }
+    assert quoting
+    for entry in quoting.values():
+        for erratum in entry["errata"]:
+            assert sorted(erratum) == ["corrected", "id", "printed", "url"], erratum
+            assert erratum["url"] == f"https://www.rfc-editor.org/errata/eid{erratum['id']}"
+            assert erratum["printed"] != erratum["corrected"]
+    order = [s["id"] for s in C.load_manifest()["sources"]]
+    vendored = C.load_vendored()
+    checked = 0
+    for key, entry in quoting.items():
+        if "file" not in entry:
+            continue  # a fetched source: the census of `--sources` holds it
+        path = os.path.join(C.CORPUS_DIR, key[0], entry["file"])
+        with open(path, encoding="utf-8") as fh:
+            printed = C.Module(*key, fh.read())
+        corrected = next(m for m in vendored if (m.source, m.name) == key)
+        assert corrected.text != printed.text
+        as_printed = [printed if m is corrected else m for m in vendored]
+        name = "/".join(key)
+        assert C.census(vendored, order)[name]["status"] == "compiled", name
+        assert C.census(as_printed, order)[name]["status"] == "refused", name
+        checked += 1
+    assert checked >= 2
+
+
 # --- the census --------------------------------------------------------------------------------------------------
 
 
@@ -298,10 +366,6 @@ _WITNESSES = (
     (
         "TAGS without a tag default (a source defect)",
         "W\nDEFINITIONS TAGS ::=\nBEGIN\n  T ::= INTEGER\nEND\n",
-    ),
-    (
-        "a component's comma inside its comment (a source defect)",
-        "W DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE {\n    version INTEGER -- version is v2,\n    holder BOOLEAN }\nEND\n",
     ),
     (
         "a comment wrapped onto a line without its -- (a source defect)",
@@ -411,6 +475,41 @@ def test_modules_that_import_one_another_are_lowered_together():
         assert rows[key]["stage"] == "import" and "(s/B)" in rows[key]["message"], rows
 
 
+def test_a_class_field_type_resolves_where_the_class_is_written():
+    """X.681 9.5: a value field's declared type is a reference in the class's own module. Contents imports IES and
+    Container but neither Id, Crit nor Pick: its objects' `ID 1`, `CRIT reject` and `PICK a : 4` are read against
+    them as Containers resolves them, `IES.&id` written in Contents is Id's INTEGER (0..65535), `IES.&pick` is
+    Pick's CHOICE -- so AUTOMATIC TAGS make its tag explicit (X.680 31.2.7) -- and a field type named nowhere is
+    still refused."""
+    rows = C.census([C.Module("s", n, t) for n, t in lf.CLASS_HOME_MODULES])
+    assert all(r["status"] == "compiled" for r in rows.values()), rows
+    lowered = {}
+    C.census([C.Module("s", n, t) for n, t in lf.CLASS_HOME_MODULES], lowered_out=lowered)
+    probe = lowered["s/Contents"].types["Probe"]
+    ident, pick = probe.components
+    assert (ident.type.constraint.lower, ident.type.constraint.upper) == (0, 65535), ident.type
+    assert pick.explicit and pick.type.alternatives[0].name == "a", pick
+    column = lowered["s/Contents"].types["Setup"].components[0].type.element.components[1].type
+    assert column.table_values == (0, 1) and column.enumeration[2] == ("notify", 2), (
+        column
+    )  # CRIT read as Crit
+    broken = [
+        (n, t.replace("Crit ::= ENUMERATED", "Crit2 ::= ENUMERATED"))
+        for n, t in lf.CLASS_HOME_MODULES
+    ]
+    rows = C.census([C.Module("s", n, t) for n, t in broken])
+    # a class is held to X.681 in the module it is written in, whether that module uses it or not
+    want = "module Containers: type 'Crit' is imported from Common, which does not offer it"
+    assert rows["s/Containers"]["message"] == want, rows
+    assert rows["s/Contents"]["message"] == "imports Containers (s/Containers), which is refused"
+    # a field type read before it is built is read where the class is written too: Containers'
+    # CHOICE, not Contents' own INTEGER `Pick`, so A's tag on B is EXPLICIT
+    lowered = {}
+    rows = C.census([C.Module("s", n, t) for n, t in lf.CLASS_HOME_CYCLE], lowered_out=lowered)
+    assert all(r["status"] == "compiled" for r in rows.values()), rows
+    assert lowered["s/Contents"].types["A"].components[0].explicit
+
+
 def test_an_import_with_an_object_identifier_finds_its_module_by_it():
     lib = "Lib-2009 { 1 2 3 } DEFINITIONS ::= BEGIN T ::= INTEGER END\n"
     user = "U DEFINITIONS ::= BEGIN IMPORTS T FROM Lib { 1 2 3 }; V ::= SEQUENCE { t T } END\n"
@@ -436,6 +535,7 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
     base = (
         "A ::= SEQUENCE { a [1] INTEGER, b BOOLEAN OPTIONAL, c SEQUENCE { z INTEGER } OPTIONAL,"
         " d INTEGER DEFAULT 3, ... }\nE ::= ENUMERATED { x(0), y(1) }\nL ::= SEQUENCE OF A"
+        "\nO ::= OCTET STRING (CONTAINING INTEGER)"
     )
     variants = (
         base.replace("z INTEGER", "z BOOLEAN"),  # an inline type is in the inventory in full
@@ -447,7 +547,11 @@ def test_the_inventory_digest_separates_what_differs_and_ignores_order():
         base.replace(", ... }", " }"),
         base.replace("y(1)", "y(2)"),
         base.replace("SEQUENCE OF A", "SEQUENCE OF E"),
-        base.replace("b BOOLEAN", "c BOOLEAN"),
+        base.replace("b BOOLEAN", "e BOOLEAN"),
+        # X.682 11: a contents constraint is no subtype constraint, and was in no inventory at all
+        base.replace("CONTAINING INTEGER", "CONTAINING BOOLEAN"),
+        base.replace(" (CONTAINING INTEGER)", ""),
+        base.replace("INTEGER)", "INTEGER ENCODED BY { 2 1 2 1 })"),
     )
     reference = _digest(base)
     assert _digest(base) == reference  # stable

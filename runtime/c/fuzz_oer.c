@@ -40,8 +40,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     int64_t signed_value = 0;
     size_t stop = 0;
     (void)bcir_oer_length(buffer, len, at, &value, &stop, &canonical, &diag);
-    (void)bcir_oer_preamble(buffer, len, at, len ? (buffer[0] % 70u) : 0u, &value, &stop,
-                            &canonical, &diag);
+    (void)bcir_oer_preamble(buffer, len, at, len ? (buffer[0] % 70u) : 0u, &value, &stop, &diag);
     (void)bcir_oer_integer(buffer, len, at, 0, 1, &signed_value, &stop, &diag);
     (void)bcir_oer_integer(buffer, len, at, len ? (1u << (buffer[len - 1] % 4u)) : 1u,
                            len ? (buffer[0] & 1) : 0, &signed_value, &stop, &diag);

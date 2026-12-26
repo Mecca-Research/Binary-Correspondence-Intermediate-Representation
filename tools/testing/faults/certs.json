@@ -1,0 +1,130 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_cgen:test_a_wide_integer_is_the_oracles_on_every_rule",
+  "bcir.tests.test_compare:test_the_certificate_bundle_reads_strictly_and_the_harness_pins_it",
+  "bcir.tests.test_compare:test_the_certificate_drivers_reach_the_references_fold_and_verdicts"
+ ],
+ "faults": [
+  {
+   "label": "WI-1 a wide INTEGER kept a 64-bit integer",
+   "old": "            if constraint is None and self.wide:  # no bound: its octets, however many",
+   "new": "            if False:",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "WI-2 COER writing a non-minimal wide INTEGER",
+   "old": "                f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\\n\"\n                f\"  st = P_oer_put_len(w, {lv}.n);",
+   "new": "                f\"  st = P_oer_put_len(w, {lv}.n);",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "WI-3 COER reading a non-minimal wide INTEGER",
+   "old": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n                f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\\n\"",
+   "new": "                f\"  P_HAVE(r, {lv}.n);\\n  {lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "WI-4 PER writing a non-minimal wide INTEGER",
+   "old": "            return f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\\n\" + self._octets_put(\n                lv\n            )\n",
+   "new": "            return self._octets_put(lv)\n",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "WI-5 PER reading a non-minimal wide INTEGER",
+   "old": "                self._octets_get(f\"{lv}.p\", f\"{lv}.n\")\n                + f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_MALFORMED;\\n\"\n",
+   "new": "                self._octets_get(f\"{lv}.p\", f\"{lv}.n\")\n",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "WI-6 DER reading a non-minimal wide INTEGER",
+   "old": "        f\"  if ({cur}.constructed || !P_int_minimal({cur}.content, {cur}.content_len)) \"",
+   "new": "        f\"  if ({cur}.constructed) \"",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen_der.py"
+  },
+  {
+   "label": "WI-7 DER writing a non-minimal wide INTEGER",
+   "old": "                f\"  if (!P_int_minimal({lv}.p, {lv}.n)) return P_E_VALUE;\\n\"\n                f\"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\\n\" + done",
+   "new": "                f\"  st = P_der_bytes(w, {lit}, {n}u, {lv}.p, {lv}.n);\\n\" + done",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen_der.py"
+  },
+  {
+   "label": "WI-8 the one minimality predicate accepting a redundant octet",
+   "old": "  return !((p[0] == 0x00u && (p[1] & 0x80u) == 0u) || (p[0] == 0xFFu && (p[1] & 0x80u) != 0u));",
+   "new": "  return 1;",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "WI-9 a wide INTEGER's value written unsigned",
+   "old": "    if k.kind == \"bigint\":\n        return int(value).to_bytes(\n            max(1, (int(value) + (int(value) < 0)).bit_length() // 8 + 1), \"big\", signed=True\n        )",
+   "new": "    if k.kind == \"bigint\":\n        return abs(int(value)).to_bytes(abs(int(value)).bit_length() // 8 + 1, \"big\")",
+   "expects": "test_a_wide_integer_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "CE-1 BCIR's driver skipping the two algorithms' equality",
+   "old": "    if (!same) v = 0;",
+   "new": "    if (0) v = 0;",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "bcir/compare/certs.py"
+  },
+  {
+   "label": "CE-2 the signed part taken with the outer header",
+   "old": "  *tbs = der + head;\n  *tn = ihead + ilen;",
+   "new": "  *tbs = der;\n  *tn = head + ihead + ilen;",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "tools/compare/cert_check.h"
+  },
+  {
+   "label": "CE-3 UTCTime's century turned",
+   "old": "    *v += (yy >= 50u ? 1900u : 2000u) * 10000000000ULL;",
+   "new": "    *v += (yy >= 50u ? 2000u : 1900u) * 10000000000ULL;",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "tools/compare/cert_check.h"
+  },
+  {
+   "label": "CE-4 OpenSSL's names folded without their RDN",
+   "old": "    h = dr_fold(h, (uint64_t)X509_NAME_ENTRY_set(ne));\n",
+   "new": "",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "bcir/compare/certs.py"
+  },
+  {
+   "label": "CE-5 the reference's UTCTime century turned",
+   "old": "        digits = str(1900 + year if year >= 50 else 2000 + year) + digits[2:]",
+   "new": "        digits = str(2000 + year) + digits[2:]",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "bcir/compare/certs.py"
+  },
+  {
+   "label": "CE-6 a bundle block read as lenient base64",
+   "old": "            out.append(base64.b64decode(\"\".join(block.split()), validate=True))",
+   "new": "            out.append(base64.b64decode(\"\".join(block.split())))",
+   "expects": "test_the_certificate_bundle_reads_strictly_and_the_harness_pins_it",
+   "path": "bcir/compare/certs.py"
+  },
+  {
+   "label": "CE-7 a multi-octet length's octets misread",
+   "old": "    for (i = 0; i < k; i++) v = (v << 8) | p[2u + i];",
+   "new": "    for (i = 0; i < k; i++) v = (v << 8) | p[1u + i];",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "tools/compare/cert_check.h"
+  },
+  {
+   "label": "CE-8 the reference's fold leaving the extensions out",
+   "old": "    for ext in extensions:\n        h = _fold_bytes(h, _oid(ext[\"extnID\"]))",
+   "new": "    for ext in extensions[:0]:\n        h = _fold_bytes(h, _oid(ext[\"extnID\"]))",
+   "expects": "test_the_certificate_drivers_reach_the_references_fold_and_verdicts",
+   "path": "bcir/compare/certs.py"
+  }
+ ]
+}

@@ -113,12 +113,16 @@ def pin(directory: str, root: str) -> dict:
                 )
             source["year"] = int(_YEAR.search(text).group(1))
         header = C.vendored_header(source) if source.get("vendored") else ""
+        errata = {m["name"]: m["errata"] for m in source["modules"] if "errata" in m}
         modules = []
         for name, body in C.extract_rfc_modules(text):
             body = header + body
             entry = {"name": name, "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
             if source.get("vendored"):
                 entry["file"] = f"{name}.asn1"
+            if name in errata:
+                entry["errata"] = errata[name]
+            C.corrected(body, entry, f"{source['id']}/{name}")  # each still finds what it corrects
             modules.append(entry)
         source["modules"] = modules
         if source.get("vendored"):

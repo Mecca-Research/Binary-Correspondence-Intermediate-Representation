@@ -27,7 +27,7 @@
   "bcir.tests.test_asn1_if2:test_a_variable_type_value_field_keeps_its_type_field",
   "bcir.tests.test_asn1_if2:test_an_extensible_enumeration_prints_its_additions",
   "bcir.tests.test_asn1_if2:test_any_names_a_type_where_a_class_would_be_read",
-  "bcir.tests.test_asn1_if2:test_min_or_max_alone_is_no_constraint",
+  "bcir.tests.test_asn1_if2:test_min_or_max_alone_is_refused",
   "bcir.tests.test_asn1_if2:test_red_a_with_syntax_list_is_braced",
   "bcir.tests.test_asn1_if2:test_the_lexer_takes_only_x680_digits_and_letters",
   "bcir.tests.test_asn1_if2:test_a_set_spec_element_outside_the_model_ends_at_its_brace",
@@ -51,65 +51,65 @@
   {
    "label": "I2-2 a class alias copies no fields",
    "expects": "test_a_class_alias_of_type_identifier_is_the_class_written_out",
-   "path": "bcir/frontends/asn1/parser.py",
-   "old": "            seen.fields if seen else (),\n",
-   "new": "            (),\n"
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return None if target is None else replace(target, name=name)\n",
+   "new": "        return None if target is None else replace(target, name=name, fields={})\n"
   },
   {
    "label": "I2-3 an alias of an imported class is not resolved",
    "expects": "test_an_alias_of_an_imported_class_is_resolved_where_it_is_lowered",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if found is not None and found.alias is not None and not found.fields:\n",
-   "new": "        if found is not None and found.alias is None and not found.fields:\n"
+   "old": "            target = self._class(other, via)\n",
+   "new": "            target = other in self.classes and self._class(other, via) or None\n"
   },
   {
    "label": "I2-4 INSTANCE OF's value is not tagged [0]",
    "expects": "test_instance_of_is_its_annex_c_sequence",
-   "path": "bcir/frontends/asn1/parser.py",
-   "old": "                            0,\n",
-   "new": "                            1,\n"
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                ast.ComponentNode(\"value\", ast.Tagged(\"\", 0, held, \"EXPLICIT\")),\n",
+   "new": "                ast.ComponentNode(\"value\", ast.Tagged(\"\", 1, held, \"EXPLICIT\")),\n"
   },
   {
-   "label": "I2-5 INSTANCE OF's value selects by the outermost type-id",
+   "label": "I2-5 INSTANCE OF's value selects by nothing",
    "expects": "test_instance_of_is_its_annex_c_sequence",
-   "path": "bcir/frontends/asn1/parser.py",
-   "old": "            value_table = replace(id_table, at_notations=(\"@.type-id\",))\n",
-   "new": "            value_table = replace(id_table, at_notations=(\"@type-id\",))\n"
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        chosen = node.table and replace(node.table, at_notations=(\"@.type-id\",))\n",
+   "new": "        chosen = node.table\n"
   },
   {
    "label": "I2-6 an object set field is read as a type field",
    "expects": "test_every_fieldspec_kind_and_nested_optional_groups",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                    kind = \"object-set\" if upper else \"object\"\n",
-   "new": "                    kind = \"type\" if upper else \"object\"\n"
+   "old": "            kind = \"object-set\" if a_set else \"object\"\n",
+   "new": "            kind = \"type\" if a_set else \"object\"\n"
   },
   {
    "label": "I2-7 an optional group is present whatever the object says",
    "expects": "test_every_fieldspec_kind_and_nested_optional_groups",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                    and (first.startswith(\"&\") or first == \"[\" or self.current.text == first)\n",
-   "new": "                    and (first.startswith(\"&\") or first == \"[\" or True)\n"
+   "old": "                if self._begins(fields, item, rest):\n",
+   "new": "                if True:\n"
   },
   {
    "label": "I2-8 an object (set) setting becomes a column of the table",
    "expects": "test_every_fieldspec_kind_and_nested_optional_groups",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                continue  # an object, object set or value set: no column of the table (X.682 10)\n",
-   "new": "                pass  # an object, object set or value set: no column of the table (X.682 10)\n"
+   "old": "                if f.governor is None:\n                    obj.row[f.name] = cell\n",
+   "new": "                obj.row[f.name] = cell\n"
   },
   {
    "label": "I2-9 `]]` in a WITH SYNTAX stays one token",
    "expects": "test_red_a_with_syntax_whose_groups_do_not_balance_is_refused",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                syntax.extend(list(text) if text in (\"[[\", \"]]\") else [text])\n",
-   "new": "                syntax.extend(list(text) if text in () else [text])\n"
+   "old": "                for mark in token.text:\n",
+   "new": "                for mark in (token.text,):\n"
   },
   {
    "label": "I2-10 an unbalanced WITH SYNTAX is believed",
    "expects": "test_red_a_with_syntax_whose_groups_do_not_balance_is_refused",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "            if depth != 0:\n",
-   "new": "            if depth < -99:\n"
+   "old": "        if len(held) > 1:\n            raise self.error(\"the WITH SYNTAX",
+   "new": "        if len(held) > 99:\n            raise self.error(\"the WITH SYNTAX"
   },
   {
    "label": "I2-11 a SEQUENCE value may skip a mandatory component",
@@ -136,71 +136,71 @@
    "label": "I2-14 a value from an object stops at the first field",
    "expects": "test_sequence_choice_open_type_and_object_values",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if index == len(node.fields) - 1:\n",
-   "new": "            if index == 0:\n"
+   "old": "        objects, extensible = _linked(held, node.fields[:-1])\n",
+   "new": "        objects, extensible = _linked(held, ())\n"
   },
   {
    "label": "I2-15 a named bit list keeps no length",
    "expects": "test_named_bits_named_numbers_and_defined_object_identifier_components",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        return BitString(bytes(octets), len(octets) * 8 - length)\n",
+   "old": "        return self._settled(built, BitString(bytes(octets), len(octets) * 8 - length), label)\n",
    "new": "        return BitString(bytes(octets), 0)\n"
   },
   {
    "label": "I2-16 an INTEGER's named numbers are not read in its own constraint",
    "expects": "test_named_bits_named_numbers_and_defined_object_identifier_components",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        prefixes = [\".\".join(parts[:n]) for n in range(len(parts), 1, -1)]\n",
-   "new": "        prefixes = [\".\".join(parts[:n]) for n in range(0)]\n"
+   "old": "    return dict(built.enum_items() + built.numbers).get(name)\n",
+   "new": "    return dict(built.enum_items()).get(name)\n"
   },
   {
    "label": "I2-17 an object identifier component that names a value is refused",
    "expects": "test_named_bits_named_numbers_and_defined_object_identifier_components",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                defined = self._defined_value(arc.name)\n",
-   "new": "                defined = _MISSING\n"
+   "old": "                found = None if definitive else self._value_named(name)\n",
+   "new": "                found = None\n"
   },
   {
    "label": "I2-18 COMPONENTS OF brings the extension additions too",
    "expects": "test_components_of_is_the_extension_root_of_the_type_it_names",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                elif markers != 1 and isinstance(item, (ast.ComponentNode, ast.ComponentsOf)):\n",
-   "new": "                elif isinstance(item, (ast.ComponentNode, ast.ComponentsOf)):\n"
+   "old": "            root = tuple(_root(body.node.components))\n",
+   "new": "            root = tuple(body.node.components)\n"
   },
   {
    "label": "I2-19 automatic tagging is decided after COMPONENTS OF",
    "expects": "test_red_components_of_refusals",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if automatic and _peel_tag(item.type)[1] is not None:\n",
-   "new": "                if False and _peel_tag(item.type)[1] is not None:\n"
+   "old": "        automatic = self._automatic_tags(nodes, label, of)\n        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n",
+   "new": "        if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n            nodes = self._components_of(nodes, of, label, self._shared.inside)\n        automatic = self._automatic_tags(nodes, label, of)\n"
   },
   {
    "label": "I2-20 COMPONENTS OF accepts a SET in a SEQUENCE",
    "expects": "test_red_components_of_refusals",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if not isinstance(body, of):\n",
-   "new": "            if body is None:\n"
+   "old": "            if not isinstance(body.node, of):\n",
+   "new": "            if body.node is None:\n"
   },
   {
    "label": "I2-21 a component another module wrote takes this module's TagDefault",
    "expects": "test_components_of_a_type_another_module_wrote",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                if owner is not self and isinstance(item, ast.ComponentNode):\n",
-   "new": "                if False and isinstance(item, ast.ComponentNode):\n"
+   "old": "                if isinstance(item, ast.IncludedComponent) and owner is not self:\n",
+   "new": "                if False and isinstance(item, ast.IncludedComponent):\n"
   },
   {
    "label": "I2-22 a selection type drops the alternative's tag",
    "expects": "test_selection_types_are_the_alternative_as_written",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                return owner._type(item.type, f\"{label} ({node.name} < {name})\")\n",
-   "new": "                return owner._type(_peel_tag(item.type)[0], f\"{label} ({node.name} < {name})\")\n"
+   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", _in_a_choice(item, body))\n",
+   "new": "            return body.owner._type(_peel_tag(item.type)[0], f\"{label} ({chosen})\", _in_a_choice(item, body))\n"
   },
   {
    "label": "I2-23 an identifier after FROM M is always a symbol",
    "expects": "test_imports_with_a_defined_value_and_a_selection_option",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                elif self.current.kind == \"identifier\" and not (\n",
-   "new": "                elif False and not (\n"
+   "old": "                elif self._external_value() or not (\n                    self.current.kind != \"identifier\"\n",
+   "new": "                elif False and not (\n                    self.current.kind != \"identifier\"\n"
   },
   {
    "label": "I2-24 WITH SUCCESSORS is not recorded",
@@ -220,22 +220,22 @@
    "label": "I2-26 a re-exported type is not followed",
    "expects": "test_mutual_imports_re_exports_and_cross_module_dummy_governors",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                return _exported_type(source, name, via + (id(module),))\n",
-   "new": "                return None\n"
+   "old": "    return _exported_type(\n        (getattr(module, \"imports\", None) or {}).get(sources[0]), name, via + (id(module),)\n    )\n",
+   "new": "    return None\n"
   },
   {
    "label": "I2-27 a dummy governor stays the dummy across modules",
    "expects": "test_mutual_imports_re_exports_and_cross_module_dummy_governors",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                and governor.name in written\n",
-   "new": "                and governor.name in ()\n"
+   "old": "                bound[dummy] = owner._adopt(kind, lowered)\n",
+   "new": "                pass\n"
   },
   {
    "label": "I2-28 the printer drops an object set field's class",
    "expects": "test_every_fieldspec_kind_and_nested_optional_groups",
    "path": "bcir/frontends/asn1/printer.py",
-   "old": "        if field.governor is not None:  # an object or object set field (X.681 9.10, 9.11)\n",
-   "new": "        if False:  # an object or object set field (X.681 9.10, 9.11)\n"
+   "old": "        if field.governor is not None:  # an object or object set field (X.681 9.11, 9.12)\n",
+   "new": "        if False:  # an object or object set field (X.681 9.11, 9.12)\n"
   },
   {
    "label": "I2-29 the printer prints one IMPORTS per group",
@@ -276,8 +276,8 @@
    "label": "I2-34 a part that binds loosely unparenthesized",
    "expects": "test_a_set_spec_part_keeps_the_parentheses_that_bind_it",
    "path": "bcir/asn1/constraints.py",
-   "old": "    if isinstance(constraint, keep):\n        return text\n",
-   "new": ""
+   "old": "    if isinstance(constraint, keep) or (isinstance(constraint, Except) and constraint.base is None):\n",
+   "new": "    if isinstance(constraint, Except) and constraint.base is None:\n"
   },
   {
    "label": "I2-35 an intersection's union part unparenthesized",
@@ -290,7 +290,7 @@
    "label": "I2-36 an enumeration's additions dropped in print",
    "expects": "test_an_extensible_enumeration_prints_its_additions",
    "path": "bcir/frontends/asn1/printer.py",
-   "old": "        parts.extend(f\"{n.name}({n.number})\" for n in additions)\n",
+   "old": "        parts.extend(map(_named_number, additions))\n",
    "new": ""
   },
   {
@@ -304,22 +304,22 @@
    "label": "I2-38 a BIT STRING value's length its octets'",
    "expects": "test_a_bstring_is_left_aligned_and_keeps_its_length",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                return BitString(node.data, len(node.data) * 8 - node.bits)",
-   "new": "                return node.data"
+   "old": "                bits = BitString(node.data, len(node.data) * 8 - node.bits)\n",
+   "new": "                bits = BitString(node.data, 0)\n"
   },
   {
    "label": "I2-39 MIN alone a value",
-   "expects": "test_min_or_max_alone_is_no_constraint",
+   "expects": "test_min_or_max_alone_is_refused",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "            if lower_open or low is None:  # `v <` with no range, or MIN alone, is no form",
-   "new": "            if lower_open:"
+   "old": "            if lower_open or low is None:\n                raise self.error(_ONLY_IN_A_RANGE)\n            if self.at_punct(\":\"):",
+   "new": "            if lower_open:\n                raise self.error(_ONLY_IN_A_RANGE)\n            if self.at_punct(\":\"):"
   },
   {
    "label": "I2-40 a tagged type no open type's",
    "expects": "test_a_value_of_an_open_type_may_name_a_tagged_type",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "            or self.at_punct(\"[\")\n        ):",
-   "new": "        ):"
+   "old": "                or self.at_punct(\"[\")\n            )\n        ):\n",
+   "new": "            )\n        ):\n"
   },
   {
    "label": "I2-41 an absent brace list printed {}",
@@ -339,21 +339,21 @@
    "label": "I2-43 the syntax list unbraced",
    "expects": "test_red_a_with_syntax_list_is_braced",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "            if not self.at_punct(\"{\"):\n                # X.681 10.1: the SyntaxList is braced. Read from another token, the list took\n                # that token for its `{` and kept the real one, and printed unbalanced.\n                self.expect_punct(\"{\")\n",
-   "new": ""
+   "old": "        opening = self.expect_punct(\"{\")\n        items: list[str] = []\n",
+   "new": "        opening = self.current\n        items: list[str] = []\n"
   },
   {
    "label": "I2-44 a variable-type field's type field not kept",
    "expects": "test_a_variable_type_value_field_keeps_its_type_field",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "                    type_field = self.take().text",
-   "new": "                    self.take()"
+   "old": "            type_field = self.take().text\n",
+   "new": "            type_field = \"&Other\" if self.take() else None\n"
   },
   {
    "label": "I2-45 a variable-type field's type field not printed",
    "expects": "test_a_variable_type_value_field_keeps_its_type_field",
    "path": "bcir/frontends/asn1/printer.py",
-   "old": "        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.9)\n            piece += f\" {field.type_field}\"\n",
+   "old": "        elif field.type_field is not None:  # a variable-type value (set) field (X.681 9.8, 9.10)\n            piece += f\" {field.type_field}\"\n",
    "new": ""
   },
   {
@@ -367,71 +367,71 @@
    "label": "I2-47 a value range bounded by a string outside FROM taken",
    "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
    "path": "bcir/asn1/constraints.py",
-   "old": "    misplaced = _misplaced_range(constraint)\n",
-   "new": "    misplaced = None\n"
+   "old": "            elif isinstance(end, bool) or not isinstance(end, (int, float, Decimal)):\n                return (\n                    f\"bounds a value range by",
+   "new": "            elif False:\n                return (\n                    f\"bounds a value range by"
   },
   {
    "label": "I2-48 a permitted alphabet's character range refused",
    "expects": "test_a_value_range_bounds_an_integer_type_or_a_permitted_alphabet",
    "path": "bcir/asn1/constraints.py",
-   "old": "        if not alphabet:\n            for end in",
-   "new": "        if True:\n            for end in"
+   "old": "            if context == \"alphabet\":\n                if not (isinstance(end, str) and len(end) == 1):\n",
+   "new": "            if False:\n                if not (isinstance(end, str) and len(end) == 1):\n"
   },
   {
    "label": "I2-49 an object identifier component taking any value",
    "expects": "test_an_object_identifier_component_names_an_object_identifier_value",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "                    if not isinstance(defined, (Oid, RelativeOid)):",
-   "new": "                    if False:"
+   "old": "            elif isinstance(defined, Oid) and not (relative or at):\n",
+   "new": "            elif not (relative or at):\n"
   },
   {
    "label": "I2-50 a dummy governed by itself followed",
    "expects": "test_a_dummy_governed_by_itself_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if key in self._classifying:",
-   "new": "            if False:"
+   "old": "                if other == dummy:\n",
+   "new": "                if False:\n"
   },
   {
    "label": "I2-51 COMPONENTS OF's expansions not marked while lowered",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        self._including.extend(included)\n",
-   "new": ""
+   "old": "                with self._reading(getattr(member, \"inside\", self._shared.inside)):\n",
+   "new": "                with self._reading(self._shared.inside):\n"
   },
   {
    "label": "I2-52 COMPONENTS OF's marks kept across a named type",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        # a named type: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it\n        including, self._including = self._including, []\n",
-   "new": "        # a named type: its recursion is a Reference, so no COMPONENTS OF expansion is open inside it\n        including = self._including\n"
+   "old": "            with self._reading(_NOWHERE):\n",
+   "new": "            with self._reading(self._shared.inside):\n"
   },
   {
    "label": "I2-53 an inclusion keyed by the name, not the body",
    "expects": "test_components_of_a_type_inside_its_own_component_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            key = (id(owner), id(body))  # the body, not the name: two inline types are two types",
-   "new": "            key = (id(owner), name)  # the body, not the name: two inline types are two types"
+   "old": "        step = (id(body.owner), id(held))\n",
+   "new": "        step = (id(body.owner), body.name)\n"
   },
   {
    "label": "I2-54 a selection type selecting itself followed",
    "expects": "test_a_selection_type_that_selects_itself_is_refused",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        if key in self._selecting:",
-   "new": "        if False:"
+   "old": "            self._step(inside, body, item, f\"{label}: {chosen} selects itself (X.680 30)\")\n",
+   "new": "            inside\n"
   },
   {
    "label": "I2-55 a reference to itself followed",
    "expects": "test_a_reference_that_names_only_itself_is_refused_where_its_body_is_read",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if key in seen:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only",
-   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: {name} is defined only"
+   "old": "        if step in seen:\n            raise Asn1SemanticError(\n                f\"{label}: {name} is defined only",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{label}: {name} is defined only"
   },
   {
    "label": "I2-56 an unsatisfiable constraint met while lowering a crash",
    "expects": "test_a_schema_refusal_met_while_lowering_is_the_modules",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "        _refusing(lambda: require_satisfiable(combined, label))",
-   "new": "        require_satisfiable(combined, label)"
+   "old": "        _refusing(lambda: require_satisfiable(combined, label, characters))\n",
+   "new": "        require_satisfiable(combined, label, characters)\n"
   },
   {
    "label": "I2-57 a CHOICE of shared tags met while lowering a crash",
@@ -441,11 +441,11 @@
    "new": "            built = Choice(alts, label, ext)"
   },
   {
-   "label": "I2-58 a value set the model cannot narrow left unnarrowed",
+   "label": "I2-58 a value set written for another module's template dropped",
    "expects": "test_a_value_set_actual_the_model_cannot_narrow_reads_alike_in_either_module",
    "path": "bcir/frontends/asn1/lower.py",
-   "old": "            if element is None:  # as `_binding`: the model cannot narrow it\n                element = _constraints.ValueRange(None, None)\n",
-   "new": ""
+   "old": "            element = self._held_set(actual, owner._governor_type(governor, where), where, dummy)\n            key =",
+   "new": "            element = _constraints.ValueRange(None, None)\n            key ="
   }
  ]
 }

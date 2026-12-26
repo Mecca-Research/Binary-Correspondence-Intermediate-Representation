@@ -1,0 +1,336 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_protobuf:test_ci_builds_the_pinned_runner_and_requires_both_gates",
+  "bcir.tests.test_protobuf:test_each_scalar_type_is_written_as_the_encoding_guide_says",
+  "bcir.tests.test_protobuf:test_messageset_items_and_extensions",
+  "bcir.tests.test_protobuf:test_names_resolve_from_the_innermost_scope_outward",
+  "bcir.tests.test_protobuf:test_round_trips_and_the_decoder_is_total_on_mutations",
+  "bcir.tests.test_protobuf:test_si03_enums_open_and_closed",
+  "bcir.tests.test_protobuf:test_si03_oneof_merging_and_maps",
+  "bcir.tests.test_protobuf:test_si03_presence_and_defaults",
+  "bcir.tests.test_protobuf:test_si03_unknown_fields_wire_types_and_packing",
+  "bcir.tests.test_protobuf:test_the_conformance_suite_passes_over_the_declared_subset",
+  "bcir.tests.test_protobuf:test_the_encoding_guides_examples",
+  "bcir.tests.test_protobuf:test_the_language_refuses_what_the_specifications_refuse",
+  "bcir.tests.test_protobuf:test_the_reference_varint_rules"
+ ],
+ "faults": [
+  {
+   "label": "PB-L1 field number 0 admitted",
+   "old": "        if not 1 <= f.number <= MAX_FIELD:\n",
+   "new": "        if not 0 <= f.number <= MAX_FIELD:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L2 19000..19999 admitted",
+   "old": "        if _RESERVED_LO <= f.number <= _RESERVED_HI:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L3 a field number used twice",
+   "old": "            if f.number in m.fields:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L4 a reserved number used",
+   "old": "f\"{scope.file}:{f.line}: field {f.name} = {f.number} is reserved in {full}\"",
+   "new": "f\"{scope.file}:{f.line}: field {f.name} = {f.number} is reserved in {full}\" if False else None",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L5 a float map key",
+   "old": "        if key not in _MAP_KEYS:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L6 an open enum not starting at zero",
+   "old": "        if not e.closed and values[0][1] != 0:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L7 an extension outside its ranges",
+   "old": "                if not any(lo <= f.number <= hi for lo, hi in m.extension_ranges):\n",
+   "new": "                if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L8 an edition outside the subset",
+   "old": "            if edition not in self.pool.EDITIONS:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L9 a bound first component searched past",
+   "old": "                    return None  # the first component bound; the rest did not resolve inside it\n",
+   "new": "                    pass\n",
+   "expects": "test_names_resolve_from_the_innermost_scope_outward",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L10 a proto2 field without a label",
+   "old": "            self.fail(\"a label (optional, required or repeated): proto2 fields have one\")\n",
+   "new": "            pass\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-L11 a number run into a letter",
+   "old": "                f\"line {line}: {tok}{text[m.end()]}... is no token (a number runs into a letter)\"\n",
+   "new": "                f\"line {line}: {tok}{text[m.end()]}... is no token (a number runs into a letter)\" if False else None\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C1 an eleven-octet varint read",
+   "old": "            if shift >= 70:\n",
+   "new": "            if shift >= 77:\n",
+   "expects": "test_the_reference_varint_rules",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C2 int32 read from all 64 bits",
+   "old": "            if t in (\"int32\", \"enum\"):\n                return _signed(n, 32), i\n",
+   "new": "            if t in (\"int32\", \"enum\"):\n                return _signed(n, 64), i\n",
+   "expects": "test_the_reference_varint_rules",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C3 a bool of 2 read as false",
+   "old": "                return n != 0, i\n",
+   "new": "                return n == 1, i\n",
+   "expects": "test_the_reference_varint_rules",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C4 the wrong wire type read as the field",
+   "old": "        if wire != elem_wire:\n",
+   "new": "        if False:\n",
+   "expects": "test_si03_unknown_fields_wire_types_and_packing",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C5 packed refused where expanded is declared",
+   "old": "        if packable and wire == 2:\n",
+   "new": "        if packable and wire == 2 and f.packed:\n",
+   "expects": "test_si03_unknown_fields_wire_types_and_packing",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C6 a closed enum's unknown packed value kept",
+   "old": "                    self._wide(k, stop)\n                    v.unknown += _varint(f.number << 3) + _varint(x)  # re-encoded, as C++ does\n                    continue\n",
+   "new": "                    pass\n",
+   "expects": "test_si03_enums_open_and_closed",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C7 a closed enum's unknown value kept",
+   "old": "            self._wide(i, end)\n            v.unknown += _varint(f.number << 3) + _varint(x)  # re-encoded, as C++ does\n            return j\n",
+   "new": "            pass\n",
+   "expects": "test_si03_enums_open_and_closed",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C7b a closed enum's unknown value copied as octets",
+   "old": "            v.unknown += _varint(f.number << 3) + _varint(x)  # re-encoded, as C++ does\n            return j\n",
+   "new": "            v.unknown += self.d[at:j]\n            return j\n",
+   "expects": "test_si03_enums_open_and_closed",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C8 a map entry with an unknown closed value kept",
+   "old": "            if value not in self.pool.enums[vf.type_name].values.values():\n",
+   "new": "            if False:\n",
+   "expects": "test_si03_enums_open_and_closed",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C28 a map entry's extra field refused",
+   "old": "                j = self.skip(number, wire, j, stop, depth + 1)\n",
+   "new": "                self.fail(t0, 'an extra field')\n",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C29 an end group inside a map entry not named",
+   "old": "                self.fail(t0, f\"an end group ({number}) inside a map entry\")\n",
+   "new": "                pass\n",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C30 deterministic encoding unsorted",
+   "old": "sorted(x.items(), key=lambda kv: kv[0]) if det else x.items()",
+   "new": "x.items()",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C31 a map's enum value type not starting at zero",
+   "old": "                if next(iter(e.values.values())) != 0:\n",
+   "new": "                if False:\n",
+   "expects": "test_the_language_refuses_what_the_specifications_refuse",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C32 a tag of ten octets read",
+   "old": "        if i - at > 5:\n",
+   "new": "        if i - at > 10:\n",
+   "expects": "test_the_reference_varint_rules",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C33 a map value delimited in a delimited file",
+   "old": "                ef.features[\"message_encoding\"] = \"LENGTH_PREFIXED\"  # an entry is never delimited\n",
+   "new": "                pass\n",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C9 a oneof's previous member kept",
+   "old": "                self.fields.pop(prev, None)\n",
+   "new": "                pass\n",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C10 a singular message replaced, not merged",
+   "old": "            sub = v.fields.get(f.number)\n            if sub is None or (f.oneof",
+   "new": "            sub = None\n            if sub is None or (f.oneof",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C11 a map's first duplicate wins",
+   "old": "        d.pop(key, None)\n        d[key] = value\n",
+   "new": "        d.setdefault(key, value)\n",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C12 an implicit default kept as present",
+   "old": "        if (f.repeated and not v) or (not f.explicit and _is_default(f, v)):\n",
+   "new": "        if f.repeated and not v:\n",
+   "expects": "test_si03_presence_and_defaults",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C13 an implicit default written",
+   "old": "    if not f.explicit and _is_default(f, x):\n        return\n",
+   "new": "",
+   "expects": "test_si03_presence_and_defaults",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C14 -0.0 taken for the default",
+   "old": "        return x == 0 and struct.pack(\"<d\", float(x))[7] & 0x80 == 0  # -0.0 is not the default\n",
+   "new": "        return x == 0\n",
+   "expects": "test_si03_presence_and_defaults",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C15 a missing required field accepted",
+   "old": "        if f.required and f.number not in v.fields:\n",
+   "new": "        if False:\n",
+   "expects": "test_si03_presence_and_defaults",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C16 a map entry's default key dropped",
+   "old": "            _one(pool, kf, k, _varint(1 << 3 | kf.wire), body, depth + 1, det)\n",
+   "new": "            _field(pool, kf, k, body, depth + 1)\n",
+   "expects": "test_si03_oneof_merging_and_maps",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C17 a MessageSet item read as an unknown group",
+   "old": "            if m.message_set and number == 1 and wire == 3:\n",
+   "new": "            if False:\n",
+   "expects": "test_messageset_items_and_extensions",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C18 MessageSet written as fields",
+   "old": "                b\"\\x0b\" + b\"\\x10\" + _varint(number) + b\"\\x1a\" + _varint(len(body)) + body + b\"\\x0c\"\n",
+   "new": "                b\"\"\n",
+   "expects": "test_messageset_items_and_extensions",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C19 a string's UTF-8 not verified",
+   "old": "                if utf8:\n",
+   "new": "                if False:\n",
+   "expects": "test_the_reference_varint_rules",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C20 nested messages unbounded",
+   "old": "        if depth > MAX_DEPTH:\n            self.fail(i, f\"nesting past {MAX_DEPTH}\")\n        m = v.type\n",
+   "new": "        m = v.type\n",
+   "expects": "test_round_trips_and_the_decoder_is_total_on_mutations",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C21 nested unknown groups unbounded",
+   "old": "            if depth >= MAX_DEPTH:\n",
+   "new": "            if False:\n",
+   "expects": "test_round_trips_and_the_decoder_is_total_on_mutations",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C22 a known group's wrong end",
+   "old": "                if group != number:\n                    self.fail(at, f\"group {group} ends as group {number}\")\n",
+   "new": "",
+   "expects": "test_the_encoding_guides_examples",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C23 an unknown group's wrong end",
+   "old": "                    if n2 != number:\n",
+   "new": "                    if False:\n",
+   "expects": "test_the_reference_varint_rules",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C24 zigzag not undone",
+   "old": "    return (n >> 1) ^ -(n & 1)\n",
+   "new": "    return n >> 1\n",
+   "expects": "test_each_scalar_type_is_written_as_the_encoding_guide_says",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C25 a float NaN left to the host's conversion",
+   "old": "    if (bits >> 23) & 0xFF == 0xFF and bits & 0x7FFFFF:\n",
+   "new": "    if False:\n",
+   "expects": "test_each_scalar_type_is_written_as_the_encoding_guide_says",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C26 unknown fields dropped on write",
+   "old": "    out += v.unknown\n",
+   "new": "",
+   "expects": "test_si03_unknown_fields_wire_types_and_packing",
+   "path": "bcir/formats/protobuf.py"
+  },
+  {
+   "label": "PB-C27 fields written in arrival order",
+   "old": "    for number in sorted(v.fields):\n",
+   "new": "    for number in v.fields:\n",
+   "expects": "test_si03_unknown_fields_wire_types_and_packing",
+   "path": "bcir/formats/protobuf.py"
+  }
+ ]
+}

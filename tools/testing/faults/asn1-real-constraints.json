@@ -1,0 +1,406 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_real_constraints:test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+  "bcir.tests.test_asn1_real_constraints:test_a_type_has_the_special_values_it_names_and_each_rule_spells_them",
+  "bcir.tests.test_asn1_real_constraints:test_canonical_oer_has_one_not_a_number",
+  "bcir.tests.test_asn1_real_constraints:test_the_checker_holds_the_whole_constraint_and_a_codec_what_its_encoding_sees",
+  "bcir.tests.test_asn1_real_constraints:test_a_range_of_reals_is_in_the_order_x680_gives_them",
+  "bcir.tests.test_asn1_real_constraints:test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+  "bcir.tests.test_asn1_real_constraints:test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+  "bcir.tests.test_asn1_real_constraints:test_a_dummy_in_a_reals_constraint_is_its_actual_parameter",
+  "bcir.tests.test_asn1_real_constraints:test_the_bases_of_a_type_are_those_its_values_have",
+  "bcir.tests.test_asn1_real_constraints:test_every_value_drawn_of_a_type_is_one_and_every_rule_carries_it",
+  "bcir.tests.test_asn1_real_constraints:test_the_generated_codec_holds_what_the_oracle_holds",
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_real_constraints:test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing"
+ ],
+ "faults": [
+  {
+   "label": "RC-1 a union seen where one part is not",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if not seen or (isinstance(constraint, Union) and len(seen) != len(parts)):\n        return None\n    if isinstance(constraint, Union):\n        listed =",
+   "new": "    if not seen:\n        return None\n    if isinstance(constraint, Union):\n        listed ="
+  },
+  {
+   "label": "RC-2 the bounds of a union's first part alone",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        listed = [part for part in seen if part.listed] or [_ANY_REAL]\n",
+   "new": "        listed = [part for part in seen if part.listed][:1] or [_ANY_REAL]\n"
+  },
+  {
+   "label": "RC-3 a special value's bounds joined to a union's",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        listed = [part for part in seen if part.listed] or [_ANY_REAL]\n",
+   "new": "        listed = seen\n"
+  },
+  {
+   "label": "RC-4 a single number seen",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if \"*\" in key:  # 8.2.2 l)\n            return None\n",
+   "new": "        if \"*\" in key:  # 8.2.2 l)\n            return RealSeen(numbers=False)\n"
+  },
+  {
+   "label": "RC-5 an EXCEPT not ignored but unseen",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(constraint, Except):\n        return _real_seen(constraint.base)\n",
+   "new": "    if isinstance(constraint, Except):\n        return None\n"
+  },
+  {
+   "label": "RC-6 an extensible constraint seen",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if not isinstance(constraint, (Union, Intersection)):\n        return None\n    parts = [_real_seen(part)",
+   "new": "    if isinstance(constraint, Extensible):\n        return _real_seen(constraint.root)\n    if not isinstance(constraint, (Union, Intersection)):\n        return None\n    parts = [_real_seen(part)"
+  },
+  {
+   "label": "RC-7 an extensible component's root seen",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            effective_value_constraint(constraint.of(name)) for name in REAL_COMPONENTS\n",
+   "new": "            root_value_bounds(constraint.of(name))[0] for name in REAL_COMPONENTS\n"
+  },
+  {
+   "label": "RC-8 an intersection holds a special value one part has",
+   "expects": "test_a_type_has_the_special_values_it_names_and_each_rule_spells_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        specials = frozenset.intersection(*(part.specials for part in seen))\n    return RealSeen(",
+   "new": "        specials = frozenset().union(*(part.specials for part in seen))\n    return RealSeen("
+  },
+  {
+   "label": "RC-9 a component list has zero",
+   "expects": "test_a_type_has_the_special_values_it_names_and_each_rule_spells_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            mantissa, _hull(_both(_BASES, _held(base))), exponent, True, frozenset(), listed=True\n",
+   "new": "            mantissa, _hull(_both(_BASES, _held(base))), exponent, True, frozenset((\"0\",)), listed=True\n"
+  },
+  {
+   "label": "RC-10 a union's special values are its first part's",
+   "expects": "test_a_type_has_the_special_values_it_names_and_each_rule_spells_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        specials = frozenset().union(*(part.specials for part in seen))\n    else:",
+   "new": "        specials = seen[0].specials\n    else:"
+  },
+  {
+   "label": "RC-11 the bases joined past 2 and 10",
+   "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            mantissa, _hull(_both(_BASES, _held(base))), exponent,",
+   "new": "            mantissa, _hull(_held(base)), exponent,"
+  },
+  {
+   "label": "RC-12 OER sends a value the encoding sees is outside",
+   "expects": "test_the_checker_holds_the_whole_constraint_and_a_codec_what_its_encoding_sees",
+   "path": "bcir/asn1/oer.py",
+   "old": "        problem = real_violation(value) or real_violation_of(kind.constraint, value)\n",
+   "new": "        problem = real_violation(value)\n"
+  },
+  {
+   "label": "RC-13 PER sends a value the encoding sees is outside",
+   "expects": "test_the_checker_holds_the_whole_constraint_and_a_codec_what_its_encoding_sees",
+   "path": "bcir/asn1/per.py",
+   "old": "        problem = real_violation(value) or real_violation_of(kind.constraint, value)\n",
+   "new": "        problem = real_violation(value)\n"
+  },
+  {
+   "label": "RC-14 OER writes a NaN's sign and payload as the host has them",
+   "expects": "test_canonical_oer_has_one_not_a_number",
+   "path": "bcir/asn1/oer.py",
+   "old": "_IEEE_NAN = {4: bytes.fromhex(\"7fc00000\"),",
+   "new": "_IEEE_NAN = {4: bytes.fromhex(\"ffc00000\"),"
+  },
+  {
+   "label": "RC-15 CANONICAL-OER reads every NaN",
+   "expects": "test_canonical_oer_has_one_not_a_number",
+   "path": "bcir/asn1/oer.py",
+   "old": "            if value != value and rules is OerRules.CANONICAL and octets != _IEEE_NAN[width]:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "RC-16 BASIC-OER reads one NaN",
+   "expects": "test_canonical_oer_has_one_not_a_number",
+   "path": "bcir/asn1/oer.py",
+   "old": "            if value != value and rules is OerRules.CANONICAL and octets != _IEEE_NAN[width]:\n",
+   "new": "            if value != value and octets != _IEEE_NAN[width]:\n"
+  },
+  {
+   "label": "RC-17 the layout report gives an IEEE REAL a length",
+   "expects": "test_an_ieee_form_is_chosen_by_what_an_encoding_sees",
+   "path": "bcir/asn1/layout.py",
+   "old": "            width = ieee_width(kind.constraint) if self.rule == \"coer\" else None\n",
+   "new": "            width = None\n"
+  },
+  {
+   "label": "RC-18 JER writes the base where the type has one",
+   "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return number if only else \"{\" + _string(\"base10Value\") + \":\" + number + \"}\"\n",
+   "new": "        return \"{\" + _string(\"base10Value\") + \":\" + number + \"}\"\n"
+  },
+  {
+   "label": "RC-19 JER reads the object where the type has one base",
+   "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if only:\n            raise Asn1Error(\n                f\"{kind.name}: 23.4's object",
+   "new": "        if False:\n            raise Asn1Error(\n                f\"{kind.name}: 23.4's object"
+  },
+  {
+   "label": "RC-20 JER reads a bare number as base 2 whatever the type's base",
+   "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "        value = base10_value(written) if only == 10 else binary64(written)\n",
+   "new": "        value = binary64(written)\n"
+  },
+  {
+   "label": "RC-21 JER writes a number of the base a type has none of",
+   "expects": "test_jer_leaves_the_base_out_where_a_visible_constraint_settles_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if not problem and \"*\" in real_key(value) and only == (2 if isinstance(value, Decimal) else 10):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RC-22 the checker takes a value a later version may have for one of this version's",
+   "expects": "test_the_checker_holds_the_whole_constraint_and_a_codec_what_its_encoding_sees",
+   "path": "bcir/asn1/admit.py",
+   "old": "        return isinstance(value, (float, Decimal)) and constraint.known(value)\n",
+   "new": "        return isinstance(value, (float, Decimal)) and constraint.permits(value)\n"
+  },
+  {
+   "label": "RC-23 minus zero beside zero",
+   "expects": "test_a_range_of_reals_is_in_the_order_x680_gives_them",
+   "path": "bcir/asn1/values.py",
+   "old": "    return {\"-inf\": 0, \"-0\": 2, \"0\": 3, \"inf\": 5, \"nan\": 6}[key], Decimal(0)\n",
+   "new": "    return {\"-inf\": 0, \"-0\": 3, \"0\": 3, \"inf\": 5, \"nan\": 6}[key], Decimal(0)\n"
+  },
+  {
+   "label": "RC-24 NOT-A-NUMBER below PLUS-INFINITY",
+   "expects": "test_a_range_of_reals_is_in_the_order_x680_gives_them",
+   "path": "bcir/asn1/values.py",
+   "old": "    return {\"-inf\": 0, \"-0\": 2, \"0\": 3, \"inf\": 5, \"nan\": 6}[key], Decimal(0)\n",
+   "new": "    return {\"-inf\": 0, \"-0\": 2, \"0\": 3, \"inf\": 6, \"nan\": 5}[key], Decimal(0)\n"
+  },
+  {
+   "label": "RC-25 a zero mantissa spells a number",
+   "expects": "test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if \"*\" not in real_key(value):\n        return False  # zero, minus zero, an infinity or NOT-A-NUMBER\n",
+   "new": "    if \"*\" not in real_key(value):\n        return True  # zero, minus zero, an infinity or NOT-A-NUMBER\n"
+  },
+  {
+   "label": "RC-26 a value of one base held for the other's",
+   "expects": "test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if base not in bases:\n        return False\n    for low, high in mantissas:",
+   "new": "    for low, high in mantissas:"
+  },
+  {
+   "label": "RC-27 a negative number held to a mantissa's bounds as they are written",
+   "expects": "test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if negative:\n            low, high = (None if high is None else -high), (None if low is None else -low)\n        if high is not None and high < least:",
+   "new": "        if high is not None and high < least:"
+  },
+  {
+   "label": "RC-28 the exponent's lower bound never reached",
+   "expects": "test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            stop = last if bottom is None else _least(last, exponent - bottom)\n",
+   "new": "            stop = last\n"
+  },
+  {
+   "label": "RC-29 a mantissa scaled one power short",
+   "expects": "test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return k + 1 if up and bound != 10**k else k\n",
+   "new": "    return k\n"
+  },
+  {
+   "label": "RC-30 only the spelling with the least mantissa",
+   "expects": "test_a_component_list_holds_a_number_when_one_of_its_spellings_meets_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        last = None if high is None else _power(base, high // least, up=False)\n",
+   "new": "        last = 0\n"
+  },
+  {
+   "label": "RC-31 an EXCEPT of a component's constraint not seen by the checker",
+   "expects": "test_the_checker_holds_the_whole_constraint_and_a_codec_what_its_encoding_sees",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return _without(_integers(constraint.base, later), _integers(constraint.excluded, later))\n",
+   "new": "        return _integers(constraint.base, later)\n"
+  },
+  {
+   "label": "RC-32 an open end of a range held",
+   "expects": "test_a_range_of_reals_is_in_the_order_x680_gives_them",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        low = max(low, _place(one.lower, 1 if one.lower_open else 0))\n",
+   "new": "        low = max(low, _place(one.lower, 0))\n"
+  },
+  {
+   "label": "RC-33 MIN and MAX of a REAL's parent not closed",
+   "expects": "test_a_range_of_reals_is_in_the_order_x680_gives_them",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        ended = universal == Universal.REAL or (universal and is_restricted_string(universal))\n",
+   "new": "        ended = universal and is_restricted_string(universal)\n"
+  },
+  {
+   "label": "RC-34 a dummy in a component list left a name of the module",
+   "expects": "test_a_dummy_in_a_reals_constraint_is_its_actual_parameter",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if node.scope:\n                constraint = _substitute_constraint(constraint, node.scope)\n",
+   "new": ""
+  },
+  {
+   "label": "RC-35 a dummy in a REAL value left a name of the module",
+   "expects": "test_a_dummy_in_a_reals_constraint_is_its_actual_parameter",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return self.value(_substitute(node, scope) if scope else node, governor, label)\n",
+   "new": "            return self.value(node, governor, label)\n"
+  },
+  {
+   "label": "RC-36 a realnumber base 2 where the type has both bases",
+   "expects": "test_the_bases_of_a_type_are_those_its_values_have",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        binary = _constraints.real_bases(getattr(built, \"constraint\", None)) == {2}\n",
+   "new": "        binary = 2 in _constraints.real_bases(getattr(built, \"constraint\", None))\n"
+  },
+  {
+   "label": "RC-37 a REAL's components in any order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            del left[: left.index(name) + 1]\n",
+   "new": "            left.remove(name)\n"
+  },
+  {
+   "label": "RC-38 a presence constraint on a REAL's component",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if present:\n                raise Asn1SemanticError(\n                    f\"{label}: {present} constrains",
+   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: {present} constrains"
+  },
+  {
+   "label": "RC-39 CONTAINING in a REAL's component list",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(constraint, ast.ContentsConstraintNode):\n                raise Asn1SemanticError(\n                    f\"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING \"\n",
+   "new": "            if False:\n                raise Asn1SemanticError(\n                    f\"{label}: a contents constraint applies only to OCTET STRING and to BIT STRING \"\n"
+  },
+  {
+   "label": "RC-40 a component list with no value taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(constraint, RealComponents):\n        return not all(constraint.spellings(later=True))\n    parts = constraint.parts",
+   "new": "    if isinstance(constraint, RealComponents):\n        return False\n    parts = constraint.parts"
+  },
+  {
+   "label": "RC-41 a range with nothing between its ends taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return low > high\n\n\ndef references(",
+   "new": "    return False\n\n\ndef references("
+  },
+  {
+   "label": "RC-42 a REAL's value on another type",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if _writes_a_real(node.text):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "RC-43 SETTINGS on a REAL",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                (\"SETTINGS \", universal == Universal.TIME, \"a TIME type\", \"51.10\"),\n",
+   "new": ""
+  },
+  {
+   "label": "RC-44 a REAL's value with an open end and no range",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if lower_open or low is None:\n                raise self.error(_ONLY_IN_A_RANGE)\n            return constraints.SingleValue(low)\n",
+   "new": "            if low is None:\n                raise self.error(_ONLY_IN_A_RANGE)\n            return constraints.SingleValue(low)\n"
+  },
+  {
+   "label": "RC-45 the generator aims at nothing in a range",
+   "expects": "test_every_value_drawn_of_a_type_is_one_and_every_rule_carries_it",
+   "path": "bcir/asn1/generate.py",
+   "old": "        if rng.random() < 0.3:\n            return rng.choice([*ends, 0.0, -0.0, math.inf, -math.inf, math.nan])\n",
+   "new": "        if True:\n            return rng.choice([*ends, 0.0, -0.0, math.inf, -math.inf, math.nan])\n"
+  },
+  {
+   "label": "RC-46 the generated codec holds no special value",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        held = sum(bit for key, bit in _REAL_HELD.items() if key in seen.specials)\n",
+   "new": "        held = 0\n"
+  },
+  {
+   "label": "RC-47 the generated codec takes an infinity for NOT-A-NUMBER",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return (held & (b << 12 ? 16u : b >> 63 ? 8u : 4u)) != 0u;",
+   "new": "return (held & (b >> 63 ? 8u : 4u)) != 0u;"
+  },
+  {
+   "label": "RC-48 the generated codec's NOT-A-NUMBER is no DEFAULT's",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return a != a ? b != b : memcmp(&a, &b, sizeof a) == 0;\n",
+   "new": "  return a == b && memcmp(&a, &b, sizeof a) == 0;\n"
+  },
+  {
+   "label": "RC-49 the generated DER writes minus zero as zero",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (b == 0u) return 0u;\n  if ((b << 1) == 0u ||",
+   "new": "  if ((b << 1) == 0u) return 0u;\n  if ((b << 1) == 0u ||"
+  },
+  {
+   "label": "RC-50 the generated PER takes one special value for another",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  static const uint8_t bit[4] = {4u, 8u, 16u, 2u};\n",
+   "new": "  static const uint8_t bit[4] = {31u, 31u, 31u, 31u};\n"
+  },
+  {
+   "label": "RC-51 the generated COER reads every NaN",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    if ({lv} != {lv} && {u} != {_NAN_BITS[k.size]}) return P_E_MALFORMED;\\n\"\n",
+   "new": "                f\"    if ({lv} != {lv} && {u} == 0u) return P_E_MALFORMED;\\n\"\n"
+  },
+  {
+   "label": "RC-52 the generated COER writes a NaN as the host has it",
+   "expects": "test_the_generated_codec_holds_what_the_oracle_holds",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            one = f\"    if ({lv} != {lv}) {t} = {_NAN_BITS[k.size]};\\n\" if k.has_nan else \"\"\n",
+   "new": "            one = f\"    if ({lv} != {lv}) {t} = {_NAN_BITS[k.size]} | 1u;\\n\" if k.has_nan else \"\"\n"
+  },
+  {
+   "label": "RC-53 a constraint's text the whole of its key",
+   "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        bound = getattr(node, \"scope\", None) or {}  # text means what the dummies it names stand for\n",
+   "new": "        bound = {}  # text means what the dummies it names stand for\n"
+  },
+  {
+   "label": "RC-54 every dummy part of what a text means",
+   "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return {name: bindings[name] for name in dict.fromkeys(words) if name in bindings} or None\n",
+   "new": "    return {name: bindings[name] for name in list(bindings)} if any(words) else None\n"
+  },
+  {
+   "label": "RC-55 a value passed on keyed as another value",
+   "expects": "test_two_instances_are_one_only_where_the_text_of_their_actuals_means_one_thing",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return _Binding(kind, held, key=\"value:\" + held.key)\n",
+   "new": "            return _Binding(kind, held, key=\"value:\" + _key(actual))\n"
+  }
+ ]
+}

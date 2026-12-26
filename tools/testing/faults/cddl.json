@@ -1,0 +1,104 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_cddl:test_each_construct_admits_its_instance_and_refuses_the_other",
+  "bcir.tests.test_cddl:test_each_refusal_is_named",
+  "bcir.tests.test_cddl:test_the_first_match_trap_is_derived_and_parsed",
+  "bcir.tests.test_cddl:test_the_parser_accepts_exactly_what_rfc_8610s_grammar_derives",
+  "bcir.tests.test_cddl:test_the_prelude_is_rfc_8610_appendix_d"
+ ],
+ "faults": [
+  {
+   "label": "CDDL-D1 an identifier read only at its longest (a first-match parser)",
+   "old": "        return ends[::-1]\n\n    def digits_ends",
+   "new": "        return ends[-1:]\n\n    def digits_ends",
+   "expects": "test_the_first_match_trap_is_derived_and_parsed",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D2 0x and 0b read case-sensitively",
+   "old": "            for p, base, digits in ((\"0x\", 16, _HEX), (\"0b\", 2, frozenset(\"01\"))):\n                k = self.lit(i, p, nocase=True)\n",
+   "new": "            for p, base, digits in ((\"0x\", 16, _HEX), (\"0b\", 2, frozenset(\"01\"))):\n                k = self.lit(i, p, nocase=False)\n",
+   "expects": "test_the_first_match_trap_is_derived_and_parsed",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D3 a tab read as white space",
+   "old": "            if c == \" \" or c == \"\\n\":\n",
+   "new": "            if c in \" \\n\\t\":\n",
+   "expects": "test_the_first_match_trap_is_derived_and_parsed",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D4 a map entry's minimum occurrence not required",
+   "old": "        if cut_hit or len(matched) < e.lo:\n",
+   "new": "        if cut_hit:\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D5 a cut ignored",
+   "old": "        if cut_hit or len(matched) < e.lo:\n",
+   "new": "        if len(matched) < e.lo:\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D6 an array group matched greedily without backtracking",
+   "old": "                out |= nxt\n                seen |= nxt\n",
+   "new": "                out = {max(nxt)} if nxt else out\n                seen |= nxt\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D7 an integer matched against a float range",
+   "old": "            if isinstance(item, float) != (isinstance(lo, float) or isinstance(hi, float)):\n",
+   "new": "            if False:\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D8 an unwrapped array not spliced into its enclosing group",
+   "old": "            if isinstance(body, (TMap, TArray)):\n                return GParen(e.lo, e.hi, body.group)\n",
+   "new": "            pass\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D9 a socket's later /= replacing the earlier",
+   "old": "        s.types[r.name] = (params, body if old is None else TChoice((old, body)))\n",
+   "new": "        s.types[r.name] = (params, body)\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D10 an unknown control taken at compile time",
+   "old": "            if node.op not in _CONTROLS:\n",
+   "new": "            if False:\n",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D11 a literal the syntax admits and the meaning does not taken",
+   "old": "        if isinstance(node, TValue) and isinstance(node.value, Invalid):\n",
+   "new": "        if False:\n",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D12 a rule defined twice",
+   "old": "        if r.name in s.types or r.name in s.groups:\n",
+   "new": "        if False:\n",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py"
+  },
+  {
+   "label": "CDDL-D13 an unsigned integer's .size not bounded",
+   "old": "                    return item < 256**size\n",
+   "new": "                    return True\n",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py"
+  }
+ ]
+}

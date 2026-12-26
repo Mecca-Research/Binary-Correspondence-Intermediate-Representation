@@ -1,0 +1,125 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_canonical_bytes:test_a_part_is_encoded_once_however_deep_it_stands",
+  "bcir.tests.test_asn1_canonical_bytes:test_the_elements_of_a_set_of_are_ordered_by_encodings_of_their_own",
+  "bcir.tests.test_asn1_extension_additions:test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+  "bcir.tests.test_asn1_jer_plan:test_a_node_contains_a_value_where_the_encoder_writes_the_member_containing",
+  "bcir.tests.test_asn1_xer:test_a_canonical_document_is_what_the_encoder_writes_of_its_value"
+ ],
+ "faults": [
+  {
+   "label": "CO-1 CANONICAL-PER compares a component's value written again",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/per.py",
+   "old": "            there[comp.name] = reader.octets_since(start)\n",
+   "new": "            there[comp.name] = carrier(reader.variant, rules).encode(comp.type, out[comp.name])\n"
+  },
+  {
+   "label": "CO-2 CANONICAL-PER compares an addition's value written again",
+   "expects": "test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+   "path": "bcir/asn1/per.py",
+   "old": "                there[comp.name] = wrapper\n",
+   "new": "                there[comp.name] = carrier(reader.variant, rules).encode(comp.type, members[comp.name])\n"
+  },
+  {
+   "label": "CO-3 CANONICAL-PER refuses a bracket for a member with a DEFAULT",
+   "expects": "test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+   "path": "bcir/asn1/per.py",
+   "old": "            member.name in there or (member.name in members and not member.has_default)\n",
+   "new": "            member.name in members and not member.has_default\n"
+  },
+  {
+   "label": "CO-4 CANONICAL-PER orders a SET OF by its elements written again",
+   "expects": "test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+   "path": "bcir/asn1/per.py",
+   "old": "                encodings.append(reader.octets_since(before))\n",
+   "new": "                encodings.append(carrier(reader.variant, rules).encode(kind.element, out[-1]))\n"
+  },
+  {
+   "label": "CO-5 CANONICAL-PER orders a SET OF by the bits as they stand",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/per.py",
+   "old": "            fields.append(\"0\" * (-width % 8))\n            width += -width % 8\n            written = after\n",
+   "new": "            fields.append(\"0\" * (after - before))\n            width += after - before\n            written = after\n"
+  },
+  {
+   "label": "CO-6 CANONICAL-PER moves a SET OF's elements with the padding they had",
+   "expects": "test_the_elements_of_a_set_of_are_ordered_by_encodings_of_their_own",
+   "path": "bcir/asn1/per.py",
+   "old": "            self.bits += other.bits[written:before]\n            self.align()\n            written = after\n",
+   "new": "            self.bits += other.bits[written:after]\n            written = after\n"
+  },
+  {
+   "label": "CO-7 CANONICAL-PER writes a SET OF's elements twice",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/per.py",
+   "old": "        one = BitWriter(variant)\n        _encode(one, kind.element, item, rules)\n",
+   "new": "        _encode(BitWriter(variant), kind.element, item, rules)\n        one = BitWriter(variant)\n        _encode(one, kind.element, item, rules)\n"
+  },
+  {
+   "label": "CO-8 an element's own octets begin at the octet it stands in",
+   "expects": "test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+   "path": "bcir/asn1/per.py",
+   "old": "        fields, width, written = [], 0, start\n",
+   "new": "        fields, width, written = [], start % 8, start\n"
+  },
+  {
+   "label": "CO-9 CANONICAL-OER compares a component's value written again",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/oer.py",
+   "old": "                there[comp.name] = data[start:cursor]\n",
+   "new": "                there[comp.name] = carrier(rules).encode(comp.type, out[comp.name])\n"
+  },
+  {
+   "label": "CO-10 CANONICAL-OER compares an addition's value written again",
+   "expects": "test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+   "path": "bcir/asn1/oer.py",
+   "old": "                    there[comp.name] = octets\n",
+   "new": "                    there[comp.name] = carrier(rules).encode(comp.type, item)\n"
+  },
+  {
+   "label": "CO-11 CANONICAL-OER refuses a bracket for a member with a DEFAULT",
+   "expects": "test_a_canonical_decoder_compares_what_was_sent_and_not_what_it_read_of_it",
+   "path": "bcir/asn1/oer.py",
+   "old": "                member.name in there or (member.name in members and not member.has_default)\n",
+   "new": "                member.name in members and not member.has_default\n"
+  },
+  {
+   "label": "CO-12 DER compares a component's value written again",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/schema.py",
+   "old": "        there[comp.name] = encode_tlv(tlv)\n",
+   "new": "        there[comp.name] = encode_tlv(comp.type.encode(comp.type.decode(tlv, strictness=strictness)))\n"
+  },
+  {
+   "label": "CO-13 DER writes a component beside its DEFAULT twice",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return encode_tlv(tlv) == want, tlv\n",
+   "new": "    return encode_tlv(tlv) == want, None\n"
+  },
+  {
+   "label": "CO-14 the JER plan has a value in a string whose octets the encoder writes",
+   "expects": "test_a_node_contains_a_value_where_the_encoder_writes_the_member_containing",
+   "path": "bcir/asn1/jer_plan.py",
+   "old": "        if _has_containing(kind, opts):\n",
+   "new": "        if kind.contains is not None:\n"
+  },
+  {
+   "label": "CO-15 what a string's contents tell by themselves is read again from around each string",
+   "expects": "test_a_part_is_encoded_once_however_deep_it_stands",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return level is not None and (level > depth if beyond else level == depth)\n",
+   "new": "    return level is not None and (level >= depth if beyond else level == depth)\n"
+  },
+  {
+   "label": "CO-16 a canonical XER document not held to what the encoder writes",
+   "expects": "test_a_canonical_document_is_what_the_encoder_writes_of_its_value",
+   "path": "bcir/asn1/xer.py",
+   "old": "    value = finished(kind, value, TEXT)\n    hold(value)\n    return value\n",
+   "new": "    value = finished(kind, value, TEXT)\n    return value\n"
+  }
+ ]
+}

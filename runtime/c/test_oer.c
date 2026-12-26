@@ -113,13 +113,11 @@ int main(void) {
       } else {
         uint64_t present = 0;
         size_t end = 0;
-        int canonical = 1;
         if (bcir_oer_preamble(input, (size_t)len, (size_t)pos, (unsigned)extra, &present,
-                              &end, &canonical, &diag) != BCIR_OER_OK) {
+                              &end, &diag) != BCIR_OER_OK) {
           print_err(&diag);
         } else {
-          printf("OK %llu %lu %d\n", (unsigned long long)present, (unsigned long)end,
-                 canonical);
+          printf("OK %llu %lu\n", (unsigned long long)present, (unsigned long)end);
         }
       }
       continue;

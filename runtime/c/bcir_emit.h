@@ -145,7 +145,7 @@ typedef struct bcir_emit_member {
   uint8_t has_default;
   uint8_t explicit_tag;
   uint8_t tag_class; /* 0x00 universal, 0x40 application, 0x80 context, 0xC0 private */
-  int32_t tag;       /* -1 when the component keeps its base tag */
+  int64_t tag;       /* 0 to 2^32-1, or -1 when the component keeps its base tag */
   uint32_t node;     /* index into the node table */
   /* The DEFAULT value in neutral-stream octets, empty when there is none. Stored as stream
    * octets because the stream is a CANONICAL form of a value -- minimal two's complement,
@@ -200,6 +200,7 @@ typedef struct bcir_emit_node {
   uint32_t member_count;
   uint32_t first_enum;
   uint32_t enum_count;
+  uint32_t enum_root; /* how many of those are the root's; the rest are X.680 20.1's additions */
   int32_t element;   /* index of the SEQUENCE OF element node, or -1 */
   int32_t constraint; /* index into the constraint table, or -1 when unconstrained */
 } bcir_emit_node;

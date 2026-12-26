@@ -71,6 +71,14 @@ schema layer (`bcir/asn1/schema.py`), because a schema-free walk cannot see a
 component's DEFAULT. Everything else is checked structurally by `der_violations`,
 on both rails.
 
+The schema layer also holds an extensible type to its versions. A SEQUENCE's addition is
+there only with every mandatory one before it, and a version bracket with its mandatory
+members or not at all (X.680 §25.13, §25.15). An element this version does not know is passed
+over at the insertion point of a SEQUENCE and anywhere in a SET, and under DER it must itself
+be DER; anywhere else it is refused as out of place. The generated DER/BER codecs
+(`bcir/asn1/cgen_der.py`) hold the same rules
+([`BCIR_LANGREF.md`](BCIR_LANGREF.md) §17.3).
+
 Out of scope **for this X.690 contract**, not absent from the repository: X.681
 information object classes, X.682 constraints, X.683 parameterization, X.691 PER,
 X.692 ECN, X.693 XER, X.696 OER, and X.697 JER. Their implementations do not expand

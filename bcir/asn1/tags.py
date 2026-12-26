@@ -128,6 +128,10 @@ class Tag:
         return f"[{self.cls.name} {self.number}]"
 
 
+#: The largest tag number an octet decoder reads, BER's and OER's alike: ASN.1 sets none, and a
+#: decoder that keeps shifting one in does work without end for a peer.
+MAX_TAG_NUMBER = 0xFFFFFFFF
+
 #: The end-of-contents encoding (X.690 §8.1.5): two zero octets, i.e. the identifier
 #: octet of a primitive UNIVERSAL 0 followed by a zero length.
 EOC = b"\x00\x00"
@@ -145,18 +149,23 @@ def encode_tag(tag: Tag) -> bytes:
     lead = (int(tag.cls) << 6) | (0x20 if tag.constructed else 0x00)
     if tag.number <= 30:
         return bytes([lead | tag.number])
-    groups = []
-    value = tag.number
-    while True:
-        groups.append(value & 0x7F)
-        value >>= 7
-        if not value:
-            break
-    groups.reverse()
-    out = bytearray([lead | 0x1F])
-    for i, group in enumerate(groups):
-        out.append(group | (0x80 if i < len(groups) - 1 else 0x00))
-    return bytes(out)
+    return bytes([lead | 0x1F]) + tag_groups(tag.number)
+
+
+def tag_groups(number: int) -> bytes:
+    """A tag number in as few base-128 octets as hold it, bit 8 set on each but the last: the octets
+    after the first of BER's long form (§8.1.2.4.2) and of OER's (X.696 8.7.2.3). One past
+    MAX_TAG_NUMBER is refused, since the decoders here would refuse what was written."""
+    if number > MAX_TAG_NUMBER:
+        raise Asn1Error(
+            "a tag number past 32 bits, the most the decoders here read, is not written"
+        )
+    groups = [number & 0x7F]
+    number >>= 7
+    while number:
+        groups.append(number & 0x7F | 0x80)
+        number >>= 7
+    return bytes(reversed(groups))
 
 
 def decode_tag(data: bytes, pos: int = 0) -> tuple[Tag, int]:
@@ -196,7 +205,7 @@ def decode_tag(data: bytes, pos: int = 0) -> tuple[Tag, int]:
         octet = data[pos]
         number = (number << 7) | (octet & 0x7F)
         pos += 1
-        if number > 0xFFFFFFFF:
+        if number > MAX_TAG_NUMBER:
             raise Asn1Error("tag number exceeds the 32-bit decode bound", start)
         if not octet & 0x80:
             break

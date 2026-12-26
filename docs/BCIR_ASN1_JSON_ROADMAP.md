@@ -96,15 +96,20 @@ The native harness ([`bcir_asn1_bench.c`](../runtime/c/bcir_asn1_bench.c),
 [`native_bench.py`](../bcir/asn1/native_bench.py)) times two C decoders against each other
 on the same abstract value:
 
-| Rail | DER | BCIR-canonical JER | Verdict |
+| Rail | DER | JER | Verdict |
 |---|---|---|---|
-| Python oracle | ~30.8 µs | ~13.7 µs | JER **2.2× faster** |
-| Native C | ~51 ns | ~209 ns | DER **4.1× faster** |
+| Python oracle | ~31.2 µs | ~11.6 µs | JER **2.7× faster** |
+| Native C | ~98 ns | ~560 ns | DER **5.7× faster** |
 
 Same values, same encodings, opposite answer. The oracle was ranking `json.loads` against a
 Python DER decoder and reporting the result as a property of the *encodings*. This is
 exactly what J6's refusal to decide a timing objective from an oracle table exists to
 prevent, and it is now pinned by a test rather than argued from first principles.
+
+Measured again on one x86-64 host on 2026-12-22, with JER read as BASIC-JER on both rails. The
+first record of this table timed the oracle's decode of the BCIR-canonical profile. That decode
+now re-encodes the value to prove the document canonical (~33.1 µs here), a proof the C reader
+leaves to the oracle, so it no longer does the work the C reader is timed on.
 
 ## 3. Standards and terminology
 

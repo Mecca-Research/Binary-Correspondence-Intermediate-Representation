@@ -9,7 +9,9 @@ Every module either compiles to a stable type-inventory digest or is refused nam
   which every RFC since November 2008 carries) has its modules vendored under
   `testdata/corpus/<source>/`, each pinned by its own SHA-256; an older source, whose
   redistribution is unclear, is fetched at use time by its pinned URL and digest
-  (`tools/asn1/corpus.py --fetch`), never vendored.
+  (`tools/asn1/corpus.py --fetch`), never vendored. Where the RFC Editor has verified an erratum
+  that makes a module the ASN.1 it was meant to be, the module's entry quotes it, and the module is
+  read as corrected; its pin stays that of the text as printed.
 - `testdata/corpus/CENSUS.json` is the census: per module, the type-inventory digest it compiles
   to, or the front end's first refusal and the construct it names. A change to the front end that
   moves a row -- a refusal closed, a digest changed, a new refusal -- fails the census until the
@@ -29,6 +31,9 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from decimal import Decimal
+
+from bcir.asn1.values import real_key
 
 __all__ = [
     "CONSTRUCTS",
@@ -39,12 +44,14 @@ __all__ = [
     "census_problems",
     "census_report",
     "classify",
+    "corrected",
     "extract_rfc_modules",
     "extract_source",
     "inventory_digest",
     "load_census",
     "load_manifest",
     "load_vendored",
+    "read_vendored",
     "require_digest",
     "strip_rfc_pages",
     "type_inventory",
@@ -52,14 +59,6 @@ __all__ = [
 ]
 
 CORPUS_DIR = os.path.join(os.path.dirname(__file__), "testdata", "corpus")
-#: X.660's arc names a module identifier may write without a number (`iso`, `joint-iso-itu-t`).
-_WELL_KNOWN_ARC_NUMBERS = {
-    "itu-t": 0,
-    "ccitt": 0,
-    "iso": 1,
-    "joint-iso-itu-t": 2,
-    "joint-iso-ccitt": 2,
-}
 MANIFEST = "MANIFEST.json"
 CENSUS = "CENSUS.json"
 MANIFEST_SCHEMA = "bcir.asn1.corpus.manifest/1"
@@ -88,6 +87,20 @@ def require_digest(data: bytes, sha256: str, what: str) -> None:
     got = hashlib.sha256(data).hexdigest()
     if got != sha256:
         raise CorpusError(f"{what}: SHA-256 {got} is not the pinned {sha256}")
+
+
+def corrected(text: str, entry: dict, what: str) -> str:
+    """A module's text with the errata its manifest `entry` quotes. Each gives what is printed and what
+    the RFC Editor's verified erratum has for it, and is refused unless that text is printed exactly
+    once: an erratum that no longer finds its words would otherwise correct nothing, silently."""
+    for erratum in entry.get("errata", ()):
+        printed = text.count(erratum["printed"])
+        if printed != 1:
+            raise CorpusError(
+                f"{what}: what erratum {erratum['id']} corrects is printed {printed} times, not once"
+            )
+        text = text.replace(erratum["printed"], erratum["corrected"])
+    return text
 
 
 def vendored_header(source: dict) -> str:
@@ -187,12 +200,17 @@ def _tag(tags) -> str:
 
 
 def _value(v) -> str:
-    """A DEFAULT value, by content: a scalar by its repr, a sequence item by item, an object by
-    its own rendering; never an object's default repr, which carries its address."""
-    if v is None or isinstance(v, (bool, int, float, str, bytes)):
-        return repr(v)
+    """A DEFAULT value, by content: a scalar by its `ascii` (a `repr` escapes a character or not by
+    the interpreter's Unicode tables, and the digest is every interpreter's), a sequence item by
+    item, an object by its own rendering; never an object's default repr, which carries its address."""
+    if isinstance(v, (float, Decimal)):
+        return f"REAL:{real_key(v)}"
+    if v is None or isinstance(v, (bool, int, str, bytes)):
+        return ascii(v)
     if isinstance(v, (tuple, list)):
         return "(" + ",".join(_value(x) for x in v) + ")"
+    if isinstance(v, dict):
+        return "{" + ",".join(f"{name}:{_value(x)}" for name, x in v.items()) + "}"
     own = type(v).__str__ is not object.__str__ or type(v).__repr__ is not object.__repr__
     return f"{type(v).__name__}:{v}" if own else type(v).__name__
 
@@ -223,11 +241,41 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
                 active.discard(key)
         return f"{label}#{memo[key]}"
 
+    def related(of, field: str, table) -> str:
+        """What an open type, or the `Relation` of a value field, is related to and by which table
+        (X.682 10): the components, each with a `^` for every SEQUENCE or SET that its at-notation goes
+        up, and their fields; the class with its identifier fields; and each row's cells (a type cell by
+        its shape, a value cell by its value), the rows as a set. Without it, an object read wrong is
+        invisible here."""
+        rows = ""
+        if table is not None:
+            cells = sorted(
+                ";".join(
+                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
+                    for f, v in sorted(row.items())
+                )
+                for row in table.rows
+            )
+            unique = f"[{','.join(table.identifiers)}]" if table.identifiers else ""
+            rows = f"{table.object_class}{unique}{'+' if table.extensible else ''}"
+            rows += f"{{{'|'.join(cells)}}}"
+        levels = of.governing_levels or (0,) * len(of.governing)
+        paths = ",".join("^" * up + ".".join(p) for p, up in zip(of.governing, levels))
+        return f"{field}<{paths}:{','.join(of.governing_fields)}>{rows}"
+
     cls = type(kind).__name__
     constraint = getattr(kind, "constraint", None)
     head = f"{cls}[{_tag(getattr(kind, 'tags', ()))}]" + (
         "" if constraint is None else f"({constraint})"
     )
+    # A value field under a table constraint: the column its value is to be in (X.682 10.6), and what
+    # selects its rows, which no encoding sees, so that a wrong one was invisible here.
+    column = getattr(kind, "table_values", None)
+    if column is not None:
+        cells = ",".join(sorted(map(_value, column)))
+        head += f"in{'+' if kind.table_extensible else ''}{{{cells}}}"
+        of = kind.table_relation
+        head += f"by {related(of, of.field, of.table)} " if of is not None else ""
     if isinstance(kind, s.Reference):
         return f"{head}->{kind.target_name}"
     if isinstance(kind, s.Primitive):
@@ -239,26 +287,20 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
             root = sorted(kind.enumeration, key=lambda kv: (kv[1], kv[0]))
             enum = "{" + items(root) + ("|..." if kind.enum_extensible else "")
             enum += ("|" + items(kind.enum_extension) if kind.enum_extension else "") + "}"
-        return f"{head}U{int(kind.universal)}{enum}"
+        if kind.named_bits:
+            enum = "{bits}"  # a NamedBitList: its trailing 0 bits carry nothing (X.680 22.7)
+        # X.682 11: a contents constraint is the type's, not a subtype's, so it is no part of
+        # `constraint` -- without these two, `OCTET STRING (CONTAINING T)` and a bare `OCTET
+        # STRING` had one inventory, and a CONTAINING type read wrong was invisible here.
+        contains = "" if kind.contains is None else f"<{sub(kind.contains)}>"
+        encoded = "" if kind.encoded_by is None else "/" + ".".join(map(str, kind.encoded_by))
+        return f"{head}U{int(kind.universal)}{enum}{contains}{encoded}"
     if isinstance(kind, (s.SequenceOf, s.SetOf)):
-        return f"{head}of({sub(kind.element)})"
+        named = "".join(f"{name} " for name in (kind.identifier, kind.reference) if name)
+        return f"{head}of({named}{sub(kind.element)})"
     if isinstance(kind, s.OpenType):
-        # What the open type resolves to is its table (X.682 10): the class, each row's cells
-        # (a type cell by its shape, a value cell by its value), the rows as a set, and which
-        # sibling selects the row. Without it, an object read wrong is invisible here.
-        table = kind.table
-        rows = ""
-        if table is not None:
-            cells = sorted(
-                ";".join(
-                    f"{f}={sub(v) if isinstance(v, s.Asn1Type) else _value(v)}"
-                    for f, v in sorted(row.items())
-                )
-                for row in table.rows
-            )
-            rows = f"{table.object_class}{'+' if table.extensible else ''}{{{'|'.join(cells)}}}"
-        paths = ",".join(".".join(p) for p in kind.governing)
-        return f"{head}{kind.field or ''}<{paths}:{','.join(kind.governing_fields)}>{rows}"
+        field = (kind.field or "") + (f"={kind.value_field}" if kind.value_field else "")
+        return head + related(kind, field, kind.table)
     members = getattr(kind, "components", None) or getattr(kind, "alternatives", None)
     if members is not None:
         rows = []
@@ -272,7 +314,9 @@ def _shape(kind, memo: dict | None = None, active: set | None = None) -> str:
                 else f"{getattr(c.tag_class, 'name', c.tag_class)}:{c.tag}:{'E' if c.explicit else 'I'}"
             )
             rows.append(f"{c.name}:{sub(c.type)}:{tag}:{flags}")
-        return f"{head}{'+' if getattr(kind, 'extensible', False) else ''}({'|'.join(rows)})"
+        mark = "+" if getattr(kind, "extensible", False) else ""
+        mark += str(getattr(kind, "trailing", 0) or "")  # root components after a second marker
+        return f"{head}{mark}({'|'.join(rows)})"
     return head
 
 
@@ -295,7 +339,7 @@ def load_manifest(root: str = CORPUS_DIR) -> dict:
     with open(os.path.join(root, MANIFEST), encoding="utf-8") as fh:
         manifest = json.load(fh)
     if manifest.get("schema") != MANIFEST_SCHEMA:
-        raise CorpusError(f"{MANIFEST}: schema {manifest.get('schema')!r} is not {MANIFEST_SCHEMA}")
+        raise CorpusError(f"{MANIFEST}: schema {manifest.get('schema')!a} is not {MANIFEST_SCHEMA}")
     return manifest
 
 
@@ -303,7 +347,7 @@ def load_census(root: str = CORPUS_DIR) -> dict:
     with open(os.path.join(root, CENSUS), encoding="utf-8") as fh:
         doc = json.load(fh)
     if doc.get("schema") != CENSUS_SCHEMA:
-        raise CorpusError(f"{CENSUS}: schema {doc.get('schema')!r} is not {CENSUS_SCHEMA}")
+        raise CorpusError(f"{CENSUS}: schema {doc.get('schema')!a} is not {CENSUS_SCHEMA}")
     return doc
 
 
@@ -324,10 +368,23 @@ def extract_source(source: dict, data: bytes) -> list[Module]:
     header = vendored_header(source) if source.get("vendored") else ""
     out = []
     for entry in source["modules"]:
-        text = header + found[entry["name"]]
-        require_digest(text.encode("utf-8"), entry["sha256"], f"{what}/{entry['name']}")
-        out.append(Module(what, entry["name"], text))
+        text, key = header + found[entry["name"]], f"{what}/{entry['name']}"
+        require_digest(text.encode("utf-8"), entry["sha256"], key)
+        out.append(Module(what, entry["name"], corrected(text, entry, key)))
     return out
+
+
+def read_vendored(source: dict, entry: dict, root: str = CORPUS_DIR) -> Module:
+    """One vendored module of a manifest's `source`: its file held to the pinned SHA-256, and its
+    text with the errata its `entry` quotes."""
+    key = f"{source['id']}/{entry['file']}"
+    path = os.path.join(root, source["id"], entry["file"])
+    if not os.path.isfile(path):
+        raise CorpusError(f"{key}: pinned but missing")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    require_digest(data, entry["sha256"], key)
+    return Module(source["id"], entry["name"], corrected(data.decode("utf-8"), entry, key))
 
 
 def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
@@ -353,30 +410,36 @@ def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
         for name in present:
             if name not in pinned:
                 raise CorpusError(f"{source['id']}/{name}: not pinned in the manifest")
-        for file, entry in pinned.items():
-            path = os.path.join(directory, file)
-            if not os.path.isfile(path):
-                raise CorpusError(f"{source['id']}/{file}: pinned but missing")
-            with open(path, "rb") as fh:
-                data = fh.read()
-            require_digest(data, entry["sha256"], f"{source['id']}/{file}")
-            out.append(Module(source["id"], entry["name"], data.decode("utf-8")))
+        out += [read_vendored(source, entry, root) for entry in pinned.values()]
     return out
 
 
 # --- the census ---------------------------------------------------------------------------------------------------
 
 
-def census(modules: list[Module], order: list[str] | None = None) -> dict[str, dict]:
+def census(
+    modules: list[Module], order: list[str] | None = None, lowered_out: dict | None = None
+) -> dict[str, dict]:
     """Each module compiled against the modules it imports: a module whose import resolves to
     no corpus module, or to a refused one, is refused for that. An import resolves to the
     module of that name in the same source first, then in the latest source of `order` (the
     manifest's order) that has one. Modules that import one another, directly or around a
     longer cycle, are lowered together (`sibling_lowerers`), as X.680 allows them to be.
     Returns, per `source/name`: `{"status": "compiled", "types": N, "digest": ...}` or
-    `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1)."""
+    `{"status": "refused", "stage": ..., "message": ...}`; every exit is a row (L1).
+
+    `lowered_out`, when given, receives every compiled module's `LoweredModule` by the same
+    key, so a consumer of the compiled corpus (IF-3's value generator) reads the modules the
+    census compiled rather than compiling them a second, possibly different, way."""
     from .lexer import Asn1SyntaxError
-    from .lower import Asn1SemanticError, SiblingRefused, lower, sibling_lowerers
+    from .lower import (
+        Asn1SemanticError,
+        SiblingRefused,
+        denoted,
+        identifier,
+        lower,
+        sibling_lowerers,
+    )
     from .parser import parse_module
 
     by_key = {m.key: m for m in modules}
@@ -394,40 +457,20 @@ def census(modules: list[Module], order: list[str] | None = None) -> dict[str, d
         except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)
             rows[m.key] = crash(exc)
 
-    def numeric(oid) -> tuple | None:
-        """A module identifier's arcs as numbers, where each is written with one (X.680 32.3)."""
-        if oid is None:
-            return None
-        arcs = []
-        for arc in oid.arcs:
-            number = arc.number if arc.number is not None else _WELL_KNOWN_ARC_NUMBERS.get(arc.name)
-            if number is None:
-                return None
-            arcs.append(number)
-        return tuple(arcs)
-
-    by_oid: dict[tuple, str] = {}
-    for key, node in nodes.items():
-        arcs = numeric(node.oid)
-        if arcs is not None:
-            by_oid.setdefault(arcs, key)
+    identifiers = {key: identifier(node.oid) for key, node in nodes.items()}
     renamed: dict[str, list[str]] = {}
 
     def resolve(key: str, item) -> str | None:
-        """X.680 13.?: an import's object identifier, where it gives one, identifies the module;
-        its name decides otherwise -- in the importing module's own source first, then in the
-        latest source that carries a module of that name."""
-        arcs = numeric(item.oid)
-        if arcs is not None and arcs in by_oid:
-            found = by_oid[arcs]
-            if nodes[found].name != item.module:
-                renamed.setdefault(key, []).append(f"{item.module} -> {found}")
-            return found
+        """The module an IMPORTS list of `key` takes from (`denoted`); by its name, the one in the
+        importing module's own source first, then in the latest source that carries one."""
         name = item.module
-        own = f"{key.split('/', 1)[0]}/{name}"
-        if own in by_key:
-            return own
-        return next((f"{s}/{name}" for s in reversed(sources) if f"{s}/{name}" in by_key), None)
+        carrying = [key.split("/", 1)[0], *reversed(sources)]
+        named = next((f"{s}/{name}" for s in carrying if f"{s}/{name}" in by_key), None)
+        others = {other: arcs for other, arcs in identifiers.items() if other != key}
+        found = denoted(item, others, named)
+        if found in nodes and nodes[found].name != name:
+            renamed.setdefault(key, []).append(f"{name} -> {found}")
+        return found
 
     deps = {
         key: [(item.module, resolve(key, item)) for item in node.imports]
@@ -477,18 +520,17 @@ def census(modules: list[Module], order: list[str] | None = None) -> dict[str, d
                     out.append(group)
         return out
 
-    def run(key: str, lowerer=None, siblings: dict | None = None) -> None:
+    def run(key: str, lowerer=None) -> None:
         try:
             lowered[key] = (
                 lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
             )
             digest = inventory_digest(lowered[key])
         except SiblingRefused as exc:  # the refusal is the sibling's: this module imports it
-            dep = (siblings or {}).get(exc.module, exc.module)
             rows[key] = {
                 "status": "refused",
                 "stage": "import",
-                "message": f"imports {exc.module} ({dep}), which is refused",
+                "message": f"imports {exc.module} ({exc.key}), which is refused",
             }
             return
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
@@ -503,8 +545,10 @@ def census(modules: list[Module], order: list[str] | None = None) -> dict[str, d
             "digest": digest,
         }
 
-    def imports_of(key: str, within: frozenset = frozenset()) -> dict:
-        return {name: lowered[dep] for name, dep in deps[key] if dep not in within}
+    def imports_of(key: str, within=()) -> dict:
+        """What the names in the IMPORTS of `key` denote: a module lowered already, or the key of one
+        lowered beside it."""
+        return {name: dep if dep in within else lowered[dep] for name, dep in deps[key]}
 
     def refuse_importers_of_refused(group: list[str], members: set[str]) -> None:
         """A module of the group importing a refused member is refused for it, before the group
@@ -550,17 +594,28 @@ def census(modules: list[Module], order: list[str] | None = None) -> dict[str, d
             continue
         if live:
             lowerers = sibling_lowerers(
-                {nodes[k].name: nodes[k] for k in live},
-                {name: lowered[dep] for k in live for name, dep in deps[k] if dep not in members},
+                {k: nodes[k] for k in live}, {k: imports_of(k, live) for k in live}
             )
-            siblings = {nodes[k].name: k for k in live}
             for key in live:
-                run(key, lowerers[nodes[key].name], siblings)
+                run(key, lowerers[key])
         refuse_importers_of_refused(group, members)
 
     for key, notes in renamed.items():  # an import whose name is not its module's, recorded
         rows[key] = {**rows[key], "resolved_by_oid": sorted(set(notes))}
+    if lowered_out is not None:
+        lowered_out.update(
+            (m.key, lowered[m.key]) for m in modules if rows[m.key]["status"] == "compiled"
+        )
     return {m.key: rows[m.key] for m in modules}
+
+
+def compiled_vendored(root: str = CORPUS_DIR) -> dict:
+    """Every vendored module the census compiles, as `LoweredModule` by `source/name`: the
+    corpus IF-3's generator draws values from and the fuzz seeds are made of. Compiled the way
+    the census compiles them (`census(..., lowered_out=...)`), never a second way."""
+    lowered: dict = {}
+    census(load_vendored(root), [s["id"] for s in load_manifest(root)["sources"]], lowered)
+    return lowered
 
 
 # --- naming the construct a refusal stands on ----------------------------------------------------------------------
@@ -594,19 +649,9 @@ def _before(pattern: str):
     return lambda row, text, here, before: bool(rx.search(_COMMENT.sub(" ", before)))
 
 
-def _before_raw(pattern: str):
-    rx = re.compile(pattern)
-    return lambda row, text, here, before: bool(rx.search(before))
-
-
 def _here(pattern: str):
     rx = re.compile(pattern)
     return lambda row, text, here, before: bool(rx.search(here))
-
-
-def _text(pattern: str):
-    rx = re.compile(pattern)
-    return lambda row, text, here, before: bool(rx.search(text))
 
 
 def _macro_above(row, text, here, before) -> bool:
@@ -642,25 +687,18 @@ CONSTRUCTS = (
         _message(r"expected '::=', found 'TAGS'"),
     ),
     (
-        # `version AttCertVersion -- version is v2,` (RFC 3281): the comma ends the comment's
-        # text, so the next component follows with no separator.
-        "parse",
-        "a component's comma inside its comment (a source defect)",
-        _all(_message(r"expected '\}', found '[a-z]"), _before_raw(r"--[^\n]*,\s*$")),
-    ),
-    (
         "parse",
         "a comment wrapped onto a line without its -- (a source defect)",
         _all(_before(r"^\s*$"), _here(r"^\s*[a-z][a-z ,.;:()'-]*$")),
     ),
     (
-        # The wrapped line ends in `--`, which opens a comment that swallows the braces after
-        # it, so the parser meets the module's END inside a brace (RFC 8017's CONSTRAINED BY).
+        # The wrapped line stands where a parameter of a user-defined constraint would, and the `--` that
+        # ends it opens a comment, which swallows the closing brace (RFC 8017's CONSTRAINED BY).
         "parse",
         "a comment wrapped onto a line without its -- (a source defect)",
         _all(
-            _message(r"unterminated \{"),
-            _text(r"--[^\n]*\n[ \t]*[a-z][A-Za-z ,.;:()']*--"),
+            _message(r"expected a type, found '[a-z]"),
+            _here(r"^[ \t]*[a-z][A-Za-z ,.;:()']*--"),
         ),
     ),
 )

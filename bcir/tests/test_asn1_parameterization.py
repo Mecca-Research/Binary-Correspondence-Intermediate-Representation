@@ -26,7 +26,13 @@ import itertools
 from bcir.asn1.codec import Oid
 from bcir.asn1.oer import encode_oer
 from bcir.asn1.per import encode_per
-from bcir.frontends.asn1 import Asn1SemanticError, compile_module, parse_module, print_module
+from bcir.frontends.asn1 import (
+    Asn1SemanticError,
+    compile_module,
+    lower_modules,
+    parse_module,
+    print_module,
+)
 
 _CLASS = """
     ATTRIBUTE ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type }
@@ -68,10 +74,15 @@ def test_a_template_resolves_its_names_where_the_template_is_written():
     Other ATTRIBUTE ::= { {UTF8String IDENTIFIED BY {2 5 4 3}} | {BOOLEAN IDENTIFIED BY {2 5 4 99}} }
     Inner2 {ATTRIBUTE:P} ::= SEQUENCE {
         type  ATTRIBUTE.&id ({Ghost}),
-        value ATTRIBUTE.&Type ({Ghost}{@type}) }
+        value ATTRIBUTE.&Type ({Ghost}{@type}),
+        own   ATTRIBUTE.&id ({P}) }
 """
     )
-    _refused(_module(body + "    UseInner2 ::= Inner2 {Other}\n"), "Ghost", "does not define")
+    _refused(
+        _module(body + "    UseInner2 ::= Inner2 {Other}\n"),
+        "Ghost",
+        "is not an information object set",
+    )
     _refused(
         _module(
             body
@@ -79,7 +90,7 @@ def test_a_template_resolves_its_names_where_the_template_is_written():
             + "    UseOuter2 ::= Outer2 {Other}\n"
         ),
         "Ghost",
-        "does not define",
+        "is not an information object set",
     )
 
 
@@ -95,7 +106,8 @@ def test_a_dummy_never_rebinds_the_module_for_a_nested_template_in_any_order():
     Other ATTRIBUTE ::= { {UTF8String IDENTIFIED BY {2 5 4 3}} | {BOOLEAN IDENTIFIED BY {2 5 4 99}} }
     Inner {ATTRIBUTE:P} ::= SEQUENCE {
         type  ATTRIBUTE.&id ({Supported}),
-        value ATTRIBUTE.&Type ({Supported}{@type}) }
+        value ATTRIBUTE.&Type ({Supported}{@type}),
+        own   ATTRIBUTE.&id ({P}) }
     Outer {ATTRIBUTE:Supported} ::= SEQUENCE { a Inner {Supported} }
 """
     )
@@ -180,7 +192,9 @@ def test_a_value_reference_bounds_a_constraint_like_the_literal_it_names():
 def test_a_value_reference_resolves_through_an_imported_module():
     bounds = compile_module(_module("  ub-name INTEGER ::= 64\n", "Bounds"), "<bounds>")
     user = compile_module(
-        _module("  S ::= IA5String (SIZE (1..ub-name))\n", "User"), "<user>", {"Bounds": bounds}
+        _module("  IMPORTS ub-name FROM Bounds;\n  S ::= IA5String (SIZE (1..ub-name))\n", "User"),
+        "<user>",
+        {"Bounds": bounds},
     ).module
     assert str(user.types["S"].constraint) == "(SIZE (1..64))"
 
@@ -214,7 +228,11 @@ def test_a_value_is_read_against_the_type_it_was_assigned():
 
 def test_a_name_a_constraint_cannot_resolve_is_refused_not_dropped():
     _refused(_module("  T ::= INTEGER (0..nowhere)\n"), "nowhere", "neither")
-    _refused(_module("  T ::= INTEGER (0..ub)\n  ub BOOLEAN ::= TRUE\n"), "ub", "not an INTEGER")
+    _refused(
+        _module("  T ::= INTEGER (0..ub)\n  ub BOOLEAN ::= TRUE\n"),
+        "'ub' is a value of BOOLEAN, which is none of INTEGER",
+        "C.6.1",
+    )
     _refused(
         _module("  S ::= OCTET STRING (SIZE (0..neg))\n  neg INTEGER ::= -1\n"),
         "neg",
@@ -287,9 +305,10 @@ def test_value_parameters_bind_at_the_point_of_application():
 
 
 def test_braced_and_parameterized_object_sets_build_the_tables_their_names_would():
-    """An object set written in place -- a braced actual, a union in a table constraint, a
+    """An object set written in place -- a braced actual, a union in a simple table constraint, a
     parameterized object set, an inline object -- builds the same associated table as the
-    named set it spells. Each used to be refused or silently untabled."""
+    named set it spells, and is the same set to a component relation constraint, which names one
+    (X.682 10.7, 10.15). Each used to be refused or silently untabled."""
     body = (
         _CLASS
         + """
@@ -302,8 +321,10 @@ def test_braced_and_parameterized_object_sets_build_the_tables_their_names_would
     AV {ATTRIBUTE:S} ::= SEQUENCE { type ATTRIBUTE.&id ({S}), value ATTRIBUTE.&Type ({S}{@type}) }
     ByName ::= AV {Named}
     Braced ::= AV {{ cn | c }}
-    Union ::= SEQUENCE { type ATTRIBUTE.&id ({A | B}), value ATTRIBUTE.&Type ({A | B}{@type}) }
-    Picked ::= SEQUENCE { type ATTRIBUTE.&id ({Pick {cn} | B}), value ATTRIBUTE.&Type ({Pick {cn} | B}{@type}) }
+    Union ::= SEQUENCE { type ATTRIBUTE.&id ({A | B}), value ATTRIBUTE.&Type ({Both}{@type}) }
+    Both ATTRIBUTE ::= { A | B }
+    Picked ::= SEQUENCE { type ATTRIBUTE.&id ({Pick {cn} | B}), value ATTRIBUTE.&Type ({Join {cn, B}}{@type}) }
+    Join {ATTRIBUTE:o, ATTRIBUTE:S} ATTRIBUTE ::= { Pick {o} | S }
     Inline ::= SEQUENCE { type ATTRIBUTE.&id ({ {UTF8String IDENTIFIED BY {2 5 4 3}} | c }) }
 """
     )
@@ -362,12 +383,25 @@ def test_a_recursive_template_terminates_and_an_infinite_family_is_refused():
     ).module
     tree = {"v": 1, "kids": [{"v": 2, "kids": []}]}
     assert module.decode("IntTree", module.encode("IntTree", tree)) == tree
-    _refused(
-        _module(
-            "  Grow {T} ::= SEQUENCE { a T, b Grow {SEQUENCE OF T} OPTIONAL }\n  G ::= Grow {INTEGER}\n"
-        ),
-        "infinite family",
+    grow = "  Grow {T} ::= SEQUENCE { a T, b %s {SEQUENCE OF T} OPTIONAL }\n"
+    _refused(_module(grow % "Grow"), "Grow leads back to it", "(X.683 8.7)")
+    # through another module the assignment does not show it, and its instances do
+    there = parse_module(
+        _module("  IMPORTS Grow FROM There;\n  Back {T} ::= Grow {T}\n", "Here"), "<h>"
     )
+    here = parse_module(
+        _module(
+            "  IMPORTS Back FROM Here;\n" + grow % "Back" + "  G ::= Grow {INTEGER}\n", "There"
+        ),
+        "<t>",
+    )
+    for order in ((there, here), (here, there)):
+        try:
+            lower_modules({node.name: node for node in order})
+        except Asn1SemanticError as exc:
+            assert "infinite family" in str(exc), exc
+        else:
+            raise AssertionError("an endless family of instances was built")
 
 
 # --- X.683 §9.8: a template of another module ---------------------------------------------
@@ -378,16 +412,17 @@ def test_an_imported_template_lowers_in_its_module_and_its_actual_in_this_one():
     lives in an EXPLICIT TAGS module; the actual `[1] INTEGER` is written in an IMPLICIT TAGS
     one, so its tag is IMPLICIT -- lowered in the template's environment it would have been
     EXPLICIT, `30 05 a1 03 02 01 05` instead of `30 03 81 01 05`. The template's own rules stay
-    its module's: `Auto` lives in an AUTOMATIC TAGS module, so an untagged actual is tagged
-    automatically there, and a tagged one switches automatic tagging off for that SEQUENCE
-    (X.680 §25.3, decided after substitution)."""
+    its module's: `Auto` lives in an AUTOMATIC TAGS module, so its components are tagged automatically
+    whatever the actual is, since nothing in the list as written is tagged (X.680 §25.3, §25.4); and
+    a tag over a dummy reference is EXPLICIT, the actual's own left under it (§31.2.7 c)."""
     lib = compile_module(_module("  Wrap {T} ::= SEQUENCE { a T }\n", "Lib", "EXPLICIT"), "<lib>")
     auto_lib = compile_module(
         _module("  Auto {T} ::= SEQUENCE { a T, b BOOLEAN }\n", "AutoLib", "AUTOMATIC"), "<al>"
     )
     user = compile_module(
         _module(
-            "  W ::= Wrap {[1] INTEGER}\n  Plain ::= Auto {INTEGER}\n  Tagged ::= Auto {[5] INTEGER}\n",
+            "  IMPORTS Wrap FROM Lib Auto FROM AutoLib;\n  W ::= Wrap {[1] INTEGER}\n"
+            "  Plain ::= Auto {INTEGER}\n  Tagged ::= Auto {[5] INTEGER}\n",
             "User",
             "IMPLICIT",
         ),
@@ -399,13 +434,9 @@ def test_an_imported_template_lowers_in_its_module_and_its_actual_in_this_one():
     automatic = compile_module(
         _module("  P ::= SEQUENCE { a INTEGER, b BOOLEAN }\n", "R", "AUTOMATIC"), "<r>"
     ).module
-    assert user.encode("Plain", value) == automatic.encode("P", value)
-    switched_off = compile_module(
-        _module("  T ::= SEQUENCE { a [5] IMPLICIT INTEGER, b BOOLEAN }\n", "R2", "EXPLICIT"),
-        "<r2>",
-    ).module
-    assert user.encode("Tagged", value) == switched_off.encode("T", value)
-    assert user.encode("Tagged", value) != automatic.encode("P", value)
+    assert automatic.encode("P", value).hex() == "3006800105" + "8101ff"
+    assert user.encode("Plain", value).hex() == "3008a003020105" + "8101ff"
+    assert user.encode("Tagged", value).hex() == "3008a003850105" + "8101ff"
 
 
 def test_an_imported_template_takes_object_sets_and_values_from_the_instantiating_module():
@@ -420,7 +451,8 @@ def test_an_imported_template_takes_object_sets_and_values_from_the_instantiatin
     )
     user = compile_module(
         _module(
-            "  Mine ATTRIBUTE ::= { {&Type UTF8String, &id {2 5 4 3}} | {&Type BOOLEAN, &id {2 5 4 99}} }\n"
+            "  IMPORTS ATTRIBUTE, AV, Bounded FROM Lib;\n"
+            "  Mine ATTRIBUTE ::= { {UTF8String IDENTIFIED BY {2 5 4 3}} | {BOOLEAN IDENTIFIED BY {2 5 4 99}} }\n"
             "  X ::= AV {Mine}\n  B ::= Bounded {limit}\n  limit INTEGER ::= 3\n",
             "User",
         ),
@@ -450,7 +482,7 @@ def test_the_round_trip_law_holds_for_parameterized_modules():
     Small ::= INTEGER (0..lim)
     T ::= INTEGER (Small ^ 0..3)
     Valid INTEGER ::= {1 | 2 | 3}
-    U ::= SEQUENCE { type ATTRIBUTE.&id ({A | Pick {cn}}), value ATTRIBUTE.&Type ({A | Pick {cn}}{@type}) }
+    U ::= SEQUENCE { type ATTRIBUTE.&id ({A | Pick {cn}}), value ATTRIBUTE.&Type ({Pick {cn}}{@type}) }
     X ::= AV {{ cn }}
     B ::= Bounded {4}
     lim INTEGER ::= 7

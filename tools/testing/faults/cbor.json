@@ -1,0 +1,99 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_cbor:test_bounds_end_in_a_refusal",
+  "bcir.tests.test_cbor:test_duplicate_key_policies_are_declared",
+  "bcir.tests.test_cbor:test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
+  "bcir.tests.test_cbor:test_every_appendix_f_item_is_refused_by_name",
+  "bcir.tests.test_cbor:test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
+  "bcir.tests.test_cbor:test_the_decoder_is_total_on_mutations",
+  "bcir.tests.test_cbor:test_the_refusals_name_their_clause"
+ ],
+ "faults": [
+  {
+   "label": "CBOR-C1 a head of 23 written in two octets",
+   "old": "    if n < 24:\n        return bytes([major << 5 | n])\n",
+   "new": "    if n < 23:\n        return bytes([major << 5 | n])\n",
+   "expects": "test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C2 a float not written in its shortest exact width",
+   "old": "        if struct.unpack(\">e\", h)[0] == x or (math.isinf(x)):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C3 NaN not written as f97e00",
+   "old": "        return b\"\\xf9\\x7e\\x00\"\n",
+   "new": "        return b\"\\xfb\" + struct.pack(\">d\", x)\n",
+   "expects": "test_every_appendix_a_example_reads_and_the_preferred_ones_are_written",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C4 a deterministic map's keys left unsorted",
+   "old": "            encoded.sort(key=lambda kv: kv[0])\n",
+   "new": "            pass\n",
+   "expects": "test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C5 a reserved additional information value read as an argument",
+   "old": "        if ai in (28, 29, 30):\n            self.fail(f\"additional information {ai} is reserved (RFC 8949 \u00a73)\")\n        if ai == 31:\n",
+   "new": "        if ai == 31:\n",
+   "expects": "test_the_refusals_name_their_clause",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C6 a simple value below 32 accepted in two octets",
+   "old": "            if v < 32:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_appendix_f_item_is_refused_by_name",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C7 a duplicate map key accepted under the refusing policy",
+   "old": "                if self.p.duplicates == \"refuse\":\n",
+   "new": "                if False:\n",
+   "expects": "test_duplicate_key_policies_are_declared",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C8 a head longer than needed accepted by the deterministic profile",
+   "old": "            if width != shortest:\n",
+   "new": "            if False:\n",
+   "expects": "test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C9 a text string that is not UTF-8 read with replacements",
+   "old": "                return raw.decode(\"utf-8\")\n",
+   "new": "                return raw.decode(\"utf-8\", \"replace\")\n",
+   "expects": "test_the_refusals_name_their_clause",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C10 a break inside a definite-length array taken as an item",
+   "old": "                if x is _BREAK:\n                    self.fail(\"a break inside a definite-length array (RFC 8949 \u00a73.2.1)\")\n",
+   "new": "                if False:\n                    pass\n",
+   "expects": "test_every_appendix_f_item_is_refused_by_name",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C11 a bignum that fits 64 bits accepted by the deterministic profile",
+   "old": "            if self.p.deterministic and (m < 1 << 64 or x[:1] == b\"\\x00\"):\n",
+   "new": "            if False:\n",
+   "expects": "test_one_spelling_the_deterministic_profile_refuses_every_second_spelling",
+   "path": "bcir/formats/cbor.py"
+  },
+  {
+   "label": "CBOR-C12 an indefinite string's chunk of another major type accepted",
+   "old": "                    if cb >> 5 != major or cb & 31 == 31:\n",
+   "new": "                    if cb & 31 == 31:\n",
+   "expects": "test_every_appendix_f_item_is_refused_by_name",
+   "path": "bcir/formats/cbor.py"
+  }
+ ]
+}

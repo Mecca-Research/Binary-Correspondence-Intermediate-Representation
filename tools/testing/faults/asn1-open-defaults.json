@@ -1,0 +1,93 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_cgen:test_a_default_with_an_open_type_in_it_is_each_rules_own",
+  "bcir.tests.test_asn1_cgen:test_a_default_within_a_default_with_an_open_type_in_it_is_each_rules_own",
+  "bcir.tests.test_asn1_cgen:test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule",
+  "bcir.tests.test_asn1_cgen:test_a_default_no_constant_can_hold_is_refused_by_name",
+  "bcir.tests.test_asn1_cgen:test_an_open_type_that_no_component_beside_it_tells_stays_octets",
+  "bcir.tests.test_asn1_cgen:test_a_default_that_nothing_tells_the_type_of_is_ders_alone"
+ ],
+ "faults": [
+  {
+   "label": "OD-1 one constant for a DEFAULT with an open type in it",
+   "expects": "test_a_default_with_an_open_type_in_it_is_each_rules_own",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    return default_by(m.default_in, m.comp, _carrier(rule))\n",
+   "new": "    return m.default_value\n"
+  },
+  {
+   "label": "OD-2 an encoder compares with another rule's DEFAULT",
+   "expects": "test_a_default_with_an_open_type_in_it_is_each_rules_own",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    default = _default_sym(m, emitter.rule)\n",
+   "new": "    default = _default_sym(m, m.default_in and emitter.m and COER)\n"
+  },
+  {
+   "label": "OD-3 a decoder fills in another rule's DEFAULT",
+   "expects": "test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, self.rule)};\\n  }}\\n\"\n",
+   "new": "            f\"  }} else {{\\n    v->{m.field} = {_default_sym(m, COER)};\\n  }}\\n\"\n"
+  },
+  {
+   "label": "OD-4 an absent addition has another rule's DEFAULT",
+   "expects": "test_a_decoder_gives_the_default_an_open_type_has_in_its_own_rule",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    f\"  v->{m.field} = {_default_sym(m, self.rule)};\\n\"\n",
+   "new": "                    f\"  v->{m.field} = {_default_sym(m, COER)};\\n\"\n"
+  },
+  {
+   "label": "OD-5 a DEFAULT that leaves out one with an open type is one constant",
+   "expects": "test_a_default_within_a_default_with_an_open_type_in_it_is_each_rules_own",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if has_open_default(holder, comp) or _leaves_open(m.kind, comp.default):\n",
+   "new": "        if has_open_default(holder, comp):\n"
+  },
+  {
+   "label": "OD-6 a DEFAULT's open type is resolved in DER's constant",
+   "expects": "test_a_default_with_an_open_type_in_it_is_each_rules_own",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            writer.resolves = rule != \"der\"  # as the decoders do: DER's leaves the octets\n",
+   "new": "            writer.resolves = True\n"
+  },
+  {
+   "label": "OD-7 a DEFAULT's open type is left unresolved in every constant",
+   "expects": "test_a_default_with_an_open_type_in_it_is_each_rules_own",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            writer.resolves = rule != \"der\"  # as the decoders do: DER's leaves the octets\n",
+   "new": "            writer.resolves = False\n"
+  },
+  {
+   "label": "OD-8 a DEFAULT whose type a component beside it tells is one constant",
+   "expects": "test_a_default_no_constant_can_hold_is_refused_by_name",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if waits(comp.type):\n            raise Asn1Error(\n                f\"cgen: {where} has a DEFAULT with",
+   "new": "        if False:\n            raise Asn1Error(\n                f\"cgen: {where} has a DEFAULT with"
+  },
+  {
+   "label": "OD-9 an open type has the first of several types that its rows have",
+   "expects": "test_an_open_type_that_no_component_beside_it_tells_stays_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                held = _one_type(rows, kind.field)\n",
+   "new": "                held = rows[0].get(kind.field)\n"
+  },
+  {
+   "label": "OD-10 an open type told by a component beside it that has the name of one further out",
+   "expects": "test_an_open_type_that_no_component_beside_it_tells_stays_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                here = len(path) == 1 and not (kind.governing_levels and kind.governing_levels[at])\n",
+   "new": "                here = len(path) == 1\n"
+  },
+  {
+   "label": "OD-11 a DEFAULT that nothing tells the type of has DER's octets by every rule",
+   "expects": "test_a_default_that_nothing_tells_the_type_of_is_ders_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    except Asn1Error as untold:\n        raise Asn1Error(\n",
+   "new": "    except Asn1Error as untold:\n        return m.default_value\n        raise Asn1Error(\n"
+  }
+ ]
+}

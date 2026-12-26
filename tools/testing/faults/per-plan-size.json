@@ -1,0 +1,62 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_c_emit:test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan_rails",
+  "bcir.tests.test_c_per_plan:test_a_size_holds_on_every_length_form_with_the_builders_own_fields",
+  "bcir.tests.test_asn1_native_bench:test_the_directed_field_tables_read_the_constraint_the_plan_records"
+ ],
+ "faults": [
+  {
+   "label": "PP1 the plan emitter passing an upper bound at or past 64K to the constrained length",
+   "expects": "test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan_rails",
+   "path": "bcir/asn1/emit.py",
+   "old": "    return lower, (upper if upper is not None and upper < _64K else None)\n",
+   "new": "    return lower, upper\n"
+  },
+  {
+   "label": "PP2 the plan emitter writing a count outside a SIZE with no marker",
+   "expects": "test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan_rails",
+   "path": "bcir/asn1/emit.py",
+   "old": "    elif not inside:\n        raise Asn1Error(f\"PER 11.9: {count} unit(s) is outside the SIZE ({lower}..{upper})\")\n",
+   "new": ""
+  },
+  {
+   "label": "PP3 the C emitter passing an upper bound at or past 64K to the constrained length",
+   "expects": "test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan_rails",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "  if (*has_upper && *upper >= PER_64K) *has_upper = 0;\n",
+   "new": ""
+  },
+  {
+   "label": "PP4 the C emitter writing a count outside a SIZE with no marker",
+   "expects": "test_a_size_bound_at_or_past_64k_takes_the_unconstrained_length_on_both_plan_rails",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "  } else if (!inside) {\n    return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n  }\n",
+   "new": "  }\n"
+  },
+  {
+   "label": "PP5 the plan decoder reading a count below the SIZE's lower bound on the unconstrained form",
+   "expects": "test_a_size_holds_on_every_length_form_with_the_builders_own_fields",
+   "path": "runtime/c/bcir_per_plan.c",
+   "old": "    if (f->lb < 0 || octets < (uint64_t)f->lb) return BCIR_PER_RANGE;\n",
+   "new": "    if (f->lb < 0) return BCIR_PER_RANGE;\n"
+  },
+  {
+   "label": "PP6 the plan decoder reading a count past the SIZE's own upper bound",
+   "expects": "test_a_size_holds_on_every_length_form_with_the_builders_own_fields",
+   "path": "runtime/c/bcir_per_plan.c",
+   "old": "    if (f->bounds == BCIR_PER_B_CONSTRAINED && (f->ub < f->lb || octets > (uint64_t)f->ub))\n      return BCIR_PER_RANGE;\n",
+   "new": ""
+  },
+  {
+   "label": "PP7 the plan builder writing no SIZE where the upper bound is absent or past 64K",
+   "expects": "test_a_size_holds_on_every_length_form_with_the_builders_own_fields",
+   "path": "bcir/asn1/native_bench.py",
+   "old": "                fields.append(f\"{_PER_VAR_OCTETS}:{shape}:{lower}:{top}:{bound}:{optional}\")\n",
+   "new": "                fields.append(f\"{_PER_VAR_OCTETS}:0:{lower if bound else 0}:0:{bound}:{optional}\")\n"
+  }
+ ]
+}

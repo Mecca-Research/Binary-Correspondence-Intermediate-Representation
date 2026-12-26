@@ -1,0 +1,352 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_http:test_every_refusal_names_the_status_a_server_answers_with",
+  "bcir.tests.test_http:test_requests_are_framed_as_rfc_9112_section_6_says",
+  "bcir.tests.test_http:test_responses_are_framed_by_their_request_and_status",
+  "bcir.tests.test_http:test_the_request_target_is_rfc_3986s",
+  "bcir.tests.test_transport:test_ci_runs_the_transport_gate",
+  "bcir.tests.test_transport:test_http_is_served_and_asked_for_over_tcp_and_tls",
+  "bcir.tests.test_transport:test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+  "bcir.tests.test_transport:test_udp_and_io_uring_carry_datagrams"
+ ],
+ "faults": [
+  {
+   "label": "HT-1 a line ended by a bare LF",
+   "old": "        if at == 0 or self.buffer[at - 1] != 0x0D:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-3 an unended line past the bound buffered",
+   "old": "            if len(self.buffer) > limit:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-4 an ended line past the bound read",
+   "old": "        if at > limit:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-5 empty lines before a request without a bound",
+   "old": "                raise HttpError(400, f\"more than {MAX_LEADING_CRLF} empty lines before a request\")\n",
+   "new": "                return None\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-6 an empty status line skipped",
+   "old": "                    raise HttpError(400, \"an empty status line\")\n",
+   "new": "                    pass\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-7 a header block past the bound",
+   "old": "                if self.header_octets > self.limits.header_block:\n                    raise HttpError(431, f\"a header block past",
+   "new": "                if False:\n                    raise HttpError(431, f\"a header block past",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-8 a body read until close without a bound",
+   "old": "            if len(self.buffer) > self.limits.body:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-9 a status line outside the grammar",
+   "old": "            if not _holds(\"status-line\", line):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-10 a request line of other than three parts",
+   "old": "        if len(parts) != 3:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-11 a method that is not a token",
+   "old": "        if not _holds(\"method\", method):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-12 an HTTP-version outside the grammar",
+   "old": "        if not _holds(\"HTTP-version\", version):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-13 a request target of no form",
+   "old": "        if request_target_form(name, target) is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-14 obsolete folding not named",
+   "old": "        if line[:1] in (b\" \", b\"\\t\"):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-15 more fields than the bound",
+   "old": "        if len(into) >= self.limits.fields:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-16 a field line outside the grammar",
+   "old": "        if not _holds(\"field-line\", line):\n            raise HttpError(400, \"a field line outside RFC 9112",
+   "new": "        if False:\n            raise HttpError(400, \"a field line outside RFC 9112",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-17 a request without exactly one Host",
+   "old": "            if m.version >= (1, 1) and len(hosts) != 1:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-18 a response to HEAD with a body",
+   "old": "            if method == \"HEAD\" or m.status < 200 or m.status in (204, 304):\n",
+   "new": "            if m.status < 200 or m.status in (204, 304):\n",
+   "expects": "test_responses_are_framed_by_their_request_and_status",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-19 Transfer-Encoding with Content-Length",
+   "old": "            if length:\n                raise HttpError(\n",
+   "new": "            if False:\n                raise HttpError(\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-20 a request coding other than chunked last",
+   "old": "                if self.kind == \"request\" and (not codings or codings[-1] != b\"chunked\"):\n",
+   "new": "                if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-21 a transfer coding this side does not read",
+   "old": "            if codings != [b\"chunked\"]:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-22 a Content-Length that is not one number",
+   "old": "            if len(length) != 1 or not re.fullmatch(rb\"[0-9]{1,15}\", length[0]):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-23 a body past the bound",
+   "old": "            if size > self.limits.body:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-24 a chunk size outside the grammar",
+   "old": "                if not _holds(\"chunk-size\", size_part) or (\n",
+   "new": "                if False or (\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-25 a chunked body past the bound",
+   "old": "                if self.body_size + self.remaining > self.limits.body:\n",
+   "new": "                if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-26 chunk data not followed by CRLF",
+   "old": "                if self.buffer[:2] != CRLF:\n",
+   "new": "                if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-27 trailers past the bound",
+   "old": "                if self.header_octets > self.limits.header_block:\n                    raise HttpError(431, f\"trailers past",
+   "new": "                if False:\n                    raise HttpError(431, f\"trailers past",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-28 an HTTP major version other than 1",
+   "old": "    if major != 1:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-29 a connection closed inside a message",
+   "old": "        if self.state != \"start\" or self.buffer:\n",
+   "new": "        if False:\n",
+   "expects": "test_requests_are_framed_as_rfc_9112_section_6_says",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-30 HTTP/1.0 kept alive by default",
+   "old": "        return b\"keep-alive\" in tokens\n",
+   "new": "        return True\n",
+   "expects": "test_requests_are_framed_as_rfc_9112_section_6_says",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-31 CONNECT without a host or a port",
+   "old": "            return \"authority\" if host and port else None\n",
+   "new": "            return \"authority\"\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-32 the asterisk for any method",
+   "old": "    if \"asterisk\" in forms and method == \"OPTIONS\":\n",
+   "new": "    if \"asterisk\" in forms:\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-33 an IPv4 octet past 255",
+   "old": "_OCTET = r\"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\"\n",
+   "new": "_OCTET = r\"[0-9]{1,3}\"\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-34 a percent sign without two hexadecimal digits",
+   "old": "_PCT = r\"%[0-9A-Fa-f]{2}\"\n",
+   "new": "_PCT = r\"%[0-9A-Fa-f]{0,2}\"\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-35 a port of other than digits",
+   "old": "{_HOST}(?::[0-9]*)?\"\n",
+   "new": "{_HOST}(?::[0-9:]*)?\"\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-36 an IPv6 address of nine groups",
+   "old": "        rf\"(?:{_H16}:){{6}}{_LS32}\",\n",
+   "new": "        rf\"(?:{_H16}:){{6,7}}{_LS32}\",\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "TR-1 a stalled client's ending not a timeout",
+   "old": "            except Timeout:\n                return {\"served\": served, \"ended\": \"timeout\"}",
+   "new": "            except Timeout:\n                return {\"served\": served, \"ended\": \"closed\"}",
+   "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-2 a reset client's ending not a reset",
+   "old": "            except PeerReset:\n                return {\"served\": served, \"ended\": \"reset\"}",
+   "new": "            except PeerReset:\n                return {\"served\": served, \"ended\": \"closed\"}",
+   "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-3 a refused request not answered",
+   "old": "                stream.write(\n                    http.response(\n",
+   "new": "                (\n                    http.response(\n",
+   "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-4 a HEAD answered with a body",
+   "old": "head=message.method == \"HEAD\"",
+   "new": "head=False",
+   "expects": "test_http_is_served_and_asked_for_over_tcp_and_tls",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-5 a request to close kept open",
+   "old": "                last = not message.keep_alive or served + 1 >= max_requests\n",
+   "new": "                last = served + 1 >= max_requests\n",
+   "expects": "test_http_is_served_and_asked_for_over_tcp_and_tls",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-6 a reset read as another failure",
+   "old": "            if _reset(exc):\n                raise PeerReset(str(exc)) from None\n            raise TransportError(str(exc)) from None\n\n    def write",
+   "new": "            raise TransportError(str(exc)) from None\n\n    def write",
+   "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-7 a stall read as another failure",
+   "old": "            raise Timeout(f\"no octets in {self.timeout} seconds\") from None\n",
+   "new": "            raise TransportError(\"stalled\") from None\n",
+   "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-8 missing responses read as an answer",
+   "old": "    if len(out) < len(requests):\n",
+   "new": "    if False:\n",
+   "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-9 no datagram read as an empty one",
+   "old": "            raise Timeout(f\"no datagram in {self.timeout} seconds\") from None\n",
+   "new": "            return b\"\", None\n",
+   "expects": "test_udp_and_io_uring_carry_datagrams",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "UR-1 a ring of other than a power of two",
+   "old": "        if entries < 1 or entries > 4096 or entries & (entries - 1):\n",
+   "new": "        if entries < 1:\n",
+   "expects": "test_udp_and_io_uring_carry_datagrams",
+   "path": "bcir/hosted/net/uring.py"
+  },
+  {
+   "label": "UR-2 a receive's buffer past what it read",
+   "old": "                self.received[user_data] = buffers[user_data].raw[:res]\n",
+   "new": "                self.received[user_data] = buffers[user_data].raw\n",
+   "expects": "test_udp_and_io_uring_carry_datagrams",
+   "path": "bcir/hosted/net/uring.py"
+  },
+  {
+   "label": "UR-3 a send of no octets",
+   "old": "                length = len(data)\n",
+   "new": "                length = 0\n",
+   "expects": "test_udp_and_io_uring_carry_datagrams",
+   "path": "bcir/hosted/net/uring.py"
+  },
+  {
+   "label": "UR-4 a ring looked for on a host that is not Linux",
+   "old": "        if not HOST.startswith(\"linux\"):\n",
+   "new": "        if False:\n",
+   "expects": "test_udp_and_io_uring_carry_datagrams",
+   "path": "bcir/hosted/net/uring.py"
+  }
+ ]
+}

@@ -1,0 +1,217 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_random_values:test_a_default_is_omitted_whatever_a_decoder_enriched_it_with",
+    "bcir.tests.test_asn1_random_values:test_a_generator_that_ignores_a_size_is_caught_by_the_checker",
+    "bcir.tests.test_asn1_random_values:test_a_negative_power_of_two_is_minimal_on_the_plan_rail",
+    "bcir.tests.test_asn1_random_values:test_a_set_of_an_imported_class_is_read_in_that_classs_syntax",
+    "bcir.tests.test_asn1_random_values:test_an_external_object_set_reference_keeps_its_rows_and_its_marker",
+    "bcir.tests.test_asn1_random_values:test_an_object_field_of_an_object_is_an_element_of_a_set",
+    "bcir.tests.test_asn1_random_values:test_an_open_type_behind_containing_is_bound_to_its_sibling",
+    "bcir.tests.test_asn1_random_values:test_an_open_type_holds_the_type_its_row_selects",
+    "bcir.tests.test_asn1_random_values:test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one",
+    "bcir.tests.test_asn1_random_values:test_every_corpus_type_generates_values_the_checker_admits",
+    "bcir.tests.test_asn1_random_values:test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
+    "bcir.tests.test_asn1_random_values:test_der_and_oer_round_trip_every_value_on_the_oracle",
+    "bcir.tests.test_asn1_random_values:test_per_round_trips_every_value_on_the_oracle",
+    "bcir.tests.test_asn1_random_values:test_the_text_rules_round_trip_every_value_on_the_oracle",
+    "bcir.tests.test_asn1_random_values:test_jer_carries_the_der_octets_of_a_teletex_string_as_text",
+    "bcir.tests.test_asn1_random_values:test_the_checker_admits_this_versions_value_set_and_no_more",
+    "bcir.tests.test_asn1_random_values:test_the_plan_rail_writes_the_oracles_octets",
+    "bcir.tests.test_asn1_random_values:test_time_types_round_trip_and_a_second_spelling_is_refused",
+    "bcir.tests.test_cpp_asn1_lower:test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+    "bcir.tests.test_asn1_random_values:test_the_comparison_of_two_values_sees_every_difference_and_no_other"
+  ],
+  "faults": [
+    {
+      "label": "IF3-G1 the generator ignores a SIZE",
+      "expects": "test_every_corpus_type_generates_values_the_checker_admits",
+      "path": "bcir/asn1/generate.py",
+      "old": "        (low, high), _ = _c.root_size_bounds(constraint)\n",
+      "new": "        (low, high) = (None, None)\n"
+    },
+    {
+      "label": "IF3-A1 the checker admits any SIZE",
+      "expects": "test_a_generator_that_ignores_a_size_is_caught_by_the_checker",
+      "path": "bcir/asn1/admit.py",
+      "old": "        return False if size is None else _admits(constraint.inner, size)\n",
+      "new": "        return size is not None\n"
+    },
+    {
+      "label": "IF3-A2 the checker takes the relay's posture on an extensible constraint",
+      "expects": "test_the_checker_admits_this_versions_value_set_and_no_more",
+      "path": "bcir/asn1/admit.py",
+      "old": "        return _any(\n            _admits(part, value)\n            for part in (constraint.root, constraint.additions)\n            if part is not None\n        )\n",
+      "new": "        return True\n"
+    },
+    {
+      "label": "IF3-A3 the checker never decodes an open type as its row's type",
+      "expects": "test_an_open_type_holds_the_type_its_row_selects",
+      "path": "bcir/asn1/admit.py",
+      "old": "        self.typed(kind, rows, value, path)\n",
+      "new": ""
+    },
+    {
+      "label": "IF3-A4 a SET OF compared in order",
+      "expects": "test_der_and_oer_round_trip_every_value_on_the_oracle",
+      "path": "bcir/asn1/admit.py",
+      "old": "        return (\"SET OF\",) + tuple(\n            sorted((_canon(kind.element, i, depth, around, rule) for i in value), key=repr)\n        )\n",
+      "new": "        return (\"SET OF\",) + tuple(_canon(kind.element, i, depth, around, rule) for i in value)\n"
+    },
+    {
+      "label": "IF3-A5 every SET OF one value to the checker",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "        return (\"SET OF\",) + tuple(\n            sorted((_canon(kind.element, i, depth, around, rule) for i in value), key=repr)\n        )\n",
+      "new": "        return (\"SET OF\",)\n"
+    },
+    {
+      "label": "IF3-A6 a bit string compared without its length",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "            return (\"BIT\", bytes(octets), value.unused)\n",
+      "new": "            return (\"BIT\", bytes(octets))\n"
+    },
+    {
+      "label": "IF3-A7 the alternatives of a CHOICE taken for one",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "                return (value[0], _canon(alt.type, value[1], depth, around, rule))\n",
+      "new": "                return _canon(alt.type, value[1], depth, around, rule)\n"
+    },
+    {
+      "label": "IF3-A8 a component at its DEFAULT and one left out two values",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "                if comp.has_default:\n                    out[comp.name] =",
+      "new": "                if comp.has_default and rule.text:\n                    out[comp.name] ="
+    },
+    {
+      "label": "IF3-A9 the bits of a named bit list compared with the 0 bits after them",
+      "expects": "test_the_comparison_of_two_values_sees_every_difference_and_no_other",
+      "path": "bcir/asn1/admit.py",
+      "old": "            if kind.named_bits:\n                value = trimmed",
+      "new": "            if kind.named_bits and octets[-1:] != b\"\\0\":\n                value = trimmed"
+    },
+    {
+      "label": "IF3-O1 PER decodes an OBJECT IDENTIFIER as a plain tuple",
+      "expects": "test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
+      "path": "bcir/asn1/values.py",
+      "old": "        return Oid(value)\n",
+      "new": "        return value\n"
+    },
+    {
+      "label": "IF3-O2 encoders refuse a decoder's .resolved enrichment",
+      "expects": "test_every_decoder_gives_back_an_oid_and_every_encoder_takes_back_its_decoders_value",
+      "path": "bcir/asn1/schema.py",
+      "old": "    return sorted((k for k in value if k not in names and not _is_enrichment(k, names)), key=repr)\n",
+      "new": "    return sorted((k for k in value if k not in names), key=repr)\n"
+    },
+    {
+      "label": "IF3-O3 a DEFAULT compared with the enrichment present",
+      "expects": "test_a_default_is_omitted_whatever_a_decoder_enriched_it_with",
+      "path": "bcir/asn1/schema.py",
+      "old": "    return encode_tlv(tlv) == want, tlv\n",
+      "new": "    return value == default, tlv\n"
+    },
+    {
+      "label": "IF3-O4 the time checks match a prefix",
+      "expects": "test_time_types_round_trip_and_a_second_spelling_is_refused",
+      "path": "bcir/asn1/values.py",
+      "old": "        m = _DATE.fullmatch(text)\n",
+      "new": "        m = _DATE.match(text)\n"
+    },
+    {
+      "label": "IF3-O5 JER writes a TeletexString's octets in UTF-8",
+      "expects": "test_jer_carries_the_der_octets_of_a_teletex_string_as_text",
+      "path": "bcir/asn1/jer.py",
+      "old": "        return _string(_hex(encode_string(universal, value)))\n",
+      "new": "        return _string(_hex(value.encode(\"utf-8\")))\n"
+    },
+    {
+      "label": "IF3-O6 JER encodes what an octet string contains without the components around the string",
+      "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
+      "path": "bcir/asn1/jer.py",
+      "old": "    value = placed(kind, require_components(kind, value), TEXT)\n",
+      "new": "    value = require_components(kind, value)\n"
+    },
+    {
+      "label": "IF3-F1 an open type behind CONTAINING left unbound",
+      "expects": "test_an_open_type_behind_containing_is_bound_to_its_sibling",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "                    self._type(spec.contained, f\"{label} CONTAINING\", around)\n",
+      "new": "                    self._type(spec.contained, f\"{label} CONTAINING\")\n"
+    },
+    {
+      "label": "IF3-F2 an external object set reference fails the set's body",
+      "expects": "test_an_external_object_set_reference_keeps_its_rows_and_its_marker",
+      "path": "bcir/frontends/asn1/parser.py",
+      "old": "        if (\n            name[:1].isupper()\n            and self.at_punct(\".\")\n",
+      "new": "        if (\n            False\n            and self.at_punct(\".\")\n"
+    },
+    {
+      "label": "IF3-F3 an object of an imported class is read without its syntax",
+      "expects": "test_a_set_of_an_imported_class_is_read_in_that_classs_syntax",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "            for setting in self._reparse(node.raw, \"object\", label, node.scope, cls)\n",
+      "new": "            for setting in self._reparse(\n                node.raw, \"object\", label, node.scope, cls if cls.home is self else replace(cls, syntax=[])\n            )\n"
+    },
+    {
+      "label": "IF3-F4 an object field of an object contributes no row",
+      "expects": "test_an_object_field_of_an_object_is_an_element_of_a_set",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "                raise column.empty(label)\n            return cells[0]\n        objects: dict[str, _Object] = {}\n",
+      "new": "                raise column.empty(label)\n            return _Objects(cells[0].cls, column.text, (), True)\n        objects: dict[str, _Object] = {}\n"
+    },
+    {
+      "label": "IF3-P1 the plan stream's negative powers of two one octet long",
+      "expects": "test_a_negative_power_of_two_is_minimal_on_the_plan_rail",
+      "path": "bcir/asn1/emit.py",
+      "old": "    length = max(1, ((value if value >= 0 else ~value).bit_length() + 8) // 8)\n",
+      "new": "    length = max(1, (value.bit_length() + 8) // 8)\n"
+    },
+    {
+      "label": "IF3-P2 the plan's JER writes a CONTAINING octet string as hex",
+      "expects": "test_the_plan_rail_writes_the_oracles_octets",
+      "path": "bcir/asn1/emit.py",
+      "old": "    if kind == \"octetstring\":\n        if node.contains:\n",
+      "new": "    if kind == \"octetstring\":\n        if False:\n"
+    },
+    {
+      "label": "IF3-P3 cgen naming a primitive root's codec for the primitive, not its struct",
+      "expects": "test_cgen_names_a_primitive_roots_codec_and_refuses_a_null_one",
+      "path": "bcir/asn1/cgen.py",
+      "old": "        if c.kind in (\"seq\", \"choice\", \"seqof\"):\n            return c\n        if c.kind == \"null\":\n",
+      "new": "        if True:\n            return c\n        if c.kind == \"null\":\n"
+    },
+    {
+      "label": "IF3-F5 a set's extension marker not inherited by the set that has it as a part",
+      "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "                extensible = extensible or getattr(held, \"extensible\", False)\n                return {",
+      "new": "                return {"
+    },
+    {
+      "label": "IF3-F6 an object set field of an object contributes no row",
+      "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "            objects.setdefault(obj.key, obj)\n",
+      "new": "            pass\n"
+    },
+    {
+      "label": "IF3-F7 one object field through another contributes no row",
+      "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "        objects = [obj for cell in cells for obj in _objects_in(cell)]\n",
+      "new": "        objects = []\n"
+    },
+    {
+      "label": "IF3-F8 an open type in a SEQUENCE OF left unbound",
+      "expects": "test_if3s_set_elements_lower_on_the_oracle_as_x681_says",
+      "path": "bcir/frontends/asn1/lower.py",
+      "old": "            within = _Level(node, label, {}, None, around)\n",
+      "new": "            within = None\n"
+    }
+  ]
+}

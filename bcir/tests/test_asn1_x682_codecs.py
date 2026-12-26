@@ -1,0 +1,1100 @@
+"""X.682 on every encoding rule: an open type read once the component that tells its type is, and what a string with a
+contents constraint has in it.
+
+A component relation constraint makes one component's type depend on another's value (X.682 10.19), which may stand after
+it, structures up, or in an alternative of a CHOICE; a contents constraint makes a string's octets an encoding, by the
+rules the string is encoded with (11.4) or by the ones `ENCODED BY` names (11.6). Every codec shares one account of both
+(`bcir.asn1.schema`, from `placed` to `opened`), so this file asks each question of all of them: DER and BER, both forms
+of PER in both variants, both forms of OER, XER, JER, and GSER. Which component a relation is with is
+`test_asn1_x682`'s; the constraint checker and the value generator are asked in `test_asn1_x682_values`.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import dataclasses
+import pickle
+import re
+
+from bcir.asn1.admit import canonical, violations
+from bcir.asn1.codec import NULL, Strictness
+from bcir.asn1.constraints import SingleValue, Size
+from bcir.asn1.contents import named as rule_named
+from bcir.asn1.generate import random_value
+from bcir.asn1.gser import decode_gser, encode_gser
+from bcir.asn1.jer import Base64, JerInstructions, JerRules, decode_jer, encode_jer
+from bcir.asn1.schema import (
+    MAX_RECURSION,
+    Choice,
+    Component,
+    Contained,
+    Enclosing,
+    Primitive,
+    Reference,
+    Sequence,
+    as_contained,
+    as_octets,
+    read_contents,
+    resolve,
+)
+from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.tlv import decode_one
+from bcir.asn1.tool import RULE_NAMES, carrier, decode, encode, transcode
+from bcir.asn1.values import BitString
+from bcir.frontends.asn1 import compile_module
+from bcir.tests import asn1_lower_fixtures as lf
+from bcir.tests.asn1_x680_rules import module
+
+C = Contained
+#: The rules `tool` writes: BER is read only.
+RULES = tuple(rule for rule in RULE_NAMES if rule != "ber")
+CANONICAL = ("der", "coer", "uper", "aper", "cxer", "cjer")
+BASIC = {"coer": "boer", "uper": "buper", "aper": "baper", "cxer": "xer", "cjer": "jer", "der": "ber"}  # fmt: skip
+TEXT = ("cxer", "xer", "cjer", "jer")
+_HEAD = """KLT ::= CLASS { &id INTEGER UNIQUE, &Type }
+a KLT ::= {&id 1, &Type INTEGER}
+b KLT ::= {&id 2, &Type BOOLEAN}
+c KLT ::= {&id 3, &Type SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@id}) }}
+S KLT ::= {a | b | c}
+"""
+
+
+def _types(body: str, tags: str = "AUTOMATIC TAGS") -> dict:
+    return compile_module(module(_HEAD + body, tags), "x682").module.types
+
+
+def _refusal(action, *args, **named) -> str:
+    try:
+        got = action(*args, **named)
+    except Asn1Error as refusal:
+        return str(refusal)
+    raise AssertionError(f"not refused: {got!r}")
+
+
+def _meant(value):
+    """`value` with what an open type or a string holds in the place of a `Contained` of it, or of the octets that a
+    decoder has read it from."""
+    if isinstance(value, Contained):
+        return _meant(value.value)
+    if isinstance(value, dict):
+        given = (name for name in value if not name.endswith(".resolved"))
+        return {name: _meant(value.get(name + ".resolved", value[name])) for name in given}
+    if isinstance(value, list):
+        return [_meant(inner) for inner in value]
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+        return value[0], _meant(value[1])
+    return value
+
+
+def _holds(kind, value, read: dict | None = None, rules=RULES, whole=True) -> dict[str, bytes]:
+    """`value` under each of `rules`: it is read back as it was, with what `read` says beside it, and is written again as
+    the same octets from what was read; and each encoding is transcoded into one of the same value under each other rule,
+    of which a canonical one has only one. With `whole` every open type and string in it was read, where the value is not
+    another by a DEFAULT or by the order of a SET OF."""
+    mine, octets = canonical(kind, value), {}
+    for rule in rules:
+        octets[rule] = data = encode(kind, value, rule)
+        back = decode(kind, data, rule)
+        assert canonical(kind, back, carrier(rule)) == mine, (rule, value, data, back)
+        for name, expected in (read or {}).items():
+            assert back.get(name) == expected, (rule, name, back)
+        if whole and isinstance(back, dict):  # which alone has a place for what was read
+            assert _meant(back) == _meant(value), (rule, back)
+        assert encode(kind, as_contained(kind, back, carrier(rule)), rule) == data, (rule, back)
+        assert as_octets(kind, back, carrier(rule)) == back, (rule, back)
+        if rule != "xer":  # which writes octets as digits, and a value as its element (X.693 8.5)
+            assert encode(kind, back, rule) == data, (rule, back)
+    if "der" in rules:
+        back = decode(kind, octets["der"], "ber")
+        assert canonical(kind, back) == mine, back
+    for source, data in octets.items():
+        for target in rules:
+            made = transcode(kind, data, source, target)
+            if target not in CANONICAL:  # the order of a SET OF is the source's
+                assert canonical(kind, decode(kind, made, target), carrier(target)) == mine
+            else:
+                assert made == octets[target], (source, target, value)
+    text = encode_gser(kind, value)
+    assert canonical(kind, decode_gser(text, kind), carrier("ber")) == mine, text
+    return octets
+
+
+# --- 10.19: an open type is of the type its row has, wherever the component that selects the row is ------------------
+
+
+def test_an_open_type_is_read_wherever_the_component_that_tells_its_type_is():
+    types = _types("""A ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@id}) }
+B ::= SEQUENCE { v KLT.&Type ({S}{@id}), id KLT.&id ({S}) }
+D ::= SEQUENCE { id KLT.&id ({S}), l SEQUENCE OF KLT.&Type ({S}{@id}) }
+E ::= SEQUENCE { id KLT.&id ({S}), c CHOICE { x KLT.&Type ({S}{@id}), y NULL } }
+F ::= SEQUENCE { id KLT.&id ({S}), c SEQUENCE { v KLT.&Type ({S}{@id}) } }
+G ::= SEQUENCE { id KLT.&id ({S}), l SEQUENCE OF SEQUENCE { v KLT.&Type ({S}{@id}) } }
+H ::= SEQUENCE { l SEQUENCE OF CHOICE { p SEQUENCE { v KLT.&Type ({S}{@id}) }, q NULL }, id KLT.&id ({S}) }
+I ::= SEQUENCE { v KLT.&Type ({S}{@c.s.id}), c CHOICE { s SET { id KLT.&id ({S}), n NULL } } }
+J ::= SEQUENCE { id KLT.&id ({S}), c CHOICE { x KLT.&Type ({S}{@id}), y SEQUENCE { v KLT.&Type ({S}{@id}) } } }
+K ::= SEQUENCE { id KLT.&id ({S}), h SEQUENCE { k KLT.&id ({S}), l SEQUENCE OF CHOICE { x KLT.&Type ({S}{@id}),
+  y KLT.&Type ({S}{@h.k}), z SET { v KLT.&Type ({S}{@id}) }, u SET { v KLT.&Type ({S}{@h.k}) }, n NULL } } }
+L ::= SEQUENCE { id KLT.&id ({S}), h SEQUENCE { k KLT.&id ({S}), c CHOICE { x KLT.&Type ({S}{@id}),
+  y SEQUENCE { v KLT.&Type ({S}{@h.k}) } } } }
+""")
+    for name, value, read in (
+        ("A", {"id": 1, "v": C(5)}, {"v.resolved": 5}),
+        ("A", {"id": 2, "v": C(True)}, {"v.resolved": True}),
+        ("A", {"id": 3, "v": C({"id": 1, "v": C(7)})}, None),
+        ("B", {"id": 1, "v": C(5)}, {"v.resolved": 5}),
+        ("B", {"id": 3, "v": C({"id": 2, "v": C(False)})}, None),
+        ("D", {"id": 1, "l": [C(5), C(6)]}, {"l.resolved": [5, 6]}),
+        ("D", {"id": 1, "l": []}, {"l.resolved": None}),
+        ("E", {"id": 1, "c": ("x", C(5))}, {"c.resolved": ("x", 5)}),
+        ("E", {"id": 1, "c": ("y", NULL)}, {"c.resolved": None}),
+        ("F", {"id": 1, "c": {"v": C(5)}}, None),
+        ("G", {"id": 2, "l": [{"v": C(True)}, {"v": C(False)}]}, None),
+        ("H", {"id": 1, "l": [("p", {"v": C(1)}), ("q", NULL), ("p", {"v": C(300)})]}, None),
+        ("I", {"v": C(True), "c": ("s", {"id": 2, "n": NULL})}, {"v.resolved": True}),
+        ("J", {"id": 1, "c": ("x", C(5))}, {"c.resolved": ("x", 5)}),
+        ("J", {"id": 1, "c": ("y", {"v": C(5)})}, None),
+        (
+            "K",
+            {
+                "id": 1,
+                "h": {
+                    "k": 2,
+                    "l": [("x", C(5)), ("y", C(True)), ("z", {"v": C(6)}), ("u", {"v": C(False)}), ("n", NULL)],
+                },
+            },
+            None,
+        ),
+        ("L", {"id": 1, "h": {"k": 2, "c": ("x", C(5))}}, None),
+        ("L", {"id": 1, "h": {"k": 2, "c": ("y", {"v": C(True)})}}, None),
+    ):  # fmt: skip
+        _holds(types[name], value, read)
+    # the rules of octets read a CHOICE value as a mapping too, as PER had it before it was a pair
+    value = {"v": C(True), "c": ("s", {"id": 2, "n": NULL})}
+    for rule in RULES:
+        if rule not in TEXT:
+            mapped = encode(types["I"], {**value, "c": dict([value["c"]])}, rule)
+            assert mapped == encode(types["I"], value, rule), rule
+
+
+def test_an_open_type_of_a_set_is_read_in_the_order_of_the_tags():
+    """DER orders a SET's components by tag (X.690 10.3), so the one that tells a type may come after it there and
+    before it in the definition."""
+    types = _types(
+        "A ::= SET { id [5] KLT.&id ({S}), v [1] KLT.&Type ({S}{@id}) }\n"
+        "B ::= SET { id [0] KLT.&id ({S}), v [1] KLT.&Type ({S}{@id}) }\n"
+        "D ::= SET { l [3] SET OF KLT.&Type ({S}{@id}), id [9] KLT.&id ({S}), ... }",
+        tags="",
+    )
+    octets = _holds(types["A"], {"id": 1, "v": C(5)}, {"v.resolved": 5})
+    assert octets["der"].hex() == "310aa103020105a503020101"
+    _holds(types["A"], {"id": 3, "v": C({"id": 1, "v": C(7)})})
+    _holds(types["B"], {"id": 2, "v": C(True)}, {"v.resolved": True})
+    _holds(types["D"], {"id": 1, "l": [C(5), C(600), C(6)]}, whole=False)
+
+
+def test_a_row_is_selected_by_all_the_components_a_relation_names():
+    """10.19: two at-notations, each of a component of its own field or both of one field."""
+    types = _types("""KLW ::= CLASS { &id INTEGER UNIQUE, &n INTEGER, &V INTEGER, &Type }
+w KLW ::= {&id 1, &n 10, &V {1..3}, &Type BOOLEAN}
+x KLW ::= {&id 2, &n 20, &V {2 | 5}, &Type INTEGER}
+W KLW ::= {w | x}
+A ::= SEQUENCE { id KLW.&id ({W}), n KLW.&n ({W}), v KLW.&Type ({W}{@id, @n}) }
+B ::= SEQUENCE { p KLW.&V ({W}), q KLW.&V ({W}), v KLW.&Type ({W}{@p, @q}) }
+D ::= SEQUENCE { c SEQUENCE { p KLW.&V ({W}) }, d CHOICE { q KLW.&V ({W}), r NULL }, v KLW.&Type ({W}{@c.p, @d.q}) }
+""")
+    _holds(types["A"], {"id": 1, "n": 10, "v": C(True)}, {"v.resolved": True})
+    _holds(types["B"], {"p": 2, "q": 5, "v": C(7)}, {"v.resolved": 7})
+    _holds(types["B"], {"p": 1, "q": 2, "v": C(True)}, {"v.resolved": True})
+    _holds(types["D"], {"c": {"p": 2}, "d": ("q", 5), "v": C(7)}, {"v.resolved": 7})
+    # both rows have a 2 in &V: the components leave two types, and tell none
+    value = {"p": 2, "q": 2, "v": b"\x01\x01\xff"}
+    back = decode(types["B"], encode(types["B"], value, "coer"), "coer")
+    assert back == value
+
+
+def _of_relations(rules: tuple[str, ...]) -> None:
+    """Values of generated structures with a relation in them (`lf.RelationGen`) under `rules`."""
+    asked = 0
+    for gen in lf.relation_modules(600, seed=1019):
+        if gen.relation is None or "KLT.&Type ({S})" in gen.kinds.values():
+            continue  # an open type of any row is of no one type, and the text rules have no words for it
+        kind = compile_module(gen.text, "x682").module.types["A"]
+        for seed in range(2):
+            value = random_value(kind, seed, octets=None)
+            mine = canonical(kind, value)
+            for rule in rules:
+                data = encode(kind, value, rule)
+                back = decode(kind, data, rule)
+                assert canonical(kind, back, carrier(rule)) == mine, (rule, gen.text, value, back)
+                if rule not in ("xer", "jer"):
+                    again = encode(kind, as_octets(kind, value, carrier(rule)), rule)
+                    assert again == data, (rule, gen.text, value)
+            asked += bool(gen.within(value))
+    assert asked >= 60, asked
+
+
+def test_generated_relations_are_resolved_under_der_and_oer():
+    _of_relations(("der", "coer", "boer"))
+
+
+def test_generated_relations_are_resolved_under_per():
+    _of_relations(("uper", "aper", "buper", "baper"))
+
+
+def test_generated_relations_are_resolved_under_the_text_rules():
+    _of_relations(TEXT)
+
+
+#: The rules that have octets, or their digits, for an open type of a type not told, and those that only have its value.
+_OF_OCTETS = ("der", "coer", "boer", "uper", "aper", "buper", "baper", "xer")
+_OF_VALUES = ("jer", "cjer", "cxer")
+FIVE = b"\x02\x01\x05"
+
+
+def _stays(kind, value) -> None:
+    """`value` has an open type of a type that nothing tells: its octets stay on every binary rule, and it is refused by
+    name where the rule writes an open type as its value (X.697 41, X.693 9.12, RFC 3641 3.12)."""
+    for rule in _OF_OCTETS:
+        data = encode(kind, value, rule)
+        assert decode(kind, data, rule) == value, rule
+        assert transcode(kind, data, rule, "der") == encode(kind, value, "der"), rule
+    for rule in _OF_VALUES:
+        assert "10.19" in _refusal(encode, kind, value, rule), rule
+    assert "table selects none" in _refusal(encode_gser, kind, value)
+
+
+def test_what_no_row_tells_stays_the_octets_it_arrived_in():
+    """10.18, 10.19 and a set with a marker: no such row; the component not there, by itself, with what it is in, or for
+    another alternative; an object that leaves the type out; several, whose types are not one."""
+    types = _types("""SX KLT ::= {a | b, ...}
+KLO ::= CLASS { &id INTEGER UNIQUE, &n INTEGER, &Type OPTIONAL }
+O KLO ::= {{&id 1, &n 7, &Type INTEGER (0..9)} | {&id 2, &n 7, &Type INTEGER (0..9)} | {&id 3, &n 8}
+  | {&id 4, &n 9, &Type INTEGER} | {&id 5, &n 9, &Type BOOLEAN}}
+A ::= SEQUENCE { id KLT.&id ({SX}), v KLT.&Type ({SX}{@id}) }
+B ::= KLT.&Type
+D ::= SEQUENCE OF KLT.&Type ({S})
+F ::= SEQUENCE { id KLT.&id ({S}) OPTIONAL, v KLT.&Type ({S}{@id}) }
+G ::= SEQUENCE { h SEQUENCE { id KLT.&id ({S}) } OPTIONAL, v KLT.&Type ({S}{@h.id}) }
+H ::= SEQUENCE { c CHOICE { id KLT.&id ({S}), n INTEGER }, v KLT.&Type ({S}{@c.id}) }
+I ::= SEQUENCE { id KLO.&id ({O}), v KLO.&Type ({O}{@id}) }
+J ::= SEQUENCE { n KLO.&n ({O}), v KLO.&Type ({O}{@n}) }
+""")
+    for name, value in (
+        ("A", {"id": 9, "v": FIVE}),
+        ("B", FIVE),
+        ("D", [FIVE, b"\x01\x01\xff"]),
+        ("F", {"v": FIVE}),
+        ("G", {"v": FIVE}),
+        ("H", {"c": ("n", 1), "v": FIVE}),
+        ("I", {"id": 3, "v": FIVE}),
+        ("J", {"n": 9, "v": FIVE}),
+    ):
+        _stays(types[name], value)
+    # and it is told as soon as it is known: the same types, with a row, or with rows that have one type
+    for name, value in (
+        ("A", {"id": 1}), ("F", {"id": 1}), ("G", {"h": {"id": 1}}), ("H", {"c": ("id", 1)}), ("I", {"id": 2}), ("J", {"n": 7})
+    ):  # fmt: skip
+        _holds(types[name], {**value, "v": C(5)}, {"v.resolved": 5})
+
+
+def test_what_is_told_in_a_list_is_read_beside_what_is_not():
+    """A list has an open type that a component tells and one that none does, and items that are no encoding of what they
+    are to hold: those stay octets, and the rest is a value for the next rule."""
+    types = _types("""A ::= SEQUENCE { id KLT.&id ({S}), l SEQUENCE OF CHOICE { x KLT.&Type ({S}{@id}), y KLT.&Type } }
+B ::= SEQUENCE { id KLT.&id ({S}), l SEQUENCE OF KLT.&Type ({S}{@id}), o SEQUENCE OF BIT STRING (CONTAINING IA5String),
+  p SET OF OCTET STRING (CONTAINING INTEGER) }""")
+    for rule in _OF_OCTETS:
+        value = {"id": 1, "l": [("x", C(5)), ("y", FIVE)]}
+        back = decode(types["A"], encode(types["A"], value, rule), rule)
+        assert back["l.resolved"] == [("x", 5), ("y", FIVE)], (rule, back)
+        assert as_contained(types["A"], back, carrier(rule)) == value, (rule, back)
+    for rule in ("der", "coer", "uper", "aper"):
+        kind, own = types["B"], carrier(rule)
+        good = as_octets(kind, {"id": 1, "l": [C(5)], "o": [C("ab")], "p": [C(7)]}, own)
+        bad = {
+            "l": b"\x01\x01\xff" if rule == "der" else b"\x07\xff\xff",
+            "o": BitString(b"\xff", 0),
+            "p": b"\xff",
+        }
+        value = {"id": 1, **{name: [bad[name], *good[name]] for name in bad}}
+        back = decode(kind, encode(kind, value, rule), rule)
+        assert not any(name.endswith(".resolved") for name in back), (rule, back)
+        given = as_contained(kind, back, own)
+        assert given == {
+            "id": 1, "l": [bad["l"], C(5)], "o": [bad["o"], C("ab")], "p": [bad["p"], C(7)]
+        }, (rule, given)  # fmt: skip
+        assert encode(kind, given, rule) == encode(kind, back, rule), rule
+
+
+def test_a_part_by_itself_has_nothing_around_it_to_tell_its_types():
+    """A component's type taken alone (10.10): an open type in it that one beside it tells is octets, in a list, in a
+    CHOICE, further in and in a string, and a decoder of a rule that has its value has no type to read that as."""
+    types = _types("""A ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@id}), l SEQUENCE OF KLT.&Type ({S}{@id}),
+  c CHOICE { v KLT.&Type ({S}{@id}), n NULL }, h SEQUENCE { v KLT.&Type ({S}{@id}) },
+  o OCTET STRING (CONTAINING KLT.&Type ({S}{@id})), p BIT STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}) }),
+  x SEQUENCE { h SEQUENCE { v KLT.&Type ({S}{@id}) } }, d SEQUENCE { v KLT.&Type ({S}{@id}) DEFAULT INTEGER : 5 } }""")
+    part = {comp.name: comp.type for comp in resolve(types["A"]).components}
+    part["further in"] = resolve(part["x"]).components[0].type
+    for name, value, json, xml, gser in (
+        ("v", FIVE, b"5", b"<OPEN_TYPE><INTEGER>5</INTEGER></OPEN_TYPE>", b"INTEGER:5"),
+        ("l", [FIVE], b"[5]", b"<SEQUENCE_OF><OPEN_TYPE><INTEGER>5</INTEGER></OPEN_TYPE></SEQUENCE_OF>", b"{ INTEGER:5 }"),
+        ("c", ("v", FIVE), b'{"v":5}', b"<CHOICE><v><INTEGER>5</INTEGER></v></CHOICE>", b"v:INTEGER:5"),
+        ("h", {"v": FIVE}, b'{"v":5}', b"<SEQUENCE><v><INTEGER>5</INTEGER></v></SEQUENCE>", b"{ v INTEGER:5 }"),
+        ("further in", {"v": FIVE}, b'{"v":5}', b"<SEQUENCE><v><INTEGER>5</INTEGER></v></SEQUENCE>", b"{ v INTEGER:5 }"),
+    ):  # fmt: skip
+        _stays(part[name], value)
+        for rule, text in (("jer", json), ("cjer", json), ("xer", xml), ("cxer", xml)):
+            words = _refusal(decode, part[name], text, rule)
+            assert "10.19" in words, (name, rule, words)
+        words = _refusal(decode_gser, gser, part[name])
+        assert "table selects no type" in words and "10.19" in words, (name, words)
+    for name, value, json in (
+        ("o", C(FIVE), b'{"containing":5}'), ("p", C({"v": FIVE}), b'{"containing":{"v":5}}')
+    ):  # fmt: skip
+        for rule in _OF_OCTETS:
+            back = decode(part[name], encode(part[name], value, rule), rule)
+            assert back == as_octets(part[name], value, carrier("der" if rule == "xer" else rule))
+            assert as_contained(part[name], back, carrier(rule)) == value, (name, rule, back)
+        for rule in ("jer", "cjer"):
+            assert "10.19" in _refusal(decode, part[name], json, rule), (name, rule)
+    for rule in RULES:  # and a value has no type to be written by
+        assert "10.19" in _refusal(encode, part["v"], C(5), rule), rule
+        assert "10.19" in _refusal(encode, part["h"], {"v": C(5)}, rule), rule
+    # DER's octets say by themselves that they are the DEFAULT's, and no other rule's do
+    assert "equal to its DEFAULT" in _refusal(
+        decode, part["d"], bytes.fromhex("3005a003020105"), "der"
+    )
+    assert decode(part["d"], bytes.fromhex("8003020105"), "coer") == {"v": FIVE}
+
+
+def test_what_a_type_holds_is_asked_anew_once_a_type_that_it_names_is_there():
+    """Types that name one another are built one after the other, and one is asked for a DEFAULT's encoding meanwhile. Of
+    its own shape: `Box ::= SEQUENCE { n INTEGER, o Str OPTIONAL, c CHOICE { s Str, z NULL } OPTIONAL }` with
+    `Str ::= OCTET STRING (CONTAINING Box)`."""
+    whole = _types("Str ::= OCTET STRING (CONTAINING SEQUENCE { n INTEGER })")
+    types: dict = {}
+    string, number = Reference("Str", types), Primitive(Universal.INTEGER, "INTEGER")
+    either = Choice((Component("s", string, 0, explicit=True), Component("z", number, 1)), "either")
+    box = Sequence(
+        (
+            Component("n", number, 0),
+            Component("o", string, 1, explicit=True, optional=True),
+            Component("c", either, 2, explicit=True, optional=True),
+        ),
+        "Box",
+    )
+    for rule in RULES:
+        encode(box, {"n": 1, "c": ("z", 1)}, rule)
+    types["Str"] = dataclasses.replace(resolve(whole["Str"]), contains=box)
+    value = {
+        "n": 1,
+        "o": C({"n": 2, "o": C({"n": 3})}),
+        "c": ("s", C({"n": 4, "c": ("s", C({"n": 5}))})),
+    }
+    _holds(box, value)
+
+
+# --- 11: a string whose octets are an encoding -----------------------------------------------------------------------
+
+
+def test_what_a_string_contains_is_encoded_by_the_rules_the_string_is():
+    """11.4, in a string of its own, in a list, in a CHOICE, within another string, and where what it contains is an open
+    type a component around the string tells."""
+    types = _types("""A ::= SEQUENCE { o OCTET STRING (CONTAINING INTEGER), b BIT STRING (CONTAINING INTEGER) }
+B ::= SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING KLT.&Type ({S}{@id})) }
+D ::= SEQUENCE { id KLT.&id ({S}), o BIT STRING (CONTAINING SEQUENCE { n INTEGER, v KLT.&Type ({S}{@..id}) }) }
+E ::= SEQUENCE { o SEQUENCE OF OCTET STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@.id}), id KLT.&id ({S}) }) }
+F ::= OCTET STRING (CONTAINING SEQUENCE { a INTEGER, b BOOLEAN })
+G ::= SEQUENCE OF BIT STRING (CONTAINING IA5String)
+H ::= CHOICE { x OCTET STRING (CONTAINING H), y INTEGER }
+I ::= SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING OCTET STRING (CONTAINING KLT.&Type ({S}{@id}))) }
+J ::= SEQUENCE { c CHOICE { o OCTET STRING (CONTAINING BOOLEAN), p NULL }, ..., d OCTET STRING (CONTAINING J) OPTIONAL }
+K ::= SEQUENCE { k Str, l List }
+Str ::= OCTET STRING (CONTAINING SEQUENCE { n INTEGER, k Str OPTIONAL, l SEQUENCE OF Str OPTIONAL, c CHOICE { k Str, z NULL } OPTIONAL })
+List ::= SEQUENCE OF CHOICE { s BIT STRING (CONTAINING INTEGER), l List, z NULL }
+Rec ::= SEQUENCE OF OCTET STRING (CONTAINING SEQUENCE { r Rec OPTIONAL })
+Alt ::= CHOICE { o OCTET STRING (CONTAINING SEQUENCE { a Alt }), z NULL }
+""")
+    inside = {
+        "n": 1,
+        "k": C({"n": 2}),
+        "l": [C({"n": 3}), C({"n": 4, "l": []})],
+        "c": ("k", C({"n": 5, "c": ("z", NULL)})),
+    }
+    for name, value, read in (
+        ("A", {"o": C(5), "b": C(-1)}, {"o.resolved": 5, "b.resolved": -1}),
+        ("B", {"id": 1, "o": C(C(5))}, {"o.resolved": 5}),
+        ("D", {"id": 2, "o": C({"n": 9, "v": C(True)})}, None),
+        ("E", {"o": [C({"v": C(5), "id": 1}), C({"v": C(True), "id": 2})]}, None),
+        ("F", C({"a": 5, "b": True}), None),
+        ("G", [C("ab"), C("")], None),
+        ("H", ("x", C(("x", C(("y", 5))))), None),
+        ("I", {"id": 1, "o": C(C(C(5)))}, None),
+        ("J", {"c": ("o", C(True)), "d": C({"c": ("p", NULL)})}, None),
+        (
+            "K",
+            {"k": C(inside), "l": [("s", C(5)), ("l", [("s", C(6)), ("l", []), ("z", NULL)])]},
+            None,
+        ),
+        ("Rec", [C({"r": [C({}), C({"r": []})]}), C({})], None),
+        ("Alt", ("o", C({"a": ("o", C({"a": ("z", NULL)}))})), None),
+    ):
+        _holds(types[name], value, read)
+    # the octets themselves, by each rule: SEQUENCE { a 5, b TRUE } within the string's own length
+    value = C({"a": 5, "b": True})
+    shown = {rule: encode(types["F"], value, rule) for rule in RULES}
+    assert {rule: data.hex() for rule, data in shown.items() if rule not in TEXT} == {
+        "der": "0408" "3006800105" "8101ff", "coer": "03" "0105ff", "boer": "03" "0105ff",
+        "uper": "03" "010580", "aper": "03" "010580", "buper": "03" "010580", "baper": "03" "010580",
+    }  # fmt: skip
+    assert shown["cjer"] == b'{"containing":{"a":5,"b":true}}'
+    assert shown["cxer"] == b"<OCTET_STRING><SEQUENCE><a>5</a><b><true/></b></SEQUENCE></OCTET_STRING>"  # fmt: skip
+    assert encode_gser(types["A"], {"o": C(5), "b": C(-1)}) == b"{ o '35'H, b '0010110100110001'B }"
+
+
+def test_a_bit_string_that_ends_within_an_octet_contains_no_encoding():
+    """11.4: an encoding is whole octets. What has other bits in it is left as it is by the rules that have but the bits,
+    for the checker to say so, and a rule that has the value in the string's place refuses it."""
+    types = _types("""A ::= SEQUENCE { b BIT STRING (CONTAINING INTEGER), n INTEGER }
+B ::= SEQUENCE { b BIT STRING (CONTAINING INTEGER ENCODED BY {2 1 1}), n INTEGER }
+Sent ::= SEQUENCE { b BIT STRING, n INTEGER }""")
+    value = {"b": BitString(b"\x02\x01\x50", 4), "n": 7}
+    for rule in RULES:
+        data = encode(types["Sent"], value, rule)
+        for name in ("A", "B"):
+            if name == "A" and rule in TEXT:
+                words = _refusal(decode, types[name], data, rule)
+                assert "whole octets" in words or "CXER writes what" in words, (rule, words)
+                assert "it cannot end 4 bits into an octet" in _refusal(encode, types[name], value, rule)  # fmt: skip
+                continue
+            back = decode(types[name], data, rule)
+            assert back == value and encode(types[name], back, rule) == data, (name, rule, back)
+            assert as_contained(types[name], back, carrier(rule)) == value, (name, rule)
+            (words,) = violations(types[name], back, carrier(rule))
+            assert words.startswith(".b: ") and "holds whole octets (X.682 11.4)" in words, words
+
+
+#: The encoding rules by the object identifiers their own standards give them, and what `tool` calls each.
+_NAMED = {
+    "der": (2, 1, 2, 1), "ber": (2, 1, 1), "baper": (2, 1, 3, 0, 0), "buper": (2, 1, 3, 0, 1), "aper": (2, 1, 3, 1, 0),
+    "uper": (2, 1, 3, 1, 1), "xer": (2, 1, 5, 0), "cxer": (2, 1, 5, 1), "boer": (2, 1, 6, 0), "coer": (2, 1, 6, 1),
+    "jer": (2, 1, 7), "gser": (1, 2, 36, 79672281, 0, 0),
+}  # fmt: skip
+
+
+def test_encoded_by_names_the_rules_whatever_the_string_is_encoded_with():
+    """11.6: the octets are those the named rules give the value by itself, under every rule around them; an open type in
+    it is told by a component around the string all the same, and so is one in a string that it has in it."""
+    inner = _types("N ::= SEQUENCE { a INTEGER, b BOOLEAN }")["N"]
+    value = {"a": 5, "b": True}
+    for named, oid in _NAMED.items():
+        by = " ".join(map(str, oid))
+        types = _types(
+            f"A ::= SEQUENCE {{ o OCTET STRING (CONTAINING SEQUENCE {{ a INTEGER, b BOOLEAN }} ENCODED BY {{{by}}}) }}\n"
+            "B ::= SEQUENCE { id KLT.&id ({S}), o BIT STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}),"
+            f" p OCTET STRING (CONTAINING SEQUENCE {{ v KLT.&Type ({{S}}{{@...id}}) }} ENCODED BY {{{by}}}),"
+            f" q BIT STRING (CONTAINING KLT.&Type ({{S}}{{@..id}})) }} ENCODED BY {{{by}}}) }}"
+        )
+        octets = (
+            encode_gser(inner, value)
+            if named == "gser"
+            else encode(inner, value, "der" if named == "ber" else named)
+        )
+        for rule in RULES:
+            data = encode(types["A"], {"o": C(value)}, rule)
+            back = decode(types["A"], data, rule)
+            assert back == {"o": octets, "o.resolved": value}, (named, rule, back)
+            assert encode(types["A"], back, rule) == data, (named, rule)
+        _holds(types["B"], {"id": 1, "o": C({"v": C(5), "p": C({"v": C(6)}), "q": C(C(7))})})
+
+
+def test_one_text_in_a_string_is_written_by_another_and_holds_ders_octets_in_its_value():
+    """11.6 of a string in a string, each by its own of the rules of text, of octets and of a peer's choice: and what is
+    given as octets for an open type in such a text is DER's, as in any value of that rule."""
+    for outer, inner in ((o, i) for o in _NAMED for i in ("xer", "jer", "gser", "uper") if o != i):
+        by = [" ".join(map(str, _NAMED[name])) for name in (outer, inner)]
+        kind = _types(
+            "A ::= SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING SEQUENCE { p OCTET STRING (CONTAINING"
+            f" SEQUENCE {{ v KLT.&Type ({{S}}{{@...id}}) }} ENCODED BY {{{by[1]}}}) }} ENCODED BY {{{by[0]}}}) }}"
+        )["A"]
+        _holds(kind, {"id": 2, "o": C({"p": C({"v": C(True)})})}, rules=("der", "coer", "cjer"))
+        if inner in ("jer", "gser"):  # XER has the digits of octets, too (X.693 8.5)
+            for rule in RULES:
+                given = {"id": 1, "o": C({"p": C({"v": FIVE})})}
+                told = {"id": 1, "o": C({"p": C({"v": C(5)})})}
+                assert encode(kind, given, rule) == encode(kind, told, rule), (outer, inner, rule)
+
+
+def test_a_text_in_a_string_is_held_to_its_rule_once_its_types_are_told():
+    """CXER in a string (11.6) with an open type told by a component out of it: another spelling of the value leaves the
+    octets, for the checker to say so; and what its reader compares at the end is the value with that type."""
+    kind = _types(
+        "A ::= SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}),"
+        " n INTEGER DEFAULT 5, s SET OF INTEGER } ENCODED BY {2 1 5 1}) }"
+    )["A"]
+    good = b"<SEQUENCE><v><INTEGER>5</INTEGER></v><n>5</n><s><INTEGER>1</INTEGER><INTEGER>2</INTEGER></s></SEQUENCE>"
+    for text, words in (
+        (good, None),
+        (good.replace(b"><v", b"> <v"), "9.1.2"),
+        (good.replace(b"<n>5</n>", b""), "9.5"),
+        (good.replace(b"1<", b"3<"), "9.7"),
+        (good.replace(b"<INTEGER>5</INTEGER>", b"020105"), "9.12"),
+    ):
+        for rule in RULES:
+            back = decode(kind, encode(kind, {"id": 1, "o": text}, rule), rule)
+            assert back["o"] == text and ("o.resolved" in back) == (words is None), (rule, back)
+            found = violations(kind, back, carrier(rule))
+            assert (words is None and not found) or (len(found) == 1 and words in found[0]), found
+    string, own = resolve(kind).components[1].type, rule_named(_NAMED["cxer"])
+    held = []
+
+    def read(of, octets):
+        return own.read(of, octets)[0], lambda value: held.append(own.written(of, value))
+
+    around = Enclosing(resolve(kind), {"id": 1})
+    given = read_contents(string, good, around, own._replace(read=read))[0]
+    assert held == [good] and given["v.resolved"] == 5, (held, given)
+
+
+def test_a_string_keeps_what_its_sender_chose_where_the_named_rule_leaves_a_choice():
+    """11.6: spaces and an order in JER, a length in BER. A reader takes them, and one who hands the value on by another
+    rule changes none of them. CXER leaves its sender no choice: a component at its DEFAULT is there (X.693 9.5)."""
+    parts, value = "SEQUENCE { a INTEGER, b BOOLEAN }", {"a": 5, "b": True}
+    for named, octets in (
+        ("jer", b'{ "b" : true, "a" : 5 }'),
+        ("xer", b"<SEQUENCE> <a> 5 </a> <b><true/></b> </SEQUENCE>"),
+        ("gser", b"{  a 5,  b TRUE }"),
+        ("ber", bytes.fromhex("3080 800105 8101ff 0000")),
+        ("boer", bytes.fromhex("020005 01")),
+    ):
+        by = " ".join(map(str, _NAMED[named]))
+        kind = _types(
+            f"A ::= SEQUENCE {{ o OCTET STRING (CONTAINING {parts} ENCODED BY {{{by}}}) }}"
+        )["A"]
+        for rule in RULES:
+            data = encode(kind, {"o": octets}, rule)
+            assert decode(kind, data, rule) == {"o": octets, "o.resolved": value}, (named, rule)
+            for other in RULES:
+                assert transcode(kind, data, rule, other) == encode(kind, {"o": octets}, other), (
+                    named,
+                    rule,
+                    other,
+                )
+    kind = _types(
+        "A ::= SEQUENCE { id KLT.&id ({S}), o OCTET STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}) DEFAULT"
+        " INTEGER : 5, n INTEGER } ENCODED BY {2 1 5 1}) }"
+    )["A"]
+    for rule in RULES:
+        back = decode(kind, encode(kind, {"id": 1, "o": C({"n": 7})}, rule), rule)
+        assert back["o"] == b"<SEQUENCE><v><INTEGER>5</INTEGER></v><n>7</n></SEQUENCE>", (
+            rule,
+            back,
+        )
+        assert back["o.resolved"] == {"v": FIVE, "v.resolved": 5, "n": 7}, (rule, back)
+
+
+def test_encoded_by_rules_bcir_has_not_leaves_the_octets():
+    """CER, EXTENDED-XER, and an identifier that names no encoding rules: octets in, octets out, and a value for them is
+    refused by name."""
+    for oid in ("2 1 2 0", "2 1 5 2", "1 2 3"):
+        kind = _types(f"A ::= SEQUENCE {{ o OCTET STRING (CONTAINING INTEGER ENCODED BY {{{oid}}}) }}")["A"]  # fmt: skip
+        for rule in RULES:
+            value = {"o": b"\x01\x02\x03"}
+            assert decode(kind, encode(kind, value, rule), rule) == value, (oid, rule)
+            words = _refusal(encode, kind, {"o": C(5)}, rule)
+            assert "is no encoding rule of BCIR's" in words, (oid, rule, words)
+
+
+def test_a_string_in_json_has_the_json_of_what_it_contains():
+    """X.697 24 and 25: the member `containing`, which this rail writes; or digits, which are of the contained value's own
+    JSON (X.682 11.4), under BASIC-JER alone. A final BASE64 instruction and a fixed size come before the member."""
+    kind = _types("A ::= OCTET STRING (CONTAINING SEQUENCE { a INTEGER, b BOOLEAN })")["A"]
+    five = as_octets(kind, C({"a": 5, "b": True}), carrier("jer"))
+    inner = b'{"a":5,"b":true}'
+    digits = b'"' + inner.hex().encode() + b'"'
+    for text in (digits, digits.upper()):
+        assert decode_jer(text, kind, rules=JerRules.BASIC) == five
+        assert "CANONICAL-JER writes" in _refusal(decode_jer, text, kind)
+    assert "no JER encoding of what the string contains" in _refusal(
+        decode_jer, b'"0102"', kind, rules=JerRules.BASIC
+    )
+    in_base64 = JerInstructions().assign(resolve(kind), Base64())
+    text = encode_jer(kind, C({"a": 5, "b": True}), instructions=in_base64)
+    assert text == b'"' + base64.b64encode(inner) + b'"'
+    assert decode_jer(text, kind, instructions=in_base64) == five
+    for rules in JerRules:
+        member = b'{"containing":' + inner + b"}"
+        words = _refusal(decode_jer, member, kind, rules=rules, instructions=in_base64)
+        assert "expected a JSON string (25.2)" in words
+
+    bits = resolve(_types("A ::= BIT STRING (CONTAINING INTEGER)")["A"])
+    assert encode_jer(bits, C(5)) == b'{"containing":5}'
+    with_length = b'{"value":"35","length":8}'
+    five = as_octets(bits, C(5), carrier("jer"))
+    assert decode_jer(with_length, bits, rules=JerRules.BASIC) == five
+    assert "CANONICAL-JER writes" in _refusal(decode_jer, with_length, bits)
+    assert "whole octets" in _refusal(
+        decode_jer, b'{"value":"34","length":7}', bits, rules=JerRules.BASIC
+    )
+    # 24.1 a) before b): no module has both constraints (X.682 11.3), and a type built by hand can
+    fixed = dataclasses.replace(bits, constraint=Size(SingleValue(8)))
+    assert encode_jer(fixed, C(5)) == b'"35"'
+    assert "fixes the length at 8 bits" in _refusal(encode_jer, fixed, C(50))
+    for rules in JerRules:
+        assert decode_jer(b'"35"', fixed, rules=rules) == five
+        assert "24.3" in _refusal(decode_jer, b'{"containing":5}', fixed, rules=rules)
+
+
+def test_what_a_string_contains_is_read_by_the_rule_it_was_written_by_and_written_by_the_next():
+    """An open type nothing tells stays the octets it arrived in, within a string that is encoded anew all the same."""
+    types = _types("""SX KLT ::= {a | b, ...}
+A ::= SEQUENCE { id KLT.&id ({SX}), n OCTET STRING (CONTAINING SEQUENCE { k INTEGER, v KLT.&Type ({SX}{@..id}) }) }
+B ::= OCTET STRING (CONTAINING KLT.&Type)
+""")
+    five = b"\x04\x02\x01\x05"  # an OCTET STRING of two octets
+    for kind, value in (
+        (types["A"], {"id": 9, "n": C({"k": 300, "v": five})}),
+        (types["B"], C(five)),
+    ):
+        octets = {rule: encode(kind, value, rule) for rule in RULES if rule not in TEXT}
+        assert len({data.hex() for data in octets.values()}) >= 2
+        for source, data in octets.items():
+            for target, other in octets.items():
+                assert transcode(kind, data, source, target) == other, (source, target)
+
+
+# --- a DEFAULT with an open type or a string in it -------------------------------------------------------------------
+
+_DEFAULTS = """OB ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@.id}), o INTEGER OPTIONAL }
+A ::= SEQUENCE { d OB DEFAULT {id 1, v INTEGER : 5}, n INTEGER }
+B ::= SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@id}) DEFAULT INTEGER : 5 }
+D ::= SEQUENCE { v KLT.&Type ({S}{@id}) DEFAULT INTEGER : 5, id KLT.&id ({S}) DEFAULT 1 }
+E ::= SEQUENCE { id KLT.&id ({S}), l SEQUENCE OF KLT.&Type ({S}{@id}) DEFAULT {INTEGER : 5, INTEGER : 6} }
+G ::= SEQUENCE { n INTEGER, ..., d OB DEFAULT {id 1, v INTEGER : 5}, m INTEGER }
+H ::= SEQUENCE { c CHOICE { s OB, z NULL } DEFAULT s : {id 1, v INTEGER : 5}, n INTEGER }
+I ::= SEQUENCE { id KLT.&id ({S}), c CHOICE { v KLT.&Type ({S}{@id}), z NULL } DEFAULT v : INTEGER : 5 }
+J ::= SEQUENCE { o OCTET STRING (CONTAINING INTEGER) DEFAULT '0105'H, l SEQUENCE OF OCTET STRING (CONTAINING INTEGER) DEFAULT {'0105'H} }
+"""
+
+
+def test_a_default_with_an_open_type_in_it_is_a_value_and_no_rules_octets():
+    """A component at its DEFAULT is left out by every canonical rule whatever octets the rule itself would have for it,
+    and a component left out is read as the DEFAULT in the octets of the rule that is read."""
+    types = _types(_DEFAULTS)
+    for name, value, short in (
+        ("A", {"n": 9, "d": {"id": 1, "v": C(5)}}, {"n": 9}),
+        ("A", {"n": 9, "d": {"id": 1, "v": C(6)}}, None),
+        ("A", {"n": 9, "d": {"id": 2, "v": C(True)}}, None),
+        ("A", {"n": 9, "d": {"id": 1, "v": C(5), "o": 5}}, None),
+        ("B", {"id": 1, "v": C(5)}, {"id": 1}),
+        ("B", {"id": 1, "v": C(7)}, None),
+        ("B", {"id": 2, "v": C(True)}, None),
+        ("D", {"id": 1, "v": C(5)}, {}),
+        ("D", {"v": C(8)}, None),
+        ("D", {"id": 2, "v": C(False)}, None),
+        ("E", {"id": 1, "l": [C(5), C(6)]}, {"id": 1}),
+        ("E", {"id": 1, "l": [C(5), C(7)]}, None),
+        ("G", {"n": 1, "m": 2, "d": {"id": 1, "v": C(5)}}, {"n": 1, "m": 2}),
+        ("G", {"n": 1, "m": 2, "d": {"id": 2, "v": C(True)}}, None),
+        ("H", {"n": 9, "c": ("s", {"id": 1, "v": C(5)})}, {"n": 9}),
+        ("H", {"n": 9, "c": ("s", {"id": 1, "v": C(6)})}, None),
+        ("H", {"n": 9, "c": ("z", NULL)}, None),
+        ("I", {"id": 1, "c": ("v", C(5))}, {"id": 1}),
+        ("I", {"id": 2, "c": ("v", C(True))}, None),
+        ("I", {"id": 1, "c": ("z", NULL)}, None),
+    ):
+        kind, mine = types[name], canonical(types[name], value)
+        for rule in RULES:
+            data = encode(kind, value, rule)
+            back = decode(kind, data, rule)
+            assert canonical(kind, back, carrier(rule)) == mine, (name, rule, value, back)
+            if rule in CANONICAL:
+                assert short is None or encode(kind, short, rule) == data, (name, rule, value)
+                assert encode(kind, back, rule) == data, (name, rule, back)
+                assert transcode(kind, encode(kind, value, "der"), "der", rule) == data
+    read = {rule: decode(types["B"], encode(types["B"], {"id": 1}, rule), rule) for rule in RULES}
+    assert {back["v.resolved"] for back in read.values()} == {5}
+    assert {rule: back["v"].hex() for rule, back in read.items()} == {
+        **dict.fromkeys(("der", *TEXT), "020105"),
+        **dict.fromkeys(("coer", "boer", "uper", "aper", "buper", "baper"), "0105"),
+    }
+
+
+def test_a_canonical_rule_refuses_a_component_at_its_default_whenever_its_type_is_told():
+    """The DEFAULT is there in the encoding, before the component that tells its type or after it: no canonical encoder
+    writes that (X.690 11.5, X.691 19.5, X.696 31.9, X.697), and the basic rules read it."""
+    types = _types(_DEFAULTS)
+    by_hand = {
+        ("der", "B"): "3008800101a103020105", ("der", "A"): "300da008800101a103020105810109",
+        ("der", "D"): "3005a003020105", ("coer", "B"): "80" "0101" "020105", ("coer", "D"): "80" "020105",
+        ("coer", "E"): "80" "0101" "0102" "020105" "020106", ("uper", "B"): "8080810082" "80", ("uper", "D"): "8080" "4140",
+        ("aper", "B"): "80" "0101" "020105", ("aper", "D"): "80" "020105",
+        ("cjer", "B"): b'{"id":1,"v":5}'.hex(), ("cjer", "D"): b'{"v":5}'.hex(),
+        ("cjer", "A"): b'{"d":{"id":1,"v":5},"n":9}'.hex(),
+    }  # fmt: skip
+    value = {"A": {"n": 9}, "B": {"id": 1}, "D": {}, "E": {"id": 1}}
+    for (rule, name), data in by_hand.items():
+        kind, data = types[name], bytes.fromhex(data)
+        words = _refusal(decode, kind, data, rule)
+        assert "DEFAULT" in words or "CANONICAL-JER writes" in words, (rule, name, words)
+        back = decode(kind, data, BASIC[rule])
+        assert canonical(kind, back, carrier(BASIC[rule])) == canonical(kind, value[name]), (rule, name, back)  # fmt: skip
+
+
+#: Where the component is that tells the type of a DEFAULT, or of a part of one: a body, with the DEFAULT between `<<` and
+#: `>>`; a value at it, the same with it left out, and one that has another.
+_FURTHER = {
+    "one out": (
+        "SEQUENCE { h SEQUENCE { v KLT.&Type ({S}{@id}) <<DEFAULT INTEGER : 5>> }, id KLT.&id ({S}) }",
+        {"id": 1, "h": {"v": C(5)}}, {"id": 1, "h": {}}, {"id": 1, "h": {"v": C(6)}},
+    ),
+    "two out": (
+        "SEQUENCE { id KLT.&id ({S}), x SEQUENCE { h SEQUENCE { v KLT.&Type ({S}{@id}) } <<DEFAULT {v INTEGER : 5}>> } }",
+        {"id": 1, "x": {"h": {"v": C(5)}}}, {"id": 1, "x": {}}, {"id": 1, "x": {"h": {"v": C(6)}}},
+    ),
+    "out of a list": (
+        "SEQUENCE { l SEQUENCE OF SET { v KLT.&Type ({S}{@id}) <<DEFAULT INTEGER : 5>> }, id KLT.&id ({S}) }",
+        {"id": 1, "l": [{"v": C(7)}, {"v": C(5)}]}, {"id": 1, "l": [{"v": C(7)}, {}]}, {"id": 1, "l": [{"v": C(5555)}]},
+    ),
+    "a list in it": (
+        "SEQUENCE { h SEQUENCE { v SEQUENCE OF KLT.&Type ({S}{@id}) <<DEFAULT {INTEGER : 5, INTEGER : 6}>> }, id KLT.&id ({S}) }",
+        {"id": 1, "h": {"v": [C(5), C(6)]}}, {"id": 1, "h": {}}, {"id": 1, "h": {"v": [C(6), C(5)]}},
+    ),
+    "one and two out": (
+        "SEQUENCE { x SEQUENCE { h SEQUENCE { v KLT.&Type ({S}{@id}), w KLT.&Type ({S}{@x.k}) } "
+        "<<DEFAULT {v INTEGER : 5, w BOOLEAN : TRUE}>>, k KLT.&id ({S}) }, id KLT.&id ({S}) }",
+        {"id": 1, "x": {"k": 2, "h": {"v": C(5), "w": C(True)}}}, {"id": 1, "x": {"k": 2}},
+        {"id": 1, "x": {"k": 2, "h": {"v": C(5), "w": C(False)}}},
+    ),
+    "an addition": (
+        "SEQUENCE { h SEQUENCE { ..., v KLT.&Type ({S}{@id}) <<DEFAULT INTEGER : 5>> }, id KLT.&id ({S}) }",
+        {"id": 1, "h": {"v": C(5)}}, {"id": 1, "h": {}}, {"id": 1, "h": {"v": C(6)}},
+    ),
+    "out of a string": (
+        "SEQUENCE { o OCTET STRING (CONTAINING SEQUENCE { v KLT.&Type ({S}{@..id}) <<DEFAULT INTEGER : 5>> }), id KLT.&id ({S}) }",
+        {"id": 1, "o": C({"v": C(5)})}, {"id": 1, "o": C({})}, {"id": 1, "o": C({"v": C(6)})},
+    ),
+}  # fmt: skip
+
+
+def test_a_default_that_a_component_further_out_tells_has_one_encoding():
+    """It is compared once the component is read that tells its type (10.10), however far out: CXER writes it out where it
+    is left out (X.693 9.5), and the other canonical rules leave it out. In a string that makes the octets no encoding by
+    the string's rules (11.4), which is for the checker to say."""
+    for where, (body, value, short, other) in _FURTHER.items():
+        kind = _types("T ::= " + body.replace("<<", "").replace(">>", ""))["T"]
+        sender = _types("T ::= " + re.sub("<<.*>>", "OPTIONAL", body))["T"]
+        for given in (value, short, other):
+            _holds(kind, given, rules=CANONICAL, whole=given is not short)
+            assert violations(kind, given) == [], (where, given)
+        for rule in CANONICAL:
+            assert encode(kind, value, rule) == encode(kind, short, rule), (where, rule)
+            assert encode(kind, other, rule) == encode(sender, other, rule), (where, rule)
+            data = encode(sender, value, rule)
+            if rule == "cxer":
+                assert data == encode(kind, value, rule), where
+            elif where == "out of a string" and rule != "cjer":  # which has the value itself
+                back = decode(kind, data, rule)
+                assert "o.resolved" not in back, (rule, back)
+                (words,) = violations(kind, back, carrier(rule))
+                assert words.startswith(".o: ") and "equal to its DEFAULT" in words, words
+            else:
+                words = _refusal(decode, kind, data, rule)
+                assert "equal to its DEFAULT" in words or "CANONICAL-JER writes" in words, (
+                    where,
+                    words,
+                )
+            back = decode(kind, data, BASIC[rule])
+            assert canonical(kind, back, carrier(BASIC[rule])) == canonical(kind, value), (
+                where,
+                rule,
+            )
+            assert violations(kind, back, carrier(BASIC[rule])) == [], (where, rule, back)
+
+
+def test_the_octets_of_a_string_at_its_default_are_the_schemas_by_every_rule():
+    """What a module gives a string are its octets (X.680 22.9 aside), `0105` here: the 5 of OER and PER, and no INTEGER of
+    DER's. A value that is written so by a rule is at the DEFAULT there, and no part of the message."""
+    kind = _types(_DEFAULTS)["J"]
+    for rule in ("der", "coer", "uper", "aper"):
+        short = encode(kind, {}, rule)
+        assert decode(kind, short, rule)["o"] == b"\x01\x05", rule
+        for value in ({"o": C(5)}, {"l": [C(5)]}, {"o": C(5), "l": [C(5)]}):
+            data = encode(kind, value, rule)
+            assert (data == short) == (rule != "der"), (rule, value, data)
+            back = decode(kind, data, rule)
+            assert {name: back[name + ".resolved"] for name in value} == {
+                name: [5] if name == "l" else 5 for name in value
+            }, (rule, back)
+
+
+#: Types with a DEFAULT whose open type nothing tells the type of, beside the same with OPTIONAL, as a peer has it who
+#: knows more; what a value has besides; the DEFAULT's component, with DER's octets; and the octets of `sent`, which has it.
+_UNTOLD = (
+    ("SEQUENCE {{ v KLT.&Type {}, n INTEGER }}", "DEFAULT INTEGER : 5", {"n": 1}, FIVE, "80" "03" "020105" "0101"),
+    ("SEQUENCE {{ id KLT.&id ({{X}}), v KLT.&Type ({{X}}{{@id}}) {} }}", "DEFAULT INTEGER : 5", {"id": 9}, FIVE, "80" "0109" "03" "020105"),
+    (
+        "SEQUENCE {{ v SEQUENCE {{ a KLT.&Type, b INTEGER }} {}, n NULL }}",
+        "DEFAULT {a INTEGER : 5, b 1}", {"n": NULL}, {"a": FIVE, "b": 1}, "80" "03" "020105" "0101",
+    ),
+    (
+        "SEQUENCE {{ v SEQUENCE OF CHOICE {{ a KLT.&Type, b INTEGER }} {}, n NULL }}",
+        "DEFAULT {b : 1, a : INTEGER : 5}", {"n": NULL}, [("b", 1), ("a", FIVE)], "80" "0102" "81" "0101" "80" "03" "020105",
+    ),
+    ("SET {{ id KLT.&id ({{X}}), ..., v KLT.&Type ({{X}}{{@id}}) {} }}", "DEFAULT INTEGER : 5", {"id": 9}, FIVE, "80" "0109" "020780" "04" "03020105"),
+)  # fmt: skip
+
+
+def test_a_component_at_a_default_that_nothing_tells_the_type_of_stays_left_out():
+    """What such an open type has by OER or PER, or in a text, no one here knows, and its octets in the schema are DER's:
+    `020105`, which is 261 to a peer that does know the type. So a component that was left out is not there in the value
+    that is read (X.680 25.12 has that mean the DEFAULT), and it is left out by the next rule too. Octets that a peer did
+    send are what it sent, even those."""
+    for body, default, others, five, sent in _UNTOLD:
+        ours, theirs = (
+            _types(f"T ::= {body.format(how)}\nX KLT ::= {{a, ...}}")["T"]
+            for how in (default, "OPTIONAL")
+        )
+        for rule in RULES:
+            if rule == "cxer":  # which writes it out (X.693 9.5), and has no type to write it by
+                assert "10.19" in _refusal(encode, ours, others, rule), body
+                data = encode(theirs, others, rule)
+                if "..., v" in body:  # an addition, which an earlier version has not to write
+                    assert decode(ours, data, rule) == others, body
+                else:
+                    assert "9.5" in _refusal(decode, ours, data, rule), body
+                continue
+            data = encode(theirs, others, rule)
+            back = decode(ours, data, rule)
+            assert back == ({**others, "v": five} if rule == "der" else others), (rule, back)
+            assert encode(ours, back, rule) == data, (rule, back)
+            assert canonical(ours, back, carrier(rule)) == canonical(ours, others), (rule, back)
+            for other in RULES:
+                if other != "cxer":
+                    made = transcode(ours, data, rule, other)
+                    assert made == encode(theirs, others, other), (rule, other, body)
+        value = {**others, "v": five}
+        assert encode(theirs, value, "coer").hex() == sent, body
+        for rule in ("coer", "boer", "uper", "aper", "buper", "baper"):
+            data = encode(theirs, value, rule)
+            back = decode(ours, data, rule)
+            assert back == value and encode(ours, back, rule) == data, (rule, back)
+            assert canonical(ours, back, carrier(rule)) != canonical(ours, others), (rule, body)
+            assert encode(ours, as_contained(ours, back, carrier(rule)), rule) == data, rule
+            for other in ("coer", "uper", "baper"):
+                assert transcode(ours, data, rule, other) == encode(theirs, value, other), rule
+        # DER's octets say by themselves what they are, and so do BASIC-XER's digits for them
+        assert encode(ours, value, "der") == encode(theirs, others, "der"), body
+        words = _refusal(decode, ours, encode(theirs, value, "der"), "der")
+        assert "equal to its DEFAULT" in words, words
+        data = encode(theirs, value, "xer")
+        assert transcode(ours, data, "xer", "coer") == encode(theirs, others, "coer"), body
+
+
+def test_octets_that_no_table_tells_the_type_of_are_not_at_a_default():
+    """A sender may know more objects of an extensible set (X.681 12.9), and of a type here unknown what it sends can be
+    the very octets that the DEFAULT, of another type or value, has in DER: 261, by the length that OER and PER give it."""
+    body = (
+        "T ::= SEQUENCE { id KLT.&id ({X}), v KLT.&Type ({X}{@id}) DEFAULT INTEGER : 5, n NULL }\n"
+    )
+    ours = _types(body + "X KLT ::= {a, ...}")["T"]
+    theirs = _types(body + "X KLT ::= {a | {&id 9, &Type INTEGER}, ...}")["T"]
+    five = bytes.fromhex("020105")
+    for rule, by_hand in (("coer", "80010903020105"), ("aper", "80010903020105"), ("uper", "80848181008280")):  # fmt: skip
+        data = encode(theirs, {"id": 9, "v": C(261), "n": NULL}, rule)
+        assert data.hex() == by_hand, rule
+        back = decode(ours, data, rule)
+        assert back == {"id": 9, "v": five, "n": NULL}, rule
+        assert encode(ours, back, rule) == data, rule
+    # DER's octets say by themselves what they are.
+    short = encode(ours, {"id": 9, "n": NULL}, "der")
+    assert encode(ours, {"id": 9, "v": five, "n": NULL}, "der") == short
+
+
+def test_an_earlier_versions_message_lacks_additions_and_not_their_mandatory_ones():
+    """X.680 25.12 has an addition that is left out be at its DEFAULT, and 25.13 and 25.15 have one be there only with the
+    mandatory ones: one that a decoder fills in is not there, whatever octets its rule has for the DEFAULT, and with a
+    row selected whose type the DEFAULT is not of."""
+    ob = "d SEQUENCE { id KLT.&id ({S}), v KLT.&Type ({S}{@.id}) } DEFAULT {id 1, v INTEGER : 5}"
+    v = "v KLT.&Type ({S}{@id}) DEFAULT INTEGER : 5"
+    for body, value in (
+        (f"SEQUENCE {{ id KLT.&id ({{S}}), ...<<, m INTEGER, {v}>> }}", {}),
+        (f"SEQUENCE {{ id KLT.&id ({{S}}), ...<<, [[ m INTEGER, {v} ]]>> }}", {}),
+        (f"SEQUENCE {{ id KLT.&id ({{S}}), ...<<, [[ {v}, m INTEGER ]], [[ {ob}, n INTEGER ]]>> }}", {}),
+        (f"SET {{ id KLT.&id ({{S}}), ...<<, [[ m INTEGER, {ob} ]]>> }}", {}),
+        (f"SEQUENCE {{ id KLT.&id ({{S}}), ...<<, m INTEGER, {ob}>>, ..., z NULL }}", {"z": NULL}),
+        (f"SEQUENCE {{ h SEQUENCE {{ z NULL, ...<<, m INTEGER, {v}>> }}, id KLT.&id ({{S}}) }}", {"h": {"z": NULL}}),
+    ):  # fmt: skip
+        later = _types("T ::= " + body.replace("<<", "").replace(">>", ""))["T"]
+        earlier = _types("T ::= " + re.sub("<<.*>>", "", body))["T"]
+        for key in (1, 2):
+            sent = {"id": key, **value}
+            for rule in RULES:
+                data = encode(earlier, sent, rule)
+                back = decode(later, data, rule)
+                assert canonical(later, back, carrier(rule)) == canonical(later, sent), (body, rule)
+                holds = violations(later, back, carrier(rule)) == []
+                assert holds == (violations(later, sent) == []) == (key == 1 or v not in body), (
+                    body,
+                    rule,
+                    key,
+                )
+                if key == 1 and rule in CANONICAL and rule != "cxer":  # it writes DEFAULTs out
+                    assert encode(later, back, rule) == data, (body, rule)
+
+
+def test_an_alternative_that_xer_does_not_know_is_handed_on_among_open_types():
+    """X.693 8.6.3: BASIC-XER gives the element itself, where the CHOICE has an open type or a structure with one too."""
+    choice = "c CHOICE {{ v KLT.&Type ({{S}}{{@id}}), s SEQUENCE {{ v KLT.&Type ({{S}}{{@id}}) }}, ..., n NULL{} }}"
+    ours, theirs = (
+        _types(f"A ::= SEQUENCE {{ id KLT.&id ({{S}}), {choice.format(more)} }}")["A"]
+        for more in ("", ", q SEQUENCE { w INTEGER }")
+    )
+    back = decode(ours, encode(theirs, {"id": 1, "c": ("q", {"w": 5})}, "xer"), "xer")
+    assert back == {"id": 1, "c": ("q", "<q><w>5</w></q>")}
+    assert as_contained(ours, back, carrier("xer")) == back == as_octets(ours, back, carrier("xer"))
+    for rule in RULES:
+        assert "'q' is not an alternative" in _refusal(encode, ours, back, rule), rule
+
+
+def test_a_value_within_itself_is_followed_to_the_depth_that_a_decoder_reads():
+    kind = _types("L ::= SEQUENCE { l L OPTIONAL, o OCTET STRING (CONTAINING INTEGER) }")["L"]
+    value = {"o": b"\x02\x01\x05"}
+    for _ in range(MAX_RECURSION):
+        value = {"l": value, "o": b"\x02\x01\x05"}
+    given = as_contained(kind, value, carrier("der"))
+    assert encode(kind, given, "der") == encode(kind, value, "der")
+    words = _refusal(as_contained, kind, {"l": value, "o": b""}, carrier("der"))
+    assert words == f"L: nested past {MAX_RECURSION} levels"
+
+
+def _places(value, at=()):
+    """Every place in `value`: the whole, and each part of a part."""
+    yield at
+    if isinstance(value, dict):
+        parts = value.items()
+    elif isinstance(value, list):
+        parts = enumerate(value)
+    elif isinstance(value, Contained):
+        parts = ((C, value.value),)
+    else:
+        parts = ((tuple, value[1]),) if isinstance(value, tuple) else ()
+    for name, inner in parts:
+        yield from _places(inner, (*at, name))
+
+
+def _with(value, at, other):
+    """`value` with `other` in the place `at`."""
+    if not at:
+        return other
+    name, *rest = at
+    if name is C:
+        return C(_with(value.value, rest, other))
+    if name is tuple:
+        return value[0], _with(value[1], rest, other)
+    if isinstance(value, list):
+        return [*value[:name], _with(value[name], rest, other), *value[name + 1 :]]
+    return {**value, name: _with(value[name], rest, other)}
+
+
+def test_a_value_that_is_none_of_its_type_is_refused_in_the_encoders_own_words():
+    """In each place of a value, something else: an encoder writes it, where it is a value of that type too, or refuses it by
+    name. No list or mapping is taken for the characters of a string, and what hands a value on leaves it as it is."""
+    types = _types("""A ::= SEQUENCE { c CHOICE { id KLT.&id ({S}), n INTEGER }, v KLT.&Type ({S}{@c.id}) }
+B ::= SET { id KLT.&id ({S}), l SEQUENCE OF KLT.&Type ({S}{@id}), c CHOICE { x KLT.&Type ({S}{@id}), s SEQUENCE { v KLT.&Type ({S}{@id}) } } }
+D ::= SEQUENCE { o OCTET STRING (CONTAINING INTEGER), b BIT STRING (CONTAINING SET { a INTEGER }), l SET OF IA5String }""")
+    others = (
+        None, 5, "ab", b"\x05", [], {}, [1], (), ("id",), ("zz", 1), {"zz": 1, "y": 2}, C(None), C("x"), 1.5, object(),
+        BitString(b"\x05", 3), {"id": 1}, True,
+    )  # fmt: skip
+    asked = 0
+    for name, value in (
+        ("A", {"c": ("id", 1), "v": C(5)}),
+        ("B", {"id": 1, "l": [C(5)], "c": ("s", {"v": C(6)})}),
+        ("D", {"o": C(5), "b": C({"a": 1}), "l": ["a"]}),
+    ):
+        kind = types[name]
+        for at in _places(value):
+            for other in others:
+                made = _with(value, at, other)
+                for act, *how in (
+                    *((encode, rule) for rule in RULES),
+                    (lambda of, given, _: encode_gser(of, given), "gser"),
+                    *((act, carrier(rule)) for rule in ("der", "coer", "jer") for act in (as_octets, violations)),
+                ):  # fmt: skip
+                    try:
+                        act(kind, made, *how)
+                    except Asn1Error:
+                        asked += 1
+                assert as_contained(kind, made, carrier("coer")) is not None or made is None
+                if at == ("l",) and other in ("ab", {"id": 1}) and not isinstance(other, bytes):
+                    for rule in RULES:
+                        assert "expected a list, got" in _refusal(encode, kind, made, rule), rule
+    assert asked > 2000, asked
+
+
+def test_a_copy_of_a_type_encodes_as_the_type_does():
+    """What `opened` and `placed` work out for a type is kept on it, and holds for the components it was worked out of."""
+    types = _types(
+        _DEFAULTS + "F ::= " + _FURTHER["out of a string"][0].replace("<<", "").replace(">>", "")
+    )
+    for name, value in (
+        ("B", {"id": 1, "v": C(7)}), ("B", {"id": 1}), ("E", {"id": 2, "l": [C(True)]}), ("G", {"n": 1, "m": 2}),
+        ("F", {"id": 1, "o": C({"v": C(6)})}),
+    ):  # fmt: skip
+        kind = resolve(types[name])
+        octets = {rule: encode(kind, value, rule) for rule in RULES}
+        first, *rest = kind.components
+        tagged = dataclasses.replace(first, tag=9)  # of which nothing is worked out yet
+        for made in (copy.copy(kind), copy.deepcopy(kind), pickle.loads(pickle.dumps(kind))):
+            for rule in RULES:
+                assert encode(made, value, rule) == octets[rule], (name, rule)
+                back = decode(made, octets[rule], rule)
+                assert canonical(made, back, carrier(rule)) == canonical(kind, value), (name, rule)
+            made.components = (tagged, *rest)
+            assert encode(made, value, "coer") == octets["coer"], name
+            assert encode(made, value, "der") != octets["der"], name
+    kind, value = resolve(types["B"]), {"id": 1, "v": C(7)}
+    ident, opened = kind.components
+    made = copy.copy(kind)
+    made.components = ident, dataclasses.replace(opened, name="w")
+    for rule in ("der", "coer", "uper", "aper"):  # which write no names
+        octets = encode(kind, value, rule)
+        assert encode(made, {"id": 1, "w": C(7)}, rule) == octets, rule
+        assert decode(made, octets, rule)["w.resolved"] == 7, rule
+    kind, value = resolve(types["I"]), {"id": 1, "c": ("v", C(7))}
+    ident, either = kind.components
+    small = dataclasses.replace(either.type, alternatives=either.type.alternatives[1:])
+    parts = ident, dataclasses.replace(either, type=small, default=("z", NULL))
+    encode(Sequence(parts, "with an alternative less"), {"id": 1, "c": ("z", NULL)}, "der")
+    small.alternatives = either.type.alternatives
+    for rule in RULES:
+        made = Sequence((ident, dataclasses.replace(either, type=small)), kind.name)
+        assert encode(made, value, rule) == encode(kind, value, rule), rule
+
+
+def test_no_codec_changes_the_schema_or_the_value_it_is_given():
+    types = _types(_DEFAULTS)
+    given = {"id": 1, "l": [C(5), C(6)]}
+    before = copy.deepcopy(given)
+    for name, short in (("A", {"n": 1}), ("B", {"id": 1}), ("D", {}), ("E", {"id": 1})):
+        kind = resolve(types[name])
+        schema = repr(kind)
+        for rule in RULES:
+            back = decode(kind, encode(kind, short, rule), rule)
+            for comp in kind.components:
+                if comp.has_default and isinstance(comp.default, (list, dict)):
+                    assert back[comp.name] is not comp.default, (name, rule)
+            encode(types["E"], given, rule)
+        assert repr(kind) == schema and given == before, name
+
+
+def test_ber_reads_what_der_refuses_with_the_open_types_resolved():
+    """An indefinite length, a long one and a component at its DEFAULT, around and within an open type."""
+    kind = _types(_DEFAULTS)["B"]
+    data = bytes.fromhex("3080800101a1800281010500000000")
+    tlv = decode_one(data)
+    back = resolve(kind).decode(tlv, strictness=Strictness.BER)
+    assert back["id"] == 1 and back["v.resolved"] == 5
+    assert canonical(kind, back, carrier("ber")) == canonical(kind, {"id": 1})

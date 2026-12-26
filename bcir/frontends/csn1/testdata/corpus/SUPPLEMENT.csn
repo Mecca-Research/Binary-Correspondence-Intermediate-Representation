@@ -1,0 +1,34 @@
+-- IF-13: CSN.1 for the fields the specifications define in prose, written for BCIR (not copied from
+-- any specification). Each definition names the clause whose prose it states. A description a
+-- specification gives in CSN.1 always wins over one here (corpus.py reads this file last).
+
+-- TS 44.060 12.16: "TLLI / G-RNTI (32 bit field) The TLLI / G-RNTI field is encoded as a binary
+-- number", referred to as an information element by several messages.
+< TLLI / G-RNTI IE > ::= bit (32) ;
+< TLLI / G-RNTI > ::= bit (32) ;
+< TLLI IE > ::= bit (32) ;
+
+-- TS 44.060 12.5.2, Table 12.5.2.1: the EGPRS Window Size is coded in bits 5 to 1.
+< EGPRS Window Size IE > ::= bit (5) ;
+
+-- TS 44.060 12.10d, Table 12.10d.1: the EGPRS modulation and coding scheme is coded in bits 4 to 1.
+< EGPRS Modulation and Coding Scheme IE > ::= bit (4) ;
+
+-- TS 44.060 12.10f, Table 12.10f.1: the EGPRS Level is coded in bits 2 to 1.
+< EGPRS Level IE > ::= bit (2) ;
+
+-- TS 44.060 12.21.1: "encoded as the 16-bit Starting Time IE defined in 3GPP TS 44.018", whose
+-- value part (TS 44.018 10.5.2.38) is T1' (5 bits), T3 (6 bits, high 3 then low 3) and T2 (5 bits).
+< Absolute Frame Number Encoding > ::= < T1' : bit (5) > < T3 : bit (6) > < T2 : bit (5) > ;
+
+-- TS 44.060 12.21.2: "the 13 bit binary representation of the integer k".
+< Relative Frame Number Encoding > ::= < k : bit (13) > ;
+
+-- Aliases: a description a message refers to by another spelling than the one that defines it.
+-- TS 44.060 12.33 defines < TMGI IE >; three messages refer to it as < TMGI struct >.
+< TMGI struct > ::= < TMGI IE > ;
+-- TS 44.060 12.39 defines < MBMS Session List IE >; MBMS Information refers to it as "Sessions".
+< MBMS Sessions List IE > ::= < MBMS Session List IE > ;
+-- TS 44.060 11.2.0.1 lists the message with its parentheses; 11.2.30a defines it without them.
+< MBMS Assignment (Non-distribution) message content > ::= < MBMS Assignment Non-distribution message content > ;
+< MBMS Assignment (Distribution) message content > ::= < MBMS Assignment Distribution message content > ;

@@ -1,0 +1,516 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x682:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_x682:test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+  "bcir.tests.test_asn1_x682:test_modules_say_one_thing_in_any_order",
+  "bcir.tests.test_asn1_x682:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x682:test_the_standards_own_relations_are_with_what_it_says_they_are",
+  "bcir.tests.test_asn1_x682:test_each_dot_is_one_level_whatever_the_level_is",
+  "bcir.tests.test_asn1_x682:test_a_relation_is_with_the_component_its_names_lead_to",
+  "bcir.tests.test_asn1_x682:test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others",
+  "bcir.tests.test_asn1_x682:test_a_constraint_no_encoding_sees_ends_the_extensibility_of_those_before_it",
+  "bcir.tests.test_asn1_x682:test_a_string_of_a_module_that_has_no_notation_has_the_constraint_of_its_type",
+  "bcir.tests.test_asn1_x682_values:test_a_value_is_held_to_the_rows_its_related_components_select"
+ ],
+ "faults": [
+  {
+   "label": "TK-1 a relation with an object set written in place",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if (\n                not (named or (of_a_template and not spec.extensible))\n                or self.tokens[save + 2].kind != \"typereference\"\n            ):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TK-2 a relation with an object set in parentheses",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                or self.tokens[save + 2].kind != \"typereference\"\n",
+   "new": ""
+  },
+  {
+   "label": "TK-3 a relation with an instance of a set and a marker",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "not (named or (of_a_template and not spec.extensible))",
+   "new": "not (named or of_a_template)"
+  },
+  {
+   "label": "TK-4 a set with a marker taken for the set it names",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        named = isinstance(root, str) and _unqualified(root)[0].isupper() and not spec.extensible\n",
+   "new": "        named = isinstance(root, str) and _unqualified(root)[0].isupper()\n"
+  },
+  {
+   "label": "TK-5 INSTANCE OF takes a component relation",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if simple:\n                raise self.error(simple, opening)\n",
+   "new": ""
+  },
+  {
+   "label": "TK-6 a second table constraint of one type dropped",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            if table is not None and held_by_a_table:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TK-7 each dot one level more",
+   "expects": "test_a_relation_is_with_the_component_its_names_lead_to",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            parent = structures[-1] - (dots - 1)\n",
+   "new": "            parent = structures[-1] - dots\n"
+  },
+  {
+   "label": "TK-8 no dot means the outermost type, a list too",
+   "expects": "test_a_relation_is_with_the_component_its_names_lead_to",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "            parent = next(k for k, kind in enumerate(self._around) if not kind.endswith(\" OF\"))\n",
+   "new": "            parent = 0\n"
+  },
+  {
+   "label": "TK-9 an at-notation that goes up past the outermost type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if parent < 0:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-10 a list taken for what has components",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self._around[parent].endswith(\" OF\"):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-11 an at-notation out of what is read apart",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if parent < outside:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-12 an at-notation in what is kept as text",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self._around:\n            for at in self.tokens[start : self.index]:\n",
+   "new": "        if False:\n            for at in self.tokens[start : self.index]:\n"
+  },
+  {
+   "label": "TK-13 what follows a part read apart is read apart too",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        finally:\n            self._beyond = before\n",
+   "new": "        finally:\n            pass\n"
+  },
+  {
+   "label": "TK-14 a user-defined constraint's parameters are any tokens",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self.constraint_parameters()\n        raw = self._raw_span(start, self.index)\n",
+   "new": "        self._skip_balanced(\"{\", \"}\")\n        raw = self._raw_span(start, self.index)\n"
+  },
+  {
+   "label": "TK-15 a user-defined constraint has a parameter",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if self.accept(\"punct\", \"}\"):\n            return ()\n        with self._apart(\"a user-defined constraint\"):\n",
+   "new": "        with self._apart(\"a user-defined constraint\"):\n"
+  },
+  {
+   "label": "TK-16 a parameter without what its governor governs",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                    parameter = ast.OpenTypeValue(parameter, held)\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "TK-17 a contents constraint beside another constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if applied and held:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-18 a constraint by a reference is none",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            held = held or len(applied) > 1 or before or getattr(built, \"constraint\", None)\n",
+   "new": "            held = held or len(applied) > 1 or getattr(built, \"constraint\", None)\n"
+  },
+  {
+   "label": "TK-19 a constraint an actual or an import brings is none",
+   "expects": "test_a_string_of_a_module_that_has_no_notation_has_the_constraint_of_its_type",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            held = held or len(applied) > 1 or before or getattr(built, \"constraint\", None)\n",
+   "new": "            held = held or len(applied) > 1 or before\n"
+  },
+  {
+   "label": "TK-20 two constraints beside each other counted as one",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            held = held or len(applied) > 1 or before or getattr(built, \"constraint\", None)\n",
+   "new": "            held = held or before or getattr(built, \"constraint\", None)\n"
+  },
+  {
+   "label": "TK-21 a constraint on a type with a contents constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        held = getattr(built, \"contains\", None) or getattr(built, \"encoded_by\", None)\n",
+   "new": "        held = None\n"
+  },
+  {
+   "label": "TK-22 a user-defined constraint's parameters name anything",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(constraint, ast.UserDefinedConstraintNode):\n                self._hold_parameters(constraint, label)\n",
+   "new": "            if isinstance(constraint, ast.UserDefinedConstraintNode):\n                pass\n"
+  },
+  {
+   "label": "TK-23 a value in a user-defined constraint of any type",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            elif built is not None:\n                self.value(held, built, label)\n",
+   "new": "            elif built is not None:\n                pass\n"
+  },
+  {
+   "label": "TK-24 an object in a user-defined constraint not looked at",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                self._hold_object(held, cls, node.scope or {}, label)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "TK-25 a value after an object set",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            else:\n                raise Asn1SemanticError(\n                    f\"{label}: a value in a user-defined constraint has a type, or a class, before it \"\n                    f\"(X.682 9.3)\"\n                )\n",
+   "new": ""
+  },
+  {
+   "label": "TK-26 a value where an object is needed",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not isinstance(node, written):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-27 an object's types in a user-defined constraint unread",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        obj = self._object_of(node, cls, f\"{cls.name} object\", label)\n        self._later(lambda: self._complete(obj))\n",
+   "new": "        self._object_of(node, cls, f\"{cls.name} object\", label)\n"
+  },
+  {
+   "label": "TK-28 a dummy that is a class names none in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if binding.kind == _CLASS:\n                return self._class_of(binding.as_name(name, (_CLASS,)), label), None\n",
+   "new": ""
+  },
+  {
+   "label": "TK-29 a dummy that is an object set names none in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if binding.kind == _OBJECT_SET:\n                self._object_set(binding.as_name(name, (_OBJECT_SET,)), label)\n                return None, None\n",
+   "new": ""
+  },
+  {
+   "label": "TK-30 a parameterized class names none in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(template.body, ast.ClassAssignment):\n                return self._class_instance(node, label, ()), None\n",
+   "new": ""
+  },
+  {
+   "label": "TK-31 a parameterized object set names none in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if isinstance(template.body, ast.ObjectSetAssignment):\n                held = self._object_instance(node, label)\n                self._later(lambda: [self._complete(obj) for obj in _objects_in(held)])\n                return None, None\n",
+   "new": ""
+  },
+  {
+   "label": "TK-32 an object set is no parameter of a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if self._has_objects(name, _OBJECT_SET):\n                self._object_set(name, label)\n                return None, None\n        node = _substitute(",
+   "new": "        node = _substitute("
+  },
+  {
+   "label": "TK-33 a governor's dummies left in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        node = _substitute(node, scope) if scope else node\n        if isinstance(node, ast.ParameterizedRef):\n            kinds =",
+   "new": "        if isinstance(node, ast.ParameterizedRef):\n            kinds ="
+  },
+  {
+   "label": "TK-34 a value's dummies left in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                held = _substitute(held, node.scope)\n            if cls is not None:\n",
+   "new": "                pass\n            if cls is not None:\n"
+  },
+  {
+   "label": "TK-35 an object's dummy left in a user-defined constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            node = _renamed(node.name, scope, _OBJECT)\n        written =",
+   "new": "            node = node.name\n        written ="
+  },
+  {
+   "label": "TK-36 braces after a governor lose their dummies",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                held = replace(held, scope=node.scope)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "TK-37 what ENCODED BY says forgotten",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return tuple(self.value(node, _AN_OBJECT_IDENTIFIER, f\"{label} ENCODED BY\"))\n",
+   "new": "        return None\n"
+  },
+  {
+   "label": "TK-38 a constraint no encoding sees leaves the series",
+   "expects": "test_a_constraint_no_encoding_sees_ends_the_extensibility_of_those_before_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        applied = [\n            None if isinstance(c, unseen) else c\n            for c in applied\n            if real or not component_lists_only(c)\n        ]\n",
+   "new": "        applied = [\n            c\n            for c in applied\n            if not isinstance(c, unseen) and (real or not component_lists_only(c))\n        ]\n"
+  },
+  {
+   "label": "TK-39 no dot names a component of the innermost structure",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            here = max(k for k, level in enumerate(way) if not _is_a_list(level.node))\n",
+   "new": "            here = structures[0]\n"
+  },
+  {
+   "label": "TK-40 no dot names a component of the outermost type, a list too",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            here = max(k for k, level in enumerate(way) if not _is_a_list(level.node))\n",
+   "new": "            here = len(way) - 1\n"
+  },
+  {
+   "label": "TK-41 dots that go up nowhere",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            here = structures[0] + dots - 1\n",
+   "new": "            here = structures[0]\n"
+  },
+  {
+   "label": "TK-42 each level counted twice",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            here = structures[0] + dots - 1\n",
+   "new": "            here = structures[0] + dots\n"
+  },
+  {
+   "label": "TK-43 two alternatives of one CHOICE related",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(level.node, ast.ChoiceType) and level.name != name:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-44 a component related to itself",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if len(names) == 1 and level.name == names[0]:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-45 a way that begins at the outermost structure and not where the two part",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not (\n                len(names) > 1\n                and here\n                and level.name == name\n                and _beneath(item.type) is way[here - 1].node\n            ):\n                break\n",
+   "new": "            break\n"
+  },
+  {
+   "label": "TK-46 a relation that always begins in the innermost structure",
+   "expects": "test_the_standards_own_relations_are_with_what_it_says_they_are",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return structures.index(here), tuple(names), field\n",
+   "new": "        return 0, tuple(names), field\n"
+  },
+  {
+   "label": "TK-47 a name that is there under no such component",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if name not in items:\n            what = \"alternative\" if isinstance(node, ast.ChoiceType) else \"component\"\n            raise Asn1SemanticError(f\"{said}: {of} has no {what} {name} (X.682 10.9)\")\n",
+   "new": "        if name not in items:\n            return next(iter(items.values()))\n"
+  },
+  {
+   "label": "TK-48 a referenced component of no class",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            raise Asn1SemanticError(\n                f\"{said}: {name} is of no field of {cls.name}, as a referenced component is \"\n                f\"(X.682 10.15)\"\n            )\n",
+   "new": "            return next(iter(cls.fields))\n"
+  },
+  {
+   "label": "TK-49 a referenced component of another class",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if of.identity != cls.identity:\n            theirs, ours",
+   "new": "        if False:\n            theirs, ours"
+  },
+  {
+   "label": "TK-50 a referenced component that is an open type",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if f.kind not in (\"value\", \"value-set\"):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TK-51 a referenced component of another object set",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if node.table is None or owner._table_for(node.table, of, said).key != held.key:\n",
+   "new": "        if node.table is None:\n"
+  },
+  {
+   "label": "TK-52 a referenced component with no table constraint",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if node.table is None or owner._table_for(node.table, of, said).key != held.key:\n",
+   "new": "        if node.table and owner._table_for(node.table, of, said).key != held.key:\n"
+  },
+  {
+   "label": "TK-53 a referenced component whose type another field holds",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if f.type is None:\n            raise Asn1SemanticError(\n                f\"{said}: the type of",
+   "new": "        if False:\n            raise Asn1SemanticError(\n                f\"{said}: the type of"
+  },
+  {
+   "label": "TK-54 a referenced component that COMPONENTS OF brings is none",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if any(isinstance(item, ast.ComponentsOf) for item in _unbracketed(nodes)):\n                nodes = self._components_of(nodes, type(node), label, _NOWHERE)\n            known =",
+   "new": "            known ="
+  },
+  {
+   "label": "TK-55 a referenced component's table constraint read only where it comes first",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            node = _with_its_table(node).inner\n        elif",
+   "new": "            node = node.inner\n        elif"
+  },
+  {
+   "label": "TK-56 a table constraint read only where it comes first",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return replace(node, inner=replace(node.inner, table=constraint))\n",
+   "new": "            return node\n"
+  },
+  {
+   "label": "TK-57 a field's class followed to the type the field has",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if field and isinstance(node, ast.OpenTypeNode) and self._class(node.object_class or \"\"):\n            return _Body(node, self, name, instances)\n",
+   "new": ""
+  },
+  {
+   "label": "TK-58 a value's relation forgotten",
+   "expects": "test_the_standards_own_relations_are_with_what_it_says_they_are",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if relation:\n                table = self._spread(held, (node.field, *columns))\n                relation = {\"table_relation\": Relation(table, node.field, **relation)}\n",
+   "new": "            relation = None\n"
+  },
+  {
+   "label": "TK-59 a value's table without the columns of linked objects",
+   "expects": "test_a_value_is_held_to_the_rows_its_related_components_select",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                table = self._spread(held, (node.field, *columns))\n",
+   "new": "                table = self._spread(held, (node.field,))\n"
+  },
+  {
+   "label": "TK-60 a class's identifier fields forgotten",
+   "expects": "test_a_value_is_held_to_the_rows_its_related_components_select",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    unique = tuple(f.name for f in held.cls.fields.values() if f.unique)\n",
+   "new": "    unique = ()\n"
+  },
+  {
+   "label": "TK-61 a value's relation not seen as a way back to its type",
+   "expects": "test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return _leads_to(node) if relation is None else [relation.table, *_leads_to(node)]\n",
+   "new": "    return _leads_to(node)\n"
+  },
+  {
+   "label": "TK-62 INSTANCE OF has a value of any row's type",
+   "expects": "test_the_standards_own_relations_are_with_what_it_says_they_are",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        chosen = node.table and replace(node.table, at_notations=(\"@.type-id\",))\n",
+   "new": "        chosen = node.table\n"
+  },
+  {
+   "label": "TK-63 what is around a selected alternative forgotten",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return body.owner._type(item.type, f\"{label} ({chosen})\", _in_a_choice(item, body))\n",
+   "new": "            return body.owner._type(item.type, f\"{label} ({chosen})\")\n"
+  },
+  {
+   "label": "TK-64 an included component related to those of the type that includes it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                level = getattr(member, \"around\", None) or within_this\n",
+   "new": "                level = within_this\n"
+  },
+  {
+   "label": "TK-65 what is around a component of another module forgotten",
+   "expects": "test_modules_say_one_thing_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        built = self._type(inner, f\"{label}.{item.name}\", item.around)\n",
+   "new": "        built = self._type(inner, f\"{label}.{item.name}\")\n"
+  },
+  {
+   "label": "TK-66 what is around a tagged type forgotten",
+   "expects": "test_each_dot_is_one_level_whatever_the_level_is",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            built = self._type(inner, label, around)\n            return self._with_tag(built, cls, number, self._explicit(mode, built, inner))\n",
+   "new": "            built = self._type(inner, label)\n            return self._with_tag(built, cls, number, self._explicit(mode, built, inner))\n"
+  },
+  {
+   "label": "TK-67 what is around a constrained type forgotten",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            built = self._type(node.inner, label, around)\n",
+   "new": "            built = self._type(node.inner, label)\n"
+  },
+  {
+   "label": "TK-68 what is around a SEQUENCE forgotten",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            comps, ext, trailing = self._components(node, label, around)\n            return self._held_tags(Sequence(",
+   "new": "            comps, ext, trailing = self._components(node, label)\n            return self._held_tags(Sequence("
+  },
+  {
+   "label": "TK-69 what is around a SET forgotten",
+   "expects": "test_a_relation_is_with_the_component_its_names_lead_to",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            comps, ext, trailing = self._components(node, label, around)\n            return self._held_tags(Set(",
+   "new": "            comps, ext, trailing = self._components(node, label)\n            return self._held_tags(Set("
+  },
+  {
+   "label": "TK-70 what is around a CHOICE forgotten",
+   "expects": "test_no_order_of_the_assignments_makes_a_module_legal_or_not",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            alts, ext, _ = self._components(node, label, around)\n",
+   "new": "            alts, ext, _ = self._components(node, label)\n"
+  },
+  {
+   "label": "TK-71 the types of a linked object's columns gone from an open type's table",
+   "expects": "test_the_standards_own_relations_are_with_what_it_says_they_are",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        levels = levels if any(levels) else ()\n",
+   "new": "        levels = ()\n"
+  }
+ ]
+}

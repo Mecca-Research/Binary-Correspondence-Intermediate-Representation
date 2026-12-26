@@ -40,7 +40,8 @@ encoding instruction reshapes (instructions are not derived here).
 from __future__ import annotations
 
 from .codec import NULL, BitString
-from .constraints import root_alphabet, root_size_bounds, root_value_bounds
+from .values import clear_padding
+from .constraints import root_size_bounds, root_value_bounds, type_alphabet
 from .schema import (
     Choice,
     OpenType,
@@ -50,6 +51,7 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
+    holds_default,
 )
 from .tags import Universal
 
@@ -60,7 +62,7 @@ _NUMERIC = frozenset("0123456789 ")
 _RANGES = {
     Universal.IA5_STRING: (0x00, 0x7F),
     Universal.VISIBLE_STRING: (0x20, 0x7E),
-    Universal.BMP_STRING: (0x00, 0xFFFF),
+    Universal.BMP_STRING: (0x00, 0xFFFD),
     Universal.UNIVERSAL_STRING: (0x00, 0x10FFFF),
     Universal.UTF8_STRING: (0x00, 0x10FFFF),
 }
@@ -103,13 +105,8 @@ def _repertoire_max(universal: int) -> tuple[int, str] | None:
 
 def _string_char(kind: Primitive) -> tuple[int, str] | None:
     """(the longest one-character spelling a value of `kind` can contain, that character)."""
-    alphabet = root_alphabet(kind.constraint)
+    alphabet = type_alphabet(kind.universal, kind.constraint)
     if alphabet is not None:
-        if kind.universal in _FIXED:
-            alphabet = alphabet & _FIXED[kind.universal]
-        elif kind.universal in _RANGES:
-            low, high = _RANGES[kind.universal]
-            alphabet = frozenset(c for c in alphabet if low <= ord(c) <= high)
         if not alphabet:
             return None
         best = max(sorted(alphabet), key=char_octets)
@@ -181,7 +178,7 @@ def _components(kind, stack) -> tuple[int, dict] | None:
         if inner is None:
             return None
         octets, item = inner
-        if comp.has_default and item == comp.default:
+        if holds_default(comp, item):
             return None  # the longest value is the default, which the profile omits
         members.append(len(_quoted(comp.name).encode("utf-8")) + 1 + octets)
         value[comp.name] = item
@@ -197,9 +194,7 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
     if u == Universal.NULL:
         return 4, NULL
     if u == Universal.ENUMERATED:
-        names = [n for n, _v in (kind.enumeration or ())] + [
-            n for n, _v in (kind.enum_extension or ())
-        ]
+        names = [name for name, _number in kind.enum_items()]
         if not names:
             return None
         best = max(names, key=len)
@@ -220,7 +215,8 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
         if high is None:
             return None
         octets = (high + 7) // 8
-        value = BitString(b"\xff" * octets, 8 * octets - high)
+        # every bit set, and the padding clear: a set padding bit is no value (padding_set)
+        value = BitString(clear_padding(b"\xff" * octets, 8 * octets - high), 8 * octets - high)
         if low == high:  # §24.2: the fixed-size hexadecimal string
             return 2 + 2 * octets, value
         # §24.3: {"value":"…","length":n}, at the upper end

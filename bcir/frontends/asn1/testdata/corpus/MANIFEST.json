@@ -1,6 +1,6 @@
 {
  "schema": "bcir.asn1.corpus.manifest/1",
- "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). Sources in chronological order, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
+ "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). Sources in chronological order, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. A module that is no ASN.1 as it is printed, and that the RFC's verified errata correct, quotes them and is read as corrected; an erratum that changes what a module means is not applied. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
  "sources": [
   {
    "id": "rfc1155",
@@ -107,7 +107,15 @@
    "modules": [
     {
      "name": "PKIXAttributeCertificate",
-     "sha256": "43dadb427b5bf9547074e04ab6ae23d6ce6e9a011daf1a85f46a23e14334ff91"
+     "sha256": "43dadb427b5bf9547074e04ab6ae23d6ce6e9a011daf1a85f46a23e14334ff91",
+     "errata": [
+      {
+       "id": 303,
+       "url": "https://www.rfc-editor.org/errata/eid303",
+       "printed": "AttCertVersion  -- version is v2,",
+       "corrected": "AttCertVersion,  -- version is v2,"
+      }
+     ]
     }
    ]
   },
@@ -318,7 +326,21 @@
     {
      "name": "CMS-AES-CCM-and-AES-GCM-2009",
      "sha256": "1c3234116b397e1d7c3773780032cccab3e2176e525cef6e3cb4ada6562f5add",
-     "file": "CMS-AES-CCM-and-AES-GCM-2009.asn1"
+     "file": "CMS-AES-CCM-and-AES-GCM-2009.asn1",
+     "errata": [
+      {
+       "id": 9285,
+       "url": "https://www.rfc-editor.org/errata/eid9285",
+       "printed": "cea-aes192-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes128-GCM",
+       "corrected": "cea-aes192-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes192-GCM"
+      },
+      {
+       "id": 9285,
+       "url": "https://www.rfc-editor.org/errata/eid9285",
+       "printed": "cea-aes256-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes128-GCM",
+       "corrected": "cea-aes256-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes256-GCM"
+      }
+     ]
     },
     {
      "name": "SMIMESymmetricKeyDistribution-2009",
@@ -562,7 +584,21 @@
     {
      "name": "PKCS5v2-1",
      "sha256": "b8fd06561131b40f5259806623c53cb2244d95e0b70e22f7edc7946200a63446",
-     "file": "PKCS5v2-1.asn1"
+     "file": "PKCS5v2-1.asn1",
+     "errata": [
+      {
+       "id": 5808,
+       "url": "https://www.rfc-editor.org/errata/eid5808",
+       "printed": "     {NULL IDENTIFIED BY id-hmacWithSHA1},\n     {NULL IDENTIFIED BY id-hmacWithSHA224},\n     {NULL IDENTIFIED BY id-hmacWithSHA256},\n     {NULL IDENTIFIED BY id-hmacWithSHA384},\n     {NULL IDENTIFIED BY id-hmacWithSHA512},\n     {NULL IDENTIFIED BY id-hmacWithSHA512-224},\n     {NULL IDENTIFIED BY id-hmacWithSHA512-256},\n",
+       "corrected": "     {NULL IDENTIFIED BY id-hmacWithSHA1} |\n     {NULL IDENTIFIED BY id-hmacWithSHA224} |\n     {NULL IDENTIFIED BY id-hmacWithSHA256} |\n     {NULL IDENTIFIED BY id-hmacWithSHA384} |\n     {NULL IDENTIFIED BY id-hmacWithSHA512} |\n     {NULL IDENTIFIED BY id-hmacWithSHA512-224} |\n     {NULL IDENTIFIED BY id-hmacWithSHA512-256},\n"
+      },
+      {
+       "id": 5809,
+       "url": "https://www.rfc-editor.org/errata/eid5809",
+       "printed": "rc5-CBC-PAD},        |",
+       "corrected": "rc5-CBC-PAD}         |"
+      }
+     ]
     }
    ],
    "year": 2017

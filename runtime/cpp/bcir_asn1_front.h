@@ -9,10 +9,8 @@
  *     and printed back, octet for octet the oracle's text. The printed module is the round-trip law's form of the
  *     AST, so equal text is an equal parse, without a second serialization of the tree to hold to the oracle.
  *   - A module the oracle refuses -- `Asn1SyntaxError` -- is BCIR_AF_ERR_SYNTAX, and `out` holds the oracle's
- *     message, `source:line:column: words`, word for word. One boundary is declared: where the words quote a token
- *     or a character outside ASCII, Python's `repr` escapes it or not by the Unicode category its interpreter's
- *     database gives it (so the oracle's own words move with the Python version), and this ABI keeps it as UTF-8:
- *     the words are the oracle's with those escapes undone, and the position is the oracle's either way.
+ *     message, `source:line:column: words`, octet for octet; where the words quote a character outside ASCII they
+ *     write its escape (`\xe9`, `\u20ac`), so they are the same words whatever Unicode tables a host has.
  *
  * Lowering -- the module's types, values, classes and tables as the schema model -- is the next PORT-9 slice.
  *

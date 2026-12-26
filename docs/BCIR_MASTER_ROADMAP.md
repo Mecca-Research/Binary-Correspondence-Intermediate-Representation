@@ -267,7 +267,8 @@ can alternate with drivers. AIS-7 waits for DMA's lease laws.
 
 For protocols and interchange that need a new codec or transport, the owner's
 direction is to finish the backend first. [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md)
-sizes the phase at twenty-five slices, IF-1 to IF-25, in six stages:
+sizes the phase at twenty-five slices, IF-1 to IF-25, in six stages, with the grammar compiler's
+foundation beside them as Stage G:
 
 | Stage | Slices | What it finishes |
 |---|---|---|
@@ -277,6 +278,7 @@ sizes the phase at twenty-five slices, IF-1 to IF-25, in six stages:
 | D. Notations and formats | IF-11–IF-18 | The contract registry and native BCIR JSON, ABNF, CSN.1, XDR, CBOR/CDDL, Protocol Buffers, XML 1.0, SDXF and MessagePack |
 | E. Cryptographic standards | IF-19–IF-23 | A provider contract with verified and reference providers; X.509 path validation; CMS and PKCS #1/#8/#10; S/MIME 4.0; a sans-I/O TLS 1.3 engine |
 | F. Networking | IF-24, IF-25 | Packet, checksum and DNS codecs; hosted UDP/TCP, HTTP/1.1 and TLS |
+| G. The grammar compiler | GEN-0–GEN-5 (landed 2026-12-05) | BCIR-GEN's foundation ([`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md)): one canonical grammar compiled to minimal DFAs and LR tables, emitted as freestanding C with Python/C parity; IF-12's ABNF parsers compile through it |
 
 Its slices that need Unicode run ASCII-first with declared refusals, so the phase does not wait on
 UC-n. Native networking needs virtio-net and DMA leases, so it joins the driver order (driver
@@ -309,6 +311,14 @@ Current work is maintenance and bounded completion, not another breadth sprint:
 
   The ratchet fails a unit that stops compiling clean, and fails a promotion until it is
   recorded.
+- **BCIR-GEN, the grammar compiler** ([`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md)).
+  Its first milestone landed on 2026-12-05: GEN-0 to GEN-5, with the parser rungs GEN-7, GEN-9 and
+  GEN-12 and parts of GEN-8, GEN-10 and GEN-11. One canonical grammar is compiled to minimal DFAs
+  and LR tables and emitted as freestanding, heap-free C. The emitted C is held to the Python
+  reference on every token, status, offset and tree, and X.680's lexical items are held to the hand
+  lexer over IF-1's corpus. GEN-6 (captures) is next, ahead of IF-12. The Grammar Laws GL1–GL16 are
+  a candidate registry, not R-laws, until the MLIR projection onto the existing `bcir.parse.*` and
+  `bcir.fsm.*` ops lands.
 - Preserve the C++ airlock: C owns stable value/resource ABI; C++ owns hosted graph and
   distributed orchestration. Implement a backend only with an executable consumer and teardown
   tests.
@@ -475,7 +485,7 @@ owns offline progress, including the source registry and independent SLM-1.
 | C/runtime memory discipline | Landed baseline | Strict hosted/freestanding builds, allocation-failure campaign, sanitizers, idempotent teardown |
 | Pre-driver machine edge | Partial landed | Ordinary x86 edge and MC1/MC2 baselines; paranoid/reset and hardware binding remain explicit |
 | UART direct package | Partial landed | U0 on every rail, U1 on the oracle, U2's polled driver against the simulated 16550 linked from both rails' emit; U1's law-rail half and the event-driven slices remain for D0–D2's cancellation, saturation and replay |
-| Interface phase | Open, first: before the foundation phase; sized in §3.4 (ASN.1 encoding rules and ECN landed; IF-1's grammar corpus and IF-2's closures landed; `cgen` study-scale; no peer format, CMS/PKCS/S/MIME/TLS or networking) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
+| Interface phase | Open, first: before the foundation phase; sized in §3.4 (IF-1–IF-7 and IF-11–IF-25 landed: the ASN.1 backend, ABNF, CSN.1, the peer formats, the contract registry, the provider contract, PKIX, CMS/PKCS, S/MIME, a research-grade sans-I/O TLS 1.3, the packet and name codecs, and HTTP/1.1 over the hosted transports and io_uring; IF-13's CSN.1 front end reads TS 44.060 and TS 24.008 from 3GPP's archives and matches osmo-pcu's published results field for field; IF-8's comparator harness runs eleven comparators in CI on both host classes (asn1c's octets equal BCIR's), with asn1scc to come; IF-9's general-serialization record has landed, its claims only those §4.3 allows, its telecom workload, S1AP against asn1c (asn1c 4.33x and 6.13x BCIR's time, both hosts resolved), and its ITS workload with signatures (BCIR's canonical OER 2.76% smaller than the binary control, and decode with signature verification 1.003x, the signature dominating as expected); IF-10's schemaless H1 is a STOP, its canonical identity H4 a GO and its inferred constraints H3 a STOP, and H2's contracts run the JSON corpora through the harness as IF-9's JSON workload; IF-9's certificate workload runs Mozilla's roots through cgen's DER decoder with wide INTEGERs against OpenSSL, identical verdicts; and selected-field access is measured beside decode; the certificate record (OpenSSL 1.022x and 1.028x BCIR's time) and the JSON workload's have landed, and IF-10's H2 is a STOP, every hypothesis decided) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
 | Foundation phase | UC-1 through UC-8b (character generation, normalization, folding, collation, identifiers, IDNA, pinned training tables, DER and segmentation) beside the interface work; S1–S19 and P1–P4 landed; SLM-1 next | §3.1: UC-1–UC-8, SLM-1–SLM-7, each at its own gates before deep driver work |
 | UART Linux adapter | Open | D3 direct/adapter behavioral parity and unload/restart safety |
 | virtio queue proof | Open | Character/event plus block/DMA lifecycle, reset and saturation evidence |
@@ -612,8 +622,12 @@ merged work. Check #838 for work in progress before starting an IF slice.
 
 1. **Interface track, §3.4.** IF-1, the real-world ASN.1 grammar
    corpus, and IF-2, which closed the refusals its census found, have landed
-   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3); **IF-3**, schema-driven
-   random values, is next. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
+   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3), and so has IF-3,
+   schema-driven random values with the constraint checker and the every-rule, every-rail
+   differential; **IF-4**, the backend's constructs, is next, its work list IF-3's census (the oracle's
+   PER and OER gaps first, then cgen). IF-12 (ABNF) is expanded into ten slices with GSER as its
+   ASN.1 bridge (the interface roadmap's §3.1) and waits for IF-4 to IF-7. BCIR-GEN's first milestone (the phase's Stage G, GEN-0 to GEN-5) has
+   landed; its GEN-6 and ABNF importer go ahead of IF-12. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
    lowering and IF-1's census. The ITU-T and 3GPP corpus waits as IF-1S, deferred. Each slice is one PR with its slice id in the title and
    RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
