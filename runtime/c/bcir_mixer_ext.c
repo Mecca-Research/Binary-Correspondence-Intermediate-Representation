@@ -142,6 +142,7 @@ struct bcir_ext_model {
   double *pk_u;          /* POISSON per-task row scratch [B*H*T] */
   float *pk_dkv;         /* POISSON per-task dK, dV accumulators [B*KH*2*T*dh] */
   double *pk_drho;       /* POISSON per-(b,h) radius-logit gradient [B*H] */
+  double *pk_dp;         /* POISSON per-task dp rows for one query block [B*KH*4*T] */
   float *mpk_dr;         /* [N*H] MPK observation-noise pre-activation gradient */
   size_t wd_R, wd_P;     /* WEDGE reduce rank and wedge coordinates R(R-1)/2 */
   float *wd_dzv, *wd_dp, *wd_dc, *wd_dg, *wd_da; /* WEDGE scratch [N*2R], [N*P], [N*R], [N*d] x2 */
@@ -934,7 +935,8 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
     m->pk_u = (double *)bcir_aligned_calloc64(B * H * T, sizeof(double));
     m->pk_dkv = (float *)bcir_aligned_calloc64(B * KH * 2u * T * dh, sizeof(float));
     m->pk_drho = (double *)bcir_aligned_calloc64(B * H, sizeof(double));
-    scr_b += (B * H * T + B * H) * sizeof(double) + B * KH * 2u * T * dh * sizeof(float);
+    m->pk_dp = (double *)bcir_aligned_calloc64(B * KH * 4u * T, sizeof(double));
+    scr_b += (B * H * T + B * H + B * KH * 4u * T) * sizeof(double) + B * KH * 2u * T * dh * sizeof(float);
   }
   if (has_mpk) {
     m->mpk_ws_n = mpk_ws_per(m->mpk_S, dh, m->sp.delta_chunk);
@@ -1082,7 +1084,7 @@ void bcir_ext_destroy(bcir_ext_model *m) {
   bcir_aligned_free64(m->d_chat); bcir_aligned_free64(m->d_craw);
   bcir_aligned_free64(m->d_kc); bcir_aligned_free64(m->d_vc); bcir_aligned_free64(m->d_kr);
   bcir_aligned_free64(m->rms_dg64);
-  bcir_aligned_free64(m->pk_u); bcir_aligned_free64(m->pk_dkv); bcir_aligned_free64(m->pk_drho);
+  bcir_aligned_free64(m->pk_u); bcir_aligned_free64(m->pk_dkv); bcir_aligned_free64(m->pk_drho); bcir_aligned_free64(m->pk_dp);
   bcir_aligned_free64(m->attn_max_log); bcir_aligned_free64(m->attn_promos);
   bcir_aligned_free64(m->attn_sink_sum); bcir_aligned_free64(m->attn_scores);
   bcir_aligned_free64(m->attn_dk_loc); bcir_aligned_free64(m->attn_dv_loc);
@@ -3529,6 +3531,7 @@ static void wedge_add(bcir_ext_model *m, size_t n, float *dst, const float *src)
  * Backward: d(log P)/d(q^.k^) = 4 r / u and d(log P)/dr = -2 (2 r - 2 q^.k^) / u. */
 #define PK_POW 2u      /* the exponent of u */
 #define PK_RMAX 0.99
+#define PK_RB 4u      /* query rows per block */
 #define PK_UFLOOR 1e-12
 typedef struct pk_ctx {
   size_t B, T, H, KH, dh, Tmax;
@@ -3538,13 +3541,8 @@ typedef struct pk_ctx {
   float *dq, *dk, *dv;
   double *u, *drho;
   float *dkv;              /* per-task dK, dV accumulators [B*KH*2*T*dh] */
+  double *dpbuf;           /* per-task dp rows for one query block [B*KH*PK_RB*T] */
 } pk_ctx;
-
-static inline double pk_powm(double x, size_t e) {
-  double r = 1.0;
-  while (e) { if (e & 1u) r *= x; x *= x; e >>= 1u; }
-  return r;
-}
 
 /* Sixteen independent partial sums, so the compiler can keep them in vector lanes (4, 8 or 16 wide)
  * without reordering any sum. */
@@ -3571,73 +3569,119 @@ static inline void pk_axpy(float *y, float a, const float *x, size_t n) {
   for (size_t e = 0; e < n; ++e) y[e] += a * x[e];
 }
 
+/* Sixteen-lane float sum, in a fixed order. */
+static inline float pk_sum16(const float *x, size_t n) {
+  float acc[16] = { 0 };
+  size_t i = 0;
+  for (; i + 16u <= n; i += 16u)
+    for (size_t l = 0; l < 16u; ++l) acc[l] += x[i + l];
+  for (size_t l = 0; l < 8u; ++l) acc[l] += acc[l + 8u];
+  float s = ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
+  for (; i < n; ++i) s += x[i];
+  return s;
+}
+
+/* Query rows go in blocks of PK_RB: every cached key and value row is read once per block, not once
+ * per query, and each dK and dV row is touched once per block. The per-row loops over j have no
+ * branches, so they vectorize; every sum runs in a fixed order, so the result does not depend on the
+ * thread count. FP32 throughout, as in the engine's other attention paths. */
 PK_CLONES static void pk_fwd_worker(void *vctx, size_t task) {
   pk_ctx *c = (pk_ctx *)vctx;
   size_t T = c->T, H = c->H, KH = c->KH, dh = c->dh, b = task / H, h = task % H, kh = h / (H / KH);
-  size_t mexp = PK_POW, qs = H * dh, ks = KH * dh;
-  double r = PK_RMAX / (1.0 + exp(-(double)c->theta[h])), a0 = 1.0 + r * r, a1 = 2.0 * r;
-  double *u = c->u + task * c->Tmax;
+  size_t qs = H * dh, ks = KH * dh;
+  float r = (float)(PK_RMAX / (1.0 + exp(-(double)c->theta[h]))), a0 = 1.0f + r * r, a1 = 2.0f * r;
+  float *U = (float *)(c->u + task * c->Tmax); /* one row of u, as floats */
   float *P = c->p + task * T * T, *CS = c->cs + task * T * T;
-  float acc[256];
-  for (size_t i = 0; i < T; ++i) {
-    const float *qi = c->q + (b * T + i) * qs + h * dh;
-    double umin = 1e300;
-    for (size_t j = 0; j <= i; ++j) {
-      float cj = pk_dot(qi, c->k + (b * T + j) * ks + kh * dh, dh);
-      CS[i * T + j] = cj;
-      double uu = a0 - a1 * (double)cj;
-      if (uu < PK_UFLOOR) uu = PK_UFLOOR;
-      u[j] = uu;
-      if (uu < umin) umin = uu;
+  float acc[PK_RB][256];
+  for (size_t i0 = 0; i0 < T; i0 += PK_RB) {
+    size_t nb = (T - i0 < PK_RB) ? T - i0 : PK_RB, iend = i0 + nb - 1u;
+    const float *qr[PK_RB];
+    for (size_t rr = 0; rr < nb; ++rr) qr[rr] = c->q + (b * T + i0 + rr) * qs + h * dh;
+    for (size_t j = 0; j <= iend; ++j) { /* cosines: one pass over the keys */
+      const float *kj = c->k + (b * T + j) * ks + kh * dh;
+      for (size_t rr = 0; rr < nb; ++rr)
+        if (j <= i0 + rr) CS[(i0 + rr) * T + j] = pk_dot(qr[rr], kj, dh);
     }
-    double sum = 0.0;
-    for (size_t j = 0; j <= i; ++j) { u[j] = pk_powm(umin / u[j], mexp); sum += u[j]; }
-    double inv = 1.0 / sum;
-    for (size_t e = 0; e < dh; ++e) acc[e] = 0.0f;
-    for (size_t j = 0; j <= i; ++j) {
-      float pj = (float)(u[j] * inv);
-      P[i * T + j] = pj;
-      pk_axpy(acc, pj, c->v + (b * T + j) * ks + kh * dh, dh);
+    for (size_t rr = 0; rr < nb; ++rr) {
+      size_t i = i0 + rr, n = i + 1u;
+      const float *cs = CS + i * T;
+      float *pw = P + i * T, umin = 1e30f;
+      for (size_t jj = 0; jj < n; ++jj) {
+        float uu = a0 - a1 * cs[jj];
+        uu = uu < (float)PK_UFLOOR ? (float)PK_UFLOOR : uu;
+        U[jj] = uu;
+        umin = uu < umin ? uu : umin;
+      }
+      for (size_t jj = 0; jj < n; ++jj) { float w = umin / U[jj]; pw[jj] = w * w; } /* PK_POW = 2 */
+      float inv = 1.0f / pk_sum16(pw, n);
+      for (size_t jj = 0; jj < n; ++jj) pw[jj] *= inv;
+      for (size_t e = 0; e < dh; ++e) acc[rr][e] = 0.0f;
     }
-    memcpy(c->y + (b * T + i) * qs + h * dh, acc, dh * sizeof(float));
+    for (size_t j = 0; j <= iend; ++j) { /* outputs: one pass over the values */
+      const float *vj = c->v + (b * T + j) * ks + kh * dh;
+      for (size_t rr = 0; rr < nb; ++rr)
+        if (j <= i0 + rr) pk_axpy(acc[rr], P[(i0 + rr) * T + j], vj, dh);
+    }
+    for (size_t rr = 0; rr < nb; ++rr) memcpy(c->y + (b * T + i0 + rr) * qs + h * dh, acc[rr], dh * sizeof(float));
   }
 }
 
-/* One task per (b, kv group): the group's query heads in order, so dK and dV need no locks and
- * every sum runs in a fixed order (bit-identical for any thread count). */
+/* One task per (b, kv group): the group's query heads in order, so dK and dV need no locks. */
 PK_CLONES static void pk_bwd_worker(void *vctx, size_t task) {
   pk_ctx *c = (pk_ctx *)vctx;
   size_t T = c->T, H = c->H, KH = c->KH, dh = c->dh, G = H / KH, b = task / KH, kh = task % KH;
-  size_t mexp = PK_POW, qs = H * dh, ks = KH * dh;
+  size_t qs = H * dh, ks = KH * dh;
   float *dK = c->dkv + task * 2u * c->Tmax * dh, *dV = dK + c->Tmax * dh;
-  double *dp = c->u + task * G * c->Tmax; /* B*H*Tmax rows: this task owns G of them */
+  float *dcb = (float *)(c->dpbuf + task * PK_RB * c->Tmax); /* PK_RB rows: dp, then the cosine gradient */
+  float *tmp = (float *)(c->u + task * G * c->Tmax);       /* one row of products to sum */
   memset(dK, 0, 2u * c->Tmax * dh * sizeof(float));
-  float dqa[256];
+  float dqa[PK_RB][256];
   for (size_t g = 0; g < G; ++g) {
     size_t h = kh * G + g;
-    double sg = 1.0 / (1.0 + exp(-(double)c->theta[h])), r = PK_RMAX * sg, a0 = 1.0 + r * r, a1 = 2.0 * r, dr = 0.0;
+    double sg = 1.0 / (1.0 + exp(-(double)c->theta[h]));
+    float r = (float)(PK_RMAX * sg), a0 = 1.0f + r * r, a1 = 2.0f * r;
+    float kc = (float)PK_POW * a1, kr = -(float)PK_POW * 2.0f;
+    double dr = 0.0;
     const float *P = c->p + (b * H + h) * T * T, *CS = c->cs + (b * H + h) * T * T;
-    for (size_t i = 0; i < T; ++i) {
-      const float *qi = c->q + (b * T + i) * qs + h * dh, *dyi = c->dy + (b * T + i) * qs + h * dh;
-      double delta = 0.0;
-      for (size_t j = 0; j <= i; ++j) {
-        dp[j] = (double)pk_dot(dyi, c->v + (b * T + j) * ks + kh * dh, dh);
-        delta += (double)P[i * T + j] * dp[j];
+    for (size_t i0 = 0; i0 < T; i0 += PK_RB) {
+      size_t nb = (T - i0 < PK_RB) ? T - i0 : PK_RB, iend = i0 + nb - 1u;
+      const float *qr[PK_RB], *dyr[PK_RB];
+      for (size_t rr = 0; rr < nb; ++rr) {
+        qr[rr] = c->q + (b * T + i0 + rr) * qs + h * dh;
+        dyr[rr] = c->dy + (b * T + i0 + rr) * qs + h * dh;
       }
-      for (size_t e = 0; e < dh; ++e) dqa[e] = 0.0f;
-      for (size_t j = 0; j <= i; ++j) {
-        double pj = (double)P[i * T + j];
-        if (pj == 0.0) continue;
-        pk_axpy(dV + j * dh, (float)pj, dyi, dh);
-        double cj = (double)CS[i * T + j], uu = a0 - a1 * cj;
-        if (uu < PK_UFLOOR) continue;
-        double ds = pj * (dp[j] - delta);
-        double dc = ds * (double)mexp * a1 / uu;
-        dr += ds * (-(double)mexp) * (2.0 * r - 2.0 * cj) / uu;
-        pk_axpy(dqa, (float)dc, c->k + (b * T + j) * ks + kh * dh, dh);
-        pk_axpy(dK + j * dh, (float)dc, qi, dh);
+      for (size_t j = 0; j <= iend; ++j) { /* dp_ij = dy_i . v_j: one pass over the values */
+        const float *vj = c->v + (b * T + j) * ks + kh * dh;
+        for (size_t rr = 0; rr < nb; ++rr)
+          if (j <= i0 + rr) dcb[rr * c->Tmax + j] = pk_dot(dyr[rr], vj, dh);
       }
-      memcpy(c->dq + (b * T + i) * qs + h * dh, dqa, dh * sizeof(float));
+      for (size_t rr = 0; rr < nb; ++rr) { /* softmax-style row step, then d/dcos and d/dr */
+        size_t i = i0 + rr, n = i + 1u;
+        const float *pr = P + i * T, *cs = CS + i * T;
+        float *dc = dcb + rr * c->Tmax;
+        for (size_t jj = 0; jj < n; ++jj) tmp[jj] = pr[jj] * dc[jj];
+        float delta = pk_sum16(tmp, n);
+        for (size_t jj = 0; jj < n; ++jj) {
+          float uu = a0 - a1 * cs[jj];
+          float iu = uu < (float)PK_UFLOOR ? 0.0f : 1.0f / uu;
+          float ds = pr[jj] * (dc[jj] - delta);
+          dc[jj] = ds * kc * iu;
+          tmp[jj] = ds * kr * (r - cs[jj]) * iu;
+        }
+        dr += (double)pk_sum16(tmp, n);
+        for (size_t e = 0; e < dh; ++e) dqa[rr][e] = 0.0f;
+      }
+      for (size_t j = 0; j <= iend; ++j) { /* dq, dK, dV: one pass over the keys and values */
+        const float *kj = c->k + (b * T + j) * ks + kh * dh;
+        float *dkj = dK + j * dh, *dvj = dV + j * dh;
+        for (size_t rr = 0; rr < nb; ++rr) {
+          if (j > i0 + rr) continue;
+          float pj = P[(i0 + rr) * T + j], dcj = dcb[rr * c->Tmax + j];
+          if (pj != 0.0f) pk_axpy(dvj, pj, dyr[rr], dh);
+          if (dcj != 0.0f) { pk_axpy(dqa[rr], dcj, kj, dh); pk_axpy(dkj, dcj, qr[rr], dh); }
+        }
+      }
+      for (size_t rr = 0; rr < nb; ++rr) memcpy(c->dq + (b * T + i0 + rr) * qs + h * dh, dqa[rr], dh * sizeof(float));
     }
     c->drho[b * H + h] = dr * PK_RMAX * sg * (1.0 - sg);
   }
@@ -3837,7 +3881,7 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
       dn_l2norm_fwd(N, H, dh, a->q_raw, a->q, a->q_inv);
       dn_l2norm_fwd(N, KH, dh, a->k_raw, a->k, a->k_inv);
       pk_ctx pc = { B, T, H, KH, dh, m->sp.time, a->q, a->k, a->v, W + lo->pk_rho, a->p, a->pk_c, a->ctx_raw,
-                    NULL, NULL, NULL, NULL, m->pk_u, NULL, NULL };
+                    NULL, NULL, NULL, NULL, m->pk_u, NULL, NULL, NULL };
       bcir_tensor_pool_run(m->pool, pk_fwd_worker, &pc, B * H);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       float *qct = m->sp.qk_norm ? a->q_c_raw : a->q_c;
@@ -4467,7 +4511,7 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
       wedge_add(m, N * d, m->d_n, m->d_ctx);
     } else if (lo->mixer == BCIR_MIXER_POISSON) {
       pk_ctx pc = { B, T, H, KH, dh, m->sp.time, a->q, a->k, a->v, W + lo->pk_rho, a->p, a->pk_c, NULL,
-                    m->d_ctx, m->d_q, m->d_k, m->d_v, m->pk_u, m->pk_drho, m->pk_dkv };
+                    m->d_ctx, m->d_q, m->d_k, m->d_v, m->pk_u, m->pk_drho, m->pk_dkv, m->pk_dp };
       bcir_tensor_pool_run(m->pool, pk_bwd_worker, &pc, B * KH);
       {
         float *gr = ext_grad_target(m, lo->pk_rho, H);
