@@ -482,6 +482,267 @@ static int test_rmsnorm_f16c_adamw_gemv(bcir_tensor_pool *pool2) {
     return 1;
 }
 
+static int test_kv_codesign_and_registry(bcir_tensor_pool *pool2) {
+    uint32_t seed = 0x20261225u;
+    size_t i;
+
+    /* 1. Normative Haswell-EP macro-assembly kernel registry IDs (0..12) */
+    for (i = 0u; i < (size_t)BCIR_ASM_KERN_COUNT; ++i) {
+        const bcir_asm_kernel_desc *d = bcir_asm_avx2_kernel_desc((bcir_asm_kernel_id)i);
+        if (!d || (size_t)d->id != i || !d->name || !d->contract ||
+            d->ymm_live > 16u || d->l1d_bytes > 32768u) {
+            fprintf(stderr, "FAIL kernel_desc invalid at id=%zu\n", i);
+            return 0;
+        }
+    }
+    if (bcir_asm_avx2_kernel_desc(BCIR_ASM_KERN_COUNT) != NULL ||
+        bcir_asm_avx2_kernel_desc((bcir_asm_kernel_id)-1) != NULL) {
+        fprintf(stderr, "FAIL kernel_desc OOB did not return NULL\n");
+        return 0;
+    }
+
+    /* 2. KERN_8: Head-Major Group-Shared F16C GQA Decode parity & 1T==2T */
+    {
+        size_t H = 8u, HKV = 2u, dh = 64u, T = 97u, Tmax = 128u;
+        float scale = 1.0f / sqrtf((float)dh);
+        float *q = (float *)malloc(H * dh * sizeof(float));
+        float *k = (float *)malloc(HKV * Tmax * dh * sizeof(float));
+        float *v = (float *)malloc(HKV * Tmax * dh * sizeof(float));
+        uint16_t *k16 = (uint16_t *)malloc(HKV * Tmax * dh * sizeof(uint16_t));
+        uint16_t *v16 = (uint16_t *)malloc(HKV * Tmax * dh * sizeof(uint16_t));
+        float *o1 = (float *)malloc(H * dh * sizeof(float));
+        float *o2 = (float *)malloc(H * dh * sizeof(float));
+        fill_rand(q, H * dh, &seed, 0.5f);
+        fill_rand(k, HKV * Tmax * dh, &seed, 0.5f);
+        fill_rand(v, HKV * Tmax * dh, &seed, 0.5f);
+        bcir_asm_avx2_f16c_pack_fp16(HKV * Tmax * dh, k, k16);
+        bcir_asm_avx2_f16c_pack_fp16(HKV * Tmax * dh, v, v16);
+
+        bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(NULL, H, HKV, dh, T, Tmax, scale, q, k16, v16, o1);
+        bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(pool2, H, HKV, dh, T, Tmax, scale, q, k16, v16, o2);
+        if (!assert_bit_exact("gqa_hm_f16c_1T_vs_2T", o2, o1, H * dh)) return 0;
+
+        /* FP64 exact reference */
+        double err2 = 0.0, ref2 = 0.0;
+        size_t h, t, c;
+        for (h = 0u; h < H; ++h) {
+            size_t g = h / (H / HKV);
+            double scores[128], mx = -1e300, z = 0.0;
+            for (t = 0u; t < T; ++t) {
+                double dot = 0.0;
+                for (c = 0u; c < dh; ++c) dot += (double)q[h * dh + c] * (double)k[(g * Tmax + t) * dh + c];
+                scores[t] = dot * (double)scale;
+                if (scores[t] > mx) mx = scores[t];
+            }
+            for (t = 0u; t < T; ++t) { scores[t] = exp(scores[t] - mx); z += scores[t]; }
+            for (c = 0u; c < dh; ++c) {
+                double acc = 0.0;
+                for (t = 0u; t < T; ++t) acc += (scores[t] / z) * (double)v[(g * Tmax + t) * dh + c];
+                double df = (double)o1[h * dh + c] - acc;
+                err2 += df * df;
+                ref2 += acc * acc;
+            }
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 2e-3) {
+            fprintf(stderr, "FAIL gqa_hm_f16c rel_l2=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+        free(q); free(k); free(v); free(k16); free(v16); free(o1); free(o2);
+    }
+
+    /* 3. KERN_9 & KERN_10: L1d-Pinned Absorbed MLA F16C & Q8 Affine-Fold parity + 1T==2T */
+    {
+        size_t H = 12u, dc = 128u, dr = 16u, T = 83u;
+        float scale = 1.0f / sqrtf((float)(dc + dr));
+        float *qa = (float *)malloc(H * dc * sizeof(float));
+        float *qr = (float *)malloc(H * dr * sizeof(float));
+        float *ck = (float *)malloc(T * (dc + dr) * sizeof(float));
+        uint16_t *ck16 = (uint16_t *)malloc(T * (dc + dr) * sizeof(uint16_t));
+        uint8_t *cu8 = (uint8_t *)malloc(T * dc);
+        uint16_t *kr16 = (uint16_t *)malloc(T * dr * sizeof(uint16_t));
+        float *cs = (float *)malloc(dc * sizeof(float));
+        float *cz = (float *)malloc(dc * sizeof(float));
+        float *o1 = (float *)malloc(H * dc * sizeof(float));
+        float *o2 = (float *)malloc(H * dc * sizeof(float));
+        float *q1 = (float *)malloc(H * dc * sizeof(float));
+        float *q2 = (float *)malloc(H * dc * sizeof(float));
+        fill_rand(qa, H * dc, &seed, 0.4f);
+        fill_rand(qr, H * dr, &seed, 0.4f);
+        fill_rand(ck, T * (dc + dr), &seed, 0.5f);
+        bcir_asm_avx2_f16c_pack_fp16(T * (dc + dr), ck, ck16);
+
+        /* Per-channel Q8 affine quantization of c[T][dc] */
+        size_t t, c;
+        for (c = 0u; c < dc; ++c) {
+            float mn = ck[c], mx = ck[c];
+            for (t = 1u; t < T; ++t) {
+                float val = ck[t * (dc + dr) + c];
+                if (val < mn) mn = val;
+                if (val > mx) mx = val;
+            }
+            cs[c] = (mx - mn > 1e-8f) ? ((mx - mn) / 255.0f) : 1e-8f;
+            cz[c] = mn;
+            for (t = 0u; t < T; ++t) {
+                float qf = (ck[t * (dc + dr) + c] - mn) / cs[c];
+                int qi = (int)(qf + 0.5f);
+                if (qi < 0) qi = 0;
+                if (qi > 255) qi = 255;
+                cu8[t * dc + c] = (uint8_t)qi;
+            }
+        }
+        for (t = 0u; t < T; ++t) {
+            bcir_asm_avx2_f16c_pack_fp16(dr, ck + t * (dc + dr) + dc, kr16 + t * dr);
+        }
+
+        bcir_asm_avx2_mla_l1pin_f16c_decode_pool(NULL,  H, dc, dr, T, scale, qa, qr, ck16, o1);
+        bcir_asm_avx2_mla_l1pin_f16c_decode_pool(pool2, H, dc, dr, T, scale, qa, qr, ck16, o2);
+        if (!assert_bit_exact("mla_l1pin_f16c_1T_vs_2T", o2, o1, H * dc)) return 0;
+
+        bcir_asm_avx2_mla_l1pin_q8_decode_pool(NULL,  H, dc, dr, T, scale, qa, qr, cu8, cs, cz, kr16, q1);
+        bcir_asm_avx2_mla_l1pin_q8_decode_pool(pool2, H, dc, dr, T, scale, qa, qr, cu8, cs, cz, kr16, q2);
+        if (!assert_bit_exact("mla_l1pin_q8_1T_vs_2T", q2, q1, H * dc)) return 0;
+
+        /* FP64 exact reference */
+        double e_f16 = 0.0, e_q8 = 0.0, ref2 = 0.0;
+        size_t h;
+        for (h = 0u; h < H; ++h) {
+            double scv[128], mx = -1e300, z = 0.0;
+            for (t = 0u; t < T; ++t) {
+                double dot = 0.0;
+                for (c = 0u; c < dc; ++c) dot += (double)qa[h * dc + c] * (double)ck[t * (dc + dr) + c];
+                for (c = 0u; c < dr; ++c) dot += (double)qr[h * dr + c] * (double)ck[t * (dc + dr) + dc + c];
+                scv[t] = dot * (double)scale;
+                if (scv[t] > mx) mx = scv[t];
+            }
+            for (t = 0u; t < T; ++t) { scv[t] = exp(scv[t] - mx); z += scv[t]; }
+            for (c = 0u; c < dc; ++c) {
+                double acc = 0.0;
+                for (t = 0u; t < T; ++t) acc += (scv[t] / z) * (double)ck[t * (dc + dr) + c];
+                double d1 = (double)o1[h * dc + c] - acc;
+                double d2 = (double)q1[h * dc + c] - acc;
+                e_f16 += d1 * d1;
+                e_q8 += d2 * d2;
+                ref2 += acc * acc;
+            }
+        }
+        if (sqrt(e_f16 / (ref2 + 1e-30)) > 2e-3) {
+            fprintf(stderr, "FAIL mla_l1pin_f16c rel_l2=%g\n", sqrt(e_f16 / (ref2 + 1e-30)));
+            return 0;
+        }
+        if (sqrt(e_q8 / (ref2 + 1e-30)) > 2e-2) {
+            fprintf(stderr, "FAIL mla_l1pin_q8 rel_l2=%g\n", sqrt(e_q8 / (ref2 + 1e-30)));
+            return 0;
+        }
+        free(qa); free(qr); free(ck); free(ck16); free(cu8); free(kr16);
+        free(cs); free(cz); free(o1); free(o2); free(q1); free(q2);
+    }
+
+    /* 4. KERN_11: K2.1 MPK Kalman-Slot Step FP64 parity */
+    {
+        size_t S = 32u, dh = 64u, step, j, c;
+        float inv_s = 1.0f / sqrtf((float)dh);
+        float *u = (float *)malloc(S * dh * sizeof(float));
+        float *qv = (float *)malloc(dh * sizeof(float));
+        float *kv = (float *)malloc(dh * sizeof(float));
+        float *vv = (float *)malloc(dh * sizeof(float));
+        float *M_asm = (float *)calloc(S * dh, sizeof(float));
+        double *P_asm = (double *)malloc(S * sizeof(double));
+        double *M_ref = (double *)calloc(S * dh, sizeof(double));
+        double *P_ref = (double *)malloc(S * sizeof(double));
+        float *y_asm = (float *)malloc(dh * sizeof(float));
+        double *y_ref = (double *)malloc(dh * sizeof(double));
+        fill_rand(u, S * dh, &seed, 0.3f);
+        for (j = 0u; j < S; ++j) { P_asm[j] = 1.0; P_ref[j] = 1.0; }
+
+        double err2 = 0.0, ref2 = 0.0;
+        for (step = 0u; step < 8u; ++step) {
+            fill_rand(qv, dh, &seed, 0.5f);
+            fill_rand(kv, dh, &seed, 0.5f);
+            fill_rand(vv, dh, &seed, 0.5f);
+            bcir_asm_avx2_mpk_step_f32(S, dh, 0.018, 0.35, inv_s, qv, kv, vv, u, M_asm, P_asm, y_asm);
+
+            double al[32], rw[32], mx = -1e300, rmx = -1e300, za = 0.0, zr = 0.0;
+            for (j = 0u; j < S; ++j) {
+                double dk = 0.0, dq = 0.0;
+                for (c = 0u; c < dh; ++c) {
+                    dk += (double)kv[c] * (double)u[j * dh + c];
+                    dq += (double)qv[c] * (double)u[j * dh + c];
+                }
+                al[j] = dk * (double)inv_s;
+                rw[j] = dq * (double)inv_s;
+                if (al[j] > mx) mx = al[j];
+                if (rw[j] > rmx) rmx = rw[j];
+            }
+            for (j = 0u; j < S; ++j) { al[j] = exp(al[j] - mx); za += al[j]; rw[j] = exp(rw[j] - rmx); zr += rw[j]; }
+            for (c = 0u; c < dh; ++c) y_ref[c] = 0.0;
+            for (j = 0u; j < S; ++j) {
+                double pb = P_ref[j] + 0.018;
+                double kj = ((al[j] / za) * pb) / ((al[j] / za) * pb + 0.35);
+                P_ref[j] = (1.0 - kj) * pb;
+                for (c = 0u; c < dh; ++c) {
+                    M_ref[j * dh + c] += kj * ((double)vv[c] - M_ref[j * dh + c]);
+                    y_ref[c] += (rw[j] / zr) * M_ref[j * dh + c];
+                }
+            }
+            for (c = 0u; c < dh; ++c) {
+                double df = (double)y_asm[c] - y_ref[c];
+                err2 += df * df;
+                ref2 += y_ref[c] * y_ref[c];
+            }
+        }
+        if (sqrt(err2 / (ref2 + 1e-30)) > 2e-6) {
+            fprintf(stderr, "FAIL mpk_step_f32 rel_l2=%g\n", sqrt(err2 / (ref2 + 1e-30)));
+            return 0;
+        }
+        free(u); free(qv); free(kv); free(vv);
+        free(M_asm); free(P_asm); free(M_ref); free(P_ref); free(y_asm); free(y_ref);
+    }
+
+    /* 5. KERN_12: HASHEVICT 64-bit POPCNT exact bit-for-bit test */
+    {
+        size_t N = 131u;
+        uint64_t q_sig = 0xCAFEBABE12345678ULL;
+        uint64_t *ks = (uint64_t *)malloc(N * sizeof(uint64_t));
+        uint8_t *sc = (uint8_t *)malloc(N);
+        uint64_t st = 0x9E3779B97F4A7C15ULL;
+        for (i = 0u; i < N; ++i) {
+            st = st * 6364136223846793005ULL + 1442695040888963407ULL;
+            ks[i] = st;
+        }
+        bcir_asm_avx2_hashevict_popcnt64(q_sig, ks, N, sc);
+        for (i = 0u; i < N; ++i) {
+            uint64_t x = q_sig ^ ks[i];
+            unsigned cnt = 0u;
+            while (x) { cnt += (unsigned)(x & 1ULL); x >>= 1; }
+            if (sc[i] != (uint8_t)(64u - cnt)) {
+                fprintf(stderr, "FAIL hashevict_popcnt64 [%zu]: got=%u want=%u\n", i, sc[i], 64u - cnt);
+                return 0;
+            }
+        }
+        free(ks); free(sc);
+    }
+
+    /* 6. Boundary & NULL-safety checks on KV kernels (must be safe no-ops) */
+    bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(NULL, 4u, 2u, 64u, 8u, 4u, 0.125f, NULL, NULL, NULL, NULL);
+    bcir_asm_avx2_mla_l1pin_f16c_decode_pool(NULL, 4u, 64u, 16u, 8u, 0.125f, NULL, NULL, NULL, NULL);
+    bcir_asm_avx2_mla_l1pin_q8_decode_pool(NULL, 4u, 64u, 16u, 8u, 0.125f, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    /* Empty cache (n_slots == 0) with a nonzero zero-point must give zeros on
+     * every path, not the per-channel offsets. */
+    {
+        float qa0[1] = {0.75f}, cs0[1] = {0.5f}, cz0[1] = {-2.0f};
+        float out0[1] = {123.0f}, out1[1] = {123.0f};
+        bcir_asm_avx2_mla_l1pin_q8_decode_pool(NULL, 1u, 1u, 0u, 0u, 0.125f, qa0, NULL, NULL, cs0, cz0, NULL, out0);
+        bcir_asm_avx2_mla_l1pin_q8_decode_pool(pool2, 1u, 1u, 0u, 0u, 0.125f, qa0, NULL, NULL, cs0, cz0, NULL, out1);
+        if (out0[0] != 0.0f || out1[0] != 0.0f) {
+            fprintf(stderr, "FAIL mla_l1pin_q8 empty cache: got %g / %g want 0\n", (double)out0[0], (double)out1[0]);
+            return 0;
+        }
+    }
+    bcir_asm_avx2_mpk_step_f32(BCIR_ASM_MPK_MAX_SLOTS + 1u, 64u, 0.01, 0.3, 0.125f, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    bcir_asm_avx2_hashevict_popcnt64(0ULL, NULL, 16u, NULL);
+    return 1;
+}
+
 int main(void) {
     size_t psize = bcir_tensor_pool_size(2u);
     void *pmem = psize ? calloc(1u, psize) : NULL;
@@ -491,6 +752,7 @@ int main(void) {
     if (!test_swiglu_and_fused_proj(pool2)) return 1;
     if (!test_decoder_train_end_to_end_parity(pool2)) return 1;
     if (!test_rmsnorm_f16c_adamw_gemv(pool2)) return 1;
+    if (!test_kv_codesign_and_registry(pool2)) return 1;
 
     bcir_tensor_pool_stop(pool2);
     free(pmem);
