@@ -1,7 +1,8 @@
 # Size ladder for BCIR architectures: the wedge head ported, and stage 1 (2026-12-24)
 
-Status at 2026-12-25 21:43 UTC: stage 1 and K1 (key-value shapes) are finished, and stage 2 (the three-way mix at 13.3M) is
-running; its tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
+Status at 2026-12-26 02:55 UTC: stage 1 and K1 (key-value shapes) are finished. The second-lookup study has its first
+answer at 0.8M. A6, the Triad and the Poisson-kernel arms are running at 0.8M and 4.4M, and stage 2 (the
+three-way mix at 13.3M) resumes after them. Tables are regenerated as runs land. Everything here is experimental and changes no earlier result.
 
 ## Question
 
@@ -228,9 +229,14 @@ A6 is our reading of an arm from a Gemini run, A6_MPK32_WideGQA, whose exact sha
 Its 4K decode memory here is 6.19 MiB, 25.8% of B0's 24.0 MiB, which is the -74.2% the Gemini run reported,
 so the cache shape matches. It runs at 4.4M on recall (R1, lr 5e-4, 3 seeds) and language (L1, two rates
 on seed 101 then 3 seeds) beside K1's pick, K1mh11h8 (8 heads, 2 groups, 6.10 MiB). B0 and MH11 rows come
-from stage 1. This engine has no cached-decode path, so decode speed is not measured here.
+from stage 1. This engine has no cached-decode path; the reference decode timer in the next two sections gives ratios between arms.
 
 
+
+### R0
+
+| arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 
 ### R1
 
@@ -242,3 +248,90 @@ from stage 1. This engine has no cached-decode path, so decode speed is not meas
 
 | arm | lr | seeds | non-emb | dev BPB | test BPB | test BCIR docs | test GPT Data | tok/s | 4K state MiB |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A6 | 0.001 | 101 | 4,418,020 | 1.4690 | 1.8982 | 1.9519 | 1.8921 | 8643 | 6.193 |
+| A6 | 0.002 | 101 | 4,418,020 | 1.4582 | 1.8936 | 1.9398 | 1.8884 | 8597 | 6.193 |
+| A6 | 0.004 | 101 | 4,418,020 | 1.4637 | 1.8985 | 1.9378 | 1.8940 | 8659 | 6.193 |
+| K1mh11h8 | 0.001 | 101 | 4,402,600 | 1.4697 | 1.9057 | 1.9544 | 1.9001 | 9297 | 6.1 |
+
+## The cheapest second lookup (asked for 2026-12-26)
+
+Stage 1 and A6 keep two attention layers in four (R0) or three in six (R1). The question is which cheaper
+layer can stand in for one of them and keep the two-hop lookup. Candidates at R0 (0.8M, 4 layers, lr 5e-4,
+3 seeds; one attention layer each unless named): M31 (three MPK, then attention), MWMG (MPK, wedge, MPK,
+attention), W31 (three wedge, then attention), the same three with Canon-A short convolutions on every
+mixer input (M31c, MWMGc, W31c), and MSMG (MPK, attention over the last 32 tokens, MPK, attention). A6 and
+MGWG are the two-attention references. Arms that hold A6's recall go on to R1 (6 layers) and L1 language.
+
+StreamPack, BCIR's execution-plan artifact, today drives only the native GQA decoder trainer, not this
+mixer engine, so the decode costs below come from a reference timer: one FP32 decode step at 4K context on
+one thread with each arm's real shapes and random weights, run while training shared the host. Treat them
+as ratios between arms, not as a measured deployment speed.
+
+**Second lookup, first answer (R0, 0.8M, 4 layers, 3 seeds, 2026-12-26):** one attention layer is enough
+when MPK and the wedge head fill the other three. MWMG (MPK, wedge, MPK, attention) keeps A6's recall with
+half of A6's attention layers: kv1 61.5% against A6's 65.4% (two attention layers), and better on the
+harder tasks, kv2 45.1% vs 38.0%, kv4 30.0% vs 20.8%, kv1 at 1,024 tokens 41.0% vs 30.9%, with MQAR-16
+5.3% vs 5.5% and ordering 99.9%. Canon-A convolutions add nothing to it (MWMGc is the same within noise).
+Three MPK layers before the attention (M31) come close on kv1 with Canon-A (63.7 ± 8.0%) but fall behind
+on kv2 and kv4. The cheaper stand-ins fail: a second attention layer over only the last 32 tokens (MSMG)
+reaches 31.2%, and three wedge layers (W31) 8.3%, so the wedge does not supply the lookup itself; it helps
+the one attention layer that is left.
+
+This is the opposite of the other platform's one-attention result at the same size (its Triad, also one
+attention layer in four, scored 11.7% kv1). Two differences could explain it: that run's attention keeps
+one key-value group and 32 MPK slots where MWMG keeps two groups and 16, and its wedge uses fixed offsets
+where ours is a global head. A6WT (the Triad with one group and 32 slots, our wedge) runs next at R0 and
+separates the two.
+
+At 6 layers MWMG has one attention layer in six (MWMGMW). It goes to R1 recall (3 seeds) and L1 language,
+beside M31, before it is called the answer. In the reference decode timer at 6 layers, one-attention arms
+run about 840 to 860 tok/s at 4K against 561 for A6 and 277 for B0, with a 4K cache of about 4 MiB in
+FP32 against A6's 6.1 and B0's 24.0.
+
+
+### R0
+
+| arm | lr | seeds | non-emb | final loss | kv1_T256 | kv2_T256 | kv4_T256 | mqar16_T256 | value_swap_T256 | query_change_T256 | ordered_T256 | passkey_T256 | kv1_T1024 | ordered_T1024 | passkey_T1024 | tok/s |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A6 | 0.0005 | 101,202,303 | 747,736 | 1.714 ± 0.107 | 65.4 ± 2.4 | 38.0 ± 2.6 | 20.8 ± 1.3 | 5.5 ± 0.1 | 11.3 ± 1.1 | 19.1 ± 0.8 | 100.0 ± 0.0 | 48.1 ± 4.1 | 30.9 ± 13.2 | 6.3 ± 0.0 | 30.7 ± 3.6 | 32025 ± 6710 |
+| M31 | 0.0005 | 101,202,303 | 749,316 | 1.892 ± 0.210 | 55.6 ± 15.6 | 34.1 ± 9.0 | 19.0 ± 3.1 | 5.0 ± 0.7 | 9.7 ± 1.5 | 18.0 ± 3.5 | 100.0 ± 0.0 | 29.0 ± 10.2 | 22.7 ± 8.0 | 6.3 ± 0.0 | 25.2 ± 9.9 | 42562 ± 7582 |
+| M31c | 0.0005 | 101,202,303 | 726,788 | 1.862 ± 0.209 | 63.7 ± 8.0 | 36.1 ± 3.7 | 19.5 ± 1.8 | 5.1 ± 0.2 | 9.6 ± 0.8 | 18.8 ± 0.7 | 100.0 ± 0.0 | 34.4 ± 11.1 | 37.4 ± 14.2 | 6.3 ± 0.0 | 32.1 ± 9.0 | 37442 ± 7807 |
+| MGWG | 0.0005 | 101,202,303 | 744,492 | 1.731 ± 0.106 | 62.5 ± 2.9 | 41.2 ± 2.6 | 25.2 ± 1.4 | 5.5 ± 0.1 | 11.9 ± 0.8 | 20.1 ± 1.3 | 100.0 ± 0.0 | 37.3 ± 11.3 | 25.2 ± 11.1 | 6.3 ± 0.0 | 25.3 ± 4.2 | 60744 ± 14332 |
+| MSMG | 0.0005 | 101,202,303 | 729,304 | 1.807 ± 0.102 | 31.2 ± 11.9 | 22.4 ± 6.0 | 14.6 ± 2.5 | 5.2 ± 0.2 | 8.4 ± 1.6 | 13.7 ± 3.0 | 100.0 ± 0.0 | 20.5 ± 7.0 | 8.5 ± 3.1 | 6.3 ± 0.0 | 14.9 ± 4.8 | 35808 ± 8697 |
+| MWMG | 0.0005 | 101,202,303 | 739,928 | 1.969 ± 0.105 | 61.5 ± 2.2 | 45.1 ± 2.7 | 30.0 ± 1.3 | 5.3 ± 0.1 | 10.9 ± 0.2 | 18.7 ± 1.1 | 99.9 ± 0.0 | 28.3 ± 2.1 | 41.0 ± 9.6 | 6.4 ± 0.1 | 17.9 ± 3.4 | 48443 ± 7510 |
+| MWMGc | 0.0005 | 101,202,303 | 741,976 | 1.965 ± 0.106 | 60.7 ± 3.3 | 44.3 ± 4.9 | 29.6 ± 1.9 | 5.4 ± 0.1 | 10.9 ± 0.1 | 18.2 ± 1.3 | 99.9 ± 0.0 | 29.0 ± 2.3 | 41.9 ± 10.3 | 6.4 ± 0.1 | 18.8 ± 3.3 | 39907 ± 8918 |
+| W31 | 0.0005 | 101,202,303 | 745,728 | 3.341 ± 0.404 | 8.3 ± 1.3 | 5.7 ± 0.5 | 3.7 ± 0.3 | 1.4 ± 0.2 | 2.1 ± 0.3 | 3.5 ± 0.7 | 32.2 ± 41.1 | 10.2 ± 0.3 | 3.4 ± 0.8 | 6.8 ± 0.5 | 10.2 ± 0.6 | 79059 ± 14571 |
+| W31c | 0.0005 | 101,202,303 | 747,776 | 3.114 ± 0.799 | 9.2 ± 1.3 | 5.9 ± 1.0 | 3.9 ± 0.8 | 1.6 ± 0.5 | 2.5 ± 0.7 | 4.2 ± 1.5 | 39.0 ± 52.8 | 10.1 ± 0.5 | 3.0 ± 1.2 | 6.8 ± 0.4 | 10.1 ± 0.9 | 60986 ± 16367 |
+
+## Triad and Poisson-kernel attention, from the other platform's report (asked for 2026-12-26)
+
+Ported from the layer orders and formula in that platform's 2026-12-25 report (its code is not published):
+
+- A6WT, the Triad: MPK32, wedge, MPK32, attention at 4 layers; MPK32, wedge, attention, twice, at 6. Each
+  attention layer keeps one key-value group of 64, which is what that report's 2.06 MiB cache implies
+  (its text says 2 groups of 128, which would be 4 times the cache). Our wedge is our own global
+  Grassmann/Pluecker head (rank 22, 231 coordinates), not that report's version with offsets 1, 2, 4, 8.
+- A6WP: the Triad with Poisson-kernel attention in place of softmax. The new engine mixer (kind 8) puts
+  unit queries and keys on a ball of learned radius r = 0.99 sigmoid(theta) per head, weights each cached
+  token by (1 - r^2) / (1 + r^2 - 2 r cos)^2 and normalizes the row (our reading). It computes
+  (u_min / u)^2, so it takes no exp. The radius starts at 0.89 (our choice; the report gives none).
+  Gradients agree with central differences and runs match across thread counts.
+- A6P (A6 with Poisson attention) and B0P (B0 with every layer Poisson) test the kernel on its own.
+- The report's CSD semigroup arm is not ported: it scored 0.026 BPB behind the Triad there, and its gain
+  was word order in a one-attention arm, where our two-attention arms already score 100%.
+
+A Poisson training step costs about 1.6 times an A6 step here, because softmax attention runs on the
+engine's tuned AMX path and Poisson on a plain vector kernel.
+
+| arm | layers | key-value groups | 4K decode state MiB (FP32) | tok/s, 4K, one thread |
+|---|---|---:|---:|---:|
+| B0 | GGGGGG | 2 | 24.00 | 277 |
+| A6 | MGMGMG | 1 | 6.09 | 561 |
+| MH11 | MGMGMG | 2 | 12.05 | 513 |
+| MGWG | MGWGMG | 2 | 12.03 | 553 |
+| A6WT | MWGMWG | 1 | 4.06 | 723 |
+| A6WP | MWPMWP | 1 | 4.06 | 738 |
+| A6P | MPMPMP | 1 | 6.09 | 617 |
+| B0P | PPPPPP | 2 | 24.00 | 290 |
+
+The R0, R1 and L1 rows for these arms are in the A6 tables above.
