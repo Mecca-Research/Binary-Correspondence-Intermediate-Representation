@@ -504,3 +504,40 @@ def test_wedge_mixer_trains_with_constant_decode_state():
             pass
         else:
             raise AssertionError(f"wedge_rank {bad} was accepted")
+
+
+def test_poisson_mixer_trains_and_matches_across_threads():
+    """POISSON (zero-exp Poisson-kernel attention with a learned radius per head) beside MPK:
+    learns, matches across thread counts, keeps a GQA-sized cache and one radius per head."""
+    lib_path = _get_lib()
+    if lib_path is None:
+        return
+    base = dict(
+        vocab=24,
+        width=32,
+        heads=4,
+        kvheads=1,
+        layers=2,
+        ff=48,
+        batch=2,
+        time=16,
+        layer_mixers=("mpk", "poisson"),
+        mpk_states=6,
+        delta_chunk=8,
+    )
+    one_t, one_g = _synth_data(2 * 16, 24, seed=929)
+    toks, tgts = one_t * 6, one_g * 6
+    opt = OptimizerConfig(lr=1e-2)
+    losses = {}
+    for threads in (1, 3):
+        spec = MixerExtSpec(**base, threads=threads)
+        with NativeMixerExt(lib_path, spec, PrecisionPolicy()) as model:
+            layout = {t["name"]: t for t in model.tensor_layout()}
+            assert "L1.pk_rho" in layout and "L1.wq" in layout and "L1.wo" in layout
+            assert layout["L1.pk_rho"]["rows"] * layout["L1.pk_rho"]["cols"] == 4
+            assert model.mem_stats()["infer_kv_bytes_per_tok"] == 2 * 8 * 4
+            ev = model.train_steps(toks, tgts, steps=6, opt=opt)
+            losses[threads] = [e["loss"] for e in ev]
+    assert losses[1] == losses[3]
+    assert all(math.isfinite(x) for x in losses[1])
+    assert losses[1][-1] < losses[1][0]

@@ -88,9 +88,27 @@ ARMS: dict[str, dict] = {
     # A6 (2026-12-25): our reading of a Gemini arm, A6_MPK32_WideGQA: MPK with 32 slots alternating
     # with one-key-value-group GQA. K1mh11h8: K1's pick at R1, MPK beside GQA with 8 heads, 2 groups.
     "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
-    # A6WT (2026-12-26): our reading of the other platform's A6W_Triad, [MPK32, wedge, wide GQA] repeated;
-    # at 6 layers that is two of each, the GQA layers with heads of 64 and one key-value group.
-    "A6WT": dict(pattern=("mpk", "wedge", "gqa"), kv=1, mpk_states=32),
+    # A6WT (2026-12-26): the other platform's A6W_Triad as its report lays it out, [MPK32, wedge, wide GQA]
+    # twice at 6 layers and [MPK32, wedge, MPK32, wide GQA] at 4; the GQA layers with heads of 64 and one
+    # key-value group (what its 2.06 MiB cache implies). Our wedge is our own global head, not its offsets.
+    "A6WT": dict(
+        pattern=("mpk", "wedge", "gqa"),
+        pattern_4l=("mpk", "wedge", "mpk", "gqa"),
+        kv=1,
+        mpk_states=32,
+    ),
+    # Poisson-kernel attention (2026-12-26), the other platform's A6W_Poisson_Kernel built from its report's
+    # formula (its code is unpublished): A6WP is the Triad with its attention swapped for zero-exp Poisson
+    # attention, A6P is A6 with the same swap (a clean test of the kernel), and B0P is B0 with every layer
+    # swapped.
+    "A6WP": dict(
+        pattern=("mpk", "wedge", "poisson"),
+        pattern_4l=("mpk", "wedge", "mpk", "poisson"),
+        kv=1,
+        mpk_states=32,
+    ),
+    "A6P": dict(pattern=("mpk", "poisson"), kv=1, mpk_states=32),
+    "B0P": dict(pattern=("poisson",)),
     "K1mh11h8": dict(pattern=("mpk", "gqa"), heads=8, kv=2),
 }
 

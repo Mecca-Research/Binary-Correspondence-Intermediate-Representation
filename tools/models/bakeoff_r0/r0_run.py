@@ -122,9 +122,27 @@ ARMS: dict[str, dict] = {
     # with GQA that keeps one key-value group, the MLP widened to B0's count. Its quoted 4K cache, 25.8%
     # of attention's, fits half the layers holding a one-group cache; the exact Gemini shape is unknown.
     "A6": dict(pattern=("mpk", "gqa"), kv=1, mpk_states=32),
-    # A6WT (2026-12-26): our reading of the other platform's A6W_Triad, [MPK32, wedge, wide GQA] repeated;
-    # at 6 layers that is two of each, the GQA layers with heads of 64 and one key-value group.
-    "A6WT": dict(pattern=("mpk", "wedge", "gqa"), kv=1, mpk_states=32),
+    # A6WT (2026-12-26): the other platform's A6W_Triad as its report lays it out, [MPK32, wedge, wide GQA]
+    # twice at 6 layers and [MPK32, wedge, MPK32, wide GQA] at 4; the GQA layers with heads of 64 and one
+    # key-value group (what its 2.06 MiB cache implies). Our wedge is our own global head, not its offsets.
+    "A6WT": dict(
+        pattern=("mpk", "wedge", "gqa"),
+        pattern_4l=("mpk", "wedge", "mpk", "gqa"),
+        kv=1,
+        mpk_states=32,
+    ),
+    # Poisson-kernel attention (2026-12-26), the other platform's A6W_Poisson_Kernel built from its report's
+    # formula (its code is unpublished): A6WP is the Triad with its attention swapped for zero-exp Poisson
+    # attention, A6P is A6 with the same swap (a clean test of the kernel), and B0P is B0 with every layer
+    # swapped.
+    "A6WP": dict(
+        pattern=("mpk", "wedge", "poisson"),
+        pattern_4l=("mpk", "wedge", "mpk", "poisson"),
+        kv=1,
+        mpk_states=32,
+    ),
+    "A6P": dict(pattern=("mpk", "poisson"), kv=1, mpk_states=32),
+    "B0P": dict(pattern=("poisson",)),
     # Second-lookup track (2026-12-25): copying a value back needs one step that tags the previous token
     # and one that looks it up. Which cheap layer can take the first step from a second attention layer?
     # One GQA layer, last, after cheap layers:
@@ -149,6 +167,8 @@ def arm_mixers(arm: str) -> tuple[str, ...]:
                 f"arm {arm} has a fixed R0 layout; rung {RUNG} takes pattern arms only"
             )
         return a["mixers"]
+    if "pattern_4l" in a and L == 4:
+        return a["pattern_4l"]
     n = a["layers"](L) if "layers" in a else L
     pat = a["pattern"]
     return tuple(pat[i % len(pat)] for i in range(n))

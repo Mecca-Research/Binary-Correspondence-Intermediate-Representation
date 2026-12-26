@@ -24,6 +24,10 @@
  *                              normalized input; O(R) decode state per layer, exact AD
  *
  * Orthogonal architectural upgrades (default 0 for full backward compatibility):
+ *   - BCIR_MIXER_POISSON  (8): zero-exp Poisson-kernel attention (December 2026 port of another platform's
+ *                              A6W_Poisson_Kernel): unit q and k per head, weights (1 - r^2) / u^2 normalized
+ *                              per row, u = 1 + r^2 - 2 r cos(q,k), learned radius r in (0, 0.99) per head;
+ *                              same KV cache as GQA.
  *   - gate_mode      (0=off, 1=headwise G1 SDPA sigmoid gate, 2=elementwise low-rank G1; arXiv:2505.06708)
  *   - qk_norm        (0=off, 1=per-head Q/K RMSNorm on GQA/SWA and Q RMSNorm on MLA)
  *   - canon_mode     (0=off, 1=Canon-A pre-mixer, 2=Canon-A+C causal conv1d k=4; arXiv:2512.17351v2)
@@ -59,7 +63,8 @@ enum {
   BCIR_MIXER_GDN2     = 5,
   BCIR_MIXER_MPK      = 6,
   BCIR_MIXER_WEDGE    = 7,
-  BCIR_MIXER_KIND_COUNT = 8
+  BCIR_MIXER_POISSON  = 8,
+  BCIR_MIXER_KIND_COUNT = 9
 };
 
 enum {

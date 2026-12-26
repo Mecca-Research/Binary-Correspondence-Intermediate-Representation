@@ -73,6 +73,8 @@ typedef struct layer_offsets {
   size_t mpk_wr, mpk_br, mpk_trans, mpk_u, mpk_qn, mpk_p0;
   /* WEDGE (global Grassmann/Pluecker head) */
   size_t wd_z, wd_p, wd_c, wd_a, wd_b;
+  /* POISSON (zero-exp Poisson-kernel attention): learned radius logit per head */
+  size_t pk_rho;
   /* G1 output gate */
   size_t wg1, wg2, bg;
   /* mHC (2 sublayers: mixer & MLP) */
@@ -106,6 +108,7 @@ typedef struct layer_act {
   /* WEDGE: reduce z and prefix mean v [N*R] each, unit wedge p [N*P], query contraction c [N*R],
    * readout g [N*d], gate alpha [N*d] */
   float *wd_zv, *wd_pp, *wd_cc, *wd_g, *wd_al;
+  float *pk_c;      /* POISSON cosines [B*H*T*T] */
   /* MLA */
   float *q_c_raw, *q_c, *q_r, *c_raw, *c_hat, *k_c, *v_c, *k_r, *mla_p;
   /* G1 output gate */
@@ -136,6 +139,9 @@ struct bcir_ext_model {
   size_t mpk_S;          /* MPK latent states per head */
   size_t mpk_ws_n;       /* MPK per-task FP64 workspace (doubles) */
   double *mpk_ws;        /* [B*H*mpk_ws_n] */
+  double *pk_u;          /* POISSON per-task row scratch [B*H*T] */
+  float *pk_dkv;         /* POISSON per-task dK, dV accumulators [B*KH*2*T*dh] */
+  double *pk_drho;       /* POISSON per-(b,h) radius-logit gradient [B*H] */
   float *mpk_dr;         /* [N*H] MPK observation-noise pre-activation gradient */
   size_t wd_R, wd_P;     /* WEDGE reduce rank and wedge coordinates R(R-1)/2 */
   float *wd_dzv, *wd_dp, *wd_dc, *wd_dg, *wd_da; /* WEDGE scratch [N*2R], [N*P], [N*R], [N*d] x2 */
@@ -428,6 +434,7 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
   }
   for (uint32_t l = 0; l < spec->layers; ++l) {
     if (spec->layer_mixer[l] >= BCIR_MIXER_KIND_COUNT) return NULL;
+    if (spec->layer_mixer[l] == BCIR_MIXER_POISSON && spec->width / spec->heads > 256u) return NULL;
   }
   double t0 = now_ms();
   bcir_ext_model *m = (bcir_ext_model *)ext_zalloc(1u, sizeof(bcir_ext_model));
@@ -545,6 +552,13 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       snprintf(nm, sizeof(nm), "L%u.wedge_a", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wd_a);
       snprintf(nm, sizeof(nm), "L%u.wedge_b", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wd_b);
       snprintf(nm, sizeof(nm), "L%u.wo", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_OUT, 0.0f, &lo->wo);
+    } else if (lo->mixer == BCIR_MIXER_POISSON) {
+      snprintf(nm, sizeof(nm), "L%u.wq", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wq);
+      snprintf(nm, sizeof(nm), "L%u.wk", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, kvd, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wk);
+      snprintf(nm, sizeof(nm), "L%u.wv", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, kvd, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wv);
+      /* radius r = 0.99 sigmoid(theta); theta = 2.2 starts r at 0.89 (our choice: the report gives no init) */
+      snprintf(nm, sizeof(nm), "L%u.pk_rho", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 0, 1u, H, BCIR_ROLE_CONST_NOWD, 2.2f, &lo->pk_rho);
+      snprintf(nm, sizeof(nm), "L%u.wo", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_OUT, 0.0f, &lo->wo);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       snprintf(nm, sizeof(nm), "L%u.wq_c", l); add_tensor(m, &idescs, &tcap, nm, (int)l, 1, d, d, BCIR_ROLE_LINEAR_IN, 0.0f, &lo->wq_c);
       if (m->sp.qk_norm) {
@@ -656,7 +670,7 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
   /* Allocate activations & track memory honestly. */
   size_t N = B * T, act_b = 0u, prob_b = 0u, kv_per_tok = 0u, rec_b = 0u;
   int has_dn = 0, has_cdelta = 0, has_gdn2 = 0, has_mla = 0, has_mla_rope = 0, has_soft = 0, has_mpk = 0,
-      has_wedge = 0;
+      has_wedge = 0, has_pk = 0;
   for (uint32_t l = 0; l < m->sp.layers; ++l) {
     layer_act *a = &m->acts[l];
     uint32_t mx = m->loff[l].mixer;
@@ -790,6 +804,17 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
       a->wd_al = (float *)bcir_aligned_calloc64(N * d, 4u);
       act_b += (3u * N * R + N * P + 2u * N * d) * 4u;
       rec_b += (R + 1u) * sizeof(double); /* running prefix sum and its count */
+    } else if (mx == BCIR_MIXER_POISSON) {
+      has_pk = 1;
+      a->q_raw = (float *)bcir_aligned_calloc64(N * d, 4u); a->k_raw = (float *)bcir_aligned_calloc64(N * kvd, 4u);
+      a->q = (float *)bcir_aligned_calloc64(N * d, 4u); a->k = (float *)bcir_aligned_calloc64(N * kvd, 4u);
+      a->v = (float *)bcir_aligned_calloc64(N * kvd, 4u);
+      a->q_inv = (float *)bcir_aligned_calloc64(N * H, 4u); a->k_inv = (float *)bcir_aligned_calloc64(N * KH, 4u);
+      act_b += (2u * N * d + 3u * N * kvd + N * (H + KH)) * 4u;
+      a->p = (float *)bcir_aligned_calloc64(B * H * T * T, 4u);
+      a->pk_c = (float *)bcir_aligned_calloc64(B * H * T * T, 4u);
+      prob_b += 2u * B * H * T * T * 4u;
+      kv_per_tok += 2u * kvd * 4u;
     } else if (mx == BCIR_MIXER_MLA) {
       has_mla = 1; has_soft = 1;
       a->q_c = (float *)bcir_aligned_calloc64(N * d, 4u);
@@ -904,6 +929,12 @@ bcir_ext_model *bcir_ext_create(const bcir_ext_spec *spec, const bcir_prec_polic
     m->wd_dg = (float *)bcir_aligned_calloc64(N * d, 4u);
     m->wd_da = (float *)bcir_aligned_calloc64(N * d, 4u);
     scr_b += (3u * N * R + N * P + 2u * N * d) * 4u;
+  }
+  if (has_pk) {
+    m->pk_u = (double *)bcir_aligned_calloc64(B * H * T, sizeof(double));
+    m->pk_dkv = (float *)bcir_aligned_calloc64(B * KH * 2u * T * dh, sizeof(float));
+    m->pk_drho = (double *)bcir_aligned_calloc64(B * H, sizeof(double));
+    scr_b += (B * H * T + B * H) * sizeof(double) + B * KH * 2u * T * dh * sizeof(float);
   }
   if (has_mpk) {
     m->mpk_ws_n = mpk_ws_per(m->mpk_S, dh, m->sp.delta_chunk);
@@ -1024,7 +1055,7 @@ void bcir_ext_destroy(bcir_ext_model *m) {
     bcir_aligned_free64(a->mpk_rpre); bcir_aligned_free64(a->mpk_alpha); bcir_aligned_free64(a->mpk_pi);
     bcir_aligned_free64(a->mpk_P); bcir_aligned_free64(a->mpk_Mck);
     bcir_aligned_free64(a->wd_zv); bcir_aligned_free64(a->wd_pp); bcir_aligned_free64(a->wd_cc);
-    bcir_aligned_free64(a->wd_g); bcir_aligned_free64(a->wd_al);
+    bcir_aligned_free64(a->wd_g); bcir_aligned_free64(a->wd_al); bcir_aligned_free64(a->pk_c);
     bcir_aligned_free64(a->q_c_raw); bcir_aligned_free64(a->q_c); bcir_aligned_free64(a->q_r);
     bcir_aligned_free64(a->c_raw); bcir_aligned_free64(a->c_hat);
     bcir_aligned_free64(a->k_c); bcir_aligned_free64(a->v_c); bcir_aligned_free64(a->k_r); bcir_aligned_free64(a->mla_p);
@@ -1051,6 +1082,7 @@ void bcir_ext_destroy(bcir_ext_model *m) {
   bcir_aligned_free64(m->d_chat); bcir_aligned_free64(m->d_craw);
   bcir_aligned_free64(m->d_kc); bcir_aligned_free64(m->d_vc); bcir_aligned_free64(m->d_kr);
   bcir_aligned_free64(m->rms_dg64);
+  bcir_aligned_free64(m->pk_u); bcir_aligned_free64(m->pk_dkv); bcir_aligned_free64(m->pk_drho);
   bcir_aligned_free64(m->attn_max_log); bcir_aligned_free64(m->attn_promos);
   bcir_aligned_free64(m->attn_sink_sum); bcir_aligned_free64(m->attn_scores);
   bcir_aligned_free64(m->attn_dk_loc); bcir_aligned_free64(m->attn_dv_loc);
@@ -3484,6 +3516,137 @@ static void wedge_add(bcir_ext_model *m, size_t n, float *dst, const float *src)
   bcir_tensor_pool_run(m->pool, wedge_add_worker, &gc, (n + WEDGE_EW - 1u) / WEDGE_EW);
 }
 
+/* ==================== POISSON: zero-exp Poisson-kernel attention (December 2026) ====================
+ * Port of another platform's A6W_Poisson_Kernel attention from the formula in its report (its code is
+ * not published). Per head:
+ *   q^ = q / |q|, k^ = k / |k|                       unit vectors (RoPE is applied before the norm)
+ *   r  = 0.99 sigmoid(theta_h)                      learned radius in (0, 0.99)
+ *   u_ij = 1 + r^2 - 2 r (q^_i . k^_j)               squared distance |r q^_i - k^_j|^2
+ *   P_ij = (1 - r^2) / u_ij^2                       the report's p = 4 rational Poisson kernel
+ *   p_ij = P_ij / sum_j P_ij,  y_i = sum_j p_ij v_j  causal, j <= i (normalizing the row is our reading)
+ * We compute (u_min / u_ij)^2 with u_min the row minimum: every term is in (0, 1], the row constants
+ * (1 - r^2) and u_min cancel in p and carry no gradient, and no exp is taken.
+ * Backward: d(log P)/d(q^.k^) = 4 r / u and d(log P)/dr = -2 (2 r - 2 q^.k^) / u. */
+#define PK_POW 2u      /* the exponent of u */
+#define PK_RMAX 0.99
+#define PK_UFLOOR 1e-12
+typedef struct pk_ctx {
+  size_t B, T, H, KH, dh, Tmax;
+  const float *q, *k, *v, *theta;
+  float *p, *cs, *y;       /* p: weights [B*H*T*T]; cs: cosines q^.k^ kept for the backward pass */
+  const float *dy;
+  float *dq, *dk, *dv;
+  double *u, *drho;
+  float *dkv;              /* per-task dK, dV accumulators [B*KH*2*T*dh] */
+} pk_ctx;
+
+static inline double pk_powm(double x, size_t e) {
+  double r = 1.0;
+  while (e) { if (e & 1u) r *= x; x *= x; e >>= 1u; }
+  return r;
+}
+
+/* Sixteen independent partial sums, so the compiler can keep them in vector lanes (4, 8 or 16 wide)
+ * without reordering any sum. */
+static inline float pk_dot(const float *a, const float *b, size_t n) {
+  float acc[16] = { 0 };
+  size_t i = 0;
+  for (; i + 16u <= n; i += 16u)
+    for (size_t l = 0; l < 16u; ++l) acc[l] += a[i + l] * b[i + l];
+  for (size_t l = 0; l < 8u; ++l) acc[l] += acc[l + 8u];
+  float s = ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
+  for (; i < n; ++i) s += a[i] * b[i];
+  return s;
+}
+
+/* On x86-64 Linux with GCC or Clang, build the two Poisson workers for AVX-512, AVX2 and the
+ * baseline, chosen at load time; the arithmetic is the same in every clone, only the width differs. */
+#if defined(__GNUC__) && defined(__x86_64__) && defined(__linux__) && !defined(BCIR_NO_TARGET_CLONES)
+#define PK_CLONES __attribute__((target_clones("avx512f", "avx2", "default")))
+#else
+#define PK_CLONES
+#endif
+
+static inline void pk_axpy(float *y, float a, const float *x, size_t n) {
+  for (size_t e = 0; e < n; ++e) y[e] += a * x[e];
+}
+
+PK_CLONES static void pk_fwd_worker(void *vctx, size_t task) {
+  pk_ctx *c = (pk_ctx *)vctx;
+  size_t T = c->T, H = c->H, KH = c->KH, dh = c->dh, b = task / H, h = task % H, kh = h / (H / KH);
+  size_t mexp = PK_POW, qs = H * dh, ks = KH * dh;
+  double r = PK_RMAX / (1.0 + exp(-(double)c->theta[h])), a0 = 1.0 + r * r, a1 = 2.0 * r;
+  double *u = c->u + task * c->Tmax;
+  float *P = c->p + task * T * T, *CS = c->cs + task * T * T;
+  float acc[256];
+  for (size_t i = 0; i < T; ++i) {
+    const float *qi = c->q + (b * T + i) * qs + h * dh;
+    double umin = 1e300;
+    for (size_t j = 0; j <= i; ++j) {
+      float cj = pk_dot(qi, c->k + (b * T + j) * ks + kh * dh, dh);
+      CS[i * T + j] = cj;
+      double uu = a0 - a1 * (double)cj;
+      if (uu < PK_UFLOOR) uu = PK_UFLOOR;
+      u[j] = uu;
+      if (uu < umin) umin = uu;
+    }
+    double sum = 0.0;
+    for (size_t j = 0; j <= i; ++j) { u[j] = pk_powm(umin / u[j], mexp); sum += u[j]; }
+    double inv = 1.0 / sum;
+    for (size_t e = 0; e < dh; ++e) acc[e] = 0.0f;
+    for (size_t j = 0; j <= i; ++j) {
+      float pj = (float)(u[j] * inv);
+      P[i * T + j] = pj;
+      pk_axpy(acc, pj, c->v + (b * T + j) * ks + kh * dh, dh);
+    }
+    memcpy(c->y + (b * T + i) * qs + h * dh, acc, dh * sizeof(float));
+  }
+}
+
+/* One task per (b, kv group): the group's query heads in order, so dK and dV need no locks and
+ * every sum runs in a fixed order (bit-identical for any thread count). */
+PK_CLONES static void pk_bwd_worker(void *vctx, size_t task) {
+  pk_ctx *c = (pk_ctx *)vctx;
+  size_t T = c->T, H = c->H, KH = c->KH, dh = c->dh, G = H / KH, b = task / KH, kh = task % KH;
+  size_t mexp = PK_POW, qs = H * dh, ks = KH * dh;
+  float *dK = c->dkv + task * 2u * c->Tmax * dh, *dV = dK + c->Tmax * dh;
+  double *dp = c->u + task * G * c->Tmax; /* B*H*Tmax rows: this task owns G of them */
+  memset(dK, 0, 2u * c->Tmax * dh * sizeof(float));
+  float dqa[256];
+  for (size_t g = 0; g < G; ++g) {
+    size_t h = kh * G + g;
+    double sg = 1.0 / (1.0 + exp(-(double)c->theta[h])), r = PK_RMAX * sg, a0 = 1.0 + r * r, a1 = 2.0 * r, dr = 0.0;
+    const float *P = c->p + (b * H + h) * T * T, *CS = c->cs + (b * H + h) * T * T;
+    for (size_t i = 0; i < T; ++i) {
+      const float *qi = c->q + (b * T + i) * qs + h * dh, *dyi = c->dy + (b * T + i) * qs + h * dh;
+      double delta = 0.0;
+      for (size_t j = 0; j <= i; ++j) {
+        dp[j] = (double)pk_dot(dyi, c->v + (b * T + j) * ks + kh * dh, dh);
+        delta += (double)P[i * T + j] * dp[j];
+      }
+      for (size_t e = 0; e < dh; ++e) dqa[e] = 0.0f;
+      for (size_t j = 0; j <= i; ++j) {
+        double pj = (double)P[i * T + j];
+        if (pj == 0.0) continue;
+        pk_axpy(dV + j * dh, (float)pj, dyi, dh);
+        double cj = (double)CS[i * T + j], uu = a0 - a1 * cj;
+        if (uu < PK_UFLOOR) continue;
+        double ds = pj * (dp[j] - delta);
+        double dc = ds * (double)mexp * a1 / uu;
+        dr += ds * (-(double)mexp) * (2.0 * r - 2.0 * cj) / uu;
+        pk_axpy(dqa, (float)dc, c->k + (b * T + j) * ks + kh * dh, dh);
+        pk_axpy(dK + j * dh, (float)dc, qi, dh);
+      }
+      memcpy(c->dq + (b * T + i) * qs + h * dh, dqa, dh * sizeof(float));
+    }
+    c->drho[b * H + h] = dr * PK_RMAX * sg * (1.0 - sg);
+  }
+  for (size_t j = 0; j < T; ++j) {
+    memcpy(c->dk + (b * T + j) * ks + kh * dh, dK + j * dh, dh * sizeof(float));
+    memcpy(c->dv + (b * T + j) * ks + kh * dh, dV + j * dh, dh * sizeof(float));
+  }
+}
+
 static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint32_t active_time) {
   size_t B = m->sp.batch, T = active_time, N = B * T, d = m->sp.width, H = m->sp.heads;
   size_t KH = m->sp.kvheads, dh = d / H, kvd = KH * dh, ff = m->sp.ff, V = m->sp.vocab;
@@ -3663,6 +3826,19 @@ static int ext_forward_internal(bcir_ext_model *m, const uint32_t *tokens, uint3
       wedge_add(m, N * d, a->wd_al, m->wd_da);
       wedge_gate_ctx gc = { N * d, a->n1, a->wd_g, NULL, a->wd_al, a->ctx_raw, NULL, NULL, NULL };
       bcir_tensor_pool_run(m->pool, wedge_gate_fwd_worker, &gc, (N * d + WEDGE_EW - 1u) / WEDGE_EW);
+    } else if (lo->mixer == BCIR_MIXER_POISSON) {
+      ext_linear_fwd(m, 1, N, d, d, a->n1, W + lo->wq, a->q_raw);
+      ext_linear_fwd(m, 1, N, d, kvd, a->n1, W + lo->wk, a->k_raw);
+      ext_linear_fwd(m, 1, N, d, kvd, a->n1, W + lo->wv, a->v);
+      if (lo->use_rope) { /* a rotation: the unit vectors below are rope(q / |q|) either way */
+        bcir_tensor_rope_lent_pool(m->pool, B, T, H, dh, m->rope_hd, a->q_raw, 0);
+        bcir_tensor_rope_lent_pool(m->pool, B, T, KH, dh, m->rope_hd, a->k_raw, 0);
+      }
+      dn_l2norm_fwd(N, H, dh, a->q_raw, a->q, a->q_inv);
+      dn_l2norm_fwd(N, KH, dh, a->k_raw, a->k, a->k_inv);
+      pk_ctx pc = { B, T, H, KH, dh, m->sp.time, a->q, a->k, a->v, W + lo->pk_rho, a->p, a->pk_c, a->ctx_raw,
+                    NULL, NULL, NULL, NULL, m->pk_u, NULL, NULL };
+      bcir_tensor_pool_run(m->pool, pk_fwd_worker, &pc, B * H);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       float *qct = m->sp.qk_norm ? a->q_c_raw : a->q_c;
       ext_linear_fwd(m, 1, N, d, d, a->n1, W + lo->wq_c, qct);
@@ -4289,6 +4465,24 @@ int bcir_ext_loss_backward(bcir_ext_model *m, const uint32_t *tokens, const uint
       bcir_tensor_pool_run(m->pool, wedge_reverse_worker, &wc, B);
       ext_linear_bwd_grad(m, 1, N, d, R, a->n1, W + lo->wd_z, m->wd_dzv, m->d_n, lo->wd_z, 1.0f, accumulate);
       wedge_add(m, N * d, m->d_n, m->d_ctx);
+    } else if (lo->mixer == BCIR_MIXER_POISSON) {
+      pk_ctx pc = { B, T, H, KH, dh, m->sp.time, a->q, a->k, a->v, W + lo->pk_rho, a->p, a->pk_c, NULL,
+                    m->d_ctx, m->d_q, m->d_k, m->d_v, m->pk_u, m->pk_drho, m->pk_dkv };
+      bcir_tensor_pool_run(m->pool, pk_bwd_worker, &pc, B * KH);
+      {
+        float *gr = ext_grad_target(m, lo->pk_rho, H);
+        for (size_t bh = 0; bh < B * H; ++bh) gr[bh % H] = (float)((double)gr[bh % H] + m->pk_drho[bh]);
+        ext_grad_commit(m, lo->pk_rho, H, accumulate);
+      }
+      dn_l2norm_bwd(N, H, dh, a->q, a->q_inv, m->d_q, m->d_q);
+      dn_l2norm_bwd(N, KH, dh, a->k, a->k_inv, m->d_k, m->d_k);
+      if (lo->use_rope) {
+        bcir_tensor_rope_lent_pool(m->pool, B, T, H, dh, m->rope_hd, m->d_q, 1);
+        bcir_tensor_rope_lent_pool(m->pool, B, T, KH, dh, m->rope_hd, m->d_k, 1);
+      }
+      ext_linear_bwd_grad(m, 1, N, d, d, a->n1, W + lo->wq, m->d_q, m->d_n, lo->wq, 0.0f, accumulate);
+      ext_linear_bwd_grad(m, 1, N, d, kvd, a->n1, W + lo->wk, m->d_k, m->d_n, lo->wk, 1.0f, accumulate);
+      ext_linear_bwd_grad(m, 1, N, d, kvd, a->n1, W + lo->wv, m->d_v, m->d_n, lo->wv, 1.0f, accumulate);
     } else if (lo->mixer == BCIR_MIXER_MLA) {
       if (ext_att16_on(m)) {
         if (!lo->use_rope) {

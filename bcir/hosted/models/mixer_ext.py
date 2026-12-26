@@ -2,7 +2,7 @@
 
 Pure stdlib Python binding over BCIR's ISO C11 runtime (`bcir_tensor.c`,
 `bcir_precision.c`, `bcir_mixer_ext.c`). Supports per-layer pluggable sequence
-mixers (`gqa`, `swa`, `deltanet`, `kda`, `mla`, `gdn2`, `mpk`, `wedge`), orthogonal 2025-2026
+mixers (`gqa`, `swa`, `deltanet`, `kda`, `mla`, `gdn2`, `mpk`, `wedge`, `poisson`), orthogonal 2025-2026
 architectural upgrades (`gate_mode` G1 SDPA sigmoid gate, `qk_norm`, `canon_mode`
 Canon-A/C causal conv1d k=4, `mhc_streams` DeepSeek mHC Birkhoff streams,
 `online_softmax` TRAIN-OPT-5 O(T) LSE tiled attention), and all 7 native
@@ -51,6 +51,7 @@ MIXER_KINDS: dict[str, int] = {
     "gdn2": 5,
     "mpk": 6,
     "wedge": 7,
+    "poisson": 8,
 }
 
 GATE_MODES: dict[str, int] = {
