@@ -332,20 +332,21 @@ SECURITY_PROFILES = (*COLLATION_PROFILES, "security")
 LATIN_PROFILES = (*SECURITY_PROFILES, "idna")
 
 
-class LatinInput(NamedTuple):
+class CharacterInput(NamedTuple):
     characters: tuple[records.CharacterRecord, ...]
     manifests: tuple[bytes, ...]
     notice: bytes
     collator: collate.Collator
     security: security.Security
     idna: IDNA
+    profile: str
 
 
-def _join(admitted):
+def _join(admitted, profile=records.LATIN_PROFILE):
     sources = {name: files for name, (_, files) in admitted.items()}
     notice = sources["blocks"]["LICENSE"]
     if any(files["LICENSE"] != notice for files in sources.values()):
-        raise ValueError("Latin profiles disagree on the Unicode notice")
+        raise ValueError("Character profiles disagree on the Unicode notice")
     characters = sources["characters"]
     ucd.validate(characters)
     vocabulary = aliases.parse(sources["aliases"])
@@ -361,11 +362,16 @@ def _join(admitted):
         flags,
         props,
         case,
+        profile=profile,
     )
     return rows, props, case, script_index, flags
 
 
-def latin_input() -> LatinInput:
+def latin_input() -> CharacterInput:
+    return character_input(records.LATIN_PROFILE)
+
+
+def character_input(profile: str) -> CharacterInput:
     """Bind the join and all engines to one read of the same eleven manifests."""
     import collate
     import idna
@@ -373,7 +379,7 @@ def latin_input() -> LatinInput:
     import security
 
     admitted = {name: _profile(None, name) for name in LATIN_PROFILES}
-    rows, props, case, script_index, flags = _join(admitted)
+    rows, props, case, script_index, flags = _join(admitted, profile)
     characters = admitted["characters"][1]
     normalizer = normalize.from_sources(
         normalize.parse(admitted["normalization"][1]), characters, case
@@ -383,13 +389,14 @@ def latin_input() -> LatinInput:
         admitted["security"][1], normalizer, flags, script_index, characters
     )
     domains = idna.from_sources(admitted["idna"][1], normalizer, characters)
-    return LatinInput(
+    return CharacterInput(
         rows,
         tuple(raw for raw, _ in admitted.values()),
         characters["LICENSE"],
         engine,
         identifiers,
         domains,
+        profile,
     )
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a standalone Latin character catalog from verified UCD and UCA profiles."""
+"""Build a standalone character catalog from verified UCD and UCA profiles."""
 
 from __future__ import annotations
 
@@ -22,11 +22,11 @@ from db import engine
 catalog = engine.catalog()
 
 
-def _write_rows(chunks: Path, source: fetch.LatinInput) -> str:
+def _write_rows(chunks: Path, source: fetch.CharacterInput) -> str:
     """One contiguous file per block; filenames sort by first point, not display label."""
     characters = source.characters
-    if Counter(r.block for r in characters) != records.LATIN_BLOCKS:
-        raise ValueError("incomplete Latin character inventory")
+    if Counter(r.block for r in characters) != records.REPERTOIRES[source.profile]:
+        raise ValueError("incomplete character inventory")
     digest = hashlib.sha256()
     ordered = sorted(characters, key=records.unicode_row_sort_key)
     for _, group in groupby(ordered, key=lambda r: r.block):
@@ -62,7 +62,7 @@ def catalog_receipt(publication: Path, rows: int, rows_sha256: str) -> dict:
 
 
 def write_catalog(
-    stage: Path, source: fetch.LatinInput, *, records_sha256: str | None = None
+    stage: Path, source: fetch.CharacterInput, *, records_sha256: str | None = None
 ) -> dict:
     """Write the same durable set inside either publisher's private staging area."""
     characters = source.characters
@@ -71,9 +71,9 @@ def write_catalog(
     rows_sha256 = _write_rows(chunks, source)
     built = catalog.build(chunks, table=UNICODE_TABLE)
     if built[0]["rows_total"] != len(characters) or len(built[0]["files"]) != len(
-        records.LATIN_BLOCKS
+        records.REPERTOIRES[source.profile]
     ):
-        raise ValueError("wrong Latin character partition")
+        raise ValueError("wrong character partition")
     publication = catalog.write(built, stage / "catalog")
     receipt = catalog_receipt(publication, len(characters), rows_sha256)
     if records_sha256 is not None:
@@ -83,11 +83,11 @@ def write_catalog(
     return receipt
 
 
-def build(out: Path) -> dict:
+def build(out: Path, *, profile: str = records.LATIN_PROFILE) -> dict:
     """Stage rows, UCD notice and the declared catalog before exposing a new directory."""
     if out.exists() or out.is_symlink():
         raise ValueError("use a new output directory")
-    source = fetch.latin_input()
+    source = fetch.character_input(profile)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp) / "unicode"
@@ -117,9 +117,10 @@ def open_characters(out: Path, receipt: dict, *, table=UNICODE_TABLE):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
+    parser.add_argument("--profile", choices=records.REPERTOIRES, default=records.LATIN_PROFILE)
     args = parser.parse_args()
     try:
-        receipt = build(args.out)
+        receipt = build(args.out, profile=args.profile)
         open_characters(args.out, receipt)
         print(canonical_json(receipt))
     except (OSError, ValueError, catalog.CatalogError) as error:

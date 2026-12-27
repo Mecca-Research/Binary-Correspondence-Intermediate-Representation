@@ -35,6 +35,27 @@ LATIN_BLOCKS = {
 }
 
 
+# UC-9 is cumulative by Blocks.txt interval. Script is a separate, joined property.
+LATIN_PROFILE = "latin-v5"
+GREEK_PROFILE = "latin-greek-v1"
+GREEK_ADDITIONS = {
+    "Greek and Coptic": 135,
+    "Greek Extended": 233,
+    "Ancient Greek Numbers": 79,
+    "Ancient Greek Musical Notation": 70,
+}
+# Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
+BLOCKS = dict(
+    zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
+)
+BLOCKS.update(zip((7, 71, 167, 294), GREEK_ADDITIONS, strict=True))
+GREEK_BLOCKS = {
+    name: LATIN_BLOCKS[name] if name in LATIN_BLOCKS else GREEK_ADDITIONS[name]
+    for _, name in sorted(BLOCKS.items())
+}
+REPERTOIRES = {LATIN_PROFILE: LATIN_BLOCKS, GREEK_PROFILE: GREEK_BLOCKS}
+
+
 class CharacterRecord(NamedTuple):
     code_point: int
     block: str
@@ -102,11 +123,16 @@ def join(
     core_index: core.CoreIndex,
     prop_index: proplist.PropListIndex,
     case_index: casing.CaseIndex,
+    *,
+    profile: str = LATIN_PROFILE,
 ) -> tuple[CharacterRecord, ...]:
     """Join verified inputs in source order. Never restrict mapping targets to the stage."""
-    selected = [(lo, hi, name) for lo, hi, name in blocks if name in LATIN_BLOCKS]
-    if [name for _, _, name in selected] != list(LATIN_BLOCKS):
-        raise ValueError("Blocks.txt: missing or misordered Latin-stage block")
+    if profile not in REPERTOIRES:
+        raise ValueError("unknown character repertoire")
+    inventory = REPERTOIRES[profile]
+    selected = [(lo, hi, name) for lo, hi, name in blocks if name in inventory]
+    if [name for _, _, name in selected] != list(inventory):
+        raise ValueError("Blocks.txt: missing or misordered admitted block")
     candidates = {p: name for lo, hi, name in selected for p in range(lo, hi + 1)}
     result = []
     for base in ucd.expanded_rows(characters):
@@ -155,6 +181,6 @@ def join(
                 special=special,
             )
         )
-    if Counter(row.block for row in result) != LATIN_BLOCKS:
-        raise ValueError("UnicodeData.txt: incomplete Latin-stage repertoire")
+    if Counter(row.block for row in result) != inventory:
+        raise ValueError("UnicodeData.txt: incomplete character repertoire")
     return tuple(result)

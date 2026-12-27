@@ -76,7 +76,7 @@ def propose(model, pair, choices, facts):
     return (choices[best] if scores[best] >= 0.5 else None), scores.tolist()
 
 
-def frozen_reader(path, expected_digest):
+def load_reader(path, expected_digest):
     """Load local JSON weights with an independent host pin for Reader(propose=...)."""
     weights = json.loads(path.read_bytes())["weights"]
     model = HostedSmallModel(SmallModelSpec("mlp", 4, 16, 2))
@@ -84,6 +84,12 @@ def frozen_reader(path, expected_digest):
     if _module_digest(model) != expected_digest:
         raise ValueError("wrong reader weights")
     model.eval().requires_grad_(False)
+
+    return model
+
+
+def frozen_reader(path, expected_digest):
+    model = load_reader(path, expected_digest)
 
     def select(pair, choices):
         selected, _ = propose(model, pair, list(choices), choices)
@@ -230,7 +236,7 @@ def summarize(rows):
     return out
 
 
-def run(root, out, language, model, unicode_rows):
+def run(root, out, language, model, unicode_rows, *, generation=rp.GENERATION):
     reg = sources.Registry(root)
     now = [1]
     panel, denies = [], []
@@ -239,7 +245,7 @@ def run(root, out, language, model, unicode_rows):
         caps, queries = fixture(language, epoch)
         for cap in caps:
             (out / f"{language}-{epoch}-{cap.source}.tsv").write_bytes(cap.raw)
-        pub = ingest(reg, caps, now[0], rp.GENERATION, first=epoch == 0)
+        pub = ingest(reg, caps, now[0], generation, first=epoch == 0)
         service = reader(reg, pub, lambda: now[0])
         panel.extend(evaluate(model, service, caps, queries, epoch, language))
         for name, other in (
@@ -259,12 +265,14 @@ def run(root, out, language, model, unicode_rows):
     save(out / f"{language}-cases.json", panel)
     save(out / f"{language}-denials.json", denies)
     chars = set("".join(s + r for s, r, _ in queries))
-    return dict(
+    result = dict(
         arms=summarize(panel),
         denied=len(denies),
         releases=0,
-        outside_uc8b=sorted(ord(c) for c in chars if ord(c) not in unicode_rows),
     )
+    key = "outside_uc8b" if generation == rp.GENERATION else "outside_inventory"
+    result[key] = sorted(ord(c) for c in chars if ord(c) not in unicode_rows)
+    return result
 
 
 def main():

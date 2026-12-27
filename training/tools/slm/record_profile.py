@@ -1,4 +1,4 @@
-"""UC-8b record profile for the matched SLM-1 experiment. No host Unicode tables."""
+"""Pinned record profiles for the matched SLM-1 and transfer experiments. No host Unicode tables."""
 
 from __future__ import annotations
 
@@ -22,23 +22,41 @@ from bcir.hosted.training.unicode_normalize import nfc_lf, packaged  # noqa: E40
 from bcir.kbcir.byte_latent import decode_raw_bytes, encode_raw_sequence  # noqa: E402
 from bcir.kbcir.sequence_interfaces import canonical_substring_candidate  # noqa: E402
 
-GENERATION = "10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4"
-RECORDS = "f3b8819b42e2265fe2dd4ae16fce8694538acdf483df394c00a7a818cf257d8a"
+from bcir.hosted.training.unicode_profiles import LATIN, GREEK, pinned  # noqa: E402
+
+GENERATION = LATIN.generation
+RECORDS = LATIN.records
 ID = "g-" + GENERATION[:16]
 # The local policy orders mapped and ignored between deviation and refusal.
 SEVERITY = ("valid", "deviation", "mapped", "ignored", "disallowed")
 NORMALIZATION = "NFC+LF@17.0.0:" + GENERATION
 
 
-def records(root):
-    snap = generation.open_generation(root, ID)
-    if (snap.digest, snap.records_sha256) != (GENERATION, RECORDS):
-        raise ValueError("stale UC-8b generation")
-    data = der.load_records(root / ID / "data/records.der", records_sha256=RECORDS)
+def records(root, digest=GENERATION):
+    spec = pinned(digest)
+    key = "g-" + digest[:16]
+    snap = generation.open_generation(root, key, expected_digest=digest)
+    if snap.profile != spec.profile or snap.records_sha256 != spec.records:
+        raise ValueError("stale Unicode generation")
+    data = der.load_records(root / key / "data/records.der", records_sha256=spec.records)
     rows = {v["codePoint"]: wire.row_of(v) for v in data}
-    if len(rows) != 2285:
+    if len(rows) != spec.count:
         raise ValueError("incomplete record set")
     return rows
+
+
+def binding(rows):
+    """Do not let the shape of an alphabet authorize substituted features."""
+    sha = hashlib.sha256()
+    for cp in sorted(rows):
+        row = rows[cp]
+        if row["code_point"] != cp:
+            raise ValueError("wrong scalar key")
+        sha.update((wire.canonical_json(row) + "\n").encode())
+    for spec in (LATIN, GREEK):
+        if sha.hexdigest() == spec.rows:
+            return spec
+    raise ValueError("unrecognized character rows")
 
 
 def raw_alignment(text):
@@ -166,6 +184,7 @@ class UnicodeRecordInterface:
         prefix, _, _ = alphabet(rows)
         if tuple(bpe.merges[: len(prefix)]) != tuple(prefix):
             raise ValueError("invalid scalar alignment inventory")
+        self.spec = binding(rows)
         self.bpe = bpe
         self.rows = rows
         # Enforce the size and special-ID boundary before materializing the
@@ -198,7 +217,10 @@ class UnicodeRecordInterface:
 
     def to_json(self):
         obj = self.bpe.to_dict() | dict(
-            normalization=NORMALIZATION, alignment="scalar", records=RECORDS, control_tokens=[]
+            normalization="NFC+LF@17.0.0:" + self.spec.generation,
+            alignment="scalar",
+            records=self.spec.records,
+            control_tokens=[],
         )
         return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
@@ -211,7 +233,11 @@ class UnicodeRecordInterface:
             or obj.get("schema") != "bcir.byte_bpe.v2"
         ):
             raise ValueError("missing v2 scalar alignment")
-        if obj.pop("records", None) != RECORDS or obj.get("normalization") != NORMALIZATION:
+        spec = binding(rows)
+        if (
+            obj.pop("records", None) != spec.records
+            or obj.get("normalization") != "NFC+LF@17.0.0:" + spec.generation
+        ):
             raise ValueError("record or generation digest mismatch")
         if obj.pop("control_tokens", None) != []:
             raise ValueError("unexpected control inventory")
@@ -229,7 +255,7 @@ class UnicodeRecordInterface:
         text = decode_raw_bytes(raw, errors="strict")
         normalized = nfc_lf(text)
         if any(ord(ch) not in self.rows for ch in normalized):
-            raise ValueError("outside UC-8b inventory")
+            raise ValueError("outside pinned record inventory")
         ids = self.bpe.encode(text)
         if (
             any(tok not in self.features for tok in ids)

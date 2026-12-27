@@ -18,11 +18,10 @@
 >
 > **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
 > The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-> puts **UC-9 Greek next** after [offline retrieval and SLM-6/7](tools/slm/SLM67_RESULTS.md).
-> The first Greek transfer cases used normalization and raw UTF-8 spans.
-> Keep UC-8b frozen. Measure coverage, joins, segmentation, confusables,
-> projected retrieval and answer drift on a separate Greek generation.
-> Rebind the verifiers and feature tensors to that generation. UC-10 and UC-11 still follow AIS-1–4.
+> records [UC-9 Greek, paired transfer and natural passages](tools/slm/UC9_RESULTS.md).
+> The next script is **UC-9 Cyrillic**. Keep the UC-8b and Greek controls
+> frozen. Rebind verifiers, record features and query projections for
+> each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
@@ -904,6 +903,14 @@ every `GraphemeBreakTest`/`WordBreakTest` line. *RED:* reorder two
 components; drop rule GB9. *Depends on:* UC-3 (rows), UC-5, UC-6 (fields).
 
 ### UC-9 — the script stages
+
+**Greek complete.** The [named profile](UNICODE_LANGREF.md#14-uc-9-greek)
+adds 517 assigned records from four Greek blocks. Its 75,052-byte manifest
+has 2,623 populated cells across 171 column pairs out of a 6,809-cell
+cross product. The [study](tools/slm/UC9_RESULTS.md) compares the frozen
+catalog and documents the Grek records in other blocks left for UC-11.
+Next admit the Cyrillic blocks and repeat the same drift checks. Measure
+the 4,096-record and 1 MiB DER limits before each subsequent stage.
 
 Greek/Cyrillic/Armenian/Georgian, then the right-to-left scripts (with
 `ArabicShaping.txt` and `BidiCharacterTest.txt` added to the pins), then the

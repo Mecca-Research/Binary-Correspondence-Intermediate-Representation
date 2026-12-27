@@ -17,9 +17,11 @@ from unicode import generation
 
 
 def engines(root, digest):
-    source = generation.fetch.latin_input()
+    snap = generation.open_generation(root, expected_digest=digest)
+    source = generation.fetch.character_input(snap.profile)
     pins = hashlib.sha256(b"".join(source.manifests)).hexdigest()
-    snap = generation.open_generation(root, expected_digest=digest, expected_pins=pins)
+    if snap.pins_sha256 != pins:
+        raise ValueError("engine inputs differ from published source pins")
     if hashlib.sha256(generation.wire.encode(source)).hexdigest() != snap.records_sha256:
         raise ValueError("engine inputs differ from published character records")
     return source
