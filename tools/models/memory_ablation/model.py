@@ -35,6 +35,7 @@ class Cfg:
     readouts: bool = False  # structured-retrieval readouts
     n_rel: int = 5
     hop_readout: bool = False  # per-hop relation readout over question words, with a stop decision
+    ans_readout: bool = False  # relation-matched answer readout: pointer over the returned records
     canon: bool = True  # Canon-A: causal depthwise conv (k=4) on each block's mixer input
 
 
@@ -307,6 +308,16 @@ class Model(nn.Module):
                 self.hop_v = nn.Linear(c.d, c.d, bias=False)
                 self.hop_rel = nn.Linear(c.d, c.n_rel)
                 self.hop_stop = nn.Linear(c.d, 1)
+            if c.ans_readout:
+                # Relation-matched answer readout (2026-12-24): at the ANS token, a query built from the
+                # hidden state plus an embedding of the relation the answer must come through (the last hop
+                # of the path) scores each returned record at its relation token (or its NOREC token). The
+                # answer is the chosen record's object, or ABSTAIN when NOREC is chosen. Supervised with the
+                # record that holds the answer, so the readout must match the relation, not the record's
+                # type or its position.
+                self.ans_q = nn.Linear(c.d, c.d, bias=False)
+                self.ans_rel = nn.Embedding(c.n_rel, c.d)
+                self.ans_k = nn.Linear(c.d, c.d, bias=False)
         for n, p in self.named_parameters():
             if p.dim() == 2 and "emb" not in n:
                 nn.init.normal_(p, std=0.02)
@@ -340,6 +351,25 @@ class Model(nn.Module):
             outs.append(self.hop_rel(torch.einsum("qt,qtd->qd", a, vals)))
         l2 = torch.cat([self.hop_stop(hq), outs[1]], dim=-1)
         return ptr, outs[0], l2
+
+    def answer_readout(self, h, x, ans_b, ans_t, cand, rel, detach=False):
+        """h: (B,T,d), x: (B,T) tokens. ans_b/ans_t: (Q,) position of each question's ANS token.
+        cand: (Q,K) position of each returned record's key token (its relation token, or NOREC), -1 = none.
+        rel: (Q,) relation the answer comes through. Returns (Q,K) logits, -inf where there is no record.
+        detach: train the readout without its loss reaching the backbone or the shared embedding."""
+        if detach:
+            h = h.detach()
+        hq = h[ans_b, ans_t]
+        q = self.ans_q(hq) + self.ans_rel(rel).to(hq.dtype)
+        valid = cand >= 0
+        cp = cand.clamp(min=0)
+        hk = h[ans_b[:, None], cp]  # (Q,K,d)
+        ek = self.emb(x[ans_b[:, None], cp]).to(hk.dtype)
+        if detach:
+            ek = ek.detach()
+        keys = self.ans_k(hk + ek)
+        s = torch.einsum("qd,qkd->qk", q, keys) / math.sqrt(self.c.d)
+        return s.masked_fill(~valid, float("-inf"))
 
 
 def n_params(m: nn.Module) -> int:

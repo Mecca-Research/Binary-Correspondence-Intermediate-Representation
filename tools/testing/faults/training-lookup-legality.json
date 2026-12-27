@@ -1,0 +1,73 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "legality"
+  ],
+  "faults": [
+    {
+      "label": "row binding survives even when the corpus digest matches",
+      "old": "ids != facts.ids or digest != facts.corpus",
+      "new": "digest != facts.corpus",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "query provider revision matters",
+      "old": "actual != expected for actual, expected in facts.providers",
+      "new": "actual[0] != expected[0] for actual, expected in facts.providers",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "reject a stale projection digest",
+      "old": "pin != facts.generations[0]",
+      "new": "False",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "symmetric Q15 rejects -32768",
+      "old": "or not facts.valid_codes",
+      "new": "or False",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "the product of k and breadth bounds fanout",
+      "old": "facts.breadth * facts.k > MAX_TOP_K",
+      "new": "facts.k > MAX_TOP_K",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "engine fields must exist at ingest",
+      "old": "if facts.missing_columns:",
+      "new": "if False:",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "Q8 cannot score denied rows",
+      "old": "facts.protected or facts.fusion is not None",
+      "new": "facts.fusion is not None",
+      "path": "training/tools/plan.py",
+      "expects": "legality"
+    },
+    {
+      "label": "do not widen a live source mask",
+      "old": "plan.Selection(current.rows, len(current.rows), True, predicates)",
+      "new": "plan.Selection(None, catalog.rows_total, True, predicates)",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "legality"
+    },
+    {
+      "label": "revocation must stop ID-only delivery",
+      "old": "    check()\n    return Result(chosen",
+      "new": "    return Result(chosen",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "legality"
+    }
+  ]
+}

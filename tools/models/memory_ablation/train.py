@@ -52,6 +52,16 @@ def main():
         action="store_true",
         help="struct arms: per-hop relation readout over question words, with a stop decision",
     )
+    ap.add_argument(
+        "--answer-readout",
+        action="store_true",
+        help="struct arms: relation-matched answer readout (pointer over the returned records)",
+    )
+    ap.add_argument(
+        "--answer-readout-detach",
+        action="store_true",
+        help="train the answer readout on a detached backbone (its loss does not reach the backbone)",
+    )
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
@@ -64,6 +74,7 @@ def main():
         memory=spec["memory"],
         readouts=spec["retrieval"] == "struct",
         hop_readout=a.hop_readout and spec["retrieval"] == "struct",
+        ans_readout=a.answer_readout and spec["retrieval"] == "struct",
     )
     model = Model(cfg)
     fwd = model if a.no_compile else torch.compile(model)
@@ -78,6 +89,8 @@ def main():
         p_recall=a.p_recall,
         shuffle_recs=a.shuffle_records,
     )
+    if cfg.ans_readout:
+        batcher.ans_rows = []
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and "emb" not in n]
     other = [p for n, p in model.named_parameters() if not (p.dim() >= 2 and "emb" not in n)]
     opt = torch.optim.AdamW(
@@ -139,7 +152,27 @@ def main():
                 .mean()
                 .item()
             )
-        total = loss + rl
+        al = torch.zeros(())
+        aacc = float("nan")
+        if cfg.ans_readout and batcher.last_ans:
+            ar = batcher.last_ans
+            K = max(len(r[2]) for r in ar)
+            cand = torch.full((len(ar), K), -1, dtype=torch.long)
+            for i, r in enumerate(ar):
+                cand[i, : len(r[2])] = torch.tensor(r[2])
+            sc = model.answer_readout(
+                h.float(),
+                X,
+                torch.tensor([r[0] for r in ar]),
+                torch.tensor([r[1] for r in ar]),
+                cand,
+                torch.tensor([r[4] for r in ar]),
+                detach=a.answer_readout_detach,
+            )
+            tg = torch.tensor([r[3] for r in ar])
+            al = F.cross_entropy(sc, tg)
+            aacc = (sc.argmax(-1) == tg).float().mean().item()
+        total = loss + rl + al
         opt.zero_grad(set_to_none=True)
         total.backward()
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0).item()
@@ -153,6 +186,8 @@ def main():
                 **{k: round(v.item(), 4) for k, v in parts.items()},
                 readout_loss=round(rl.item(), 4),
                 readout_acc=racc,
+                ans_readout_loss=round(al.item(), 4),
+                ans_readout_acc=aacc,
                 grad_norm=round(gn, 3),
                 lr=lr,
                 wall_s=round(time.time() - t_wall0, 1),
@@ -173,6 +208,9 @@ def main():
         lr=a.lr,
         p_recall=a.p_recall,
         shuffle_records=a.shuffle_records,
+        hop_readout=cfg.hop_readout,
+        answer_readout=cfg.ans_readout,
+        answer_readout_detach=a.answer_readout_detach and cfg.ans_readout,
         params=n_params(model),
         cfg=cfg.__dict__,
         train_wall_s=wall,

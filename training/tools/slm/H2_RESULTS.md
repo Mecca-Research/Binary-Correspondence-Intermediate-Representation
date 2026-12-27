@@ -2,9 +2,10 @@
 
 **Keep four-layer GQA as the recall control.** The four-layer 3:1 model
 learned some Unicode transfer after pre-alignment, yet its separate recall
-probe remained near chance. No hybrid qualified for scaling. The next
-build slice is SLM-2 request eligibility and pricing. Keep it independent
-of model selection and leave hardware work deferred.
+probe remained near chance. No hybrid qualified for scaling. The
+[follow-up experiment](H2_STAGED.md) tests new characters and seeds.
+[SLM-2](../unicode/LOOKUP.md) now handles eligibility and pricing separately.
+Hardware work remains deferred.
 
 [Modular-AI #244](https://github.com/Mecca-Research/Modular-AI/pull/244)
 contains `BCIR Model Training/bcir-h2-a1-a2-study`. It stores the job

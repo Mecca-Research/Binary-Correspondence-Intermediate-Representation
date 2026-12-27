@@ -70,7 +70,9 @@ The registry generates the C and C++ tables the runtime, the twin and the law ra
 ### 3.2 The measurement manifest
 Every artifact the platform runs has an entry: its content address, its PCR and its event. That
 covers the UKI's sections, the BCIR loader, driver packages, StreamPacks, plans, frozen priors and
-model weights. BCIR replays the TPM's extend over the manifest offline and predicts each PCR, on
+model weights. It covers the ACPI tables too, the DSDT and SSDTs whose AML the kernel runs, and the
+PRM handlers firmware publishes: AML is code, so law 1 below applies to it
+([`BCIR_ACPI_AML_ROADMAP.md`](BCIR_ACPI_AML_ROADMAP.md) §2.3, §4.2). BCIR replays the TPM's extend over the manifest offline and predicts each PCR, on
 the oracle and the C twin, held in parity like every other rail. The predicted values are what
 `.pcrsig` signs and what a verifier checks quotes against.
 

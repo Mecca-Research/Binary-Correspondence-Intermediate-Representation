@@ -1,0 +1,144 @@
+{
+ "note": "Measured timing evidence from one shared cloud vCPU on 2026-12-24 (BCIR HAM HMF-D0 style probe input). Not an attested HardwareEnvelope: no PMU, no topology tool, other tenants share the physical cores.",
+ "provenance": "measured-timing-only",
+ "source": "modular-ai/ham-isa-bench-2026-12-24",
+ "fingerprint": {
+  "vendor": "GenuineIntel",
+  "family": 6,
+  "model": 207,
+  "stepping": 2,
+  "name": "Emerald Rapids (by model number)",
+  "vcpus": 4,
+  "threads_per_core": 1,
+  "numa_nodes": 1,
+  "hypervisor": "KVM",
+  "xcr0": "0x600e7",
+  "clock_ghz_dependent_chain": 2.77,
+  "tsc_ghz": 2.1,
+  "ram_gib": 15,
+  "thp": "madvise",
+  "pmu": false
+ },
+ "isa_levels": [
+  "avx512z",
+  "avx2",
+  "sse42",
+  "scalar"
+ ],
+ "isa_notes": "avx512y (256-bit EVEX) measured, no gain over avx2; AMX BF16/INT8 present",
+ "tiers": [
+  {
+   "name": "L1d",
+   "capacity_bytes_streaming": 49152,
+   "capacity_bytes_random": 49152,
+   "load_latency_ns": 1.8,
+   "read_GBps_1core": {
+    "avx512z": 192.409,
+    "avx2": 121.201,
+    "sse42": 60.095,
+    "scalar": 17.572
+   },
+   "write_GBps_1core": {
+    "avx512z": 106.377,
+    "avx2": 88.947,
+    "sse42": 42.887,
+    "scalar": 12.746
+   },
+   "ntwrite_GBps_1core": 14.375
+  },
+  {
+   "name": "L2",
+   "capacity_bytes_streaming": 1572864,
+   "capacity_bytes_random": 1048576,
+   "load_latency_ns": 5.9,
+   "read_GBps_1core": {
+    "avx512z": 105.589,
+    "avx2": 83.865,
+    "sse42": 51.146,
+    "scalar": 19.462
+   },
+   "write_GBps_1core": {
+    "avx512z": 40.12,
+    "avx2": 40.832,
+    "sse42": 39.771,
+    "scalar": 14.444
+   },
+   "ntwrite_GBps_1core": 15.009
+  },
+  {
+   "name": "L3_band",
+   "capacity_bytes_streaming": 67108864,
+   "capacity_bytes_random": 4194304,
+   "load_latency_ns": 37.0,
+   "read_GBps_1core": {
+    "avx512z": 24.909,
+    "avx2": 24.548,
+    "sse42": 25.155,
+    "scalar": 17.59
+   },
+   "write_GBps_1core": {
+    "avx512z": 21.467,
+    "avx2": 20.659,
+    "sse42": 21.733,
+    "scalar": 12.576
+   },
+   "ntwrite_GBps_1core": 14.829,
+   "reported_L3_bytes": 272629760,
+   "comment": "shared with other tenants; random loads at 8 MiB already cost 118 ns"
+  },
+  {
+   "name": "RAM",
+   "capacity_bytes_streaming": 16106127360,
+   "capacity_bytes_random": 16106127360,
+   "load_latency_ns": 149.0,
+   "read_GBps_1core": {
+    "avx512z": 13.918,
+    "avx2": 13.041,
+    "sse42": 9.172,
+    "scalar": 5.682
+   },
+   "write_GBps_1core": {
+    "avx512z": 5.733,
+    "avx2": 5.719,
+    "sse42": 5.85,
+    "scalar": 5.836
+   },
+   "ntwrite_GBps_1core": 15.393,
+   "latency_ns_4k_pages": 241.0,
+   "read_GBps_4cores": {
+    "avx512z": 50.177,
+    "avx2": 39.543,
+    "sse42": 31.313,
+    "scalar": 21.17
+   },
+   "ntwrite_GBps_4cores": 54.776,
+   "outstanding_misses_per_core_est": 20
+  },
+  {
+   "name": "virtio_disk",
+   "capacity_bytes_streaming": 274877906944,
+   "seq_read_GBps": {
+    "64KiB": 0.697,
+    "1MiB": 1.69,
+    "8MiB": 2.58
+   },
+   "seq_write_GBps_1MiB": 1.49,
+   "rand_read_4k_us_qd1": 66.3,
+   "rand_read_4k_kiops_qd4": 41.1
+  }
+ ],
+ "dispatch_ns_per_call_64_floats": {
+  "direct": 14.6,
+  "fnptr_once": 12.4,
+  "builtin_cpu_supports_each_call": 13.1,
+  "cpuid_each_call": 7738
+ },
+ "rules": {
+  "nt_store_min_stream_bytes": 67108864,
+  "nt_store_min_row_bytes": 2048,
+  "sw_prefetch": "random blocks 1-16 KiB: next block; sequential: none (hardware)",
+  "prefetchnta": "never for data that is read",
+  "huge_pages": "2 MiB for buffers beyond the L3 band",
+  "zmm_min_burst_us": 100
+ }
+}

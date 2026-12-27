@@ -44,11 +44,12 @@ def keys(ch, sec, uca):
     return sec.skeleton(ch), k[: k.index(0)]
 
 
-def split():
+def split(held_out=()):
     sec = security.build()
     uca = collate.build()
     train = set("".join(ASCII) + " :")
     locked = set("".join("".join(v) for k, v in BANK.items() if k != "clean"))
+    locked.update(held_out)
     require(not train & locked, "test leakage")
     for kind, groups, column in (("homoglyph", HOM, 0), ("diacritic", DIA, 1)):
         for label, group in enumerate(groups):

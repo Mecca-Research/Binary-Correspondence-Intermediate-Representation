@@ -578,6 +578,12 @@ equivalent results.
 | **VENV-6** | The Wasm profile | VENV-5, NET-9 | capability and compartment isolation tests |
 | **VENV-7** | MicroVM, capability and confidential profiles | driver order; hardware access | explicit, documented skips until real hardware exists |
 
+The MicroVM profile's first platform-facing use is the **BCIR platform VM** (PVM-0–PVM-7, proposed
+2026-12-23). It quarantines the platform's AML, vendor drivers and anything else that triggers SMIs
+in their own guest, and forwards only certified SMI requests. Its records, `SmiRequestV1` among them,
+are VENV schemas, and its quarantine snapshots are `StateSnapshotV1`s
+([`kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md)).
+
 ### 4.7 The benchmark program and the coverage matrix
 
 **Measure whole workloads, not encode and decode in isolation.** The experiments the pages propose:

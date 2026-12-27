@@ -1,0 +1,73 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "fusion"
+  ],
+  "faults": [
+    {
+      "label": "One later shard must receive its own mask",
+      "old": "eligible=mask,",
+      "new": "eligible=mask if start == 0 else None,",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "Global IDs include the shard base",
+      "old": "row = start + index",
+      "new": "row = index",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "Ties use ascending global row",
+      "old": "if backend == \"q8\" else p[1], p[0]",
+      "new": "if backend == \"q8\" else p[1], -p[0]",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "Cascade preserves the requested fanout",
+      "old": "rows, request.breadth * k, chosen.backend",
+      "new": "rows, k, chosen.backend",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "Cascade pass B can only see pass A survivors",
+      "old": "pairs[1], tuple(sorted(i for i, _ in first)), k",
+      "new": "pairs[1], rows, k",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "Sum joins distances by identity",
+      "old": "(i, d + b[i]) for i, d in a.items()",
+      "new": "(i, d + other) for (i, d), other in zip(a.items(), b.values())",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "Sum cannot discard a row before adding both distances",
+      "old": "_rank(pair, rows, n, chosen.backend, check, scans)",
+      "new": "_rank(pair, rows, k, chosen.backend, check, scans)",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "The differential must compare against the whole catalog",
+      "old": "if ranked != _reference((pair,), rows, k):",
+      "new": "if False:",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    },
+    {
+      "label": "A stale receipt must stop the next shard",
+      "old": "        check()\n        take = min(k, len(local))",
+      "new": "        take = min(k, len(local))",
+      "path": "training/tools/unicode/lookup.py",
+      "expects": "fusion"
+    }
+  ]
+}

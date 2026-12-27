@@ -2,6 +2,248 @@
   "builder": "training/tools/plan_baseline.py",
   "corpus": "f43c8d5acda7756acf2a281ed16697283dc8ba086a4a7fefa70d51a8510bb235",
   "license": "LicenseRef-BCIR-NC-1.0",
+  "lookup": {
+    "cascade": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "cold-kernel": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "empty": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "protected": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "protected-cascade": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "protected-sum": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "q8-crossover": {
+      "every backend": {
+        "EXACTNESS": "native/native",
+        "FOOTPRINT": "native/native",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sharded-cascade": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "shards": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sum": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sum-limit": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "native/native",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    },
+    "sum-over-limit": {
+      "every backend": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "no compiled kernel": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      },
+      "q8 without q15": {
+        "EXACTNESS": "reference/reference",
+        "FOOTPRINT": "reference/reference",
+        "LATENCY": "reference/reference",
+        "STARTUP": "reference/reference"
+      }
+    }
+  },
   "objectives": [
     "EXACTNESS",
     "LATENCY",

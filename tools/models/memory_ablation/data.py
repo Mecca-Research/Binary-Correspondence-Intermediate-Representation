@@ -7,7 +7,10 @@ import random
 import numpy as np
 
 from kb import (
+    ABSTAIN,
     ARMS,
+    NOREC,
+    R_TOK,
     BORN,
     BOS,
     CITY0,
@@ -114,6 +117,35 @@ def shuffle_records(ev: list, rng: random.Random) -> list:
     return [t for r in recs for t in r]
 
 
+def record_keys(ev: list) -> list[tuple[int, int, int]]:
+    """For each record in struct evidence: (offset of its key token in ev, relation token or NOREC, object
+    token or ABSTAIN). The key token is the record's relation token, or NOREC for an empty join."""
+    cut = [j for j, t in enumerate(ev) if t == REC] + [len(ev)]
+    out = []
+    for j in range(len(cut) - 1):
+        r = ev[cut[j] : cut[j + 1]]
+        if len(r) == 2 and r[1] == NOREC:
+            out.append((cut[j] + 1, NOREC, ABSTAIN))
+        else:
+            out.append((cut[j] + len(r) - 2, r[-2], r[-1]))
+    return out
+
+
+def answer_target(keys: list, final_rel: int, answer: int):
+    """Index of the record that holds the answer: relation = the path's last hop and object = answer; for
+    an ABSTAIN answer, the NOREC record. None if the evidence holds no such record."""
+    for i, (_, rt, ob) in enumerate(keys):
+        if answer == ABSTAIN and rt == NOREC:
+            return i
+        if answer != ABSTAIN and rt == R_TOK[final_rel] and ob == answer:
+            return i
+    return None
+
+
+def final_rel(path) -> int:
+    return path[0] if path[1] is None else path[1]
+
+
 def build_seq(
     env: Env,
     arm: str,
@@ -122,6 +154,7 @@ def build_seq(
     readout_rows: list,
     b: int,
     shuffle_recs: bool = False,
+    ans_rows: list | None = None,
 ):
     """One KB training sequence of T+1 tokens with per-position loss weights."""
     w = env.w
@@ -177,6 +210,14 @@ def build_seq(
         wq = [0.0] * len(qt)
         wq[ansi + 1] = 4.0
         wts += wq
+        if ans_rows is not None and ARMS[arm]["retrieval"] == "struct":
+            keys = record_keys(ev)
+            tgt = answer_target(keys, final_rel(qa.path), qa.answer)
+            evoff = base + qoff + len(qa.q_tokens) + 2  # [Q] q [QEND] [EVID] ev
+            if tgt is not None:
+                ans_rows.append(
+                    (b, base + ansi, [evoff + k[0] for k in keys], tgt, final_rel(qa.path))
+                )
         if ARMS[arm]["retrieval"] == "struct":
             readout_rows.append(
                 (
@@ -231,6 +272,8 @@ class Batcher:
     ):
         self.env, self.arm, self.T, self.B, self.p_recall = env, arm, T, B, p_recall
         self.shuffle_recs = shuffle_recs
+        self.ans_rows = None  # set to [] to collect answer-readout rows
+        self.last_ans = []
         self.rng = random.Random(seed * 7919 + 17)
         # Each recall source: examples of length t <= T, packed T // t to a row.
         self.src = []
@@ -247,6 +290,7 @@ class Batcher:
         Y = np.zeros((B, T), np.int64)
         Wt = np.zeros((B, T), np.float32)
         rows = []
+        ans = [] if self.ans_rows is not None else None
         for b in range(B):
             if self.rng.random() < self.p_recall:
                 s = self.src[self.rng.randrange(len(self.src))]
@@ -263,11 +307,14 @@ class Batcher:
                 Y[b] = np.where(tg == IGN, 0, tg)
                 Wt[b] = 3.0 * (tg != IGN).astype(np.float32)  # class 3 = recall target
             else:
-                toks, wts = build_seq(self.env, self.arm, self.rng, T, rows, b, self.shuffle_recs)
+                toks, wts = build_seq(
+                    self.env, self.arm, self.rng, T, rows, b, self.shuffle_recs, ans
+                )
                 X[b] = toks[:T]
                 Y[b] = toks[1:]
                 Wt[b] = wts[1:]
         rows = [r for r in rows if r[1] < T]
+        self.last_ans = [r for r in ans if r[1] < T] if ans is not None else []
         return X, Y, Wt, rows
 
 

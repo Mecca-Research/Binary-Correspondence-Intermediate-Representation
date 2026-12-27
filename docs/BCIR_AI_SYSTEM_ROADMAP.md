@@ -62,7 +62,7 @@
 | A legality-first query planner priced on K_BCIR's `CostVector` | S1–S19 | `training/tools/plan.py`, `training/tools/db/` |
 | Content-addressed generations, one transaction per publish, a `CURRENT` pointer | S6, S13 | `training/tools/generations.py`, `catalog.py` |
 | The Q15 top-k under a predicate mask; Q8 matvec and row dots | native AI ABI v1 | `runtime/c/bcir_ai_kernels.c` |
-| The lookup's legality rules, price, DER certificate and L0–L3 placement | specified, not landed | SLM_ROADMAP §2.7–§2.11 (SLM-2–SLM-5) |
+| The lookup's legality rules, price, DER certificate and L0–L3 placement | hosted lookup through SLM-5 implemented, service integration open | SLM_ROADMAP §2.7–§2.11 (SLM-2–SLM-5) |
 | The Unicode generation: pinned UCD, records, the one UAX #15 implementation | UC-1a through UC-3b provide block lookup and a profile-bound generation of 2,285 ordered Latin-stage characters. The full digest binds the source pins even for identical rows. UC-4 normalizes and folds from pinned tables. UC-5 binds collation to a nine-manifest generation. UC-6a adds confusable classes and identifier checks in a ten-manifest generation. UC-6b adds nontransitional IDNA and Punycode with an eleventh manifest. UC-7 binds corpus and tokenizer v2 and lexical revision 2 to this generation. UC-8a adds canonical DER and catalog parity. UC-8b provides grapheme and word boundaries. SLM-1 is next. | UNICODE_ROADMAP §5, §10 |
 | The native training step as a K_BCIR-planned, GEM-hydrated StreamPack program, run from data, its memory placed by lifetime | NDT-GEM, PX-1 to PX-5 | `research/BCIR_GEMPLUS_ROADMAP.md` §9 |
 | Control records, the live SPSC ring, the data-plane hand-off of borrowed views | G14, G15, G16 | [`kernel/BCIR_CONTROL_PLANE_ABI.md`](kernel/BCIR_CONTROL_PLANE_ABI.md), [`kernel/BCIR_LIVE_RING_ABI.md`](kernel/BCIR_LIVE_RING_ABI.md) |
@@ -162,7 +162,7 @@ one, separated from cost:
 | Certificate | Where it comes from | Status |
 |---|---|---|
 | The `SelectionEnvelope` | the ASN.1 rail (`bcir/asn1/manifest.py`) | landed |
-| The `LookupEnvelope` | SLM-4 | specified |
+| The `LookupEnvelope` | [SLM-4](../training/tools/unicode/LOOKUP.md#replay) | hosted replay implemented, knowledge epoch pending AIS-1 |
 | The plan statement | `PlanStatementV1`, G21 | landed |
 | The TMSAO certificate | G4 onward | landed |
 | The training ledger's stage records | `TrainingPipelineLedger` | landed |
@@ -261,6 +261,12 @@ declared configuration.
 | **verify** | the R-law verifier (`bcir-opt -bcir-verify`), the C front (`bcir-cc`), tests in a bounded sandbox (`safe_process`'s bounds as a service) | nothing mutable | modules, sources | the verifier rails |
 | **ledger** | provenance and telemetry: envelopes, certificates, epochs, the data-DNA loop | the append-only ledger | everything's records | append-only writes |
 | **agent** | metaprogramming orchestration: intent → retrieve → propose → build → verify → record | an agent's stream generation (AL6) | store, infer, verify | `bounded_reasoning_search` |
+
+A ninth role, **sentinel**, is proposed (2026-12-23) beside ledger and verify. It learns each
+machine's normal telemetry, wakes on drift, snapshots and replays what it saw, and proposes tests
+and corrections that a policy decides. It owns its baselines and a frozen model, and its hot path is
+a C gate only. It starts after AIS-7 and runs off the x86 part where the stack allows
+([`kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md`](kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md) §4).
 
 ### 5.2 How the roles talk: the four primitives
 
@@ -361,7 +367,7 @@ the driver ladder (driver roadmap §5.6) and are not slices here.
 
 1. **Offline foundation alongside #838.** Follow the
    [joint tracker](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-   from source registration through SLM-2–4, offline RAG, UC-9 and SLM-5.
+   from source registration through SLM-2–5, offline RAG and UC-9.
    The SLM-1 control stays pinned to UC-8b.
 2. **AIS-1 through AIS-4** follow those database gates. Prove one epoch,
    execution parity, batching, caching and joins before the Han workload.

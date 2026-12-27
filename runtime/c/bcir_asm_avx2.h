@@ -28,10 +28,47 @@ extern "C" {
 
 enum {
     BCIR_ASM_CAP_AVX2_FMA = 1,
-    BCIR_ASM_CAP_F16C     = 2
+    BCIR_ASM_CAP_F16C     = 2,
+    BCIR_ASM_CAP_POPCNT   = 4
 };
 
 #define BCIR_ASM_F16C_BLK 64u
+
+/* Normative Haswell-EP macro-assembly kernel registry IDs (append-only).
+ * Maps every runtime-dispatched x86-64 kernel in bcir_asm_avx2.{h,c} to a
+ * stable numeric ID, required CPUID capability bitmask, YMM register budget,
+ * target L1d working-set ceiling, and ULP/parity contract. */
+typedef enum bcir_asm_kernel_id {
+    BCIR_ASM_KERN_SGEMM_6X16_KBLOCK     = 0,
+    BCIR_ASM_KERN_SGEMM_6X16_FUSED      = 1,
+    BCIR_ASM_KERN_SWIGLU_V2             = 2,
+    BCIR_ASM_KERN_SWIGLU_FUSED_PROJ     = 3,
+    BCIR_ASM_KERN_RMSNORM_FP64          = 4,
+    BCIR_ASM_KERN_F16C_ADAMW            = 5,
+    BCIR_ASM_KERN_FP32_GEMV_4ROW        = 6,
+    BCIR_ASM_KERN_F16C_GEMV_4ROW        = 7,
+    BCIR_ASM_KERN_GQA_HM_F16C_DECODE    = 8,
+    BCIR_ASM_KERN_MLA_L1PIN_F16C_DECODE = 9,
+    BCIR_ASM_KERN_MLA_L1PIN_Q8_DECODE   = 10,
+    BCIR_ASM_KERN_MPK_KALMAN_STEP_F32   = 11,
+    BCIR_ASM_KERN_HASHEVICT_POPCNT64    = 12,
+    BCIR_ASM_KERN_COUNT                 = 13
+} bcir_asm_kernel_id;
+
+typedef struct bcir_asm_kernel_desc {
+    bcir_asm_kernel_id id;
+    const char *name;
+    int req_caps;           /* bitmask of BCIR_ASM_CAP_* */
+    uint8_t ymm_live;       /* live 256-bit YMM registers in hot loop (<=16) */
+    uint8_t lsd_uops;       /* inner-loop uops vs Haswell 56-uop LSD (0=N/A) */
+    uint16_t align_bytes;   /* cache/loop alignment contract (32 or 64) */
+    uint32_t l1d_bytes;     /* target L1d working set per core (<=32768) */
+    const char *contract;   /* parity / determinism contract string */
+} bcir_asm_kernel_desc;
+
+/* Look up immutable registry metadata for a Haswell-EP kernel ID (NULL if OOB). */
+BCIR_DT_API const bcir_asm_kernel_desc *bcir_asm_avx2_kernel_desc(
+    bcir_asm_kernel_id id);
 
 /* Runtime CPU capability mask (0 on non-x86-64 or portable-only builds). */
 BCIR_DT_API int bcir_asm_avx2_available(void);
@@ -140,6 +177,57 @@ BCIR_DT_API void bcir_asm_avx2_f16c_pack_fp16(size_t n, const float *src,
 BCIR_DT_API void bcir_asm_avx2_f16c_gemv_pool(bcir_tensor_pool *pool,
     size_t out_rows, size_t in_cols, const uint16_t *w_fp16, const float *x,
     float *y);
+
+/* ============================================================================
+ * KV-Cache Hardware x Math Co-Design Kernels (BCIR_ASM_KERN_8 .. 12)
+ * Zero heap allocations, runtime CPUID dispatch, 100% portable C11 fallbacks,
+ * and 0-bit 1T==NT thread determinism via disjoint head/group partitioning.
+ * ============================================================================ */
+
+/* Head-major group-shared F16C online-softmax GQA B=1 decode (KERN_8).
+ * Reads each FP16 K/V slot once across all (n_heads/n_kv_heads) query heads in
+ * the group, eliminating GQA cache re-reads and token-major scatter-gather.
+ * k_f16 / v_f16 layout: [n_kv_heads][max_ctx_stride][d_h] (head-major). */
+BCIR_DT_API void bcir_asm_avx2_gqa_headmajor_f16c_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t n_kv_heads, size_t d_h,
+    size_t ctx_len, size_t max_ctx_stride, float scale,
+    const float *q_fp32, const uint16_t *k_f16, const uint16_t *v_f16,
+    float *out_fp32);
+
+/* Loop-inverted L1d-pinned absorbed MLA/MTLA F16C B=1 decode (KERN_9).
+ * Pins each thread's absorbed query block q_abs[h][d_c] in 32 KiB L1d while
+ * streaming shared latent rows ck_f16[t][d_c + d_r] once from L3/DRAM.
+ * Writes latent-space outputs out_latent[n_heads][d_c] (caller applies W_uv). */
+BCIR_DT_API void bcir_asm_avx2_mla_l1pin_f16c_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t d_c, size_t d_r,
+    size_t n_slots, float scale, const float *q_abs_fp32,
+    const float *q_rope_fp32, const uint16_t *ck_f16, float *out_latent_fp32);
+
+/* Loop-inverted L1d-pinned absorbed MLA/MTLA Q8 affine-folded decode (KERN_10).
+ * Uses RAPID Eq. 6 per-channel affine query folding (q_eff = q*s, bias = q.z)
+ * so quantized u8 latents c_u8[n_slots][d_c] decode without per-slot dequant
+ * scale/zero-point multiplies; k_rope stays FP16 in kr_f16[n_slots][d_r]. */
+BCIR_DT_API void bcir_asm_avx2_mla_l1pin_q8_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t d_c, size_t d_r,
+    size_t n_slots, float scale, const float *q_abs_fp32,
+    const float *q_rope_fp32, const uint8_t *c_u8, const float *c_scale,
+    const float *c_zp, const uint16_t *kr_f16, float *out_latent_fp32);
+
+/* K2.1 AVX2+FMA fused Markov/Path-Integral/Kalman slot step (KERN_11).
+ * Maintains belief/gain/variance in FP64 while vectorizing the S x d_h slot
+ * mean update M[j] += K_j*(v - M[j]) and weighted readback y += r_j*M[j].
+ * Requires 1 <= n_slots <= BCIR_ASM_MPK_MAX_SLOTS (zero-heap stack contract). */
+#define BCIR_ASM_MPK_MAX_SLOTS 256u
+BCIR_DT_API void bcir_asm_avx2_mpk_step_f32(
+    size_t n_slots, size_t d_h, double q_noise, double r_obs, float inv_sqrt_dh,
+    const float *q_vec, const float *k_vec, const float *v_vec,
+    const float *u_anchors, float *slot_means_io, double *slot_var_io,
+    float *out_vec);
+
+/* 64-bit hardware POPCNT Hamming-similarity scorer for HASHEVICT L3 KV filtering (KERN_12).
+ * Computes scores_out[t] = (uint8_t)(64u - popcnt64(q_sig ^ k_sigs[t])) for t in [0..n_slots). */
+BCIR_DT_API void bcir_asm_avx2_hashevict_popcnt64(
+    uint64_t q_sig, const uint64_t *k_sigs, size_t n_slots, uint8_t *scores_out);
 
 #ifdef __cplusplus
 }
