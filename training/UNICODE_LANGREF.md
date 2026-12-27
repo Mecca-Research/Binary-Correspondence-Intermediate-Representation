@@ -1108,9 +1108,45 @@ python3 "$U/native_build.py" --out build/greek-native --profile latin-greek-v1
 python3 "$U/verify_native.py" --built build/greek-native
 ```
 
+## 14.1 UC-9 Cyrillic
+
+| Additional block | Records |
+|---|---:|
+| Cyrillic | 256 |
+| Cyrillic Supplement | 48 |
+| Cyrillic Extended-C | 11 |
+| Cyrillic Extended-A | 32 |
+| Cyrillic Extended-B | 96 |
+| Cyrillic Extended-D | 63 |
+
+Choose `latin-greek-cyrillic-v1` for the 26-block generation
+`g-e6f863f6a208ef3c`. It uses the same Unicode 17 inputs, row schema and
+global block ordinals. The six blocks add 506 assigned records to the
+Greek generation. U+0485 and U+0486 have inherited script (Zinh) and
+script extensions Cyrl and Latn. A primary script filter returns 504
+rows. U+1D2B, U+1D78, U+FE2E and U+FE2F belong to other blocks.
+The row, DER and generation hashes are independently checked for all
+three profiles. Token IDs and positions can move, so join on scalar IDs
+and rebuild every derived artifact for the chosen generation.
+
+```sh
+U=training/tools/unicode
+R=build/training/unicode/cyrillic
+python3 "$U/generation.py" --publish --root "$R" --profile latin-greek-cyrillic-v1
+python3 "$U/generation.py" --verify g-e6f863f6a208ef3c --root "$R"
+python3 training/tools/search_chunks.py --table unicode-character --generation-root "$R" --where script=Cyrl --count --group-by block
+python3 "$U/native_build.py" --out build/cyrillic-native --profile latin-greek-cyrillic-v1
+python3 "$U/verify_native.py" --built build/cyrillic-native
+```
+
+Compare the [three generations and frozen reader](tools/slm/UC9_CYRILLIC.md).
+The security verifier rejects unsafe identifiers. A literal search of
+captured text preserves script distinctions in the key even where UTS
+#39 skeletons agree.
+
 ## 15. Experimental SLM-1 consumer
 
-The [record profile](tools/slm/README.md) reads either immutable DER
+The [record profile](tools/slm/README.md) reads each pinned DER
 generation. Its scalar alignment, records digest and empty control-token
 list extend the base v2 tokenizer. Normalization binds the full selected
 generation digest. The strict input path refuses invalid UTF-8, missing
@@ -1173,5 +1209,7 @@ table pins and category projection replay. Use trusted local inputs.
 | reasoning | SLM-6 generation-bound IDNA, collation and security decisions ignore score permutations and enforce budgets |
 | prealign | SLM-7 full UCA distances, fixed primary bits and table-derived targets on disjoint scalar splits |
 | greek | UC-9 cumulative Greek and Latin pins, full DER and catalog parity, script joins, scalar features and verified search |
+| cyrillic | Six blocks, both control row pins, DER, case and script joins, supplementary marks, mixed-script security and byte origins |
+| cyrillic-notices | Two Cyrillic notice revisions, script substitutions, contextual ambiguity, denial and byte citations |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

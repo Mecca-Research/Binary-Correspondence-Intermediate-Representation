@@ -44,16 +44,35 @@ GREEK_ADDITIONS = {
     "Ancient Greek Numbers": 79,
     "Ancient Greek Musical Notation": 70,
 }
+CYRILLIC_PROFILE = "latin-greek-cyrillic-v1"
+CYRILLIC_ADDITIONS = {
+    "Cyrillic": 256,
+    "Cyrillic Supplement": 48,
+    "Cyrillic Extended-C": 11,
+    "Cyrillic Extended-A": 32,
+    "Cyrillic Extended-B": 96,
+    "Cyrillic Extended-D": 63,
+}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
 )
 BLOCKS.update(zip((7, 71, 167, 294), GREEK_ADDITIONS, strict=True))
-GREEK_BLOCKS = {
-    name: LATIN_BLOCKS[name] if name in LATIN_BLOCKS else GREEK_ADDITIONS[name]
-    for _, name in sorted(BLOCKS.items())
+BLOCKS.update(zip((8, 9, 63, 102, 125, 303), CYRILLIC_ADDITIONS, strict=True))
+
+
+def _ordered(counts):
+    # Insert new partitions in release order without changing older profiles.
+    return {name: counts[name] for _, name in sorted(BLOCKS.items()) if name in counts}
+
+
+GREEK_BLOCKS = _ordered(LATIN_BLOCKS | GREEK_ADDITIONS)
+CYRILLIC_BLOCKS = _ordered(GREEK_BLOCKS | CYRILLIC_ADDITIONS)
+REPERTOIRES = {
+    LATIN_PROFILE: LATIN_BLOCKS,
+    GREEK_PROFILE: GREEK_BLOCKS,
+    CYRILLIC_PROFILE: CYRILLIC_BLOCKS,
 }
-REPERTOIRES = {LATIN_PROFILE: LATIN_BLOCKS, GREEK_PROFILE: GREEK_BLOCKS}
 
 
 class CharacterRecord(NamedTuple):

@@ -7,7 +7,8 @@ and warmup before another mixer sweep. The [fresh staged study](H2_STAGED.md)
 keeps the same control. [SLM-2 through SLM-5](../unicode/LOOKUP.md)
 cover the hosted path. The [paired test](SLM45_RESULTS.md) follows the
 [training review](SLM3_EVIDENCE.md). The [UC-9 replay](UC9_RESULTS.md) measured
-offline changes with fixed weights. Preserve both controls for Cyrillic.
+offline changes with fixed weights. The [Cyrillic replay](UC9_CYRILLIC.md)
+adds mixed-script controls. Preserve all three profiles for Armenian.
 
 ## H2-A0 · recall and decoder state
 

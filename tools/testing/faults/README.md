@@ -30,6 +30,10 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-lookup-fusion.json` | `training/tools/unicode/verify_unicode.py --group fusion` | SLM-3 masks, base offsets, ties, fanout, sum identity, independent parity and live revocation |
 | `training-lookup-envelope.json` | `training/tools/unicode/verify_unicode.py --group envelope` | SLM-4 input pins, candidate legality, ranking and typed BER replay |
 | `training-lookup-projection.json` | `training/tools/unicode/verify_unicode.py --group projection` | SLM-5 frozen head identity, runtime file inventory and model-free lookup |
+| `training-unicode-greek.json` | `verify_unicode.py --group greek` | Greek count, ordinal and tokenizer generation |
+| `training-unicode-documents.json` | `verify_unicode.py --group documents` | passage support, ambiguity, quoted terms, grants and byte spans |
+| `training-unicode-cyrillic.json` | `verify_unicode.py --group cyrillic` | block ordinal, gap, inherited mark, tokenizer pin and compatibility type |
+| `training-unicode-cyrillic-notices.json` | `verify_unicode.py --group cyrillic-notices` | literal script identity, negation and byte offsets |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |

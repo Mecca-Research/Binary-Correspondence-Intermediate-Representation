@@ -1,8 +1,8 @@
 # UC-9 Greek, frozen transfer and offline passage retrieval
 
-**Next slice — UC-9 Cyrillic.** Keep the two generations below and
-their reader fixed. Run the same questions plus Cyrillic and mixed-script
-controls. Four-layer GQA remains the separate recall baseline.
+[UC-9 Cyrillic](UC9_CYRILLIC.md) replays both generations below with
+the same reader and adds Cyrillic and mixed-script controls. Four-layer
+GQA remains the separate recall baseline.
 
 ## Admission and cost
 

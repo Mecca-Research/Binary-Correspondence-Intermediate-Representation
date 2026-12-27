@@ -19,8 +19,8 @@
 > **Foundation phase.** UC-8 supplies DER records and UAX #29 for SLM-1.
 > The [delivery tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
 > records [UC-9 Greek, paired transfer and natural passages](tools/slm/UC9_RESULTS.md).
-> The next script is **UC-9 Cyrillic**. Keep the UC-8b and Greek controls
-> frozen. Rebind verifiers, record features and query projections for
+> [UC-9 Cyrillic](tools/slm/UC9_CYRILLIC.md) adds six blocks. The next
+> script is **UC-9 Armenian**. Keep all three controls frozen. Rebind verifiers, record features and query projections for
 > each new generation. UC-10 and UC-11 still follow AIS-1–4.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
@@ -909,8 +909,15 @@ adds 517 assigned records from four Greek blocks. Its 75,052-byte manifest
 has 2,623 populated cells across 171 column pairs out of a 6,809-cell
 cross product. The [study](tools/slm/UC9_RESULTS.md) compares the frozen
 catalog and documents the Grek records in other blocks left for UC-11.
-Next admit the Cyrillic blocks and repeat the same drift checks. Measure
-the 4,096-record and 1 MiB DER limits before each subsequent stage.
+
+**Cyrillic complete.** The [Cyrillic profile](UNICODE_LANGREF.md#141-uc-9-cyrillic)
+adds 506 records, including two inherited marks. Its 87,648-byte
+manifest holds 2,940 populated cells of 8,140 possible in 171 joint
+tables. The [transfer study](tools/slm/UC9_CYRILLIC.md) preserves both
+earlier catalogs and repeats the frozen reader, mixed-script and
+source-span checks. With 3,308 rows in 428,074 DER bytes, the remaining
+capacity is 788 records and 620,502 bytes. Check both limits again for
+**UC-9 Armenian**, then Georgian. Keep each generation separately pinned.
 
 Greek/Cyrillic/Armenian/Georgian, then the right-to-left scripts (with
 `ArabicShaping.txt` and `BidiCharacterTest.txt` added to the pins), then the

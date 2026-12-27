@@ -154,6 +154,11 @@ def check(groups):
         ["Additional block", "Records"],
         [[name, str(n)] for name, n in records.GREEK_ADDITIONS.items()],
     )
+    table(
+        "14.1",
+        ["Additional block", "Records"],
+        [[name, str(n)] for name, n in records.CYRILLIC_ADDITIONS.items()],
+    )
     table("16", ["Group", "Witness"], [[name] for name in groups])
 
 
