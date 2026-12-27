@@ -6,8 +6,16 @@ the recall gate. Keep four-layer GQA as a reference and test clipping
 and warmup before another mixer sweep. The [fresh staged study](H2_STAGED.md)
 keeps the same control. [SLM-2 through SLM-5](../unicode/LOOKUP.md)
 cover the hosted path. The [paired test](SLM45_RESULTS.md) follows the
-[training review](SLM3_EVIDENCE.md). Next test offline evidence changes
-with fixed weights, then revisit transfer on UC-9 Greek.
+[training review](SLM3_EVIDENCE.md). The [UC-9 replay](UC9_RESULTS.md) measured
+offline changes with fixed weights. The [Cyrillic replay](UC9_CYRILLIC.md)
+adds mixed-script controls. [Armenian and Georgian](UC9_ARMENIAN_GEORGIAN.md)
+extend the comparison. Preserve all five profiles for UC-9 Hebrew.
+The [Armenian reader diagnostic](UC9_ARMENIAN_GEORGIAN.md#why-the-reader-abstained)
+isolated two abstentions on one place name. In the next reader study,
+vary overlap between subject and relation independently of relevance.
+Use fresh positive, reversed and near-match pairs and report reader
+abstention separately from the exact selector. Keep the current cutoff
+and learned inputs fixed for repertoire comparisons.
 
 ## H2-A0 · recall and decoder state
 

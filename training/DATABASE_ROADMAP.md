@@ -33,9 +33,17 @@ applies the same grants across shards and both fusion passes.
 [SLM-4](tools/unicode/LOOKUP.md#replay) replays DER against current grants.
 [SLM-5](tools/unicode/LOOKUP.md#projection) binds a frozen projection.
 The [offline trial](tools/slm/SLM67_RESULTS.md) closed the first
-capture, retrieval and transfer checks with UC-8b fixed. UC-9 Greek
-is next. Repeat the same cases against its own generation and compare
-authorized rows, byte citations and answer drift.
+capture, retrieval and transfer checks with UC-8b fixed. The
+[Greek replay and document study](tools/slm/UC9_RESULTS.md) preserves
+the archived reader and adds offline prose retrieval. A question can
+carry a quoted name or a qualifier. Different authorized passages
+satisfying the question require clarification even if only one reaches
+top-k. See the [passage contract](tools/unicode/LOOKUP.md#offline-passages).
+The [Cyrillic replay](tools/slm/UC9_CYRILLIC.md) adds two revisions of
+Russian and Ukrainian notices. [Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+add native punctuation, folded forms and literal lookalike tests on
+five frozen generations. Next, check Hebrew logical order and source
+spans separately from display reordering.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new
@@ -73,8 +81,8 @@ a page can change a future answer while leaving model weights fixed.
 The historical authentication boundary below still describes the repository
 reader. The new registry trusts its local administrator, caller identity,
 clock and filesystem. Enforce authenticated principals and isolation before
-offering it as a service. Physical erasure, remote fetching, RAG assembly
-and training remain separate work.
+offering it as a service. Physical erasure, remote fetching, open-ended generation
+and opt-in training remain separate work.
 
 ## From a block range to a replayable query
 

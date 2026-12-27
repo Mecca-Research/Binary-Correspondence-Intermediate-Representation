@@ -1,4 +1,4 @@
-"""Explicit native UC-8 backend. Keep the default training path dependency-free.
+"""Explicit native Unicode backend. Keep the default training path dependency-free.
 
 Pass an absolute path to a trusted locally built library and the independently
 pinned SHA-256 of its immutable table image. Loading code is never automatic.
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ...model import Module, Resource
 from ...registry_tool import RegistryInspector
-from . import unicode_breaks, unicode_tables
+from . import unicode_breaks, unicode_profiles, unicode_tables
 from .unicode_normalize import normalization_id
 
 U, L, P = c.c_uint32, c.c_size_t, c.c_void_p
@@ -109,7 +109,16 @@ def _scalar(cp):
 class NativeUnicode:
     """One profile per instance. The C view borrows its own immutable copy."""
 
-    def __init__(self, lib, image, digest, records=None, *, rid=1):
+    def __init__(
+        self,
+        lib,
+        image,
+        digest,
+        records=None,
+        *,
+        rid=1,
+        generation=unicode_tables.GENERATION_SHA256,
+    ):
         if (
             sys.byteorder != "little"
             or type(image) is not bytes
@@ -123,13 +132,16 @@ class NativeUnicode:
             or digest != hashlib.sha256(image).hexdigest()
         ):
             raise ValueError("native image digest mismatch")
+        spec = unicode_profiles.pinned(generation)
         if (
-            image[32:64].hex() != unicode_tables.GENERATION_SHA256
+            image[32:64].hex() != spec.generation
+            or image[96:128].hex() != spec.records
             or image[64:96].hex() != unicode_breaks.PINS_SHA256
         ):
             raise ValueError("stale native Unicode generation")
         if type(rid) is not int or not 1 <= rid < 2**32 - 1:
             raise ValueError("invalid Unicode RID")
+        self.generation = generation
         self.lib = lib
         self._image = (U * (len(image) // 4)).from_buffer_copy(image)
         self.view = View()

@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "cyrillic"
+  ],
+  "faults": [
+    {
+      "expects": "cyrillic",
+      "label": "shift the supplementary Cyrillic wire ordinal",
+      "new": "(8, 9, 63, 102, 125, 304)",
+      "old": "(8, 9, 63, 102, 125, 303)",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "cyrillic",
+      "label": "admit a gap as an assigned character",
+      "new": "\"Cyrillic Extended-C\": 12",
+      "old": "\"Cyrillic Extended-C\": 11",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "cyrillic",
+      "label": "replace inherited script by the block's script for U+0485",
+      "new": "script=\"Cyrl\" if point == 0x0485 else script,",
+      "old": "script=script,",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "cyrillic",
+      "label": "relabel the Cyrillic tokenizer with Greek generation",
+      "new": "+ GREEK.generation,",
+      "old": "+ self.spec.generation,",
+      "path": "training/tools/slm/record_profile.py"
+    },
+    {
+      "expects": "cyrillic",
+      "label": "map subscripts to superscripts in the wire projection",
+      "new": "der.DECOMPOSITIONS.index(\"Sup\" if r.decomposition_type == \"Sub\" else r.decomposition_type)",
+      "old": "der.DECOMPOSITIONS.index(r.decomposition_type)",
+      "path": "training/tools/unicode/wire.py"
+    }
+  ]
+}

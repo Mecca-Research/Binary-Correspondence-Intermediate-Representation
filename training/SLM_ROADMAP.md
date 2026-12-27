@@ -4,8 +4,12 @@
 > inputs. The [H2 recall results and next training step](tools/slm/H2_NEXT.md)
 > keep four-layer GQA as the control. [SLM-2 through SLM-5](tools/unicode/LOOKUP.md)
 > have hosted witnesses. [Offline transfer, SLM-6 and SLM-7](tools/slm/SLM67_RESULTS.md)
-> are complete for structured captures and tabular alignment. UC-9 Greek
-> is next. Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
+> are complete for structured captures and tabular alignment. [UC-9 Greek](tools/slm/UC9_RESULTS.md)
+> replays the same questions and checks prose retrieval.
+> [UC-9 Cyrillic](tools/slm/UC9_CYRILLIC.md) repeats both controls with new
+> Cyrillic and mixed-script cases. [Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+> add separate profiles and literal lookalike tests. UC-9 Hebrew is next.
+> Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
 > and the boundary between learned proposals and verification still apply.
@@ -826,7 +830,7 @@ invariance and plan drift. The [baseline](plans/baseline-v1.json) pins
 tripped the intended gate. The native database gate joins an actual
 embedding set to the catalog and checks masked Q15 parity. Use the
 [joint tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-for the closed offline RAG trial and the UC-9 Greek handoff.
+for the completed [Greek transfer](tools/slm/UC9_RESULTS.md) and [Cyrillic transfer](tools/slm/UC9_CYRILLIC.md).
 
 ### SLM-3 — exact fusion: shards, cascade, sum
 

@@ -47,8 +47,14 @@ from bcir.hosted.training.unicode_idna import (
 from db import analytics, engine, relational, retrieval
 from slm import prealign_data
 from unicode import (
+    armenian_georgian_checks,
+    armenian_georgian_notices,
+    cyrillic_checks,
+    cyrillic_notices,
+    document_checks,
     envelope_checks,
     fusion_checks,
+    greek_checks,
     lookup_checks,
     projection_checks,
     rag_checks,
@@ -1139,7 +1145,7 @@ def _host_ucd():
     return unicodedata
 
 
-def check_differential(rows):
+def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
     host = tuple(map(int, unicodedata.unidata_version.split(".")[:2]))
@@ -1151,7 +1157,14 @@ def check_differential(rows):
     if host < (16, 0):
         expected[0x019B, "upper"] = expected[0x019B, "title"] = ("\ua7dc", "\u019b")
 
-    tags = {"Com": "compat", "Font": "font", "Fra": "fraction", "Nb": "noBreak", "Sup": "super"}
+    tags = {
+        "Com": "compat",
+        "Font": "font",
+        "Fra": "fraction",
+        "Nb": "noBreak",
+        "Sup": "super",
+        "Sub": "sub",
+    }
     compared = normalized = 0
     differences = {}
     for row in rows:
@@ -1196,8 +1209,15 @@ def check_differential(rows):
         ):
             if pinned != actual:
                 differences[row.code_point, field] = (pinned, actual)
-    require(compared == (2285 if host >= (17, 0) else 2284), f"host coverage drift: {compared}")
-    require(normalized == 2532, f"normalization coverage drift: {normalized}")
+    # Two case partners were assigned in 16.0. Extended-D added 63
+    # characters in 15.0, including 62 compatibility decompositions.
+    if cyrillic and host < (16, 0):
+        count -= 2
+    if cyrillic and host < (15, 0):
+        count -= 63
+        decompositions -= 124
+    require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
+    require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
         differences == expected, f"UCD {host} differences: {differences!a}, expected {expected!a}"
     )
@@ -2201,7 +2221,7 @@ def check_collate(directory: Path):
     )
 
 
-def check_uca_order(db, rows, engine):
+def check_uca_order(db, rows, engine, *, primaries=1265, ignorables=184):
     """Compare actual ORDER BY groups with full L1 keys, including every pair across ties."""
     selection = relational.resolve_selection(db, [])
     ordered = relational.ordered_rows(db, selection, "uca_primary", False)
@@ -2232,7 +2252,7 @@ def check_uca_order(db, rows, engine):
         require(previous <= min(values), "uca_primary inverts a level-1 key")
         previous = max(values)
     require(
-        len(groups) == 1265 and len(groups[0]) == 184 and len(set(groups[0x23EC])) > 1,
+        len(groups) == primaries and len(groups[0]) == ignorables and len(set(groups[0x23EC])) > 1,
         "lost primary ties",
     )
     print(
@@ -2945,6 +2965,19 @@ CHECKS = {
     "offline-rag": rag_checks.check,
     "reasoning": verified_search.check,
     "prealign": prealign_data.check,
+    "greek": partial(greek_checks.check, differential=check_differential, order=check_uca_order),
+    "cyrillic": partial(
+        cyrillic_checks.check, differential=check_differential, order=check_uca_order
+    ),
+    "cyrillic-notices": cyrillic_notices.check,
+    "armenian": partial(
+        armenian_georgian_checks.armenian, differential=check_differential, order=check_uca_order
+    ),
+    "georgian": partial(
+        armenian_georgian_checks.georgian, differential=check_differential, order=check_uca_order
+    ),
+    "armenian-georgian-notices": armenian_georgian_notices.check,
+    "documents": document_checks.check,
     "langref": check_langref,
 }
 
