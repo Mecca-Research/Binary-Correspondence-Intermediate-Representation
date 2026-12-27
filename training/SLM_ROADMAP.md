@@ -3,8 +3,9 @@
 > **2026-12-26 · SLM-1–13 roadmap.** Two UC-8b studies tested feature
 > inputs. The [H2 recall results and next training step](tools/slm/H2_NEXT.md)
 > keep four-layer GQA as the control. [SLM-2 through SLM-5](tools/unicode/LOOKUP.md)
-> have hosted witnesses. The [paired results](tools/slm/SLM45_RESULTS.md)
-> inform the next offline RAG trial and UC-9 Greek checkpoint.
+> have hosted witnesses. [Offline transfer, SLM-6 and SLM-7](tools/slm/SLM67_RESULTS.md)
+> are complete for structured captures and tabular alignment. UC-9 Greek
+> is next. Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI
 > and the boundary between learned proposals and verification still apply.
@@ -825,7 +826,7 @@ invariance and plan drift. The [baseline](plans/baseline-v1.json) pins
 tripped the intended gate. The native database gate joins an actual
 embedding set to the catalog and checks masked Q15 parity. Use the
 [joint tracker](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
-for the offline RAG trial and UC-9.
+for the closed offline RAG trial and the UC-9 Greek handoff.
 
 ### SLM-3 — exact fusion: shards, cascade, sum
 
@@ -884,6 +885,7 @@ in a fixture copy — the import witness fires. *Depends on:* SLM-2.
 
 ### SLM-6 — engines as `verify` callbacks in bounded reasoning search
 
+**Complete.** [Verified search](tools/unicode/verified_search.py) uses
 `collate / security / idna` closures built from a loaded generation and passed
 as `verify` to `bounded_reasoning_search`; a fixture `propose`.
 
@@ -897,6 +899,11 @@ from the host's `unicodedata` is refused. *RED:* replace the engine call with
 UC-5, UC-6.
 
 ### SLM-7 — tabular pre-alignment: feature embeddings, the router, the stage
+
+**Complete on UC-8b.** The [paired screen](tools/slm/SLM67_RESULTS.md)
+retains direct true features. A [hosted adapter](../bcir/hosted/training/prealign.py)
+checks the tokenizer, generation and row digest. The [experiment](tools/slm/prealign.py)
+trains the router first and checks exact midpoint resume.
 
 `FeatureEmbedding` in the laboratory model (learned tables per categorical
 column; the frozen ±1 code for `uca_primary`); the tabular router as

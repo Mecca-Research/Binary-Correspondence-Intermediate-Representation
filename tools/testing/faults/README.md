@@ -30,6 +30,10 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-lookup-fusion.json` | `training/tools/unicode/verify_unicode.py --group fusion` | SLM-3 masks, base offsets, ties, fanout, sum identity, independent parity and live revocation |
 | `training-lookup-envelope.json` | `training/tools/unicode/verify_unicode.py --group envelope` | SLM-4 input pins, candidate legality, ranking and typed BER replay |
 | `training-lookup-projection.json` | `training/tools/unicode/verify_unicode.py --group projection` | SLM-5 frozen head identity, runtime file inventory and model-free lookup |
+| `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
+| `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
+| `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |
+| `training-slm-router.json` | `verify_ml_components.py --require-torch` | self-labeled router |
 | `training-slm.json` | `training/tools/unicode/verify_unicode.py --group slm-1` | scalar alignment, normalization spans, receipt checks and feature reduction |
 | `training-langref.json` | `training/tools/verify_langref.py` | the document drifting from the code, and the code from the document |
 | `database-sources.json` | `training/tools/verify_database.py --sources-only` | source identity, expiry, revocation, receipt integrity, admission and the next build |

@@ -174,8 +174,11 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | SLM-3 | complete | [Exact Q15 merge, cascade and sum](../training/tools/unicode/LOOKUP.md#exact-shard-fusion) agree with exhaustive rankings in 2,688 small cases and 68 boundary cases. Nine injected defects caught. |
 | SLM-4 | complete | [LookupEnvelope](../training/tools/unicode/LOOKUP.md#replay) binds inputs, every verdict, prices, scans and ranked answers. Replay normalizes BER and rejects substitution and revocation across two roots. |
 | SLM-5 | complete | [Frozen projection](../training/tools/unicode/LOOKUP.md#projection) checks the policy and head pins, scalar Q15 agreement, reference ranking, native builds and placement. [Paired measurements](../training/tools/slm/SLM45_RESULTS.md) inform the next trial. |
-| Initial offline RAG | next | Cite byte spans from a file, a download and a saved web snapshot. Change a fact at fixed weights. Test wrong subjects, wrong relations, denial, freshness and abstention. |
-| UC-9 Greek | queued | Open a separate generation. Check segmentation, normalization, joins, cross-script confusables and retrieval drift against frozen Latin. |
+| Initial offline RAG | complete | [Capture and replay](../training/tools/unicode/offline_rag.py) checks exact byte citations, current authority, conflicts and abstention across three source kinds. |
+| Retrieval quality and transfer | complete | [Frozen UC-8b trial](../training/tools/slm/SLM67_RESULTS.md) compares four retrieval methods and eight controls. Structured and hybrid switched 16/16 per script. No releases on 160 denied probes. |
+| SLM-6 | complete | [Verified search](../training/tools/unicode/verified_search.py) tests collation, identifier and domain policies with reversed scores and bounded work. |
+| SLM-7 | complete | [Paired pre-alignment](../training/tools/slm/SLM67_RESULTS.md) uses disjoint scalar splits, pinned labels and 18 exact resumes. Keep the direct true-feature control. |
+| UC-9 Greek | next | Open a separate generation. Check segmentation, normalization, joins, cross-script confusables and retrieval drift against frozen Latin. |
 | UC-9 remaining scripts | queued | Split the next script into a named build. Repeat the drift checks before each expansion. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
@@ -195,19 +198,15 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Run the initial offline RAG trial next.** SLM-5 moved ahead of this trial
-because a frozen projection needs only the existing generation. The
-[paired tests](../training/tools/slm/SLM45_RESULTS.md) separate memory,
-recall, copying distance, prediction quality and kernel selection. None
-measures whether a model follows changed evidence.
-
-Keep UC-8b and model weights fixed for that test. Compare no evidence,
-length-matched shuffled rows, wrong subject, wrong relation, exact and
-verified retrieval. Require zero unauthorized releases. Report raw and
-verified fact switches separately. Then repeat on UC-9 Greek with fresh
-generation and head pins. Review the first script's drift before SLM-6
-verification callbacks and deeper training. This checkpoint is a proposed
-scheduling decision, not a dependency on Han or the full repertoire.
+**Build UC-9 Greek next in a separate generation.** Keep the Latin
+control and reuse the [offline study](../training/tools/slm/SLM67_RESULTS.md)
+questions, archived captures, fixed reader weights and negative controls.
+The existing Greek results measure normalization, retrieval and source
+bytes. Rebuild record features and rebind each projection to the new
+generation before measuring drift in segmentation, joins, collation,
+confusables, answers and permissions. Require zero unauthorized releases.
+Check the first script before expanding the repertoire or training a deeper
+decoder. Keep SLM-7b optional and retain the four-layer GQA recall baseline.
 
 The [staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
 characters. Keep four-layer GQA as the recall baseline. No fresh
@@ -230,7 +229,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker schedules
-the offline retrieval trial before expanding the repertoire. Driver work
+a new Greek generation after the completed offline trial. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

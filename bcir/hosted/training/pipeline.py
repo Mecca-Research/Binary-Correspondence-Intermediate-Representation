@@ -25,9 +25,10 @@ _PIPELINE_STAGES = frozenset(
         "embedding",
         "evaluate",
         "export",
+        "prealign",
     }
 )
-_TRAINED = frozenset({"pretrain", "sft", "dpo", "ppo", "reasoning", "embedding"})
+_TRAINED = frozenset({"prealign", "pretrain", "sft", "dpo", "ppo", "reasoning", "embedding"})
 
 
 @dataclass(frozen=True)
@@ -91,8 +92,10 @@ class TrainingPipelineLedger:
             valid = not parents
         elif stage == "tokenizer":
             valid = parents == ["data"]
-        elif stage == "pretrain":
+        elif stage == "prealign":
             valid = parents == ["tokenizer"]
+        elif stage == "pretrain":
+            valid = parents in (["tokenizer"], ["prealign"])
         elif stage == "sft":
             valid = parents == ["pretrain"]
         elif stage == "reward":

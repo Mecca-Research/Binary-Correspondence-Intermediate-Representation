@@ -1136,4 +1136,7 @@ boundaries for output tokens. Use the study only with trusted inputs.
 | fusion | SLM-3 unsharded reference, native Q15 shard merge, two-stage cascade, integer sum, local masks, cross-boundary ties and live revocation |
 | envelope | SLM-4 canonical DER, typed BER normalization, C/Python structural parity, candidate replay across roots and fresh source checks |
 | projection | SLM-5 frozen BCIRQ8, scalar Q15 parity, independent builds, runtime and framework boundaries |
+| offline-rag | Snapshot-backed file, download and link citations with fresh DER replay, denial and abstention |
+| reasoning | SLM-6 generation-bound IDNA, collation and security decisions ignore score permutations and enforce budgets |
+| prealign | SLM-7 full UCA distances, fixed primary bits and table-derived targets on disjoint scalar splits |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

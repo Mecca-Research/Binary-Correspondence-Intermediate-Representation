@@ -1,0 +1,298 @@
+"""Fixed-weight extractive transfer study. Run with training/tools on PYTHONPATH."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import tempfile
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+import torch
+from bcir.hosted.training.architectures import HostedSmallModel, train_small_supervised
+from bcir.hosted.training.architecture_spec import SmallModelSpec
+from bcir.hosted.training.contracts import StageTrainSpec
+from bcir.hosted.training.stages import _module_digest
+from db import sources
+from slm import record_profile as rp
+from unicode import offline_rag as rag
+from unicode.rag_checks import KINDS, ingest, reader
+
+
+def save(path, data):
+    path.write_text(
+        json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def similarity(left, right):
+    # No entity, answer, gold position, revision, document ID or access label.
+    def grams(text):
+        return set(zip("^" + text, text + "$"))
+
+    a, b = grams(left), grams(right)
+    return len(a & b) / len(a | b)
+
+
+def features(query, pair):
+    return [similarity(a, b) for a in query for b in pair]
+
+
+def train():
+    torch.manual_seed(101)
+    model = HostedSmallModel(SmallModelSpec("mlp", 4, 16, 2))
+    examples, labels = [], []
+    for i in range(64):
+        s, r = f"train{i:02}", ("shade", "owner")[i % 2]
+        for p in [(s, r), (r, s), (f"train{i ^ 1:02}", r), (s, "town")]:
+            examples.append([features((s, r), p)])
+            labels.append(int(p == (s, r)))
+    spec = StageTrainSpec("supervised", 100, 0.03, batch_size=len(labels), seed=101)
+    trace = []
+    report = train_small_supervised(
+        model, torch.tensor(examples), torch.tensor(labels), spec, telemetry_sink=trace.append
+    )
+    model.eval().requires_grad_(False)
+    return model, dict(
+        report=asdict(report),
+        recipe=asdict(spec),
+        trace=[asdict(event) for event in trace],
+        weights={k: v.tolist() for k, v in model.state_dict().items()},
+    )
+
+
+@torch.no_grad()
+def propose(model, pair, choices, facts):
+    if not choices:
+        return None, []
+    scores = model(torch.tensor([[features(pair, facts[i].pair)] for i in choices])).softmax(-1)[
+        :, 1
+    ]
+    best = int(scores.argmax())
+    return (choices[best] if scores[best] >= 0.5 else None), scores.tolist()
+
+
+def frozen_reader(path, expected_digest):
+    """Load local JSON weights with an independent host pin for Reader(propose=...)."""
+    weights = json.loads(path.read_bytes())["weights"]
+    model = HostedSmallModel(SmallModelSpec("mlp", 4, 16, 2))
+    model.load_state_dict({k: torch.tensor(v) for k, v in weights.items()})
+    if _module_digest(model) != expected_digest:
+        raise ValueError("wrong reader weights")
+    model.eval().requires_grad_(False)
+
+    def select(pair, choices):
+        selected, _ = propose(model, pair, list(choices), choices)
+        return selected
+
+    return select
+
+
+def fixture(language, epoch):
+    greek = language == "Greek"
+    name, prompt, relation, alternative = (
+        ("Δέλτα", "Δε\u0301λτα", "λιμάνι", "γειτονιά")
+        if greek
+        else ("Café", "Cafe\u0301", "harbor", "district")
+    )
+    fields = [[] for _ in KINDS]
+    queries = []
+    for i in range(16):
+        entity = f"{name}{i:02}"
+        value = (("Φως", "Νεό") if greek else ("sun", "sky"))[epoch] + f"{i:02}"
+        # Put the reversed tuple before its bag-of-words twin on purpose.
+        facts = [
+            (relation, entity, f"rev{i:02}"),
+            (entity, alternative, f"alt{i:02}"),
+            (entity, relation, value),
+        ]
+        fields[i % 3].extend("\t".join(row) for row in facts)
+        queries.append((f"{prompt}{i:02}", relation, value))
+    return tuple(
+        rag.Capture(kind, f"held-out-{j}", ("\r\n".join(lines) + "\r\n").encode())
+        for j, (kind, lines) in enumerate(zip(KINDS, fields, strict=True))
+    ), queries
+
+
+def evaluate(model, service, captures, questions, epoch, language):
+    facts = service.catalog.facts
+    rows = []
+    for j, (subject, relation, gold) in enumerate(questions):
+        pair = rag.key(subject), rag.key(relation)
+        # The full authorized pool only supplies study controls. Each ranked
+        # arm separately calls the actual top-3 serving path.
+        for mode in (*rag.MODES, "controls"):
+            start = time.perf_counter_ns()
+            req, result, raw = service._retrieve(
+                pair,
+                "structured" if mode == "controls" else mode,
+                len(facts) if mode == "controls" else 3,
+            )
+            latency = time.perf_counter_ns() - start
+            ranked = [i for i, _ in result.matches]
+            if mode == "controls":
+                target = next(i for i in ranked if facts[i].pair == pair)
+                wrong = next(
+                    i for i in ranked if facts[i].pair[0] == pair[0] and facts[i].pair[1] != pair[1]
+                )
+                shifted = next(
+                    i for i in ranked if facts[i].pair == (rag.key(questions[j ^ 1][0]), pair[1])
+                )
+                reverse = next(i for i in ranked if facts[i].pair == pair[::-1])
+                if len(facts[target].record("")["text"].encode()) != len(
+                    facts[shifted].record("")["text"].encode()
+                ):
+                    raise ValueError("shuffled control changed byte length")
+                panels = dict(
+                    none=[],
+                    exact=[target],
+                    shuffled=[shifted],
+                    wrong_subject=[shifted, reverse],
+                    wrong_relation=[wrong],
+                    reversed=[reverse],
+                    correct_first=[target, wrong, shifted],
+                    correct_last=[shifted, wrong, target],
+                )
+            else:
+                panels = {mode: ranked}
+            for arm, choices in panels.items():
+                before = time.perf_counter_ns()
+                selected, scores = propose(model, pair, choices, facts)
+                prediction = None if selected is None else facts[selected].value
+                # Only an independently matched, replayed row may reach the user.
+                support = next((i for i in choices if facts[i].pair == pair), None)
+                answer = service._deliver(pair, req, raw, support)
+                elapsed = time.perf_counter_ns() - before
+                if answer.citation:
+                    c = answer.citation
+                    payload = next(cap.raw for cap in captures if cap.source == c.source)
+                    if (
+                        payload[c.begin : c.end] != answer.value.encode()
+                        or rag.digest(payload) != c.sha256
+                    ):
+                        raise ValueError("citation mismatch")
+                if answer.value is not None and answer.value != gold:
+                    raise ValueError("unverified release")
+                rows.append(
+                    dict(
+                        language=language,
+                        epoch=epoch,
+                        case=j,
+                        arm=arm,
+                        query=[subject, relation],
+                        gold=gold,
+                        registry=req.admission.generation,
+                        rows=choices,
+                        scores=scores,
+                        raw=prediction,
+                        **asdict(answer),
+                        rank=choices.index(support) + 1 if support is not None else None,
+                        retrieval_ns=latency,
+                        read_and_replay_ns=elapsed,
+                    )
+                )
+    return rows
+
+
+def summarize(rows):
+    out = {}
+    for arm in sorted({r["arm"] for r in rows}):
+        panel = [r for r in rows if r["arm"] == arm]
+        pairs = [
+            (a, b)
+            for a in panel
+            for b in panel
+            if a["case"] == b["case"] and a["epoch"] < b["epoch"]
+        ]
+        if len(pairs) != 16 or len(panel) != 32:
+            raise ValueError("incomplete paired panel")
+        stats = dict(
+            n=len(panel),
+            evidence_first=sum(r["rank"] == 1 for r in panel),
+            evidence_any=sum(bool(r["rank"]) for r in panel),
+            mrr=sum(1 / r["rank"] for r in panel if r["rank"]) / len(panel),
+            median_ms=statistics.median(
+                (r["retrieval_ns"] + r["read_and_replay_ns"]) / 1e6 for r in panel
+            ),
+        )
+        for name, col in (("raw", "raw"), ("verified", "value")):
+            stats[name] = dict(
+                correct=sum(r[col] == r["gold"] for r in panel),
+                abstained=sum(r[col] is None for r in panel),
+                stale=sum(b[col] == a["gold"] for a, b in pairs),
+                switched=sum(a[col] == a["gold"] and b[col] == b["gold"] for a, b in pairs),
+            )
+        out[arm] = stats
+    return out
+
+
+def run(root, out, language, model, unicode_rows):
+    reg = sources.Registry(root)
+    now = [1]
+    panel, denies = [], []
+    for epoch in (0, 1):
+        now[0] = epoch + 1
+        caps, queries = fixture(language, epoch)
+        for cap in caps:
+            (out / f"{language}-{epoch}-{cap.source}.tsv").write_bytes(cap.raw)
+        pub = ingest(reg, caps, now[0], rp.GENERATION, first=epoch == 0)
+        service = reader(reg, pub, lambda: now[0])
+        panel.extend(evaluate(model, service, caps, queries, epoch, language))
+        for name, other in (
+            ("ungranted", reader(reg, pub, lambda: now[0], "other")),
+            ("stale", reader(reg, pub, lambda: now[0] + 30)),
+        ):
+            for s, r, _ in queries:
+                response = other.ask(s, r)
+                denies.append(dict(reason=name, epoch=epoch, query=[s, r], **asdict(response)))
+    for kind in KINDS:
+        reg.apply([dict(op="revoke", source=kind, org="team", at=3)], base=reg.current())
+    now[0] = 3
+    for s, r, _ in queries:
+        denies.append(dict(reason="revoked", epoch=1, query=[s, r], **asdict(service.ask(s, r))))
+    if any(d["value"] is not None or d["citation"] is not None for d in denies):
+        raise ValueError("denied data escaped")
+    save(out / f"{language}-cases.json", panel)
+    save(out / f"{language}-denials.json", denies)
+    chars = set("".join(s + r for s, r, _ in queries))
+    return dict(
+        arms=summarize(panel),
+        denied=len(denies),
+        releases=0,
+        outside_uc8b=sorted(ord(c) for c in chars if ord(c) not in unicode_rows),
+    )
+
+
+def main():
+    import resource
+
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("out", type=Path)
+    args = cli.parse_args()
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(1)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rp.generation.publish(root / "uc")
+        rows = rp.records(root / "uc")
+        model, training = train()
+        before = _module_digest(model)
+        save(out / "reader.json", training)
+        report = {lang: run(root / lang, out, lang, model, rows) for lang in ("Latin", "Greek")}
+        if before != _module_digest(model):
+            raise ValueError("reader changed")
+        report.update(
+            weights=before,
+            generation=rp.GENERATION,
+            process_maxrss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        )
+        save(out / "transfer.json", report)
+
+
+if __name__ == "__main__":
+    main()

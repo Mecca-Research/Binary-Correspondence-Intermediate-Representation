@@ -45,7 +45,15 @@ from bcir.hosted.training.unicode_idna import (
     punycode_encode,
 )
 from db import analytics, engine, relational, retrieval
-from unicode import envelope_checks, fusion_checks, lookup_checks, projection_checks
+from slm import prealign_data
+from unicode import (
+    envelope_checks,
+    fusion_checks,
+    lookup_checks,
+    projection_checks,
+    rag_checks,
+    verified_search,
+)
 
 catalog = blocks.catalog
 
@@ -2934,6 +2942,9 @@ CHECKS = {
     "fusion": fusion_checks.fusion,
     "envelope": envelope_checks.envelope,
     "projection": projection_checks.projection,
+    "offline-rag": rag_checks.check,
+    "reasoning": verified_search.check,
+    "prealign": prealign_data.check,
     "langref": check_langref,
 }
 

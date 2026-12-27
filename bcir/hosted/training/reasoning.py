@@ -83,6 +83,14 @@ class SearchResult:
     exhausted: bool
 
 
+class NoCandidateWithinBudget(RuntimeError):
+    """No verifier ran. Preserve the number of distinct proposals actually refused."""
+
+    def __init__(self, rejected_by_budget: int):
+        super().__init__("reasoning search produced no candidate within budget")
+        self.rejected_by_budget = rejected_by_budget
+
+
 def bounded_reasoning_search(
     prompt_ids,
     budget: SearchBudget,
@@ -115,7 +123,7 @@ def bounded_reasoning_search(
                 or total + candidate.token_count > budget.max_total_tokens
             ):
                 rejected += 1
-                exhausted = total + candidate.token_count > budget.max_total_tokens
+                exhausted = exhausted or total + candidate.token_count > budget.max_total_tokens
                 continue
             total += candidate.token_count
             verdict = verify(prompt, candidate)
@@ -126,7 +134,7 @@ def bounded_reasoning_search(
         if exhausted:
             break
     if not scored:
-        raise RuntimeError("reasoning search produced no candidate within budget")
+        raise NoCandidateWithinBudget(rejected)
     # Accepted candidates always outrank rejected ones; then score, shorter work, and
     # content digest provide a stable replay tie-break.
     candidate, verdict = min(

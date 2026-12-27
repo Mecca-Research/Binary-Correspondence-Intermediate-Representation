@@ -1,0 +1,16 @@
+{
+  "command": [
+    "@python",
+    "training/tools/verify_ml_components.py",
+    "--require-torch"
+  ],
+  "faults": [
+    {
+      "label": "reject labels derived from initial router predictions",
+      "old": "labels = train[1]",
+      "new": "labels = model(x).detach().argmax(-1)",
+      "path": "training/tools/slm/prealign.py",
+      "expects": "prealign"
+    }
+  ]
+}
