@@ -9,7 +9,8 @@ cover the hosted path. The [paired test](SLM45_RESULTS.md) follows the
 [training review](SLM3_EVIDENCE.md). The [UC-9 replay](UC9_RESULTS.md) measured
 offline changes with fixed weights. The [Cyrillic replay](UC9_CYRILLIC.md)
 adds mixed-script controls. [Armenian and Georgian](UC9_ARMENIAN_GEORGIAN.md)
-extend the comparison. Preserve all five profiles for UC-9 Hebrew.
+extend the comparison. [Hebrew and Arabic](UC9_HEBREW_ARABIC.md) add
+two more. Preserve all seven profiles for UC-9 Syriac.
 The [Armenian reader diagnostic](UC9_ARMENIAN_GEORGIAN.md#why-the-reader-abstained)
 isolated two abstentions on one place name. In the next reader study,
 vary overlap between subject and relation independently of relevance.

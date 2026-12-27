@@ -28,6 +28,8 @@ from bcir.hosted.training.unicode_profiles import (
     CYRILLIC,
     ARMENIAN,
     GEORGIAN,
+    HEBREW,
+    ARABIC,
     REPERTOIRES,
     pinned,
 )  # noqa: E402
@@ -46,7 +48,11 @@ def records(root, digest=GENERATION):
     snap = generation.open_generation(root, key, expected_digest=digest)
     if snap.profile != spec.profile or snap.records_sha256 != spec.records:
         raise ValueError("stale Unicode generation")
-    data = der.load_records(root / key / "data/records.der", records_sha256=spec.records)
+    data = der.load_records(
+        root / key / "data/records.der",
+        records_sha256=spec.records,
+        paged=spec.count > der.MAX_RECORDS,
+    )
     rows = {v["codePoint"]: wire.row_of(v) for v in data}
     if len(rows) != spec.count:
         raise ValueError("incomplete record set")

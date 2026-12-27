@@ -137,7 +137,7 @@ def records(e, source, raw):
     )
     refuses(e.canonical_records, nested)
     check(e.canonical_records(nested, allow_ber=True) == raw, "nested BER")
-    values = wire.der.decode_records(raw)
+    values = wire.der.decode_catalog(raw, paged=len(source.characters) > wire.der.MAX_RECORDS)
     check(
         len(values) == e._count.value == nt.unicode_profiles.pinned(e.generation).count,
         "catalog extent",

@@ -57,6 +57,19 @@ ARMENIAN_PROFILE = "latin-greek-cyrillic-armenian-v1"
 ARMENIAN_ADDITIONS = {"Armenian": 91}
 GEORGIAN_PROFILE = "latin-greek-cyrillic-armenian-georgian-v1"
 GEORGIAN_ADDITIONS = {"Georgian": 88, "Georgian Extended": 46, "Georgian Supplement": 40}
+HEBREW_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-v1"
+HEBREW_ADDITIONS = {"Hebrew": 88}
+ARABIC_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-v1"
+ARABIC_ADDITIONS = {
+    "Arabic": 256,
+    "Arabic Supplement": 48,
+    "Arabic Extended-B": 43,
+    "Arabic Extended-A": 96,
+    "Arabic Presentation Forms-A": 656,
+    "Arabic Presentation Forms-B": 141,
+    "Arabic Extended-C": 21,
+    "Arabic Mathematical Alphabetic Symbols": 143,
+}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -65,6 +78,8 @@ BLOCKS.update(zip((7, 71, 167, 294), GREEK_ADDITIONS, strict=True))
 BLOCKS.update(zip((8, 9, 63, 102, 125, 303), CYRILLIC_ADDITIONS, strict=True))
 BLOCKS.update(zip((10,), ARMENIAN_ADDITIONS, strict=True))
 BLOCKS.update(zip((36, 64, 99), GEORGIAN_ADDITIONS, strict=True))
+BLOCKS.update(zip((11,), HEBREW_ADDITIONS, strict=True))
+BLOCKS.update(zip((12, 14, 20, 21, 155, 161, 212, 315), ARABIC_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -76,12 +91,16 @@ GREEK_BLOCKS = _ordered(LATIN_BLOCKS | GREEK_ADDITIONS)
 CYRILLIC_BLOCKS = _ordered(GREEK_BLOCKS | CYRILLIC_ADDITIONS)
 ARMENIAN_BLOCKS = _ordered(CYRILLIC_BLOCKS | ARMENIAN_ADDITIONS)
 GEORGIAN_BLOCKS = _ordered(ARMENIAN_BLOCKS | GEORGIAN_ADDITIONS)
+HEBREW_BLOCKS = _ordered(GEORGIAN_BLOCKS | HEBREW_ADDITIONS)
+ARABIC_BLOCKS = _ordered(HEBREW_BLOCKS | ARABIC_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
     CYRILLIC_PROFILE: CYRILLIC_BLOCKS,
     ARMENIAN_PROFILE: ARMENIAN_BLOCKS,
     GEORGIAN_PROFILE: GEORGIAN_BLOCKS,
+    HEBREW_PROFILE: HEBREW_BLOCKS,
+    ARABIC_PROFILE: ARABIC_BLOCKS,
 }
 
 

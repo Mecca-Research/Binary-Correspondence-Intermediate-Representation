@@ -49,6 +49,9 @@ from slm import prealign_data
 from unicode import (
     armenian_georgian_checks,
     armenian_georgian_notices,
+    bidi_checks,
+    hebrew_arabic_checks,
+    hebrew_arabic_notices,
     cyrillic_checks,
     cyrillic_notices,
     document_checks,
@@ -1145,7 +1148,7 @@ def _host_ucd():
     return unicodedata
 
 
-def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False):
+def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False, arabic=False):
     """Compare the host's single-character answers, never use them to fill a record."""
     unicodedata = _host_ucd()
     host = tuple(map(int, unicodedata.unidata_version.split(".")[:2]))
@@ -1159,6 +1162,10 @@ def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False)
 
     tags = {
         "Com": "compat",
+        "Iso": "isolated",
+        "Init": "initial",
+        "Med": "medial",
+        "Fin": "final",
         "Font": "font",
         "Fra": "fraction",
         "Nb": "noBreak",
@@ -1216,6 +1223,11 @@ def check_differential(rows, *, count=2285, decompositions=2532, cyrillic=False)
     if cyrillic and host < (15, 0):
         count -= 63
         decompositions -= 124
+    if arabic:
+        # Arabic Extended-C and newly assigned presentation forms, with no decompositions.
+        for version, additions in ((15, 3), (16, 5), (17, 40)):
+            if host < (version, 0):
+                count -= additions
     require(compared == count - int(host < (17, 0)), f"host coverage drift: {compared}")
     require(normalized == decompositions, f"normalization coverage drift: {normalized}")
     require(
@@ -2977,6 +2989,14 @@ CHECKS = {
         armenian_georgian_checks.georgian, differential=check_differential, order=check_uca_order
     ),
     "armenian-georgian-notices": armenian_georgian_notices.check,
+    "bidi": bidi_checks.check,
+    "hebrew": partial(
+        hebrew_arabic_checks.hebrew, differential=check_differential, order=check_uca_order
+    ),
+    "arabic": partial(
+        hebrew_arabic_checks.arabic, differential=check_differential, order=check_uca_order
+    ),
+    "hebrew-arabic-notices": hebrew_arabic_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

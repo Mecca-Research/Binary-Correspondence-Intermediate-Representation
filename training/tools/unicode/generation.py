@@ -30,7 +30,7 @@ PROFILES = {
     "latin-v2": (fetch.COLLATION_PROFILES, schema_unicode.COLLATION_TABLE),
     "latin-v3": (fetch.SECURITY_PROFILES, schema_unicode.SECURITY_TABLE),
     "latin-v4": (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE),
-    **{p: (fetch.LATIN_PROFILES, schema_unicode.UNICODE_TABLE) for p in records.REPERTOIRES},
+    **{p: (fetch.sources_for(p), schema_unicode.UNICODE_TABLE) for p in records.REPERTOIRES},
 }
 DEFAULT_ROOT = Path("build/training/unicode/generations")
 SIDECARS = {
@@ -174,7 +174,7 @@ def _load(data: Path, digest: str) -> tuple[str, catalog.Catalog, str | None, st
             raw = stream.read(wire.der.MAX_BYTES + 1)
         records_sha256 = hashlib.sha256(raw).hexdigest()
         expected["records_sha256"] = records_sha256
-        if wire.projected_digest(raw) != rows.hexdigest():
+        if wire.projected_digest(raw, db.rows_total > wire.der.MAX_RECORDS) != rows.hexdigest():
             raise ValueError("Unicode DER and JSONL records disagree")
     if receipt != expected:
         raise ValueError("mismatched character receipt")
@@ -256,7 +256,7 @@ def _publish(root: Path, source: fetch.CharacterInput) -> Snapshot:
         catalog._publish(data, wire.FILE, raw)
         db = build_unicode.open_characters(data, receipt)
         (data / "pins").mkdir()
-        for name, raw in zip(fetch.LATIN_PROFILES, source.manifests, strict=True):
+        for name, raw in zip(fetch.sources_for(source.profile), source.manifests, strict=True):
             catalog._publish(data / "pins", f"{name}.json", raw)
         profile = _profile(b"".join(source.manifests), db, source.profile)
         _write(data / "profile.json", profile)

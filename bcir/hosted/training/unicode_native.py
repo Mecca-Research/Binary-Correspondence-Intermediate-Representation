@@ -154,7 +154,7 @@ class NativeUnicode:
         self.digest = digest
         self._records = records
         self._count = L()
-        self._index = (Record * 4096)()
+        self._index = (Record * spec.count)()
         self._bindings = []
         for i, (name, payload) in enumerate((("uc_tables", image), ("uc_records", records))):
             if payload is None:
@@ -172,6 +172,8 @@ class NativeUnicode:
                         c.byref(self._count),
                     )
                 )
+                if self._count.value != spec.count:
+                    raise ValueError("incomplete native Unicode index")
             # Full digests govern admission. R11 generations invalidate an
             # existing view after a resource is replaced or its layout changes.
             binding = module.add_resource(

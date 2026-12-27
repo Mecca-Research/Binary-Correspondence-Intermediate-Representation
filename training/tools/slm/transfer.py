@@ -140,6 +140,12 @@ GEORGIAN = (
 LOOKALIKES = ("օჿо", "ჿօо", "оჿօ", "օоჿ")
 
 
+# Preserve logical order. The first pair in each panel changes only canonical spelling.
+HEBREW = ("ש\u05c1\u05b8לוֹם", "חיפה", "עכו", "ירושלים", "טבריה", "יפו", "אַשְׁדּוֹד", "אילת")
+ARABIC = ("أريحا", "القاهرة", "دِمَشْق", "عمان", "القدس", "تونس", "حلب", "بيروت")
+BIDIRECTIONAL = ("יפוبابA", "بابיפוA", "Aיפוباب", "Aبابיפו")
+
+
 def _fields(language, i):
     suffix = f"{i:02}"
     if language == "Latin":
@@ -161,6 +167,15 @@ def _fields(language, i):
     if language == "Lookalikes":
         name = LOOKALIKES[i // 4] + f"{i % 4:02}"
         return name, name, "პორტი", "უბანი", ("მზე", "ცა")
+    if language == "Hebrew":
+        key = HEBREW[i // 2] + suffix
+        return key, key.replace("\u05c1\u05b8", "\u05b8\u05c1"), "נמל", "מחוז", ("שמש", "ענן")
+    if language == "Arabic":
+        key = ARABIC[i // 2] + suffix
+        return key, key.replace("أ", "ا\u0654"), "ميناء", "حي", ("شمس", "قمر")
+    if language == "Bidirectional":
+        key = BIDIRECTIONAL[i // 4] + f"{i % 4:02}"
+        return key, key, "נמל", "حي", ("שמש", "قمر")
     raise ValueError("unknown transfer panel")
 
 

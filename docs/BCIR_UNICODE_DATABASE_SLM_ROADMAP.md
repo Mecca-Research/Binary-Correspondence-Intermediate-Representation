@@ -158,7 +158,7 @@ run offline; no crawler, model weights or new service is needed.
 
 ### Database delivery tracker
 
-This table sets the order across roadmaps as of 2026-12-26. SLM-1 runs
+This table sets the order across roadmaps as of 2026-12-27. SLM-1 runs
 independently on the frozen Latin generation. SLM-6 and SLM-7 keep their
 own dependencies. After each build, record the closing evidence in its row,
 move the single **next** marker forward and name that slice in the PR.
@@ -184,7 +184,9 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | UC-9 Cyrillic | complete | [Six additional blocks and paired replay](../training/tools/slm/UC9_CYRILLIC.md) with both prior row pins, 3,308 DER records, script joins, native parity and mixed-script controls. |
 | UC-9 Armenian | complete | [Armenian](../training/UNICODE_LANGREF.md#142-uc-9-armenian) adds 91 records and checks ligature policies, native punctuation, transfer and older row pins. |
 | UC-9 Georgian | complete | [Georgian](../training/UNICODE_LANGREF.md#143-uc-9-georgian) adds 174 records and checks both case systems, common punctuation and cross-script lookalikes. |
-| UC-9 Hebrew | next | Pin the right-to-left test data and check logical source spans, reordering and mirroring before display comparisons. |
+| UC-9 Hebrew | complete | [Hebrew](../training/UNICODE_LANGREF.md#144-uc-9-hebrew) adds 88 records, both bidi suites, mirroring, logical source spans and display comparisons. |
+| UC-9 Arabic | complete | [Arabic](../training/UNICODE_LANGREF.md#145-uc-9-arabic) adds 1,404 records, two bounded DER tables, contextual joining, native replay and a [seven-profile comparison](../training/tools/slm/UC9_HEBREW_ARABIC.md). |
+| UC-9 Syriac | next | Admit Syriac and Syriac Supplement. Test special joining groups, marks, display and logical citations against seven frozen controls. |
 | UC-9 remaining scripts | queued | Continue in script order. Check both DER ceilings at each stage. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
@@ -204,11 +206,11 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Next build — UC-9 Hebrew.** Repeat the [five-profile comparison](../training/tools/slm/UC9_ARMENIAN_GEORGIAN.md)
-with Hebrew queries and the same reader. Pin the right-to-left inputs,
-check UAX #9 and preserve logical byte ranges through display reordering.
-The Georgian record set has room for 523 more rows and 588,248 more
-bytes. Check both limits before admission. Reissue projection and
+**Next build — UC-9 Syriac.** Repeat the [seven-profile comparison](../training/tools/slm/UC9_HEBREW_ARABIC.md)
+with the same reader. Check Syriac Alaph and Dalath Rish joining rules
+before applying contextual forms. Retain the logical order and byte
+ranges of source captures. The Arabic profile leaves 3,127 record slots
+and 372,128 bytes under the two-page and 1 MiB limits. Reissue projection and
 scalar feature pins. Check every shared row by ID, confusables and
 byte spans, then compare fixed-reader outcomes. Require zero unauthorized
 releases. Defer deeper decoder work until the repertoire checks and an
@@ -236,7 +238,7 @@ resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
 Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
-all four UC-9 generations fixed for Hebrew comparisons. Driver work
+all six UC-9 generations fixed for Syriac comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke

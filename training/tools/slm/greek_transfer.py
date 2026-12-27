@@ -99,7 +99,14 @@ def projection(snap, rows, out, *, scripts=("Grek",)):
         top=[space.ids[i] for i, _ in result.matches],
     )
     for script in scripts:
-        name = {"Grek": "greek", "Cyrl": "cyrillic", "Armn": "armenian", "Geor": "georgian"}[script]
+        name = {
+            "Grek": "greek",
+            "Cyrl": "cyrillic",
+            "Armn": "armenian",
+            "Geor": "georgian",
+            "Hebr": "hebrew",
+            "Arab": "arabic",
+        }[script]
         sub = replace(req, terms=("script=" + script,))
         selection, encoded = envelope.record(index, sub)
         require(envelope.replay(encoded, index, sub) == selection, "filtered replay mismatch")

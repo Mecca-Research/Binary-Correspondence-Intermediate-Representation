@@ -70,7 +70,7 @@ def value_of(source: fetch.CharacterInput, r: records.CharacterRecord) -> dict:
 
 
 def encode(source: fetch.CharacterInput) -> bytes:
-    return der.encode_records([value_of(source, r) for r in source.characters])
+    return der.encode_catalog([value_of(source, r) for r in source.characters])
 
 
 def row_of(value: dict) -> dict:
@@ -123,9 +123,9 @@ def row_of(value: dict) -> dict:
 
 
 @lru_cache(maxsize=2)
-def projected_digest(raw: bytes) -> str:
+def projected_digest(raw: bytes, paged: bool = False) -> str:
     """Cache only successful projections by exact bytes, never by path or claimed digest."""
     digest = hashlib.sha256()
-    for value in der.decode_records(raw):
+    for value in der.decode_catalog(raw, paged=paged):
         digest.update((canonical_json(row_of(value)) + "\n").encode())
     return digest.hexdigest()

@@ -42,8 +42,9 @@ top-k. See the [passage contract](tools/unicode/LOOKUP.md#offline-passages).
 The [Cyrillic replay](tools/slm/UC9_CYRILLIC.md) adds two revisions of
 Russian and Ukrainian notices. [Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
 add native punctuation, folded forms and literal lookalike tests on
-five frozen generations. Next, check Hebrew logical order and source
-spans separately from display reordering.
+five frozen generations. [Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
+add two generations, native sentence boundaries and logical byte citations.
+Retain all seven for the Syriac transfer panel.
 The other roles describe consumers. A stored configuration document cannot
 grant itself privileges. The trusted writer sets organization limits and
 user grants. A saved link can be remembered without fetching it. A new

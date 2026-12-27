@@ -162,6 +162,8 @@ def check(groups):
     for section, additions in (
         ("14.2", records.ARMENIAN_ADDITIONS),
         ("14.3", records.GEORGIAN_ADDITIONS),
+        ("14.4", records.HEBREW_ADDITIONS),
+        ("14.5", records.ARABIC_ADDITIONS),
     ):
         table(
             section,

@@ -8,7 +8,8 @@
 > replays the same questions and checks prose retrieval.
 > [UC-9 Cyrillic](tools/slm/UC9_CYRILLIC.md) repeats both controls with new
 > Cyrillic and mixed-script cases. [Armenian and Georgian](tools/slm/UC9_ARMENIAN_GEORGIAN.md)
-> add separate profiles and literal lookalike tests. UC-9 Hebrew is next.
+> add separate profiles and literal lookalike tests. [Hebrew and Arabic](tools/slm/UC9_HEBREW_ARABIC.md)
+> bring the comparison to seven frozen profiles. UC-9 Syriac is next.
 > Preserve the [paired results](tools/slm/SLM45_RESULTS.md).
 > [Joint build order](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
 > [Archived comparisons and next experiment](#7-evaluation). The stable ABI

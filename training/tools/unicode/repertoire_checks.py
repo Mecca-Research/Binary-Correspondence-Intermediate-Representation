@@ -78,11 +78,15 @@ def catalog(directory, spec, controls):
     db = snap.catalog
     require(len(source.characters) == db.rows_total == spec.count, "wrong Unicode extent")
     raw = (directory / snap.generation_id / "data" / g.wire.FILE).read_bytes()
-    values = g.wire.der.decode_records(raw)
+    der = g.wire.der
+    paged = spec.count > der.MAX_RECORDS
+    values = der.decode_catalog(raw, paged=paged)
     module = compiled()
+    root = der.PAGES if paged else der.ROOT
+    tables = [values[: der.MAX_RECORDS], values[der.MAX_RECORDS :]] if paged else values
     require(
-        module.encode(g.wire.der.ROOT, values) == raw == g.wire.der.encode_records(values)
-        and module.decode(g.wire.der.ROOT, raw) == values,
+        module.encode(root, tables) == raw == der.encode_catalog(values)
+        and module.decode(root, raw) == tables,
         "DER schema drift",
     )
     by_cp = rp.records(directory, spec.generation)
@@ -100,8 +104,14 @@ def catalog(directory, spec, controls):
     blocks = g.fetch.ucd.block_ranges(g.fetch.verified()[1]["Blocks.txt"])
     ages = g.fetch.ucd.age_ranges(g.fetch.verified(profile="characters")[1]["DerivedAge.txt"])
     candidates = {cp for lo, hi, name in blocks if name in inventory for cp in range(lo, hi + 1)}
+    # DerivedAge also dates noncharacters. Arabic Presentation Forms-A includes
+    # U+FDD0..U+FDEF. Reconstruct exclusions from the independent PropList pin.
+    proplist = g.fetch.proplist_index()
     assigned = {
-        cp: age.decode() for lo, hi, age in ages for cp in range(lo, hi + 1) if cp in candidates
+        cp: age.decode()
+        for lo, hi, age in ages
+        for cp in range(lo, hi + 1)
+        if cp in candidates and "NChar" not in proplist.lookup(cp)
     }
     require(list(assigned) == list(by_cp), "assigned scalar coverage")
     scripts = g.fetch.script_index()

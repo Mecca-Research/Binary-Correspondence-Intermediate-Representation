@@ -98,6 +98,8 @@ bcir.asn1.module @BCIR_Unicode attributes {
   }
   bcir.asn1.type @UnicodeRecords attributes { kind = "sequence_of", element = @UnicodeCharacterRecord, size_low = 1 : i64, size_high = 4096 : i64 } {
   }
+  bcir.asn1.type @UnicodeRecordPages attributes { kind = "sequence_of", element = @UnicodeRecords, size_low = 2 : i64, size_high = 2 : i64 } {
+  }
   bcir.asn1.type @Digest attributes { kind = "primitive", universal = 4 : i64, size_low = 32 : i64, size_high = 32 : i64 } {
   }
   bcir.asn1.type @QueryCodes attributes { kind = "primitive", universal = 4 : i64, size_low = 2 : i64, size_high = 8192 : i64 } {
@@ -180,6 +182,8 @@ bcir.asn1.module @BCIR_Unicode attributes {
   bcir.asn1.encode @emit_records { type = @UnicodeRecords, rules = #bcir.asn1_rules<der> }
   bcir.asn1.decode @accept_records { type = @UnicodeRecords, rules = #bcir.asn1_rules<ber> }
   bcir.asn1.projection @unicode_projection { type = @UnicodeRecords, native = "unicode_character", additive }
+  bcir.asn1.encode @emit_pages { type = @UnicodeRecordPages, rules = #bcir.asn1_rules<der> }
+  bcir.asn1.decode @accept_pages { type = @UnicodeRecordPages, rules = #bcir.asn1_rules<der>, strict_der }
   bcir.asn1.encode @emit_lookup { type = @LookupEnvelope, rules = #bcir.asn1_rules<der> }
   bcir.asn1.decode @accept_lookup { type = @LookupEnvelope, rules = #bcir.asn1_rules<ber> }
   bcir.asn1.projection @lookup_projection { type = @LookupEnvelope, native = "lookup", additive }
@@ -188,10 +192,13 @@ bcir.asn1.module @BCIR_Unicode attributes {
 // CHECK: bcir.asn1.module @BCIR_Unicode
 // CHECK: bcir.asn1.type @UnicodeCharacterRecord
 // CHECK: bcir.asn1.type @UnicodeRecords
+// CHECK: bcir.asn1.type @UnicodeRecordPages
 // CHECK: bcir.asn1.encode @emit_records
 // CHECK: bcir.asn1.decode @accept_records
 // CHECK: bcir.asn1.projection @unicode_projection
 // CHECK-SAME: additive
+// CHECK: bcir.asn1.encode @emit_pages
+// CHECK: bcir.asn1.decode @accept_pages
 // CHECK: bcir.asn1.encode @emit_lookup
 // CHECK: bcir.asn1.decode @accept_lookup
 // CHECK: bcir.asn1.projection @lookup_projection

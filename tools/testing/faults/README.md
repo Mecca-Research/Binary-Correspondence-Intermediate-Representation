@@ -37,6 +37,10 @@ python3 tools/testing/red_sweep.py --faults ... --json-out build/red/database.js
 | `training-unicode-armenian.json` | `verify_unicode.py --group armenian` | wire ordinal, assigned count, full ligature casing and script extensions |
 | `training-unicode-georgian.json` | `verify_unicode.py --group georgian` | wire ordinal, gaps, shared punctuation, title and historic case partners |
 | `training-unicode-armenian-georgian-notices.json` | `verify_unicode.py --group armenian-georgian-notices` | passage boundaries, question marks, literal script identity and negation |
+| `training-unicode-bidi.json` | `verify_unicode.py --group bidi` | isolates, Arabic letters, canonical brackets and overflow |
+| `training-unicode-hebrew.json` | `verify_unicode.py --group hebrew` | Hebrew coverage, mirrored glyphs and logical byte spans |
+| `training-unicode-arabic.json` | `verify_unicode.py --group arabic` | Extended-C ordinal, transparent marks and duplicate scalars across DER pages |
+| `training-unicode-hebrew-arabic-notices.json` | `verify_unicode.py --group hebrew-arabic-notices` | RTL punctuation, negation and cross-script flight codes |
 | `training-slm-offline-rag.json` | `verify_unicode.py --group offline-rag` | source byte offsets, proposal support and hidden conflicts |
 | `training-slm-reasoning.json` | `verify_unicode.py --group reasoning` | score substitution for the engine |
 | `training-slm-prealign.json` | `verify_unicode.py --group prealign` | record labels and ledger parent direction |

@@ -42,9 +42,9 @@ def compare_control(archive, dest, receipt):
     return total
 
 
-def extra_notices(root, dest, spec, baseline):
+def extra_notices(root, dest, spec, baseline, *, panels=notices.PANELS):
     probes = {}
-    for _, sample, questions in notices.PANELS:
+    for _, sample, questions in panels:
         name = sample.__name__
         target = dest / name
         target.mkdir()

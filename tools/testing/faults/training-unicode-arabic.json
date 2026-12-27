@@ -1,0 +1,31 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "arabic"
+  ],
+  "faults": [
+    {
+      "expects": "arabic",
+      "label": "move Arabic Extended-C to the preceding block",
+      "new": "161, 211, 315",
+      "old": "161, 212, 315",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "arabic",
+      "label": "let a transparent mark break a join",
+      "new": "if kind == \"U\":",
+      "old": "if kind == \"T\":",
+      "path": "training/tools/unicode/rtl.py"
+    },
+    {
+      "expects": "arabic",
+      "label": "admit the same scalar on both pages",
+      "new": "pages[0][-1][\"codePoint\"] > pages[1][0][\"codePoint\"]",
+      "old": "pages[0][-1][\"codePoint\"] >= pages[1][0][\"codePoint\"]",
+      "path": "bcir/asn1/unicode_record.py"
+    }
+  ]
+}
