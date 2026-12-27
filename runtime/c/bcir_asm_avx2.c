@@ -2903,16 +2903,26 @@ void bcir_asm_avx2_hashevict_popcnt64(uint64_t q_sig, const uint64_t *k_sigs,
  * 10. Advanced Mixer, Training Loss, Attention & SLM Q15 Kernels (KERN_13..17)
  * ============================================================================ */
 
-/* ---- Shared AVX2+FMA fast exp256(x) for x <= 0 (degree-6 minimax, <1 ULP) ---- */
+/* ---- Shared fast exp(x) for x <= 0 with -60.0f subnormal flush ----
+ * Flush x <= -60.0f to exact 0.0f (exp(-60) = 8.76e-27, ~1e-20 below FP32
+ * machine epsilon relative to 1.0). Clamping to -87.0f instead returns
+ * ~1.65e-38, which immediately becomes an IEEE-754 subnormal when scaled by
+ * 1/sqrt(dh) in Flash GQA backward, triggering 150-cycle Haswell denormal
+ * assist traps once attention logits sharpen during training. */
+static inline float bcir_expf_neg(float x) {
+    return (x > -60.0f) ? expf(x) : 0.0f;
+}
+
 #ifdef BCIR_ASM_X86_LINUX
 __attribute__((target("avx2,fma")))
 static inline __m256 bcir_exp256_neg(__m256 x) {
-    const __m256 lo = _mm256_set1_ps(-87.0f);
+    const __m256 cut = _mm256_set1_ps(-60.0f);
+    const __m256 mask = _mm256_cmp_ps(x, cut, _CMP_GT_OQ);
     const __m256 l2e = _mm256_set1_ps(1.44269504088896341f);
     const __m256 ln2hi = _mm256_set1_ps(0.693359375f);
     const __m256 ln2lo = _mm256_set1_ps(-2.12194440e-4f);
     const __m256 one = _mm256_set1_ps(1.0f);
-    x = _mm256_max_ps(x, lo);
+    x = _mm256_max_ps(x, cut);
     __m256 n = _mm256_round_ps(_mm256_mul_ps(x, l2e),
                                _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
     __m256 r = _mm256_fnmadd_ps(n, ln2hi, x);
@@ -2926,7 +2936,7 @@ static inline __m256 bcir_exp256_neg(__m256 x) {
     p = _mm256_fmadd_ps(p, r, one);
     __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
     __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
-    return _mm256_mul_ps(p, pow2n);
+    return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
 }
 
 __attribute__((target("avx2,fma")))
@@ -2960,7 +2970,7 @@ static double ce_row_portable(size_t n_valid, size_t vocab, const float *row,
     double sum = 0.0;
     if (d_row != NULL) {
         for (j = 0u; j < vocab; ++j) {
-            float e = expf(row[j] - mx);
+            float e = bcir_expf_neg(row[j] - mx);
             d_row[j] = e;
             sum += (double)e;
         }
@@ -2971,7 +2981,7 @@ static double ce_row_portable(size_t n_valid, size_t vocab, const float *row,
         d_row[target] -= (float)(1.0 / (double)n_valid);
     } else {
         for (j = 0u; j < vocab; ++j) {
-            sum += (double)expf(row[j] - mx);
+            sum += (double)bcir_expf_neg(row[j] - mx);
         }
     }
     return log(sum) + (double)mx - (double)row[target];
@@ -3009,7 +3019,7 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
         }
         double sum = hsum256_pd(_mm256_add_pd(s0, s1));
         for (; j < vocab; ++j) {
-            float e = expf(row[j] - mx);
+            float e = bcir_expf_neg(row[j] - mx);
             d_row[j] = e;
             sum += (double)e;
         }
@@ -3032,7 +3042,7 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
         }
         double sum = hsum256_pd(_mm256_add_pd(s0, s1));
         for (; j < vocab; ++j) {
-            sum += (double)expf(row[j] - mx);
+            sum += (double)bcir_expf_neg(row[j] - mx);
         }
         return log(sum) + (double)mx - (double)row[target];
     }
@@ -4167,7 +4177,7 @@ static void flash_exp_tile_avx2(const float *scores, size_t len, float shift,
     }
     float tot = flash_hsum256_ps(vs);
     for (; j < len; ++j) {
-        float ep = expf(scores[j] - shift);
+        float ep = bcir_expf_neg(scores[j] - shift);
         probs[j] = ep;
         tot += ep;
     }
@@ -4230,7 +4240,7 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
                         }
                         size_t len_r = (i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len;
                         float m_new = (m_tile[r] > m_cur[r]) ? m_tile[r] : m_cur[r];
-                        float alpha = (j0 == 0u) ? 0.0f : expf(m_cur[r] - m_new);
+                        float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur[r] - m_new);
                         float l_tile = 0.0f;
                         flash_exp_tile_avx2(s_tile[r], len_r, m_new, p_tile[r], &l_tile);
                         for (j = len_r; j < len; ++j) p_tile[r][j] = 0.0f;
@@ -4279,7 +4289,7 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
                     if (sc > m_tile) m_tile = sc;
                 }
                 float m_new = (m_tile > m_cur) ? m_tile : m_cur;
-                float alpha = (j0 == 0u) ? 0.0f : expf(m_cur - m_new);
+                float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur - m_new);
                 float l_tile = 0.0f;
 #ifdef BCIR_ASM_X86_LINUX
                 if (ctx->use_avx2) {
@@ -4292,7 +4302,7 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
 #endif
                 {
                     for (j = 0u; j < len; ++j) {
-                        p_tile[j] = expf(s_tile[j] - m_new);
+                        p_tile[j] = bcir_expf_neg(s_tile[j] - m_new);
                         l_tile += p_tile[j];
                     }
                     if (j0 > 0u) {
@@ -4494,7 +4504,7 @@ static void flash_gqa_bwd_worker(void *arg, size_t lo, size_t hi) {
                         s_tile[j] = dot * ctx->scale;
                     }
                     for (j = 0u; j < len; ++j) {
-                        float pj = expf(s_tile[j] - lse_i);
+                        float pj = bcir_expf_neg(s_tile[j] - lse_i);
                         const float *kj = kb + (j0 + j) * kv_row_stride;
                         const float *vj = vb + (j0 + j) * kv_row_stride;
                         float *dkj = dkb + (j0 + j) * kv_row_stride;

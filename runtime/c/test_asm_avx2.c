@@ -1103,6 +1103,23 @@ static int test_adv_mixer_loss_flash_q15(bcir_tensor_pool *pool2) {
                     sqrt(edk / (rdk + 1e-30)), sqrt(edv / (rdv + 1e-30)));
             return 0;
         }
+        /* Sharp-attention regression: score - lse < -100 must flush cleanly without subnormals */
+        for (i = 0u; i < nq; ++i) q[i] *= 25.0f;
+        for (i = 0u; i < nk; ++i) k[i] *= 25.0f;
+        bcir_asm_avx2_flash_gqa_fwd_pool(NULL, B, T, H, HKV, dh, scale, q, k, v, o1, lse1);
+        bcir_asm_avx2_flash_gqa_fwd_pool(pool2, B, T, H, HKV, dh, scale, q, k, v, o2, lse2);
+        bcir_asm_avx2_flash_gqa_bwd_pool(NULL, B, T, H, HKV, dh, scale, q, k, v, o1, lse1, dout, dq1, dk1, dv1);
+        bcir_asm_avx2_flash_gqa_bwd_pool(pool2, B, T, H, HKV, dh, scale, q, k, v, o1, lse1, dout, dq2, dk2, dv2);
+        if (!assert_bit_exact("flash_gqa_sharp_o_1T2T", o2, o1, nq) ||
+            !assert_bit_exact("flash_gqa_sharp_dq_1T2T", dq2, dq1, nq) ||
+            !assert_bit_exact("flash_gqa_sharp_dk_1T2T", dk2, dk1, nk) ||
+            !assert_bit_exact("flash_gqa_sharp_dv_1T2T", dv2, dv1, nk)) return 0;
+        for (i = 0u; i < nq; ++i) {
+            if (!isfinite(o1[i]) || !isfinite(dq1[i])) {
+                fprintf(stderr, "FAIL flash_gqa_sharp non-finite output\n");
+                return 0;
+            }
+        }
         free(q); free(k); free(v); free(o1); free(o2); free(lse1); free(lse2); free(dout);
         free(dq1); free(dq2); free(dk1); free(dk2); free(dv1); free(dv2);
         free(o_ref); free(dq_ref); free(dk_ref); free(dv_ref);
