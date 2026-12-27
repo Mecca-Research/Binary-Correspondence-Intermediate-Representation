@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import dataclass
 
 from bcir.hosted.training.reasoning import (
+    NoCandidateWithinBudget,
     ReasoningCandidate,
     SearchBudget,
     Verification,
@@ -96,9 +97,10 @@ class VerifiedSearch:
         verify = self.verifier(policy, reference, scores)
         if not candidates:
             return Outcome("no-valid", None, 0, 0, self.digest)
-        if all(c.token_count > budget.max_candidate_tokens for c in candidates):
-            return Outcome("exhausted", None, 0, len(set(scores)), self.digest)
-        result = bounded_reasoning_search(tuple(reference.encode()), budget, propose, verify)
+        try:
+            result = bounded_reasoning_search(tuple(reference.encode()), budget, propose, verify)
+        except NoCandidateWithinBudget as stop:
+            return Outcome("exhausted", None, 0, stop.rejected_by_budget, self.digest)
         status, answer = "no-valid", None
         if result.verification.accepted:
             status = "accepted"
@@ -130,6 +132,14 @@ def check(directory):
     for proposals in ([(b"long", 0.9)], [(b"bad", 0.5), (b"ok", 0.3)]):
         out = service.search("collate", "ok", proposals, small)
         require(out.status == "exhausted" and out.answer is None, "budget bypass")
+    rounds = [(b"long", 0.9), (b"ok", 0.1)]
+    stopped = service.search("collate", "ok", rounds, SearchBudget(2, 1, 3, 3))
+    require(stopped == Outcome("exhausted", None, 0, 1, snapshot.digest), "early budget stop")
+    skipped = service.search("collate", "ok", rounds, SearchBudget(2, 1, 3, 5))
+    require(skipped == Outcome("accepted", "ok", 1, 1, snapshot.digest), "candidate cap")
+    mixed = [(b"beyond", 0.9), *rounds]
+    stopped = service.search("collate", "ok", mixed, SearchBudget(2, 2, 3, 5))
+    require(stopped == Outcome("exhausted", None, 0, 2, snapshot.digest), "lost budget stop")
     # Arbitrary replacement closures, including host Unicode implementations,
     # cannot be used as engine selectors.
     refuse(service.verifier, lambda text: text.casefold(), "x", {})
