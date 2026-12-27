@@ -70,9 +70,17 @@ def _jacobi_sym_eigenvalues(
     n = len(sym)
     if n == 0:
         return []
-    if n == 1:
-        return [float(sym[0][0])]
     a = [[float(v) for v in row] for row in sym]
+    for i in range(n):
+        if len(a[i]) != n:
+            raise SemigroupAnalyticError("Symmetric matrix must be square")
+        for j in range(n):
+            if not math.isfinite(a[i][j]):
+                raise SemigroupAnalyticError(
+                    f"Jacobi eigensolver requires finite entries (found {a[i][j]!r} at ({i}, {j}))"
+                )
+    if n == 1:
+        return [a[0][0]]
     rotations = 0
     converged = False
     for _ in range(max_sweeps):
@@ -542,6 +550,8 @@ def cauchy_contour_inv_sqrt(
         cw, sa, sb = float(center_w), float(semi_a), float(semi_b)
     else:
         raise SemigroupAnalyticError("Specify all of (center_w, semi_a, semi_b) or none")
+    if not (math.isfinite(cw) and math.isfinite(sa) and math.isfinite(sb)):
+        raise SemigroupAnalyticError("Ellipse parameters must be finite")
     if sa <= 0.0 or sb <= 0.0:
         raise SemigroupAnalyticError("Ellipse semi-axes must be positive")
     w_left, w_right = cw - sa, cw + sa

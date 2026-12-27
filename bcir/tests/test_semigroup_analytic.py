@@ -284,6 +284,9 @@ def test_m1_jacobi_convergence_enforced_on_large_block_diagonal():
     # Unconverged Jacobi must refuse rather than emit a false certificate
     with _raises(SemigroupAnalyticError, "exceeded max_rotations"):
         _jacobi_sym_eigenvalues(mat, max_rotations=10)
+    # Non-finite entries must refuse rather than short-circuit convergence
+    with _raises(SemigroupAnalyticError, "finite"):
+        verify_lumer_phillips_contraction([[float("nan"), 1.0], [1.0, -2.0]])
 
 
 def test_m4_cauchy_contour_auto_derives_and_validates_spectrum():
@@ -305,6 +308,9 @@ def test_m4_cauchy_contour_auto_derives_and_validates_spectrum():
     # Explicit contour touching w <= 0 must raise
     with _raises(SemigroupAnalyticError, "strictly positive"):
         cauchy_contour_inv_sqrt([[1.0]], m_points=32, center_w=1.0, semi_a=1.0, semi_b=0.5)
+    # Non-finite contour parameters must raise
+    with _raises(SemigroupAnalyticError, "finite"):
+        cauchy_contour_inv_sqrt([[1.0]], m_points=32, center_w=float("nan"), semi_a=0.5, semi_b=0.5)
     # Non-SPD input must raise
     with _raises(SemigroupAnalyticError, "strictly positive definite"):
         cauchy_contour_inv_sqrt([[-1.0, 0.0], [0.0, 2.0]], m_points=32)
