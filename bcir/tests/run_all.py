@@ -339,6 +339,7 @@ _MODULES = [
     "bcir.tests.test_precision",
     "bcir.tests.test_precision_contracts",
     "bcir.tests.test_geometric_growth",
+    "bcir.tests.test_semigroup_analytic",
     "bcir.tests.test_quantize",
     "bcir.tests.test_lowbit",
     "bcir.tests.test_native_ai",

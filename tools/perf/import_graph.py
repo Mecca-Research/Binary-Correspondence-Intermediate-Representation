@@ -45,6 +45,7 @@ _COLD_KBCIR = (
     "precision",
     "precision_contracts",
     "geometric_growth",
+    "semigroup_analytic",
     "autodiff",
     "lowbit",
     "schedule_artifact",
