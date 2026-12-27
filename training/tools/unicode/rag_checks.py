@@ -11,7 +11,7 @@ from unicode.lookup_checks import refuse, require
 KINDS = ("file", "download", "link")
 
 
-def ingest(registry, captures, at, generation, *, first=True):
+def ingest(registry, captures, at, generation, *, first=True, publish=rag.publish):
     events = []
     if first:
         events.append(dict(op="policy", org="team", purposes=["retrieve"], at=at))
@@ -27,7 +27,7 @@ def ingest(registry, captures, at, generation, *, first=True):
                         kind=c.source,
                         locator=f"https://example.invalid/{c.source}"
                         if c.source == "link"
-                        else f"offline/{c.source}.tsv",
+                        else f"offline/{c.source}." + ("tsv" if publish is rag.publish else "txt"),
                         refresh_after=30,
                         retain_for=60,
                     ),
@@ -53,7 +53,7 @@ def ingest(registry, captures, at, generation, *, first=True):
         rev = registry.describe(**item)["revision"]
         events.append(dict(item, op="validate", revision=rev, at=at))
     registry.apply(events, base=head)
-    return rag.publish(registry, "team", captures, at, generation)
+    return publish(registry, "team", captures, at, generation)
 
 
 def reader(registry, published, clock, user="sam"):

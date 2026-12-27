@@ -6,8 +6,8 @@ the recall gate. Keep four-layer GQA as a reference and test clipping
 and warmup before another mixer sweep. The [fresh staged study](H2_STAGED.md)
 keeps the same control. [SLM-2 through SLM-5](../unicode/LOOKUP.md)
 cover the hosted path. The [paired test](SLM45_RESULTS.md) follows the
-[training review](SLM3_EVIDENCE.md). Next test offline evidence changes
-with fixed weights, then revisit transfer on UC-9 Greek.
+[training review](SLM3_EVIDENCE.md). The [UC-9 replay](UC9_RESULTS.md) measured
+offline changes with fixed weights. Preserve both controls for Cyrillic.
 
 ## H2-A0 · recall and decoder state
 

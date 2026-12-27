@@ -1,0 +1,52 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "documents"
+  ],
+  "faults": [
+    {
+      "expects": "documents",
+      "label": "a less relevant passage outside top k still disambiguates",
+      "new": "for i in result.records:",
+      "old": "for i in result.admission.rows:",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "documents",
+      "label": "do not use hidden alternatives",
+      "new": "for i in range(self.catalog.rows_total):",
+      "old": "for i in result.admission.rows:",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "documents",
+      "label": "preserve ordering inside a quoted name",
+      "new": "for p in ()",
+      "old": "for p in self.phrases",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "documents",
+      "label": "use UTF-8 byte lengths for the citation",
+      "new": "pos + len(text)",
+      "old": "pos + len(excerpt)",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "documents",
+      "label": "withhold answers when a required term is absent",
+      "new": "if False:",
+      "old": "if not set(self.terms).issubset(passage.terms):",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "documents",
+      "label": "verify the source digest before publication",
+      "new": "False",
+      "old": "rag.digest(raw) != sha",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

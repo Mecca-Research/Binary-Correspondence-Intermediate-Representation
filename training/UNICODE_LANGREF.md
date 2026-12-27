@@ -623,7 +623,7 @@ Hash the generation schema followed by NUL, then for each file under
 `data/` in case-sensitive path-component order, its relative UTF-8 path
 with slash separators, NUL, lowercase SHA-256 hex of its bytes and NUL.
 Use SHA-256 throughout. Metadata JSON is canonical UTF-8 plus LF; both
-pointers end in LF. For the checked-in profiles the digest is
+pointers end in LF. For the default Latin profile the digest is
 `10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4`.
 The name is `g-` plus its first 16 digits. The outer manifest records the
 schema, name, full digest and first publication's parent ID (null at the
@@ -1075,15 +1075,48 @@ unit of lookahead and retain the last raw class across ignored runs.
 These are default boundaries without language-specific dictionary or
 sentence segmentation.
 
-## Experimental SLM-1 consumer
+## 14. UC-9 Greek
 
-The [record profile](tools/slm/README.md) reads the immutable Latin DER
-generation. It keeps the installed base v2 tokenizer separate. Its
-additional fields are scalar alignment, the records digest and an empty
-control-token list. Normalization binds the full UC-8b generation digest.
-The strict input path refuses invalid UTF-8 and missing records. The
-study keeps raw contributor ranges for normalization and complete scalar
-boundaries for output tokens. Use the study only with trusted inputs.
+| Additional block | Records |
+|---|---:|
+| Greek and Coptic | 135 |
+| Greek Extended | 233 |
+| Ancient Greek Numbers | 79 |
+| Ancient Greek Musical Notation | 70 |
+
+Select `latin-greek-v1` explicitly. It retains the 16 Latin-stage
+blocks, all 41 fields, the original wire ordinals and the same eleven
+manifests. It adds four blocks in numerical order, so stable IDs survive
+while positions can change. Its 2,802 records occupy 361,031 DER bytes.
+Of the 517 new records, 499 have primary script Grek, 14 Copt and four
+Zyyy. U+2126 already had script Grek. Eighteen Grek scalars in other
+blocks remain outside the declared repertoire. Never infer admission
+from a script name, a code point range or a confusable class alone.
+
+The [pins](../bcir/hosted/training/unicode_profiles.py) bind the
+generation, canonical row stream and DER file. An explicit ID keeps
+the control readable when CURRENT moves. Use a new root to leave even
+the old pointer untouched. The native builder also defaults to Latin.
+
+```sh
+U=training/tools/unicode
+R=build/training/unicode/greek
+python3 "$U/generation.py" --publish --root "$R" --profile latin-greek-v1
+python3 "$U/generation.py" --verify g-9a20845889b9087c --root "$R"
+python3 training/tools/search_chunks.py --table unicode-character --generation-root "$R" --where script=Grek --count --group-by block
+python3 "$U/native_build.py" --out build/greek-native --profile latin-greek-v1
+python3 "$U/verify_native.py" --built build/greek-native
+```
+
+## 15. Experimental SLM-1 consumer
+
+The [record profile](tools/slm/README.md) reads either immutable DER
+generation. Its scalar alignment, records digest and empty control-token
+list extend the base v2 tokenizer. Normalization binds the full selected
+generation digest. The strict input path refuses invalid UTF-8, missing
+records and changed feature rows. The [paired transfer study](tools/slm/UC9_RESULTS.md)
+checks original byte contributors, visited character IDs, exact feature
+table pins and category projection replay. Use trusted local inputs.
 
 ## 16. Gates
 
@@ -1139,4 +1172,6 @@ boundaries for output tokens. Use the study only with trusted inputs.
 | offline-rag | Snapshot-backed file, download and link citations with fresh DER replay, denial and abstention |
 | reasoning | SLM-6 generation-bound IDNA, collation and security decisions ignore score permutations and enforce budgets |
 | prealign | SLM-7 full UCA distances, fixed primary bits and table-derived targets on disjoint scalar splits |
+| greek | UC-9 cumulative Greek and Latin pins, full DER and catalog parity, script joins, scalar features and verified search |
+| documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

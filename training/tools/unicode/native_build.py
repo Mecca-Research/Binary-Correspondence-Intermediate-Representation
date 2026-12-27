@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the UC-8 generation. Only explicit callers load the resulting library."""
+"""Compile an admitted Unicode generation. Only explicit callers load the resulting library."""
 
 from __future__ import annotations
 
@@ -251,7 +251,7 @@ int main(void) {
     }
 
 
-def build(directory, shift=6, opt="O3", *, driver=None):
+def build(directory, shift=6, opt="O3", *, driver=None, profile=nt.generation.PROFILE):
     """Publish to a fresh directory only after both native readers accept."""
     directory = directory.resolve()
     if directory.exists():
@@ -261,10 +261,10 @@ def build(directory, shift=6, opt="O3", *, driver=None):
         stage = Path(temp) / "stage"
         lib, meta = compile_library(stage, shift, opt)
         meta["native_cfront"] = attest_driver(stage, Path(temp), driver=driver)
-        source = nt.fetch.latin_input()
+        source = nt.fetch.character_input(profile)
         cold, der = nt.lower(source)
         image = layout(lib, cold, shift)
-        backend = NativeUnicode(lib, image, sha(image), der)
+        backend = NativeUnicode(lib, image, sha(image), der, generation=image[32:64].hex())
         if backend.field(65, 15) != b"LATIN CAPITAL LETTER A":
             raise ValueError("native record projection failed")
         (stage / "unicode.bin").write_bytes(image)
@@ -292,5 +292,13 @@ if __name__ == "__main__":
     parser.add_argument("--shift", type=int, choices=SHIFTS, default=6)
     parser.add_argument("--opt", choices=("O2", "O3", "Os"), default="O3")
     parser.add_argument("--bcir-cc", type=Path, help="reuse a trusted local bcir-cc executable")
+    parser.add_argument(
+        "--profile", choices=nt.generation.records.REPERTOIRES, default=nt.generation.PROFILE
+    )
     args = parser.parse_args()
-    print(json.dumps(build(args.out, args.shift, args.opt, driver=args.bcir_cc), sort_keys=True))
+    print(
+        json.dumps(
+            build(args.out, args.shift, args.opt, driver=args.bcir_cc, profile=args.profile),
+            sort_keys=True,
+        )
+    )

@@ -2,7 +2,8 @@
 
 For the subsequent hosted builds see [paired GQA and MPK](SLM45_RESULTS.md)
 and [offline transfer, verified reasoning and pre-alignment](SLM67_RESULTS.md).
-The next tracked slice is UC-9 Greek.
+[UC-9 Greek and prose retrieval](UC9_RESULTS.md) keep the UC-8b reader frozen.
+The next tracked slice is UC-9 Cyrillic.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

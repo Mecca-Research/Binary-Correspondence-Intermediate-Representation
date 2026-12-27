@@ -178,8 +178,11 @@ the handoff. The full gate also checks admission on the real chunk catalog.
 | Retrieval quality and transfer | complete | [Frozen UC-8b trial](../training/tools/slm/SLM67_RESULTS.md) compares four retrieval methods and eight controls. Structured and hybrid switched 16/16 per script. No releases on 160 denied probes. |
 | SLM-6 | complete | [Verified search](../training/tools/unicode/verified_search.py) tests collation, identifier and domain policies with reversed scores and bounded work. |
 | SLM-7 | complete | [Paired pre-alignment](../training/tools/slm/SLM67_RESULTS.md) uses disjoint scalar splits, pinned labels and 18 exact resumes. Keep the direct true-feature control. |
-| UC-9 Greek | next | Open a separate generation. Check segmentation, normalization, joins, cross-script confusables and retrieval drift against frozen Latin. |
-| UC-9 remaining scripts | queued | Split the next script into a named build. Repeat the drift checks before each expansion. |
+| UC-9 Greek | complete | [Four additional blocks](../training/UNICODE_LANGREF.md#14-uc-9-greek), 2,802 rows in a separately pinned generation, unchanged Latin rows and native parity. |
+| Repeat transfer | complete | [Paired replay](../training/tools/slm/UC9_RESULTS.md) over 768 cases and 160 denials per generation. All 16 Greek queries now have scalar features. |
+| Natural documents and ambiguity | complete | [Cited passages](../training/tools/unicode/LOOKUP.md#offline-passages) on unmodified technical documents and bilingual notices. Check alternatives below top-k and fresh authority on clarification. |
+| UC-9 Cyrillic | next | Admit the Cyrillic blocks on a fresh generation. Verify Latin and Greek pins, DER headroom, script joins, mixed-script safety, source spans and paired retrieval. |
+| UC-9 remaining scripts | queued | Admit Armenian and Georgian separately, then follow the script stages and repeat drift checks. |
 | AIS-1 | queued | Bind one knowledge epoch in ExecutionScopeV1.G and refuse mixed snapshots. |
 | AIS-2 | queued | Check K_BCIR, GEM+ and StreamPack lookup parity against the database oracle. |
 | AIS-3 | queued | Compare batches with individual requests. Prevent cache reuse across epochs or eligibility changes. |
@@ -198,15 +201,13 @@ HAM and hardware tuning stay deferred.
 
 ## 4. Model selection and the next handoff
 
-**Build UC-9 Greek next in a separate generation.** Keep the Latin
-control and reuse the [offline study](../training/tools/slm/SLM67_RESULTS.md)
-questions, archived captures, fixed reader weights and negative controls.
-The existing Greek results measure normalization, retrieval and source
-bytes. Rebuild record features and rebind each projection to the new
-generation before measuring drift in segmentation, joins, collation,
-confusables, answers and permissions. Require zero unauthorized releases.
-Check the first script before expanding the repertoire or training a deeper
-decoder. Keep SLM-7b optional and retain the four-layer GQA recall baseline.
+**Next build — UC-9 Cyrillic.** Reuse the [Greek control and prose
+questions](../training/tools/slm/UC9_RESULTS.md). Reissue projection
+and scalar feature pins. Check every shared row by ID, confusables and
+byte spans, then compare fixed-reader outcomes. Require zero unauthorized
+releases. Defer deeper decoder work until the repertoire checks and an
+independent retrieval panel justify it. Keep SLM-7b optional and retain
+four-layer GQA as the recall baseline.
 
 The [staged follow-up](../training/tools/slm/H2_STAGED.md) held out 96 new
 characters. Keep four-layer GQA as the recall baseline. No fresh
@@ -228,8 +229,8 @@ A ~50M test needs paired seeds, sufficient exposure, a memory budget, exact
 resume and predeclared quality/latency criteria. Neither a small BPB difference
 nor a successful allocation qualifies a larger model.
 
-Keep UC-8b fixed for independent SLM-1 controls. The tracker schedules
-a new Greek generation after the completed offline trial. Driver work
+Keep UC-8b fixed for independent SLM-1 controls. The tracker keeps
+the UC-9 Greek generation fixed for Cyrillic comparisons. Driver work
 and later model experiments keep the master roadmap's prerequisites.
 
 - **UC-9, 10, 11:** one script at a time, then Han with real radical/stroke
