@@ -89,7 +89,7 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_FLASH_GQA_AVX2,        "flash_gqa_avx2",        BCIR_ASM_CAP_AVX2_FMA,
       14u,  0u, 32u, 24576u, "L1d-tiled Bc=32 online-softmax GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
     { BCIR_ASM_KERN_Q15_TOPK_AVX2,         "q15_topk_avx2",         BCIR_ASM_CAP_AVX2_FMA,
-      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k vs bcir_ai_q15_topk" }
+      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k (scalar exact)" }
 };
 
 const bcir_asm_kernel_desc *bcir_asm_avx2_kernel_desc(bcir_asm_kernel_id id) {

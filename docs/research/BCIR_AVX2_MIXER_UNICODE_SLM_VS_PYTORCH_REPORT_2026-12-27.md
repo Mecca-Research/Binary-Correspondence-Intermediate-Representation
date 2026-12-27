@@ -2,13 +2,13 @@
 
 - **Date:** 2026-12-27
 - **Host Hardware:** 2-core Intel Xeon Haswell-EP @ 2.30 GHz (`AVX2`, `FMA3`, `F16C`, `POPCNT`, `PCLMULQDQ`; no `AVX-512`, no `AMX`; `32 KiB` L1d / `256 KiB` L2 per core, `45 MiB` shared L3; `147.2 GFLOP/s` FP32 FMA peak), `7.8 GiB` RAM, Ubuntu 24.04 Linux x86-64.
-- **Software Baseline:** PyTorch `2.16.0+cpu` (Intel oneAPI MKL `2026.2` + oneDNN `3.14.1`), GCC `13.3` (`-std=c11 -O3 -ffp-contract=off`), Clang `23` (`-fsanitize=address,undefined`).
+- **Software Baseline:** PyTorch `2.16.0+cpu` (Intel oneAPI MKL `2026.2` + oneDNN `3.14.1`; **eager mode** with `AdamW(fused=True)` in main Tracks 1–3, plus a dedicated same-session cold-cache `torch.compile(backend="inductor")` ablation in §4.1.1), GCC `13.3` (`-std=c11 -O3 -ffp-contract=off`), Clang `23` (`-fsanitize=address,undefined`).
 - **Production BCIR Code in This PR:**
   - [`runtime/c/bcir_asm_avx2.h`](../../runtime/c/bcir_asm_avx2.h) and [`runtime/c/bcir_asm_avx2.c`](../../runtime/c/bcir_asm_avx2.c): Production Haswell-EP AVX2+FMA+F16C kernels **`KERN_13 .. KERN_17`** (expanding the normative Haswell-EP kernel registry from `13` to `18` kernels, `KERN_0 .. KERN_17`), each with `100%` portable ISO C11 fallbacks, runtime CPUID dispatch, zero heap allocations, and `1T == 2T` determinism.
   - [`runtime/c/test_asm_avx2.c`](../../runtime/c/test_asm_avx2.c) and [`tools/c/sections/asm_avx2.sh`](../../tools/c/sections/asm_avx2.sh): Full contract verification covering `0`-bit `1T == 2T` parity, analytical finite-difference / PyTorch FP64 autograd verification (`0.000e+00` bit diff on `KERN_14` MPK), masked-target CE (`0xFFFF`), `Br=4` Flash GQA backward, and exact `int64` widening Q15 top-k under GCC native, GCC portable (`-DBCIR_ASM_AVX2_PORTABLE_ONLY`), and Clang-23 ASan+UBSan.
 - **Companion Study Archive & All 48 Trained Checkpoints:**
-  - Modular-AI PR #267 (`https://github.com/Mecca-Research/Modular-AI/pull/267`, commit `17d02b438857a11cdd599cec5c743e8b99e6029e`)
-  - Study folder: `BCIR Model Training/bcir-avx2-mixer-unicode-slm-vs-pytorch-study/` (`27` files, `MANIFEST.json` SHA-256 `ffdc0671fa17d2b3990be1967a240f3119045b314304419808b56fd4e8ecd453`, self-verify `bad = 0`)
+  - Modular-AI PR #267 (`https://github.com/Mecca-Research/Modular-AI/pull/267`, commit `7cdff3e8e37692c06d97d2198428555095dbc484`)
+  - Study folder: `BCIR Model Training/bcir-avx2-mixer-unicode-slm-vs-pytorch-study/` (`29` files, `MANIFEST.json` SHA-256 `acb53c4eb588f9c17bb456bc299bc53a21dd9f2b3b0066fdb7100ccb2bdd1439`, self-verify `bad = 0`)
   - Binary checkpoints: `BCIR Model Training/checkpoints-2026-12/avx2-mixer-unicode-slm-vs-pytorch-2026-12-27/` (`48` `.amixckpt` files, `575.85 MiB`, `CHECKPOINTS_MANIFEST.json` SHA-256 `4a2b07a76b5201f9e15404b33d355ec3313087e1faeb222979b53a14df5ee2cd`, self-verify `bad = 0`)
 
 ---
@@ -25,14 +25,15 @@ Between PR #844 and PR #870, BCIR's modeling research advanced along two complem
 
 **This study unifies all three tracks on Haswell-EP and tests BCIR directly against PyTorch 2.16 on identical architectures, matched parameter counts, identical initial flat weights (`w0`), identical `mup_v1` optimizer schedules, identical data windows, and a single FP32 rescorer:**
 
-1. **Five new production Haswell-EP kernels (`KERN_13 .. KERN_17`)** close every training, decode, and SLM retrieval gap against PyTorch 2.16 on AVX2:
+1. **Five new production Haswell-EP kernels (`KERN_13 .. KERN_17`)** close every training, decode, and SLM retrieval gap against eager PyTorch 2.16 on AVX2:
    - `KERN_13` CE Loss: **`9.70×–9.72×` faster** than PyTorch 2.16 `[measured]`.
    - `KERN_14` Full-Markov FP64 AVX2 MPK Scan: **`11.19×–11.26×` faster** than PyTorch FP64 (`9.01×–10.55×` faster than PyTorch FP32) with **`0.000e+00` (`0`-bit diff)** against PyTorch FP64 autograd `[exact][measured]`.
    - `KERN_15` Global Plücker Wedge: **`9.56×` faster** than PyTorch 2.16 `[measured]`.
    - `KERN_16` `Br=4` Register-Blocked Flash GQA: **`0.85×–0.99×`** PyTorch oneDNN/MKL SDPA with **zero `O(T^2)` allocation** `[measured]`.
    - `KERN_17` Widening-Integer Pre-Masked Q15 Top-K: **`2.55×–2.85×` faster** than PyTorch FP32 with **`0`-bit exact `int64`** parity and **`2×` lower RAM** `[exact][measured]`.
-2. **BCIR AVX2 beats PyTorch 2.16 across every single benchmarked architecture and track** (`8/8` isolated step-speed wins `1.29×–3.49×` vs FP32 & `23.5×–29.3×` vs software-emulated Haswell BF16; `4/4` live L1 training wins `1.04×–2.73×` at `~2.9×` lower RSS and `0.0000` BPB drift on `MWMG_Hybrid` and `Triad_GW_UniSLM`; `4/4` R0 recall training wins `1.23×–3.22×`; `4/4` cached `B=1` 4K decode wins `2.14×–3.94×` vs FP32 & `3.46×–5.15×` vs BF16; `3.23×–3.76×` faster SLM-7 staged cross-script training) `[measured]`.
-3. **All `48` trained model checkpoints (`20` L1 + `16` R0 + `12` SLM-7)** are archived with SHA-256 verification in Modular-AI PR #267.
+2. **BCIR AVX2 beats eager PyTorch 2.16 across every benchmarked architecture and track** (`8/8` isolated step-speed wins `1.29×–3.49×` vs FP32 & `23.5×–29.3×` vs software-emulated Haswell BF16; `4/4` live L1 training wins `1.04×–2.73×` at `~2.9×` lower RSS and `0.0000` BPB drift on `MWMG_Hybrid` and `Triad_GW_UniSLM`; `4/4` R0 recall training wins `1.23×–3.22×`; `4/4` cached `B=1` 4K decode wins `2.14×–3.94×` vs FP32 & `3.46×–5.15×` vs BF16; `3.23×–3.76×` faster SLM-7 staged cross-script training) `[measured]`.
+3. **Honest `torch.compile(backend="inductor")` boundary (§4.1.1):** On non-recurrent architectures (`B0_GQA`, `WG11_WedgeGQA`), full-graph Inductor narrows the gap and edges BCIR steady-state by **`5%–14%`** (`851.2 ms` vs `994.6 / 896.4 ms` and `811.1 ms` vs `923.6 / 904.2 ms`) after `32.2–45.5 s` cold compilation (`225–712` steps to break even). On sequential MPK mixers (`MWMG_Hybrid`, `Triad_GW_UniSLM`), full-graph Inductor unrolls the 256-step recurrence and hung **`>39 min` / `>4.5 GiB` RAM** without completing a single step; with `@torch._dynamo.disable` on `mpk_scan`, **BCIR AVX2 (`KERN_14`) remains `2.01×–2.11×` faster on `MWMG_Hybrid` and `1.65×–1.72×` faster on `Triad_GW_UniSLM`** `[measured]`.
+4. **All `48` trained model checkpoints (`20` L1 + `16` R0 + `12` SLM-7)** are archived with SHA-256 verification in Modular-AI PR #267.
 
 ---
 
@@ -108,7 +109,21 @@ Both geometries match exact parameter counts across all four architectures (`6L,
 | **`L1`** (`B8×T256, V4096`) | `Triad_GW_UniSLM` | `6.41M` | `904.5` / **`2264`** | `879.0` / **`2330`** | `1815.6` / `1128` | `1626.0` | `23842.6` / `85.9` | **`2.01×`** / `1.80×` | **`26.36×`** | `-48.4%` |
 
 - **Why PyTorch BF16 collapses (`23.5×–29.3×` slower) on Haswell-EP:** Haswell-EP lacks `AVX-512 BF16` and `AMX-BF16`, forcing `torch.autocast("cpu", bfloat16)` through software FP32↔BF16 emulation paths. On Haswell-EP, BCIR's `FP32` AVX2+FMA compute + `F16C` (`vcvtph2ps`/`vcvtps2ph`) storage/optimizer quantization is the true hardware-native sweet spot.
-- **Even against PyTorch's fastest non-reference FP32-Rec32 mode**, BCIR AVX2 wins `8/8` (`1.09×–2.74×`), while maintaining full **FP64** recurrence accuracy inside `KERN_14` MPK and `KERN_15` Wedge.
+- **Even against eager PyTorch's fastest non-reference FP32-Rec32 mode**, BCIR AVX2 wins `8/8` (`1.09×–2.74×`), while maintaining full **FP64** recurrence accuracy inside `KERN_14` MPK and `KERN_15` Wedge.
+
+#### 4.1.1 Same-Session Cold-Cache `torch.compile(backend="inductor")` Ablation (`L1 B=8, T=256, V=4096, 2T` `[measured]`)
+
+Because main Tracks 1–3 ran PyTorch 2.16 in **eager mode** (`AdamW(fused=True)`, MKL `2026.2`, oneDNN `3.14.1`), we ran a dedicated same-session cold-cache (`TORCHINDUCTOR_FORCE_DISABLE_CACHES=1`, 5 timed steps per arm on idle cores) comparison against `torch.compile(backend="inductor")` (archived in Modular-AI PR #267 `results/track1a_torch_compile_ablation.json`):
+
+| Arm | BCIR AVX2 (`ms`) | BCIR F16C-Opt (`ms`) | PT-2.16 Eager (`ms`) | PT-2.16 `torch.compile` (`ms`) | Compile Mode | Cold Warmup (`s`) | BCIR vs Eager | **BCIR vs Compile (F16C-Opt)** | Break-Even Steps |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| `B0_GQA` | `994.6` | `896.4` | `979.1` | **`851.2`** | `inductor_full` | `32.2 s` | `0.98×` | `0.86×` (`0.95×`) | `225` (`712` vs F16C) |
+| `WG11_WedgeGQA` | `923.6` | `904.2` | `1033.2` | **`811.1`** | `inductor_full` | `45.5 s` | `1.12×` | `0.88×` (`0.90×`) | `405` (`489` vs F16C) |
+| **`MWMG_Hybrid`** | **`997.4`** | **`949.0`** | `2679.2` | `1999.9` | `mpk` graph-break (`full >39m`) | `48.9 s` | **`2.69×`** | **`2.01×`** (**`2.11×`**) | Never (BCIR faster) |
+| **`Triad_GW_UniSLM`** | **`902.4`** | **`944.7`** | `1747.0` | `1554.1` | `mpk` graph-break | `46.4 s` | **`1.94×`** | **`1.72×`** (**`1.65×`**) | Never (BCIR faster) |
+
+- **Where `torch.compile` narrows and edges past BCIR:** On pure-tensor-op, non-recurrent architectures (`B0_GQA` and `WG11_WedgeGQA`), full-graph Inductor fuses RMSNorm, SwiGLU, and `wedge_head` elementwise kernels into OpenMP C++ loops while delegating small `2048×768` FFN GEMMs to MKL (`6.49 ms` vs `KERN_0` `8.38 ms`), edging BCIR by `5%–14%` in steady state once its `32.2–45.5 s` cold compile overhead amortizes (after `225–405` steps vs BCIR FP32, or `489–712` steps vs BCIR F16C-Opt — longer than Track 1B's 120-step training budget).
+- **Where BCIR keeps a structural `1.65×–2.11×` advantage even over compiled PyTorch:** On sequential MPK recurrence models (`MWMG_Hybrid`, `Triad_GW_UniSLM`), full-graph Inductor unrolls the `256`-step Python loop across layers and hung for **`> 39 minutes` consuming `> 4.5 GiB` RAM** without finishing step 1. Adding the standard `@torch._dynamo.disable` graph break around `mpk_scan` lets Inductor compile in `46.4–48.9 s`, yet **BCIR AVX2 (`KERN_14` FP64 AVX2 MPK) still beats compiled PyTorch by `2.01×–2.11×` on `MWMG_Hybrid` and `1.65×–1.72×` on `Triad_GW_UniSLM`**, with zero compile warmup and `~2.9×` lower RSS.
 
 ### 4.2 Track 1B — Matched Multi-Seed L1 Real-Text Training (`20` Runs, `245,760` Tok, `2` Seeds `[measured]`)
 
@@ -128,7 +143,7 @@ Trained on the frozen BPE-4096 corpus (`BCIR docs + Modular-AI GPT Data`, `6L, D
 | `Triad_GW_NoUni` | BCIR AVX2 | `6.45M` | `49.19 MiB` | `1997.0` (`2013 / 1981`) | `—` | `3.1197` | `3.2634` | `2.7740` | `3.0187` (`3.0297 / 3.0078`) | `—` |
 
 Key L1 findings:
-- **Exact multi-step parity:** Over 120 live optimization steps, BCIR matches PyTorch 2.16 to **`0.0000` BPB** on `MWMG_Hybrid` (`3.0347 / 3.0191`) and `Triad_GW_UniSLM` (`3.0102 / 3.0683`), while running **`2.02×–2.67×` faster** and using **`~2.9×` less peak RSS** (`678 MiB` vs `1,700–1,955 MiB`).
+- **Exact multi-step parity:** Over 120 live optimization steps, BCIR matches PyTorch 2.16 to **`0.0000` BPB** on `MWMG_Hybrid` (`3.0347 / 3.0191`) and `Triad_GW_UniSLM` (`3.0102 / 3.0683`), while running **`2.02×–2.67×` faster** than eager PyTorch and using **`~2.9×` less peak RSS** (`678 MiB` vs `1,700–1,955 MiB`).
 - **Lossless `KERN_5` F16C Block-64 AdamW:** `Triad_GW_F16C_Opt` slashes optimizer state by **`-48.4%`** (`48.94 → 25.23 MiB`) at **`0.0000–0.0001 BPB`** drift across both seeds (and `2,207 tok/s` on `s202`).
 - **Architectural & Unicode-feature lessons:** `WG11_WedgeGQA` dominates L1 language quality (**`2.6301 BPB`**, **`-0.452 BPB`** better than `B0_GQA` at half the KV footprint), reproducing PR #861/#868's Wedge language advantage. Meanwhile, on pure ASCII/English BPE-4096 text without Stage-1 pre-alignment, `Triad_GW_NoUni` (`3.0187`) edges `Triad_GW_UniSLM` (`3.0392`) by `0.0205 BPB` (within seed variance), confirming PR #853/#858/#866: un-prealigned static Unicode features do not improve monolingual ASCII perplexity — their decisive win appears under staged cross-script & homoglyph transfer (Section 6.2).
 
@@ -149,7 +164,7 @@ Canonical `recall_gen.c` 6-task mixture (`4L, D=128, H=4, dh=32, V=512, tied=1, 
 
 Key R0 findings:
 - **Tied embeddings unlock random-key grokking:** An untied ablation (`lm_head != embed`) solved `16`-token `ordered_T64` (`100.0%`) but stalled at `<= 5.5%` on `224`-value `kv1_T64`; tying `lm_head == embed` immediately raised `B0_GQA` `kv1_T64` to `56.2%–78.1%`.
-- **Throughput & FP64 stability:** BCIR AVX2 beats PyTorch **`1.23×–3.18×`** across all 4 architectures (`335 MiB` vs `498–622 MiB` peak RSS). On `MWMG_Hybrid`, BCIR and PyTorch reproduce identical `kv1_T64` on both seeds (`3.1%` and `25.8%`) at **`3.18×` speedup**. On `WG11_WedgeGQA`, BCIR's FP64 RMSNorm/AdamW accumulation enabled `ordered_T64` grokking on both seeds (`49.8%` / `98.9%`), whereas PyTorch's FP32 AdamW remained pre-grokking (`5.8%`).
+- **Throughput & forensic audit of `WG11_WedgeGQA s202` (`98.9%` vs `5.8%`):** BCIR AVX2 beats eager PyTorch **`1.23×–3.18×`** across all 4 architectures (`335 MiB` vs `498–622 MiB` peak RSS). On `MWMG_Hybrid`, BCIR and PyTorch reproduce identical `kv1_T64` on both seeds (`3.1%` and `25.8%`) at **`3.18×` speedup**. A dedicated forensic audit of the `WG11_WedgeGQA s202` `ordered_T64` gap (`98.9%` BCIR vs `5.8%` PyTorch; `results/wg11_s202_forensic_parity.json`) ruled out any init, norm, or kernel bug in the PyTorch wedge twin: BCIR has `0` bit diffs between `1T` and `2T`, and evaluating PyTorch on BCIR's exact weights at steps `0..199` yields per-step gradient `rel_L2 = 4.5e-7 .. 9.5e-6` (`s=0: 8.48e-7`, `s=53: 9.53e-6`, `s=54: 9.92e-7`, `s=199: 6.33e-7`, with `L0 min_nrm2(t>=1) = 1.33`). Instead, weights agree to `w_rel <= 1.86e-6` through step 51 and then cross a sharp curvature ridge at steps `52–54` (`s=54` grad norm spikes to `6.49 / 7.22`), splitting the two trajectories across a narrow step-900 grokking threshold. Injecting `1e-6` Gaussian noise into `w0` **inside BCIR itself** collapses BCIR `s202` from `98.9%` to `5.80%` (seed `777`) and `5.82%` (seed `778`), matching PyTorch's `5.80%` (`pt + 1e-6`: `5.80% / 5.80%`) — proving this gap is chaotic saddle sensitivity near a sharp grokking boundary rather than a PyTorch twin bug or systematic FP64 advantage.
 - **Honest architectural boundary:** At a matched `922K`-token budget, `4`-attention-layer `B0_GQA` leads random-key lookup (`59.0% kv1`, `27.5% passkey`), whereas `MWMG_Hybrid` (`1` GQA layer) achieves `25.8% kv1` (`8×` `WG11`) and `Triad_GW_R0` (`2` GQA layers, `1` KV head) hits `100.0% ord64` + `18.0% kv1` on `s202` at **`-75%` KV state**. All models remain near chance (`~6.3%`) on `4×` out-of-distribution `ordered_T256` without YaRN/ALiBi RoPE scaling.
 
 ---

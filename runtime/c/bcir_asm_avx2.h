@@ -299,7 +299,7 @@ BCIR_DT_API void bcir_asm_avx2_flash_gqa_bwd_pool(
     float *dq_out, float *dk_out, float *dv_out);
 
 /* Exact widening-integer AVX2 pre-masked Q15 squared-L2 top-k (KERN_17).
- * 0-bit identical to bcir_ai_q15_topk across all int16_t inputs [-32768, 32767],
+ * 0-bit identical to the scalar Q15 squared-L2 reference across all int16_t inputs [-32768, 32767],
  * pre-mask eligible[i] in {0,1}, and deterministic (squared_distance, index) ties. */
 typedef struct bcir_asm_q15_match {
     uint32_t index;
